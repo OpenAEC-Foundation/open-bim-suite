@@ -156,7 +156,7 @@ sedge-read = { git = "https://github.com/OpenAEC-Foundation/solidedge-dll", rev 
 # Rhino .3dm files (texts are set in the viewer's own Inter, so without the crate's copy)
 threedm-read = { git = "https://github.com/OpenAEC-Foundation/rhino-dll", rev = "104d9f9fb4cec48633e6e2e2c54893c4c2ac70aa", default-features = false }
 # Private standalone Inventor library (parts and assemblies, clean-room); reads in the browser too.
-inventor-read = { git = "https://github.com/OpenAEC-Foundation/inventor-dll", rev = "c496ca45a1419f2620a60c703c0996efd56b0fd3" }
+inventor-read = { git = "https://github.com/OpenAEC-Foundation/inventor-dll", rev = "908736b9b07c86a373a368efbbdc7e116c4b6e82" }
 # Private standalone MicroStation DGN library (V7 and V8, clean-room); reads in the browser too.
 dgn-read = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "4740c4fb140917699e8cf52e893f922410693542" }
 dgn-export = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "4740c4fb140917699e8cf52e893f922410693542" }
@@ -268,6 +268,6 @@ opt-level = 2
 # DGN files written in the tests from the specification
 dgn-read = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "4740c4fb140917699e8cf52e893f922410693542", features = ["synth"] }
 # Inventor files written in the tests from the specification
-inventor-read = { git = "https://github.com/OpenAEC-Foundation/inventor-dll", rev = "c496ca45a1419f2620a60c703c0996efd56b0fd3", features = ["synth"] }
+inventor-read = { git = "https://github.com/OpenAEC-Foundation/inventor-dll", rev = "908736b9b07c86a373a368efbbdc7e116c4b6e82", features = ["synth"] }
 # The 3dm writer of the Rhino tests
 threedm-core = { git = "https://github.com/OpenAEC-Foundation/rhino-dll", rev = "104d9f9fb4cec48633e6e2e2c54893c4c2ac70aa" }
