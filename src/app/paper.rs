@@ -145,6 +145,14 @@ impl App {
         }
     }
 
+    /// Centre for placing a legend with 15 mm between its actual crop and the upper and right sheet edges.
+    pub(super) fn pile_legend_centre(&self, sheet: &str, legend: &str) -> Option<[f64; 2]> {
+        let paper = self.document.sheet(sheet)?.paper;
+        let plan = self.document.plan(legend)?;
+        let (lo, hi) = plan.crop?;
+        Some(std::array::from_fn(|i| paper[i] - 0.015 - (hi[i] - lo[i]) / (2.0 * plan.scale)))
+    }
+
     /// The offset of a cropped drawing's visible centre from its placement anchor, in model metres.
     fn crop_offset(&self, path: &str) -> [f64; 2] {
         let Some((_, Some((lo, hi)))) = self.document.view_marks(path) else { return [0.0; 2] };
