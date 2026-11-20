@@ -249,7 +249,7 @@ impl Dim2d {
         let clear = n[0].abs() * w / 2.0 + n[1].abs() * h / 2.0 + self.offset * 0.25;
         let middle = [(self.from[0] + self.to[0]) / 2.0, (self.from[1] + self.to[1]) / 2.0];
         let centre = add(middle, n, self.offset + clear);
-        Text2d { family: None, bold: false, color: None, pen: Pen::Dimension, at: [centre[0], centre[1] - h / 2.0], height: h, text, align: Align::Center, angle: 0.0 }
+        Text2d { family: self.style.label_family(), bold: false, color: None, pen: Pen::Dimension, at: [centre[0], centre[1] - h / 2.0], height: h, text, align: Align::Center, angle: 0.0 }
     }
 }
 
@@ -540,7 +540,9 @@ impl Drawing2d {
         }
         let (dimensions, notes) = marks;
         for d in dimensions {
-            self.dimensions.push(Dim2d { from: to(d.from), to: to(d.to), value: d.length(), offset: DIMENSION_OFFSET * unit, style: doc.dimension_style(d.style).clone(), text_height: rules.text * unit });
+            let style = doc.dimension_style(d.style);
+            let height = if style.label_family().is_some() { style.paper_font_size() } else { rules.text };
+            self.dimensions.push(Dim2d { from: to(d.from), to: to(d.to), value: d.length(), offset: DIMENSION_OFFSET * unit, style: style.clone(), text_height: height * unit });
         }
         for n in notes {
             if crop_segment(n.at, n.at, crop).is_none() { continue; }
