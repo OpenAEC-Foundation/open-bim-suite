@@ -585,6 +585,19 @@ pub fn clip(a: [f64; 2], b: [f64; 2], lo: [f64; 2], hi: [f64; 2]) -> Option<([f6
     (t0 <= t1).then(|| ([a[0] + t0 * d[0], a[1] + t0 * d[1]], [a[0] + t1 * d[0], a[1] + t1 * d[1]]))
 }
 
+/// Visible section references of a plan, clipped to its view window before placement.
+pub(crate) fn plan_sections(doc: &Document, path: &str) -> Vec<(String, [f64; 2], [f64; 2])> {
+    let Some(plan) = doc.plan(path) else { return Vec::new() };
+    if plan.presentation["section_marks"].as_bool() == Some(false) { return Vec::new(); }
+    doc.sections().iter().filter_map(|s| {
+        let (a,b) = match plan.crop {
+            Some((lo, hi)) => clip(s.from, s.to, lo, hi)?,
+            None => (s.from, s.to),
+        };
+        (a != b).then(|| (s.mark(), a,b))
+    }).collect()
+}
+
 /// The dimensions and texts of a view.
 fn marks<'a>(doc: &'a Document, path: &str) -> (&'a [Dimension], Vec<Note>, Option<([f64; 2], [f64; 2])>) {
     let (dimensions, crop) = doc.view_marks(path).unwrap_or((&[], None));
@@ -649,11 +662,8 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
         if !drawn || crop.is_some() {
             d.rectangle(Pen::Frame, lo, hi);
         }
-        if doc.plan(&v.plan).is_some() {
-            for s in doc.sections() {
-                let letter = s.mark();
-                section_mark(&mut d, to(s.from), to(s.to), letter);
-            }
+        for (label, a, b) in plan_sections(doc, &v.plan) {
+            section_mark(&mut d, to(a), to(b), label);
         }
         let name = doc.view_name(&v.plan).unwrap_or_default().to_string();
         d.text([lo[0], lo[1] - 0.009], 0.003, name, Align::Left);
@@ -872,6 +882,19 @@ mod tests {
         // a page of 10 x 10 cm on paper: 10 x 10 m at 1:100
         let (lo, hi) = d.page();
         assert!((hi[0] - lo[0] - 10.0).abs() < 1e-9 && (hi[1] - lo[1] - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_crop_trims_crossing_section_references_and_omits_outside_references() {
+        let (mut doc, path) = plan();
+        doc.set_crop(&path, Some(([0.,0.],[8.,5.])));
+        doc.add_section("Section A", [2.,-200.], [2.,300.], 10.).unwrap();
+        doc.add_section("Section B", [-9.,-200.], [-9.,300.], 10.).unwrap();
+        let marks = plan_sections(&doc, &path);
+        assert_eq!(marks.len(), 1);
+        let (label,a,b) = &marks[0];
+        assert_eq!(label,"A");
+        assert!((a[1]).abs() < 1e-9 && (b[1]-5.).abs() < 1e-9);
     }
 
     #[test]
