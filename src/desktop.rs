@@ -640,8 +640,12 @@ fn screenshot(args: &Args, out: &std::path::Path) -> Result<(), String> {
         }
         if let Some(number) = args.sheet.as_ref().filter(|n| n.as_str() != "all") {
             let model = app.model.clone().ok_or("no model")?;
-            let i = model.project.sheets.iter().position(|s| &s.number == number).ok_or(format!("no sheet {number} in the file"))?;
-            let _ = app.update(Message::OpenSheet(i));
+            if let Some(sheet) = app.document_now().sheets().iter().find(|s| &s.number == number) {
+                let _ = app.update(Message::OpenDocSheet(Arc::from(sheet.path.as_str())));
+            } else {
+                let i = model.project.sheets.iter().position(|s| &s.number == number).ok_or(format!("no sheet {number} in the file"))?;
+                let _ = app.update(Message::OpenSheet(i));
+            }
         }
         if let Some(name) = &args.saved_view {
             let model = app.model.clone().ok_or("no model")?;
