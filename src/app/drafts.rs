@@ -2,7 +2,7 @@
 //! drawing in the workspace: its lines, texts and dimensions at its scale. The wheel zooms, a
 //! drag pans, and a click picks what is under it: all that the same element of the file drew.
 
-use super::{group_header, App, Message};
+use crate::app::{group_header, App, Message};
 use crate::document::Tick;
 use crate::model::{Draft, DraftKind};
 use crate::theme::Palette;
@@ -29,12 +29,12 @@ pub enum DraftPick {
 
 impl App {
     /// The legends and drafting views of the model.
-    pub(super) fn drafts(&self) -> &[Draft] {
+    pub(in crate::app) fn drafts(&self) -> &[Draft] {
         self.model.as_ref().map_or(&[], |m| &m.project.drafts)
     }
 
     /// Opens a legend or drafting view in its own tab, or shows its tab when it is open.
-    pub(super) fn open_draft(&mut self, i: usize) -> Task<Message> {
+    pub(in crate::app) fn open_draft(&mut self, i: usize) -> Task<Message> {
         if !self.open_drafts.contains(&i) {
             self.open_drafts.push(i);
         }
@@ -42,7 +42,7 @@ impl App {
     }
 
     /// Shows a drawing's tab (`None`: what was shown under it).
-    pub(super) fn show_draft(&mut self, i: Option<usize>) -> Task<Message> {
+    pub(in crate::app) fn show_draft(&mut self, i: Option<usize>) -> Task<Message> {
         if self.active_draft != i {
             self.draft_pick = None;
         }
@@ -58,7 +58,7 @@ impl App {
     }
 
     /// Closes a drawing's tab; when it was shown, the one before it (or the 3D view) shows.
-    pub(super) fn close_draft(&mut self, i: usize) -> Task<Message> {
+    pub(in crate::app) fn close_draft(&mut self, i: usize) -> Task<Message> {
         let Some(k) = self.open_drafts.iter().position(|&d| d == i) else { return Task::none() };
         self.open_drafts.remove(k);
         if self.active_draft != Some(i) {
@@ -69,7 +69,7 @@ impl App {
     }
 
     /// The explorer groups of the legends and of the drafting views, by name.
-    pub(super) fn drafts_groups<'a>(&self, p: Palette, l: Language, query: &str, of: std::ops::Range<usize>, mut body: Column<'a, Message>) -> Column<'a, Message> {
+    pub(in crate::app) fn drafts_groups<'a>(&self, p: Palette, l: Language, query: &str, of: std::ops::Range<usize>, mut body: Column<'a, Message>) -> Column<'a, Message> {
         let drafts = self.drafts();
         let of = of.start.min(drafts.len())..of.end.min(drafts.len());
         for (kind, slot, title) in [(DraftKind::Legend, 5, l.text("Legenda's", "Legends")), (DraftKind::Drafting, 6, l.text("Detailtekeningen", "Drafting views")), (DraftKind::Drawing, 6, l.text("2D-tekeningen", "2D drawings"))] {
@@ -100,7 +100,7 @@ impl App {
     }
 
     /// The shown drawing in the workspace.
-    pub(super) fn draft_view_element(&self, p: Palette, l: Language, draft: &Draft) -> Element<'_, Message> {
+    pub(in crate::app) fn draft_view_element(&self, p: Palette, l: Language, draft: &Draft) -> Element<'_, Message> {
         let drawing = DraftDrawing {
             draft: draft.clone(),
             pick: self.draft_pick,

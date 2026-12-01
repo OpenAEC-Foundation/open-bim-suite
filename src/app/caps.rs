@@ -4,7 +4,7 @@
 //! while it is dragged, and its cut faces follow when they are made (on a large model that takes
 //! seconds, which held every move of the section up).
 
-use super::{App, Message};
+use crate::app::{App, Message};
 use iced::Task;
 use crate::caps::{cut_faces_kept, CutFaces, KeptFaces};
 use crate::drawing::Shown;
@@ -20,9 +20,9 @@ const MOST_TRIANGLES: usize = 3_000_000;
 /// model and hidden elements (by their addresses).
 /// What the faces of the section box cut before (see [`crate::caps::cut_faces_kept`]), with the
 /// model, the layers shown and the hidden elements they hold for.
-pub(super) type KeptCutFaces = Arc<std::sync::Mutex<(Option<(usize, Vec<bool>, usize)>, KeptFaces)>>;
+pub(in crate::app) type KeptCutFaces = Arc<std::sync::Mutex<(Option<(usize, Vec<bool>, usize)>, KeptFaces)>>;
 
-pub(super) type CutFacesKey = (Option<SectionBox>, Option<SectionPlane>, Vec<bool>, usize, usize);
+pub(in crate::app) type CutFacesKey = (Option<SectionBox>, Option<SectionPlane>, Vec<bool>, usize, usize);
 
 impl App {
     /// What the cut faces are made from now; `None` where none are drawn: without a section, with
@@ -37,7 +37,7 @@ impl App {
     /// After any change: the cut faces made again when what they are made from changed. In the
     /// window on a worker thread, one at a time: while it works the section may move on, and the
     /// faces of where it is then are made next (those of where it was are not kept).
-    pub(super) fn keep_cut_faces(&mut self) -> Task<Message> {
+    pub(in crate::app) fn keep_cut_faces(&mut self) -> Task<Message> {
         let key = self.cut_faces_key();
         if key == self.cut_faces_key {
             return Task::none();
@@ -96,7 +96,7 @@ impl App {
 
     /// Cut faces that were made: shown when they are still those of what the view shows, else
     /// those of what it shows now are made.
-    pub(super) fn take_cut_faces(&mut self, key: Option<CutFacesKey>, faces: Arc<CutFaces>) -> Task<Message> {
+    pub(in crate::app) fn take_cut_faces(&mut self, key: Option<CutFacesKey>, faces: Arc<CutFaces>) -> Task<Message> {
         self.cut_faces_running = false;
         if key == self.cut_faces_key() {
             self.cut_faces = faces;

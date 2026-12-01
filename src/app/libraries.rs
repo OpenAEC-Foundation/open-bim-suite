@@ -25,12 +25,12 @@
 //! copy. A click on a node's name picks the thing, as a click on its tile does; the one picked
 //! stands first.
 
-use super::buildups::BuildUpMessage;
-use super::materials::MaterialMessage;
-use super::profiles::ProfileMessage;
-use super::standards::{Setting, StandardMessage};
-use super::systems::SystemMessage;
-use super::{App, Message, FONT, FONT_BOLD};
+use crate::app::buildups::BuildUpMessage;
+use crate::app::materials::MaterialMessage;
+use crate::app::profiles::ProfileMessage;
+use crate::app::standards::{Setting, StandardMessage};
+use crate::app::systems::SystemMessage;
+use crate::app::{App, Message, FONT, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::hatch::{self, Hatch};
 use bim_library::profile::steel_profiles;
@@ -255,7 +255,7 @@ impl Category {
     pub fn label(self, l: Language) -> &'static str {
         match self {
             Category::Materials => l.text("Materialen", "Materials"),
-            Category::Planar(role) => super::buildups::role_title(role, l),
+            Category::Planar(role) => crate::app::buildups::role_title(role, l),
             Category::Linear(role) => match role {
                 LinearRole::Column => l.text("Kolommen", "Columns"),
                 LinearRole::Beam => l.text("Balken", "Beams"),
@@ -268,7 +268,7 @@ impl Category {
                 LinearRole::Pile => l.text("Palen", "Piles"),
             },
             Category::Steel => l.text("Staalprofielen", "Steel profiles"),
-            Category::Systems(group) => super::library::system_group_label(group, l),
+            Category::Systems(group) => crate::app::library::system_group_label(group, l),
             Category::Kinds => l.text("Tekeningsoorten", "Kinds of drawing"),
             Category::Scales => l.text("Schalen", "Scales"),
             Category::LinePatterns => l.text("Lijnpatronen", "Line patterns"),
@@ -280,11 +280,11 @@ impl Category {
             Category::Codes => "NL-SfB",
             Category::DrawingSets => l.text("Tekeningsets", "Drawing sets"),
             Category::ViewTemplates => l.text("Weergavesjablonen", "View templates"),
-            Category::Objects(group) => group.name(super::library::lang(l)),
-            Category::Connections(family) => family.name(super::library::lang(l)),
-            Category::Services(carrier) => carrier.name(super::library::lang(l)),
+            Category::Objects(group) => group.name(crate::app::library::lang(l)),
+            Category::Connections(family) => family.name(crate::app::library::lang(l)),
+            Category::Services(carrier) => carrier.name(crate::app::library::lang(l)),
             Category::Covers => l.text("isolatie en bekleding", "insulation and lining"),
-            Category::Components(series) => bim_library::component::series().get(usize::from(series)).map_or("", |s| s.title(super::library::lang(l))),
+            Category::Components(series) => bim_library::component::series().get(usize::from(series)).map_or("", |s| s.title(crate::app::library::lang(l))),
             Category::Lod(lod) => lod.name(),
             Category::Online => l.text("Open BIM Library", "Open BIM Library"),
             Category::Colours => l.text("Kleuren", "Colours"),
@@ -365,7 +365,7 @@ pub enum LibrariesMessage {
 
 /// What the right pane of the Project page edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Editor {
+pub(in crate::app) enum Editor {
     Material,
     BuildUp,
     Profile,
@@ -408,7 +408,7 @@ pub struct Found {
 }
 
 /// The library every project starts with.
-pub(super) fn general() -> &'static Library {
+pub(in crate::app) fn general() -> &'static Library {
     static GENERAL: OnceLock<Library> = OnceLock::new();
     GENERAL.get_or_init(Library::starter)
 }
@@ -422,10 +422,10 @@ fn inb() -> &'static Library {
 }
 
 /// How large the tile of a catalogue hatch shows on a look.
-pub(super) const HATCH_LOOK_SCALE: f32 = HatchLook::SCALE;
+pub(in crate::app) const HATCH_LOOK_SCALE: f32 = HatchLook::SCALE;
 
 /// How wide a tile of the page is, and how high the look at its thing.
-pub(super) const TILE: f32 = 184.0;
+pub(in crate::app) const TILE: f32 = 184.0;
 const LOOK: f32 = 72.0;
 /// How high a tile is: its look, up to three lines of its name and a line about it.
 const TILE_HEIGHT: f32 = LOOK + 84.0;
@@ -437,7 +437,7 @@ fn tile_frame(p: Palette, on: bool) -> container::Style {
 
 /// A tile of the page: a look at one thing, its name and a line about it; `on` when it is the
 /// one picked. A click sends `press`; a tile without one only shows.
-pub(super) fn tile<'a>(p: Palette, look: Element<'a, Message>, name: String, about: String, on: bool, press: Option<Message>) -> Element<'a, Message> {
+pub(in crate::app) fn tile<'a>(p: Palette, look: Element<'a, Message>, name: String, about: String, on: bool, press: Option<Message>) -> Element<'a, Message> {
     let body = column![
         container(look).width(Fill).height(LOOK).align_y(Center).clip(true),
         text(name).size(12).font(FONT_BOLD).color(p.text).wrapping(Wrapping::WordOrGlyph),
@@ -452,13 +452,13 @@ pub(super) fn tile<'a>(p: Palette, look: Element<'a, Message>, name: String, abo
 }
 
 /// The last tile of a category of the project: it makes one more.
-pub(super) fn tile_more<'a>(p: Palette, label: &'static str, message: Message) -> Element<'a, Message> {
+pub(in crate::app) fn tile_more<'a>(p: Palette, label: &'static str, message: Message) -> Element<'a, Message> {
     let body = container(text(label).size(13).color(p.accent)).width(TILE).height(TILE_HEIGHT).align_x(Center).align_y(Center).style(move |_| container::Style { border: iced::Border { color: p.border, width: 1.0, radius: 6.0.into() }, ..Default::default() });
     button(body).padding(0).style(move |_, s| p.row_button(s)).on_press(message).into()
 }
 
 impl App {
-    pub(super) fn libraries_update(&mut self, message: LibrariesMessage) -> Task<Message> {
+    pub(in crate::app) fn libraries_update(&mut self, message: LibrariesMessage) -> Task<Message> {
         match message {
             LibrariesMessage::Source(source) => {
                 self.edit_none();
@@ -515,7 +515,7 @@ impl App {
     }
 
     /// One editor at a time in the right pane: the others let go of what they had picked.
-    pub(super) fn edit_only(&mut self, editor: Editor) {
+    pub(in crate::app) fn edit_only(&mut self, editor: Editor) {
         if editor != Editor::Material {
             self.material_view.picked = None;
         }
@@ -546,7 +546,7 @@ impl App {
 
     /// The tiles of `category` show; the editor of its kind of type makes its next one of that
     /// role or group.
-    pub(super) fn set_category(&mut self, category: Category) {
+    pub(in crate::app) fn set_category(&mut self, category: Category) {
         self.libraries.category = Some(category);
         self.libraries.looked = None;
         match category {
@@ -559,7 +559,7 @@ impl App {
 
     /// The project's library shows, at `category`, with nothing searched for: where what is
     /// picked to edit lives.
-    pub(super) fn show_in_project(&mut self, category: Category) {
+    pub(in crate::app) fn show_in_project(&mut self, category: Category) {
         self.libraries = LibrariesView { source: Source::Project, country: self.libraries.country, page: self.libraries.page, apart: self.libraries.apart, ..LibrariesView::default() };
         self.set_category(category);
     }
@@ -567,7 +567,7 @@ impl App {
     /// After a step of the history put the library or the drawing standard back as it was: what
     /// was being typed in an editor is forgotten (its fields show what is there now), and an
     /// editor lets go of what is no longer there.
-    pub(super) fn settle_library_editors(&mut self) {
+    pub(in crate::app) fn settle_library_editors(&mut self) {
         let library = &self.library;
         let material = &mut self.material_view;
         (material.name, material.hex, material.in_use, material.from, material.standard) = (None, None, None, None, None);
@@ -598,8 +598,8 @@ impl App {
         (self.service_view.draft, self.service_view.refused) = (None, None);
         // (a layer that is gone shows no fields: the face does)
         let layers = system.picked.as_deref().and_then(|id| library.system_type(id)).map_or(0, |t| t.layers.len());
-        if matches!(system.part, super::systems::Part::Layer(k) if k >= layers) {
-            system.part = super::systems::Part::Face;
+        if matches!(system.part, crate::app::systems::Part::Layer(k) if k >= layers) {
+            system.part = crate::app::systems::Part::Face;
         }
         let standard = &mut self.standard_view;
         (standard.draft, standard.refused) = (None, None);
@@ -607,7 +607,7 @@ impl App {
     }
 
     /// The library of a shelf.
-    pub(super) fn shelf(&self, shelf: Shelf) -> &Library {
+    pub(in crate::app) fn shelf(&self, shelf: Shelf) -> &Library {
         match shelf {
             Shelf::General => general(),
             Shelf::Netherlands => inb(),
@@ -617,7 +617,7 @@ impl App {
 
     /// The shelf of types the source shown has, if it has one: the general library, the Dutch
     /// template's, or the project's.
-    pub(super) fn shown_shelf(&self) -> Option<Shelf> {
+    pub(in crate::app) fn shown_shelf(&self) -> Option<Shelf> {
         match (self.libraries.source, self.libraries.country) {
             (Source::General, _) => Some(Shelf::General),
             (Source::Country, Country::Netherlands) => Some(Shelf::Netherlands),
@@ -754,7 +754,7 @@ impl App {
         if needle.chars().count() < 2 {
             return Vec::new();
         }
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let hit = |texts: &[&str]| texts.iter().any(|text| text.to_lowercase().contains(&needle));
         let mut found: Vec<Found> = Vec::new();
         let add = |found: &mut Vec<Found>, name: String, kind: &'static str, place: &'static str, item: Item| {
@@ -938,8 +938,8 @@ impl App {
     /// The right pane for a tile of a library that is not the project's: what it is, drawn and
     /// listed, and a button that makes a copy of it in the project to edit.
     fn look_pane(&self, p: Palette, l: Language, item: &Item) -> Element<'_, Message> {
-        use super::library::{buildup_detail, material_detail, profile_detail, system_detail};
-        let lang = super::library::lang(l);
+        use crate::app::library::{buildup_detail, material_detail, profile_detail, system_detail};
+        let lang = crate::app::library::lang(l);
         let copy_label = l.text("Bewerk een kopie in het project", "Edit a copy in the project");
         let found: Option<(String, Element<'_, Message>, Option<(&'static str, Message)>)> = match item {
             Item::Material(shelf, key) => self.shelf(*shelf).material(key).map(|m| (m.name(lang).to_string(), material_detail(p, l, m), Some((copy_label, Message::Material(MaterialMessage::Copy(*shelf, key.clone())))))),
@@ -949,7 +949,7 @@ impl App {
             }
             Item::Linear(shelf, id) => {
                 let library = self.shelf(*shelf);
-                library.linear_type(id).map(|t| (library.linear_name(id, lang).unwrap_or_default(), column![profile_detail(p, &t.profile, library.material(&t.material), Some(t.profile.ifc().0)), super::library::linear_levels(p, l, library, t)].spacing(6).into(), Some((copy_label, Message::Profile(ProfileMessage::Copy(*shelf, id.clone()))))))
+                library.linear_type(id).map(|t| (library.linear_name(id, lang).unwrap_or_default(), column![profile_detail(p, &t.profile, library.material(&t.material), Some(t.profile.ifc().0)), crate::app::library::linear_levels(p, l, library, t)].spacing(6).into(), Some((copy_label, Message::Profile(ProfileMessage::Copy(*shelf, id.clone()))))))
             }
             Item::System(shelf, id) => {
                 let library = self.shelf(*shelf);
@@ -987,8 +987,8 @@ impl App {
     /// The tiles of `category` of the source shown. A tile of the project opens in its editor;
     /// one of another library is looked at; the last tile of the project makes one more.
     fn category_tiles(&self, p: Palette, l: Language, category: Category) -> Vec<Element<'_, Message>> {
-        use super::library::{buildup_look, material_look, profile_outline, system_look};
-        let lang = super::library::lang(l);
+        use crate::app::library::{buildup_look, material_look, profile_outline, system_look};
+        let lang = crate::app::library::lang(l);
         let view = &self.libraries;
         let project = view.source == Source::Project;
         let looked = |item: &Item| view.looked.as_ref() == Some(item);
@@ -1066,7 +1066,7 @@ impl App {
             (Category::Objects(group), Some(_), Some(library)) => {
                 let mut tiles = self.object_tiles(p, l, library, group);
                 if project {
-                    tiles.push(tile_more(p, l.text("+ Object", "+ Object"), Message::Object(super::objects::ObjectMessage::Add(group))));
+                    tiles.push(tile_more(p, l.text("+ Object", "+ Object"), Message::Object(crate::app::objects::ObjectMessage::Add(group))));
                 }
                 tiles
             }
@@ -1081,14 +1081,14 @@ impl App {
                     .codes
                     .iter()
                     .map(|code| {
-                        let (on, press) = if project { (self.code_view.picked.as_deref() == Some(code.code.as_str()), Some(Message::Code(super::codes::CodeMessage::Pick(code.code.clone())))) } else { (false, None) };
+                        let (on, press) = if project { (self.code_view.picked.as_deref() == Some(code.code.as_str()), Some(Message::Code(crate::app::codes::CodeMessage::Pick(code.code.clone())))) } else { (false, None) };
                         let look = container(text(code.code.clone()).size(26).color(p.text)).width(Fill).align_x(Center);
                         let about = format!("{}: {}", l.text("typen", "types"), library.coded(&code.code, false).len());
                         tile(p, look.into(), code.name(lang).to_string(), about, on, press)
                     })
                     .collect();
                 if project {
-                    tiles.push(tile_more(p, l.text("+ Code", "+ Code"), Message::Code(super::codes::CodeMessage::Add)));
+                    tiles.push(tile_more(p, l.text("+ Code", "+ Code"), Message::Code(crate::app::codes::CodeMessage::Add)));
                 }
                 tiles
             }
@@ -1114,7 +1114,7 @@ impl App {
                 HatchKind::ALL
                     .into_iter()
                     .map(|kind| {
-                        let name = general().material(super::materials::hatch_material(kind)).map_or(String::new(), |m| m.name(lang).to_string());
+                        let name = general().material(crate::app::materials::hatch_material(kind)).map_or(String::new(), |m| m.name(lang).to_string());
                         let look = container(hatch_look(kind.pattern(standard), p, 64.0)).width(Fill).align_x(Center);
                         tile(p, look.into(), name, standard_name.to_string(), false, None)
                     })
@@ -1134,7 +1134,7 @@ impl App {
     /// nodes of a file.
     pub fn category_code(&self, l: Language, category: Category) -> Vec<(String, Option<Message>, bool, serde_json::Value)> {
         use bim_library::{drawing, ifcx};
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let view = &self.libraries;
         let project = view.source == Source::Project;
         let looked = |item: &Item| view.looked.as_ref() == Some(item);
@@ -1190,8 +1190,8 @@ impl App {
         match category {
             Category::Codes => {
                 for c in &library.codes {
-                    let (on, press) = if project { (self.code_view.picked.as_deref() == Some(c.code.as_str()), Some(Message::Code(super::codes::CodeMessage::Pick(c.code.clone())))) } else { (false, None) };
-                    code.extend(node(bim_library::nlsfb::code_path(&c.code)).map(|node| (super::codes::named(library, &c.code, lang), press, on, node)));
+                    let (on, press) = if project { (self.code_view.picked.as_deref() == Some(c.code.as_str()), Some(Message::Code(crate::app::codes::CodeMessage::Pick(c.code.clone())))) } else { (false, None) };
+                    code.extend(node(bim_library::nlsfb::code_path(&c.code)).map(|node| (crate::app::codes::named(library, &c.code, lang), press, on, node)));
                 }
             }
             Category::Materials => {
@@ -1255,13 +1255,13 @@ impl App {
     /// project in its editor, one of another library on its page, a kind of drawing or a setting
     /// in its standard.
     fn found_tiles(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        use super::library::{buildup_look, material_look, profile_outline, system_look};
+        use crate::app::library::{buildup_look, material_look, profile_outline, system_look};
         let found = self.library_search(&self.libraries.query, l);
         let title = text(format!("{} · {}", l.text("Zoekresultaten", "Search results"), found.len())).size(20).font(FONT_BOLD).color(p.text);
         if found.is_empty() {
             return column![title, text(l.text("Niets gevonden.", "Nothing found.")).size(12).color(p.text_secondary)].spacing(8).into();
         }
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let words = |words: String| -> Element<'_, Message> { container(text(words).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph)).width(Fill).into() };
         let tiles = found.into_iter().filter_map(|f| {
             let about = format!("{} · {}", f.kind, f.place);
@@ -1361,7 +1361,7 @@ impl App {
 
 /// A node as text: indented as JSON is, but a list of numbers, of texts or of points stays on one
 /// line, so a colour or a line reads as one.
-pub(super) fn code_text(value: &serde_json::Value) -> String {
+pub(in crate::app) fn code_text(value: &serde_json::Value) -> String {
     use serde_json::Value;
     /// A list of plain values, or of lists of plain values.
     fn flat(items: &[Value]) -> bool {
@@ -1527,7 +1527,7 @@ impl<M> canvas::Program<M> for ComponentLook {
 /// A component in the right pane: how it is categorised, its layer, and where it is from.
 fn component_detail<'a>(p: Palette, l: Language, c: bim_library::component::Item<'static>) -> Element<'a, Message> {
     use bim_library::component::{Kind, LICENCE, MAKER};
-    let lang = super::library::lang(l);
+    let lang = crate::app::library::lang(l);
     let fact = |label: &'static str, value: String| row![text(label).size(11).color(p.text_muted).width(84), text(value).size(12).color(p.text).width(Fill).wrapping(Wrapping::WordOrGlyph)].spacing(6);
     let kind = match c.kind() {
         Kind::Detail => l.text("detail", "detail"),
@@ -1564,12 +1564,12 @@ fn hatch_about(h: &Hatch, lang: bim_library::Lang) -> String {
 
 /// A hatch of the catalogue in the right pane: drawn larger, and what it is made of.
 fn hatch_detail<'a>(p: Palette, l: Language, h: &'static Hatch) -> Element<'a, Message> {
-    let lang = super::library::lang(l);
+    let lang = crate::app::library::lang(l);
     let fact = |label: &'static str, value: String| row![text(label).size(11).color(p.text_muted).width(84), text(value).size(12).color(p.text).width(Fill).wrapping(Wrapping::WordOrGlyph)].spacing(6);
     let mm = |v: f64| bim_library::millimetres(v / 1000.0, lang);
     let of_sign = hatch::sign(h.set, h.sign).map_or(String::new(), |s| s.name(lang).to_string());
     let scale = if h.scale[0] == h.scale[1] { format!("{}", h.scale[0]) } else { format!("{} × {}", h.scale[0], h.scale[1]) };
-    let colour = h.fill.map_or(l.text("geen: het papier", "none: the paper").to_string(), super::materials::hex);
+    let colour = h.fill.map_or(l.text("geen: het papier", "none: the paper").to_string(), crate::app::materials::hex);
     column![
         tile_hatch_look(h, p, 150.0, HatchLook::SCALE * 1.5),
         fact(l.text("Reeks", "Set"), h.set.name().to_string()),
@@ -1587,7 +1587,7 @@ fn hatch_detail<'a>(p: Palette, l: Language, h: &'static Hatch) -> Element<'a, M
 
 /// A look at a hatch of the catalogue: its tiles over the whole look, `height` high, at `scale`
 /// px per millimetre of paper.
-pub(super) fn tile_hatch_look<'a, M: 'a>(hatch: &'static Hatch, p: Palette, height: f32, scale: f32) -> Element<'a, M> {
+pub(in crate::app) fn tile_hatch_look<'a, M: 'a>(hatch: &'static Hatch, p: Palette, height: f32, scale: f32) -> Element<'a, M> {
     canvas_widget(HatchLook { hatch, edge: p.border, scale }).width(Fill).height(height).into()
 }
 
@@ -1623,7 +1623,7 @@ impl<M> canvas::Program<M> for HatchLook {
         }
         let geometry = state.cache.draw(renderer, bounds.size(), |frame| {
             let area = Rectangle::new(Point::ORIGIN, bounds.size());
-            super::library::draw_tile_hatch(frame, area, self.hatch, self.scale);
+            crate::app::library::draw_tile_hatch(frame, area, self.hatch, self.scale);
             frame.stroke(&Path::rectangle(area.position(), area.size()), Stroke::default().with_color(self.edge).with_width(1.0));
         });
         vec![geometry]
@@ -1631,12 +1631,12 @@ impl<M> canvas::Program<M> for HatchLook {
 }
 
 /// One hatch on a small tile, drawn as a section shows it: a look at a material.
-pub(super) fn hatch_tile<'a, M: 'a>(pattern: HatchPattern, p: Palette) -> Element<'a, M> {
+pub(in crate::app) fn hatch_tile<'a, M: 'a>(pattern: HatchPattern, p: Palette) -> Element<'a, M> {
     hatch_look(pattern, p, HatchTiles::SIDE)
 }
 
 /// One hatch on a square `side` wide, drawn as a section shows it.
-pub(super) fn hatch_look<'a, M: 'a>(pattern: HatchPattern, p: Palette, side: f32) -> Element<'a, M> {
+pub(in crate::app) fn hatch_look<'a, M: 'a>(pattern: HatchPattern, p: Palette, side: f32) -> Element<'a, M> {
     canvas_widget(HatchTiles { pattern, edge: p.border }).width(side).height(side).into()
 }
 
@@ -1661,7 +1661,7 @@ impl<M> canvas::Program<M> for HatchTiles {
         let mut frame = Frame::new(renderer, bounds.size());
         let tile = Rectangle::new(Point::ORIGIN, Size::new(bounds.width, bounds.height));
         // (a hatch keeps its lines inside the band it is given)
-        super::library::draw_hatch(&mut frame, tile, self.pattern, Self::SCALE);
+        crate::app::library::draw_hatch(&mut frame, tile, self.pattern, Self::SCALE);
         frame.stroke(&Path::rectangle(tile.position(), tile.size()), Stroke::default().with_color(self.edge).with_width(1.0));
         vec![frame.into_geometry()]
     }
@@ -2004,7 +2004,7 @@ mod tests {
         let fill = hatch::hatch("openaec-12-spruce").and_then(|h| h.fill).expect("spruce has a colour");
         {
             let mut side = crate::app::test_ui_of(iced::Size::new(340.0, 1200.0), app.library_side(palette, l));
-            assert!(side.find("spruce").is_ok() && side.find("12 · softwood").is_ok() && side.find(super::super::materials::hex(fill).as_str()).is_ok());
+            assert!(side.find("spruce").is_ok() && side.find("12 · softwood").is_ok() && side.find(crate::app::materials::hex(fill).as_str()).is_ok());
         }
         // as code: a node per hatch, the one looked at marked, and first on the page
         let _ = app.libraries_update(LibrariesMessage::Page(Page::Code));

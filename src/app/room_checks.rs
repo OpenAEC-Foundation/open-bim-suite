@@ -7,8 +7,8 @@
 //! [`crate::collab::floor`]): the walk goes through the doors and round the corners, as far as
 //! the rooms are modelled. Furniture is not in the way, so the true walk can be longer.
 
-use super::collab::{field, Checked};
-use super::App;
+use crate::app::collab::{field, Checked};
+use crate::app::App;
 use crate::collab::floor::{self, Room, Way};
 use crate::collab::rules::RoomRules;
 use crate::model::Model;
@@ -32,7 +32,7 @@ fn result(code: &str, name: &str) -> SpecificationResult {
 }
 
 /// Whether an element's properties name a fire rating.
-pub(super) fn fire_rated(props: &str) -> bool {
+pub(in crate::app) fn fire_rated(props: &str) -> bool {
     const KEY: &str = "FireRating\":\"";
     props.match_indices(KEY).any(|(at, _)| {
         let value = &props[at + KEY.len()..];
@@ -42,7 +42,7 @@ pub(super) fn fire_rated(props: &str) -> bool {
 }
 
 /// The rooms, doors and stairs of a model as the walk takes them, each with its element.
-pub(super) struct Floors {
+pub(in crate::app) struct Floors {
     pub rooms: Vec<(u64, Room)>,
     pub doors: Vec<(u64, Way)>,
     pub stairs: Vec<Way>,
@@ -51,7 +51,7 @@ pub(super) struct Floors {
 impl App {
     /// The rooms, doors and stairs of open model `which`: the rooms with their shape seen from
     /// above.
-    pub(super) fn floors(model: &Model, which: u32) -> Floors {
+    pub(in crate::app) fn floors(model: &Model, which: u32) -> Floors {
         let mut out = Floors { rooms: Vec::new(), doors: Vec::new(), stairs: Vec::new() };
         let mut seen = std::collections::HashSet::new();
         for layer in &model.layers {
@@ -93,7 +93,7 @@ impl App {
 
     /// Adds the checks of the rooms' shapes to the reports of the checked models. Returns the
     /// walk of each room to its way out, by the room's element.
-    pub(super) fn room_shape_checks(&self, checked: &mut [Checked], rules: &RoomRules) -> std::collections::HashMap<u64, Vec<[f32; 3]>> {
+    pub(in crate::app) fn room_shape_checks(&self, checked: &mut [Checked], rules: &RoomRules) -> std::collections::HashMap<u64, Vec<[f32; 3]>> {
         let mut routes = std::collections::HashMap::new();
         let Some(model) = self.model.clone() else { return routes };
         for c in checked.iter_mut() {

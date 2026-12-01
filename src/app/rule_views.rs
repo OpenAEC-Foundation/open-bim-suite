@@ -4,9 +4,9 @@
 //! (the structure in colours, the services alone, what has no fire rating in red) travel with
 //! it; one is shown at a time, over the model as its colours and its hidden elements.
 
-use super::collab::Side;
-use super::inform::Key;
-use super::{App, Message};
+use crate::app::collab::Side;
+use crate::app::inform::Key;
+use crate::app::{App, Message};
 use crate::collab::rules::{matches, Others, RuleView, ViewRule};
 use crate::explode::UnitOwner;
 use iced::widget::{column, container, row, Space};
@@ -44,7 +44,7 @@ pub struct Pick<T> {
 }
 
 /// The colours to choose from, in language `l` (the first: their own).
-pub(super) fn colour_choices(l: Language) -> &'static [Pick<Option<[u8; 3]>>] {
+pub(in crate::app) fn colour_choices(l: Language) -> &'static [Pick<Option<[u8; 3]>>] {
     &lists(l).colours
 }
 
@@ -149,7 +149,7 @@ impl App {
     /// Whether rule `rule` takes element `id` (drawn in `layer`).
     fn rule_takes(&self, model: &crate::model::Model, id: u64, layer: usize, rule: &ViewRule) -> bool {
         let value = |key: &str| self.inform_value(model, id, layer, key).unwrap_or_default();
-        rule.take.takes_element(id, &value(super::inform::MODEL), &model.layers[layer].name, &value(super::inform::CLASS))
+        rule.take.takes_element(id, &value(crate::app::inform::MODEL), &model.layers[layer].name, &value(crate::app::inform::CLASS))
             && (rule.property.is_empty() || self.inform_value(model, id, layer, &rule.property).is_some_and(|v| matches(if rule.value.is_empty() { "*" } else { &rule.value }, &v)))
     }
 
@@ -211,7 +211,7 @@ impl App {
         self.show_rule_view(draft);
     }
 
-    pub(super) fn rule_views_handle(&mut self, event: Event) -> Task<Message> {
+    pub(in crate::app) fn rule_views_handle(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
         match event {
             Event::Show(None) => {
@@ -399,9 +399,9 @@ impl App {
 
     /// The views of the Colours tab: those of the rule set, each to show or edit, and the one
     /// being edited, rule by rule.
-    pub(super) fn rule_views_panel<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
+    pub(in crate::app) fn rule_views_panel<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
         let state = &self.collab.views;
-        let go = |e: Event| Message::Collab(super::collab::Event::Views(e));
+        let go = |e: Event| Message::Collab(crate::app::collab::Event::Views(e));
         let mut out = column![w::heading(look, l.text("Weergaven op regels", "Views by rules"), 13.0)].spacing(4);
         let views = self.collab.rules().map(|r| r.views.as_slice()).unwrap_or(&[]);
         if views.is_empty() && state.draft.is_none() {

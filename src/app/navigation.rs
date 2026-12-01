@@ -15,7 +15,7 @@
 //! one height) counts as a sheet at that height: the rectangle around its lines, the white space
 //! between them included, is something to grab, orbit about and zoom to, as a surface is.
 
-use super::{face_at, App};
+use crate::app::{face_at, App};
 use crate::model::Model;
 use crate::viewport::camera::{Camera, MIN_STEP};
 use glam::{Vec2, Vec3};
@@ -54,7 +54,7 @@ pub(crate) struct Navigation {
     /// The levels of 2D drawing of the model shown, found once per model.
     flat: Option<FlatLevels>,
     /// Where looking around holds the hidden cursor (viewport, logical pixels): a crosshair.
-    pub(super) held: Option<(f32, f32)>,
+    pub(in crate::app) held: Option<(f32, f32)>,
 }
 
 /// The levels of 2D drawing of a model (model space): per layer, the line segments that lie
@@ -135,13 +135,13 @@ struct WheelAnchor {
 
 impl App {
     /// A drawing view (not a 3D one) is shown: dragging it moves it, it does not turn.
-    pub(super) fn drawing_view_shown(&self) -> bool {
+    pub(in crate::app) fn drawing_view_shown(&self) -> bool {
         self.active_plan.as_deref().is_some_and(|p| self.document.view_3d(p).is_none())
     }
 
     /// A drag starts at (x, y) in a viewport of width × height: to orbit (about the point there)
     /// or to pan (at its depth).
-    pub(super) fn grab(&mut self, x: f32, y: f32, width: f32, height: f32, orbit: bool) {
+    pub(in crate::app) fn grab(&mut self, x: f32, y: f32, width: f32, height: f32, orbit: bool) {
         self.anim = None;
         let (width, height) = (width.max(1.0), height.max(1.0));
         let hit = self.surface_at(x, y, width, height);
@@ -158,23 +158,23 @@ impl App {
 
     /// A double click at (x, y): the surface there is the point to orbit about from now on, shown
     /// without moving the view; in empty space, every drag orbits about its own point again.
-    pub(super) fn mark_pivot(&mut self, x: f32, y: f32, width: f32, height: f32) {
+    pub(in crate::app) fn mark_pivot(&mut self, x: f32, y: f32, width: f32, height: f32) {
         self.nav.marked = self.surface_at(x, y, width.max(1.0), height.max(1.0));
     }
 
     /// The menu's "pivot here" at (x, y) in the viewport: the surface there, or else the point
     /// the ray finds inside what is shown.
-    pub(super) fn place_pivot(&mut self, x: f32, y: f32) {
+    pub(in crate::app) fn place_pivot(&mut self, x: f32, y: f32) {
         let (width, height) = self.viewport_size;
         self.nav.marked = Some(self.nav_anchor_at(x, y, width, height));
     }
 
     /// The menu lets the marked pivot go.
-    pub(super) fn clear_pivot(&mut self) {
+    pub(in crate::app) fn clear_pivot(&mut self) {
         self.nav.marked = None;
     }
 
-    pub(super) fn has_marked_pivot(&self) -> bool {
+    pub(in crate::app) fn has_marked_pivot(&self) -> bool {
         self.nav.marked.is_some()
     }
 
@@ -183,7 +183,7 @@ impl App {
         REFERENCE_HEIGHT / self.viewport_size.1.max(250.0)
     }
 
-    pub(super) fn look_drag(&mut self, dx: f32, dy: f32) {
+    pub(in crate::app) fn look_drag(&mut self, dx: f32, dy: f32) {
         self.anim = None;
         let s = self.turn_scale();
         self.camera.look_around(dx * s, dy * s);
@@ -191,7 +191,7 @@ impl App {
 
     /// A click goes to a tool (measuring, modelling, a drawing view's tools, placing a plane):
     /// two quick clicks there are two clicks, not a double click marking the pivot.
-    pub(super) fn clicks_go_to_a_tool(&self) -> bool {
+    pub(in crate::app) fn clicks_go_to_a_tool(&self) -> bool {
         let m = &self.modeller;
         m.grab.is_some()
             || m.sketch.is_some()
@@ -208,17 +208,17 @@ impl App {
     }
 
     /// Looking around holds the cursor at (x, y): the crosshair shows there.
-    pub(super) fn hold(&mut self, x: f32, y: f32) {
+    pub(in crate::app) fn hold(&mut self, x: f32, y: f32) {
         self.nav.held = Some((x, y));
     }
 
     /// The crosshair where looking around holds the cursor.
-    pub(super) fn crosshair_overlay(&self) -> Option<Crosshair> {
+    pub(in crate::app) fn crosshair_overlay(&self) -> Option<Crosshair> {
         self.nav.held.map(|(x, y)| Crosshair { at: Point::new(x, y) })
     }
 
     /// The drag ended.
-    pub(super) fn release(&mut self) {
+    pub(in crate::app) fn release(&mut self) {
         self.nav.pivot = None;
         self.nav.pan = None;
         self.nav.held = None;
@@ -226,11 +226,11 @@ impl App {
 
     /// Whether the view shown looks one way only: a floor plan, a section or an elevation. A drag
     /// that would turn it moves it instead, and it has no view cube.
-    pub(super) fn fixed_view(&self) -> bool {
+    pub(in crate::app) fn fixed_view(&self) -> bool {
         self.active_plan.as_deref().is_some_and(|p| self.document.plan(p).is_some() || self.document.section(p).is_some())
     }
 
-    pub(super) fn orbit_drag(&mut self, dx: f32, dy: f32) {
+    pub(in crate::app) fn orbit_drag(&mut self, dx: f32, dy: f32) {
         if self.fixed_view() {
             return self.pan_drag(dx, dy, self.viewport_size.1.max(1.0));
         }
@@ -242,7 +242,7 @@ impl App {
         }
     }
 
-    pub(super) fn pan_drag(&mut self, dx: f32, dy: f32, height: f32) {
+    pub(in crate::app) fn pan_drag(&mut self, dx: f32, dy: f32, height: f32) {
         self.anim = None;
         match self.nav.pan {
             Some((depth, rate)) => self.camera.pan_at(dx * rate, dy * rate, height, depth),
@@ -252,7 +252,7 @@ impl App {
 
     /// Wheel steps (positive = closer) at (x, y) in a viewport of width × height: towards the
     /// point under the cursor (a parallel view scales about it).
-    pub(super) fn wheel_zoom(&mut self, steps: f32, x: f32, y: f32, width: f32, height: f32) {
+    pub(in crate::app) fn wheel_zoom(&mut self, steps: f32, x: f32, y: f32, width: f32, height: f32) {
         self.anim = None;
         let (width, height) = (width.max(1.0), height.max(1.0));
         if self.camera.ortho {
@@ -329,7 +329,7 @@ impl App {
     }
 
     /// The point a drag orbits about, while it does.
-    pub(super) fn pivot_overlay(&self) -> Option<PivotMark> {
+    pub(in crate::app) fn pivot_overlay(&self) -> Option<PivotMark> {
         let at = self.nav.pivot.or(self.nav.marked)?;
         Some(PivotMark { at, camera: self.camera, fixed: self.nav.marked == Some(at) })
     }

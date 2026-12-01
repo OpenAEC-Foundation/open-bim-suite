@@ -3,7 +3,7 @@
 //! are read, every view placed on one is cut in the background, those of the drawing being opened
 //! first; a drawing then shows its views as they come in, and one opened later has them already.
 
-use super::{App, Message};
+use crate::app::{App, Message};
 use crate::document::PlanKind;
 use crate::drawing::{ceiling_at, plan_at, section_at, structural_at, Cut, Ink, Shown};
 use crate::explode::ExplodeIndex;
@@ -13,13 +13,13 @@ use std::sync::Arc;
 
 /// What a view cuts through.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum CutKind {
+pub(in crate::app) enum CutKind {
     Section { from: [f64; 2], to: [f64; 2], depth: f64 },
     Plan { kind: PlanKind, low: f64, high: f64 },
 }
 
 /// All a cut of a view needs, taken from the app so that it can be made on another thread.
-pub(super) struct CutJob {
+pub(in crate::app) struct CutJob {
     pub model: Arc<Model>,
     pub layers: Vec<bool>,
     /// The units (see [`ExplodeIndex`]) the view leaves out, and those it draws in halftone.
@@ -38,7 +38,7 @@ pub(super) struct CutJob {
 
 impl CutJob {
     /// The cut, with its cut faces hatched.
-    pub(super) fn run(self) -> Cut {
+    pub(in crate::app) fn run(self) -> Cut {
         let CutJob { axes, model, layers, units, halftone, index, kind, scale, looks, signs } = self;
         // the pens the view's filters give the lines of elements: the inks, and per unit which
         let (inks, unit_ink) = inks(looks.as_deref(), index.as_deref());
@@ -132,7 +132,7 @@ fn workers() -> usize {
 impl App {
     /// Queues the views of every drawing of the file to be cut ahead, in the order of the
     /// drawings, and starts cutting.
-    pub(super) fn cut_ahead(&mut self) -> Task<Message> {
+    pub(in crate::app) fn cut_ahead(&mut self) -> Task<Message> {
         if !self.background_cuts {
             return Task::none();
         }
@@ -147,7 +147,7 @@ impl App {
 
     /// Puts `views` at the front of the queue (those of the drawing being opened) and goes on
     /// cutting.
-    pub(super) fn cut_first(&mut self, views: Vec<String>) -> Task<Message> {
+    pub(in crate::app) fn cut_first(&mut self, views: Vec<String>) -> Task<Message> {
         for view in views.into_iter().rev() {
             self.cut_queue.retain(|queued| *queued != view);
             if !self.cuts.contains_key(&view) && !self.cutting.contains(&view) {
@@ -158,7 +158,7 @@ impl App {
     }
 
     /// Starts cutting the next views of the queue, as many as there are workers free.
-    pub(super) fn cut_next(&mut self) -> Task<Message> {
+    pub(in crate::app) fn cut_next(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
         while self.cutting.len() < workers() {
             let Some(view) = self.cut_queue.pop_front() else { break };
@@ -185,7 +185,7 @@ impl App {
     }
 
     /// Takes a view cut ahead: kept when nothing changed what views show since it was started.
-    pub(super) fn take_cut(&mut self, epoch: u64, view: String, cut: Option<Arc<Cut>>) -> Task<Message> {
+    pub(in crate::app) fn take_cut(&mut self, epoch: u64, view: String, cut: Option<Arc<Cut>>) -> Task<Message> {
         self.cutting.remove(&view);
         match cut {
             Some(cut) if epoch == self.cut_epoch => {

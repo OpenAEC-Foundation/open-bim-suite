@@ -13,8 +13,8 @@
 //! A view made new takes the usual scale of its kind; given another kind, it takes that one's.
 //! A view placed on a sheet starts at its own scale, and is offered the scales of its kind.
 
-use super::standards::{Setting, StandardView};
-use super::App;
+use crate::app::standards::{Setting, StandardView};
+use crate::app::App;
 use crate::document::{PlanKind, SectionKind};
 use crate::drawing2d::Rules;
 use bim_library::drawing::{DrawingKind, View};
@@ -38,7 +38,7 @@ impl App {
     }
 
     /// The kinds of drawing view `path` can be: those of the standard that are its kind of view.
-    pub(super) fn view_kinds(&self, path: &str) -> Vec<&DrawingKind> {
+    pub(in crate::app) fn view_kinds(&self, path: &str) -> Vec<&DrawingKind> {
         let Some((view, _)) = self.view_sort(path) else { return Vec::new() };
         self.standard.kinds.iter().filter(|kind| kind.view == view).collect()
     }
@@ -46,7 +46,7 @@ impl App {
     /// The kind of drawing view `path` is: the one it was given, while the standard has it and
     /// it is that kind of view; else the one usual for what it is; else the first of the
     /// standard that is its kind of view.
-    pub(super) fn view_kind(&self, path: &str) -> Option<&DrawingKind> {
+    pub(in crate::app) fn view_kind(&self, path: &str) -> Option<&DrawingKind> {
         let (view, usual) = self.view_sort(path)?;
         let fits = |key: &str| self.standard.kind(key).filter(|kind| kind.view == view);
         self.document.view_drawing(path).and_then(fits).or_else(|| fits(usual)).or_else(|| self.standard.kinds.iter().find(|kind| kind.view == view))
@@ -54,23 +54,23 @@ impl App {
 
     /// How view `path` is drawn by itself: by the rules of its kind of drawing at the scale it is
     /// drawn at (that of the first sheet it is on, else its own), or plainly without a kind.
-    pub(super) fn view_rules(&self, path: &str) -> Rules {
+    pub(in crate::app) fn view_rules(&self, path: &str) -> Rules {
         self.view_rules_at(path, crate::drawing2d::drawn_scale(&self.document, path))
     }
 
     /// How view `path` is drawn at `scale` (1 to this), as a sheet places it: a pen that is
     /// narrower at a smaller scale draws it so there.
-    pub(super) fn view_rules_at(&self, path: &str, scale: f64) -> Rules {
+    pub(in crate::app) fn view_rules_at(&self, path: &str, scale: f64) -> Rules {
         self.view_kind(path).map_or_else(Rules::default, |kind| Rules::of(&self.standard, kind, scale))
     }
 
     /// The scales view `path` is offered: those of its kind, the usual one first.
-    pub(super) fn view_scales(&self, path: &str) -> Vec<u32> {
+    pub(in crate::app) fn view_scales(&self, path: &str) -> Vec<u32> {
         self.view_kind(path).map_or(Vec::new(), |kind| kind.scales.clone())
     }
 
     /// A view was just made: it takes the usual scale of its kind.
-    pub(super) fn view_made(&mut self, path: &str) {
+    pub(in crate::app) fn view_made(&mut self, path: &str) {
         if let Some(scale) = self.view_kind(path).and_then(|kind| kind.scales.first().copied()) {
             self.document.set_view_scale(path, f64::from(scale));
         }
@@ -78,7 +78,7 @@ impl App {
 
     /// Gives the view the right pane shows the kind of drawing `key`: it takes that kind's usual
     /// scale. A key the standard lacks, or a kind of another kind of view, is not taken.
-    pub(super) fn set_view_kind(&mut self, key: &str) {
+    pub(in crate::app) fn set_view_kind(&mut self, key: &str) {
         let Some(path) = self.properties_view() else { return };
         if !self.view_kinds(&path).iter().any(|kind| kind.key == key) {
             return;
@@ -92,7 +92,7 @@ impl App {
     }
 
     /// Sets the scale the view the right pane shows is drawn at in its own tab (1 : `scale`).
-    pub(super) fn set_view_scale(&mut self, scale: u32) {
+    pub(in crate::app) fn set_view_scale(&mut self, scale: u32) {
         if let Some(path) = self.properties_view() {
             self.document.set_view_scale(&path, f64::from(scale));
         }
@@ -100,7 +100,7 @@ impl App {
 
     /// Opens the fields of the kind of drawing of the view the right pane shows, under the
     /// view's own, or closes them.
-    pub(super) fn edit_view_kind(&mut self, open: bool) {
+    pub(in crate::app) fn edit_view_kind(&mut self, open: bool) {
         let kind = self.properties_view().and_then(|path| self.view_kind(&path).map(|kind| kind.key.clone()));
         self.standard_view = StandardView { picked: kind.filter(|_| open).map(Setting::Kind), ..StandardView::default() };
     }
@@ -108,10 +108,10 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::layers::tests::{app_with_plan, shows};
-    use super::super::standards::{Field, StandardMessage};
+    use crate::app::layers::tests::{app_with_plan, shows};
+    use crate::app::standards::{Field, StandardMessage};
     use bim_library::drawing::Line;
-    use super::super::Message;
+    use crate::app::Message;
     use super::*;
     use crate::drawing::Cut;
     use crate::drawing2d::{sheet_drawing, view_drawing, Pen};
@@ -234,7 +234,7 @@ mod tests {
         // a style the standard lacks is not taken; the style in use cannot be taken away
         let _ = app.update(Message::Standard(StandardMessage::Set(Field::Line(Line::Cut), "wavy".into())));
         assert!(app.standard_view.refused.is_some() && app.standard.kind("floor-plan").unwrap().lines[&Line::Cut] == "boundary");
-        assert!(super::super::standards::remove(&mut app.standard, &Setting::LineStyle("boundary".into())).is_err());
+        assert!(crate::app::standards::remove(&mut app.standard, &Setting::LineStyle("boundary".into())).is_err());
         // no style: by the kind's pen again, whole
         let _ = app.update(Message::Standard(StandardMessage::Set(Field::Line(Line::Cut), String::new())));
         let d = drawing(&app);

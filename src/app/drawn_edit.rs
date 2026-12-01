@@ -2,8 +2,8 @@
 //! shape loose lines again, and Offset leaves a copy of it a typed distance to the side clicked
 //! (`docs/superpowers/specs/2026-11-18-modeller-draw-tab-design.md`).
 
-use super::marks::MarkPick;
-use super::App;
+use crate::app::marks::MarkPick;
+use crate::app::App;
 use openaec_ui::Language;
 
 /// The Edit tools of two clicks: a first line, then the one it works on (or with).
@@ -143,7 +143,7 @@ pub fn pair_edit(kind: PairKind, a: [[f64; 2]; 2], pa: [f64; 2], b: [[f64; 2]; 2
                 let (bx, by) = (ua[0] + ub[0], ua[1] + ub[1]);
                 let run = bx.hypot(by).max(1e-12);
                 let reach = size / half.sin() - size;
-                super::marks::DrawKind::Arc.shape_lines(&[ta, [x[0] + bx / run * reach, x[1] + by / run * reach], tb])
+                crate::app::marks::DrawKind::Arc.shape_lines(&[ta, [x[0] + bx / run * reach, x[1] + by / run * reach], tb])
             };
             Some(([Some([ka, ta]), Some([kb, tb])], between))
         }
@@ -207,7 +207,7 @@ pub fn offset_lines(lines: &[[[f64; 2]; 2]], distance: f64, towards: [f64; 2]) -
 impl App {
     /// Makes the shape picked on the floor plan shown loose lines again; the line clicked stays
     /// picked. False when no shape is picked.
-    pub(super) fn explode_drawn(&mut self) -> bool {
+    pub(in crate::app) fn explode_drawn(&mut self) -> bool {
         let Some((view, run)) = self.drawn_picked() else { return false };
         self.document.explode_view_shape(&view, run.start)
     }
@@ -218,7 +218,7 @@ impl App {
     }
 
     /// Offset on or off: on only with a line or shape picked on a floor plan.
-    pub(super) fn toggle_offset(&mut self) {
+    pub(in crate::app) fn toggle_offset(&mut self) {
         if self.modeller.offset.take().is_some() || self.drawn_picked().is_none() {
             return;
         }
@@ -231,14 +231,14 @@ impl App {
     }
 
     /// The distance typed for Offset, in metres: millimetres as typed, a comma or a point.
-    pub(super) fn offset_distance(&self) -> Option<f64> {
+    pub(in crate::app) fn offset_distance(&self) -> Option<f64> {
         let typed = self.modeller.offset.as_ref()?.trim().replace(',', ".");
         typed.parse::<f64>().ok().filter(|mm| mm.is_finite() && *mm > 0.0).map(|mm| mm / 1000.0)
     }
 
     /// A click while Offset is on: a copy of the picked line or shape on that side of it, at the
     /// distance typed. The copy is picked, so the next click offsets on from it.
-    pub(super) fn offset_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
+    pub(in crate::app) fn offset_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
         let (z, ..) = self.work_plane();
         let (Some(p), Some(distance), Some((view, run))) = (self.plane_point(x, y, width, height, z), self.offset_distance(), self.drawn_picked()) else { return };
         let kind = self.document.shape_of(&view, run.start).1;
@@ -254,7 +254,7 @@ impl App {
     }
 
     /// A tool of two clicks on or off (the same one again: off). It works on a floor plan.
-    pub(super) fn toggle_pair_edit(&mut self, kind: PairKind) {
+    pub(in crate::app) fn toggle_pair_edit(&mut self, kind: PairKind) {
         let same = self.modeller.pair_edit.as_ref().is_some_and(|e| e.kind == kind);
         self.modeller.pair_edit = None;
         if same || self.shown_view().is_none_or(|v| self.document.plan(v).is_none()) {
@@ -270,7 +270,7 @@ impl App {
     }
 
     /// Esc: the first line clicked goes, else the tool. False when none was on.
-    pub(super) fn escape_pair_edit(&mut self) -> bool {
+    pub(in crate::app) fn escape_pair_edit(&mut self) -> bool {
         match self.modeller.pair_edit.as_mut() {
             Some(e) if e.first.is_some() => e.first = None,
             Some(_) => self.modeller.pair_edit = None,
@@ -281,7 +281,7 @@ impl App {
 
     /// A click while a tool of two clicks is on: the line of the plan under it is its first
     /// line, or its second, and then the tool does its work and waits for a next pair.
-    pub(super) fn pair_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
+    pub(in crate::app) fn pair_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
         let (z, ..) = self.work_plane();
         let (Some(p), Some(aside)) = (self.plane_point(x, y, width, height, z), self.plane_point(x + 8.0, y, width, height, z)) else { return };
         let Some(view) = self.shown_view().filter(|v| self.document.plan(v).is_some()).map(str::to_string) else { return };
@@ -323,13 +323,13 @@ impl App {
     }
 
     /// What a tool of two clicks waits for, in the banner.
-    pub(super) fn pair_hint(&self, l: Language) -> Option<String> {
+    pub(in crate::app) fn pair_hint(&self, l: Language) -> Option<String> {
         let e = self.modeller.pair_edit.as_ref()?;
         Some(format!("{}: {}", e.kind.label(l), e.kind.hint(l, e.first.is_none())))
     }
 
     /// What Offset waits for, in the banner.
-    pub(super) fn offset_hint(&self, l: Language) -> Option<String> {
+    pub(in crate::app) fn offset_hint(&self, l: Language) -> Option<String> {
         self.modeller.offset.as_ref()?;
         Some(format!("{}: {}", l.text("Offset", "Offset"), l.text("Klik aan de kant waar de kopie komt · Esc: stoppen", "Click on the side where the copy goes · Esc: stop")))
     }

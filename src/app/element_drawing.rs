@@ -22,7 +22,7 @@
 //!
 //! The view and the sheet are ordinary ones: they follow the model and can be changed as any.
 
-use super::App;
+use crate::app::App;
 use crate::document::{PlanKind, SectionKind, ShapeKind, NOTE_HEIGHT};
 use bim_core::element::PlanarForm;
 use bim_core::{Element, PlanarDef, Shape};
@@ -39,7 +39,7 @@ const STEP: f64 = 0.008;
 
 /// What an element drawing shows: where it looks from, and the element's extent in its drawing.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Frame {
+pub(in crate::app) struct Frame {
     /// An elevation along `from` → `to` looking `depth` deep to its left; `None`: a plan.
     pub side: Option<([f64; 2], [f64; 2], f64)>,
     /// The element in the drawing: lower left and upper right (an elevation's u, v; a plan's x, y).
@@ -64,7 +64,7 @@ fn side(a: DVec2, b: DVec2, half: f64, low: f64, high: f64) -> (Option<([f64; 2]
 
 /// The frame of the drawing of `shape` (project coordinates); `None` for what has no drawing of
 /// its own (an object, a join, a system that lies).
-pub(super) fn frame(shape: &Shape) -> Option<Frame> {
+pub(in crate::app) fn frame(shape: &Shape) -> Option<Frame> {
     match shape {
         Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, height }, openings, .. }) => {
             let (t, length) = (p.total_thickness(), (*end - *start).length());
@@ -112,7 +112,7 @@ pub(super) fn frame(shape: &Shape) -> Option<Frame> {
 }
 
 /// The largest scale at which an element of `size` (metres) fits the room a sheet has for it.
-pub(super) fn scale_for(size: DVec2) -> f64 {
+pub(in crate::app) fn scale_for(size: DVec2) -> f64 {
     SCALES.into_iter().find(|s| size.x / s <= ROOM[0] && size.y / s <= ROOM[1]).unwrap_or(SCALES[SCALES.len() - 1])
 }
 
@@ -121,7 +121,7 @@ type Line = [[f64; 2]; 2];
 
 /// What the drawing of a reinforced member adds to its elevation.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub(super) struct BarDrawing {
+pub(in crate::app) struct BarDrawing {
     /// Its bars and its stirrups in the elevation, each a line.
     pub lines: Vec<Line>,
     /// Its section beside the elevation: its outline, its stirrup, and a circle per bar.
@@ -141,7 +141,7 @@ fn rectangle(lo: DVec2, hi: DVec2) -> Vec<Line> {
 /// The reinforcement of `e` in its drawing at 1 : `scale`: the bars and stirrups of a level
 /// beam or a standing column with a rectangular section, drawn in the elevation `frame`, and
 /// its section `gap` to the right of it. `None` for what has none, or lies sloping.
-pub(super) fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f64, mark: usize) -> Option<BarDrawing> {
+pub(in crate::app) fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f64, mark: usize) -> Option<BarDrawing> {
     const SEGMENTS: usize = 24;
     let (Some(r), Shape::Linear(l)) = (&e.reinforcement, shape) else { return None };
     let profile = l.profile.profile().ok()?;
@@ -232,7 +232,7 @@ pub(super) fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64,
 /// the line, named a hairpin or extra bars on top or below ("(5) hrsp Ø8-150"). `words`: the
 /// bottom net, the top net, hairpins, extra bars, below and on top. A wall has `openings`.
 /// `None` for what has no nets, or none that can be made.
-pub(super) fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openings: &[bim_core::element::Opening], mark: usize, words: [&str; 6]) -> Option<BarDrawing> {
+pub(in crate::app) fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openings: &[bim_core::element::Opening], mark: usize, words: [&str; 6]) -> Option<BarDrawing> {
     use bim_core::reinforcement::{Extra, NetBar};
     const SEGMENTS: usize = 12;
     // on paper (metres): a dash and the gap after it, half a tick, the dot
@@ -301,7 +301,7 @@ pub(super) fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64,
 impl App {
     /// The lines of the text block of `e`'s drawing.
     fn element_text(&self, e: &Element, shape: &Shape, frame: &Frame, l: Language) -> Vec<String> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let kind = match shape {
             Shape::Planar(p) => p.build_up.as_ref().map(|b| self.library.name(&b.id, lang).unwrap_or_else(|| b.id.clone())),
             Shape::System(s) => s.system_type.as_ref().map(|t| self.library.system_name(&t.id, lang).unwrap_or_else(|| t.id.clone())),
@@ -318,11 +318,11 @@ impl App {
         if frame.volume > 0.0 {
             lines.push(format!("{}: {:.3} m³", l.text("Volume", "Volume"), frame.volume));
         }
-        if let Some(Ok(bars)) = super::element_props::bars_of(&self.modeller.model, e) {
+        if let Some(Ok(bars)) = crate::app::element_props::bars_of(&self.modeller.model, e) {
             let weight: f64 = bars.iter().map(|b| b.weight()).sum();
             let what = match (&e.reinforcement, &e.nets) {
-                (Some(r), _) => super::element_props::bars_text(r),
-                (_, Some(n)) => super::element_props::nets_text(n, l.text("onder", "bottom"), l.text("boven", "top")),
+                (Some(r), _) => crate::app::element_props::bars_text(r),
+                (_, Some(n)) => crate::app::element_props::nets_text(n, l.text("onder", "bottom"), l.text("boven", "top")),
                 _ => String::new(),
             };
             lines.push(format!("{}: {what}", l.text("Wapening", "Reinforcement")));
@@ -345,7 +345,7 @@ impl App {
 
     /// Makes the element drawing of the one element selected and shows its sheet: a view of the
     /// element alone with its dimensions and its text block, on a sheet named after it.
-    pub(super) fn element_drawing(&mut self, l: Language) {
+    pub(in crate::app) fn element_drawing(&mut self, l: Language) {
         let Some(e) = self.defined().cloned() else { return };
         let shape = e.shape_in_project(&self.modeller.model.grid);
         let Some(frame) = frame(&shape) else { return };

@@ -8,7 +8,7 @@
 //! origin on the way in and out.
 
 pub mod packages;
-use super::{App, Message};
+use crate::app::{App, Message};
 use crate::collab::clash::{self, Kind, Solid};
 use crate::collab::rules::{ClashKind, ClashRule, RuleSet, Selector};
 use crate::model::Model;
@@ -259,7 +259,7 @@ pub struct ClashRow {
 }
 
 /// What a group of clashes is called: the element most of them have.
-pub(super) fn group_title(rows: &[&ClashRow]) -> String {
+pub(in crate::app) fn group_title(rows: &[&ClashRow]) -> String {
     let mut count: Vec<(&str, usize)> = Vec::new();
     for r in rows {
         for name in [r.a_name.as_str(), r.b_name.as_str()] {
@@ -391,13 +391,13 @@ pub struct State {
     pub show_tests: bool,
     pub open_group: Option<usize>,
     /// Colours, sets and takeoffs.
-    pub inform: super::inform::State,
+    pub inform: crate::app::inform::State,
     /// The views made of rules, of the Colours tab.
-    pub views: super::rule_views::State,
+    pub views: crate::app::rule_views::State,
     /// The classifications by rules, of the Classification tab.
-    pub classify: super::classify::State,
+    pub classify: crate::app::classify::State,
     /// A point cloud against the model.
-    pub cloud: super::cloud::State,
+    pub cloud: crate::app::cloud::State,
     /// The PDF report being made.
     pub report_job: Option<ReportJob>,
     /// A model changed and the rule set asks for the clash tests to run again.
@@ -609,7 +609,7 @@ impl State {
         self.rule_sets.get(self.rule_set)
     }
 
-    pub(super) fn rules_mut(&mut self) -> Option<&mut RuleSet> {
+    pub(in crate::app) fn rules_mut(&mut self) -> Option<&mut RuleSet> {
         self.rule_sets.get_mut(self.rule_set)
     }
 
@@ -800,7 +800,7 @@ enum Shot {
 /// was, to come back to.
 pub struct ReportJob {
     path: PathBuf,
-    scope: super::reports::Scope,
+    scope: crate::app::reports::Scope,
     todo: Vec<Shot>,
     pictures: HashMap<usize, crate::export::report::Jpeg>,
     issue_pictures: HashMap<usize, crate::export::report::Jpeg>,
@@ -912,11 +912,11 @@ pub enum Event {
     /// A picture of the view for the report being made.
     ReportShot(Arc<iced::window::Screenshot>),
     /// Colours, sets and takeoffs.
-    Inform(super::inform::Event),
-    Views(super::rule_views::Event),
-    Classes(super::classify::Event),
+    Inform(crate::app::inform::Event),
+    Views(crate::app::rule_views::Event),
+    Classes(crate::app::classify::Event),
     /// A point cloud against the model.
-    Cloud(super::cloud::Event),
+    Cloud(crate::app::cloud::Event),
     IssueFromClash(usize),
     IssuesFromClashes,
     GroupBy(GroupChoice),
@@ -986,7 +986,7 @@ pub enum Event {
 
 /// Asks for a file to open (or, with `save`, where to save one) in a dialog that belongs to the
 /// window, so it opens in front of it, and then the message `then` makes of the answer.
-pub(super) fn ask_file(
+pub(in crate::app) fn ask_file(
     make: impl Fn() -> rfd::AsyncFileDialog + Send + Sync + Clone + 'static,
     save: bool,
     then: impl Fn(Option<PathBuf>) -> Message + Send + Sync + Clone + 'static,
@@ -1027,7 +1027,7 @@ fn job(work: impl FnOnce() -> Event + Send + 'static) -> Task<Message> {
 }
 
 /// The value of a text field of an element's flat JSON properties.
-pub(super) fn field<'a>(props: &'a str, key: &str) -> Option<&'a str> {
+pub(in crate::app) fn field<'a>(props: &'a str, key: &str) -> Option<&'a str> {
     let start = props.find(&format!("\"{key}\":\""))? + key.len() + 4;
     let rest = &props[start..];
     let mut end = 0;
@@ -1454,7 +1454,7 @@ impl App {
         index
     }
 
-    pub(super) fn collab_guid_of(&self, id: u64) -> Option<String> {
+    pub(in crate::app) fn collab_guid_of(&self, id: u64) -> Option<String> {
         self.model.as_ref()?.props.get(&id).and_then(|p| field(p, "GlobalId")).map(str::to_string)
     }
 
@@ -1464,7 +1464,7 @@ impl App {
         self.model.as_ref().and_then(|m| m.origins.first().copied()).map_or(world, |o| o.display(world)).as_vec3()
     }
 
-    pub(super) fn collab_to_world(&self, display: Vec3) -> [f64; 3] {
+    pub(in crate::app) fn collab_to_world(&self, display: Vec3) -> [f64; 3] {
         let display = display.as_dvec3();
         self.model.as_ref().and_then(|m| m.origins.first().copied()).map_or(display, |o| o.world(display)).to_array()
     }
@@ -1566,7 +1566,7 @@ impl App {
 
     /// Goes to elements a list names: selects them, alone when the panel isolates, and frames
     /// them.
-    pub(super) fn collab_go_to(&mut self, ids: impl IntoIterator<Item = u64>) {
+    pub(in crate::app) fn collab_go_to(&mut self, ids: impl IntoIterator<Item = u64>) {
         if self.collab.isolate {
             self.show_all_elements();
         }
@@ -1579,7 +1579,7 @@ impl App {
 
     /// The lines the 3D view draws for the clash picked: the boxes of its two elements, the
     /// first red and the second blue, and a cross where they clash.
-    pub(super) fn collab_marks(&self) -> Vec<crate::views3d::Colored> {
+    pub(in crate::app) fn collab_marks(&self) -> Vec<crate::views3d::Colored> {
         const FIRST: [u8; 4] = [214, 40, 40, 255];
         const SECOND: [u8; 4] = [30, 100, 220, 255];
         const AT: [u8; 4] = [255, 140, 0, 255];
@@ -1743,7 +1743,7 @@ impl App {
     }
 
     /// A viewpoint that looks at a place from where the camera looks now, with elements selected.
-    pub(super) fn collab_viewpoint_at(&self, at: Vec3, reach: f32, ids: &[u64]) -> Viewpoint {
+    pub(in crate::app) fn collab_viewpoint_at(&self, at: Vec3, reach: f32, ids: &[u64]) -> Viewpoint {
         let mut view = Viewpoint::new();
         let f = (self.camera.target - self.camera.eye()).try_normalize().unwrap_or(Vec3::new(-0.5, 0.6, -0.6).normalize());
         let up = (Vec3::Z - f * Vec3::Z.dot(f)).try_normalize().unwrap_or(Vec3::Y);
@@ -1759,7 +1759,7 @@ impl App {
         self.collab.issues.topics.iter_mut().find(|t| t.guid == guid)
     }
 
-    pub(super) fn collab_note(&mut self, tone: Tone, message: impl Into<String>) {
+    pub(in crate::app) fn collab_note(&mut self, tone: Tone, message: impl Into<String>) {
         self.collab.notice = Some((tone, message.into()));
     }
 
@@ -1917,7 +1917,7 @@ impl App {
 
     /// Brings the issues and the decisions on clashes here and in the shared folder to the
     /// same; `say` tells what it did also when that is nothing.
-    pub(super) fn collab_sync(&mut self, say: bool) {
+    pub(in crate::app) fn collab_sync(&mut self, say: bool) {
         let Some(folder) = self.collab.share_folder.clone() else { return };
         let l = self.collab.language;
         let removed = std::mem::take(&mut self.collab.share_removed);
@@ -2011,21 +2011,21 @@ impl App {
         if rgb.len() != (cw * ch * 3) as usize {
             return None;
         }
-        super::reports::jpeg(cw, ch, rgb, 1600)
+        crate::app::reports::jpeg(cw, ch, rgb, 1600)
     }
 
     /// Begins a PDF report: with the checks and clashes, the pictures are taken first (the view
     /// as it is for the cover, then each group of clashes shown); the issues alone have theirs.
-    fn report_begin(&mut self, path: PathBuf, scope: super::reports::Scope) -> Task<Message> {
+    fn report_begin(&mut self, path: PathBuf, scope: crate::app::reports::Scope) -> Task<Message> {
         let mut todo: Vec<Shot> = Vec::new();
         if self.model.is_some() {
-            if scope == super::reports::Scope::All {
+            if scope == crate::app::reports::Scope::All {
                 todo.push(Shot::Cover);
                 todo.extend(self.report_pictured().into_iter().map(Shot::Group));
             }
             // the issues without a picture of their own: one from their viewpoint
             let bare = self.collab.issues.topics.iter().enumerate().filter(|(_, t)| t.viewpoints.first().is_some_and(|v| v.snapshot.is_none())).map(|(k, _)| Shot::Issue(k));
-            todo.extend(bare.take(super::reports::PICTURED));
+            todo.extend(bare.take(crate::app::reports::PICTURED));
         }
         self.collab.report_job = Some(ReportJob {
             path,
@@ -2096,7 +2096,7 @@ impl App {
 
     /// Where a clash is to be looked at: around where it clashes, as far as the smaller of its
     /// two elements reaches (the window, not the wall it stands in), at least a metre across.
-    pub(super) fn collab_clash_focus(&self, row: &ClashRow) -> Option<crate::model::Bounds> {
+    pub(in crate::app) fn collab_clash_focus(&self, row: &ClashRow) -> Option<crate::model::Bounds> {
         let model = self.model.as_ref()?;
         let (a, b) = (model.element_bounds(row.a), model.element_bounds(row.b));
         let small = match (a, b) {
@@ -2123,14 +2123,14 @@ impl App {
     /// (the depth of a window or a door, the thickness of a wall), on the side the camera is
     /// on; the camera turned to look at the cut face, a little from the side and from above.
     /// The turn is the camera's yaw and pitch (radians).
-    pub(super) fn collab_clash_cut(&self, row: &ClashRow) -> Option<(crate::section::SectionBox, f32, f32)> {
+    pub(in crate::app) fn collab_clash_cut(&self, row: &ClashRow) -> Option<(crate::section::SectionBox, f32, f32)> {
         let model = self.model.as_ref()?;
         let focus = self.collab_clash_focus(row)?;
         let matrix = self.model_matrix();
-        let mut cut = crate::section::SectionBox::around(&super::transform_bounds(&focus, &matrix));
+        let mut cut = crate::section::SectionBox::around(&crate::app::transform_bounds(&focus, &matrix));
         let at = matrix.transform_point3(Vec3::from_array(row.at));
         let small = [row.a, row.b].iter().filter_map(|&id| model.element_bounds(id)).min_by(|x, y| x.radius().total_cmp(&y.radius()))?;
-        let small = super::transform_bounds(&small, &matrix);
+        let small = crate::app::transform_bounds(&small, &matrix);
         let size = Vec3::from_array(small.max) - Vec3::from_array(small.min);
         let k = if size.z < size.x.min(size.y) { 2 } else if size.x <= size.y { 0 } else { 1 };
         // the side the camera is on: towards it the box is cut away
@@ -2306,7 +2306,7 @@ impl App {
         self.collab.clash_shown = Some((rows.iter().map(|c| c.a).collect(), rows.iter().map(|c| c.b).collect()));
         self.update_units();
         let mut to = self.camera;
-        to.fit(&super::transform_bounds(&bounds, &self.model_matrix()), self.aspect());
+        to.fit(&crate::app::transform_bounds(&bounds, &self.model_matrix()), self.aspect());
         self.camera = to;
         self.anim = None;
     }
@@ -2435,7 +2435,7 @@ impl App {
         }
     }
 
-    pub(super) fn collab_update(&mut self, event: Event) -> Task<Message> {
+    pub(in crate::app) fn collab_update(&mut self, event: Event) -> Task<Message> {
         if let Event::Package(action) = event {
             return self.package_action(action);
         }
@@ -2991,8 +2991,8 @@ impl App {
             Event::ExportTo(kind, Some(path)) => {
                 let body: Vec<u8> = match kind {
                     // the pictures are taken first, one frame each; the file is written then
-                    Report::Pdf => return self.report_begin(path, super::reports::Scope::All),
-                    Report::IssuesPdf => return self.report_begin(path, super::reports::Scope::Issues),
+                    Report::Pdf => return self.report_begin(path, crate::app::reports::Scope::All),
+                    Report::IssuesPdf => return self.report_begin(path, crate::app::reports::Scope::Issues),
                     Report::Xlsx => match crate::export::xlsx::workbook(&self.report_sheets(l).iter().collect::<Vec<_>>()) {
                         Ok(bytes) => bytes,
                         Err(e) => {
@@ -3228,7 +3228,7 @@ impl App {
                         more => self.collab_group_topic(more, l),
                     };
                     // a picture for each, as many as a report pictures
-                    if shots.len() < super::reports::PICTURED {
+                    if shots.len() < crate::app::reports::PICTURED {
                         shots.push((topic.guid.clone(), rows.iter().map(|&r| r.clone()).collect()));
                     }
                     topics.push(topic);
@@ -4426,7 +4426,7 @@ impl App {
             // a test that weighs more or less than most says so
             let what = match clash.severity {
                 crate::collab::rules::Severity::Moderate => what,
-                severity => format!("{} · {what}", super::classify::severity_word(severity, l)),
+                severity => format!("{} · {what}", crate::app::classify::severity_word(severity, l)),
             };
             match clash.decision {
                 Decision::Accepted => (l.text("akkoord", "accepted").to_string(), Tone::Success),
@@ -4636,7 +4636,7 @@ impl App {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Side {
     label: String,
-    pub(super) selector: Selector,
+    pub(in crate::app) selector: Selector,
 }
 
 impl std::fmt::Display for Side {
@@ -5473,7 +5473,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_model_colours_by_a_property_keeps_sets_and_makes_a_takeoff() {
-        use super::super::inform::{Event as I, CLASS};
+        use crate::app::inform::{Event as I, CLASS};
         let mut app = App::default();
         app.set_model(Arc::new(two_blocks()));
         let _ = app.collab_update(Event::Tab(Tab::Colours));
@@ -5517,7 +5517,7 @@ pub(crate) mod tests {
         let models = vec![("house.ifc".to_string(), 0..1)];
         app.collab.clashes = run_clashes(&model, &models, &[ClashRule { name: "all".into(), ..ClashRule::default() }], &AtomicBool::new(false));
         group_clashes(&mut app.collab.clashes, Grouping::Element);
-        use super::super::reports::Scope;
+        use crate::app::reports::Scope;
         use crate::export::report::{Block, Jpeg};
         // the group pictured: a picture of it, and its clash in a table under it
         assert_eq!(app.report_pictured(), [0]);

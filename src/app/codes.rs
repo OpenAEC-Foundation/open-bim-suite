@@ -10,8 +10,8 @@
 //! A type has the code of its group by rule; its editor shows that code and lets another of the
 //! library's codes stand in its place.
 
-use super::libraries::{Category, Editor};
-use super::{App, Message, FONT_BOLD};
+use crate::app::libraries::{Category, Editor};
+use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::nlsfb::{self, Code};
 use bim_library::{Lang, Library, LibraryError};
@@ -117,7 +117,7 @@ fn field<'a>(p: Palette, label: String, control: Element<'a, CodeMessage>) -> El
 }
 
 impl App {
-    pub(super) fn code_update(&mut self, message: CodeMessage) -> Task<Message> {
+    pub(in crate::app) fn code_update(&mut self, message: CodeMessage) -> Task<Message> {
         let picked = self.code_view.picked.clone();
         match message {
             CodeMessage::Pick(code) => {
@@ -159,7 +159,7 @@ impl App {
 
     /// The right pane of the Project page: the editor of the picked code.
     pub fn code_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let view = &self.code_view;
         let library = &self.library;
         let Some(code) = view.picked.as_deref().and_then(|code| library.code(code)) else {
@@ -171,7 +171,7 @@ impl App {
         let mut fields: Column<'_, CodeMessage> = Column::new().spacing(4);
         fields = fields.push(field(p, code_name.to_string(), a11y::named(text_input("21.22", &typed).on_input(CodeMessage::Typed).on_submit(CodeMessage::Done).size(12).padding([2, 6]), Aria::TextField, code_name)));
         for of in Lang::ALL {
-            let name = super::materials::lang_name(of);
+            let name = crate::app::materials::lang_name(of);
             fields = fields.push(field(p, name.to_string(), a11y::named(text_input("", code.names.get(of)).on_input(move |typed| CodeMessage::Named(of, typed)).size(12).padding([2, 6]), Aria::TextField, name)));
         }
         let types = type_names(library, &code.code, lang);
@@ -203,7 +203,7 @@ impl App {
 
 /// A code to pick for a type: the rule's (`code` none), or one of the library's.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct CodeChoice {
+pub(in crate::app) struct CodeChoice {
     pub code: Option<String>,
     label: String,
 }
@@ -215,7 +215,7 @@ impl std::fmt::Display for CodeChoice {
 }
 
 /// A code with what it is called: "21 · buitenwanden".
-pub(super) fn named(library: &Library, code: &str, lang: Lang) -> String {
+pub(in crate::app) fn named(library: &Library, code: &str, lang: Lang) -> String {
     match library.code_name(code, lang) {
         Some(name) => format!("{code} · {name}"),
         None => code.to_string(),
@@ -224,8 +224,8 @@ pub(super) fn named(library: &Library, code: &str, lang: Lang) -> String {
 
 /// The codes a type can have: the rule's first, then every code of the library, and the type's
 /// own when the library does not have it (a type of a file).
-pub(super) fn choices(l: Language, library: &Library, rule: &str, own: Option<&str>) -> Vec<CodeChoice> {
-    let lang = super::library::lang(l);
+pub(in crate::app) fn choices(l: Language, library: &Library, rule: &str, own: Option<&str>) -> Vec<CodeChoice> {
+    let lang = crate::app::library::lang(l);
     let by_rule = CodeChoice { code: None, label: format!("{} ({})", named(library, rule, lang), l.text("volgens regel", "by rule")) };
     let of_library = library.codes.iter().map(|c| CodeChoice { code: Some(c.code.clone()), label: named(library, &c.code, lang) });
     let stray = own.filter(|own| library.code(own).is_none()).map(|own| CodeChoice { code: Some(own.to_string()), label: named(library, own, lang) });
@@ -233,7 +233,7 @@ pub(super) fn choices(l: Language, library: &Library, rule: &str, own: Option<&s
 }
 
 /// The line of a type's editor that picks its code.
-pub(super) fn picker<'a, M: Clone + 'a>(p: Palette, l: Language, library: &Library, rule: &str, own: Option<&str>, on: impl Fn(Option<String>) -> M + 'a) -> Element<'a, M> {
+pub(in crate::app) fn picker<'a, M: Clone + 'a>(p: Palette, l: Language, library: &Library, rule: &str, own: Option<&str>, on: impl Fn(Option<String>) -> M + 'a) -> Element<'a, M> {
     let choices = choices(l, library, rule, own);
     let now = choices.iter().find(|c| c.code.as_deref() == own).cloned();
     let pick = pick_list(choices, now, move |c: CodeChoice| on(c.code)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
@@ -275,8 +275,8 @@ mod tests {
         assert_eq!(app.library.code_name("22.1", Lang::Nl).as_deref(), Some("binnenwanden, niet constructief"));
         // two partitions take it: one code, many types
         for id in ["wall.metal-stud-75", "wall.sand-lime-100"] {
-            let _ = app.buildup_update(super::super::buildups::BuildUpMessage::Pick(id.into()));
-            let _ = app.buildup_update(super::super::buildups::BuildUpMessage::Coded(Some("22.1".into())));
+            let _ = app.buildup_update(crate::app::buildups::BuildUpMessage::Pick(id.into()));
+            let _ = app.buildup_update(crate::app::buildups::BuildUpMessage::Coded(Some("22.1".into())));
         }
         assert_eq!(app.library.coded("22.1", false), ["wall.sand-lime-100", "wall.metal-stud-75"].iter().rev().copied().collect::<Vec<_>>());
         assert_eq!(type_names(&app.library, "22.1", Lang::En).len(), 2);
@@ -293,8 +293,8 @@ mod tests {
         let _ = app.code_update(CodeMessage::Remove);
         assert!(app.library.code("22.11").is_some() && app.code_view.in_use == Some(2));
         for id in ["wall.metal-stud-75", "wall.sand-lime-100"] {
-            let _ = app.buildup_update(super::super::buildups::BuildUpMessage::Pick(id.into()));
-            let _ = app.buildup_update(super::super::buildups::BuildUpMessage::Coded(None));
+            let _ = app.buildup_update(crate::app::buildups::BuildUpMessage::Pick(id.into()));
+            let _ = app.buildup_update(crate::app::buildups::BuildUpMessage::Coded(None));
         }
         let _ = app.code_update(CodeMessage::Pick("22.11".into()));
         let _ = app.code_update(CodeMessage::Remove);

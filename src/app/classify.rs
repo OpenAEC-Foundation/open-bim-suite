@@ -4,10 +4,10 @@
 //! into the files: an element's class is a property the Validator reads
 //! (`@classification:<name>`), so colouring, takeoffs, sets and views by rules all take it.
 
-use super::collab::{ask_file, Side};
-use super::inform::Key;
-use super::rule_views::Pick;
-use super::{App, Message};
+use crate::app::collab::{ask_file, Side};
+use crate::app::inform::Key;
+use crate::app::rule_views::Pick;
+use crate::app::{App, Message};
 use crate::collab::rules::{fits, ClashRule, ClassDef, ClassPair, ClassRule, Classification, Condition, RuleSet, Selector, Severity};
 use crate::selection::Pickable;
 use iced::widget::{button, column, container, row, Space};
@@ -133,7 +133,7 @@ impl App {
     /// condition on its properties (a classification's own class is not one of them).
     fn class_rule_takes(&self, model: &crate::model::Model, id: u64, layer: usize, rule: &ClassRule) -> bool {
         let value = |key: &str| self.inform_value(model, id, layer, key).unwrap_or_default();
-        rule.take.takes_element(id, &value(super::inform::MODEL), &model.layers[layer].name, &value(super::inform::CLASS))
+        rule.take.takes_element(id, &value(crate::app::inform::MODEL), &model.layers[layer].name, &value(crate::app::inform::CLASS))
             && rule.conditions.iter().all(|c| c.property.is_empty() || (!c.property.starts_with(CLASSIFICATION) && fits(&c.value, &value(&c.property))))
     }
 
@@ -271,7 +271,7 @@ impl App {
         Ok(k)
     }
 
-    pub(super) fn classify_handle(&mut self, event: Event) -> Task<Message> {
+    pub(in crate::app) fn classify_handle(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
         let changes = !matches!(
             event,
@@ -316,7 +316,7 @@ impl App {
             Event::Open(c) => self.collab.classify.open = c,
             Event::AddClass => {
                 if let Some(cl) = self.classification_mut() {
-                    let colour = super::inform::colour(cl.classes.len());
+                    let colour = crate::app::inform::colour(cl.classes.len());
                     cl.classes.push(ClassDef { code: (cl.classes.len() + 1).to_string(), colour: Some(colour), rules: vec![ClassRule::default()], ..ClassDef::default() });
                     let k = cl.classes.len() - 1;
                     self.collab.classify.open = Some(k);
@@ -408,7 +408,7 @@ impl App {
                 }
             }
             Event::Import => {
-                return ask_file(|| rfd::AsyncFileDialog::new().add_filter("JSON", &["json"]), false, |path| Message::Collab(super::collab::Event::Classes(Event::Imported(path))));
+                return ask_file(|| rfd::AsyncFileDialog::new().add_filter("JSON", &["json"]), false, |path| Message::Collab(crate::app::collab::Event::Classes(Event::Imported(path))));
             }
             Event::Imported(None) | Event::Exported(None) => {}
             Event::Imported(Some(path)) => match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|text| Classification::read(&text)) {
@@ -423,7 +423,7 @@ impl App {
             },
             Event::Export => {
                 let name = self.collab.rules().and_then(|r| r.classifications.get(self.collab.classify.picked)).map(|c| format!("{}.json", c.name)).unwrap_or_else(|| "classification.json".into());
-                return ask_file(move || rfd::AsyncFileDialog::new().add_filter("JSON", &["json"]).set_file_name(name.clone()), true, |path| Message::Collab(super::collab::Event::Classes(Event::Exported(path))));
+                return ask_file(move || rfd::AsyncFileDialog::new().add_filter("JSON", &["json"]).set_file_name(name.clone()), true, |path| Message::Collab(crate::app::collab::Event::Classes(Event::Exported(path))));
             }
             Event::AddPair => {
                 let Some(name) = self.collab.rules().and_then(|r| r.classifications.get(self.collab.classify.picked)).map(|c| c.name.clone()) else { return Task::none() };
@@ -528,7 +528,7 @@ impl App {
                 let model = self.model.clone().ok_or("open a model first")?;
                 let classification = self.classification(&name).cloned().ok_or("no classification")?;
                 let sorted = self.sorted_by(&name).unwrap_or_default();
-                let file = |id: u64, layer: usize| self.inform_value(&model, id, layer, super::inform::MODEL).unwrap_or_default();
+                let file = |id: u64, layer: usize| self.inform_value(&model, id, layer, crate::app::inform::MODEL).unwrap_or_default();
                 let mut per_class: Vec<HashMap<String, usize>> = vec![HashMap::new(); classification.classes.len()];
                 let mut unclassified = Vec::new();
                 for (id, layer) in App::inform_elements(&model) {
@@ -537,12 +537,12 @@ impl App {
                         None => unclassified.push((id, layer)),
                     }
                 }
-                let field = |id: u64, key: &str| model.props.get(&id).and_then(|p| super::collab::field(p, key)).unwrap_or_default().to_string();
+                let field = |id: u64, key: &str| model.props.get(&id).and_then(|p| crate::app::collab::field(p, key)).unwrap_or_default().to_string();
                 Ok(json!({
                     "classification": name,
                     "classes": classification.classes.iter().zip(&per_class).map(|(c, models)| json!({ "code": c.code, "name": c.name, "elements": models.values().sum::<usize>(), "per_model": models })).collect::<Vec<_>>(),
                     "unclassified": unclassified.len(),
-                    "unclassified_first": unclassified.iter().take(100).map(|&(id, layer)| json!({ "id": id, "class": self.inform_value(&model, id, layer, super::inform::CLASS), "name": field(id, "Name"), "global_id": field(id, "GlobalId"), "model": file(id, layer) })).collect::<Vec<_>>(),
+                    "unclassified_first": unclassified.iter().take(100).map(|&(id, layer)| json!({ "id": id, "class": self.inform_value(&model, id, layer, crate::app::inform::CLASS), "name": field(id, "Name"), "global_id": field(id, "GlobalId"), "model": file(id, layer) })).collect::<Vec<_>>(),
                 }))
             }
             "matrix" => Ok(json!({ "pairs": self.collab.rules().map(|r| r.class_matrix.iter().enumerate().map(|(k, p)| json!({ "index": k, "pair": p })).collect::<Vec<_>>()) })),
@@ -572,10 +572,10 @@ impl App {
     /// The Classification tab: the classifications of the rule set, the classes of the one
     /// picked with how many elements each takes, a class opened with its rules and conditions,
     /// and what no class takes.
-    pub(super) fn classify_panel<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
+    pub(in crate::app) fn classify_panel<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
         let state = &self.collab.classify;
         let p = self.theme.palette();
-        let go = |e: Event| Message::Collab(super::collab::Event::Classes(e));
+        let go = |e: Event| Message::Collab(crate::app::collab::Event::Classes(e));
         let all = self.collab.rules().map(|r| r.classifications.as_slice()).unwrap_or(&[]);
         let mut out = column![w::heading(look, l.text("Classificatie op regels", "Classification by rules"), 13.0)].spacing(4);
         let tools = row![
@@ -628,10 +628,10 @@ impl App {
             out = out.push(w::secondary(look, said));
         }
         out = out.push(w::divider(look));
-        let colour_list = super::rule_views::colour_choices(l);
+        let colour_list = crate::app::rule_views::colour_choices(l);
         for (c, class) in classification.classes.iter().enumerate() {
             let open = state.open == Some(c);
-            let [r, g, b] = class.colour.unwrap_or(super::inform::colour(c));
+            let [r, g, b] = class.colour.unwrap_or(crate::app::inform::colour(c));
             let swatch = container(Space::new().width(14).height(14)).style(move |_| container::Style {
                 background: Some(iced::Background::Color(iced::Color::from_rgb8(r, g, b))),
                 border: iced::Border { color: p.border, width: 1.0, radius: 2.0.into() },
@@ -731,7 +731,7 @@ impl App {
     /// The matrix of classes of the classification shown: its pairs, each two codes (`5*`),
     /// how far they may cross, how much a clash weighs, whether it is agreed to at once.
     fn class_matrix_panel<'a>(&'a self, look: Look, l: Language, name: &str) -> Element<'a, Message> {
-        let go = |e: Event| Message::Collab(super::collab::Event::Classes(e));
+        let go = |e: Event| Message::Collab(crate::app::collab::Event::Classes(e));
         let lists = pair_lists(l);
         let mut out = column![w::divider(look), w::heading(look, l.text("Clashmatrix per klasse", "Clash matrix by class"), 13.0)].spacing(4);
         let pairs = self.collab.rules().map(|r| r.class_matrix.as_slice()).unwrap_or(&[]);

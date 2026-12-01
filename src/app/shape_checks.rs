@@ -1,12 +1,12 @@
 //! The checks on the models as they are drawn, for every open model whatever its format: those
-//! of the rooms ([`super::room_checks`]) and those of the elements' places: an element that
+//! of the rooms ([`crate::app::room_checks`]) and those of the elements' places: an element that
 //! touches no other hangs loose, and an element far from all the rest was put in the wrong place.
 //!
 //! The checks that read an IFC file itself give a report per IFC model; a model of another
 //! format (a coordination file, a native file) gets a report here, with these checks alone.
 
-use super::collab::{field, Checked};
-use super::App;
+use crate::app::collab::{field, Checked};
+use crate::app::App;
 use crate::collab::rules::RuleSet;
 use crate::model::Model;
 use bim_validator_core::{Finding, RuleSource, Severity, SpecificationResult, ValidationReport, ValidationStatus as S};
@@ -112,7 +112,7 @@ impl App {
     /// Adds the checks on the drawn models to `checked`: a report for each open model that has
     /// none, the checks of the rooms when the rule set asks them, and those of the elements'
     /// places with the model checks. Returns the walks of the rooms to their way out.
-    pub(super) fn shape_checks(&self, checked: &mut Vec<Checked>, rules: &RuleSet) -> std::collections::HashMap<u64, Vec<[f32; 3]>> {
+    pub(in crate::app) fn shape_checks(&self, checked: &mut Vec<Checked>, rules: &RuleSet) -> std::collections::HashMap<u64, Vec<[f32; 3]>> {
         let Some(model) = self.model.clone() else { return Default::default() };
         if !rules.rooms.on && !rules.model_checks {
             return Default::default();

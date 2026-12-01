@@ -3,7 +3,7 @@
 //! file, in groups ([`Group`]); the right pane shows those of the element picked in the drawing,
 //! as it shows a model element's.
 
-use super::{prop_row, App, Message};
+use crate::app::{prop_row, App, Message};
 use crate::theme::Palette;
 use iced::widget::{column, container, text};
 use iced::{Element, Padding};
@@ -54,7 +54,7 @@ pub type Drawn = HashMap<u64, Vec<Arc<Group>>>;
 impl App {
     /// Picks an element of the file in the shown legend or drafting view, as a click on it does.
     pub fn pick_drawn(&mut self, element: u64) {
-        use super::drafts::DraftPick as K;
+        use crate::app::drafts::DraftPick as K;
         let Some(draft) = self.active_draft.and_then(|i| self.drafts().get(i)) else { return };
         let kind = if draft.texts.iter().any(|t| t.element == element) {
             K::Text
@@ -68,7 +68,7 @@ impl App {
 
     /// The sections of the element picked in the shown legend or drafting view: a title and its
     /// rows each. `None` when nothing is picked there.
-    pub(super) fn drawn_properties(&self, p: Palette, l: Language) -> Option<Vec<(String, Element<'static, Message>)>> {
+    pub(in crate::app) fn drawn_properties(&self, p: Palette, l: Language) -> Option<Vec<(String, Element<'static, Message>)>> {
         self.active_draft?;
         let (element, kind) = self.draft_pick?;
         let rows = |rows: &[(Word, Word)]| -> Element<'static, Message> {
@@ -83,7 +83,7 @@ impl App {
         let groups = self.model.as_ref().and_then(|m| m.project.drawn.get(&element));
         let Some(groups) = groups.filter(|g| !g.is_empty()) else {
             // nothing read of it: what was clicked, and its element
-            use super::drafts::DraftPick as K;
+            use crate::app::drafts::DraftPick as K;
             let word = match kind {
                 K::Line => l.text("Lijn", "Line"),
                 K::Text => l.text("Tekst", "Text"),

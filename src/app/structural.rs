@@ -22,7 +22,7 @@
 //! instance. Both drop what lies behind a triangle under the cursor before a node is preferred
 //! over a member.
 
-use super::{App, Message};
+use crate::app::{App, Message};
 use crate::explode::ExplodeIndex;
 use crate::structural::display::{Marks, StructuralDisplay};
 use crate::structural::pick::{best, HoverGrid, Hit, Lod, Scene, View};
@@ -332,7 +332,7 @@ impl App {
         let (width, height) = (width.max(1.0), height.max(1.0));
         let (origin, dir, hit) = self.cast(&model, x, y, width, height);
         let (l, t, s) = hit?;
-        let (p, _) = super::face_at(&model.layers[l], t, origin - s, dir)?;
+        let (p, _) = crate::app::face_at(&model.layers[l], t, origin - s, dir)?;
         Some(self.model_matrix().transform_point3(p + s))
     }
 

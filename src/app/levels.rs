@@ -2,7 +2,7 @@
 //! high to low, a form to add one and a button to remove a level that was added. Floor plans and
 //! sheets become further tabs.
 
-use super::{App, Message, FONT, FONT_BOLD};
+use crate::app::{App, Message, FONT, FONT_BOLD};
 use crate::document::{parse_elevation, Document, LevelError};
 use crate::icons;
 use crate::theme::Palette;
@@ -39,7 +39,7 @@ pub struct LevelForm {
 
 impl App {
     /// A new project: the document of the model only.
-    pub(super) fn new_document(&mut self) {
+    pub(in crate::app) fn new_document(&mut self) {
         self.document = Document::default();
         self.level_form = None;
         self.cuts.clear();
@@ -50,13 +50,13 @@ impl App {
 
     /// Opens the form of a new level, filled with the next free name (`word` and a number) and
     /// an elevation above the highest level.
-    pub(super) fn new_level(&mut self, word: &str) {
+    pub(in crate::app) fn new_level(&mut self, word: &str) {
         let (name, elevation) = self.document.next_level(word);
         self.level_form = Some(LevelForm { name, elevation: format!("{elevation:.3}"), error: None });
     }
 
     /// Adds the level of the form; a refusal stays in the form.
-    pub(super) fn add_level(&mut self) {
+    pub(in crate::app) fn add_level(&mut self) {
         let Some(form) = &mut self.level_form else { return };
         let added = match parse_elevation(&form.elevation) {
             Some(elevation) => self.document.add_level(&form.name, elevation),

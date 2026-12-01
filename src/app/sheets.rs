@@ -2,7 +2,7 @@
 //! workspace: the paper, the title block's frame and the placed views with their title, scale and
 //! detail number. A click on a view shows it in 3D.
 
-use super::{group_header, App, Message};
+use crate::app::{group_header, App, Message};
 use crate::document::{Dimension, DimensionStyle, Note, Tick};
 use crate::drawing::Cut;
 use crate::model::{Model, Sheet, SheetRect};
@@ -27,12 +27,12 @@ const TITLE_SCALE: f32 = 0.0025;
 
 impl App {
     /// The sheets of the model.
-    pub(super) fn sheets(&self) -> &[Sheet] {
+    pub(in crate::app) fn sheets(&self) -> &[Sheet] {
         self.model.as_ref().map_or(&[], |m| &m.project.sheets)
     }
 
     /// Opens a sheet in its own tab, or shows its tab when it is open.
-    pub(super) fn open_sheet(&mut self, i: usize) -> Task<Message> {
+    pub(in crate::app) fn open_sheet(&mut self, i: usize) -> Task<Message> {
         if !self.open_sheets.contains(&i) {
             self.open_sheets.push(i);
         }
@@ -40,7 +40,7 @@ impl App {
     }
 
     /// Shows a sheet's tab (`None`: the 3D view, or the schedule that was shown).
-    pub(super) fn show_sheet(&mut self, i: Option<usize>) -> Task<Message> {
+    pub(in crate::app) fn show_sheet(&mut self, i: Option<usize>) -> Task<Message> {
         self.active_sheet = i;
         if i.is_some() {
             self.active_schedule = None;
@@ -70,7 +70,7 @@ impl App {
 
     /// Draws a 3D view of the file in hidden lines when it is not drawn yet: looked at along its
     /// camera's direction, within its section box. A view in perspective is left as its frame.
-    pub(super) fn cut_view_3d(&mut self, view: usize) {
+    pub(in crate::app) fn cut_view_3d(&mut self, view: usize) {
         let Some(model) = self.model.clone() else { return };
         let key = view3d_key(view);
         let Some(saved) = model.views.get(view).filter(|v| v.kind == crate::model::ViewKind::ThreeD) else { return };
@@ -97,7 +97,7 @@ impl App {
     }
 
     /// Closes a sheet's tab; when it was shown, the sheet before it (or the 3D view) shows.
-    pub(super) fn close_sheet(&mut self, i: usize) -> Task<Message> {
+    pub(in crate::app) fn close_sheet(&mut self, i: usize) -> Task<Message> {
         let Some(k) = self.open_sheets.iter().position(|&s| s == i) else { return Task::none() };
         self.open_sheets.remove(k);
         if self.active_sheet != Some(i) {
@@ -108,14 +108,14 @@ impl App {
     }
 
     /// A view on a sheet clicked: the 3D view shows it.
-    pub(super) fn sheet_view(&mut self, view: usize) -> Task<Message> {
+    pub(in crate::app) fn sheet_view(&mut self, view: usize) -> Task<Message> {
         self.active_sheet = None; self.active_draft = None;
         self.apply_view(view);
         Task::none()
     }
 
     /// The explorer group of the sheets, by number (Revit's "Sheets").
-    pub(super) fn sheets_group<'a>(&self, p: Palette, l: Language, query: &str, of: std::ops::Range<usize>, mut body: Column<'a, Message>) -> Column<'a, Message> {
+    pub(in crate::app) fn sheets_group<'a>(&self, p: Palette, l: Language, query: &str, of: std::ops::Range<usize>, mut body: Column<'a, Message>) -> Column<'a, Message> {
         let sheets = self.sheets();
         let of = of.start.min(sheets.len())..of.end.min(sheets.len());
         if of.is_empty() {
@@ -142,7 +142,7 @@ impl App {
     }
 
     /// The shown sheet, drawn to fit the workspace.
-    pub(super) fn sheet_view_element(&self, p: Palette, l: Language, sheet: &Sheet) -> Element<'_, Message> {
+    pub(in crate::app) fn sheet_view_element(&self, p: Palette, l: Language, sheet: &Sheet) -> Element<'_, Message> {
         let empty = l.text("Geen geplaatste views", "No placed views").to_string();
         let (Some(model), Some(index)) = (self.model.clone(), self.active_sheet) else {
             return container(text(empty).size(13).color(p.text_muted)).center(Fill).style(move |_| p.panel()).into();
@@ -346,7 +346,7 @@ impl Fit {
 /// A text of a drawing on the canvas: `on` places its points, `scale` is what a metre of the
 /// drawing is on screen. Left out when its letters are too small to see or it lies off the canvas.
 /// An outline cut to the box `lo`..`hi` (Sutherland-Hodgman): what of the region lies in it.
-pub(super) fn clip_outline(outline: &[[f64; 2]], lo: [f64; 2], hi: [f64; 2]) -> Vec<[f64; 2]> {
+pub(in crate::app) fn clip_outline(outline: &[[f64; 2]], lo: [f64; 2], hi: [f64; 2]) -> Vec<[f64; 2]> {
     let mut out = outline.to_vec();
     // each side of the box in turn: the axis, the bound, and whether inside is above it
     for (k, bound, above) in [(0, lo[0], true), (0, hi[0], false), (1, lo[1], true), (1, hi[1], false)] {
@@ -744,7 +744,7 @@ impl canvas::Program<Message> for SheetDrawing {
                             let wide = |s: &[[f32; 2]; 2]| (s[0].map(f64::from), s[1].map(f64::from));
                             if let Some(cut) = cut {
                                 // the cut faces in their hatch, under the lines
-                                super::hatch::draw_fills(&mut frame, cut, *crop, &|q| Some(on(q)), (ratio * f64::from(fit.scale)) as f32, None);
+                                crate::app::hatch::draw_fills(&mut frame, cut, *crop, &|q| Some(on(q)), (ratio * f64::from(fit.scale)) as f32, None);
                                 // what is seen beyond the cut, thin and grey, then the cut itself
                                 stroke(&mut frame, &mut cut.below.iter().map(wide), Color { a: 0.55, ..ink }, 0.5);
                                 stroke(&mut frame, &mut cut.segments.iter().map(wide), ink, 1.1);
@@ -792,14 +792,14 @@ impl canvas::Program<Message> for SheetDrawing {
                                 for (i, (actual, [from,to])) in d.intervals().enumerate() {
                                     let (a,b) = (on(from), on(to));
                                     if !here([(from[0]+to[0])/2., (from[1]+to[1])/2.]) || !seen(a,b) { continue; }
-                                    let look = super::marks::DimensionLook { offset: paper * d.paper_offset() as f32, paper, size: paper * style.paper_font_size() as f32, style };
-                                    super::marks::draw_interval_px(&mut frame, a, b, actual.map(on), i == 0, d.interval_value(from,to,style), ink, look);
+                                    let look = crate::app::marks::DimensionLook { offset: paper * d.paper_offset() as f32, paper, size: paper * style.paper_font_size() as f32, style };
+                                    crate::app::marks::draw_interval_px(&mut frame, a, b, actual.map(on), i == 0, d.interval_value(from,to,style), ink, look);
                                 }
                             }
                             for note in notes.iter().filter(|n| here(n.at)) {
                                 let (at, size) = (on(note.at), note.size as f32 * paper);
                                 if size >= SMALLEST && at.x > -size * 60.0 && at.x < bounds.width + size * 60.0 && at.y > -size * 8.0 && at.y < bounds.height + size * 8.0 {
-                                    super::marks::draw_paper_note(&mut frame, at, note, size, ink, note.angle as f32 - turned);
+                                    crate::app::marks::draw_paper_note(&mut frame, at, note, size, ink, note.angle as f32 - turned);
                                 }
                             }
                         }

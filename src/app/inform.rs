@@ -5,8 +5,8 @@
 //! A property is one of an element's own (its file's), or what every element has: the model it
 //! comes from, its layer and its class.
 
-use super::collab::{field, Side};
-use super::{App, Message};
+use crate::app::collab::{field, Side};
+use crate::app::{App, Message};
 use crate::collab::rules::{matches, SelectionSet, Takeoff};
 use crate::explode::UnitOwner;
 use crate::model::{Model, Schedule, ScheduleRow};
@@ -190,7 +190,7 @@ pub fn quantities(triangles: &[[Vec3; 3]], closed: bool) -> (f32, f32, Option<f3
 
 impl App {
     /// The drawn elements of the model, each once, with the layer it is first drawn in.
-    pub(super) fn inform_elements(model: &Model) -> Vec<(u64, usize)> {
+    pub(in crate::app) fn inform_elements(model: &Model) -> Vec<(u64, usize)> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for (l, layer) in model.layers.iter().enumerate().filter(|(_, layer)| !layer.points) {
@@ -222,14 +222,14 @@ impl App {
                 (!bare.is_empty()).then(|| bare.to_string())
             }),
             MATERIAL => material_of(props),
-            k if k.starts_with(super::classify::CLASSIFICATION) => self.class_value(id, k),
+            k if k.starts_with(crate::app::classify::CLASSIFICATION) => self.class_value(id, k),
             _ => prop_value(props, key).filter(|v| !v.trim().is_empty()),
         }
     }
 
     /// The properties to choose from: none, the model, the layer, the class, then those the
     /// elements have, the most common first. Worked out once per model and language.
-    pub(super) fn inform_refresh(&mut self) {
+    pub(in crate::app) fn inform_refresh(&mut self) {
         let l = self.collab.language;
         let id = self.model.as_ref().map(|m| m.id);
         if id.is_none() {
@@ -258,7 +258,7 @@ impl App {
         found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         let key = |key: &str, label: &str| Key { key: key.to_string(), label: label.to_string() };
         // the project's classifications, as properties of every element
-        let classified: Vec<Key> = self.collab.rules().map_or_else(Vec::new, |r| r.classifications.iter().map(|c| key(&super::classify::key_of(&c.name), &format!("{}: {}", l.text("Classificatie", "Classification"), c.name))).collect());
+        let classified: Vec<Key> = self.collab.rules().map_or_else(Vec::new, |r| r.classifications.iter().map(|c| key(&crate::app::classify::key_of(&c.name), &format!("{}: {}", l.text("Classificatie", "Classification"), c.name))).collect());
         self.collab.inform.keys = [key("", "—"), key(MODEL, l.text("Model", "Model")), key(LAYER, l.text("Laag", "Layer")), key(CLASS, l.text("Klasse", "Class")), key(TYPE, l.text("Type", "Type")), key(MATERIAL, l.text("Materiaal", "Material"))]
             .into_iter()
             .chain(classified)
@@ -278,7 +278,7 @@ impl App {
         self.collab.inform.colour_by = key.to_string();
         let mut legend: Vec<LegendRow> = Vec::new();
         let mut painted = HashMap::new();
-        let classification = key.strip_prefix(super::classify::CLASSIFICATION).and_then(|name| self.collab.rules()?.classifications.iter().find(|c| c.name == name).cloned());
+        let classification = key.strip_prefix(crate::app::classify::CLASSIFICATION).and_then(|name| self.collab.rules()?.classifications.iter().find(|c| c.name == name).cloned());
         if let (Some(model), Some(classification)) = (self.model.clone(), classification) {
             // by a classification: its classes in their order and colours, what none takes apart
             let sorted = self.sorted_by(&classification.name).unwrap_or_default();
@@ -447,7 +447,7 @@ impl App {
         self.open_schedule(i)
     }
 
-    pub(super) fn inform_handle(&mut self, event: Event) -> Task<Message> {
+    pub(in crate::app) fn inform_handle(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
         match event {
             Event::ColourBy(key) => {
@@ -655,10 +655,10 @@ impl App {
 
     /// The tab of colours and sets: what the model is coloured by and its legend; the sets of the
     /// rule set, each to select, show alone or hide.
-    pub(super) fn inform_colours<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
+    pub(in crate::app) fn inform_colours<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
         let state = &self.collab.inform;
         let p = self.theme.palette();
-        let go = |e: Event| Message::Collab(super::collab::Event::Inform(e));
+        let go = |e: Event| Message::Collab(crate::app::collab::Event::Inform(e));
         let picked = state.keys.iter().find(|k| k.key == state.colour_by).cloned();
         let mut out = column![
             self.rule_views_panel(look, l, sides),
@@ -730,9 +730,9 @@ impl App {
 
     /// The tab of takeoffs: which elements, grouped how, made into a table under the 3D view;
     /// the takeoffs the rule set keeps.
-    pub(super) fn inform_takeoffs<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
+    pub(in crate::app) fn inform_takeoffs<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
         let state = &self.collab.inform;
-        let go = |e: Event| Message::Collab(super::collab::Event::Inform(e));
+        let go = |e: Event| Message::Collab(crate::app::collab::Event::Inform(e));
         let draft = &state.draft;
         let key_of = |key: &str| state.keys.iter().find(|k| k.key == key).cloned();
         let side = sides.iter().find(|s| s.selector == draft.take).cloned();

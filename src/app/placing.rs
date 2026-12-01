@@ -6,13 +6,13 @@
 //! The preview is the kernel's own evaluation of that element on its own, so it has the thickness,
 //! height and layers the placed element gets; its corners with other walls show once it is placed.
 
-use super::App;
+use crate::app::App;
 use bim_core::{Element, Shape};
 use glam::{Mat4, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
 use iced::{mouse, Color, Point, Rectangle, Size};
 
-pub(super) type Faces = Vec<Vec<Vec<Vec3>>>;
+pub(in crate::app) type Faces = Vec<Vec<Vec<Vec3>>>;
 
 fn part_faces(grid: &bim_core::TileGrid, part: &bim_core::Part) -> Faces {
     let origin = grid.origin(part.tile);
@@ -21,11 +21,11 @@ fn part_faces(grid: &bim_core::TileGrid, part: &bim_core::Part) -> Faces {
 }
 
 impl App {
-    pub(super) fn copying(&self) -> bool {
-        self.modeller.transform.as_ref().is_some_and(|t| t.kind == super::transform::TransformKind::Copy)
+    pub(in crate::app) fn copying(&self) -> bool {
+        self.modeller.transform.as_ref().is_some_and(|t| t.kind == crate::app::transform::TransformKind::Copy)
     }
 
-    pub(super) fn copy_source_faces(&self, ids: &[bim_core::ElementId], grid: Option<usize>, drawn: Option<&(std::sync::Arc<str>, std::ops::Range<usize>)>) -> Faces {
+    pub(in crate::app) fn copy_source_faces(&self, ids: &[bim_core::ElementId], grid: Option<usize>, drawn: Option<&(std::sync::Arc<str>, std::ops::Range<usize>)>) -> Faces {
         let model = &self.modeller.model;
         let (z, ..) = self.work_plane();
         let segment = |a: glam::DVec2, b: glam::DVec2| vec![vec![a.extend(z).as_vec3(), b.extend(z).as_vec3()]];
@@ -46,7 +46,7 @@ impl App {
 
     /// The cursor rests at (x, y) in a viewport of width × height while a tool is on: the preview
     /// follows it. False when no tool is on.
-    pub(super) fn model_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+    pub(in crate::app) fn model_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         if self.modeller.tool.is_none() && !self.copying() { return false; }
         let (width, height) = (width.max(1.0), height.max(1.0));
         if let Some((tool, _)) = self.modeller.tool.filter(|(t, _)| t.opens()) {
@@ -64,7 +64,7 @@ impl App {
     }
 
     /// The mark of the snap the cursor's point is on, with what it is called.
-    pub(super) fn snap_mark(&self) -> Option<(crate::app::modeller::snaps::Snap, &'static str)> {
+    pub(in crate::app) fn snap_mark(&self) -> Option<(crate::app::modeller::snaps::Snap, &'static str)> {
         use crate::app::modeller::snaps::Snap;
         let kind = self.modeller.snap_mark?;
         let k = Snap::ALL.iter().position(|s| *s == kind)?;
@@ -84,7 +84,7 @@ impl App {
 
     /// The preview over the viewport: the faces of the element [`App::placing`] gives, the points
     /// clicked so far and the cursor's point. `None` when no tool is on or the cursor is away.
-    pub(super) fn placing_overlay(&self, ink: Color) -> Option<PlacingOverlay> {
+    pub(in crate::app) fn placing_overlay(&self, ink: Color) -> Option<PlacingOverlay> {
         if let Some(t) = self.modeller.transform.as_ref().filter(|_| self.copying()) {
             let base = *t.points.first()?;
             let cursor = self.modeller.cursor?;

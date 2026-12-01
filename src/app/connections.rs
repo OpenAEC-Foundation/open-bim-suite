@@ -20,8 +20,8 @@
 //! Not yet: previews in the picker, only the types that fit the meeting, a key, applying a type
 //! to all like meetings at once, and the families the kernel has no recipe for.
 
-use super::libraries::{Category, Shelf};
-use super::{App, Message, FONT_BOLD};
+use crate::app::libraries::{Category, Shelf};
+use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_core::join::{EndPlate, FinPlate};
 use bim_core::ConnectionKind;
@@ -194,7 +194,7 @@ impl std::fmt::Display for Choice {
 }
 
 impl App {
-    pub(super) fn connection_update(&mut self, message: ConnectionMessage) {
+    pub(in crate::app) fn connection_update(&mut self, message: ConnectionMessage) {
         match message {
             ConnectionMessage::Pick(id) => self.connection_view = ConnectionView { picked: Some(id), ..ConnectionView::default() },
             ConnectionMessage::Take(shelf, id) => {
@@ -249,7 +249,7 @@ impl App {
 
     /// The selected join takes the recipe of type `id` of the project's library (a cut stays a
     /// cut, and takes only a cut's type).
-    pub(super) fn set_join_type(&mut self, id: &str) {
+    pub(in crate::app) fn set_join_type(&mut self, id: &str) {
         let Some(connection) = self.library.connection_type(id) else { return };
         self.set_join_recipe(kind(&connection.recipe));
         // the last used are listed first the next time
@@ -261,22 +261,22 @@ impl App {
 
     /// The connection types of `family` of the source shown as tiles: what a type does to
     /// start with, its name and its key.
-    pub(super) fn connection_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, family: Family) -> Vec<Element<'a, Message>> {
-        let lang = super::library::lang(l);
+    pub(in crate::app) fn connection_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, family: Family) -> Vec<Element<'a, Message>> {
+        let lang = crate::app::library::lang(l);
         library
             .connection_types_of(family)
             .map(|connection| {
                 let bolts = connection.recipe.sizes(lang).into_iter().find(|(label, _)| *label == "Bolts" || *label == "Bouten").map_or_else(|| connection.between.name(lang).to_string(), |(_, bolts)| bolts);
                 let look = container(text(bolts).size(13).color(p.text)).width(Fill).align_x(Center);
                 let on = self.connection_view.picked.as_deref() == Some(connection.id.as_str());
-                super::libraries::tile(p, look.into(), connection.name(lang), connection.id.clone(), on, Some(Message::Connection(ConnectionMessage::Pick(connection.id.clone()))))
+                crate::app::libraries::tile(p, look.into(), connection.name(lang), connection.id.clone(), on, Some(Message::Connection(ConnectionMessage::Pick(connection.id.clone()))))
             })
             .collect()
     }
 
     /// The right pane for the connections: the picked one of `library`, on `shelf`.
     pub fn connection_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let view = &self.connection_view;
         let Some(connection) = view.picked.as_deref().and_then(|id| library.connection_type(id)) else {
             let hint = l.text("Klik een verbinding om te zien wat ze is.", "Click a connection to see what it is.");
@@ -303,7 +303,7 @@ impl App {
         }
         pane = pane.push(line("LOD".to_string(), format!("{} · {}", connection.lod().number(), l.text(says_nl, says_en))));
         if let Some(code) = connection.nlsfb() {
-            pane = pane.push(line("NL-SfB".to_string(), super::codes::named(library, &code, lang)));
+            pane = pane.push(line("NL-SfB".to_string(), crate::app::codes::named(library, &code, lang)));
         }
         if let Some(material) = connection.material.as_deref() {
             pane = pane.push(line(l.text("Materiaal", "Material").to_string(), library.material(material).map_or(material, |m| m.name(lang)).to_string()));
@@ -325,8 +325,8 @@ impl App {
     /// The line of a join's properties that picks its type: the types of the project's library
     /// between two members, with the one the join is of now picked (none when its sizes are
     /// its own).
-    pub(super) fn join_type_picker<'a>(&'a self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'a, Message> {
-        let lang = super::library::lang(l);
+    pub(in crate::app) fn join_type_picker<'a>(&'a self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'a, Message> {
+        let lang = crate::app::library::lang(l);
         let view = &self.connection_view;
         // the favourites first, then the last used, then the others; only those the typed words find
         let listed: Vec<&ConnectionType> = bim_library::connection::pick_order(for_members(&self.library), &view.recent).into_iter().filter(|t| bim_library::connection::found(t, &view.find, lang)).collect();
@@ -423,7 +423,7 @@ mod tests {
         assert_eq!(read.connection_type(&key), app.library.connection_type(&key));
         // typing in one field is one step to take back
         let typing = |field: Field| app.typing_of(&Message::Connection(ConnectionMessage::Typed(field, "1".into())));
-        assert_eq!(typing(Field::Bolt), Some(super::super::undo::Typing::Connection(key.clone(), Field::Bolt)));
+        assert_eq!(typing(Field::Bolt), Some(crate::app::undo::Typing::Connection(key.clone(), Field::Bolt)));
         assert!(typing(Field::Bolt) != typing(Field::Hole));
         // a type of another library is taken once; removed, the project has what it had
         let mut other = Library::starter();

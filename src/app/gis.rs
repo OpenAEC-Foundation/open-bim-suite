@@ -13,7 +13,7 @@
 //! A request tells the service which place is looked at; nothing of the model goes along. The
 //! browser build does not ask yet.
 
-use super::{App, Message as AppMessage, ModelEntry};
+use crate::app::{App, Message as AppMessage, ModelEntry};
 use crate::model::Model;
 use crate::theme::Palette;
 use bim_gis::pdok::{self, Layer, Place};
@@ -46,18 +46,18 @@ pub struct Gis {
     pub place: Option<Place>,
     /// The grid point at the zero of the project while no model says where it lies: the place
     /// of the first fetch, kept while a model fetched then is open.
-    pub(super) zero: Option<Rd>,
+    pub(in crate::app) zero: Option<Rd>,
     /// The height above NAP at the project's zero level while no model says it: the ground at
     /// the zero, set by the first terrain.
-    pub(super) zero_level: Option<f64>,
+    pub(in crate::app) zero_level: Option<f64>,
     /// The models fetched (their ids).
-    pub(super) fetched: Vec<u64>,
+    pub(in crate::app) fetched: Vec<u64>,
     /// The terrain section.
-    pub(super) terrain: super::terrain::State,
+    pub(in crate::app) terrain: crate::app::terrain::State,
     /// The map section.
-    pub(super) map: super::map::State,
+    pub(in crate::app) map: crate::app::map::State,
     /// The Geotechnics tab.
-    pub(super) geo: super::geo::State,
+    pub(in crate::app) geo: crate::app::geo::State,
     pub radius: u32,
     /// Which layers to fetch, as [`Layer::ALL`].
     pub layers: [bool; 2],
@@ -105,11 +105,11 @@ pub enum Message {
     /// What was fetched, with how the grid lay in the project when it was asked.
     Fetched(Result<(Frame, Vec<Fetched>), String>),
     /// The terrain section.
-    Terrain(super::terrain::Message),
+    Terrain(crate::app::terrain::Message),
     /// The map section.
-    Map(super::map::Message),
+    Map(crate::app::map::Message),
     /// The Geotechnics tab.
-    Geo(super::geo::Message),
+    Geo(crate::app::geo::Message),
 }
 
 /// How the grid lies in a model whose file says so: its map conversion to RD New.
@@ -149,7 +149,7 @@ fn coordinates(rd: Rd) -> String {
 impl App {
     /// The first model that says where it lies on the grid: how the grid lies in it, and what
     /// takes a point of its own coordinates to where the scene draws it.
-    pub(super) fn georeferenced(&self) -> Option<(Frame, DVec3)> {
+    pub(in crate::app) fn georeferenced(&self) -> Option<(Frame, DVec3)> {
         let scene = self.model.as_ref()?;
         let mut first = 0usize;
         for entry in &self.models {
@@ -171,13 +171,13 @@ impl App {
     }
 
     /// Whether a model was fetched here: a map layer, which has no zero point of its own.
-    pub(super) fn is_map_layer(&self, model: &Model) -> bool {
+    pub(in crate::app) fn is_map_layer(&self, model: &Model) -> bool {
         self.gis.fetched.contains(&model.id)
     }
 
     /// The height above NAP of the project's zero level: what a model's map conversion says,
     /// else the ground at the zero as the first terrain found it, while a fetched model is open.
-    pub(super) fn gis_level(&self) -> Option<f64> {
+    pub(in crate::app) fn gis_level(&self) -> Option<f64> {
         if let Some(entry) = self.models.iter().find(|entry| georeference(&entry.model).is_some()) {
             let height = entry.model.project.info.iter().find(|(key, _)| key == "Georeference height (m)").and_then(|(_, value)| value.trim().parse().ok());
             return Some(height.unwrap_or(0.0));
@@ -187,7 +187,7 @@ impl App {
     }
 
     /// The place the surroundings are fetched around: the one chosen, else where a model lies.
-    pub(super) fn gis_center(&self) -> Option<Rd> {
+    pub(in crate::app) fn gis_center(&self) -> Option<Rd> {
         self.gis.place.as_ref().map(|place| place.rd).or_else(|| self.model_place())
     }
 
@@ -195,7 +195,7 @@ impl App {
     /// the project to where the scene draws it. Without a model that says where it lies, the
     /// zero of the project is the place of the first fetch that brought a model, while such a
     /// model is open; before that, where a model's site lies, or `center`.
-    pub(super) fn gis_frame(&self, center: Rd) -> (Frame, DVec3) {
+    pub(in crate::app) fn gis_frame(&self, center: Rd) -> (Frame, DVec3) {
         if let Some(placed) = self.georeferenced() {
             return placed;
         }
@@ -204,7 +204,7 @@ impl App {
         (Frame::at(kept.or_else(|| self.model_place()).unwrap_or(center)), DVec3::ZERO)
     }
 
-    pub(super) fn update_gis(&mut self, message: Message) -> Task<AppMessage> {
+    pub(in crate::app) fn update_gis(&mut self, message: Message) -> Task<AppMessage> {
         match message {
             Message::Query(query) => self.gis.query = query,
             Message::Search => {
@@ -319,13 +319,13 @@ impl App {
                 self.fit();
             }
         }
-        self.side_tab = super::SideTab::Gis;
+        self.side_tab = crate::app::SideTab::Gis;
         self.gis.note = Some(Note::Loaded(fetched.iter().map(|part| (part.layer, part.count)).collect(), fetched.iter().any(|part| part.more)));
     }
 
     /// The GIS tab of the right pane.
-    pub(super) fn gis_tab(&self, p: Palette, l: Language) -> Element<'_, AppMessage> {
-        let section = |title: &str| text(title.to_uppercase()).size(11).font(super::FONT_BOLD).color(p.group_label);
+    pub(in crate::app) fn gis_tab(&self, p: Palette, l: Language) -> Element<'_, AppMessage> {
+        let section = |title: &str| text(title.to_uppercase()).size(11).font(crate::app::FONT_BOLD).color(p.group_label);
         let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
         let plain = |words: String| text(words).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph);
         let gis = &self.gis;
@@ -420,7 +420,7 @@ impl App {
 }
 
 /// The name of a fetched model: the layer and the place, as a file a GeoJSON reader takes.
-pub(super) fn file_name(layer: &str, place: &str) -> String {
+pub(in crate::app) fn file_name(layer: &str, place: &str) -> String {
     let place: String = place.chars().map(|c| if c.is_alphanumeric() || " ,.-".contains(c) { c } else { ' ' }).collect();
     format!("{layer} {}.geojson", place.split_whitespace().collect::<Vec<_>>().join(" "))
 }
@@ -446,7 +446,7 @@ fn model_on(name: String, layer: Layer, items: &[serde_json::Value], frame: &Fra
 
 /// What a service answers at an address, as bytes.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
+pub(in crate::app) fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).user_agent(concat!("OpenBIMSuite/", env!("CARGO_PKG_VERSION"))).build();
     let response = agent.get(url).call().map_err(|e| format!("PDOK: {e}"))?;

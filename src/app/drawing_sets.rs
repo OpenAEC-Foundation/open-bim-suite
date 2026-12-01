@@ -18,7 +18,7 @@
 //! Not yet: adding or removing a label type, giving a changed set back to a library, and the
 //! Modeller applying one to a view.
 
-use super::{App, Message, FONT_BOLD};
+use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::annotate::{Described, DrawingSet, Frame, Gives, LabelField, LabelType, Measure, Place, Rule};
 use iced::widget::text::Wrapping;
@@ -204,10 +204,10 @@ pub fn sample_line(set: &DrawingSet, element: &Described, l: Language) -> Option
 }
 
 impl App {
-    pub(super) fn drawing_set_update(&mut self, message: DrawingSetMessage) {
+    pub(in crate::app) fn drawing_set_update(&mut self, message: DrawingSetMessage) {
         let picked = self.drawing_set_view.picked.clone();
         // a set of the project is changed; one of another library is only shown
-        let project = self.libraries.source == super::libraries::Source::Project;
+        let project = self.libraries.source == crate::app::libraries::Source::Project;
         fn own_of<'a>(app: &'a mut App, picked: Option<&str>, project: bool) -> Option<&'a mut DrawingSet> {
             picked.filter(|_| project).and_then(|key| app.library.drawing_set_mut(key))
         }
@@ -219,7 +219,7 @@ impl App {
                 if let Some(from) = from {
                     let key = self.library.copy_drawing_set(&from);
                     self.drawing_set_view = DrawingSetView { picked: Some(key), typing: None };
-                    self.show_in_project(super::libraries::Category::DrawingSets);
+                    self.show_in_project(crate::app::libraries::Category::DrawingSets);
                 }
             }
             DrawingSetMessage::Remove => {
@@ -324,8 +324,8 @@ impl App {
 
     /// The drawing sets of the source shown as tiles: its name, and how many label types and
     /// rules it has.
-    pub(super) fn drawing_set_tiles(&self, p: Palette, l: Language, library: &bim_library::Library) -> Vec<Element<'_, Message>> {
-        let lang = super::library::lang(l);
+    pub(in crate::app) fn drawing_set_tiles(&self, p: Palette, l: Language, library: &bim_library::Library) -> Vec<Element<'_, Message>> {
+        let lang = crate::app::library::lang(l);
         library
             .drawing_sets
             .iter()
@@ -334,7 +334,7 @@ impl App {
                 let look = container(text(scale).size(22).color(p.text)).width(iced::Fill).align_x(iced::Center);
                 let about = format!("{}: {} · {}: {}", l.text("labels", "labels"), set.labels.len(), l.text("regels", "rules"), set.rules.len());
                 let on = self.drawing_set_view.picked.as_deref() == Some(set.key.as_str());
-                super::libraries::tile(p, look.into(), set.name(lang).to_string(), about, on, Some(Message::DrawingSet(DrawingSetMessage::Pick(set.key.clone()))))
+                crate::app::libraries::tile(p, look.into(), set.name(lang).to_string(), about, on, Some(Message::DrawingSet(DrawingSetMessage::Pick(set.key.clone()))))
             })
             .collect()
     }
@@ -342,7 +342,7 @@ impl App {
     /// The right pane for the drawing sets: the picked one's label types, its rules and a
     /// preview on sample elements.
     pub fn drawing_set_pane<'a>(&'a self, p: Palette, l: Language, library: &'a bim_library::Library) -> Element<'a, Message> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let Some(set) = self.drawing_set_view.picked.as_deref().and_then(|key| library.drawing_set(key)) else {
             let hint = l.text("Klik een tekeningset om zijn labels en regels te zien.", "Click a drawing set to see its labels and rules.");
             return container(text(hint).size(12).color(p.text_muted).wrapping(Wrapping::Word)).padding(8).into();
@@ -351,7 +351,7 @@ impl App {
         let line = |content: String| text(content).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph);
         let named = |content: String| text(content).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph);
         let kind = self.standard.kinds.iter().find(|k| k.key == set.kind).map_or(set.kind.clone(), |k| k.names.get(lang).to_string());
-        let project = self.libraries.source == super::libraries::Source::Project;
+        let project = self.libraries.source == crate::app::libraries::Source::Project;
         let view = &self.drawing_set_view;
         // what a field shows: what is being typed in it, else the value in use
         let shown = |field: &Field, value: String| view.typing.as_ref().filter(|(typed, _)| typed == field).map_or(value, |(_, typed)| typed.clone());

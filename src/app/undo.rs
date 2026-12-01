@@ -7,19 +7,19 @@
 //! standard alone is a step too, with or without a model. Typing in one field of a Library
 //! editor that takes every keystroke, or dragging its sliders, is one step.
 
-use super::buildups::BuildUpMessage;
-use super::materials::MaterialMessage;
-use super::modeller::Step;
-use super::profiles::ProfileMessage;
-use super::standards::{Field, Setting, StandardMessage};
-use super::{App, Message};
+use crate::app::buildups::BuildUpMessage;
+use crate::app::materials::MaterialMessage;
+use crate::app::modeller::Step;
+use crate::app::profiles::ProfileMessage;
+use crate::app::standards::{Field, Setting, StandardMessage};
+use crate::app::{App, Message};
 use bim_library::Lang;
 use std::sync::Arc;
 
 /// A field of a Library editor that changes the library or the standard at every keystroke, or
 /// a slider at every move: what is typed or dragged there in one go is one step to take back.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Typing {
+pub(in crate::app) enum Typing {
     /// The classes typed for a rule (its key) of a view template (its key).
     ViewTemplateClasses(String, String),
     /// The fire rating typed for an object type (its id).
@@ -35,15 +35,15 @@ pub(super) enum Typing {
     /// The physics typed for a material (its key).
     MaterialProperty(String),
     /// A field of a view template (its key).
-    ViewTemplate(String, super::view_templates::Field),
+    ViewTemplate(String, crate::app::view_templates::Field),
     /// A field of a drawing set (its key).
-    DrawingSet(String, super::drawing_sets::Field),
+    DrawingSet(String, crate::app::drawing_sets::Field),
     /// The name of a material (its key) in a language.
     MaterialName(String, Lang),
     /// The colour of a material: typed, or a channel at a time.
     MaterialColour(String),
     /// A field of the house style.
-    House(super::house::Typed),
+    House(crate::app::house::Typed),
     /// The grade typed for a material (its key).
     MaterialGrade(String),
     /// The scale typed from which a material's hatch is drawn (its key).
@@ -53,11 +53,11 @@ pub(super) enum Typing {
     /// The name of a code in a language.
     CodeName(String, Lang),
     /// A size of a connection type (its key).
-    Connection(String, super::connections::Field),
+    Connection(String, crate::app::connections::Field),
     /// A field of a service type or of a cover type (its key).
-    Service(String, super::services::Field),
+    Service(String, crate::app::services::Field),
     /// A field of an object (its id).
-    Object(String, super::objects::Field),
+    Object(String, crate::app::objects::Field),
     /// The name typed for a build-up (its id).
     BuildUpName(String),
     /// The name typed for a linear type (its id).
@@ -68,28 +68,28 @@ pub(super) enum Typing {
 
 impl App {
     /// The field `message` types into, when it is one that takes every keystroke.
-    pub(super) fn typing_of(&self, message: &Message) -> Option<Typing> {
+    pub(in crate::app) fn typing_of(&self, message: &Message) -> Option<Typing> {
         match message {
             Message::Material(MaterialMessage::Named(lang, _)) => Some(Typing::MaterialName(self.material_view.picked.clone()?, *lang)),
             Message::Material(MaterialMessage::Hex(_) | MaterialMessage::Channel(..) | MaterialMessage::Shown) => Some(Typing::MaterialColour(self.material_view.picked.clone()?)),
-            Message::House(super::house::HouseMessage::Typed(field, _, _)) => Some(Typing::House(*field)),
+            Message::House(crate::app::house::HouseMessage::Typed(field, _, _)) => Some(Typing::House(*field)),
             Message::Material(MaterialMessage::Property(..)) => Some(Typing::MaterialProperty(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::Priced(..)) => Some(Typing::MaterialPrice(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::Graded(_)) => Some(Typing::MaterialGrade(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::From(_)) => Some(Typing::MaterialScale(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::StandardNamed(_)) => Some(Typing::HatchStandard(self.library.hatch_standard()?.key.clone())),
-            Message::Code(super::codes::CodeMessage::Named(lang, _)) => Some(Typing::CodeName(self.code_view.picked.clone()?, *lang)),
-            Message::Connection(super::connections::ConnectionMessage::Typed(field, _)) => Some(Typing::Connection(self.connection_view.picked.clone()?, *field)),
-            Message::ViewTemplate(super::view_templates::ViewTemplateMessage::Classes(rule, _)) => Some(Typing::ViewTemplateClasses(self.view_template_view.picked.clone()?, rule.clone())),
-            Message::ViewTemplate(super::view_templates::ViewTemplateMessage::Typed(field, _)) => Some(Typing::ViewTemplate(self.view_template_view.picked.clone()?, *field)),
-            Message::DrawingSet(super::drawing_sets::DrawingSetMessage::Typed(field, _)) => Some(Typing::DrawingSet(self.drawing_set_view.picked.clone()?, field.clone())),
-            Message::Service(super::services::ServiceMessage::Typed(super::services::Field::Cover, _)) => Some(Typing::Service(self.service_view.cover.clone()?, super::services::Field::Cover)),
-            Message::Service(super::services::ServiceMessage::Typed(field, _)) => Some(Typing::Service(self.service_view.picked.clone()?, *field)),
-            Message::Object(super::objects::ObjectMessage::FireRating(_)) => Some(Typing::ObjectRating(self.object_view.picked.clone()?)),
-            Message::Object(super::objects::ObjectMessage::Typed(field, _)) => Some(Typing::Object(self.object_view.picked.clone()?, *field)),
+            Message::Code(crate::app::codes::CodeMessage::Named(lang, _)) => Some(Typing::CodeName(self.code_view.picked.clone()?, *lang)),
+            Message::Connection(crate::app::connections::ConnectionMessage::Typed(field, _)) => Some(Typing::Connection(self.connection_view.picked.clone()?, *field)),
+            Message::ViewTemplate(crate::app::view_templates::ViewTemplateMessage::Classes(rule, _)) => Some(Typing::ViewTemplateClasses(self.view_template_view.picked.clone()?, rule.clone())),
+            Message::ViewTemplate(crate::app::view_templates::ViewTemplateMessage::Typed(field, _)) => Some(Typing::ViewTemplate(self.view_template_view.picked.clone()?, *field)),
+            Message::DrawingSet(crate::app::drawing_sets::DrawingSetMessage::Typed(field, _)) => Some(Typing::DrawingSet(self.drawing_set_view.picked.clone()?, field.clone())),
+            Message::Service(crate::app::services::ServiceMessage::Typed(crate::app::services::Field::Cover, _)) => Some(Typing::Service(self.service_view.cover.clone()?, crate::app::services::Field::Cover)),
+            Message::Service(crate::app::services::ServiceMessage::Typed(field, _)) => Some(Typing::Service(self.service_view.picked.clone()?, *field)),
+            Message::Object(crate::app::objects::ObjectMessage::FireRating(_)) => Some(Typing::ObjectRating(self.object_view.picked.clone()?)),
+            Message::Object(crate::app::objects::ObjectMessage::Typed(field, _)) => Some(Typing::Object(self.object_view.picked.clone()?, *field)),
             Message::BuildUp(BuildUpMessage::FireRating(_)) => Some(Typing::BuildUpRating(self.buildup_view.picked.clone()?)),
             Message::BuildUp(BuildUpMessage::Named(_)) => Some(Typing::BuildUpName(self.buildup_view.picked.clone()?)),
-            Message::SystemType(super::systems::SystemMessage::FireRating(_)) => Some(Typing::SystemRating(self.system_view.picked.clone()?)),
+            Message::SystemType(crate::app::systems::SystemMessage::FireRating(_)) => Some(Typing::SystemRating(self.system_view.picked.clone()?)),
             Message::Profile(ProfileMessage::FireRating(_)) => Some(Typing::ProfileRating(self.profile_view.picked.clone()?)),
             Message::Profile(ProfileMessage::Named(_)) => Some(Typing::ProfileName(self.profile_view.picked.clone()?)),
             Message::Standard(StandardMessage::Typed(field, _, lang)) => Some(Typing::Standard(self.standard_view.picked.clone()?, *field, *lang)),
@@ -100,7 +100,7 @@ impl App {
     /// Before a message is handled: when the history has not looked at the library and the
     /// drawing standard yet (at the start, or in a project just begun), it notes how they are,
     /// so the first change of them is a step too.
-    pub(super) fn look_at_setup(&mut self) {
+    pub(in crate::app) fn look_at_setup(&mut self) {
         let base = &mut self.modeller.base;
         if base.library.is_none() {
             base.library = Some(Arc::new(self.library.clone()));
@@ -129,7 +129,7 @@ impl App {
 
     /// After any message: when the modelled elements, the library or the drawing standard
     /// changed, the project as it was goes into the history, as one step to take back.
-    pub(super) fn keep_model_history(&mut self) {
+    pub(in crate::app) fn keep_model_history(&mut self) {
         if self.moving() {
             return;
         }
@@ -187,7 +187,7 @@ impl App {
 
     /// A step went into a history (`modelled`: the model's, else the view's): it is the next to
     /// take back, and what was undone before can no longer be redone.
-    pub(super) fn note_step(&mut self, modelled: bool) {
+    pub(in crate::app) fn note_step(&mut self, modelled: bool) {
         self.undo_trail.push(modelled);
         self.redo_trail.clear();
         // (typing after another step is a step of its own)
@@ -201,7 +201,7 @@ impl App {
 
     /// The model as it is now is what later changes are measured against, with nothing to take
     /// back: after a file gave its elements.
-    pub(super) fn settle_modelled(&mut self) {
+    pub(in crate::app) fn settle_modelled(&mut self) {
         self.modeller.base = self.modelled_step();
         self.modeller.history.clear();
         self.modeller.touched = false;
@@ -232,7 +232,7 @@ impl App {
 
     /// The project was written to `path`: when that keeps the modelled project (its IFCX file or
     /// a project file), it is saved as it is now.
-    pub(super) fn saved_to(&mut self, path: &std::path::Path) {
+    pub(in crate::app) fn saved_to(&mut self, path: &std::path::Path) {
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
         if ext == "ifcx" || crate::app::project_file::Project::peek(path).is_some() {
             self.modeller.saved = Some(self.modelled_step());
@@ -285,7 +285,7 @@ impl App {
         }
         if let Some(house) = step.house.as_ref().filter(|house| ***house != self.house) {
             self.house = (**house).clone();
-            self.house_view = super::house::HouseView { sheet: self.house_view.sheet.take(), ..Default::default() };
+            self.house_view = crate::app::house::HouseView { sheet: self.house_view.sheet.take(), ..Default::default() };
         }
         if setup {
             self.settle_library_editors();
@@ -318,7 +318,7 @@ impl App {
     }
 
     /// Takes back the last step.
-    pub(super) fn undo_step(&mut self) {
+    pub(in crate::app) fn undo_step(&mut self) {
         // a move under way is dropped first: the model is then as its last step left it
         if self.moving() || !self.can_undo() { return; }
         match Self::next_step(&mut self.undo_trail, self.history.can_undo(), self.modeller.history.can_undo()) {
@@ -339,7 +339,7 @@ impl App {
     }
 
     /// Makes the step taken back last again.
-    pub(super) fn redo_step(&mut self) {
+    pub(in crate::app) fn redo_step(&mut self) {
         if self.moving() || !self.can_redo() { return; }
         match Self::next_step(&mut self.redo_trail, self.history.can_redo(), self.modeller.history.can_redo()) {
             Some(true) => {

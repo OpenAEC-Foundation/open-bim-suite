@@ -26,7 +26,7 @@ const FAINT: [u8; 3] = [150, 150, 150];
 /// Draws the cut faces of `cut` within `crop`: `to` gives a drawing point on the canvas (`None`
 /// when it cannot be shown), `per_metre` how many pixels a metre of the drawing is, `outline`
 /// the colour of the faces' outlines where the drawing's own lines do not draw them.
-pub(super) fn draw_fills(frame: &mut Frame, cut: &Cut, crop: Option<([f64; 2], [f64; 2])>, to: &dyn Fn([f64; 2]) -> Option<Point>, per_metre: f32, outline: Option<Color>) {
+pub(in crate::app) fn draw_fills(frame: &mut Frame, cut: &Cut, crop: Option<([f64; 2], [f64; 2])>, to: &dyn Fn([f64; 2]) -> Option<Point>, per_metre: f32, outline: Option<Color>) {
     for fill in &cut.fills {
         let Some((behind, line)) = fill.look else { continue };
         // a face drawn faint: its colours half way to the paper's white

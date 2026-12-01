@@ -24,7 +24,7 @@
 //! Docs writes only when the person does something, and never opens a file to list it (see
 //! `docs/superpowers/specs/2026-11-17-docs-design.md`).
 
-use super::{App, Message, FONT_BOLD};
+use crate::app::{App, Message, FONT_BOLD};
 use crate::selection::Pickable;
 use crate::theme::Palette;
 use bim_docs::git::{Commit, Standing as GitStanding};
@@ -299,7 +299,7 @@ fn versions_task(_root: PathBuf, _inside: String, _path: String) -> Task<Message
 /// Writes the file at `inside` of the checkout at `root` as it was in version `hash` to a file
 /// of its own, outside the project folder: `<name> @ <hash>.<extension>` in the temporary folder.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub(super) fn version_file(root: &std::path::Path, inside: &str, hash: &str) -> Result<PathBuf, String> {
+pub(in crate::app) fn version_file(root: &std::path::Path, inside: &str, hash: &str) -> Result<PathBuf, String> {
     let bytes = bim_docs::git::content(root, inside, hash)?;
     let name = inside.rsplit('/').next().unwrap_or(inside);
     let short = hash.get(..7).unwrap_or(hash);
@@ -433,7 +433,7 @@ fn who() -> String {
 }
 
 /// Reads the project folder at `folder`: its files, its register and the tool that syncs it.
-pub(super) fn read_project(folder: PathBuf) -> Read {
+pub(in crate::app) fn read_project(folder: PathBuf) -> Read {
     let result = bim_docs::folder::scan(&folder).map(|listing| (listing, Register::read(&folder), bim_docs::service::of(&folder, &bim_docs::service::known())));
     let branch = result.as_ref().ok().map(|(_, _, sync)| sync).filter(|sync| sync.service.git()).and_then(|sync| bim_docs::git::branch(&sync.root));
     Read { folder, result, branch }
@@ -641,7 +641,7 @@ fn day_and_hour(date: &str) -> String {
 }
 
 impl App {
-    pub(super) fn docs_update(&mut self, message: DocsMessage) -> Task<Message> {
+    pub(in crate::app) fn docs_update(&mut self, message: DocsMessage) -> Task<Message> {
         match message {
             DocsMessage::Open => {
                 self.docs.open = true;
@@ -992,7 +992,7 @@ impl App {
     }
 
     /// Asks Git at once, where no message runs (the command line, a test).
-    pub(super) fn docs_versions_now(&mut self) {
+    pub(in crate::app) fn docs_versions_now(&mut self) {
         self.docs.versions = match (self.docs_in_git(), self.docs.pick.clone()) {
             (Some((root, inside)), Some(path)) => Some(Versions { result: read_versions(&root, &inside), path }),
             _ => None,
@@ -1015,7 +1015,7 @@ impl App {
 
     /// A model was saved at `path`: when that is in the project folder, Docs goes to it and
     /// reads the folder again.
-    pub(super) fn docs_saved(&mut self, path: &std::path::Path) -> Task<Message> {
+    pub(in crate::app) fn docs_saved(&mut self, path: &std::path::Path) -> Task<Message> {
         let Some(inside) = self.docs.folder.as_ref().and_then(|folder| path.strip_prefix(folder).ok()) else { return Task::none() };
         let inside = inside.to_string_lossy().replace('\\', "/");
         self.docs.clicked = None;
@@ -1025,14 +1025,14 @@ impl App {
 
     /// Whether the register of the project folder is still to be read: a folder is chosen and
     /// nothing was read of it yet.
-    pub(super) fn docs_wants_register(&self) -> bool {
+    pub(in crate::app) fn docs_wants_register(&self) -> bool {
         self.docs.folder.is_some() && !self.docs.known && !self.docs.reading
     }
 
     /// Reads the register of the project folder when a model opens and Docs was not opened yet,
     /// so the model's elements can say which documents are about them. Only the register: the
     /// folder itself is read when Docs opens.
-    pub(super) fn docs_register(&self) -> Task<Message> {
+    pub(in crate::app) fn docs_register(&self) -> Task<Message> {
         match self.docs.folder.clone().filter(|_| self.docs_wants_register()) {
             Some(folder) => register_task(folder),
             None => Task::none(),
@@ -1055,7 +1055,7 @@ impl App {
 
     /// The documents of the project folder that are about element `id` of the model, for the
     /// right pane; none when no document is linked to it. A document goes to Docs.
-    pub(super) fn docs_of_element(&self, p: Palette, l: Language, id: u64) -> Option<Element<'_, Message>> {
+    pub(in crate::app) fn docs_of_element(&self, p: Palette, l: Language, id: u64) -> Option<Element<'_, Message>> {
         if self.docs.register.documents.is_empty() {
             return None;
         }
@@ -1084,7 +1084,7 @@ impl App {
     }
 
     /// Shows the Docs tab again, as it was.
-    pub(super) fn show_docs(&mut self) {
+    pub(in crate::app) fn show_docs(&mut self) {
         self.active_schedule = None;
         self.active_sheet = None;
         self.active_draft = None;
@@ -1095,7 +1095,7 @@ impl App {
     }
 
     /// Closes the Docs tab; the project folder stays chosen.
-    pub(super) fn close_docs(&mut self) {
+    pub(in crate::app) fn close_docs(&mut self) {
         self.docs.open = false;
         self.docs.shown = false;
     }
@@ -1265,7 +1265,7 @@ impl App {
 
     /// The Docs page: a path to click with what keeps the folder, then the files of the folder
     /// that shows (or what the search found). Nothing stands over the list but that line.
-    pub(super) fn docs_page(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    pub(in crate::app) fn docs_page(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let docs = &self.docs;
         let Some(folder) = &docs.folder else {
             // no project folder yet: what Docs is, and the way to choose one
@@ -1543,7 +1543,7 @@ impl App {
     /// document management system has it: what it is and the ways to open it, who has it checked
     /// out, its title and status, its versions (to record, open and put back), the ways to share
     /// it, and the elements it is about.
-    pub(super) fn docs_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub(in crate::app) fn docs_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
         let docs = &self.docs;
         if !docs.shown {
             return None;
@@ -1820,7 +1820,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{DocTab, Status};
+    use crate::app::{DocTab, Status};
     use super::*;
     use crate::model::{Layer, Model};
     use crate::selection::Pickable;

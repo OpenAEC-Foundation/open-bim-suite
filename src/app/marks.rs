@@ -5,7 +5,7 @@
 //! Delete removes what is picked. They belong to the view, so every sheet it is placed on shows
 //! them too.
 
-use super::{App, Message};
+use crate::app::{App, Message};
 use crate::document::{Align, Dimension, DimensionStyle, DimensionUnit, Note, Tick};
 use crate::drawing::Cut;
 use crate::measure::hover::Screen;
@@ -25,7 +25,7 @@ const PICK: f32 = 5.0;
 const OSNAP: Color = Color { r: 0.1, g: 0.72, b: 0.3, a: 1.0 };
 /// How far a dimension line stands off what it measures, on paper (metres): a view's tab draws
 /// its marks at its scale, so they keep their size on the drawing as the view zooms.
-pub(super) const OFFSET: f64 = 0.006;
+pub(in crate::app) const OFFSET: f64 = 0.006;
 /// The height of a dimension's figures, and of a text being placed, on paper (metres).
 const NOTE_SIZE: f64 = crate::document::NOTE_HEIGHT;
 /// The smallest a text is drawn (logical pixels).
@@ -249,7 +249,7 @@ pub enum LookEdit {
 /// A view's drawing in the model: the model point of its origin and the model directions of its
 /// u and v (a floor plan: x and y at its cut; a section: along its line, and up).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct DrawingFrame {
+pub(in crate::app) struct DrawingFrame {
     origin: Vec3,
     u: Vec3,
     v: Vec3,
@@ -276,7 +276,7 @@ impl DrawingFrame {
 impl App {
     /// The drawing of a view in the model: a floor plan at its cut, x and y; a section along its
     /// line, u from its start and v up.
-    pub(super) fn drawing_frame(&self, path: &str) -> Option<DrawingFrame> {
+    pub(in crate::app) fn drawing_frame(&self, path: &str) -> Option<DrawingFrame> {
         if let Some(plan) = self.document.plan(path) {
             let cut = self.document.cut_height(plan)?;
             return Some(DrawingFrame { origin: Vec3::new(0.0, 0.0, cut as f32), u: Vec3::X, v: Vec3::Y });
@@ -288,7 +288,7 @@ impl App {
 
     /// The drawing view (a plan, section or elevation) whose tab shows in the workspace, no sheet
     /// over it; a 3D view's tab shows as the 3D view does.
-    pub(super) fn shown_view(&self) -> Option<&str> {
+    pub(in crate::app) fn shown_view(&self) -> Option<&str> {
         (self.active_doc_sheet.is_none() && self.active_sheet.is_none() && self.active_draft.is_none()).then_some(())?;
         self.active_plan.as_deref().filter(|p| self.document.view_3d(p).is_none())
     }
@@ -307,7 +307,7 @@ impl App {
     }
 
     /// The text a click of the text tool places: the one typed, else "Text".
-    pub(super) fn note_to_place(&self, l: Language) -> String {
+    pub(in crate::app) fn note_to_place(&self, l: Language) -> String {
         match self.note_text.trim() {
             "" => l.text("Tekst", "Text").to_string(),
             typed => typed.to_string(),
@@ -315,7 +315,7 @@ impl App {
     }
 
     /// The layer over the viewport with the dimensions and texts of the view shown.
-    pub(super) fn marks_layer(&self, p: Palette, l: Language) -> Option<ViewMarks> {
+    pub(in crate::app) fn marks_layer(&self, p: Palette, l: Language) -> Option<ViewMarks> {
         let view = self.shown_view()?;
         let frame = self.drawing_frame(view)?;
         let (dimensions, crop) = self.document.view_marks(view)?;
@@ -359,14 +359,14 @@ impl App {
             pens: self.document.detail_pens(view),
             shapes: self.document.view_shapes(view).to_vec(),
             transforming: self.modeller.transform.is_some() || self.modeller.offset.is_some() || self.modeller.pair_edit.is_some(),
-            selected: self.sel.items().iter().filter_map(|item| if let super::Pickable::Element(id) = item { Some(*id) } else { None }).collect(),
+            selected: self.sel.items().iter().filter_map(|item| if let crate::app::Pickable::Element(id) = item { Some(*id) } else { None }).collect(),
         })
     }
 
     /// The Drawing section of the right pane while a view's tab is shown in the Modeller: how the
     /// view shows (as on a sheet, laid in 3D), its standard dimensions and its export; and, for a
     /// dimension or text picked on it, what can be done with that.
-    pub(super) fn view_mark_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub(in crate::app) fn view_mark_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
         let view = self.shown_view()?;
         let (on_paper, laid) = (self.drawing_on_paper, self.projected.contains(view));
         let hint = |line: &'static str| text(line).size(12).color(p.text_secondary);
@@ -398,7 +398,7 @@ impl App {
         }
         // a fillet's radius or a chamfer's distance, typed here
         if let Some(e) = self.modeller.pair_edit.as_ref().filter(|e| e.kind.sized()) {
-            let name = if e.kind == super::drawn_edit::PairKind::Fillet { l.text("Straal (mm)", "Radius (mm)") } else { l.text("Afstand (mm)", "Distance (mm)") };
+            let name = if e.kind == crate::app::drawn_edit::PairKind::Fillet { l.text("Straal (mm)", "Radius (mm)") } else { l.text("Afstand (mm)", "Distance (mm)") };
             rows = rows.push(hint(name));
             rows = rows.push(text_input("100", &e.size).on_input(Message::PairSize).size(12).padding([3, 6]));
         }
@@ -547,7 +547,7 @@ impl App {
         true
     }
 
-    pub(super) fn reference_controls(&self, view: &str, index: usize, l: Language) -> Element<'static, Message> {
+    pub(in crate::app) fn reference_controls(&self, view: &str, index: usize, l: Language) -> Element<'static, Message> {
         use iced::widget::{column, pick_list};
         let path: Arc<str> = Arc::from(view);
         let target = (path.clone(), index);
@@ -573,7 +573,7 @@ impl App {
     }
 
     /// Picks a dimension or text of the view shown; a picked text's wording can then be edited.
-    pub(super) fn pick_mark(&mut self, pick: Option<MarkPick>) {
+    pub(in crate::app) fn pick_mark(&mut self, pick: Option<MarkPick>) {
         self.reference_target = None;
         self.mark_pick = pick;
         self.more_marks.clear();
@@ -586,7 +586,7 @@ impl App {
     }
 
     /// Removes what is picked on the view shown.
-    pub(super) fn remove_mark(&mut self) {
+    pub(in crate::app) fn remove_mark(&mut self) {
         let Some(view) = self.shown_view().map(str::to_string) else { return };
         match self.mark_pick.take() {
             Some(MarkPick::Dimension(k)) => {
@@ -607,7 +607,7 @@ impl App {
     /// the left. Where grids (a plan) or grids and levels (a section) divide a side, a chain
     /// between them goes on first and the overall dimension 1 m further out. A dimension the view
     /// has already is not made twice. Gives how many were added.
-    pub(super) fn standard_dimensions(&mut self, view: &str) -> usize {
+    pub(in crate::app) fn standard_dimensions(&mut self, view: &str) -> usize {
         self.cut_view(view);
         let Some((lo, hi)) = self.cuts.get(view).and_then(|c| c.extent) else { return 0 };
         let (lo, hi) = ([lo[0] as f64, lo[1] as f64], [hi[0] as f64, hi[1] as f64]);
@@ -684,10 +684,10 @@ impl App {
 
     /// Puts the picked dimension on the other side of what it measures (on the view shown, or on
     /// the sheet shown).
-    pub(super) fn flip_dimension(&mut self) {
+    pub(in crate::app) fn flip_dimension(&mut self) {
         let picked = match (self.shown_view(), self.mark_pick, self.sheet_pick) {
             (Some(view), Some(MarkPick::Dimension(k)), _) => Some((view.to_string(), k)),
-            (None, _, Some(super::paper::SheetPick::Dimension(i, k))) => self.placed_plan(i).map(|v| (v, k)),
+            (None, _, Some(crate::app::paper::SheetPick::Dimension(i, k))) => self.placed_plan(i).map(|v| (v, k)),
             _ => None,
         };
         if let Some((view, k)) = picked {
@@ -699,14 +699,14 @@ impl App {
     fn picked_dimension(&self) -> Option<(String, usize)> {
         match (self.shown_view(), self.mark_pick, self.sheet_pick) {
             (Some(view), Some(MarkPick::Dimension(k)), _) => Some((view.to_string(), k)),
-            (None, _, Some(super::paper::SheetPick::Dimension(i, k))) => self.placed_plan(i).map(|v| (v, k)),
+            (None, _, Some(crate::app::paper::SheetPick::Dimension(i, k))) => self.placed_plan(i).map(|v| (v, k)),
             _ => None,
         }
     }
 
     /// Changes the look of the picked dimension: the style it has, or that style itself (and so
     /// every dimension of it).
-    pub(super) fn edit_dimension_look(&mut self, edit: LookEdit) {
+    pub(in crate::app) fn edit_dimension_look(&mut self, edit: LookEdit) {
         let Some((view, k)) = self.picked_dimension() else { return };
         let Some(style) = self.document.view_marks(&view).and_then(|(d, _)| d.get(k)).map(|d| d.style) else { return };
         match edit {
@@ -752,11 +752,11 @@ impl App {
 
     /// The wording typed: the picked text takes it (on the view shown, or on the sheet shown),
     /// else the next text placed does.
-    pub(super) fn note_text_changed(&mut self, wording: String) {
+    pub(in crate::app) fn note_text_changed(&mut self, wording: String) {
         self.note_text = wording;
         let picked = match (self.shown_view(), self.mark_pick, self.sheet_pick) {
             (Some(view), Some(MarkPick::Note(k)), _) => Some((view.to_string(), k)),
-            (None, _, Some(super::paper::SheetPick::Note(i, k))) => self.placed_plan(i).map(|v| (v, k)),
+            (None, _, Some(crate::app::paper::SheetPick::Note(i, k))) => self.placed_plan(i).map(|v| (v, k)),
             _ => None,
         };
         if let Some((view, k)) = picked {
@@ -766,7 +766,7 @@ impl App {
 }
 
 /// The dimensions and texts of a view over its viewport, and its tools.
-pub(super) struct ViewMarks {
+pub(in crate::app) struct ViewMarks {
     view: Arc<str>,
     frame: DrawingFrame,
     /// The tab's camera (its aspect is the layer's own, so it is right also before the
@@ -833,7 +833,7 @@ pub(super) struct ViewMarks {
 /// dragged (its index and where it was taken: its point less the pointer's), and whether the
 /// pointer is on a dimension or text.
 #[derive(Default)]
-pub(super) struct MarksState {
+pub(in crate::app) struct MarksState {
     first: Option<[f64; 2]>,
     aim: Option<[f64; 2]>,
     drag: Option<(usize, [f64; 2])>,
@@ -903,7 +903,7 @@ impl crate::kept_canvas::Drawing for CutUnder {
             (Some(a), Some(b)) => a.distance(b),
             _ => 0.0,
         });
-        super::hatch::draw_fills(frame, cut, self.crop, &|q| self.px(&screen, q), per_metre, if self.on_paper { None } else { Some(ink) });
+        crate::app::hatch::draw_fills(frame, cut, self.crop, &|q| self.px(&screen, q), per_metre, if self.on_paper { None } else { Some(ink) });
         if !self.on_paper {
             return;
         }
@@ -937,7 +937,7 @@ impl crate::kept_canvas::Drawing for CutUnder {
 }
 
 impl ViewMarks {
-    pub(super) fn widget(self) -> iced::Element<'static, Message> {
+    pub(in crate::app) fn widget(self) -> iced::Element<'static, Message> {
         use iced::widget::canvas;
         use iced::Length::Fill;
         let dark = self.palette.dark;
@@ -1231,7 +1231,7 @@ impl ViewMarks {
 /// an ellipse, a quadrant of a circle, the foot of the perpendicular from the last point, the
 /// nearest point of a line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Osnap {
+pub(in crate::app) enum Osnap {
     End,
     Crossing,
     Middle,
@@ -1505,7 +1505,7 @@ impl canvas::Program<Message> for ViewMarks {
                 for points in &fill.loops {
                     // within the view's crop, as on a sheet
                     let points = &match self.crop {
-                        Some((lo, hi)) => super::sheets::clip_outline(points, lo, hi),
+                        Some((lo, hi)) => crate::app::sheets::clip_outline(points, lo, hi),
                         None => points.clone(),
                     };
                     let on: Vec<Point> = points.iter().filter_map(|p| self.px(&screen, *p)).collect();
@@ -1630,7 +1630,7 @@ impl canvas::Program<Message> for ViewMarks {
 
 /// How a dimension is drawn: how far its line stands off what it measures and the height of its
 /// figure (logical pixels), what a metre of paper is on screen, and its style.
-pub(super) struct DimensionLook<'a> {
+pub(in crate::app) struct DimensionLook<'a> {
     pub offset: f32,
     pub paper: f32,
     pub size: f32,
@@ -1640,11 +1640,11 @@ pub(super) struct DimensionLook<'a> {
 /// A dimension between two screen points: the dimension line `look.offset` to the left of
 /// a → b (as seen with y up), extension lines from just off the points to just past it, its
 /// style's mark at each end, and the length in its style's unit over the middle.
-pub(super) fn draw_dimension_px(frame: &mut Frame, a: Point, b: Point, length: f64, color: Color, look: DimensionLook) {
+pub(in crate::app) fn draw_dimension_px(frame: &mut Frame, a: Point, b: Point, length: f64, color: Color, look: DimensionLook) {
     draw_interval_px(frame, a, b, [a,b], true, length, color, look);
 }
 
-pub(super) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses: [Point; 2], first_witness: bool, length: f64, color: Color, look: DimensionLook) {
+pub(in crate::app) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses: [Point; 2], first_witness: bool, length: f64, color: Color, look: DimensionLook) {
     let run = a.distance(b);
     if run <= 0.0 {
         return;
@@ -1721,7 +1721,7 @@ pub(super) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses:
     });
 }
 
-pub(super) fn draw_detail_lines(frame: &mut Frame, lines: &[[[f64; 2]; 2]], pens: &[(std::ops::Range<usize>, [u8; 3], f64)], crop: Option<([f64; 2], [f64; 2])>, ink: Color, to: &dyn Fn([f64; 2]) -> Option<Point>, px_per_mm: f32) {
+pub(in crate::app) fn draw_detail_lines(frame: &mut Frame, lines: &[[[f64; 2]; 2]], pens: &[(std::ops::Range<usize>, [u8; 3], f64)], crop: Option<([f64; 2], [f64; 2])>, ink: Color, to: &dyn Fn([f64; 2]) -> Option<Point>, px_per_mm: f32) {
     let mut draw = |range: std::ops::Range<usize>, color, width| {
         if range.is_empty() { return; }
         let path = Path::new(|p| {
@@ -1749,7 +1749,7 @@ pub(super) fn draw_detail_lines(frame: &mut Frame, lines: &[[[f64; 2]; 2]], pens
 /// it (its width, its dashes, its colour where it has one, else `ink`); a grid line with its
 /// name in a bubble past both ends, a level with its name past its end.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, level: bool, px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
+pub(in crate::app) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, level: bool, px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
     let length = a.distance(b);
     if length < 1.0 || !px_per_mm.is_finite() || px_per_mm <= 0.0 {
         return;
@@ -1804,14 +1804,14 @@ pub(super) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, leve
 /// What a grid line shows besides its drawing: that it is picked (light blue, heavier) or locked
 /// (amber, with a padlock at the bubbles). A sheet shows neither: it is the drawing as it goes out.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(super) struct GridMark {
+pub(in crate::app) struct GridMark {
     pub picked: bool,
     pub locked: bool,
 }
 
 /// The triangle of a level mark, its point down on `at`, as high as its text (`size`), with a short
 /// line at that height; returns where its text stands, beside it.
-pub(super) fn draw_level_mark(frame: &mut Frame, at: Point, size: f32, color: Color) -> Point {
+pub(in crate::app) fn draw_level_mark(frame: &mut Frame, at: Point, size: f32, color: Color) -> Point {
     let h = size * 0.9;
     let mark = Path::new(|b| {
         b.move_to(at);
@@ -1827,13 +1827,13 @@ pub(super) fn draw_level_mark(frame: &mut Frame, at: Point, size: f32, color: Co
 
 /// A text standing on a screen point: its lower left, the middle of its foot or its lower right,
 /// turned about it by `angle` (radians, counter-clockwise).
-pub(super) fn draw_note(frame: &mut Frame, at: Point, wording: &str, size: f32, color: Color, align: Align, angle: f32) {
+pub(in crate::app) fn draw_note(frame: &mut Frame, at: Point, wording: &str, size: f32, color: Color, align: Align, angle: f32) {
     draw_note_in(frame, at, wording, size, color, align, angle, &crate::typeface::Face::default());
 }
 
 /// A text as [`draw_note`] draws it, set in the typeface its file names.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_paper_note(frame: &mut Frame, at: Point, note: &crate::document::Note, size: f32, color: Color, angle: f32) {
+pub(in crate::app) fn draw_paper_note(frame: &mut Frame, at: Point, note: &crate::document::Note, size: f32, color: Color, angle: f32) {
     let face = note.paper_face();
     let descent = face.baseline_to_bottom(&note.text, size);
     let (sin, cos) = angle.sin_cos();
@@ -1841,7 +1841,7 @@ pub(super) fn draw_paper_note(frame: &mut Frame, at: Point, note: &crate::docume
     draw_note_in(frame, bottom, &note.text, size, color, note.align, angle, &face);
 }
 
-pub(super) fn draw_note_in(frame: &mut Frame, at: Point, wording: &str, size: f32, color: Color, align: Align, angle: f32, face: &crate::typeface::Face) {
+pub(in crate::app) fn draw_note_in(frame: &mut Frame, at: Point, wording: &str, size: f32, color: Color, align: Align, angle: f32, face: &crate::typeface::Face) {
     let align_x = match align {
         Align::Left => alignment::Horizontal::Left,
         Align::Center => alignment::Horizontal::Center,

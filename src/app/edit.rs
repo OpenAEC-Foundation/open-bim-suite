@@ -17,7 +17,7 @@
 //! [`crate::app::grips`]). A drag of a grip is a move of edit mode that ends when the button comes
 //! up, and the walls joined to it follow.
 
-use super::{App, Message};
+use crate::app::{App, Message};
 use crate::selection::Pickable;
 use bim_core::element::PlanarForm;
 use bim_core::{BaseKind, Element, ElementId, PlanarDef, Shape};
@@ -180,9 +180,9 @@ impl App {
     }
 
     /// Tab: into edit mode on the selected element, or out of it.
-    pub(super) fn toggle_edit(&mut self) {
-        if self.modeller.rebar_edit.is_some() { return self.rebar_action(super::reinforcement::Action::Finish); }
-        if let Some((wall,name)) = self.selected_rebar_key() { return self.rebar_action(super::reinforcement::Action::Edit(wall,name)); }
+    pub(in crate::app) fn toggle_edit(&mut self) {
+        if self.modeller.rebar_edit.is_some() { return self.rebar_action(crate::app::reinforcement::Action::Finish); }
+        if let Some((wall,name)) = self.selected_rebar_key() { return self.rebar_action(crate::app::reinforcement::Action::Edit(wall,name)); }
         // the sketch of a floor: Tab finishes it, and Tab on a floor opens it
         if self.modeller.sketch.is_some() {
             return self.finish_sketch();
@@ -204,13 +204,13 @@ impl App {
     }
 
     /// The edited element and its definition in scene coordinates.
-    pub(super) fn edited(&self) -> Option<(&Element, Shape)> {
+    pub(in crate::app) fn edited(&self) -> Option<(&Element, Shape)> {
         let e = self.modeller.model.get(self.modeller.edit.as_ref()?.element)?;
         Some((e, e.shape_in_project(&self.modeller.model.grid)))
     }
 
     /// The edited element's points as shown: moved where a move under way has them.
-    pub(super) fn edit_points_now(&self) -> Option<(Vec<DVec3>, bool)> {
+    pub(in crate::app) fn edit_points_now(&self) -> Option<(Vec<DVec3>, bool)> {
         let edit = self.modeller.edit.as_ref()?;
         let (e, shape) = self.edited()?;
         let (mut points, closed) = edit_points(&shape);
@@ -227,7 +227,7 @@ impl App {
     }
 
     /// Something the edit overlay reports.
-    pub(super) fn edit_event(&mut self, event: EditEvent) {
+    pub(in crate::app) fn edit_event(&mut self, event: EditEvent) {
         // the sketch of a floor; a floor with grips, or one of them dragged
         if self.rebar_event(event) { return; }
         if self.sketch_event(event) || (self.modeller.edit.is_none() && self.slab_event(event)) {
@@ -264,7 +264,7 @@ impl App {
     }
 
     /// Begins a move held at point `anchor` (a grip's middle past the element's points).
-    pub(super) fn begin_grab(&mut self, anchor: usize, by_key: bool) {
+    pub(in crate::app) fn begin_grab(&mut self, anchor: usize, by_key: bool) {
         let Some((points, _)) = self.edited().map(|(_, s)| edit_points(&s)) else { return };
         let origin = points.get(anchor).copied().unwrap_or_else(|| points.iter().sum::<DVec3>() / points.len().max(1) as f64);
         if let Some(edit) = self.modeller.edit.as_mut() {
@@ -275,7 +275,7 @@ impl App {
 
     /// A key in edit mode: G grabs the picked points, X, Y and Z hold the move to an axis, A picks
     /// every point.
-    pub(super) fn edit_key(&mut self, key: char) {
+    pub(in crate::app) fn edit_key(&mut self, key: char) {
         // elements grabbed with G take the axis keys and the digits
         if self.grab_key(key) {
             return;
@@ -284,7 +284,7 @@ impl App {
             return self.sketch_key(key);
         }
         // a digit, a point, a comma or a minus: the distance of the move under way
-        if super::modeller::typed_move::DIGITS.contains(key) {
+        if crate::app::modeller::typed_move::DIGITS.contains(key) {
             return self.edit_type(key);
         }
         let Some(edit) = self.modeller.edit.as_mut() else { return };
@@ -319,7 +319,7 @@ impl App {
     }
 
     /// The cursor rests at (x, y) while G's move follows it.
-    pub(super) fn edit_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+    pub(in crate::app) fn edit_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         let follows = self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()).is_some_and(|g| g.by_key);
         if follows {
             self.grab_to(x, y, width, height);
@@ -328,13 +328,13 @@ impl App {
     }
 
     /// Whether the viewport must report where the cursor rests (G's move follows it).
-    pub(super) fn edit_follows_cursor(&self) -> bool {
+    pub(in crate::app) fn edit_follows_cursor(&self) -> bool {
         self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()).is_some_and(|g| g.by_key)
     }
 
     /// A click in the viewport in edit mode (not on a point): puts G's move down, else drops the
     /// picked points. Always taken.
-    pub(super) fn edit_click(&mut self) {
+    pub(in crate::app) fn edit_click(&mut self) {
         let Some(edit) = self.modeller.edit.as_mut() else { return };
         if edit.grab.is_some() {
             self.put_down();
@@ -344,7 +344,7 @@ impl App {
     }
 
     /// Esc in edit mode: drops a move under way, else leaves. False when not in edit mode.
-    pub(super) fn edit_escape(&mut self) -> bool {
+    pub(in crate::app) fn edit_escape(&mut self) -> bool {
         let Some(edit) = self.modeller.edit.as_mut() else { return false };
         if edit.grab.take().is_none() || edit.grips {
             self.modeller.edit = None;
@@ -406,7 +406,7 @@ impl App {
     }
 
     /// Puts a move down: the element takes the moved points, if the kernel can make it.
-    pub(super) fn put_down(&mut self) {
+    pub(in crate::app) fn put_down(&mut self) {
         // a drag of a wall's top grip changes its height
         if self.put_height_down() {
             return;
@@ -428,7 +428,7 @@ impl App {
 
     /// Gives the edited element `shape` (scene coordinates), if the kernel can make it; else keeps
     /// it and shows why. Whether it changed.
-    pub(super) fn change_edited(&mut self, shape: Shape) -> bool {
+    pub(in crate::app) fn change_edited(&mut self, shape: Shape) -> bool {
         let Some(old) = self.edited().map(|(e, _)| e.clone()) else { return false };
         let (id, grid) = (old.id, self.modeller.model.grid);
         let element = old.reshaped(&grid, shape);
@@ -447,7 +447,7 @@ impl App {
     }
 
     /// The edit overlay: the edited element's points and the lines between them.
-    pub(super) fn edit_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
+    pub(in crate::app) fn edit_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
         if let Some(overlay) = self.rebar_area_overlay(ink,fill) { return Some(overlay); }
         if let Some(overlay) = self.sketch_overlay(ink, fill) {
             return Some(overlay);

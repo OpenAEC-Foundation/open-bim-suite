@@ -3,7 +3,7 @@
 //! model itself. They are read on a worker thread while the model is on screen, and put into the
 //! model when they are in: the views opened meanwhile get their annotations then.
 
-use super::{App, Message};
+use crate::app::{App, Message};
 use crate::model::{Drawings, Model};
 use iced::Task;
 use std::sync::Arc;
@@ -31,20 +31,20 @@ fn later_task(id: u64, work: Box<dyn FnOnce() -> Drawings + Send>) -> Task<Messa
 
 impl App {
     /// Starts reading the drawings the loader of `model` left for after the model shows.
-    pub(super) fn read_drawings(&mut self, model: &Model) -> Task<Message> {
+    pub(in crate::app) fn read_drawings(&mut self, model: &Model) -> Task<Message> {
         let Some(work) = model.project.later.take() else { return Task::none() };
         self.drawings_pending.insert(model.id);
         later_task(model.id, work)
     }
 
     /// True while the drawings of a model are being read.
-    pub(super) fn reads_drawings(&self, model: &Model) -> bool {
+    pub(in crate::app) fn reads_drawings(&self, model: &Model) -> bool {
         self.drawings_pending.contains(&model.id)
     }
 
     /// Puts the drawings that were read into their model (by its id) and shows it again as it
     /// was shown: the camera, the selection and the open tabs stay.
-    pub(super) fn take_drawings(&mut self, id: u64, drawings: Drawings) -> Task<Message> {
+    pub(in crate::app) fn take_drawings(&mut self, id: u64, drawings: Drawings) -> Task<Message> {
         if !self.drawings_pending.remove(&id) {
             return Task::none();
         }

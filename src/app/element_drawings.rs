@@ -3,7 +3,7 @@
 //! [`crate::element_drawing`]) written into a folder, for the properties panel's button, the
 //! remote control and the command line.
 
-use super::{App, Message, Status};
+use crate::app::{App, Message, Status};
 use crate::export::drawing::{file_name, write, DrawingFormat};
 use bim_core::ElementId;
 use iced::Task;
@@ -24,7 +24,7 @@ impl App {
     /// `folder`, made if it is not there, in `format`, the materials named in language `l`.
     pub(crate) fn write_element_drawings(&self, folder: &Path, format: DrawingFormat, only: &[ElementId], l: Language) -> Result<Written, String> {
         let model = &self.modeller.model;
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let named = |key: &str| self.library.material(key).map_or_else(|| key.to_string(), |m| m.name(lang).to_string());
         let mut made = Vec::new();
         let mut systems = 0;
@@ -47,7 +47,7 @@ impl App {
     }
 
     /// The properties panel's button: asks for a folder for the drawings of the selected system.
-    pub(super) fn element_drawings_dialog(&mut self, l: Language) -> Task<Message> {
+    pub(in crate::app) fn element_drawings_dialog(&mut self, l: Language) -> Task<Message> {
         #[cfg(not(target_arch = "wasm32"))]
         return Task::perform(async { rfd::AsyncFileDialog::new().set_title("Element drawings").pick_folder().await.map(|f| f.path().to_path_buf()) }, move |folder| Message::ElementDrawingsTo(folder, l));
         #[cfg(target_arch = "wasm32")]
@@ -58,7 +58,7 @@ impl App {
     }
 
     /// Writes the drawings of the selected systems into `folder` as PDF and says what was written.
-    pub(super) fn element_drawings_to(&mut self, folder: &Path, l: Language) {
+    pub(in crate::app) fn element_drawings_to(&mut self, folder: &Path, l: Language) {
         let only = self.selected_modelled();
         self.status = match self.write_element_drawings(folder, DrawingFormat::Pdf, &only, l) {
             Ok(w) => Status::Loaded(format!("{} {} → {}", w.drawings, l.text("elementtekeningen", "element drawings"), folder.display())),

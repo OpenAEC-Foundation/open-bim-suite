@@ -8,8 +8,8 @@
 //! material's colour, lit from the upper left, its edges drawn darker. A look at a type, not the
 //! model's own viewport: it needs no model and no graphics card.
 
-use super::libraries::{Item, LibrariesMessage, Shelf, Source};
-use super::{App, Message, FONT, FONT_BOLD};
+use crate::app::libraries::{Item, LibrariesMessage, Shelf, Source};
+use crate::app::{App, Message, FONT, FONT_BOLD};
 use crate::theme::Palette;
 use bim_core::{Axes, Mesh, Opening, Profile, Solid, SystemDef};
 use bim_library::{BuildUp, HatchKind, Library, LinearRole, ProfileShape, Role, SystemType};
@@ -346,7 +346,7 @@ impl<M> canvas::Program<M> for SolidView {
 }
 
 /// `scene` in 3D, `height` high and as wide as its place: a drag turns it.
-pub(super) fn solid_view<'a, M: 'a>(scene: Scene, p: Palette, height: f32) -> Element<'a, M> {
+pub(in crate::app) fn solid_view<'a, M: 'a>(scene: Scene, p: Palette, height: f32) -> Element<'a, M> {
     canvas_widget(SolidView { scene, paper: p.surface }).width(Fill).height(height).into()
 }
 
@@ -356,7 +356,7 @@ impl App {
     /// another library (a profile of the steel table too). A material, a hatch and a setting of
     /// the drawing standard have no view in 3D.
     pub fn library_scene(&self, l: Language) -> Option<(String, Scene)> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let item = if self.libraries.source == Source::Project {
             let picked = |view: &Option<String>, item: fn(Shelf, String) -> Item| view.clone().map(|id| item(Shelf::Project, id));
             picked(&self.buildup_view.picked, Item::BuildUp).or_else(|| picked(&self.profile_view.picked, Item::Linear)).or_else(|| picked(&self.system_view.picked, Item::System))
@@ -386,7 +386,7 @@ impl App {
 
     /// The 3D tab of the Library page: the picked thing, turned by a drag, under it its name and
     /// the way to pull its layers apart.
-    pub(super) fn solid_page(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    pub(in crate::app) fn solid_page(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let Some((name, scene)) = self.library_scene(l) else {
             let hint = l.text("Kies bij Tegels een opbouw, een staaftype, een staalprofiel of een systeem: hier staat het dan in 3D.", "Pick a build-up, a linear type, a steel profile or a system under Tiles: it stands here in 3D.");
             return text(hint).size(12).color(p.text_secondary).wrapping(Wrapping::Word).into();
