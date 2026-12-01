@@ -28,13 +28,13 @@ pub mod document;
 #[cfg(windows)]
 pub(crate) use platform::dpi_drag;
 pub mod drawing;
-pub mod drawing2d;
-pub mod raster;
-pub mod element_drawing;
+pub use drawing::primitives as drawing2d;
+pub use drawing::raster;
+pub use drawing::element_drawing;
 pub use view3d::caps;
 pub use scene::cloud_color;
 pub use scene::fields;
-pub mod hatching;
+pub use drawing::hatching;
 pub use scene::phasing;
 pub use scene::element_class;
 pub(crate) use view3d::explode;
@@ -46,7 +46,7 @@ pub use ui::i18n;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use platform::gpu;
 pub(crate) use ui::icons;
-pub mod ifcx_structure;
+pub use export::ifcx_structure;
 pub mod loaders;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use platform::managed;
@@ -63,16 +63,16 @@ pub(crate) use platform::resize_frame;
 pub use view3d::section;
 pub(crate) use scene::selection;
 pub mod shell;
-pub mod sheet_layout;
-mod title_block;
+pub use drawing::sheet_layout;
+pub(crate) use drawing::title_block;
 pub mod structural;
 pub(crate) use ui::clip;
 pub(crate) use ui::swipe;
 pub(crate) use ui::theme;
-pub mod typeface;
+pub use drawing::typeface;
 #[cfg(not(target_arch = "wasm32"))]
 pub use remote::ui_control;
-pub mod underlay;
+pub use drawing::underlay;
 pub use view3d::views3d;
 pub(crate) use scene::units;
 pub(crate) use view3d::view_cube;
