@@ -16,7 +16,7 @@
 //! `viewer3d_stand` (what is open). A call is accepted under every one of these names.
 //!
 //! This file has no dependencies beyond `serde_json`, so the MCP server binary includes it with
-//! `#[path]`, as it does `remote_link.rs`.
+//! `#[path]`, as it does `link.rs`.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};

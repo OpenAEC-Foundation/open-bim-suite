@@ -9,20 +9,22 @@
 //!
 //! Independent reader crates provide format support; the desktop build includes Revit.
 
+pub mod ui;
+pub mod platform;
 pub mod align;
 mod annotations;
-mod b2;
+pub(crate) use ui::b2;
 pub mod app;
 #[cfg(not(target_arch = "wasm32"))]
-mod bench;
+pub(crate) use platform::bench;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod desktop;
+pub use platform::desktop;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 pub mod collab;
 pub mod build_film;
 pub mod document;
 #[cfg(windows)]
-mod dpi_drag;
+pub(crate) use platform::dpi_drag;
 pub mod drawing;
 pub mod drawing2d;
 pub mod raster;
@@ -34,49 +36,49 @@ pub mod hatching;
 pub mod phasing;
 pub mod element_class;
 mod explode;
-mod frame_log;
-mod kept_canvas;
+pub(crate) use platform::frame_log;
+pub(crate) use ui::kept_canvas;
 pub mod export;
 mod history;
-pub mod i18n;
+pub use ui::i18n;
 #[cfg(not(target_arch = "wasm32"))]
-mod gpu;
-mod icons;
+pub(crate) use platform::gpu;
+pub(crate) use ui::icons;
 pub mod ifcx_structure;
 pub mod loaders;
 #[cfg(not(target_arch = "wasm32"))]
-mod managed;
+pub(crate) use platform::managed;
 #[cfg(not(target_arch = "wasm32"))]
-mod mcp;
+pub(crate) use remote::mcp;
 mod measure;
 pub mod model;
 #[cfg(all(feature = "planner", windows))]
-mod planner_frame;
+pub(crate) use platform::planner_frame;
 pub mod product;
 mod remote;
-pub mod remote_link;
-mod resize_frame;
+pub use remote::link as remote_link;
+pub(crate) use platform::resize_frame;
 pub mod section;
 mod selection;
 pub mod shell;
 pub mod sheet_layout;
 mod title_block;
 pub mod structural;
-mod clip;
-mod swipe;
-mod theme;
+pub(crate) use ui::clip;
+pub(crate) use ui::swipe;
+pub(crate) use ui::theme;
 pub mod typeface;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod ui_control;
+pub use remote::ui_control;
 pub mod underlay;
 pub mod views3d;
 mod units;
 mod view_cube;
 mod viewport;
 #[cfg(target_arch = "wasm32")]
-mod host;
+pub(crate) use platform::host;
 #[cfg(target_arch = "wasm32")]
-pub mod web;
+pub use platform::web;
 
 pub const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
 pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");

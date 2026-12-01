@@ -741,7 +741,7 @@ fn screenshot(args: &Args, out: &std::path::Path) -> Result<(), String> {
 
 /// The app icon.
 fn window_icon() -> Option<iced::window::Icon> {
-    let decoder = png::Decoder::new(std::io::Cursor::new(include_bytes!("../assets/icons/128x128.png")));
+    let decoder = png::Decoder::new(std::io::Cursor::new(include_bytes!("../../assets/icons/128x128.png")));
     let mut reader = decoder.read_info().ok()?;
     let mut buf = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut buf).ok()?;

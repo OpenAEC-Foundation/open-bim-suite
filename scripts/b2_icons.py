@@ -2,7 +2,7 @@
 
 The Blueprint's `openaec-icons` crate has one feature per app and none for the viewer yet, and
 taking a whole feature would add hundreds of icons the viewer never shows. So the viewer keeps
-the masters it uses, byte for byte, in `assets/b2/16` and `assets/b2/24`; `src/b2.rs` lists them.
+the masters it uses, byte for byte, in `assets/b2/16` and `assets/b2/24`; `src/ui/b2.rs` lists them.
 Copying also writes `assets/b2/blueprint.sha256`: the Blueprint release and the SHA-256 of each
 master, so the copies can be checked without the Blueprint, which is a private repository.
 
@@ -23,7 +23,7 @@ SIZES = ("16", "24")
 
 
 def ids():
-    source = (ROOT / "src" / "b2.rs").read_text(encoding="utf-8")
+    source = (ROOT / "src" / "ui" / "b2.rs").read_text(encoding="utf-8")
     block = source.split("icons! {", 1)[1].split("}", 1)[0]
     return re.findall(r'"([a-z0-9.\-]+)"', block)
 
@@ -54,7 +54,7 @@ def check_sums(wanted):
     if bad:
         sys.exit("differs from blueprint.sha256: " + ", ".join(bad))
     if extra:
-        sys.exit("in blueprint.sha256 but not in src/b2.rs: " + ", ".join(extra))
+        sys.exit("in blueprint.sha256 but not in src/ui/b2.rs: " + ", ".join(extra))
     print(f"{len(wanted)} icons, 16 and 24 px: match {lines[0].lstrip('# ')}")
 
 

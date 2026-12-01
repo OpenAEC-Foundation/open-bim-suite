@@ -3,6 +3,12 @@
 //! in the window: open files, look around, show and hide layers, select, cut, measure and take
 //! screenshots. Every command goes through [`App::remote`] on the UI thread, as a click would.
 
+pub mod link;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod mcp;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ui_control;
+
 use crate::annotations::Measurement;
 use crate::app::{face_at, pick_triangle, App, Message, Status};
 use crate::explode::ExplodeMode;
