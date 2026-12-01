@@ -9,10 +9,12 @@
 //!
 //! Independent reader crates provide format support; the desktop build includes Revit.
 
+pub mod view3d;
+pub mod scene;
 pub mod ui;
 pub mod platform;
-pub mod align;
-mod annotations;
+pub use scene::align;
+pub(crate) use view3d::annotations;
 pub(crate) use ui::b2;
 pub mod app;
 #[cfg(not(target_arch = "wasm32"))]
@@ -21,7 +23,7 @@ pub(crate) use platform::bench;
 pub use platform::desktop;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 pub mod collab;
-pub mod build_film;
+pub use view3d::build_film;
 pub mod document;
 #[cfg(windows)]
 pub(crate) use platform::dpi_drag;
@@ -29,17 +31,17 @@ pub mod drawing;
 pub mod drawing2d;
 pub mod raster;
 pub mod element_drawing;
-pub mod caps;
-pub mod cloud_color;
-pub mod fields;
+pub use view3d::caps;
+pub use scene::cloud_color;
+pub use scene::fields;
 pub mod hatching;
-pub mod phasing;
-pub mod element_class;
-mod explode;
+pub use scene::phasing;
+pub use scene::element_class;
+pub(crate) use view3d::explode;
 pub(crate) use platform::frame_log;
 pub(crate) use ui::kept_canvas;
 pub mod export;
-mod history;
+pub(crate) use scene::history;
 pub use ui::i18n;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use platform::gpu;
@@ -50,16 +52,16 @@ pub mod loaders;
 pub(crate) use platform::managed;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use remote::mcp;
-mod measure;
-pub mod model;
+pub(crate) use view3d::measure;
+pub use scene::model;
 #[cfg(all(feature = "planner", windows))]
 pub(crate) use platform::planner_frame;
 pub mod product;
 mod remote;
 pub use remote::link as remote_link;
 pub(crate) use platform::resize_frame;
-pub mod section;
-mod selection;
+pub use view3d::section;
+pub(crate) use scene::selection;
 pub mod shell;
 pub mod sheet_layout;
 mod title_block;
@@ -71,10 +73,10 @@ pub mod typeface;
 #[cfg(not(target_arch = "wasm32"))]
 pub use remote::ui_control;
 pub mod underlay;
-pub mod views3d;
-mod units;
-mod view_cube;
-mod viewport;
+pub use view3d::views3d;
+pub(crate) use scene::units;
+pub(crate) use view3d::view_cube;
+pub(crate) use view3d::viewport;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use platform::host;
 #[cfg(target_arch = "wasm32")]
