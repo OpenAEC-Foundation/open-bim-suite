@@ -248,6 +248,15 @@ lto = "thin"
 opt-level = 3
 strip = true
 
+# A local build that runs at release speed and links quickly: `cargo build --profile fast`
+# (output in target/fast). Without link-time optimisation each program links in a fraction
+# of the time; releases keep `--release`.
+[profile.fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
 # Quick rebuilds while working on the app (scripts/dev.ps1): debug info without types and
 # variables; with full debug info a change took a minute to compile and link, with this 10 s.
 [profile.dev]
