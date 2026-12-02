@@ -207,7 +207,7 @@ impl App {
                     SheetRef::File(i) => self.sheets().get(*i).map(|s| (s.number.to_lowercase(), s.name.to_lowercase())).unwrap_or_default(),
                     SheetRef::Doc(p) => self.document.sheet(p).map(|s| (s.number.to_lowercase(), s.name.to_lowercase())).unwrap_or_default(),
                 };
-                wanted.iter().any(|w| *w == title || *w == number || *w == name || crate::collab::rules::fits(w, &title))
+                wanted.iter().any(|w| *w == title || *w == number || *w == name || crate::scene::pattern::fits(w, &title))
             })
             .map(|(r, _)| r.clone())
             .collect();

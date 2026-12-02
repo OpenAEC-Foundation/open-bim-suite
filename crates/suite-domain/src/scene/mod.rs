@@ -11,3 +11,4 @@ pub mod cloud_color;
 pub mod align;
 pub mod drawn;
 pub mod pick;
+pub mod pattern;
