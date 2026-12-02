@@ -16,9 +16,7 @@ use flate2::read::DeflateDecoder;
 /// Extensions of the point-cloud files a scan project or a scan folder is opened for.
 pub const SCAN_EXTENSIONS: [&str; 8] = ["las", "laz", "e57", "ply", "pcd", "ptx", "pts", "xyz"];
 
-/// Extension of a scan project file: a ZIP container whose XML document lists
-/// the scans of one project.
-pub const PROJECT_EXTENSION: &str = "rcp";
+pub use crate::app::kinds::pointcloud::base::PROJECT_EXTENSION;
 
 /// Extension of the indexed copy a project keeps of each scan. Its format is
 /// closed and has no public specification, so these files are recognised by

@@ -4,6 +4,10 @@
 
 pub mod base {
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// Extension of a scan project file: a ZIP container whose XML document lists
+/// the scans of one project.
+pub const PROJECT_EXTENSION: &str = "rcp";
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 use openaec_ui::Language;
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 use std::path::PathBuf;

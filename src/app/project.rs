@@ -246,19 +246,8 @@ impl App {
         // (a folder that is a model of its own, such as a Tekla model folder, opens as that model)
         #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
         if let loaders::Source::File(path) = &source {
-            if (path.is_dir() && !loaders::opens_folder(path)) || path.extension().is_some_and(|e| e.eq_ignore_ascii_case(scan_project::PROJECT_EXTENSION)) {
-                let open: Vec<PathBuf> = if add { self.models.iter().map(|entry| entry.model.path.clone()).collect() } else { Vec::new() };
-                let found = scan_project::expand(std::slice::from_ref(path), &open);
-                let mut scans = found.files.iter().cloned().map(loaders::Source::File);
-                let Some(first) = scans.next() else {
-                    self.status = Status::Error(found.summary());
-                    return Task::none();
-                };
-                self.add_queue.extend(scans);
-                if found.has_notes() {
-                    eprintln!("{}", found.summary());
-                }
-                return self.open(first, add);
+            if let Some(task) = self.open_scan_project(path, add) {
+                return task;
             }
         }
         // an IFCX file added to an IFCX model layers over it: the files load again as one model

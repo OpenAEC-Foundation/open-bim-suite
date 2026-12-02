@@ -57,6 +57,8 @@ pub struct Hooks {
     pub grids_in_box: fn(&App, (glam::Vec2, glam::Vec2), f32, f32) -> Vec<usize>,
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub model_changed: fn(&mut crate::app::kinds::validator::collab::State),
+    #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+    pub open_scan_project: fn(&mut App, &std::path::Path, bool) -> Option<Task<Message>>,
 }
 
 static HOOKS: OnceLock<Hooks> = OnceLock::new();
@@ -291,6 +293,14 @@ impl App {
     /// right those that lie in it whole, drawn to the left those it touches too, as with elements.
     pub fn grids_in_box(&self, rect: (glam::Vec2, glam::Vec2), width: f32, height: f32) -> Vec<usize> {
         (hooks().grids_in_box)(self, rect, width, height)
+    }
+
+    /// A scan project file or a folder of scans: the scans it lists or holds are opened one after
+    /// another. `None` when `path` is neither (a folder that is a model of its own, such as a Tekla
+    /// model folder, opens as that model).
+    #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+    pub fn open_scan_project(&mut self, path: &std::path::Path, add: bool) -> Option<Task<Message>> {
+        (hooks().open_scan_project)(self, path, add)
     }
 }
 

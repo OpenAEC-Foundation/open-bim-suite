@@ -52,6 +52,8 @@ pub(crate) fn hooks() -> Hooks {
         grids_in_box: App::grids_in_box_impl,
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         model_changed: crate::app::kinds::validator::collab::State::model_changed_impl,
+        #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+        open_scan_project: App::open_scan_project_impl,
     }
 }
 

@@ -67,7 +67,7 @@ pub(in crate::app) fn pick_model_task(add: bool) -> Task<Message> {
         async move {
             // a scan project file opens as the scans it lists
             #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-            exts.push(scan_project::PROJECT_EXTENSION);
+            exts.push(crate::app::kinds::pointcloud::base::PROJECT_EXTENSION);
             let dialog = rfd::AsyncFileDialog::new()
                 .set_title(if add { "Add 3D model" } else { "Open 3D model" })
                 .add_filter("3D models", &exts)

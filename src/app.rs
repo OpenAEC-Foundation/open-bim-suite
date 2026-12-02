@@ -63,13 +63,10 @@ use drawings::marks;
 use common::navigation;
 mod site;
 use site::gis;
-use site::geo;
-use site::map;
-use site::terrain;
-pub use geo::Message as GeoMessage;
-pub use gis::Message as GisMessage;
-pub use map::{Message as MapMessage, Source as MapSource};
-pub use terrain::Message as TerrainMessage;
+pub use kinds::site::geo::Message as GeoMessage;
+pub use kinds::site::gis::Message as GisMessage;
+pub use kinds::site::map::{Message as MapMessage, Source as MapSource};
+pub use kinds::site::terrain::Message as TerrainMessage;
 use common::origin;
 pub use common::project_file;
 pub mod modeller;
@@ -89,8 +86,8 @@ use drawings::underlays;
 use drawings::views_in_3d;
 pub use common::walk;
 
-pub use docs::{DocsMessage, DocsTab};
-pub use libraries::LibrariesMessage;
+pub use kinds::docs::base::{DocsMessage, DocsTab};
+pub use kinds::library::base::LibrariesMessage;
 pub use ifc::{IfcTab, IfcView};
 pub use marks::DrawKind;
 #[cfg(test)]
