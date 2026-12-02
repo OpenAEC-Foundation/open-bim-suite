@@ -4,8 +4,9 @@
 
 mod analysis_props;
 mod caps;
+mod validator;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod cloud;
+use validator::cloud;
 mod export_drawing;
 pub mod sheet_export;
 pub mod fields;
@@ -18,23 +19,17 @@ mod hatch;
 mod ifc;
 mod ifc_graph;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod inform;
+use validator::inform;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod rule_views;
+use validator::rule_views;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod classify;
+use validator::classify;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod clash_words;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod room_checks;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod shape_checks;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod reports;
+use validator::reports;
 mod layers;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-pub mod collab;
-pub mod work_packages;
+pub use validator::collab;
+pub use validator::work_packages;
 pub mod fm;
 mod docs;
 mod drawing_kinds;
