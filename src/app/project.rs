@@ -1,0 +1,383 @@
+use super::*;
+
+impl App {
+    /// Starts saving the model to `path` (Save as, or `save_file`). One save at a time: a dialog
+    /// that was open before another save started gets nothing, so the `Saved` that follows is
+    /// always the answer to the save that is running.
+    pub(crate) fn start_save(&mut self, mut path: PathBuf, replace: bool) -> Task<Message> {
+        let Some(model) = self.model.clone() else { return Task::none() };
+        if matches!(self.status, Status::Loading { .. } | Status::Saving { .. }) {
+            return Task::none();
+        }
+        if path.extension().is_none() {
+            path.set_extension(export::registry()[0].extensions()[0]);
+        }
+        let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.status = Status::Saving { file, since: Instant::now() };
+        let schema = std::mem::take(&mut self.save_schema);
+        save_task(model, self.document_now(), path, replace, schema)
+    }
+
+    pub fn set_model(&mut self, model: Arc<Model>) {
+        self.work_packages = Default::default();
+        self.fm.register = Default::default();
+        self.fm.shown = None;
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        { self.collab.packages = Default::default(); }
+        // a point marked to orbit about belonged to the model before
+        self.nav.marked = None;
+        self.picked_model = None;
+        self.folded.clear();
+        self.projected.clear();
+        self.closed_models.clear();
+        self.hidden = Arc::default();
+        self.history.clear();
+        self.parked_layers = None;
+        self.parked_hidden = None;
+        self.parked_histories.clear();
+        self.new_document();
+        self.models = vec![ModelEntry::new(model.clone(), 0)];
+        // a simulation file opens coloured by its first field, at its first step
+        self.field = fields::FieldView::of(&model);
+        // the product shown stays the one it was
+        self.modeller = self.modeller.anew();
+        self.set_scene(model.clone());
+        // the cut the file opens with (Rhino: the clipping plane of its perspective view)
+        self.plane = model.project.section;
+        // the file with its levels is where the modelled project's history starts
+        self.settle_modelled();
+        self.adopt_elements(&model);
+    }
+
+    pub fn add_model(&mut self, model: Arc<Model>) {
+        if self.model.is_none() { self.set_model(model); return; }
+        if self.models.is_empty() {
+            self.models.push(ModelEntry::new(self.model.as_ref().unwrap().clone(), 0));
+        }
+        let first = self.models.last().map_or(0, |entry| entry.layers.end);
+        self.models.push(ModelEntry::new(model, first));
+        self.align_added();
+        self.combine_models();
+    }
+
+    /// Lays the model added last on the first by the grids they share (see [`crate::align`]): the
+    /// architect's and the structural engineer's model often each have their own zero point. The
+    /// move is the model's own, as when typed in the right pane, so it shows there and can be
+    /// changed.
+    fn align_added(&mut self) {
+        let [reference, .., added] = self.models.as_slice() else { return };
+        if reference.placed.turned != 0.0 || added.placed.moved != glam::DVec3::ZERO {
+            return;
+        }
+        let Some(aligned) = crate::align::on_grids(&reference.model.project.grids, &added.model.project.grids) else { return };
+        let by = aligned.by + reference.placed.moved;
+        if by.length() < 0.001 {
+            return;
+        }
+        let name = added.model.file_name();
+        self.aligned.push(format!("{name} laid on the first model by {} grids ({:.3}, {:.3} m)", aligned.grids, by.x, by.y));
+        if let Some(added) = self.models.last_mut() {
+            added.placed.moved = by;
+        }
+    }
+
+    /// The discipline and the party of each open model, in the order of the models.
+    pub(crate) fn model_labels(&self) -> Vec<(String, String)> {
+        self.models.iter().map(|entry| (entry.discipline.clone(), entry.party.clone())).collect()
+    }
+
+    /// Builds the scene of the open models, each at its place, and says what was aligned.
+    fn combine_models(&mut self) {
+        let sources: Vec<_> = self.models.iter().map(|entry| entry.model.clone()).collect();
+        let moves: Vec<glam::DVec3> = self.models.iter().map(|entry| entry.placed.moved).collect();
+        let turns: Vec<f64> = self.models.iter().map(|entry| entry.placed.turned).collect();
+        self.set_scene(Arc::new(Model::combine_labelled(&sources, &moves, &turns, &self.model_labels())));
+        self.restore_model_visibility();
+        if !self.aligned.is_empty() {
+            let said = std::mem::take(&mut self.aligned).join(" · ");
+            if let Status::Loaded(loaded) = &mut self.status {
+                loaded.push_str(" · ");
+                loaded.push_str(&said);
+            }
+        }
+    }
+
+    /// Files to add after the one that is loading (see `add_queue`).
+    pub(crate) fn queue_added(&mut self, sources: Vec<loaders::Source>) {
+        self.add_queue = sources;
+    }
+
+    /// Takes a model in among the open ones without building the scene: more follow, and the
+    /// scene is built once (`add_model` of the last, or `rebuild_scene`).
+    pub(in crate::app) fn add_model_later(&mut self, model: Arc<Model>) {
+        if self.models.is_empty() {
+            if let Some(shown) = self.model.clone() {
+                self.models.push(ModelEntry::new(shown, 0));
+            }
+        }
+        let first = self.models.last().map_or(0, |entry| entry.layers.end);
+        self.models.push(ModelEntry::new(model, first));
+        self.align_added();
+        self.scene_stale = true;
+    }
+
+    /// Builds the scene again from the open models.
+    pub(in crate::app) fn rebuild_scene(&mut self) {
+        if self.models.len() > 1 {
+            self.combine_models();
+        }
+    }
+
+    pub(in crate::app) fn restore_model_visibility(&mut self) {
+        for entry in &self.models {
+            for (layer, shown) in entry.layers.clone().zip(&entry.layer_visibility) {
+                self.visible[layer] = entry.visible && *shown;
+            }
+        }
+        self.refresh_structural_visibility();
+    }
+
+    pub(in crate::app) fn set_layer_visible(&mut self, layer: usize, shown: bool) {
+        for entry in &mut self.models {
+            if entry.layers.contains(&layer) {
+                if shown && !entry.visible {
+                    entry.visible = true;
+                    for (i, value) in entry.layers.clone().zip(&entry.layer_visibility) { self.visible[i] = *value; }
+                }
+                entry.layer_visibility[layer - entry.layers.start] = shown;
+                break;
+            }
+        }
+        if let Some(value) = self.visible.get_mut(layer) { *value = shown; }
+        self.refresh_structural_visibility();
+    }
+
+    pub(in crate::app) fn set_scene(&mut self, model: Arc<Model>) {
+        // its edges are found ahead, so wireframe and hidden lines show at once
+        crate::viewport::render::precompute_edges(&model);
+        // the views' tabs close: the 3D view's layers and undo come back first
+        self.load_view(None);
+        self.parked_histories.clear();
+        self.context_menu = None;
+        self.visible = model.layers.iter().map(|l| !l.hidden).collect();
+        self.status = Status::Loaded(format!(
+            "Loaded {} in {:.2} s",
+            model.file_name(),
+            model.load_time.as_secs_f32()
+        ));
+        self.document.recognise(&model);
+        self.model = Some(model);
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        {
+            self.collab.model_changed();
+            self.refresh_package_index();
+        }
+        self.section = None;
+        self.section_on = false;
+        self.plane = None;
+        self.plane_picking = false;
+        self.active_view = None;
+        self.active_plan = None;
+        self.open_plans.clear();
+        self.model_view = None;
+        self.open_doc_sheets.clear();
+        self.active_doc_sheet = None;
+        self.booklet = paper::Booklet::default();
+        self.cuts.clear();
+        self.cut_epoch += 1;
+        self.sheet_pick = None;
+        self.cut_edit = None;
+        self.view_typing = None;
+        self.mark_pick = None;
+        self.open_schedules.clear();
+        self.active_schedule = None;
+        self.close_ifc();
+        self.schedules.clear();
+        self.schedules_pending = false;
+        self.open_sheets.clear();
+        self.open_drafts.clear();
+        self.draft_pick = None;
+        self.active_sheet = None; self.active_draft = None;
+        self.explorer_open[0] = false;
+        self.sel.clear();
+        self.selected = None;
+        self.selection.clear();
+        self.picked_grid = None;
+        self.structural.reset();
+        self.measure.reset();
+        self.measurements.clear();
+        self.flip_up = false;
+        self.layer_filter.clear();
+        self.explode_index = self.model.as_deref().map(|m| Arc::new(ExplodeIndex::new(m)));
+        self.explode_on = false;
+        self.explode = [0.0; 3];
+        self.update_explode();
+        self.camera.set_preset(self.initial_view.take().unwrap_or(ViewPreset::Iso));
+        self.fit();
+    }
+
+    /// For `--window-screenshot`: give the window time to render, then capture it.
+    pub fn shot_after_delay(&self) -> Task<Message> {
+        if self.window_shot.is_none() {
+            return Task::none();
+        }
+        Task::perform(async { std::thread::sleep(std::time::Duration::from_millis(1500)) }, |_| Message::TakeShot)
+    }
+
+    /// Starts loading a model, unless one is loading already.
+    pub(in crate::app) fn open(&mut self, source: loaders::Source, add: bool) -> Task<Message> {
+        self.pending_open = None;
+        if matches!(self.status, Status::Loading { .. }) {
+            return Task::none();
+        }
+        // another model: Save no longer writes over the file of the one before
+        if !add {
+            self.save_target = None;
+        }
+        // a project file: the files it names, each put back where the project had it
+        #[cfg(not(target_arch = "wasm32"))]
+        if let (loaders::Source::File(path), false) = (&source, add) {
+            if let Some(project) = project_file::Project::peek(path) {
+                let path = path.clone();
+                return self.open_project(&path, project);
+            }
+        }
+        // a scan project file or a folder of scans: the scans it lists or holds, one after another
+        // (a folder that is a model of its own, such as a Tekla model folder, opens as that model)
+        #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+        if let loaders::Source::File(path) = &source {
+            if (path.is_dir() && !loaders::opens_folder(path)) || path.extension().is_some_and(|e| e.eq_ignore_ascii_case(scan_project::PROJECT_EXTENSION)) {
+                let open: Vec<PathBuf> = if add { self.models.iter().map(|entry| entry.model.path.clone()).collect() } else { Vec::new() };
+                let found = scan_project::expand(std::slice::from_ref(path), &open);
+                let mut scans = found.files.iter().cloned().map(loaders::Source::File);
+                let Some(first) = scans.next() else {
+                    self.status = Status::Error(found.summary());
+                    return Task::none();
+                };
+                self.add_queue.extend(scans);
+                if found.has_notes() {
+                    eprintln!("{}", found.summary());
+                }
+                return self.open(first, add);
+            }
+        }
+        // an IFCX file added to an IFCX model layers over it: the files load again as one model
+        let last = self.models.last().map(|entry| entry.model.id).or(self.model.as_ref().map(|m| m.id));
+        let composes = loaders::composes(&source);
+        let restack = add && composes && !self.layer_stack.0.is_empty() && last.is_some() && last == self.layer_stack.1;
+        let mut sources = if restack { self.layer_stack.0.clone() } else { Vec::new() };
+        sources.push(source.clone());
+        self.loading_stack = (sources.clone(), restack);
+        self.adding_model = add;
+        let progress = Arc::new(loaders::Progress::default());
+        self.status = Status::Loading { file: source.name(), since: Instant::now(), progress: progress.clone() };
+        load_task(sources, progress)
+    }
+
+    /// Puts a model in the place of the last one (an IFCX stack with a file added).
+    pub(in crate::app) fn replace_last_model(&mut self, model: Arc<Model>) {
+        if self.models.len() <= 1 {
+            // the same project: the levels added stay
+            let document = std::mem::take(&mut self.document);
+            self.set_model(model.clone());
+            self.document = document;
+            self.document.recognise(&model);
+        } else {
+            self.models.pop();
+            self.add_model(model);
+        }
+    }
+
+    /// Moving a model by two points: once the line between them is drawn, the model moves by it
+    /// (its zero point along) and the line is not kept.
+    pub(in crate::app) fn move_model_by_line(&mut self) {
+        let Some((i, before)) = self.moving_model else { return };
+        if self.measure.results.len() <= before {
+            return;
+        }
+        if self.align_pairs {
+            return self.align_model_by_lines(i, before);
+        }
+        let line = match self.measure.results.pop() {
+            Some(crate::measure::Measurement::Mark { points, .. }) if points.len() == 2 => Some((points[0], points[1])),
+            _ => None,
+        };
+        self.moving_model = None;
+        self.measure.tool = None;
+        self.measure.picks.clear();
+        self.measure.hover = None;
+        let Some((from, to)) = line else { return };
+        // the scene's frame: the points are in the view's, which may be turned up
+        let by = self.model_matrix().inverse().transform_vector3(to - from).as_dvec3();
+        let Some(entry) = self.models.get_mut(i) else { return };
+        entry.placed.moved += by;
+        let name = entry.model.file_name();
+        self.replace_models();
+        self.status = Status::Loaded(format!("{name} moved by {:.3}, {:.3}, {:.3} m", by.x, by.y, by.z));
+    }
+
+    /// Aligning by two pairs: once the second line is drawn, the model is turned and moved so
+    /// the first point of each line lands on its second.
+    fn align_model_by_lines(&mut self, i: usize, before: usize) {
+        if self.measure.results.len() < before + 2 {
+            return;
+        }
+        let mut line = || match self.measure.results.pop() {
+            Some(crate::measure::Measurement::Mark { points, .. }) if points.len() == 2 => Some((points[0], points[1])),
+            _ => None,
+        };
+        let (second, first) = (line(), line());
+        self.moving_model = None;
+        self.align_pairs = false;
+        self.measure.tool = None;
+        self.measure.picks.clear();
+        self.measure.hover = None;
+        let (Some(first), Some(second)) = (first, second) else { return };
+        match self.align_model(i, first, second) {
+            Ok(said) => self.status = Status::Loaded(said),
+            Err(e) => self.status = Status::Error(e),
+        }
+    }
+
+    /// Turns and moves model `i` so the first point of each pair (as the view shows it) lands
+    /// on its second; says what it did.
+    pub(crate) fn align_model(&mut self, i: usize, first: (Vec3, Vec3), second: (Vec3, Vec3)) -> Result<String, String> {
+        // the scene's frame: the points are in the view's, which may be turned up
+        let inverse = self.model_matrix().inverse();
+        let scene = |p: Vec3| inverse.transform_point3(p).as_dvec3();
+        let (Some(entry), Some(model)) = (self.models.get(i), self.model.as_ref()) else { return Err(format!("no model {i}")) };
+        // where the model's zero point lies in the scene: the turn is about it
+        let first_origin: usize = self.models[..i].iter().map(|e| e.model.origins.len().max(1)).sum();
+        let pivot = model.origins.get(first_origin).map_or(glam::DVec3::ZERO, |o| o.shift);
+        let (moved, turned) = origin::aligned_by_pairs(entry.placed.moved, entry.placed.turned, pivot, [scene(first.0), scene(second.0)], [scene(first.1), scene(second.1)])
+            .ok_or("The two points of a pair lie on top of each other in plan: pick points further apart")?;
+        let Some(entry) = self.models.get_mut(i) else { return Err(format!("no model {i}")) };
+        entry.placed.moved = moved;
+        entry.placed.turned = turned;
+        let name = entry.model.file_name();
+        self.replace_models();
+        Ok(format!("{name} aligned: moved {:.3}, {:.3}, {:.3} m, turned {turned:.3}°", moved.x, moved.y, moved.z))
+    }
+
+    /// Puts `model`, a new revision of model `i`'s file, in its place: shown or not, moved and
+    /// turned as the one it replaces.
+    pub(crate) fn replace_model(&mut self, i: usize, model: Arc<Model>) {
+        let Some(old) = self.models.get(i) else { return self.add_model(model) };
+        let (mut placed, visible, was) = (old.placed.clone(), old.visible, old.model.file_name());
+        placed.map = origin::Map::None;
+        let mut entry = ModelEntry::new(model, 0);
+        entry.placed = placed;
+        entry.visible = visible;
+        let now = entry.model.file_name();
+        self.models[i] = entry;
+        // the layers of the models after it shift by what the new revision has more or less
+        let mut first = 0;
+        for e in &mut self.models {
+            e.layers = first..first + e.model.layers.len();
+            first = e.layers.end;
+        }
+        self.combine_models();
+        self.picked_model = Some(i);
+        self.status = Status::Loaded(format!("{was} replaced by {now}: its place and turn kept"));
+    }
+}

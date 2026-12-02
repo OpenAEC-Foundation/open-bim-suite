@@ -1,0 +1,700 @@
+use super::*;
+
+pub struct ModelEntry {
+    pub model: Arc<Model>,
+    pub visible: bool,
+    pub layers: std::ops::Range<usize>,
+    pub(in crate::app) layer_visibility: Vec<bool>,
+    /// Where it was moved to and where its zero point lies in it.
+    pub placed: origin::Placed,
+    /// The discipline and the party that made it (typed; kept in the project).
+    pub discipline: String,
+    pub party: String,
+}
+
+impl ModelEntry {
+    pub(in crate::app) fn new(model: Arc<Model>, first_layer: usize) -> Self {
+        let layers = first_layer..first_layer + model.layers.len();
+        let layer_visibility = model.layers.iter().map(|layer| !layer.hidden).collect();
+        Self { model, visible: true, layers, layer_visibility, placed: origin::Placed::default(), discipline: String::new(), party: String::new() }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RibbonTab {
+    #[default]
+    Home,
+    View,
+}
+
+#[derive(Debug, Clone)]
+pub enum Status {
+    Ready,
+    Loading { file: String, since: Instant, progress: Arc<loaders::Progress> },
+    Saving { file: String, since: Instant },
+    Loaded(String),
+    Error(String),
+}
+
+/// Where Save writes: a model file in a format (and IFC schema), or a project.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum SaveTarget {
+    Model(PathBuf, export::IfcSchema),
+    Project(PathBuf),
+}
+
+pub struct App {
+    pub theme: ThemeKind,
+    pub model: Option<Arc<Model>>,
+    pub models: Vec<ModelEntry>,
+    pub(in crate::app) adding_model: bool,
+    /// The files still to add after the one loading, when several are added at once: each is
+    /// read, and the scene is built once, after the last.
+    pub(in crate::app) add_queue: Vec<loaders::Source>,
+    pub(in crate::app) work_packages: work_packages::Register,
+    /// Facility management: the installations, their sensors and readings (see `fm`).
+    pub fm: fm::Fm,
+    /// The project whose files are loading: its set-up is put back when the last is in.
+    pub(in crate::app) project_opening: Option<project_file::Opening>,
+    /// Models read from the queue that the scene does not show yet.
+    pub(in crate::app) scene_stale: bool,
+    /// What laying the added models on the first by their grids did, for the status bar.
+    pub(in crate::app) aligned: Vec<String>,
+    /// The files of the last model when they layer over each other (IFCX) and that model: a
+    /// file of the same kind added next composes with them into that model.
+    pub(in crate::app) layer_stack: (Vec<loaders::Source>, Option<u64>),
+    /// The files of the load running now, and whether it replaces the last model (a restack).
+    pub(in crate::app) loading_stack: (Vec<loaders::Source>, bool),
+    pub visible: Vec<bool>,
+    pub camera: Camera,
+    pub mode: RenderMode,
+    pub grid: bool,
+    pub flip_up: bool,
+    pub tab: RibbonTab,
+    pub show_layers: bool,
+    pub show_properties: bool,
+    /// What the explorer's search field holds.
+    pub layer_filter: String,
+    /// The tab of the right pane shown.
+    pub side_tab: SideTab,
+    /// The model picked in the explorer: its project data show in the properties.
+    pub picked_model: Option<usize>,
+    /// The folders of views in the explorer that are not as they start: an outer folder starts
+    /// open, the folders in it closed. A folder is named by its path, its parts joined by U+001F.
+    pub folded: std::collections::BTreeSet<String>,
+    /// How the views of a file are ordered in the explorer: by the browser organization of this
+    /// name where the file has it, by their kinds (an empty name), or (none) as the file's browser
+    /// is taken to show them.
+    pub view_order: Option<String>,
+    /// The views (by path) laid in the 3D view in full: their lines and texts on their plane.
+    pub projected: std::collections::BTreeSet<String>,
+    /// The models whose content is folded away in the explorer.
+    pub closed_models: std::collections::BTreeSet<usize>,
+    /// Something was selected after the last message: the right pane follows the selection.
+    pub(in crate::app) had_selection: bool,
+    /// What the Layers tab's search field holds.
+    pub layers_query: String,
+    /// What is being typed in a field of the right pane's View section: the view's path, the
+    /// field and the text.
+    pub view_typing: Option<(String, ViewField, String)>,
+    /// The 3D view's layer switches while another view shows: every layer's, and per model its
+    /// own.
+    pub(in crate::app) parked_layers: Option<(Vec<bool>, Vec<Vec<bool>>)>,
+    /// The elements hidden in the 3D view while another view shows.
+    pub(in crate::app) parked_hidden: Option<Arc<UnitKeySet>>,
+    /// The undo histories of the views not shown, by view path (the 3D view: "").
+    pub(in crate::app) parked_histories: std::collections::HashMap<String, History<ViewState>>,
+    pub status: Status,
+    /// The schema the next save writes a `.ifc` in (Export IFC 4x3, `save_file` with a schema);
+    /// back to IFC 4 once that save starts.
+    pub(crate) save_schema: export::IfcSchema,
+    /// Where Save (Ctrl+S) writes without asking: the file or project saved to, or opened as a
+    /// project, last.
+    pub(crate) save_target: Option<SaveTarget>,
+    pub viewport_size: (f32, f32),
+    /// The last press was a finger's, not the mouse's: the hint shows the touch gestures.
+    pub fingers: bool,
+    /// View preset to apply when the next model arrives (command line).
+    pub initial_view: Option<ViewPreset>,
+    /// `--window-screenshot`: capture the real window once the model is shown, then exit.
+    pub window_shot: Option<PathBuf>,
+    /// A file to open once the window runs (command line; the OpenAEC runtime has no boot task).
+    pub pending_open: Option<PathBuf>,
+    /// The picked layer and, for BIM formats, the element in it.
+    pub selected: Option<(usize, Option<u64>)>,
+    /// What is selected, in pick order; `selected` and `selection` follow it (see
+    /// [`App::selection_changed`]).
+    pub sel: Selection,
+    /// Index ranges of the selection: (layer, first index, index count).
+    pub selection: Vec<(usize, u32, u32)>,
+    /// A running camera transition: from, to, start.
+    pub anim: Option<(Camera, Camera, Instant)>,
+    /// The section box (world); kept while switched off, so switching on restores it.
+    pub section: Option<SectionBox>,
+    pub section_on: bool,
+    /// Fill the cut faces of solids.
+    pub section_fill: bool,
+    /// The section plane (world), when placed.
+    pub plane: Option<SectionPlane>,
+    /// The section plane as it was placed, before moves and flips: what Reset brings back.
+    pub plane_placed: Option<SectionPlane>,
+    /// Waiting for a click on a face to place the section plane.
+    pub plane_picking: bool,
+    /// Moving a model by two points picked in the 3D view: the model, and how many measurements
+    /// there were when it began (the line drawn between the two points is not kept).
+    pub moving_model: Option<(usize, usize)>,
+    /// The move by picked points aligns by two pairs of them, turning the model as well.
+    pub(crate) align_pairs: bool,
+    /// The model (by its place among the models) a new revision is loading for.
+    pub(in crate::app) replacing: Option<usize>,
+    /// The saved view last shown.
+    pub active_view: Option<usize>,
+    /// Show the model's grid lines with their bubbles.
+    pub show_grids: bool,
+    /// The grid line picked with a click (index into the model's grids), shown in the properties.
+    pub picked_grid: Option<usize>,
+    /// The grid lines picked beside `picked_grid` (a box drawn over several, Shift and a click):
+    /// they count only while that one is picked (see `App::grids_picked`).
+    pub more_grids: Vec<usize>,
+    /// Explorer groups opened: views, rooms, layers, schedules, sheets.
+    pub explorer_open: [bool; 7],
+    /// The explorer's tab shown.
+    pub explorer_tab: ExplorerTab,
+    /// The project's library: materials, layered build-ups and linear types.
+    pub library: bim_library::Library,
+    /// The Library tab's open groups and pick.
+    pub library_view: library::explorer_tab::LibraryView,
+    /// The BIM Validator's issues, checks and clashes of this project.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub collab: collab::State,
+    /// The project document (IfcX): the levels of the model and those added.
+    pub document: Document,
+    /// The form of a new level, while it is open.
+    pub level_form: Option<LevelForm>,
+    /// The floor plan whose tab shows (its path); `None`: the 3D view.
+    pub active_plan: Option<String>,
+    /// Floor plans open in a document tab, in tab order, each with its own camera and section.
+    pub open_plans: Vec<views::OpenPlan>,
+    /// The kind of plan whose New in the Views tab lists the levels to make one of.
+    pub views_picker: Option<crate::document::PlanKind>,
+    /// Per unit, whether a structural plan leaves it out, and the explode index it was worked
+    /// out for.
+    pub(in crate::app) structure_units: Option<(Arc<ExplodeIndex>, Arc<Vec<bool>>)>,
+    /// The 3D view's camera and section box while a floor plan's tab shows.
+    pub(in crate::app) model_view: Option<views::ViewSlot>,
+    /// Sheets of the document open in a document tab (paths), and the one shown.
+    pub open_doc_sheets: Vec<String>,
+    pub active_doc_sheet: Option<String>,
+    pub(crate) sheet_zoom: f64,
+    pub(crate) sheet_pan: [f64; 2],
+    /// The cut of every floor plan placed on a sheet, by the plan's path.
+    pub cuts: std::collections::HashMap<String, Arc<crate::drawing::Cut>>,
+    /// The drawings laid on the levels.
+    pub underlays: Vec<crate::underlay::Underlay>,
+    /// The lines the 3D view draws over the model, with their colours: the underlays' and the
+    /// views' in 3D (world), made again when they change.
+    pub(in crate::app) overlay_lines: Arc<Vec<crate::views3d::Colored>>,
+    /// The filled triangles drawn with them: the arrow heads, supports and deformed profiles of
+    /// a structural analysis model.
+    pub(in crate::app) overlay_faces: Arc<Vec<crate::structural::diagrams::Face>>,
+    /// The cut faces of the section box and plane in their hatches, and what they were made from.
+    pub(in crate::app) cut_faces: Arc<crate::caps::CutFaces>,
+    pub(in crate::app) cut_faces_key: Option<caps::CutFacesKey>,
+    /// The cut faces are being made on a worker thread (see `caps`).
+    pub(in crate::app) cut_faces_running: bool,
+    /// What the faces of the section box cut before: moving one face cuts that one again alone.
+    pub(in crate::app) kept_faces: caps::KeptCutFaces,
+    /// The views stand in the 3D view on their planes; what they were drawn from, and their names.
+    pub views_in_3d: bool,
+    /// The 3D view draws ambient shadows (in its shaded styles).
+    pub ambient: bool,
+    /// What a drag with each mouse button does in the viewport (kept between sessions).
+    pub mouse_buttons: crate::viewport::MouseButtons,
+    /// What W, A, S and D do in the 3D view: fly, walk or nothing (a setting).
+    pub key_navigation: walk::KeyNavigation,
+    /// The size a point of a cloud is drawn at (pixels).
+    pub point_size: f32,
+    /// Shade the points of a cloud by depth (eye-dome lighting).
+    pub cloud_depth: bool,
+    /// What of a structural analysis model's loads and results the 3D view draws.
+    pub analysis: crate::structural::diagrams::Shown,
+    /// What is being typed in the scale field of the Analysis section, until Enter.
+    pub analysis_scale: Option<String>,
+    /// How the points of a cloud are coloured.
+    pub cloud_color: crate::cloud_color::CloudColor,
+    /// Which field of a simulation file colours its mesh, at which time step.
+    pub field: fields::FieldView,
+    /// A cloud is being meshed.
+    pub meshing: bool,
+    /// What the Pointcloud product keeps: its settings, the mesh made last, the details read.
+    #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+    pub cloud: pointcloud::State,
+    /// In the 3D view: the heads of the grid lines that stand behind the model are left out;
+    /// the distances between the grid lines are drawn; the levels are drawn as outlines with
+    /// their marks.
+    pub grid_heads_hidden: bool,
+    pub grid_dims: bool,
+    pub levels_3d: bool,
+    /// A parallel view cuts the model at the eye when zoomed in (`Camera::cut_at_eye`).
+    pub front_cut: bool,
+    /// Which heads are seen (per grid, its two ends), and for what view they were worked out.
+    pub(crate) heads_seen: (Option<(Camera, u64, (f32, f32), usize, usize)>, Vec<[bool; 2]>),
+    /// As seen: each dimension between the grids, and each level's two marks.
+    pub(crate) marks_seen: (Vec<bool>, Vec<[bool; 2]>),
+    pub(in crate::app) views_3d_key: Vec<u64>,
+    pub(in crate::app) views_3d_labels: Vec<(String, [f32; 3])>,
+    /// The bar's Export button is open: the formats to export the drawing shown in follow it.
+    pub export_menu: bool,
+    /// The sheets picked to export together, and as what.
+    pub(crate) sheet_export: sheet_export::State,
+    /// The dimension tool of the sheets is on.
+    pub dimension_tool: bool,
+    pub(in crate::app) reference_target: Option<(Arc<str>, usize)>,
+    /// The view's bar offers its tools to dimension, write and cut (the Modeller and the
+    /// Validator; the Viewer only looks).
+    pub annotates: bool,
+    /// A view's tab draws it as a sheet does: on paper, its cut in ink (else over the model
+    /// as the 3D view shows it).
+    pub drawing_on_paper: bool,
+    /// The section tool of the sheets is on: two clicks on a floor plan draw a section.
+    pub section_tool: bool,
+    /// What is picked on the sheet shown: a placed view or a dimension.
+    pub sheet_pick: Option<paper::SheetPick>,
+    /// The cut height being typed for a floor plan: its path and the text.
+    pub cut_edit: Option<(String, String)>,
+    /// The view taken from the Views list while the mouse button is down, to drop on a sheet.
+    pub dragging_view: Option<Arc<str>>,
+    /// The text tool is on: a click on a view (its tab, or placed on a sheet) puts a text there.
+    pub note_tool: bool,
+    /// The text tool places level marks (the Level mark tool): only with `note_tool` on.
+    pub level_tool: bool,
+    /// The drawing tool that is on: lines, rectangles or circles on the view shown.
+    pub draw_tool: Option<marks::DrawKind>,
+    /// The wording of the next text placed, or of the picked text.
+    pub note_text: String,
+    /// What is picked on the view shown in its tab: a dimension or a text.
+    pub mark_pick: Option<marks::MarkPick>,
+    /// The lines drawn on the view picked beside `mark_pick` (a box drawn over several): they
+    /// count only while that one is a line (see `App::lines_picked`).
+    pub more_marks: Vec<usize>,
+    /// Groups of layers opened in the explorer (closed by default).
+    pub open_layer_groups: HashSet<String>,
+    pub(in crate::app) collapsed_view_groups: HashSet<&'static str>,
+    /// Sheets open in a document tab, in tab order, and the one shown in the workspace.
+    pub open_sheets: Vec<usize>,
+    pub active_sheet: Option<usize>,
+    /// The legends and drafting views open in tabs, the one shown and what is picked in it.
+    pub open_drafts: Vec<usize>,
+    pub active_draft: Option<usize>,
+    pub draft_pick: Option<(u64, drafts::DraftPick)>,
+    /// Schedules open in a document tab, in tab order, and the one shown under the viewport.
+    pub open_schedules: Vec<usize>,
+    pub active_schedule: Option<usize>,
+    /// The table of the shown schedule: scrolled offset and height (logical pixels).
+    pub schedule_scroll: (f32, f32),
+    /// The IFC tab: how the model's IFCX file is built up.
+    pub ifc: IfcTab,
+    /// The booklet: every sheet of the document in one tab.
+    pub(crate) booklet: paper::Booklet,
+    /// Docs: the documents of the project folder.
+    pub docs: DocsTab,
+    /// Library, the product: the source and the country its page shows.
+    pub libraries: libraries::LibrariesView,
+    /// The project's drawing standard: its kinds of drawing and their settings. The Dutch one
+    /// until it is changed or a project's file brings its own.
+    pub standard: bim_library::drawing::Standard,
+    /// What is picked of the standard on the Library page.
+    pub standard_view: standards::StandardView,
+    /// The build-up edited on the Library page, and the role whose build-ups show.
+    pub buildup_view: buildups::BuildUpView,
+    /// The material edited on the Library page, and what is being typed of it.
+    pub material_view: materials::MaterialView,
+    pub code_view: codes::CodeView,
+    pub object_view: objects::ObjectView,
+    pub connection_view: connections::ConnectionView,
+    pub service_view: services::ServiceView,
+    /// The online libraries: the place, its index once fetched, and what was added from it.
+    pub online: online::OnlineView,
+    pub drawing_set_view: drawing_sets::DrawingSetView,
+    pub view_template_view: view_templates::ViewTemplateView,
+    /// The house style the project follows: how its sheets and documents look.
+    pub house: bim_library::house::HouseStyle,
+    pub house_view: house::HouseView,
+    /// The linear type edited on the Library page, the role whose types show and what of the
+    /// steel table shows.
+    pub profile_view: profiles::ProfileView,
+    /// The system type edited on the Library page, the group whose types show and the part of it
+    /// whose fields show.
+    pub system_view: systems::SystemView,
+    /// The elements the kernel refused to make as their type is now, when a type was last
+    /// changed on the Library page, each with why (see `type_follow`).
+    pub follow_refused: Vec<(bim_core::ElementId, bim_core::Refusal)>,
+    /// The GIS tab: the place of the project and what was fetched around it.
+    pub gis: gis::Gis,
+    /// The schedules of the model, once computed (they follow the model), and whether they are
+    /// being computed.
+    pub schedules: Vec<crate::model::Schedule>,
+    pub schedules_pending: bool,
+    /// The models (by id) whose drawings are still being read (see `later`).
+    pub drawings_pending: std::collections::HashSet<u64>,
+    /// The window cuts the views of the drawings ahead, on worker threads (see `precut`); off
+    /// where nothing runs the tasks (a screenshot without a window, a test): views are then cut
+    /// when they are asked for.
+    pub background_cuts: bool,
+    /// The views waiting to be cut ahead, those being cut, and a count that goes up whenever what
+    /// views show changes: a cut started before is not kept.
+    pub cut_queue: std::collections::VecDeque<String>,
+    pub cutting: std::collections::HashSet<String>,
+    pub cut_epoch: u64,
+    /// Measurements shown in the viewport (made through remote control).
+    pub measurements: Vec<crate::annotations::Measurement>,
+    /// Where the viewport sits in the window (logical pixels), to cut it out of screenshots.
+    pub viewport_origin: (f32, f32),
+    /// Remote control (the MCP server): listening, and the calls waiting for an answer.
+    pub remote: crate::remote::RemoteState,
+    /// The exploded view: on or off (the amounts are kept while off, as the section box), the
+    /// mode asked for and the amount per axis (percent).
+    pub explode_on: bool,
+    pub explode_mode: ExplodeMode,
+    pub explode: [f32; 3],
+    /// The units of the model for the exploded view, built when it is loaded.
+    pub explode_index: Option<Arc<ExplodeIndex>>,
+    /// The offset (world) of every unit as drawn, and the world bounds while apart; shared with
+    /// the renderer, replaced when they change.
+    pub explode_offsets: Arc<Vec<[f32; 4]>>,
+    /// What the renderer gets per unit: the explode offset and the flags (`crate::units`).
+    pub units: Arc<Vec<[f32; 4]>>,
+    /// How the renderer draws each unit otherwise than its material: as the 3D view of the file
+    /// shown says (`crate::units::unit_look`); empty: all as their materials.
+    pub unit_looks: Arc<Vec<[f32; 4]>>,
+    /// Elements (and the rest of layers) hidden with Hide or Isolate, by keys that stay when a
+    /// model is added.
+    pub hidden: Arc<UnitKeySet>,
+    /// Undo and redo of what is shown: hidden elements and layer and model switches.
+    pub history: History<ViewState>,
+    /// Which history each step went into, in the order they were made (true: the modelled
+    /// elements', false: the view's), and the same for the steps taken back.
+    pub(in crate::app) undo_trail: Vec<bool>,
+    pub(in crate::app) redo_trail: Vec<bool>,
+    /// The field of a Library editor the message being handled types into, if it does; and the
+    /// one the last step of the history was typed into: typing on in it is the same step (see
+    /// `undo`).
+    pub(in crate::app) step_typing: Option<undo::Typing>,
+    pub(in crate::app) last_typing: Option<undo::Typing>,
+    /// The selection box while it is dragged: from, to (viewport pixels).
+    pub box_select: Option<(Vec2, Vec2)>,
+    /// The right-click menu, open at this viewport point (logical pixels).
+    pub context_menu: Option<Vec2>,
+    pub explode_bounds: Option<Bounds>,
+    /// The measure tools and their results.
+    pub measure: MeasureState,
+    /// Where the cursor rests in the viewport (x, y, width, height), waiting to be looked up for
+    /// the measure tool; when the last lookup ended and how long it took.
+    pub(in crate::app) hover_request: Option<(f32, f32, f32, f32)>,
+    pub(in crate::app) hover_last: Option<(Instant, std::time::Duration)>,
+    /// What the hover was found in besides the view: the section box and plane and the shown
+    /// layers. When they change, it is looked up again.
+    pub(in crate::app) hover_scene: Option<HoverScene>,
+    /// Boxes around blocks of triangles of the model, for the ray of a click or hover.
+    pub(in crate::app) pick_index: Option<PickIndex>,
+    /// The navigation under way: the point a drag orbits about, the depth it pans at, the
+    /// point the wheel moves towards.
+    pub(in crate::app) nav: navigation::Navigation,
+    /// The keys that walk through the model (W, A, S, D, Q, E), held now.
+    pub(in crate::app) walking: walk::Walking,
+    /// Ctrl, Shift and Alt as they are held now.
+    pub(crate) modifiers: keyboard::Modifiers,
+    /// The row of a schedule (or takeoff) clicked last, while the Validator isolates what is
+    /// clicked: clicking it again shows everything.
+    pub(crate) picked_row: Option<(usize, usize)>,
+    /// The selection and hover of structural nodes and members.
+    pub(crate) structural: structural::StructuralView,
+    /// The modelled elements and the tool placing them.
+    pub modeller: modeller::Modeller,
+}
+
+/// Width of the right-click menu (logical pixels), and about its height, to keep it inside the
+/// viewport.
+pub(in crate::app) const MENU_WIDTH: f32 = 230.0;
+pub(in crate::app) const MENU_HEIGHT: f32 = 292.0;
+
+pub(in crate::app) type HoverScene = (Option<SectionBox>, Option<SectionPlane>, Vec<bool>, Arc<UnitKeySet>);
+
+/// The items of the right-click menu in the viewport.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuItem {
+    Hide,
+    Isolate,
+    ShowAll,
+    SelectLayer,
+    ClearSelection,
+    /// The point under the menu is the one to orbit about (shown) until let go.
+    PivotHere,
+    ClearPivot,
+    Undo,
+    /// The selected modelled elements and the picked grid lines go, as Delete.
+    Delete,
+}
+
+/// Length of a camera transition (view cube, presets).
+pub(in crate::app) const ANIM_SECONDS: f32 = 0.45;
+
+impl Default for App {
+    fn default() -> Self {
+        crate::i18n::install();
+        Self {
+            theme: ThemeKind::Light,
+            model: None,
+            models: Vec::new(),
+            adding_model: false,
+            add_queue: Vec::new(),
+            work_packages: Default::default(),
+            fm: Default::default(),
+            project_opening: None,
+            scene_stale: false,
+            aligned: Vec::new(),
+            layer_stack: (Vec::new(), None),
+            loading_stack: (Vec::new(), false),
+            visible: Vec::new(),
+            camera: Camera::default(),
+            mode: RenderMode::Solid,
+            grid: true,
+            flip_up: false,
+            tab: RibbonTab::Home,
+            show_layers: true,
+            show_properties: true,
+            layer_filter: String::new(),
+            side_tab: SideTab::default(),
+            picked_model: None,
+            folded: std::collections::BTreeSet::new(),
+            view_order: None,
+            projected: std::collections::BTreeSet::new(),
+            closed_models: std::collections::BTreeSet::new(),
+            had_selection: false,
+            layers_query: String::new(),
+            view_typing: None,
+            parked_layers: None,
+            parked_hidden: None,
+            parked_histories: Default::default(),
+            status: Status::Ready,
+            save_schema: export::IfcSchema::default(),
+            save_target: None,
+            viewport_size: (1000.0, 700.0),
+            fingers: false,
+            initial_view: None,
+            window_shot: None,
+            pending_open: None,
+            selected: None,
+            selection: Vec::new(),
+            sel: Selection::default(),
+            anim: None,
+            section: None,
+            section_on: false,
+            section_fill: true,
+            plane: None,
+            plane_placed: None,
+            plane_picking: false,
+            moving_model: None,
+            align_pairs: false,
+            replacing: None,
+            active_view: None,
+            show_grids: true,
+            picked_grid: None,
+            more_grids: Vec::new(),
+            explorer_open: [false, false, true, false, false, false, false],
+            explorer_tab: ExplorerTab::Model,
+            library: bim_library::Library::starter(),
+            library_view: library::explorer_tab::LibraryView::default(),
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            collab: collab::State::default(),
+            document: Document::default(),
+            level_form: None,
+            active_plan: None,
+            open_plans: Vec::new(),
+            views_picker: None,
+            structure_units: None,
+            model_view: None,
+            open_doc_sheets: Vec::new(),
+            active_doc_sheet: None,
+            sheet_zoom: 1.0,
+            sheet_pan: [0.; 2],
+            cuts: Default::default(),
+            underlays: Vec::new(),
+            overlay_lines: Arc::new(Vec::new()),
+            overlay_faces: Arc::new(Vec::new()),
+            cut_faces: Default::default(),
+            cut_faces_key: None,
+            cut_faces_running: false,
+            kept_faces: Default::default(),
+            views_in_3d: false,
+            ambient: false,
+            mouse_buttons: Default::default(),
+            key_navigation: Default::default(),
+            point_size: 2.5,
+            cloud_depth: true,
+            analysis: crate::structural::diagrams::Shown { scale: 1.0, ..Default::default() },
+            analysis_scale: None,
+            cloud_color: Default::default(),
+            field: Default::default(),
+            meshing: false,
+            #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+            cloud: pointcloud::State::default(),
+            grid_heads_hidden: true,
+            grid_dims: false,
+            levels_3d: false,
+            front_cut: false,
+            heads_seen: (None, Vec::new()),
+            marks_seen: (Vec::new(), Vec::new()),
+            views_3d_key: Vec::new(),
+            views_3d_labels: Vec::new(),
+            export_menu: false,
+            sheet_export: Default::default(),
+            dimension_tool: false,
+            reference_target: None,
+            annotates: true,
+            drawing_on_paper: true,
+            section_tool: false,
+            sheet_pick: None,
+            cut_edit: None,
+            dragging_view: None,
+            note_tool: false,
+            level_tool: false,
+            draw_tool: None,
+            note_text: String::new(),
+            mark_pick: None,
+            more_marks: Vec::new(),
+            open_layer_groups: HashSet::new(),
+            collapsed_view_groups: HashSet::new(),
+            open_sheets: Vec::new(),
+            active_sheet: None,
+            open_drafts: Vec::new(),
+            active_draft: None,
+            draft_pick: None,
+            open_schedules: Vec::new(),
+            active_schedule: None,
+            schedule_scroll: (0.0, 0.0),
+            ifc: IfcTab::default(),
+            booklet: paper::Booklet::default(),
+            docs: DocsTab::default(),
+            libraries: libraries::LibrariesView::default(),
+            standard: bim_library::drawing::Standard::netherlands(),
+            standard_view: standards::StandardView::default(),
+            buildup_view: buildups::BuildUpView::default(),
+            material_view: materials::MaterialView::default(),
+            code_view: codes::CodeView::default(),
+            object_view: objects::ObjectView::default(),
+            connection_view: connections::ConnectionView::default(),
+            service_view: services::ServiceView::default(),
+            online: online::OnlineView::default(),
+            drawing_set_view: drawing_sets::DrawingSetView::default(),
+            view_template_view: view_templates::ViewTemplateView::default(),
+            house: bim_library::house::HouseStyle::starter(),
+            house_view: house::HouseView::default(),
+            profile_view: profiles::ProfileView::default(),
+            system_view: systems::SystemView::default(),
+            follow_refused: Vec::new(),
+            gis: gis::Gis::default(),
+            schedules: Vec::new(),
+            schedules_pending: false,
+            drawings_pending: Default::default(),
+            background_cuts: false,
+            cut_queue: Default::default(),
+            cutting: Default::default(),
+            cut_epoch: 0,
+            measurements: Vec::new(),
+            viewport_origin: (0.0, 0.0),
+            remote: Default::default(),
+            explode_on: false,
+            explode_mode: ExplodeMode::Storeys,
+            explode: [0.0; 3],
+            explode_index: None,
+            explode_offsets: Arc::default(),
+            units: Arc::default(),
+            unit_looks: Arc::default(),
+            hidden: Arc::default(),
+            history: History::new(),
+            undo_trail: Vec::new(),
+            redo_trail: Vec::new(),
+            step_typing: None,
+            last_typing: None,
+            box_select: None,
+            context_menu: None,
+            explode_bounds: None,
+            measure: MeasureState::default(),
+            hover_request: None,
+            hover_last: None,
+            hover_scene: None,
+            pick_index: None,
+            nav: Default::default(),
+            walking: Default::default(),
+            modifiers: keyboard::Modifiers::default(),
+            picked_row: None,
+            structural: Default::default(),
+            modeller: Default::default(),
+        }
+    }
+}
+
+impl App {
+    pub fn title(&self) -> String {
+        match &self.model {
+            Some(m) => format!("{} - Open BIM Suite", m.file_name()),
+            None => "Open BIM Suite".to_string(),
+        }
+    }
+
+    pub fn theme(&self) -> Theme {
+        self.theme.theme()
+    }
+
+    /// Installs a freshly loaded model (also used by the headless screenshot path).
+    /// A new, empty project for another tab, with this one's window settings, ribbon tab,
+    /// explorer groups and measuring units.
+    pub fn new_project(&self) -> App {
+        let mut app = App::default();
+        app.take_window_settings(self);
+        app.tab = self.tab;
+        app.show_layers = self.show_layers;
+        app.show_properties = self.show_properties;
+        app.explorer_open = self.explorer_open;
+        app.measure.units = self.measure.units.clone();
+        // how the 3D view draws is set for the app, not for a project
+        (app.ambient, app.grid_heads_hidden, app.grid_dims, app.levels_3d) = (self.ambient, self.grid_heads_hidden, self.grid_dims, self.levels_3d);
+        app.front_cut = self.front_cut;
+        app.point_size = self.point_size;
+        app.cloud_depth = self.cloud_depth;
+        app.cloud_color = self.cloud_color;
+        #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+        {
+            app.cloud.settings = self.cloud.settings;
+        }
+        app
+    }
+
+    /// What belongs to the window, not to a project, from the project shown before: the theme,
+    /// the viewport's size and place, touch input and the remote control.
+    pub fn take_window_settings(&mut self, from: &App) {
+        self.annotates = from.annotates;
+        self.theme = from.theme;
+        self.viewport_size = from.viewport_size;
+        self.viewport_origin = from.viewport_origin;
+        self.fingers = from.fingers;
+        self.remote.enabled = from.remote.enabled;
+        self.mouse_buttons = from.mouse_buttons;
+    }
+
+    /// Whether this project has a model or is loading one: a new file then opens in a tab of its
+    /// own.
+    pub fn busy(&self) -> bool {
+        self.model.is_some() || matches!(self.status, Status::Loading { .. })
+    }
+}
+
+/// What is shown, as undo keeps it: the elements hidden with Hide or Isolate, every layer's
+/// switch, and per model its switch and its own layer switches.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewState {
+    pub hidden: Arc<UnitKeySet>,
+    pub layers: Vec<bool>,
+    pub models: Vec<(bool, Vec<bool>)>,
+}
