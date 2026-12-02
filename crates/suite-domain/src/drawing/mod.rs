@@ -1,0 +1,14 @@
+//! Drawings: what the model becomes on paper. Cuts, 2D primitives, hatching, sheets and
+//! title blocks, without any interface.
+
+pub mod primitives;
+pub mod hatching;
+pub mod sheet_layout;
+pub mod title_block;
+pub mod element_drawing;
+pub mod underlay;
+pub mod raster;
+pub mod typeface;
+
+pub mod cut;
+pub use cut::*;

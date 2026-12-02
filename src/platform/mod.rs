@@ -15,6 +15,5 @@ pub(crate) mod bench;
 #[cfg(windows)]
 pub(crate) mod dpi_drag;
 pub(crate) mod resize_frame;
-pub(crate) mod frame_log;
 #[cfg(all(feature = "planner", windows))]
 pub(crate) mod planner_frame;

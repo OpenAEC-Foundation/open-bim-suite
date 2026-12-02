@@ -39,10 +39,7 @@ impl std::fmt::Debug for LayerTopology {
     }
 }
 
-/// The bounding box (min, max) of points.
-pub fn bounds_of(points: impl IntoIterator<Item = Vec3>) -> (Vec3, Vec3) {
-    points.into_iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)))
-}
+pub use crate::scene::pick::bounds_of;
 
 /// Sorts lines along a Z-order curve of their middles, so consecutive lines lie close together.
 fn sort_spatially(lines: &mut [(Vec3, Vec3)]) {

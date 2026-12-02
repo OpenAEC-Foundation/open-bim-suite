@@ -42,22 +42,7 @@ const THICKNESS_TOLERANCE: f64 = 0.005;
 /// The axis moves to the middle of the mesh when that lies farther from it than this (metres).
 const OFF_AXIS: f64 = 0.001;
 
-/// How far element `id` of `model` reaches across the line from `start` to `end`, in plan: the
-/// least and the greatest distance of its mesh's corners from the line, positive to its left.
-/// `None` when the element has no mesh.
-pub(crate) fn across_mesh(model: &Model, id: u64, start: DVec2, end: DVec2) -> Option<(f64, f64)> {
-    let left = (end - start).normalize_or_zero().perp();
-    let mut range: Option<(f64, f64)> = None;
-    for (layer, first, count) in model.element_ranges(id) {
-        let layer = &model.layers[layer];
-        for &i in &layer.indices[first as usize..(first + count) as usize] {
-            let p = &layer.positions[3 * i as usize..3 * i as usize + 2];
-            let d = (DVec2::new(p[0] as f64, p[1] as f64) - start).dot(left);
-            range = Some(range.map_or((d, d), |(lo, hi)| (lo.min(d), hi.max(d))));
-        }
-    }
-    range
-}
+pub(crate) use crate::scene::pick::across_mesh;
 
 /// The classes and file categories of members: what a beam, a column or a brace of a file is.
 fn is_member(class: &str) -> Option<bool> {

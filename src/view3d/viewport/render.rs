@@ -1611,22 +1611,7 @@ fn grid_layout(bounds: &Bounds) -> ([f32; 2], f32, f32, f32) {
     ([c[0], c[1]], extent, spacing, z)
 }
 
-/// Axis-aligned bounds of transformed bounds.
-pub fn transform_bounds(b: &Bounds, m: &Mat4) -> Bounds {
-    if !b.is_valid() {
-        return *b;
-    }
-    let mut out = Bounds::empty();
-    for i in 0..8 {
-        let p = Vec3::new(
-            if i & 1 == 0 { b.min[0] } else { b.max[0] },
-            if i & 2 == 0 { b.min[1] } else { b.max[1] },
-            if i & 4 == 0 { b.min[2] } else { b.max[2] },
-        );
-        out.extend(m.transform_point3(p).to_array());
-    }
-    out
-}
+pub use crate::model::transform_bounds;
 
 /// The feature edges of each layer of the model shown, found once: ahead on a thread of its own
 /// when the model comes in ([`precompute_edges`]), so wireframe and hidden lines show without

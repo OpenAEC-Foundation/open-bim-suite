@@ -4,6 +4,7 @@
 //! screenshots. Every command goes through [`App::remote`] on the UI thread, as a click would.
 
 pub mod link;
+pub mod structural;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
@@ -438,10 +439,10 @@ impl App {
             "list_schedules" => self.schedules_json(),
             "list_sheets" => self.sheets_json(),
             "find_elements" => self.find_elements(a),
-            "list_structural" => crate::structural::remote::list(&*self.require_model()?),
-            "get_structural_issues" => crate::structural::remote::issues(&*self.require_model()?, a),
-            "get_structural_element" => crate::structural::remote::element(&*self.require_model()?, a, &self.model_matrix()),
-            "find_structural" => crate::structural::remote::find(&*self.require_model()?, a, &self.model_matrix()),
+            "list_structural" => crate::remote::structural::list(&*self.require_model()?),
+            "get_structural_issues" => crate::remote::structural::issues(&*self.require_model()?, a),
+            "get_structural_element" => crate::remote::structural::element(&*self.require_model()?, a, &self.model_matrix()),
+            "find_structural" => crate::remote::structural::find(&*self.require_model()?, a, &self.model_matrix()),
             "get_element" => {
                 let id = a.get("id").and_then(id_of).ok_or("id is required")?;
                 self.element_json(id)
@@ -1268,7 +1269,7 @@ impl App {
         let ranges = model.element_ranges(id);
         if ranges.is_empty() {
             // a structural object: drawn from its document, not from triangles
-            return crate::structural::remote::as_element(&model, id, &self.model_matrix()).ok_or_else(|| format!("no element {id}"));
+            return crate::remote::structural::as_element(&model, id, &self.model_matrix()).ok_or_else(|| format!("no element {id}"));
         }
         let tris = self.element_triangles(&model, id);
         let mut b = Bounds::empty();

@@ -15,7 +15,7 @@
 //! The camera lives in the application state; the widget reports navigation as messages.
 
 pub mod box_select;
-pub mod camera;
+pub use suite_domain::view3d::camera;
 mod cursor_lock;
 pub mod chunks;
 pub mod render;
