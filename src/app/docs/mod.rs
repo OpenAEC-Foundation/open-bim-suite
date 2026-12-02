@@ -24,6 +24,9 @@
 //! Docs writes only when the person does something, and never opens a file to list it (see
 //! `docs/superpowers/specs/2026-11-17-docs-design.md`).
 
+
+
+
 use crate::app::{App, Message, FONT_BOLD};
 use crate::selection::Pickable;
 use crate::theme::Palette;

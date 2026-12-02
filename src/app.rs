@@ -2,22 +2,21 @@
 //! ribbon on top, explorer left, 3D viewport centre, properties and layers right, status bar
 //! bottom.
 
-mod analysis_props;
-mod caps;
+mod common;
+use common::caps;
 mod validator;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use validator::cloud;
 mod export_drawing;
 pub mod sheet_export;
-pub mod fields;
+pub use common::fields;
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub mod pointcloud;
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-pub mod scan_project;
-mod grids;
+pub use pointcloud::scan_project;
 mod hatch;
-mod ifc;
-mod ifc_graph;
+use common::ifc;
+use common::ifc_graph;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use validator::inform;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -26,7 +25,7 @@ use validator::rule_views;
 use validator::classify;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use validator::reports;
-mod layers;
+use common::layers;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 pub use validator::collab;
 pub use validator::work_packages;
@@ -46,9 +45,8 @@ mod openings;
 #[cfg(test)]
 pub(crate) use take_over::{across_mesh, house as revit_house};
 mod join_marks;
-mod later;
-mod precut;
-mod levels;
+use common::precut;
+use common::levels;
 pub use library::buildups;
 pub use library::codes;
 pub use library::drawing_sets;
@@ -66,35 +64,36 @@ pub use library::standards;
 pub use library::systems;
 pub mod type_follow;
 mod marks;
-mod navigation;
-mod gis;
-mod geo;
-mod map;
-mod terrain;
+use common::navigation;
+mod site;
+use site::gis;
+use site::geo;
+use site::map;
+use site::terrain;
 pub use geo::Message as GeoMessage;
 pub use gis::Message as GisMessage;
 pub use map::{Message as MapMessage, Source as MapSource};
 pub use terrain::Message as TerrainMessage;
-mod origin;
-pub mod project_file;
-mod origin_map;
+use common::origin;
+pub use common::project_file;
+use site::origin_map;
 pub mod modeller;
 mod paper;
 mod placement;
 mod placing;
 pub mod reinforcement;
-mod schedules;
+use common::schedules;
 mod take_over;
 pub mod transform;
-mod undo;
+use common::undo;
 mod viewer;
-mod view_props;
-mod views;
+use common::view_props;
+use common::views;
 mod sheets;
-mod structural;
+use common::structural;
 mod underlays;
 mod views_in_3d;
-pub mod walk;
+pub use common::walk;
 
 pub use docs::{DocsMessage, DocsTab};
 pub use libraries::LibrariesMessage;
