@@ -51,6 +51,9 @@ pub struct Clash {
     pub at: Vec3,
     /// How far they cross, or how far they are apart (metres).
     pub distance: f32,
+    /// For a clash on clearance, the two nearest points: on `a`, then on `b`. Their distance is
+    /// `distance`. None for the other kinds.
+    pub nearest: Option<[Vec3; 2]>,
 }
 
 /// The clashes of the elements of `first` with those of `second`; with `within`, the two are the
@@ -105,7 +108,7 @@ pub fn clashes_in_batches(first: &[Solid], second: &[Solid], within: bool, test:
                 Test::Hard { tolerance } => hard(a, b, tolerance.max(0.0)),
                 Test::Clearance { distance } => near(a, b, distance),
             };
-            out.extend(found.map(|(kind, at, distance)| Clash { a: i, b: j, kind, at, distance }));
+            out.extend(found.map(|(kind, at, distance, nearest)| Clash { a: i, b: j, kind, at, distance, nearest }));
         }
         out
     };
@@ -241,7 +244,7 @@ fn inside(p: Vec3, solid: &Solid) -> bool {
 }
 
 /// How two solids clash hard, where, and by how much.
-fn hard(a: &Solid, b: &Solid, tolerance: f32) -> Option<(Kind, Vec3, f32)> {
+fn hard(a: &Solid, b: &Solid, tolerance: f32) -> Option<(Kind, Vec3, f32, Option<[Vec3; 2]>)> {
     let (lo, hi) = (a.min.max(b.min), a.max.min(b.max));
     // how far the boxes share: no more than that can cross
     let shared = (hi - lo).min_element();
@@ -267,7 +270,7 @@ fn hard(a: &Solid, b: &Solid, tolerance: f32) -> Option<(Kind, Vec3, f32)> {
         }
     }
     if weight > 0.0 {
-        return Some((Kind::Crossing, sum / weight, deepest.min(shared)));
+        return Some((Kind::Crossing, sum / weight, deepest.min(shared), None));
     }
     // no surface crosses: one may lie inside the other
     let middle = |s: &Solid| s.triangles.first().map(|t| (t[0] + t[1] + t[2]) / 3.0);
@@ -275,7 +278,7 @@ fn hard(a: &Solid, b: &Solid, tolerance: f32) -> Option<(Kind, Vec3, f32)> {
         let fits = inner.min.cmpge(outer.min - Vec3::splat(1e-4)).all() && inner.max.cmple(outer.max + Vec3::splat(1e-4)).all();
         if middle(inner).is_some_and(|p| fits && inside(p, outer)) {
             let size = (inner.max - inner.min).min_element();
-            return (size > tolerance).then_some((Kind::Inside, (inner.min + inner.max) / 2.0, size));
+            return (size > tolerance).then_some((Kind::Inside, (inner.min + inner.max) / 2.0, size, None));
         }
     }
     None
@@ -377,11 +380,11 @@ fn nearest(s: &Triangle, t: &Triangle) -> (Vec3, Vec3) {
 }
 
 /// Whether two solids that do not cross are nearer than `distance`: where, and how far apart.
-fn near(a: &Solid, b: &Solid, distance: f32) -> Option<(Kind, Vec3, f32)> {
+fn near(a: &Solid, b: &Solid, distance: f32) -> Option<(Kind, Vec3, f32, Option<[Vec3; 2]>)> {
     let grow = Vec3::splat(distance.max(0.0));
     let (lo, hi) = (a.min.max(b.min) - grow, a.max.min(b.max) + grow);
     let (ta, tb) = (within(a, lo, hi), within(b, lo, hi));
-    let mut best: Option<(Vec3, f32)> = None;
+    let mut best: Option<([Vec3; 2], f32)> = None;
     for s in &ta {
         let (smin, smax) = (s[0].min(s[1]).min(s[2]) - grow, s[0].max(s[1]).max(s[2]) + grow);
         for t in &tb {
@@ -396,11 +399,11 @@ fn near(a: &Solid, b: &Solid, distance: f32) -> Option<(Kind, Vec3, f32)> {
             let (p, q) = nearest(s, t);
             let d = p.distance(q);
             if d < distance && best.is_none_or(|(_, least)| d < least) {
-                best = Some(((p + q) / 2.0, d));
+                best = Some(([p, q], d));
             }
         }
     }
-    best.map(|(at, d)| (Kind::Near, at, d))
+    best.map(|(points, d)| (Kind::Near, (points[0] + points[1]) / 2.0, d, Some(points)))
 }
 
 #[cfg(test)]
@@ -479,6 +482,28 @@ mod tests {
         assert!(run(pipe(), wall(), Test::Clearance { distance: 0.02 }).is_empty());
         // far apart: no hard clash either
         assert!(run(pipe(), wall(), Test::Hard { tolerance: 0.002 }).is_empty());
+    }
+
+    #[test]
+    fn a_clearance_clash_names_its_two_nearest_points() {
+        // facing sides 30 mm apart in y: the point on the pipe lies at y = 0.03, the one on the wall at y = 0
+        let found = run(block([0.0, 0.03, 0.0], [3.0, 0.08, 0.05]), block([0.0, -0.2, 0.0], [3.0, 0.0, 3.0]), Test::Clearance { distance: 0.05 });
+        let [p, q] = found[0].nearest.expect("points");
+        assert!((p.y - 0.03).abs() < 1e-5 && q.y.abs() < 1e-5, "{p:?} {q:?}");
+        assert!((p.x - q.x).abs() < 1e-5 && (p.z - q.z).abs() < 1e-5, "straight across: {p:?} {q:?}");
+        assert!((p.distance(q) - found[0].distance).abs() < 1e-6);
+        // two blocks diagonal to each other: edge to edge, 0.3 across in x and 0.4 across in y, so 0.5 apart
+        let found = run(block([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), block([1.3, 1.4, 0.0], [2.0, 2.0, 1.0]), Test::Clearance { distance: 0.6 });
+        let [p, q] = found[0].nearest.expect("points");
+        assert!((p.x - 1.0).abs() < 1e-5 && (p.y - 1.0).abs() < 1e-5, "{p:?}");
+        assert!((q.x - 1.3).abs() < 1e-5 && (q.y - 1.4).abs() < 1e-5, "{q:?}");
+        assert!((found[0].distance - 0.5).abs() < 1e-5 && (p.distance(q) - 0.5).abs() < 1e-5, "{:?}", found[0]);
+        // a block over a floor, its underside 0.12 up: the nearest points lie 0.12 apart in z
+        let found = run(block([0.5, 0.5, 0.12], [1.0, 1.0, 1.0]), block([-5.0, -5.0, -1.0], [5.0, 5.0, 0.0]), Test::Clearance { distance: 0.2 });
+        let [p, q] = found[0].nearest.unwrap();
+        assert!((p.z - 0.12).abs() < 1e-5 && q.z.abs() < 1e-5, "{p:?} {q:?}");
+        // a hard clash has none
+        assert!(run(block([0.0, 0.0, -0.1], [1.0, 1.0, 1.0]), block([-5.0, -5.0, -1.0], [5.0, 5.0, 0.0]), Test::Hard { tolerance: 0.002 })[0].nearest.is_none());
     }
 
     #[test]

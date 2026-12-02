@@ -412,7 +412,7 @@ pub impl App {
                     let limit = a.get("limit").and_then(|v| v.as_u64()).unwrap_or(50).min(500) as usize;
                     Ok(json!({ "total": self.collab.clashes.len(), "clashes": self.collab.clashes.iter().enumerate().skip(offset).take(limit).map(|(k, c)| json!({
                         "index": k, "rule": c.rule, "a": c.a, "b": c.b, "a_name": c.a_name, "b_name": c.b_name,
-                        "kind": format!("{:?}", c.kind), "distance_mm": (c.distance * 1000.0).round(), "decision": c.decision.key(),
+                        "kind": format!("{:?}", c.kind), "distance_mm": (c.distance * 1000.0).round(), "nearest": c.nearest, "decision": c.decision.key(),
                         "group": c.group, "double": c.copy, "new": c.fresh, "reach": c.reach.key(),
                         "missing": (c.kind == Kind::Unframed).then(|| crate::collab::frame::words(c.distance as u8, false)),
                     })).collect::<Vec<_>>() }))

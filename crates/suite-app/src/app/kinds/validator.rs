@@ -1579,6 +1579,8 @@ pub struct ClashRow {
     pub at: [f32; 3],
     /// How far they cross or are apart (metres).
     pub distance: f32,
+    /// For a clearance clash, where the two are nearest: the point on the first, then on the second.
+    pub nearest: Option<[[f32; 3]; 2]>,
     pub decision: Decision,
     /// The group it is in (see [`group_clashes`]): the rows of a group follow each other.
     pub group: usize,

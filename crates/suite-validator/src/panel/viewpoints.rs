@@ -146,6 +146,7 @@ pub impl App {
         const SECOND: [u8; 4] = [30, 100, 220, 255];
         const AT: [u8; 4] = [255, 140, 0, 255];
         const ROUTE: [u8; 4] = [20, 150, 60, 255];
+        const NEAREST: [u8; 4] = [200, 30, 200, 255];
         let Some(model) = self.model.as_ref() else { return Vec::new() };
         let matrix = self.model_matrix();
         let world = |p: Vec3| matrix.transform_point3(p).to_array();
@@ -163,6 +164,10 @@ pub impl App {
             for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
                 lines.push(([world(corner(a)), world(corner(b))], color));
             }
+        }
+        // a clash on clearance: the line across the gap, between the two nearest points
+        if let Some([p, q]) = clash.nearest {
+            lines.push(([world(Vec3::from_array(p)), world(Vec3::from_array(q))], NEAREST));
         }
         let at = Vec3::from_array(clash.at);
         let reach = model.element_bounds(clash.a).map_or(0.3, |b| (b.radius() * 0.08).clamp(0.08, 0.5));

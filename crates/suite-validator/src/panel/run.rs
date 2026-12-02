@@ -146,7 +146,7 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
                     copy: false,
                     key: String::new(), assigned: String::new(), note: String::new(),
                     fresh: false,
-                    reach: Reach::Partly,
+                    reach: Reach::Partly, nearest: None,
                 });
             }
             continue;
@@ -219,7 +219,7 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
                     copy: false,
                     key: String::new(), assigned: String::new(), note: String::new(),
                     fresh: false,
-                    reach: Reach::Partly,
+                    reach: Reach::Partly, nearest: None,
                 });
             }
             continue;
@@ -256,6 +256,7 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
                 kind: c.kind,
                 at: c.at.to_array(),
                 distance: c.distance,
+                nearest: c.nearest.map(|[p, q]| [p.to_array(), q.to_array()]),
                 decision: if rule.accept { Decision::Accepted } else { Decision::Open },
                 group: rows.len(),
                 copy,
@@ -381,7 +382,12 @@ pub impl App {
             topic.description = format!("{}\n\n{}", topic.description, row.note.trim());
         }
         let reach = self.model.as_ref().and_then(|m| Some(m.element_bounds(row.a)?.radius().max(m.element_bounds(row.b)?.radius()))).unwrap_or(2.0);
-        topic.viewpoints.push(self.collab_viewpoint_at(Vec3::from_array(row.at), reach.min(6.0), &[row.a, row.b]));
+        let mut view = self.collab_viewpoint_at(Vec3::from_array(row.at), reach.min(6.0), &[row.a, row.b]);
+        // the shortest distance, as a dimension line in the viewpoint
+        if let Some([p, q]) = row.nearest {
+            view.lines.push((self.collab_to_world(Vec3::from_array(p)), self.collab_to_world(Vec3::from_array(q))));
+        }
+        topic.viewpoints.push(view);
         topic
     }
 

@@ -24,8 +24,13 @@ pub mod panel {
 
     /// Two boxes as elements 1 and 2 of one layer, the second sunk into the first.
     pub(crate) fn two_blocks() -> Model {
+        blocks(&[(1u64, [0.0f32, 0.0, 0.0], [4.0f32, 0.2, 3.0]), (2, [1.0, -1.0, 1.0], [1.3, 1.0, 1.3])])
+    }
+
+    /// Boxes as elements of one layer: the first a wall, the others pipes.
+    pub(crate) fn blocks(boxes: &[(u64, [f32; 3], [f32; 3])]) -> Model {
         let mut layer = Layer { name: "Walls".into(), color: [0.8; 3], positions: Vec::new(), normals: Vec::new(), colors: None, indices: Vec::new(), elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None };
-        for (id, lo, hi) in [(1u64, [0.0f32, 0.0, 0.0], [4.0f32, 0.2, 3.0]), (2, [1.0, -1.0, 1.0], [1.3, 1.0, 1.3])] {
+        for &(id, lo, hi) in boxes {
             let first = layer.indices.len() as u32;
             let base = (layer.positions.len() / 3) as u32;
             for i in 0..8 {
@@ -43,7 +48,7 @@ pub mod panel {
     }
 
     fn row(rule: &str, a: u64, b: u64, at: [f32; 3]) -> ClashRow {
-        ClashRow { rule: rule.into(), a, b, a_name: format!("E{a}"), b_name: format!("E{b}"), kind: Kind::Crossing, at, distance: 0.01, decision: Decision::Open, group: 0, copy: false, key: String::new(), assigned: String::new(), note: String::new(), fresh: false, reach: Reach::Partly, severity: Default::default() }
+        ClashRow { rule: rule.into(), a, b, a_name: format!("E{a}"), b_name: format!("E{b}"), kind: Kind::Crossing, at, distance: 0.01, decision: Decision::Open, group: 0, copy: false, key: String::new(), assigned: String::new(), note: String::new(), fresh: false, reach: Reach::Partly, nearest: None, severity: Default::default() }
     }
 
     #[test]
@@ -307,6 +312,45 @@ pub mod panel {
         assert_eq!((third[0].fresh, app.collab.resolved.len(), app.collab.resolved[0].a.as_str()), (false, 1, "E2"));
         let runs = app.collab.rules().unwrap().clash_runs.clone();
         assert_eq!(runs.iter().map(|r| (r.total, r.new, r.resolved, r.open)).collect::<Vec<_>>(), [(1, 0, 0, 1), (2, 1, 0, 1), (1, 0, 1, 1)]);
+    }
+
+    #[test]
+    fn a_clearance_clash_shows_its_shortest_distance_in_the_view_and_the_issue() {
+        use crate::app::kinds::validator::rules::ClashKind;
+        // a wall and a pipe 50 mm off its face
+        let model = Arc::new(blocks(&[(1, [0.0, 0.0, 0.0], [4.0, 0.2, 3.0]), (2, [1.0, 0.25, 1.0], [1.3, 0.6, 1.3])]));
+        let models = vec![("house.ifc".to_string(), 0..1)];
+        let rule = ClashRule { name: "clearance".into(), a: Selector { only: vec![2], ..Selector::default() }, b: Selector { except: vec![2], ..Selector::default() }, kind: ClashKind::Clearance, clearance_mm: 100.0, ..ClashRule::default() };
+        let found = run_clashes(&model, &models, &[rule], &AtomicBool::new(false));
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].a, found[0].b, found[0].kind), (2, 1, Kind::Near));
+        let [p, q] = found[0].nearest.expect("the nearest points");
+        assert!((p[1] - 0.25).abs() < 1e-4 && (q[1] - 0.2).abs() < 1e-4, "{p:?} {q:?}");
+        assert!((Vec3::from_array(p).distance(Vec3::from_array(q)) - 0.05).abs() < 1e-4 && (found[0].distance - 0.05).abs() < 1e-4);
+        // picked, the 3D view draws the line between the two points in its own colour
+        let mut app = App::default();
+        app.set_model(model);
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::Clashed(app.collab.run, found));
+        assert_eq!(app.collab.clash, Some(0));
+        let marks = app.collab_marks_impl();
+        let across: Vec<_> = marks.iter().filter(|(_, color)| *color == [200, 30, 200, 255]).collect();
+        assert_eq!(across.len(), 1, "one line across the gap");
+        let [from, to] = across[0].0;
+        assert!((Vec3::from_array(from).distance(Vec3::from_array(to)) - 0.05).abs() < 1e-4, "{from:?} {to:?}");
+        // the issue carries it as a dimension line
+        let topics = app.collab.issues.topics.len();
+        let _ = app.collab_update(Event::IssueFromClash(0));
+        let view = &app.collab.issues.topics[topics].viewpoints[0];
+        assert_eq!(view.lines.len(), 1);
+        let (a, b) = view.lines[0];
+        assert!((glam::DVec3::from_array(a).distance(glam::DVec3::from_array(b)) - 0.05).abs() < 1e-4, "{a:?} {b:?}");
+        // a crossing clash has none
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [1.15, 0.1, 1.15])]));
+        assert!(app.collab_marks_impl().iter().all(|(_, color)| *color != [200, 30, 200, 255]));
     }
 
     #[test]
