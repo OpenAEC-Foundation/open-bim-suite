@@ -2199,6 +2199,8 @@
     "Don't save throws them away.": "Kaydetme onları atar.",
     "Not saved": "Kaydedilmedi",
     "Save…": "Kaydet…",
-    "There are changes that are not saved yet:": "Henüz kaydedilmemiş değişiklikler var:"
+    "There are changes that are not saved yet:": "Henüz kaydedilmemiş değişiklikler var:",
+    " · or type distances in mm, for example 5400, 5400 or 3*5400, and press Enter": " · veya mm cinsinden mesafeleri yazın, örneğin 5400, 5400 veya 3*5400, ve Enter'a basın",
+    "not valid distances": "geçersiz mesafeler"
   }
 }

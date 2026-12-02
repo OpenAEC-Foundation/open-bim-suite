@@ -2199,6 +2199,8 @@
     "Don't save throws them away.": "Spara inte kastar dem.",
     "Not saved": "Inte sparat",
     "Save…": "Spara…",
-    "There are changes that are not saved yet:": "Det finns ändringar som inte har sparats än:"
+    "There are changes that are not saved yet:": "Det finns ändringar som inte har sparats än:",
+    " · or type distances in mm, for example 5400, 5400 or 3*5400, and press Enter": " · eller skriv avstånd i mm, till exempel 5400, 5400 eller 3*5400, och tryck på Enter",
+    "not valid distances": "ogiltiga avstånd"
   }
 }

@@ -2199,6 +2199,8 @@
     "Don't save throws them away.": "Nie zapisuj je odrzuca.",
     "Not saved": "Nie zapisano",
     "Save…": "Zapisz…",
-    "There are changes that are not saved yet:": "Są zmiany, które nie zostały jeszcze zapisane:"
+    "There are changes that are not saved yet:": "Są zmiany, które nie zostały jeszcze zapisane:",
+    " · or type distances in mm, for example 5400, 5400 or 3*5400, and press Enter": " · lub wpisz odległości w mm, na przykład 5400, 5400 lub 3*5400, i naciśnij Enter",
+    "not valid distances": "nieprawidłowe odległości"
   }
 }
