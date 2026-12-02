@@ -157,6 +157,8 @@ pub use widgets::*;
 
 /// The extension traits that carry the methods of `App` outside its core, in one place.
 pub mod ext {
+    #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+    pub use super::pointcloud::MeshedExt;
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub use crate::collab::rules::ClassificationExt;
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]

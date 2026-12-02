@@ -51,9 +51,9 @@ pub struct App {
     /// The files still to add after the one loading, when several are added at once: each is
     /// read, and the scene is built once, after the last.
     pub(in crate::app) add_queue: Vec<loaders::Source>,
-    pub(in crate::app) work_packages: work_packages::Register,
+    pub(in crate::app) work_packages: crate::app::kinds::validator::work_packages::Register,
     /// Facility management: the installations, their sensors and readings (see `fm`).
-    pub fm: fm::Fm,
+    pub fm: crate::app::kinds::fm::Fm,
     /// The project whose files are loading: its set-up is put back when the last is in.
     pub(in crate::app) project_opening: Option<project_file::Opening>,
     /// Models read from the queue that the scene does not show yet.
@@ -163,10 +163,10 @@ pub struct App {
     /// The project's library: materials, layered build-ups and linear types.
     pub library: bim_library::Library,
     /// The Library tab's open groups and pick.
-    pub library_view: library::explorer_tab::LibraryView,
+    pub library_view: crate::app::kinds::library::explorer_tab::LibraryView,
     /// The BIM Validator's issues, checks and clashes of this project.
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    pub collab: collab::State,
+    pub collab: crate::app::kinds::validator::collab::State,
     /// The project document (IfcX): the levels of the model and those added.
     pub document: Document,
     /// The form of a new level, while it is open.
@@ -228,7 +228,7 @@ pub struct App {
     pub meshing: bool,
     /// What the Pointcloud product keeps: its settings, the mesh made last, the details read.
     #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-    pub cloud: pointcloud::State,
+    pub cloud: crate::app::kinds::pointcloud::base::State,
     /// In the 3D view: the heads of the grid lines that stand behind the model are left out;
     /// the distances between the grid lines are drawn; the levels are drawn as outlines with
     /// their marks.
@@ -299,38 +299,38 @@ pub struct App {
     /// Docs: the documents of the project folder.
     pub docs: DocsTab,
     /// Library, the product: the source and the country its page shows.
-    pub libraries: libraries::LibrariesView,
+    pub libraries: crate::app::kinds::library::base::LibrariesView,
     /// The project's drawing standard: its kinds of drawing and their settings. The Dutch one
     /// until it is changed or a project's file brings its own.
     pub standard: bim_library::drawing::Standard,
     /// What is picked of the standard on the Library page.
-    pub standard_view: standards::StandardView,
+    pub standard_view: crate::app::kinds::library::standards::StandardView,
     /// The build-up edited on the Library page, and the role whose build-ups show.
-    pub buildup_view: buildups::BuildUpView,
+    pub buildup_view: crate::app::kinds::library::buildups::BuildUpView,
     /// The material edited on the Library page, and what is being typed of it.
-    pub material_view: materials::MaterialView,
-    pub code_view: codes::CodeView,
-    pub object_view: objects::ObjectView,
-    pub connection_view: connections::ConnectionView,
-    pub service_view: services::ServiceView,
+    pub material_view: crate::app::kinds::library::materials::MaterialView,
+    pub code_view: crate::app::kinds::library::codes::CodeView,
+    pub object_view: crate::app::kinds::library::objects::ObjectView,
+    pub connection_view: crate::app::kinds::library::connections::ConnectionView,
+    pub service_view: crate::app::kinds::library::services::ServiceView,
     /// The online libraries: the place, its index once fetched, and what was added from it.
-    pub online: online::OnlineView,
-    pub drawing_set_view: drawing_sets::DrawingSetView,
-    pub view_template_view: view_templates::ViewTemplateView,
+    pub online: crate::app::kinds::library::online::OnlineView,
+    pub drawing_set_view: crate::app::kinds::library::drawing_sets::DrawingSetView,
+    pub view_template_view: crate::app::kinds::library::view_templates::ViewTemplateView,
     /// The house style the project follows: how its sheets and documents look.
     pub house: bim_library::house::HouseStyle,
-    pub house_view: house::HouseView,
+    pub house_view: crate::app::kinds::library::house::HouseView,
     /// The linear type edited on the Library page, the role whose types show and what of the
     /// steel table shows.
-    pub profile_view: profiles::ProfileView,
+    pub profile_view: crate::app::kinds::library::profiles::ProfileView,
     /// The system type edited on the Library page, the group whose types show and the part of it
     /// whose fields show.
-    pub system_view: systems::SystemView,
+    pub system_view: crate::app::kinds::library::systems::SystemView,
     /// The elements the kernel refused to make as their type is now, when a type was last
     /// changed on the Library page, each with why (see `type_follow`).
     pub follow_refused: Vec<(bim_core::ElementId, bim_core::Refusal)>,
     /// The GIS tab: the place of the project and what was fetched around it.
-    pub gis: gis::Gis,
+    pub gis: crate::app::kinds::site::gis::Gis,
     /// The schedules of the model, once computed (they follow the model), and whether they are
     /// being computed.
     pub schedules: Vec<crate::model::Schedule>,
@@ -351,7 +351,7 @@ pub struct App {
     /// Where the viewport sits in the window (logical pixels), to cut it out of screenshots.
     pub viewport_origin: (f32, f32),
     /// Remote control (the MCP server): listening, and the calls waiting for an answer.
-    pub remote: crate::remote::RemoteState,
+    pub remote: crate::app::kinds::remote::base::RemoteState,
     /// The exploded view: on or off (the amounts are kept while off, as the section box), the
     /// mode asked for and the amount per axis (percent).
     pub explode_on: bool,
@@ -410,7 +410,7 @@ pub struct App {
     /// The selection and hover of structural nodes and members.
     pub(crate) structural: structural::StructuralView,
     /// The modelled elements and the tool placing them.
-    pub modeller: modeller::Modeller,
+    pub modeller: crate::app::kinds::modeller::base::Modeller,
 }
 
 /// Width of the right-click menu (logical pixels), and about its height, to keep it inside the
@@ -504,9 +504,9 @@ impl Default for App {
             explorer_open: [false, false, true, false, false, false, false],
             explorer_tab: ExplorerTab::Model,
             library: bim_library::Library::starter(),
-            library_view: library::explorer_tab::LibraryView::default(),
+            library_view: crate::app::kinds::library::explorer_tab::LibraryView::default(),
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-            collab: collab::State::default(),
+            collab: crate::app::kinds::validator::collab::State::default(),
             document: Document::default(),
             level_form: None,
             active_plan: None,
@@ -538,7 +538,7 @@ impl Default for App {
             field: Default::default(),
             meshing: false,
             #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-            cloud: pointcloud::State::default(),
+            cloud: crate::app::kinds::pointcloud::base::State::default(),
             grid_heads_hidden: true,
             grid_dims: false,
             levels_3d: false,
@@ -576,24 +576,24 @@ impl Default for App {
             ifc: IfcTab::default(),
             booklet: paper::Booklet::default(),
             docs: DocsTab::default(),
-            libraries: libraries::LibrariesView::default(),
+            libraries: crate::app::kinds::library::base::LibrariesView::default(),
             standard: bim_library::drawing::Standard::netherlands(),
-            standard_view: standards::StandardView::default(),
-            buildup_view: buildups::BuildUpView::default(),
-            material_view: materials::MaterialView::default(),
-            code_view: codes::CodeView::default(),
-            object_view: objects::ObjectView::default(),
-            connection_view: connections::ConnectionView::default(),
-            service_view: services::ServiceView::default(),
-            online: online::OnlineView::default(),
-            drawing_set_view: drawing_sets::DrawingSetView::default(),
-            view_template_view: view_templates::ViewTemplateView::default(),
+            standard_view: crate::app::kinds::library::standards::StandardView::default(),
+            buildup_view: crate::app::kinds::library::buildups::BuildUpView::default(),
+            material_view: crate::app::kinds::library::materials::MaterialView::default(),
+            code_view: crate::app::kinds::library::codes::CodeView::default(),
+            object_view: crate::app::kinds::library::objects::ObjectView::default(),
+            connection_view: crate::app::kinds::library::connections::ConnectionView::default(),
+            service_view: crate::app::kinds::library::services::ServiceView::default(),
+            online: crate::app::kinds::library::online::OnlineView::default(),
+            drawing_set_view: crate::app::kinds::library::drawing_sets::DrawingSetView::default(),
+            view_template_view: crate::app::kinds::library::view_templates::ViewTemplateView::default(),
             house: bim_library::house::HouseStyle::starter(),
-            house_view: house::HouseView::default(),
-            profile_view: profiles::ProfileView::default(),
-            system_view: systems::SystemView::default(),
+            house_view: crate::app::kinds::library::house::HouseView::default(),
+            profile_view: crate::app::kinds::library::profiles::ProfileView::default(),
+            system_view: crate::app::kinds::library::systems::SystemView::default(),
             follow_refused: Vec::new(),
-            gis: gis::Gis::default(),
+            gis: crate::app::kinds::site::gis::Gis::default(),
             schedules: Vec::new(),
             schedules_pending: false,
             drawings_pending: Default::default(),

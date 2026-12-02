@@ -40,66 +40,14 @@ pub const FULL: f64 = 30.0;
 /// How far apart tests without a place are set out (m).
 const APART: f64 = 2.0;
 
-/// What the geotechnics tab holds.
-#[derive(Debug, Clone, Default)]
-pub struct State {
-    working: bool,
-    note: Option<Note>,
-    /// The borings loaded, to make a model of the ground of.
-    borings: Vec<Boring>,
-    borings_note: Option<Note>,
-    /// The blocks of the last model of the ground.
-    modelled: Option<usize>,
-}
 
-#[derive(Debug, Clone, PartialEq)]
-enum Note {
-    /// The tests loaded; how many of them say no place; whether the area holds more than were
-    /// fetched; the files or tests that could not be read.
-    Loaded { count: usize, unplaced: usize, more: bool, failed: Vec<String> },
-    /// Nothing found around the place.
-    Nothing,
-    Failed(String),
-}
+pub use crate::app::kinds::site::geo::Note;
 
-/// The tests read, ready to add to the project.
-#[derive(Debug, Clone)]
-pub struct Read {
-    pub soundings: Vec<Sounding>,
-    /// Where they come from, for their properties.
-    pub source: String,
-    /// The area holds more tests than were fetched.
-    pub more: bool,
-    /// What could not be read, and why.
-    pub failed: Vec<String>,
-}
+pub use crate::app::kinds::site::geo::Read;
 
-#[derive(Debug, Clone)]
-pub enum Message {
-    /// Fetch the tests around the place.
-    Fetch(Language),
-    /// Ask for GEF files.
-    Pick(Language),
-    /// The tests read; `None` when the dialog was closed.
-    Done(Language, Option<Result<Read, String>>),
-    /// Fetch the borings around the place.
-    FetchBorings(Language),
-    /// Ask for GEF files of borings.
-    PickBorings(Language),
-    /// The borings read; `None` when the dialog was closed.
-    Bored(Language, Option<Result<Bored, String>>),
-    /// Make a model of the ground of the borings loaded.
-    Model(Language),
-}
+pub use crate::app::kinds::site::geo::Message;
 
-/// The borings read, ready to add to the project.
-#[derive(Debug, Clone)]
-pub struct Bored {
-    pub borings: Vec<Boring>,
-    pub source: String,
-    pub more: bool,
-    pub failed: Vec<String>,
-}
+pub use crate::app::kinds::site::geo::Bored;
 
 /// The colour of a cone resistance (MPa): blue where the cone met little, through green and
 /// yellow to red at [`FULL`] and over.

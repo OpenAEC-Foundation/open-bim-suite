@@ -6,3 +6,7 @@ pub mod fm;
 pub mod library;
 pub mod modeller;
 pub mod validator;
+pub mod docs;
+pub mod site;
+pub mod pointcloud;
+pub mod remote;

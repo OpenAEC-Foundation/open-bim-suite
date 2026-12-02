@@ -42,79 +42,24 @@ use std::time::Instant;
 /// The sizes a point is drawn at (pixels), from small to large.
 pub const POINT_SIZES: [f32; 6] = [1.0, 1.5, 2.5, 4.0, 6.0, 9.0];
 
-/// A way to mesh a cloud.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mesh {
-    Terrain,
-    Surface,
-    Closed,
-    /// Not a mesh of the surface but the flat faces and cylinders found in the points.
-    Faces,
-}
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::pointcloud::base::Mesh;
 
-impl Mesh {
-    /// What its file is named after, behind the cloud's own name.
-    fn word(self) -> &'static str {
-        match self {
-            Mesh::Terrain => "terrain",
-            Mesh::Surface => "surface",
-            Mesh::Closed => "closed",
-            Mesh::Faces => "faces",
-        }
-    }
-}
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::pointcloud::base::View;
 
-/// The face of the section box a drawing is made at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum View {
-    #[default]
-    Plan,
-    Front,
-    Back,
-    Left,
-    Right,
-}
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::pointcloud::base::Vertices;
 
-impl View {
-    pub const ALL: [View; 5] = [View::Plan, View::Front, View::Back, View::Left, View::Right];
-
-    pub fn label(self, l: Language) -> &'static str {
-        match self {
-            View::Plan => l.text("Plattegrond", "Plan"),
-            View::Front => l.text("Voor", "Front"),
-            View::Back => l.text("Achter", "Back"),
-            View::Left => l.text("Links", "Left"),
-            View::Right => l.text("Rechts", "Right"),
-        }
-    }
-
-    fn of_library(self) -> pointcloud_core::DrawingView {
-        use pointcloud_core::DrawingView as V;
-        match self {
-            View::Plan => V::Plan,
-            View::Front => V::Front,
-            View::Back => V::Back,
-            View::Left => V::Left,
-            View::Right => V::Right,
-        }
-    }
-}
-
-/// A number of vertices in a list of choices.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Vertices(pub usize);
-
-/// The edge of a voxel in millimetres in a list of choices; none lets the mesher choose.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Voxel(pub Option<u16>);
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::pointcloud::base::Voxel;
 
 /// A width in centimetres in a list of choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Width(pub u16);
 
-/// A share in percent in a list of choices.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Share(pub u8);
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::pointcloud::base::Share;
 
 const VERTICES: [Vertices; 6] = [Vertices(25_000), Vertices(50_000), Vertices(100_000), Vertices(250_000), Vertices(500_000), Vertices(1_000_000)];
 const VOXELS: [Voxel; 6] = [Voxel(None), Voxel(Some(10)), Voxel(Some(20)), Voxel(Some(30)), Voxel(Some(50)), Voxel(Some(100))];
@@ -122,21 +67,6 @@ const HOLES: [Width; 6] = [Width(0), Width(10), Width(25), Width(50), Width(100)
 const NEIGHBORS: [Vertices; 6] = [Vertices(6), Vertices(8), Vertices(12), Vertices(16), Vertices(24), Vertices(32)];
 const EDGES: [Vertices; 5] = [Vertices(2), Vertices(3), Vertices(4), Vertices(6), Vertices(8)];
 const SHARES: [Share; 6] = [Share(100), Share(50), Share(25), Share(10), Share(5), Share(1)];
-
-impl std::fmt::Display for Vertices {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&grouped(self.0 as u64))
-    }
-}
-
-impl std::fmt::Display for Voxel {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.0 {
-            None => f.write_str("Auto"),
-            Some(mm) => write!(f, "{} cm", mm / 10),
-        }
-    }
-}
 
 impl std::fmt::Display for Width {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -147,100 +77,26 @@ impl std::fmt::Display for Width {
     }
 }
 
-impl std::fmt::Display for Share {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} %", self.0)
-    }
-}
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::pointcloud::base::grouped;
 
-/// A count with its thousands apart: 1 250 000.
-pub fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push('\u{a0}');
-        }
-        out.push(c);
-    }
-    out
-}
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::pointcloud::base::Settings;
 
-/// How the jobs of the product are done.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Settings {
-    /// At most this many vertices in a terrain or surface mesh.
-    pub vertices: usize,
-    /// The voxel of a closed mesh and the least cell of a surface mesh (millimetres).
-    pub voxel: Option<u16>,
-    /// A closed mesh closes gaps up to this wide (centimetres).
-    pub hole: u16,
-    /// A surface mesh joins a vertex to this many neighbours.
-    pub neighbors: usize,
-    /// A surface mesh leaves out edges longer than this many times the usual one.
-    pub edge: usize,
-    /// The share of the points a closed mesh is fitted to (percent).
-    pub sample: u8,
-    /// The share of the points an export keeps (percent).
-    pub share: u8,
-    /// The face of the section box a drawing is made at.
-    pub view: View,
-}
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::pointcloud::base::Setting;
 
-impl Default for Settings {
-    fn default() -> Self {
-        Self { vertices: 100_000, voxel: None, hole: 25, neighbors: 12, edge: 4, sample: 100, share: 100, view: View::Plan }
-    }
-}
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::pointcloud::base::Details;
 
-/// A change of one setting.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Setting {
-    Vertices(usize),
-    Voxel(Option<u16>),
-    Hole(u16),
-    Neighbors(usize),
-    Edge(usize),
-    Sample(u8),
-    Share(u8),
-    View(View),
-}
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::pointcloud::base::Meshed;
 
-/// What a file of a cloud holds.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Details {
-    pub format: String,
-    pub points: u64,
-    pub min: [f64; 3],
-    pub max: [f64; 3],
-    pub rgb: bool,
-    pub intensity: bool,
-    pub classification: bool,
-    pub stations: usize,
-    pub photos: usize,
-}
-
-/// A mesh made of a cloud: the file shown over the cloud, the same mesh in the coordinates of
-/// the cloud's file, its vertices and triangles, and how long it took.
-#[derive(Debug, Clone)]
-pub struct Meshed {
-    pub file: PathBuf,
-    pub source: PathBuf,
-    pub vertices: usize,
-    pub triangles: usize,
-    pub seconds: f32,
-    /// How the triangles hang together: edges of one triangle only, and loose parts.
-    pub open_edges: u64,
-    pub parts: u32,
-    /// How far the points lie from a closed mesh (metres): the mean, and what 95 % stay within.
-    pub deviation: Option<(f64, f64)>,
-    /// Of detected faces: the walls, floors, ceilings, sloped faces and cylinders found.
-    pub faces: Option<[usize; 5]>,
-}
-
-impl Meshed {
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+#[easy_ext::ext(MeshedExt)]
+pub impl Meshed {
     /// The figures of the mesh in a line.
-    pub fn figures(&self) -> String {
+    fn figures(&self) -> String {
         if let Some([walls, floors, ceilings, sloped, cylinders]) = self.faces {
             return format!("{walls} walls, {floors} floors, {ceilings} ceilings, {sloped} sloped faces, {cylinders} cylinders");
         }
@@ -252,49 +108,17 @@ impl Meshed {
     }
 }
 
-/// What can be written to a file of the user's choice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Export {
-    Points,
-    Mesh,
-    Drawing,
-}
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::pointcloud::base::Export;
 
-/// What a job gave.
-#[derive(Debug, Clone)]
-pub enum Done {
-    Meshed(Meshed),
-    /// A file was written: what to say about it.
-    Wrote(String),
-}
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::pointcloud::base::Done;
 
-/// What the product keeps beside the project: its settings, the mesh made last, the details read
-/// last (of which file) and the switch that stops a running job.
-#[derive(Debug, Clone, Default)]
-pub struct State {
-    pub settings: Settings,
-    pub last: Option<Meshed>,
-    pub details: Option<(PathBuf, Result<Details, String>)>,
-    stop: Arc<AtomicBool>,
-}
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::pointcloud::base::State;
 
-#[derive(Debug, Clone)]
-pub enum Event {
-    /// Mesh the cloud of the project.
-    Mesh(Mesh),
-    /// Draw the points a step larger (true) or smaller.
-    PointSize(bool),
-    Set(Setting),
-    /// Read what the file of the cloud holds, unless it is known.
-    Inspect,
-    Inspected(PathBuf, Result<Details, String>),
-    /// Ask where to write, then write.
-    Export(Export),
-    ExportTo(Export, Option<PathBuf>),
-    Done(Result<Done, String>),
-    /// Stop the running job.
-    Cancel,
-}
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::pointcloud::base::Event;
 
 /// The cloud a job works on: its file, and where the view draws the origin of that file
 /// (the loader moves a cloud with survey coordinates to a local origin).

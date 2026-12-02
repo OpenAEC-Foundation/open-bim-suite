@@ -33,7 +33,7 @@ pub enum Message {
     /// The place of the picked model or of its zero point, typed in.
     Origin(origin::Message),
     /// The GIS tab: a place searched or chosen, the surroundings fetched.
-    Gis(gis::Message),
+    Gis(crate::app::kinds::site::gis::Message),
     /// Lay a view (by path) in the 3D view in full, or take it out again.
     ProjectView(Arc<str>),
     Loaded(Result<Arc<Model>, String>),
@@ -104,37 +104,37 @@ pub enum Message {
     /// Show a tab of the explorer.
     ExplorerTab(ExplorerTab),
     /// The Library tab.
-    Library(library::explorer_tab::LibraryMessage),
+    Library(crate::app::kinds::library::explorer_tab::LibraryMessage),
     /// Docs: the documents of the project folder.
-    Docs(docs::DocsMessage),
+    Docs(crate::app::kinds::docs::base::DocsMessage),
     /// Facility management (see `fm`).
-    Fm(fm::Event),
+    Fm(crate::app::kinds::fm::Event),
     /// Library, the product: the source or the country to show.
-    Libraries(libraries::LibrariesMessage),
+    Libraries(crate::app::kinds::library::base::LibrariesMessage),
     /// The drawing standard on the Library page: picking and setting its kinds and settings.
-    Standard(standards::StandardMessage),
+    Standard(crate::app::kinds::library::standards::StandardMessage),
     /// The build-ups of the project on the Library page: picking and editing one.
-    BuildUp(buildups::BuildUpMessage),
+    BuildUp(crate::app::kinds::library::buildups::BuildUpMessage),
     /// The materials of the project on the Library page: picking and editing one.
-    Material(materials::MaterialMessage),
-    Code(codes::CodeMessage),
-    Object(objects::ObjectMessage),
-    Connection(connections::ConnectionMessage),
-    Service(services::ServiceMessage),
+    Material(crate::app::kinds::library::materials::MaterialMessage),
+    Code(crate::app::kinds::library::codes::CodeMessage),
+    Object(crate::app::kinds::library::objects::ObjectMessage),
+    Connection(crate::app::kinds::library::connections::ConnectionMessage),
+    Service(crate::app::kinds::library::services::ServiceMessage),
     /// The selected join takes the type of the project's library with this key.
     JoinType(String),
-    Online(online::OnlineMessage),
-    DrawingSet(drawing_sets::DrawingSetMessage),
-    ViewTemplate(view_templates::ViewTemplateMessage),
-    House(house::HouseMessage),
+    Online(crate::app::kinds::library::online::OnlineMessage),
+    DrawingSet(crate::app::kinds::library::drawing_sets::DrawingSetMessage),
+    ViewTemplate(crate::app::kinds::library::view_templates::ViewTemplateMessage),
+    House(crate::app::kinds::library::house::HouseMessage),
     /// The linear types of the project on the Library page: picking one and editing its profile.
-    Profile(profiles::ProfileMessage),
+    Profile(crate::app::kinds::library::profiles::ProfileMessage),
     /// The system types of the project on the Library page: picking one and editing its parts.
-    SystemType(systems::SystemMessage),
+    SystemType(crate::app::kinds::library::systems::SystemMessage),
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    Collab(collab::Event),
+    Collab(crate::app::kinds::validator::events::Event),
     #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-    Pointcloud(pointcloud::Event),
+    Pointcloud(crate::app::kinds::pointcloud::base::Event),
     /// Open the form of a new level, named after this word ("Level") and a number.
     NewLevel(&'static str),
     LevelName(String),
@@ -423,15 +423,15 @@ pub enum Message {
     /// Start an empty model to model in, its first level named so.
     NewModel(&'static str),
     /// Switch a modelling tool on (what it places named so), or off (`None`).
-    ModelTool(Option<(modeller::ModelTool, &'static str)>),
+    ModelTool(Option<(crate::app::kinds::modeller::base::ModelTool, &'static str)>),
     /// Join the two linear elements selected (the first is the primary), the joint named so.
     Connect(bim_core::ConnectionKind, &'static str),
     /// Move, copy, turn or mirror the selected modelled elements with the next clicks.
-    Transform(transform::TransformKind),
+    Transform(crate::app::kinds::modeller::transform::TransformKind),
     /// Tab: into edit mode on the selected modelled element, or out of it.
     EditMode,
     /// What the edit overlay reports: a point pressed, dragged, let go.
-    Edit(edit::EditEvent),
+    Edit(crate::app::kinds::modeller::edit::EditEvent),
     /// A key in edit mode: G grabs, X, Y and Z hold to an axis, A picks every point.
     EditKey(char),
     /// A length typed for the picked dimension, and Enter there: the element its last end holds
@@ -439,20 +439,20 @@ pub enum Message {
     DimensionValue(String),
     DimensionValueApply,
     /// A field of a temporary dimension in the Modeller.
-    TempDim(modeller::temp_dims::TempDimMessage),
+    TempDim(crate::app::kinds::modeller::temp_dims::TempDimMessage),
     /// Cancel in a floor's sketch: it leaves with the floor unchanged.
     SketchCancel,
-    Reinforcement(reinforcement::Action),
+    Reinforcement(crate::app::kinds::modeller::reinforcement::Action),
     /// Shift+C in the Modeller: the 3D cursor goes home.
     Cursor3dHome,
     /// Typed in a field of the selected modelled element's Definition section.
-    ElementField(element_props::ElementField, String),
+    ElementField(crate::app::kinds::modeller::element_props::ElementField, String),
     /// Enter in such a field: it shows the value in use again.
     ElementFieldDone,
     /// A character of the length typed for what a tool draws.
     ToolDigit(char),
     /// The series field of the picked grid line.
-    GridSeries(modeller::grids::SeriesMessage),
+    GridSeries(crate::app::kinds::modeller::grids::SeriesMessage),
     /// All the grid lines of the modelled project are picked.
     GridSelectAll,
     /// The picked grid lines are locked (pinned), or unlocked when all of them are locked.
@@ -463,7 +463,7 @@ pub enum Message {
     GridLength(String),
     GridLengthDone,
     /// A tool on the grid of curtain walls: on, or off when it is on.
-    CurtainTool(modeller::curtain::CurtainTool),
+    CurtainTool(crate::app::kinds::modeller::curtain::CurtainTool),
     /// Grid line `index` of the selected curtain wall goes: an upright one (true) or a level one.
     RemoveGridLine(bool, usize),
     /// The selected curtain wall gets its equal grid back.
@@ -480,12 +480,12 @@ pub enum Message {
     TurnTyped(String),
     TurnApply,
     /// A snap switched on or off at the right of the status bar.
-    SnapToggle(modeller::snaps::Snap),
+    SnapToggle(crate::app::kinds::modeller::snaps::Snap),
     /// The name typed for the space selected, and Enter in its field.
     SpaceName(String),
     SpaceNameDone,
     /// Something the placement strip over the view sends.
-    Place(placement::PlaceMessage),
+    Place(crate::app::kinds::modeller::placement::PlaceMessage),
     /// Add a door (`true`) or a window to the selected wall.
     AddOpening(bool),
     /// Make the element drawing of the element selected, on a sheet of its own, and show it.
@@ -507,17 +507,17 @@ pub enum Message {
     ElementDrawings(openaec_ui::Language),
     ElementDrawingsTo(Option<std::path::PathBuf>, openaec_ui::Language),
     /// The rows of an element's top in the Modeller's properties.
-    Top(modeller::tops::TopMessage),
+    Top(crate::app::kinds::modeller::tops::TopMessage),
     /// A row of the Modeller's model explorer.
-    Explorer(modeller::explorer::ExplorerMessage),
+    Explorer(crate::app::kinds::modeller::explorer::ExplorerMessage),
     /// A row of the Modeller's project browser.
-    Browser(modeller::browser::BrowserMessage),
+    Browser(crate::app::kinds::modeller::browser::BrowserMessage),
     /// The form of a level being edited in the Modeller.
-    LevelEdit(modeller::levels::LevelEditMessage),
+    LevelEdit(crate::app::kinds::modeller::levels::LevelEditMessage),
     /// Switch the Modeller's Grid tool on or off.
     GridTool,
     /// Switches a reinforcement tool on or off.
-    RebarTool(rebar::RebarTool),
+    RebarTool(crate::app::kinds::modeller::rebar::RebarTool),
     /// Takes away one of the selected element's extras (stirrups or bars over a stretch, bars
     /// along a line), or makes it the next of its forms (below or on top, or hairpins).
     ExtraRemove(usize),
@@ -525,7 +525,7 @@ pub enum Message {
     /// The Modeller's Select tool: every other tool off.
     SelectTool,
     /// A key of the Modeller (see modeller::keys), with the interface language its tools are named in.
-    ModelKey(modeller::keys::ModelKey, openaec_ui::Language),
+    ModelKey(crate::app::kinds::modeller::keys::ModelKey, openaec_ui::Language),
     /// Give the selected join another kind.
     JoinKind(bim_core::ConnectionKind),
     /// Turn the selected join round: its other member runs through.
@@ -539,7 +539,7 @@ pub enum Message {
     TakeShot,
     Shot(window::Screenshot),
     /// A command from remote control (the MCP server).
-    Remote(crate::remote::RemoteCall),
+    Remote(crate::app::kinds::remote::base::RemoteCall),
     /// The window captured for a remote `screenshot`.
     RemoteShot(window::Screenshot),
     ClearMeasurements,

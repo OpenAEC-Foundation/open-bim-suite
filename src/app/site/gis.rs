@@ -26,8 +26,7 @@ use iced::{Center, Element, Length, Task};
 use openaec_ui::Language;
 use std::sync::Arc;
 
-/// The radii offered for the surroundings (metres).
-pub const RADII: [u32; 3] = [100, 250, 500];
+pub use crate::app::kinds::site::gis::RADII;
 /// The places a search shows.
 #[cfg(not(target_arch = "wasm32"))]
 const PLACES: usize = 5;
@@ -35,83 +34,12 @@ const PLACES: usize = 5;
 #[cfg(not(target_arch = "wasm32"))]
 const PAGES: usize = 5;
 
-/// What the GIS tab holds.
-#[derive(Debug, Clone)]
-pub struct Gis {
-    /// What is typed to search.
-    query: String,
-    searching: bool,
-    /// The places of the last search; `None` before one.
-    found: Option<Vec<Place>>,
-    /// The place chosen.
-    pub place: Option<Place>,
-    /// The grid point at the zero of the project while no model says where it lies: the place
-    /// of the first fetch, kept while a model fetched then is open.
-    pub(in crate::app) zero: Option<Rd>,
-    /// The height above NAP at the project's zero level while no model says it: the ground at
-    /// the zero, set by the first terrain.
-    pub(in crate::app) zero_level: Option<f64>,
-    /// The models fetched (their ids).
-    pub(in crate::app) fetched: Vec<u64>,
-    /// The terrain section.
-    pub(in crate::app) terrain: crate::app::terrain::State,
-    /// The map section.
-    pub(in crate::app) map: crate::app::map::State,
-    /// The Geotechnics tab.
-    pub(in crate::app) geo: crate::app::geo::State,
-    pub radius: u32,
-    /// Which layers to fetch, as [`Layer::ALL`].
-    pub layers: [bool; 2],
-    fetching: bool,
-    /// What the last search or fetch came to.
-    note: Option<Note>,
-}
 
-impl Default for Gis {
-    fn default() -> Self {
-        Gis { query: String::new(), searching: false, found: None, place: None, zero: None, zero_level: None, fetched: Vec::new(), terrain: Default::default(), map: Default::default(), geo: Default::default(), radius: RADII[1], layers: [true; 2], fetching: false, note: None }
-    }
-}
+pub use crate::app::kinds::site::gis::Note;
 
-/// What the last search or fetch came to.
-#[derive(Debug, Clone, PartialEq)]
-enum Note {
-    /// The features loaded per layer, and whether the area held more than was asked for.
-    Loaded(Vec<(Layer, usize)>, bool),
-    Failed(String),
-}
+pub use crate::app::kinds::site::gis::Fetched;
 
-/// The features of a layer as fetched: a model of them, or none where the area has none.
-#[derive(Debug, Clone)]
-pub struct Fetched {
-    pub layer: Layer,
-    pub model: Option<Arc<Model>>,
-    /// What the reader took off the coordinates (metres of the project).
-    pub first: [f64; 2],
-    pub count: usize,
-    /// The area holds more than was asked for.
-    pub more: bool,
-}
-
-#[derive(Debug, Clone)]
-pub enum Message {
-    Query(String),
-    Search,
-    Found(Result<Vec<Place>, String>),
-    Pick(usize),
-    Radius(u32),
-    Layer(Layer, bool),
-    /// Fetch the surroundings; the models are named in the language of the interface.
-    Fetch(Language),
-    /// What was fetched, with how the grid lay in the project when it was asked.
-    Fetched(Result<(Frame, Vec<Fetched>), String>),
-    /// The terrain section.
-    Terrain(crate::app::terrain::Message),
-    /// The map section.
-    Map(crate::app::map::Message),
-    /// The Geotechnics tab.
-    Geo(crate::app::geo::Message),
-}
+pub use crate::app::kinds::site::gis::Message;
 
 /// How the grid lies in a model whose file says so: its map conversion to RD New.
 fn georeference(model: &Model) -> Option<Frame> {

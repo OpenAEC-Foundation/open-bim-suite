@@ -26,80 +26,21 @@ use openaec_ui::Language;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// The contour intervals offered (metres).
-pub const INTERVALS: [f64; 3] = [0.25, 0.5, 1.0];
+pub use crate::app::kinds::site::terrain::INTERVALS;
 /// The cells a fetched terrain has in all, about.
 #[cfg(not(target_arch = "wasm32"))]
 const CELLS: usize = 250_000;
 /// How far over the ground a contour is drawn, so it shows on it (metres).
 const OVER: f64 = 0.02;
 
-/// What the terrain section holds.
-#[derive(Debug, Clone)]
-pub struct State {
-    pub interval: f64,
-    working: bool,
-    note: Option<Note>,
-    /// The last surface made, to lay map layers on and to measure.
-    kept: Option<Kept>,
-    /// The level typed to measure against (m, in the heights of the source).
-    level: String,
-    /// The level measured against and what lies above and below it.
-    measured: Option<(f64, bim_civil::Volume)>,
-}
 
-/// A surface kept after it was added to the project.
-#[derive(Debug, Clone)]
-pub struct Kept {
-    /// The model it was added as.
-    pub model: u64,
-    /// In the coordinates of the project, heights from the project's zero level.
-    pub tin: Arc<Tin>,
-    /// The height of the source at the project's zero level (m).
-    pub level: f64,
-    /// Whether it lies in the frame of the map layers (not a file in coordinates of its own).
-    pub mapped: bool,
-}
+pub use crate::app::kinds::site::terrain::Kept;
 
-impl Default for State {
-    fn default() -> Self {
-        State { interval: INTERVALS[1], working: false, note: None, kept: None, level: String::new(), measured: None }
-    }
-}
+pub use crate::app::kinds::site::terrain::Note;
 
-/// What the last terrain came to.
-#[derive(Debug, Clone, PartialEq)]
-enum Note {
-    Loaded(Facts),
-    Failed(String),
-}
+pub use crate::app::kinds::site::terrain::Facts;
 
-/// A surface in numbers.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Facts {
-    pub points: usize,
-    pub triangles: usize,
-    /// The lowest and highest height as the source gives them (m).
-    pub low: f64,
-    pub high: f64,
-    pub contours: usize,
-    /// The lines of a points file that were no point.
-    pub skipped: usize,
-}
-
-/// A surface made, ready to add to the project.
-#[derive(Debug, Clone)]
-pub struct Done {
-    pub model: Arc<Model>,
-    /// The surface itself, in the coordinates of the model.
-    pub tin: Arc<Tin>,
-    /// How the grid lay in the project when the surface was made; `None` for a file in
-    /// coordinates of its own.
-    pub frame: Option<Frame>,
-    /// The height of the source that lies at the project's zero level (m).
-    pub level: f64,
-    pub facts: Facts,
-}
+pub use crate::app::kinds::site::terrain::Done;
 
 /// The names a surface's layers get, in the language of the interface.
 #[derive(Debug, Clone)]
@@ -109,20 +50,7 @@ pub struct Words {
     pub contours: String,
 }
 
-#[derive(Debug, Clone)]
-pub enum Message {
-    Interval(f64),
-    /// Fetch the ground around the place.
-    Fetch(Language),
-    /// Ask for a file of survey points.
-    Pick(Language),
-    /// The surface fetched or read; `None` when the dialog was closed.
-    Done(Option<Result<Done, String>>),
-    /// The level to measure against, as typed.
-    Level(String),
-    /// Work out what of the surface lies above and below the level typed.
-    Measure,
-}
+pub use crate::app::kinds::site::terrain::Message;
 
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 /// The model of a surface: the ground as one element and its contours as lines. `level` is the

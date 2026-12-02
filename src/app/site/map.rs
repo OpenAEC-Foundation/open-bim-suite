@@ -38,60 +38,14 @@ const TILES: usize = 64;
 const OVER: f64 = 0.01;
 const UNDER: f64 = 0.02;
 
-/// Which map is asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Source {
-    /// The background map of the Netherlands.
-    Background,
-    /// The aerial photograph of the Netherlands.
-    Aerial,
-    /// A web map service named by the user.
-    Own,
-}
+pub use crate::app::kinds::site::map::Source;
 
-/// What the map section holds.
-#[derive(Debug, Clone)]
-pub struct State {
-    pub source: Source,
-    /// The address and layer of the user's own service, as typed.
-    pub url: String,
-    pub layer: String,
-    working: bool,
-    note: Option<Note>,
-}
 
-impl Default for State {
-    fn default() -> Self {
-        State { source: Source::Background, url: String::new(), layer: String::new(), working: false, note: None }
-    }
-}
+pub use crate::app::kinds::site::map::Note;
 
-#[derive(Debug, Clone, PartialEq)]
-enum Note {
-    /// The metres a pixel of the loaded picture covers.
-    Loaded(f64),
-    Failed(String),
-}
+pub use crate::app::kinds::site::map::Done;
 
-/// A map made, ready to add to the project.
-#[derive(Debug, Clone)]
-pub struct Done {
-    pub model: Arc<Model>,
-    /// How the grid lay in the project when the map was made.
-    pub frame: Frame,
-    /// The metres a pixel of its picture covers.
-    pub pixel: f64,
-}
-
-#[derive(Debug, Clone)]
-pub enum Message {
-    Source(Source),
-    Url(String),
-    LayerName(String),
-    /// Fetch the map around the place; the model is named in the language of the interface.
-    Fetch(Language),
-    Done(Result<Done, String>),
-}
+pub use crate::app::kinds::site::map::Message;
 
 /// What a map's model and layer are called and where its picture comes from.
 #[derive(Debug, Clone)]
