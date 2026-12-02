@@ -158,7 +158,7 @@ impl App {
         // its kind of drawing: picked from those of the drawing standard that are its kind of
         // view, with the scale it is drawn at and what the kind gives it
         if let Some(kind) = self.view_kind(&path) {
-            let lang = crate::app::library::lang(l);
+            let lang = crate::app::library::explorer_tab::lang(l);
             let kinds: Vec<Choice> = self.view_kinds(&path).iter().map(|k| Choice { key: k.key.clone(), label: k.names.get(lang).to_string() }).collect();
             let now = kinds.iter().find(|c| c.key == kind.key).cloned();
             let picked = pick_list(kinds, now, |c: Choice| Message::ViewKind(c.key)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));

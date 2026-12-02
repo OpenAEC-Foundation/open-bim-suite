@@ -933,17 +933,17 @@ impl App {
             _ => None,
         };
         if let Some(b) = layered {
-            let name = self.library.name(&b.id, crate::app::library::lang(l)).unwrap_or_else(|| b.id.clone());
+            let name = self.library.name(&b.id, crate::app::library::explorer_tab::lang(l)).unwrap_or_else(|| b.id.clone());
             rows = rows.push(prop_row(p, l.text("Type", "Type").to_string(), name));
         }
         if let Some(t) = system_type {
-            let name = self.library.system_name(&t.id, crate::app::library::lang(l)).unwrap_or_else(|| t.id.clone());
+            let name = self.library.system_name(&t.id, crate::app::library::explorer_tab::lang(l)).unwrap_or_else(|| t.id.clone());
             rows = rows.push(prop_row(p, l.text("Type", "Type").to_string(), name));
             // a frame made in prefab units: their lengths, its frame as long as its corners make it
             let asked = matches!(&e.shape, Shape::System(s) if !s.breaks.is_empty());
             if t.framing.is_some_and(|f| f.unit.is_some()) || asked {
                 if let Ok(units) = bim_core::system::joined_units(&self.modeller.model, e) {
-                    let lengths: Vec<String> = units.iter().map(|u| bim_library::millimetres(*u, crate::app::library::lang(l))).collect();
+                    let lengths: Vec<String> = units.iter().map(|u| bim_library::millimetres(*u, crate::app::library::explorer_tab::lang(l))).collect();
                     rows = rows.push(prop_row(p, l.text("Prefab-elementen", "Prefab units").to_string(), lengths.join(" + ")));
                 }
             }

@@ -4153,7 +4153,7 @@ mod tests {
     #[test]
     #[ignore = "writes PNG files"]
     fn export_library_renders() {
-        use crate::app::library::{Group, LibraryMessage, Pick};
+        use crate::app::library::explorer_tab::{Group, LibraryMessage, Pick};
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/shell-renders");
         std::fs::create_dir_all(&dir).expect("folder");
         let shots: [(&str, Group, Pick); 4] = [
@@ -4297,7 +4297,7 @@ mod tests {
                 let wall = studio.app.modeller.model.iter().find(|e| e.class() == "IfcWall").map(|e| e.id).expect("a wall of the demo");
                 let id = studio.app.library.buildups[0].id.clone();
                 studio.app.select_modelled(wall);
-                let _ = studio.update(Msg::App(Message::Library(crate::app::library::LibraryMessage::Assign(id.clone()))));
+                let _ = studio.update(Msg::App(Message::Library(crate::app::library::explorer_tab::LibraryMessage::Assign(id.clone()))));
                 crate::app::buildups::change(&mut studio.app.library, &id, |b| b.layers[0].thickness = 0.12).expect("a thicker layer");
                 let _ = studio.update(Msg::App(Message::BuildUp(BuildUpMessage::Pick(id))));
             }

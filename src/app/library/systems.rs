@@ -306,7 +306,7 @@ impl<T> std::fmt::Display for Named<T> {
 /// A pattern as a list names it: masonry has a bond either way, other systems are staggered or
 /// not.
 fn pattern_label(pattern: Pattern, group: SystemGroup, l: Language) -> String {
-    pattern.name(group, crate::app::library::lang(l)).map_or(l.text("niet verspringend", "not staggered").to_string(), str::to_string)
+    pattern.name(group, crate::app::library::explorer_tab::lang(l)).map_or(l.text("niet verspringend", "not staggered").to_string(), str::to_string)
 }
 
 /// A layer's distance from the face in millimetres, to the hundredth (a membrane of 0.5 mm has
@@ -330,8 +330,8 @@ fn stacked<'a>(p: Palette, label: impl Into<String>, control: impl Into<Element<
 /// The fields of a part of type `t`: its panels, its grid and its members, and for a layer its
 /// distance from the face.
 fn part_fields<'a>(p: Palette, l: Language, t: &SystemType, part: Part, view: &SystemView, materials: &[Named<String>]) -> Column<'a, SystemMessage> {
-    use crate::app::library::member_word;
-    let lang = crate::app::library::lang(l);
+    use crate::app::library::explorer_tab::member_word;
+    let lang = crate::app::library::explorer_tab::lang(l);
     let mut fields = Column::new().spacing(6);
     let Some((grid, members, panels)) = part_of(t, part) else { return fields };
     let unit = |unit: &'static str| text(unit).size(11).color(p.text_muted);
@@ -586,8 +586,8 @@ impl App {
 
     /// The right pane of the Project page while a system type is picked: its editor.
     pub fn system_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        use crate::app::library::{system_cut, system_face, system_group_label};
-        let lang = crate::app::library::lang(l);
+        use crate::app::library::explorer_tab::{system_cut, system_face, system_group_label};
+        let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.system_view;
         let library = &self.library;
         let Some(t) = view.picked.as_deref().and_then(|id| library.system_type(id)) else {

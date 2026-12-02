@@ -38,7 +38,6 @@ pub mod work_packages;
 pub mod fm;
 mod docs;
 mod drawing_kinds;
-mod solid_view;
 mod drafts;
 pub mod drawn_edit;
 mod element_drawings;
@@ -55,21 +54,21 @@ mod join_marks;
 mod later;
 mod precut;
 mod levels;
-pub mod buildups;
-pub mod codes;
-pub mod drawing_sets;
-pub mod view_templates;
-pub mod house;
-pub mod connections;
-pub mod services;
-pub mod objects;
-pub mod online;
-pub mod libraries;
+pub use library::buildups;
+pub use library::codes;
+pub use library::drawing_sets;
+pub use library::view_templates;
+pub use library::house;
+pub use library::connections;
+pub use library::services;
+pub use library::objects;
+pub use library::online;
+pub use library as libraries;
 pub mod library;
-pub mod materials;
-pub mod profiles;
-pub mod standards;
-pub mod systems;
+pub use library::materials;
+pub use library::profiles;
+pub use library::standards;
+pub use library::systems;
 pub mod type_follow;
 mod marks;
 mod navigation;
@@ -314,7 +313,7 @@ pub struct App {
     /// The project's library: materials, layered build-ups and linear types.
     pub library: bim_library::Library,
     /// The Library tab's open groups and pick.
-    pub library_view: library::LibraryView,
+    pub library_view: library::explorer_tab::LibraryView,
     /// The BIM Validator's issues, checks and clashes of this project.
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub collab: collab::State,
@@ -691,7 +690,7 @@ pub enum Message {
     /// Show a tab of the explorer.
     ExplorerTab(ExplorerTab),
     /// The Library tab.
-    Library(library::LibraryMessage),
+    Library(library::explorer_tab::LibraryMessage),
     /// Docs: the documents of the project folder.
     Docs(docs::DocsMessage),
     /// Facility management (see `fm`).
@@ -1252,7 +1251,7 @@ impl Default for App {
             explorer_open: [false, false, true, false, false, false, false],
             explorer_tab: ExplorerTab::Model,
             library: bim_library::Library::starter(),
-            library_view: library::LibraryView::default(),
+            library_view: library::explorer_tab::LibraryView::default(),
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
             collab: collab::State::default(),
             document: Document::default(),

@@ -535,7 +535,7 @@ impl App {
     /// scales, its line patterns, its line weights, its line styles or its text styles, each with a look at it. A
     /// click picks one (its fields are in the right pane); the last tile makes one more.
     pub(in crate::app) fn standard_tiles(&self, p: Palette, l: Language, category: Category) -> Vec<Element<'_, Message>> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let standard = &self.standard;
         let picked = &self.standard_view.picked;
         let pick = |setting: Setting| Some(Message::Standard(StandardMessage::Pick(setting)));
@@ -653,7 +653,7 @@ impl App {
 
     /// The right pane of the Library product: the fields of what is picked of the standard.
     pub fn standard_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let standard = &self.standard;
         let view = &self.standard_view;
         let refused = view.refused.as_ref().map(|why| {

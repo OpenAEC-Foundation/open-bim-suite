@@ -634,7 +634,7 @@ impl App {
 
     /// The right pane of the Project page while a material is picked: its editor.
     pub fn material_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.material_view;
         let library = &self.library;
         let Some(m) = view.picked.as_deref().and_then(|key| library.material(key)) else {
@@ -646,7 +646,7 @@ impl App {
         let [r, g, b] = m.colour;
         let solid = container(Space::new().width(Fill).height(60)).style(move |_| Palette::swatch(Color::from_rgb8(r, g, b)));
         let looks = row![
-            column![caption(l.text("Doorsnede", "Section")), crate::app::library::material_hatch(p, m)].spacing(2).width(Length::FillPortion(3)),
+            column![caption(l.text("Doorsnede", "Section")), crate::app::library::explorer_tab::material_hatch(p, m)].spacing(2).width(Length::FillPortion(3)),
             column![caption(l.text("3D-model", "3D model")), solid].spacing(2).width(Length::FillPortion(2)),
         ]
         .spacing(8);

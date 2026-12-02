@@ -249,7 +249,7 @@ impl App {
 
     /// The colours of the house style as tiles: a swatch, its name and its hexadecimal value.
     pub(in crate::app) fn house_colour_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let mut tiles: Vec<Element<'_, Message>> = self
             .house
             .colours
@@ -294,7 +294,7 @@ impl App {
 
     /// The right pane of the source Company: a sample sheet, and the fields of the house style.
     pub fn house_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let style = &self.house;
         let view = &self.house_view;
         let caption = |label: &'static str| text(label).size(11).color(p.text_muted);

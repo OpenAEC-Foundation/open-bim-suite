@@ -356,7 +356,7 @@ impl App {
     /// another library (a profile of the steel table too). A material, a hatch and a setting of
     /// the drawing standard have no view in 3D.
     pub fn library_scene(&self, l: Language) -> Option<(String, Scene)> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let item = if self.libraries.source == Source::Project {
             let picked = |view: &Option<String>, item: fn(Shelf, String) -> Item| view.clone().map(|id| item(Shelf::Project, id));
             picked(&self.buildup_view.picked, Item::BuildUp).or_else(|| picked(&self.profile_view.picked, Item::Linear)).or_else(|| picked(&self.system_view.picked, Item::System))
