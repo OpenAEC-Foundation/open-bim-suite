@@ -8,7 +8,7 @@
 //!
 //! Nothing is fetched until it is asked for, and only from the place set.
 
-use super::{App, Message, FONT_BOLD};
+use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::lod::Lod;
 use bim_library::remote::{Entry, Index};
@@ -118,7 +118,7 @@ pub fn levels(entry: &Entry) -> String {
 }
 
 impl App {
-    pub(super) fn online_update(&mut self, message: OnlineMessage) -> Task<Message> {
+    pub(in crate::app) fn online_update(&mut self, message: OnlineMessage) -> Task<Message> {
         match message {
             OnlineMessage::Refresh => {
                 self.online.busy = true;
@@ -161,8 +161,8 @@ impl App {
     }
 
     /// The libraries of the place's index as tiles, and a tile that fetches the index.
-    pub(super) fn online_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
-        let lang = super::library::lang(l);
+    pub(in crate::app) fn online_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
+        let lang = crate::app::library::lang(l);
         let mut tiles: Vec<Element<'_, Message>> = self
             .online
             .index
@@ -171,18 +171,18 @@ impl App {
             .map(|entry| {
                 let look = container(text(entry.counts.total().to_string()).size(26).color(p.text)).width(Fill).align_x(Center);
                 let on = self.online.picked.as_deref() == Some(entry.key.as_str());
-                super::libraries::tile(p, look.into(), entry.names.get(lang).to_string(), levels(entry), on, Some(Message::Online(OnlineMessage::Pick(entry.key.clone()))))
+                crate::app::libraries::tile(p, look.into(), entry.names.get(lang).to_string(), levels(entry), on, Some(Message::Online(OnlineMessage::Pick(entry.key.clone()))))
             })
             .collect();
         let fetch = if self.online.index.is_some() { l.text("Index verversen", "Refresh the index") } else { l.text("Index ophalen", "Fetch the index") };
-        tiles.push(super::libraries::tile_more(p, fetch, Message::Online(OnlineMessage::Refresh)));
+        tiles.push(crate::app::libraries::tile_more(p, fetch, Message::Online(OnlineMessage::Refresh)));
         tiles
     }
 
     /// The right pane for the online libraries: the place, what was last said, and the picked
     /// library with the button that adds it to the project.
     pub fn online_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let view = &self.online;
         let line = |content: String| text(content).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph);
         let mut pane: Column<'_, Message> = column![

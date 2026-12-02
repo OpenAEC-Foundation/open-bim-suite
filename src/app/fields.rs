@@ -3,7 +3,7 @@
 //! through the same choices. The colours are worked out of the values the loader kept
 //! ([`crate::fields::Fields`]), into the layers of the open model that has them.
 
-use super::{App, Message, ModelEntry, Palette};
+use crate::app::{App, Message, ModelEntry, Palette};
 use crate::fields::{number, Fields};
 use crate::model::Model;
 use iced::widget::text::Wrapping;
@@ -60,7 +60,7 @@ impl App {
         }
     }
 
-    pub(super) fn change_field(&mut self, change: FieldChange) {
+    pub(in crate::app) fn change_field(&mut self, change: FieldChange) {
         let Some(fields) = self.shown_fields() else { return };
         let (channels, steps) = (fields.channels.len(), fields.steps.len().max(1));
         let mut view = self.field;
@@ -115,7 +115,7 @@ impl App {
     }
 
     /// The Field section: the field, the time step and the legend.
-    pub(super) fn field_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub(in crate::app) fn field_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
         let fields = self.shown_fields()?;
         let label = |k: &str| text(k.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2));
         let pick = |k: &str, choices: Vec<Choice>, picked: Option<Choice>| -> Element<'_, Message> {

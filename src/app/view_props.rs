@@ -4,8 +4,8 @@
 //! view's drawing is cut again and its tab's section box follows. Until then the field keeps what
 //! was typed; Enter shows the value in use again.
 
-use super::layers::LayersOf;
-use super::{prop_row, App, Message};
+use crate::app::layers::LayersOf;
+use crate::app::{prop_row, App, Message};
 use crate::document::parse_elevation;
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
@@ -26,7 +26,7 @@ pub enum ViewField {
 impl App {
     /// The view of the document whose properties the right pane shows: the view in the viewport
     /// or the view picked on a sheet; `None` for the 3D view (and where the pane shows no view).
-    pub(super) fn properties_view(&self) -> Option<String> {
+    pub(in crate::app) fn properties_view(&self) -> Option<String> {
         match self.layers_of()? {
             LayersOf::Viewport => self.active_plan.clone(),
             LayersOf::Placed(path) => Some(path),
@@ -34,7 +34,7 @@ impl App {
     }
 
     /// What a field of the View section shows: what is being typed in it, else the value in use.
-    pub(super) fn view_field_text(&self, path: &str, field: ViewField) -> String {
+    pub(in crate::app) fn view_field_text(&self, path: &str, field: ViewField) -> String {
         if let Some((p, f, typed)) = &self.view_typing {
             if p == path && *f == field {
                 return typed.clone();
@@ -51,7 +51,7 @@ impl App {
     }
 
     /// Takes what is typed in a field of the View section, and uses it when it is valid.
-    pub(super) fn type_view_field(&mut self, field: ViewField, typed: String) {
+    pub(in crate::app) fn type_view_field(&mut self, field: ViewField, typed: String) {
         let Some(path) = self.properties_view() else { return };
         let drawn_again = match field {
             ViewField::Name => {
@@ -71,7 +71,7 @@ impl App {
 
     /// A view's heights or depth changed: its drawing is cut again where it was cut, its tab's
     /// section box follows, and the sheet bar shows its cut height.
-    pub(super) fn view_changed(&mut self, path: &str) {
+    pub(in crate::app) fn view_changed(&mut self, path: &str) {
         self.cut_again(path);
         self.fit_plan_section(path);
         if let Some((plan, typed)) = &mut self.cut_edit {
@@ -84,7 +84,7 @@ impl App {
     /// The properties of the view whose layers the right pane shows: its name and kind, a floor
     /// plan's level, cut height and view depth, a section's length and depth, and how many
     /// layers it shows otherwise than the model. The name, heights and depths can be typed.
-    pub(super) fn view_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub(in crate::app) fn view_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
         let of = self.layers_of()?;
         let row = |k: &str, v: String| prop_row(p, k.to_string(), v);
         let Some(path) = self.properties_view() else {
@@ -158,7 +158,7 @@ impl App {
         // its kind of drawing: picked from those of the drawing standard that are its kind of
         // view, with the scale it is drawn at and what the kind gives it
         if let Some(kind) = self.view_kind(&path) {
-            let lang = super::library::lang(l);
+            let lang = crate::app::library::lang(l);
             let kinds: Vec<Choice> = self.view_kinds(&path).iter().map(|k| Choice { key: k.key.clone(), label: k.names.get(lang).to_string() }).collect();
             let now = kinds.iter().find(|c| c.key == kind.key).cloned();
             let picked = pick_list(kinds, now, |c: Choice| Message::ViewKind(c.key)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
@@ -176,7 +176,7 @@ impl App {
             rows = rows.push(row(l.text("Lijndiktes", "Line weights"), format!("{} / {} mm", rules.cut.width, rules.beyond.width)));
             // the kind's own fields open under the view's: what is set there holds for every
             // drawing of the kind
-            let open = self.standard_view.picked == Some(super::standards::Setting::Kind(kind.key.clone()));
+            let open = self.standard_view.picked == Some(crate::app::standards::Setting::Kind(kind.key.clone()));
             let label = if open { l.text("Soort sluiten", "Close the kind") } else { l.text("Soort bewerken", "Edit the kind") };
             rows = rows.push(button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::ViewKindEdit(!open)));
             if open {
@@ -188,7 +188,7 @@ impl App {
         let own = self.document.view_layers(&path).map_or(0, |o| o.len());
         let own = if own == 0 { l.text("zoals het model", "as the model").to_string() } else { own.to_string() };
         let hidden = self.document.view_hidden(&path).map_or(0, |h| h.len());
-        let hidden = if hidden == 0 { l.text("geen", "none").to_string() } else { super::format_count(hidden) };
+        let hidden = if hidden == 0 { l.text("geen", "none").to_string() } else { crate::app::format_count(hidden) };
         Some(rows.push(row(l.text("Eigen lagen", "Own layers"), own)).push(row(l.text("Verborgen elementen", "Hidden elements"), hidden)).into())
     }
 }

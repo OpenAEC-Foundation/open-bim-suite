@@ -14,9 +14,9 @@
 //! The columns and beams of the model that are of a type follow a change of it, by the type's
 //! name (see `type_follow`): the pane says how many there are.
 
-use super::libraries::{Category, Editor, Item, LibrariesMessage, Shelf, Source};
-use super::type_follow::{linear_links, use_note, TypeRef};
-use super::{App, Message, FONT, FONT_BOLD};
+use crate::app::libraries::{Category, Editor, Item, LibrariesMessage, Shelf, Source};
+use crate::app::type_follow::{linear_links, use_note, TypeRef};
+use crate::app::{App, Message, FONT, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::profile::{steel, steel_profiles};
 use bim_library::{Lang, Library, LibraryError, LinearRole, LinearType, ProfileShape, Series, SteelProfile};
@@ -51,7 +51,7 @@ fn shown(attribute: &str, value: f64, lang: Lang) -> String {
 
 /// What was typed as an attribute's value: metres, or radians.
 fn taken(attribute: &str, typed: &str) -> Option<f64> {
-    let number = super::standards::number(typed)?;
+    let number = crate::app::standards::number(typed)?;
     Some(if angle(attribute) { number.to_radians() } else { number / 1000.0 })
 }
 
@@ -268,7 +268,7 @@ fn labelled<'a>(p: Palette, label: &'static str, control: Element<'a, ProfileMes
 }
 
 impl App {
-    pub(super) fn profile_update(&mut self, message: ProfileMessage) -> Task<Message> {
+    pub(in crate::app) fn profile_update(&mut self, message: ProfileMessage) -> Task<Message> {
         self.follow_refused.clear();
         // what ties the columns and beams to their types, before a type changes
         let before = linear_links(&self.library);
@@ -393,11 +393,11 @@ impl App {
     /// The steel table on the page: a field to find by, its series, and every profile found as
     /// a tile with its outline. In the project a click on a tile gives that profile to the
     /// picked type, or makes a type of it of the role shown; in another library it looks at it.
-    pub(super) fn steel_table(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        use super::library::profile_outline;
+    pub(in crate::app) fn steel_table(&self, p: Palette, l: Language) -> Element<'_, Message> {
+        use crate::app::library::profile_outline;
         /// How many profiles show at once.
         const SHOWN: usize = 48;
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let view = &self.profile_view;
         let library = &self.library;
         let project = self.libraries.source == Source::Project;
@@ -448,8 +448,8 @@ impl App {
 
     /// The right pane of the Project page while a linear type is picked: its profile editor.
     pub fn profile_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        use super::library::{linear_role_label, profile_outline};
-        let lang = super::library::lang(l);
+        use crate::app::library::{linear_role_label, profile_outline};
+        let lang = crate::app::library::lang(l);
         let view = &self.profile_view;
         let library = &self.library;
         let Some(t) = view.picked.as_deref().and_then(|id| library.linear_type(id)) else {
@@ -491,10 +491,10 @@ impl App {
         let own_name = l.text("Eigen naam", "Own name");
         let own = text_input(l.text("volgens materiaal en maat", "by material and size"), t.name.as_deref().unwrap_or_default()).on_input(ProfileMessage::Named).size(12).padding([2, 6]);
         fields = fields.push(stacked(p, own_name, a11y::named(own, Aria::TextField, own_name)));
-        fields = fields.push(super::codes::picker(p, l, library, t.rule_code(), t.code.as_deref(), ProfileMessage::Coded));
+        fields = fields.push(crate::app::codes::picker(p, l, library, t.rule_code(), t.code.as_deref(), ProfileMessage::Coded));
         // what a delivery asks of it (BIM basis ILS): said here, or left to its role and its code
         let coded = LinearType { delivery: Default::default(), ..t.clone() };
-        fields = fields.push(super::buildups::delivery_controls(p, l, coded.load_bearing(), coded.is_external(), &t.delivery, t.missing(), true, ProfileMessage::Bearing, ProfileMessage::External, ProfileMessage::FireRating));
+        fields = fields.push(crate::app::buildups::delivery_controls(p, l, coded.load_bearing(), coded.is_external(), &t.delivery, t.missing(), true, ProfileMessage::Bearing, ProfileMessage::External, ProfileMessage::FireRating));
         let act = |label: &'static str, message: ProfileMessage| button(text(label).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message);
         let refused = view.refused.as_ref().map(|why| {
             let refused = l.text("Niet overgenomen: het profiel zou dan niet meer kloppen.", "Not taken: the profile would no longer hold together.");
@@ -516,7 +516,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::libraries::{Country, LibrariesMessage};
+    use crate::app::libraries::{Country, LibrariesMessage};
     use super::*;
 
     #[test]
@@ -648,7 +648,7 @@ mod tests {
         assert_eq!((app.libraries.source, app.libraries.query.as_str(), app.profile_view.shown()), (Source::Project, "", template.role));
         // the right pane edits what was picked last: a build-up, or a linear type
         let wall = app.library.buildups[0].id.clone();
-        let _ = app.buildup_update(super::super::buildups::BuildUpMessage::Pick(wall.clone()));
+        let _ = app.buildup_update(crate::app::buildups::BuildUpMessage::Pick(wall.clone()));
         assert_eq!((app.buildup_view.picked.clone(), app.profile_view.picked.clone()), (Some(wall), None));
         let _ = app.profile_update(ProfileMessage::Pick(id.clone()));
         assert_eq!((app.buildup_view.picked.clone(), app.profile_view.picked.clone()), (None, Some(id)));

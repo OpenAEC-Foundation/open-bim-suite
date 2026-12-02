@@ -11,8 +11,8 @@
 //! The kernel then cuts their corners again. If it refuses any of them, nothing moves and the
 //! banner says why.
 
-use super::edit::{edit_points, with_points, Edit, EditOverlay};
-use super::App;
+use crate::app::edit::{edit_points, with_points, Edit, EditOverlay};
+use crate::app::App;
 use bim_core::element::PlanarForm;
 use bim_core::{ElementId, PlanarDef, Shape};
 use glam::{DVec2, DVec3};
@@ -33,7 +33,7 @@ fn half_width(shape: &Shape) -> Option<f64> {
 
 /// Where the line through `a` and `b` meets the line through `c` and `d` (in plan), unless they
 /// run (nearly) parallel.
-pub(super) fn crossing(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> Option<DVec2> {
+pub(in crate::app) fn crossing(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> Option<DVec2> {
     let (r, s) = (b - a, d - c);
     let denom = r.perp_dot(s);
     if denom.abs() < 1e-9 * r.length() * s.length() {
@@ -44,7 +44,7 @@ pub(super) fn crossing(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> Option<DVec2> 
 
 impl App {
     /// The selected element with grips: one alone, outside edit mode and with no tool on.
-    pub(super) fn gripped(&self) -> Option<ElementId> {
+    pub(in crate::app) fn gripped(&self) -> Option<ElementId> {
         if self.modeller.edit.is_some() || self.modeller.sketch.is_some() || self.modeller.tool.is_some() || self.measure.tool.is_some() || self.plane_picking {
             return None;
         }
@@ -54,7 +54,7 @@ impl App {
 
     /// The grips of the selected element over the viewport: its ends, then its middle. A wall of
     /// an opened file that the Modeller can take over has them too (see `take_over`).
-    pub(super) fn grip_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
+    pub(in crate::app) fn grip_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
         if self.copying() || !self.annotates { return None; }
         // a floor has grips of its own: its edges, its top and its underside
         if let Some(overlay) = self.slab_overlay(ink, fill) {
@@ -84,7 +84,7 @@ impl App {
 
     /// A press on grip `index` of the selected element: an end, or (past them) the middle, which
     /// moves both.
-    pub(super) fn grip_press(&mut self, mut index: usize) {
+    pub(in crate::app) fn grip_press(&mut self, mut index: usize) {
         if self.gripped().is_none() {
             // a wall of an opened file: taken over first, then dragged as a modelled wall
             let Some(source) = self.source_gripped() else { return };
@@ -97,7 +97,7 @@ impl App {
             }
         }
         let Some(element) = self.gripped() else { return };
-        if index == super::modeller::shape_handles::TOP_GRIP {
+        if index == crate::app::modeller::shape_handles::TOP_GRIP {
             return self.begin_height_drag(element);
         }
         let picked = if index < 2 { vec![index] } else { vec![0, 1] };
@@ -107,7 +107,7 @@ impl App {
 
     /// Puts a grip's move down, the element's points now at `points`: it and the walls joined to
     /// it take their new places, if the kernel can make every one; else nothing moves.
-    pub(super) fn put_grip_down(&mut self, points: Vec<DVec3>, moved: bool) {
+    pub(in crate::app) fn put_grip_down(&mut self, points: Vec<DVec3>, moved: bool) {
         let edited = self.edited().map(|(e, s)| (e.id, s));
         self.modeller.edit = None;
         let Some((id, shape)) = edited.filter(|_| moved) else { return };

@@ -4,8 +4,8 @@
 //! node), and is cut through them when it is placed on a sheet. On a sheet, the Layers tab shows
 //! the layers of the placed view picked. Undo goes back through the switches of the view shown.
 
-use super::paper::SheetPick;
-use super::{format_count, layer_group, App, Message, FONT, FONT_BOLD};
+use crate::app::paper::SheetPick;
+use crate::app::{format_count, layer_group, App, Message, FONT, FONT_BOLD};
 use crate::document::LayerSwitches;
 use crate::icons;
 use crate::theme::Palette;
@@ -30,7 +30,7 @@ pub enum SideTab {
 
 /// Whose layers the Layers tab shows and switches.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum LayersOf {
+pub(in crate::app) enum LayersOf {
     /// The view in the viewport: the 3D view or a view's tab (also under a sheet, when it is the
     /// view picked there).
     Viewport,
@@ -41,7 +41,7 @@ pub(super) enum LayersOf {
 impl App {
     /// Whose layers the Layers tab shows: the viewport's, or on a sheet of the document the placed
     /// view picked; none on such a sheet without one, on a schedule or on a sheet of the model.
-    pub(super) fn layers_of(&self) -> Option<LayersOf> {
+    pub(in crate::app) fn layers_of(&self) -> Option<LayersOf> {
         if self.active_doc_sheet.is_some() {
             let Some(SheetPick::View(i)) = self.sheet_pick else { return None };
             let path = self.placed_plan(i)?;
@@ -65,12 +65,12 @@ impl App {
     }
 
     /// The layers a view shows: its own switches, where their model is on.
-    pub(super) fn view_visibility(&self, path: &str) -> Vec<bool> {
+    pub(in crate::app) fn view_visibility(&self, path: &str) -> Vec<bool> {
         self.switches_of(path).into_iter().enumerate().map(|(i, on)| on && self.model_on(i)).collect()
     }
 
     /// Every layer's own switch in the viewport (the models' switches aside).
-    pub(super) fn viewport_switches(&self) -> Vec<bool> {
+    pub(in crate::app) fn viewport_switches(&self) -> Vec<bool> {
         let mut on = self.visible.clone();
         for entry in &self.models {
             for (i, &v) in entry.layers.clone().zip(&entry.layer_visibility) {
@@ -83,7 +83,7 @@ impl App {
     }
 
     /// Layer switches as a view keeps them: by name, those otherwise than the model has them.
-    pub(super) fn own_switches(&self, on: &[bool]) -> LayerSwitches {
+    pub(in crate::app) fn own_switches(&self, on: &[bool]) -> LayerSwitches {
         let Some(model) = &self.model else { return LayerSwitches::new() };
         model.layers.iter().zip(on).filter(|(l, &on)| on == l.hidden).map(|(l, &on)| (l.name.clone(), on)).collect()
     }
@@ -118,7 +118,7 @@ impl App {
     /// The viewport goes from the view shown so far to `target` (a view's path; `None`: the 3D
     /// view): the layers, the hidden elements and the undo history of the one stay with it,
     /// those of the other come.
-    pub(super) fn swap_view_layers(&mut self, target: Option<&str>) {
+    pub(in crate::app) fn swap_view_layers(&mut self, target: Option<&str>) {
         let from = self.active_plan.clone();
         if from.is_none() {
             self.parked_layers = Some((self.visible.clone(), self.models.iter().map(|e| e.layer_visibility.clone()).collect()));
@@ -157,7 +157,7 @@ impl App {
 
     /// Keeps the layer switches and the hidden elements of the view in the viewport in the
     /// document (the 3D view keeps its own in the app), and cuts it again when they changed.
-    pub(super) fn keep_view_layers(&mut self) {
+    pub(in crate::app) fn keep_view_layers(&mut self) {
         if !self.annotates { return; }
         let Some(path) = self.active_plan.clone() else { return };
         let own = self.own_switches(&self.viewport_switches());
@@ -169,13 +169,13 @@ impl App {
     }
 
     /// Per unit of the shown model, whether `hidden` holds it (empty when it holds nothing).
-    pub(super) fn hidden_units(&self, hidden: &crate::units::UnitKeySet) -> Vec<bool> {
+    pub(in crate::app) fn hidden_units(&self, hidden: &crate::units::UnitKeySet) -> Vec<bool> {
         let Some(index) = self.explode_index.as_deref().filter(|_| !hidden.is_empty()) else { return Vec::new() };
         (0..index.len()).map(|u| u > 0 && index.owner(u).is_some_and(|o| hidden.contains(&self.unit_key(o)))).collect()
     }
 
     /// Cuts a view again that was cut, through its layers as they are now.
-    pub(super) fn cut_again(&mut self, path: &str) {
+    pub(in crate::app) fn cut_again(&mut self, path: &str) {
         if self.document.plan(path).is_some_and(|p| p.kind.structural()) { self.tag_plans(); }
         self.cut_epoch += 1;
         if self.cuts.remove(path).is_some() {
@@ -184,7 +184,7 @@ impl App {
     }
 
     /// Cuts every view again that was cut (a model was switched on or off).
-    pub(super) fn cut_all_again(&mut self) {
+    pub(in crate::app) fn cut_all_again(&mut self) {
         let paths: Vec<String> = self.cuts.keys().cloned().collect();
         for path in paths {
             self.cut_again(&path);
@@ -193,7 +193,7 @@ impl App {
 
     /// Switches layers on or off in the view whose layers the Layers tab shows (the viewport's
     /// while it shows none).
-    pub(super) fn switch_layers(&mut self, layers: &[usize], on: bool) {
+    pub(in crate::app) fn switch_layers(&mut self, layers: &[usize], on: bool) {
         match self.layers_of() {
             Some(LayersOf::Placed(path)) => {
                 if !self.annotates { return; }
@@ -217,7 +217,7 @@ impl App {
     }
 
     /// The layers the search of the Layers tab finds (all without a search).
-    pub(super) fn layers_found(&self) -> Vec<usize> {
+    pub(in crate::app) fn layers_found(&self) -> Vec<usize> {
         let Some(model) = &self.model else { return Vec::new() };
         let query = self.layers_query.trim().to_lowercase();
         (0..model.layers.len()).filter(|&i| query.is_empty() || model.layers[i].name.to_lowercase().contains(&query)).collect()
@@ -256,7 +256,7 @@ impl App {
     }
 
     /// The name of the view whose layers the Layers tab shows.
-    pub(super) fn layers_view_name(&self, of: &LayersOf, l: Language) -> String {
+    pub(in crate::app) fn layers_view_name(&self, of: &LayersOf, l: Language) -> String {
         let path = match of {
             LayersOf::Viewport => self.active_plan.as_deref(),
             LayersOf::Placed(path) => Some(path.as_str()),
@@ -397,7 +397,7 @@ impl App {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(in crate::app) mod tests {
     use super::*;
     use crate::app::paper::SheetPick;
     use crate::app::Message;

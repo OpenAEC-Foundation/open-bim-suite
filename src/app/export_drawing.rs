@@ -2,7 +2,7 @@
 //! drawing made from what the tab shows (the cuts of its views made first), and the file saved
 //! where the dialog says (desktop) or downloaded (browser).
 
-use super::{App, Message};
+use crate::app::{App, Message};
 use crate::drawing2d::{sheet_drawing_with_style, view_drawing, Datum2, Drawing2d};
 use crate::export::drawing::{file_name, write, DrawingFormat};
 use crate::theme::Palette;
@@ -14,7 +14,7 @@ use web_time::Instant;
 
 impl App {
     /// The bar's Export button; open, the formats to export in follow it.
-    pub(super) fn export_control(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    pub(in crate::app) fn export_control(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let open = self.export_menu;
         let export = button(text(l.text("Exporteren", "Export")).size(12))
             .padding([3, 10])
@@ -31,7 +31,7 @@ impl App {
 
     /// The drawing of the sheet or view shown, its views cut first where they are not yet;
     /// `None` when neither shows.
-    pub(super) fn drawing_to_export(&mut self) -> Option<Drawing2d> {
+    pub(in crate::app) fn drawing_to_export(&mut self) -> Option<Drawing2d> {
         if let Some(sheet) = self.active_doc_sheet.clone() {
             let views: Vec<String> = self.document.sheet(&sheet)?.views.iter().map(|v| v.plan.clone()).collect();
             for view in &views {
@@ -76,21 +76,21 @@ impl App {
     }
 
     /// Exports the drawing of the sheet or view shown in `format`.
-    pub(super) fn export_drawing(&mut self, format: DrawingFormat) -> Task<Message> {
+    pub(in crate::app) fn export_drawing(&mut self, format: DrawingFormat) -> Task<Message> {
         match self.drawing_to_export() {
             Some(drawing) => export_task(drawing, format, self.document_folder()),
             None => {
-                self.status = super::Status::Error("Nothing to export in this tab".to_string());
+                self.status = crate::app::Status::Error("Nothing to export in this tab".to_string());
                 Task::none()
             }
         }
     }
 
     /// Writes every sheet of the document as one PDF, a page per sheet in their order.
-    pub(super) fn export_booklet(&mut self) -> Task<Message> {
+    pub(in crate::app) fn export_booklet(&mut self) -> Task<Message> {
         let drawings = self.booklet_drawings();
         if drawings.is_empty() {
-            self.status = super::Status::Error("The document has no sheets".to_string());
+            self.status = crate::app::Status::Error("The document has no sheets".to_string());
             return Task::none();
         }
         let title = self.model.as_ref().and_then(|m| m.path.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Booklet".to_string());
@@ -99,7 +99,7 @@ impl App {
 
     /// The grid lines and levels a view's tab shows (none while the grid lines are off), on the
     /// view's drawing: a floor plan's in plan, a section's along its line and up.
-    pub(super) fn view_datums(&self, view: &str) -> Vec<Datum2> {
+    pub(in crate::app) fn view_datums(&self, view: &str) -> Vec<Datum2> {
         if self.document.view_is_schedule(view) {
             return Vec::new();
         }
@@ -183,7 +183,7 @@ fn export_task(drawing: Drawing2d, format: DrawingFormat, folder: Option<PathBuf
 
 /// The booklet as one PDF, a page per sheet, where the save dialog says.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn booklet_task(drawings: Vec<Drawing2d>, title: String, folder: Option<PathBuf>) -> Task<Message> {
+pub(in crate::app) fn booklet_task(drawings: Vec<Drawing2d>, title: String, folder: Option<PathBuf>) -> Task<Message> {
     let mut dialog = rfd::AsyncFileDialog::new().set_title("Export").set_file_name(format!("{title}.pdf")).add_filter("PDF", &["pdf"]);
     if let Some(folder) = folder {
         dialog = dialog.set_directory(folder);
@@ -208,7 +208,7 @@ pub(super) fn booklet_task(drawings: Vec<Drawing2d>, title: String, folder: Opti
 
 /// The browser has no save dialog: the booklet goes to the downloads.
 #[cfg(target_arch = "wasm32")]
-pub(super) fn booklet_task(drawings: Vec<Drawing2d>, title: String, _folder: Option<PathBuf>) -> Task<Message> {
+pub(in crate::app) fn booklet_task(drawings: Vec<Drawing2d>, title: String, _folder: Option<PathBuf>) -> Task<Message> {
     Task::perform(
         async move {
             crate::web::next_frame().await;
@@ -309,7 +309,7 @@ mod tests {
         assert!(app.drawing_to_export().is_none());
         // and the status says so
         let _ = app.update(Message::ExportDrawing(DrawingFormat::Pdf));
-        assert!(matches!(&app.status, super::super::Status::Error(e) if e.contains("export")), "{:?}", std::mem::discriminant(&app.status));
+        assert!(matches!(&app.status, crate::app::Status::Error(e) if e.contains("export")), "{:?}", std::mem::discriminant(&app.status));
     }
 
     #[test]

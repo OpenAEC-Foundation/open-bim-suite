@@ -5,7 +5,7 @@
 //!
 //! Outside the Modeller the keys walk whenever the 3D view shows; in the Modeller, whose letters
 //! are its tools, while the right button looks around (`shell::Studio`, `Msg::Key`).
-use super::{App, Message};
+use crate::app::{App, Message};
 use glam::Vec3;
 use web_time::Instant;
 
@@ -72,7 +72,7 @@ impl App {
     }
 
     /// A walking key went down or up.
-    pub(super) fn walk_key(&mut self, key: char, down: bool, fast: bool) {
+    pub(in crate::app) fn walk_key(&mut self, key: char, down: bool, fast: bool) {
         let Some(k) = walk_key(key) else { return };
         if down && (!self.can_walk() || self.key_navigation == KeyNavigation::Off) {
             return;
@@ -94,12 +94,12 @@ impl App {
     }
 
     /// Every key let go (the window lost the keyboard).
-    pub(super) fn walk_stop(&mut self) {
+    pub(in crate::app) fn walk_stop(&mut self) {
         self.walking = Walking::default();
     }
 
     /// A frame while keys are held: the camera moves on by the time since the last one.
-    pub(super) fn walk_frame(&mut self, now: Instant) {
+    pub(in crate::app) fn walk_frame(&mut self, now: Instant) {
         let Some(last) = self.walking.last else { return };
         if !self.can_walk() {
             self.walk_stop();
@@ -115,7 +115,7 @@ impl App {
     /// Moves the eye and what it looks at together by `distance`: ahead (`forward`), where the
     /// camera looks when flying and level that way when walking, to its right, or straight up;
     /// the view keeps its direction.
-    pub(super) fn walk_by(&mut self, forward: f32, right: f32, up: f32, distance: f32) {
+    pub(in crate::app) fn walk_by(&mut self, forward: f32, right: f32, up: f32, distance: f32) {
         let (sin, cos) = self.camera.yaw.sin_cos();
         let ahead = match self.key_navigation {
             KeyNavigation::Fly => self.camera.forward(),

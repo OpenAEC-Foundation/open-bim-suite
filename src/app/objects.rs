@@ -19,8 +19,8 @@
 //!
 //! Not yet: placing an object of a type in the Modeller.
 
-use super::libraries::{Category, Shelf};
-use super::{App, Message, FONT_BOLD};
+use crate::app::libraries::{Category, Shelf};
+use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::lod::Lod;
 use bim_library::object::{ObjectGroup, ObjectType};
@@ -232,7 +232,7 @@ pub fn take(library: &mut Library, from: &Library, id: &str) -> Result<String, b
 pub fn at_level(library: &Library, lod: Lod, lang: Lang, l: Language) -> Vec<(String, &'static str, Category)> {
     let mut out = Vec::new();
     for b in library.buildups.iter().filter(|b| b.lod() == lod) {
-        out.push((library.name(&b.id, lang).unwrap_or_default(), super::buildups::role_title(b.role, l), Category::Planar(b.role)));
+        out.push((library.name(&b.id, lang).unwrap_or_default(), crate::app::buildups::role_title(b.role, l), Category::Planar(b.role)));
     }
     for t in library.linear_types.iter().filter(|t| t.lod() == lod) {
         out.push((library.linear_name(&t.id, lang).unwrap_or_default(), Category::Linear(t.role).label(l), Category::Linear(t.role)));
@@ -253,7 +253,7 @@ pub fn at_level(library: &Library, lod: Lod, lang: Lang, l: Language) -> Vec<(St
 }
 
 impl App {
-    pub(super) fn object_update(&mut self, message: ObjectMessage) {
+    pub(in crate::app) fn object_update(&mut self, message: ObjectMessage) {
         match message {
             ObjectMessage::Pick(id) => self.object_view = ObjectView { picked: Some(id), ..ObjectView::default() },
             ObjectMessage::Take(shelf, id) => {
@@ -329,7 +329,7 @@ impl App {
 
     /// The editor of the picked object of the project.
     fn object_editor<'a>(&'a self, p: Palette, l: Language, object: &'a ObjectType) -> Element<'a, Message> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let library = &self.library;
         let view = &self.object_view;
         let input = |of: Field, label: String| -> Element<'a, ObjectMessage> {
@@ -338,7 +338,7 @@ impl App {
         };
         let mut fields: Column<'_, ObjectMessage> = Column::new().spacing(4);
         for of in Lang::ALL {
-            fields = fields.push(input(Field::Name(of), super::materials::lang_name(of).to_string()));
+            fields = fields.push(input(Field::Name(of), crate::app::materials::lang_name(of).to_string()));
         }
         fields = fields.push(input(Field::Size(0), l.text("Breedte (mm)", "Width (mm)").to_string()));
         fields = fields.push(input(Field::Size(1), l.text("Diepte (mm)", "Depth (mm)").to_string()));
@@ -346,11 +346,11 @@ impl App {
         fields = fields.push(input(Field::Base, l.text("Onderkant boven vloer (mm)", "Underside above floor (mm)").to_string()));
         let level = pick_list(Lod::ALL.map(Level), Some(Level(object.lod)), |level: Level| ObjectMessage::Level(level.0)).text_size(12).padding([2, 6]).width(Fill);
         fields = fields.push(field(p, "LOD".to_string(), a11y::named(level, Aria::ComboBox, "LOD")));
-        fields = fields.push(super::codes::picker(p, l, library, object.group.code(), object.code.as_deref(), ObjectMessage::Coded));
+        fields = fields.push(crate::app::codes::picker(p, l, library, object.group.code(), object.code.as_deref(), ObjectMessage::Coded));
         // what a delivery asks of what stands in or closes an opening (BIM basis ILS)
         if !object.delivery_properties().is_empty() {
             let coded = ObjectType { delivery: Default::default(), ..object.clone() };
-            fields = fields.push(super::buildups::delivery_controls(p, l, None, coded.is_external(), &object.delivery, object.missing(), false, ObjectMessage::Bearing, ObjectMessage::External, ObjectMessage::FireRating));
+            fields = fields.push(crate::app::buildups::delivery_controls(p, l, None, coded.is_external(), &object.delivery, object.missing(), false, ObjectMessage::Bearing, ObjectMessage::External, ObjectMessage::FireRating));
         }
         let material = l.text("Materiaal", "Material");
         let none = Made { key: None, label: l.text("geen", "none").to_string() };
@@ -386,34 +386,34 @@ impl App {
 
     /// The objects of `group` of the source shown as tiles: an object's size as its look, its
     /// name, and its level with its IFC class.
-    pub(super) fn object_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, group: ObjectGroup) -> Vec<Element<'a, Message>> {
-        let lang = super::library::lang(l);
+    pub(in crate::app) fn object_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, group: ObjectGroup) -> Vec<Element<'a, Message>> {
+        let lang = crate::app::library::lang(l);
         library
             .object_types_of(group)
             .map(|object| {
                 let look = container(text(size_text(object.size)).size(13).color(p.text)).width(Fill).align_x(Center);
                 let about = format!("{} · {}", object.lod.name(), object.ifc().0);
                 let on = self.object_view.picked.as_deref() == Some(object.id.as_str());
-                super::libraries::tile(p, look.into(), object.name(lang).to_string(), about, on, Some(Message::Object(ObjectMessage::Pick(object.id.clone()))))
+                crate::app::libraries::tile(p, look.into(), object.name(lang).to_string(), about, on, Some(Message::Object(ObjectMessage::Pick(object.id.clone()))))
             })
             .collect()
     }
 
     /// Every type of the source shown at `lod` as tiles: its name, and the kind of thing it is.
-    pub(super) fn lod_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, lod: Lod) -> Vec<Element<'a, Message>> {
-        let lang = super::library::lang(l);
+    pub(in crate::app) fn lod_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, lod: Lod) -> Vec<Element<'a, Message>> {
+        let lang = crate::app::library::lang(l);
         at_level(library, lod, lang, l)
             .into_iter()
             .map(|(name, kind, category)| {
                 let look = container(text(lod.number().to_string()).size(22).color(p.text_secondary)).width(Fill).align_x(Center);
-                super::libraries::tile(p, look.into(), name, kind.to_string(), false, Some(Message::Libraries(super::libraries::LibrariesMessage::Category(category))))
+                crate::app::libraries::tile(p, look.into(), name, kind.to_string(), false, Some(Message::Libraries(crate::app::libraries::LibrariesMessage::Category(category))))
             })
             .collect()
     }
 
     /// The right pane for the objects: the picked one of `library`, on `shelf`.
     pub fn object_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let Some(object) = self.object_view.picked.as_deref().and_then(|id| library.object_type(id)) else {
             let hint = l.text("Klik een object om te zien wat het is.", "Click an object to see what it is.");
             return container(text(hint).size(12).color(p.text_muted).wrapping(Wrapping::Word)).padding(8).into();
@@ -432,7 +432,7 @@ impl App {
             line(l.text("Onderkant boven vloer", "Underside above floor"), format!("{} mm", bim_library::millimetres(object.base, Lang::En))),
             line("LOD", format!("{} · {}", object.lod.number(), l.text(says_nl, says_en))),
             line("IFC", format!("{class} · {predefined}")),
-            line("NL-SfB", super::codes::named(library, &code, lang)),
+            line("NL-SfB", crate::app::codes::named(library, &code, lang)),
         ]
         .spacing(4);
         if let Some(material) = object.material.as_deref() {
@@ -525,10 +525,10 @@ mod tests {
         app.object_update(ObjectMessage::RemoveProperty(7));
         assert_eq!(object(&app, &id).properties.len(), 1);
         // the code's types count it: one code, many types
-        assert!(app.library.coded("63.1", false) == [id.as_str()] && app.library.coded("63", true).contains(&id.as_str()) && super::super::codes::type_names(&app.library, "63.1", Lang::En).contains(&"line luminaire 1200".to_string()));
+        assert!(app.library.coded("63.1", false) == [id.as_str()] && app.library.coded("63", true).contains(&id.as_str()) && crate::app::codes::type_names(&app.library, "63.1", Lang::En).contains(&"line luminaire 1200".to_string()));
         // typing in one field is one step to take back; another field is another
         let typing = |field: Field| app.typing_of(&Message::Object(ObjectMessage::Typed(field, "1".into())));
-        assert_eq!(typing(Field::Size(0)), Some(super::super::undo::Typing::Object(id.clone(), Field::Size(0))));
+        assert_eq!(typing(Field::Size(0)), Some(crate::app::undo::Typing::Object(id.clone(), Field::Size(0))));
         assert!(typing(Field::Size(0)) != typing(Field::Size(1)) && app.typing_of(&Message::Object(ObjectMessage::Copy)).is_none());
         // a copy stands beside it under an id of its own, and is the one picked
         app.object_update(ObjectMessage::Copy);

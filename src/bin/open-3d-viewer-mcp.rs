@@ -14,10 +14,10 @@
 //!   open-3d-viewer-mcp --print-config   (the JSON to add it to an MCP client)
 //!   open-3d-viewer-mcp --list-tools     (the tool definitions as JSON, with the prefix)
 
-#[path = "../remote_link.rs"]
+#[path = "../remote/link.rs"]
 mod remote_link;
 
-#[path = "../mcp.rs"]
+#[path = "../remote/mcp.rs"]
 #[allow(dead_code)] // the HTTP endpoint is the viewer's
 mod mcp;
 

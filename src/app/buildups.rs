@@ -10,9 +10,9 @@
 //! The walls and slabs of the model that are made of a build-up follow a change of it (see
 //! `type_follow`): the pane says how many there are.
 
-use super::libraries::{Category, Editor, Shelf};
-use super::type_follow::{use_note, TypeRef};
-use super::{App, Message, FONT_BOLD};
+use crate::app::libraries::{Category, Editor, Shelf};
+use crate::app::type_follow::{use_note, TypeRef};
+use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::{BuildUp, Layer, Library, LibraryError, Role};
 use iced::widget::text::Wrapping;
@@ -136,7 +136,7 @@ pub fn copy(library: &mut Library, from: &Library, id: &str) -> Result<String, L
     Ok(new)
 }
 
-pub(super) fn role_title(role: Role, l: Language) -> &'static str {
+pub(in crate::app) fn role_title(role: Role, l: Language) -> &'static str {
     match role {
         Role::Wall => l.text("Wanden", "Walls"),
         Role::Floor => l.text("Vloeren", "Floors"),
@@ -159,7 +159,7 @@ impl std::fmt::Display for Choice {
 }
 
 impl App {
-    pub(super) fn buildup_update(&mut self, message: BuildUpMessage) -> Task<Message> {
+    pub(in crate::app) fn buildup_update(&mut self, message: BuildUpMessage) -> Task<Message> {
         self.follow_refused.clear();
         let task = self.buildup_apply(message);
         if self.buildup_view.picked.is_some() {
@@ -209,7 +209,7 @@ impl App {
                 return Task::none();
             }
             BuildUpMessage::Done => match (picked.as_deref(), self.buildup_view.draft.clone()) {
-                (Some(id), Some((layer, typed))) => Some(match super::standards::number(&typed) {
+                (Some(id), Some((layer, typed))) => Some(match crate::app::standards::number(&typed) {
                     Some(millimetres) => change(&mut self.library, id, |b| {
                         if let Some(layer) = b.layers.get_mut(layer) {
                             layer.thickness = millimetres / 1000.0;
@@ -273,7 +273,7 @@ impl App {
 
     /// The right pane of the Project page: the editor of the picked build-up.
     pub fn buildup_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let view = &self.buildup_view;
         let library = &self.library;
         let Some(b) = view.picked.as_deref().and_then(|id| library.buildup(id)) else {
@@ -340,7 +340,7 @@ impl App {
             layers,
             text(total).size(11).color(p.text_secondary),
             own,
-            super::codes::picker(p, l, library, b.rule_code(&library.materials), b.code.as_deref(), BuildUpMessage::Coded),
+            crate::app::codes::picker(p, l, library, b.rule_code(&library.materials), b.code.as_deref(), BuildUpMessage::Coded),
             delivery,
             row![act(l.text("Dupliceren", "Duplicate"), BuildUpMessage::Duplicate), act(l.text("Verwijderen", "Remove"), BuildUpMessage::Remove), Space::new().width(Fill)].spacing(4),
         ]
@@ -349,7 +349,7 @@ impl App {
         .spacing(8);
         let pane = column![
             text(title).size(14).font(FONT_BOLD).color(p.text).wrapping(Wrapping::Word),
-            super::library::buildup_section(p, library, b),
+            crate::app::library::buildup_section(p, library, b),
             text(side).size(11).color(p.text_muted),
             Element::from(editor).map(Message::BuildUp),
         ]
@@ -362,7 +362,7 @@ impl App {
 /// is external, each said or left to its code (`bears` and `external` are what the code says),
 /// its fire rating, and a line of what it still lacks.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn delivery_controls<'a, M: Clone + 'a>(
+pub(in crate::app) fn delivery_controls<'a, M: Clone + 'a>(
     p: Palette,
     l: Language,
     bears: Option<bool>,
@@ -413,7 +413,7 @@ impl std::fmt::Display for Said {
 
 #[cfg(test)]
 mod tests {
-    use super::super::libraries::Source;
+    use crate::app::libraries::Source;
     use super::*;
     use bim_library::Lang;
 
@@ -473,7 +473,7 @@ mod tests {
         let inb = bim_library::inb::library();
         let template = inb.buildups_of(Role::Floor).next().expect("a floor of the template").clone();
         let floors = app.library.buildups_of(Role::Floor).count();
-        let _ = app.libraries_update(super::super::libraries::LibrariesMessage::Search("anhydriet".into()));
+        let _ = app.libraries_update(crate::app::libraries::LibrariesMessage::Search("anhydriet".into()));
         let _ = app.buildup_update(BuildUpMessage::Copy(Shelf::Netherlands, template.id.clone()));
         let id = app.buildup_view.picked.clone().expect("the copy is picked");
         let copy = app.library.buildup(&id).unwrap();
@@ -489,7 +489,7 @@ mod tests {
     #[test]
     fn the_project_page_lists_the_build_ups_and_the_pane_edits_the_picked_one() {
         let mut app = App::default();
-        let _ = app.libraries_update(super::super::libraries::LibrariesMessage::Source(Source::Project));
+        let _ = app.libraries_update(crate::app::libraries::LibrariesMessage::Source(Source::Project));
         let _ = app.buildup_update(BuildUpMessage::Open(Role::Floor));
         {
             let mut page = crate::app::test_ui_of(iced::Size::new(1200.0, 1400.0), app.libraries_page(app.theme.palette(), Language::English));

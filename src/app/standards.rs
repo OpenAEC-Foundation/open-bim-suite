@@ -5,8 +5,8 @@
 //! goes into the project's IFCX file, one node per setting (`bim_library::drawing`). A change is
 //! kept only when the standard still holds together; otherwise the pane says why not.
 
-use super::libraries::{tile, tile_more, Category, TILE};
-use super::{App, Message, FONT_BOLD};
+use crate::app::libraries::{tile, tile_more, Category, TILE};
+use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::drawing::{self, scale_text, Discipline, DrawingKind, Line, LinePattern, LineStyle, Origin, Pen, Standard, TextStyle, View};
 use bim_library::{Lang, LibraryError, Names};
@@ -120,7 +120,7 @@ pub struct StandardView {
 }
 
 /// A number as typed, with a decimal point or comma.
-pub(super) fn number(text: &str) -> Option<f64> {
+pub(in crate::app) fn number(text: &str) -> Option<f64> {
     text.trim().replace(',', ".").parse().ok().filter(|x: &f64| x.is_finite())
 }
 
@@ -240,7 +240,7 @@ pub fn set(standard: &mut Standard, picked: &Setting, field: Field, value: &str,
                 Field::Pen => style.pen = value.into(),
                 Field::Pattern => style.pattern = value.into(),
                 // nothing typed is no colour of its own
-                Field::Colour => style.colour = if value.trim().is_empty() { None } else { Some(super::materials::colour_of(value).ok_or_else(unknown)?) },
+                Field::Colour => style.colour = if value.trim().is_empty() { None } else { Some(crate::app::materials::colour_of(value).ok_or_else(unknown)?) },
                 _ => return Err(unknown()),
             }
         }
@@ -399,7 +399,7 @@ impl std::fmt::Display for Choice {
 }
 
 impl App {
-    pub(super) fn standard_update(&mut self, message: StandardMessage) -> Task<Message> {
+    pub(in crate::app) fn standard_update(&mut self, message: StandardMessage) -> Task<Message> {
         let picked = self.standard_view.picked.clone();
         let typing = matches!(message, StandardMessage::Typed(..));
         let outcome = match message {
@@ -522,7 +522,7 @@ impl App {
 
     /// Takes over the drawing standard an opened project's file holds: its nodes, as the reader
     /// gives them under [`crate::export::ifcx::STANDARDS`].
-    pub(super) fn adopt_standard(&mut self, nodes: &Value) {
+    pub(in crate::app) fn adopt_standard(&mut self, nodes: &Value) {
         if let Ok(mut standards) = drawing::read(&serde_json::json!({ "data": nodes })) {
             if !standards.is_empty() {
                 self.standard = standards.remove(0);
@@ -534,8 +534,8 @@ impl App {
     /// The tiles of a category of the standard on the Library page: its kinds of drawing, its
     /// scales, its line patterns, its line weights, its line styles or its text styles, each with a look at it. A
     /// click picks one (its fields are in the right pane); the last tile makes one more.
-    pub(super) fn standard_tiles(&self, p: Palette, l: Language, category: Category) -> Vec<Element<'_, Message>> {
-        let lang = super::library::lang(l);
+    pub(in crate::app) fn standard_tiles(&self, p: Palette, l: Language, category: Category) -> Vec<Element<'_, Message>> {
+        let lang = crate::app::library::lang(l);
         let standard = &self.standard;
         let picked = &self.standard_view.picked;
         let pick = |setting: Setting| Some(Message::Standard(StandardMessage::Pick(setting)));
@@ -653,7 +653,7 @@ impl App {
 
     /// The right pane of the Library product: the fields of what is picked of the standard.
     pub fn standard_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let standard = &self.standard;
         let view = &self.standard_view;
         let refused = view.refused.as_ref().map(|why| {
@@ -745,7 +745,7 @@ impl App {
                     .push(labelled(p, l.text("Naam", "Name"), typed(Field::Name, style.names.get(lang).to_string())))
                     .push(labelled(p, l.text("Lijndikte", "Line weight"), pick(Field::Pen, pens(), &style.pen)))
                     .push(labelled(p, l.text("Lijnpatroon", "Line pattern"), pick(Field::Pattern, patterns, &style.pattern)))
-                    .push(labelled(p, l.text("Kleur", "Colour"), typed(Field::Colour, style.colour.map(super::materials::hex).unwrap_or_default())))
+                    .push(labelled(p, l.text("Kleur", "Colour"), typed(Field::Colour, style.colour.map(crate::app::materials::hex).unwrap_or_default())))
                     .push(text(l.text("Een kleur als #rrggbb. Leeg is de kleur van wat getekend wordt.", "A colour as #rrggbb. Empty is the colour of what is drawn.")).size(11).color(p.text_muted).wrapping(Wrapping::Word))
                     .push(canvas_widget(LineSample::new(dashes, standard.pen(&style.pen).map_or(0.25, |pen| pen.width), ink)).width(Fill).height(16));
             }
@@ -1037,7 +1037,7 @@ mod tests {
     #[test]
     fn the_page_lists_the_line_styles_and_the_pane_shows_their_fields() {
         let mut app = App::default();
-        use super::super::libraries::{Country, LibrariesMessage};
+        use crate::app::libraries::{Country, LibrariesMessage};
         let _ = app.libraries_update(LibrariesMessage::Country(Country::Netherlands));
         let _ = app.libraries_update(LibrariesMessage::Category(Category::LineStyles));
         {
@@ -1062,7 +1062,7 @@ mod tests {
     #[test]
     fn the_page_lists_the_kinds_and_the_pane_shows_the_fields_of_the_picked_one() {
         let mut app = App::default();
-        use super::super::libraries::{Country, LibrariesMessage};
+        use crate::app::libraries::{Country, LibrariesMessage};
         let _ = app.libraries_update(LibrariesMessage::Country(Country::Netherlands));
         {
             // the Netherlands shows its kinds of drawing first, a tile each, and one to make another

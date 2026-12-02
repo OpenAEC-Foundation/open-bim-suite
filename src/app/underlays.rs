@@ -2,7 +2,7 @@
 //! listed under its level with a switch and a cross, and drawn as lines in the 3D view and in the
 //! floor plans at the level's height.
 
-use super::{App, Message, Status};
+use crate::app::{App, Message, Status};
 use crate::theme::Palette;
 use crate::underlay::{Segment2, Underlay};
 use iced::widget::{button, container, row, svg, text, Column};
@@ -15,12 +15,12 @@ pub type UnderlayRead = Result<(Vec<Segment2>, usize), String>;
 
 impl App {
     /// Asks for a drawing to lay on `level`, and reads it on a worker thread.
-    pub(super) fn add_underlay(&mut self, level: Arc<str>) -> Task<Message> {
+    pub(in crate::app) fn add_underlay(&mut self, level: Arc<str>) -> Task<Message> {
         pick_and_read(level, self.model.as_ref().and_then(|m| m.path.parent().map(std::path::PathBuf::from)))
     }
 
     /// Lays the drawing read (`name`) on `level`, or says why it could not be read.
-    pub(super) fn underlay_read(&mut self, level: &str, name: &str, read: UnderlayRead) {
+    pub(in crate::app) fn underlay_read(&mut self, level: &str, name: &str, read: UnderlayRead) {
         let (segments, left_out) = match read {
             Ok(read) => read,
             Err(e) => {
@@ -47,7 +47,7 @@ impl App {
     }
 
     /// The lines of the underlays switched on, in the model at their levels' heights.
-    pub(super) fn underlay_segments(&self) -> Vec<[[f32; 3]; 2]> {
+    pub(in crate::app) fn underlay_segments(&self) -> Vec<[[f32; 3]; 2]> {
         self.underlays
             .iter()
             .filter(|u| u.shown)
@@ -57,7 +57,7 @@ impl App {
     }
 
     /// Makes the lines the 3D view draws again, after an underlay changed.
-    pub(super) fn refresh_underlays(&mut self) {
+    pub(in crate::app) fn refresh_underlays(&mut self) {
         self.refresh_overlay();
     }
 
@@ -69,7 +69,7 @@ impl App {
     }
 
     /// Lays PDF underlay `i` at the next scale, and places it again.
-    pub(super) fn next_underlay_scale(&mut self, i: usize) {
+    pub(in crate::app) fn next_underlay_scale(&mut self, i: usize) {
         let Some(u) = self.underlays.get(i) else { return };
         let scales = crate::underlay::PDF_SCALES;
         let k = scales.iter().position(|s| *s == u.scale).map_or(0, |k| (k + 1) % scales.len());
@@ -81,7 +81,7 @@ impl App {
     }
 
     /// Switches underlay `i` on or off.
-    pub(super) fn toggle_underlay(&mut self, i: usize) {
+    pub(in crate::app) fn toggle_underlay(&mut self, i: usize) {
         if let Some(u) = self.underlays.get_mut(i) {
             u.shown = !u.shown;
             self.refresh_underlays();
@@ -89,7 +89,7 @@ impl App {
     }
 
     /// Takes underlay `i` away.
-    pub(super) fn remove_underlay(&mut self, i: usize) {
+    pub(in crate::app) fn remove_underlay(&mut self, i: usize) {
         if i < self.underlays.len() {
             self.underlays.remove(i);
             self.refresh_underlays();
@@ -98,7 +98,7 @@ impl App {
 
     /// The underlays on `level` under it in the Levels tab: a switch with the file's name, and a
     /// cross; `None` when it has none.
-    pub(super) fn underlay_rows(&self, level: &str, p: Palette, _l: Language) -> Option<Element<'_, Message>> {
+    pub(in crate::app) fn underlay_rows(&self, level: &str, p: Palette, _l: Language) -> Option<Element<'_, Message>> {
         let mut rows = Column::new().spacing(1);
         let mut any = false;
         for (i, u) in self.underlays.iter().enumerate().filter(|(_, u)| u.level == level) {

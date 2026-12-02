@@ -9,7 +9,7 @@
 //! The ribbon's switches step through the same choices; here each is chosen at once. All of it
 //! belongs to the model: switched off in the models list, nothing of it is drawn.
 
-use super::{App, Message, Palette};
+use crate::app::{App, Message, Palette};
 use crate::structural::diagrams::{Change, DeformedAs, Force, Part, ReactionsAs, Style, Values};
 use bim_structural::{AnalysisModel, ResultFor};
 use iced::widget::text::Wrapping;
@@ -59,14 +59,14 @@ impl App {
     }
 
     /// Takes what is typed in the scale field; a number (with a point or a comma) is drawn at once.
-    pub(super) fn type_analysis_scale(&mut self, typed: String) -> Option<Change> {
+    pub(in crate::app) fn type_analysis_scale(&mut self, typed: String) -> Option<Change> {
         let scale = typed.trim().replace(',', ".").parse::<f32>().ok().filter(|s| s.is_finite() && *s > 0.0);
         self.analysis_scale = Some(typed);
         scale.map(Change::ScaleTo)
     }
 
     /// The Visibility and the Results section, for a model with a structural analysis model.
-    pub(super) fn analysis_properties(&self, p: Palette, l: Language) -> Option<(Element<'_, Message>, Element<'_, Message>)> {
+    pub(in crate::app) fn analysis_properties(&self, p: Palette, l: Language) -> Option<(Element<'_, Message>, Element<'_, Message>)> {
         let model = self.model.as_ref()?;
         let doc = &model.structural.first()?.doc;
         let shown = &self.analysis;

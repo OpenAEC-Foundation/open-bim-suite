@@ -7,7 +7,7 @@
 //! the file. Moving the zero point leaves the model where it is: only the mark moves, and the
 //! place is kept with the model while it is open. Neither is written to a file yet.
 
-use super::{App, Message as AppMessage, ModelEntry};
+use crate::app::{App, Message as AppMessage, ModelEntry};
 use crate::model::Model;
 use crate::theme::Palette;
 use glam::{DVec3, Mat4, Vec3};
@@ -161,7 +161,7 @@ impl App {
                 let model = crate::loaders::load(std::path::Path::new(path))?;
                 self.replace_model(i, Arc::new(model));
                 match &self.status {
-                    super::Status::Loaded(said) => said.clone(),
+                    crate::app::Status::Loaded(said) => said.clone(),
                     other => format!("{other:?}"),
                 }
             }
@@ -184,11 +184,11 @@ fn shown(v: f64) -> String {
 }
 
 impl App {
-    pub(super) fn update_origin(&mut self, message: Message) -> Task<AppMessage> {
+    pub(in crate::app) fn update_origin(&mut self, message: Message) -> Task<AppMessage> {
         if let Message::Map(id, result) = message {
             if let Some(entry) = self.models.iter_mut().find(|entry| entry.model.id == id) {
                 entry.placed.map = match result {
-                    Ok(pixels) => Map::Ready(iced::widget::image::Handle::from_rgba(super::origin_map::SIZE.0, super::origin_map::SIZE.1, pixels.as_ref().clone())),
+                    Ok(pixels) => Map::Ready(iced::widget::image::Handle::from_rgba(crate::app::origin_map::SIZE.0, crate::app::origin_map::SIZE.1, pixels.as_ref().clone())),
                     Err(why) => Map::Failed(why),
                 };
             }
@@ -200,7 +200,7 @@ impl App {
 
     /// Where the file of a model says it lies: latitude and longitude (degrees), of its map
     /// conversion when it has one, else of its site.
-    pub(super) fn located(entry: &ModelEntry) -> Option<(f64, f64)> {
+    pub(in crate::app) fn located(entry: &ModelEntry) -> Option<(f64, f64)> {
         let info = &entry.model.project.info;
         let value = ["Georeference latitude, longitude", "Site latitude, longitude"].iter().find_map(|key| info.iter().find(|(k, _)| k == key))?;
         let (lat, lon) = value.1.split_once(',')?;
@@ -208,7 +208,7 @@ impl App {
     }
 
     /// Asks for the map of the picked model, once, when its file says where it lies.
-    pub(super) fn load_map(&mut self) -> Task<AppMessage> {
+    pub(in crate::app) fn load_map(&mut self) -> Task<AppMessage> {
         let Some(entry) = self.picked_model.and_then(|i| self.models.get_mut(i)) else { return Task::none() };
         let (Some((lat, lon)), Map::None) = (Self::located(entry), &entry.placed.map) else { return Task::none() };
         entry.placed.map = Map::Loading;
@@ -262,7 +262,7 @@ impl App {
 
     /// Combines the models again, each at the place it was moved to; one model that was not
     /// moved shows as it was loaded.
-    pub(super) fn replace_models(&mut self) {
+    pub(in crate::app) fn replace_models(&mut self) {
         let picked = self.picked_model;
         let sources: Vec<Arc<Model>> = self.models.iter().map(|entry| entry.model.clone()).collect();
         let moves: Vec<DVec3> = self.models.iter().map(|entry| entry.placed.moved).collect();
@@ -274,12 +274,12 @@ impl App {
         self.set_scene(scene);
         self.restore_model_visibility();
         self.picked_model = picked;
-        self.side_tab = super::SideTab::Properties;
+        self.side_tab = crate::app::SideTab::Properties;
     }
 
     /// Where the zero point of each shown model lies in the 3D view, with the model's name and
     /// whether it is the picked one.
-    pub(super) fn zero_points(&self) -> Vec<(Vec3, String, bool)> {
+    pub(in crate::app) fn zero_points(&self) -> Vec<(Vec3, String, bool)> {
         let Some(scene) = &self.model else { return Vec::new() };
         let mut first = 0usize;
         let mut out = Vec::new();
@@ -297,7 +297,7 @@ impl App {
 
     /// The rows of the right pane for the picked model: where it is moved to and where its zero
     /// point lies in it, each typed in and used on Enter.
-    pub(super) fn origin_section(&self, p: Palette, l: Language, entry: &ModelEntry) -> Element<'_, AppMessage> {
+    pub(in crate::app) fn origin_section(&self, p: Palette, l: Language, entry: &ModelEntry) -> Element<'_, AppMessage> {
         let fields = |moves: Moves, at: DVec3| {
             let mut fields = row![].spacing(4).width(Length::FillPortion(3));
             for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
@@ -402,7 +402,7 @@ fn map_task(id: u64, lat: f64, lon: f64) -> Task<AppMessage> {
         async move {
             let (tx, rx) = iced::futures::channel::oneshot::channel();
             std::thread::spawn(move || {
-                let _ = tx.send(super::origin_map::fetch(lat, lon).map(Arc::new));
+                let _ = tx.send(crate::app::origin_map::fetch(lat, lon).map(Arc::new));
             });
             rx.await.unwrap_or_else(|_| Err("the map was not fetched".into()))
         },
@@ -463,7 +463,7 @@ impl<M> canvas::Program<M> for ZeroPoints {
                     color,
                     align_x: alignment::Horizontal::Center.into(),
                     align_y: alignment::Vertical::Center,
-                    font: super::FONT_BOLD,
+                    font: crate::app::FONT_BOLD,
                     ..canvas::Text::default()
                 });
             }
@@ -476,7 +476,7 @@ impl<M> canvas::Program<M> for ZeroPoints {
                 position: Point::new(centre.x + 10.0, centre.y + 10.0),
                 size: iced::Pixels(11.0),
                 color: self.ink,
-                font: super::FONT,
+                font: crate::app::FONT,
                 ..canvas::Text::default()
             });
         }

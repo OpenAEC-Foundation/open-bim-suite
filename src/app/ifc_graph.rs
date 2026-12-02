@@ -6,7 +6,7 @@
 //! pointer (which selects its elements in the model, as in the other views). Nodes carry their
 //! name once the graph is zoomed in far enough to read them; only what is in sight is drawn.
 
-use super::Message;
+use crate::app::Message;
 use crate::ifcx_structure::Structure;
 use crate::theme::Palette;
 use iced::widget::canvas::{self, Frame, Path, Stroke};

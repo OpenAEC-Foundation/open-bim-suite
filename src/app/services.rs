@@ -19,8 +19,8 @@
 //! Not yet: the MEP tools of the Modeller taking a type and its fittings, a flat oval's
 //! series, and changing a type's section, material or standard.
 
-use super::libraries::{Category, Shelf};
-use super::{App, Message, FONT_BOLD};
+use crate::app::libraries::{Category, Shelf};
+use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::service::{Bend, Carrier, Joint, Section, ServiceType, Size, Tee, Transition};
 use bim_library::{Lang, Library, LibraryError};
@@ -227,7 +227,7 @@ impl<T> std::fmt::Display for Choice<T> {
 }
 
 impl App {
-    pub(super) fn service_update(&mut self, message: ServiceMessage) {
+    pub(in crate::app) fn service_update(&mut self, message: ServiceMessage) {
         let covers = self.category() == Category::Covers;
         match message {
             ServiceMessage::Pick(id) => self.service_view = ServiceView { picked: Some(id), cover: self.service_view.cover.take(), ..ServiceView::default() },
@@ -361,35 +361,35 @@ impl App {
 
     /// The service types of `carrier` of the source shown as tiles: a type's range of sizes
     /// as its look, its name and its key.
-    pub(super) fn service_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, carrier: Carrier) -> Vec<Element<'a, Message>> {
-        let lang = super::library::lang(l);
+    pub(in crate::app) fn service_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, carrier: Carrier) -> Vec<Element<'a, Message>> {
+        let lang = crate::app::library::lang(l);
         library
             .service_types_of(carrier)
             .map(|service| {
                 let look = container(text(range(service)).size(13).color(p.text)).width(Fill).align_x(Center);
                 let on = self.service_view.picked.as_deref() == Some(service.id.as_str());
-                super::libraries::tile(p, look.into(), service.name(lang).to_string(), service.id.clone(), on, Some(Message::Service(ServiceMessage::Pick(service.id.clone()))))
+                crate::app::libraries::tile(p, look.into(), service.name(lang).to_string(), service.id.clone(), on, Some(Message::Service(ServiceMessage::Pick(service.id.clone()))))
             })
             .collect()
     }
 
     /// The cover types of the source shown as tiles: a cover's thickness as its look.
-    pub(super) fn cover_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library) -> Vec<Element<'a, Message>> {
-        let lang = super::library::lang(l);
+    pub(in crate::app) fn cover_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library) -> Vec<Element<'a, Message>> {
+        let lang = crate::app::library::lang(l);
         library
             .cover_types
             .iter()
             .map(|cover| {
                 let look = container(text(format!("{} mm", bim_library::millimetres(cover.thickness, lang))).size(13).color(p.text)).width(Fill).align_x(Center);
                 let on = self.service_view.cover.as_deref() == Some(cover.id.as_str());
-                super::libraries::tile(p, look.into(), cover.name(&library.materials, lang), cover.id.clone(), on, Some(Message::Service(ServiceMessage::PickCover(cover.id.clone()))))
+                crate::app::libraries::tile(p, look.into(), cover.name(&library.materials, lang), cover.id.clone(), on, Some(Message::Service(ServiceMessage::PickCover(cover.id.clone()))))
             })
             .collect()
     }
 
     /// The right pane for the service types: the picked one of `library`, on `shelf`.
     pub fn service_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let view = &self.service_view;
         let Some(service) = view.picked.as_deref().and_then(|id| library.service_type(id)) else {
             let hint = l.text("Klik een type om zijn maten en hulpstukken te zien.", "Click a type to see its sizes and fittings.");
@@ -413,14 +413,14 @@ impl App {
         .spacing(4);
         if own {
             for of in Lang::ALL {
-                pane = pane.push(row![label(super::materials::lang_name(of).to_string()), container(input(Field::Name(of), super::materials::lang_name(of))).width(Length::FillPortion(3))].spacing(8).align_y(Center));
+                pane = pane.push(row![label(crate::app::materials::lang_name(of).to_string()), container(input(Field::Name(of), crate::app::materials::lang_name(of))).width(Length::FillPortion(3))].spacing(8).align_y(Center));
             }
         }
         if let Some(standard) = &service.standard {
             pane = pane.push(line(l.text("Norm", "Standard").to_string(), standard.clone()));
         }
         pane = pane.push(line("LOD".to_string(), service.lod().number().to_string()));
-        pane = pane.push(line("NL-SfB".to_string(), super::codes::named(library, &service.nlsfb(), lang)));
+        pane = pane.push(line("NL-SfB".to_string(), crate::app::codes::named(library, &service.nlsfb(), lang)));
         // its fittings: the routing preferences
         let fittings = service.fittings;
         pane = pane.push(text(l.text("Hulpstukken", "Fittings")).size(11).color(p.text_secondary));
@@ -476,7 +476,7 @@ impl App {
 
     /// The right pane for the cover types: the picked one of `library`, on `shelf`.
     pub fn cover_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let view = &self.service_view;
         let Some(cover) = view.cover.as_deref().and_then(|id| library.cover_type(id)) else {
             let hint = l.text("Klik een isolatie of bekleding om te zien wat ze is.", "Click an insulation or a lining to see what it is.");
@@ -614,7 +614,7 @@ mod tests {
         // typing in one field is one step to take back
         app.service_update(ServiceMessage::Pick(key.clone()));
         let typing = |field: Field| app.typing_of(&Message::Service(ServiceMessage::Typed(field, "1".into())));
-        assert_eq!(typing(Field::Wall(2)), Some(super::super::undo::Typing::Service(key.clone(), Field::Wall(2))));
+        assert_eq!(typing(Field::Wall(2)), Some(crate::app::undo::Typing::Service(key.clone(), Field::Wall(2))));
         assert!(typing(Field::Wall(2)) != typing(Field::Wall(3)));
         // removed, the project has what it had
         app.service_update(ServiceMessage::Remove);
@@ -661,7 +661,7 @@ mod tests {
         app.service_update(ServiceMessage::Remove);
         assert_eq!((app.library.cover_types.len(), app.service_view.cover.clone()), (covers, None));
         // the levels list the service types
-        let at = super::super::objects::at_level(&app.library, bim_library::lod::Lod::L300, Lang::En, Language::English);
+        let at = crate::app::objects::at_level(&app.library, bim_library::lod::Lod::L300, Lang::En, Language::English);
         assert!(at.iter().any(|(name, group, category)| name == "Copper tube" && *group == "pipes" && *category == Category::Services(Carrier::Pipe)));
     }
 }

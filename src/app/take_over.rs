@@ -29,7 +29,7 @@
 //! millimetre), the axis moves to the middle of the mesh (to a tenth of a millimetre, as the mesh
 //! is in single precision), so the editable wall stands where the wall was drawn.
 
-use super::{App, ModelEntry};
+use crate::app::{App, ModelEntry};
 use crate::model::Model;
 use crate::selection::Pickable;
 use bim_core::element::PlanarForm;
@@ -42,22 +42,7 @@ const THICKNESS_TOLERANCE: f64 = 0.005;
 /// The axis moves to the middle of the mesh when that lies farther from it than this (metres).
 const OFF_AXIS: f64 = 0.001;
 
-/// How far element `id` of `model` reaches across the line from `start` to `end`, in plan: the
-/// least and the greatest distance of its mesh's corners from the line, positive to its left.
-/// `None` when the element has no mesh.
-pub(crate) fn across_mesh(model: &Model, id: u64, start: DVec2, end: DVec2) -> Option<(f64, f64)> {
-    let left = (end - start).normalize_or_zero().perp();
-    let mut range: Option<(f64, f64)> = None;
-    for (layer, first, count) in model.element_ranges(id) {
-        let layer = &model.layers[layer];
-        for &i in &layer.indices[first as usize..(first + count) as usize] {
-            let p = &layer.positions[3 * i as usize..3 * i as usize + 2];
-            let d = (DVec2::new(p[0] as f64, p[1] as f64) - start).dot(left);
-            range = Some(range.map_or((d, d), |(lo, hi)| (lo.min(d), hi.max(d))));
-        }
-    }
-    range
-}
+pub(crate) use crate::scene::pick::across_mesh;
 
 /// The classes and file categories of members: what a beam, a column or a brace of a file is.
 fn is_member(class: &str) -> Option<bool> {
@@ -195,7 +180,7 @@ pub(crate) fn member_from_mesh(model: &Model, id: u64, upright: bool, named: Opt
 }
 
 /// A selected wall of an opened file, as it would be taken over.
-pub(super) struct Source {
+pub(in crate::app) struct Source {
     /// Its entry in `App::models`; `None` while the scene is that file alone.
     entry: Option<usize>,
     /// Its id in that file.
@@ -215,7 +200,7 @@ pub(super) struct Source {
 impl App {
     /// The selected wall of an opened file that a grip would take over: in the Modeller, selected
     /// alone, outside edit mode and with no tool on.
-    pub(super) fn source_gripped(&self) -> Option<Source> {
+    pub(in crate::app) fn source_gripped(&self) -> Option<Source> {
         if !self.modeller.in_modeller || self.modeller.edit.is_some() || self.modeller.tool.is_some() || self.measure.tool.is_some() || self.plane_picking {
             return None;
         }
@@ -262,7 +247,7 @@ impl App {
     /// file, the wall), and keeps `taken` as what is taken over now. A file whose walls are all
     /// back is shown as it was opened. The scene is put together again by the next
     /// [`App::show_modelled`].
-    pub(super) fn show_files_without(&mut self, taken: Arc<Vec<(u64, u64)>>) {
+    pub(in crate::app) fn show_files_without(&mut self, taken: Arc<Vec<(u64, u64)>>) {
         if *taken != *self.modeller.taken {
             let files: Vec<(u64, Arc<Model>, u64)> = self.modeller.files.iter().map(|(id, (original, shown))| (*id, original.clone(), *shown)).collect();
             for (id, original, shown) in files {
@@ -290,14 +275,14 @@ impl App {
     /// Takes wall `source` over: models it, takes the file's mesh of it out of the scene and
     /// selects the new wall, which it returns. When the kernel cannot make the wall, nothing
     /// changes and the banner says why.
-    pub(super) fn take_over(&mut self, source: Source) -> Option<ElementId> {
+    pub(in crate::app) fn take_over(&mut self, source: Source) -> Option<ElementId> {
         let grid = self.modeller.model.grid;
         let shape = match source.shape {
             // the file's layers as a wall type of the library; its exterior comes on the right
             Shape::Planar(mut wall) => {
-                if let Some(build_up) = super::modeller::file_types::file_build_up(&mut self.library, &source.name, wall.total_thickness(), &source.layers) {
+                if let Some(build_up) = crate::app::modeller::file_types::file_build_up(&mut self.library, &source.name, wall.total_thickness(), &source.layers) {
                     if source.exterior_left {
-                        wall = super::modeller::file_types::turned_round(wall);
+                        wall = crate::app::modeller::file_types::turned_round(wall);
                     }
                     wall = wall.with_build_up(Some(build_up));
                 }

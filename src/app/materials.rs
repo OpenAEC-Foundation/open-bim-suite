@@ -16,8 +16,8 @@
 //! The model takes a material's colour as it is. A material hatched as air is a cavity in the
 //! walls and slabs made of it: they follow when its hatch changes (see `type_follow`).
 
-use super::libraries::{Category, Editor, Shelf};
-use super::{App, Message, FONT_BOLD};
+use crate::app::libraries::{Category, Editor, Shelf};
+use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::{Below, DrawingStandard, HatchKind, HatchStandard, Lang, Library, LibraryError, Material, Names};
 use iced::widget::text::Wrapping;
@@ -270,7 +270,7 @@ pub fn colour_of(typed: &str) -> Option<[u8; 3]> {
 }
 
 /// A language of the library's names, as it names itself.
-pub(super) fn lang_name(lang: Lang) -> &'static str {
+pub(in crate::app) fn lang_name(lang: Lang) -> &'static str {
     match lang {
         Lang::Nl => "Nederlands",
         Lang::En => "English",
@@ -289,7 +289,7 @@ fn name_mut(names: &mut Names, lang: Lang) -> &mut String {
 }
 
 /// The material of the general library a hatch kind is named after: brickwork, concrete, ...
-pub(super) fn hatch_material(kind: HatchKind) -> &'static str {
+pub(in crate::app) fn hatch_material(kind: HatchKind) -> &'static str {
     match kind {
         HatchKind::Brick => "brick",
         HatchKind::SandLime => "sand-lime",
@@ -424,7 +424,7 @@ impl std::fmt::Display for SignChoice {
 }
 
 impl App {
-    pub(super) fn material_update(&mut self, message: MaterialMessage) -> Task<Message> {
+    pub(in crate::app) fn material_update(&mut self, message: MaterialMessage) -> Task<Message> {
         self.follow_refused.clear();
         let picked = self.material_view.picked.clone();
         // whether the library changed, and whether the model is to show it now
@@ -634,7 +634,7 @@ impl App {
 
     /// The right pane of the Project page while a material is picked: its editor.
     pub fn material_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let view = &self.material_view;
         let library = &self.library;
         let Some(m) = view.picked.as_deref().and_then(|key| library.material(key)) else {
@@ -646,7 +646,7 @@ impl App {
         let [r, g, b] = m.colour;
         let solid = container(Space::new().width(Fill).height(60)).style(move |_| Palette::swatch(Color::from_rgb8(r, g, b)));
         let looks = row![
-            column![caption(l.text("Doorsnede", "Section")), super::library::material_hatch(p, m)].spacing(2).width(Length::FillPortion(3)),
+            column![caption(l.text("Doorsnede", "Section")), crate::app::library::material_hatch(p, m)].spacing(2).width(Length::FillPortion(3)),
             column![caption(l.text("3D-model", "3D model")), solid].spacing(2).width(Length::FillPortion(2)),
         ]
         .spacing(8);
@@ -676,7 +676,7 @@ impl App {
             let on = m.hatch == kind;
             let name = general.material(hatch_material(kind)).map_or("", |named| named.name(lang));
             // (three to a row of the pane; a long name stays inside its tile)
-            let tile = column![super::libraries::hatch_tile(kind.pattern(DrawingStandard::Nen47), p), text(name).size(10).color(if on { p.text } else { p.text_secondary }).wrapping(Wrapping::None)].spacing(2).align_x(Center).width(70);
+            let tile = column![crate::app::libraries::hatch_tile(kind.pattern(DrawingStandard::Nen47), p), text(name).size(10).color(if on { p.text } else { p.text_secondary }).wrapping(Wrapping::None)].spacing(2).align_x(Center).width(70);
             button(container(tile).clip(true)).padding(4).style(move |_, s| if on { p.ribbon_button(true, s) } else { p.row_button(s) }).on_press(MaterialMessage::Hatch(kind)).into()
         }))
         .spacing(2)
@@ -792,7 +792,7 @@ impl App {
         let pick = pick_list(signs, now, |c: SignChoice| MaterialMessage::Sign(c.key)).text_size(12).padding([2, 6]).width(Fill);
         fields = fields.push(labelled(p, own_hatch, a11y::named(pick, Aria::ComboBox, own_hatch)));
         if let Some(hatch) = m.catalogue_hatch() {
-            fields = fields.push(super::libraries::tile_hatch_look(hatch, p, 56.0, super::libraries::HATCH_LOOK_SCALE));
+            fields = fields.push(crate::app::libraries::tile_hatch_look(hatch, p, 56.0, crate::app::libraries::HATCH_LOOK_SCALE));
         }
         // the hatch standard the project hatches by, and the material's hatch under it
         let standards: Vec<StandardChoice> = library.hatch_standards.iter().map(|s| StandardChoice { key: s.key.clone(), label: s.name(lang).to_string() }).collect();
@@ -827,7 +827,7 @@ impl App {
             let pick = pick_list(cuts, now, |c: SignChoice| MaterialMessage::Cut(c.key)).text_size(12).padding([2, 6]).width(Fill);
             fields = fields.push(labelled(p, cut_name, a11y::named(pick, Aria::ComboBox, cut_name)));
             if let Some(hatch) = own.cut_hatch() {
-                fields = fields.push(super::libraries::tile_hatch_look(hatch, p, 56.0, super::libraries::HATCH_LOOK_SCALE));
+                fields = fields.push(crate::app::libraries::tile_hatch_look(hatch, p, 56.0, crate::app::libraries::HATCH_LOOK_SCALE));
             }
             let face_name = l.text("Aanzicht", "Face seen");
             let faces = choices(l.text("geen arcering", "no hatch"));
@@ -835,7 +835,7 @@ impl App {
             let pick = pick_list(faces, now, |c: SignChoice| MaterialMessage::Face(c.key)).text_size(12).padding([2, 6]).width(Fill);
             fields = fields.push(labelled(p, face_name, a11y::named(pick, Aria::ComboBox, face_name)));
             if let Some(hatch) = own.face_hatch() {
-                fields = fields.push(super::libraries::tile_hatch_look(hatch, p, 56.0, super::libraries::HATCH_LOOK_SCALE));
+                fields = fields.push(crate::app::libraries::tile_hatch_look(hatch, p, 56.0, crate::app::libraries::HATCH_LOOK_SCALE));
             }
             let from_name = l.text("Arceren vanaf schaal 1 :", "Hatched from scale 1 :");
             let typed = view.from.clone().unwrap_or_else(|| if own.from > 0.0 { own.from.to_string() } else { String::new() });
@@ -882,7 +882,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::libraries::{LibrariesMessage, Source};
+    use crate::app::libraries::{LibrariesMessage, Source};
     use super::*;
 
     #[test]
@@ -1140,7 +1140,7 @@ mod tests {
     #[test]
     fn the_dutch_library_has_the_materials_of_ocondat() {
         let mut app = App::default();
-        let _ = app.libraries_update(LibrariesMessage::Country(super::super::libraries::Country::Netherlands));
+        let _ = app.libraries_update(LibrariesMessage::Country(crate::app::libraries::Country::Netherlands));
         let dutch = app.shelf(Shelf::Netherlands).clone();
         for key in ["spruce", "bluestone", "steel-s355", "concrete-c20-25", "stone-wool", "reed"] {
             assert!(dutch.material(key).is_some(), "{key}");
@@ -1234,12 +1234,12 @@ mod tests {
         assert_eq!((app.libraries.source, app.libraries.query.as_str()), (Source::Project, ""));
         // the right pane edits what was picked last: a material, a build-up or a linear type
         let wall = app.library.buildups[0].id.clone();
-        let _ = app.buildup_update(super::super::buildups::BuildUpMessage::Pick(wall.clone()));
+        let _ = app.buildup_update(crate::app::buildups::BuildUpMessage::Pick(wall.clone()));
         assert_eq!((app.material_view.picked.clone(), app.buildup_view.picked.clone()), (None, Some(wall)));
         let _ = app.material_update(MaterialMessage::Pick("steel".into()));
         assert_eq!((app.material_view.picked.as_deref(), app.buildup_view.picked.clone(), app.profile_view.picked.clone()), (Some("steel"), None, None));
         let column = app.library.linear_types[0].id.clone();
-        let _ = app.profile_update(super::super::profiles::ProfileMessage::Pick(column.clone()));
+        let _ = app.profile_update(crate::app::profiles::ProfileMessage::Pick(column.clone()));
         assert_eq!((app.material_view.picked.clone(), app.profile_view.picked.clone()), (None, Some(column)));
     }
 

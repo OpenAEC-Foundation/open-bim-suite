@@ -3,7 +3,7 @@
 //! at their height above the level; 3D views keep a camera and a section box; sections and
 //! elevations, and the sheets.
 
-use super::{App, Message, FONT_BOLD};
+use crate::app::{App, Message, FONT_BOLD};
 use crate::document::{Camera3d, PlanKind, SectionKind, ViewBox};
 use crate::explode::{ExplodeIndex, UnitOwner};
 use crate::model::{PlanRange, SavedView, ViewKind};
@@ -56,13 +56,13 @@ pub enum DocTab {
 
 impl App {
     /// Makes a floor plan of a level and shows it in its tab.
-    pub(super) fn new_plan(&mut self, level: &str) {
+    pub(in crate::app) fn new_plan(&mut self, level: &str) {
         self.new_plan_of(level, PlanKind::Floor, "");
     }
 
     /// Makes a plan of `kind` of a level (named with `word` after the level's name, a floor plan
     /// excepted) and shows it in its tab; the level list of the Views tab closes.
-    pub(super) fn new_plan_of(&mut self, level: &str, kind: PlanKind, word: &str) {
+    pub(in crate::app) fn new_plan_of(&mut self, level: &str, kind: PlanKind, word: &str) {
         self.views_picker = None;
         if let Some(plan) = self.document.add_plan_of(level, kind, word) {
             self.view_made(&plan);
@@ -71,14 +71,14 @@ impl App {
     }
 
     /// Whether the view at `path` is a structural plan, which leaves out what carries nothing.
-    pub(super) fn is_structural_plan(&self, path: Option<&str>) -> bool {
+    pub(in crate::app) fn is_structural_plan(&self, path: Option<&str>) -> bool {
         path.and_then(|p| self.document.plan(p)).is_some_and(|p| p.kind.structural())
     }
 
     /// Per unit of the shown model, whether a structural plan leaves it out: an element whose
     /// class or `LoadBearing` says it carries nothing ([`crate::element_class::load_bearing`]).
     /// Elements nothing is known of, and the rest of a layer, stay. Worked out once per model.
-    pub(super) fn non_structural_units(&mut self) -> Arc<Vec<bool>> {
+    pub(in crate::app) fn non_structural_units(&mut self) -> Arc<Vec<bool>> {
         let Some(index) = self.explode_index.clone() else { return Arc::default() };
         if let Some((of, units)) = &self.structure_units {
             if Arc::ptr_eq(of, &index) {
@@ -117,7 +117,7 @@ impl App {
     /// Shows a view of the document in its tab, opening the tab the first time: a plan from
     /// above, orthographic, the section box from just under its level up to its cut; a section
     /// or elevation level, in its box; a 3D view as it was left.
-    pub(super) fn open_plan(&mut self, path: &str) {
+    pub(in crate::app) fn open_plan(&mut self, path: &str) {
         self.active_doc_sheet = None; self.booklet.shown = false;
         let mut drawing = None;
         if !self.open_plans.iter().any(|o| o.path == path) {
@@ -153,7 +153,7 @@ impl App {
 
     /// Makes a 3D view of what the 3D tab shows (its camera, section box, layers and hidden
     /// elements), named `<word> <n>`, and shows it in its tab.
-    pub(super) fn new_view_3d(&mut self, word: &str) {
+    pub(in crate::app) fn new_view_3d(&mut self, word: &str) {
         if self.model.is_none() {
             return;
         }
@@ -262,7 +262,7 @@ impl App {
 
     /// The section box of a view's open tab: a floor plan's range in height and crop in plan
     /// (all of the model without one), a section's box.
-    pub(super) fn fit_plan_section(&mut self, path: &str) {
+    pub(in crate::app) fn fit_plan_section(&mut self, path: &str) {
         let b = if self.document.section(path).is_some() {
             let Some(b) = self.section_box(path) else { return };
             b
@@ -289,7 +289,7 @@ impl App {
     }
 
     /// Closes a floor plan's tab; when it showed, the plan before it (or the 3D view) shows.
-    pub(super) fn close_plan(&mut self, path: &str) {
+    pub(in crate::app) fn close_plan(&mut self, path: &str) {
         let Some(k) = self.open_plans.iter().position(|o| o.path == path) else { return };
         if self.active_plan.as_deref() == Some(path) {
             let next = k.checked_sub(1).or((self.open_plans.len() > 1).then_some(1)).map(|i| self.open_plans[i].path.clone());
@@ -307,7 +307,7 @@ impl App {
 
     /// Lets the viewport show the 3D view (`None`) or a floor plan's tab: the camera and section
     /// box of the tab shown so far stay with it, those of the other come back.
-    pub(super) fn load_view(&mut self, target: Option<String>) {
+    pub(in crate::app) fn load_view(&mut self, target: Option<String>) {
         if self.active_plan == target {
             return;
         }
@@ -389,7 +389,7 @@ impl App {
         }
     }
 
-    pub(super) fn select_tab(&mut self, i: usize) -> Task<Message> {
+    pub(in crate::app) fn select_tab(&mut self, i: usize) -> Task<Message> {
         match self.doc_tabs().get(i).copied() {
             Some(DocTab::Model) => {
                 self.active_sheet = None; self.active_draft = None;
@@ -428,7 +428,7 @@ impl App {
         }
     }
 
-    pub(super) fn close_tab(&mut self, i: usize) -> Task<Message> {
+    pub(in crate::app) fn close_tab(&mut self, i: usize) -> Task<Message> {
         match self.doc_tabs().get(i).copied() {
             Some(DocTab::Plan(k)) => {
                 let path = self.open_plans[k].path.clone();
@@ -467,7 +467,7 @@ impl App {
             .on_press(Message::ToggleViewGroup(key)).into()
     }
 
-    pub(super) fn views_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    pub(in crate::app) fn views_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
         if self.model.is_none() {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
         }
@@ -587,7 +587,7 @@ impl App {
 
         // the sheets, then a new one
         body = body.push(self.view_group_header(p, "sheets", l.text("Tekenbladen", "Sheets")));
-        if !self.collapsed_view_groups.contains("sheets") { body = super::paper::sheets_list(self, p, l, body); }
+        if !self.collapsed_view_groups.contains("sheets") { body = crate::app::paper::sheets_list(self, p, l, body); }
         scrollable(body.padding(Padding { top: 0.0, right: 4.0, bottom: 8.0, left: 0.0 })).height(Fill).spacing(4).into()
     }
 

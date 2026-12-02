@@ -14,7 +14,7 @@
 //!   rest is see-through.
 //! - The sensors and their readings are kept in the project file.
 
-use super::{App, Message};
+use crate::app::{App, Message};
 use crate::model::Model;
 use crate::selection::Pickable;
 use iced::widget::{button, column, container, row, Space};

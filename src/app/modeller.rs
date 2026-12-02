@@ -6,11 +6,11 @@
 //! entry of `App::models`: selected, hidden, measured and cut like any other model. Its display
 //! coordinates are those of the scene it is modelled in.
 
-use super::{App, ModelEntry};
+use crate::app::{App, ModelEntry};
 use crate::model::{Layer, Model};
 use crate::selection::Pickable;
 use bim_core::element::PlanarForm;
-use super::placement::Settings;
+use crate::app::placement::Settings;
 use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, LinearDef, Mesh, PlanarDef, PointDef, ProfileDef, Refusal, Shape, SystemDef};
 use glam::{DVec2, DVec3, Vec3};
 use openaec_ui::Language;
@@ -25,13 +25,13 @@ pub mod dim_refs;
 pub mod exchange;
 pub mod explorer;
 pub mod grab;
-pub(super) mod file_types;
+pub(in crate::app) mod file_types;
 pub mod key_actions;
 pub mod keys;
 pub mod select;
 pub mod services;
 pub mod levels;
-pub(super) mod shape_handles;
+pub(in crate::app) mod shape_handles;
 pub mod slab_handles;
 pub mod snaps;
 pub mod spaces;
@@ -164,7 +164,7 @@ impl ModelTool {
     }
 
     /// The clicks it takes.
-    pub(super) fn clicks(self) -> usize {
+    pub(in crate::app) fn clicks(self) -> usize {
         match self {
             ModelTool::Point | ModelTool::Appliance | ModelTool::Column | ModelTool::Door | ModelTool::Window => 1,
             ModelTool::Beam | ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::System | ModelTool::Duct | ModelTool::RoundDuct | ModelTool::Pipe | ModelTool::CableTray => 2,
@@ -172,7 +172,7 @@ impl ModelTool {
     }
 
     /// Whether the next element can start where the last one ended (the strip's Chain).
-    pub(super) fn chains(self) -> bool {
+    pub(in crate::app) fn chains(self) -> bool {
         matches!(self, ModelTool::Wall | ModelTool::Beam | ModelTool::System) || self.service().is_some()
     }
 
@@ -195,25 +195,25 @@ impl ModelTool {
 }
 
 /// Sizes the tools give what they place (metres).
-pub(super) const WALL_THICKNESS: f64 = 0.2;
-pub(super) const SLAB_THICKNESS: f64 = 0.25;
-pub(super) const COLUMN: f64 = 0.3;
-pub(super) const BEAM: (f64, f64) = (0.2, 0.4);
+pub(in crate::app) const WALL_THICKNESS: f64 = 0.2;
+pub(in crate::app) const SLAB_THICKNESS: f64 = 0.25;
+pub(in crate::app) const COLUMN: f64 = 0.3;
+pub(in crate::app) const BEAM: (f64, f64) = (0.2, 0.4);
 /// A rectangular duct's width and height, a round duct's and a pipe's diameter, a cable tray's
 /// width and height, and how high above its level the centre of a run lies.
-pub(super) const DUCT: (f64, f64) = (0.4, 0.2);
-pub(super) const ROUND_DUCT: f64 = 0.25;
-pub(super) const PIPE: f64 = 0.054;
-pub(super) const CABLE_TRAY: (f64, f64) = (0.3, 0.06);
-pub(super) const SERVICE_HEIGHT: f64 = 2.6;
-pub(super) const OBJECT: DVec3 = DVec3::new(0.6, 0.6, 0.9);
+pub(in crate::app) const DUCT: (f64, f64) = (0.4, 0.2);
+pub(in crate::app) const ROUND_DUCT: f64 = 0.25;
+pub(in crate::app) const PIPE: f64 = 0.054;
+pub(in crate::app) const CABLE_TRAY: (f64, f64) = (0.3, 0.06);
+pub(in crate::app) const SERVICE_HEIGHT: f64 = 2.6;
+pub(in crate::app) const OBJECT: DVec3 = DVec3::new(0.6, 0.6, 0.9);
 const SYSTEM_SPACING: DVec2 = DVec2::new(1.5, 1.5);
 const SYSTEM_MEMBER: DVec2 = DVec2::new(0.05, 0.15);
 const SYSTEM_PANEL: f64 = 0.02;
 /// The height of what stands on the work plane when no level lies above it.
 const STOREY: f64 = 3.0;
 /// Clicks within this of a point of an element (logical pixels) take that point.
-pub(super) const SNAP_PIXELS: f32 = 12.0;
+pub(in crate::app) const SNAP_PIXELS: f32 = 12.0;
 /// A second point within this angle of the first point's horizontal or vertical is put on it.
 const ORTHO_DEGREES: f64 = 4.0;
 /// Clicks off every snap are rounded to this (metres).
@@ -224,7 +224,7 @@ const ROUND: f64 = 0.01;
 pub struct Modeller {
     /// The modelled elements.
     pub model: bim_core::Model,
-    pub rebar_edit: Option<super::reinforcement::Editor>,
+    pub rebar_edit: Option<crate::app::reinforcement::Editor>,
     /// The tool placing elements, and the name its elements get (in the interface language).
     pub tool: Option<(ModelTool, &'static str)>,
     /// The branches of the model explorer that are open, by their keys (see `explorer`).
@@ -247,7 +247,7 @@ pub struct Modeller {
     pub grid_tool: bool,
     /// The reinforcement tool that is on (see `rebar`), and the element its first click was on:
     /// that click's place is the first of `points`.
-    pub rebar_tool: Option<super::rebar::RebarTool>,
+    pub rebar_tool: Option<crate::app::rebar::RebarTool>,
     pub rebar_on: Option<ElementId>,
     /// Where the stretch or the line under way would end with a click where the cursor is
     /// (see `rebar::App::rebar_place`): the preview runs to it.
@@ -302,7 +302,7 @@ pub struct Modeller {
     /// The name being typed for a space: which one, and the text.
     pub space_typing: Option<(usize, String)>,
     /// Edit mode (Tab) on an element, or a drag of a selected element's grip.
-    pub edit: Option<super::edit::Edit>,
+    pub edit: Option<crate::app::edit::Edit>,
     /// The value being typed in a temporary dimension's field: which one, and the text (see
     /// `temp_dims`).
     pub temp_dim: Option<(usize, String)>,
@@ -325,9 +325,9 @@ pub struct Modeller {
     /// the cursor is over the viewport: the preview runs to it.
     pub cursor: Option<DVec3>,
     /// Where a door or window would go, while the cursor is over a wall.
-    pub aim: Option<super::openings::Aim>,
+    pub aim: Option<crate::app::openings::Aim>,
     /// The type and sizes each tool places with, typed in the strip over the view.
-    pub placement: super::placement::Placement,
+    pub placement: crate::app::placement::Placement,
     /// The Modeller product is shown: there a selected wall of an opened file has grips, and a
     /// drag takes it over (see `take_over`).
     pub in_modeller: bool,
@@ -335,19 +335,19 @@ pub struct Modeller {
     /// file's name with `.ifcx`, in its folder.
     pub project_file: Option<PathBuf>,
     /// A value being typed in the Definition section: the element, the field, the text.
-    pub typing: Option<(ElementId, super::element_props::ElementField, String)>,
-    /// The model before each step that changed it, to take the step back (`super::undo`).
-    /// A move, copy, turn or mirror of the selected elements under way (`super::transform`).
-    pub transform: Option<super::transform::Transform>,
-    /// Offset is on (`super::drawn_edit`): the distance typed for it, in millimetres.
+    pub typing: Option<(ElementId, crate::app::element_props::ElementField, String)>,
+    /// The model before each step that changed it, to take the step back (`crate::app::undo`).
+    /// A move, copy, turn or mirror of the selected elements under way (`crate::app::transform`).
+    pub transform: Option<crate::app::transform::Transform>,
+    /// Offset is on (`crate::app::drawn_edit`): the distance typed for it, in millimetres.
     pub offset: Option<String>,
-    /// Trim, Extend, Fillet or Chamfer is on (`super::drawn_edit`).
-    pub pair_edit: Option<super::drawn_edit::PairEdit>,
+    /// Trim, Extend, Fillet or Chamfer is on (`crate::app::drawn_edit`).
+    pub pair_edit: Option<crate::app::drawn_edit::PairEdit>,
     pub history: crate::history::History<Step>,
     /// The project as its last step left it: what a change is measured against.
     pub base: Step,
     /// The walls taken over from opened files: the file (the id of its model as it was opened)
-    /// and the wall's id in it (see `super::take_over`).
+    /// and the wall's id in it (see `crate::app::take_over`).
     pub taken: Arc<Vec<(u64, u64)>>,
     /// The opened files a wall was taken over from, by the id of their model as it was opened:
     /// that model, and the id of the model shown in its place (it without the walls taken over).
@@ -383,7 +383,7 @@ impl Modeller {
     /// An empty one for another model: the product shown stays the one it was, and so do the
     /// words of the interface language (what a space, a join or a schedule's columns are called),
     /// which a file opened names its spaces with before anything else happens.
-    pub(super) fn anew(&self) -> Modeller {
+    pub(in crate::app) fn anew(&self) -> Modeller {
         Modeller {
             in_modeller: self.in_modeller,
             join_word: self.join_word,
@@ -402,7 +402,7 @@ impl Modeller {
 impl App {
     /// Takes over the elements an IFCX file this viewer wrote defines (`model` was just loaded),
     /// and shows them; a definition that cannot be read is left out.
-    pub(super) fn adopt_elements(&mut self, model: &Model) {
+    pub(in crate::app) fn adopt_elements(&mut self, model: &Model) {
         if model.project.elements.is_empty() {
             return;
         }
@@ -450,13 +450,13 @@ impl App {
         self.settle_modelled();
         self.fit();
         if unread > 0 {
-            self.status = super::Status::Error(format!("{unread} parts of the file could not be read and are missing: do not save it over the original"));
+            self.status = crate::app::Status::Error(format!("{unread} parts of the file could not be read and are missing: do not save it over the original"));
         }
     }
 
     /// An empty model to model in, with a first level at 0 named `level`; the model shown before
     /// (if any) goes.
-    pub(super) fn new_model(&mut self, level: &str) {
+    pub(in crate::app) fn new_model(&mut self, level: &str) {
         let empty = Arc::new(Model::new(PathBuf::from("model.ifcx"), "IFCX", Vec::new()));
         self.set_model(empty.clone());
         self.modeller = Modeller { shown: Some(empty.id), ..self.modeller.anew() };
@@ -476,7 +476,7 @@ impl App {
     }
 
     /// Switches a tool on (its elements named `name`), or off.
-    pub(super) fn set_model_tool(&mut self, tool: Option<(ModelTool, &'static str)>) {
+    pub(in crate::app) fn set_model_tool(&mut self, tool: Option<(ModelTool, &'static str)>) {
         // the sketch of a new floor belongs to the Slab tool: it goes with it
         if self.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some()) {
             self.modeller.sketch = None;
@@ -511,7 +511,7 @@ impl App {
 
     /// Esc while placing: drop the points clicked, else switch the tool off. False when no tool
     /// was on.
-    pub(super) fn escape_model_tool(&mut self) -> bool {
+    pub(in crate::app) fn escape_model_tool(&mut self) -> bool {
         if self.modeller.tool.is_none() {
             return false;
         }
@@ -529,7 +529,7 @@ impl App {
 
     /// The height of the work plane and how high a storey reaches from it: the level of the floor
     /// plan shown, else the level nearest 0; the storey up to the next level, else [`STOREY`].
-    pub(super) fn work_plane(&self) -> (f64, f64, Option<String>) {
+    pub(in crate::app) fn work_plane(&self) -> (f64, f64, Option<String>) {
         let levels = self.document.levels();
         let shown = self.active_plan.as_deref().and_then(|p| self.document.plan(p)).and_then(|plan| self.document.level(&plan.level));
         // the floor plan shown, else the level stepped to, else the one nearest zero
@@ -542,7 +542,7 @@ impl App {
     }
 
     /// The point of the work plane under the cursor (scene coordinates).
-    pub(super) fn plane_point(&self, x: f32, y: f32, width: f32, height: f32, z: f64) -> Option<DVec3> {
+    pub(in crate::app) fn plane_point(&self, x: f32, y: f32, width: f32, height: f32, z: f64) -> Option<DVec3> {
         let inv = (self.camera.view_proj(width / height) * self.model_matrix()).inverse();
         let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
         let a = inv.project_point3(Vec3::new(nx, ny, 0.0)).as_dvec3();
@@ -559,7 +559,7 @@ impl App {
     /// when the view looks down on it, else (an elevation, a section) the upright plane that
     /// faces the view. So what is dragged in a floor plan moves over the floor, and what is
     /// dragged in a section moves along the section and up and down.
-    pub(super) fn drag_plane_point(&self, x: f32, y: f32, width: f32, height: f32, through: DVec3) -> Option<DVec3> {
+    pub(in crate::app) fn drag_plane_point(&self, x: f32, y: f32, width: f32, height: f32, through: DVec3) -> Option<DVec3> {
         /// A view looks from the side when its rays rise or fall less than this (the sine of
         /// their slope).
         const FROM_THE_SIDE: f64 = 0.2;
@@ -590,12 +590,12 @@ impl App {
     }
 
     /// The points a click snaps to, of every modelled element but `except` (ids start at 1).
-    pub(super) fn snap_points_except(&self, except: ElementId) -> Vec<DVec3> {
+    pub(in crate::app) fn snap_points_except(&self, except: ElementId) -> Vec<DVec3> {
         self.snap_marks_except(except).into_iter().map(|(p, _)| p).collect()
     }
 
     /// The points of [`App::snap_points_except`], each with the kind of snap it is.
-    pub(super) fn snap_marks_except(&self, except: ElementId) -> Vec<(DVec3, snaps::Snap)> {
+    pub(in crate::app) fn snap_marks_except(&self, except: ElementId) -> Vec<(DVec3, snaps::Snap)> {
         use snaps::Snap;
         let grid = self.modeller.model.grid;
         // the 3D cursor, once placed, is a point to land on
@@ -726,13 +726,13 @@ impl App {
 
     /// A click on the work plane at `p`: onto a point of an element near the cursor, else in line
     /// with the last point when nearly so, else rounded.
-    pub(super) fn snapped(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> DVec3 {
+    pub(in crate::app) fn snapped(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> DVec3 {
         self.snapped_as(p, x, y, width, height).0
     }
 
     /// The point of [`App::snapped`], and the kind of snap that took it there (none for a click
     /// that is where it is, rounded).
-    pub(super) fn snapped_as(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> (DVec3, Option<snaps::Snap>) {
+    pub(in crate::app) fn snapped_as(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> (DVec3, Option<snaps::Snap>) {
         let (q, kind) = self.snapped_free(p, x, y, width, height);
         // Ortho (unless Polar allows the diagonals too) and Square only hold the point along x or
         // y from the last one, whatever it landed on: an end or a line it snapped to is taken
@@ -858,7 +858,7 @@ impl App {
     }
 
     /// A click in the viewport while a tool is on.
-    pub(super) fn model_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
+    pub(in crate::app) fn model_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
         let Some((tool, _)) = self.modeller.tool else { return };
         if tool.opens() {
             return self.place_opening(tool, x, y, width, height);
@@ -1010,18 +1010,18 @@ impl App {
     }
 
     /// Adds an element defined in scene coordinates, named `name` and a number, and shows it.
-    pub(super) fn add_element(&mut self, name: &str, level: Option<String>, shape: Shape) -> Result<ElementId, Refusal> {
+    pub(in crate::app) fn add_element(&mut self, name: &str, level: Option<String>, shape: Shape) -> Result<ElementId, Refusal> {
         self.add_element_reaching(name, level, None, shape)
     }
 
     /// As [`App::add_element`], the element reaching `top` with its top (see `tops`).
-    pub(super) fn add_element_reaching(&mut self, name: &str, level: Option<String>, top: Option<bim_core::Top>, shape: Shape) -> Result<ElementId, Refusal> {
+    pub(in crate::app) fn add_element_reaching(&mut self, name: &str, level: Option<String>, top: Option<bim_core::Top>, shape: Shape) -> Result<ElementId, Refusal> {
         self.add_element_served(name, level, top, None, shape)
     }
 
     /// As [`App::add_element_reaching`], the element of `service` when one is given: it joins
     /// only what is of its own service or of none.
-    pub(super) fn add_element_served(&mut self, name: &str, level: Option<String>, top: Option<bim_core::Top>, service: Option<bim_core::Service>, shape: Shape) -> Result<ElementId, Refusal> {
+    pub(in crate::app) fn add_element_served(&mut self, name: &str, level: Option<String>, top: Option<bim_core::Top>, service: Option<bim_core::Service>, shape: Shape) -> Result<ElementId, Refusal> {
         let grid = self.modeller.model.grid;
         let mut element = Element::in_project(&grid, name, level, shape);
         element.top = top;
@@ -1036,7 +1036,7 @@ impl App {
         if let Shape::Planar(PlanarDef { build_up: Some(b), form, .. }) = &element.shape {
             if self.library.buildup(&b.id).is_none() {
                 let role = match form {
-                    PlanarForm::Slab { role, .. } => super::placement::slab_role(*role),
+                    PlanarForm::Slab { role, .. } => crate::app::placement::slab_role(*role),
                     _ => bim_library::Role::Wall,
                 };
                 let layers = b.layers.iter().map(|l| bim_library::Layer::new(&l.material, l.thickness)).collect();
@@ -1060,7 +1060,7 @@ impl App {
 
     /// The joins follow a change of elements `changed`: joins whose members parted go, and their
     /// ends that meet another linear element get one (see `bim_core::Model::update_joins`).
-    pub(super) fn joins_follow(&mut self, changed: &[ElementId]) {
+    pub(in crate::app) fn joins_follow(&mut self, changed: &[ElementId]) {
         let word = if self.modeller.join_word.is_empty() { "Connection" } else { self.modeller.join_word };
         let (added, _) = self.modeller.model.update_joins(word, Some(changed));
         // a fitting is named for what it is: a bend, a tee, a transition
@@ -1123,7 +1123,7 @@ impl App {
 
     /// Joins the two linear elements or the two building systems selected: the first is the
     /// primary.
-    pub(super) fn connect_selected(&mut self, kind: ConnectionKind, name: &str) {
+    pub(in crate::app) fn connect_selected(&mut self, kind: ConnectionKind, name: &str) {
         // a join takes two linear elements, butt or apart also two building systems (the kernel
         // refuses a mixed pair); a cut any two with a body, the first cutting the second
         let fits = |e: &Element| match kind {
@@ -1155,7 +1155,7 @@ impl App {
 
     /// Removes the modelled elements selected (and the connections that join them). False when
     /// none was selected.
-    pub(super) fn delete_modelled(&mut self) -> bool {
+    pub(in crate::app) fn delete_modelled(&mut self) -> bool {
         let picked = self.selected_modelled();
         if picked.is_empty() {
             return false;
@@ -1172,7 +1172,7 @@ impl App {
 
     /// Shows the modelled elements again after a change: their viewer model takes the place of
     /// the one shown before, and the scene is put together again without moving the camera.
-    pub(super) fn show_modelled(&mut self) {
+    pub(in crate::app) fn show_modelled(&mut self) {
         self.modeller.touched = true;
         self.issue_pile_numbers();
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
@@ -1322,7 +1322,7 @@ impl App {
         // a beam through the side wall, cutting its way
         let through = add(self, "Beam", beam(p(8.5, 3.0), p(13.0, 3.0)));
         add(self, "Cut-out", Shape::Connection(ConnectionDef { kind: ConnectionKind::Cut, primary: through, secondary: side }));
-        let _ = self.update(super::Message::Fit);
+        let _ = self.update(crate::app::Message::Fit);
     }
 
 }
@@ -1333,7 +1333,7 @@ impl App {
 /// The profile of a run of a building service: a duct of 1 mm sheet `width` × `depth`, a round
 /// duct or a pipe of diameter `width` (a pipe's wall a twentieth of it, at least 1 mm), a cable
 /// tray `width` wide with sides `depth` high, of 2 mm sheet, open above.
-pub(super) fn service_profile(tool: ModelTool, width: f64, depth: f64, wall: Option<f64>) -> ProfileDef {
+pub(in crate::app) fn service_profile(tool: ModelTool, width: f64, depth: f64, wall: Option<f64>) -> ProfileDef {
     let mm = |v: f64| format!("{}", (v * 1000.0).round());
     match tool {
         ModelTool::RoundDuct => ProfileDef::Catalogue { designation: format!("Ø{}", mm(width)), shape: bim_library::ProfileShape::Chs { d: width, t: wall.unwrap_or(0.001) } },
@@ -1347,7 +1347,7 @@ pub(super) fn service_profile(tool: ModelTool, width: f64, depth: f64, wall: Opt
     }
 }
 
-pub(super) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f64, s: &Settings, library: &bim_library::Library) -> Shape {
+pub(in crate::app) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f64, s: &Settings, library: &bim_library::Library) -> Shape {
     // up to the next level, unless a height was typed
     let up_to = |base: f64| s.height.unwrap_or(z + storey - base);
     // a steel profile by its designation, else a linear type of the library, named as the library
@@ -1364,7 +1364,7 @@ pub(super) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
         let of = library.buildup(id.as_deref()?)?;
         match &of.layers[..] {
             [layer] if (layer.thickness - s.width).abs() > 1e-6 && s.width > 0.0 => {
-                let own = super::buildups::one_layer(library, role, &layer.material, s.width);
+                let own = crate::app::buildups::one_layer(library, role, &layer.material, s.width);
                 let cavity = library.material(&layer.material).is_some_and(|m| m.hatch == bim_library::HatchKind::Air);
                 Some(bim_core::BuildUpDef { id: own.id, layers: vec![bim_core::LayerDef { material: layer.material.clone(), thickness: s.width, cavity }] })
             }
@@ -1419,7 +1419,7 @@ pub(super) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
             let (lo, hi) = (a.truncate().min(b.truncate()), a.truncate().max(b.truncate()));
             let outline = vec![lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)];
             let slab = PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: z + s.offset, bulges: Vec::new(), role: s.role, slope: None }, thickness: s.width, openings: Vec::new(), build_up: None };
-            Shape::Planar(slab.with_build_up(build_up(&s.kind, super::placement::slab_role(s.role))))
+            Shape::Planar(slab.with_build_up(build_up(&s.kind, crate::app::placement::slab_role(s.role))))
         }
         ModelTool::System => {
             let base = z + s.offset;
@@ -1456,7 +1456,7 @@ pub(super) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
 impl App {
     /// What the tool places from `a` to `b` (scene coordinates, as clicked) with the strip's type
     /// and sizes: a wall on its location line, a beam with the side picked on the line.
-    pub(super) fn shape_for(&self, tool: ModelTool, a: DVec3, b: DVec3) -> Shape {
+    pub(in crate::app) fn shape_for(&self, tool: ModelTool, a: DVec3, b: DVec3) -> Shape {
         let (z, storey, _) = self.work_plane();
         let s = self.modeller.placement.of(tool);
         let (a, b) = match tool {
@@ -1488,7 +1488,7 @@ pub const HIGHEST_RISER: f64 = 0.185;
 
 /// How many steps the Stair tool gives a stair `height` high: what its strip says, else as few
 /// as keep every step under [`HIGHEST_RISER`].
-pub(super) fn stair_risers(s: &Settings, height: f64) -> usize {
+pub(in crate::app) fn stair_risers(s: &Settings, height: f64) -> usize {
     let typed = s.sill.round() as usize;
     if typed >= bim_core::element::FEWEST_RISERS {
         return typed;
@@ -1991,7 +1991,7 @@ mod tests {
 
     #[test]
     fn a_duct_drawn_on_at_another_height_gets_a_riser_and_at_another_size_a_transition() {
-        use super::super::placement::{PlaceField, PlaceMessage};
+        use crate::app::placement::{PlaceField, PlaceMessage};
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Duct, "Duct")));
         click(&mut app, 0.0, 0.0);
@@ -2053,7 +2053,7 @@ mod tests {
 
     #[test]
     fn the_appliance_tool_places_a_radiator_of_its_usual_size_in_a_service() {
-        use super::super::placement::PlaceMessage;
+        use crate::app::placement::PlaceMessage;
         use bim_core::{PointRole, Service};
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));

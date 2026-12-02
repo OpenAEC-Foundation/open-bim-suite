@@ -16,7 +16,7 @@
 //! a file whose elements were made before their type changed: the pane then says how many
 //! elements are not as the type is now, with a button that makes them so.
 
-use super::App;
+use crate::app::App;
 use crate::theme::Palette;
 use bim_core::{BuildUpDef, Element, ElementId, LinearDef, Model, ProfileDef, Refusal, Shape};
 use bim_library::{Lang, Library, LinearRole, ProfileShape};
@@ -178,7 +178,7 @@ pub fn relink(model: &mut Model, before: &[LinearLink], library: &Library) -> Fo
 /// The lines of an editor's pane about the elements of the picked type: how many elements of
 /// the model are made of it, how many of them are not as the type is now (with a button that
 /// makes them so), and how many the kernel refused to make so, with why.
-pub(super) fn use_note<'a, M: Clone + 'a>(p: Palette, l: Language, used: &Use, refused: &[(ElementId, Refusal)], update: M) -> Widget<'a, M> {
+pub(in crate::app) fn use_note<'a, M: Clone + 'a>(p: Palette, l: Language, used: &Use, refused: &[(ElementId, Refusal)], update: M) -> Widget<'a, M> {
     let mut lines = Column::new().spacing(4);
     let count = used.elements.len();
     let about = if count == 0 {
@@ -202,26 +202,26 @@ pub(super) fn use_note<'a, M: Clone + 'a>(p: Palette, l: Language, used: &Use, r
 impl App {
     /// The elements of the modelled project made of type `of`, and those of them that are not
     /// as the type is now.
-    pub(super) fn type_use(&self, of: TypeRef) -> Use {
+    pub(in crate::app) fn type_use(&self, of: TypeRef) -> Use {
         users(&self.modeller.model, &self.library, of)
     }
 
     /// The elements of the modelled project made of type `of` are made as the type is now.
-    pub(super) fn follow_type(&mut self, of: TypeRef) -> Followed {
+    pub(in crate::app) fn follow_type(&mut self, of: TypeRef) -> Followed {
         let done = follow(&mut self.modeller.model, &self.library, of);
         self.followed(done)
     }
 
     /// The columns and beams of the modelled project follow their linear types, by the ties
     /// read `before` the types changed.
-    pub(super) fn follow_linear(&mut self, before: &[LinearLink]) -> Followed {
+    pub(in crate::app) fn follow_linear(&mut self, before: &[LinearLink]) -> Followed {
         let done = relink(&mut self.modeller.model, before, &self.library);
         self.followed(done)
     }
 
     /// The walls and slabs of the modelled project made of a build-up with a layer of material
     /// `key` follow it: a material hatched as air is a cavity in them.
-    pub(super) fn follow_material(&mut self, key: &str) -> Followed {
+    pub(in crate::app) fn follow_material(&mut self, key: &str) -> Followed {
         let ids: Vec<String> = self.library.buildups.iter().filter(|b| b.layers.iter().any(|layer| layer.material == key)).map(|b| b.id.clone()).collect();
         let mut all = Followed::default();
         for id in ids {
@@ -246,11 +246,11 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::buildups::BuildUpMessage;
-    use super::super::materials::MaterialMessage;
-    use super::super::profiles::ProfileMessage;
-    use super::super::systems::{Part, Size, SystemMessage};
-    use super::super::Message;
+    use crate::app::buildups::BuildUpMessage;
+    use crate::app::materials::MaterialMessage;
+    use crate::app::profiles::ProfileMessage;
+    use crate::app::systems::{Part, Size, SystemMessage};
+    use crate::app::Message;
     use super::*;
     use bim_core::element::PlanarForm;
     use bim_core::{PlanarDef, SystemDef};
@@ -317,7 +317,7 @@ mod tests {
         assert_eq!((thickness(&app, a), app.library.buildup(&concrete).unwrap().layers.len()), (0.55, 2));
         // a type changed without its elements (as in a file whose elements are older than
         // their type): the walls are told to be behind it, and are made as it is when asked
-        super::super::buildups::change(&mut app.library, &concrete, |b| b.layers[0].thickness = 0.3).unwrap();
+        crate::app::buildups::change(&mut app.library, &concrete, |b| b.layers[0].thickness = 0.3).unwrap();
         assert_eq!(app.type_use(TypeRef::BuildUp(&concrete)).stale, vec![a, b]);
         let _ = app.update(Message::BuildUp(BuildUpMessage::Follow));
         assert!((thickness(&app, a) - 0.575).abs() < 1e-12 && app.type_use(TypeRef::BuildUp(&concrete)).stale.is_empty());
@@ -452,7 +452,7 @@ mod tests {
         assert_eq!((system(&app, frame).system_type.unwrap().layers.len(), app.library.system_type("system.timber-frame-140").unwrap().layers.len()), (5, 5));
         assert!(app.type_use(TypeRef::System("system.timber-frame-140")).stale.is_empty());
         // a type changed without its elements: the frame is behind it until asked
-        super::super::systems::change(&mut app.library, "system.timber-frame-140", |t| {
+        crate::app::systems::change(&mut app.library, "system.timber-frame-140", |t| {
             t.layers.remove(0);
         })
         .unwrap();

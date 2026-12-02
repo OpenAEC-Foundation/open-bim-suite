@@ -6,7 +6,7 @@
 //! picked grid is drawn in the accent colour and the properties pane shows it; a click on
 //! anything else, Escape, or switching the grid lines off lets it go.
 
-use super::{prop_row, App, Message};
+use crate::app::{prop_row, App, Message};
 use crate::annotations::{Datum, DatumKind};
 use crate::document::SectionView;
 use crate::model::GridLine;
@@ -19,7 +19,7 @@ use openaec_ui::Language;
 
 /// How far in front of a view's cut its grid lines and levels are drawn (metres): over the cut
 /// faces, never under them.
-pub(super) const IN_FRONT: f32 = 0.05;
+pub(in crate::app) const IN_FRONT: f32 = 0.05;
 
 /// The distances between the grid lines that run the same way: a chain past their first ends,
 /// from each line to the next, and beyond it the distance from the first to the last. In
@@ -68,13 +68,13 @@ pub fn grid_dimensions(grids: &[GridLine]) -> Vec<crate::annotations::Measuremen
 
 impl App {
     /// Whether the grid lines are drawn (not in the flipped view, whose up is another axis).
-    pub(super) fn grids_shown(&self) -> bool {
+    pub(in crate::app) fn grids_shown(&self) -> bool {
         self.show_grids && !self.flip_up
     }
 
     /// Which grid lines are off because their model is: the grids of several models stand in
     /// the order of the models, each model's together. Empty when none is off.
-    pub(super) fn grids_off(&self) -> Vec<bool> {
+    pub(in crate::app) fn grids_off(&self) -> Vec<bool> {
         let Some(model) = self.model.as_ref() else { return Vec::new() };
         if self.models.len() < 2 || self.models.iter().all(|e| e.visible) {
             return Vec::new();
@@ -86,7 +86,7 @@ impl App {
 
     /// The grid lines and levels the viewport draws, where the view shown draws them (nothing
     /// while the grid lines are off).
-    pub(super) fn datums(&self) -> Vec<Datum> {
+    pub(in crate::app) fn datums(&self) -> Vec<Datum> {
         let Some(model) = self.model.as_ref().filter(|_| self.grids_shown() || self.levels_3d) else { return Vec::new() };
         // the 3D view can draw the levels without the grids
         let none: &[GridLine] = &[];
@@ -151,7 +151,7 @@ impl App {
     }
 
     /// The distances between the grid lines, for the 3D view, when they are asked for.
-    pub(super) fn grid_dimensions(&self) -> Vec<crate::annotations::Measurement> {
+    pub(in crate::app) fn grid_dimensions(&self) -> Vec<crate::annotations::Measurement> {
         match self.model.as_ref().filter(|_| self.grid_dims && self.grids_shown() && self.shown_view().is_none()) {
             Some(model) => {
                 let off = self.grids_off();
@@ -176,13 +176,13 @@ impl App {
     }
 
     /// Whether the heads seen are to be worked out again: the view changed since.
-    pub(super) fn heads_stale(&self) -> bool {
+    pub(in crate::app) fn heads_stale(&self) -> bool {
         self.heads_key() != self.heads_seen.0
     }
 
     /// Works out which heads of the grid lines are seen in the 3D view: one whose end of the
     /// line lies behind the model, as the camera looks, is not. Only when the view changed.
-    pub(super) fn update_heads_seen(&mut self) {
+    pub(in crate::app) fn update_heads_seen(&mut self) {
         let Some(key) = self.heads_key() else {
             self.heads_seen = (None, Vec::new());
             self.marks_seen = (Vec::new(), Vec::new());
@@ -207,7 +207,7 @@ impl App {
             }
             let (origin, dir, hit) = app.cast(&model, x, y, width, height);
             let Some((l, t, s)) = hit else { return true };
-            let Some((point, _)) = super::face_at(&model.layers[l], t, origin - s, dir) else { return true };
+            let Some((point, _)) = crate::app::face_at(&model.layers[l], t, origin - s, dir) else { return true };
             (mm.transform_point3(point + s) - eye).dot(forward) >= (world - eye).dot(forward) - margin
         };
         let grids: Vec<[Vec3; 2]> = if self.grids_shown() { model.project.grids.iter().map(|g| [Vec3::from_array(g.a), Vec3::from_array(g.b)]).collect() } else { Vec::new() };
@@ -224,7 +224,7 @@ impl App {
     /// A section's datum lines, just in front of its cut: the grids it crosses (within their
     /// length and its crop), upright from the bottom to the top of the model and its levels; the
     /// levels across the model's width along it, 1 m past it on both sides (or its crop).
-    pub(super) fn section_datums(&self, s: &SectionView, grids: &[GridLine]) -> Vec<Datum> {
+    pub(in crate::app) fn section_datums(&self, s: &SectionView, grids: &[GridLine]) -> Vec<Datum> {
         let Some(world) = self.world_bounds() else { return Vec::new() };
         let (along, n) = s.axes();
         let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];
@@ -304,7 +304,7 @@ impl App {
     /// elevation and ends (x, y in metres). For a grid line of the modelled project the length is
     /// a field (it sets the length of every grid line picked), and the lock is shown, with the
     /// button that sets it and the switch for new grid lines.
-    pub(super) fn grid_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
+    pub(in crate::app) fn grid_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let grid = self.model.as_ref()?.project.grids.get(self.picked_grid?)?;
         let (a, b) = (Vec3::from_array(grid.a), Vec3::from_array(grid.b));
         let along = b - a;

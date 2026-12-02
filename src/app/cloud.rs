@@ -6,8 +6,8 @@
 //! The points take their colours in the cloud's own model, which is drawn again; switching the
 //! colours off gives the cloud its own colours back.
 
-use super::collab::Event as CollabEvent;
-use super::{App, Message};
+use crate::app::collab::Event as CollabEvent;
+use crate::app::{App, Message};
 use crate::collab::deviation::{colour, fit_turn, summarise, HotSpot, Summary, Surface};
 use crate::model::Model;
 use bim_bcf::issues::Topic;
@@ -88,7 +88,7 @@ impl App {
         // one model open: it is the scene itself
         if self.models.is_empty() {
             let Some(scene) = self.model.clone() else { return false };
-            self.models.push(super::ModelEntry::new(scene, 0));
+            self.models.push(crate::app::ModelEntry::new(scene, 0));
         }
         let entry = &mut self.models[k];
         let own = layer - entry.layers.start;
@@ -123,7 +123,7 @@ impl App {
         self.collab.same_model();
     }
 
-    pub(super) fn cloud_handle(&mut self, event: Event) -> Task<Message> {
+    pub(in crate::app) fn cloud_handle(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
         match event {
             Event::Tolerance(typed) => self.collab.cloud.tolerance = typed,
@@ -264,7 +264,7 @@ impl App {
     }
 
     /// The part of the Compare tab that sets a cloud against the model.
-    pub(super) fn cloud_view<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
+    pub(in crate::app) fn cloud_view<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab.cloud;
         let p = self.theme.palette();
         let mut out = column![
@@ -363,7 +363,7 @@ impl App {
         self.collab.cloud.run += 1;
         let run = self.collab.cloud.run;
         let _ = self.cloud_handle(Event::Done(run, Arc::new(colours), summary.clone()));
-        self.collab.tab = super::collab::Tab::Compare;
+        self.collab.tab = crate::app::collab::Tab::Compare;
         Ok(json!({
             "points": summary.points, "within": summary.within, "off": summary.off, "without_model": summary.far,
             "mean_mm": (summary.mean * 1000.0).round(), "worst_mm": (summary.worst * 1000.0).round(),

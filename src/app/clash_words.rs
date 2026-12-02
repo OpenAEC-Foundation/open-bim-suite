@@ -2,8 +2,8 @@
 //! picked up: a duct through a beam before a pipe that grazes a wall. Both follow from the
 //! classes of the elements and how far they go into each other; nothing leaves the computer.
 
-use super::collab::{field, ClashRow, Reach};
-use super::App;
+use crate::app::collab::{field, ClashRow, Reach};
+use crate::app::App;
 use crate::collab::clash::Kind;
 use crate::collab::rules::{matches, SERVICES, STRUCTURE};
 use openaec_ui::Language;
@@ -121,7 +121,7 @@ impl App {
     /// What a group of clashes is called and how soon it asks to be picked up: by the pair of
     /// classes most of its clashes are between, and the worst of those. `None` for the words
     /// when the classes have none.
-    pub(super) fn clash_words(&self, rows: &[&ClashRow], l: Language) -> (Option<String>, Priority) {
+    pub(in crate::app) fn clash_words(&self, rows: &[&ClashRow], l: Language) -> (Option<String>, Priority) {
         let mut pairs: Vec<((String, String), Vec<&ClashRow>)> = Vec::new();
         for r in rows {
             let (a, b) = (self.class_of(r.a).to_ascii_lowercase(), self.class_of(r.b).to_ascii_lowercase());

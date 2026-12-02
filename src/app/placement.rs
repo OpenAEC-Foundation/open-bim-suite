@@ -20,8 +20,8 @@
 //! A value is used as soon as it is valid; until then the field keeps what was typed. The preview
 //! follows the strip, so what shows is what a click places.
 
-use super::modeller::ModelTool;
-use super::{App, Message};
+use crate::app::modeller::ModelTool;
+use crate::app::{App, Message};
 use crate::document::parse_elevation;
 use crate::theme::Palette;
 use bim_core::element::PlanarForm;
@@ -113,8 +113,8 @@ impl Settings {
     /// What a tool places when nothing was typed.
     pub fn default_for(tool: ModelTool) -> Self {
         let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, railing: true, mirrored: false };
-        use super::element_props::{DOOR, WINDOW};
-        use super::modeller::{BEAM, CABLE_TRAY, COLUMN, DUCT, OBJECT, PIPE, ROUND_DUCT, SERVICE_HEIGHT, SLAB_THICKNESS, WALL_THICKNESS};
+        use crate::app::element_props::{DOOR, WINDOW};
+        use crate::app::modeller::{BEAM, CABLE_TRAY, COLUMN, DUCT, OBJECT, PIPE, ROUND_DUCT, SERVICE_HEIGHT, SLAB_THICKNESS, WALL_THICKNESS};
         match tool {
             ModelTool::Wall => plain(WALL_THICKNESS, 0.0, None),
             ModelTool::Slab => plain(SLAB_THICKNESS, 0.0, None),
@@ -185,7 +185,7 @@ pub struct Placement {
     pub chain: bool,
     /// The Wall tool draws a rectangle of four walls with two clicks.
     pub rectangle: bool,
-    pub(super) typing: Option<(PlaceField, String)>,
+    pub(in crate::app) typing: Option<(PlaceField, String)>,
     /// The wall placed last while chaining: the next one on a face meets it where their axes cross.
     pub last_wall: Option<ElementId>,
     /// What the Frame button starts: the Door or the Window tool, whichever was used last.
@@ -205,22 +205,22 @@ impl Placement {
     }
 
     /// Puts `settings` in the place of `tool`'s.
-    pub(super) fn set_tool(&mut self, tool: ModelTool, settings: Settings) {
+    pub(in crate::app) fn set_tool(&mut self, tool: ModelTool, settings: Settings) {
         self.set(tool, settings);
     }
 
-    pub(super) fn set(&mut self, tool: ModelTool, settings: Settings) {
+    pub(in crate::app) fn set(&mut self, tool: ModelTool, settings: Settings) {
         self.settings.insert(tool, settings);
     }
 
     /// A run of a service was placed and its end lies `rise` above its start (a rise typed, or a
     /// pipe's fall): the next one starts at the height it ended at. One that went straight up or down (`vertical`) was a riser, so the next runs level.
-    pub(super) fn risen(&mut self, tool: ModelTool, vertical: bool, rise: f64) {
+    pub(in crate::app) fn risen(&mut self, tool: ModelTool, vertical: bool, rise: f64) {
         let mut s = self.of(tool);
         if tool.service().is_none() || rise == 0.0 {
             return;
         }
-        s.height = Some(s.height.unwrap_or(super::modeller::SERVICE_HEIGHT) + rise);
+        s.height = Some(s.height.unwrap_or(crate::app::modeller::SERVICE_HEIGHT) + rise);
         if vertical {
             s.offset = 0.0;
         }
@@ -429,7 +429,7 @@ fn shown(s: &Settings, field: PlaceField) -> String {
 /// is where its top lies to its level, so it may be 0 or below it (a foundation beam); so may a
 /// service run's centre (a pipe under the floor).
 /// The library's role of what the Slab tool makes as `role`.
-pub(super) fn slab_role(role: bim_core::SlabRole) -> bim_library::Role {
+pub(in crate::app) fn slab_role(role: bim_core::SlabRole) -> bim_library::Role {
     match role {
         bim_core::SlabRole::Floor => bim_library::Role::Floor,
         bim_core::SlabRole::Roof => bim_library::Role::Roof,
@@ -490,7 +490,7 @@ impl App {
     }
 
     /// Something the strip sends.
-    pub(super) fn place_message(&mut self, message: PlaceMessage) {
+    pub(in crate::app) fn place_message(&mut self, message: PlaceMessage) {
         let Some((tool, mut s)) = self.tool_settings() else { return };
         let placement = &mut self.modeller.placement;
         match message {
@@ -512,7 +512,7 @@ impl App {
             }
             PlaceMessage::Material(material) => {
                 s.kind = material.and_then(|key| {
-                    let own = super::buildups::one_layer(&self.library, buildup_role(tool, &s), &key, s.width);
+                    let own = crate::app::buildups::one_layer(&self.library, buildup_role(tool, &s), &key, s.width);
                     if self.library.buildup(&own.id).is_none() {
                         self.library.add_buildup(own.clone()).ok()?;
                     }
@@ -550,7 +550,7 @@ impl App {
                 // a thickness typed over a type of one layer: the type of that thickness
                 if let Some((material, thickness)) = one_layer_of(&self.library, tool, &s).filter(|(_, t)| (t - s.width).abs() > 1e-6) {
                     let _ = thickness;
-                    let own = super::buildups::one_layer(&self.library, buildup_role(tool, &s), &material, s.width);
+                    let own = crate::app::buildups::one_layer(&self.library, buildup_role(tool, &s), &material, s.width);
                     if self.library.buildup(&own.id).is_some() || self.library.add_buildup(own.clone()).is_ok() {
                         s.kind = Some(own.id);
                         placement.set(tool, s);
@@ -574,26 +574,26 @@ impl App {
     /// The name of what `tool`, named `name`, places next. A system drawn with a type is named
     /// after the type's group (a timber frame, masonry, cladding), in the language the tool is
     /// named in; anything else after its tool.
-    pub(super) fn placed_name(&self, tool: ModelTool, name: &'static str) -> &'static str {
+    pub(in crate::app) fn placed_name(&self, tool: ModelTool, name: &'static str) -> &'static str {
         let kind = self.modeller.placement.of(tool).kind;
         let group = kind.as_deref().and_then(|id| self.library.system_type(id)).map(|t| t.group);
         let language = Language::ALL.into_iter().find(|&l| tool.label(l) == name);
         match (tool, group, language) {
             // an appliance is named for what it is: Radiator 1, Boiler 1
             (ModelTool::Appliance, _, Some(l)) => appliance_label(self.modeller.placement.of(tool).appliance, l),
-            (ModelTool::System, Some(group), Some(l)) => group.name(super::library::lang(l)),
+            (ModelTool::System, Some(group), Some(l)) => group.name(crate::app::library::lang(l)),
             _ => name,
         }
     }
 
     /// The axis of the beam the Beam tool places on the line from `a` to `b` (scene coordinates):
     /// moved so the side picked lies on the line. Its width is its profile's, turned as placed.
-    pub(super) fn beam_axis(&self, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
+    pub(in crate::app) fn beam_axis(&self, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
         let d = (b - a).truncate();
         if s.location == LocationLine::Centre || d.length() <= 0.0 {
             return (a, b);
         }
-        let Shape::Linear(beam) = super::modeller::tool_shape(ModelTool::Beam, a, b, 0.0, 0.0, s, &self.library) else { return (a, b) };
+        let Shape::Linear(beam) = crate::app::modeller::tool_shape(ModelTool::Beam, a, b, 0.0, 0.0, s, &self.library) else { return (a, b) };
         let width = beam.profile.profile().map_or(s.width, |p| {
             let (lo, hi) = p.outer().iter().fold((f64::MAX, f64::MIN), |(lo, hi), q| (lo.min(q.x), hi.max(q.x)));
             hi - lo
@@ -605,7 +605,7 @@ impl App {
     /// The axis of the wall the Wall tool places on the line from `a` to `b` (scene coordinates):
     /// moved to its location line, and, chained to a wall placed on a face before, starting
     /// where the two axes cross.
-    pub(super) fn wall_axis(&self, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
+    pub(in crate::app) fn wall_axis(&self, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
         let thickness = s.kind.as_deref().and_then(|id| bim_core::element::BuildUpDef::from_library(&self.library, id)).map_or(s.width, |b| b.thickness());
         let shift = s.location.shift(thickness);
         let d = (b - a).truncate();
@@ -615,7 +615,7 @@ impl App {
         let left = d.normalize().perp().extend(0.0) * shift;
         let (mut a, b) = (a + left, b + left);
         if let Some((p, q)) = self.chained_wall() {
-            if let Some(x) = super::grips::crossing(p, q, a.truncate(), b.truncate()) {
+            if let Some(x) = crate::app::grips::crossing(p, q, a.truncate(), b.truncate()) {
                 a = x.extend(a.z);
             }
         }
@@ -657,7 +657,7 @@ impl App {
         }
         if matches!(tool, ModelTool::Wall | ModelTool::Slab) {
             // the material of a wall, a floor or a roof of one layer
-            let lang = super::library::lang(l);
+            let lang = crate::app::library::lang(l);
             let name = |m: &bim_library::Material, lang| m.name(lang).to_string();
             let materials = std::iter::once(("-".to_string(), "-".to_string())).chain(self.library.materials.iter().map(|m| (name(m, bim_library::Lang::En), name(m, lang)))).collect();
             let picked = one_layer_of(&self.library, tool, &s).and_then(|(key, _)| self.library.material(&key).map(|m| name(m, bim_library::Lang::En)));
@@ -675,7 +675,7 @@ impl App {
             return false;
         }
         let message = match list {
-            "material" => Some(PlaceMessage::Material(self.library.materials.iter().find(|m| is(m.name(bim_library::Lang::En), m.name(super::library::lang(l)))).map(|m| m.key.clone()))),
+            "material" => Some(PlaceMessage::Material(self.library.materials.iter().find(|m| is(m.name(bim_library::Lang::En), m.name(crate::app::library::lang(l)))).map(|m| m.key.clone()))),
             "kind" => bim_core::PointRole::APPLIANCES.into_iter().find(|r| is(appliance_label(*r, Language::English), appliance_label(*r, l))).map(PlaceMessage::Appliance),
             _ => Some(PlaceMessage::Service(bim_core::Service::ALL.into_iter().find(|v| is(v.name(), service_label(*v, l))))),
         };
@@ -691,7 +691,7 @@ impl App {
 
     /// The strip over the view while a tool is on: the tool's name, its type, its sizes, then
     /// what goes with the tool (location line, chain).
-    pub(super) fn placement_bar(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub(in crate::app) fn placement_bar(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
         let (tool, s) = self.tool_settings()?;
         let label = |t: &'static str| text(t).size(12).color(p.text_secondary).wrapping(iced::widget::text::Wrapping::None);
         // each value with its name, one under the other: the right pane is narrow
@@ -711,7 +711,7 @@ impl App {
         if matches!(tool, ModelTool::Wall | ModelTool::Slab) {
             // what it is made of: the type of that material alone, as thick as typed below, so
             // its cut is hatched as the material
-            let lang = super::library::lang(l);
+            let lang = crate::app::library::lang(l);
             let none = Choice { id: None, name: "-".to_string() };
             let choices: Vec<Choice> = std::iter::once(none).chain(self.library.materials.iter().map(|m| Choice { id: Some(m.key.clone()), name: m.name(lang).to_string() })).collect();
             let picked = choices.iter().find(|c| c.id == one_layer.as_ref().map(|(material, _)| material.clone())).cloned();
@@ -822,7 +822,7 @@ impl App {
 
     /// The types `tool` can take, generic first; `None` for a tool without types.
     fn kinds(&self, tool: ModelTool, l: Language) -> Option<Vec<Choice>> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let generic = Choice { id: None, name: l.text("Generiek", "Generic").to_string() };
         let mut choices = vec![generic];
         match tool {

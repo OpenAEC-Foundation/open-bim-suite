@@ -3,7 +3,7 @@
 //! sheet, or a DWG, DXF or SVG per sheet in a folder. The Viewer has it too: it changes nothing
 //! of the model.
 
-use super::{App, Message};
+use crate::app::{App, Message};
 use crate::drawing2d::Drawing2d;
 use crate::export::drawing::{file_name, write, DrawingFormat};
 use iced::widget::{column, row, scrollable, Space};
@@ -151,7 +151,7 @@ impl App {
         }
     }
 
-    pub(super) fn sheet_export_handle(&mut self, event: Event) -> Task<Message> {
+    pub(in crate::app) fn sheet_export_handle(&mut self, event: Event) -> Task<Message> {
         match event {
             Event::Pick(sheet, on) => {
                 if on {
@@ -166,18 +166,18 @@ impl App {
             Event::Output(output) => self.sheet_export.output = output,
             Event::Go => {
                 if self.sheets_not_ready() {
-                    self.status = super::Status::Error("The model's drawings are still being read: export the sheets in a moment".to_string());
+                    self.status = crate::app::Status::Error("The model's drawings are still being read: export the sheets in a moment".to_string());
                     return Task::none();
                 }
                 let picked = self.picked_sheets();
                 let drawings: Vec<Drawing2d> = picked.iter().filter_map(|s| self.sheet_drawing(s)).collect();
                 if drawings.is_empty() {
-                    self.status = super::Status::Error("No sheet picked to export".to_string());
+                    self.status = crate::app::Status::Error("No sheet picked to export".to_string());
                     return Task::none();
                 }
                 let title = self.model.as_ref().and_then(|m| m.path.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Sheets".to_string());
                 return match self.sheet_export.output {
-                    Output::OnePdf => super::export_drawing::booklet_task(drawings, title, self.document_folder()),
+                    Output::OnePdf => crate::app::export_drawing::booklet_task(drawings, title, self.document_folder()),
                     Output::Each(format) => each_task(drawings, format, self.document_folder()),
                 };
             }

@@ -18,7 +18,7 @@
 //! Not yet: a whole sample building drawn by the template, pens and colours per rule, and a view
 //! of the Modeller that follows one.
 
-use super::{App, Message, FONT_BOLD};
+use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::annotate::Described;
 use bim_library::template::{Detail, Look, Phase, ViewTemplate};
@@ -101,7 +101,7 @@ fn scale_of(typed: &str) -> Option<u32> {
 }
 
 fn own_of<'a>(app: &'a mut App, picked: Option<&str>) -> Option<&'a mut ViewTemplate> {
-    let project = app.libraries.source == super::libraries::Source::Project;
+    let project = app.libraries.source == crate::app::libraries::Source::Project;
     picked.filter(|_| project).and_then(|key| app.library.view_template_mut(key))
 }
 
@@ -138,7 +138,7 @@ pub fn look_line(look: &Look, l: Language) -> String {
 }
 
 impl App {
-    pub(super) fn view_template_update(&mut self, message: ViewTemplateMessage) {
+    pub(in crate::app) fn view_template_update(&mut self, message: ViewTemplateMessage) {
         let picked = self.view_template_view.picked.clone();
         let picked = picked.as_deref();
         match message {
@@ -148,7 +148,7 @@ impl App {
                 if let Some(from) = from {
                     let key = self.library.copy_view_template(&from);
                     self.view_template_view = ViewTemplateView { picked: Some(key), ..ViewTemplateView::default() };
-                    self.show_in_project(super::libraries::Category::ViewTemplates);
+                    self.show_in_project(crate::app::libraries::Category::ViewTemplates);
                 }
             }
             ViewTemplateMessage::Remove => {
@@ -245,8 +245,8 @@ impl App {
 
     /// The view templates of the source shown as tiles: the phase as its look, the name, and
     /// its scale with how many rules it has.
-    pub(super) fn view_template_tiles(&self, p: Palette, l: Language, library: &bim_library::Library) -> Vec<Element<'_, Message>> {
-        let lang = super::library::lang(l);
+    pub(in crate::app) fn view_template_tiles(&self, p: Palette, l: Language, library: &bim_library::Library) -> Vec<Element<'_, Message>> {
+        let lang = crate::app::library::lang(l);
         library
             .view_templates
             .iter()
@@ -254,14 +254,14 @@ impl App {
                 let look = container(text(template.phase.code()).size(26).color(p.text)).width(iced::Fill).align_x(iced::Center);
                 let about = format!("{} · 1:{}", template.phase.name(lang), template.scale);
                 let on = self.view_template_view.picked.as_deref() == Some(template.key.as_str());
-                super::libraries::tile(p, look.into(), template.name(lang).to_string(), about, on, Some(Message::ViewTemplate(ViewTemplateMessage::Pick(template.key.clone()))))
+                crate::app::libraries::tile(p, look.into(), template.name(lang).to_string(), about, on, Some(Message::ViewTemplate(ViewTemplateMessage::Pick(template.key.clone()))))
             })
             .collect()
     }
 
     /// The right pane for the view templates: the picked one.
     pub fn view_template_pane<'a>(&'a self, p: Palette, l: Language, library: &'a bim_library::Library) -> Element<'a, Message> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let Some(template) = self.view_template_view.picked.as_deref().and_then(|key| library.view_template(key)) else {
             let hint = l.text("Klik een weergavesjabloon om te zien wat het toont.", "Click a view template to see what it shows.");
             return container(text(hint).size(12).color(p.text_muted).wrapping(Wrapping::Word)).padding(8).into();
@@ -282,7 +282,7 @@ impl App {
             let name = library.drawing_set(set).map_or(set, |of| of.name(lang));
             pane = pane.push(line(format!("{}: {name}", l.text("Tekeningset", "Drawing set"))));
         }
-        let project = self.libraries.source == super::libraries::Source::Project;
+        let project = self.libraries.source == crate::app::libraries::Source::Project;
         let message = |m: ViewTemplateMessage| Message::ViewTemplate(m);
         let small_button = |label: &'static str, m: ViewTemplateMessage| button(text(label).size(11).color(p.text_secondary)).padding([2, 6]).style(move |_, s| p.row_button(s)).on_press(message(m));
         let tick = |label: &'static str, on: bool, flag: Flag| checkbox(on).label(label).on_toggle(move |on| Message::ViewTemplate(ViewTemplateMessage::Set(flag.clone(), on))).size(14).text_size(12);
@@ -296,7 +296,7 @@ impl App {
                 pane = pane.push(line(l.text("niet getoond", "not shown").to_string()));
             } else {
                 let detail = wall.detail.unwrap_or_else(|| bim_library::template::detail_at(template.scale));
-                pane = pane.push(super::library::buildup_drawn(p, library, sample, detail, wall.hatched.unwrap_or(false), 70.0));
+                pane = pane.push(crate::app::library::buildup_drawn(p, library, sample, detail, wall.hatched.unwrap_or(false), 70.0));
                 pane = pane.push(line(format!("{} · {}", library.name(&sample.id, lang).unwrap_or_default(), template.level().name())));
             }
         }

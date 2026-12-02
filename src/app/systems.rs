@@ -21,9 +21,9 @@
 //! pane says how many there are. A system keeps the way it was laid out: one that stands does
 //! not follow its type when the type is made to lie.
 
-use super::libraries::{Category, Editor, Shelf};
-use super::type_follow::{use_note, TypeRef};
-use super::{App, Message, FONT, FONT_BOLD};
+use crate::app::libraries::{Category, Editor, Shelf};
+use crate::app::type_follow::{use_note, TypeRef};
+use crate::app::{App, Message, FONT, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::{Corner, Framing, Grid, Library, LibraryError, Members, Panels, Pattern, SystemGroup, SystemType};
 use iced::widget::text::Wrapping;
@@ -184,7 +184,7 @@ pub fn change(library: &mut Library, id: &str, change: impl FnOnce(&mut SystemTy
 pub fn set(library: &mut Library, id: &str, part: Part, size: Size, typed: &str) -> Result<(), LibraryError> {
     let value = match (size, typed.trim().is_empty()) {
         (Size::Unit, true) => None,
-        _ => Some(super::standards::number(typed).ok_or(LibraryError::NotPositive)? / 1000.0),
+        _ => Some(crate::app::standards::number(typed).ok_or(LibraryError::NotPositive)? / 1000.0),
     };
     apply(library, id, size == Size::Offset, |t| {
         if size == Size::Lying {
@@ -306,7 +306,7 @@ impl<T> std::fmt::Display for Named<T> {
 /// A pattern as a list names it: masonry has a bond either way, other systems are staggered or
 /// not.
 fn pattern_label(pattern: Pattern, group: SystemGroup, l: Language) -> String {
-    pattern.name(group, super::library::lang(l)).map_or(l.text("niet verspringend", "not staggered").to_string(), str::to_string)
+    pattern.name(group, crate::app::library::lang(l)).map_or(l.text("niet verspringend", "not staggered").to_string(), str::to_string)
 }
 
 /// A layer's distance from the face in millimetres, to the hundredth (a membrane of 0.5 mm has
@@ -330,8 +330,8 @@ fn stacked<'a>(p: Palette, label: impl Into<String>, control: impl Into<Element<
 /// The fields of a part of type `t`: its panels, its grid and its members, and for a layer its
 /// distance from the face.
 fn part_fields<'a>(p: Palette, l: Language, t: &SystemType, part: Part, view: &SystemView, materials: &[Named<String>]) -> Column<'a, SystemMessage> {
-    use super::library::member_word;
-    let lang = super::library::lang(l);
+    use crate::app::library::member_word;
+    let lang = crate::app::library::lang(l);
     let mut fields = Column::new().spacing(6);
     let Some((grid, members, panels)) = part_of(t, part) else { return fields };
     let unit = |unit: &'static str| text(unit).size(11).color(p.text_muted);
@@ -442,7 +442,7 @@ fn part_fields<'a>(p: Palette, l: Language, t: &SystemType, part: Part, view: &S
 }
 
 impl App {
-    pub(super) fn system_update(&mut self, message: SystemMessage) -> Task<Message> {
+    pub(in crate::app) fn system_update(&mut self, message: SystemMessage) -> Task<Message> {
         self.follow_refused.clear();
         match self.system_apply(message) {
             Some(Ok(())) => {
@@ -586,8 +586,8 @@ impl App {
 
     /// The right pane of the Project page while a system type is picked: its editor.
     pub fn system_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        use super::library::{system_cut, system_face, system_group_label};
-        let lang = super::library::lang(l);
+        use crate::app::library::{system_cut, system_face, system_group_label};
+        let lang = crate::app::library::lang(l);
         let view = &self.system_view;
         let library = &self.library;
         let Some(t) = view.picked.as_deref().and_then(|id| library.system_type(id)) else {
@@ -694,11 +694,11 @@ impl App {
             .push(more)
             .push(closed)
             .push(text(total).size(11).color(p.text_secondary))
-            .push(super::codes::picker(p, l, library, t.rule_code(), t.code.as_deref(), SystemMessage::Coded))
+            .push(crate::app::codes::picker(p, l, library, t.rule_code(), t.code.as_deref(), SystemMessage::Coded))
             .push({
                 // what a delivery asks of it (BIM basis ILS): said here, or left to its group and its code
                 let coded = SystemType { delivery: Default::default(), ..t.clone() };
-                super::buildups::delivery_controls(p, l, coded.load_bearing(), coded.is_external(), &t.delivery, t.missing(), true, SystemMessage::Bearing, SystemMessage::External, SystemMessage::FireRating)
+                crate::app::buildups::delivery_controls(p, l, coded.load_bearing(), coded.is_external(), &t.delivery, t.missing(), true, SystemMessage::Bearing, SystemMessage::External, SystemMessage::FireRating)
             })
             .push(row![act(l.text("Dupliceren", "Duplicate"), SystemMessage::Duplicate), act(l.text("Verwijderen", "Remove"), SystemMessage::Remove), Space::new().width(Fill)].spacing(4))
             .push(refused)
@@ -720,7 +720,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::libraries::{LibrariesMessage, Source};
+    use crate::app::libraries::{LibrariesMessage, Source};
     use super::*;
     use bim_library::Lang;
 
@@ -916,7 +916,7 @@ mod tests {
         assert_eq!((app.system_view.picked.as_deref(), app.system_view.shown()), (Some("own.floor.1"), SystemGroup::Floor));
         assert_eq!((app.libraries.source, app.libraries.query.as_str()), (Source::Project, ""));
         // the right pane edits what was picked last
-        let _ = app.material_update(super::super::materials::MaterialMessage::Pick("steel".into()));
+        let _ = app.material_update(crate::app::materials::MaterialMessage::Pick("steel".into()));
         assert_eq!((app.material_view.picked.as_deref(), app.system_view.picked.clone()), (Some("steel"), None));
         let _ = app.system_update(SystemMessage::Pick("own.floor.1".into()));
         assert_eq!((app.material_view.picked.clone(), app.buildup_view.picked.clone(), app.profile_view.picked.clone()), (None, None, None));

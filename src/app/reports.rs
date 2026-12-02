@@ -7,8 +7,8 @@
 //! elements selected and framed), one frame is drawn and taken, and the view comes back as it
 //! was when the report is written. A group that was accepted as a whole gets no picture.
 
-use super::collab::{group_title, ClashRow, Decision};
-use super::App;
+use crate::app::collab::{group_title, ClashRow, Decision};
+use crate::app::App;
 use crate::collab::clash::Kind;
 use crate::export::report::{Block, Cover, Jpeg, Mark, Row};
 use crate::model::{Schedule, ScheduleRow};
@@ -53,8 +53,8 @@ fn kind(c: &ClashRow, l: Language) -> String {
     match c.kind {
         _ if c.copy => l.text("dubbel element", "double element").to_string(),
         Kind::Crossing => match c.reach {
-            super::collab::Reach::Graze => format!("{} · {mm} mm", l.text("schampt", "grazes")),
-            super::collab::Reach::Through => format!("{} · {mm} mm", l.text("erdoorheen", "through")),
+            crate::app::collab::Reach::Graze => format!("{} · {mm} mm", l.text("schampt", "grazes")),
+            crate::app::collab::Reach::Through => format!("{} · {mm} mm", l.text("erdoorheen", "through")),
             _ => format!("{mm} mm"),
         },
         Kind::Inside => l.text("ligt erin", "lies inside").to_string(),
@@ -213,7 +213,7 @@ impl App {
         let count = |m: Mark| specs().filter(|s| mark(s.status, s.severity) == m).count().to_string();
         let open = self.collab.clashes.iter().filter(|c| c.decision != Decision::Accepted).count();
         blocks.push(Block::Heading(l.text("Samenvatting", "Summary").to_string()));
-        if let Some((score, letter)) = super::collab::quality_score(specs()) {
+        if let Some((score, letter)) = crate::app::collab::quality_score(specs()) {
             blocks.push(Block::Text(format!("{}: {score} / 100 ({letter})", l.text("Kwaliteit van de modellen", "Quality of the models"))));
         }
         if self.collab.compared {

@@ -10,7 +10,7 @@
 //! The house style is kept with the project, in its IFCX file, and a change of it is a step to
 //! take back, as a change of the library or the drawing standard is.
 
-use super::{App, Message, FONT_BOLD};
+use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::house::{Colour, Field, HouseStyle, SheetFormat, Terminator};
 use bim_library::{Lang, Names};
@@ -102,7 +102,7 @@ fn name_mut(names: &mut Names, lang: Lang) -> &mut String {
 pub fn set(style: &HouseStyle, field: Typed, typed: &str, colour: Option<&str>, lang: Lang) -> Option<HouseStyle> {
     let mut next = style.clone();
     let text = typed.to_string();
-    let size = || super::standards::number(typed);
+    let size = || crate::app::standards::number(typed);
     match field {
         Typed::Name => next.company.name = text,
         Typed::Address => next.company.address = text,
@@ -115,7 +115,7 @@ pub fn set(style: &HouseStyle, field: Typed, typed: &str, colour: Option<&str>, 
         Typed::Registration => next.company.registration = text,
         Typed::TextFont => next.fonts.text = text,
         Typed::HeadingFont => next.fonts.heading = text,
-        Typed::Hex => next.colours.iter_mut().find(|c| Some(c.key.as_str()) == colour)?.rgb = super::materials::colour_of(typed)?,
+        Typed::Hex => next.colours.iter_mut().find(|c| Some(c.key.as_str()) == colour)?.rgb = crate::app::materials::colour_of(typed)?,
         Typed::ColourName => *name_mut(&mut next.colours.iter_mut().find(|c| Some(c.key.as_str()) == colour)?.names, lang) = text,
         Typed::TextHeight => next.dimensions.text_height = size()?,
         Typed::TerminatorSize => next.dimensions.terminator_size = size()?,
@@ -142,7 +142,7 @@ fn mm(v: f64) -> String {
 }
 
 impl App {
-    pub(super) fn house_update(&mut self, message: HouseMessage) -> Task<Message> {
+    pub(in crate::app) fn house_update(&mut self, message: HouseMessage) -> Task<Message> {
         match message {
             HouseMessage::OpenBrand => {
                 let dialog = rfd::AsyncFileDialog::new().set_title("brand.yaml").add_filter("YAML", &["yaml", "yml"]);
@@ -229,7 +229,7 @@ impl App {
 
     /// Chooses the hatch standard the house style names in the project's library, so its
     /// drawings hatch by it; a style that names none, or one the library lacks, changes nothing.
-    pub(super) fn follow_house_hatches(&mut self) {
+    pub(in crate::app) fn follow_house_hatches(&mut self) {
         let Some(key) = self.house.hatch_standard.clone() else { return };
         if self.library.hatch_standard().is_some_and(|s| s.key != key) && self.library.choose_hatch_standard(&key) && self.modeller.shown.is_some() && self.modeller.model.iter().next().is_some() {
             self.show_modelled();
@@ -237,7 +237,7 @@ impl App {
     }
 
     /// Takes over the house style an opened project's file holds.
-    pub(super) fn adopt_house(&mut self, style: &serde_json::Value) {
+    pub(in crate::app) fn adopt_house(&mut self, style: &serde_json::Value) {
         if let Ok(style) = serde_json::from_value::<HouseStyle>(style.clone()) {
             if style.check().is_ok() {
                 self.house = style;
@@ -248,8 +248,8 @@ impl App {
     }
 
     /// The colours of the house style as tiles: a swatch, its name and its hexadecimal value.
-    pub(super) fn house_colour_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
-        let lang = super::library::lang(l);
+    pub(in crate::app) fn house_colour_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
+        let lang = crate::app::library::lang(l);
         let mut tiles: Vec<Element<'_, Message>> = self
             .house
             .colours
@@ -258,22 +258,22 @@ impl App {
                 let colour = rgb(c.rgb);
                 let swatch = container(Space::new().width(Fill).height(64.0)).style(move |_| container::Style { background: Some(colour.into()), border: iced::Border { color: p.border, width: 1.0, radius: 3.0.into() }, ..Default::default() });
                 let on = self.house_view.colour.as_deref() == Some(c.key.as_str());
-                super::libraries::tile(p, swatch.into(), c.names.get(lang).to_string(), super::materials::hex(c.rgb), on, Some(Message::House(HouseMessage::Colour(c.key.clone()))))
+                crate::app::libraries::tile(p, swatch.into(), c.names.get(lang).to_string(), crate::app::materials::hex(c.rgb), on, Some(Message::House(HouseMessage::Colour(c.key.clone()))))
             })
             .collect();
-        tiles.push(super::libraries::tile_more(p, l.text("+ Kleur", "+ Colour"), Message::House(HouseMessage::AddColour)));
+        tiles.push(crate::app::libraries::tile_more(p, l.text("+ Kleur", "+ Colour"), Message::House(HouseMessage::AddColour)));
         tiles
     }
 
     /// The typefaces of the house style as tiles.
-    pub(super) fn house_font_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
-        let tile = |family: &str, role: &'static str| super::libraries::tile(p, container(text("Aa Bb 123").size(26).color(p.text)).width(Fill).align_x(Center).into(), family.to_string(), role.to_string(), false, None);
+    pub(in crate::app) fn house_font_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
+        let tile = |family: &str, role: &'static str| crate::app::libraries::tile(p, container(text("Aa Bb 123").size(26).color(p.text)).width(Fill).align_x(Center).into(), family.to_string(), role.to_string(), false, None);
         vec![tile(&self.house.fonts.text, l.text("lopende tekst", "running text")), tile(&self.house.fonts.heading, l.text("koppen", "headings"))]
     }
 
     /// The sheet formats of the house style as tiles, each drawn with its margins and its title
     /// block; a click shows it as the sample.
-    pub(super) fn house_sheet_tiles(&self, p: Palette) -> Vec<Element<'_, Message>> {
+    pub(in crate::app) fn house_sheet_tiles(&self, p: Palette) -> Vec<Element<'_, Message>> {
         let shown = self.sample_sheet().map(|s| s.key.clone());
         self.house
             .sheets
@@ -281,7 +281,7 @@ impl App {
             .map(|sheet| {
                 let look = canvas_widget(SampleSheet { style: self.house.clone(), sheet: sheet.clone(), ink: p.text, labels: false }).width(Fill).height(64.0);
                 let on = shown.as_deref() == Some(sheet.key.as_str());
-                super::libraries::tile(p, look.into(), sheet.key.clone(), format!("{} × {} mm", mm(sheet.width), mm(sheet.height)), on, Some(Message::House(HouseMessage::Sheet(sheet.key.clone()))))
+                crate::app::libraries::tile(p, look.into(), sheet.key.clone(), format!("{} × {} mm", mm(sheet.width), mm(sheet.height)), on, Some(Message::House(HouseMessage::Sheet(sheet.key.clone()))))
             })
             .collect()
     }
@@ -294,7 +294,7 @@ impl App {
 
     /// The right pane of the source Company: a sample sheet, and the fields of the house style.
     pub fn house_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let lang = super::library::lang(l);
+        let lang = crate::app::library::lang(l);
         let style = &self.house;
         let view = &self.house_view;
         let caption = |label: &'static str| text(label).size(11).color(p.text_muted);
@@ -328,7 +328,7 @@ impl App {
         if let Some(colour) = view.colour.as_deref().and_then(|key| style.colours.iter().find(|c| c.key == key)) {
             fields = fields.push(caption(l.text("Kleur", "Colour")));
             fields = fields.push(typed(Typed::ColourName, colour.names.get(lang).to_string(), l.text("Naam", "Name")));
-            fields = fields.push(typed(Typed::Hex, super::materials::hex(colour.rgb), l.text("Waarde", "Value")));
+            fields = fields.push(typed(Typed::Hex, crate::app::materials::hex(colour.rgb), l.text("Waarde", "Value")));
             if !ROLES.contains(&colour.key.as_str()) {
                 let remove = button(text(l.text("Kleur verwijderen", "Remove colour")).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(HouseMessage::RemoveColour);
                 fields = fields.push(remove);
@@ -456,7 +456,7 @@ impl<M> canvas::Program<M> for SampleSheet {
 
 #[cfg(test)]
 mod tests {
-    use super::super::libraries::{LibrariesMessage, Source};
+    use crate::app::libraries::{LibrariesMessage, Source};
     use super::*;
 
     #[test]

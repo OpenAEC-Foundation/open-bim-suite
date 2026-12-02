@@ -9,7 +9,7 @@
 //! It is an IFCX file with one node that holds the project (`openaec::project`), written first
 //! so the start of the file says what it is.
 
-use super::{App, Message, Status};
+use crate::app::{App, Message, Status};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::loaders;
 use glam::{DVec3, Vec3};
@@ -28,11 +28,11 @@ pub const SUFFIX: &str = ".project.ifcx";
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Project {
     pub version: u32,
-    #[serde(default, skip_serializing_if = "super::work_packages::Register::is_empty")]
-    pub work_packages: super::work_packages::Register,
+    #[serde(default, skip_serializing_if = "crate::app::work_packages::Register::is_empty")]
+    pub work_packages: crate::app::work_packages::Register,
     /// The sensors of facility management and their readings.
-    #[serde(default, skip_serializing_if = "super::fm::Register::is_empty")]
-    pub fm: super::fm::Register,
+    #[serde(default, skip_serializing_if = "crate::app::fm::Register::is_empty")]
+    pub fm: crate::app::fm::Register,
     /// The files, in the order they were opened.
     pub models: Vec<Source>,
     /// How the 3D view looks at them.
@@ -188,7 +188,7 @@ impl App {
     }
 
     /// Writes the project file at `path`.
-    pub(super) fn save_project(&mut self, mut path: PathBuf) {
+    pub(in crate::app) fn save_project(&mut self, mut path: PathBuf) {
         if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
             path.set_extension("ifcx");
         }
@@ -198,7 +198,7 @@ impl App {
         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let written = std::fs::write(&path, project.write());
         if written.is_ok() {
-            self.save_target = Some(super::SaveTarget::Project(path.clone()));
+            self.save_target = Some(crate::app::SaveTarget::Project(path.clone()));
         }
         self.status = match written {
             Ok(()) if left_out > 0 => Status::Loaded(format!("Saved project {file} with {} files; {left_out} without a file of their own are not in it", project.models.len())),
@@ -209,7 +209,7 @@ impl App {
 
     /// Opens the files of a project one after another; the set-up is put back when the last is in.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn open_project(&mut self, file: &Path, project: Project) -> Task<Message> {
+    pub(in crate::app) fn open_project(&mut self, file: &Path, project: Project) -> Task<Message> {
         let (folder, there, missing) = Self::files(file, &project);
         let mut sources = there.into_iter().map(loaders::Source::File);
         let Some(first) = sources.next() else {
@@ -223,7 +223,7 @@ impl App {
         self.project_opening = Some(Opening { project, folder, missing });
         let task = self.open(first, false);
         // Save writes the project back where it came from
-        self.save_target = Some(super::SaveTarget::Project(file.to_path_buf()));
+        self.save_target = Some(crate::app::SaveTarget::Project(file.to_path_buf()));
         task
     }
 
@@ -261,7 +261,7 @@ impl App {
 
     /// Puts the set-up of the project that was being opened back, now its files are in: each
     /// model where it was moved to and shown or not, the camera and the section plane.
-    pub(super) fn settle_project(&mut self) {
+    pub(in crate::app) fn settle_project(&mut self) {
         let Some(Opening { project, folder, missing }) = self.project_opening.take() else { return };
         self.work_packages = project.work_packages;
         self.work_packages.map_sources(|path| resolved(&folder, &path.to_string_lossy()));
@@ -305,7 +305,7 @@ impl App {
 
 /// Asks where to save the project, beside its first file.
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn save_dialog_task(app: &App) -> Task<Message> {
+pub(in crate::app) fn save_dialog_task(app: &App) -> Task<Message> {
     let first = app.models.iter().map(|entry| entry.model.path.clone()).find(|p| p.is_absolute());
     let name = first.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into());
     let mut dialog = rfd::AsyncFileDialog::new().set_title("Save project").set_file_name(format!("{name}{SUFFIX}")).add_filter("Project (IFCX)", &["ifcx"]);
@@ -317,7 +317,7 @@ pub(super) fn save_dialog_task(app: &App) -> Task<Message> {
 
 /// The browser keeps no paths of the files it was given: there is no project to name them in.
 #[cfg(target_arch = "wasm32")]
-pub(super) fn save_dialog_task(_app: &App) -> Task<Message> {
+pub(in crate::app) fn save_dialog_task(_app: &App) -> Task<Message> {
     Task::none()
 }
 

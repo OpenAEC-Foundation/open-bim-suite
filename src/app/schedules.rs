@@ -2,7 +2,7 @@
 //! A click on a row selects its elements in the model. The table draws only the rows in sight,
 //! so a schedule of a thousand walls keeps the viewport smooth.
 
-use super::{group_header, App, Message, FONT, FONT_BOLD};
+use crate::app::{group_header, App, Message, FONT, FONT_BOLD};
 use crate::model::Schedule;
 use crate::selection::Pickable;
 use crate::theme::Palette;
@@ -56,7 +56,7 @@ fn later_task(id: u64, work: Box<dyn FnOnce() -> Vec<Schedule> + Send>) -> Task<
 
 impl App {
     /// Starts computing the schedules the loader left for after the model shows.
-    pub(super) fn compute_schedules(&mut self) -> Task<Message> {
+    pub(in crate::app) fn compute_schedules(&mut self) -> Task<Message> {
         let Some(model) = &self.model else { return Task::none() };
         let Some(work) = model.project.schedules.take() else { return Task::none() };
         self.schedules_pending = true;
@@ -65,7 +65,7 @@ impl App {
 
     /// Writes the computed schedules to an Excel workbook: asks where, then writes it there (in
     /// the browser: to the downloads).
-    pub(super) fn export_schedules(&self) -> Task<Message> {
+    pub(in crate::app) fn export_schedules(&self) -> Task<Message> {
         let schedules: Vec<&Schedule> = self.schedules.iter().filter(|s| s.computed).collect();
         let Some(model) = self.model.as_ref().filter(|_| !schedules.is_empty()) else { return Task::none() };
         let name = format!("{}.xlsx", model.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "schedules".into()));
@@ -96,7 +96,7 @@ impl App {
     }
 
     /// Opens a schedule in its own tab, or shows its tab when it is open.
-    pub(super) fn open_schedule(&mut self, i: usize) -> Task<Message> {
+    pub(in crate::app) fn open_schedule(&mut self, i: usize) -> Task<Message> {
         if !self.open_schedules.contains(&i) {
             self.open_schedules.push(i);
         }
@@ -104,7 +104,7 @@ impl App {
     }
 
     /// Shows a schedule's tab, from its top (`None`: the 3D view alone).
-    pub(super) fn show_schedule(&mut self, i: Option<usize>) -> Task<Message> {
+    pub(in crate::app) fn show_schedule(&mut self, i: Option<usize>) -> Task<Message> {
         // a schedule's tab replaces a shown sheet, under the 3D view
         if i.is_some() {
             self.active_sheet = None; self.active_draft = None;
@@ -123,7 +123,7 @@ impl App {
     }
 
     /// Closes a schedule's tab; when it was shown, the tab before it (or the 3D view) shows.
-    pub(super) fn close_schedule(&mut self, i: usize) -> Task<Message> {
+    pub(in crate::app) fn close_schedule(&mut self, i: usize) -> Task<Message> {
         let Some(k) = self.open_schedules.iter().position(|&s| s == i) else { return Task::none() };
         self.open_schedules.remove(k);
         if self.active_schedule != Some(i) {
@@ -134,7 +134,7 @@ impl App {
     }
 
     /// Selects the drawn elements of a schedule row; the first of them shows its properties.
-    pub(super) fn select_row(&mut self, schedule: usize, row: usize) {
+    pub(in crate::app) fn select_row(&mut self, schedule: usize, row: usize) {
         let Some(model) = self.model.clone() else { return };
         self.set_structural_selection(Vec::new());
         let Some(r) = self.schedules.get(schedule).and_then(|s| s.rows.get(row)) else { return };
@@ -167,7 +167,7 @@ impl App {
     }
 
     /// The explorer group of the schedules, by name (Revit's "Schedules/Quantities").
-    pub(super) fn schedules_group<'a>(&self, p: Palette, l: Language, query: &str, mut body: Column<'a, Message>) -> Column<'a, Message> {
+    pub(in crate::app) fn schedules_group<'a>(&self, p: Palette, l: Language, query: &str, mut body: Column<'a, Message>) -> Column<'a, Message> {
         let schedules = &self.schedules;
         if self.schedules_pending {
             let tag = l.text("rekent…", "computing…");
@@ -322,7 +322,7 @@ impl App {
     }
 
     /// The rows scrolled: remembers which are in sight and moves the headings along.
-    pub(super) fn scrolled(&mut self, v: Viewport) -> Task<Message> {
+    pub(in crate::app) fn scrolled(&mut self, v: Viewport) -> Task<Message> {
         self.schedule_scroll = (v.absolute_offset().y, v.bounds().height);
         operation::scroll_to(HEADER, AbsoluteOffset { x: Some(v.absolute_offset().x), y: None })
     }
