@@ -20,6 +20,7 @@
 //! A value is used as soon as it is valid; until then the field keeps what was typed. The preview
 //! follows the strip, so what shows is what a click places.
 
+use crate::app::ext::*;
 use crate::app::modeller::ModelTool;
 use crate::app::{App, Message};
 use crate::document::parse_elevation;
@@ -229,10 +230,11 @@ impl Placement {
     }
 }
 
-impl App {
+#[easy_ext::ext(PlacementExt)]
+pub impl App {
     /// Create similar: the tool that makes the one element selected, with its type and sizes, so
     /// the next one drawn is like it.
-    pub(in crate::app) fn create_similar(&mut self, l: Language) {
+    fn create_similar(&mut self, l: Language) {
         let Some(e) = self.defined().cloned() else { return };
         let of = |tool: ModelTool| self.modeller.placement.of(tool);
         let (tool, settings) = match e.shape_in_project(&self.modeller.model.grid) {
@@ -307,7 +309,7 @@ impl App {
 
 /// A choice of type in the strip: its id (`None`: generic) and its name.
 #[derive(Debug, Clone, PartialEq)]
-struct Choice {
+pub struct Choice {
     id: Option<String>,
     name: String,
 }
@@ -482,15 +484,16 @@ fn with_typed(tool: ModelTool, s: &Settings, field: PlaceField, typed: &str) -> 
     Some(s)
 }
 
-impl App {
+#[easy_ext::ext(PlacementExt2)]
+pub impl App {
     /// What the tool on places next.
-    pub(crate) fn tool_settings(&self) -> Option<(ModelTool, Settings)> {
+    fn tool_settings(&self) -> Option<(ModelTool, Settings)> {
         let (tool, _) = self.modeller.tool?;
         Some((tool, self.modeller.placement.of(tool)))
     }
 
     /// Something the strip sends.
-    pub(in crate::app) fn place_message(&mut self, message: PlaceMessage) {
+    fn place_message(&mut self, message: PlaceMessage) {
         let Some((tool, mut s)) = self.tool_settings() else { return };
         let placement = &mut self.modeller.placement;
         match message {
@@ -574,7 +577,7 @@ impl App {
     /// The name of what `tool`, named `name`, places next. A system drawn with a type is named
     /// after the type's group (a timber frame, masonry, cladding), in the language the tool is
     /// named in; anything else after its tool.
-    pub(in crate::app) fn placed_name(&self, tool: ModelTool, name: &'static str) -> &'static str {
+    fn placed_name(&self, tool: ModelTool, name: &'static str) -> &'static str {
         let kind = self.modeller.placement.of(tool).kind;
         let group = kind.as_deref().and_then(|id| self.library.system_type(id)).map(|t| t.group);
         let language = Language::ALL.into_iter().find(|&l| tool.label(l) == name);
@@ -588,7 +591,7 @@ impl App {
 
     /// The axis of the beam the Beam tool places on the line from `a` to `b` (scene coordinates):
     /// moved so the side picked lies on the line. Its width is its profile's, turned as placed.
-    pub(in crate::app) fn beam_axis(&self, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
+    fn beam_axis(&self, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
         let d = (b - a).truncate();
         if s.location == LocationLine::Centre || d.length() <= 0.0 {
             return (a, b);
@@ -605,7 +608,7 @@ impl App {
     /// The axis of the wall the Wall tool places on the line from `a` to `b` (scene coordinates):
     /// moved to its location line, and, chained to a wall placed on a face before, starting
     /// where the two axes cross.
-    pub(in crate::app) fn wall_axis(&self, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
+    fn wall_axis(&self, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
         let thickness = s.kind.as_deref().and_then(|id| bim_core::element::BuildUpDef::from_library(&self.library, id)).map_or(s.width, |b| b.thickness());
         let shift = s.location.shift(thickness);
         let d = (b - a).truncate();
@@ -634,7 +637,7 @@ impl App {
     /// The types the active tool's Type list offers, each with its id (none: generic) and its name
     /// in language `l`, and the id of the one picked. `None` while no tool with types is on. For
     /// the remote control, which cannot open the list.
-    pub(crate) fn tool_types(&self, l: Language) -> Option<(Vec<(Option<String>, String)>, Option<String>)> {
+    fn tool_types(&self, l: Language) -> Option<(Vec<(Option<String>, String)>, Option<String>)> {
         let (tool, s) = self.tool_settings()?;
         let choices = self.kinds(tool, l)?;
         Some((choices.into_iter().map(|c| (c.id, c.name)).collect(), s.kind))
@@ -643,7 +646,7 @@ impl App {
     /// The other lists of the active tool's strip, for the remote control, which cannot open a
     /// list: each with its name (`service`, `kind`), what it offers (the names in English and in
     /// language `l`) and the one picked (in English). Empty while the tool has none.
-    pub(crate) fn tool_options(&self, l: Language) -> Vec<(&'static str, Vec<(String, String)>, String)> {
+    fn tool_options(&self, l: Language) -> Vec<(&'static str, Vec<(String, String)>, String)> {
         let Some((tool, s)) = self.tool_settings() else { return Vec::new() };
         let mut lists = Vec::new();
         if tool == ModelTool::Appliance {
@@ -669,7 +672,7 @@ impl App {
     /// Picks `wanted` (a name of [`App::tool_options`], in English or the interface language, any
     /// case) in list `list` of the active tool's strip, as choosing it there does. False when the
     /// tool has no such list or the list no such name.
-    pub(crate) fn pick_tool_option(&mut self, list: &str, wanted: &str, l: Language) -> bool {
+    fn pick_tool_option(&mut self, list: &str, wanted: &str, l: Language) -> bool {
         let is = |en: &str, own: &str| en.eq_ignore_ascii_case(wanted) || own.to_lowercase() == wanted.to_lowercase();
         if !self.tool_options(l).iter().any(|(name, options, _)| *name == list && options.iter().any(|(en, own)| is(en, own))) {
             return false;
@@ -685,13 +688,13 @@ impl App {
     }
 
     /// Picks type `id` for the active tool, as its Type list does.
-    pub(crate) fn pick_tool_type(&mut self, id: Option<String>) {
+    fn pick_tool_type(&mut self, id: Option<String>) {
         let _ = self.update(Message::Place(PlaceMessage::Kind(id)));
     }
 
     /// The strip over the view while a tool is on: the tool's name, its type, its sizes, then
     /// what goes with the tool (location line, chain).
-    pub(in crate::app) fn placement_bar(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    fn placement_bar(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
         let (tool, s) = self.tool_settings()?;
         let label = |t: &'static str| text(t).size(12).color(p.text_secondary).wrapping(iced::widget::text::Wrapping::None);
         // each value with its name, one under the other: the right pane is narrow
@@ -869,7 +872,6 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::ext::*;
     use super::*;
     use crate::viewport::Navigate;
     use glam::Vec3;

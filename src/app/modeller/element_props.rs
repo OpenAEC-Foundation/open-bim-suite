@@ -478,15 +478,16 @@ fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
     Some(shape)
 }
 
-impl App {
+#[easy_ext::ext(ElementPropsExt)]
+pub impl App {
     /// The modelled element the Definition section shows: the one selected, alone.
-    pub(in crate::app) fn defined(&self) -> Option<&Element> {
+    fn defined(&self) -> Option<&Element> {
         let [id] = self.selected_modelled()[..] else { return None };
         self.modeller.model.get(id)
     }
 
     /// What a field shows: what is being typed in it, else the value in use.
-    pub(in crate::app) fn element_field_text(&self, e: &Element, field: ElementField) -> String {
+    fn element_field_text(&self, e: &Element, field: ElementField) -> String {
         if let Some((id, f, typed)) = &self.modeller.typing {
             if *id == e.id && *f == field {
                 return typed.clone();
@@ -516,7 +517,7 @@ impl App {
 
     /// Takes what is typed in a field, and uses it when it is valid and the kernel can make the
     /// element with it.
-    pub(in crate::app) fn type_element_field(&mut self, field: ElementField, typed: String) {
+    fn type_element_field(&mut self, field: ElementField, typed: String) {
         let Some(e) = self.defined().cloned() else { return };
         self.modeller.refusal = None;
         if field == ElementField::Name {
@@ -582,7 +583,7 @@ impl App {
     /// Gives the selected member the usual reinforcement (a beam or a column its bars and
     /// stirrups, a slab or a wall its nets), or takes its reinforcement away. Refused when a
     /// member's section is no rectangle or the bars do not fit.
-    pub(in crate::app) fn reinforce(&mut self, on: bool) {
+    fn reinforce(&mut self, on: bool) {
         let Some(e) = self.defined().cloned() else { return };
         self.modeller.refusal = None;
         let mut changed = e.clone();
@@ -604,7 +605,7 @@ impl App {
 
     /// Gives `e` the extras `extras`, when its reinforcement can be made with them; else the
     /// refusal is told and it stays as it was.
-    pub(in crate::app) fn change_extras(&mut self, e: &Element, extras: Vec<bim_core::reinforcement::Extra>) {
+    fn change_extras(&mut self, e: &Element, extras: Vec<bim_core::reinforcement::Extra>) {
         let mut changed = e.clone();
         changed.extras = extras;
         match bars_of(&self.modeller.model, &changed) {
@@ -617,7 +618,7 @@ impl App {
     }
 
     /// Takes extra `k` of the selected element away.
-    pub(in crate::app) fn remove_extra(&mut self, k: usize) {
+    fn remove_extra(&mut self, k: usize) {
         let Some(e) = self.defined().cloned() else { return };
         if k < e.extras.len() {
             let mut extras = e.extras.clone();
@@ -629,7 +630,7 @@ impl App {
 
     /// Makes extra `k` of the selected element the next of its forms: a member's bars below or
     /// on top; a line's bars hairpins, straight on top or straight below.
-    pub(in crate::app) fn next_extra_form(&mut self, k: usize) {
+    fn next_extra_form(&mut self, k: usize) {
         use bim_core::reinforcement::{Extra, LineForm};
         let Some(e) = self.defined().cloned() else { return };
         let mut extras = e.extras.clone();
@@ -696,7 +697,7 @@ impl App {
 
     /// A click of the Reinforcement tool selected an element: it gets the usual reinforcement,
     /// unless it has one already. The tool stays on.
-    pub(in crate::app) fn reinforce_clicked(&mut self) {
+    fn reinforce_clicked(&mut self) {
         if self.defined().is_some_and(|e| e.reinforcement.is_none() && e.nets.is_none()) {
             self.reinforce(true);
         } else {
@@ -706,7 +707,7 @@ impl App {
 
     /// Adds a door (with no sill) or a window in the middle of the selected wall or timber frame,
     /// if it fits.
-    pub(in crate::app) fn add_opening(&mut self, door: bool) {
+    fn add_opening(&mut self, door: bool) {
         let Some(e) = self.defined().cloned() else { return };
         let mut shape = e.shape_in_project(&self.modeller.model.grid);
         let Some((_, length)) = openings_of(&shape) else { return };
@@ -721,7 +722,7 @@ impl App {
     /// Adds an opening to the selected floor (a lying system), in its middle: a rectangular one
     /// 600 square, or a round one of 200.
     /// Divides the bays of the selected system as `division` says.
-    pub(in crate::app) fn set_division(&mut self, division: bim_core::Division) {
+    fn set_division(&mut self, division: bim_core::Division) {
         let Some(e) = self.defined().cloned() else { return };
         let mut shape = e.shape_in_project(&self.modeller.model.grid);
         let Shape::System(s) = &mut shape else { return };
@@ -730,7 +731,7 @@ impl App {
         self.change_shape(&e, shape);
     }
 
-    pub(in crate::app) fn add_recess(&mut self, round: bool) {
+    fn add_recess(&mut self, round: bool) {
         let Some(e) = self.defined().cloned() else { return };
         let mut shape = e.shape_in_project(&self.modeller.model.grid);
         let Shape::System(s) = &mut shape else { return };
@@ -751,7 +752,7 @@ impl App {
 
     /// Gives the selected join another kind (a cut stays a cut). An end plate starts with its
     /// default sizes.
-    pub(in crate::app) fn set_join_kind(&mut self, kind: ConnectionKind) {
+    fn set_join_kind(&mut self, kind: ConnectionKind) {
         let Some(e) = self.defined().cloned() else { return };
         let Shape::Connection(c) = &e.shape else { return };
         if c.kind == ConnectionKind::Cut || std::mem::discriminant(&c.kind) == std::mem::discriminant(&kind) {
@@ -765,7 +766,7 @@ impl App {
 
     /// Gives the selected join the recipe of a type of the library, sizes and all (a cut stays a
     /// cut, and a join of members takes no cut).
-    pub(in crate::app) fn set_join_recipe(&mut self, kind: ConnectionKind) {
+    fn set_join_recipe(&mut self, kind: ConnectionKind) {
         let Some(e) = self.defined().cloned() else { return };
         let Shape::Connection(c) = &e.shape else { return };
         if c.kind == ConnectionKind::Cut || kind == ConnectionKind::Cut || c.kind == kind {
@@ -779,7 +780,7 @@ impl App {
 
     /// Turns the selected join round: its other member becomes the primary (the one that runs
     /// through).
-    pub(in crate::app) fn swap_join(&mut self) {
+    fn swap_join(&mut self) {
         let Some(e) = self.defined().cloned() else { return };
         let Shape::Connection(c) = &e.shape else { return };
         let mut changed = e.clone();
@@ -789,7 +790,7 @@ impl App {
     }
 
     /// Gives opening `index` of the selected timber frame the framing of its type again.
-    pub(in crate::app) fn reset_opening_framing(&mut self, index: usize) {
+    fn reset_opening_framing(&mut self, index: usize) {
         let Some(e) = self.defined().cloned() else { return };
         let mut shape = e.shape_in_project(&self.modeller.model.grid);
         let Shape::System(s) = &mut shape else { return };
@@ -802,7 +803,7 @@ impl App {
 
     /// Asks for a joint between two prefab units of the selected timber frame: on the stud line
     /// nearest the middle of the longest unit it has now where a joint can be made.
-    pub(in crate::app) fn add_break(&mut self) {
+    fn add_break(&mut self) {
         let Some(e) = self.defined().cloned() else { return };
         let Ok(units) = bim_core::system::joined_units(&self.modeller.model, &e) else { return };
         let mut shape = e.shape_in_project(&self.modeller.model.grid);
@@ -829,7 +830,7 @@ impl App {
     }
 
     /// Takes back joint `index` of those asked for in the selected timber frame.
-    pub(in crate::app) fn remove_break(&mut self, index: usize) {
+    fn remove_break(&mut self, index: usize) {
         let Some(e) = self.defined().cloned() else { return };
         let mut shape = e.shape_in_project(&self.modeller.model.grid);
         let Shape::System(s) = &mut shape else { return };
@@ -841,7 +842,7 @@ impl App {
     }
 
     /// Removes opening `index` of the selected wall or timber frame.
-    pub(in crate::app) fn remove_opening(&mut self, index: usize) {
+    fn remove_opening(&mut self, index: usize) {
         let Some(e) = self.defined().cloned() else { return };
         let mut shape = e.shape_in_project(&self.modeller.model.grid);
         if let Some(openings) = openings_mut(&mut shape).filter(|o| index < o.len()) {
@@ -851,7 +852,7 @@ impl App {
     }
 
     /// Gives element `e` a new definition (scene coordinates), if the kernel can make it.
-    pub(in crate::app) fn change_shape(&mut self, e: &Element, shape: Shape) {
+    fn change_shape(&mut self, e: &Element, shape: Shape) {
         let grid = self.modeller.model.grid;
         let mut changed = e.reshaped(&grid, shape);
         changed.id = e.id;
@@ -875,7 +876,7 @@ impl App {
     /// What the properties show of a member besides what is typed: where it starts and ends (x; y;
     /// z in metres, scene coordinates) and how long it is. Nothing for another element. Its ends
     /// are moved in edit mode (Tab).
-    pub(in crate::app) fn member_rows(&self, e: &Element, l: Language) -> Vec<(String, String)> {
+    fn member_rows(&self, e: &Element, l: Language) -> Vec<(String, String)> {
         let Shape::Linear(m) = e.shape_in_project(&self.modeller.model.grid) else { return Vec::new() };
         let point = |q: glam::DVec3| format!("{:.3}; {:.3}; {:.3}", q.x, q.y, q.z);
         vec![
@@ -887,7 +888,7 @@ impl App {
 
     /// The Definition section: the selected modelled element's values to type in, and the openings
     /// of a wall or a timber frame.
-    pub(in crate::app) fn element_properties(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn element_properties(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
         if !self.annotates { return None; }
         let e = self.defined()?;
         let shape = e.shape_in_project(&self.modeller.model.grid);

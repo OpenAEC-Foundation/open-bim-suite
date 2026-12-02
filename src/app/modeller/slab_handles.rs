@@ -21,6 +21,7 @@
 //!   refuses (an outline that crosses itself, no thickness left) leaves the floor as it was and
 //!   the banner says why.
 
+use crate::app::ext::*;
 use crate::app::edit::{EditEvent, EditOverlay};
 use crate::app::grips::crossing;
 use crate::app::App;
@@ -190,7 +191,8 @@ pub fn pushed(shape: &Shape, handle: SlabHandle, along: f64) -> Option<Shape> {
     Some(out)
 }
 
-impl App {
+#[easy_ext::ext(SlabHandlesExt)]
+pub impl App {
     /// The selected floor with grips: one slab or lying system alone, outside edit mode and with
     /// no tool on.
     fn slab_gripped(&self) -> Option<ElementId> {
@@ -225,7 +227,7 @@ impl App {
 
     /// The grips of selected floor `id` that show, and where (scene coordinates).
     #[cfg(test)]
-    pub(crate) fn slab_grips(&self, id: ElementId) -> Vec<(SlabHandle, DVec3)> {
+    fn slab_grips(&self, id: ElementId) -> Vec<(SlabHandle, DVec3)> {
         let Some(e) = self.modeller.model.get(id) else { return Vec::new() };
         self.slab_handles_shown(&e.shape_in_project(&self.modeller.model.grid)).into_iter().map(|(h, at, _)| (h, at)).collect()
     }
@@ -247,7 +249,7 @@ impl App {
 
     /// The grips of the selected floor over the viewport, and its outline; while one is dragged,
     /// the floor as the drag has it. `None` when no floor is selected alone.
-    pub(in crate::app) fn slab_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
+    fn slab_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
         let dragged = self.modeller.slab_drag.as_ref().map(|d| d.handle);
         let shape = match dragged {
             Some(_) => self.slab_dragged()?,
@@ -275,7 +277,7 @@ impl App {
     /// Something the overlay reports while a floor has its grips: a press takes grip `index` of
     /// those that show, a drag moves it along its way, letting go puts it down. False when no
     /// floor is selected alone and none is dragged: the event is another's.
-    pub(in crate::app) fn slab_event(&mut self, event: EditEvent) -> bool {
+    fn slab_event(&mut self, event: EditEvent) -> bool {
         match event {
             EditEvent::Press { index, .. } => {
                 let Some(element) = self.slab_gripped() else { return false };
@@ -335,7 +337,7 @@ impl App {
     }
 
     /// Esc while a floor's grip is dragged: the drag is dropped. False when none is.
-    pub(in crate::app) fn slab_escape(&mut self) -> bool {
+    fn slab_escape(&mut self) -> bool {
         self.modeller.slab_drag.take().is_some()
     }
 }

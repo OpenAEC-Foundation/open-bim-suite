@@ -7,6 +7,7 @@
 //! **Import…** adds the types a library file has and the project lacks; **Export…** saves the
 //! project's library as a file of types only.
 
+use crate::app::ext::*;
 use crate::app::{App, Message, Status, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::profile::{self, LinearRole, Series};

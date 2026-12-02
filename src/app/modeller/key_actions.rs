@@ -1,5 +1,6 @@
 //! What the Modeller's keys do (see [`super::keys`]): each the command of the ribbon it stands for.
 
+use crate::app::ext::*;
 use super::keys::ModelKey;
 use super::ModelTool;
 use crate::app::transform::TransformKind;
@@ -66,11 +67,12 @@ pub fn key_list<'a, M: 'a>(look: openaec_ui::design::Look, l: Language) -> iced:
     rows.into()
 }
 
-impl App {
+#[easy_ext::ext(KeyActionsExt)]
+pub impl App {
     /// Steps the level worked on to the next one up (or down); with a floor plan shown, that
     /// level's floor plan opens, made when it has none. At the highest (lowest) level nothing
     /// changes.
-    pub(in crate::app) fn step_level(&mut self, up: bool) {
+    fn step_level(&mut self, up: bool) {
         let (_, _, now) = self.work_plane();
         let levels = self.document.levels();
         let at = now.as_deref().and_then(|p| levels.iter().position(|l| l.path == p));
@@ -88,7 +90,7 @@ impl App {
     }
 
     /// The command of key `key`, in the interface language `l`.
-    pub(in crate::app) fn model_key(&mut self, key: ModelKey, l: Language) {
+    fn model_key(&mut self, key: ModelKey, l: Language) {
         let tool = |t: ModelTool| Some((t, t.label(l)));
         match key {
             ModelKey::Select => self.select_tool(),
@@ -160,6 +162,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ext::*;
     use super::super::ModelTool;
     use crate::app::App;
     use crate::product::Product;
@@ -316,6 +319,7 @@ mod tests {
 
 #[cfg(test)]
 mod level_tests {
+    use crate::app::ext::*;
     use super::super::tests::modelling;
     use crate::app::Message;
 

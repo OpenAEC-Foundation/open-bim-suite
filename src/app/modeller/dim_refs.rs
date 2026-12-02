@@ -12,6 +12,7 @@
 //!   only its first end holds on to an element, that one moves. The other end stays.
 //! - Only floor plans: their dimensions are in the model's x and y. A section's are not followed.
 
+use crate::app::ext::*;
 use crate::app::edit::edit_points;
 use crate::app::transform::Map;
 use crate::app::{App, Message};
@@ -66,10 +67,11 @@ fn off_shape(shape: &Shape, q: DVec2) -> Option<f64> {
     }
 }
 
-impl App {
+#[easy_ext::ext(DimRefsExt)]
+pub impl App {
     /// What a dimension's end at `q` (the model's x and y) would hold on to: the modelled element
     /// it lies on, the nearest of that element's points, and where it lies from that point.
-    pub(crate) fn anchor_at(&self, q: [f64; 2]) -> Option<Anchor> {
+    fn anchor_at(&self, q: [f64; 2]) -> Option<Anchor> {
         let q = DVec2::from_array(q);
         let grid = self.modeller.model.grid;
         let (id, shape, _) = self
@@ -93,7 +95,7 @@ impl App {
     }
 
     /// Where an anchor's end lies now; `None` when its element is gone.
-    pub(crate) fn anchored(&self, anchor: &Anchor) -> Option<[f64; 2]> {
+    fn anchored(&self, anchor: &Anchor) -> Option<[f64; 2]> {
         let e = self.modeller.model.get(ElementId(anchor.element))?;
         let (points, along) = frame(&e.shape_in_project(&self.modeller.model.grid));
         let at = *points.get(anchor.point)?;
@@ -107,7 +109,7 @@ impl App {
 
     /// The dimension added last to floor plan `view`: its ends hold on to the modelled elements
     /// they lie on. Nothing outside the Modeller, or in a view that is no floor plan.
-    pub(in crate::app) fn anchor_last_dimension(&mut self, view: &str) {
+    fn anchor_last_dimension(&mut self, view: &str) {
         if !self.modeller.in_modeller || self.modeller.model.is_empty() || self.document.plan(view).is_none() {
             return;
         }
@@ -123,7 +125,7 @@ impl App {
 
     /// After a change of the model: every end of a floor plan's dimension that holds on to an
     /// element goes where the element has it now; one whose element is gone is marked.
-    pub(in crate::app) fn follow_dimensions(&mut self) {
+    fn follow_dimensions(&mut self) {
         let mut moves = Vec::new();
         for (k, d) in self.document.plans().iter().flat_map(|p| &p.dimensions).enumerate() {
             for (i, (_,anchor)) in d.references().enumerate() {
@@ -145,7 +147,7 @@ impl App {
     /// Gives dimension `index` of floor plan `view` the length `length` (metres): the element its
     /// last end holds on to moves along the dimension (else the one its first end holds on to).
     /// False when it holds on to nothing that is, or the length is not above zero.
-    pub(crate) fn set_dimension_length(&mut self, view: &str, index: usize, length: f64) -> bool {
+    fn set_dimension_length(&mut self, view: &str, index: usize, length: f64) -> bool {
         let Some(d) = self.document.plan(view).and_then(|p| p.dimensions.get(index)) else { return false };
         if d.chain.is_some() || !(length.is_finite() && length > 0.0) {
             return false;
@@ -166,7 +168,7 @@ impl App {
     }
 
     /// Enter in the field of the picked dimension: the length typed moves its element.
-    pub(in crate::app) fn apply_dimension_value(&mut self) {
+    fn apply_dimension_value(&mut self) {
         let Some(text) = self.modeller.dimension_value.take() else { return };
         let (Some(view), Some(crate::app::marks::MarkPick::Dimension(k))) = (self.shown_view().map(str::to_string), self.mark_pick) else { return };
         if let Some(length) = crate::document::parse_elevation(&text) {
@@ -176,7 +178,7 @@ impl App {
 
     /// The field of the picked dimension in the view's bar: its length, to type another over.
     /// `None` when it holds on to no element, so no length can move anything.
-    pub(in crate::app) fn dimension_value_field(&self, view: &str, index: usize) -> Option<Element<'_, Message>> {
+    fn dimension_value_field(&self, view: &str, index: usize) -> Option<Element<'_, Message>> {
         let d = self.document.plan(view)?.dimensions.get(index)?;
         if d.chain.is_some() { return None; }
         d.anchors.iter().flatten().find(|a| !a.lost)?;

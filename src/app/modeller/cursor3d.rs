@@ -11,6 +11,7 @@
 //!   home is not fresh.
 //! - **Rotate.** Enter while Rotate waits for its centre turns about the cursor, fresh or not.
 
+use crate::app::ext::*;
 use crate::app::transform::TransformKind;
 use crate::app::App;
 use glam::{DVec3, Mat4, Vec3};
@@ -32,14 +33,15 @@ pub struct Cursor3d {
     pub fresh: bool,
 }
 
-impl App {
+#[easy_ext::ext(Cursor3dExt)]
+pub impl App {
     /// Whether the 3D cursor is there to place and to see: in the Modeller, on a modelled project.
-    pub(crate) fn has_cursor3d(&self) -> bool {
+    fn has_cursor3d(&self) -> bool {
         self.modeller.in_modeller && self.modeller.shown.is_some()
     }
 
     /// Shift and the right button at viewport point (x, y): the 3D cursor goes there.
-    pub(in crate::app) fn place_cursor3d(&mut self, x: f32, y: f32, width: f32, height: f32) {
+    fn place_cursor3d(&mut self, x: f32, y: f32, width: f32, height: f32) {
         if !self.has_cursor3d() {
             return;
         }
@@ -64,12 +66,12 @@ impl App {
     }
 
     /// Shift+C: the 3D cursor goes home, to the origin. One taken home starts no tool.
-    pub(in crate::app) fn cursor3d_home(&mut self) {
+    fn cursor3d_home(&mut self) {
         self.modeller.cursor3d = Cursor3d::default();
     }
 
     /// The 3D cursor as a snap point: once placed.
-    pub(in crate::app) fn cursor3d_snap(&self) -> Option<DVec3> {
+    fn cursor3d_snap(&self) -> Option<DVec3> {
         let c = self.modeller.cursor3d;
         (self.modeller.in_modeller && c.placed).then_some(c.at)
     }
@@ -88,7 +90,7 @@ impl App {
 
     /// A tool that draws from point to point was switched on: a fresh 3D cursor is its first
     /// point.
-    pub(in crate::app) fn tool_from_cursor3d(&mut self) {
+    fn tool_from_cursor3d(&mut self) {
         let chains = self.modeller.tool.is_some_and(|(tool, _)| tool.chains());
         if chains && self.modeller.points.is_empty() {
             if let Some(p) = self.fresh_cursor3d() {
@@ -98,7 +100,7 @@ impl App {
     }
 
     /// A move began: a fresh 3D cursor is its base point.
-    pub(in crate::app) fn transform_from_cursor3d(&mut self) {
+    fn transform_from_cursor3d(&mut self) {
         let moves = self.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::Move && t.points.is_empty());
         if !moves {
             return;
@@ -110,7 +112,7 @@ impl App {
 
     /// Enter while Rotate waits for its centre: it turns about the 3D cursor. False when no
     /// rotate waits for one.
-    pub(in crate::app) fn rotate_about_cursor3d(&mut self) -> bool {
+    fn rotate_about_cursor3d(&mut self) -> bool {
         let at = self.modeller.cursor3d.at;
         let (z, ..) = self.work_plane();
         let Some(t) = self.modeller.transform.as_mut().filter(|t| t.kind == TransformKind::Rotate && t.points.is_empty()) else { return false };
@@ -120,7 +122,7 @@ impl App {
     }
 
     /// The 3D cursor over the viewport.
-    pub(in crate::app) fn cursor3d_overlay(&self) -> Option<Cursor3dMark> {
+    fn cursor3d_overlay(&self) -> Option<Cursor3dMark> {
         self.has_cursor3d().then(|| Cursor3dMark { at: self.modeller.cursor3d.at.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix() })
     }
 }

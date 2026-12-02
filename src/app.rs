@@ -164,6 +164,9 @@ pub mod ext {
     #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
     pub use super::pointcloud::PointcloudExt;
     pub use super::site::{GeoExt, GisExt, MapExt, TerrainExt};
+    pub use super::modeller::{ModellerExt, ModellerExt3, BrowserExt, Cursor3dExt, CurtainExt, DimRefsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt};
+    #[cfg(test)]
+    pub use super::modeller::ModellerExt2;
     pub use super::library::{BuildupsExt, CodesExt, ConnectionsExt, DrawingSetsExt, ExplorerTabExt, HouseExt, MaterialsExt, LibraryExt, ObjectsExt, OnlineExt, ProfilesExt, LibraryServicesExt, SolidViewExt, StandardsExt, SystemsExt, ViewTemplatesExt};
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub use super::validator::{ClashWordsExt, ClassifyExt, CloudExt, InformExt, ReportsExt, RoomChecksExt, RuleViewsExt, ShapeChecksExt};

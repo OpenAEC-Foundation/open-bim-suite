@@ -6,6 +6,7 @@
 //! picked grid is drawn in the accent colour and the properties pane shows it; a click on
 //! anything else, Escape, or switching the grid lines off lets it go.
 
+use crate::app::ext::*;
 use crate::app::{prop_row, App, Message};
 use crate::annotations::{Datum, DatumKind};
 use crate::document::SectionView;

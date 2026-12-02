@@ -8,6 +8,7 @@
 //! or below its base) is refused and nothing changes. Removing a level frees the tops that reach
 //! it, each keeping its height.
 
+use crate::app::ext::*;
 use crate::app::{App, Message};
 use crate::theme::Palette;
 use bim_core::element::PlanarForm;
@@ -88,10 +89,11 @@ pub(in crate::app) fn fit_tops(model: &mut bim_core::Model, elevation: &dyn Fn(&
     Ok(changed)
 }
 
-impl App {
+#[easy_ext::ext(TopsExt)]
+pub impl App {
     /// Gives element `id` the top `top` (`None`: a height of its own, the one it has): its shape
     /// follows. When the kernel cannot make it so, nothing changes.
-    pub(in crate::app) fn set_top(&mut self, id: ElementId, top: Option<Top>) -> Result<(), Refusal> {
+    fn set_top(&mut self, id: ElementId, top: Option<Top>) -> Result<(), Refusal> {
         let mut model = self.modeller.model.clone();
         let mut element = model.get(id).cloned().ok_or(Refusal::Missing)?;
         if top.is_some() && !has_top(&element.shape) {
@@ -108,7 +110,7 @@ impl App {
     }
 
     /// A level is gone: the elements that reached it keep their height as their own.
-    pub(in crate::app) fn free_tops_of(&mut self, level: &str) {
+    fn free_tops_of(&mut self, level: &str) {
         let reaching: Vec<bim_core::Element> = self.modeller.model.iter().filter(|e| e.top.as_ref().is_some_and(|t| t.level == level)).cloned().collect();
         for mut e in reaching {
             e.top = None;
@@ -140,16 +142,17 @@ pub enum TopMessage {
     OffsetDone,
 }
 
-impl App {
+#[easy_ext::ext(TopsExt2)]
+pub impl App {
     /// The level above the one at `level` (its path): the next one up, if there is one.
-    pub(in crate::app) fn level_above(&self, level: Option<&str>) -> Option<String> {
+    fn level_above(&self, level: Option<&str>) -> Option<String> {
         let base = self.document.level(level?)?.elevation;
         self.document.levels().iter().find(|l| l.elevation > base + 0.1).map(|l| l.path.clone())
     }
 
     /// The tops element `e` can take, for the properties' list: free, then the levels above its
     /// base. Nothing for an element that has no top to set.
-    pub(in crate::app) fn top_choices(&self, e: &bim_core::Element, l: Language) -> Vec<TopChoice> {
+    fn top_choices(&self, e: &bim_core::Element, l: Language) -> Vec<TopChoice> {
         let Some((base, _)) = base_and_top(&e.shape_in_project(&self.modeller.model.grid)) else { return Vec::new() };
         let free = TopChoice { level: None, name: l.text("Vrij", "Free").to_string() };
         let above = self.document.levels().iter().filter(|level| level.elevation > base + bim_core::LINEAR_TOLERANCE).map(|level| TopChoice { level: Some(level.path.clone()), name: level.name.clone() });
@@ -157,7 +160,7 @@ impl App {
     }
 
     /// A message of the properties' rows of a top, for the element selected.
-    pub(in crate::app) fn top_message(&mut self, message: TopMessage) {
+    fn top_message(&mut self, message: TopMessage) {
         let Some(e) = self.defined().cloned() else { return };
         self.modeller.refusal = None;
         let result = match message {
@@ -186,7 +189,7 @@ impl App {
     /// The rows of an element between levels in the properties: its base level and how far above
     /// it it stands, the level its top reaches (to choose) and the offset above that (to type).
     /// `None` for an element that has no top to set.
-    pub(in crate::app) fn top_rows(&self, e: &bim_core::Element, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn top_rows(&self, e: &bim_core::Element, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
         let choices = self.top_choices(e, l);
         let (base, _) = base_and_top(&e.shape_in_project(&self.modeller.model.grid))?;
         let level = e.level.as_deref().and_then(|path| self.document.level(path));

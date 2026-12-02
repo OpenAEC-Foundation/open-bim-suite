@@ -44,6 +44,7 @@
 //!   the outline reaches. An opening that is not a rectangle with level and plumb sides is told.
 //!   In brickwork an opening's sill and head go to the nearest course.
 
+use crate::app::ext::*;
 use crate::app::edit::{EditEvent, EditOverlay};
 use crate::app::App;
 use bim_core::element::{arc_of, arc_points, bowed, PlanarForm};
@@ -508,9 +509,10 @@ impl Sketch {
     }
 }
 
-impl App {
+#[easy_ext::ext(SketchExt)]
+pub impl App {
     /// Whether `id` is a floor whose outline Tab opens as a sketch.
-    pub(in crate::app) fn sketchable(&self, id: ElementId) -> bool {
+    fn sketchable(&self, id: ElementId) -> bool {
         self.modeller.model.get(id).is_some_and(|e| match &e.shape {
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => true,
             // a floor or a ceiling made as a system is laid in its outline
@@ -521,7 +523,7 @@ impl App {
     }
 
     /// Opens the sketch of floor `element`: its outline and its openings as lines.
-    pub(in crate::app) fn open_sketch(&mut self, element: ElementId) {
+    fn open_sketch(&mut self, element: ElementId) {
         self.drop_grab();
         let Some(shape) = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)) else { return };
         let mut face = None;
@@ -563,7 +565,7 @@ impl App {
 
     /// A tool of the Modeller is chosen (from the ribbon or by its keys): as
     /// [`App::set_model_tool`], and the Slab tool opens the sketch of a new floor.
-    pub(in crate::app) fn start_model_tool(&mut self, tool: Option<(super::ModelTool, &'static str)>) {
+    fn start_model_tool(&mut self, tool: Option<(super::ModelTool, &'static str)>) {
         self.set_model_tool(tool);
         if let Some((super::ModelTool::Slab, name)) = self.modeller.tool {
             self.open_new_sketch(name);
@@ -581,7 +583,7 @@ impl App {
     /// The Stair tool's Sketch: opens an empty sketch for a new stair, with the Line tool on, or
     /// closes the one that is open. The Stair tool stays on beside it: its strip gives the
     /// stair's width, height and steps.
-    pub(in crate::app) fn toggle_stair_sketch(&mut self) {
+    fn toggle_stair_sketch(&mut self) {
         let Some((super::ModelTool::Stair, name)) = self.modeller.tool else { return };
         if self.modeller.sketch.take().is_some() {
             return;
@@ -711,7 +713,7 @@ impl App {
     /// it takes a click there, the point as given and not rounded to the centimetre a cursor is
     /// rounded to. Gives the number of lines the sketch has then; None when no sketch is open or
     /// its tool takes no points.
-    pub(in crate::app) fn sketch_place_at(&mut self, p: DVec2) -> Option<usize> {
+    fn sketch_place_at(&mut self, p: DVec2) -> Option<usize> {
         let sketch = self.modeller.sketch.as_mut()?;
         if !matches!(sketch.tool, SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Path) {
             return None;
@@ -722,7 +724,7 @@ impl App {
     }
 
     /// A click in the viewport while the sketch is open. False when none is.
-    pub(in crate::app) fn sketch_click(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+    fn sketch_click(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         let Some(tool) = self.modeller.sketch.as_ref().map(|s| s.tool) else { return false };
         self.modeller.refusal = None;
         match tool {
@@ -762,7 +764,7 @@ impl App {
 
     /// The cursor rests at (x, y) over the sketch: the line under way runs to it. False when no
     /// sketch is open.
-    pub(in crate::app) fn sketch_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+    fn sketch_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         if self.modeller.sketch.is_none() {
             return false;
         }
@@ -781,7 +783,7 @@ impl App {
 
     /// A key in the sketch: L, R, A and T take a tool (the same key again lets it go), S lets
     /// the tool go.
-    pub(in crate::app) fn sketch_key(&mut self, key: char) {
+    fn sketch_key(&mut self, key: char) {
         let Some(sketch) = self.modeller.sketch.as_mut() else { return };
         let tool = match key.to_ascii_lowercase() {
             'l' => SketchTool::Line,
@@ -813,7 +815,7 @@ impl App {
     }
 
     /// Delete in the sketch: the picked line goes. False when no sketch is open.
-    pub(in crate::app) fn sketch_delete(&mut self) -> bool {
+    fn sketch_delete(&mut self) -> bool {
         let Some(sketch) = self.modeller.sketch.as_mut() else { return false };
         if let Some(index) = sketch.picked.take().filter(|i| *i < sketch.segments.len()) {
             sketch.segments.remove(index);
@@ -824,7 +826,7 @@ impl App {
 
     /// Esc in the sketch: a line under way stops, then the tool goes, then the sketch leaves with
     /// the floor unchanged. False when no sketch is open.
-    pub(in crate::app) fn sketch_escape(&mut self) -> bool {
+    fn sketch_escape(&mut self) -> bool {
         let Some(sketch) = self.modeller.sketch.as_mut() else { return false };
         if sketch.first.is_some() {
             (sketch.first, sketch.second) = (None, None);
@@ -842,7 +844,7 @@ impl App {
     /// Tab in the sketch: its largest loop becomes the floor's outline and every other loop an
     /// opening, if the lines close and the kernel can make the floor; else the sketch stays open
     /// and says why.
-    pub(in crate::app) fn finish_sketch(&mut self) {
+    fn finish_sketch(&mut self) {
         if self.modeller.sketch.as_ref().is_some_and(|s| s.stair) {
             return self.finish_stair_sketch();
         }
@@ -1108,7 +1110,7 @@ impl App {
     /// Something the overlay reports while the sketch is open: with no tool a press takes point
     /// `index` and a drag moves it, with every line's end that lay there; with a drawing tool a
     /// press on a point is a click on it. False when no sketch is open.
-    pub(in crate::app) fn sketch_event(&mut self, event: EditEvent) -> bool {
+    fn sketch_event(&mut self, event: EditEvent) -> bool {
         let Some(sketch) = self.modeller.sketch.as_mut() else { return false };
         match event {
             EditEvent::Press { index, .. } => {
@@ -1140,7 +1142,7 @@ impl App {
     }
 
     /// The sketch over the viewport: its lines, the line under way, and a point at every end.
-    pub(in crate::app) fn sketch_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
+    fn sketch_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
         let sketch = self.modeller.sketch.as_ref()?;
         let up = |p: DVec2| sketch.lift(p).as_vec3();
         let points = sketch.points();
@@ -1163,7 +1165,7 @@ impl App {
 
     /// The sketch's tools as buttons, over the view's top left: the tool that is on shows so, and
     /// Finish and Cancel end the sketch as Tab and Esc do.
-    pub(in crate::app) fn sketch_bar(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
+    fn sketch_bar(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
         use crate::app::Message;
         use iced::widget::{button, container, text, Row};
         let sketch = self.modeller.sketch.as_ref()?;
@@ -1208,7 +1210,7 @@ impl App {
     }
 
     /// The angle typed for the picked line of a roof's outline (degrees, 0 to 85).
-    pub(in crate::app) fn sketch_slope_typed(&mut self, typed: String) {
+    fn sketch_slope_typed(&mut self, typed: String) {
         let Ok(degrees) = typed.trim().replace(',', ".").parse::<f64>() else { return };
         if !(0.0..=85.0).contains(&degrees) || !self.sketching_roof() {
             return;
@@ -1224,7 +1226,7 @@ impl App {
     /// Picks line `index` of the open sketch, as a click on it with the Pick tool does, and with
     /// `slope` gives it that angle (degrees; 0: no slope, a gable) when the sketch is a roof's.
     /// Tells how many lines the sketch has; an error when none is open or it has no such line.
-    pub(crate) fn sketch_pick_line(&mut self, index: usize, slope: Option<f64>) -> Result<usize, String> {
+    fn sketch_pick_line(&mut self, index: usize, slope: Option<f64>) -> Result<usize, String> {
         let sketch = self.modeller.sketch.as_mut().ok_or("no sketch is open")?;
         let lines = sketch.segments.len();
         if index >= lines {
@@ -1246,7 +1248,7 @@ impl App {
 
     /// The Roof tool: the Slab tool making a roof, its sketch open; a roof that would be flat
     /// gets the usual pitch.
-    pub(in crate::app) fn start_roof_tool(&mut self, name: &'static str) {
+    fn start_roof_tool(&mut self, name: &'static str) {
         let mut s = self.modeller.placement.of(super::ModelTool::Slab);
         s.role = bim_core::SlabRole::Roof;
         s.kind = None;
@@ -1261,12 +1263,12 @@ impl App {
     }
 
     /// Cancel: the sketch leaves with the floor unchanged, whatever tool is on.
-    pub(in crate::app) fn cancel_sketch(&mut self) {
+    fn cancel_sketch(&mut self) {
         self.leave_sketch();
     }
 
     /// The banner while the sketch is open: why it could not finish, and what the keys do.
-    pub(in crate::app) fn sketch_hint(&self, l: Language) -> Option<String> {
+    fn sketch_hint(&self, l: Language) -> Option<String> {
         let sketch = self.modeller.sketch.as_ref()?;
         let hint = match sketch.tool {
             SketchTool::Pick => l.text(

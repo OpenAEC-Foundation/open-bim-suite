@@ -17,6 +17,7 @@
 //! [`crate::app::grips`]). A drag of a grip is a move of edit mode that ends when the button comes
 //! up, and the walls joined to it follow.
 
+use crate::app::ext::*;
 use crate::app::{App, Message};
 use crate::selection::Pickable;
 use bim_core::element::PlanarForm;
@@ -166,7 +167,8 @@ const HANDLE_PIXELS: f32 = 9.0;
 /// Moves off every snap are rounded to this (metres).
 const ROUND: f64 = 0.01;
 
-impl App {
+#[easy_ext::ext(EditExt)]
+pub impl App {
     /// The modelled element that edit mode would open: the one selected, alone, with points.
     fn editable(&self) -> Option<ElementId> {
         let [id] = self.selected_modelled()[..] else { return None };
@@ -175,12 +177,12 @@ impl App {
     }
 
     /// Whether Tab means edit mode now: in it, or with one modelled element selected.
-    pub(crate) fn wants_tab(&self) -> bool {
+    fn wants_tab(&self) -> bool {
         self.annotates && (self.modeller.rebar_edit.is_some() || self.selected_rebar_key().is_some() || self.modeller.edit.is_some() || self.modeller.sketch.is_some() || self.editable().is_some())
     }
 
     /// Tab: into edit mode on the selected element, or out of it.
-    pub(in crate::app) fn toggle_edit(&mut self) {
+    fn toggle_edit(&mut self) {
         if self.modeller.rebar_edit.is_some() { return self.rebar_action(crate::app::reinforcement::Action::Finish); }
         if let Some((wall,name)) = self.selected_rebar_key() { return self.rebar_action(crate::app::reinforcement::Action::Edit(wall,name)); }
         // the sketch of a floor: Tab finishes it, and Tab on a floor opens it
@@ -204,13 +206,13 @@ impl App {
     }
 
     /// The edited element and its definition in scene coordinates.
-    pub(in crate::app) fn edited(&self) -> Option<(&Element, Shape)> {
+    fn edited(&self) -> Option<(&Element, Shape)> {
         let e = self.modeller.model.get(self.modeller.edit.as_ref()?.element)?;
         Some((e, e.shape_in_project(&self.modeller.model.grid)))
     }
 
     /// The edited element's points as shown: moved where a move under way has them.
-    pub(in crate::app) fn edit_points_now(&self) -> Option<(Vec<DVec3>, bool)> {
+    fn edit_points_now(&self) -> Option<(Vec<DVec3>, bool)> {
         let edit = self.modeller.edit.as_ref()?;
         let (e, shape) = self.edited()?;
         let (mut points, closed) = edit_points(&shape);
@@ -227,7 +229,7 @@ impl App {
     }
 
     /// Something the edit overlay reports.
-    pub(in crate::app) fn edit_event(&mut self, event: EditEvent) {
+    fn edit_event(&mut self, event: EditEvent) {
         // the sketch of a floor; a floor with grips, or one of them dragged
         if self.rebar_event(event) { return; }
         if self.sketch_event(event) || (self.modeller.edit.is_none() && self.slab_event(event)) {
@@ -264,7 +266,7 @@ impl App {
     }
 
     /// Begins a move held at point `anchor` (a grip's middle past the element's points).
-    pub(in crate::app) fn begin_grab(&mut self, anchor: usize, by_key: bool) {
+    fn begin_grab(&mut self, anchor: usize, by_key: bool) {
         let Some((points, _)) = self.edited().map(|(_, s)| edit_points(&s)) else { return };
         let origin = points.get(anchor).copied().unwrap_or_else(|| points.iter().sum::<DVec3>() / points.len().max(1) as f64);
         if let Some(edit) = self.modeller.edit.as_mut() {
@@ -275,7 +277,7 @@ impl App {
 
     /// A key in edit mode: G grabs the picked points, X, Y and Z hold the move to an axis, A picks
     /// every point.
-    pub(in crate::app) fn edit_key(&mut self, key: char) {
+    fn edit_key(&mut self, key: char) {
         // elements grabbed with G take the axis keys and the digits
         if self.grab_key(key) {
             return;
@@ -319,7 +321,7 @@ impl App {
     }
 
     /// The cursor rests at (x, y) while G's move follows it.
-    pub(in crate::app) fn edit_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+    fn edit_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         let follows = self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()).is_some_and(|g| g.by_key);
         if follows {
             self.grab_to(x, y, width, height);
@@ -328,13 +330,13 @@ impl App {
     }
 
     /// Whether the viewport must report where the cursor rests (G's move follows it).
-    pub(in crate::app) fn edit_follows_cursor(&self) -> bool {
+    fn edit_follows_cursor(&self) -> bool {
         self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()).is_some_and(|g| g.by_key)
     }
 
     /// A click in the viewport in edit mode (not on a point): puts G's move down, else drops the
     /// picked points. Always taken.
-    pub(in crate::app) fn edit_click(&mut self) {
+    fn edit_click(&mut self) {
         let Some(edit) = self.modeller.edit.as_mut() else { return };
         if edit.grab.is_some() {
             self.put_down();
@@ -344,7 +346,7 @@ impl App {
     }
 
     /// Esc in edit mode: drops a move under way, else leaves. False when not in edit mode.
-    pub(in crate::app) fn edit_escape(&mut self) -> bool {
+    fn edit_escape(&mut self) -> bool {
         let Some(edit) = self.modeller.edit.as_mut() else { return false };
         if edit.grab.take().is_none() || edit.grips {
             self.modeller.edit = None;
@@ -406,7 +408,7 @@ impl App {
     }
 
     /// Puts a move down: the element takes the moved points, if the kernel can make it.
-    pub(in crate::app) fn put_down(&mut self) {
+    fn put_down(&mut self) {
         // a drag of a wall's top grip changes its height
         if self.put_height_down() {
             return;
@@ -428,7 +430,7 @@ impl App {
 
     /// Gives the edited element `shape` (scene coordinates), if the kernel can make it; else keeps
     /// it and shows why. Whether it changed.
-    pub(in crate::app) fn change_edited(&mut self, shape: Shape) -> bool {
+    fn change_edited(&mut self, shape: Shape) -> bool {
         let Some(old) = self.edited().map(|(e, _)| e.clone()) else { return false };
         let (id, grid) = (old.id, self.modeller.model.grid);
         let element = old.reshaped(&grid, shape);
@@ -447,7 +449,7 @@ impl App {
     }
 
     /// The edit overlay: the edited element's points and the lines between them.
-    pub(in crate::app) fn edit_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
+    fn edit_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
         if let Some(overlay) = self.rebar_area_overlay(ink,fill) { return Some(overlay); }
         if let Some(overlay) = self.sketch_overlay(ink, fill) {
             return Some(overlay);
@@ -477,7 +479,7 @@ impl App {
     /// Where the handles the viewport shows are (viewport pixels; `None` for one behind the
     /// camera): edit mode's points, a sketch's, or the grips of the selected element. `None` when
     /// it shows none. For the remote control.
-    pub(crate) fn handles_shown(&self) -> Option<Vec<Option<(f32, f32)>>> {
+    fn handles_shown(&self) -> Option<Vec<Option<(f32, f32)>>> {
         let overlay = self.edit_overlay(Color::BLACK, Color::BLACK).or_else(|| self.grip_overlay(Color::BLACK, Color::BLACK))?;
         let size = Size::new(self.viewport_size.0, self.viewport_size.1);
         Some(overlay.points.iter().map(|p| project(&overlay.view_proj, size, *p).map(|s| (s.x, s.y))).collect())
@@ -485,7 +487,7 @@ impl App {
 
     /// The handle at viewport point `from` pressed, dragged to `to` and let go, as the mouse
     /// does; which handle it was, or `None` when none lies within reach of `from`.
-    pub(crate) fn drag_handle(&mut self, from: (f32, f32), to: (f32, f32)) -> Option<usize> {
+    fn drag_handle(&mut self, from: (f32, f32), to: (f32, f32)) -> Option<usize> {
         let overlay = self.edit_overlay(Color::BLACK, Color::BLACK).or_else(|| self.grip_overlay(Color::BLACK, Color::BLACK))?;
         let (width, height) = self.viewport_size;
         let index = overlay.handle_at(Size::new(width, height), Point::new(from.0, from.1))?;
@@ -498,14 +500,14 @@ impl App {
     }
 
     /// Selects modelled element `id` alone.
-    pub(crate) fn select_modelled(&mut self, id: ElementId) {
+    fn select_modelled(&mut self, id: ElementId) {
         if let Some(shown) = self.shown_modelled(id) {
             self.click(Some(Pickable::Element(shown)), false);
         }
     }
 
     /// The element of the scene that modelled element `id` shows as.
-    pub(crate) fn shown_modelled(&self, id: ElementId) -> Option<u64> {
+    fn shown_modelled(&self, id: ElementId) -> Option<u64> {
         let scene = self.model.as_ref()?;
         let entry = if self.models.len() == 1 { 0 } else { self.models.iter().position(|e| Some(e.model.id) == self.modeller.shown).unwrap_or(0) as u32 };
         scene.element_with_key(crate::model::ElementKey { model: entry, source: id.0 })

@@ -7,9 +7,10 @@ use iced::Task;
 use std::path::PathBuf;
 use web_time::Instant;
 
-impl App {
+#[easy_ext::ext(ExchangeExt)]
+pub impl App {
     /// Asks where to write the modelled elements as STEP, and writes them there.
-    pub(crate) fn export_step(&mut self) -> Task<Message> {
+    fn export_step(&mut self) -> Task<Message> {
         if self.modeller.model.is_empty() {
             self.status = Status::Error("Nothing is modelled yet".to_string());
             return Task::none();

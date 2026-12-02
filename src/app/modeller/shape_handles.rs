@@ -10,6 +10,7 @@
 //! - **When it is put down** the kernel makes the element at its new height, with its corners and
 //!   joins; a height it refuses leaves the element as it was and the banner says why.
 
+use crate::app::ext::*;
 use crate::app::edit::{edit_points, Axis, Edit, EditOverlay, Grab};
 use crate::app::App;
 use bim_core::element::PlanarForm;
@@ -53,10 +54,11 @@ fn top_middle(shape: &Shape) -> Option<DVec3> {
     Some(DVec3::new(middle.x, middle.y, base + height))
 }
 
-impl App {
+#[easy_ext::ext(ShapeHandlesExt)]
+pub impl App {
     /// The grip at the top of `shape` (the selected element's definition), where the viewport
     /// shows it apart from the middle grip.
-    pub(in crate::app) fn height_grip(&self, shape: &Shape) -> Option<DVec3> {
+    fn height_grip(&self, shape: &Shape) -> Option<DVec3> {
         let top = top_middle(shape)?;
         let (base, _) = stands(shape)?;
         let (width, height) = (self.viewport_size.0.max(1.0), self.viewport_size.1.max(1.0));
@@ -66,7 +68,7 @@ impl App {
 
     /// A press on the top grip of selected element `element`: a drag of its height begins, along
     /// the vertical.
-    pub(in crate::app) fn begin_height_drag(&mut self, element: ElementId) {
+    fn begin_height_drag(&mut self, element: ElementId) {
         let Some(shape) = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)) else { return };
         let Some(top) = top_middle(&shape) else { return };
         let (from, _) = edit_points(&shape);
@@ -101,7 +103,7 @@ impl App {
 
     /// Puts a drag of the top grip down: the element takes its new height, if the kernel can make
     /// it. False when no such drag was under way.
-    pub(in crate::app) fn put_height_down(&mut self) -> bool {
+    fn put_height_down(&mut self) -> bool {
         let Some(dz) = self.height_drag() else { return false };
         let edited = self.edited().map(|(e, s)| (e.clone(), s));
         self.modeller.edit = None;
@@ -126,7 +128,7 @@ impl App {
 
     /// The grips while the top grip is dragged: the ends and the middle where they are, the top
     /// where the drag has it. `None` when no such drag is under way.
-    pub(in crate::app) fn height_drag_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
+    fn height_drag_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
         let dz = self.height_drag()?;
         let (_, shape) = self.edited()?;
         let (base, _) = stands(&shape)?;

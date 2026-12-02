@@ -16,6 +16,7 @@
 //! first click, then lets the tool go. What is drawn is an extra of the element
 //! (`bim_core::reinforcement::Extra`): its sizes are changed in the properties.
 
+use crate::app::ext::*;
 use crate::app::App;
 use bim_core::element::PlanarForm;
 use bim_core::reinforcement::{Extra, LineForm};
@@ -79,9 +80,10 @@ fn along_axis(start: DVec3, end: DVec3, a: DVec3, d: DVec3) -> Option<f64> {
     (across > 1e-9).then(|| ((b * f - e) / across).clamp(0.0, length))
 }
 
-impl App {
+#[easy_ext::ext(RebarExt)]
+pub impl App {
     /// Switches reinforcement tool `tool` on, or off when it is on; every other tool goes off.
-    pub(in crate::app) fn toggle_rebar_tool(&mut self, tool: RebarTool) {
+    fn toggle_rebar_tool(&mut self, tool: RebarTool) {
         let on = self.modeller.rebar_tool != Some(tool);
         self.select_tool();
         self.modeller.rebar_tool = on.then_some(tool);
@@ -89,7 +91,7 @@ impl App {
     }
 
     /// Esc while a reinforcement tool is on: drop the first click, else switch the tool off.
-    pub(in crate::app) fn escape_rebar_tool(&mut self) {
+    fn escape_rebar_tool(&mut self) {
         self.modeller.refusal = None;
         self.modeller.rebar_at = None;
         if self.modeller.rebar_on.take().is_none() {
@@ -122,7 +124,7 @@ impl App {
     /// A click of a reinforcement tool selected an element. The Reinforcement tool gives it its
     /// usual reinforcement. Another starts its stretch or its line there, on an element it can
     /// draw in (one without reinforcement gets its usual one first).
-    pub(in crate::app) fn rebar_first(&mut self, tool: RebarTool, x: f32, y: f32, width: f32, height: f32) {
+    fn rebar_first(&mut self, tool: RebarTool, x: f32, y: f32, width: f32, height: f32) {
         self.modeller.points.clear();
         self.modeller.rebar_on = None;
         self.modeller.rebar_at = None;
@@ -156,7 +158,7 @@ impl App {
     /// The second click of a reinforcement tool: the stretch or the line ends there, and the
     /// element it started on gets it as an extra, with the tool's usual sizes. One the element
     /// cannot be made with is refused and told. The tool stays on for the next.
-    pub(in crate::app) fn rebar_second(&mut self, x: f32, y: f32, width: f32, height: f32) {
+    fn rebar_second(&mut self, x: f32, y: f32, width: f32, height: f32) {
         let (Some(id), Some(tool), Some(&first)) = (self.modeller.rebar_on.take(), self.modeller.rebar_tool, self.modeller.points.first()) else { return };
         self.modeller.points.clear();
         self.modeller.rebar_at = None;
@@ -187,7 +189,7 @@ impl App {
 
     /// The cursor rests at (x, y) after the first click of a reinforcement tool: the preview
     /// runs to there. False when no stretch or line is under way.
-    pub(in crate::app) fn rebar_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+    fn rebar_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         if self.modeller.rebar_on.is_none() {
             return false;
         }
@@ -199,7 +201,7 @@ impl App {
     /// click to the cursor, the stirrups, bars or hairpins a click there would give, as lines,
     /// and beside the cursor how many and what. An end the kernel refuses (a line of no length,
     /// bars that lie outside the slab) shows the two points only.
-    pub(in crate::app) fn rebar_overlay(&self, ink: iced::Color) -> Option<crate::app::placing::PlacingOverlay> {
+    fn rebar_overlay(&self, ink: iced::Color) -> Option<crate::app::placing::PlacingOverlay> {
         let (id, tool, first, second) = (self.modeller.rebar_on?, self.modeller.rebar_tool?, *self.modeller.points.first()?, self.modeller.rebar_at?);
         let e = self.defined().filter(|e| e.id == id)?;
         let shape = e.shape_in_project(&self.modeller.model.grid);
@@ -262,7 +264,7 @@ impl App {
     /// its bars as dots in a stirrup, and a slab its bars along the cut as lines with those
     /// across as dots. Elements the plane does not go through show none: their bars lie in
     /// their concrete.
-    pub(in crate::app) fn rebar_signs(&self, from: [f64; 2], to: [f64; 2], depth: f64) -> Vec<crate::drawing::Segment> {
+    fn rebar_signs(&self, from: [f64; 2], to: [f64; 2], depth: f64) -> Vec<crate::drawing::Segment> {
         let (from, to) = (DVec2::from(from), DVec2::from(to));
         let run = from.distance(to);
         let Some(way) = (to - from).try_normalize() else { return Vec::new() };

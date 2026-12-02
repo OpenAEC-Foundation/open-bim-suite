@@ -10,6 +10,7 @@
 //!
 //! The level itself is the document's, so undo takes back the elements' move but not the level's.
 
+use crate::app::ext::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::document::{parse_elevation, LevelError};
 use crate::theme::Palette;
@@ -70,14 +71,15 @@ fn lifted(mut shape: Shape, dz: f64) -> Shape {
     shape
 }
 
-impl App {
+#[easy_ext::ext(LevelsExt)]
+pub impl App {
     /// Whether the levels can be edited: the Modeller is shown and a project is modelled.
     fn levels_editable(&self) -> bool {
         self.modeller.in_modeller && self.modeller.shown.is_some()
     }
 
     /// A message of a level's form.
-    pub(in crate::app) fn level_edit_message(&mut self, message: LevelEditMessage) {
+    fn level_edit_message(&mut self, message: LevelEditMessage) {
         match message {
             LevelEditMessage::Open(path) => {
                 self.modeller.level_edit = self.document.level(&path).map(|l| LevelEdit { level: l.path.clone(), name: l.name.clone(), elevation: format!("{:.3}", l.elevation), error: None });
@@ -116,7 +118,7 @@ impl App {
 
     /// Renames the level at `path` and puts it at `elevation`; the modelled elements of the level
     /// move with it. When one of them cannot be made there, nothing changes.
-    pub(in crate::app) fn set_level(&mut self, path: &str, name: &str, elevation: f64) -> Result<(), LevelEditError> {
+    fn set_level(&mut self, path: &str, name: &str, elevation: f64) -> Result<(), LevelEditError> {
         let Some(before) = self.document.level(path).map(|l| l.elevation) else { return Ok(()) };
         // tried on a copy of the model first, so a refusal leaves everything as it was
         let grid = self.modeller.model.grid;
@@ -143,14 +145,14 @@ impl App {
     }
 
     /// A level was added to the document: in the Modeller it gets a floor plan of its own.
-    pub(in crate::app) fn level_added(&mut self, path: &str) {
+    fn level_added(&mut self, path: &str) {
         if self.levels_editable() && !self.document.plans().iter().any(|p| p.level == path) {
             let _ = self.document.add_plan(path);
         }
     }
 
     /// The Edit button of a level's row in the Levels tab; none outside the Modeller.
-    pub(in crate::app) fn level_edit_button(&self, path: &str, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
+    fn level_edit_button(&self, path: &str, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         self.levels_editable().then(|| {
             button(text(l.text("Bewerken", "Edit")).size(10).color(p.text_secondary))
                 .padding([2, 6])
@@ -161,7 +163,7 @@ impl App {
     }
 
     /// The form of the level at `path` when it is the one being edited.
-    pub(in crate::app) fn level_edit_form(&self, path: &str, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn level_edit_form(&self, path: &str, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
         let form = self.modeller.level_edit.as_ref().filter(|f| f.level == path && self.levels_editable())?;
         let send = |m: LevelEditMessage| Message::LevelEdit(m);
         let label = |s: &'static str| text(s).size(11).color(p.text_secondary);

@@ -11,6 +11,7 @@
 //! The kernel then cuts their corners again. If it refuses any of them, nothing moves and the
 //! banner says why.
 
+use crate::app::ext::*;
 use crate::app::edit::{edit_points, with_points, Edit, EditOverlay};
 use crate::app::App;
 use bim_core::element::PlanarForm;
@@ -42,9 +43,10 @@ pub(in crate::app) fn crossing(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> Option
     Some(a + r * ((c - a).perp_dot(s) / denom))
 }
 
-impl App {
+#[easy_ext::ext(GripsExt)]
+pub impl App {
     /// The selected element with grips: one alone, outside edit mode and with no tool on.
-    pub(in crate::app) fn gripped(&self) -> Option<ElementId> {
+    fn gripped(&self) -> Option<ElementId> {
         if self.modeller.edit.is_some() || self.modeller.sketch.is_some() || self.modeller.tool.is_some() || self.measure.tool.is_some() || self.plane_picking {
             return None;
         }
@@ -54,7 +56,7 @@ impl App {
 
     /// The grips of the selected element over the viewport: its ends, then its middle. A wall of
     /// an opened file that the Modeller can take over has them too (see `take_over`).
-    pub(in crate::app) fn grip_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
+    fn grip_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
         if self.copying() || !self.annotates { return None; }
         // a floor has grips of its own: its edges, its top and its underside
         if let Some(overlay) = self.slab_overlay(ink, fill) {
@@ -84,7 +86,7 @@ impl App {
 
     /// A press on grip `index` of the selected element: an end, or (past them) the middle, which
     /// moves both.
-    pub(in crate::app) fn grip_press(&mut self, mut index: usize) {
+    fn grip_press(&mut self, mut index: usize) {
         if self.gripped().is_none() {
             // a wall of an opened file: taken over first, then dragged as a modelled wall
             let Some(source) = self.source_gripped() else { return };
@@ -107,7 +109,7 @@ impl App {
 
     /// Puts a grip's move down, the element's points now at `points`: it and the walls joined to
     /// it take their new places, if the kernel can make every one; else nothing moves.
-    pub(in crate::app) fn put_grip_down(&mut self, points: Vec<DVec3>, moved: bool) {
+    fn put_grip_down(&mut self, points: Vec<DVec3>, moved: bool) {
         let edited = self.edited().map(|(e, s)| (e.id, s));
         self.modeller.edit = None;
         let Some((id, shape)) = edited.filter(|_| moved) else { return };

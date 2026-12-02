@@ -12,6 +12,7 @@
 //!   nothing and the banner says why.
 //! - They show with the Select tool, outside edit mode and sketches, while nothing is dragged.
 
+use crate::app::ext::*;
 use crate::app::edit::{edit_points, Edit};
 use crate::app::{App, Message};
 use crate::theme::Palette;
@@ -60,7 +61,8 @@ fn axis(shape: &Shape) -> Option<(DVec2, DVec2, f64)> {
     }
 }
 
-impl App {
+#[easy_ext::ext(TempDimsExt)]
+pub impl App {
     /// The wall whose temporary dimensions show: the one element with grips, when nothing of it
     /// is being dragged.
     fn temp_dimmed(&self) -> Option<ElementId> {
@@ -72,7 +74,7 @@ impl App {
 
     /// The temporary dimensions of the selected wall: to the nearest parallel line on its left,
     /// then on its right, where there is one.
-    pub(crate) fn temp_dims(&self) -> Vec<TempDim> {
+    fn temp_dims(&self) -> Vec<TempDim> {
         let Some(id) = self.temp_dimmed() else { return Vec::new() };
         let grid = self.modeller.model.grid;
         let Some((a, b, base)) = self.modeller.model.get(id).and_then(|e| axis(&e.shape_in_project(&grid))) else { return Vec::new() };
@@ -106,7 +108,7 @@ impl App {
     /// Gives temporary dimension `index` the value `distance` (metres): the selected wall moves
     /// square to itself until it stands that far from the line measured to. False when there is
     /// no such dimension or the value is below zero.
-    pub(in crate::app) fn set_temp_dim(&mut self, index: usize, distance: f64) -> bool {
+    fn set_temp_dim(&mut self, index: usize, distance: f64) -> bool {
         let (Some(element), Some(dim)) = (self.temp_dimmed(), self.temp_dims().get(index).copied()) else { return false };
         if distance < 0.0 {
             return false;
@@ -122,7 +124,7 @@ impl App {
     }
 
     /// A temporary dimension's field was typed in, or Enter pressed there.
-    pub(in crate::app) fn temp_dim_message(&mut self, message: TempDimMessage) {
+    fn temp_dim_message(&mut self, message: TempDimMessage) {
         match message {
             TempDimMessage::Typed(index, text) => self.modeller.temp_dim = Some((index, text)),
             TempDimMessage::Apply(index) => {
@@ -135,12 +137,12 @@ impl App {
     }
 
     /// Esc while a value is typed: what was typed goes. False when nothing was.
-    pub(in crate::app) fn temp_dim_escape(&mut self) -> bool {
+    fn temp_dim_escape(&mut self) -> bool {
         self.modeller.temp_dim.take().is_some()
     }
 
     /// The lines of the temporary dimensions over the viewport.
-    pub(in crate::app) fn temp_dim_marks(&self, ink: Color) -> Option<TempDimMarks> {
+    fn temp_dim_marks(&self, ink: Color) -> Option<TempDimMarks> {
         if !self.annotates { return None; }
         let dims = self.temp_dims();
         (!dims.is_empty()).then(|| TempDimMarks { lines: dims.iter().map(|d| [d.from.as_vec3(), d.to.as_vec3()]).collect(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink })
@@ -148,7 +150,7 @@ impl App {
 
     /// The fields of the temporary dimensions, each at the middle of its line: the distance, to
     /// type another over.
-    pub(in crate::app) fn temp_dim_fields(&self, _p: Palette) -> Option<Element<'_, Message>> {
+    fn temp_dim_fields(&self, _p: Palette) -> Option<Element<'_, Message>> {
         if !self.annotates { return None; }
         let dims = self.temp_dims();
         if dims.is_empty() {

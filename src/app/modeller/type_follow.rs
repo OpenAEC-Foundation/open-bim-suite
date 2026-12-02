@@ -16,6 +16,7 @@
 //! a file whose elements were made before their type changed: the pane then says how many
 //! elements are not as the type is now, with a button that makes them so.
 
+use crate::app::ext::*;
 use crate::app::App;
 use crate::theme::Palette;
 use bim_core::{BuildUpDef, Element, ElementId, LinearDef, Model, ProfileDef, Refusal, Shape};
@@ -199,29 +200,30 @@ pub(in crate::app) fn use_note<'a, M: Clone + 'a>(p: Palette, l: Language, used:
     lines.into()
 }
 
-impl App {
+#[easy_ext::ext(TypeFollowExt)]
+pub impl App {
     /// The elements of the modelled project made of type `of`, and those of them that are not
     /// as the type is now.
-    pub(in crate::app) fn type_use(&self, of: TypeRef) -> Use {
+    fn type_use(&self, of: TypeRef) -> Use {
         users(&self.modeller.model, &self.library, of)
     }
 
     /// The elements of the modelled project made of type `of` are made as the type is now.
-    pub(in crate::app) fn follow_type(&mut self, of: TypeRef) -> Followed {
+    fn follow_type(&mut self, of: TypeRef) -> Followed {
         let done = follow(&mut self.modeller.model, &self.library, of);
         self.followed(done)
     }
 
     /// The columns and beams of the modelled project follow their linear types, by the ties
     /// read `before` the types changed.
-    pub(in crate::app) fn follow_linear(&mut self, before: &[LinearLink]) -> Followed {
+    fn follow_linear(&mut self, before: &[LinearLink]) -> Followed {
         let done = relink(&mut self.modeller.model, before, &self.library);
         self.followed(done)
     }
 
     /// The walls and slabs of the modelled project made of a build-up with a layer of material
     /// `key` follow it: a material hatched as air is a cavity in them.
-    pub(in crate::app) fn follow_material(&mut self, key: &str) -> Followed {
+    fn follow_material(&mut self, key: &str) -> Followed {
         let ids: Vec<String> = self.library.buildups.iter().filter(|b| b.layers.iter().any(|layer| layer.material == key)).map(|b| b.id.clone()).collect();
         let mut all = Followed::default();
         for id in ids {

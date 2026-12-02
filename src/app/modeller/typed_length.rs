@@ -4,22 +4,24 @@
 //! what was typed. Beside the cursor the length and the angle of what is being drawn show, or
 //! what is typed.
 
+use crate::app::ext::*;
 use crate::app::App;
 use glam::DVec3;
 
 /// The characters a length is typed with.
 const DIGITS: &str = "0123456789.,";
 
-impl App {
+#[easy_ext::ext(TypedLengthExt)]
+pub impl App {
     /// A tool has its first point and waits for the next: a length can be typed.
-    pub(crate) fn tool_drawing(&self) -> bool {
+    fn tool_drawing(&self) -> bool {
         let tool = self.modeller.grid_tool || self.modeller.tool.is_some_and(|(t, _)| !t.opens() && t.clicks() > 1);
         tool && !self.modeller.points.is_empty()
     }
 
     /// A character typed while a tool draws. False when it is none of a length's, or no tool
     /// draws.
-    pub(crate) fn tool_digit(&mut self, c: char) -> bool {
+    fn tool_digit(&mut self, c: char) -> bool {
         if !self.tool_drawing() || !DIGITS.contains(c) {
             return false;
         }
@@ -28,7 +30,7 @@ impl App {
     }
 
     /// Backspace: the last character typed goes. False when nothing is typed.
-    pub(in crate::app) fn tool_backspace(&mut self) -> bool {
+    fn tool_backspace(&mut self) -> bool {
         self.modeller.length_typed.pop().is_some()
     }
 
@@ -39,7 +41,7 @@ impl App {
 
     /// Enter: the end goes the typed length from the first point, the way the cursor points
     /// (along x when the cursor is on the first point). False when nothing is typed.
-    pub(in crate::app) fn tool_enter(&mut self) -> bool {
+    fn tool_enter(&mut self) -> bool {
         if self.modeller.length_typed.is_empty() || !self.tool_drawing() {
             return false;
         }
@@ -66,7 +68,7 @@ impl App {
 
     /// What shows beside the cursor while a tool draws: what is typed, else how long and at what
     /// angle the element under way is.
-    pub(in crate::app) fn tool_readout(&self) -> Option<String> {
+    fn tool_readout(&self) -> Option<String> {
         if !self.tool_drawing() {
             return None;
         }
@@ -81,6 +83,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ext::*;
     use super::super::tests::{click, modelling};
     use super::super::ModelTool;
     use crate::app::Message;

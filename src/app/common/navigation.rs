@@ -434,6 +434,7 @@ impl<M> canvas::Program<M> for Crosshair {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ext::*;
     use super::*;
     use crate::app::{MenuItem, Message};
     use crate::model::{Layer, Model};

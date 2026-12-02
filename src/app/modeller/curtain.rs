@@ -14,6 +14,7 @@
 //! Each change is one step to take back; what the kernel refuses (a line closer to the next than
 //! a member is wide) is told and leaves the wall as it was.
 
+use crate::app::ext::*;
 use crate::app::App;
 use bim_core::{BayPanel, ElementId, OwnGrid, Shape, SystemDef};
 use glam::{DVec3, Vec3};
@@ -88,9 +89,10 @@ fn insert(lines: &mut Vec<f64>, at: f64) -> usize {
     k
 }
 
-impl App {
+#[easy_ext::ext(CurtainExt)]
+pub impl App {
     /// Switches a tool on the grid of curtain walls on, or off when it is on.
-    pub(in crate::app) fn toggle_curtain_tool(&mut self, tool: CurtainTool) {
+    fn toggle_curtain_tool(&mut self, tool: CurtainTool) {
         let on = self.modeller.curtain == Some(tool);
         self.select_tool();
         self.modeller.curtain = (!on).then_some(tool);
@@ -98,7 +100,7 @@ impl App {
     }
 
     /// The banner while a curtain tool is on.
-    pub(in crate::app) fn curtain_hint(&self, l: Language) -> Option<String> {
+    fn curtain_hint(&self, l: Language) -> Option<String> {
         let tool = self.modeller.curtain?;
         Some(match self.modeller.refusal {
             Some(refusal) => format!("{} · {}", l.translate(refusal.reason()), tool.hint(l)),
@@ -147,7 +149,7 @@ impl App {
     }
 
     /// A click while a curtain tool is on. `take`: Shift is held.
-    pub(in crate::app) fn curtain_click(&mut self, x: f32, y: f32, width: f32, height: f32, take: bool) {
+    fn curtain_click(&mut self, x: f32, y: f32, width: f32, height: f32, take: bool) {
         let Some(tool) = self.modeller.curtain else { return };
         self.modeller.refusal = None;
         let Some((id, u, v)) = self.curtain_under(x, y, width, height) else { return };
@@ -212,7 +214,7 @@ impl App {
     /// A drag in the viewport from `from` to `to` (pixels) while the Grid line tool is on, the
     /// button let go (`done`): the line of a curtain wall the drag began on goes to where it
     /// ended, on that wall. False when the tool is off.
-    pub(in crate::app) fn curtain_drag(&mut self, from: (f32, f32), to: (f32, f32), width: f32, height: f32, done: bool) -> bool {
+    fn curtain_drag(&mut self, from: (f32, f32), to: (f32, f32), width: f32, height: f32, done: bool) -> bool {
         if self.modeller.curtain != Some(CurtainTool::Line) {
             return false;
         }
@@ -246,7 +248,7 @@ impl App {
     }
 
     /// Removes grid line `index` of the selected curtain wall: an upright one, or a level one.
-    pub(in crate::app) fn remove_grid_line(&mut self, upright: bool, index: usize) {
+    fn remove_grid_line(&mut self, upright: bool, index: usize) {
         let Some(e) = self.defined().cloned() else { return };
         let mut shape = e.shape_in_project(&self.modeller.model.grid);
         let Shape::System(s) = &mut shape else { return };
@@ -269,7 +271,7 @@ impl App {
 
     /// The selected curtain wall gets the equal grid of its spacing back: its own lines and
     /// panels go.
-    pub(in crate::app) fn equal_grid(&mut self) {
+    fn equal_grid(&mut self) {
         let Some(e) = self.defined().cloned() else { return };
         let mut shape = e.shape_in_project(&self.modeller.model.grid);
         let Shape::System(s) = &mut shape else { return };

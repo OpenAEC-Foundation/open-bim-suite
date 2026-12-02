@@ -8,6 +8,7 @@
 //!
 //! Nothing is fetched until it is asked for, and only from the place set.
 
+use crate::app::ext::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::lod::Lod;

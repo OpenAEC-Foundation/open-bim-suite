@@ -13,6 +13,7 @@
 //! - Openings count for nothing: a doorway does not open a room, and a door or window standing
 //!   between the ends of two walls closes the gap between them. A room open on one side is none.
 
+use crate::app::ext::*;
 use crate::app::App;
 use bim_core::element::PlanarForm;
 use bim_core::{PlanarDef, Shape};
@@ -334,10 +335,11 @@ pub fn regions(bounds: &[Bound]) -> Vec<Vec<DVec2>> {
         .collect()
 }
 
-impl App {
+#[easy_ext::ext(SpacesExt)]
+pub impl App {
     /// The spaces the modelled walls close in, level by level, each level's numbered from the
     /// south-west.
-    pub(crate) fn spaces(&self) -> Vec<Space> {
+    fn spaces(&self) -> Vec<Space> {
         let grid = self.modeller.model.grid;
         // the walls of each level (those on none together), with the height they stand at
         let mut by_level: Vec<(Option<String>, f64, Vec<Bound>)> = Vec::new();
@@ -390,7 +392,7 @@ impl App {
     }
 
     /// The one space selected: its place in the list.
-    pub(in crate::app) fn selected_space(&self) -> Option<usize> {
+    fn selected_space(&self) -> Option<usize> {
         let (model, shown) = (self.model.as_ref()?, self.modeller.shown?);
         let entry = self.models.iter().position(|e| e.model.id == shown)?;
         let entry = if self.models.len() == 1 { 0 } else { entry as u32 };
@@ -400,7 +402,7 @@ impl App {
     }
 
     /// Selects space `k` alone.
-    pub(in crate::app) fn select_space(&mut self, k: usize) {
+    fn select_space(&mut self, k: usize) {
         let Some(scene) = self.model.clone() else { return };
         let entry = if self.models.len() == 1 { 0 } else { self.models.iter().position(|e| Some(e.model.id) == self.modeller.shown).unwrap_or(0) as u32 };
         let key = crate::model::ElementKey { model: entry, source: SPACE_IDS + k as u64 };
@@ -410,7 +412,7 @@ impl App {
     }
 
     /// Gives space `k` a name of its own; an empty one gives it its number back.
-    pub(in crate::app) fn name_space(&mut self, k: usize, name: &str) {
+    fn name_space(&mut self, k: usize, name: &str) {
         let Some(space) = self.spaces().into_iter().nth(k) else { return };
         let name = name.trim();
         let rooms = &mut self.modeller.rooms;
@@ -422,7 +424,7 @@ impl App {
     }
 
     /// The Definition section for the one space selected: its name, typed in.
-    pub(in crate::app) fn space_properties(&self, p: crate::theme::Palette, l: openaec_ui::Language) -> Option<iced::Element<'_, crate::app::Message>> {
+    fn space_properties(&self, p: crate::theme::Palette, l: openaec_ui::Language) -> Option<iced::Element<'_, crate::app::Message>> {
         if !self.annotates { return None; }
         use iced::widget::{row, text, text_input};
         let k = self.selected_space()?;
@@ -443,7 +445,7 @@ impl App {
     }
 
     /// The name typed for the space selected: in use at once.
-    pub(in crate::app) fn type_space_name(&mut self, typed: String) {
+    fn type_space_name(&mut self, typed: String) {
         let Some(k) = self.selected_space() else { return };
         self.name_space(k, &typed);
         // the model shown was made again: the space is selected in it as it was
@@ -455,7 +457,7 @@ impl App {
     /// area of each space of its level, and the swing of each door standing on it; a structural
     /// plan the labels of its beams and columns and the numbers of its piles instead (see
     /// `structure`). Called after every change of the model and when a plan is made.
-    pub(in crate::app) fn tag_plans(&mut self) {
+    fn tag_plans(&mut self) {
         use crate::document::{Align, Note, NOTE_HEIGHT};
         let spaces = self.spaces();
         let grid = self.modeller.model.grid;
@@ -556,7 +558,7 @@ impl App {
 
     /// The labels of the spaces over the viewport: each in the middle of its space. Not over a
     /// floor plan's tab, which says them itself, nor over a section or an elevation.
-    pub(in crate::app) fn space_labels(&self, ink: Color) -> Option<SpaceLabels> {
+    fn space_labels(&self, ink: Color) -> Option<SpaceLabels> {
         if !self.modeller.in_modeller || self.modeller.shown.is_none() || self.modeller.sketch.is_some() || self.shown_view().is_some() {
             return None;
         }

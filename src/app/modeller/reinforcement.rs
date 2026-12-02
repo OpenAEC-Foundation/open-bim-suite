@@ -1,3 +1,4 @@
+use crate::app::ext::*;
 use crate::app::{
     edit::{EditEvent, EditOverlay},
     App, Message,
@@ -182,8 +183,9 @@ fn area(model: &bim_core::Model, wall: ElementId, name: &str) -> Option<Area> {
         .or_else(|| legacy_area(model, wall, name))
 }
 
-impl App {
-    pub(in crate::app) fn selected_rebar_key(&self) -> Option<(ElementId, String)> {
+#[easy_ext::ext(ReinforcementExt)]
+pub impl App {
+    fn selected_rebar_key(&self) -> Option<(ElementId, String)> {
         if !self.modeller.in_modeller || !self.annotates {
             return None;
         }
@@ -244,7 +246,7 @@ impl App {
         self.sel.clear();
         self.sel.extend(picks);
     }
-    pub(in crate::app) fn expand_rebar_pick(&mut self) {
+    fn expand_rebar_pick(&mut self) {
         if let Some((wall, name)) = self.selected_rebar_key() {
             if let Some(a) = area(&self.modeller.model, wall, &name) {
                 self.select_members(&a.members);
@@ -252,7 +254,7 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn rebar_action(&mut self, action: Action) {
+    fn rebar_action(&mut self, action: Action) {
         if !self.modeller.in_modeller || !self.annotates {
             return;
         }
@@ -388,7 +390,7 @@ impl App {
                 .clamp(DVec2::ZERO, DVec2::new(f.length, f.height))
         })
     }
-    pub(in crate::app) fn rebar_area_hover(&mut self, x: f32, y: f32, w: f32, h: f32) -> bool {
+    fn rebar_area_hover(&mut self, x: f32, y: f32, w: f32, h: f32) -> bool {
         if self.modeller.rebar_edit.is_none() {
             return false;
         }
@@ -398,7 +400,7 @@ impl App {
         }
         true
     }
-    pub(in crate::app) fn rebar_point_click(&mut self, x: f32, y: f32, w: f32, h: f32) -> bool {
+    fn rebar_point_click(&mut self, x: f32, y: f32, w: f32, h: f32) -> bool {
         if self.modeller.rebar_edit.is_none() {
             return false;
         }
@@ -415,7 +417,7 @@ impl App {
         }
         true
     }
-    pub(in crate::app) fn rebar_event(&mut self, event: EditEvent) -> bool {
+    fn rebar_event(&mut self, event: EditEvent) -> bool {
         if self.modeller.rebar_edit.is_none() {
             return false;
         }
@@ -448,7 +450,7 @@ impl App {
         }
         true
     }
-    pub(in crate::app) fn rebar_area_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
+    fn rebar_area_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
         let e = self.modeller.rebar_edit.as_ref()?;
         let f = frame(&self.modeller.model, e.wall)?;
         let depth = match &e.area.layout {
@@ -581,7 +583,7 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn rebar_bar(&self, l: Language) -> Option<iced::Element<'_, Message>> {
+    fn rebar_bar(&self, l: Language) -> Option<iced::Element<'_, Message>> {
         if !self.modeller.in_modeller || !self.annotates {
             return None;
         }

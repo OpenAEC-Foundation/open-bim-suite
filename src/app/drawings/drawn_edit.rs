@@ -2,6 +2,7 @@
 //! shape loose lines again, and Offset leaves a copy of it a typed distance to the side clicked
 //! (`docs/superpowers/specs/2026-11-18-modeller-draw-tab-design.md`).
 
+use crate::app::ext::*;
 use crate::app::marks::MarkPick;
 use crate::app::App;
 use openaec_ui::Language;

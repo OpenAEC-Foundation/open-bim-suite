@@ -4,6 +4,7 @@
 //! a mirrored copy. The clicks snap as a tool's do, the joins follow, and the whole is one step
 //! to take back. Joins themselves are not transformed: they are found again where members meet.
 
+use crate::app::ext::*;
 use crate::app::App;
 use crate::selection::Pickable;
 use bim_core::element::{Opening, PlanarForm};
@@ -255,10 +256,11 @@ pub fn transformed(shape: &Shape, map: &Map) -> Option<Shape> {
     Some(shape)
 }
 
-impl App {
+#[easy_ext::ext(TransformExt)]
+pub impl App {
     /// Starts a move, copy, turn or mirror of the selected modelled elements, or stops the one
     /// under way when it is chosen again. Nothing selected: nothing to do.
-    pub(in crate::app) fn begin_transform(&mut self, kind: TransformKind) {
+    fn begin_transform(&mut self, kind: TransformKind) {
         if self.modeller.transform.as_ref().is_some_and(|t| t.kind == kind) {
             self.modeller.transform = None;
             return;
@@ -297,7 +299,7 @@ impl App {
     /// The line or shape picked on the floor plan shown, to move, copy, turn or mirror: the plan
     /// and the run of its lines. A section's drawing stands upright, where these clicks on the
     /// work plane say nothing.
-    pub(crate) fn drawn_picked(&self) -> Option<(std::sync::Arc<str>, std::ops::Range<usize>)> {
+    fn drawn_picked(&self) -> Option<(std::sync::Arc<str>, std::ops::Range<usize>)> {
         let view = self.shown_view().filter(|v| self.document.plan(v).is_some())?;
         match self.mark_pick? {
             crate::app::marks::MarkPick::Line(k) if k < self.document.view_lines(view).len() => Some((std::sync::Arc::from(view), self.document.shape_of(view, k).0)),
@@ -306,7 +308,7 @@ impl App {
     }
 
     /// Esc: the points clicked go, else the transform itself. False when none was under way.
-    pub(in crate::app) fn escape_transform(&mut self) -> bool {
+    fn escape_transform(&mut self) -> bool {
         match self.modeller.transform.as_mut() {
             Some(t) if !t.points.is_empty() => t.points.clear(),
             Some(_) => self.modeller.transform = None,
@@ -318,7 +320,7 @@ impl App {
 
     /// A click while a transform is under way: its next point, snapped as a tool's; with the
     /// last one the elements go where the points say.
-    pub(in crate::app) fn transform_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
+    fn transform_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
         let (z, ..) = self.work_plane();
         let Some(p) = self.plane_point(x, y, width, height, z) else { return };
         let p = self.snapped(p, x, y, width, height);
@@ -347,7 +349,7 @@ impl App {
 
     /// What transform `done` took goes through `map`: its elements, then its grid lines, which
     /// stay picked (the copies, when it copies).
-    pub(in crate::app) fn transform_picked(&mut self, done: &Transform, map: &Map) {
+    fn transform_picked(&mut self, done: &Transform, map: &Map) {
         if !done.elements.is_empty() {
             self.transform_elements(&done.elements, map, done.kind.copies());
         }
@@ -421,7 +423,7 @@ impl App {
     /// Puts `elements` through `map`: each takes its new place, or (`copy`) a new element is
     /// made there under the next number of its name. When the kernel refuses one, none changes
     /// and the banner says why. The joins follow, and what was moved or made is selected.
-    pub(in crate::app) fn transform_elements(&mut self, elements: &[ElementId], map: &Map, copy: bool) -> Vec<ElementId> {
+    fn transform_elements(&mut self, elements: &[ElementId], map: &Map, copy: bool) -> Vec<ElementId> {
         let before = self.modeller.model.clone();
         let grid = self.modeller.model.grid;
         let mut done = Vec::new();

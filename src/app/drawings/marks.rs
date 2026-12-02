@@ -5,6 +5,7 @@
 //! Delete removes what is picked. They belong to the view, so every sheet it is placed on shows
 //! them too.
 
+use crate::app::ext::*;
 use crate::app::{App, Message};
 use crate::document::{Align, Dimension, DimensionStyle, DimensionUnit, Note, Tick};
 use crate::drawing::Cut;

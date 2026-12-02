@@ -10,6 +10,7 @@
 //! The pile schedule is a schedule of the project beside those a file brings: per pile its level,
 //! number, place, profile, strength class, cut-off level, tip and length. It follows the model.
 
+use crate::app::ext::*;
 use crate::document::{Align, Note, NOTE_HEIGHT};
 use bim_core::{ElementId, LinearDef, Model, Shape};
 use glam::DVec2;
@@ -203,12 +204,13 @@ pub const PLANK_WORDS: [&str; 8] = ["Precast schedule", "Level", "Mark", "Type",
 /// What the pile schedule and its columns are called when the interface has not said.
 pub const PILE_WORDS: [&str; 10] = ["Pile schedule", "Level", "No.", "X (mm)", "Y (mm)", "Pile", "Grade", "Cut-off level", "Pile tip", "Length (mm)"];
 
-impl crate::app::App {
-    pub(in crate::app) fn new_pile_schedule_view(&mut self, level: &str, name: &str) {
+#[easy_ext::ext(StructureExt)]
+pub impl crate::app::App {
+    fn new_pile_schedule_view(&mut self, level: &str, name: &str) {
         if let Some(path) = self.add_pile_legend(level, name) { self.open_plan(&path); }
     }
 
-    pub(in crate::app) fn add_pile_legend(&mut self, level: &str, name: &str) -> Option<String> {
+    fn add_pile_legend(&mut self, level: &str, name: &str) -> Option<String> {
         let path = self.document.add_plan_of(level, crate::document::PlanKind::Structural, name)?;
         self.document.set_view_drawing(&path, Some("pile-schedule".into()));
         let layers = self.model.iter().flat_map(|model| model.layers.iter().map(|l| (l.name.clone(), false))).collect();
@@ -218,7 +220,7 @@ impl crate::app::App {
     }
 
     /// Issue numbers before rebuilding the native scene so the saved definitions contain them.
-    pub(in crate::app) fn issue_pile_numbers(&mut self) {
+    fn issue_pile_numbers(&mut self) {
         let model = &mut self.modeller.model;
         let highest_member = model.iter().filter_map(|e| e.pile_number).max().unwrap_or(0);
         let levels: Vec<_> = self.document.levels().iter().map(|l| (l.path.clone(), l.elevation)).collect();
@@ -253,7 +255,7 @@ impl crate::app::App {
         self.document.pile_high_water = high;
     }
 
-    pub(in crate::app) fn designate_members(&mut self, reinforcement: bool) {
+    fn designate_members(&mut self, reinforcement: bool) {
         let ids = self.selected_modelled();
         let model = &mut self.modeller.model;
         for id in ids {
@@ -269,7 +271,7 @@ impl crate::app::App {
     /// The pile schedule, made again from the model: a row per pile of every level, a click on
     /// which selects the pile. It comes when the first pile is drawn and stays, empty, when the
     /// last one goes, so the schedules keep their places.
-    pub(in crate::app) fn list_piles(&mut self) {
+    fn list_piles(&mut self) {
         let words = if self.modeller.pile_words[0].is_empty() { PILE_WORDS } else { self.modeller.pile_words };
         let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
         // a row selects its pile where the modelled project is shown alone
@@ -303,11 +305,12 @@ impl crate::app::App {
     }
 }
 
-impl crate::app::App {
+#[easy_ext::ext(StructureExt2)]
+pub impl crate::app::App {
     /// The precast schedule, made again from the model: a row per mark of the planks of every
     /// level's floors, with how many there are of it. A click on a row selects the floors they
     /// lie in. It comes with the first precast floor and stays, empty, when the last one goes.
-    pub(in crate::app) fn list_planks(&mut self) {
+    fn list_planks(&mut self) {
         let words = if self.modeller.plank_words[0].is_empty() { PLANK_WORDS } else { self.modeller.plank_words };
         let alone = self.models.len() <= 1;
         let mut rows = Vec::new();
@@ -337,7 +340,7 @@ impl crate::app::App {
     }
 
     /// The mark of the first row `id` has in the bar schedule: its rows are marked on from it.
-    pub(in crate::app) fn first_mark(&self, id: bim_core::ElementId) -> usize {
+    fn first_mark(&self, id: bim_core::ElementId) -> usize {
         let model = &self.modeller.model;
         1 + model.iter().take_while(|e| e.id != id).filter_map(|e| crate::app::element_props::bars_of(model, e)?.ok()).map(|rows| rows.len()).sum::<usize>()
     }
@@ -348,7 +351,7 @@ impl crate::app::App {
     /// (straight, or a stirrup with its two sizes) and what they weigh. A click on a row
     /// selects its element. It comes with the first reinforced element and stays, empty, when
     /// the last one loses its reinforcement.
-    pub(in crate::app) fn list_bars(&mut self) {
+    fn list_bars(&mut self) {
         use bim_core::reinforcement::BarKind;
         let words = if self.modeller.bar_words[0].is_empty() { BAR_WORDS } else { self.modeller.bar_words };
         let alone = self.models.len() <= 1;

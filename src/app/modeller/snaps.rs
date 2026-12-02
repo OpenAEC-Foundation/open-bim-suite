@@ -117,10 +117,11 @@ pub fn squared(from: DVec2, p: DVec2) -> DVec2 {
     }
 }
 
-impl App {
+#[easy_ext::ext(SnapsExt)]
+pub impl App {
     /// The lines a click can land on (in plan): the axes of walls, members and curtain walls, the
     /// edges of slabs and the grid lines.
-    pub(in crate::app) fn snap_lines(&self) -> Vec<(DVec2, DVec2)> {
+    fn snap_lines(&self) -> Vec<(DVec2, DVec2)> {
         let grid = self.modeller.model.grid;
         let mut lines = Vec::new();
         for e in self.modeller.model.iter() {
@@ -150,6 +151,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ext::*;
     use super::super::tests::{click, modelling};
     use super::super::ModelTool;
     use super::*;

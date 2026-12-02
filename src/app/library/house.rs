@@ -10,6 +10,7 @@
 //! The house style is kept with the project, in its IFCX file, and a change of it is a step to
 //! take back, as a change of the library or the drawing standard is.
 
+use crate::app::ext::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::house::{Colour, Field, HouseStyle, SheetFormat, Terminator};
@@ -457,7 +458,6 @@ impl<M> canvas::Program<M> for SampleSheet {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::ext::*;
     use crate::app::libraries::{LibrariesMessage, Source};
     use super::*;
 

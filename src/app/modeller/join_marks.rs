@@ -5,6 +5,7 @@
 //! so a network of pipes is not hidden under its marks. Over a floor plan only the joins within
 //! the plan's range show: those of the other storeys are no part of it.
 
+use crate::app::ext::*;
 use crate::app::{App, Message};
 use bim_core::ElementId;
 use glam::{Mat4, Vec3};
@@ -24,9 +25,10 @@ pub struct JoinMarks {
     pub fill: Color,
 }
 
-impl App {
+#[easy_ext::ext(JoinMarksExt)]
+pub impl App {
     /// The marks of the modelled joins; none while a tool or edit mode is on.
-    pub(in crate::app) fn join_marks(&self, ink: Color, fill: Color) -> Option<JoinMarks> {
+    fn join_marks(&self, ink: Color, fill: Color) -> Option<JoinMarks> {
         if self.modeller.tool.is_some() || self.modeller.edit.is_some() {
             return None;
         }

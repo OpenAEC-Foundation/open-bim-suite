@@ -22,6 +22,7 @@
 //!
 //! The view and the sheet are ordinary ones: they follow the model and can be changed as any.
 
+use crate::app::ext::*;
 use crate::app::App;
 use crate::document::{PlanKind, SectionKind, ShapeKind, NOTE_HEIGHT};
 use bim_core::element::PlanarForm;

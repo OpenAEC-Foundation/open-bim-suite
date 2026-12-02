@@ -8,6 +8,7 @@
 //! - While a distance is typed the cursor does not move the points. Backspace takes a character
 //!   back, Enter puts the move down (one step to take back), Esc drops it.
 
+use crate::app::ext::*;
 use crate::app::edit::Axis;
 use crate::app::App;
 use bim_core::Shape;
@@ -16,9 +17,10 @@ use glam::DVec3;
 /// The characters a distance is typed with.
 pub(crate) const DIGITS: &str = "0123456789.,-";
 
-impl App {
+#[easy_ext::ext(TypedMoveExt)]
+pub impl App {
     /// The distance being typed in the move under way; `None` when nothing is typed.
-    pub(crate) fn typed_distance(&self) -> Option<&str> {
+    fn typed_distance(&self) -> Option<&str> {
         let typed = &self.modeller.edit.as_ref()?.grab.as_ref()?.typed;
         (!typed.is_empty()).then_some(typed.as_str())
     }
@@ -55,13 +57,13 @@ impl App {
     }
 
     /// The axis changed while a distance is typed: the move follows it.
-    pub(in crate::app) fn edit_type_again(&mut self) {
+    fn edit_type_again(&mut self) {
         self.follow_typed();
     }
 
     /// A character of a distance typed while a move is under way: a digit, a point or a comma,
     /// or a minus in front.
-    pub(in crate::app) fn edit_type(&mut self, c: char) {
+    fn edit_type(&mut self, c: char) {
         let Some(grab) = self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut()) else { return };
         let fits = match c {
             '-' => grab.typed.is_empty(),
@@ -75,7 +77,7 @@ impl App {
     }
 
     /// Backspace while a distance is typed: its last character goes. False when nothing is typed.
-    pub(in crate::app) fn edit_backspace(&mut self) -> bool {
+    fn edit_backspace(&mut self) -> bool {
         if self.typed_distance().is_none() {
             return false;
         }
@@ -89,7 +91,7 @@ impl App {
     /// Enter while a distance is typed: the move is put down that far. What is typed and is no
     /// number yet stays to be typed on; a number with no way to run is dropped. False when
     /// nothing is typed.
-    pub(in crate::app) fn edit_enter(&mut self) -> bool {
+    fn edit_enter(&mut self) -> bool {
         let Some(typed) = self.typed_distance() else { return false };
         if crate::document::parse_elevation(typed).is_none() {
             return true;
@@ -106,6 +108,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ext::*;
     use super::super::tests::modelling;
     use crate::app::edit::{edit_points, EditEvent};
     use crate::app::{App, Message};

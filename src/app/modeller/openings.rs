@@ -11,6 +11,7 @@
 //! The wall is found by the cursor's ray against each wall's box (axis, thickness, base, height),
 //! so a click on a wall's face in 3D finds it as well as one on its axis in a floor plan.
 
+use crate::app::ext::*;
 use crate::app::element_props::{DOOR, WINDOW};
 use crate::app::modeller::ModelTool;
 use crate::app::App;
@@ -58,10 +59,11 @@ impl Aim {
     }
 }
 
-impl App {
+#[easy_ext::ext(OpeningsExt)]
+pub impl App {
     /// Where `tool` (a door or a window) would go with a click at (x, y) in a viewport of
     /// width × height: on the nearest wall the cursor's ray meets. `None` when it meets none.
-    pub(in crate::app) fn opening_at(&self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) -> Option<Aim> {
+    fn opening_at(&self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) -> Option<Aim> {
         // the size and sill typed in the strip
         let s = self.modeller.placement.of(tool);
         let (w, h, sill) = (s.width, s.height.unwrap_or(if tool == ModelTool::Door { DOOR.1 } else { WINDOW.1 }), if tool == ModelTool::Door { 0.0 } else { s.sill });
@@ -102,7 +104,7 @@ impl App {
     /// A click of the Door or Window tool: a door or window is placed, an element of its own. On
     /// a wall it stands in the wall, where the opening showed, and cuts its opening there; away
     /// from any wall it stands free, on the level worked on, facing along x. The tool stays on.
-    pub(in crate::app) fn place_opening(&mut self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) {
+    fn place_opening(&mut self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) {
         let kind = if tool == ModelTool::Door { OpeningKind::Door } else { OpeningKind::Window };
         let (z, _, level) = self.work_plane();
         let def = match self.opening_at(tool, x, y, width, height) {
@@ -131,7 +133,7 @@ impl App {
     /// `rotation` (radians from the x axis), with the sizes of the strip; a door hung the other
     /// way with `mirrored` (as the strip says when not given). It cuts the walls it stands in, as
     /// one clicked does.
-    pub(in crate::app) fn place_opening_at(&mut self, tool: ModelTool, x: f64, y: f64, rotation: f64, mirrored: Option<bool>) {
+    fn place_opening_at(&mut self, tool: ModelTool, x: f64, y: f64, rotation: f64, mirrored: Option<bool>) {
         let kind = if tool == ModelTool::Door { OpeningKind::Door } else { OpeningKind::Window };
         let (z, _, level) = self.work_plane();
         let s = self.modeller.placement.of(tool);
@@ -165,7 +167,6 @@ fn enter_box(o: DVec3, d: DVec3, lo: DVec3, hi: DVec3) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::ext::*;
     use super::*;
     use crate::app::Message;
     use crate::viewport::Navigate;

@@ -38,6 +38,7 @@
 //! They are kept in the kernel's model beside the elements, so undo takes a grid line back as it
 //! takes back an element, and the project's IFCX file holds them.
 
+use crate::app::ext::*;
 use crate::app::placing::PlacingOverlay;
 use crate::app::App;
 use crate::model::GridLine;
@@ -96,9 +97,10 @@ pub fn spacings(typed: &str) -> Option<Vec<f64>> {
     (!out.is_empty() && out.len() <= 500).then_some(out)
 }
 
-impl App {
+#[easy_ext::ext(GridsExt)]
+pub impl App {
     /// A message of the series field.
-    pub(in crate::app) fn series_message(&mut self, message: SeriesMessage) {
+    fn series_message(&mut self, message: SeriesMessage) {
         match message {
             SeriesMessage::Toggle => self.modeller.grid_series = if self.modeller.grid_series.is_some() { None } else { Some(String::new()) },
             SeriesMessage::Typed(text) => self.modeller.grid_series = Some(text),
@@ -114,7 +116,7 @@ impl App {
     /// Adds grid lines beside the picked one, each `apart` further than the one before: to the
     /// right of a line that runs up the plan, above one that runs across it. The picked line
     /// stays picked. False when no modelled grid line is picked.
-    pub(in crate::app) fn add_grid_series(&mut self, apart: &[f64]) -> bool {
+    fn add_grid_series(&mut self, apart: &[f64]) -> bool {
         let Some(index) = self.picked_modelled_grid() else { return false };
         let Some(line) = self.modeller.model.grids().get(index).cloned() else { return false };
         let along = (line.end - line.start).normalize_or_zero();
@@ -139,7 +141,7 @@ impl App {
     /// The modelled grid lines `indices` go through `map`: moved, turned or mirrored, or (`copy`)
     /// left where they are with a line made there under the next name of its kind. The lines
     /// moved or made are picked, so they can be moved or copied on.
-    pub(in crate::app) fn map_grids(&mut self, indices: &[usize], map: &crate::app::transform::Map, copy: bool) {
+    fn map_grids(&mut self, indices: &[usize], map: &crate::app::transform::Map, copy: bool) {
         if indices.is_empty() {
             return;
         }
@@ -183,7 +185,7 @@ impl App {
 
     /// Locks (pins) the picked grid lines of the modelled project, or unlocks them when every one
     /// of them is locked. False when none is picked.
-    pub(in crate::app) fn toggle_grid_lock(&mut self) -> bool {
+    fn toggle_grid_lock(&mut self) -> bool {
         let indices = self.picked_modelled_grids();
         if indices.is_empty() {
             return false;
@@ -199,30 +201,30 @@ impl App {
     }
 
     /// Whether every picked grid line of the modelled project is locked (and one is picked).
-    pub(crate) fn picked_grids_locked(&self) -> bool {
+    fn picked_grids_locked(&self) -> bool {
         let indices = self.picked_modelled_grids();
         !indices.is_empty() && indices.iter().all(|&i| self.modeller.model.grid_locked(i))
     }
 
     /// The names of the grid lines picked, for a view drawn on paper.
-    pub(in crate::app) fn picked_grid_names(&self) -> Vec<String> {
+    fn picked_grid_names(&self) -> Vec<String> {
         let Some(model) = self.model.as_ref() else { return Vec::new() };
         self.grids_picked().into_iter().filter_map(|g| model.project.grids.get(g)).map(|g| g.name.clone()).collect()
     }
 
     /// The names of the locked grid lines of the modelled project, for a view drawn on paper.
-    pub(in crate::app) fn locked_grid_names(&self) -> Vec<String> {
+    fn locked_grid_names(&self) -> Vec<String> {
         self.modeller.model.grids().iter().filter(|g| g.locked).map(|g| g.name.clone()).collect()
     }
 
     /// Which of the grid lines shown are locked ones of the modelled project, for the viewport.
-    pub(in crate::app) fn locked_shown_grids(&self) -> Vec<usize> {
+    fn locked_shown_grids(&self) -> Vec<usize> {
         (0..self.modeller.model.grids().len()).filter(|&i| self.modeller.model.grid_locked(i)).filter_map(|i| self.shown_grid(i)).collect()
     }
 
     /// Picks every grid line of the modelled project, instead of what is selected. False when it
     /// has none.
-    pub(in crate::app) fn select_all_grids(&mut self) -> bool {
+    fn select_all_grids(&mut self) -> bool {
         let all: Vec<usize> = (0..self.modeller.model.grids().len()).collect();
         if all.is_empty() {
             return false;
@@ -235,7 +237,7 @@ impl App {
 
     /// The length of the picked grid lines as the field shows it: the length typed, else theirs
     /// when they have one length, else nothing.
-    pub(in crate::app) fn grid_length_text(&self) -> String {
+    fn grid_length_text(&self) -> String {
         if let Some(typed) = &self.modeller.grid_length {
             return typed.clone();
         }
@@ -247,7 +249,7 @@ impl App {
     }
 
     /// Enter in the length field: sets what was typed (metres).
-    pub(in crate::app) fn apply_grid_length(&mut self) {
+    fn apply_grid_length(&mut self) {
         let Some(typed) = self.modeller.grid_length.take() else { return };
         let Ok(length) = typed.trim().replace(',', ".").parse::<f64>() else { return };
         self.set_picked_grid_length(length);
@@ -256,7 +258,7 @@ impl App {
     /// Gives the picked grid lines of the modelled project the length `length` (metres): each keeps
     /// its start and its direction, its end moves. The locked ones stay as they are; the rest
     /// change in one step to take back.
-    pub(in crate::app) fn set_picked_grid_length(&mut self, length: f64) {
+    fn set_picked_grid_length(&mut self, length: f64) {
         let indices = self.picked_modelled_grids();
         if indices.is_empty() {
             return;
@@ -290,7 +292,7 @@ impl App {
 
     /// The grid lines a selection box takes (indices among the grid lines shown): drawn to the
     /// right those that lie in it whole, drawn to the left those it touches too, as with elements.
-    pub(in crate::app) fn grids_in_box(&self, rect: (glam::Vec2, glam::Vec2), width: f32, height: f32) -> Vec<usize> {
+    fn grids_in_box(&self, rect: (glam::Vec2, glam::Vec2), width: f32, height: f32) -> Vec<usize> {
         if !self.show_grids {
             return Vec::new();
         }
@@ -326,7 +328,7 @@ impl App {
     /// it began on a picked grid line of the modelled project, the picked grid lines follow the
     /// cursor over the work plane, rounded to 10 mm, and it is one step to take back. False when
     /// it is no such drag (the drag then draws a selection box).
-    pub(in crate::app) fn drag_grids(&mut self, from: (f32, f32), to: (f32, f32), width: f32, height: f32, done: bool) -> bool {
+    fn drag_grids(&mut self, from: (f32, f32), to: (f32, f32), width: f32, height: f32, done: bool) -> bool {
         let (width, height) = (width.max(1.0), height.max(1.0));
         let (z, _, _) = self.work_plane();
         if self.modeller.grid_drag.is_none() {
@@ -448,7 +450,7 @@ impl App {
     /// Enter in the angle field of Rotate: what the turn takes turns by the angle typed (degrees,
     /// anticlockwise; a comma or a point) about the centre clicked, else about its own middle.
     /// An angle that is no number leaves everything as it is.
-    pub(in crate::app) fn turn_by_typed(&mut self) {
+    fn turn_by_typed(&mut self) {
         use crate::app::transform::{Map, TransformKind};
         let Some(t) = self.modeller.transform.clone().filter(|t| t.kind == TransformKind::Rotate) else { return };
         let Ok(degrees) = self.modeller.turn_typed.trim().trim_end_matches('°').replace(',', ".").parse::<f64>() else { return };
@@ -462,7 +464,7 @@ impl App {
     }
 
     /// The angle field of Rotate, at the top of the view while a turn is under way.
-    pub(in crate::app) fn turn_overlay(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
+    fn turn_overlay(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
         use crate::app::Message;
         use iced::widget::{button, column, container, row, text, text_input};
         use iced::Fill;
@@ -487,7 +489,7 @@ impl App {
     }
 
     /// The plus past the end of the picked grid line, and the series field it opens.
-    pub(in crate::app) fn grid_series_overlay(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
+    fn grid_series_overlay(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
         use crate::app::Message;
         use iced::widget::{button, column, container, row, stack, text, text_input};
         use iced::{Center, Fill, Padding};
@@ -539,7 +541,7 @@ impl App {
     }
 
     /// Switches the Grid tool on or off; a tool that places elements goes off.
-    pub(in crate::app) fn toggle_grid_tool(&mut self) {
+    fn toggle_grid_tool(&mut self) {
         let on = !self.modeller.grid_tool;
         self.set_model_tool(None);
         self.modeller.grid_tool = on;
@@ -551,7 +553,7 @@ impl App {
     }
 
     /// Esc while the Grid tool is on: drop the point clicked, else switch the tool off.
-    pub(in crate::app) fn escape_grid_tool(&mut self) {
+    fn escape_grid_tool(&mut self) {
         self.modeller.refusal = None;
         if self.modeller.points.is_empty() {
             self.modeller.grid_tool = false;
@@ -563,7 +565,7 @@ impl App {
 
     /// The cursor rests at (x, y) while the Grid tool is on: the preview follows it. False when
     /// the tool is off.
-    pub(in crate::app) fn grid_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+    fn grid_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         if !self.modeller.grid_tool {
             return false;
         }
@@ -576,7 +578,7 @@ impl App {
     }
 
     /// A click in the viewport while the Grid tool is on: the line's start, then its end.
-    pub(in crate::app) fn grid_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
+    fn grid_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
         let (z, _, _) = self.work_plane();
         let Some(p) = self.plane_point(x, y, width, height, z) else { return };
         let p = self.snapped(p, x, y, width, height);
@@ -597,7 +599,7 @@ impl App {
 
     /// Adds a grid line from `start` to `end` (scene coordinates) to the modelled project, shows
     /// it and picks it; returns its index among the project's grid lines.
-    pub(crate) fn add_grid_line(&mut self, start: DVec2, end: DVec2) -> Result<usize, bim_core::Refusal> {
+    fn add_grid_line(&mut self, start: DVec2, end: DVec2) -> Result<usize, bim_core::Refusal> {
         let index = self.modeller.model.add_grid(start, end)?;
         self.lock_if_asked(index);
         self.show_modelled();
@@ -607,7 +609,7 @@ impl App {
     }
 
     /// The grid lines of the modelled project as the viewport draws them: at the lowest level.
-    pub(in crate::app) fn modelled_grid_lines(&self) -> Vec<GridLine> {
+    fn modelled_grid_lines(&self) -> Vec<GridLine> {
         let z = self.document.levels().iter().map(|l| l.elevation).fold(f64::INFINITY, f64::min);
         let z = if z.is_finite() { z as f32 } else { 0.0 };
         self.modeller.model.grids().iter().map(|g| GridLine { name: g.name.clone(), a: [g.start.x as f32, g.start.y as f32, z], b: [g.end.x as f32, g.end.y as f32, z] }).collect()
@@ -622,21 +624,21 @@ impl App {
 
     /// Which modelled grid line the grid line picked in the viewport is; `None` when none is
     /// picked or it is one of an opened file.
-    pub(in crate::app) fn picked_modelled_grid(&self) -> Option<usize> {
+    fn picked_modelled_grid(&self) -> Option<usize> {
         let picked = self.model.as_ref()?.project.grids.get(self.picked_grid?)?;
         self.modelled_grid_lines().iter().position(|g| g == picked)
     }
 
     /// Which modelled grid lines the grid lines picked in the viewport are; those of an opened
     /// file are left out.
-    pub(crate) fn picked_modelled_grids(&self) -> Vec<usize> {
+    fn picked_modelled_grids(&self) -> Vec<usize> {
         let Some(model) = self.model.as_ref() else { return Vec::new() };
         let modelled = self.modelled_grid_lines();
         self.grids_picked().into_iter().filter_map(|g| model.project.grids.get(g)).filter_map(|picked| modelled.iter().position(|g| g == picked)).collect()
     }
 
     /// Removes the picked grid lines of the modelled project. False when none was picked.
-    pub(in crate::app) fn delete_picked_grid(&mut self) -> bool {
+    fn delete_picked_grid(&mut self) -> bool {
         let mut indices = self.picked_modelled_grids();
         if indices.is_empty() {
             return false;
@@ -663,7 +665,7 @@ impl App {
 
     /// The points of the grid lines a click snaps to, on the work plane: their ends and where
     /// they cross.
-    pub(in crate::app) fn grid_snap_points(&self) -> Vec<DVec3> {
+    fn grid_snap_points(&self) -> Vec<DVec3> {
         let grids = self.modeller.model.grids();
         if grids.is_empty() {
             return Vec::new();
@@ -677,7 +679,7 @@ impl App {
     }
 
     /// What to click next with the Grid tool, for the status line; `None` when the tool is off.
-    pub(in crate::app) fn grid_hint(&self, l: Language) -> Option<String> {
+    fn grid_hint(&self, l: Language) -> Option<String> {
         if !self.modeller.grid_tool {
             return None;
         }
@@ -695,7 +697,7 @@ impl App {
 
     /// The preview of the grid line being drawn: from the point clicked to the cursor's point.
     /// `None` when the tool is off or the cursor is away.
-    pub(in crate::app) fn grid_overlay(&self, ink: Color) -> Option<PlacingOverlay> {
+    fn grid_overlay(&self, ink: Color) -> Option<PlacingOverlay> {
         if !self.modeller.grid_tool {
             return None;
         }
@@ -709,6 +711,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ext::*;
     #[test]
     fn a_series_typed_beside_a_picked_grid_line_adds_parallel_lines_with_the_next_names() {
         use super::super::tests::modelling;

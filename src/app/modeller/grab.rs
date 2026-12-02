@@ -14,6 +14,7 @@
 //! - The walls joined to a moved wall follow, as with Move; what the kernel refuses stays where it
 //!   was and the banner says why.
 
+use crate::app::ext::*;
 use crate::app::edit::Axis;
 use crate::app::transform::Map;
 use crate::app::App;
@@ -40,10 +41,11 @@ pub struct ObjectGrab {
     pub typed: String,
 }
 
-impl App {
+#[easy_ext::ext(GrabExt)]
+pub impl App {
     /// G: the selected modelled elements are grabbed. False when none is selected (or only
     /// connections, which have no place of their own).
-    pub(in crate::app) fn begin_grab_objects(&mut self) -> bool {
+    fn begin_grab_objects(&mut self) -> bool {
         let grid = self.modeller.model.grid;
         let elements: Vec<ElementId> = self
             .selected_modelled()
@@ -92,7 +94,7 @@ impl App {
 
     /// The cursor rests at (x, y) while elements are grabbed: they follow it. False when no grab
     /// is under way.
-    pub(in crate::app) fn grab_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+    fn grab_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         let Some(grab) = self.modeller.grab.as_ref() else { return false };
         // a distance typed says how far: the cursor does not
         if !grab.typed.is_empty() {
@@ -122,7 +124,7 @@ impl App {
 
     /// A key while elements are grabbed: X, Y or Z holds the move to that axis, a digit, a point,
     /// a comma or a minus types the distance along it. False when no grab is under way.
-    pub(in crate::app) fn grab_key(&mut self, key: char) -> bool {
+    fn grab_key(&mut self, key: char) -> bool {
         let Some(grab) = self.modeller.grab.as_mut() else { return false };
         match key.to_ascii_lowercase() {
             c @ ('x' | 'y' | 'z') => {
@@ -162,7 +164,7 @@ impl App {
 
     /// Backspace while a distance is typed in a grab: its last character goes. False when no grab
     /// is under way.
-    pub(in crate::app) fn grab_backspace(&mut self) -> bool {
+    fn grab_backspace(&mut self) -> bool {
         let Some(grab) = self.modeller.grab.as_mut() else { return false };
         if grab.typed.pop().is_some() {
             let delta = self.typed_grab().unwrap_or(DVec3::ZERO);
@@ -176,7 +178,7 @@ impl App {
 
     /// A click or Enter while elements are grabbed: they are put down where they are. False when
     /// no grab is under way.
-    pub(in crate::app) fn put_grab_down(&mut self) -> bool {
+    fn put_grab_down(&mut self) -> bool {
         let Some(grab) = self.modeller.grab.take() else { return false };
         // what the kernel refused left the model as it was; else it is the move, one step
         self.modeller.touched = true;
@@ -188,7 +190,7 @@ impl App {
 
     /// Esc while elements are grabbed: they go back where they were. False when no grab is under
     /// way.
-    pub(in crate::app) fn drop_grab(&mut self) -> bool {
+    fn drop_grab(&mut self) -> bool {
         let Some(grab) = self.modeller.grab.as_mut() else { return false };
         grab.delta = DVec3::ZERO;
         self.show_grabbed();
@@ -198,7 +200,7 @@ impl App {
     }
 
     /// The banner while elements are grabbed.
-    pub(in crate::app) fn grab_hint(&self, l: Language) -> Option<String> {
+    fn grab_hint(&self, l: Language) -> Option<String> {
         let grab = self.modeller.grab.as_ref()?;
         let axis = match grab.axis {
             Some(Axis::X) => " · X",

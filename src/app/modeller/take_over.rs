@@ -29,6 +29,7 @@
 //! millimetre), the axis moves to the middle of the mesh (to a tenth of a millimetre, as the mesh
 //! is in single precision), so the editable wall stands where the wall was drawn.
 
+use crate::app::ext::*;
 use crate::app::{App, ModelEntry};
 use crate::model::Model;
 use crate::selection::Pickable;
@@ -180,7 +181,7 @@ pub(crate) fn member_from_mesh(model: &Model, id: u64, upright: bool, named: Opt
 }
 
 /// A selected wall of an opened file, as it would be taken over.
-pub(in crate::app) struct Source {
+pub struct Source {
     /// Its entry in `App::models`; `None` while the scene is that file alone.
     entry: Option<usize>,
     /// Its id in that file.
@@ -197,10 +198,11 @@ pub(in crate::app) struct Source {
     exterior_left: bool,
 }
 
-impl App {
+#[easy_ext::ext(TakeOverExt)]
+pub impl App {
     /// The selected wall of an opened file that a grip would take over: in the Modeller, selected
     /// alone, outside edit mode and with no tool on.
-    pub(in crate::app) fn source_gripped(&self) -> Option<Source> {
+    fn source_gripped(&self) -> Option<Source> {
         if !self.modeller.in_modeller || self.modeller.edit.is_some() || self.modeller.tool.is_some() || self.measure.tool.is_some() || self.plane_picking {
             return None;
         }
@@ -247,7 +249,7 @@ impl App {
     /// file, the wall), and keeps `taken` as what is taken over now. A file whose walls are all
     /// back is shown as it was opened. The scene is put together again by the next
     /// [`App::show_modelled`].
-    pub(in crate::app) fn show_files_without(&mut self, taken: Arc<Vec<(u64, u64)>>) {
+    fn show_files_without(&mut self, taken: Arc<Vec<(u64, u64)>>) {
         if *taken != *self.modeller.taken {
             let files: Vec<(u64, Arc<Model>, u64)> = self.modeller.files.iter().map(|(id, (original, shown))| (*id, original.clone(), *shown)).collect();
             for (id, original, shown) in files {
@@ -275,7 +277,7 @@ impl App {
     /// Takes wall `source` over: models it, takes the file's mesh of it out of the scene and
     /// selects the new wall, which it returns. When the kernel cannot make the wall, nothing
     /// changes and the banner says why.
-    pub(in crate::app) fn take_over(&mut self, source: Source) -> Option<ElementId> {
+    fn take_over(&mut self, source: Source) -> Option<ElementId> {
         let grid = self.modeller.model.grid;
         let shape = match source.shape {
             // the file's layers as a wall type of the library; its exterior comes on the right

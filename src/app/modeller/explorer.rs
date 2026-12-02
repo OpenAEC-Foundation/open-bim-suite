@@ -15,6 +15,7 @@
 //! The tree is worked out from the project each time it is drawn, so it is never behind; which
 //! branches are open is kept, and selecting an element opens the branches that hold it.
 
+use crate::app::ext::*;
 use super::browser::{class_label, BrowserMessage, CLASSES};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::selection::Pickable;
@@ -76,7 +77,8 @@ fn kind_key(parent: &str, class: &str) -> String {
     format!("{parent}/{class}")
 }
 
-impl App {
+#[easy_ext::ext(ExplorerExt)]
+pub impl App {
     /// The key of the branch that holds element `e`'s kind: its level's, or that of no level.
     fn level_key(&self, e: &Element) -> String {
         match e.level.as_deref().filter(|p| self.document.level(p).is_some()) {
@@ -128,7 +130,7 @@ impl App {
     }
 
     /// The rows of the explorer as it stands: the branches that are open show what they hold.
-    pub(crate) fn explorer_rows(&self, l: Language) -> Vec<ExplorerRow> {
+    fn explorer_rows(&self, l: Language) -> Vec<ExplorerRow> {
         let open = |key: &str| self.modeller.explorer_open.contains(key);
         let branch = |depth: u8, key: &str, label: &str, count: usize| ExplorerRow {
             depth,
@@ -240,7 +242,7 @@ impl App {
     }
 
     /// A message of the explorer.
-    pub(in crate::app) fn explorer_message(&mut self, message: ExplorerMessage) {
+    fn explorer_message(&mut self, message: ExplorerMessage) {
         match message {
             ExplorerMessage::Toggle(key) if key == "project" => {}
             ExplorerMessage::Toggle(key) => {
@@ -275,7 +277,7 @@ impl App {
 
     /// The selection changed: in the Modeller the branches that hold the elements selected open,
     /// so their rows are seen.
-    pub(crate) fn explorer_follow_selection(&mut self) {
+    fn explorer_follow_selection(&mut self) {
         if !self.modeller.in_modeller {
             return;
         }
@@ -295,7 +297,7 @@ impl App {
 
     /// The explorer, drawn: a row per row of [`App::explorer_rows`], indented by its depth, a
     /// branch with its chevron to open or close it.
-    pub(crate) fn model_explorer(&self, p: Palette, l: Language) -> Widget<'_, Message> {
+    fn model_explorer(&self, p: Palette, l: Language) -> Widget<'_, Message> {
         let mut list = Column::new().spacing(0);
         for r in self.explorer_rows(l) {
             let indent = Space::new().width(f32::from(r.depth) * 12.0);

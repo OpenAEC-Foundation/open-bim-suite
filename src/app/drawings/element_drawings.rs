@@ -3,6 +3,7 @@
 //! [`crate::element_drawing`]) written into a folder, for the properties panel's button, the
 //! remote control and the command line.
 
+use crate::app::ext::*;
 use crate::app::{App, Message, Status};
 use crate::export::drawing::{file_name, write, DrawingFormat};
 use bim_core::ElementId;

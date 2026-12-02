@@ -10,6 +10,7 @@
 //! The levels and the grid lines are in the model explorer (`super::explorer`), as in the reference
 //! modeller. The other tabs of the explorer stay as they are: this one gathers, it does not replace.
 
+use crate::app::ext::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::document::{PlanKind, SectionKind};
 use crate::selection::Pickable;
@@ -54,15 +55,16 @@ pub(super) fn class_label(class: &str, l: Language) -> &'static str {
 /// The order of the kinds in the list.
 pub(super) const CLASSES: [&str; 13] = ["IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcColumn", "IfcBeam", "IfcMember", "IfcCurtainWall", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements"];
 
-impl App {
+#[easy_ext::ext(BrowserExt)]
+pub impl App {
     /// Whether the explorer has its Project tab: the Modeller is shown.
-    pub(in crate::app) fn has_project_browser(&self) -> bool {
+    fn has_project_browser(&self) -> bool {
         self.modeller.in_modeller
     }
 
     /// The modelled elements per kind, in list order: the class and how many; connections of
     /// either class count as one kind.
-    pub(in crate::app) fn component_counts(&self) -> Vec<(&'static str, usize)> {
+    fn component_counts(&self) -> Vec<(&'static str, usize)> {
         let mut counts: Vec<(&'static str, usize)> = Vec::new();
         for class in CLASSES {
             let n = self.modeller.model.iter().filter(|e| e.class() == class).count();
@@ -78,7 +80,7 @@ impl App {
     }
 
     /// A message of a row of the project browser.
-    pub(in crate::app) fn browser_message(&mut self, message: BrowserMessage) {
+    fn browser_message(&mut self, message: BrowserMessage) {
         match message {
             BrowserMessage::Level(path) => {
                 let plan = self.document.plans().iter().find(|p| p.level == *path && p.kind == PlanKind::Floor).map(|p| p.path.clone());
@@ -113,7 +115,7 @@ impl App {
     }
 
     /// The Project tab: the views, the levels, the grid lines and the building components.
-    pub(in crate::app) fn project_browser(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn project_browser(&self, p: Palette, l: Language) -> Element<'_, Message> {
         if self.model.is_none() {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
         }

@@ -1,4 +1,5 @@
 //! Access to the open project from the read-only Viewer.
+use crate::app::ext::*;
 use crate::app::{App, Message};
 
 impl App {

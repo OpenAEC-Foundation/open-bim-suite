@@ -7,17 +7,29 @@
 //! coordinates are those of the scene it is modelled in.
 
 pub(in crate::app) mod edit;
+pub use edit::EditExt;
 pub(in crate::app) mod grips;
+pub use grips::GripsExt;
 pub(in crate::app) mod openings;
+pub use openings::OpeningsExt;
 pub(in crate::app) mod placement;
+pub use placement::{PlacementExt, PlacementExt2};
 pub(in crate::app) mod placing;
+pub use placing::PlacingExt;
 pub(crate) mod rebar;
+pub use rebar::RebarExt;
 pub mod reinforcement;
+pub use reinforcement::ReinforcementExt;
 pub(in crate::app) mod take_over;
+pub use take_over::TakeOverExt;
 pub mod transform;
+pub use transform::TransformExt;
 pub mod type_follow;
+pub use type_follow::TypeFollowExt;
 pub(in crate::app) mod element_props;
+pub use element_props::ElementPropsExt;
 pub(in crate::app) mod join_marks;
+pub use join_marks::JoinMarksExt;
 
 
 use crate::app::ext::*;
@@ -33,30 +45,52 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub mod grids;
+pub use grids::GridsExt;
 pub mod browser;
+pub use browser::BrowserExt;
 pub mod cursor3d;
+pub use cursor3d::Cursor3dExt;
 pub mod curtain;
+pub use curtain::CurtainExt;
 pub mod dim_refs;
+pub use dim_refs::DimRefsExt;
 pub mod exchange;
+pub use exchange::ExchangeExt;
 pub mod explorer;
+pub use explorer::ExplorerExt;
 pub mod grab;
+pub use grab::GrabExt;
 pub(in crate::app) mod file_types;
 pub mod key_actions;
+pub use key_actions::KeyActionsExt;
 pub mod keys;
 pub mod select;
+pub use select::SelectExt;
 pub mod services;
+pub use services::ModellerServicesExt;
 pub mod levels;
+pub use levels::LevelsExt;
 pub(in crate::app) mod shape_handles;
+pub use shape_handles::ShapeHandlesExt;
 pub mod slab_handles;
+pub use slab_handles::SlabHandlesExt;
 pub mod snaps;
+pub use snaps::SnapsExt;
 pub mod spaces;
+pub use spaces::SpacesExt;
 mod pile_symbols;
 pub mod structure;
+pub use structure::{StructureExt, StructureExt2};
 pub mod temp_dims;
+pub use temp_dims::TempDimsExt;
 pub mod sketch;
+pub use sketch::SketchExt;
 pub mod tops;
+pub use tops::{TopsExt, TopsExt2};
 pub mod typed_length;
+pub use typed_length::TypedLengthExt;
 pub mod typed_move;
+pub use typed_move::TypedMoveExt;
 #[cfg(test)]
 mod showcase;
 
@@ -414,10 +448,11 @@ impl Modeller {
     }
 }
 
-impl App {
+#[easy_ext::ext(ModellerExt)]
+pub impl App {
     /// Takes over the elements an IFCX file this viewer wrote defines (`model` was just loaded),
     /// and shows them; a definition that cannot be read is left out.
-    pub(in crate::app) fn adopt_elements(&mut self, model: &Model) {
+    fn adopt_elements(&mut self, model: &Model) {
         if model.project.elements.is_empty() {
             return;
         }
@@ -471,7 +506,7 @@ impl App {
 
     /// An empty model to model in, with a first level at 0 named `level`; the model shown before
     /// (if any) goes.
-    pub(in crate::app) fn new_model(&mut self, level: &str) {
+    fn new_model(&mut self, level: &str) {
         let empty = Arc::new(Model::new(PathBuf::from("model.ifcx"), "IFCX", Vec::new()));
         self.set_model(empty.clone());
         self.modeller = Modeller { shown: Some(empty.id), ..self.modeller.anew() };
@@ -491,7 +526,7 @@ impl App {
     }
 
     /// Switches a tool on (its elements named `name`), or off.
-    pub(in crate::app) fn set_model_tool(&mut self, tool: Option<(ModelTool, &'static str)>) {
+    fn set_model_tool(&mut self, tool: Option<(ModelTool, &'static str)>) {
         // the sketch of a new floor belongs to the Slab tool: it goes with it
         if self.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some()) {
             self.modeller.sketch = None;
@@ -526,7 +561,7 @@ impl App {
 
     /// Esc while placing: drop the points clicked, else switch the tool off. False when no tool
     /// was on.
-    pub(in crate::app) fn escape_model_tool(&mut self) -> bool {
+    fn escape_model_tool(&mut self) -> bool {
         if self.modeller.tool.is_none() {
             return false;
         }
@@ -544,7 +579,7 @@ impl App {
 
     /// The height of the work plane and how high a storey reaches from it: the level of the floor
     /// plan shown, else the level nearest 0; the storey up to the next level, else [`STOREY`].
-    pub(in crate::app) fn work_plane(&self) -> (f64, f64, Option<String>) {
+    fn work_plane(&self) -> (f64, f64, Option<String>) {
         let levels = self.document.levels();
         let shown = self.active_plan.as_deref().and_then(|p| self.document.plan(p)).and_then(|plan| self.document.level(&plan.level));
         // the floor plan shown, else the level stepped to, else the one nearest zero
@@ -557,7 +592,7 @@ impl App {
     }
 
     /// The point of the work plane under the cursor (scene coordinates).
-    pub(in crate::app) fn plane_point(&self, x: f32, y: f32, width: f32, height: f32, z: f64) -> Option<DVec3> {
+    fn plane_point(&self, x: f32, y: f32, width: f32, height: f32, z: f64) -> Option<DVec3> {
         let inv = (self.camera.view_proj(width / height) * self.model_matrix()).inverse();
         let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
         let a = inv.project_point3(Vec3::new(nx, ny, 0.0)).as_dvec3();
@@ -574,7 +609,7 @@ impl App {
     /// when the view looks down on it, else (an elevation, a section) the upright plane that
     /// faces the view. So what is dragged in a floor plan moves over the floor, and what is
     /// dragged in a section moves along the section and up and down.
-    pub(in crate::app) fn drag_plane_point(&self, x: f32, y: f32, width: f32, height: f32, through: DVec3) -> Option<DVec3> {
+    fn drag_plane_point(&self, x: f32, y: f32, width: f32, height: f32, through: DVec3) -> Option<DVec3> {
         /// A view looks from the side when its rays rise or fall less than this (the sine of
         /// their slope).
         const FROM_THE_SIDE: f64 = 0.2;
@@ -593,7 +628,7 @@ impl App {
     }
 
     /// Where a scene point shows in the viewport (logical pixels), if in front of the camera.
-    pub(crate) fn on_screen(&self, p: DVec3, width: f32, height: f32) -> Option<(f32, f32)> {
+    fn on_screen(&self, p: DVec3, width: f32, height: f32) -> Option<(f32, f32)> {
         let c = (self.camera.view_proj(width / height) * self.model_matrix()).project_point3(p.as_vec3());
         ((0.0..=1.0).contains(&c.z)).then(|| ((c.x + 1.0) / 2.0 * width, (1.0 - c.y) / 2.0 * height))
     }
@@ -605,12 +640,12 @@ impl App {
     }
 
     /// The points a click snaps to, of every modelled element but `except` (ids start at 1).
-    pub(in crate::app) fn snap_points_except(&self, except: ElementId) -> Vec<DVec3> {
+    fn snap_points_except(&self, except: ElementId) -> Vec<DVec3> {
         self.snap_marks_except(except).into_iter().map(|(p, _)| p).collect()
     }
 
     /// The points of [`App::snap_points_except`], each with the kind of snap it is.
-    pub(in crate::app) fn snap_marks_except(&self, except: ElementId) -> Vec<(DVec3, snaps::Snap)> {
+    fn snap_marks_except(&self, except: ElementId) -> Vec<(DVec3, snaps::Snap)> {
         use snaps::Snap;
         let grid = self.modeller.model.grid;
         // the 3D cursor, once placed, is a point to land on
@@ -683,7 +718,7 @@ impl App {
     /// [`NEAR_PIXELS`]: the axis of a wall, a curtain wall or a member (at its foot and at its
     /// top), the edge of a floor. For a click that hits no body: a curtain wall or a beam seen
     /// from above is a few pixels wide, too thin to click on.
-    pub(crate) fn element_near(&self, x: f32, y: f32, width: f32, height: f32) -> Option<ElementId> {
+    fn element_near(&self, x: f32, y: f32, width: f32, height: f32) -> Option<ElementId> {
         let grid = self.modeller.model.grid;
         let mut best: Option<(f32, ElementId)> = None;
         for e in self.modeller.model.iter() {
@@ -741,13 +776,13 @@ impl App {
 
     /// A click on the work plane at `p`: onto a point of an element near the cursor, else in line
     /// with the last point when nearly so, else rounded.
-    pub(in crate::app) fn snapped(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> DVec3 {
+    fn snapped(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> DVec3 {
         self.snapped_as(p, x, y, width, height).0
     }
 
     /// The point of [`App::snapped`], and the kind of snap that took it there (none for a click
     /// that is where it is, rounded).
-    pub(in crate::app) fn snapped_as(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> (DVec3, Option<snaps::Snap>) {
+    fn snapped_as(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> (DVec3, Option<snaps::Snap>) {
         let (q, kind) = self.snapped_free(p, x, y, width, height);
         // Ortho (unless Polar allows the diagonals too) and Square only hold the point along x or
         // y from the last one, whatever it landed on: an end or a line it snapped to is taken
@@ -839,7 +874,7 @@ impl App {
     }
 
     /// Project a metric work-plane point onto the active viewport, then use the GUI placement path.
-    pub(crate) fn place_model_point(&mut self, x: f64, y: f64, rotation: Option<f64>, mirrored: Option<bool>) -> Result<serde_json::Value, String> {
+    fn place_model_point(&mut self, x: f64, y: f64, rotation: Option<f64>, mirrored: Option<bool>) -> Result<serde_json::Value, String> {
         if !self.annotates || !self.modeller.in_modeller || self.active_doc_tab() != 0 { return Err("Open the Modeller 3D view first".into()) }
         // a sketch that is open takes the point: of a floor's outline, in plan
         if let Some(sketch) = &self.modeller.sketch {
@@ -873,7 +908,7 @@ impl App {
     }
 
     /// A click in the viewport while a tool is on.
-    pub(in crate::app) fn model_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
+    fn model_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
         let Some((tool, _)) = self.modeller.tool else { return };
         if tool.opens() {
             return self.place_opening(tool, x, y, width, height);
@@ -1025,18 +1060,18 @@ impl App {
     }
 
     /// Adds an element defined in scene coordinates, named `name` and a number, and shows it.
-    pub(in crate::app) fn add_element(&mut self, name: &str, level: Option<String>, shape: Shape) -> Result<ElementId, Refusal> {
+    fn add_element(&mut self, name: &str, level: Option<String>, shape: Shape) -> Result<ElementId, Refusal> {
         self.add_element_reaching(name, level, None, shape)
     }
 
     /// As [`App::add_element`], the element reaching `top` with its top (see `tops`).
-    pub(in crate::app) fn add_element_reaching(&mut self, name: &str, level: Option<String>, top: Option<bim_core::Top>, shape: Shape) -> Result<ElementId, Refusal> {
+    fn add_element_reaching(&mut self, name: &str, level: Option<String>, top: Option<bim_core::Top>, shape: Shape) -> Result<ElementId, Refusal> {
         self.add_element_served(name, level, top, None, shape)
     }
 
     /// As [`App::add_element_reaching`], the element of `service` when one is given: it joins
     /// only what is of its own service or of none.
-    pub(in crate::app) fn add_element_served(&mut self, name: &str, level: Option<String>, top: Option<bim_core::Top>, service: Option<bim_core::Service>, shape: Shape) -> Result<ElementId, Refusal> {
+    fn add_element_served(&mut self, name: &str, level: Option<String>, top: Option<bim_core::Top>, service: Option<bim_core::Service>, shape: Shape) -> Result<ElementId, Refusal> {
         let grid = self.modeller.model.grid;
         let mut element = Element::in_project(&grid, name, level, shape);
         element.top = top;
@@ -1075,7 +1110,7 @@ impl App {
 
     /// The joins follow a change of elements `changed`: joins whose members parted go, and their
     /// ends that meet another linear element get one (see `bim_core::Model::update_joins`).
-    pub(in crate::app) fn joins_follow(&mut self, changed: &[ElementId]) {
+    fn joins_follow(&mut self, changed: &[ElementId]) {
         let word = if self.modeller.join_word.is_empty() { "Connection" } else { self.modeller.join_word };
         let (added, _) = self.modeller.model.update_joins(word, Some(changed));
         // a fitting is named for what it is: a bend, a tee, a transition
@@ -1099,7 +1134,7 @@ impl App {
     }
 
     /// The modelled elements among the selection, in pick order.
-    pub(crate) fn selected_modelled(&self) -> Vec<ElementId> {
+    fn selected_modelled(&self) -> Vec<ElementId> {
         let (Some(model), Some(shown)) = (&self.model, self.modeller.shown) else { return Vec::new() };
         let Some(entry) = self.models.iter().position(|e| e.model.id == shown) else { return Vec::new() };
         // a model shown alone keeps its own ids
@@ -1120,25 +1155,25 @@ impl App {
     }
 
     /// How many modelled linear elements are selected.
-    pub(crate) fn selected_linear(&self) -> usize {
+    fn selected_linear(&self) -> usize {
         self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::Linear)).count()
     }
 
     /// Whether two modelled elements that a butt connection can join are selected: two linear
     /// ones, or two building systems.
-    pub(crate) fn selected_joinable(&self) -> bool {
+    fn selected_joinable(&self) -> bool {
         let bases: Vec<bim_core::BaseKind> = self.selected_modelled().into_iter().filter_map(|id| self.modeller.model.get(id).map(|e| e.base())).filter(|b| *b != bim_core::BaseKind::Connection).collect();
         matches!(bases[..], [a, b] if a == b && matches!(a, bim_core::BaseKind::Linear | bim_core::BaseKind::System))
     }
 
     /// How many modelled elements with a body (not connections) are selected.
-    pub(crate) fn selected_bodies(&self) -> usize {
+    fn selected_bodies(&self) -> usize {
         self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() != bim_core::BaseKind::Connection)).count()
     }
 
     /// Joins the two linear elements or the two building systems selected: the first is the
     /// primary.
-    pub(in crate::app) fn connect_selected(&mut self, kind: ConnectionKind, name: &str) {
+    fn connect_selected(&mut self, kind: ConnectionKind, name: &str) {
         // a join takes two linear elements, butt or apart also two building systems (the kernel
         // refuses a mixed pair); a cut any two with a body, the first cutting the second
         let fits = |e: &Element| match kind {
@@ -1170,7 +1205,7 @@ impl App {
 
     /// Removes the modelled elements selected (and the connections that join them). False when
     /// none was selected.
-    pub(in crate::app) fn delete_modelled(&mut self) -> bool {
+    fn delete_modelled(&mut self) -> bool {
         let picked = self.selected_modelled();
         if picked.is_empty() {
             return false;
@@ -1187,7 +1222,7 @@ impl App {
 
     /// Shows the modelled elements again after a change: their viewer model takes the place of
     /// the one shown before, and the scene is put together again without moving the camera.
-    pub(in crate::app) fn show_modelled(&mut self) {
+    fn show_modelled(&mut self) {
         self.modeller.touched = true;
         self.issue_pile_numbers();
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
@@ -1299,10 +1334,11 @@ impl App {
 }
 
 #[cfg(test)]
-impl App {
+#[easy_ext::ext(ModellerExt2)]
+pub impl App {
     /// A small building of all five base elements, for renders: a slab, four walls (one with a
     /// door and a window), columns and beams joined butt and mitre, a curtain wall and an object.
-    pub(crate) fn add_demo_building(&mut self) {
+    fn add_demo_building(&mut self) {
         use bim_core::Opening;
         self.new_model("Level 0");
         let _ = self.document.add_level("Level 1", 3.0);
@@ -1468,10 +1504,11 @@ pub(in crate::app) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, st
     }
 }
 
-impl App {
+#[easy_ext::ext(ModellerExt3)]
+pub impl App {
     /// What the tool places from `a` to `b` (scene coordinates, as clicked) with the strip's type
     /// and sizes: a wall on its location line, a beam with the side picked on the line.
-    pub(in crate::app) fn shape_for(&self, tool: ModelTool, a: DVec3, b: DVec3) -> Shape {
+    fn shape_for(&self, tool: ModelTool, a: DVec3, b: DVec3) -> Shape {
         let (z, storey, _) = self.work_plane();
         let s = self.modeller.placement.of(tool);
         let (a, b) = match tool {
