@@ -51,7 +51,7 @@ other products should not offer). Until then the product decides only what its i
 | `crates/bim-core`, `src/app/modeller/`: the kernel and the modelling tools | – | ✓ | – | **Modeller**; first module behind `modeller` |
 | validator and BCF crates of the draft validator branch | – | – | ✓ | **Validator**, behind `validator` |
 | `crates/suite-domain/src/view3d/explode.rs`: exploded view | ✓ | – | ✓ | shared |
-| `src/app/library/mod.rs`: Library, the libraries a project draws on (general, country, company, project) | – | – | – | **Library**, a product of its own on the switch in every build (alpha): a first setup that shows what each source holds in 2D and 3D |
+| `crates/suite-library/`: Library, the libraries a project draws on (general, country, company, project) | – | – | – | **Library**, a product of its own on the switch in every build (alpha): a first setup that shows what each source holds in 2D and 3D |
 | `crates/bim-docs`, `crates/suite-docs/`: Docs, the documents of the project folder (desktop) | link | link | link | **Docs**, a product of its own on the switch in every desktop build; the other products only list the documents of a selected element, and a click on one goes to Docs |
 | `src/remote/mod.rs`, `src/remote/mcp.rs`, `open-3d-viewer-mcp` | ✓ | ✓ | ✓ | shared; tools per product later |
 | `src/platform/{desktop,web,gpu,managed,bench}.rs`, `crates/suite-domain/src/managed.rs` | ✓ | ✓ | ✓ | shared platform code |

@@ -18,7 +18,7 @@
 //! Not yet: a whole sample building drawn by the template, pens and colours per rule, and a view
 //! of the Modeller that follows one.
 
-use crate::app::ext::library::*;
+use crate::ext::library::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::annotate::Described;
@@ -50,13 +50,13 @@ pub use crate::app::kinds::library::view_templates::ViewTemplateMessage;
 pub use crate::app::kinds::library::view_templates::ViewTemplateView;
 
 /// A scale as it is typed: "100", "1:50".
-fn scale_of(typed: &str) -> Option<u32> {
+pub fn scale_of(typed: &str) -> Option<u32> {
     let typed = typed.trim();
     typed.strip_prefix("1:").unwrap_or(typed).trim().parse::<u32>().ok().filter(|scale| *scale > 0)
 }
 
 fn own_of<'a>(app: &'a mut App, picked: Option<&str>) -> Option<&'a mut ViewTemplate> {
-    let project = app.libraries.source == crate::app::libraries::Source::Project;
+    let project = app.libraries.source == crate::Source::Project;
     picked.filter(|_| project).and_then(|key| app.library.view_template_mut(key))
 }
 
@@ -104,7 +104,7 @@ pub impl App {
                 if let Some(from) = from {
                     let key = self.library.copy_view_template(&from);
                     self.view_template_view = ViewTemplateView { picked: Some(key), ..ViewTemplateView::default() };
-                    self.show_in_project(crate::app::libraries::Category::ViewTemplates);
+                    self.show_in_project(crate::Category::ViewTemplates);
                 }
             }
             ViewTemplateMessage::Remove => {
@@ -202,7 +202,7 @@ pub impl App {
     /// The view templates of the source shown as tiles: the phase as its look, the name, and
     /// its scale with how many rules it has.
     fn view_template_tiles(&self, p: Palette, l: Language, library: &bim_library::Library) -> Vec<Element<'_, Message>> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::explorer_tab::lang(l);
         library
             .view_templates
             .iter()
@@ -210,14 +210,14 @@ pub impl App {
                 let look = container(text(template.phase.code()).size(26).color(p.text)).width(iced::Fill).align_x(iced::Center);
                 let about = format!("{} · 1:{}", template.phase.name(lang), template.scale);
                 let on = self.view_template_view.picked.as_deref() == Some(template.key.as_str());
-                crate::app::libraries::tile(p, look.into(), template.name(lang).to_string(), about, on, Some(Message::ViewTemplate(ViewTemplateMessage::Pick(template.key.clone()))))
+                crate::tile(p, look.into(), template.name(lang).to_string(), about, on, Some(Message::ViewTemplate(ViewTemplateMessage::Pick(template.key.clone()))))
             })
             .collect()
     }
 
     /// The right pane for the view templates: the picked one.
     fn view_template_pane<'a>(&'a self, p: Palette, l: Language, library: &'a bim_library::Library) -> Element<'a, Message> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::explorer_tab::lang(l);
         let Some(template) = self.view_template_view.picked.as_deref().and_then(|key| library.view_template(key)) else {
             let hint = l.text("Klik een weergavesjabloon om te zien wat het toont.", "Click a view template to see what it shows.");
             return container(text(hint).size(12).color(p.text_muted).wrapping(Wrapping::Word)).padding(8).into();
@@ -238,7 +238,7 @@ pub impl App {
             let name = library.drawing_set(set).map_or(set, |of| of.name(lang));
             pane = pane.push(line(format!("{}: {name}", l.text("Tekeningset", "Drawing set"))));
         }
-        let project = self.libraries.source == crate::app::libraries::Source::Project;
+        let project = self.libraries.source == crate::Source::Project;
         let message = |m: ViewTemplateMessage| Message::ViewTemplate(m);
         let small_button = |label: &'static str, m: ViewTemplateMessage| button(text(label).size(11).color(p.text_secondary)).padding([2, 6]).style(move |_, s| p.row_button(s)).on_press(message(m));
         let tick = |label: &'static str, on: bool, flag: Flag| checkbox(on).label(label).on_toggle(move |on| Message::ViewTemplate(ViewTemplateMessage::Set(flag.clone(), on))).size(14).text_size(12);
@@ -252,7 +252,7 @@ pub impl App {
                 pane = pane.push(line(l.text("niet getoond", "not shown").to_string()));
             } else {
                 let detail = wall.detail.unwrap_or_else(|| bim_library::template::detail_at(template.scale));
-                pane = pane.push(crate::app::library::explorer_tab::buildup_drawn(p, library, sample, detail, wall.hatched.unwrap_or(false), 70.0));
+                pane = pane.push(crate::explorer_tab::buildup_drawn(p, library, sample, detail, wall.hatched.unwrap_or(false), 70.0));
                 pane = pane.push(line(format!("{} · {}", library.name(&sample.id, lang).unwrap_or_default(), template.level().name())));
             }
         }
@@ -328,101 +328,6 @@ mod tests {
         assert_eq!(of("floor-plan-uo-50", "IfcDoor"), "all of it · not hatched");
         assert_eq!(look_line(&Look::default(), l), "as the kind of drawing");
         assert_eq!(look_line(&Look { cut: Some("0.7".into()), ..Look::default() }, Language::Dutch), "pen gesneden 0.7");
-    }
-
-    #[test]
-    fn the_page_shows_the_view_templates_and_the_pane_the_picked_one() {
-        let mut app = App::default();
-        let p = app.theme.palette();
-        assert_eq!(app.view_template_tiles(p, Language::English, &app.library).len(), 20);
-        app.view_template_update(ViewTemplateMessage::Pick("floor-plan-ov-100".into()));
-        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1400.0), app.view_template_pane(p, Language::English, &app.library));
-        assert!(pane.find("floor plan OV 1:100").is_ok() && pane.find("Phase: building permit (OV)").is_ok() && pane.find("Dimensions: yes · Levels: yes").is_ok());
-        assert!(pane.find("Drawing set: architectural floor plan 1:100").is_ok() && pane.find("Preview: how elements are drawn").is_ok());
-        assert!(pane.find("IfcDuctSegment: not shown").is_ok() && pane.find("IfcWall: one hatch · hatched").is_ok());
-    }
-    #[test]
-    fn a_template_of_the_project_is_changed_and_one_of_a_library_is_copied() {
-        use crate::app::libraries::{LibrariesMessage, Source};
-        let mut app = App::default();
-        let p = app.theme.palette();
-        let l = Language::English;
-        let _ = app.libraries_update(LibrariesMessage::Source(Source::Project));
-        let key = "floor-plan-do-100".to_string();
-        app.view_template_update(ViewTemplateMessage::Pick(key.clone()));
-        let of = |app: &App, key: &str| app.library.view_template(key).cloned().expect("the template");
-        let wall = |app: &App, key: &str| look_line(&of(app, key).look(&Described { class: "IfcWall".into(), ..Described::default() }), l);
-        assert_eq!(wall(&app, &key), "one hatch · hatched");
-        // its name, scale and phase; what is no scale changes nothing
-        app.view_template_update(ViewTemplateMessage::Typed(Field::Name, " Plan of the office ".into()));
-        app.view_template_update(ViewTemplateMessage::Typed(Field::Scale, "1:50".into()));
-        app.view_template_update(ViewTemplateMessage::Typed(Field::Scale, "".into()));
-        app.view_template_update(ViewTemplateMessage::Phase(Phase::Technical));
-        assert_eq!((of(&app, &key).name(bim_library::Lang::En), of(&app, &key).scale, of(&app, &key).phase), ("Plan of the office", 50, Phase::Technical));
-        assert_eq!((scale_of("20"), scale_of("1: 5"), scale_of("0"), scale_of("x")), (Some(20), Some(5), None, None));
-        // what no rule takes: its detail and its hatching, seen in the sample wall at once
-        app.view_template_update(ViewTemplateMessage::Detail(None, Some(Detail::Layers)));
-        app.view_template_update(ViewTemplateMessage::Set(Flag::Hatched, false));
-        assert_eq!((wall(&app, &key), of(&app, &key).level()), ("layers · not hatched".to_string(), bim_library::detail::Detail::D350));
-        app.view_template_update(ViewTemplateMessage::Detail(None, Some(Detail::Outline)));
-        assert_eq!(of(&app, &key).level(), bim_library::detail::Detail::D200);
-        // dimensions, levels and the drawing set; a set the project lacks is not named
-        app.view_template_update(ViewTemplateMessage::Set(Flag::Dimensions, false));
-        app.view_template_update(ViewTemplateMessage::DrawingSet(Some("architectural-plan-50".into())));
-        app.view_template_update(ViewTemplateMessage::DrawingSet(Some("no-such-set".into())));
-        assert_eq!((of(&app, &key).dimensions, of(&app, &key).levels, of(&app, &key).drawing_set.as_deref()), (false, true, Some("architectural-plan-50")));
-        // a rule: hidden, faint, its detail, its place, taken away
-        let rules = |app: &App| of(app, &key).rules.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
-        assert_eq!(rules(&app), ["furnishing", "services", "grids", "openings", "parts"]);
-        app.view_template_update(ViewTemplateMessage::Set(Flag::Shown("furnishing".into()), false));
-        app.view_template_update(ViewTemplateMessage::Set(Flag::Faint("grids".into()), true));
-        app.view_template_update(ViewTemplateMessage::Detail(Some("openings".into()), Some(Detail::Outline)));
-        app.view_template_update(ViewTemplateMessage::Move("parts".into(), true));
-        app.view_template_update(ViewTemplateMessage::RuleRemove("services".into()));
-        assert_eq!(rules(&app), ["furnishing", "grids", "parts", "openings"]);
-        let t = of(&app, &key);
-        assert_eq!((t.rules[0].look.hidden, t.rules[1].look.faint, t.rules[3].look.detail), (true, true, Some(Detail::Outline)));
-        assert!(t.check().is_ok());
-        {
-            let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2000.0), app.view_template_pane(p, l, &app.library));
-            assert!(pane.find("Sample wall, as this template draws it").is_ok() && pane.find("Remove the view template").is_ok() && pane.find("hatched where cut").is_ok() && pane.find("Copy to the project").is_err());
-        }
-        // a template of another library is not changed there, and is taken as a copy
-        let _ = app.libraries_update(LibrariesMessage::Source(Source::General));
-        let general = crate::app::libraries::general();
-        app.view_template_update(ViewTemplateMessage::Pick("section-do-100".into()));
-        app.view_template_update(ViewTemplateMessage::Set(Flag::Dimensions, false));
-        assert_eq!(app.library.view_template("section-do-100"), general.view_template("section-do-100"));
-        {
-            let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2000.0), app.view_template_pane(p, l, general));
-            assert!(pane.find("Copy to the project").is_ok() && pane.find("Remove the view template").is_err());
-        }
-        app.view_template_update(ViewTemplateMessage::Copy("section-do-100".into()));
-        assert_eq!((app.libraries.source, app.view_template_view.picked.as_deref(), app.library.view_templates.len()), (Source::Project, Some("section-do-100-2"), 21));
-        app.view_template_update(ViewTemplateMessage::Remove);
-        assert_eq!((app.library.view_templates.len(), app.view_template_view.picked.clone()), (20, None));
-    }
-
-    #[test]
-    fn a_rule_is_added_to_a_template_of_the_project_and_its_classes_typed() {
-        use crate::app::libraries::{LibrariesMessage, Source};
-        let mut app = App::default();
-        let l = Language::English;
-        let _ = app.libraries_update(LibrariesMessage::Source(Source::Project));
-        let key = "floor-plan-do-100".to_string();
-        app.view_template_update(ViewTemplateMessage::Pick(key.clone()));
-        let of = |app: &App| app.library.view_template(&key).cloned().unwrap();
-        app.view_template_update(ViewTemplateMessage::RuleAdd);
-        assert_eq!((of(&app).rules.len(), of(&app).rules[5].key.as_str()), (6, "rule-1"));
-        // its classes, typed between commas: what is typed stays in the field
-        app.view_template_update(ViewTemplateMessage::Classes("rule-1".into(), "IfcStair, IfcRailing, ".into()));
-        assert_eq!((of(&app).rules[5].filter.classes.clone(), app.view_template_view.classes.clone()), (vec!["IfcStair".to_string(), "IfcRailing".to_string()], Some(("rule-1".to_string(), "IfcStair, IfcRailing, ".to_string()))));
-        app.view_template_update(ViewTemplateMessage::Set(Flag::Faint("rule-1".into()), true));
-        let stair = of(&app).look(&Described { class: "IfcStair".into(), ..Described::default() });
-        let wall = of(&app).look(&Described { class: "IfcWall".into(), ..Described::default() });
-        assert!(stair.faint && !wall.faint && of(&app).check().is_ok());
-        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2400.0), app.view_template_pane(app.theme.palette(), l, &app.library));
-        assert!(pane.find("+ Rule").is_ok() && pane.find("6. new rule").is_ok());
     }
 
 }

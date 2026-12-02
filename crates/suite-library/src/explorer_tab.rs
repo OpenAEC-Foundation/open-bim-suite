@@ -7,8 +7,6 @@
 //! **Import…** adds the types a library file has and the project lacks; **Export…** saves the
 //! project's library as a file of types only.
 
-#[cfg(test)]
-use crate::app::ext::*;
 use crate::app::{App, Message, Status, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::profile::{self, LinearRole, Series};
@@ -21,8 +19,6 @@ use iced::widget::text::Wrapping;
 use iced::widget::{button, canvas as canvas_widget, column, container, row, scrollable, text, Column};
 use iced::{Center, Color, Element, Fill, Padding, Point, Rectangle, Size, Task};
 use openaec_ui::Language;
-#[cfg(test)]
-use std::collections::HashSet;
 
 pub use crate::app::kinds::library::explorer_tab::Group;
 
@@ -36,7 +32,7 @@ pub use crate::app::kinds::library::explorer_tab::lang;
 
 pub use crate::app::kinds::library::explorer_tab::system_group_label;
 
-pub(in crate::app) fn linear_role_label(role: LinearRole, l: Language) -> &'static str {
+pub fn linear_role_label(role: LinearRole, l: Language) -> &'static str {
     match role {
         LinearRole::Column => l.text("Kolom", "Column"),
         LinearRole::Beam => l.text("Balk", "Beam"),
@@ -238,7 +234,7 @@ pub impl App {
         for role in Role::ALL {
             let group = Group::BuildUps(role);
             let names = lib.names(role, lg);
-            body = body.push(header(crate::app::buildups::role_title(role, l).into(), names.len(), group));
+            body = body.push(header(crate::buildups::role_title(role, l).into(), names.len(), group));
             if !open(group) {
                 continue;
             }
@@ -358,9 +354,9 @@ fn small<'a>(s: String, p: Palette) -> Element<'a, Message> {
 }
 
 /// A material's hatch (NEN 47) on a square, and its key.
-pub(in crate::app) fn material_detail<'a>(p: Palette, l: Language, m: &Material) -> Element<'a, Message> {
+pub fn material_detail<'a>(p: Palette, l: Language, m: &Material) -> Element<'a, Message> {
     let look: Element<'a, Message> = match m.catalogue_hatch() {
-        Some(hatch) => column![crate::app::libraries::tile_hatch_look(hatch, p, 60.0, crate::app::libraries::HATCH_LOOK_SCALE), small(format!("{} · {}", m.key, hatch.key), p)].spacing(4).into(),
+        Some(hatch) => column![crate::tile_hatch_look(hatch, p, 60.0, crate::HATCH_LOOK_SCALE), small(format!("{} · {}", m.key, hatch.key), p)].spacing(4).into(),
         None => column![material_hatch(p, m), small(m.key.clone(), p)].spacing(4).into(),
     };
     column![look, data_per_level(p, l, m.data(lang(l)))].spacing(6).into()
@@ -378,7 +374,7 @@ fn data_per_level<'a>(p: Palette, l: Language, known: Vec<bim_library::detail::D
 /// A linear type at each level of detail, side by side: at 200 the box its profile fits in,
 /// without a fill; above that its profile in its material's colour. Under them what is known
 /// of it, with the level each is filled in from.
-pub(in crate::app) fn linear_levels<'a>(p: Palette, l: Language, lib: &Library, t: &bim_library::LinearType) -> Element<'a, Message> {
+pub fn linear_levels<'a>(p: Palette, l: Language, lib: &Library, t: &bim_library::LinearType) -> Element<'a, Message> {
     use bim_library::detail::Detail;
     let colour = lib.material(&t.material).map_or([95, 100, 110], |m| m.colour);
     let size = t.profile.size();
@@ -397,7 +393,7 @@ pub(in crate::app) fn linear_levels<'a>(p: Palette, l: Language, lib: &Library, 
 /// exterior at the top: at 200 one band as deep as it reaches, above that its face and its
 /// layers in their hatches. Under them what is known of it, with the level each is filled in
 /// from.
-pub(in crate::app) fn system_levels<'a>(p: Palette, l: Language, lib: &Library, t: &SystemType) -> Element<'a, Message> {
+pub fn system_levels<'a>(p: Palette, l: Language, lib: &Library, t: &SystemType) -> Element<'a, Message> {
     use bim_library::detail::Detail;
     let (interior, exterior) = t.extent();
     let depth = exterior - interior;
@@ -424,13 +420,13 @@ fn system_bands(t: &SystemType, lib: &Library, detail: bim_library::detail::Deta
 }
 
 /// A material's hatch (NEN 47) on a band, as a section through it shows it.
-pub(in crate::app) fn material_hatch<'a>(p: Palette, m: &Material) -> Element<'a, Message> {
+pub fn material_hatch<'a>(p: Palette, m: &Material) -> Element<'a, Message> {
     canvas_widget(Section { bands: vec![(1.0, m.hatch, m.colour)], depth: 1.0, line: p.text, plain: false }).width(Fill).height(60).into()
 }
 
 /// A build-up drawn as a section through its layers, the exterior (or the top) at the top, and
 /// its layers listed.
-pub(in crate::app) fn buildup_detail<'a>(p: Palette, l: Language, lib: &Library, b: &BuildUp) -> Element<'a, Message> {
+pub fn buildup_detail<'a>(p: Palette, l: Language, lib: &Library, b: &BuildUp) -> Element<'a, Message> {
     let colour = |key: &str| lib.material(key).map_or([175, 182, 195], |m| m.colour);
     let hatch = |key: &str| lib.material(key).map_or(HatchKind::Generic, |m| m.hatch);
     let bands = b.layers.iter().map(|layer| (layer.thickness, hatch(&layer.material), colour(&layer.material))).collect();
@@ -467,7 +463,7 @@ pub(in crate::app) fn buildup_detail<'a>(p: Palette, l: Language, lib: &Library,
 
 /// A section through build-up `b` as a drawing of `detail` shows it: its outline, one hatch or
 /// its layers, without hatches where the drawing does not hatch.
-pub(in crate::app) fn buildup_drawn<'a>(p: Palette, lib: &Library, b: &BuildUp, detail: bim_library::template::Detail, hatched: bool, height: f32) -> Element<'a, Message> {
+pub fn buildup_drawn<'a>(p: Palette, lib: &Library, b: &BuildUp, detail: bim_library::template::Detail, hatched: bool, height: f32) -> Element<'a, Message> {
     let bands = b.drawn(detail).iter().map(|band| (band.thickness, band.material.and_then(|key| lib.material(key)).map_or(HatchKind::Generic, |m| m.hatch), [0, 0, 0])).collect::<Vec<_>>();
     let plain = !hatched || b.drawn(detail).iter().all(|band| band.material.is_none());
     canvas_widget(Section { bands, depth: b.thickness(), line: p.text, plain }).width(Fill).height(height).into()
@@ -475,7 +471,7 @@ pub(in crate::app) fn buildup_drawn<'a>(p: Palette, lib: &Library, b: &BuildUp, 
 
 /// A build-up at each level of detail, side by side: its outline at 200, its layers with their
 /// hatches at 350, and at 500 as many things known of its materials as there are.
-pub(in crate::app) fn buildup_levels<'a>(p: Palette, l: Language, lib: &Library, b: &BuildUp) -> Element<'a, Message> {
+pub fn buildup_levels<'a>(p: Palette, l: Language, lib: &Library, b: &BuildUp) -> Element<'a, Message> {
     use bim_library::detail::{Detail, Shown};
     let total = b.thickness();
     let height = (total * 300.0).clamp(24.0, 110.0) as f32;
@@ -492,7 +488,7 @@ pub(in crate::app) fn buildup_levels<'a>(p: Palette, l: Language, lib: &Library,
 }
 
 /// A build-up's section alone: its layers as bands with their hatches, the exterior or the top up.
-pub(in crate::app) fn buildup_section<'a>(p: Palette, lib: &Library, b: &BuildUp) -> Element<'a, Message> {
+pub fn buildup_section<'a>(p: Palette, lib: &Library, b: &BuildUp) -> Element<'a, Message> {
     let bands = b.layers.iter().map(|layer| (layer.thickness, lib.material(&layer.material).map_or(HatchKind::Generic, |m| m.hatch), lib.material(&layer.material).map_or([175, 182, 195], |m| m.colour))).collect();
     let total = b.thickness();
     let height = (total * 400.0).clamp(24.0, 150.0) as f32;
@@ -501,7 +497,7 @@ pub(in crate::app) fn buildup_section<'a>(p: Palette, lib: &Library, b: &BuildUp
 
 /// A system type drawn as its face, a few bays and rows of it as the kernel generates them, with a
 /// section through its layers when it has any, and its grid, members, panels and layers listed.
-pub(in crate::app) fn system_detail<'a>(p: Palette, l: Language, lib: &Library, t: &SystemType) -> Element<'a, Message> {
+pub fn system_detail<'a>(p: Palette, l: Language, lib: &Library, t: &SystemType) -> Element<'a, Message> {
     let colour = |key: &str| lib.material(key).map_or([175, 182, 195], |m| m.colour);
     let material = |key: &str| lib.material(key).map_or(key.to_string(), |m| m.name(lang(l)).to_string());
     let line = |key: &str, what: String| -> Element<'a, Message> {
@@ -587,24 +583,24 @@ pub(in crate::app) fn system_detail<'a>(p: Palette, l: Language, lib: &Library, 
 
 /// A look at a material on a tile: the hatch of a cut through it over a strip of its colour in the
 /// 3D model.
-pub(in crate::app) fn material_look<'a>(p: Palette, m: &Material) -> Element<'a, Message> {
+pub fn material_look<'a>(p: Palette, m: &Material) -> Element<'a, Message> {
     let c = rgb(m.colour);
     let colour = container(text("")).width(Fill).height(10).style(move |_| Palette::swatch(c));
     // its own hatch of the catalogue, where it has one
     if let Some(hatch) = m.catalogue_hatch() {
-        return column![crate::app::libraries::tile_hatch_look(hatch, p, 56.0, crate::app::libraries::HATCH_LOOK_SCALE), colour].spacing(4).into();
+        return column![crate::tile_hatch_look(hatch, p, 56.0, crate::HATCH_LOOK_SCALE), colour].spacing(4).into();
     }
     column![canvas_widget(Section { bands: vec![(1.0, m.hatch, m.colour)], depth: 1.0, line: p.text, plain: false }).width(Fill).height(56), colour].spacing(4).into()
 }
 
 /// A look at a build-up on a tile: its section, `height` high whatever its thickness.
-pub(in crate::app) fn buildup_look<'a>(p: Palette, lib: &Library, b: &BuildUp, height: f32) -> Element<'a, Message> {
+pub fn buildup_look<'a>(p: Palette, lib: &Library, b: &BuildUp, height: f32) -> Element<'a, Message> {
     let bands = b.layers.iter().map(|layer| (layer.thickness, lib.material(&layer.material).map_or(HatchKind::Generic, |m| m.hatch), lib.material(&layer.material).map_or([175, 182, 195], |m| m.colour))).collect();
     canvas_widget(Section { bands, depth: b.thickness(), line: p.text, plain: false }).width(Fill).height(height).into()
 }
 
 /// A look at a system type on a tile: its face, `height` high.
-pub(in crate::app) fn system_look<'a>(p: Palette, lib: &Library, t: &SystemType, height: f32) -> Element<'a, Message> {
+pub fn system_look<'a>(p: Palette, lib: &Library, t: &SystemType, height: f32) -> Element<'a, Message> {
     let face = elevation(t, lib, p.text);
     // as wide as the face is at that height, so it stands in the middle of its tile
     let width = ((height - 8.0) * (face.size[0] / face.size[1].max(1e-6)) as f32 + 8.0).clamp(24.0, 168.0);
@@ -613,7 +609,7 @@ pub(in crate::app) fn system_look<'a>(p: Palette, lib: &Library, t: &SystemType,
 
 /// What the members of a system of `group` are: a frame's mullions and transoms, a ceiling's
 /// profiles, or joints.
-pub(in crate::app) fn member_word(group: SystemGroup, l: Language) -> &'static str {
+pub fn member_word(group: SystemGroup, l: Language) -> &'static str {
     match group {
         SystemGroup::CurtainWall | SystemGroup::Frame | SystemGroup::TimberFrame | SystemGroup::MetalStud | SystemGroup::SteelFrame => l.text("Stijlen en regels", "Members"),
         SystemGroup::Ceiling => l.text("Profielen", "Profiles"),
@@ -622,7 +618,7 @@ pub(in crate::app) fn member_word(group: SystemGroup, l: Language) -> &'static s
 }
 
 /// A system type's face alone, a few bays and rows of it as the kernel generates them.
-pub(in crate::app) fn system_face<'a>(p: Palette, lib: &Library, t: &SystemType) -> Element<'a, Message> {
+pub fn system_face<'a>(p: Palette, lib: &Library, t: &SystemType) -> Element<'a, Message> {
     let face = elevation(t, lib, p.text);
     // as high as the face's shape asks, in a canvas about 240 wide
     let tall = (240.0 * face.size[1] / face.size[0]).clamp(40.0, 170.0) as f32;
@@ -630,7 +626,7 @@ pub(in crate::app) fn system_face<'a>(p: Palette, lib: &Library, t: &SystemType)
 }
 
 /// A section through a system type's face and layers alone, the exterior at the top.
-pub(in crate::app) fn system_cut<'a>(p: Palette, lib: &Library, t: &SystemType) -> Element<'a, Message> {
+pub fn system_cut<'a>(p: Palette, lib: &Library, t: &SystemType) -> Element<'a, Message> {
     let section = system_section(t, lib, p.text);
     let height = (section.depth * 400.0).clamp(24.0, 150.0) as f32;
     canvas_widget(section).width(Fill).height(height).into()
@@ -640,7 +636,7 @@ pub(in crate::app) fn system_cut<'a>(p: Palette, lib: &Library, t: &SystemType) 
 /// high, at least 1.2 m) and rows high (a lying type as if it stood, without its layers), a framed
 /// one with a window 1200 by 1200 in the middle as it frames one: its panels, then its members, as
 /// rectangles along and up the face in their materials' colours.
-fn elevation(t: &SystemType, lib: &Library, line: Color) -> Elevation {
+pub fn elevation(t: &SystemType, lib: &Library, line: Color) -> Elevation {
     let bays = (t.grid.row.max(1.2) / t.grid.bay).ceil().clamp(2.0, 8.0);
     let rows = (0.9 / t.grid.row).ceil().clamp(1.0, 8.0);
     let (length, height) = (bays * t.grid.bay, rows * t.grid.row);
@@ -666,14 +662,14 @@ fn elevation(t: &SystemType, lib: &Library, line: Color) -> Elevation {
 
 /// A section through a system type's layers, the exterior at the top: each face as thick as its
 /// deepest part, in its panels' hatch, and air where faces leave a gap.
-fn system_section(t: &SystemType, lib: &Library, line: Color) -> Section {
+pub fn system_section(t: &SystemType, lib: &Library, line: Color) -> Section {
     let bands = system_bands(t, lib, bim_library::detail::Detail::D350);
     let depth = bands.iter().map(|b| b.0).sum();
     Section { bands, depth, line, plain: false }
 }
 
 /// A profile drawn as its outline, with its sizes, area and second moments.
-pub(in crate::app) fn profile_detail<'a>(p: Palette, shape: &ProfileShape, material: Option<&Material>, standard: Option<&str>) -> Element<'a, Message> {
+pub fn profile_detail<'a>(p: Palette, shape: &ProfileShape, material: Option<&Material>, standard: Option<&str>) -> Element<'a, Message> {
     let mut lines = vec![match *shape {
         ProfileShape::Rectangle { width, depth } => format!("b {} · h {} mm", mm_en(width), mm_en(depth)),
         ProfileShape::Circle { diameter } => format!("d {} mm", mm_en(diameter)),
@@ -699,7 +695,7 @@ pub(in crate::app) fn profile_detail<'a>(p: Palette, shape: &ProfileShape, mater
 /// A profile's outline in its material's colour, `height` pixels high: a look at it. A small one
 /// (a line of a list, a tile to pick) stands in the middle of its width; a large one at the left,
 /// as the sections do.
-pub(in crate::app) fn profile_outline<'a, M: 'a>(p: Palette, shape: &ProfileShape, material: Option<&Material>, height: f32) -> Element<'a, M> {
+pub fn profile_outline<'a, M: 'a>(p: Palette, shape: &ProfileShape, material: Option<&Material>, height: f32) -> Element<'a, M> {
     let small = height < 80.0;
     let colour = material.map_or([95, 100, 110], |m| m.colour);
     // a small one needs no finer arcs than its pixels show
@@ -715,12 +711,12 @@ fn mm_en(metres: f64) -> String {
 }
 
 /// A section through layers: bands from the top down, each `thickness` of `depth` with its hatch.
-struct Section {
-    bands: Vec<(f64, HatchKind, [u8; 3])>,
-    depth: f64,
-    line: Color,
+pub struct Section {
+    pub bands: Vec<(f64, HatchKind, [u8; 3])>,
+    pub depth: f64,
+    pub line: Color,
     /// Without hatches: the outlines alone, on the paper (a level of detail of 200).
-    plain: bool,
+    pub plain: bool,
 }
 
 impl canvas::Program<Message> for Section {
@@ -752,7 +748,7 @@ impl canvas::Program<Message> for Section {
 
 /// A hatch in a band: its fill, then its lines (angle in degrees on paper, spacing in metres on
 /// the model at `scale` px per metre), crossed lines, or one zigzag along the band.
-pub(in crate::app) fn draw_hatch(frame: &mut Frame, band: Rectangle, hatch: bim_library::HatchPattern, scale: f32) {
+pub fn draw_hatch(frame: &mut Frame, band: Rectangle, hatch: bim_library::HatchPattern, scale: f32) {
     frame.fill_rectangle(band.position(), band.size(), rgb(hatch.fill));
     let ink = Stroke::default().with_color(rgb(hatch.line)).with_width(0.8);
     if hatch.zigzag {
@@ -788,7 +784,7 @@ pub(in crate::app) fn draw_hatch(frame: &mut Frame, band: Rectangle, hatch: bim_
 
 /// A hatch of the catalogue over `area`: its fill (the paper where it has none), then its filled
 /// areas, its lines and its dots, at `scale` px per millimetre of paper.
-pub(in crate::app) fn draw_tile_hatch(frame: &mut Frame, area: Rectangle, hatch: &bim_library::Hatch, scale: f32) {
+pub fn draw_tile_hatch(frame: &mut Frame, area: Rectangle, hatch: &bim_library::Hatch, scale: f32) {
     let drawn = hatch.over([0.0, 0.0], [f64::from(area.width / scale), f64::from(area.height / scale)]);
     frame.fill_rectangle(area.position(), area.size(), drawn.fill.map_or(Color::WHITE, rgb));
     let at = |p: &[f64; 2]| Point::new(area.x + p[0] as f32 * scale, area.y + p[1] as f32 * scale);
@@ -897,10 +893,10 @@ impl<M> canvas::Program<M> for Outline {
 }
 
 /// A system's face: rectangles (along, up, along, up) in their colours, fitted in the canvas.
-struct Elevation {
-    rects: Vec<([f64; 4], [u8; 3])>,
-    size: [f64; 2],
-    line: Color,
+pub struct Elevation {
+    pub rects: Vec<([f64; 4], [u8; 3])>,
+    pub size: [f64; 2],
+    pub line: Color,
 }
 
 impl canvas::Program<Message> for Elevation {
@@ -937,7 +933,7 @@ fn import_task() -> Task<Message> {
 
 /// The library file's bytes: IFCX of the library's types alone.
 pub fn library_bytes(library: &Library, name: &str) -> Vec<u8> {
-    let file = bim_library::ifcx::file(library, name, &format!("Open BIM Suite {}", env!("CARGO_PKG_VERSION")), &crate::export::ifcx::timestamp());
+    let file = bim_library::ifcx::file(library, name, &format!("Open BIM Suite {}", suite_app::version::app()), &crate::export::ifcx::timestamp());
     serde_json::to_vec(&file).unwrap_or_default()
 }
 
@@ -967,43 +963,6 @@ fn export_task(library: &Library) -> Task<Message> {
 mod tests {
     use super::*;
 
-    fn simulator(app: &App) -> iced_test::Simulator<'_, Message> {
-        crate::app::test_ui(app, iced::Size::new(1400.0, 900.0))
-    }
-
-    fn click(app: &mut App, label: &str) {
-        let mut ui = simulator(app);
-        ui.click(label).unwrap_or_else(|_| panic!("no {label}"));
-        let messages: Vec<Message> = ui.into_messages().collect();
-        for m in messages {
-            let _ = app.update(m);
-        }
-    }
-
-    #[test]
-    fn the_library_tab_lists_the_starter_library_and_draws_a_picked_type() {
-        let mut app = App::default();
-        click(&mut app, "Library");
-        assert_eq!(app.explorer_tab, crate::app::ExplorerTab::Library);
-        click(&mut app, "Walls");
-        click(&mut app, "Brickwork-air cavity-PIR insulation-sand-lime brick 360");
-        assert_eq!(app.library_view.picked, Some(Pick::BuildUp("wall.cavity-pir-360".into())));
-        // its layers are listed under it
-        {
-            let mut ui = simulator(&app);
-            assert!(ui.find("PIR insulation").is_ok());
-            assert!(ui.find("Exterior side up").is_ok());
-        }
-        // the walls closed again, so the steel table is in view
-        click(&mut app, "Walls");
-        click(&mut app, "Steel profiles");
-        click(&mut app, "HEA");
-        click(&mut app, "HEA 200");
-        assert_eq!(app.library_view.picked, Some(Pick::Steel("HEA 200".into())));
-        let mut ui = simulator(&app);
-        assert!(ui.find("A 53.8 cm² · Iy 3692 cm⁴ · Iz 1336 cm⁴").is_ok());
-    }
-
     #[test]
     fn importing_a_library_file_adds_what_the_project_lacks() {
         let mut app = App::default();
@@ -1014,194 +973,6 @@ mod tests {
         assert!(matches!(&status, Status::Loaded(s) if s == "other.ifcx: 1 added to the library"), "{status:?}");
         assert!(app.library.linear_type("column.hea-200").is_some());
         assert!(matches!(app.import_library("x.ifcx", b"{}"), Status::Error(_)));
-    }
-
-    #[test]
-    fn a_layered_wall_written_as_ifc4_reads_back_with_its_layers() {
-        use bim_core::{PlanarDef, Shape};
-        use glam::DVec2;
-        let mut app = App::default();
-        app.new_model("Level 0");
-        let wall = PlanarDef { form: PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::new(5.0, 0.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None };
-        let id = app.add_element("Wall", None, Shape::Planar(wall)).unwrap();
-        app.select_modelled(id);
-        assert_eq!(app.assign_build_up("wall.cavity-pir-360"), 1);
-        let scene = app.model.clone().unwrap();
-        let said = |model: &crate::model::Model, element: u64, key: &str| model.element_props(element).into_iter().find(|(k, _)| k == key).map(|(_, v)| v);
-        let layers = said(&scene, id.0, "Layers").expect("the modelled wall says its layers");
-        let bytes = crate::export::to_bytes(&scene, &app.document_now(), "wall.ifc").unwrap();
-        let text = String::from_utf8(bytes.clone()).unwrap();
-        // a wall, not a proxy, with one layer set of four layers, the cavity ventilated
-        assert_eq!((text.matches("=IFCWALL(").count(), text.matches("=IFCBUILDINGELEMENTPROXY(").count()), (1, 0), "{text}");
-        assert_eq!((text.matches("=IFCMATERIALLAYERSET(").count(), text.matches("=IFCMATERIALLAYER(").count()), (1, 4));
-        assert!(text.contains(",.T.,'air cavity'") && text.contains(",.F.,'brickwork'"), "the cavity alone is ventilated");
-        assert!(text.contains("IFCMATERIALLAYERSETUSAGE(") && text.contains(".AXIS2.,.POSITIVE.,-0.18"), "centred on the axis");
-        assert!(text.contains("'Brickwork-air cavity-PIR insulation-sand-lime brick 360'"));
-        // read back: the same layers, thicknesses and material names, and the type's name
-        let source = crate::loaders::Source::Bytes { name: "wall.ifc".into(), data: std::sync::Arc::new(bytes) };
-        let back = crate::loaders::load_with(&source, &crate::loaders::Progress::default()).expect("read back");
-        // one wall (its solids come by colour, each naming it)
-        let mut read: Vec<u64> = back.layers.iter().flat_map(|l| l.elements.iter().map(|e| e.0)).collect();
-        read.dedup();
-        assert_eq!(read.len(), 1);
-        assert_eq!(said(&back, read[0], "Layers"), Some(layers.clone()));
-        assert_eq!(layers, "brickwork 100, air cavity 40, PIR insulation 100, sand-lime brick 120");
-        assert_eq!(said(&back, read[0], "Type").as_deref(), Some("Brickwork-air cavity-PIR insulation-sand-lime brick 360"));
-        assert_eq!(said(&back, read[0], "IfcType").as_deref(), Some("IfcWall"));
-    }
-
-    #[test]
-    fn a_modelled_building_written_as_ifc4_has_its_openings_its_grid_and_extrusions() {
-        use bim_core::{LinearDef, OpeningKind, PlanarDef, PointDef, ProfileDef, Shape};
-        use glam::{DVec2, DVec3};
-        let mut app = App::default();
-        app.new_model("Level 0");
-        let planar = |form, thickness| Shape::Planar(PlanarDef { form, thickness, openings: Vec::new(), build_up: None });
-        let wall = app.add_element("Wall", None, planar(PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 0.0, height: 3.0 }, 0.2)).unwrap();
-        let point = |x: f64, z: f64, size: DVec3, kind| Shape::Point(PointDef { at: DVec3::new(x, 0.0, z), rotation: 0.0, size, opening: Some(kind), mirrored: false, role: Default::default() });
-        let door = app.add_element("Door", None, point(1.5, 0.0, DVec3::new(0.9, 0.04, 2.1), OpeningKind::Door)).unwrap();
-        let window = app.add_element("Window", None, point(4.5, 0.9, DVec3::new(1.2, 0.04, 1.2), OpeningKind::Window)).unwrap();
-        // apart from the wall and each other, so no joint changes their ends
-        let slab = vec![DVec2::new(20.0, 0.0), DVec2::new(25.0, 0.0), DVec2::new(25.0, 4.0), DVec2::new(20.0, 4.0)];
-        app.add_element("Floor", None, planar(PlanarForm::Slab { outline: slab, holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: Default::default(), slope: None }, 0.25)).unwrap();
-        let linear = |start: DVec3, end: DVec3| Shape::Linear(LinearDef { start, end, profile: ProfileDef::Rectangle { width: 0.3, height: 0.3 }, roll: 0.0, role: Default::default() });
-        app.add_element("Column", None, linear(DVec3::new(10.0, 5.0, 0.0), DVec3::new(10.0, 5.0, 3.0))).unwrap();
-        app.add_element("Beam", None, linear(DVec3::new(12.0, 8.0, 3.0), DVec3::new(17.0, 8.0, 3.0))).unwrap();
-        // two grid lines, one each way
-        app.modeller.model.add_grid(DVec2::new(-1.0, -2.0), DVec2::new(-1.0, 10.0)).unwrap();
-        app.modeller.model.add_grid(DVec2::new(-2.0, -1.0), DVec2::new(30.0, -1.0)).unwrap();
-        app.show_modelled();
-        let scene = app.model.clone().unwrap();
-        let bytes = crate::export::to_bytes(&scene, &app.document_now(), "building.ifc").unwrap();
-        let text = String::from_utf8(bytes.clone()).unwrap();
-        let count = |what: &str| text.matches(what).count();
-        // the door and the window each fill an opening that voids the wall
-        assert_eq!((count("=IFCOPENINGELEMENT("), count("=IFCRELVOIDSELEMENT("), count("=IFCRELFILLSELEMENT(")), (2, 2, 2), "{text}");
-        // one of each: found by its class
-        let entity = |class: &str| text.lines().find(|l| l.contains(&format!("={class}("))).and_then(|l| l.split('=').next()).map(str::to_string).unwrap_or_else(|| panic!("{class}"));
-        let (wall_ref, door_ref, window_ref) = (entity("IFCWALL"), entity("IFCDOOR"), entity("IFCWINDOW"));
-        assert_eq!(text.lines().filter(|l| l.contains("=IFCRELVOIDSELEMENT(") && l.contains(&format!(",{wall_ref},"))).count(), 2);
-        for filler in [&door_ref, &window_ref] {
-            assert!(text.lines().any(|l| l.contains("=IFCRELFILLSELEMENT(") && l.ends_with(&format!(",{filler});"))), "{filler} fills an opening");
-        }
-        // the grid: one axis each way
-        assert_eq!((count("=IFCGRID("), count("=IFCGRIDAXIS(")), (1, 2));
-        // wall, slab, column and beam extruded; the door and window, of frames and leaves, stay triangles
-        assert_eq!(count("=IFCEXTRUDEDAREASOLID("), 4 + 2, "four bodies and two openings");
-        assert!(count("'SweptSolid'") >= 6 && count("'Tessellation'") >= 2);
-        let _ = (wall, door, window);
-        // read back by the app's own reader: the walls, slab, column, beam, door and window, and the grid
-        let source = crate::loaders::Source::Bytes { name: "building.ifc".into(), data: std::sync::Arc::new(bytes) };
-        let back = crate::loaders::load_with(&source, &crate::loaders::Progress::default()).expect("read back");
-        let mut names: Vec<String> = back.project.grids.iter().map(|g| g.name.clone()).collect();
-        names.sort();
-        assert_eq!(names.len(), 2, "{names:?}");
-        let mut classes: Vec<String> = back.props.keys().filter_map(|&id| back.element_props(id).into_iter().find(|(k, _)| k == "IfcType").map(|(_, v)| v)).collect();
-        classes.sort();
-        classes.dedup();
-        for class in ["IfcWall", "IfcSlab", "IfcColumn", "IfcBeam", "IfcDoor", "IfcWindow"] {
-            assert!(classes.iter().any(|c| c == class), "{class} in {classes:?}");
-        }
-    }
-
-    #[test]
-    fn a_selected_wall_takes_a_build_up_and_keeps_it_in_ifcx() {
-        use bim_core::{PlanarDef, Shape};
-        use glam::DVec2;
-        let mut app = App::default();
-        app.new_model("Level 0");
-        let wall = PlanarDef { form: PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::new(5.0, 0.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None };
-        let id = app.add_element("Wall", None, Shape::Planar(wall)).unwrap();
-        app.select_modelled(id);
-        assert_eq!(app.assignable(Role::Wall), vec![id]);
-        assert!(app.assignable(Role::Floor).is_empty(), "a floor type does not fit a wall");
-        assert_eq!(app.assign_build_up("wall.cavity-pir-360"), 1);
-        let Shape::Planar(p) = &app.modeller.model.get(id).unwrap().shape else { panic!() };
-        assert!((p.total_thickness() - 0.36).abs() < 1e-12 && p.build_up.as_ref().unwrap().id == "wall.cavity-pir-360");
-        assert_eq!(app.selected_modelled(), vec![id], "it stays selected");
-        // three solids (the cavity has none) in the colours of brick, PIR and sand-lime
-        let parts = app.modeller.model.evaluate(id).unwrap();
-        assert_eq!(parts.iter().map(|p| p.material.as_deref().unwrap()).collect::<Vec<_>>(), ["brick", "insulation-pir", "sand-lime"]);
-        let scene = crate::app::modeller::viewer_model(&app.modeller.model, &[], &app.library);
-        let colours: std::collections::HashSet<[u8; 4]> = scene.layers[0].colors.as_ref().unwrap().iter().copied().collect();
-        assert!(colours.contains(&[205, 140, 115, 255]) && colours.contains(&[225, 220, 205, 255]), "{colours:?}");
-        let props = scene.element_props(id.0);
-        let prop = |k: &str| props.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
-        assert_eq!(prop("Type").as_deref(), Some("Brickwork-air cavity-PIR insulation-sand-lime brick 360"));
-        assert_eq!(prop("Layers").as_deref(), Some("brickwork 100, air cavity 40, PIR insulation 100, sand-lime brick 120"));
-        // the definition, with its layers, goes into IFCX and comes back
-        let definition: serde_json::Value = serde_json::from_str(&prop(crate::export::ifcx::DEFINITION).unwrap()).unwrap();
-        let back: Vec<bim_core::Element> = serde_json::from_value(definition).unwrap();
-        assert_eq!(back[0].shape, app.modeller.model.get(id).unwrap().shape);
-    }
-
-    #[test]
-    fn the_library_tab_lists_the_system_types_and_draws_one() {
-        let mut app = App::default();
-        click(&mut app, "Library");
-        click(&mut app, "Systems");
-        click(&mut app, "Masonry");
-        click(&mut app, "Brickwork 100 220×62.5 stretcher bond");
-        assert_eq!(app.library_view.picked, Some(Pick::System("system.masonry-waal-stretcher".into())));
-        let mut ui = simulator(&app);
-        assert!(ui.find("Joints: mortar 10×90").is_ok());
-        assert!(ui.find("Panels: brickwork 100").is_ok());
-        // its face as the kernel makes it: six bays, eight courses, each shifted course with half
-        // a brick at either end
-        let face = elevation(app.library.system_type("system.masonry-waal-stretcher").unwrap(), &app.library, Color::BLACK);
-        let bricks = face.rects.iter().filter(|(_, c)| *c == [205, 140, 115]).count();
-        assert_eq!(bricks, 4 * 6 + 4 * 7);
-        // a timber frame's section from the exterior in: the breather membrane, the frame, plywood,
-        // the vapour control layer, the service zone, gypsum board
-        let frame = app.library.system_type("system.timber-frame-140").unwrap().clone();
-        let section = system_section(&frame, &app.library, Color::BLACK);
-        let thick: Vec<String> = section.bands.iter().map(|b| format!("{:.4}", b.0)).collect();
-        assert_eq!(thick, ["0.0005", "0.1400", "0.0180", "0.0002", "0.0450", "0.0125"]);
-        drop(ui);
-        click(&mut app, "Timber frames");
-        click(&mut app, "Timber frame 38×140 c/c 600");
-        let mut ui = simulator(&app);
-        assert!(ui.find("Bottom plates 1 · top plates 1 · header 200 mm").is_ok() && ui.find("Prefab units up to 3300 mm").is_ok());
-        // its face: the plates through, studs between them
-        let face = elevation(&frame, &app.library, Color::BLACK);
-        let timber = face.rects.iter().filter(|(_, c)| *c == [205, 165, 115]).map(|(r, _)| r[2] - r[0]).fold(0.0, f64::max);
-        assert!((timber - face.size[0]).abs() < 1e-9, "a plate as long as the face");
-        // a window in the middle, framed: its header 200 high over the window and its trimmers,
-        // nothing in the window itself
-        let header = face.rects.iter().find(|(r, _)| (r[3] - r[1] - 0.2).abs() < 1e-9).map(|(r, _)| *r).expect("a header");
-        assert!((header[1] - 2.1).abs() < 1e-9 && (header[2] - header[0] - (1.2 + 2.0 * 0.038)).abs() < 1e-9, "{header:?}");
-        let middle = (face.size[0] / 2.0, 1.5);
-        assert!(face.rects.iter().all(|(r, _)| !(r[0] < middle.0 && middle.0 < r[2] && r[1] < middle.1 && middle.1 < r[3])));
-    }
-
-    #[test]
-    fn a_selected_system_takes_a_system_type_with_its_layers() {
-        use glam::DVec2;
-        let mut app = App::default();
-        app.new_model("Level 0");
-        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(2.4, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
-        let id = app.add_element("Curtain wall", None, Shape::System(s)).unwrap();
-        app.select_modelled(id);
-        assert_eq!(app.assignable_systems("system.timber-frame-140"), vec![id]);
-        assert!(app.assignable_systems("system.ceiling-600x600").is_empty(), "a lying type does not fit an upright system");
-        assert_eq!(app.assign_system_type("system.timber-frame-140"), 1);
-        assert_eq!(app.selected_modelled(), vec![id], "it stays selected");
-        // the frame's plates and studs at 600 and the service zone's battens, mineral wool in both,
-        // plywood and gypsum boards of 1200, the membranes in courses of 1.5 m
-        let parts = app.modeller.model.evaluate(id).unwrap();
-        let count = |m: &str| parts.iter().filter(|p| p.material.as_deref() == Some(m)).count();
-        assert_eq!((count("timber"), count("mineral-wool"), count("plywood"), count("gypsum-board")), (2 * 7, 2 * 4, 2, 2));
-        assert_eq!((count("breather-membrane"), count("vapour-control-membrane")), (2, 2));
-        let scene = crate::app::modeller::viewer_model(&app.modeller.model, &[], &app.library);
-        let colours: HashSet<[u8; 4]> = scene.layers[0].colors.as_ref().unwrap().iter().copied().collect();
-        assert!(colours.contains(&[222, 196, 150, 255]) && colours.contains(&[240, 240, 236, 255]), "{colours:?}");
-        let props = scene.element_props(id.0);
-        let prop = |k: &str| props.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
-        assert_eq!(prop("Type").as_deref(), Some("Timber frame 38×140 c/c 600"));
-        // the definition, with its type, goes into IFCX and comes back
-        let definition: serde_json::Value = serde_json::from_str(&prop(crate::export::ifcx::DEFINITION).unwrap()).unwrap();
-        let back: Vec<bim_core::Element> = serde_json::from_value(definition).unwrap();
-        assert_eq!(back[0].shape, app.modeller.model.get(id).unwrap().shape);
     }
 
     #[test]

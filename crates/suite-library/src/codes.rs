@@ -10,8 +10,8 @@
 //! A type has the code of its group by rule; its editor shows that code and lets another of the
 //! library's codes stand in its place.
 
-use crate::app::ext::library::*;
-use crate::app::libraries::{Category, Editor};
+use crate::ext::library::*;
+use crate::{Category, Editor};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::nlsfb::{self, Code};
@@ -140,7 +140,7 @@ pub impl App {
 
     /// The right pane of the Project page: the editor of the picked code.
     fn code_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::explorer_tab::lang(l);
         let view = &self.code_view;
         let library = &self.library;
         let Some(code) = view.picked.as_deref().and_then(|code| library.code(code)) else {
@@ -152,7 +152,7 @@ pub impl App {
         let mut fields: Column<'_, CodeMessage> = Column::new().spacing(4);
         fields = fields.push(field(p, code_name.to_string(), a11y::named(text_input("21.22", &typed).on_input(CodeMessage::Typed).on_submit(CodeMessage::Done).size(12).padding([2, 6]), Aria::TextField, code_name)));
         for of in Lang::ALL {
-            let name = crate::app::materials::lang_name(of);
+            let name = crate::materials::lang_name(of);
             fields = fields.push(field(p, name.to_string(), a11y::named(text_input("", code.names.get(of)).on_input(move |typed| CodeMessage::Named(of, typed)).size(12).padding([2, 6]), Aria::TextField, name)));
         }
         let types = type_names(library, &code.code, lang);
@@ -184,7 +184,7 @@ pub impl App {
 
 /// A code to pick for a type: the rule's (`code` none), or one of the library's.
 #[derive(Debug, Clone, PartialEq)]
-pub(in crate::app) struct CodeChoice {
+pub struct CodeChoice {
     pub code: Option<String>,
     label: String,
 }
@@ -196,7 +196,7 @@ impl std::fmt::Display for CodeChoice {
 }
 
 /// A code with what it is called: "21 · buitenwanden".
-pub(in crate::app) fn named(library: &Library, code: &str, lang: Lang) -> String {
+pub fn named(library: &Library, code: &str, lang: Lang) -> String {
     match library.code_name(code, lang) {
         Some(name) => format!("{code} · {name}"),
         None => code.to_string(),
@@ -205,8 +205,8 @@ pub(in crate::app) fn named(library: &Library, code: &str, lang: Lang) -> String
 
 /// The codes a type can have: the rule's first, then every code of the library, and the type's
 /// own when the library does not have it (a type of a file).
-pub(in crate::app) fn choices(l: Language, library: &Library, rule: &str, own: Option<&str>) -> Vec<CodeChoice> {
-    let lang = crate::app::library::explorer_tab::lang(l);
+pub fn choices(l: Language, library: &Library, rule: &str, own: Option<&str>) -> Vec<CodeChoice> {
+    let lang = crate::explorer_tab::lang(l);
     let by_rule = CodeChoice { code: None, label: format!("{} ({})", named(library, rule, lang), l.text("volgens regel", "by rule")) };
     let of_library = library.codes.iter().map(|c| CodeChoice { code: Some(c.code.clone()), label: named(library, &c.code, lang) });
     let stray = own.filter(|own| library.code(own).is_none()).map(|own| CodeChoice { code: Some(own.to_string()), label: named(library, own, lang) });
@@ -214,7 +214,7 @@ pub(in crate::app) fn choices(l: Language, library: &Library, rule: &str, own: O
 }
 
 /// The line of a type's editor that picks its code.
-pub(in crate::app) fn picker<'a, M: Clone + 'a>(p: Palette, l: Language, library: &Library, rule: &str, own: Option<&str>, on: impl Fn(Option<String>) -> M + 'a) -> Element<'a, M> {
+pub fn picker<'a, M: Clone + 'a>(p: Palette, l: Language, library: &Library, rule: &str, own: Option<&str>, on: impl Fn(Option<String>) -> M + 'a) -> Element<'a, M> {
     let choices = choices(l, library, rule, own);
     let now = choices.iter().find(|c| c.code.as_deref() == own).cloned();
     let pick = pick_list(choices, now, move |c: CodeChoice| on(c.code)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
@@ -244,49 +244,6 @@ mod tests {
     }
 
     #[test]
-    fn a_code_is_added_changed_and_removed_with_its_types() {
-        let mut app = App::default();
-        let codes = app.library.codes.len();
-        // a code more under the internal walls, named as they are, picked to be edited
-        let _ = app.code_update(CodeMessage::Pick("22".into()));
-        let _ = app.code_update(CodeMessage::Add);
-        assert_eq!((app.library.codes.len(), app.code_view.picked.as_deref()), (codes + 1, Some("22.1")));
-        assert_eq!(app.library.code_name("22.1", Lang::Nl).as_deref(), Some("binnenwanden"));
-        let _ = app.code_update(CodeMessage::Named(Lang::Nl, "binnenwanden, niet constructief".into()));
-        assert_eq!(app.library.code_name("22.1", Lang::Nl).as_deref(), Some("binnenwanden, niet constructief"));
-        // two partitions take it: one code, many types
-        for id in ["wall.metal-stud-75", "wall.sand-lime-100"] {
-            let _ = app.buildup_update(crate::app::buildups::BuildUpMessage::Pick(id.into()));
-            let _ = app.buildup_update(crate::app::buildups::BuildUpMessage::Coded(Some("22.1".into())));
-        }
-        assert_eq!(app.library.coded("22.1", false), ["wall.sand-lime-100", "wall.metal-stud-75"].iter().rev().copied().collect::<Vec<_>>());
-        assert_eq!(type_names(&app.library, "22.1", Lang::En).len(), 2);
-        // the code typed anew takes its types with it; what is no code is refused
-        let _ = app.code_update(CodeMessage::Pick("22.1".into()));
-        let _ = app.code_update(CodeMessage::Typed("wand".into()));
-        let _ = app.code_update(CodeMessage::Done);
-        assert!(app.code_view.refused.is_some() && app.library.code("22.1").is_some());
-        let _ = app.code_update(CodeMessage::Typed("22.11".into()));
-        let _ = app.code_update(CodeMessage::Done);
-        assert_eq!((app.code_view.picked.as_deref(), app.library.code("22.1").is_some(), app.library.coded("22.11", false).len()), (Some("22.11"), false, 2));
-        assert_eq!(app.library.buildup("wall.metal-stud-75").unwrap().code.as_deref(), Some("22.11"));
-        // a code types have is not removed; once they have the rule's again, it is
-        let _ = app.code_update(CodeMessage::Remove);
-        assert!(app.library.code("22.11").is_some() && app.code_view.in_use == Some(2));
-        for id in ["wall.metal-stud-75", "wall.sand-lime-100"] {
-            let _ = app.buildup_update(crate::app::buildups::BuildUpMessage::Pick(id.into()));
-            let _ = app.buildup_update(crate::app::buildups::BuildUpMessage::Coded(None));
-        }
-        let _ = app.code_update(CodeMessage::Pick("22.11".into()));
-        let _ = app.code_update(CodeMessage::Remove);
-        assert_eq!((app.library.codes.len(), app.code_view.picked.clone()), (codes, None));
-        // a group every wall has by rule stays
-        let _ = app.code_update(CodeMessage::Pick("21".into()));
-        let _ = app.code_update(CodeMessage::Remove);
-        assert!(app.library.code("21").is_some());
-    }
-
-    #[test]
     fn codes_are_added_a_digit_deeper() {
         let mut library = Library::starter();
         assert_eq!(add(&mut library, "21").as_deref(), Ok("21.1"));
@@ -299,14 +256,4 @@ mod tests {
         assert_eq!(order, ["21", "21.1", "21.2", "21.21", "21.29"]);
     }
 
-    #[test]
-    fn the_pane_edits_the_picked_code() {
-        let mut app = App::default();
-        let _ = app.code_update(CodeMessage::Pick("21".into()));
-        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 700.0), app.code_pane(app.theme.palette(), Language::English));
-        let types = app.library.coded("21", false).len();
-        assert!(types > 3);
-        assert!(pane.find("21 · external walls").is_ok(), "the pane names the code");
-        assert!(pane.find(format!("Types with this code: {types}").as_str()).is_ok() && pane.find("+ Code under it").is_ok(), "the pane counts its types");
-    }
 }

@@ -10,9 +10,6 @@
 //! The house style is kept with the project, in its IFCX file, and a change of it is a step to
 //! take back, as a change of the library or the drawing standard is.
 
-#[cfg(test)]
-#[cfg(test)]
-use crate::app::ext::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::house::{Colour, Field, HouseStyle, SheetFormat, Terminator};
@@ -48,7 +45,7 @@ fn name_mut(names: &mut Names, lang: Lang) -> &mut String {
 pub fn set(style: &HouseStyle, field: Typed, typed: &str, colour: Option<&str>, lang: Lang) -> Option<HouseStyle> {
     let mut next = style.clone();
     let text = typed.to_string();
-    let size = || crate::app::standards::number(typed);
+    let size = || crate::standards::number(typed);
     match field {
         Typed::Name => next.company.name = text,
         Typed::Address => next.company.address = text,
@@ -61,7 +58,7 @@ pub fn set(style: &HouseStyle, field: Typed, typed: &str, colour: Option<&str>, 
         Typed::Registration => next.company.registration = text,
         Typed::TextFont => next.fonts.text = text,
         Typed::HeadingFont => next.fonts.heading = text,
-        Typed::Hex => next.colours.iter_mut().find(|c| Some(c.key.as_str()) == colour)?.rgb = crate::app::materials::colour_of(typed)?,
+        Typed::Hex => next.colours.iter_mut().find(|c| Some(c.key.as_str()) == colour)?.rgb = crate::materials::colour_of(typed)?,
         Typed::ColourName => *name_mut(&mut next.colours.iter_mut().find(|c| Some(c.key.as_str()) == colour)?.names, lang) = text,
         Typed::TextHeight => next.dimensions.text_height = size()?,
         Typed::TerminatorSize => next.dimensions.terminator_size = size()?,
@@ -196,7 +193,7 @@ pub impl App {
 
     /// The colours of the house style as tiles: a swatch, its name and its hexadecimal value.
     fn house_colour_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::explorer_tab::lang(l);
         let mut tiles: Vec<Element<'_, Message>> = self
             .house
             .colours
@@ -205,16 +202,16 @@ pub impl App {
                 let colour = rgb(c.rgb);
                 let swatch = container(Space::new().width(Fill).height(64.0)).style(move |_| container::Style { background: Some(colour.into()), border: iced::Border { color: p.border, width: 1.0, radius: 3.0.into() }, ..Default::default() });
                 let on = self.house_view.colour.as_deref() == Some(c.key.as_str());
-                crate::app::libraries::tile(p, swatch.into(), c.names.get(lang).to_string(), crate::app::materials::hex(c.rgb), on, Some(Message::House(HouseMessage::Colour(c.key.clone()))))
+                crate::tile(p, swatch.into(), c.names.get(lang).to_string(), crate::materials::hex(c.rgb), on, Some(Message::House(HouseMessage::Colour(c.key.clone()))))
             })
             .collect();
-        tiles.push(crate::app::libraries::tile_more(p, l.text("+ Kleur", "+ Colour"), Message::House(HouseMessage::AddColour)));
+        tiles.push(crate::tile_more(p, l.text("+ Kleur", "+ Colour"), Message::House(HouseMessage::AddColour)));
         tiles
     }
 
     /// The typefaces of the house style as tiles.
     fn house_font_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
-        let tile = |family: &str, role: &'static str| crate::app::libraries::tile(p, container(text("Aa Bb 123").size(26).color(p.text)).width(Fill).align_x(Center).into(), family.to_string(), role.to_string(), false, None);
+        let tile = |family: &str, role: &'static str| crate::tile(p, container(text("Aa Bb 123").size(26).color(p.text)).width(Fill).align_x(Center).into(), family.to_string(), role.to_string(), false, None);
         vec![tile(&self.house.fonts.text, l.text("lopende tekst", "running text")), tile(&self.house.fonts.heading, l.text("koppen", "headings"))]
     }
 
@@ -228,7 +225,7 @@ pub impl App {
             .map(|sheet| {
                 let look = canvas_widget(SampleSheet { style: self.house.clone(), sheet: sheet.clone(), ink: p.text, labels: false }).width(Fill).height(64.0);
                 let on = shown.as_deref() == Some(sheet.key.as_str());
-                crate::app::libraries::tile(p, look.into(), sheet.key.clone(), format!("{} × {} mm", mm(sheet.width), mm(sheet.height)), on, Some(Message::House(HouseMessage::Sheet(sheet.key.clone()))))
+                crate::tile(p, look.into(), sheet.key.clone(), format!("{} × {} mm", mm(sheet.width), mm(sheet.height)), on, Some(Message::House(HouseMessage::Sheet(sheet.key.clone()))))
             })
             .collect()
     }
@@ -241,7 +238,7 @@ pub impl App {
 
     /// The right pane of the source Company: a sample sheet, and the fields of the house style.
     fn house_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::explorer_tab::lang(l);
         let style = &self.house;
         let view = &self.house_view;
         let caption = |label: &'static str| text(label).size(11).color(p.text_muted);
@@ -275,7 +272,7 @@ pub impl App {
         if let Some(colour) = view.colour.as_deref().and_then(|key| style.colours.iter().find(|c| c.key == key)) {
             fields = fields.push(caption(l.text("Kleur", "Colour")));
             fields = fields.push(typed(Typed::ColourName, colour.names.get(lang).to_string(), l.text("Naam", "Name")));
-            fields = fields.push(typed(Typed::Hex, crate::app::materials::hex(colour.rgb), l.text("Waarde", "Value")));
+            fields = fields.push(typed(Typed::Hex, crate::materials::hex(colour.rgb), l.text("Waarde", "Value")));
             if !ROLES.contains(&colour.key.as_str()) {
                 let remove = button(text(l.text("Kleur verwijderen", "Remove colour")).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(HouseMessage::RemoveColour);
                 fields = fields.push(remove);
@@ -398,136 +395,5 @@ impl<M> canvas::Program<M> for SampleSheet {
             }
         }
         vec![frame.into_geometry()]
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::app::libraries::{LibrariesMessage, Source};
-    use super::*;
-
-    #[test]
-    fn what_is_typed_is_taken_when_the_style_still_holds_together() {
-        let mut app = App::default();
-        let lang = Lang::En;
-        let _ = app.house_update(HouseMessage::Typed(Typed::Name, "3BM Bouwkunde".into(), lang));
-        let _ = app.house_update(HouseMessage::Typed(Typed::City, "Dordrecht".into(), lang));
-        assert_eq!((app.house.company.name.as_str(), app.house.company.city.as_str()), ("3BM Bouwkunde", "Dordrecht"));
-        // a name cannot be empty: what is typed stays in its field, the style as it was
-        let _ = app.house_update(HouseMessage::Typed(Typed::Name, "".into(), lang));
-        assert_eq!((app.house.company.name.as_str(), app.house_view.draft.clone(), app.house_view.refused.is_some()), ("3BM Bouwkunde", Some((Typed::Name, String::new())), true));
-        let _ = app.house_update(HouseMessage::Typed(Typed::Name, "3BM".into(), lang));
-        assert_eq!((app.house.company.name.as_str(), app.house_view.draft.clone(), app.house_view.refused.clone()), ("3BM", None, None));
-        // sizes are numbers; a title block wider than the smallest sheet is refused
-        let _ = app.house_update(HouseMessage::Typed(Typed::TextHeight, "3,5".into(), lang));
-        assert_eq!(app.house.dimensions.text_height, 3.5);
-        let _ = app.house_update(HouseMessage::Typed(Typed::TextHeight, "hoog".into(), lang));
-        let _ = app.house_update(HouseMessage::Typed(Typed::BlockWidth, "400".into(), lang));
-        assert_eq!((app.house.dimensions.text_height, app.house.title_block.width, app.house_view.refused.is_some()), (3.5, 180.0, true));
-        let _ = app.house_update(HouseMessage::Terminator(Terminator::Arrow));
-        assert_eq!(app.house.dimensions.terminator, Terminator::Arrow);
-    }
-
-    #[test]
-    fn the_house_style_names_the_hatch_standard_and_the_project_hatches_by_it() {
-        let mut app = App::default();
-        let chosen = |app: &App| app.library.hatch_standard().map(|s| s.key.clone());
-        assert_eq!((app.house.hatch_standard.clone(), chosen(&app)), (None, Some("openaec".to_string())));
-        let _ = app.house_update(HouseMessage::HatchStandard(Some("nen47".into())));
-        assert_eq!((app.house.hatch_standard.as_deref(), chosen(&app)), (Some("nen47"), Some("nen47".to_string())));
-        // one the project does not have is not named
-        let _ = app.house_update(HouseMessage::HatchStandard(Some("din".into())));
-        assert_eq!(app.house.hatch_standard.as_deref(), Some("nen47"));
-        {
-            let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2400.0), app.house_pane(app.theme.palette(), Language::English));
-            assert!(pane.find("Hatches by").is_ok(), "the label");
-            assert!(pane.find("Hatches").is_ok(), "the caption");
-        }
-        // none: the library chooses, and what it had chosen stays
-        let _ = app.house_update(HouseMessage::HatchStandard(None));
-        assert_eq!((app.house.hatch_standard.clone(), chosen(&app)), (None, Some("nen47".to_string())));
-        // a house style taken from a project's file brings its standard along
-        let mut other = App::default();
-        let mut style = other.house.clone();
-        style.hatch_standard = Some("nen47".into());
-        other.adopt_house(&serde_json::to_value(&style).unwrap());
-        assert_eq!(chosen(&other), Some("nen47".to_string()));
-    }
-
-    #[test]
-    fn the_house_style_takes_a_brand_file_of_the_blueprint() {
-        let mut app = App::default();
-        let brand = "brand:\n  name: \"OpenAEC Foundation\"\ncolors:\n  primary: \"#D97706\"\n  text_dark: \"#36363E\"\nfonts:\n  heading: \"SpaceGrotesk-Bold\"\n  body: \"Inter-Regular\"\n";
-        let _ = app.house_update(HouseMessage::BrandRead(Some(Ok(brand.to_string()))));
-        assert_eq!((app.house.company.name.as_str(), app.house.colour("primary"), app.house.colour("text"), app.house.fonts.heading.as_str()), ("OpenAEC Foundation", Some([0xD9, 0x77, 0x06]), Some([0x36, 0x36, 0x3E]), "SpaceGrotesk"));
-        assert_eq!((app.house_view.brand.as_deref(), app.house_view.refused.clone()), (Some("5"), None));
-        {
-            let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2600.0), app.house_pane(app.theme.palette(), Language::English));
-            assert!(pane.find("Take from a file").is_ok() && pane.find("Save as a file").is_ok() && pane.find("brand.yaml: 5").is_ok());
-        }
-        // a file that could not be read, or says nothing of a house style, changes nothing and says so
-        let before = app.house.clone();
-        let _ = app.house_update(HouseMessage::BrandRead(Some(Err("no such file".into()))));
-        assert_eq!((app.house_view.refused.as_deref(), &app.house), (Some("no such file"), &before));
-        let _ = app.house_update(HouseMessage::BrandRead(Some(Ok("margins:\n  top_mm: 20\n".into()))));
-        assert!(app.house_view.refused.is_some() && app.house == before);
-        // nothing picked: nothing happens
-        let _ = app.house_update(HouseMessage::BrandRead(None));
-        let _ = app.house_update(HouseMessage::BrandSaved(None));
-        assert_eq!(app.house, before);
-        // saved: the pane says where
-        let _ = app.house_update(HouseMessage::BrandSaved(Some(Ok("brand.yaml".to_string()))));
-        assert_eq!((app.house_view.brand.as_deref(), app.house_view.refused.clone()), (Some("brand.yaml"), None));
-    }
-
-    #[test]
-    fn a_colour_is_set_added_and_removed() {
-        let mut app = App::default();
-        let _ = app.house_update(HouseMessage::Colour("primary".into()));
-        let _ = app.house_update(HouseMessage::Typed(Typed::Hex, "#a0522d".into(), Lang::Nl));
-        let _ = app.house_update(HouseMessage::Typed(Typed::ColourName, "huiskleur".into(), Lang::Nl));
-        let primary = app.house.colours.iter().find(|c| c.key == "primary").unwrap();
-        assert_eq!((primary.rgb, primary.names.nl.as_str(), primary.names.en.as_str()), ([160, 82, 45], "huiskleur", "primary"));
-        // what is no colour is not taken
-        let _ = app.house_update(HouseMessage::Typed(Typed::Hex, "#a05".into(), Lang::Nl));
-        assert_eq!(app.house.colour("primary"), Some([160, 82, 45]));
-        // a role is not removed; a colour of the office's own is
-        let colours = app.house.colours.len();
-        let _ = app.house_update(HouseMessage::RemoveColour);
-        assert_eq!(app.house.colours.len(), colours);
-        let _ = app.house_update(HouseMessage::AddColour);
-        assert_eq!((app.house.colours.len(), app.house_view.colour.as_deref()), (colours + 1, Some("own-1")));
-        let _ = app.house_update(HouseMessage::RemoveColour);
-        assert_eq!((app.house.colours.len(), app.house_view.colour.clone()), (colours, None));
-    }
-
-    #[test]
-    fn the_company_page_shows_the_house_style_and_its_pane_sets_it() {
-        let mut app = App::default();
-        let _ = app.libraries_update(LibrariesMessage::Source(Source::Company));
-        let _ = app.house_update(HouseMessage::Sheet("A1".into()));
-        assert_eq!(app.sample_sheet().map(|s| s.key.as_str()), Some("A1"));
-        assert_eq!((app.house_colour_tiles(app.theme.palette(), Language::English).len(), app.house_sheet_tiles(app.theme.palette()).len()), (7, 5));
-        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1200.0), app.house_pane(app.theme.palette(), Language::English));
-        assert!(pane.find("OpenAEC").is_ok() && pane.find("Trade register").is_ok() && pane.find("End of the dimension line").is_ok());
-        assert!(pane.find("A1 · 841 × 594 mm · sample sheet").is_ok());
-    }
-
-    #[test]
-    fn the_house_style_is_kept_with_the_project_and_taken_back() {
-        let mut app = App::default();
-        app.new_model("Level 0");
-        let _ = app.update(Message::House(HouseMessage::Typed(Typed::Name, "3BM".into(), Lang::Nl)));
-        // the file of the project holds it as a node, and a project that opens it takes it over
-        let shown = app.modeller.shown.and_then(|id| app.models.iter().find(|e| e.model.id == id)).expect("the model shows").model.clone();
-        let node = shown.project.types.iter().find(|n| n["attributes"].get(bim_library::house::HOUSE_STYLE).is_some()).expect("the house style's node");
-        let mut other = App::default();
-        other.adopt_house(&node["attributes"][bim_library::house::HOUSE_STYLE]);
-        assert_eq!(other.house, app.house);
-        // a change of it is a step to take back
-        let _ = app.update(Message::Undo);
-        assert_eq!(app.house.company.name, "OpenAEC");
-        let _ = app.update(Message::Redo);
-        assert_eq!(app.house.company.name, "3BM");
     }
 }

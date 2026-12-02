@@ -79,7 +79,7 @@ mod tests {
     /// strings in the app and the interface library.
     fn english_texts() -> Vec<String> {
         let mut texts = Vec::new();
-        for root in ["src", "crates/suite-app/src", "crates/suite-pointcloud/src", "crates/suite-fm/src", "crates/suite-site/src", "crates/suite-docs/src", "vendor/openaec-ui/src"] {
+        for root in ["src", "crates/suite-app/src", "crates/suite-pointcloud/src", "crates/suite-fm/src", "crates/suite-site/src", "crates/suite-docs/src", "crates/suite-library/src", "vendor/openaec-ui/src"] {
             let mut stack = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(root)];
             while let Some(dir) = stack.pop() {
                 for entry in std::fs::read_dir(&dir).unwrap().flatten() {

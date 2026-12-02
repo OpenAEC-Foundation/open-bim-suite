@@ -8,8 +8,8 @@
 //! material's colour, lit from the upper left, its edges drawn darker. A look at a type, not the
 //! model's own viewport: it needs no model and no graphics card.
 
-use crate::app::ext::library::*;
-use crate::app::libraries::{Item, LibrariesMessage, Shelf, Source};
+use crate::ext::library::*;
+use crate::{Item, LibrariesMessage, Shelf, Source};
 use crate::app::{App, Message, FONT, FONT_BOLD};
 use crate::theme::Palette;
 use bim_core::{Axes, Mesh, Opening, Profile, Solid, SystemDef};
@@ -347,7 +347,7 @@ impl<M> canvas::Program<M> for SolidView {
 }
 
 /// `scene` in 3D, `height` high and as wide as its place: a drag turns it.
-pub(in crate::app) fn solid_view<'a, M: 'a>(scene: Scene, p: Palette, height: f32) -> Element<'a, M> {
+pub fn solid_view<'a, M: 'a>(scene: Scene, p: Palette, height: f32) -> Element<'a, M> {
     canvas_widget(SolidView { scene, paper: p.surface }).width(Fill).height(height).into()
 }
 
@@ -358,7 +358,7 @@ pub impl App {
     /// another library (a profile of the steel table too). A material, a hatch and a setting of
     /// the drawing standard have no view in 3D.
     fn library_scene(&self, l: Language) -> Option<(String, Scene)> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::explorer_tab::lang(l);
         let item = if self.libraries.source == Source::Project {
             let picked = |view: &Option<String>, item: fn(Shelf, String) -> Item| view.clone().map(|id| item(Shelf::Project, id));
             picked(&self.buildup_view.picked, Item::BuildUp).or_else(|| picked(&self.profile_view.picked, Item::Linear)).or_else(|| picked(&self.system_view.picked, Item::System))

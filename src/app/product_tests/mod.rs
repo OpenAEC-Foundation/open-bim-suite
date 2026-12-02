@@ -4,3 +4,4 @@
 pub mod fm;
 pub mod site;
 pub mod docs;
+pub mod library;

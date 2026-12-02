@@ -4490,6 +4490,7 @@ dependencies = [
  "suite-docs",
  "suite-domain",
  "suite-fm",
+ "suite-library",
  "suite-pointcloud",
  "suite-site",
  "svx-model",
@@ -6508,6 +6509,22 @@ dependencies = [
  "rfd",
  "serde_json",
  "suite-app",
+]
+
+[[package]]
+name = "suite-library"
+version = "0.1.0"
+dependencies = [
+ "bim-core",
+ "bim-library",
+ "easy-ext",
+ "glam 0.30.10",
+ "iced",
+ "openaec-ui",
+ "rfd",
+ "serde_json",
+ "suite-app",
+ "ureq",
 ]
 
 [[package]]

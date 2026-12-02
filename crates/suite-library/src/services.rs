@@ -19,8 +19,8 @@
 //! Not yet: the MEP tools of the Modeller taking a type and its fittings, a flat oval's
 //! series, and changing a type's section, material or standard.
 
-use crate::app::ext::library::*;
-use crate::app::libraries::{Category, Shelf};
+use crate::ext::library::*;
+use crate::{Category, Shelf};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::service::{Bend, Carrier, Joint, Section, ServiceType, Size, Tee, Transition};
@@ -158,7 +158,7 @@ fn shown(service: &ServiceType, field: Field) -> String {
 }
 
 /// The sizes of a series as a tile says them: its smallest and its largest.
-fn range(service: &ServiceType) -> String {
+pub fn range(service: &ServiceType) -> String {
     let say = |size: &Size| if service.section == Section::Round { format!("Ø {}", size.nominal) } else { size.nominal.clone() };
     match (service.sizes.first(), service.sizes.last()) {
         (Some(first), Some(last)) if service.sizes.len() > 1 => format!("{} – {}", say(first), say(last)),
@@ -317,34 +317,34 @@ pub impl App {
     /// The service types of `carrier` of the source shown as tiles: a type's range of sizes
     /// as its look, its name and its key.
     fn service_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, carrier: Carrier) -> Vec<Element<'a, Message>> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::explorer_tab::lang(l);
         library
             .service_types_of(carrier)
             .map(|service| {
                 let look = container(text(range(service)).size(13).color(p.text)).width(Fill).align_x(Center);
                 let on = self.service_view.picked.as_deref() == Some(service.id.as_str());
-                crate::app::libraries::tile(p, look.into(), service.name(lang).to_string(), service.id.clone(), on, Some(Message::Service(ServiceMessage::Pick(service.id.clone()))))
+                crate::tile(p, look.into(), service.name(lang).to_string(), service.id.clone(), on, Some(Message::Service(ServiceMessage::Pick(service.id.clone()))))
             })
             .collect()
     }
 
     /// The cover types of the source shown as tiles: a cover's thickness as its look.
     fn cover_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library) -> Vec<Element<'a, Message>> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::explorer_tab::lang(l);
         library
             .cover_types
             .iter()
             .map(|cover| {
                 let look = container(text(format!("{} mm", bim_library::millimetres(cover.thickness, lang))).size(13).color(p.text)).width(Fill).align_x(Center);
                 let on = self.service_view.cover.as_deref() == Some(cover.id.as_str());
-                crate::app::libraries::tile(p, look.into(), cover.name(&library.materials, lang), cover.id.clone(), on, Some(Message::Service(ServiceMessage::PickCover(cover.id.clone()))))
+                crate::tile(p, look.into(), cover.name(&library.materials, lang), cover.id.clone(), on, Some(Message::Service(ServiceMessage::PickCover(cover.id.clone()))))
             })
             .collect()
     }
 
     /// The right pane for the service types: the picked one of `library`, on `shelf`.
     fn service_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::explorer_tab::lang(l);
         let view = &self.service_view;
         let Some(service) = view.picked.as_deref().and_then(|id| library.service_type(id)) else {
             let hint = l.text("Klik een type om zijn maten en hulpstukken te zien.", "Click a type to see its sizes and fittings.");
@@ -368,14 +368,14 @@ pub impl App {
         .spacing(4);
         if own {
             for of in Lang::ALL {
-                pane = pane.push(row![label(crate::app::materials::lang_name(of).to_string()), container(input(Field::Name(of), crate::app::materials::lang_name(of))).width(Length::FillPortion(3))].spacing(8).align_y(Center));
+                pane = pane.push(row![label(crate::materials::lang_name(of).to_string()), container(input(Field::Name(of), crate::materials::lang_name(of))).width(Length::FillPortion(3))].spacing(8).align_y(Center));
             }
         }
         if let Some(standard) = &service.standard {
             pane = pane.push(line(l.text("Norm", "Standard").to_string(), standard.clone()));
         }
         pane = pane.push(line("LOD".to_string(), service.lod().number().to_string()));
-        pane = pane.push(line("NL-SfB".to_string(), crate::app::codes::named(library, &service.nlsfb(), lang)));
+        pane = pane.push(line("NL-SfB".to_string(), crate::codes::named(library, &service.nlsfb(), lang)));
         // its fittings: the routing preferences
         let fittings = service.fittings;
         pane = pane.push(text(l.text("Hulpstukken", "Fittings")).size(11).color(p.text_secondary));
@@ -431,7 +431,7 @@ pub impl App {
 
     /// The right pane for the cover types: the picked one of `library`, on `shelf`.
     fn cover_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::explorer_tab::lang(l);
         let view = &self.service_view;
         let Some(cover) = view.cover.as_deref().and_then(|id| library.cover_type(id)) else {
             let hint = l.text("Klik een isolatie of bekleding om te zien wat ze is.", "Click an insulation or a lining to see what it is.");
@@ -464,159 +464,5 @@ pub impl App {
         }
         let refused = view.refused.as_ref().map(|why| text(format!("{} ({why})", l.text("Niet overgenomen.", "Not taken."))).size(11).color(p.accent).wrapping(Wrapping::Word));
         container(Element::from(pane.push(refused)).map(Message::Service)).padding(8).into()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bim_library::profile::{LinearRole, ProfileShape};
-    use bim_library::service::{CoverType, Place};
-
-    fn show(app: &mut App, category: Category) {
-        app.show_in_project(category);
-    }
-
-    #[test]
-    fn the_library_shows_its_service_types_by_what_they_carry_and_the_pane_the_picked_one() {
-        let mut app = App::default();
-        let p = app.theme.palette();
-        let l = Language::English;
-        let per: Vec<usize> = Carrier::ALL.iter().map(|carrier| app.service_tiles(p, l, &app.library, *carrier).len()).collect();
-        assert_eq!(per, [2, 5, 1, 1, 1]);
-        assert_eq!(app.cover_tiles(p, l, &app.library).len(), app.library.cover_types.len());
-        let starter = Library::starter();
-        let of = |id: &str| starter.service_type(id).cloned().expect("the type");
-        assert_eq!((range(&of("pipe.steel-threaded")), range(&of("duct.rectangular-galvanised")), range(&of("pipe.copper"))), ("Ø DN 15 – Ø DN 150".to_string(), "200x100 – 1200x600".to_string(), "Ø 12 – Ø 54".to_string()));
-        app.service_update(ServiceMessage::Pick("pipe.steel-threaded".into()));
-        let finds = |app: &App, library: &Library, shelf: Shelf, all: &[&str]| {
-            let mut pane = crate::app::test_ui_of(iced::Size::new(360.0, 1400.0), app.service_pane(p, l, library, shelf));
-            for shown in all {
-                assert!(pane.find(*shown).is_ok(), "{shown}");
-            }
-        };
-        // of another library: its series, its fittings, and the way to take it
-        finds(&app, &starter, Shelf::General, &["Steel tube, threaded, medium series", "pipes · round · steel", "pipe.steel-threaded", "EN 10255", "56 · heat distribution", "elbow, radius 1.5 × the size", "threaded", "Sizes: nominal, outside diameter, wall (mm)", "DN 25 · Ø 33.7 · wall 3.2 · inside 27.3", "Take into the project"]);
-        // of the project: its names, its fittings and its sizes to change
-        finds(&app, &app.library, Shelf::Project, &["Deutsch", "Bend radius (× the size)", "Branch", "Transition", "Joint", "+ Size", "Copy", "Remove"]);
-        // a rectangular duct has a height to its sizes; nothing picked shows the hint
-        app.service_update(ServiceMessage::Pick("duct.rectangular-galvanised".into()));
-        finds(&app, &starter, Shelf::General, &["Sizes: nominal, width, height, wall (mm)", "400x200 · 400 x 200 · wall 0.8 · inside 398.4"]);
-        app.service_view = ServiceView::default();
-        finds(&app, &starter, Shelf::General, &["Click a type to see its sizes and fittings."]);
-        // a cover: where it is, what of, how thick
-        app.service_update(ServiceMessage::PickCover("lining.mineral-wool-25".into()));
-        let mut pane = crate::app::test_ui_of(iced::Size::new(360.0, 400.0), app.cover_pane(p, l, &starter, Shelf::General));
-        for shown in ["Lining mineral wool 25 mm", "inside a duct", "lining.mineral-wool-25", "mineral wool", "Thickness (mm)", "Take into the project"] {
-            assert!(pane.find(shown).is_ok(), "{shown}");
-        }
-    }
-
-    #[test]
-    fn a_type_is_made_from_an_existing_one_and_its_sizes_and_fittings_changed() {
-        let mut app = App::default();
-        show(&mut app, Category::Services(Carrier::Pipe));
-        let before = app.library.service_types.len();
-        app.service_update(ServiceMessage::Pick("pipe.copper".into()));
-        app.service_update(ServiceMessage::Copy);
-        let key = app.service_view.picked.clone().expect("the copy is picked");
-        assert_eq!((key.as_str(), app.library.service_types.len()), ("project.service.1", before + 1));
-        let of = |app: &App, id: &str| app.library.service_type(id).cloned().expect("the type");
-        // its name, a size and its fittings; a round size stays round
-        app.service_update(ServiceMessage::Typed(Field::Name(Lang::En), "Copper tube, hard".into()));
-        app.service_update(ServiceMessage::Typed(Field::Wall(3), "1,2".into()));
-        app.service_update(ServiceMessage::Typed(Field::Width(7), "66.7".into()));
-        app.service_update(ServiceMessage::Typed(Field::Nominal(7), "66.7".into()));
-        app.service_update(ServiceMessage::Bend(Bend::Bent));
-        app.service_update(ServiceMessage::Joint(Joint::Solder));
-        app.service_update(ServiceMessage::Typed(Field::Radius, "3".into()));
-        let made = of(&app, &key);
-        assert_eq!((made.name(Lang::En), made.sizes[3].wall, made.sizes[7].clone()), ("Copper tube, hard", 0.0012, Size::round("66.7", 66.7, 1.5)));
-        assert_eq!((made.fittings.bend, made.fittings.joint, made.fittings.radius, made.fittings.tee), (Bend::Bent, Joint::Solder, 3.0, Tee::Tee));
-        assert!(app.service_view.draft.is_none() && app.service_view.refused.is_none());
-        // a height typed on a round type is not taken; a space at an end stays in the field
-        app.service_update(ServiceMessage::Typed(Field::Height(0), "20".into()));
-        assert_eq!((of(&app, &key).sizes[0].height, app.service_view.draft.clone()), (0.012, Some((Field::Height(0), "20".into()))));
-        app.service_update(ServiceMessage::Typed(Field::Name(Lang::Nl), "Koperen buis ".into()));
-        assert_eq!((of(&app, &key).name(Lang::Nl).to_string(), app.service_view.draft.clone()), ("Koperen buis".to_string(), Some((Field::Name(Lang::Nl), "Koperen buis ".into()))));
-        // what is no size stays in the field; the type keeps what it had
-        app.service_update(ServiceMessage::Typed(Field::Wall(0), "6".into()));
-        assert!(of(&app, &key).sizes[0].wall == 0.001 && app.service_view.refused.is_some());
-        assert_eq!(app.service_view.draft, Some((Field::Wall(0), "6".into())));
-        app.service_update(ServiceMessage::Typed(Field::Nominal(1), "12".into()));
-        assert!(of(&app, &key).sizes[1].nominal == "15" && app.service_view.refused.is_some(), "a size twice");
-        app.service_update(ServiceMessage::Typed(Field::Wall(0), "een".into()));
-        assert_eq!((app.service_view.draft.clone(), app.service_view.refused.clone()), (Some((Field::Wall(0), "een".into())), None), "no number");
-        // a size more, like the last and named apart; then one less
-        app.service_update(ServiceMessage::AddSize);
-        assert_eq!(of(&app, &key).sizes.iter().rev().take(2).map(|s| s.nominal.clone()).collect::<Vec<_>>(), ["66.7 (2)", "66.7"]);
-        app.service_update(ServiceMessage::RemoveSize(8));
-        app.service_update(ServiceMessage::RemoveSize(80));
-        assert_eq!(of(&app, &key).sizes.len(), 8);
-        // the last size is not removed: a type has a size
-        let mut lone = of(&app, &key);
-        lone.id = "office.lone".into();
-        lone.sizes.truncate(1);
-        app.library.add_service_type(lone).unwrap();
-        app.service_update(ServiceMessage::Pick("office.lone".into()));
-        app.service_update(ServiceMessage::RemoveSize(0));
-        assert!(of(&app, "office.lone").sizes.len() == 1 && app.service_view.refused.is_some());
-        app.service_update(ServiceMessage::Remove);
-        // the catalogue's own type is as it was; the copy is kept by its key through a save
-        assert_eq!(app.library.service_type("pipe.copper"), Library::starter().service_type("pipe.copper"));
-        let read = bim_library::ifcx::read(&bim_library::ifcx::file(&app.library, "test", "test", "2026-11-20T00:00:00Z")).expect("the library reads");
-        assert_eq!(read.service_type(&key), app.library.service_type(&key));
-        // typing in one field is one step to take back
-        app.service_update(ServiceMessage::Pick(key.clone()));
-        let typing = |field: Field| app.typing_of(&Message::Service(ServiceMessage::Typed(field, "1".into())));
-        assert_eq!(typing(Field::Wall(2)), Some(crate::app::undo::Typing::Service(key.clone(), Field::Wall(2))));
-        assert!(typing(Field::Wall(2)) != typing(Field::Wall(3)));
-        // removed, the project has what it had
-        app.service_update(ServiceMessage::Remove);
-        assert_eq!((app.library.service_types.len(), app.service_view.picked.clone()), (before, None));
-    }
-
-    #[test]
-    fn a_size_goes_into_the_project_as_a_linear_type_and_types_are_taken_once() {
-        let mut app = App::default();
-        let pipes = app.library.linear_types_of(LinearRole::Pipe).count();
-        let _ = app.update(Message::Service(ServiceMessage::Run(Shelf::General, "pipe.copper".into(), "22".into(), Lang::En)));
-        let run = app.library.linear_type("pipe.copper.22").cloned().expect("the run's type");
-        assert_eq!((run.role, run.profile.clone(), app.library.linear_types_of(LinearRole::Pipe).count()), (LinearRole::Pipe, ProfileShape::Chs { d: 0.022, t: 0.001 }, pipes + 1));
-        assert_eq!((app.category(), app.profile_view.picked.as_deref()), (Category::Linear(LinearRole::Pipe), Some("pipe.copper.22")));
-        // the same size again adds nothing; a size the type lacks is refused
-        let _ = app.update(Message::Service(ServiceMessage::Run(Shelf::General, "pipe.copper".into(), "22".into(), Lang::En)));
-        assert_eq!(app.library.linear_types_of(LinearRole::Pipe).count(), pipes + 1);
-        let _ = app.update(Message::Service(ServiceMessage::Run(Shelf::General, "pipe.copper".into(), "23".into(), Lang::En)));
-        assert!(app.service_view.refused.is_some() && app.library.linear_type("pipe.copper.23").is_none());
-        // a type of another library comes with its material, once
-        let mut other = Library::starter();
-        other.add_material(bim_library::Material::new("duplex-steel", bim_library::material::Names::same("duplex"), bim_library::material::HatchKind::Steel, [200, 204, 210])).unwrap();
-        let mut steel = other.service_type("pipe.steel-threaded").cloned().unwrap();
-        (steel.id, steel.material) = ("office.pipe.stainless".into(), "duplex-steel".into());
-        other.add_service_type(steel).unwrap();
-        other.add_cover_type(CoverType::new("office.cover.stainless", Place::Insulation, "duplex-steel", 1.0)).unwrap();
-        assert!(app.library.material("duplex-steel").is_none());
-        assert_eq!(take(&mut app.library, &other, "office.pipe.stainless").as_deref(), Ok("office.pipe.stainless"));
-        assert!(app.library.material("duplex-steel").is_some());
-        assert!(take(&mut app.library, &other, "office.pipe.stainless").is_err() && take(&mut app.library, &other, "none").is_err());
-        assert_eq!(take_cover(&mut app.library, &other, "office.cover.stainless").as_deref(), Ok("office.cover.stainless"));
-        assert!(take_cover(&mut app.library, &other, "office.cover.stainless").is_err());
-        // a cover of the project: copied, its thickness typed, removed
-        show(&mut app, Category::Covers);
-        let covers = app.library.cover_types.len();
-        app.service_update(ServiceMessage::PickCover("insulation.mineral-wool-30".into()));
-        app.service_update(ServiceMessage::Copy);
-        let key = app.service_view.cover.clone().expect("the copy is picked");
-        app.service_update(ServiceMessage::Typed(Field::Cover, "35".into()));
-        let made = app.library.cover_type(&key).cloned().expect("the copy");
-        assert_eq!((key.as_str(), made.thickness, made.name(&app.library.materials, Lang::En)), ("project.cover.1", 0.035, "Insulation mineral wool 35 mm".to_string()));
-        app.service_update(ServiceMessage::Typed(Field::Cover, "0".into()));
-        assert!(app.library.cover_type(&key).is_some_and(|c| c.thickness == 0.035) && app.service_view.refused.is_some());
-        app.service_update(ServiceMessage::Remove);
-        assert_eq!((app.library.cover_types.len(), app.service_view.cover.clone()), (covers, None));
-        // the levels list the service types
-        let at = crate::app::objects::at_level(&app.library, bim_library::lod::Lod::L300, Lang::En, Language::English);
-        assert!(at.iter().any(|(name, group, category)| name == "Copper tube" && *group == "pipes" && *category == Category::Services(Carrier::Pipe)));
     }
 }

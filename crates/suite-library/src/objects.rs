@@ -19,8 +19,8 @@
 //!
 //! Not yet: placing an object of a type in the Modeller.
 
-use crate::app::ext::library::*;
-use crate::app::libraries::{Category, Shelf};
+use crate::ext::library::*;
+use crate::{Category, Shelf};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::lod::Lod;
@@ -166,7 +166,7 @@ pub fn take(library: &mut Library, from: &Library, id: &str) -> Result<String, b
 pub fn at_level(library: &Library, lod: Lod, lang: Lang, l: Language) -> Vec<(String, &'static str, Category)> {
     let mut out = Vec::new();
     for b in library.buildups.iter().filter(|b| b.lod() == lod) {
-        out.push((library.name(&b.id, lang).unwrap_or_default(), crate::app::buildups::role_title(b.role, l), Category::Planar(b.role)));
+        out.push((library.name(&b.id, lang).unwrap_or_default(), crate::buildups::role_title(b.role, l), Category::Planar(b.role)));
     }
     for t in library.linear_types.iter().filter(|t| t.lod() == lod) {
         out.push((library.linear_name(&t.id, lang).unwrap_or_default(), Category::Linear(t.role).label(l), Category::Linear(t.role)));
@@ -264,7 +264,7 @@ pub impl App {
 
     /// The editor of the picked object of the project.
     fn object_editor<'a>(&'a self, p: Palette, l: Language, object: &'a ObjectType) -> Element<'a, Message> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::explorer_tab::lang(l);
         let library = &self.library;
         let view = &self.object_view;
         let input = |of: Field, label: String| -> Element<'a, ObjectMessage> {
@@ -273,7 +273,7 @@ pub impl App {
         };
         let mut fields: Column<'_, ObjectMessage> = Column::new().spacing(4);
         for of in Lang::ALL {
-            fields = fields.push(input(Field::Name(of), crate::app::materials::lang_name(of).to_string()));
+            fields = fields.push(input(Field::Name(of), crate::materials::lang_name(of).to_string()));
         }
         fields = fields.push(input(Field::Size(0), l.text("Breedte (mm)", "Width (mm)").to_string()));
         fields = fields.push(input(Field::Size(1), l.text("Diepte (mm)", "Depth (mm)").to_string()));
@@ -281,11 +281,11 @@ pub impl App {
         fields = fields.push(input(Field::Base, l.text("Onderkant boven vloer (mm)", "Underside above floor (mm)").to_string()));
         let level = pick_list(Lod::ALL.map(Level), Some(Level(object.lod)), |level: Level| ObjectMessage::Level(level.0)).text_size(12).padding([2, 6]).width(Fill);
         fields = fields.push(field(p, "LOD".to_string(), a11y::named(level, Aria::ComboBox, "LOD")));
-        fields = fields.push(crate::app::codes::picker(p, l, library, object.group.code(), object.code.as_deref(), ObjectMessage::Coded));
+        fields = fields.push(crate::codes::picker(p, l, library, object.group.code(), object.code.as_deref(), ObjectMessage::Coded));
         // what a delivery asks of what stands in or closes an opening (BIM basis ILS)
         if !object.delivery_properties().is_empty() {
             let coded = ObjectType { delivery: Default::default(), ..object.clone() };
-            fields = fields.push(crate::app::buildups::delivery_controls(p, l, None, coded.is_external(), &object.delivery, object.missing(), false, ObjectMessage::Bearing, ObjectMessage::External, ObjectMessage::FireRating));
+            fields = fields.push(crate::buildups::delivery_controls(p, l, None, coded.is_external(), &object.delivery, object.missing(), false, ObjectMessage::Bearing, ObjectMessage::External, ObjectMessage::FireRating));
         }
         let material = l.text("Materiaal", "Material");
         let none = Made { key: None, label: l.text("geen", "none").to_string() };
@@ -322,33 +322,33 @@ pub impl App {
     /// The objects of `group` of the source shown as tiles: an object's size as its look, its
     /// name, and its level with its IFC class.
     fn object_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, group: ObjectGroup) -> Vec<Element<'a, Message>> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::explorer_tab::lang(l);
         library
             .object_types_of(group)
             .map(|object| {
                 let look = container(text(size_text(object.size)).size(13).color(p.text)).width(Fill).align_x(Center);
                 let about = format!("{} · {}", object.lod.name(), object.ifc().0);
                 let on = self.object_view.picked.as_deref() == Some(object.id.as_str());
-                crate::app::libraries::tile(p, look.into(), object.name(lang).to_string(), about, on, Some(Message::Object(ObjectMessage::Pick(object.id.clone()))))
+                crate::tile(p, look.into(), object.name(lang).to_string(), about, on, Some(Message::Object(ObjectMessage::Pick(object.id.clone()))))
             })
             .collect()
     }
 
     /// Every type of the source shown at `lod` as tiles: its name, and the kind of thing it is.
     fn lod_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, lod: Lod) -> Vec<Element<'a, Message>> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::explorer_tab::lang(l);
         at_level(library, lod, lang, l)
             .into_iter()
             .map(|(name, kind, category)| {
                 let look = container(text(lod.number().to_string()).size(22).color(p.text_secondary)).width(Fill).align_x(Center);
-                crate::app::libraries::tile(p, look.into(), name, kind.to_string(), false, Some(Message::Libraries(crate::app::libraries::LibrariesMessage::Category(category))))
+                crate::tile(p, look.into(), name, kind.to_string(), false, Some(Message::Libraries(crate::LibrariesMessage::Category(category))))
             })
             .collect()
     }
 
     /// The right pane for the objects: the picked one of `library`, on `shelf`.
     fn object_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::explorer_tab::lang(l);
         let Some(object) = self.object_view.picked.as_deref().and_then(|id| library.object_type(id)) else {
             let hint = l.text("Klik een object om te zien wat het is.", "Click an object to see what it is.");
             return container(text(hint).size(12).color(p.text_muted).wrapping(Wrapping::Word)).padding(8).into();
@@ -367,7 +367,7 @@ pub impl App {
             line(l.text("Onderkant boven vloer", "Underside above floor"), format!("{} mm", bim_library::millimetres(object.base, Lang::En))),
             line("LOD", format!("{} · {}", object.lod.number(), l.text(says_nl, says_en))),
             line("IFC", format!("{class} · {predefined}")),
-            line("NL-SfB", crate::app::codes::named(library, &code, lang)),
+            line("NL-SfB", crate::codes::named(library, &code, lang)),
         ]
         .spacing(4);
         if let Some(material) = object.material.as_deref() {
@@ -386,116 +386,6 @@ pub impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bim_library::Names;
-
-    #[test]
-    fn the_library_shows_its_objects_by_group_and_the_pane_the_picked_one() {
-        let mut app = App::default();
-        let p = app.theme.palette();
-        // the starter has a generic object of each group
-        for group in ObjectGroup::ALL {
-            assert_eq!(app.object_tiles(p, Language::English, &app.library, group).len(), 1, "{group:?}");
-        }
-        assert_eq!(size_text([0.88, 0.04, 2.315]), "880 × 40 × 2315");
-        // an object of another library is shown, with the way to take it
-        app.object_update(ObjectMessage::Pick("object.luminaire".into()));
-        let other = Library::starter();
-        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 900.0), app.object_pane(p, Language::English, &other, Shelf::General));
-        assert!(pane.find("luminaire").is_ok() && pane.find("electrical and lighting · luminaires").is_ok() && pane.find("600 × 600 × 80 mm").is_ok());
-        assert!(pane.find("200 · generic element, approximate").is_ok() && pane.find("IfcLightFixture · POINTSOURCE").is_ok() && pane.find("63 · lighting").is_ok() && pane.find("Take into the project").is_ok());
-        // one of the project is edited
-        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1100.0), app.object_pane(p, Language::English, &app.library, Shelf::Project));
-        for shown in ["electrical and lighting · luminaires", "IfcLightFixture · POINTSOURCE", "Width (mm)", "Underside above floor (mm)", "IFC predefined type", "Properties", "+ Property", "Copy", "Remove"] {
-            assert!(pane.find(shown).is_ok(), "{shown}");
-        }
-    }
-
-    #[test]
-    fn an_object_of_the_project_is_added_edited_and_copied() {
-        let mut app = App::default();
-        let before = app.library.object_types.len();
-        app.object_update(ObjectMessage::Add(ObjectGroup::Luminaire));
-        let id = app.object_view.picked.clone().expect("the new object is picked");
-        assert_eq!((id.as_str(), app.library.object_types.len(), app.category()), ("project.object.1", before + 1, Category::Objects(ObjectGroup::Luminaire)));
-        let object = |app: &App, id: &str| app.library.object_type(id).cloned().expect("the object");
-        // typed fields are taken as they hold together: a name, a size with a comma, a height
-        app.object_update(ObjectMessage::Typed(Field::Name(Lang::En), "line luminaire 1200".into()));
-        app.object_update(ObjectMessage::Typed(Field::Size(0), "1200".into()));
-        app.object_update(ObjectMessage::Typed(Field::Size(1), "62,5".into()));
-        app.object_update(ObjectMessage::Typed(Field::Base, "2600".into()));
-        let now = object(&app, &id);
-        assert_eq!((now.name(Lang::En), now.name(Lang::Nl), now.size, now.base), ("line luminaire 1200", "armatuur", [1.2, 0.0625, 0.08], 2.6));
-        assert_eq!((app.object_view.draft.clone(), app.object_view.refused.clone()), (None, None));
-        // what does not hold together stays in the field; the object keeps what it had
-        app.object_update(ObjectMessage::Typed(Field::Size(2), "8o".into()));
-        assert_eq!((object(&app, &id).size[2], app.object_view.draft.clone(), app.object_view.refused.is_some()), (0.08, Some((Field::Size(2), "8o".into())), false), "no number");
-        app.object_update(ObjectMessage::Typed(Field::Size(2), "0".into()));
-        assert!(object(&app, &id).size[2] == 0.08 && app.object_view.refused.is_some(), "a box has a height");
-        app.object_update(ObjectMessage::Typed(Field::Name(Lang::De), String::new()));
-        assert!(object(&app, &id).name(Lang::De) == "Leuchte" && app.object_view.draft == Some((Field::Name(Lang::De), String::new())));
-        app.object_update(ObjectMessage::Typed(Field::Size(2), "60".into()));
-        assert_eq!((object(&app, &id).size[2], app.object_view.draft.clone(), app.object_view.refused.clone()), (0.06, None, None));
-        // its level, its code, its material and its predefined type
-        app.object_update(ObjectMessage::Level(Lod::L300));
-        app.object_update(ObjectMessage::Coded(Some("63.1".into())));
-        let material = app.library.materials[0].key.clone();
-        app.object_update(ObjectMessage::Made(Some(material.clone())));
-        app.object_update(ObjectMessage::Typed(Field::Predefined, "directionsource".into()));
-        let now = object(&app, &id);
-        assert_eq!((now.lod, now.code.as_deref(), now.material.as_deref(), now.ifc().2.as_str()), (Lod::L300, Some("63.1"), Some(material.as_str()), "DIRECTIONSOURCE"));
-        app.object_update(ObjectMessage::Made(Some("no such material".into())));
-        assert!(object(&app, &id).material.as_deref() == Some(material.as_str()) && app.object_view.refused.is_some());
-        app.object_update(ObjectMessage::Typed(Field::Predefined, "not a type".into()));
-        assert_eq!(object(&app, &id).predefined.as_deref(), Some("DIRECTIONSOURCE"));
-        app.object_update(ObjectMessage::Typed(Field::Predefined, String::new()));
-        assert_eq!(object(&app, &id).ifc().2, "POINTSOURCE", "its group's again");
-        // properties: added, named, valued, removed
-        app.object_update(ObjectMessage::AddProperty);
-        app.object_update(ObjectMessage::Typed(Field::Property(0), "Power".into()));
-        app.object_update(ObjectMessage::Typed(Field::Value(0), "36 W".into()));
-        app.object_update(ObjectMessage::AddProperty);
-        app.object_update(ObjectMessage::Typed(Field::Value(4), "x".into()));
-        assert_eq!(object(&app, &id).properties, [("Power".to_string(), "36 W".to_string()), (String::new(), String::new())]);
-        app.object_update(ObjectMessage::RemoveProperty(1));
-        app.object_update(ObjectMessage::RemoveProperty(7));
-        assert_eq!(object(&app, &id).properties.len(), 1);
-        // the code's types count it: one code, many types
-        assert!(app.library.coded("63.1", false) == [id.as_str()] && app.library.coded("63", true).contains(&id.as_str()) && crate::app::codes::type_names(&app.library, "63.1", Lang::En).contains(&"line luminaire 1200".to_string()));
-        // typing in one field is one step to take back; another field is another
-        let typing = |field: Field| app.typing_of(&Message::Object(ObjectMessage::Typed(field, "1".into())));
-        assert_eq!(typing(Field::Size(0)), Some(crate::app::undo::Typing::Object(id.clone(), Field::Size(0))));
-        assert!(typing(Field::Size(0)) != typing(Field::Size(1)) && app.typing_of(&Message::Object(ObjectMessage::Copy)).is_none());
-        // a copy stands beside it under an id of its own, and is the one picked
-        app.object_update(ObjectMessage::Copy);
-        let twin = app.object_view.picked.clone().expect("the copy is picked");
-        let at = |id: &str| app.library.object_types.iter().position(|o| o.id == id).expect("there");
-        assert_eq!((twin.as_str(), at(&twin)), ("project.object.2", at(&id) + 1));
-        assert_eq!(ObjectType { id: id.clone(), ..object(&app, &twin) }, object(&app, &id));
-        // the edited object is written and read back as it is
-        let read = bim_library::ifcx::read(&bim_library::ifcx::file(&app.library, "test", "test", "2026-01-01T00:00:00Z")).expect("the library reads");
-        assert_eq!(read.object_type(&id), app.library.object_type(&id));
-        app.object_update(ObjectMessage::Remove);
-        app.object_update(ObjectMessage::Pick(id.clone()));
-        app.object_update(ObjectMessage::Remove);
-        assert_eq!((app.library.object_types.len(), app.object_view.picked.clone()), (before, None));
-    }
-
-    #[test]
-    fn an_object_is_taken_into_the_project_and_removed() {
-        let mut app = App::default();
-        let mut other = Library::starter();
-        let mut valve = ObjectType::new("nl.air-terminal.extract-valve-125", ObjectGroup::AirTerminal, Names::new("afzuigventiel Ø125", "extract valve Ø125", "Abluftventil Ø125", "bouche d'extraction Ø125"), [0.155, 0.155, 0.05]);
-        valve.lod = Lod::L300;
-        other.add_object_type(valve).unwrap();
-        let before = app.library.object_types.len();
-        assert_eq!(take(&mut app.library, &other, "nl.air-terminal.extract-valve-125").as_deref(), Ok("nl.air-terminal.extract-valve-125"));
-        assert_eq!(app.library.object_types.len(), before + 1);
-        // not twice, and not what the other library lacks
-        assert!(take(&mut app.library, &other, "nl.air-terminal.extract-valve-125").is_err() && take(&mut app.library, &other, "none").is_err());
-        app.object_update(ObjectMessage::Pick("nl.air-terminal.extract-valve-125".into()));
-        app.object_update(ObjectMessage::Remove);
-        assert_eq!((app.library.object_types.len(), app.object_view.picked.clone()), (before, None));
-    }
 
     #[test]
     fn every_type_of_a_library_is_at_one_level() {
@@ -512,29 +402,4 @@ mod tests {
         assert!(!at(Lod::L350).is_empty());
         assert_eq!(app.lod_tiles(app.theme.palette(), l, library, Lod::L200).len(), counts[0]);
     }
-    #[test]
-    fn a_door_says_whether_it_is_external_and_its_fire_rating_in_its_editor() {
-        let mut app = App::default();
-        let l = Language::English;
-        let id = app.library.object_types.iter().find(|t| t.group == ObjectGroup::Door).unwrap().id.clone();
-        app.object_update(ObjectMessage::Pick(id.clone()));
-        let of = |app: &App| app.library.object_type(&id).unwrap().clone();
-        app.object_update(ObjectMessage::External(Some(true)));
-        app.object_update(ObjectMessage::FireRating(" EW 30 ".into()));
-        app.object_update(ObjectMessage::Bearing(Some(true)));
-        let door = of(&app);
-        assert_eq!((door.is_external(), door.delivery.fire_rating.as_deref(), door.delivery.load_bearing), (true, Some("EW 30"), None));
-        {
-            let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1600.0), app.object_editor(app.theme.palette(), l, &door));
-            assert!(pane.find("External").is_ok() && pane.find("Fire rating").is_ok() && pane.find("Loadbearing").is_err());
-        }
-        app.object_update(ObjectMessage::External(None));
-        app.object_update(ObjectMessage::FireRating("".into()));
-        assert!(of(&app).delivery.is_empty());
-        // a fitting has no such fields
-        let basin = app.library.object_types.iter().find(|t| t.group == ObjectGroup::Sanitary).unwrap().clone();
-        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1600.0), app.object_editor(app.theme.palette(), l, &basin));
-        assert!(pane.find("Fire rating").is_err());
-    }
-
 }
