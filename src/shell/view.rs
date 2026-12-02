@@ -1,3 +1,4 @@
+use crate::app::ext::*;
 use super::*;
 use openaec_ui::iced::widget::column;
 

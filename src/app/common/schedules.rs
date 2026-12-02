@@ -2,6 +2,7 @@
 //! A click on a row selects its elements in the model. The table draws only the rows in sight,
 //! so a schedule of a thousand walls keeps the viewport smooth.
 
+use crate::app::ext::*;
 use crate::app::{group_header, App, Message, FONT, FONT_BOLD};
 use crate::model::Schedule;
 use crate::selection::Pickable;

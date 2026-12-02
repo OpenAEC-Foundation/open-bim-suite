@@ -643,8 +643,9 @@ fn day_and_hour(date: &str) -> String {
     date.get(..16).unwrap_or(&date).to_string()
 }
 
-impl App {
-    pub(in crate::app) fn docs_update(&mut self, message: DocsMessage) -> Task<Message> {
+#[easy_ext::ext(DocsExt)]
+pub impl App {
+    fn docs_update(&mut self, message: DocsMessage) -> Task<Message> {
         match message {
             DocsMessage::Open => {
                 self.docs.open = true;
@@ -962,7 +963,7 @@ impl App {
     /// Opens Docs on the project folder at `folder`, read at once, with the file at `pick` (its
     /// path in the folder) picked: for the command line, where no message runs. The folder is
     /// not kept as the person's choice.
-    pub fn docs_at(&mut self, folder: PathBuf, pick: Option<&str>) {
+    fn docs_at(&mut self, folder: PathBuf, pick: Option<&str>) {
         self.docs = DocsTab { open: true, in_product: self.docs.in_product, folder: Some(folder.clone()), ..DocsTab::empty() };
         self.show_docs();
         self.docs_take(read_project(folder));
@@ -995,7 +996,7 @@ impl App {
     }
 
     /// Asks Git at once, where no message runs (the command line, a test).
-    pub(in crate::app) fn docs_versions_now(&mut self) {
+    fn docs_versions_now(&mut self) {
         self.docs.versions = match (self.docs_in_git(), self.docs.pick.clone()) {
             (Some((root, inside)), Some(path)) => Some(Versions { result: read_versions(&root, &inside), path }),
             _ => None,
@@ -1005,7 +1006,7 @@ impl App {
     /// Where saving puts the open model, and whether a file there is replaced. A model that was
     /// opened from the project folder, in a format the suite writes, is saved where it is. Any
     /// other is saved as a new IFCX file in the folder that shows, and never over a file.
-    pub fn docs_save_target(&self) -> Option<(PathBuf, bool)> {
+    fn docs_save_target(&self) -> Option<(PathBuf, bool)> {
         let (model, folder) = (self.model.as_ref()?, self.docs.folder.as_ref()?);
         let name = model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if model.path.starts_with(folder) && model.path.is_file() && crate::export::writer_for(&name).is_ok() {
@@ -1018,7 +1019,7 @@ impl App {
 
     /// A model was saved at `path`: when that is in the project folder, Docs goes to it and
     /// reads the folder again.
-    pub(in crate::app) fn docs_saved(&mut self, path: &std::path::Path) -> Task<Message> {
+    fn docs_saved(&mut self, path: &std::path::Path) -> Task<Message> {
         let Some(inside) = self.docs.folder.as_ref().and_then(|folder| path.strip_prefix(folder).ok()) else { return Task::none() };
         let inside = inside.to_string_lossy().replace('\\', "/");
         self.docs.clicked = None;
@@ -1028,14 +1029,14 @@ impl App {
 
     /// Whether the register of the project folder is still to be read: a folder is chosen and
     /// nothing was read of it yet.
-    pub(in crate::app) fn docs_wants_register(&self) -> bool {
+    fn docs_wants_register(&self) -> bool {
         self.docs.folder.is_some() && !self.docs.known && !self.docs.reading
     }
 
     /// Reads the register of the project folder when a model opens and Docs was not opened yet,
     /// so the model's elements can say which documents are about them. Only the register: the
     /// folder itself is read when Docs opens.
-    pub(in crate::app) fn docs_register(&self) -> Task<Message> {
+    fn docs_register(&self) -> Task<Message> {
         match self.docs.folder.clone().filter(|_| self.docs_wants_register()) {
             Some(folder) => register_task(folder),
             None => Task::none(),
@@ -1058,7 +1059,7 @@ impl App {
 
     /// The documents of the project folder that are about element `id` of the model, for the
     /// right pane; none when no document is linked to it. A document goes to Docs.
-    pub(in crate::app) fn docs_of_element(&self, p: Palette, l: Language, id: u64) -> Option<Element<'_, Message>> {
+    fn docs_of_element(&self, p: Palette, l: Language, id: u64) -> Option<Element<'_, Message>> {
         if self.docs.register.documents.is_empty() {
             return None;
         }
@@ -1087,7 +1088,7 @@ impl App {
     }
 
     /// Shows the Docs tab again, as it was.
-    pub(in crate::app) fn show_docs(&mut self) {
+    fn show_docs(&mut self) {
         self.active_schedule = None;
         self.active_sheet = None;
         self.active_draft = None;
@@ -1098,7 +1099,7 @@ impl App {
     }
 
     /// Closes the Docs tab; the project folder stays chosen.
-    pub(in crate::app) fn close_docs(&mut self) {
+    fn close_docs(&mut self) {
         self.docs.open = false;
         self.docs.shown = false;
     }
@@ -1268,7 +1269,7 @@ impl App {
 
     /// The Docs page: a path to click with what keeps the folder, then the files of the folder
     /// that shows (or what the search found). Nothing stands over the list but that line.
-    pub(in crate::app) fn docs_page(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn docs_page(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let docs = &self.docs;
         let Some(folder) = &docs.folder else {
             // no project folder yet: what Docs is, and the way to choose one
@@ -1336,7 +1337,7 @@ impl App {
     }
 
     /// The folders of the project folder as the left pane of the Docs product.
-    pub fn docs_tree_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn docs_tree_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
         if self.docs.folder.is_none() {
             return container(text(l.text("Nog geen projectmap gekozen.", "No project folder chosen yet.")).size(12).color(p.text_muted)).padding(8).into();
         }
@@ -1344,17 +1345,17 @@ impl App {
     }
 
     /// The picked file, when it is in the project folder.
-    pub fn docs_picked(&self) -> Option<&File> {
+    fn docs_picked(&self) -> Option<&File> {
         self.docs.pick.as_deref().and_then(|path| self.docs.listing.file(path))
     }
 
     /// Whether the suite reads the picked file as a model.
-    pub fn docs_reads_picked(&self) -> bool {
+    fn docs_reads_picked(&self) -> bool {
         self.docs_picked().is_some_and(|file| suite_reads(&file.path))
     }
 
     /// Whether the picked document can be linked now: elements of the model are selected.
-    pub fn docs_can_link(&self) -> bool {
+    fn docs_can_link(&self) -> bool {
         self.docs.pick.is_some() && self.sel.items().iter().any(|item| matches!(item, Pickable::Element(_)))
     }
 
@@ -1546,7 +1547,7 @@ impl App {
     /// document management system has it: what it is and the ways to open it, who has it checked
     /// out, its title and status, its versions (to record, open and put back), the ways to share
     /// it, and the elements it is about.
-    pub(in crate::app) fn docs_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    fn docs_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
         let docs = &self.docs;
         if !docs.shown {
             return None;

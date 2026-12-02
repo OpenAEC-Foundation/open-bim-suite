@@ -286,10 +286,11 @@ pub fn read_csv(text: &str) -> Result<(BTreeMap<String, (Option<SensorKind>, Vec
     Ok((out, unread))
 }
 
-impl App {
+#[easy_ext::ext(FmExt)]
+pub impl App {
     /// The assets of the models open: per kind, its elements (each once, in the order they are
     /// drawn).
-    pub(crate) fn fm_assets(&self) -> Vec<(String, Vec<u64>)> {
+    fn fm_assets(&self) -> Vec<(String, Vec<u64>)> {
         let Some(model) = self.model.as_ref() else { return Vec::new() };
         let mut groups: BTreeMap<String, Vec<u64>> = BTreeMap::new();
         let mut seen = std::collections::HashSet::new();
@@ -321,7 +322,7 @@ impl App {
 
     /// The looks of the units while a kind of sensor is shown: each element with such a sensor
     /// in the colour of its latest value, the rest see-through. None when no kind is shown.
-    pub(crate) fn fm_looks(&self, units: usize, owner: impl Fn(usize) -> Option<crate::explode::UnitOwner>) -> Option<Vec<[f32; 4]>> {
+    fn fm_looks(&self, units: usize, owner: impl Fn(usize) -> Option<crate::explode::UnitOwner>) -> Option<Vec<[f32; 4]>> {
         let kind = self.fm.shown?;
         let latest: Vec<(u64, f64)> = self
             .fm
@@ -357,7 +358,7 @@ impl App {
         )
     }
 
-    pub(crate) fn fm_update(&mut self, event: Event) -> Task<Message> {
+    fn fm_update(&mut self, event: Event) -> Task<Message> {
         let l = self.fm_language();
         let fm = &mut self.fm;
         match event {
@@ -460,7 +461,7 @@ impl App {
 
     /// Readings read from a file go to the sensors of their names; a name the register lacks is
     /// a new sensor, on no element yet. How many readings, of how many sensors.
-    pub(crate) fn fm_take_readings(&mut self, found: BTreeMap<String, (Option<SensorKind>, Vec<Reading>)>) -> (usize, usize) {
+    fn fm_take_readings(&mut self, found: BTreeMap<String, (Option<SensorKind>, Vec<Reading>)>) -> (usize, usize) {
         let (mut count, sensors) = (0, found.len());
         for (name, (kind, readings)) in found {
             count += readings.len();
@@ -487,7 +488,7 @@ impl App {
     }
 
     /// The FM pane: the assets by kind, the sensors with their latest values, and the readings.
-    pub fn fm_pane(&self, look: Look, p: Palette, l: Language) -> Element<'_, Message> {
+    fn fm_pane(&self, look: Look, p: Palette, l: Language) -> Element<'_, Message> {
         let fm = &self.fm;
         let mut out = column![].spacing(6);
         if let Some((tone, said)) = &fm.note {

@@ -185,6 +185,8 @@ ifc-lite-processing = "=25.0.1"
 ifc-lite-core = "=25.0.1"
 # its placement chains (MPL-2.0, already built for the above): where the grids are
 ifc-lite-geometry = "=25.0.1"
+# extension traits, so the methods of the app can live in the crates of the products (Apache-2.0 OR MIT)
+easy-ext = "1.0.3"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The library of Open Pointcloud Studio: reads a cloud from its file and meshes it (LGPL-3.0-or-later)

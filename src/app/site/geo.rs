@@ -13,6 +13,7 @@
 //!
 //! A request tells the register which place is looked at; nothing of the model goes along.
 
+use crate::app::ext::*;
 use crate::app::{App, Message as AppMessage};
 use crate::model::{Layer, Model};
 use crate::theme::Palette;
@@ -367,8 +368,9 @@ pub fn ground_model(borings: &[Boring], frame: &Frame, level: f64, ground: Optio
     (element > 0).then(|| (Model::new(PathBuf::from(name), "Ground model", vec![blocks]), element as usize))
 }
 
-impl App {
-    pub(in crate::app) fn update_geo(&mut self, message: Message) -> Task<AppMessage> {
+#[easy_ext::ext(GeoExt)]
+pub impl App {
+    fn update_geo(&mut self, message: Message) -> Task<AppMessage> {
         match message {
             Message::Fetch(l) => {
                 let Some(center) = self.gis_center().filter(|_| !self.gis.geo.working) else { return Task::none() };
@@ -424,7 +426,7 @@ impl App {
     /// For the command line (`--soundings`): the tests around the place chosen, fetched and
     /// added. Waits for the register.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_soundings(&mut self, l: Language) -> Result<(), String> {
+    fn open_soundings(&mut self, l: Language) -> Result<(), String> {
         let Some(center) = self.gis_center() else { return Ok(()) };
         let read = fetch(center, f64::from(self.gis.radius))?;
         if !read.soundings.is_empty() {
@@ -509,7 +511,7 @@ impl App {
     /// For the command line (`--borings`): the borings around the place chosen, fetched and
     /// added, with the model of the ground between them. Waits for the register.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_borings(&mut self, l: Language) -> Result<(), String> {
+    fn open_borings(&mut self, l: Language) -> Result<(), String> {
         let Some(center) = self.gis_center() else { return Ok(()) };
         let read = fetch_borings(center, f64::from(self.gis.radius))?;
         if !read.borings.is_empty() {
@@ -520,7 +522,7 @@ impl App {
     }
 
     /// The Geotechnics tab of the right pane.
-    pub(in crate::app) fn geo_tab(&self, p: Palette, l: Language) -> Element<'_, AppMessage> {
+    fn geo_tab(&self, p: Palette, l: Language) -> Element<'_, AppMessage> {
         let section = |title: &str| text(title.to_uppercase()).size(11).font(crate::app::FONT_BOLD).color(p.group_label);
         let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
         let plain = |words: String| text(words).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph);

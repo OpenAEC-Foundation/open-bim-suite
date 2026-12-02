@@ -26,6 +26,7 @@
 //! OPENAEC_TAAL, OPENAEC_THEMA, OPENAEC_OPEN (file to open), and OPENAEC_MCP_POORT with
 //! OPENAEC_MCP_GEHEIM (and optionally OPENAEC_MCP_ADRES) for the MCP endpoint over HTTP.
 
+use crate::app::ext::*;
 use crate::app::{self, App, Message};
 use crate::viewport::camera::ViewPreset;
 use crate::viewport::render::RenderMode;

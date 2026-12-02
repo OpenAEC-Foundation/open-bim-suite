@@ -304,10 +304,11 @@ pub struct Source {
     pub origin: [f64; 3],
 }
 
-impl App {
+#[easy_ext::ext(PointcloudExt)]
+pub impl App {
     /// The cloud the Pointcloud product works on: the model picked in the explorer when that is
     /// a cloud, else the first cloud of the project.
-    pub fn cloud(&self) -> Option<Source> {
+    fn cloud(&self) -> Option<Source> {
         let is_cloud = |m: &crate::model::Model| m.layers.iter().any(|l| l.points) && m.path.is_file();
         let picked = self.picked_model.and_then(|i| self.models.get(i)).map(|e| &e.model).filter(|m| is_cloud(m));
         let model = picked.or_else(|| self.models.iter().map(|e| &e.model).find(|m| is_cloud(m)))?;
@@ -315,7 +316,7 @@ impl App {
     }
 
     /// The file of that cloud.
-    pub fn cloud_file(&self) -> Option<PathBuf> {
+    fn cloud_file(&self) -> Option<PathBuf> {
         self.cloud().map(|c| c.file)
     }
 
@@ -342,7 +343,7 @@ impl App {
         )
     }
 
-    pub(in crate::app) fn pointcloud_update(&mut self, event: Event) -> Task<Message> {
+    fn pointcloud_update(&mut self, event: Event) -> Task<Message> {
         match event {
             Event::PointSize(larger) => {
                 let at = POINT_SIZES.iter().position(|&s| s >= self.point_size).unwrap_or(POINT_SIZES.len() - 1);
@@ -446,7 +447,7 @@ impl App {
     }
 
     /// The card of the product: what the file of the cloud holds, and how the jobs are done.
-    pub fn cloud_card(&self, look: Look, l: Language) -> Element<'_, Message> {
+    fn cloud_card(&self, look: Look, l: Language) -> Element<'_, Message> {
         let go = |e: Event| Message::Pointcloud(e);
         let s = self.cloud.settings;
         let mut card = column![w::mono_label(look, l.text("Bestand", "File"))].spacing(6);

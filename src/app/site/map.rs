@@ -9,6 +9,7 @@
 //!
 //! A request tells the service which square is looked at; nothing of the model goes along.
 
+use crate::app::ext::*;
 use crate::app::{App, Message as AppMessage};
 use crate::model::{Layer, Model};
 use crate::theme::Palette;
@@ -172,8 +173,9 @@ pub fn map_model(picture: &Picture, frame: &Frame, bounds: Bounds, terrain: Opti
     Model::new(PathBuf::from(&words.model), "Map", vec![layer])
 }
 
-impl App {
-    pub(in crate::app) fn update_map(&mut self, message: Message) -> Task<AppMessage> {
+#[easy_ext::ext(MapExt)]
+pub impl App {
+    fn update_map(&mut self, message: Message) -> Task<AppMessage> {
         match message {
             Message::Source(source) => self.gis.map.source = source,
             Message::Url(url) => self.gis.map.url = url,
@@ -222,7 +224,7 @@ impl App {
     /// For the command line (`--map background|aerial`): the map around the place chosen,
     /// fetched and added. Waits for the service.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_map(&mut self, source: Source, l: Language) -> Result<(), String> {
+    fn open_map(&mut self, source: Source, l: Language) -> Result<(), String> {
         self.gis.map.source = source;
         let Some(center) = self.gis_center() else { return Ok(()) };
         let asked = self.map_asked(l).ok_or("no map service named")?;
@@ -254,7 +256,7 @@ impl App {
     }
 
     /// The map section of the GIS tab.
-    pub(in crate::app) fn map_section(&self, p: Palette, l: Language) -> Element<'_, AppMessage> {
+    fn map_section(&self, p: Palette, l: Language) -> Element<'_, AppMessage> {
         let section = |title: &str| text(title.to_uppercase()).size(11).font(crate::app::FONT_BOLD).color(p.group_label);
         let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
         let send = |message: Message| AppMessage::Gis(crate::app::gis::Message::Map(message));
@@ -296,7 +298,7 @@ impl App {
 
 /// What is asked: a web map service, or the tiles of the background map when none.
 #[derive(Debug, Clone)]
-struct Asked {
+pub struct Asked {
     wms: Option<Wms>,
     words: Words,
 }

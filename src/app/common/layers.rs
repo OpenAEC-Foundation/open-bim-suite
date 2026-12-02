@@ -4,6 +4,7 @@
 //! node), and is cut through them when it is placed on a sheet. On a sheet, the Layers tab shows
 //! the layers of the placed view picked. Undo goes back through the switches of the view shown.
 
+use crate::app::ext::*;
 use crate::app::paper::SheetPick;
 use crate::app::{format_count, layer_group, App, Message, FONT, FONT_BOLD};
 use crate::document::LayerSwitches;

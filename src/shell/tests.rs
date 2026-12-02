@@ -1,3 +1,4 @@
+use crate::app::ext::*;
 use super::*;
 use super::update::url_opener;
 use super::view::{desktop_only_text, formats_hint, hint_text, one_line};

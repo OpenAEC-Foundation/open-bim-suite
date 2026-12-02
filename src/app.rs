@@ -157,6 +157,16 @@ pub use tasks::*;
 pub(crate) use tests::{test_ui, test_ui_of};
 pub use widgets::*;
 
+/// The extension traits that carry the methods of `App` outside its core, in one place.
+pub mod ext {
+    pub use super::fm::FmExt;
+    pub use super::docs::DocsExt;
+    #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+    pub use super::pointcloud::PointcloudExt;
+    pub use super::site::{GeoExt, GisExt, MapExt, TerrainExt};
+}
+pub use ext::*;
+
 pub use crate::scene::pick::{face_at, pick_triangle, PickIndex};
 #[cfg(test)]
 use crate::scene::pick::TRI_BLOCK;

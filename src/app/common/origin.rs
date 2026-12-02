@@ -7,6 +7,7 @@
 //! the file. Moving the zero point leaves the model where it is: only the mark moves, and the
 //! place is kept with the model while it is open. Neither is written to a file yet.
 
+use crate::app::ext::*;
 use crate::app::{App, Message as AppMessage, ModelEntry};
 use crate::model::Model;
 use crate::theme::Palette;

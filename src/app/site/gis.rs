@@ -13,6 +13,7 @@
 //! A request tells the service which place is looked at; nothing of the model goes along. The
 //! browser build does not ask yet.
 
+use crate::app::ext::*;
 use crate::app::{App, Message as AppMessage, ModelEntry};
 use crate::model::Model;
 use crate::theme::Palette;
@@ -146,10 +147,11 @@ fn coordinates(rd: Rd) -> String {
     format!("RD {:.2}, {:.2} · {:.6}, {:.6}", rd.x, rd.y, place.lat, place.lon)
 }
 
-impl App {
+#[easy_ext::ext(GisExt)]
+pub impl App {
     /// The first model that says where it lies on the grid: how the grid lies in it, and what
     /// takes a point of its own coordinates to where the scene draws it.
-    pub(in crate::app) fn georeferenced(&self) -> Option<(Frame, DVec3)> {
+    fn georeferenced(&self) -> Option<(Frame, DVec3)> {
         let scene = self.model.as_ref()?;
         let mut first = 0usize;
         for entry in &self.models {
@@ -171,13 +173,13 @@ impl App {
     }
 
     /// Whether a model was fetched here: a map layer, which has no zero point of its own.
-    pub(in crate::app) fn is_map_layer(&self, model: &Model) -> bool {
+    fn is_map_layer(&self, model: &Model) -> bool {
         self.gis.fetched.contains(&model.id)
     }
 
     /// The height above NAP of the project's zero level: what a model's map conversion says,
     /// else the ground at the zero as the first terrain found it, while a fetched model is open.
-    pub(in crate::app) fn gis_level(&self) -> Option<f64> {
+    fn gis_level(&self) -> Option<f64> {
         if let Some(entry) = self.models.iter().find(|entry| georeference(&entry.model).is_some()) {
             let height = entry.model.project.info.iter().find(|(key, _)| key == "Georeference height (m)").and_then(|(_, value)| value.trim().parse().ok());
             return Some(height.unwrap_or(0.0));
@@ -187,7 +189,7 @@ impl App {
     }
 
     /// The place the surroundings are fetched around: the one chosen, else where a model lies.
-    pub(in crate::app) fn gis_center(&self) -> Option<Rd> {
+    fn gis_center(&self) -> Option<Rd> {
         self.gis.place.as_ref().map(|place| place.rd).or_else(|| self.model_place())
     }
 
@@ -195,7 +197,7 @@ impl App {
     /// the project to where the scene draws it. Without a model that says where it lies, the
     /// zero of the project is the place of the first fetch that brought a model, while such a
     /// model is open; before that, where a model's site lies, or `center`.
-    pub(in crate::app) fn gis_frame(&self, center: Rd) -> (Frame, DVec3) {
+    fn gis_frame(&self, center: Rd) -> (Frame, DVec3) {
         if let Some(placed) = self.georeferenced() {
             return placed;
         }
@@ -204,7 +206,7 @@ impl App {
         (Frame::at(kept.or_else(|| self.model_place()).unwrap_or(center)), DVec3::ZERO)
     }
 
-    pub(in crate::app) fn update_gis(&mut self, message: Message) -> Task<AppMessage> {
+    fn update_gis(&mut self, message: Message) -> Task<AppMessage> {
         match message {
             Message::Query(query) => self.gis.query = query,
             Message::Search => {
@@ -273,7 +275,7 @@ impl App {
     /// For the command line (`--gis PLACE`): the place searched, or read as coordinates, its
     /// surroundings fetched and added, and the GIS tab shown. Waits for the services.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_place(&mut self, query: &str, l: Language) -> Result<(), String> {
+    fn open_place(&mut self, query: &str, l: Language) -> Result<(), String> {
         let place = match bim_gis::rd::typed(query) {
             Some(rd) => Place { name: query.trim().to_string(), kind: "coordinates".into(), rd },
             None => {
@@ -324,7 +326,7 @@ impl App {
     }
 
     /// The GIS tab of the right pane.
-    pub(in crate::app) fn gis_tab(&self, p: Palette, l: Language) -> Element<'_, AppMessage> {
+    fn gis_tab(&self, p: Palette, l: Language) -> Element<'_, AppMessage> {
         let section = |title: &str| text(title.to_uppercase()).size(11).font(crate::app::FONT_BOLD).color(p.group_label);
         let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
         let plain = |words: String| text(words).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph);

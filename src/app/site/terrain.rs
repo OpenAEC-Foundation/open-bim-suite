@@ -12,6 +12,7 @@
 //! model says at which height it stands; a file in coordinates of its own keeps them, moved to
 //! its first point.
 
+use crate::app::ext::*;
 use crate::app::{App, Message as AppMessage};
 use crate::model::{Layer, Model};
 use crate::theme::Palette;
@@ -226,8 +227,9 @@ pub fn of_points(text: &str, file: &str, frame: &Frame, level: Option<f64>, inte
     Ok(Done { model: Arc::new(model), tin: Arc::new(built.tin), frame: in_grid.then_some(*frame), level, facts })
 }
 
-impl App {
-    pub(in crate::app) fn update_terrain(&mut self, message: Message) -> Task<AppMessage> {
+#[easy_ext::ext(TerrainExt)]
+pub impl App {
+    fn update_terrain(&mut self, message: Message) -> Task<AppMessage> {
         match message {
             Message::Interval(interval) => self.gis.terrain.interval = interval,
             Message::Fetch(l) => {
@@ -272,7 +274,7 @@ impl App {
     /// For the command line (`--gis PLACE`): the terrain around the place chosen, fetched and
     /// added. Waits for the service.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::app) fn open_terrain(&mut self, l: Language) -> Result<(), String> {
+    fn open_terrain(&mut self, l: Language) -> Result<(), String> {
         let Some(center) = self.gis_center() else { return Ok(()) };
         let (frame, _) = self.gis_frame(center);
         let bounds = bim_gis::pdok::Bounds::around(center, f64::from(self.gis.radius));
@@ -297,7 +299,7 @@ impl App {
     }
 
     /// The terrain map layers are laid on: the surface made last, when it lies in their frame.
-    pub(in crate::app) fn kept_terrain(&self) -> Option<&Kept> {
+    fn kept_terrain(&self) -> Option<&Kept> {
         self.kept_surface().filter(|kept| kept.mapped)
     }
 
@@ -330,7 +332,7 @@ impl App {
     }
 
     /// The terrain section of the GIS tab.
-    pub(in crate::app) fn terrain_section(&self, p: Palette, l: Language) -> Element<'_, AppMessage> {
+    fn terrain_section(&self, p: Palette, l: Language) -> Element<'_, AppMessage> {
         let section = |title: &str| text(title.to_uppercase()).size(11).font(crate::app::FONT_BOLD).color(p.group_label);
         let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
         let plain = |words: String| text(words).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph);
