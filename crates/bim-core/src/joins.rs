@@ -11,9 +11,16 @@
 //! Three or more walls at one point, walls at heights that do not overlap, and corners so sharp
 //! that the cut would reach far beyond the joint are left as they are.
 //!
+//! A joint holds only over the height the two walls share. A wall is split in height bands where
+//! another wall it meets begins or ends; in each band its ends are cut as the walls standing in
+//! that band say, and where no other wall stands its end is square at its own end. So a high wall
+//! meeting a low one is mitred up to the low one's top and square above it.
+//!
 //! A joined wall is made with its ends reaching past its corners, then cut back to its footprint
-//! in plan (a prism through its whole height) by a boolean intersection, layer by layer.
+//! in plan, band by band (a prism per band, stacked into one solid), by a boolean intersection,
+//! layer by layer.
 
+use crate::boolean::{boolean, BooleanOp};
 use crate::element::{Element, PlanarDef, PlanarForm, Shape};
 use crate::model::{Model, JOIN_TOLERANCE};
 use crate::profile::Profile;
@@ -76,23 +83,47 @@ fn crossing(a: (DVec2, DVec2), b: (DVec2, DVec2)) -> Option<DVec2> {
     Some(a.0 + a.1 * ((b.0 - a.0).perp_dot(b.1) / across))
 }
 
+/// A height band of a joined wall and its footprint in plan there: the corners of its start from
+/// its right face to its left, then those of its end from its left face to its right.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Band {
+    pub base: f64,
+    pub top: f64,
+    pub footprint: Vec<DVec2>,
+}
+
 /// What a wall's joints make of it: how far its solid reaches past its start and its end, and
-/// its footprint in plan (start left, end left, end right, start right).
+/// its footprint in plan per height band, from its base to its top.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WallJoin {
     pub extend: [f64; 2],
-    pub footprint: [DVec2; 4],
-    pub base: f64,
-    pub top: f64,
+    pub bands: Vec<Band>,
 }
 
 impl WallJoin {
-    /// The footprint as a prism through the wall's whole height and a metre beyond.
+    /// The footprints as prisms, one per band, stacked into one solid; the lowest reaches a metre
+    /// below the wall's base and the highest a metre above its top.
     pub fn prism(&self) -> Result<Solid, Refusal> {
-        let outline = Profile::new(self.footprint.to_vec(), Vec::new())?;
-        let axes = Axes::new(DVec3::new(0.0, 0.0, self.base - 1.0), DVec3::X, DVec3::Z)?;
-        Solid::extrude(&outline, &axes, self.top - self.base + 2.0)
+        let last = self.bands.len().checked_sub(1).ok_or(Refusal::Empty)?;
+        let mut stack: Option<Solid> = None;
+        for (k, band) in self.bands.iter().enumerate() {
+            let base = if k == 0 { band.base - 1.0 } else { band.base };
+            let top = if k == last { band.top + 1.0 } else { band.top };
+            let outline = Profile::new(band.footprint.clone(), Vec::new())?;
+            let axes = Axes::new(DVec3::new(0.0, 0.0, base), DVec3::X, DVec3::Z)?;
+            let prism = Solid::extrude(&outline, &axes, top - base)?;
+            stack = Some(match stack {
+                None => prism,
+                Some(below) => boolean(&below, &prism, BooleanOp::Union)?,
+            });
+        }
+        stack.ok_or(Refusal::Empty)
     }
+}
+
+/// Whether `o` stands over more than the tolerance of the heights from `base` to `top`.
+fn shares(o: &Wall, base: f64, top: f64) -> bool {
+    o.top.min(top) - o.base.max(base) > LINEAR_TOLERANCE
 }
 
 /// The joints of wall `element` with the other walls of `model`, in its tile's frame; `None` when
@@ -106,47 +137,57 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
         .into_iter()
         .filter(|e| e.id != element.id)
         .filter_map(|e| wall_of(model, e, element.tile))
-        .filter(|o| o.top.min(me.top) - o.base.max(me.base) > LINEAR_TOLERANCE)
+        .filter(|o| shares(o, me.base, me.top))
         .collect();
     if others.is_empty() {
         return None;
     }
-    let (d, l) = (me.dir(), me.left() * me.half);
-    let mut footprint = [me.start + l, me.end + l, me.end - l, me.start - l];
-    let mut joined = [false; 2];
-    for (k, at_end) in [(0, false), (1, true)] {
-        let j = if at_end { me.end } else { me.start };
-        if let Some((left, right)) = end_corners(&me, at_end, j, &others) {
-            if at_end {
-                footprint[1] = left;
-                footprint[2] = right;
-            } else {
-                footprint[0] = left;
-                footprint[3] = right;
-            }
-            joined[k] = true;
-        }
-    }
+    // the bands: split where another wall begins or ends within its height
+    let mut heights = vec![me.base, me.top];
+    heights.extend(others.iter().flat_map(|o| [o.base, o.top]).filter(|&z| z > me.base + LINEAR_TOLERANCE && z < me.top - LINEAR_TOLERANCE));
+    heights.sort_by(f64::total_cmp);
+    heights.dedup_by(|a, b| *a - *b <= LINEAR_TOLERANCE);
+    // per band, the corners of each end where a joint cuts it there
+    let cut: Vec<(f64, f64, [Option<(DVec2, DVec2)>; 2])> = heights
+        .windows(2)
+        .map(|z| {
+            let here: Vec<Wall> = others.iter().copied().filter(|o| shares(o, z[0], z[1])).collect();
+            let corners = [false, true].map(|at_end| end_corners(&me, at_end, if at_end { me.end } else { me.start }, &here));
+            (z[0], z[1], corners)
+        })
+        .collect();
+    let joined = [0, 1].map(|k| cut.iter().any(|c| c.2[k].is_some()));
     if !joined.contains(&true) {
         return None;
     }
-    // an end without a joint: the footprint reaches a little past it, so the cut leaves it alone
-    if !joined[0] {
-        footprint[0] -= d * MARGIN;
-        footprint[3] -= d * MARGIN;
-    }
-    if !joined[1] {
-        footprint[1] += d * MARGIN;
-        footprint[2] += d * MARGIN;
-    }
-    // the solid reaches past the farthest corner at a joined end
+    let (d, l) = (me.dir(), me.left() * me.half);
+    // an end without a joint in a band is square at the wall's own end there; one without a joint
+    // anywhere reaches a little past it, so the cut leaves it alone
+    let square = |k: usize| {
+        let (at, out) = if k == 0 { (me.start, -d) } else { (me.end, d) };
+        let at = if joined[k] { at } else { at + out * MARGIN };
+        (at + l, at - l)
+    };
+    let mut bands: Vec<Band> = Vec::new();
+    let mut extend = [0.0f64; 2];
     let along = |p: DVec2| (p - me.start).dot(d);
     let length = me.length();
-    let extend = [
-        if joined[0] { (-along(footprint[0]).min(along(footprint[3]))).max(0.0) + MARGIN } else { 0.0 },
-        if joined[1] { (along(footprint[1]).max(along(footprint[2])) - length).max(0.0) + MARGIN } else { 0.0 },
-    ];
-    Some(WallJoin { extend, footprint, base: me.base, top: me.top })
+    for (base, top, corners) in cut {
+        let [(sl, sr), (el, er)] = [0, 1].map(|k| corners[k].unwrap_or_else(|| square(k)));
+        // the solid reaches past the farthest corner at a joined end
+        if corners[0].is_some() {
+            extend[0] = extend[0].max((-along(sl).min(along(sr))).max(0.0) + MARGIN);
+        }
+        if corners[1].is_some() {
+            extend[1] = extend[1].max((along(el).max(along(er)) - length).max(0.0) + MARGIN);
+        }
+        let footprint = vec![sr, sl, el, er];
+        match bands.last_mut() {
+            Some(below) if below.footprint == footprint => below.top = top,
+            _ => bands.push(Band { base, top, footprint }),
+        }
+    }
+    Some(WallJoin { extend, bands })
 }
 
 /// The corners of `me`'s end at `j` (its end when `at_end`, else its start) where another wall
@@ -223,6 +264,69 @@ mod tests {
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-9
+    }
+
+    /// A wall from `a` to `b`, `thickness` thick, from `base` up `height`.
+    fn wall_at(a: (f64, f64), b: (f64, f64), thickness: f64, base: f64, height: f64) -> Shape {
+        let Shape::Planar(mut p) = wall(a, b, thickness) else { unreachable!() };
+        p.form = PlanarForm::Wall { start: DVec2::new(a.0, a.1), end: DVec2::new(b.0, b.1), base, height };
+        Shape::Planar(p)
+    }
+
+    /// The volume of element `id` inside the box from `lo` to `hi`.
+    fn volume_within(m: &Model, id: ElementId, lo: glam::DVec3, hi: glam::DVec3) -> f64 {
+        use crate::boolean::{boolean, BooleanOp};
+        use crate::profile::Profile;
+        use crate::solid::{Axes, Solid};
+        let size = hi - lo;
+        let axes = Axes::new(glam::DVec3::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, lo.z), glam::DVec3::X, glam::DVec3::Z).unwrap();
+        let block = Solid::extrude(&Profile::rectangle(size.x, size.y).unwrap(), &axes, size.z).unwrap();
+        m.evaluate(id)
+            .unwrap()
+            .iter()
+            .map(|p| match boolean(&p.solid, &block, BooleanOp::Intersection) {
+                Ok(s) => s.volume(),
+                Err(crate::Refusal::Empty) => 0.0,
+                Err(e) => panic!("{e}"),
+            })
+            .sum()
+    }
+
+    #[test]
+    fn a_joint_holds_only_over_the_height_both_walls_share() {
+        use glam::DVec3;
+        // a 3 m wall meeting a 1 m wall at a corner: mitred up to 1 m, square above
+        let mut m = Model::new(TileGrid::default());
+        let high = add(&mut m, wall_at((0.0, 0.0), (5.0, 0.0), 0.2, 0.0, 3.0));
+        let low = add(&mut m, wall_at((5.0, 0.0), (5.0, 4.0), 0.2, 0.0, 1.0));
+        // below 1 m the mitre's outer corner reaches past the axis end x = 5 by the triangle
+        // (5, 0), (5.1, -0.1), (5, -0.1): 0.005 m², 1 m high; above it the end is square at x = 5
+        let past = |z0: f64, z1: f64| volume_within(&m, high, DVec3::new(5.0, -10.0, z0), DVec3::new(10.0, 10.0, z1));
+        assert!(close(past(0.0, 1.0), 0.005), "{}", past(0.0, 1.0));
+        assert!(close(past(1.0, 3.0), 0.0), "square above the low wall: {}", past(1.0, 3.0));
+        // above 1 m the high wall is its plain 5.0 × 0.2, 2 m high: 2.0 m³; below, the mitred
+        // trapezium 4.9 | 5.1: 1.0 m³
+        assert!(close(volume_within(&m, high, DVec3::new(-1.0, -1.0, 1.0), DVec3::new(10.0, 1.0, 3.0)), 2.0));
+        assert!(close(volume(&m, high), 3.0), "{}", volume(&m, high));
+        // the low wall is mitred over its whole height: the trapezium 3.9 | 4.1, 1 m high
+        assert!(close(volume(&m, low), 0.8), "{}", volume(&m, low));
+        let (_, hi) = m.evaluate(high).unwrap()[0].solid.bounds();
+        assert!(close(hi.x, 5.1) && close(hi.z, 3.0), "{hi}");
+
+        // a 3 m wall ending in a T on a 1 m wall: it stops at the low wall's face y = 0.1 up to
+        // 1 m (3.9 × 0.2 × 1 = 0.78) and runs on to its own end above it (4.0 × 0.2 × 2 = 1.6)
+        let mut m = Model::new(TileGrid::default());
+        let through = add(&mut m, wall_at((0.0, 0.0), (10.0, 0.0), 0.2, 0.0, 1.0));
+        let tee = add(&mut m, wall_at((5.0, 0.0), (5.0, 4.0), 0.2, 0.0, 3.0));
+        assert!(close(volume(&m, tee), 0.78 + 1.6), "no gap above the low wall: {}", volume(&m, tee));
+        assert!(close(volume(&m, through), 10.0 * 0.2 * 1.0));
+
+        // bases that differ: the tee stands from 2 m to 4 m on a wall from 0 m to 3 m; they share
+        // 2 m to 3 m (3.9 × 0.2 × 1 = 0.78) and above 3 m it runs to its end (4.0 × 0.2 × 1 = 0.8)
+        let mut m = Model::new(TileGrid::default());
+        add(&mut m, wall_at((0.0, 0.0), (10.0, 0.0), 0.2, 0.0, 3.0));
+        let raised = add(&mut m, wall_at((5.0, 0.0), (5.0, 4.0), 0.2, 2.0, 2.0));
+        assert!(close(volume(&m, raised), 0.78 + 0.8), "{}", volume(&m, raised));
     }
 
     #[test]
