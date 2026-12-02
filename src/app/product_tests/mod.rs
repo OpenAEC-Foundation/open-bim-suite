@@ -1,0 +1,4 @@
+//! Tests that came with the crates of the products but need the top layer (`update`, the views),
+//! so they run here.
+
+pub mod fm;

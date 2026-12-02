@@ -21,7 +21,7 @@ that is several products, each with its own build and its own interface:
   `pointcloud` on the desktop; the interface of that app is not taken over. Every job reads the
   cloud's own file, not the thinned points of the view, and works in the coordinates of that
   file; a mesh is added to the project as a model over the cloud, in a copy moved to where the
-  view draws the cloud. The code is `src/app/pointcloud/`.
+  view draws the cloud. The code is `crates/suite-pointcloud/`.
 
 Not three repositories, not three apps glued together: one `App`, one window, one project. The
 switch at the top right of the window moves between the three; each shows its own ribbon, panels

@@ -4489,6 +4489,7 @@ dependencies = [
  "stl_io",
  "suite-app",
  "suite-domain",
+ "suite-fm",
  "suite-pointcloud",
  "svx-model",
  "svx-read",
@@ -6479,6 +6480,18 @@ dependencies = [
  "wry",
  "xodr-read",
  "zip 9.3.0",
+]
+
+[[package]]
+name = "suite-fm"
+version = "0.1.0"
+dependencies = [
+ "easy-ext",
+ "iced",
+ "openaec-ui",
+ "rfd",
+ "serde_json",
+ "suite-app",
 ]
 
 [[package]]

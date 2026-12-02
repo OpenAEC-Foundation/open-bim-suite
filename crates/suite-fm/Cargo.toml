@@ -1,0 +1,32 @@
+[package]
+name = "suite-fm"
+version = "0.1.0"
+description = "Open BIM Suite, facility management: the assets of a building, their sensors and readings, shown in colour over the model"
+license = "LGPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.96"
+publish = false
+
+[lib]
+name = "suite_fm"
+path = "src/lib.rs"
+
+# The products a build holds, as in the core: the features only pass on to it
+[features]
+default = ["viewer", "modeller", "validator", "pointcloud", "planner"]
+viewer = ["suite-app/viewer"]
+modeller = ["suite-app/modeller"]
+validator = ["suite-app/validator"]
+pointcloud = ["suite-app/pointcloud"]
+planner = ["suite-app/planner"]
+
+[dependencies]
+# The core of the application: the state, the messages and the views this product adds to
+suite-app = { path = "../suite-app", default-features = false }
+iced = { version = "0.14", default-features = false }
+openaec-ui = { path = "../../vendor/openaec-ui" }
+serde_json = "1"
+# File dialogs: native dialogs on the desktop, the browser's file picker on the web (MIT)
+rfd = "0.17"
+# the extension traits of this product on `App`
+easy-ext = "1.0.3"

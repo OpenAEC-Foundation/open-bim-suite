@@ -31,7 +31,7 @@ pub use validator::collab;
 pub use validator::work_packages;
 pub use suite_app::app::{common, drawings, kinds, framing, hooks, message, project, selecting, state, tasks, widgets};
 pub use suite_app::app::*;
-pub mod fm;
+pub use suite_fm as fm;
 mod docs;
 use drawings::drafts;
 pub use drawings::drawn_edit;
@@ -138,6 +138,8 @@ use web_time::Instant;
 mod tests;
 #[cfg(test)]
 mod core_tests;
+#[cfg(test)]
+mod product_tests;
 mod update;
 mod dispatch;
 pub mod wiring;
