@@ -2,6 +2,15 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/icons/icon.ico");
+    // An 8 MiB main stack on Windows (the default is 1 or 2 MiB), as the tests and the web build
+    // have: laying out the whole interface in a debug build needs more than the default.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+        } else {
+            println!("cargo:rustc-link-arg-bins=-Wl,--stack,8388608");
+        }
+    }
     #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
