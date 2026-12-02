@@ -1,0 +1,107 @@
+//! A view's kind of drawing: the drawing standard steers the drawings.
+//!
+//! A floor plan, a section or an elevation is a kind of drawing of the project's drawing
+//! standard (`bim_library::drawing`): a floor plan the kind "floor plan" until it is given
+//! another, a structural plan "structural plan", and so on. Its kind says how it is drawn: the
+//! line style of each of its lines (what is cut, what is seen beyond it, what is hidden, grid
+//! lines and levels, the lines of sections), or the pens of what is cut and seen where it gives
+//! none; the height of its texts and dimensions, whether what is cut is hatched, and the scales
+//! it is drawn at. A line is as wide as its pen is at the scale the view is drawn at.
+//! The drawing on a sheet and every exported drawing follow the kind as it is at that moment:
+//! change a pen of a kind in Library, or in the view's own properties, and its drawings change.
+//!
+//! A view made new takes the usual scale of its kind; given another kind, it takes that one's.
+//! A view placed on a sheet starts at its own scale, and is offered the scales of its kind.
+
+use crate::app::kinds::library::standards::{Setting, StandardView};
+use crate::app::App;
+use crate::document::{PlanKind, SectionKind};
+use crate::drawing2d::Rules;
+use bim_library::drawing::{DrawingKind, View};
+
+impl App {
+    /// What kind of view `path` is to the drawing standard, and the key of the kind of drawing
+    /// usual for it; `None` for a 3D view, a sheet or no view.
+    pub fn view_sort(&self, path: &str) -> Option<(View, &'static str)> {
+        if let Some(plan) = self.document.plan(path) {
+            return Some(match plan.kind {
+                PlanKind::Floor => (View::Plan, "floor-plan"),
+                PlanKind::Structural => (View::Plan, "structural-plan"),
+                PlanKind::Ceiling => (View::CeilingPlan, "ceiling-plan"),
+                PlanKind::StructuralUp => (View::Plan, "pile-plan"),
+            });
+        }
+        Some(match self.document.section(path)?.kind {
+            SectionKind::Section => (View::Section, "section"),
+            SectionKind::Elevation => (View::Elevation, "elevation"),
+        })
+    }
+
+    /// The kinds of drawing view `path` can be: those of the standard that are its kind of view.
+    pub fn view_kinds(&self, path: &str) -> Vec<&DrawingKind> {
+        let Some((view, _)) = self.view_sort(path) else { return Vec::new() };
+        self.standard.kinds.iter().filter(|kind| kind.view == view).collect()
+    }
+
+    /// The kind of drawing view `path` is: the one it was given, while the standard has it and
+    /// it is that kind of view; else the one usual for what it is; else the first of the
+    /// standard that is its kind of view.
+    pub fn view_kind(&self, path: &str) -> Option<&DrawingKind> {
+        let (view, usual) = self.view_sort(path)?;
+        let fits = |key: &str| self.standard.kind(key).filter(|kind| kind.view == view);
+        self.document.view_drawing(path).and_then(fits).or_else(|| fits(usual)).or_else(|| self.standard.kinds.iter().find(|kind| kind.view == view))
+    }
+
+    /// How view `path` is drawn by itself: by the rules of its kind of drawing at the scale it is
+    /// drawn at (that of the first sheet it is on, else its own), or plainly without a kind.
+    pub fn view_rules(&self, path: &str) -> Rules {
+        self.view_rules_at(path, crate::drawing2d::drawn_scale(&self.document, path))
+    }
+
+    /// How view `path` is drawn at `scale` (1 to this), as a sheet places it: a pen that is
+    /// narrower at a smaller scale draws it so there.
+    pub fn view_rules_at(&self, path: &str, scale: f64) -> Rules {
+        self.view_kind(path).map_or_else(Rules::default, |kind| Rules::of(&self.standard, kind, scale))
+    }
+
+    /// The scales view `path` is offered: those of its kind, the usual one first.
+    pub fn view_scales(&self, path: &str) -> Vec<u32> {
+        self.view_kind(path).map_or(Vec::new(), |kind| kind.scales.clone())
+    }
+
+    /// A view was just made: it takes the usual scale of its kind.
+    pub fn view_made(&mut self, path: &str) {
+        if let Some(scale) = self.view_kind(path).and_then(|kind| kind.scales.first().copied()) {
+            self.document.set_view_scale(path, f64::from(scale));
+        }
+    }
+
+    /// Gives the view the right pane shows the kind of drawing `key`: it takes that kind's usual
+    /// scale. A key the standard lacks, or a kind of another kind of view, is not taken.
+    pub fn set_view_kind(&mut self, key: &str) {
+        let Some(path) = self.properties_view() else { return };
+        if !self.view_kinds(&path).iter().any(|kind| kind.key == key) {
+            return;
+        }
+        self.document.set_view_drawing(&path, Some(key.to_string()));
+        self.view_made(&path);
+        // the kind's own fields, when they stand open under the view's, are those of this kind
+        if matches!(self.standard_view.picked, Some(Setting::Kind(_))) {
+            self.standard_view = StandardView { picked: Some(Setting::Kind(key.to_string())), ..StandardView::default() };
+        }
+    }
+
+    /// Sets the scale the view the right pane shows is drawn at in its own tab (1 : `scale`).
+    pub fn set_view_scale(&mut self, scale: u32) {
+        if let Some(path) = self.properties_view() {
+            self.document.set_view_scale(&path, f64::from(scale));
+        }
+    }
+
+    /// Opens the fields of the kind of drawing of the view the right pane shows, under the
+    /// view's own, or closes them.
+    pub fn edit_view_kind(&mut self, open: bool) {
+        let kind = self.properties_view().and_then(|path| self.view_kind(&path).map(|kind| kind.key.clone()));
+        self.standard_view = StandardView { picked: kind.filter(|_| open).map(Setting::Kind), ..StandardView::default() };
+    }
+}

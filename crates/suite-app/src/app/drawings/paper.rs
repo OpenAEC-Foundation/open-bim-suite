@@ -1,0 +1,1758 @@
+//! The sheets of the project document: their document tabs, the bar to place floor plans on a
+//! sheet, and the sheet drawn on a canvas: the paper with its frame and title, and each placed
+//! floor plan as the lines of its cut at its scale, which a drag moves over the paper. With the
+//! dimension tool, two clicks on a floor plan (snapping to the ends of its lines) add a
+//! dimension to that plan, shown wherever it is placed.
+
+use crate::app::{App, Message, FONT_BOLD};
+use crate::document::{parse_elevation, Dimension, SectionKind, Sheet, A3_LANDSCAPE, PAPERS, SCALES};
+use crate::drawing::Cut;
+use crate::drawing2d::clip;
+use crate::sheet_layout::{self, Item};
+use crate::theme::Palette;
+use iced::alignment;
+use iced::keyboard;
+use iced::mouse;
+use iced::widget::canvas::{self, Frame, Path, Stroke};
+use iced::widget::{button, canvas as canvas_widget, container, row, text, Row};
+use iced::{Center, Color, Element, Fill, Point, Rectangle, Size};
+use openaec_ui::Language;
+use std::sync::Arc;
+
+/// Margin around the paper in the workspace (logical pixels).
+pub const MARGIN: f32 = 24.0;
+/// Space between a placed view's lines and its frame (paper metres).
+pub const FRAME: f64 = 0.005;
+/// How far a dimension line stands off the points it measures (paper metres).
+pub const DIMENSION_OFFSET: f64 = 0.006;
+/// How close the pointer must come to the end of a line to snap to it (logical pixels).
+pub const SNAP: f32 = 8.0;
+/// How close a click must come to a dimension line to pick it (logical pixels).
+pub const PICK: f32 = 5.0;
+
+/// What can be picked on a sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SheetPick {
+    Paper,
+    /// A placed view (its index on the sheet).
+    View(usize),
+    /// A dimension: the placed view it shows on, its index in the floor plan.
+    Dimension(usize, usize),
+    /// A text: the placed view it shows on, its index in the view.
+    Note(usize, usize),
+}
+
+/// The booklet: every sheet of the document in one tab, one under the other.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Booklet {
+    /// Its tab is open.
+    pub open: bool,
+    /// Its tab shows.
+    pub shown: bool,
+}
+
+impl App {
+    /// Shows the booklet in its tab, opening the tab the first time; the views on its sheets are
+    /// cut first where they are not yet.
+    pub fn show_booklet(&mut self) {
+        let paths: Vec<String> = self.document.sheets().iter().map(|s| s.path.clone()).collect();
+        for path in &paths {
+            self.cut_placed_plans(path);
+        }
+        self.active_sheet = None; self.active_draft = None;
+        self.active_schedule = None;
+        self.active_doc_sheet = None;
+        self.ifc.shown = false;
+        self.docs.shown = false;
+        self.load_view(None);
+        self.booklet = Booklet { open: true, shown: true };
+    }
+
+    /// Closes the booklet's tab.
+    pub fn close_booklet(&mut self) {
+        self.booklet = Booklet::default();
+    }
+
+    /// Every sheet of the document as drawn for export, in their order; the views on them cut
+    /// first where they are not yet.
+    pub fn booklet_drawings(&mut self) -> Vec<crate::drawing2d::Drawing2d> {
+        let paths: Vec<String> = self.document.sheets().iter().map(|s| s.path.clone()).collect();
+        paths.iter().filter_map(|path| {
+            let views: Vec<String> = self.document.sheet(path)?.views.iter().map(|v| v.plan.clone()).collect();
+            for view in &views {
+                self.cut_view(view);
+            }
+            crate::drawing2d::sheet_drawing_with_style(&self.document, &self.house, path, &|p| self.cuts.get(p).cloned(), &|p| self.view_datums(p), &|p, scale| self.view_rules_at(p, scale))
+        }).collect()
+    }
+
+    /// Makes a sheet and shows it in its tab.
+    pub fn new_sheet(&mut self, name: &str) {
+        let path = self.document.add_sheet(name);
+        self.open_doc_sheet(&path);
+    }
+
+    /// Shows a sheet of the document in its tab, opening the tab the first time.
+    pub fn open_doc_sheet(&mut self, path: &str) {
+        if self.document.sheet(path).is_none() {
+            return;
+        }
+        if !self.open_doc_sheets.iter().any(|s| s == path) {
+            self.open_doc_sheets.push(path.to_string());
+        }
+        self.active_sheet = None; self.active_draft = None;
+        self.active_schedule = None;
+        self.ifc.shown = false;
+        self.docs.shown = false;
+        self.booklet.shown = false;
+        if self.active_doc_sheet.as_deref() != Some(path) {
+            self.sheet_zoom = 1.;
+            self.sheet_pan = [0.; 2];
+            self.pick_on_sheet(None);
+        }
+        self.active_doc_sheet = Some(path.to_string());
+        self.cut_placed_plans(path);
+    }
+
+    /// The floor plan of placed view `index` on the sheet shown.
+    pub fn placed_plan(&self, index: usize) -> Option<String> {
+        let sheet = self.document.sheet(self.active_doc_sheet.as_deref()?)?;
+        Some(sheet.views.get(index)?.plan.clone())
+    }
+
+    /// Picks a placed view or a dimension on the sheet shown; a view's cut height can then be
+    /// typed.
+    pub fn pick_on_sheet(&mut self, pick: Option<SheetPick>) {
+        self.reference_target = None;
+        self.sheet_pick = pick;
+        if pick == Some(SheetPick::Paper) {
+            self.side_tab = crate::app::SideTab::Properties;
+        }
+        self.cut_edit = match pick {
+            Some(SheetPick::View(i)) => self.placed_plan(i).and_then(|plan| {
+                let cut = self.document.plan(&plan)?.cut;
+                Some((plan, format!("{cut:.3}")))
+            }),
+            _ => None,
+        };
+        if let Some(SheetPick::Note(i, k)) = pick {
+            if let Some(note) = self.placed_plan(i).and_then(|v| self.document.view_notes(&v)?.get(k).cloned()) {
+                self.note_text = note.text;
+            }
+        }
+    }
+
+    /// Removes what is picked: a view from the sheet, or a dimension from its floor plan.
+    pub fn remove_picked(&mut self) {
+        let Some(sheet) = self.active_doc_sheet.clone() else { return };
+        match self.sheet_pick {
+            Some(SheetPick::View(i)) => {
+                self.document.remove_placed(&sheet, i);
+            }
+            Some(SheetPick::Dimension(i, k)) => {
+                if let Some(plan) = self.placed_plan(i) {
+                    self.document.remove_dimension(&plan, k);
+                }
+            }
+            Some(SheetPick::Note(i, k)) => {
+                if let Some(view) = self.placed_plan(i) {
+                    self.document.remove_note(&view, k);
+                }
+            }
+            None | Some(SheetPick::Paper) => return,
+        }
+        self.pick_on_sheet(None);
+    }
+
+    /// Uses the typed cut height for its floor plan: its drawing is cut again, and its tab's
+    /// section box follows.
+    pub fn apply_cut(&mut self) {
+        let Some((plan, text)) = self.cut_edit.clone() else { return };
+        let Some(cut) = parse_elevation(&text) else { return };
+        if !self.document.set_cut(&plan, cut) {
+            return;
+        }
+        self.view_changed(&plan);
+        // the right pane shows the cut height in use
+        if self.view_typing.as_ref().is_some_and(|(p, f, _)| *p == plan && *f == crate::app::ViewField::Cut) {
+            self.view_typing = None;
+        }
+        self.cut_edit = Some((plan, format!("{cut:.3}")));
+    }
+
+    /// Closes a sheet's tab; when it showed, the sheet before it (or the view under it) shows.
+    pub fn close_doc_sheet(&mut self, path: &str) {
+        let Some(k) = self.open_doc_sheets.iter().position(|s| s == path) else { return };
+        self.open_doc_sheets.remove(k);
+        if self.active_doc_sheet.as_deref() == Some(path) {
+            self.active_doc_sheet = k.checked_sub(1).or((!self.open_doc_sheets.is_empty()).then_some(0)).map(|i| self.open_doc_sheets[i].clone());
+        }
+    }
+
+    /// Places a floor plan on a sheet, in its middle.
+    pub fn place_on_sheet(&mut self, sheet: &str, plan: &str) {
+        if let Some(paper) = self.document.sheet(sheet).map(|s| s.paper) {
+            self.place_view_at(sheet, plan, paper.map(|side| side / 2.0));
+        }
+    }
+
+    pub fn place_pile_legend(&mut self, sheet: &str, name: &str) {
+        if self.document.sheet(sheet).is_none() { return; }
+        // The legend covers the whole project, so its placed views can share one definition.
+        let existing = self.document.plans().iter()
+            .find(|v| v.drawing.as_deref() == Some("pile-schedule"))
+            .map(|v| v.path.clone());
+        let path = existing.or_else(|| {
+            let level = self.document.levels().first()?.path.clone();
+            self.add_pile_legend(&level, name)
+        });
+        let Some(path) = path else { return };
+        let Some(centre) = self.pile_legend_centre(sheet, &path) else { return };
+        if let Some(index) = self.place_view_at(sheet, &path, centre) {
+            self.pick_on_sheet(Some(SheetPick::View(index)));
+        }
+    }
+
+    /// Centre for placing a legend with 15 mm between its actual crop and the upper and right sheet edges.
+    pub fn pile_legend_centre(&self, sheet: &str, legend: &str) -> Option<[f64; 2]> {
+        let paper = self.document.sheet(sheet)?.paper;
+        let plan = self.document.plan(legend)?;
+        let (lo, hi) = plan.crop?;
+        Some(std::array::from_fn(|i| paper[i] - 0.015 - (hi[i] - lo[i]) / (2.0 * plan.scale)))
+    }
+
+    /// The offset of a cropped drawing's visible centre from its placement anchor, in model metres.
+    pub fn crop_offset(&self, path: &str) -> [f64; 2] {
+        let Some((_, Some((lo, hi)))) = self.document.view_marks(path) else { return [0.0; 2] };
+        let bounds = self.cuts.get(path).and_then(|c| c.extent);
+        let origin = self.document.view_origin(path).or_else(|| bounds.map(|(a, b)| [(a[0] + b[0]) as f64 / 2.0, (a[1] + b[1]) as f64 / 2.0])).unwrap_or_default();
+        [(lo[0] + hi[0]) / 2.0 - origin[0], (lo[1] + hi[1]) / 2.0 - origin[1]]
+    }
+
+    pub fn place_view_at(&mut self, sheet: &str, path: &str, centre: [f64; 2]) -> Option<usize> {
+        let index = self.document.place_plan(sheet, path)?;
+        self.cut_view(path);
+        let delta = self.crop_offset(path);
+        let scale = self.document.sheet(sheet)?.views[index].scale;
+        self.document.put_placed(sheet, index, [centre[0] - delta[0] / scale, centre[1] - delta[1] / scale]);
+        Some(index)
+    }
+
+    /// Rescaling keeps the visible centre fixed, including crops far from their model origin.
+    pub fn scale_placed_view(&mut self, sheet: &str, index: usize, scale: f64) {
+        let Some(view) = self.document.sheet(sheet).and_then(|s| s.views.get(index)) else { return };
+        let delta = self.crop_offset(&view.plan);
+        let at = view.at;
+        let old = view.scale;
+        if self.document.set_scale(sheet, index, scale) {
+            let factor = 1.0 / old - 1.0 / scale;
+            self.document.put_placed(sheet, index, [at[0] + delta[0] * factor, at[1] + delta[1] * factor]);
+        }
+    }
+
+    /// Takes a view from the Views list: while a sheet shows, it is cut now, so the sheet can
+    /// show its frame under the pointer.
+    pub fn grab_view(&mut self, view: Arc<str>) {
+        if self.active_doc_sheet.is_some() {
+            self.cut_view(&view);
+        }
+        self.dragging_view = Some(view);
+    }
+
+    /// Places a view let go over the sheet shown with its middle at `at` (paper), and picks it.
+    pub fn drop_on_sheet(&mut self, view: &str, at: [f64; 2]) {
+        self.dragging_view = None;
+        let Some(sheet) = self.active_doc_sheet.clone() else { return };
+        let Some(i) = self.place_view_at(&sheet, view, at) else { return };
+        self.pick_on_sheet(Some(SheetPick::View(i)));
+    }
+
+    /// Cuts the views on a sheet that are not cut yet: a floor plan at its cut height, through
+    /// its own layers.
+    pub fn cut_placed_plans(&mut self, sheet: &str) {
+        let Some(sheet) = self.document.sheet(sheet) else { return };
+        let plans: Vec<String> = sheet.views.iter().map(|v| v.plan.clone()).collect();
+        for plan in plans {
+            self.cut_view(&plan);
+        }
+    }
+
+    /// Cuts a view when it is not cut yet: a floor plan at its cut height, a section or
+    /// elevation along its line, through its own layers.
+    pub fn cut_view(&mut self, path: &str) {
+        if self.cuts.contains_key(path) {
+            return;
+        }
+        if let Some(job) = self.cut_job(path) {
+            self.cuts.insert(path.to_string(), Arc::new(job.run()));
+        }
+    }
+
+    /// What cutting a view takes (see `precut`): what it cuts through and what it leaves out or
+    /// draws in halftone; `None` for a path that is no view.
+    pub fn cut_job(&mut self, path: &str) -> Option<crate::app::precut::CutJob> {
+        use crate::app::precut::{CutJob, CutKind};
+        let model = self.model.clone()?;
+        let mut layers = self.view_visibility(path);
+        // Pile heads are projected independently of the cut depth on these plans.
+        if self.document.plan(path).is_some_and(|plan| plan.pile_symbols && plan.kind.structural()) {
+            for (shown, layer) in layers.iter_mut().zip(&model.layers) {
+                if layer.name == "IfcPile" { *shown = false; }
+            }
+        }
+        // the elements hidden in the view, by the unit of a triangle's first vertex
+        let mut units = self.document.view_hidden(path).map(|h| self.hidden_units(h)).unwrap_or_default();
+        // a structural plan leaves out what carries nothing
+        if self.is_structural_plan(Some(path)) {
+            let left_out = self.non_structural_units();
+            units.resize(left_out.len().max(units.len()), false);
+            for (u, out) in units.iter_mut().zip(left_out.iter()) {
+                *u |= *out;
+            }
+        }
+        // the view's phase and phase filter: what it leaves out, and what it draws in halftone
+        let mut halftone: Vec<bool> = Vec::new();
+        let phasing = &model.project.phasing;
+        if let (true, Some(index)) = (phasing.applies(path), self.explode_index.as_deref()) {
+            units.resize(index.len().max(units.len()), false);
+            halftone.resize(index.len(), false);
+            for unit in 1..index.len() {
+                let Some(crate::explode::UnitOwner::Element(id)) = index.owner(unit) else { continue };
+                match phasing.look(path, id) {
+                    crate::phasing::Look::Hidden => units[unit] = true,
+                    crate::phasing::Look::Halftone => halftone[unit] = true,
+                    crate::phasing::Look::Normal => {}
+                }
+            }
+        }
+        // what the view leaves out because the element's family shows none of its solids as the
+        // view looks at it
+        if let (Some(off), Some(index)) = (model.project.switched_off.get(path), self.explode_index.as_deref()) {
+            units.resize(index.len().max(units.len()), false);
+            for unit in 1..index.len() {
+                if matches!(index.owner(unit), Some(crate::explode::UnitOwner::Element(id)) if off.contains(&id)) {
+                    units[unit] = true;
+                }
+            }
+        }
+        // what the view's filters draw in halftone
+        let looks = model.project.looks.get(path).cloned();
+        if let (Some(looks), Some(index)) = (looks.as_ref().filter(|l| l.values().any(|l| l.halftone)), self.explode_index.as_deref()) {
+            halftone.resize(index.len().max(halftone.len()), false);
+            for unit in 1..index.len() {
+                if matches!(index.owner(unit), Some(crate::explode::UnitOwner::Element(id)) if looks.get(&id).is_some_and(|l| l.halftone)) {
+                    halftone[unit] = true;
+                }
+            }
+        }
+        let kind = if let Some(s) = self.document.section(path) {
+            CutKind::Section { from: s.from, to: s.to, depth: s.depth }
+        } else {
+            let view = self.document.plan(path)?;
+            let (low, high) = self.document.plan_range(view)?;
+            CutKind::Plan { kind: view.kind, low, high }
+        };
+        let mut axes = Vec::new();
+        if let (Some(source), Some(index)) = (self.modeller.shown, self.explode_index.as_ref()) {
+            units.resize(index.len().max(units.len()), false);
+            for (layer_index, layer) in model.layers.iter().enumerate().filter(|(i, l)| layers[*i] && l.name.ends_with("IfcReinforcingBar")) {
+                for &(id, first, _) in &layer.elements {
+                    let Some(&vertex) = layer.indices.get(first as usize) else { continue };
+                    let unit = index.unit(layer_index, vertex);
+                    if units[unit] { continue; }
+                    let key = model.keys.get(&id);
+                    let slot = key.map_or(0, |k| k.model as usize);
+                    if self.models.get(slot).is_none_or(|entry| entry.model.id != source) { continue; }
+                    let Some(element) = self.modeller.model.get(bim_core::ElementId(key.map_or(id, |k| k.source))) else { continue };
+                    let bim_core::Shape::Linear(bar) = element.shape_in_project(&self.modeller.model.grid) else { continue };
+                    let shift = model.origins.get(slot).map_or(glam::DVec3::ZERO, |o| o.shift);
+                    axes.push([bar.start + shift, bar.end + shift]);
+                    units[unit] = true;
+                }
+            }
+        }
+        let scale = self.document.view_scale(path).unwrap_or(crate::document::SHEET_SCALE);
+        let signs = match kind {
+            CutKind::Section { from, to, depth } => self.rebar_signs(from, to, depth),
+            CutKind::Plan { .. } => Vec::new(),
+        };
+        Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, looks, signs })
+    }
+
+    /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or
+    /// else the whole cut, with the points its dimensions measure, around the middle of the
+    /// whole cut (the point a placed view's place stands for). Views not cut yet are cut first.
+    pub fn layout_items(&mut self, views: &[String]) -> Vec<Item> {
+        for view in views {
+            self.cut_view(view);
+        }
+        views
+            .iter()
+            .map(|view| {
+                let extent = self.cuts.get(view).and_then(|c| c.extent).map(|(lo, hi)| (lo.map(f64::from), hi.map(f64::from)));
+                let middle = self.document.view_origin(view).or_else(|| extent.map(|(lo, hi)| [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0])).unwrap_or_default();
+                let marks = self.document.view_marks(view);
+                let (mut lo, mut hi) = match (marks.and_then(|(_, crop)| crop), extent) {
+                    (Some(crop), _) => crop,
+                    (None, Some(extent)) => extent,
+                    (None, None) => ([middle[0] - 2.0, middle[1] - 1.5], [middle[0] + 2.0, middle[1] + 1.5]),
+                };
+                for d in marks.map_or(&[][..], |(d, _)| d) {
+                    for p in [d.from, d.to] {
+                        lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+                        hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+                    }
+                }
+                Item { lo: [lo[0] - middle[0], lo[1] - middle[1]], hi: [hi[0] - middle[0], hi[1] - middle[1]] }
+            })
+            .collect()
+    }
+
+    pub fn placement_area(&self, paper: [f64; 2]) -> ([f64; 2], [f64; 2]) {
+        let (mut lo, hi) = sheet_layout::area(paper);
+        lo[1] = lo[1].max(crate::title_block::reserved_bottom(paper, &self.house));
+        (lo, hi)
+    }
+
+    /// Lays the views of a sheet out: one scale for all, the largest drawing at which they fit,
+    /// in rows, centred on the paper.
+    pub fn arrange_sheet(&mut self, path: &str) {
+        let Some(sheet) = self.document.sheet(path) else { return };
+        let paper = sheet.paper;
+        let views: Vec<String> = sheet.views.iter().map(|v| v.plan.clone()).collect();
+        if views.is_empty() {
+            return;
+        }
+        let items = self.layout_items(&views);
+        let (scale, places) = sheet_layout::arrange(&items, self.placement_area(paper), &SCALES);
+        for (i, at) in places.into_iter().enumerate() {
+            self.document.set_scale(path, i, scale);
+            self.document.put_placed(path, i, at);
+        }
+    }
+
+    /// The views on no sheet yet: the floor plans from the lowest level up, then the sections
+    /// and elevations as they were made.
+    pub fn unplaced_views(&self) -> (Vec<String>, Vec<String>) {
+        let placed: std::collections::HashSet<&str> = self.document.sheets().iter().flat_map(|s| s.views.iter().map(|v| v.plan.as_str())).collect();
+        let mut plans: Vec<&crate::document::PlanView> = self.document.plans().iter().filter(|p| !placed.contains(p.path.as_str())).collect();
+        let elevation = |p: &crate::document::PlanView| self.document.level(&p.level).map_or(f64::INFINITY, |l| l.elevation);
+        plans.sort_by(|a, b| elevation(a).total_cmp(&elevation(b)).then_with(|| a.name.cmp(&b.name)));
+        let plans = plans.into_iter().map(|p| p.path.clone()).collect();
+        let sections = self.document.sections().iter().map(|s| s.path.clone()).filter(|s| !placed.contains(s.as_str())).collect();
+        (plans, sections)
+    }
+
+    /// Puts the views that are on no sheet on new A3 sheets, the floor plans on sheets named
+    /// `names[0]`, the sections and elevations on sheets named `names[1]`: per kind one scale,
+    /// as many on a sheet as fit; the first new sheet shows.
+    pub fn fill_sheets(&mut self, names: [&str; 2]) {
+        let (plans, sections) = self.unplaced_views();
+        let mut first = None;
+        for (name, views) in [(names[0], plans), (names[1], sections)] {
+            if views.is_empty() {
+                continue;
+            }
+            let items = self.layout_items(&views);
+            let (scale, sheets) = sheet_layout::fill(&items, self.placement_area(A3_LANDSCAPE), &SCALES);
+            for group in sheets {
+                let sheet = self.document.add_sheet(name);
+                first.get_or_insert_with(|| sheet.clone());
+                for (k, at) in group {
+                    if let Some(i) = self.document.place_plan(&sheet, &views[k]) {
+                        self.document.set_scale(&sheet, i, scale);
+                        self.document.put_placed(&sheet, i, at);
+                    }
+                }
+            }
+        }
+        if let Some(sheet) = first {
+            self.open_doc_sheet(&sheet);
+        }
+    }
+
+    /// Makes the four elevations of the model: 2 m outside it, each looking at it across its
+    /// whole depth, and opens the first.
+    pub fn make_elevations(&mut self, names: [&str; 4]) {
+        let Some(b) = self.world_bounds() else { return };
+        let ([x0, y0, _], [x1, y1, _]) = (b.min.map(f64::from), b.max.map(f64::from));
+        let m = 2.0;
+        let depth = (x1 - x0).max(y1 - y0) + 2.0 * m;
+        // from the north looking south, from the east looking west, ..: the line runs so that
+        // its left is the model
+        let lines = [([x1, y1 + m], [x0, y1 + m]), ([x1 + m, y0], [x1 + m, y1]), ([x0, y0 - m], [x1, y0 - m]), ([x0 - m, y1], [x0 - m, y0])];
+        let mut first = None;
+        for (name, (from, to)) in names.iter().zip(lines) {
+            if let Some(path) = self.document.add_section_of(SectionKind::Elevation, name, from, to, depth) {
+                self.view_made(&path);
+                first.get_or_insert(path);
+            }
+        }
+        if let Some(path) = first {
+            self.open_plan(&path);
+        }
+    }
+
+    /// Makes a section along a line drawn on a floor plan, looking to its left as far as the
+    /// model reaches, and opens it.
+    pub fn new_section(&mut self, from: [f64; 2], to: [f64; 2], word: &str) {
+        let depth = self.world_bounds().map_or(100.0, |b| f64::from((b.max[0] - b.min[0]).hypot(b.max[1] - b.min[1]))).max(1.0);
+        let name = self.document.next_section_name(word);
+        if let Some(path) = self.document.add_section(&name, from, to, depth) {
+            self.view_made(&path);
+            self.open_plan(&path);
+        }
+    }
+
+    /// The sheet shown, as its canvas draws it.
+    pub fn paper_drawing(&self, p: Palette, l: Language) -> Option<PaperDrawing> {
+        self.paper_drawing_of(self.active_doc_sheet.as_ref()?, p, l)
+    }
+
+    /// Sheet `path` as its canvas draws it, with the tools and picks of the sheet's tab.
+    pub fn paper_drawing_of(&self, path: &str, p: Palette, l: Language) -> Option<PaperDrawing> {
+        let sheet = self.document.sheet(path)?;
+        let placed = sheet
+            .views
+            .iter()
+            .map(|v| {
+                let marks = self.document.view_marks(&v.plan);
+                Placed {
+                    name: self.document.view_name(&v.plan).unwrap_or_default().to_string(),
+                    plan: Arc::from(v.plan.as_str()),
+                    cut: self.cuts.get(&v.plan).cloned(),
+                    origin: self.document.view_origin(&v.plan),
+                    fills: crate::drawing2d::view_polygons(&self.document, &v.plan),
+                    image: self.document.plan(&v.plan).and_then(|p| p.orthophoto.as_ref()).and_then(|p| p.image.placed(marks.and_then(|(_, c)| c), |q| q)),
+                    dimensions: marks.map_or(Vec::new(), |(d, _)| d.to_vec()),
+                    notes: self.document.view_notes(&v.plan).unwrap_or(&[]).iter().chain(self.document.view_tags(&v.plan)).cloned().collect(),
+                    pens: self.document.detail_pens(&v.plan),
+                    lines: self.document.view_lines(&v.plan).iter().chain(self.document.view_symbols(&v.plan)).copied().collect(),
+                    crop: marks.and_then(|(_, c)| c),
+                    datums: self.view_datums(&v.plan),
+                    frame: self.document.view_has_sheet_caption(&v.plan),
+                    caption: self.document.placed_view_has_title(v),
+                    is_plan: self.document.plan(&v.plan).is_some(),
+                    sections: crate::drawing2d::plan_sections(&self.document, &v.plan),
+                    rules: self.view_rules_at(&v.plan, v.scale),
+                }
+            })
+            .collect();
+        let carrying = self.dragging_view.as_ref().and_then(|v| {
+            let name = self.document.view_name(v)?.to_string();
+            Some((v.clone(), name, self.cuts.get(&**v).and_then(|c| c.extent)))
+        });
+        Some(PaperDrawing {
+            zoom: self.sheet_zoom,
+            pan: self.sheet_pan,
+            block: crate::title_block::title_block(&self.document, sheet, &self.house),
+            sheet: sheet.clone(),
+            styles: self.document.dimension_styles().to_vec(),
+            placed,
+            palette: p,
+            key: Arc::from(path),
+            tool: self.dimension_tool,
+            reference_pick: match (self.sheet_pick, &self.reference_target) {
+                (Some(SheetPick::Dimension(i, k)), Some((path, index)))
+                    if k == *index && sheet.views.get(i).is_some_and(|v| v.plan == path.as_ref()) => Some((i, k)),
+                _ => None,
+            },
+            section_tool: self.section_tool,
+            word: l.text("Doorsnede", "Section"),
+            pick: self.sheet_pick,
+            empty: l.text("niets gesneden", "nothing cut").to_string(),
+            carrying,
+            noting: self.note_tool.then(|| self.note_to_place(l)),
+            booklet: false,
+        })
+    }
+
+    /// Sheet `path` as a page of the booklet: whole, without the tools of a sheet's tab.
+    pub fn booklet_page(&self, path: &str, p: Palette, l: Language) -> Option<PaperDrawing> {
+        let mut drawing = self.paper_drawing_of(path, p, l)?;
+        drawing.zoom = 1.0;
+        drawing.pan = [0.0; 2];
+        drawing.tool = false;
+        drawing.section_tool = false;
+        drawing.reference_pick = None;
+        drawing.pick = None;
+        drawing.carrying = None;
+        drawing.noting = None;
+        drawing.booklet = true;
+        Some(drawing)
+    }
+
+    /// The workspace of a sheet's tab: the sheet alone. Everything of the sheet, and what a tool
+    /// on waits for, is in the right pane (see [`App::sheet_properties`]) and in the ribbon.
+    pub fn doc_sheet_workspace(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+        if self.booklet.shown {
+            return Some(self.booklet_workspace(p, l));
+        }
+        let path = self.active_doc_sheet.as_ref()?;
+        self.document.sheet(path)?;
+        let drawing = self.paper_drawing(p, l)?;
+        Some(paper_canvas(drawing, p, Some(l)))
+    }
+
+    /// The booklet's tab: every sheet of the document under the one before, each with its title
+    /// block to type into; the wheel scrolls through them.
+    pub fn booklet_workspace(&self, p: Palette, l: Language) -> Element<'_, Message> {
+        use iced::widget::{column, responsive, scrollable};
+        let paths: Vec<String> = self.document.sheets().iter().map(|s| s.path.clone()).collect();
+        if paths.is_empty() {
+            return container(text(l.text("Nog geen tekenbladen", "No sheets yet")).size(13).color(p.text_muted)).center(Fill).into();
+        }
+        responsive(move |size| {
+            let pages = paths.iter().filter_map(|path| {
+                let drawing = self.booklet_page(path, p, l)?;
+                let paper = drawing.sheet.paper;
+                let width = f64::from(size.width - 24.0).max(200.0);
+                let height = ((width - 2.0 * f64::from(MARGIN)) * paper[1] / paper[0] + 2.0 * f64::from(MARGIN)) as f32;
+                Some(container(paper_canvas(drawing, p, None)).height(height).width(Fill).into())
+            });
+            scrollable(column(pages).spacing(12).padding([12, 0])).height(Fill).width(Fill).into()
+        })
+        .into()
+    }
+}
+
+/// A sheet's canvas over the images of its views and its background; with `fit`, the button that
+/// fits the sheet in its tab.
+pub fn paper_canvas<'a>(mut drawing: PaperDrawing, p: Palette, fit: Option<Language>) -> Element<'a, Message> {
+    {
+        let mut images: Vec<_> = drawing.placed.iter().enumerate().filter_map(|(i, placed)| {
+            placed.image.as_ref()?.placed(None, |q| drawing.to_paper(i, q))
+        }).collect();
+        if drawing.sheet.background.is_some() {
+            if let Some(background) = drawing.block.logo.take() { images.insert(0, background); }
+        }
+        let fit_button = || -> Element<'a, Message> {
+            match fit {
+                Some(l) => container(button(text(l.text("Passend", "Fit sheet")).size(11)).padding([3, 7]).on_press(Message::Fit)).padding(8).align_right(Fill).align_top(Fill).into(),
+                None => iced::widget::Space::new().into(),
+            }
+        };
+        let paper = drawing.sheet.paper;
+        let (zoom, pan) = (drawing.zoom, drawing.pan);
+        let drawing = std::rc::Rc::new(drawing);
+        let under = crate::kept_canvas::moved(PaperUnder(drawing.clone()), None);
+        let drawing = PaperTop(drawing);
+        if images.is_empty() {
+            return crate::clip::clip(iced::widget::stack![under, canvas_widget(drawing).width(Fill).height(Fill), fit_button()]);
+        }
+        let background = crate::raster::Backdrop(move |frame: &mut Frame, bounds: Rectangle| {
+            let fit = Fit::of(paper, bounds.size()).navigated(bounds.size(), zoom, pan);
+            let at = fit.point([0.0, paper[1]]);
+            let end = fit.point([paper[0], 0.0]);
+            let size = Size::new(end.x - at.x, end.y - at.y);
+            frame.fill_rectangle(Point::new(at.x + 3.0, at.y + 3.0), size, Color { a: 0.12, ..Color::BLACK });
+            frame.fill_rectangle(at, size, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
+            for image in &images { image.draw(frame, |q| Some(fit.point(q))); }
+        });
+        crate::clip::clip(iced::widget::stack![canvas_widget(background).width(Fill).height(Fill), under, canvas_widget(drawing).width(Fill).height(Fill), fit_button()])
+    }
+}
+
+impl App {
+
+    /// The Sheet section of the right pane while a sheet is shown: its paper, its arranging, its
+    /// export and the views to place on it; or, for what is picked on it, what can be done with
+    /// that (a view's scale and crop, a text's wording, a dimension's side).
+    pub fn sheet_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+        let path = self.active_doc_sheet.as_ref()?;
+        if !self.annotates { return Some(self.export_control(p, l)); }
+        let sheet = self.document.sheet(path)?;
+        let key: Arc<str> = Arc::from(path.as_str());
+        let small = |label: String, active: bool, message: Message| -> Element<'static, Message> {
+            button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(active, s)).on_press(message).into()
+        };
+        let label = |words: &str| -> Element<'static, Message> { text(words.to_string()).size(12).color(p.text_secondary).into() };
+        let choices = |items: Vec<Element<'static, Message>>| -> Element<'static, Message> { Row::with_children(items).spacing(4).wrap().into() };
+        let mut rows = iced::widget::Column::new().spacing(6);
+        // a tool on: what it waits for, and the wording of a text to place
+        let hint = |words: &'static str| text(words).size(12).color(p.text_secondary);
+        if self.dimension_tool {
+            rows = rows.push(hint(l.text("Klik twee punten op een plattegrond; Esc breekt af.", "Click two points on a floor plan; Esc cancels.")));
+        } else if self.note_tool {
+            rows = rows.push(iced::widget::text_input(l.text("Tekst", "Text"), &self.note_text).on_input(Message::NoteText).size(12).padding([3, 6]));
+            rows = rows.push(hint(l.text("Klik op een weergave waar de tekst komt.", "Click on a view where the text goes.")));
+        } else if self.section_tool {
+            rows = rows.push(hint(l.text(
+                "Klik het begin en eind van de doorsnede op een plattegrond; hij kijkt naar links.",
+                "Click where the section starts and ends on a floor plan; it looks to the left.",
+            )));
+        }
+        let picked_view = match self.sheet_pick {
+            Some(SheetPick::View(i)) => sheet.views.get(i).map(|v| (i, v)),
+            _ => None,
+        };
+        if let Some((i, view)) = picked_view {
+            rows = rows.push(label(l.text("Schaal", "Scale")));
+            // the scales of its kind of drawing, and the one it has
+            let mut scales: Vec<f64> = self.view_scales(&view.plan).into_iter().map(f64::from).collect();
+            if scales.is_empty() {
+                scales = SCALES.to_vec();
+            }
+            if !scales.contains(&view.scale) {
+                scales.push(view.scale);
+            }
+            rows = rows.push(choices(scales.iter().map(|&scale| small(format!("1:{scale}"), view.scale == scale, Message::SetScale(key.clone(), i, scale))).collect()));
+            rows = rows.push(label(l.text("Viewporttitel", "Viewport title")));
+            let titles = [(None, l.text("Standaard", "Default")), (Some(true), l.text("Aan", "On")), (Some(false), l.text("Uit", "Off"))];
+            rows = rows.push(choices(titles.into_iter().map(|(setting, word)| {
+                small(word.to_string(), view.show_title == setting, Message::SetPlacedTitle(key.clone(), i, setting))
+            }).collect()));
+            if let Some((_, typed)) = &self.cut_edit {
+                rows = rows.push(
+                    row![
+                        label(l.text("Snijhoogte (m)", "Cut height (m)")),
+                        iced::widget::text_input("1.200", typed).on_input(Message::CutText).on_submit(Message::ApplyCut).size(12).padding([3, 6]).width(64),
+                    ]
+                    .spacing(8)
+                    .align_y(Center),
+                );
+            }
+            let cropped = self.document.plan(&view.plan).filter(|p| p.crop.is_some());
+            if cropped.is_some() {
+                rows = rows.push(small(l.text("Bijsnijden opheffen", "Show all").to_string(), false, Message::CropPlan(Arc::from(view.plan.as_str()), None)));
+            } else {
+                rows = rows.push(text(l.text("sleep een rand om bij te snijden", "drag a side to crop")).size(12).color(p.text_muted));
+            }
+            rows = rows.push(choices(vec![
+                small(l.text("Standaard maatvoering", "Standard dimensions").to_string(), false, Message::StandardDimensions(Arc::from(view.plan.as_str()))),
+                small(l.text("Van blad halen", "Take off sheet").to_string(), false, Message::RemovePicked),
+            ]));
+        } else if let Some(SheetPick::Note(..)) = self.sheet_pick {
+            rows = rows.push(iced::widget::text_input(l.text("Tekst", "Text"), &self.note_text).on_input(Message::NoteText).size(12).padding([3, 6]));
+            rows = rows.push(small(l.text("Tekst verwijderen", "Remove text").to_string(), false, Message::RemovePicked));
+        } else if let Some(SheetPick::Dimension(i,k)) = self.sheet_pick {
+            if let Some(v) = sheet.views.get(i) { rows = rows.push(self.reference_controls(&v.plan, k, l)); }
+            rows = rows.push(choices(vec![
+                small(l.text("Andere kant", "Other side").to_string(), false, Message::FlipDimension),
+                small(l.text("Maat verwijderen", "Remove dimension").to_string(), false, Message::RemovePicked),
+            ]));
+        } else {
+            use bim_library::house::Field;
+            for (heading, fields) in [
+                (l.text("Projectgegevens", "Project information"), &[Field::Project, Field::ProjectNumber, Field::Client][..]),
+                (l.text("Bladgegevens", "Sheet information"), &[Field::Title, Field::Number, Field::Revision, Field::Date, Field::Phase, Field::Status, Field::DrawnBy, Field::CheckedBy][..]),
+            ] {
+                rows = rows.push(text(heading).size(13).font(FONT_BOLD));
+                for &field in fields {
+                    let (nl, en) = field.label()?;
+                    let path = key.clone();
+                    let input = iced::widget::text_input("", self.document.title_value(sheet, field))
+                        .on_input(move |value| Message::SheetField(path.clone(), field, value)).size(12).padding([3, 6]);
+                    rows = rows.push(row![container(label(l.text(nl, en))).width(92), input].align_y(Center).spacing(4));
+                }
+            }
+            rows = rows.push(row![container(label(l.text("Projectadres", "Project address"))).width(92),
+                    iced::widget::text_input("", &self.document.project_address).on_input(Message::ProjectAddress).size(12).padding([3,6])].align_y(Center).spacing(4));
+                rows = rows.push(label(l.text("Revisies", "Revisions")));
+                for (i, revision) in sheet.revisions.iter().enumerate() {
+                    let (a,b) = (key.clone(),key.clone());
+                    rows = rows.push(row![text(format!("{}.", (b'A'+i as u8) as char)).size(12),
+                        iced::widget::text_input(l.text("Datum", "Date"), &revision.date).on_input(move |v| Message::SheetRevision(a.clone(),i,true,v)).width(76).size(12),
+                        iced::widget::text_input(l.text("Wijziging", "Change"), &revision.description).on_input(move |v| Message::SheetRevision(b.clone(),i,false,v)).size(12)].align_y(Center).spacing(4));
+                }
+            }
+            rows = rows.push(label(l.text("Papier", "Paper")));
+            rows = rows.push(choices(PAPERS.iter().map(|&(name, size)| small(name.to_string(), sheet.paper == size, Message::SetPaper(key.clone(), size))).collect()));
+            if !sheet.views.is_empty() {
+                rows = rows.push(small(l.text("Indelen", "Arrange").to_string(), false, Message::ArrangeSheet(key.clone())));
+            }
+            rows = rows.push(self.export_control(p, l));
+            rows = rows.push(label(l.text("Plaats op dit blad:", "Place on this sheet:")));
+            let has_legend = sheet.views.iter().any(|v| self.document.view_drawing(&v.plan) == Some("pile-schedule"));
+            if !has_legend && !self.document.levels().is_empty() {
+                let name = l.text("Paallegenda", "Pile legend");
+                rows = rows.push(small(name.into(), false, Message::PlacePileLegend(key.clone(), name)));
+            }
+            if self.document.plans().is_empty() {
+            if self.house.key.eq_ignore_ascii_case("3bm") {
+                rows = rows.push(text(l.text("maak eerst een plattegrond in Weergaven", "make a floor plan in Views first")).size(12).color(p.text_muted));
+            }
+            let views = self.document.plans().iter().map(|v| (&v.name, &v.path)).chain(self.document.sections().iter().map(|s| (&s.name, &s.path)));
+            for (name, path) in views {
+                rows = rows.push(
+                    button(text(name.clone()).size(12))
+                        .padding([3, 8])
+                        .width(Fill)
+                        .style(move |_, s| p.row_button(s))
+                        .on_press(Message::PlaceOnSheet(key.clone(), Arc::from(path.as_str()))),
+                );
+            }
+        }
+        Some(container(rows).padding([2, 8]).into())
+    }
+}
+
+/// A floor plan on the sheet as the canvas draws it.
+#[derive(Debug, Clone, Default)]
+pub struct Placed {
+    pub fills: Vec<crate::drawing2d::Polygon2d>,
+    pub image: Option<crate::raster::PlacedImage>,
+    pub name: String,
+    /// The floor plan's path.
+    pub plan: Arc<str>,
+    pub cut: Option<Arc<Cut>>,
+    pub origin: Option<[f64; 2]>,
+    pub dimensions: Vec<Dimension>,
+    pub notes: Vec<crate::document::Note>,
+    /// The lines of the view's tags: their shapes and leaders.
+    pub lines: Vec<[[f64; 2]; 2]>,
+    pub pens: Vec<(std::ops::Range<usize>, [u8; 3], f64)>,
+    pub crop: Option<([f64; 2], [f64; 2])>,
+    /// The grid lines and levels of the view, as its own tab shows them.
+    pub datums: Vec<crate::drawing2d::Datum2>,
+    /// A floor plan (sections are drawn on these), not a section or elevation.
+    pub is_plan: bool,
+    pub frame: bool,
+    pub caption: bool,
+    pub sections: Vec<(String, [f64; 2], [f64; 2])>,
+    /// How its kind of drawing draws it: the widths of its lines, and whether what is cut is
+    /// hatched.
+    pub rules: crate::drawing2d::Rules,
+}
+
+/// The stroke of a line as its line style draws it on a sheet shown `scale` pixels to a metre of
+/// paper: its width, its colour where it has one (else `plain`) and its dashes (`dash`, made by
+/// [`dashes_on_screen`]).
+pub fn stroke_of<'a>(line: &bim_library::drawing::Drawn, plain: Color, scale: f64, dash: &'a [f32]) -> Stroke<'a> {
+    let color = line.colour.map_or(plain, |c| Color { a: plain.a, ..Color::from_rgb8(c[0], c[1], c[2]) });
+    let mut stroke = Stroke::default().with_color(color).with_width(on_screen(scale, line.width));
+    stroke.line_dash = canvas::LineDash { segments: dash, offset: 0 };
+    stroke
+}
+
+/// The dashes and gaps of a line style in logical canvas pixels.
+pub fn dashes_on_screen(line: &bim_library::drawing::Drawn, scale: f64) -> Vec<f32> {
+    line.dashes.iter().map(|mm| on_screen(scale, *mm)).collect()
+}
+
+/// Converts a paper line weight in millimetres to logical canvas pixels.
+pub fn on_screen(scale: f64, millimetres: f64) -> f32 {
+    (millimetres * scale / 1000.0) as f32
+}
+
+/// A side of a crop: left, right, bottom, top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Bottom,
+    Top,
+}
+
+pub struct PaperDrawing {
+    pub zoom: f64,
+    pub pan: [f64; 2],
+    pub block: crate::title_block::TitleBlock,
+    pub styles: Vec<crate::document::DimensionStyle>,
+    pub sheet: Sheet,
+    /// Per placed view, in the order of the sheet's views.
+    pub placed: Vec<Placed>,
+    pub palette: Palette,
+    /// The sheet's path, for the messages.
+    pub key: Arc<str>,
+    /// The dimension tool is on: clicks measure instead of dragging.
+    pub tool: bool,
+    pub reference_pick: Option<(usize, usize)>,
+    /// The section tool is on: two clicks on a floor plan draw a section.
+    pub section_tool: bool,
+    /// What a new section is called before its letter.
+    pub word: &'static str,
+    /// What is picked.
+    pub pick: Option<SheetPick>,
+    pub empty: String,
+    /// The view dragged from the Views list: its path, name and the extent of its drawing.
+    pub carrying: Option<(Arc<str>, String, Option<([f32; 2], [f32; 2])>)>,
+    /// The text tool is on, with the text a click places.
+    pub noting: Option<String>,
+    /// A page of the booklet: the wheel scrolls the booklet, a field of the title block is typed
+    /// into, and a double click opens the sheet in its tab.
+    pub booklet: bool,
+}
+
+/// Paper metres to canvas pixels: the paper centred, y up.
+#[derive(Debug, Clone, Copy)]
+pub struct Fit {
+    pub scale: f64,
+    pub left: f64,
+    pub top: f64,
+}
+
+impl Fit {
+    pub fn of(paper: [f64; 2], size: Size) -> Self {
+        let scale = ((size.width as f64 - 2.0 * MARGIN as f64) / paper[0]).min((size.height as f64 - 2.0 * MARGIN as f64) / paper[1]).max(1e-3);
+        let left = (size.width as f64 - paper[0] * scale) / 2.0;
+        let top = (size.height as f64 - paper[1] * scale) / 2.0 + paper[1] * scale;
+        Fit { scale, left, top }
+    }
+
+    pub fn navigated(mut self, size: Size, zoom: f64, pan: [f64; 2]) -> Self {
+        let (cx,cy) = (f64::from(size.width)/2., f64::from(size.height)/2.);
+        self.left = cx + (self.left-cx)*zoom + pan[0];
+        self.top = cy + (self.top-cy)*zoom + pan[1];
+        self.scale *= zoom;
+        self
+    }
+
+    pub fn point(&self, p: [f64; 2]) -> Point {
+        Point::new((self.left + p[0] * self.scale) as f32, (self.top - p[1] * self.scale) as f32)
+    }
+
+    pub fn paper(&self, at: Point) -> [f64; 2] {
+        [(at.x as f64 - self.left) / self.scale, (self.top - at.y as f64) / self.scale]
+    }
+}
+
+impl PaperDrawing {
+    /// A placed view's frame on the paper (lower left, upper right) and the middle of its cut in
+    /// the model.
+    pub fn frame(&self, i: usize) -> ([f64; 2], [f64; 2], [f64; 2]) {
+        let view = &self.sheet.views[i];
+        let middle = self.middle(i);
+        // a crop is the frame itself; the whole cut gets a margin
+        if let Some((lo, hi)) = self.placed.get(i).and_then(|p| p.crop) {
+            return (self.to_paper(i, lo), self.to_paper(i, hi), middle);
+        }
+        let extent = self.placed.get(i).and_then(|p| p.cut.as_ref()?.extent);
+        if let Some((lo, hi)) = extent {
+            return (self.to_paper(i, lo.map(f64::from)).map(|x| x - FRAME), self.to_paper(i, hi.map(f64::from)).map(|x| x + FRAME), middle);
+        }
+        ([view.at[0] - 0.02, view.at[1] - 0.015], [view.at[0] + 0.02, view.at[1] + 0.015], middle)
+    }
+
+    /// The model point that placed view `i`'s position on the paper stands for: the middle of
+    /// its whole cut, so cropping never moves what is drawn.
+    pub fn middle(&self, i: usize) -> [f64; 2] {
+        if let Some(origin) = self.placed.get(i).and_then(|p| p.origin) { return origin; }
+        match self.placed.get(i).and_then(|p| p.cut.as_ref()?.extent) {
+            Some((lo, hi)) => [(lo[0] + hi[0]) as f64 / 2.0, (lo[1] + hi[1]) as f64 / 2.0],
+            None => [0.0, 0.0],
+        }
+    }
+
+    /// A model point (x, y) of placed view `i` on the paper.
+    pub fn to_paper(&self, i: usize, q: [f64; 2]) -> [f64; 2] {
+        let view = &self.sheet.views[i];
+        let middle = self.middle(i);
+        view.to_paper(middle, q)
+    }
+
+    /// A paper point in the model of placed view `i`.
+    pub fn to_model(&self, i: usize, at: [f64; 2]) -> [f64; 2] {
+        let view = &self.sheet.views[i];
+        let middle = self.middle(i);
+        view.to_model(middle, at)
+    }
+
+    /// The crop handles of placed view `i`: the middles of its frame's sides (paper).
+    pub fn handles(&self, i: usize) -> [(Side, [f64; 2]); 4] {
+        let (lo, hi, _) = self.frame(i);
+        let (mx, my) = ((lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0);
+        [(Side::Left, [lo[0], my]), (Side::Right, [hi[0], my]), (Side::Bottom, [mx, lo[1]]), (Side::Top, [mx, hi[1]])]
+    }
+
+    /// The crop handle of the picked view under `pointer` (within [`SNAP`] pixels).
+    pub fn handle_at(&self, fit: &Fit, pointer: Point) -> Option<(usize, Side)> {
+        let Some(SheetPick::View(i)) = self.pick else { return None };
+        (i < self.sheet.views.len()).then_some(())?;
+        self.handles(i).into_iter().find(|(_, at)| fit.point(*at).distance(pointer) <= SNAP).map(|(side, _)| (i, side))
+    }
+
+    /// The crop of placed view `i` with `side` moved to the paper point `at` (model, at least
+    /// 10 cm each way).
+    pub fn crop_to(&self, i: usize, side: Side, at: [f64; 2]) -> ([f64; 2], [f64; 2]) {
+        let (lo, hi, _) = self.frame(i);
+        let (mut lo, mut hi) = (self.to_model(i, lo), self.to_model(i, hi));
+        let q = self.to_model(i, at);
+        match side {
+            Side::Left => lo[0] = q[0].min(hi[0] - 0.1),
+            Side::Right => hi[0] = q[0].max(lo[0] + 0.1),
+            Side::Bottom => lo[1] = q[1].min(hi[1] - 0.1),
+            Side::Top => hi[1] = q[1].max(lo[1] + 0.1),
+        }
+        (lo, hi)
+    }
+
+    /// The model point a click at `at` (paper) on view `i` means: the nearest end of a cut line
+    /// within [`SNAP`] pixels, else the point itself.
+    pub fn snap(&self, i: usize, at: [f64; 2], fit: &Fit) -> [f64; 2] {
+        let pointer = fit.point(at);
+        let ends = self.placed.get(i).and_then(|p| p.cut.as_ref()).into_iter().flat_map(|c| c.segments.iter().flatten());
+        ends.map(|q| [q[0] as f64, q[1] as f64])
+            .map(|q| (q, fit.point(self.to_paper(i, q)).distance(pointer)))
+            .filter(|(_, d)| *d <= SNAP)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or_else(|| self.to_model(i, at), |(q, _)| q)
+    }
+
+    /// The paper ends of the dimension line of dimension `k` on placed view `i`.
+    pub fn dimension_line(&self, i: usize, k: usize) -> Option<([f64; 2], [f64; 2])> {
+        let d = self.placed.get(i)?.dimensions.get(k)?;
+        let [from,to] = d.measured_ends().map(|q| self.to_paper(i,q));
+        let run = (to[0] - from[0]).hypot(to[1] - from[1]);
+        (run > 0.0).then(|| {
+            let n = [-(to[1] - from[1]) / run * d.paper_offset(), (to[0] - from[0]) / run * d.paper_offset()];
+            ([from[0] + n[0], from[1] + n[1]], [to[0] + n[0], to[1] + n[1]])
+        })
+    }
+
+    /// The dimension whose line passes within [`PICK`] pixels of `pointer`.
+    pub fn dimension_at(&self, fit: &Fit, pointer: Point) -> Option<(usize, usize)> {
+        let near = |a: Point, b: Point| {
+            let (ab, ap) = (b - a, pointer - a);
+            let t = ((ap.x * ab.x + ap.y * ab.y) / (ab.x * ab.x + ab.y * ab.y).max(1e-6)).clamp(0.0, 1.0);
+            (a + ab * t).distance(pointer)
+        };
+        (0..self.placed.len()).rev().find_map(|i| {
+            (0..self.placed[i].dimensions.len()).find_map(|k| {
+                let (a, b) = self.dimension_line(i, k)?;
+                (near(fit.point(a), fit.point(b)) <= PICK).then_some((i, k))
+            })
+        })
+    }
+
+    /// A tool that takes clicks is on (dimension, section or text).
+    pub fn busy(&self) -> bool {
+        self.tool || self.section_tool || self.noting.is_some()
+    }
+
+    /// The field of the title block at paper point `at`, with what it says.
+    pub fn field_at(&self, at: [f64; 2]) -> Option<(bim_library::house::Field, &str)> {
+        self.block.fields.iter().find(|(_, [lo, hi], _)| (lo[0]..=hi[0]).contains(&at[0]) && (lo[1]..=hi[1]).contains(&at[1])).map(|(f, _, v)| (*f, v.as_str()))
+    }
+
+    /// The text's paper capitals in canvas font pixels.
+    pub fn note_size(fit: &Fit, note: &crate::document::Note) -> f32 {
+        (note.size * fit.scale) as f32
+    }
+
+    /// Where text `k` of placed view `i` is on the canvas.
+    pub fn note_box(&self, fit: &Fit, i: usize, k: usize) -> Option<Rectangle> {
+        let note = self.placed.get(i)?.notes.get(k)?;
+        let size = Self::note_size(fit, note);
+        let at = fit.point(self.to_paper(i, note.at));
+        let width = note.paper_face().measure(&note.text, size);
+        let x = match note.align { crate::document::Align::Left => 0., crate::document::Align::Center => -width/2., crate::document::Align::Right => -width };
+        let (sin, cos) = (note.angle as f32).sin_cos();
+        let points = [[x,0.], [x+width,0.], [x,-size], [x+width,-size]].map(|[x,y]| Point::new(at.x+x*cos+y*sin, at.y-x*sin+y*cos));
+        let (mut lo, mut hi) = (points[0], points[0]);
+        for q in points { lo.x=lo.x.min(q.x); lo.y=lo.y.min(q.y); hi.x=hi.x.max(q.x); hi.y=hi.y.max(q.y); }
+        Some(Rectangle::new(lo, Size::new(hi.x-lo.x, hi.y-lo.y)))
+    }
+
+    /// The text under `pointer`, the topmost view first.
+    pub fn note_at(&self, fit: &Fit, pointer: Point) -> Option<(usize, usize)> {
+        (0..self.placed.len())
+            .rev()
+            .find_map(|i| (0..self.placed[i].notes.len()).rev().find(|&k| self.note_box(fit, i, k).is_some_and(|b| b.expand(PICK).contains(pointer))).map(|k| (i, k)))
+    }
+
+    /// The placed view under a paper point, the topmost (last placed) first.
+    pub fn view_at(&self, at: [f64; 2]) -> Option<usize> {
+        (0..self.sheet.views.len()).rev().find(|&i| {
+            let (lo, hi, _) = self.frame(i);
+            (lo[0]..=hi[0]).contains(&at[0]) && (lo[1]..=hi[1]).contains(&at[1])
+        })
+    }
+}
+
+/// The hovered view, the one being dragged with where it was taken (its middle less the
+/// pointer, paper metres), and for the dimension tool the first point (view, model point) and
+/// the point the pointer snaps to now.
+#[derive(Default)]
+pub struct PaperState {
+    pub last_view_click: Option<(Arc<str>, usize, iced::advanced::mouse::Click)>,
+    pub panning: Option<(Point, [f64; 2])>,
+    pub note_drag: Option<(usize, usize, [f64; 2])>,
+    pub hover: Option<usize>,
+    pub drag: Option<(usize, [f64; 2])>,
+    pub first: Option<(usize, [f64; 2])>,
+    pub aim: Option<(usize, [f64; 2])>,
+    /// A crop handle being dragged: the view and the side.
+    pub crop: Option<(usize, Side)>,
+    /// Where the view carried from the Views list is over the paper (canvas pixels).
+    pub carry: Option<Point>,
+    /// The field of the title block being typed into, and what it says so far.
+    pub typing: Option<(bim_library::house::Field, String)>,
+    /// The field of the title block under the pointer.
+    pub over_field: Option<bim_library::house::Field>,
+}
+
+/// The sheet's canvas as its tab shows it: the one drawing for the layer kept under it and for
+/// the canvas over that.
+pub struct PaperTop(pub std::rc::Rc<PaperDrawing>);
+
+impl canvas::Program<Message> for PaperTop {
+    type State = PaperState;
+
+    fn update(&self, state: &mut PaperState, event: &iced::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<Message>> {
+        self.0.update(state, event, bounds, cursor)
+    }
+
+    fn draw(&self, state: &PaperState, renderer: &iced::Renderer, theme: &iced::Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
+        self.0.draw(state, renderer, theme, bounds, cursor)
+    }
+
+    fn mouse_interaction(&self, state: &PaperState, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        self.0.mouse_interaction(state, bounds, cursor)
+    }
+}
+
+/// What of a sheet takes time to draw and changes least: its paper, and its views' filled
+/// regions and cuts, hatched and in their lines. Kept under the sheet's canvas while the sheet
+/// is only moved or zoomed.
+pub struct PaperUnder(pub std::rc::Rc<PaperDrawing>);
+
+impl crate::kept_canvas::Drawing for PaperUnder {
+    fn name(&self) -> &'static str {
+        "PaperCuts"
+    }
+
+    fn key(&self, _size: Size) -> u64 {
+        use std::fmt::Write as _;
+        let d = &self.0;
+        let mut rest = format!("{:?}{}{}{:?}{}", d.sheet.paper, d.palette.dark, d.paper_shows(), d.block.bounds, d.block.polygons.is_empty());
+        for (i, view) in d.sheet.views.iter().enumerate() {
+            let placed = d.placed.get(i);
+            let _ = write!(rest, "{:?}{:?}{:?}", view, d.middle(i), placed.map(|p| (&p.fills, p.cut.as_ref().map(Arc::as_ptr), p.crop, &p.rules)));
+        }
+        crate::kept_canvas::key(&[], &rest)
+    }
+
+    fn lie(&self, size: Size) -> Option<[f32; 3]> {
+        let fit = Fit::of(self.0.sheet.paper, size).navigated(size, self.0.zoom, self.0.pan);
+        Some([fit.scale as f32, fit.left as f32, fit.top as f32])
+    }
+
+    fn draw(&self, frame: &mut Frame, size: Size) {
+        self.0.draw_under(frame, Fit::of(self.0.sheet.paper, size).navigated(size, self.0.zoom, self.0.pan));
+    }
+}
+
+impl PaperDrawing {
+    /// The sheet shows its own paper: no picture lies under it that a canvas below draws on its.
+    pub fn paper_shows(&self) -> bool {
+        self.sheet.background.is_none() && self.placed.iter().all(|v| v.image.is_none())
+    }
+
+    /// See [`PaperUnder`].
+    pub fn draw_under(&self, frame: &mut Frame, fit: Fit) {
+        let p = self.palette;
+        let rect = |lo: [f64; 2], hi: [f64; 2]| {
+            let a = fit.point([lo[0], hi[1]]);
+            let b = fit.point([hi[0], lo[1]]);
+            (a, Size::new(b.x - a.x, b.y - a.y))
+        };
+        let ink = if p.dark { Color::from_rgb(0.9, 0.9, 0.92) } else { Color::from_rgb(0.08, 0.08, 0.1) };
+        let [w, h] = self.sheet.paper;
+        if self.paper_shows() {
+            let (at, size) = rect([0.0, 0.0], [w, h]);
+            frame.fill_rectangle(Point::new(at.x + 3.0, at.y + 3.0), size, Color { a: 0.12, ..Color::BLACK });
+            frame.fill_rectangle(at, size, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
+        }
+        if self.sheet.background.is_none() && !self.block.polygons.is_empty() {
+            let [a, b] = self.block.bounds;
+            let (at, size) = rect(a, b);
+            frame.fill_rectangle(at, size, Color::WHITE);
+        }
+        for i in 0..self.sheet.views.len() {
+            let Some(placed) = self.placed.get(i) else { continue };
+            for fill in &placed.fills {
+                let path = Path::new(|p| {
+                    let mut points = fill.points.iter().map(|&q| fit.point(self.to_paper(i, q)));
+                    if let Some(first) = points.next() {
+                        p.move_to(first);
+                        for point in points { p.line_to(point); }
+                        p.close();
+                    }
+                });
+                let [r, g, b] = fill.color;
+                frame.fill(&path, Color::from_rgb8(r, g, b));
+            }
+            let Some(cut) = placed.cut.as_ref().filter(|c| crate::drawing::drawn(c).next().is_some()) else { continue };
+            // what is seen below the cut, thin and grey, then the cut itself within the crop,
+            // when there is one
+            let crop = placed.crop;
+            let piece = |a: &[f32; 2], z: &[f32; 2]| {
+                let (a, z) = ([a[0] as f64, a[1] as f64], [z[0] as f64, z[1] as f64]);
+                match crop {
+                    Some((lo, hi)) => clip(a, z, lo, hi),
+                    None => Some((a, z)),
+                }
+            };
+            let per_metre = (fit.scale / self.sheet.views[i].scale) as f32;
+            if placed.rules.hatched {
+                crate::app::hatch::draw_fills(frame, cut, crop, &|q| Some(fit.point(self.to_paper(i, q))), per_metre, None);
+            }
+            let lines_of = |segments: &[[[f32; 2]; 2]]| {
+                Path::new(|b| {
+                    for (a, z) in segments.iter().filter_map(|[a, z]| piece(a, z)) {
+                        b.move_to(fit.point(self.to_paper(i, a)));
+                        b.line_to(fit.point(self.to_paper(i, z)));
+                    }
+                })
+            };
+            // each as the view's kind of drawing draws it at the scale it is placed at
+            let (cut_dash, beyond_dash) = (dashes_on_screen(&placed.rules.cut, fit.scale), dashes_on_screen(&placed.rules.beyond, fit.scale));
+            frame.stroke(&lines_of(&cut.below), stroke_of(&placed.rules.beyond, Color { a: 0.55, ..ink }, fit.scale, &beyond_dash));
+            frame.stroke(&lines_of(&cut.segments), stroke_of(&placed.rules.cut, ink, fit.scale, &cut_dash));
+            // the lines the view's filters give a pen of their own
+            for inked in &cut.inked {
+                let (plain, width) = if inked.cut { (ink, on_screen(fit.scale, placed.rules.cut.width)) } else { (Color { a: 0.55, ..ink }, on_screen(fit.scale, placed.rules.beyond.width)) };
+                let color = inked.ink.color.map_or(plain, |c| Color::from_rgb8(c[0], c[1], c[2]));
+                frame.stroke(&lines_of(&inked.lines), Stroke::default().with_color(color).with_width(inked.ink.wide(width, inked.cut)));
+            }
+        }
+    }
+}
+
+impl canvas::Program<Message> for PaperDrawing {
+    type State = PaperState;
+
+    fn update(&self, state: &mut PaperState, event: &iced::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<Message>> {
+        let fit = Fit::of(self.sheet.paper, bounds.size()).navigated(bounds.size(), self.zoom, self.pan);
+        if !self.busy() {
+            state.first = None;
+            state.aim = None;
+        }
+        // a view carried from the Views list: drawn under the pointer, placed where let go
+        if self.carrying.is_none() {
+            state.carry = None;
+        }
+        // a field of the title block being typed into takes the keys: Enter keeps what was typed,
+        // Escape leaves the field as it was; a press elsewhere keeps it too
+        if let Some((field, typed)) = state.typing.as_mut() {
+            match event {
+                iced::Event::Keyboard(keyboard::Event::KeyPressed { key, text, .. }) => {
+                    use keyboard::key::Named;
+                    match key {
+                        keyboard::Key::Named(Named::Enter) => {
+                            let (field, value) = (*field, std::mem::take(typed));
+                            state.typing = None;
+                            return Some(canvas::Action::publish(Message::SheetField(self.key.clone(), field, value)).and_capture());
+                        }
+                        keyboard::Key::Named(Named::Escape) => {
+                            state.typing = None;
+                        }
+                        keyboard::Key::Named(Named::Backspace) => {
+                            typed.pop();
+                        }
+                        _ => {
+                            if let Some(t) = text.as_deref().filter(|t| t.chars().all(|c| !c.is_control())) {
+                                typed.push_str(t);
+                            }
+                        }
+                    }
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
+                iced::Event::Keyboard(_) => return Some(canvas::Action::capture()),
+                iced::Event::Mouse(mouse::Event::ButtonPressed(_)) => {
+                    let at = cursor.position_in(bounds).map(|p| fit.paper(p));
+                    let same = at.and_then(|a| self.field_at(a)).is_some_and(|(f, _)| f == *field);
+                    if !same {
+                        let (field, value) = (*field, std::mem::take(typed));
+                        state.typing = None;
+                        return Some(canvas::Action::publish(Message::SheetField(self.key.clone(), field, value)).and_capture());
+                    }
+                    return Some(canvas::Action::capture());
+                }
+                _ => {}
+            }
+        }
+        // a page of the booklet: the wheel and the middle button scroll the booklet, not the page
+        if self.booklet && matches!(event, iced::Event::Mouse(mouse::Event::WheelScrolled { .. } | mouse::Event::ButtonPressed(mouse::Button::Middle))) {
+            return None;
+        }
+        match event {
+            iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                let at = cursor.position_in(bounds)?;
+                let steps = match delta { mouse::ScrollDelta::Lines { y, .. } => *y, mouse::ScrollDelta::Pixels { y, .. } => *y/50. };
+                let zoom = (self.zoom * 1.2_f64.powf(f64::from(steps))).clamp(0.2, 400.);
+                let anchor = fit.paper(at);
+                let next = Fit::of(self.sheet.paper, bounds.size()).navigated(bounds.size(), zoom, [0.;2]).point(anchor);
+                Some(canvas::Action::publish(Message::NavigateSheet { zoom, pan: [f64::from(at.x-next.x), f64::from(at.y-next.y)] }).and_capture())
+            }
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) => {
+                state.panning = Some((cursor.position_in(bounds)?, self.pan));
+                Some(canvas::Action::request_redraw().and_capture())
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Middle)) => {
+                state.panning.take().map(|_| canvas::Action::request_redraw().and_capture())
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) if state.panning.is_some() => {
+                let (start, original) = state.panning?;
+                let at = cursor.position_from(bounds.position())?;
+                Some(canvas::Action::publish(Message::NavigateSheet { zoom: self.zoom, pan: [original[0]+f64::from(at.x-start.x), original[1]+f64::from(at.y-start.y)] }).and_capture())
+            }
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Character(c), .. }) if c.eq_ignore_ascii_case("f") && cursor.is_over(bounds) => {
+                Some(canvas::Action::publish(Message::Fit).and_capture())
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) if self.carrying.is_some() => {
+                state.carry = cursor.position_in(bounds);
+                Some(canvas::Action::request_redraw())
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if self.carrying.is_some() => {
+                let view = self.carrying.as_ref()?.0.clone();
+                let at = fit.paper(cursor.position_in(bounds)?);
+                Some(canvas::Action::publish(Message::DropOnSheet(view, at)).and_capture())
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                let at = cursor.position_in(bounds).map(|p| fit.paper(p));
+                if let (Some((i, k, grip)), Some(at)) = (state.note_drag, at) {
+                    let q = self.to_model(i, at);
+                    let target = [q[0] + grip[0], q[1] + grip[1]];
+                    return Some(canvas::Action::publish(Message::MoveNote(self.placed[i].plan.clone(), k, target)).and_capture());
+                }
+                if let (Some((i, side)), Some(at)) = (state.crop, at) {
+                    let plan = self.placed.get(i)?.plan.clone();
+                    return Some(canvas::Action::publish(Message::CropPlan(plan, Some(self.crop_to(i, side, at)))).and_capture());
+                }
+                if let (Some((i, grip)), Some(at)) = (state.drag, at) {
+                    let to = [at[0] + grip[0], at[1] + grip[1]];
+                    return Some(canvas::Action::publish(Message::MoveOnSheet(self.key.clone(), i, to)).and_capture());
+                }
+                let over = at.filter(|_| !self.busy()).and_then(|a| self.field_at(a)).map(|(f, _)| f);
+                if over != state.over_field {
+                    state.over_field = over;
+                    return Some(canvas::Action::request_redraw());
+                }
+                let hover = at.and_then(|a| self.view_at(a));
+                if self.busy() {
+                    // on the view of the first point, else on the view under the pointer
+                    let view = state.first.map(|(i, _)| i).or(hover);
+                    state.aim = view.zip(at).map(|(i, a)| (i, self.snap(i, a, &fit)));
+                    state.hover = hover;
+                    return Some(canvas::Action::request_redraw());
+                }
+                (hover != state.hover).then(|| {
+                    state.hover = hover;
+                    canvas::Action::request_redraw()
+                })
+            }
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let at = fit.paper(cursor.position_in(bounds)?);
+                if let Some((i, k)) = self.reference_pick {
+                    if self.view_at(at) != Some(i) { return Some(canvas::Action::request_redraw().and_capture()); }
+                    return Some(canvas::Action::publish(Message::InsertDimensionReference(self.placed[i].plan.clone(), k, self.snap(i, at, &fit))).and_capture());
+                }
+                if let Some(wording) = &self.noting {
+                    let i = self.view_at(at)?;
+                    let view = self.placed.get(i)?.plan.clone();
+                    return Some(canvas::Action::publish(Message::AddNote(view, self.to_model(i, at), wording.clone())).and_capture());
+                }
+                if self.busy() {
+                    let i = state.first.map(|(i, _)| i).or_else(|| self.view_at(at))?;
+                    // a section is drawn on a floor plan
+                    if self.section_tool && !self.placed.get(i)?.is_plan {
+                        return None;
+                    }
+                    let point = self.snap(i, at, &fit);
+                    return match state.first.take() {
+                        None => {
+                            state.first = Some((i, point));
+                            Some(canvas::Action::request_redraw().and_capture())
+                        }
+                        Some((_, from)) if self.section_tool => Some(canvas::Action::publish(Message::NewSection(from, point, self.word)).and_capture()),
+                        Some((_, from)) => {
+                            let plan = self.placed.get(i)?.plan.clone();
+                            Some(canvas::Action::publish(Message::AddDimension(plan, from, point)).and_capture())
+                        }
+                    };
+                }
+                // a field of the title block: typed into from what it says
+                if let Some((field, value)) = self.field_at(at) {
+                    state.typing = Some((field, value.to_owned()));
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
+                // a page of the booklet: a double click opens the sheet in its tab
+                if self.booklet {
+                    let last = state.last_view_click.take().filter(|(sheet, _, _)| *sheet == self.key).map(|(_, _, click)| click);
+                    let click = iced::advanced::mouse::Click::new(cursor.position_in(bounds)?, mouse::Button::Left, last);
+                    if click.kind() == iced::advanced::mouse::click::Kind::Double {
+                        return Some(canvas::Action::publish(Message::OpenDocSheet(self.key.clone())).and_capture());
+                    }
+                    state.last_view_click = Some((self.key.clone(), 0, click));
+                    return None;
+                }
+                // a crop handle of the picked view, a dimension, else a view (which a drag then
+                // moves), else nothing
+                if let Some(handle) = self.handle_at(&fit, fit.point(at)) {
+                    state.crop = Some(handle);
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
+                let previous = state.last_view_click.take();
+                if let Some(i) = self.view_at(at) {
+                    let last = previous.filter(|(sheet, index, _)| sheet == &self.key && *index == i);
+                    let click = iced::advanced::mouse::Click::new(cursor.position_in(bounds)?, mouse::Button::Left, last.map(|(_, _, click)| click));
+                    if click.kind() == iced::advanced::mouse::click::Kind::Double {
+                        state.drag = None;
+                        state.note_drag = None;
+                        return Some(canvas::Action::publish(Message::OpenPlan(self.placed[i].plan.clone())).and_capture());
+                    }
+                    state.last_view_click = Some((self.key.clone(), i, click));
+                }
+                if let Some((i, k)) = self.note_at(&fit, fit.point(at)) {
+                    let q = self.to_model(i, at);
+                    let pos = self.placed[i].notes[k].at;
+                    state.note_drag = Some((i, k, [pos[0] - q[0], pos[1] - q[1]]));
+                    return Some(canvas::Action::publish(Message::PickOnSheet(Some(SheetPick::Note(i, k)))).and_capture());
+                }
+                if let Some((i, k)) = self.dimension_at(&fit, fit.point(at)) {
+                    return Some(canvas::Action::publish(Message::PickOnSheet(Some(SheetPick::Dimension(i, k)))).and_capture());
+                }
+                let Some(i) = self.view_at(at) else {
+                    let inside = at[0] >= 0. && at[1] >= 0. && at[0] <= self.sheet.paper[0] && at[1] <= self.sheet.paper[1];
+                    let pick = inside.then_some(SheetPick::Paper);
+                    return (pick != self.pick).then(|| canvas::Action::publish(Message::PickOnSheet(pick)).and_capture());
+                };
+                let middle = self.sheet.views[i].at;
+                state.drag = Some((i, [middle[0] - at[0], middle[1] - at[1]]));
+                Some(canvas::Action::publish(Message::PickOnSheet(Some(SheetPick::View(i)))).and_capture())
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                state.note_drag = None;
+                let crop = state.crop.take();
+                state.drag.take().or(crop.map(|(i, _)| (i, [0.0; 2]))).map(|_| canvas::Action::request_redraw())
+            }
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => {
+                if self.reference_pick.is_some() { return Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()); }
+                if state.first.take().is_some() {
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
+                if self.section_tool {
+                    return Some(canvas::Action::publish(Message::SectionTool(false)).and_capture());
+                }
+                if self.noting.is_some() {
+                    return Some(canvas::Action::publish(Message::NoteTool(false)).and_capture());
+                }
+                self.tool.then(|| canvas::Action::publish(Message::DimensionTool(false)).and_capture())
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(&self, state: &PaperState, renderer: &iced::Renderer, _theme: &iced::Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
+        let _timed = crate::frame_log::canvas("PaperDrawing");
+        let p = self.palette;
+        let fit = Fit::of(self.sheet.paper, bounds.size()).navigated(bounds.size(), self.zoom, self.pan);
+        let mut frame = Frame::new(renderer, bounds.size());
+        let label = |frame: &mut Frame, content: String, position: Point, size: f32, color: Color, align: alignment::Horizontal| {
+            frame.fill_text(canvas::Text {
+                content,
+                position,
+                align_x: align.into(),
+                align_y: alignment::Vertical::Bottom,
+                size: iced::Pixels(size),
+                color,
+                font: openaec_ui::fonts::MEDIUM,
+                ..canvas::Text::default()
+            });
+        };
+        let rect = |lo: [f64; 2], hi: [f64; 2]| {
+            let a = fit.point([lo[0], hi[1]]);
+            let b = fit.point([hi[0], lo[1]]);
+            (a, Size::new(b.x - a.x, b.y - a.y))
+        };
+        let paper = if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE };
+        let ink = if p.dark { Color::from_rgb(0.9, 0.9, 0.92) } else { Color::from_rgb(0.08, 0.08, 0.1) };
+        let faint = Color { a: 0.35, ..p.text_secondary };
+
+        // the paper and its frame (10 mm, 20 mm on the binding side), the title at the lower right
+        let [w, h] = self.sheet.paper;
+        let (at, size) = rect([0.0, 0.0], [w, h]);
+        let border = if self.pick == Some(SheetPick::Paper) { p.accent } else { faint };
+        frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(border).with_width(1.0));
+        let (inner, inner_size) = rect([0.02, 0.01], [w - 0.01, h - 0.01]);
+        if !self.block.owns_frame {
+            frame.stroke(&Path::rectangle(inner, inner_size), Stroke::default().with_color(ink).with_width(1.4));
+        }
+        if let Some(logo) = &self.block.logo {
+            logo.draw(&mut frame, |point| Some(fit.point(point)));
+        }
+        for polygon in &self.block.polygons {
+            let path = Path::new(|builder| {
+                if let Some((first, rest)) = polygon.points.split_first() {
+                    builder.move_to(fit.point(*first));
+                    for &p in rest { builder.line_to(fit.point(p)); }
+                    builder.close();
+                }
+            });
+            let [r,g,b] = polygon.color;
+            frame.fill(&path, Color::from_rgb8(r,g,b));
+        }
+        for line in &self.block.lines {
+            let color = line.color.map_or(ink, |[r,g,b]| Color::from_rgb8(r,g,b));
+            frame.stroke(&Path::line(fit.point(line.a), fit.point(line.b)), Stroke::default().with_color(color).with_width((line.width * fit.scale / 1000.0).max(0.25) as f32));
+        }
+        for t in &self.block.texts {
+            let align = match t.align {
+                crate::drawing2d::Align::Left => alignment::Horizontal::Left,
+                crate::drawing2d::Align::Right => alignment::Horizontal::Right,
+                crate::drawing2d::Align::Center => alignment::Horizontal::Center,
+            };
+            let font = t.family.as_deref().map_or_else(|| if t.bold { FONT_BOLD } else { openaec_ui::fonts::MEDIUM }, |name| {
+                let mut face = crate::typeface::Face::of(name);
+                face.bold = t.bold;
+                face.font()
+            });
+            let size = t.height * fit.scale / if t.family.is_some() {1.0} else {0.72};
+            frame.fill_text(canvas::Text {
+                content: t.text.clone(), position: fit.point(t.at), size: crate::kept_canvas::text_size(size as f32),
+                font, align_x: align.into(),
+                align_y: alignment::Vertical::Bottom, color: t.color.map_or(ink, |[r,g,b]| Color::from_rgb8(r,g,b)),
+                ..canvas::Text::default()
+            });
+        }
+
+        // the placed floor plans: their cut lines and dimensions, a frame when hovered or
+        // dragged, the title under it
+        for (i, view) in self.sheet.views.iter().enumerate() {
+            let (lo, hi, _) = self.frame(i);
+            let (at, size) = rect(lo, hi);
+            let picked = self.pick == Some(SheetPick::View(i));
+            let hot = state.hover == Some(i) || state.drag.is_some_and(|(d, _)| d == i) || picked;
+            if hot && !self.busy() {
+                frame.fill_rectangle(at, size, Color { a: 0.06, ..p.accent });
+                frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(p.accent).with_width(1.5));
+            }
+            let placed = self.placed.get(i).cloned().unwrap_or_default();
+            match placed.cut.filter(|c| crate::drawing::drawn(c).next().is_some()) {
+                Some(_) => {
+                    let crop = placed.crop;
+                    if placed.frame && crop.is_some() {
+                        frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(faint).with_width(0.8));
+                    }
+                }
+                None => {
+                    if placed.frame {
+                        frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(faint).with_width(1.0));
+                    }
+                    if placed.frame && placed.lines.is_empty() && placed.notes.is_empty() && placed.dimensions.is_empty() {
+                        label(&mut frame, self.empty.clone(), Point::new(at.x + size.width / 2.0, at.y + size.height / 2.0), 11.0, p.text_muted, alignment::Horizontal::Center);
+                    }
+                }
+            }
+            for (k, d) in placed.dimensions.iter().enumerate() {
+                let color = if self.pick == Some(SheetPick::Dimension(i, k)) { p.accent } else { ink };
+                let style = &self.styles[d.style.min(self.styles.len() - 1)];
+                let screen = |q| fit.point(self.to_paper(i, q));
+                for (interval, (actual, [a,b])) in d.intervals().enumerate() {
+                    let mut look = dimension_look(&fit, style);
+                    look.offset = (fit.scale * d.paper_offset()) as f32;
+                    crate::app::marks::draw_interval_px(&mut frame, screen(a), screen(b), actual.map(screen), interval == 0,
+                        d.interval_value(a,b,style), color, look);
+                }
+            }
+            crate::app::marks::draw_detail_lines(&mut frame, &placed.lines, &placed.pens, placed.crop, ink, &|q| Some(fit.point(self.to_paper(i, q))), (fit.scale / 1000.0) as f32);
+            for d in &placed.datums {
+                let (da, db) = if d.level.is_none() { crate::annotations::extended_2d(d.a, d.b) } else { (d.a, d.b) };
+                let (a, b) = (fit.point(self.to_paper(i, da)), fit.point(self.to_paper(i, db)));
+                crate::app::marks::draw_datum(&mut frame, a, b, &d.name, d.level.is_some(), (fit.scale / 1000.0) as f32, &placed.rules.grid, ink, Color::WHITE, crate::app::marks::GridMark::default());
+            }
+            for (k, note) in placed.notes.iter().enumerate() {
+                if crate::drawing2d::crop_segment(note.at, note.at, placed.crop).is_none() { continue; }
+                let picked = self.pick == Some(SheetPick::Note(i, k));
+                let at = fit.point(self.to_paper(i, note.at));
+                let at = if note.level { crate::app::marks::draw_level_mark(&mut frame, at, Self::note_size(&fit, note), if picked { p.accent } else { ink }) } else { at };
+                crate::app::marks::draw_paper_note(&mut frame, at, note, Self::note_size(&fit, note), if picked { p.accent } else { ink }, note.angle as f32);
+                if let Some(b) = self.note_box(&fit, i, k).filter(|_| picked) {
+                    frame.stroke(&Path::rectangle(b.position(), b.size()), Stroke::default().with_color(p.accent).with_width(1.0));
+                }
+            }
+            // the sections drawn on this floor plan
+            for (label, from, to) in &placed.sections {
+                draw_section_mark(&mut frame, &fit, self.to_paper(i, *from), self.to_paper(i, *to), label.clone(), &placed.rules.section, ink);
+            }
+            if !placed.caption { continue; }
+            let under = fit.point([lo[0], lo[1] - 0.009]);
+            label(&mut frame, placed.name, under, (0.003 * fit.scale / 0.72) as f32, if hot && !self.busy() { p.accent } else { ink }, alignment::Horizontal::Left);
+            label(&mut frame, format!("1:{}", view.scale), fit.point([lo[0], lo[1] - 0.0135]), (0.0022 * fit.scale / 0.72) as f32, p.text_secondary, alignment::Horizontal::Left);
+        }
+
+        // the crop handles of the picked view
+        if let Some(SheetPick::View(i)) = self.pick.filter(|_| !self.busy()) {
+            if i < self.sheet.views.len() {
+                for (_, at) in self.handles(i) {
+                    let c = fit.point(at);
+                    frame.fill_rectangle(Point::new(c.x - 4.0, c.y - 4.0), Size::new(8.0, 8.0), paper);
+                    frame.stroke(&Path::rectangle(Point::new(c.x - 4.0, c.y - 4.0), Size::new(8.0, 8.0)), Stroke::default().with_color(p.accent).with_width(1.5));
+                }
+            }
+        }
+
+        // the view carried from the Views list: its frame at 1:100 under the pointer
+        if let (Some((_, name, extent)), Some(c)) = (&self.carrying, state.carry) {
+            let half = match extent {
+                Some((lo, hi)) => [(hi[0] - lo[0]) as f64 / 2.0 / crate::document::SHEET_SCALE + FRAME, (hi[1] - lo[1]) as f64 / 2.0 / crate::document::SHEET_SCALE + FRAME],
+                None => [0.02, 0.015],
+            };
+            let at = fit.paper(c);
+            let (corner, size) = rect([at[0] - half[0], at[1] - half[1]], [at[0] + half[0], at[1] + half[1]]);
+            frame.fill_rectangle(corner, size, Color { a: 0.08, ..p.accent });
+            let mut dashed = Stroke::default().with_color(p.accent).with_width(1.5);
+            dashed.line_dash = canvas::LineDash { segments: &[6.0, 4.0], offset: 0 };
+            frame.stroke(&Path::rectangle(corner, size), dashed);
+            label(&mut frame, name.clone(), Point::new(corner.x, corner.y + size.height + 16.0), 12.0, p.accent, alignment::Horizontal::Left);
+        }
+
+        // the dimension or section being made: from the first point to where the pointer snaps
+        if self.busy() {
+            if let Some((i, q)) = state.aim {
+                let c = fit.point(self.to_paper(i, q));
+                frame.stroke(&Path::circle(c, 4.0), Stroke::default().with_color(p.accent).with_width(1.5));
+                if let Some((j, from)) = state.first.filter(|(j, _)| *j == i) {
+                    if self.section_tool {
+                        draw_section_mark(&mut frame, &fit, self.to_paper(j, from), self.to_paper(i, q), String::new(), &crate::drawing2d::Rules::default().section, p.accent);
+                    } else {
+                        let length = Dimension { from, to: q, style: 0, anchors: [None, None], chain: None }.length();
+                        draw_dimension(&mut frame, &fit, self.to_paper(j, from), self.to_paper(i, q), length, p.accent, &self.styles[0]);
+                    }
+                }
+            }
+            if let Some((i, from)) = state.first {
+                frame.fill(&Path::circle(fit.point(self.to_paper(i, from)), 3.0), p.accent);
+            }
+        }
+        // the field of the title block under the pointer, and the one being typed into: what is
+        // typed so far, with a caret
+        let shown = |field| self.block.fields.iter().find(|(f, _, _)| *f == field);
+        if let Some((_, [lo, hi], _)) = state.over_field.filter(|f| state.typing.as_ref().is_none_or(|(t, _)| t != f)).and_then(shown) {
+            let (at, size) = rect(*lo, *hi);
+            frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(Color { a: 0.6, ..p.accent }).with_width(1.0));
+        }
+        if let Some((field, typed)) = &state.typing {
+            if let Some((_, [lo, hi], _)) = shown(*field) {
+                let (at, size) = rect(*lo, *hi);
+                frame.fill_rectangle(at, size, paper);
+                frame.stroke(&Path::rectangle(at, size), Stroke::default().with_color(p.accent).with_width(1.5));
+                let height = (size.height * 0.7).clamp(6.0, 28.0);
+                let left = Point::new(at.x + 3.0, at.y + size.height / 2.0 + height / 2.0);
+                frame.fill_text(canvas::Text {
+                    content: format!("{typed}|"),
+                    position: left,
+                    align_y: alignment::Vertical::Bottom,
+                    size: crate::kept_canvas::text_size(height),
+                    color: ink,
+                    font: openaec_ui::fonts::BODY,
+                    ..canvas::Text::default()
+                });
+            }
+        }
+        vec![frame.into_geometry()]
+    }
+
+    fn mouse_interaction(&self, state: &PaperState, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
+        let fit = Fit::of(self.sheet.paper, bounds.size()).navigated(bounds.size(), self.zoom, self.pan);
+        if state.panning.is_some() { return mouse::Interaction::Grabbing; }
+        let handle = state.crop.map(|(_, side)| side).or_else(|| cursor.position_in(bounds).and_then(|p| self.handle_at(&fit, p)).map(|(_, side)| side));
+        match handle.filter(|_| !self.busy()) {
+            Some(Side::Left | Side::Right) => return mouse::Interaction::ResizingHorizontally,
+            Some(Side::Bottom | Side::Top) => return mouse::Interaction::ResizingVertically,
+            None => {}
+        }
+        if self.carrying.is_some() && cursor.is_over(bounds) {
+            return mouse::Interaction::Grabbing;
+        }
+        match (self.busy(), state.drag, state.hover) {
+            (true, _, _) => mouse::Interaction::Crosshair,
+            (false, Some(_), _) => mouse::Interaction::Grabbing,
+            (false, None, Some(_)) => mouse::Interaction::Grab,
+            _ => mouse::Interaction::default(),
+        }
+    }
+}
+
+/// A section's line on a floor plan between two paper points: dash-dot, with its letter at both
+/// ends and an arrow at each end towards where it looks (its left).
+/// A section's mark on a sheet: its line as `line` draws it (in its colour where it has one,
+/// else `color`), an arrow at each end the way it looks and its letter past them.
+pub fn draw_section_mark(frame: &mut Frame, fit: &Fit, from: [f64; 2], to: [f64; 2], letter: String, line: &bim_library::drawing::Drawn, color: Color) {
+    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+    let run = dx.hypot(dy);
+    if run <= 0.0 {
+        return;
+    }
+    let n = [-dy / run, dx / run];
+    let dash = dashes_on_screen(line, fit.scale);
+    let color = line.colour.map_or(color, |c| Color::from_rgb8(c[0], c[1], c[2]));
+    let stroke = stroke_of(line, color, fit.scale, &dash);
+    let width = stroke.width;
+    frame.stroke(&Path::line(fit.point(from), fit.point(to)), stroke);
+    let arrow = 0.005;
+    for end in [from, to] {
+        let tip = [end[0] + n[0] * arrow, end[1] + n[1] * arrow];
+        frame.stroke(&Path::line(fit.point(end), fit.point(tip)), Stroke::default().with_color(color).with_width(width * 1.6));
+        if !letter.is_empty() {
+            let at = fit.point([end[0] + n[0] * arrow * 1.8, end[1] + n[1] * arrow * 1.8]);
+            frame.fill_text(canvas::Text {
+                content: letter.clone(),
+                position: at,
+                align_x: alignment::Horizontal::Center.into(),
+                align_y: alignment::Vertical::Center,
+                size: iced::Pixels(11.0),
+                color,
+                font: openaec_ui::fonts::MEDIUM,
+                ..canvas::Text::default()
+            });
+        }
+    }
+}
+
+/// A dimension between two paper points: the dimension line [`DIMENSION_OFFSET`] to the left of
+/// from → to, extension lines from the points to just past it, a slash at each end, and the
+/// length in millimetres over the middle.
+pub fn draw_dimension(frame: &mut Frame, fit: &Fit, from: [f64; 2], to: [f64; 2], length: f64, color: Color, style: &crate::document::DimensionStyle) {
+    crate::app::marks::draw_dimension_px(frame, fit.point(from), fit.point(to), length, color, dimension_look(fit, style));
+}
+
+pub fn dimension_look<'a>(fit: &Fit, style: &'a crate::document::DimensionStyle) -> crate::app::marks::DimensionLook<'a> {
+    let px = |m: f64| (m * fit.scale) as f32;
+    crate::app::marks::DimensionLook { offset: px(DIMENSION_OFFSET), paper: fit.scale as f32, size: px(style.paper_font_size()), style }
+}
+
+/// The sheets of the document in the explorer's Views tab: each opens in its tab; New sheet.
+pub fn sheets_list<'a>(app: &'a App, p: Palette, l: Language, mut body: iced::widget::Column<'a, Message>) -> iced::widget::Column<'a, Message> {
+    for sheet in app.document.sheets() {
+        let active = app.active_doc_sheet.as_deref() == Some(sheet.path.as_str());
+        let title = text(format!("{}  {}", sheet.number, sheet.name)).size(12).color(if active { p.accent } else { p.text }).width(Fill);
+        let count = text(sheet.views.len().to_string()).size(11).color(p.text_muted);
+        let open = button(row![title, count].spacing(6).align_y(Center))
+            .padding([3, 6])
+            .width(Fill)
+            .style(move |_, s| if active { p.ribbon_button(true, s) } else { p.row_button(s) })
+            .on_press(Message::OpenDocSheet(Arc::from(sheet.path.as_str())));
+        let close = iced::widget::svg(iced::widget::svg::Handle::from_memory(openaec_ui::icons::Icon::Close.bytes()))
+            .width(12)
+            .height(12)
+            .style(move |_, _| iced::widget::svg::Style { color: Some(p.text_secondary) });
+        let remove = button(close).padding(3).style(move |_, s| p.row_button(s)).on_press(Message::RemoveSheet(Arc::from(sheet.path.as_str())));
+        body = body.push(container(row![open, remove].spacing(4).align_y(Center)).padding(iced::Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 8.0 }));
+    }
+    let plus = || iced::widget::svg(crate::icons::handle(crate::icons::ADD)).width(12).height(12).style(move |_, _| iced::widget::svg::Style { color: Some(p.accent) });
+    body = body.push(
+        button(row![plus(), text(l.text("Nieuw blad", "New sheet")).size(12).color(p.text).font(FONT_BOLD)].spacing(6).align_y(Center))
+            .padding([4, 8])
+            .width(Fill)
+            .style(move |_, s| p.row_button(s))
+            .on_press(Message::NewSheet(l.text("Tekenblad", "Sheet"))),
+    );
+    // the views on no sheet yet, on new sheets
+    let (plans, sections) = app.unplaced_views();
+    let loose = plans.len() + sections.len();
+    if loose > 0 {
+        let label = text(l.text("Losse weergaven op bladen zetten", "Put loose views on sheets")).size(12).color(p.text).width(Fill);
+        let names = [l.text("Plattegronden", "Floor plans"), l.text("Doorsneden en aanzichten", "Sections and elevations")];
+        body = body.push(
+            button(row![plus(), label, text(loose.to_string()).size(11).color(p.text_muted)].spacing(6).align_y(Center))
+                .padding([4, 8])
+                .width(Fill)
+                .style(move |_, s| p.row_button(s))
+                .on_press(Message::FillSheets(names)),
+        );
+    }
+    body
+}

@@ -7,9 +7,10 @@ use crate::app::transform::TransformKind;
 use crate::app::{App, Message};
 use openaec_ui::Language;
 
-impl ModelKey {
+#[easy_ext::ext(ModelKeyExt)]
+pub impl ModelKey {
     /// What it does, as the ribbon names it.
-    pub fn label(self, l: Language) -> &'static str {
+    fn label(self, l: Language) -> &'static str {
         match self {
             ModelKey::Select => l.text("Selecteren", "Select"),
             ModelKey::Wall => ModelTool::Wall.label(l),

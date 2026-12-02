@@ -74,3 +74,12 @@ pub(crate) fn hooks() -> Hooks {
 pub fn install() {
     hooks::register(hooks());
 }
+
+/// The tests of the core and the products run without `main`: the hooks are filled in before
+/// the first test starts.
+#[cfg(test)]
+#[ctor::ctor]
+fn install_for_tests() {
+    suite_app::testing::switch_on();
+    install();
+}

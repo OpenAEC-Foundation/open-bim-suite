@@ -24,9 +24,10 @@ pub impl App {
     }
 }
 
-impl Message {
+#[easy_ext::ext(MessageViewerExt)]
+pub impl Message {
     /// Allow inspection and presentation. New authoring commands stay out of the Viewer by default.
-    pub(crate) fn allowed_in_viewer(&self) -> bool {
+    fn allowed_in_viewer(&self) -> bool {
         use Message::*;
         matches!(self,
             OpenDialog | OpenFolderDialog | AddDialog | Open(_) | Dropped(_) | Picked(_) | AddPicked(_) | AddSeveral(_) | Loaded(_) |

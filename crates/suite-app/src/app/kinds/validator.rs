@@ -1,0 +1,1907 @@
+//! Data types of the validator product that the core holds (the app's state and messages).
+//! They live here, below the product, so the core does not depend on it; the product
+//! re-exports them at their old paths.
+
+pub mod work_packages {
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Register {
+    pub packages: Vec<Package>,
+    pub interfaces: Vec<Interface>,
+}
+
+impl Register {
+    pub fn is_empty(&self) -> bool {
+        self.packages.is_empty()
+    }
+
+    pub fn map_sources(&mut self, map: impl Fn(&Path) -> PathBuf) {
+        for p in &mut self.packages {
+            for members in [&mut p.members, &mut p.superseded, &mut p.replacements] {
+                *members = std::mem::take(members)
+                    .into_iter()
+                    .map(|mut m| {
+                        m.source = map(&m.source);
+                        m
+                    })
+                    .collect();
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Package {
+    pub name: String,
+    #[serde(default)]
+    pub steel: bool,
+    pub status: Stage,
+    pub members: BTreeSet<Member>,
+    #[serde(default)]
+    pub superseded: BTreeSet<Member>,
+    #[serde(default)]
+    pub replacements: BTreeSet<Member>,
+    pub inputs: Vec<Input>,
+    /// The elements it is made of by a filter: what they are, and a property with a value.
+    #[serde(default)]
+    pub group: Group,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Interface {
+    pub packages: [usize; 2],
+    pub subject: String,
+    pub agreed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Stage {
+    #[default]
+    Draft,
+    Review,
+    Final,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Member {
+    pub source: PathBuf,
+    pub identity: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Input {
+    pub label: String,
+    pub reference: String,
+    pub status: InputStatus,
+}
+
+/// A filter of elements: what they are (their models, layers, classes and names, as a selector
+/// of the Validator takes them), and a property with a value when `property` is set (`*` at an
+/// end for anything, `|` between choices).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Group {
+    pub models: Vec<String>,
+    pub layers: Vec<String>,
+    pub classes: Vec<String>,
+    pub names: Vec<String>,
+    pub property: String,
+    pub value: String,
+}
+
+impl Group {
+    /// Whether it takes every element: nothing set.
+    pub fn is_all(&self) -> bool {
+        self.models.is_empty() && self.layers.is_empty() && self.classes.is_empty() && self.names.is_empty() && self.property.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum InputStatus {
+    #[default]
+    Requested,
+    Received,
+    Accepted,
+}
+}
+
+pub mod collab {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::Tab;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::Checked;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::ClashRow;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::Grouping;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::events::ReportJob;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::events::Exchange;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::events::ShotBack;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::GroupChoice;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::Side;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::view::Choice;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::Comparison;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::view::Label;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::user_file;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::share_file;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::house_file;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::server_file;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::rules::RuleSet;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use bim_bcf::issues::Issues;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use openaec_ui::design::widgets::Tone;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use openaec_ui::Language;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::collections::HashMap;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::path::PathBuf;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::sync::atomic::AtomicBool;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::sync::Arc;
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// The Validator's state of a project.
+pub struct State {
+    pub packages: crate::app::kinds::validator::packages::Panel,
+    pub tab: Tab,
+    pub issues: Issues,
+    /// The pictures of the viewpoints, read once: by the viewpoint's guid and the picture's size
+    /// in bytes, the picture small (for the list) and whole. Drawing a list must not unpack its
+    /// pictures again every frame.
+    pub pictures: HashMap<(String, usize), (iced::widget::image::Handle, iced::widget::image::Handle)>,
+    /// What the clashes looked at look like, by the key of each: the tiles of the list.
+    pub clash_tiles: HashMap<String, iced::widget::image::Handle>,
+    /// Where the issues were read from or last saved.
+    pub issues_path: Option<PathBuf>,
+    pub issues_changed: bool,
+    /// The topic shown, by its guid.
+    pub topic: Option<String>,
+    pub comment: String,
+    pub author: String,
+    /// The rule sets to choose from: the built-in ones, then those opened; and the one in use.
+    pub rule_sets: Vec<RuleSet>,
+    pub rule_set: usize,
+    pub checked: Vec<Checked>,
+    /// The specification opened in the list: the checked model and its place in the report.
+    pub open_spec: Option<(usize, usize)>,
+    pub clashes: Vec<ClashRow>,
+    pub clash: Option<usize>,
+    /// How the clashes are grouped, and the group opened in the list.
+    pub grouping: Grouping,
+    /// Whether the clash tests and the matrix show above the clashes.
+    pub show_tests: bool,
+    pub open_group: Option<usize>,
+    /// Colours, sets and takeoffs.
+    pub inform: crate::app::kinds::validator::inform::State,
+    /// The views made of rules, of the Colours tab.
+    pub views: crate::app::kinds::validator::rule_views::State,
+    /// The classifications by rules, of the Classification tab.
+    pub classify: crate::app::kinds::validator::classify::State,
+    /// A point cloud against the model.
+    pub cloud: crate::app::kinds::validator::cloud::State,
+    /// The PDF report being made.
+    pub report_job: Option<ReportJob>,
+    /// A model changed and the rule set asks for the clash tests to run again.
+    pub rerun: bool,
+    /// The folder the project is shared through; the issues removed here since the last sync;
+    /// what the folder said of the clashes then; and the issues as they were then.
+    pub share_folder: Option<PathBuf>,
+    pub share_removed: Vec<String>,
+    pub share_known: HashMap<String, String>,
+    pub share_seen: u64,
+    /// The house the reports are in the style of, and only the issues given to the person shown.
+    pub house: crate::export::report::House,
+    pub only_mine: bool,
+    /// Sharing and the house style are folded open.
+    pub setup_open: bool,
+    /// The BCF server of the project, the projects it offers to choose from, and the issues
+    /// removed here since it was last brought to the same.
+    pub server: crate::app::kinds::validator::bcf_api::Server,
+    pub server_projects: Vec<(String, String)>,
+    pub server_removed: Vec<String>,
+    pub server_seen: crate::app::kinds::validator::bcf_api::Seen,
+    /// The walk of each room to its way out (by the room's element), and the room whose walk
+    /// the 3D view draws.
+    pub routes: HashMap<u64, Vec<[f32; 3]>>,
+    pub route_shown: Option<u64>,
+    /// The issues are written as BCF 3.0, not 2.1.
+    pub bcf3: bool,
+    /// The BCF files taken in and sent out, the last first; and who the next one goes to.
+    pub exchanges: Vec<Exchange>,
+    pub party: String,
+    /// Whether a file sent holds the open issues only.
+    pub send_open: bool,
+    /// The clashes of the run before that this run no longer found, and whether the list shows
+    /// them; whether this run was compared with one before; whether it is of a selection only.
+    pub resolved: Vec<crate::app::kinds::validator::rules::ClashMemo>,
+    pub show_resolved: bool,
+    pub compared: bool,
+    pub partial_run: bool,
+    /// The clashing elements a picture shows: the first of each clash and the second.
+    pub clash_shown: Option<(std::collections::HashSet<u64>, std::collections::HashSet<u64>)>,
+    /// With them: the elements near enough to show as their surroundings, and the element most
+    /// of the clashes share (a floor many pipes go through), drawn lighter.
+    pub clash_near: std::collections::HashSet<u64>,
+    pub clash_shared: Option<u64>,
+    /// The issues made of clashes still to get their picture: the issue, and the clashes it
+    /// shows; with the view as it was before the first, to come back to.
+    pub clash_shots: Vec<(String, Vec<ClashRow>)>,
+    pub clash_shot_back: Option<ShotBack>,
+    /// The boxes of the elements, for the model with this id: worked out once for a report.
+    pub boxes: Option<(u64, Arc<HashMap<u64, crate::model::Bounds>>)>,
+    /// The amounts of the room checks as typed.
+    pub room_amounts: Vec<String>,
+    /// Per clash test, the share of places that may be without sight, as typed.
+    pub sight_shares: Vec<String>,
+    /// The tolerance of the matrix as typed, and the ways to group in the list to choose from.
+    pub matrix_amount: String,
+    pub groupings: Vec<GroupChoice>,
+    pub running: bool,
+    /// What the list of issues is narrowed to, and whether closed ones show.
+    pub search: String,
+    pub show_closed: bool,
+    /// What a clash test can take as a side: everything, a model, a layer, a class; for the
+    /// model with this id.
+    pub sides: Vec<Side>,
+    pub sides_for: Option<(u64, Language)>,
+    /// The labels of the issue shown, as typed.
+    pub labels_text: String,
+    /// The people an issue can be assigned to: you and everyone the issues name.
+    pub team: Vec<Choice>,
+    /// Whether the list of clashes shows the accepted ones too.
+    pub show_accepted: bool,
+    /// The two open models compared (their places), and what changed.
+    pub compare_pair: (usize, usize),
+    pub comparison: Option<Comparison>,
+    /// The open models to choose from, by name.
+    pub model_names: Vec<Choice>,
+    /// Whether what a click in a list goes to shows alone, the rest of the model hidden.
+    pub isolate: bool,
+    /// Whether the checks list only what does not pass.
+    pub only_failed: bool,
+    /// What the lists to choose from offer, in the language of the interface, and the amounts of
+    /// the clash tests as typed: the panel shows them as they are kept here.
+    pub rule_names: Vec<Choice>,
+    pub statuses: Vec<Label>,
+    pub priorities: Vec<Label>,
+    pub amounts: Vec<String>,
+    pub labelled: Option<Language>,
+    pub notice: Option<(Tone, String)>,
+    /// A file dialog was asked for and has not answered: Windows can take seconds to show the
+    /// first one, so the panel says it is coming.
+    pub dialog_open: bool,
+    /// The language of the interface: what the panel reports is said in it.
+    pub language: Language,
+    pub cancel: Arc<AtomicBool>,
+    pub run: u64,
+    /// The elements of the model by GlobalId, for the model with this id.
+    pub guids: Option<(u64, Arc<HashMap<String, u64>>)>,
+    /// The topic a picture of the view is being taken for.
+    pub shot_for: Option<String>,
+    /// The dimensions and remarks drawn in the view came from an issue's viewpoint: they go
+    /// when another issue is shown, the issue is removed or other issues come in.
+    pub markup: bool,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl Default for State {
+    fn default() -> Self {
+        // who you are, as you set it, else the name you log in with
+        let kept = user_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let author = kept.unwrap_or_else(|| std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_else(|_| "user".into()));
+        State {
+            packages: Default::default(),
+            pictures: HashMap::new(),
+            clash_tiles: HashMap::new(),
+            tab: Tab::default(),
+            issues: Issues::new(),
+            issues_path: None,
+            issues_changed: false,
+            topic: None,
+            comment: String::new(),
+            author,
+            rule_sets: Vec::new(),
+            rule_set: 0,
+            checked: Vec::new(),
+            open_spec: None,
+            clashes: Vec::new(),
+            clash: None,
+            grouping: Grouping::default(),
+            show_tests: true,
+            open_group: None,
+            matrix_amount: String::new(),
+            inform: Default::default(),
+            views: Default::default(),
+            classify: Default::default(),
+            cloud: Default::default(),
+            report_job: None,
+            rerun: false,
+            share_folder: share_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|s| PathBuf::from(s.trim())).filter(|p| p.is_dir()),
+            share_removed: Vec::new(),
+            share_known: HashMap::new(),
+            share_seen: 0,
+            house: {
+                let house: crate::export::report::House = house_file().and_then(|f| std::fs::read(f).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+                crate::export::report::set_house(house.clone());
+                house
+            },
+            only_mine: false,
+            setup_open: false,
+            server: server_file().and_then(|f| std::fs::read(f).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default(),
+            server_projects: Vec::new(),
+            server_removed: Vec::new(),
+            server_seen: Default::default(),
+            routes: HashMap::new(),
+            route_shown: None,
+            bcf3: false,
+            exchanges: Vec::new(),
+            party: String::new(),
+            send_open: true,
+            resolved: Vec::new(),
+            show_resolved: false,
+            compared: false,
+            partial_run: false,
+            clash_shown: None,
+            clash_near: Default::default(),
+            clash_shared: None,
+            clash_shots: Vec::new(),
+            clash_shot_back: None,
+            boxes: None,
+            room_amounts: Vec::new(),
+            sight_shares: Vec::new(),
+            groupings: Vec::new(),
+            running: false,
+            search: String::new(),
+            show_closed: true,
+            team: Vec::new(),
+            labels_text: String::new(),
+            show_accepted: true,
+            compare_pair: (0, 1),
+            comparison: None,
+            model_names: Vec::new(),
+            sides: Vec::new(),
+            sides_for: None,
+            isolate: false,
+            only_failed: true,
+            rule_names: Vec::new(),
+            statuses: Vec::new(),
+            priorities: Vec::new(),
+            amounts: Vec::new(),
+            labelled: None,
+            notice: None,
+            dialog_open: false,
+            language: Language::English,
+            cancel: Arc::default(),
+            run: 0,
+            guids: None,
+            shot_for: None,
+            markup: false,
+        }
+    }
+}
+
+}
+
+pub mod events {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::{Checked, ClashRow, Decision, GroupChoice, Tab};
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::Side;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::view::Choice;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::rules::ClashKind;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::section::SectionPlane;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::selection::Pickable;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use bim_bcf::issues::Issues;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::collections::HashMap;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::path::PathBuf;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::sync::Arc;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::time::Instant;
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[derive(Debug, Clone)]
+pub enum Event {
+    Package(crate::app::kinds::validator::packages::Action),
+    Tab(Tab),
+    Open(File),
+    Opened(File, Option<PathBuf>),
+    SaveIssues,
+    SaveIssuesTo(Option<PathBuf>),
+    SaveRules,
+    SaveRulesTo(Option<PathBuf>),
+    Topic(Option<String>),
+    Viewpoint(String, usize),
+    NewIssue,
+    Shot(Arc<iced::window::Screenshot>),
+    /// The picture of the clashes of an issue made of them.
+    ClashShot(Arc<iced::window::Screenshot>),
+    /// The window as it shows the clash of this key, for its tile in the list.
+    ClashTile(String, Arc<iced::window::Screenshot>),
+    Title(String),
+    Description(String),
+    Status(&'static str),
+    Priority(&'static str),
+    Assigned(String),
+    Comment(String),
+    AddComment,
+    /// Who you are: the author of what you make.
+    User(String),
+    Due(String),
+    Labels(String),
+    KindOf(&'static str),
+    AssignTo(Choice),
+    Decide(usize, Decision),
+    /// Who a clash is for, and what is said of it.
+    ClashFor(usize, Choice),
+    ClashNote(usize, String),
+    ShowAccepted(bool),
+    /// A section box around what is selected.
+    SectionAround,
+    CompareOld(Choice),
+    CompareNew(Choice),
+    Compare,
+    /// An element of the comparison: 0 added, 1 removed, 2 changed, and its place in that list.
+    ComparePick(u8, usize),
+    /// The issues as a report: a page with each issue, its picture and its comments.
+    ExportIssues,
+    Isolate(bool),
+    /// To the clash before (−1) or after (1) the one picked.
+    Step(i32),
+    Search(String),
+    ShowClosed(bool),
+    OnlyFailed(bool),
+    RemoveTopic,
+    /// Take away the dimensions and remarks of the viewpoint shown.
+    ClearMarkup,
+    RuleSet(usize),
+    ModelChecks(bool),
+    Ils(bool),
+    /// The checks of rooms, doors, escape routes and fire separations.
+    Rooms(bool),
+    /// One of their amounts as typed: room height, door width, door height, escape distance.
+    RoomAmount(usize, String),
+    RemoveIds(usize),
+    Check,
+    Checked(u64, Vec<Checked>),
+    Spec(Option<(usize, usize)>),
+    Finding(usize, u32),
+    IssuesFromChecks,
+    Export(Report),
+    ExportTo(Report, Option<PathBuf>),
+    ClashOn(usize, bool),
+    /// Whether a clash test is only between models.
+    ClashBetween(usize, bool),
+    /// The storeys a clash test is of, and its tolerances per pair of classes, as typed.
+    ClashStoreys(usize, String),
+    ClashPairs(usize, String),
+    /// Its property and the value it asks, the names a sight-line test wants seen, and the
+    /// share of places that may be without sight, as typed.
+    ClashProperty(usize, String),
+    ClashValue(usize, String),
+    ClashSightNames(usize, String),
+    /// The walls a frame test takes, by type or name, as typed.
+    ClashFrameWalls(usize, String),
+    ClashSightShare(usize, String),
+    ClashKindOf(usize, ClashKind),
+    ClashAmount(usize, String),
+    /// The first (true) or second side of a clash test.
+    ClashSide(usize, bool, Side),
+    /// The selected elements against the rest of the model.
+    ClashSelection,
+    AddClashRule,
+    RemoveClashRule(usize),
+    Clash,
+    Clashed(u64, Vec<ClashRow>),
+    PickClash(usize),
+    /// A picture of the view for the report being made.
+    ReportShot(Arc<iced::window::Screenshot>),
+    /// Colours, sets and takeoffs.
+    Inform(crate::app::kinds::validator::inform::Event),
+    Views(crate::app::kinds::validator::rule_views::Event),
+    Classes(crate::app::kinds::validator::classify::Event),
+    /// A point cloud against the model.
+    Cloud(crate::app::kinds::validator::cloud::Event),
+    IssueFromClash(usize),
+    IssuesFromClashes,
+    GroupBy(GroupChoice),
+    ShowResolved(bool),
+    /// The rule set's own rules: one more, one less, switched, a field of one typed (0 its
+    /// name, 1 its class, 2 its property set, 3 its property, 4 its value).
+    AddInfoRule,
+    /// The properties the data dictionary has for the class of a rule: asked for, and given.
+    Bsdd(usize),
+    BsddGave(String, Result<Vec<crate::app::kinds::validator::bsdd::Property>, String>),
+    RemoveInfoRule(usize),
+    InfoRuleOn(usize, bool),
+    InfoRuleField(usize, u8, String),
+    /// Whether the clash tests run again when a model changes.
+    AutoRerun(bool),
+    /// The folder the project is shared through: asked for, chosen (none: not shared), synced.
+    /// The house of the reports: its name (0) or colour (1) typed, a logo asked for, chosen, taken off.
+    House(u8, String),
+    HouseLogo,
+    HouseLogoIs(Option<PathBuf>),
+    HouseLogoOff,
+    /// Only the issues given to the person.
+    OnlyMine(bool),
+    Setup(bool),
+    /// The BCF server: its address (0) or token (1) typed, asked for its projects, what it
+    /// answered (the version it speaks and its projects), a project chosen, brought to the same,
+    /// what that gave (the issues as they are now), and let go.
+    Server(u8, String),
+    ServerConnect,
+    ServerSaid(Result<(String, Vec<(String, String)>), String>),
+    ServerProject(String, String),
+    ServerSync,
+    ServerSynced(Box<Result<(Issues, crate::app::kinds::validator::share::Synced, crate::app::kinds::validator::bcf_api::Seen), String>>),
+    ServerOff,
+    ShareFolder,
+    ShareFolderIs(Option<PathBuf>),
+    Unshare,
+    Sync,
+    /// Whether the issues are written as BCF 3.0 (else 2.1).
+    Bcf3(bool),
+    /// Who the next BCF file goes to, as typed.
+    Party(String),
+    SendOpen(bool),
+    /// Send the issues to the party as a BCF file: asks where, then writes.
+    Send,
+    SendTo(Option<PathBuf>),
+    /// The clash picked, or else the group open: decided on, or made an issue of.
+    DecidePicked(Decision),
+    IssueFromPicked,
+    /// The clash tests and the matrix shown (true) or folded away.
+    ShowTests(bool),
+    /// A group of clashes: opens it in the list (or closes it) and selects its elements.
+    PickGroup(usize),
+    DecideGroup(usize, Decision),
+    IssueFromGroup(usize),
+    /// The pair of disciplines (by their places) ticked in the matrix, or taken out.
+    MatrixCell(usize, usize),
+    AddDiscipline,
+    RemoveDiscipline(usize),
+    DisciplineName(usize, String),
+    DisciplineSide(usize, Side),
+    MatrixAmount(String),
+    MatrixBetween(bool),
+    Cancel,
+    Dismiss,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A file a dialog asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum File {
+    Bcf,
+    Ids,
+    Rules,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A picture a report takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shot {
+    /// The view as it is, for the cover.
+    Cover,
+    /// A group of clashes, shown.
+    Group(usize),
+    /// An issue without a picture of its own, from its viewpoint.
+    Issue(usize),
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A report to save.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Report {
+    Html,
+    Csv,
+    Json,
+    ClashesCsv,
+    IssuesHtml,
+    /// The checks and the clashes as a PDF to read, and as an Excel workbook.
+    Pdf,
+    Xlsx,
+    /// The issues alone as a PDF.
+    IssuesPdf,
+    /// The rule set's own rules as an IDS file.
+    OwnIds,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A PDF report being made: the pictures still to take and those taken, and the view as it
+/// was, to come back to.
+pub struct ReportJob {
+    pub path: PathBuf,
+    pub scope: crate::app::kinds::validator::reports::Scope,
+    pub todo: Vec<Shot>,
+    pub pictures: HashMap<usize, crate::export::report::Jpeg>,
+    pub issue_pictures: HashMap<usize, crate::export::report::Jpeg>,
+    pub cover: Option<crate::export::report::Jpeg>,
+    pub camera: crate::viewport::camera::Camera,
+    pub selection: Vec<Pickable>,
+    pub hidden: Arc<crate::units::UnitKeySet>,
+    pub plane: Option<SectionPlane>,
+    pub measured: Vec<crate::measure::Measurement>,
+    pub open_group: Option<usize>,
+    pub clash: Option<usize>,
+    pub started: Instant,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A BCF file that went between this project and another party.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Exchange {
+    /// Taken in from the party (true) or sent to it.
+    pub incoming: bool,
+    pub file: String,
+    /// Who sent it or whom it went to.
+    pub party: String,
+    pub date: String,
+    /// Issues in the file; of one taken in, those new here and those changed here.
+    pub issues: usize,
+    pub added: usize,
+    pub updated: usize,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// The view as it was before the pictures of issues made of clashes were taken.
+#[derive(Debug, Clone)]
+pub struct ShotBack {
+    pub camera: crate::viewport::camera::Camera,
+    pub selection: Vec<Pickable>,
+    pub section: Option<crate::section::SectionBox>,
+    pub section_on: bool,
+}
+}
+
+pub mod rules {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use serde::{Deserialize, Serialize};
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::path::PathBuf;
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A rule set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuleSet {
+    pub name: String,
+    pub description: String,
+    /// IDS files, as paths beside the rule set's file or absolute.
+    pub ids: Vec<PathBuf>,
+    /// The built-in model checks: project, spatial structure, GlobalIds, units, proxies, materials.
+    pub model_checks: bool,
+    /// The BIM basis ILS profile: file name, storeys, NL-SfB, load bearing, external, fire rating.
+    pub ils: bool,
+    /// The pattern storey names must fit for the ILS profile; empty: the profile's own.
+    pub storey_pattern: String,
+    pub clashes: Vec<ClashRule>,
+    /// The disciplines of the matrix, and which of them are tested against which: each pair by
+    /// the names of its two disciplines, a discipline against itself too.
+    pub disciplines: Vec<Discipline>,
+    pub matrix: Vec<[String; 2]>,
+    /// How far the elements of the matrix may cross (millimetres), and whether a pair of the
+    /// matrix is only tested between models.
+    pub matrix_tolerance_mm: f32,
+    pub matrix_between_models: bool,
+    pub selection_sets: Vec<SelectionSet>,
+    pub takeoffs: Vec<Takeoff>,
+    /// Views made of rules: what to hide, colour and make see-through.
+    pub views: Vec<RuleView>,
+    /// The project's own classifications of its elements, by rules.
+    pub classifications: Vec<Classification>,
+    /// The matrix of classes: pairs of classes tested against each other.
+    pub class_matrix: Vec<ClassPair>,
+    /// The clashes of the last run, with what was decided on them: the next run takes the
+    /// decisions over and tells what is new and what is solved. And the runs so far.
+    pub clash_memory: Vec<ClashMemo>,
+    pub clash_runs: Vec<ClashRun>,
+    /// The project's own rules on properties.
+    pub info_rules: Vec<InfoRule>,
+    /// Whether the clash tests run again when a model changes.
+    pub auto_rerun: bool,
+    /// The room checks: what they ask, in the units the rules give them.
+    pub rooms: RoomRules,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl Default for RuleSet {
+    fn default() -> Self {
+        RuleSet {
+            name: String::new(),
+            description: String::new(),
+            ids: Vec::new(),
+            model_checks: true,
+            ils: false,
+            storey_pattern: String::new(),
+            clashes: Vec::new(),
+            disciplines: Vec::new(),
+            matrix: Vec::new(),
+            matrix_tolerance_mm: 2.0,
+            matrix_between_models: true,
+            selection_sets: Vec::new(),
+            takeoffs: Vec::new(),
+            views: Vec::new(),
+            classifications: Vec::new(),
+            class_matrix: Vec::new(),
+            clash_memory: Vec::new(),
+            clash_runs: Vec::new(),
+            info_rules: Vec::new(),
+            auto_rerun: false,
+            rooms: RoomRules::default(),
+        }
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What a clash test looks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClashKind {
+    /// Elements that cross.
+    #[default]
+    Hard,
+    /// Elements that come too near.
+    Clearance,
+    /// Elements that have to be seen (signs, or what a camera watches from: the camera) with
+    /// something standing in the line of sight to them.
+    Sight,
+    /// Openings (the first side) that lack steel (the second side) around them: a post at each
+    /// side, a lintel above and, a window, a sill member below.
+    Frame,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A clash as the rule set remembers it from the last run: the two elements by the keys they
+/// keep from one version of a model to the next, what was decided on it, and what it was called.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClashMemo {
+    pub key: String,
+    /// open, accepted or rejected.
+    pub decision: String,
+    pub rule: String,
+    pub a: String,
+    pub b: String,
+    /// Where it is (metres): an element modelled anew has another key, but its clash is still
+    /// between elements of the same names in the same place.
+    pub at: [f32; 3],
+    /// Who it is for, and what was said of it.
+    pub assigned: String,
+    pub note: String,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A clash test: the elements of `a` against those of `b`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClashRule {
+    pub name: String,
+    pub a: Selector,
+    pub b: Selector,
+    pub kind: ClashKind,
+    /// How far elements may cross (millimetres).
+    pub tolerance_mm: f32,
+    /// How near elements may come (millimetres), for a clearance test.
+    pub clearance_mm: f32,
+    /// Whether the test runs with the rule set.
+    pub on: bool,
+    /// Only between models: with several models open, the elements of one model are not tested
+    /// against each other (the parts of one supplier's assembly touch by design).
+    pub between_models: bool,
+    /// Only the elements of these storeys, by name (`00*, 01*`; several with a comma between;
+    /// empty: all). An element is of the highest storey that begins at or under its foot.
+    pub storeys: String,
+    /// Only the elements whose property `property` has the value `value` (`*` at an end
+    /// stands for anything); no property: all.
+    pub property: String,
+    pub value: String,
+    /// How far two classes may cross, where that is more than the test allows:
+    /// `IfcPipe* x IfcWall* = 25; IfcCovering x IfcDuct* = 40` (millimetres).
+    pub pair_tolerances: String,
+    /// A sight-line test: from how far the element has to be seen (metres), and the share of
+    /// the places looked from that may be without sight of it (percent).
+    pub sight_m: f32,
+    pub sight_blocked_pct: f32,
+    /// A sight-line test: only the elements whose name fits one of these have to be seen
+    /// (`*exit*, *vlucht*`; several with a comma between; empty: all the first side takes).
+    pub sight_names: String,
+    /// A frame test: how far steel may stand from the edge of the opening (millimetres), and
+    /// the walls whose openings are tested, by their type or name (`*sandwich*`; empty: all).
+    pub frame_reach_mm: f32,
+    pub frame_walls: String,
+    /// How much its clashes weigh, and whether they are agreed to as they are found.
+    pub severity: Severity,
+    pub accept: bool,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl Default for ClashRule {
+    fn default() -> Self {
+        ClashRule { name: String::new(), a: Selector::default(), b: Selector::default(), kind: ClashKind::Hard, tolerance_mm: 2.0, clearance_mm: 50.0, on: true, between_models: false, storeys: String::new(), property: String::new(), value: String::new(), pair_tolerances: String::new(), sight_m: 20.0, sight_blocked_pct: 50.0, sight_names: String::new(), frame_reach_mm: 250.0, frame_walls: String::new(), severity: Severity::Moderate, accept: false }
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A discipline of the project: what it is called and which elements are its own (its model, its
+/// layers or its classes).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Discipline {
+    pub name: String,
+    pub take: Selector,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A set of elements kept under a name: those of a selection, by the keys they keep from one
+/// version of a model to the next (GlobalId, else the file's own id), or those whose property
+/// `property` has the value `value` (`*` at an end stands for anything).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SelectionSet {
+    pub name: String,
+    pub keys: Vec<String>,
+    pub property: String,
+    pub value: String,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// An information takeoff: which elements (what they are, and a property with a value when
+/// `property` is set), grouped by up to two properties, with how many there are and their
+/// length, area and volume.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Takeoff {
+    pub name: String,
+    pub take: Selector,
+    pub property: String,
+    pub value: String,
+    /// The properties the rows are grouped by; none: a row for each element.
+    pub group_by: Vec<String>,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A view made of rules, kept to look at the models for one purpose (the structure in colours,
+/// what has no fire rating, the services alone): every element as the first of its rules that
+/// takes it says, the others as `others` says.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuleView {
+    pub name: String,
+    pub rules: Vec<ViewRule>,
+    pub others: Others,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A classification the project agrees on (NL-SfB, its own): every element of every model in
+/// the first class one of whose rules takes it, whatever its file calls it. Nothing is written
+/// into the files; the class is a property the Validator reads.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Classification {
+    pub name: String,
+    pub classes: Vec<ClassDef>,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A pair of the matrix of classes: the elements of the classes whose code fits `a` (`5*`, a
+/// group of classes) against those that fit `b`, in classification `classification`, how far
+/// they may cross, how much a clash weighs, and whether its clashes are agreed to at once (an
+/// electrical box in a wall).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClassPair {
+    pub classification: String,
+    pub a: String,
+    pub b: String,
+    pub tolerance_mm: f32,
+    pub severity: Severity,
+    pub accept: bool,
+    pub on: bool,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl Default for ClassPair {
+    fn default() -> Self {
+        ClassPair { classification: String::new(), a: String::new(), b: String::new(), tolerance_mm: 2.0, severity: Severity::Moderate, accept: false, on: true }
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl ClassPair {
+    /// What its test is called: `NL-SfB: 5* × 2*`.
+    pub fn name(&self) -> String {
+        format!("{}: {} × {}", self.classification, self.a.trim(), self.b.trim())
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A run of the clash tests: when, how many clashes it found, how many of them the run before
+/// did not have, how many of that run's it no longer found, and how many are not accepted.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClashRun {
+    pub date: String,
+    pub total: usize,
+    pub new: usize,
+    pub resolved: usize,
+    pub open: usize,
+    /// How many are open per test (a pair of disciplines of the matrix is a test).
+    pub per_test: Vec<(String, usize)>,
+    /// The models it was run on: the name of each file and when it was last written.
+    pub models: Vec<(String, String)>,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A rule of the project's own on what its elements say: the elements of a class have a
+/// property, with a value when one is asked. The rules are checked as an IDS made of them
+/// ([`RuleSet::own_ids`]), so they hold for every model the IDS check reads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InfoRule {
+    pub name: String,
+    /// The IFC class its elements are of (`IfcWall`).
+    pub class: String,
+    /// The property set (empty: any) and the property.
+    pub set: String,
+    pub property: String,
+    /// The value asked: empty for any, a text for that value, with `*` for a pattern.
+    pub value: String,
+    pub on: bool,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl Default for InfoRule {
+    fn default() -> Self {
+        InfoRule { name: String::new(), class: "IfcWall".into(), set: String::new(), property: String::new(), value: String::new(), on: true }
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What the checks of rooms, doors, escape routes and fire separations ask. The values are those
+/// the Dutch building regulations ask of a dwelling or a building of most uses; a project sets
+/// its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoomRules {
+    pub on: bool,
+    /// The least free height of a room (metres).
+    pub room_height: f32,
+    /// The least free width and height of a door (metres).
+    pub door_width: f32,
+    pub door_height: f32,
+    /// The longest walk from a point of a room to a way out of its storey: a door to outside or
+    /// a stair (metres).
+    pub escape_distance: f32,
+    /// The highest threshold of a door (metres), the steepest ramp (the run for a rise of one)
+    /// and the circle a wheelchair turns in, that each room has to hold (metres).
+    pub threshold: f32,
+    pub ramp_run: f32,
+    pub turning_circle: f32,
+    /// (Each of these: 0 for not asked.)
+    /// The circle that fits at each side of a door, to open it from a wheelchair (metres; 0: not
+    /// asked), and the most floor rooms may have together through doors that do not hold back
+    /// fire (square metres; 0: not asked).
+    pub door_space: f32,
+    pub compartment_area: f32,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl Default for RoomRules {
+    fn default() -> Self {
+        RoomRules { on: false, room_height: 2.6, door_width: 0.85, door_height: 2.3, escape_distance: 30.0, threshold: 0.02, ramp_run: 12.0, turning_circle: 1.5, door_space: 1.5, compartment_area: 1000.0 }
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// Which elements a clash test takes: those of the models, layers and classes named. An empty
+/// list takes all; a name matches when the model's, layer's or class's name holds it, in any
+/// case, and `*` at an end stands for anything (`IfcWall*`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Selector {
+    pub models: Vec<String>,
+    pub layers: Vec<String>,
+    pub classes: Vec<String>,
+    /// Elements whose name fits one of these (`*exit*`): a sign has no class of its own.
+    pub names: Vec<String>,
+    /// For a test of the moment, not kept in a file: only these elements, and all but these
+    /// (both sorted, so a large class is looked through fast).
+    #[serde(skip)]
+    pub only: Vec<u64>,
+    #[serde(skip)]
+    pub except: Vec<u64>,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// How much a clash of a test weighs, to sort out what comes first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Critical,
+    #[default]
+    Moderate,
+    Low,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A rule of a view: the elements it takes (what they are, and a property with a value when
+/// `property` is set, `*` at an end for anything), hidden or shown in a colour (none: their own)
+/// and as see-through as `transparency` says (per cent).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewRule {
+    pub take: Selector,
+    pub property: String,
+    pub value: String,
+    pub hide: bool,
+    pub colour: Option<[u8; 3]>,
+    pub transparency: u8,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What a view does with the elements none of its rules takes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Others {
+    /// Shown as they are.
+    #[default]
+    AsTheyAre,
+    /// Grey and see-through, for the context.
+    SeeThrough,
+    Hidden,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A class of a classification: its code, its name, the colour it is shown in, and the rules
+/// that put elements in it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClassDef {
+    pub code: String,
+    pub name: String,
+    pub colour: Option<[u8; 3]>,
+    pub rules: Vec<ClassRule>,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl ClassDef {
+    /// The class as its elements say it: its code and its name.
+    pub fn label(&self) -> String {
+        match (self.code.trim(), self.name.trim()) {
+            ("", name) => name.to_string(),
+            (code, "") => code.to_string(),
+            (code, name) => format!("{code} {name}"),
+        }
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A rule that puts elements in a class: those `take` takes (their IFC class, model or layer)
+/// whose conditions all hold.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClassRule {
+    pub take: Selector,
+    pub conditions: Vec<Condition>,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A condition of a classification rule: property `property` of the element (a key as the
+/// Colours tab lists them: model, layer, class, type or a property of the element) fits `value`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Condition {
+    pub property: String,
+    pub value: String,
+}
+}
+
+pub mod inform {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::Side;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::rules::Takeoff;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use openaec_ui::Language;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::collections::HashMap;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::sync::Arc;
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What the panel keeps of it.
+#[derive(Debug, Default)]
+pub struct State {
+    /// The properties to choose from (the first: none), for the model with this id.
+    pub keys: Vec<Key>,
+    pub keys_for: Option<(u64, Language)>,
+    /// The property coloured by, its values, and the colour of each element.
+    pub colour_by: String,
+    pub legend: Vec<LegendRow>,
+    pub painted: Arc<HashMap<u64, [u8; 3]>>,
+    pub set_name: String,
+    /// The takeoff being set up.
+    pub draft: Takeoff,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl State {
+    /// The properties to choose from are worked out again (a classification came or went).
+    pub fn forget_keys(&mut self) {
+        self.keys_for = None;
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[derive(Debug, Clone)]
+pub enum Event {
+    ColourBy(Key),
+    /// The elements of a value of the legend: selected.
+    LegendPick(usize),
+    /// A value of the legend kept as a set.
+    LegendSet(usize),
+    SetName(String),
+    /// The selection kept as a set under the name typed.
+    SaveSet,
+    /// A set: selected (0), shown alone (1) or hidden (2).
+    ApplySet(usize, u8),
+    RemoveSet(usize),
+    TakeoffName(String),
+    TakeoffSide(Side),
+    TakeoffFilter(Key),
+    TakeoffValue(String),
+    TakeoffGroup(usize, Key),
+    MakeTakeoff,
+    KeepTakeoff,
+    RunTakeoff(usize),
+    RemoveTakeoff(usize),
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A property to colour, filter or group by, as a list to choose from shows it; the empty key
+/// is none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Key {
+    pub key: String,
+    pub label: String,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl std::fmt::Display for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A value of the property coloured by: its colour and its elements.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LegendRow {
+    pub value: String,
+    pub color: [u8; 3],
+    pub ids: Vec<u64>,
+}
+}
+
+pub mod rule_views {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::Side;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::inform::Key;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::rules::Others;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::rules::RuleView;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::collections::HashMap;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::sync::Arc;
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What the Colours tab keeps of its views.
+#[derive(Debug, Default)]
+pub struct State {
+    /// The view being edited, and which of the rule set it is (none: a new one).
+    pub draft: Option<RuleView>,
+    pub editing: Option<usize>,
+    /// The view shown now: which of the rule set (none while a draft or a remote's view shows),
+    /// the view, the model its elements were sorted for, and per element the rule that takes it.
+    pub shown: Option<usize>,
+    pub view: Option<RuleView>,
+    pub taken_for: Option<u64>,
+    pub taken: Arc<HashMap<u64, usize>>,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl State {
+    /// The elements are sorted again by the rules of the view shown, the next time it is drawn
+    /// (a property its rules read changed).
+    pub fn forget_taken(&mut self) {
+        self.taken_for = None;
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[derive(Debug, Clone)]
+pub enum Event {
+    /// A view of the rule set shown, or none.
+    Show(Option<usize>),
+    /// A view of the rule set to edit, or a new one (`None`).
+    Edit(Option<usize>),
+    Name(String),
+    Others(Pick<Others>),
+    RuleSide(usize, Side),
+    RuleFilter(usize, Key),
+    RuleValue(usize, String),
+    RuleHide(usize, Pick<bool>),
+    RuleColour(usize, Pick<Option<[u8; 3]>>),
+    RuleTransparency(usize, Pick<u8>),
+    AddRule,
+    RemoveRule(usize),
+    /// The view edited kept in the rule set (in its place, or as a new one).
+    Keep,
+    /// Editing stopped without keeping.
+    Cancel,
+    Remove(usize),
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A value in a list to choose from, with what the list shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pick<T> {
+    pub value: T,
+    pub label: String,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl<T> Pick<T> {
+    pub fn new(value: T, label: String) -> Self {
+        Pick { value, label }
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl<T> std::fmt::Display for Pick<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+}
+
+pub mod classify {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::Side;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::inform::Key;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::rule_views::Pick;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::rules::Severity;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::collections::HashMap;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::path::PathBuf;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::sync::{Arc, Mutex};
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What the tab keeps.
+#[derive(Debug, Default)]
+pub struct State {
+    pub picked: usize,
+    pub open: Option<usize>,
+    /// Counts every change of the classifications, so the elements are sorted again.
+    pub generation: u64,
+    /// The elements sorted per classification: for which model, change and rule set.
+    pub sorted: Mutex<HashMap<String, (u64, u64, usize, Sorted)>>,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[derive(Debug, Clone)]
+pub enum Event {
+    /// Which classification of the rule set the tab shows.
+    Pick(usize),
+    New,
+    /// The NL-SfB start added.
+    Example,
+    Remove,
+    Name(String),
+    /// A class opened to edit, or none.
+    Open(Option<usize>),
+    AddClass,
+    RemoveClass(usize),
+    /// A class a place up (-1) or down (1): the first class that takes an element wins.
+    MoveClass(usize, i32),
+    Code(usize, String),
+    ClassName(usize, String),
+    Colour(usize, Pick<Option<[u8; 3]>>),
+    AddRule(usize),
+    RemoveRule(usize, usize),
+    RuleSide(usize, usize, Side),
+    AddCondition(usize, usize),
+    RemoveCondition(usize, usize, usize),
+    ConditionKey(usize, usize, usize, Key),
+    ConditionValue(usize, usize, usize, String),
+    /// The elements of a class selected (none: those no class takes).
+    Select(Option<usize>),
+    /// The model coloured by the classification, in its classes' colours.
+    ColourBy,
+    Import,
+    Imported(Option<PathBuf>),
+    Export,
+    Exported(Option<PathBuf>),
+    /// A pair of the matrix of classes added for the classification shown, or one of the
+    /// rule set's pairs changed.
+    AddPair,
+    RemovePair(usize),
+    PairA(usize, String),
+    PairB(usize, String),
+    PairTolerance(usize, Pick<u32>),
+    PairSeverity(usize, Pick<Severity>),
+    PairAccept(usize, bool),
+    PairOn(usize, bool),
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// Per element, the class and the rule of it that took it.
+pub type Sorted = Arc<HashMap<u64, (usize, usize)>>;
+}
+
+pub mod cloud {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::deviation::Summary;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::sync::Arc;
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What the panel keeps of it.
+#[derive(Debug)]
+pub struct State {
+    /// The tolerance as typed (millimetres).
+    pub tolerance: String,
+    pub summary: Option<Summary>,
+    pub running: bool,
+    pub run: u64,
+    /// The clouds' own colours, to give back: the open model's place, its layer, its colours.
+    pub own: Vec<(usize, usize, Option<Vec<[u8; 4]>>)>,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl Default for State {
+    fn default() -> Self {
+        State { tolerance: "20".into(), summary: None, running: false, run: 0, own: Vec::new() }
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[derive(Debug, Clone)]
+pub enum Event {
+    Tolerance(String),
+    Compare,
+    /// Moves the scan onto the model, then compares.
+    Align,
+    /// The colours of the points per layer of the scene, and the summary.
+    Done(u64, Arc<Vec<(usize, Vec<[u8; 4]>)>>, Summary),
+    Off,
+    Pick(usize),
+    Issues,
+}
+}
+
+pub mod bcf_api {
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A server and the project on it.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Server {
+    /// Its address, up to and without `/bcf`.
+    pub base: String,
+    pub token: String,
+    /// The project's identifier on the server, and its name there.
+    pub project: String,
+    pub project_name: String,
+    /// The version of the interface the server speaks (`3.0` or `2.1`); found at the first call.
+    pub version: String,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl Server {
+    pub fn ready(&self) -> bool {
+        !self.base.trim().is_empty() && !self.project.trim().is_empty()
+    }
+
+    pub fn url(&self, path: &str) -> String {
+        format!("{}/bcf/{}/{path}", self.base.trim().trim_end_matches('/'), if self.version.is_empty() { "3.0" } else { &self.version })
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What each issue said at the last time, on the server and here (see [`stamp`]): a server sets
+/// its own dates, so what changed is told by what differs from then, not by whose clock is later.
+pub type Seen = std::collections::HashMap<String, (String, String)>;
+}
+
+pub mod bsdd {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A property of a class: its property set, its name as IFC writes it, and what it is called.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Property {
+    pub set: String,
+    pub code: String,
+    pub name: String,
+}
+}
+
+pub mod share {
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What a sync did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Synced {
+    /// Issues taken over from the folder (new or newer there) and written to it.
+    pub pulled: usize,
+    pub pushed: usize,
+    /// Issues removed here because another removed them.
+    pub removed: usize,
+    /// Decisions on clashes taken over and written.
+    pub decisions_pulled: usize,
+    pub decisions_pushed: usize,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl Synced {
+    pub fn nothing(&self) -> bool {
+        *self == Synced::default()
+    }
+}
+}
+
+pub mod deviation {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use glam::Vec3;
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What the comparison of a cloud with a model gave.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Summary {
+    pub points: usize,
+    /// Within the tolerance; further than it but near a surface; with no surface within reach.
+    pub within: usize,
+    pub off: usize,
+    pub far: usize,
+    /// Of the points near a surface: the mean distance and the largest (metres).
+    pub mean: f32,
+    pub worst: f32,
+    /// How many points lie in each fifth of the tolerance, up to twice the tolerance, and beyond.
+    pub histogram: [usize; 11],
+    pub hot_spots: Vec<HotSpot>,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A place where many points lie further from the model than allowed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HotSpot {
+    /// The middle of its points.
+    pub at: Vec3,
+    pub points: usize,
+    /// The furthest of them (metres).
+    pub worst: f32,
+}
+}
+
+pub mod state {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::clash::Kind;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::rules::Selector;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use bim_validator_core::ValidationReport;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use glam::Vec3;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::path::PathBuf;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::sync::Arc;
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A tab of the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Issues,
+    Checks,
+    Clashes,
+    /// Two versions of a model side by side: what was added, removed and changed.
+    Compare,
+    /// The model coloured by a property, and the sets of elements kept.
+    Colours,
+    /// Takeoffs of the elements' information and quantities.
+    Takeoff,
+    Packages,
+    /// The project's classifications by rules.
+    Classes,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What a check of one model gave.
+#[derive(Debug, Clone)]
+pub struct Checked {
+    /// The model's place among the open models, and its file name.
+    pub model: usize,
+    pub name: String,
+    pub report: Result<Arc<ValidationReport>, String>,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A clash as the list shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClashRow {
+    /// Who it is for, and what was said of it: kept with the decision from run to run, and
+    /// taken over by the issue made of it.
+    pub assigned: String,
+    pub note: String,
+    pub rule: String,
+    pub a: u64,
+    pub b: u64,
+    pub a_name: String,
+    pub b_name: String,
+    pub kind: Kind,
+    pub at: [f32; 3],
+    /// How far they cross or are apart (metres).
+    pub distance: f32,
+    pub decision: Decision,
+    /// The group it is in (see [`group_clashes`]): the rows of a group follow each other.
+    pub group: usize,
+    /// The two are one element twice: of one class, in one place, of one size.
+    pub copy: bool,
+    /// Its two elements by the keys they keep between versions (see [`App::collab_take_clashes`]).
+    pub key: String,
+    /// The run before did not have it.
+    pub fresh: bool,
+    /// How far it goes.
+    pub reach: Reach,
+    /// How much it weighs, as its test says.
+    pub severity: crate::app::kinds::validator::rules::Severity,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// How the clashes of a test are put together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Grouping {
+    /// Each clash on its own.
+    Off,
+    /// By the element they share: a duct through ten beams is one group.
+    #[default]
+    Element,
+    /// By where they are: the clashes within a few metres of each other.
+    Place,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A way to group in a list to choose from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupChoice(pub Grouping, pub String);
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl std::fmt::Display for GroupChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A side of a clash test in a list to choose from: what it is called and what it takes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Side {
+    pub label: String,
+    pub selector: Selector,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl std::fmt::Display for Side {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What changed between two versions of a model, element by element (by GlobalId).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Comparison {
+    pub old: String,
+    pub new: String,
+    /// In the new version only: its element and name.
+    pub added: Vec<(u64, String)>,
+    /// In the old version only.
+    pub removed: Vec<(u64, String)>,
+    /// In both, otherwise: the new version's element, its name and what changed.
+    pub changed: Vec<(u64, String, String)>,
+    /// How many elements with a GlobalId each version has.
+    pub counts: (usize, usize),
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What a person decided on a clash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Decision {
+    /// Not looked at yet.
+    #[default]
+    Open,
+    /// Accepted: it may stay as it is.
+    Accepted,
+    /// Rejected: it has to be solved (an issue made of it is rejected too).
+    Rejected,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl Decision {
+    pub fn key(self) -> &'static str {
+        match self {
+            Decision::Open => "open",
+            Decision::Accepted => "accepted",
+            Decision::Rejected => "rejected",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Decision> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "open" | "undefined" => Some(Decision::Open),
+            "accepted" | "accept" | "akkoord" => Some(Decision::Accepted),
+            "rejected" | "reject" | "afgewezen" => Some(Decision::Rejected),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// How far a hard clash goes: the one only scrapes the other, goes partly into it, or goes
+/// right through it (a pipe through a wall). The worst sorts first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Reach {
+    /// Elements too near (a clearance test): nothing crosses.
+    #[default]
+    Near,
+    Graze,
+    Partly,
+    Through,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl Reach {
+    pub fn key(self) -> &'static str {
+        match self {
+            Reach::Near => "clearance",
+            Reach::Graze => "graze",
+            Reach::Partly => "partly",
+            Reach::Through => "through",
+        }
+    }
+
+    /// How far a clash of this kind goes: `depth` is how far the elements cross, the boxes are
+    /// those of the two elements (min, max).
+    pub fn of(kind: Kind, depth: f32, a: (Vec3, Vec3), b: (Vec3, Vec3)) -> Reach {
+        match kind {
+            Kind::Near => Reach::Near,
+            Kind::Hidden | Kind::Unframed => Reach::Partly,
+            Kind::Inside => Reach::Through,
+            Kind::Crossing => {
+                let size = |x: (Vec3, Vec3)| x.1 - x.0;
+                let (small, large) = if size(a).length_squared() <= size(b).length_squared() { (a, b) } else { (b, a) };
+                // the thinnest side of the smaller one: a clash less deep than a little of it scrapes
+                let thin = size(small).min_element().max(0.001);
+                if depth < 0.01 || depth < 0.15 * thin {
+                    return Reach::Graze;
+                }
+                // through: along some axis the smaller one sticks out of the larger on both sides
+                let through = (0..3).any(|k| small.0[k] < large.0[k] - 0.005 && small.1[k] > large.1[k] + 0.005);
+                if through { Reach::Through } else { Reach::Partly }
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub fn user_file() -> Option<PathBuf> {
+    Some(crate::ui::host_io::settings_dir()?.join("collaborator-user.txt"))
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// Where the Validator keeps who you are: beside the preferences.
+/// Where the Validator keeps the folder the project is shared through.
+pub fn share_file() -> Option<PathBuf> {
+    // a test starts as a first run: it does not take over what the person set on this machine
+    if crate::testing::active() {
+        return None;
+    }
+    Some(crate::ui::host_io::settings_dir()?.join("collaborator-share.txt"))
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// Where the Validator keeps the house its reports are in the style of.
+pub fn house_file() -> Option<PathBuf> {
+    // a test starts as a first run: it does not take over what the person set on this machine
+    if crate::testing::active() {
+        return None;
+    }
+    Some(crate::ui::host_io::settings_dir()?.join("collaborator-house.json"))
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// Where the Validator keeps the BCF server of the project.
+pub fn server_file() -> Option<PathBuf> {
+    // a test starts as a first run: it does not take over what the person set on this machine
+    if crate::testing::active() {
+        return None;
+    }
+    Some(crate::ui::host_io::settings_dir()?.join("collaborator-server.json"))
+}
+}
+
+pub mod view {
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A rule set in the list to choose from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice(pub usize, pub String);
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl std::fmt::Display for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A status or a priority in a list to choose from: as BCF names it, and as the interface says it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Label(pub &'static str, pub String);
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl std::fmt::Display for Label {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+}
+
+pub mod packages {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::state::Side;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::inform::Key;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::work_packages::InputStatus;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::work_packages::Member;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::work_packages::Stage;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use std::collections::{BTreeMap, HashSet};
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[derive(Default)]
+pub struct Panel {
+    pub active: Option<usize>,
+    pub name: String,
+    pub label: String,
+    pub reference: String,
+    pub subject: String,
+    pub indexed: Option<u64>,
+    pub items: BTreeMap<u64, Item>,
+    pub resolved: BTreeMap<Member, u64>,
+    pub candidates: Vec<u64>,
+    pub page: usize,
+    pub hidden: HashSet<u64>,
+    /// The group of the package open lies over the 3D view.
+    pub group_shown: bool,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub struct Item {
+    pub key: Member,
+    pub name: String,
+    pub steel: bool,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[derive(Debug, Clone)]
+pub enum Action {
+    Name(String),
+    Create,
+    Open(usize),
+    Steel(bool),
+    Page(usize),
+    AddSelection,
+    RemoveSelection,
+    Preview(u64),
+    Confirm(u64),
+    ShowMembers,
+    Label(String),
+    Reference(String),
+    AddInput,
+    InputStatus(usize, InputStatus),
+    Subject(String),
+    Link(usize),
+    Agree(usize, bool),
+    Status(Stage),
+    Supersede,
+    Replace,
+    ClearSwap,
+    /// The group: what it takes, by which property and value; the steel of the models.
+    GroupSide(Side),
+    GroupKey(Key),
+    GroupValue(String),
+    GroupSteel,
+    /// Over the view, or off again.
+    GroupShow,
+    /// Its elements into the package.
+    GroupAdd,
+    /// Kept as a view of the rule set.
+    GroupKeep,
+    /// The package's elements by type, with how many and their quantities, for buying them.
+    Quantities,
+}
+}
+
+pub mod reports {
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What a report takes in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// The checks, the clashes and the issues.
+    All,
+    /// The issues alone.
+    Issues,
+}
+}
+
+pub mod clash {
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// How two elements clash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Their surfaces cross.
+    Crossing,
+    /// The first lies inside the second, or the second inside the first.
+    Inside,
+    /// They are nearer than the clearance.
+    Near,
+    /// The second stands in the line of sight to the first (a sight-line test).
+    Hidden,
+    /// The opening `a` lacks steel around it (a frame test): which sides, as the bits of
+    /// [`frame`], is in the clash's distance.
+    Unframed,
+}
+}

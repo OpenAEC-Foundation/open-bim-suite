@@ -46,11 +46,6 @@ pub fn release() -> EditEvent {
     EditEvent::Release
 }
 
-impl From<EditEvent> for Message {
-    fn from(e: EditEvent) -> Self {
-        Message::Edit(e)
-    }
-}
 
 /// The points of a definition that edit mode moves (in its coordinates), and whether they close
 /// a loop (a slab's outline).

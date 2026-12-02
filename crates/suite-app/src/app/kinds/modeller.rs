@@ -1,0 +1,1562 @@
+//! Data types of the modeller product that the core holds (the app's state and messages).
+//! They live here, below the product, so the core does not depend on it; the product
+//! re-exports them at their old paths.
+
+pub mod base {
+use crate::model::Model;
+use bim_core::{ElementId, Refusal};
+use glam::{DVec2, DVec3};
+use openaec_ui::Language;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// The modeller's state.
+#[derive(Debug, Clone, Default)]
+pub struct Modeller {
+    /// The modelled elements.
+    pub model: bim_core::Model,
+    pub rebar_edit: Option<crate::app::kinds::modeller::reinforcement::Editor>,
+    /// The tool placing elements, and the name its elements get (in the interface language).
+    pub tool: Option<(ModelTool, &'static str)>,
+    /// The branches of the model explorer that are open, by their keys (see `explorer`).
+    pub explorer_open: std::collections::HashSet<String>,
+    /// The offset of a top being typed in the properties: the element and the text (see `tops`).
+    pub top_offset: Option<(ElementId, String)>,
+    /// The level being renamed or moved in the Levels tab (see `levels`).
+    pub level_edit: Option<crate::app::kinds::modeller::levels::LevelEdit>,
+    /// The level worked on when no floor plan is shown (its path): PageUp and PageDown step it.
+    pub level: Option<String>,
+    /// The point a click stands for when it was given in metres and not by the cursor
+    /// (see `place_model_point`).
+    pub exact: Option<DVec3>,
+    /// The regions the walls of each level close in, as last found: the walls they were found
+    /// for and the regions (see `spaces`).
+    pub regions: std::cell::RefCell<Vec<(Vec<crate::app::kinds::modeller::spaces::Bound>, Vec<Vec<DVec2>>)>>,
+    /// What was shown of the model the last time: a change makes only what it touches again.
+    pub kept: Kept,
+    /// The Grid tool is on: two clicks draw a grid line (see `grids`).
+    pub grid_tool: bool,
+    /// The reinforcement tool that is on (see `rebar`), and the element its first click was on:
+    /// that click's place is the first of `points`.
+    pub rebar_tool: Option<crate::app::kinds::modeller::rebar::RebarTool>,
+    pub rebar_on: Option<ElementId>,
+    /// Where the stretch or the line under way would end with a click where the cursor is
+    /// (see `rebar::App::rebar_place`): the preview runs to it.
+    pub rebar_at: Option<DVec3>,
+    /// The points clicked so far for the tool (scene coordinates).
+    pub points: Vec<DVec3>,
+    /// The viewer model that shows the elements (its id), an entry of `App::models`.
+    pub shown: Option<u64>,
+    /// Why the last step was refused.
+    pub refusal: Option<Refusal>,
+    /// What joins made automatically are called, in the interface language.
+    pub join_word: &'static str,
+    /// The words fittings made automatically are named with: a bend, a tee, a transition.
+    pub fitting_words: [&'static str; 3],
+    /// What the top of a beam is called on a structural plan, in the interface language ("b.k.").
+    pub top_word: &'static str,
+    /// What the pile schedule and its columns are called, in the interface language (see
+    /// `structure::PILE_WORDS`), and the name the schedule has now.
+    pub pile_words: [&'static str; 10],
+    pub pile_schedule: String,
+    /// What the bar schedule, its columns and its kinds of bar are called, in the interface
+    /// language (see `structure::BAR_WORDS`), and the name the schedule has now.
+    pub bar_words: [&'static str; 19],
+    pub bar_schedule: String,
+    /// The same of the precast schedule (see `structure::PLANK_WORDS`).
+    pub plank_words: [&'static str; 8],
+    pub plank_schedule: String,
+    /// What a space is called, in the interface language ("Space 1").
+    pub space_word: &'static str,
+    /// The length being typed for what a tool draws, in millimetres (see `typed_length`).
+    pub length_typed: String,
+    /// The kind of snap that took the cursor's point where it is, for its mark; and what that
+    /// kind is called, in the interface language.
+    pub snap_mark: Option<crate::app::kinds::modeller::snaps::Snap>,
+    pub snap_words: [&'static str; 8],
+    /// The series of grid lines being typed beside the picked one (see `grids`); `None`: closed.
+    pub grid_series: Option<String>,
+    /// New grid lines are locked as they are made (see `grids`); off to begin with.
+    pub lock_new_grids: bool,
+    /// The length being typed for the picked grid lines, in metres; `None`: showing theirs.
+    pub grid_length: Option<String>,
+    /// The tool on the grid of curtain walls that is on (see `curtain`).
+    pub curtain: Option<crate::app::kinds::modeller::curtain::CurtainTool>,
+    /// The picked grid lines being dragged (see `grids::GridDrag`).
+    pub grid_drag: Option<crate::app::kinds::modeller::grids::GridDrag>,
+    /// The angle typed for the turn under way (degrees).
+    pub turn_typed: String,
+    /// Which snaps are on (see `snaps`).
+    pub snaps: crate::app::kinds::modeller::snaps::Snaps,
+    /// The names given to spaces, each at a point of its space (see `spaces`).
+    pub rooms: Vec<crate::app::kinds::modeller::spaces::Room>,
+    /// The name being typed for a space: which one, and the text.
+    pub space_typing: Option<(usize, String)>,
+    /// Edit mode (Tab) on an element, or a drag of a selected element's grip.
+    pub edit: Option<crate::app::kinds::modeller::edit::Edit>,
+    /// The value being typed in a temporary dimension's field: which one, and the text (see
+    /// `temp_dims`).
+    pub temp_dim: Option<(usize, String)>,
+    /// The selected elements grabbed with G, following the cursor (see `grab`).
+    pub grab: Option<crate::app::kinds::modeller::grab::ObjectGrab>,
+    /// The length being typed for the picked dimension (see `dim_refs`).
+    pub dimension_value: Option<String>,
+    /// The 3D cursor (see `cursor3d`).
+    pub cursor3d: crate::app::kinds::modeller::cursor3d::Cursor3d,
+    /// The file the modelled project was opened from, when that file holds the project and
+    /// nothing else: the model shown is that file, under its name.
+    pub file: Option<PathBuf>,
+    /// A grip of a selected floor being dragged (see `slab_handles`).
+    pub slab_drag: Option<crate::app::kinds::modeller::slab_handles::SlabDrag>,
+    /// The sketch of a floor outline, open (see `sketch`).
+    pub sketch: Option<crate::app::kinds::modeller::sketch::Sketch>,
+    /// An unfinished floor outline kept while its project is being inspected.
+    pub parked_sketch: Option<crate::app::kinds::modeller::sketch::Sketch>,
+    /// Where the next click of the tool would place a point (snapped, scene coordinates), while
+    /// the cursor is over the viewport: the preview runs to it.
+    pub cursor: Option<DVec3>,
+    /// Where a door or window would go, while the cursor is over a wall.
+    pub aim: Option<crate::app::kinds::modeller::openings::Aim>,
+    /// The type and sizes each tool places with, typed in the strip over the view.
+    pub placement: crate::app::kinds::modeller::placement::Placement,
+    /// The Modeller product is shown: there a selected wall of an opened file has grips, and a
+    /// drag takes it over (see `take_over`).
+    pub in_modeller: bool,
+    /// The IFCX document the project became when it took over an opened file's first wall: the
+    /// file's name with `.ifcx`, in its folder.
+    pub project_file: Option<PathBuf>,
+    /// A value being typed in the Definition section: the element, the field, the text.
+    pub typing: Option<(ElementId, crate::app::kinds::modeller::element_props::ElementField, String)>,
+    /// The model before each step that changed it, to take the step back (`crate::app::undo`).
+    /// A move, copy, turn or mirror of the selected elements under way (`crate::app::transform`).
+    pub transform: Option<crate::app::kinds::modeller::transform::Transform>,
+    /// Offset is on (`crate::app::drawn_edit`): the distance typed for it, in millimetres.
+    pub offset: Option<String>,
+    /// Trim, Extend, Fillet or Chamfer is on (`crate::app::drawn_edit`).
+    pub pair_edit: Option<crate::app::drawn_edit::PairEdit>,
+    pub history: crate::history::History<Step>,
+    /// The project as its last step left it: what a change is measured against.
+    pub base: Step,
+    /// The walls taken over from opened files: the file (the id of its model as it was opened)
+    /// and the wall's id in it (see `crate::app::take_over`).
+    pub taken: Arc<Vec<(u64, u64)>>,
+    /// The opened files a wall was taken over from, by the id of their model as it was opened:
+    /// that model, and the id of the model shown in its place (it without the walls taken over).
+    pub files: std::collections::HashMap<u64, (Arc<Model>, u64)>,
+    /// The elements were shown again since the history last looked: they may have changed.
+    pub touched: bool,
+    /// The project as it was when it was last saved, opened or made new: what tells whether
+    /// closing it loses work. None: it was never one of those.
+    pub saved: Option<Step>,
+}
+
+impl Modeller {
+    /// An empty one for another model: the product shown stays the one it was, and so do the
+    /// words of the interface language (what a space, a join or a schedule's columns are called),
+    /// which a file opened names its spaces with before anything else happens.
+    pub fn anew(&self) -> Modeller {
+        Modeller {
+            in_modeller: self.in_modeller,
+            join_word: self.join_word,
+            fitting_words: self.fitting_words,
+            top_word: self.top_word,
+            pile_words: self.pile_words,
+            bar_words: self.bar_words,
+            plank_words: self.plank_words,
+            space_word: self.space_word,
+            snap_words: self.snap_words,
+            ..Modeller::default()
+        }
+    }
+}
+
+/// A tool that places a base element with clicks on the work plane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ModelTool {
+    Point,
+    Column,
+    Beam,
+    Wall,
+    Slab,
+    System,
+    /// A door in the wall clicked: an opening down to the floor.
+    Door,
+    /// A window in the wall clicked: an opening above a sill.
+    Window,
+    /// Runs of building services: a rectangular and a round air duct, a pipe and a cable tray.
+    Duct,
+    RoundDuct,
+    Pipe,
+    CableTray,
+    /// A terminal or an appliance of a building service: a radiator, a boiler, a wash basin.
+    Appliance,
+    /// A stair: two clicks draw a straight one along the line between them; its sketch draws one
+    /// in an outline or along a line with landings (see `sketch`).
+    Stair,
+}
+
+impl ModelTool {
+    /// The tools that place an element of their own.
+    pub const ALL: [ModelTool; 7] = [ModelTool::Wall, ModelTool::Slab, ModelTool::Column, ModelTool::Beam, ModelTool::System, ModelTool::Point, ModelTool::Stair];
+    /// The tools that make an opening in a wall.
+    pub const OPENINGS: [ModelTool; 2] = [ModelTool::Door, ModelTool::Window];
+    /// The tools that draw a run of a building service.
+    pub const SERVICES: [ModelTool; 4] = [ModelTool::Duct, ModelTool::RoundDuct, ModelTool::Pipe, ModelTool::CableTray];
+    /// The tools that place what the runs of the services serve.
+    pub const APPLIANCES: [ModelTool; 1] = [ModelTool::Appliance];
+
+    /// The role of the runs it draws; none for a tool of the building itself.
+    pub fn service(self) -> Option<bim_core::LinearRole> {
+        match self {
+            ModelTool::Duct | ModelTool::RoundDuct => Some(bim_core::LinearRole::Duct),
+            ModelTool::Pipe => Some(bim_core::LinearRole::Pipe),
+            ModelTool::CableTray => Some(bim_core::LinearRole::CableTray),
+            _ => None,
+        }
+    }
+
+    /// Whether it makes an opening in a wall rather than an element.
+    pub fn opens(self) -> bool {
+        matches!(self, ModelTool::Door | ModelTool::Window)
+    }
+
+    /// Its command id.
+    pub fn id(self) -> &'static str {
+        match self {
+            ModelTool::Point => "model.point",
+            ModelTool::Column => "model.column",
+            ModelTool::Beam => "model.beam",
+            ModelTool::Wall => "model.wall",
+            ModelTool::Slab => "model.slab",
+            ModelTool::System => "model.system",
+            ModelTool::Door => "model.door",
+            ModelTool::Window => "model.window",
+            ModelTool::Duct => "mep.duct",
+            ModelTool::RoundDuct => "mep.round-duct",
+            ModelTool::Pipe => "mep.pipe",
+            ModelTool::CableTray => "mep.cable-tray",
+            ModelTool::Appliance => "mep.appliance",
+            ModelTool::Stair => "model.stair",
+        }
+    }
+
+    /// Its name on the ribbon, which is also the name of what it places.
+    pub fn label(self, l: Language) -> &'static str {
+        match self {
+            ModelTool::Point => l.text("Object", "Object"),
+            ModelTool::Column => l.text("Kolom", "Column"),
+            ModelTool::Beam => l.text("Balk", "Beam"),
+            ModelTool::Wall => l.text("Wand", "Wall"),
+            ModelTool::Slab => l.text("Vloer", "Slab"),
+            ModelTool::System => l.text("Vliesgevel", "Curtain wall"),
+            ModelTool::Door => l.text("Deur", "Door"),
+            ModelTool::Window => l.text("Raam", "Window"),
+            ModelTool::Duct => l.text("Kanaal", "Duct"),
+            ModelTool::RoundDuct => l.text("Rond kanaal", "Round duct"),
+            ModelTool::Pipe => l.text("Leiding", "Pipe"),
+            ModelTool::CableTray => l.text("Kabelgoot", "Cable tray"),
+            ModelTool::Appliance => l.text("Toestel", "Appliance"),
+            ModelTool::Stair => l.text("Trap", "Stair"),
+        }
+    }
+
+    /// Its ribbon icon.
+    pub fn icon(self) -> &'static str {
+        match self {
+            ModelTool::Point | ModelTool::Appliance => "draw.coordinate",
+            ModelTool::Column => "pile.columns",
+            ModelTool::Beam => "draw.line",
+            ModelTool::Wall => "construction.types",
+            ModelTool::Slab => "draw.filled-area",
+            ModelTool::Stair => "draw.polyline",
+            ModelTool::System => "curtain.new",
+            ModelTool::Door => "frame.new-door",
+            ModelTool::Window => "frame.new-turn-tilt",
+            ModelTool::Duct | ModelTool::CableTray => "draw.l-shape",
+            ModelTool::RoundDuct | ModelTool::Pipe => "draw.line",
+        }
+    }
+
+    /// The base element it places.
+    pub fn base(self) -> bim_core::BaseKind {
+        use bim_core::BaseKind;
+        match self {
+            ModelTool::Point | ModelTool::Appliance => BaseKind::Point,
+            ModelTool::Column | ModelTool::Beam | ModelTool::Duct | ModelTool::RoundDuct | ModelTool::Pipe | ModelTool::CableTray => BaseKind::Linear,
+            ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::Door | ModelTool::Window => BaseKind::Planar,
+            ModelTool::System => BaseKind::System,
+        }
+    }
+
+    /// The clicks it takes.
+    pub fn clicks(self) -> usize {
+        match self {
+            ModelTool::Point | ModelTool::Appliance | ModelTool::Column | ModelTool::Door | ModelTool::Window => 1,
+            ModelTool::Beam | ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::System | ModelTool::Duct | ModelTool::RoundDuct | ModelTool::Pipe | ModelTool::CableTray => 2,
+        }
+    }
+
+    /// Whether the next element can start where the last one ended (the strip's Chain).
+    pub fn chains(self) -> bool {
+        matches!(self, ModelTool::Wall | ModelTool::Beam | ModelTool::System) || self.service().is_some()
+    }
+
+    /// What to click next, `placed` points in.
+    pub fn hint(self, l: Language, placed: usize) -> &'static str {
+        match (self, placed) {
+            (ModelTool::Point, _) => l.text("Klik waar het object staat · Esc: stoppen", "Click where the object stands · Esc: stop"),
+            (ModelTool::Appliance, _) => l.text("Klik waar het toestel staat · Esc: stoppen", "Click where the appliance stands · Esc: stop"),
+            (ModelTool::Column, _) => l.text("Klik waar de kolom staat · Esc: stoppen", "Click where the column stands · Esc: stop"),
+            (ModelTool::Door, _) => l.text("Klik op een wand waar de deur komt · Esc: stoppen", "Click a wall where the door goes · Esc: stop"),
+            (ModelTool::Window, _) => l.text("Klik op een wand waar het raam komt · Esc: stoppen", "Click a wall where the window goes · Esc: stop"),
+            (ModelTool::Stair, 0) => l.text("Klik de voet van de trap · Esc: stoppen", "Click the foot of the stair · Esc: stop"),
+            (ModelTool::Stair, _) => l.text("Klik de richting waarin de trap omhoog loopt · Esc: opnieuw", "Click the way the stair climbs · Esc: start again"),
+            (ModelTool::Slab, 0) => l.text("Klik een hoek van de vloer · Esc: stoppen", "Click a corner of the slab · Esc: stop"),
+            (ModelTool::Slab, _) => l.text("Klik de andere hoek · Esc: opnieuw", "Click the opposite corner · Esc: start again"),
+            (_, 0) => l.text("Klik het beginpunt · Esc: stoppen", "Click the start point · Esc: stop"),
+            (_, _) => l.text("Klik het eindpunt · Esc: opnieuw", "Click the end point · Esc: start again"),
+        }
+    }
+}
+
+/// What was shown of the model the last time, kept so that a change makes only the elements it
+/// touches again (see `bim_core::Model::touched_since`): a model of a thousand walls is not made
+/// again for one wall more. Everything is made again when the levels' names or the library
+/// (a material's colour, a type's name) changed.
+#[derive(Debug, Clone, Default)]
+pub struct Kept {
+    pub model: Option<bim_core::Model>,
+    pub levels: Vec<(String, String)>,
+    pub library: Option<bim_library::Library>,
+    pub shown: std::collections::HashMap<ElementId, Option<Arc<Shown>>>,
+    /// What follows from the library alone: its nodes in the file, its materials' cut patterns
+    /// and the materials of the parts.
+    #[allow(clippy::type_complexity)]
+    pub of_library: Option<(Vec<serde_json::Value>, std::collections::HashMap<String, crate::hatching::Pattern>, Vec<crate::hatching::PartMaterial>)>,
+}
+
+/// The modelled project at one step of its history: the elements, the walls taken over from
+/// opened files, and the IFCX document the project became when it took over its first wall.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Step {
+    pub model: Arc<bim_core::Model>,
+    pub taken: Arc<Vec<(u64, u64)>>,
+    pub project_file: Option<PathBuf>,
+    /// The levels of the document: a level moves with what stands on it and reaches up to it.
+    pub levels: Arc<Vec<crate::document::Level>>,
+    /// The project's library: a type is taken back with the elements that followed it, and a
+    /// change of the library alone is a step too. `None` until the history has looked at it.
+    pub library: Option<Arc<bim_library::Library>>,
+    /// The project's drawing standard, kept as the library is.
+    pub standard: Option<Arc<bim_library::drawing::Standard>>,
+    /// The house style the project follows, kept as the library is.
+    pub house: Option<Arc<bim_library::house::HouseStyle>>,
+    /// What is drawn by hand on the views: a line drawn, moved or removed is a step too.
+    pub drawn: Arc<crate::document::Drawn>,
+}
+
+/// What one element shows: its triangles (the indices from its own first vertex), its parts of
+/// several materials, its assemblies and its bars (their places from its own first index and
+/// vertex), and its properties.
+#[derive(Debug)]
+pub struct Shown {
+    pub class: &'static str,
+    pub positions: Vec<f32>,
+    pub normals: Vec<f32>,
+    pub colours: Vec<[u8; 4]>,
+    pub indices: Vec<u32>,
+    /// The first index and the index count of each part, and its material.
+    pub parts: Vec<(u32, u32, u32)>,
+    /// The first vertex and the vertex count of each reinforcing bar.
+    pub bars: Vec<(u32, u32)>,
+    /// The first vertex and the vertex count of what a floor plan draws by a symbol: a door's
+    /// leaf, a window's pane.
+    pub symbol: Option<(u32, u32)>,
+    /// Its assemblies: `layer` is not set, `first` counts from its own first index.
+    pub assemblies: Vec<crate::model::Assembly>,
+    pub props: String,
+}
+
+pub const SERVICE_HEIGHT: f64 = 2.6;
+
+pub const BEAM: (f64, f64) = (0.2, 0.4);
+
+pub const CABLE_TRAY: (f64, f64) = (0.3, 0.06);
+
+pub const COLUMN: f64 = 0.3;
+
+/// A rectangular duct's width and height, a round duct's and a pipe's diameter, a cable tray's
+/// width and height, and how high above its level the centre of a run lies.
+pub const DUCT: (f64, f64) = (0.4, 0.2);
+
+pub const OBJECT: DVec3 = DVec3::new(0.6, 0.6, 0.9);
+
+pub const PIPE: f64 = 0.054;
+
+pub const ROUND_DUCT: f64 = 0.25;
+
+pub const SLAB_THICKNESS: f64 = 0.25;
+
+/// Sizes the tools give what they place (metres).
+pub const WALL_THICKNESS: f64 = 0.2;
+}
+
+pub mod transform {
+use bim_core::ElementId;
+use glam::{DVec2, DVec3};
+use openaec_ui::Language;
+
+/// What the clicks do with the selected elements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransformKind {
+    Move,
+    Copy,
+    Rotate,
+    Mirror,
+    /// The line clicked first is where the point clicked next comes to lie: the elements move
+    /// square to that line, as Revit's Align does.
+    Align,
+}
+
+impl TransformKind {
+    pub const ALL: [TransformKind; 5] = [TransformKind::Move, TransformKind::Copy, TransformKind::Rotate, TransformKind::Mirror, TransformKind::Align];
+
+    /// Its command id.
+    pub fn id(self) -> &'static str {
+        match self {
+            TransformKind::Move => "model.move",
+            TransformKind::Copy => "model.copy",
+            TransformKind::Rotate => "model.rotate",
+            TransformKind::Mirror => "model.mirror",
+            TransformKind::Align => "model.align",
+        }
+    }
+
+    pub fn label(self, l: Language) -> &'static str {
+        match self {
+            TransformKind::Move => l.text("Verplaatsen", "Move"),
+            TransformKind::Copy => l.text("Kopiëren", "Copy"),
+            TransformKind::Rotate => l.text("Roteren", "Rotate"),
+            TransformKind::Mirror => l.text("Spiegelen", "Mirror"),
+            TransformKind::Align => l.text("Uitlijnen", "Align"),
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            TransformKind::Move => "draw.coordinate",
+            TransformKind::Copy => "object.add",
+            TransformKind::Rotate => "view.orbit",
+            TransformKind::Mirror => "transform.mirror",
+            TransformKind::Align => "transform.flip-vertical",
+        }
+    }
+
+    /// The clicks it takes.
+    pub fn clicks(self) -> usize {
+        if self == TransformKind::Rotate { 3 } else { 2 }
+    }
+
+    /// Whether it leaves what was selected where it is and makes new elements.
+    pub fn copies(self) -> bool {
+        matches!(self, TransformKind::Copy | TransformKind::Mirror)
+    }
+
+    /// What to click next, `placed` points in.
+    pub fn hint(self, l: Language, placed: usize) -> &'static str {
+        match (self, placed) {
+            (TransformKind::Copy, 0) => l.text("Kies het basispunt van de kopie", "Pick the base point for the copy"),
+            (TransformKind::Copy, _) => l.text("Kies het doelpunt van de kopie", "Pick the destination for the copy"),
+            (TransformKind::Rotate, 0) => l.text("Klik het draaipunt · Esc: stoppen", "Click the centre to turn about · Esc: stop"),
+            (TransformKind::Rotate, 1) => l.text("Klik een punt om vanaf te draaien · Esc: opnieuw", "Click a point to turn from · Esc: start again"),
+            (TransformKind::Rotate, _) => l.text("Klik waar dat punt heen draait · Esc: opnieuw", "Click where that point turns to · Esc: start again"),
+            (TransformKind::Mirror, 0) => l.text("Klik een punt van de spiegelas · Esc: stoppen", "Click a point of the mirror axis · Esc: stop"),
+            (TransformKind::Mirror, _) => l.text("Klik een tweede punt van de spiegelas · Esc: opnieuw", "Click a second point of the mirror axis · Esc: start again"),
+            (TransformKind::Align, 0) => l.text("Klik de lijn om op uit te lijnen (stramien, wand, rand) · Esc: stoppen", "Click the line to align to (grid, wall, edge) · Esc: stop"),
+            (TransformKind::Align, _) => l.text("Klik het punt dat op die lijn komt · Esc: opnieuw", "Click the point that comes onto that line · Esc: start again"),
+            (_, 0) => l.text("Klik het beginpunt · Esc: stoppen", "Click the start point · Esc: stop"),
+            (_, _) => l.text("Klik het eindpunt · Esc: opnieuw", "Click the end point · Esc: start again"),
+        }
+    }
+}
+
+/// A move, copy, turn or mirror under way: the elements it takes and the points clicked so far.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Transform {
+    pub kind: TransformKind,
+    pub elements: Vec<ElementId>,
+    /// The picked grid lines it takes too (of the modelled project).
+    pub grids: Vec<usize>,
+    /// The line to align to: a point on it and the way it runs.
+    pub line: Option<(DVec2, DVec2)>,
+    pub points: Vec<DVec3>,
+    pub copy_faces: crate::app::kinds::modeller::placing::Faces,
+    /// What is drawn on a floor plan that it takes in place of elements: the plan, and the run of
+    /// its lines that is the line or shape picked.
+    pub drawn: Option<(std::sync::Arc<str>, std::ops::Range<usize>)>,
+}
+}
+
+pub mod edit {
+use bim_core::ElementId;
+use glam::DVec3;
+
+impl From<EditEvent> for crate::app::Message {
+    fn from(e: EditEvent) -> Self {
+        crate::app::Message::Edit(e)
+    }
+}
+
+/// What the edit overlay reports.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EditEvent {
+    /// The button went down on point `index` (`add`: with Ctrl).
+    Press { index: usize, add: bool },
+    /// The cursor moved while a point is dragged, to (x, y) in a viewport of width × height.
+    Drag { x: f32, y: f32, width: f32, height: f32 },
+    /// The button came up after dragging.
+    Release,
+}
+
+/// Edit mode on a modelled element.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edit {
+    pub element: ElementId,
+    /// The picked points (indices into [`edit_points`]).
+    pub picked: Vec<usize>,
+    pub grab: Option<Grab>,
+    /// A drag of a grip, not edit mode: it ends when the move is put down or dropped.
+    pub grips: bool,
+}
+
+/// A move under way.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grab {
+    /// The element's points when the move began (scene coordinates).
+    pub from: Vec<DVec3>,
+    /// Where the point the cursor holds was when the move began: one of `from`, or a grip's middle.
+    pub origin: DVec3,
+    /// How far the picked points have moved.
+    pub delta: DVec3,
+    pub axis: Option<Axis>,
+    /// Begun with G: it follows the cursor and a click puts it down (a drag ends when the button
+    /// comes up).
+    pub by_key: bool,
+    /// The distance typed for the move (see `modeller::typed_move`); empty: the cursor says.
+    pub typed: String,
+}
+
+/// An axis a move is held to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    X,
+    Y,
+    Z,
+}
+}
+
+pub mod temp_dims {
+use glam::{DVec2, DVec3};
+
+/// What a temporary dimension's field says.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TempDimMessage {
+    /// Dimension `0` has this text typed in its field.
+    Typed(usize, String),
+    /// Enter: the value typed moves the wall.
+    Apply(usize),
+}
+
+/// A temporary dimension of the selected wall.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TempDim {
+    /// The middle of the wall's axis, at its base (scene coordinates).
+    pub from: DVec3,
+    /// The foot on the line it is measured to.
+    pub to: DVec3,
+    pub distance: f64,
+    /// From the wall towards that line, in plan, of length 1.
+    pub toward: DVec2,
+}
+}
+
+pub mod reinforcement {
+use bim_core::{
+    reinforcement::Area, ElementId,
+};
+use glam::DVec2;
+
+#[derive(Clone, Debug)]
+pub enum Action {
+    Select(ElementId, String),
+    Edit(ElementId, String),
+    Hairpins(ElementId),
+    Redraw,
+    Finish,
+    Cancel,
+    Parameter(usize, String),
+}
+
+#[derive(Clone, Debug)]
+pub struct Editor {
+    pub wall: ElementId,
+    pub area: Area,
+    pub drawing: bool,
+    pub cursor: Option<DVec2>,
+    pub held: Option<usize>,
+    pub error: Option<&'static str>,
+    pub params: [String; 4],
+}
+}
+
+pub mod element_props {
+
+/// A value of a modelled element typed in the right pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElementField {
+    Name,
+    PileMark,
+    /// A member's strength class (S235, C30/37), as text; empty: not given.
+    Grade,
+    /// A wall's, curtain wall's or object's height.
+    Height,
+    /// A wall's or slab's thickness, a curtain wall's panel thickness.
+    Thickness,
+    /// A wall's or curtain wall's base, a slab's top, an object's height above 0.
+    Base,
+    /// An object's or a rectangular profile's width, a curtain wall's member width.
+    Width,
+    /// An object's or a rectangular profile's depth (height for a profile), a curtain wall's
+    /// member depth.
+    Depth,
+    /// A round profile's diameter.
+    Diameter,
+    /// An object's turn about the vertical, a member's roll about its axis (degrees).
+    Turn,
+    /// A curtain wall's spacing along its line and up.
+    SpacingAlong,
+    SpacingUp,
+    /// An opening's distance from its wall's (or timber frame's) start, sill, width and height.
+    Along(usize),
+    Sill(usize),
+    OpeningWidth(usize),
+    OpeningHeight(usize),
+    /// An opening in a timber frame: how high its header is, and how many king studs and trimmers
+    /// stand either side of it (one or two).
+    OpeningHeader(usize),
+    OpeningKings(usize),
+    OpeningTrimmers(usize),
+    /// A joint between two prefab units of a timber frame that the user asked for: how far from
+    /// the frame's start it lies.
+    Break(usize),
+    /// A grid line of a curtain wall's own grid: an upright one's distance from its start, a
+    /// level one's height above its base.
+    GridAlong(usize),
+    GridUp(usize),
+    /// How many steps a stair has.
+    Risers,
+    /// An end plate's thickness, its margin past the profile, its bolts' and holes' diameter, and
+    /// how many bolts in each row.
+    PlateThickness,
+    PlateMargin,
+    Bolt,
+    Hole,
+    BoltRows,
+    /// A concrete member's reinforcement: its cover, the number and diameter of its top and
+    /// bottom bars, and its stirrups' diameter and spacing.
+    Cover,
+    TopBars,
+    TopBar,
+    BottomBars,
+    BottomBar,
+    Stirrup,
+    StirrupSpacing,
+    /// The nets of a slab or a wall: how far apart the bars of the bottom one and of the top one
+    /// lie (their diameters are `BottomBar` and `TopBar`; no top net where that is 0).
+    BottomSpacing,
+    TopSpacing,
+    /// An extra of the element's reinforcement (stirrups or bars over a stretch of a member,
+    /// bars along a line in a slab), by its place among them: where its stretch starts and
+    /// ends, its diameter, how many bars or how far apart, and how long a bar along a line is.
+    ExtraFrom(usize),
+    ExtraTo(usize),
+    ExtraDiameter(usize),
+    ExtraAmount(usize),
+    ExtraLength(usize),
+    /// A base plate's bed of grout, and how deep its anchors reach.
+    Grout,
+    AnchorLength,
+    /// How a slab rises from its eave (degrees), and which edge of its outline the eave is
+    /// (counted from 1).
+    Slope,
+    Eave,
+    /// A pipe's fall, as the n of 1:n (0: level): how far it runs for every metre it drops.
+    Fall,
+}
+
+/// A door's and a window's size and sill when added (metres).
+pub const DOOR: (f64, f64, f64) = (0.9, 2.1, 0.0);
+
+pub const WINDOW: (f64, f64, f64) = (1.2, 1.2, 0.9);
+}
+
+pub mod grids {
+use glam::DVec2;
+
+/// A message of the series field of the picked grid line.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SeriesMessage {
+    /// The plus: opens the field, or closes it.
+    Toggle,
+    Typed(String),
+    /// Enter or Create: the lines are added.
+    Create,
+}
+
+/// The picked grid lines being dragged: which (of the modelled project), the grid lines as they
+/// were when the drag began, and where on the work plane it began.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GridDrag {
+    /// The one the drag took hold of: it is the one that lands on a wall's line.
+    pub held: usize,
+    /// The grid lines that follow (the locked ones among the picked are not here).
+    pub indices: Vec<usize>,
+    /// All the grid lines picked, locked or not: they stay picked while the others follow.
+    pub picked: Vec<usize>,
+    pub before: Vec<bim_core::GridDef>,
+    pub origin: DVec2,
+    /// Which end (0: start, 1: end) the drag took by its bubble: then only that end moves, along
+    /// its line, and every grid line picked follows by the same distance. `None`: the lines move.
+    pub end: Option<usize>,
+}
+}
+
+pub mod curtain {
+use openaec_ui::Language;
+
+/// A tool on the grid of a curtain wall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CurtainTool {
+    /// Adds a grid line where it is clicked; with Shift takes the nearest away.
+    Line,
+    /// Steps the bay clicked through glass, closed and open.
+    Panel,
+}
+
+impl CurtainTool {
+    pub const ALL: [CurtainTool; 2] = [CurtainTool::Line, CurtainTool::Panel];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            CurtainTool::Line => "model.curtain-line",
+            CurtainTool::Panel => "model.curtain-panel",
+        }
+    }
+
+    pub fn label(self, l: Language) -> &'static str {
+        match self {
+            CurtainTool::Line => l.text("Rasterlijn", "Grid line"),
+            CurtainTool::Panel => l.text("Paneel", "Panel"),
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            CurtainTool::Line => "curtain.new",
+            CurtainTool::Panel => "draw.filled-area",
+        }
+    }
+
+    pub fn hint(self, l: Language) -> &'static str {
+        match self {
+            CurtainTool::Line => l.text(
+                "Rasterlijn: klik op een vliesgevel (bij de voet of de kop: staand, bij een eind: liggend) · sleep een lijn om hem te verplaatsen · Shift + klik: lijn weghalen · Esc: stoppen",
+                "Grid line: click a curtain wall (near its foot or head: upright, near an end: level) · drag a line to move it · Shift + click: take a line away · Esc: stop",
+            ),
+            CurtainTool::Panel => l.text("Paneel: klik een vak · glas, dicht, deur, open · Esc: stoppen", "Panel: click a bay · glass, closed, door, open · Esc: stop"),
+        }
+    }
+}
+}
+
+pub mod snaps {
+use openaec_ui::Language;
+
+/// A kind of snap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Snap {
+    /// Ends of walls, beams and columns, corners of slabs, where an object stands.
+    End,
+    /// The middle of a wall's or member's line and of a slab's edge.
+    Middle,
+    /// The ends of the grid lines and where they cross.
+    Grid,
+    /// The nearest point on a wall's or member's line, a slab's edge or a grid line.
+    Line,
+    /// Straight on from the last point clicked, along the axes.
+    Ortho,
+    Polar,
+    /// Whole centimetres.
+    Round,
+    /// Square only: whatever is drawn runs along x or along y from the last point, whichever is
+    /// nearer, wherever the click is. Off: any angle.
+    Square,
+}
+
+impl Snap {
+    pub const ALL: [Snap; 8] = [Snap::End, Snap::Middle, Snap::Grid, Snap::Line, Snap::Ortho, Snap::Polar, Snap::Round, Snap::Square];
+
+    /// Its name on its switch.
+    pub fn label(self, l: Language) -> &'static str {
+        match self {
+            Snap::End => l.text("Eindpunt", "Endpoint"),
+            Snap::Middle => l.text("Midden", "Midpoint"),
+            Snap::Grid => l.text("Stramien", "Grid"),
+            Snap::Line => l.text("Op lijn", "On line"),
+            Snap::Ortho => l.text("Ortho", "Ortho"),
+            Snap::Polar => l.text("Polair", "Polar"),
+            Snap::Round => l.text("Hele cm", "Whole cm"),
+            Snap::Square => l.text("Alleen haaks", "Square only"),
+        }
+    }
+
+    /// What it does, for its tooltip.
+    pub fn tip(self, l: Language) -> &'static str {
+        match self {
+            Snap::End => l.text("Snap op eindpunten en hoeken van elementen", "Snap to the ends and corners of elements"),
+            Snap::Middle => l.text("Snap op het midden van wanden, balken en vloerranden", "Snap to the middle of walls, beams and slab edges"),
+            Snap::Grid => l.text("Snap op stramienlijnen: hun einden en kruisingen", "Snap to grid lines: their ends and crossings"),
+            Snap::Line => l.text("Snap op het dichtstbijzijnde punt van een lijn", "Snap to the nearest point on a line"),
+            Snap::Ortho => l.text("Trek recht door vanaf het vorige punt", "Go straight on from the last point"),
+            Snap::Polar => l.text("Volg een richting om de 45 graden", "Track directions at 45 degree intervals"),
+            Snap::Round => l.text("Rond af op hele centimeters", "Round to whole centimetres"),
+            Snap::Square => l.text("Teken alleen horizontaal en verticaal vanaf het vorige punt; uit: elke hoek", "Draw only level and upright from the last point; off: any angle"),
+        }
+    }
+}
+
+/// Which snaps are on. All of them, until switched off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Snaps {
+    pub end: bool,
+    pub middle: bool,
+    pub grid: bool,
+    pub line: bool,
+    pub ortho: bool,
+    pub polar: bool,
+    pub round: bool,
+    /// Square only (see [`Snap::Square`]); off until it is asked for.
+    pub square: bool,
+}
+
+impl Default for Snaps {
+    fn default() -> Self {
+        Self { end: true, middle: true, grid: true, line: true, ortho: true, round: true, square: false, polar: false }
+    }
+}
+
+impl Snaps {
+    fn slot(&mut self, snap: Snap) -> &mut bool {
+        match snap {
+            Snap::End => &mut self.end,
+            Snap::Middle => &mut self.middle,
+            Snap::Grid => &mut self.grid,
+            Snap::Line => &mut self.line,
+            Snap::Ortho => &mut self.ortho,
+            Snap::Polar => &mut self.polar,
+            Snap::Round => &mut self.round,
+            Snap::Square => &mut self.square,
+        }
+    }
+
+    pub fn is(mut self, snap: Snap) -> bool {
+        *self.slot(snap)
+    }
+
+    pub fn toggle(&mut self, snap: Snap) {
+        let slot = self.slot(snap);
+        *slot = !*slot;
+    }
+}
+
+/// `p` brought square to `from`: onto the line along x or along y through `from`, whichever it
+/// lies nearer.
+pub fn squared(from: glam::DVec2, p: glam::DVec2) -> glam::DVec2 {
+    let d = p - from;
+    if d.x.abs() >= d.y.abs() {
+        glam::DVec2::new(p.x, from.y)
+    } else {
+        glam::DVec2::new(from.x, p.y)
+    }
+}
+}
+
+pub mod placement {
+use crate::app::kinds::modeller::base::ModelTool;
+use bim_core::ElementId;
+use openaec_ui::Language;
+use std::collections::HashMap;
+
+/// What the strip sends.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PlaceMessage {
+    /// The type picked (`None`: generic).
+    Kind(Option<String>),
+    /// The material picked for a wall, a floor or a roof (`None`: of no material): its type is
+    /// the one of that material alone, as thick as the strip says.
+    Material(Option<String>),
+    Field(PlaceField, String),
+    /// Enter: the fields show the values in use.
+    Done,
+    Location(LocationLine),
+    /// A column's or beam's strength class (`None`: not given).
+    Grade(Option<String>),
+    /// What the Slab tool makes; its type goes, as types are per role.
+    Role(bim_core::SlabRole),
+    /// The service a run is drawn in (`None`: not given).
+    Service(Option<bim_core::Service>),
+    /// What the Appliance tool places; its fields take that one's usual size.
+    Appliance(bim_core::PointRole),
+    /// The Door tool hangs its doors the other way, or as usual.
+    Mirrored(bool),
+    /// The Stair tool gives its stairs a railing, or none.
+    Railing(bool),
+    Chain(bool),
+    /// The Wall tool draws a rectangle, or single walls.
+    Rectangle(bool),
+}
+
+/// The settings of every tool, the chain, and a value being typed.
+#[derive(Debug, Clone)]
+pub struct Placement {
+    settings: HashMap<ModelTool, Settings>,
+    pub chain: bool,
+    /// The Wall tool draws a rectangle of four walls with two clicks.
+    pub rectangle: bool,
+    pub typing: Option<(PlaceField, String)>,
+    /// The wall placed last while chaining: the next one on a face meets it where their axes cross.
+    pub last_wall: Option<ElementId>,
+    /// What the Frame button starts: the Door or the Window tool, whichever was used last.
+    pub frame: ModelTool,
+}
+
+impl Default for Placement {
+    fn default() -> Self {
+        Self { settings: HashMap::new(), chain: true, rectangle: false, typing: None, last_wall: None, frame: ModelTool::Window }
+    }
+}
+
+impl Placement {
+    /// What `tool`'s next element gets.
+    pub fn of(&self, tool: ModelTool) -> Settings {
+        self.settings.get(&tool).cloned().unwrap_or_else(|| Settings::default_for(tool))
+    }
+
+    /// Puts `settings` in the place of `tool`'s.
+    pub fn set_tool(&mut self, tool: ModelTool, settings: Settings) {
+        self.set(tool, settings);
+    }
+
+    pub fn set(&mut self, tool: ModelTool, settings: Settings) {
+        self.settings.insert(tool, settings);
+    }
+
+    /// A run of a service was placed and its end lies `rise` above its start (a rise typed, or a
+    /// pipe's fall): the next one starts at the height it ended at. One that went straight up or down (`vertical`) was a riser, so the next runs level.
+    pub fn risen(&mut self, tool: ModelTool, vertical: bool, rise: f64) {
+        let mut s = self.of(tool);
+        if tool.service().is_none() || rise == 0.0 {
+            return;
+        }
+        s.height = Some(s.height.unwrap_or(crate::app::kinds::modeller::base::SERVICE_HEIGHT) + rise);
+        if vertical {
+            s.offset = 0.0;
+        }
+        self.typing = None;
+        self.set(tool, s);
+    }
+}
+
+/// A value of the strip typed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PlaceField {
+    Width,
+    Depth,
+    Height,
+    Offset,
+    Sill,
+}
+
+/// Where a wall or a beam stands on the line drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LocationLine {
+    /// Its axis on the line.
+    #[default]
+    Centre,
+    /// Its exterior face (on its right) on the line; a beam's right side.
+    Exterior,
+    /// Its interior face (on its left) on the line; a beam's left side.
+    Interior,
+}
+
+impl LocationLine {
+    pub const ALL: [LocationLine; 3] = [LocationLine::Centre, LocationLine::Exterior, LocationLine::Interior];
+
+    /// Its name for `tool`: a wall has an exterior and an interior face, a beam a left and a
+    /// right side.
+    pub fn label(self, tool: ModelTool, l: Language) -> &'static str {
+        match (self, tool == ModelTool::Beam) {
+            (LocationLine::Centre, _) => l.text("Hartlijn", "Centre line"),
+            (LocationLine::Exterior, false) => l.text("Buitenzijde", "Exterior face"),
+            (LocationLine::Interior, false) => l.text("Binnenzijde", "Interior face"),
+            (LocationLine::Exterior, true) => l.text("Rechterzijde", "Right side"),
+            (LocationLine::Interior, true) => l.text("Linkerzijde", "Left side"),
+        }
+    }
+
+    /// How far the axis lies to the left of the line drawn, for a wall or a beam `thickness`
+    /// thick.
+    pub fn shift(self, thickness: f64) -> f64 {
+        match self {
+            LocationLine::Centre => 0.0,
+            LocationLine::Exterior => thickness / 2.0,
+            LocationLine::Interior => -thickness / 2.0,
+        }
+    }
+}
+
+/// A kind of appliance in the strip, named in the interface language.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Appliance(pub bim_core::PointRole, pub &'static str);
+
+impl std::fmt::Display for Appliance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1)
+    }
+}
+
+/// What a tool's next element gets.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// Its type by id: a build-up (wall, slab), a steel profile's designation (column, beam) or a
+    /// system type (curtain wall); `None`: sized by the values below.
+    pub kind: Option<String>,
+    /// A wall's or slab's thickness; a column's, beam's, object's, door's or window's width.
+    pub width: f64,
+    /// A column's or object's depth, a beam's profile height.
+    pub depth: f64,
+    /// A wall's, column's, curtain wall's, object's, door's or window's height; a beam's top above
+    /// its level. `None`: up to the next level.
+    pub height: Option<f64>,
+    /// How far above its level a wall, column, curtain wall or object stands and a slab's top
+    /// lies.
+    pub offset: f64,
+    /// A window's sill.
+    pub sill: f64,
+    pub location: LocationLine,
+    /// A column's or beam's strength class (see [`GRADES`]); `None`: not given.
+    pub grade: Option<String>,
+    /// What the Slab tool makes: a floor, a roof or a ceiling.
+    pub role: bim_core::SlabRole,
+    /// The service a duct, pipe or cable tray is drawn in, or an appliance is of; `None`: not given.
+    pub service: Option<bim_core::Service>,
+    /// What the Appliance tool places.
+    pub appliance: bim_core::PointRole,
+    /// The Stair tool gives its stairs a railing.
+    pub railing: bool,
+    /// The Door tool hangs its doors the other way: hinged at the end of their width.
+    pub mirrored: bool,
+}
+
+impl Settings {
+    /// These settings for appliance `role`: its usual size and height above the level.
+    pub fn of_appliance(self, role: bim_core::PointRole) -> Self {
+        let (size, above) = role.usual();
+        Settings { width: size.x, depth: size.y, height: Some(size.z), offset: above, appliance: role, ..self }
+    }
+
+    /// What a tool places when nothing was typed.
+    pub fn default_for(tool: ModelTool) -> Self {
+        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, railing: true, mirrored: false };
+        use crate::app::kinds::modeller::element_props::DOOR;
+use crate::app::kinds::modeller::element_props::WINDOW;
+        use crate::app::kinds::modeller::base::BEAM;
+use crate::app::kinds::modeller::base::CABLE_TRAY;
+use crate::app::kinds::modeller::base::COLUMN;
+use crate::app::kinds::modeller::base::DUCT;
+use crate::app::kinds::modeller::base::OBJECT;
+use crate::app::kinds::modeller::base::PIPE;
+use crate::app::kinds::modeller::base::ROUND_DUCT;
+use crate::app::kinds::modeller::base::SERVICE_HEIGHT;
+use crate::app::kinds::modeller::base::SLAB_THICKNESS;
+use crate::app::kinds::modeller::base::WALL_THICKNESS;
+        match tool {
+            ModelTool::Wall => plain(WALL_THICKNESS, 0.0, None),
+            ModelTool::Slab => plain(SLAB_THICKNESS, 0.0, None),
+            // a stair 1 m wide with treads of 250 mm, up to the next level, its steps counted
+            ModelTool::Stair => plain(1.0, 0.25, None),
+            ModelTool::Column => plain(COLUMN, COLUMN, None),
+            ModelTool::Beam => plain(BEAM.0, BEAM.1, None),
+            ModelTool::System => plain(0.0, 0.0, None),
+            ModelTool::Point => plain(OBJECT.x, OBJECT.y, Some(OBJECT.z)),
+            ModelTool::Duct => plain(DUCT.0, DUCT.1, Some(SERVICE_HEIGHT)),
+            ModelTool::RoundDuct => plain(ROUND_DUCT, ROUND_DUCT, Some(SERVICE_HEIGHT)),
+            ModelTool::Pipe => plain(PIPE, PIPE, Some(SERVICE_HEIGHT)),
+            ModelTool::CableTray => plain(CABLE_TRAY.0, CABLE_TRAY.1, Some(SERVICE_HEIGHT)),
+            ModelTool::Appliance => Settings::default_for(ModelTool::Point).of_appliance(bim_core::PointRole::Radiator),
+            ModelTool::Door => plain(DOOR.0, 0.0, Some(DOOR.1)),
+            ModelTool::Window => Settings { sill: WINDOW.2, ..plain(WINDOW.0, 0.0, Some(WINDOW.1)) },
+        }
+    }
+}
+}
+
+pub mod tops {
+
+/// What the properties' rows of a top send.
+#[derive(Debug, Clone)]
+pub enum TopMessage {
+    /// The level the top reaches (its path), or none: a height of its own.
+    Level(Option<String>),
+    /// The offset above that level, as typed.
+    Offset(String),
+    OffsetDone,
+}
+}
+
+pub mod explorer {
+use bim_core::ElementId;
+use std::sync::Arc;
+
+/// What a row of the explorer sends.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExplorerMessage {
+    /// Open or close the branch of this key.
+    Toggle(String),
+    /// Select these elements in place of the selection.
+    Select(Vec<ElementId>),
+    /// Open the floor plan of the level at this path.
+    Level(Arc<str>),
+    /// Pick this grid line of the modelled project.
+    Grid(usize),
+    /// Open this view (a plan, a section, a 3D view).
+    View(Arc<str>),
+    /// Open this sheet.
+    Sheet(Arc<str>),
+}
+}
+
+pub mod browser {
+use std::sync::Arc;
+
+/// What a row of the project browser sends.
+#[derive(Debug, Clone)]
+pub enum BrowserMessage {
+    /// A level (its path): open its floor plan, making one when it has none.
+    Level(Arc<str>),
+    /// A grid line of the modelled project (its index): pick it.
+    Grid(usize),
+    /// A kind of building component (its IFC class): select every modelled element of it.
+    Class(&'static str),
+    /// A space the walls close in (its place in the list): select it.
+    Space(usize),
+}
+}
+
+pub mod levels {
+use crate::document::LevelError;
+use std::sync::Arc;
+
+/// What the form of a level sends.
+#[derive(Debug, Clone)]
+pub enum LevelEditMessage {
+    /// Open the form of the level at this path.
+    Open(Arc<str>),
+    Name(String),
+    Elevation(String),
+    Apply,
+    Cancel,
+}
+
+/// The form of a level being edited, as typed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LevelEdit {
+    /// The level's path.
+    pub level: String,
+    pub name: String,
+    pub elevation: String,
+    /// Why the last Apply was refused.
+    pub error: Option<LevelEditError>,
+}
+
+/// Why a level could not be changed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LevelEditError {
+    Level(LevelError),
+    /// An element of the level cannot be made at the new elevation.
+    Element(bim_core::Refusal),
+}
+}
+
+pub mod rebar {
+use openaec_ui::Language;
+
+/// A reinforcement tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RebarTool {
+    /// The usual reinforcement of what is clicked.
+    Usual,
+    /// Stirrups over a stretch of a member.
+    Stirrups,
+    /// More bars over a stretch of a member, or straight bars along a line in a slab.
+    Bars,
+    /// Hairpins along a line in a slab.
+    Hairpins,
+}
+
+impl RebarTool {
+    pub fn label(self, l: Language) -> &'static str {
+        match self {
+            RebarTool::Usual => l.text("Wapening", "Reinforcement"),
+            RebarTool::Stirrups => l.text("Beugels", "Stirrups"),
+            RebarTool::Bars => l.text("Bijleg", "Extra bars"),
+            RebarTool::Hairpins => l.text("Haarspelden", "Hairpins"),
+        }
+    }
+
+    /// What to click next; `started`: the first click is made.
+    pub fn hint(self, l: Language, started: bool) -> &'static str {
+        match (self, started) {
+            (RebarTool::Usual, _) => l.text("Klik een balk, kolom, vloer of wand · Esc: stoppen", "Click a beam, a column, a slab or a wall · Esc: stop"),
+            (_, true) => l.text("Klik het einde · Esc: opnieuw", "Click the end · Esc: start again"),
+            (RebarTool::Stirrups, false) => l.text("Klik op een balk of kolom waar het traject begint · Esc: stoppen", "Click a beam or a column where the stretch starts · Esc: stop"),
+            (RebarTool::Bars, false) => l.text("Klik op een balk, kolom of vloer waar de bijleg begint · Esc: stoppen", "Click a beam, a column or a slab where the extra bars start · Esc: stop"),
+            (RebarTool::Hairpins, false) => l.text("Klik op een vloer waar de lijn begint · Esc: stoppen", "Click a slab where the line starts · Esc: stop"),
+        }
+    }
+}
+}
+
+pub mod keys {
+
+/// A command of the Modeller a key gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ModelKey {
+    Select,
+    Wall,
+    Slab,
+    Column,
+    Beam,
+    System,
+    Object,
+    Door,
+    Window,
+    Grid,
+    Section,
+    Dimension,
+    /// A text on the drawing shown.
+    Text,
+    /// Lines, a rectangle or a circle drawn on the view shown.
+    DrawLine,
+    DrawPolyline,
+    DrawRectangle,
+    DrawCircle,
+    DrawArc,
+    DrawEllipse,
+    /// Another element like the one selected: its tool, with its type and sizes.
+    CreateSimilar,
+    /// G: grabs the picked points in edit mode, else moves the selection.
+    Grab,
+    Move,
+    Copy,
+    Rotate,
+    Mirror,
+    Align,
+    Delete,
+    LevelUp,
+    LevelDown,
+    /// ZA: the whole model in view (Zoom All).
+    ZoomAll,
+}
+}
+
+pub mod spaces {
+use glam::DVec2;
+
+/// A wall as the spaces see it: its axis in plan and half its thickness.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bound {
+    pub a: DVec2,
+    pub b: DVec2,
+    pub half: f64,
+}
+
+/// A name given to a space: it stands at a point, and the space around that point on its level
+/// carries it, however its walls move.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Room {
+    pub level: Option<String>,
+    pub at: [f64; 2],
+    pub name: String,
+}
+}
+
+pub mod grab {
+use crate::app::kinds::modeller::edit::Axis;
+use bim_core::ElementId;
+use glam::DVec3;
+use std::sync::Arc;
+
+/// A grab under way.
+#[derive(Debug, Clone)]
+pub struct ObjectGrab {
+    pub elements: Vec<ElementId>,
+    /// The model as it was when the grab began: every move is made from it.
+    pub before: Arc<bim_core::Model>,
+    /// Where the cursor was when it first came over the view (scene coordinates).
+    pub origin: Option<DVec3>,
+    /// How far the elements have gone.
+    pub delta: DVec3,
+    pub axis: Option<Axis>,
+    /// The distance being typed.
+    pub typed: String,
+}
+}
+
+pub mod cursor3d {
+use glam::DVec3;
+
+/// The 3D cursor: where it is (scene coordinates), whether the user placed it (at home it is no
+/// snap point), and whether it moved since a tool last used it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Cursor3d {
+    pub at: DVec3,
+    pub placed: bool,
+    pub fresh: bool,
+}
+}
+
+pub mod slab_handles {
+use bim_core::ElementId;
+use glam::DVec3;
+
+/// A drag of a floor's grip under way.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlabDrag {
+    pub element: ElementId,
+    pub handle: SlabHandle,
+    /// Where the grip was when taken (scene coordinates).
+    pub origin: DVec3,
+    /// The way it goes, of length 1.
+    pub axis: DVec3,
+    /// How far it has gone along `axis` (metres).
+    pub along: f64,
+}
+
+/// What a grip of a floor moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlabHandle {
+    /// The edge from corner `i` of the outline to the next.
+    Edge(usize),
+    Top,
+    Under,
+}
+}
+
+pub mod sketch {
+use bim_core::ElementId;
+use glam::{DVec2, DVec3};
+use openaec_ui::Language;
+
+/// The sketch of a floor's outline, open.
+#[derive(Debug, Clone)]
+pub struct Sketch {
+    /// The floor whose outline it is; none for a new floor, made when the sketch is finished.
+    pub element: Option<ElementId>,
+    /// A new floor's name and level, as the Slab tool gives them.
+    pub new: Option<(&'static str, Option<String>)>,
+    /// The sketch is a stair's: what is drawn becomes a stair, not a floor.
+    pub stair: bool,
+    /// A stair's line: where it climbs along, from its foot.
+    pub path: Vec<DVec2>,
+    /// The lines of a roof's outline with an angle of their own (degrees; 0: no slope, a gable),
+    /// each by its two ends.
+    pub slopes: Vec<(DVec2, DVec2, f64)>,
+    /// The height the sketch lies at: the floor's top (scene coordinates).
+    pub top: f64,
+    pub segments: Vec<Segment>,
+    pub tool: SketchTool,
+    /// The point clicked first, of a line, a rectangle or an arc under way.
+    pub first: Option<DVec2>,
+    /// The end of an arc under way, clicked second.
+    pub second: Option<DVec2>,
+    /// Where the next click would land, while the cursor is over the viewport.
+    pub cursor: Option<DVec2>,
+    /// The line picked.
+    pub picked: Option<usize>,
+    /// The point being dragged, where it is now.
+    pub held: Option<DVec2>,
+    /// Why Tab could not finish it.
+    pub error: Option<SketchError>,
+    /// The sketch of a wall: where its face stands. None for a floor's, which lies at `top`.
+    pub face: Option<Face>,
+}
+
+impl Sketch {
+    /// Where point `p` of the sketch is in the scene.
+    pub fn lift(&self, p: DVec2) -> DVec3 {
+        match self.face {
+            Some(f) => f.origin + f.along * p.x + DVec3::Z * p.y,
+            None => p.extend(self.top),
+        }
+    }
+}
+
+/// A line of the sketch, in plan: from `a` to `b`, straight or an arc with `bulge` (the tangent
+/// of a quarter of its angle, above zero where it bows to the right of its way).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Segment {
+    pub a: DVec2,
+    pub b: DVec2,
+    pub bulge: f64,
+}
+
+/// What a click in the sketch does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SketchTool {
+    /// Picks a line; a drag moves a point.
+    #[default]
+    Pick,
+    Copy,
+    Line,
+    Rectangle,
+    Circle,
+    Arc,
+    /// Takes over the line under the click: a wall's side, a floor's edge, a grid line.
+    Trace,
+    Trim,
+    /// The line a stair climbs along, from its foot: each click a point of it.
+    Path,
+}
+
+/// Why the lines of a sketch make no outline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SketchError {
+    /// No lines.
+    Empty,
+    /// A line ends where no other begins.
+    Gap,
+    /// More than two lines meet in a point.
+    Branch,
+    /// A stair's sketch without the line it climbs along.
+    NoPath,
+    /// A loop inside a wall's outline is not a rectangle with level and plumb sides.
+    OpeningNotSquare,
+    /// A loop inside a system floor's outline is not a rectangle along its laying direction.
+    OpeningNotAlong,
+}
+
+impl SketchError {
+    pub fn reason(self, l: Language) -> &'static str {
+        match self {
+            Self::Empty => l.text("De schets heeft geen lijnen", "The sketch has no lines"),
+            Self::Gap => l.text("De omtrek is niet gesloten", "The outline is not closed"),
+            Self::Branch => l.text("In een punt komen meer dan twee lijnen samen", "More than two lines meet in a point"),
+            Self::NoPath => l.text("Teken de looplijn (P) van de voet naar de kop van de trap", "Draw the line it climbs along (P), from the foot of the stair to its head"),
+            Self::OpeningNotAlong => l.text("Een opening in een systeemvloer is een rechthoek langs de legrichting", "An opening in a system floor is a rectangle along its laying direction"),
+            Self::OpeningNotSquare => l.text("Een opening in een wand is een rechthoek, waterpas en te lood", "An opening in a wall is a rectangle, level and plumb"),
+        }
+    }
+}
+
+/// The face of a standing wall a sketch is drawn in: a point of the sketch is so far `along` it
+/// from `origin` and so far up.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Face {
+    pub origin: DVec3,
+    pub along: DVec3,
+}
+}
+
+pub mod openings {
+use bim_core::element::Opening;
+use bim_core::ElementId;
+use glam::{DVec2, DVec3, Vec3};
+
+/// Where a door or window would go: the wall, the opening, the point of the wall under the cursor,
+/// and the wall's frame to draw it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Aim {
+    pub wall: ElementId,
+    pub opening: Opening,
+    /// Where the cursor's ray meets the wall (scene coordinates).
+    pub hit: DVec3,
+    /// The wall's axis start, unit direction and square to it (in plan), its base and thickness.
+    pub start: DVec2,
+    pub along: DVec2,
+    pub across: DVec2,
+    pub base: f64,
+    pub thickness: f64,
+}
+
+impl Aim {
+    /// The opening as a box a little thicker than the wall: six faces of one ring each.
+    pub fn faces(&self) -> Vec<Vec<Vec<Vec3>>> {
+        let o = &self.opening;
+        let half = self.thickness / 2.0 + 0.01;
+        let corner = |s: f64, c: f64, z: f64| (self.start + self.along * s + self.across * c).extend(self.base + z).as_vec3();
+        let (s0, s1, z0, z1) = (o.along, o.along + o.width, o.sill, o.sill + o.height);
+        let box_corners = |i: usize| corner(if i & 1 == 0 { s0 } else { s1 }, if i & 2 == 0 { -half } else { half }, if i & 4 == 0 { z0 } else { z1 });
+        // the corners of each face, by the bits of along (1), across (2) and up (4)
+        [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
+            .iter()
+            .map(|f| vec![f.iter().map(|&i| box_corners(i)).collect()])
+            .collect()
+    }
+}
+}
+
+pub mod placing {
+use glam::Vec3;
+
+pub type Faces = Vec<Vec<Vec<Vec3>>>;
+}
+
+pub mod type_follow {
+use bim_core::{ElementId, Refusal};
+use bim_library::{LinearRole, ProfileShape};
+
+/// A type of the project's library that elements are made of, by its id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypeRef<'a> {
+    BuildUp(&'a str),
+    System(&'a str),
+    Linear(&'a str),
+}
+
+/// How the elements of a model stand to a type: those made of it, and those of them that are
+/// not as the type is now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Use {
+    pub elements: Vec<ElementId>,
+    pub stale: Vec<ElementId>,
+}
+
+/// What following a type did to its elements: those made again, and those the kernel refused,
+/// each with why.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Followed {
+    pub changed: Vec<ElementId>,
+    pub refused: Vec<(ElementId, Refusal)>,
+}
+
+/// What ties a linear element to its type: the type's English name, which the element keeps as
+/// its profile's designation; with the type's profile as it was when the tie was read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinearLink {
+    pub id: String,
+    pub role: LinearRole,
+    pub name: String,
+    pub profile: ProfileShape,
+}
+}

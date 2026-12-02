@@ -1,0 +1,363 @@
+#![allow(unused_imports, dead_code)]
+use suite_app::app::drawings::marks::*;
+use crate::app::*;
+use crate::app::ext::*;
+use crate::app::{App, Message};
+use crate::document::{Align, Dimension, DimensionStyle, DimensionUnit, Note, Tick};
+use crate::drawing::Cut;
+use crate::measure::hover::Screen;
+use crate::theme::Palette;
+use glam::{Vec2, Vec3};
+use iced::widget::canvas::{self, Frame, Path, Stroke};
+use iced::widget::{button, container, text, text_input, Row};
+use iced::{alignment, keyboard, mouse, Center, Color, Element, Point, Rectangle, Size};
+use openaec_ui::Language;
+use std::sync::Arc;
+
+pub mod tests {
+    use super::*;
+    use crate::model::{Layer, Model};
+    use std::path::PathBuf;
+
+    /// A room of 8 x 5 m with walls 3 m high, levels at 0 and 3, its floor plan shown in its tab
+    /// in a viewport of 800 x 600, the camera where it went.
+    fn plan_shown() -> (App, Arc<str>) {
+        plan_shown_with(Vec::new())
+    }
+
+    /// The same, the model with these grids.
+    fn plan_shown_with(grids: Vec<crate::model::GridLine>) -> (App, Arc<str>) {
+        let positions = vec![0.,0.,0., 8.,0.,0., 8.,5.,0., 0.,5.,0., 0.,0.,3., 8.,0.,3., 8.,5.,3., 0.,5.,3.];
+        let indices = vec![0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7];
+        let layer = Layer { name: "Walls".into(), positions, indices, ..Layer::default() };
+        let mut model = Model::new(PathBuf::from("room.rvt"), "Revit", vec![layer]);
+        model.project.levels = vec![("00".into(), 0.0), ("01".into(), 3.0)];
+        model.project.grids = grids;
+        let mut app = App::default();
+        app.viewport_size = (800.0, 600.0);
+        app.set_model(Arc::new(model));
+        let level = Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        if let Some((_, to, _)) = app.anim.take() {
+            app.camera = to;
+        }
+        let plan = Arc::<str>::from(app.document.plans()[0].path.as_str());
+        (app, plan)
+    }
+
+    fn bounds() -> Rectangle {
+        Rectangle::new(Point::ORIGIN, Size::new(800.0, 600.0))
+    }
+
+    fn layer(app: &App) -> ViewMarks {
+        app.marks_layer(app.theme.palette(), Language::English).expect("the plan's tab shows")
+    }
+
+    /// Where a point of the plan's drawing is on screen.
+    fn on_screen(app: &App, q: [f64; 2]) -> Point {
+        let marks = layer(app);
+        marks.px(&marks.screen(bounds()), q).expect("in front of the camera")
+    }
+
+    fn press(marks: &ViewMarks, state: &mut MarksState, at: Point) -> Option<canvas::Action<Message>> {
+        let event = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        canvas::Program::update(marks, state, &event, bounds(), mouse::Cursor::Available(at))
+    }
+
+    fn message(action: Option<canvas::Action<Message>>) -> Option<Message> {
+        action.and_then(|a| a.into_inner().0)
+    }
+
+    #[test]
+    fn standard_dimensions_give_a_view_its_overall_size_and_its_grids() {
+        let (mut app, plan) = plan_shown();
+        let lengths = |app: &App, view: &str| -> Vec<f64> {
+            app.document.view_marks(view).unwrap().0.iter().flat_map(|d| d.intervals())
+                .map(|(_, [a,b])| ((b[0]-a[0]).hypot(b[1]-a[1]) * 1000.).round()).collect()
+        };
+        let _ = app.update(Message::StandardDimensions(plan.clone()));
+        assert_eq!(lengths(&app, &plan), [8000.0, 5000.0]);
+        // below the room and left of it
+        let d = app.document.plan(&plan).unwrap().dimensions.clone();
+        assert_eq!((d[0].from, d[0].to), ([8.0, 0.0], [0.0, 0.0]), "right to left: its line under the room");
+        assert_eq!((d[1].from, d[1].to), ([0.0, 0.0], [0.0, 5.0]), "upwards: its line left of the room");
+        let _ = app.update(Message::StandardDimensions(plan.clone()));
+        assert_eq!(lengths(&app, &plan).len(), 2, "nothing twice");
+        // with grids at x = 0, 3, 8 and y = 0, 5: a chain below, the overall 1 m further out
+        let grid = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0] };
+        let grids = vec![grid("1", [0.0, -1.0], [0.0, 6.0]), grid("2", [3.0, -1.0], [3.0, 6.0]), grid("3", [8.0, -1.0], [8.0, 6.0]), grid("A", [-1.0, 0.0], [9.0, 0.0]), grid("B", [-1.0, 5.0], [9.0, 5.0])];
+        let (mut app, plan2) = plan_shown_with(grids);
+        let _ = app.update(Message::StandardDimensions(plan2.clone()));
+        assert_eq!(lengths(&app, &plan2), [5000.0, 3000.0, 8000.0, 5000.0]);
+        let d = &app.document.plan(&plan2).unwrap().dimensions;
+        assert_eq!(d[1].from[1], -1.0, "the overall width 1 m below the chain");
+        assert_eq!(d[2].from[0], 0.0, "on the left only the overall: the grids are its ends");
+        // a section across the room: its width, and its height between the levels
+        let section = app.document.add_section("Section A", [-1.0, 2.5], [9.0, 2.5], 20.0).unwrap();
+        let _ = app.update(Message::StandardDimensions(Arc::from(section.as_str())));
+        let made = lengths(&app, &section);
+        assert!(made.contains(&3000.0), "{made:?}");
+        assert!(made.contains(&3000.0) && made.iter().any(|&l| l >= 8000.0), "{made:?}");
+    }
+
+    #[test]
+    fn a_drawing_tool_draws_lines_on_the_view_shown_and_a_picked_line_is_removed() {
+        let (mut app, plan) = plan_shown();
+        assert_eq!(DrawKind::Line.lines([0.0, 0.0], [2.0, 1.0]), vec![[[0.0, 0.0], [2.0, 1.0]]]);
+        assert_eq!(DrawKind::Rectangle.lines([0.0, 0.0], [2.0, 1.0]).len(), 4);
+        let circle = DrawKind::Circle.lines([1.0, 1.0], [3.0, 1.0]);
+        assert!(circle.len() == 48 && circle.iter().all(|l| ((l[0][0] - 1.0).hypot(l[0][1] - 1.0) - 2.0).abs() < 1e-9));
+        // the tool goes on and off by its own command, and takes the place of the others
+        let _ = app.update(Message::DimensionTool(true));
+        let _ = app.update(Message::DrawTool(Some(DrawKind::Rectangle)));
+        assert!(app.draw_tool == Some(DrawKind::Rectangle) && !app.dimension_tool);
+        assert_eq!(layer(&app).drawing, Some(DrawKind::Rectangle));
+        let _ = app.update(Message::AddLines(plan.clone(), DrawKind::Rectangle.lines([0.0, 0.0], [2.0, 1.0])));
+        // a line without length is left out
+        let _ = app.update(Message::AddLines(plan.clone(), vec![[[1.0, 1.0], [1.0, 1.0]]]));
+        assert_eq!(app.document.view_lines(&plan).len(), 4);
+        let _ = app.update(Message::DrawTool(Some(DrawKind::Rectangle)));
+        assert!(app.draw_tool.is_none());
+        // a line picked goes with Remove
+        let _ = app.update(Message::PickMark(Some(MarkPick::Line(1))));
+        let _ = app.update(Message::RemoveMark);
+        assert_eq!(app.document.view_lines(&plan).len(), 3);
+    }
+
+    #[test]
+    fn a_drawing_tool_snaps_to_the_points_of_what_is_drawn() {
+        let (mut app, plan) = plan_shown();
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, DrawKind::Line.shape_lines(&[[0.0, 0.0], [4.0, 0.0]])));
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, DrawKind::Line.shape_lines(&[[1.0, -1.0], [1.0, 2.0]])));
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Circle, DrawKind::Circle.shape_lines(&[[20.0, 23.0], [22.0, 23.0]])));
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, DrawKind::Line.shape_lines(&[[30.0, 10.0], [34.0, 10.0]])));
+        let marks = layer(&app);
+        let screen = marks.screen(bounds());
+        // a few pixels beside each point: the pointer is taken onto it, and told what it is
+        let snap = |q: [f64; 2], from: Option<[f64; 2]>| {
+            let at = on_screen(&app, q);
+            marks.object_snap(&screen, Point::new(at.x + 3.0, at.y - 2.0), from).map(|(p, kind)| ([(p[0] * 1e6).round() / 1e6, (p[1] * 1e6).round() / 1e6], kind))
+        };
+        assert_eq!(snap([4.0, 0.0], None), Some(([4.0, 0.0], Osnap::End)));
+        assert_eq!(snap([2.5, 0.0], None).map(|s| s.1), Some(Osnap::Nearest));
+        assert_eq!(snap([2.0, 0.0], None), Some(([2.0, 0.0], Osnap::Middle)));
+        assert_eq!(snap([1.0, 0.0], None), Some(([1.0, 0.0], Osnap::Crossing)));
+        assert_eq!(snap([20.0, 23.0], None), Some(([20.0, 23.0], Osnap::Centre)));
+        assert_eq!(snap([20.0, 25.0], None), Some(([20.0, 25.0], Osnap::Quadrant)));
+        // on the circle away from its quadrants: its centre, as hovering a circle gives it
+        let on = [20.0 + 2.0 * 0.6, 23.0 + 2.0 * 0.8];
+        assert_eq!(snap(on, None), Some(([20.0, 23.0], Osnap::Centre)));
+        // from a point above a line, near where the square line from it lands
+        assert_eq!(snap([32.7, 10.0], Some([32.7, 14.0])), Some(([32.7, 10.0], Osnap::Square)));
+        // away from everything: no object snap
+        assert_eq!(snap([40.0, 30.0], None), None);
+    }
+
+    #[test]
+    fn a_selection_box_takes_the_lines_drawn_and_delete_removes_them_together() {
+        use crate::viewport::Navigate;
+        let (mut app, plan) = plan_shown();
+        // three lines and a rectangle, away from the model
+        for y in [20.0, 21.0, 22.0] {
+            let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, DrawKind::Line.shape_lines(&[[20.0, y], [24.0, y]])));
+        }
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Rectangle, DrawKind::Rectangle.shape_lines(&[[26.0, 20.0], [28.0, 22.0]])));
+        assert_eq!(app.document.view_lines(&plan).len(), 3 + 4);
+        let size = bounds();
+        let boxed = |app: &mut App, a: [f64; 2], b: [f64; 2]| {
+            let (p, q) = (on_screen(app, a), on_screen(app, b));
+            let _ = app.update(Message::Navigate(Navigate::Box { x0: p.x, y0: p.y, x1: q.x, y1: q.y, width: size.width, height: size.height, done: true, add: false }));
+        };
+        // a box round the first two lines, whichever way it is on screen drawn to the right
+        let (p, q) = (on_screen(&app, [19.5, 19.5]), on_screen(&app, [24.5, 21.5]));
+        let (lo, hi) = (Point::new(p.x.min(q.x), p.y.min(q.y)), Point::new(p.x.max(q.x), p.y.max(q.y)));
+        let _ = app.update(Message::Navigate(Navigate::Box { x0: lo.x, y0: lo.y, x1: hi.x, y1: hi.y, width: size.width, height: size.height, done: true, add: false }));
+        assert_eq!(app.lines_picked(), [0, 1]);
+        // drawn to the left over a corner of the rectangle: all of it, by its first line
+        let _ = app.update(Message::Navigate(Navigate::Box { x0: hi.x, y0: hi.y, x1: lo.x, y1: lo.y, width: size.width, height: size.height, done: true, add: false }));
+        assert_eq!(app.lines_picked(), [0, 1]);
+        let _ = boxed;
+        let (p, q) = (on_screen(&app, [25.5, 19.5]), on_screen(&app, [26.5, 20.5]));
+        let (lo, hi) = (Point::new(p.x.min(q.x), p.y.min(q.y)), Point::new(p.x.max(q.x), p.y.max(q.y)));
+        let _ = app.update(Message::Navigate(Navigate::Box { x0: hi.x, y0: hi.y, x1: lo.x, y1: lo.y, width: size.width, height: size.height, done: true, add: true }));
+        assert_eq!(app.lines_picked(), [0, 1, 3]);
+        // Delete takes the two lines and the rectangle; the third line stays
+        let _ = app.update(Message::DeletePicked);
+        assert_eq!(app.document.view_lines(&plan), [[[20.0, 22.0], [24.0, 22.0]]]);
+        assert!(app.lines_picked().is_empty());
+        // Ctrl+Z gives them back, and again takes back the rectangle's drawing
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_lines(&plan).len(), 3 + 4);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.document.view_lines(&plan).len(), 3);
+        let _ = app.update(Message::Redo);
+        assert_eq!(app.document.view_lines(&plan).len(), 3 + 4);
+    }
+
+    #[test]
+    fn a_shape_drawn_is_one_thing_and_a_line_is_a_line() {
+        use crate::document::ShapeKind;
+        let (mut app, plan) = plan_shown();
+        // a line, a rectangle and a circle, as their tools send them
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, DrawKind::Line.shape_lines(&[[5.0, 5.0], [6.0, 5.0]])));
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Rectangle, DrawKind::Rectangle.shape_lines(&[[0.0, 0.0], [2.0, 1.0]])));
+        let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Circle, DrawKind::Circle.shape_lines(&[[4.0, 4.0], [5.0, 4.0]])));
+        assert_eq!(app.document.view_lines(&plan).len(), 1 + 4 + 48);
+        let shapes = app.document.view_shapes(&plan).to_vec();
+        assert_eq!(shapes.iter().map(|s| (s.kind, s.first, s.count)).collect::<Vec<_>>(), [(ShapeKind::Rectangle, 1, 4), (ShapeKind::Circle, 5, 48)]);
+        assert_eq!(app.document.shape_of(&plan, 0), (0..1, None), "the line alone");
+        assert_eq!(app.document.shape_of(&plan, 3), (1..5, Some(ShapeKind::Rectangle)));
+        // the layer picks all of a shape by any of its lines
+        assert_eq!(layer(&app).run_of(3), 1..5);
+        assert_eq!(layer(&app).run_of(0), 0..1);
+        // a side of the rectangle picked: Remove takes the rectangle, and the circle counts on
+        let _ = app.update(Message::PickMark(Some(MarkPick::Line(2))));
+        let _ = app.update(Message::RemoveMark);
+        assert_eq!(app.document.view_lines(&plan).len(), 1 + 48);
+        assert_eq!(app.document.view_shapes(&plan).iter().map(|s| (s.kind, s.first, s.count)).collect::<Vec<_>>(), [(ShapeKind::Circle, 1, 48)]);
+        // the line picked: only it goes
+        let _ = app.update(Message::PickMark(Some(MarkPick::Line(0))));
+        let _ = app.update(Message::RemoveMark);
+        assert_eq!(app.document.view_shapes(&plan).iter().map(|s| (s.kind, s.first, s.count)).collect::<Vec<_>>(), [(ShapeKind::Circle, 0, 48)]);
+        assert_eq!(app.document.view_lines(&plan).len(), 48);
+    }
+
+    #[test]
+    fn two_clicks_in_a_floor_plans_tab_dimension_it_between_snapped_corners() {
+        let (mut app, plan) = plan_shown();
+        let _ = app.update(Message::DimensionTool(true));
+        assert!(app.cuts.contains_key(&*plan), "cut to snap to");
+        let marks = layer(&app);
+        assert!(marks.measuring);
+        // the drawing is the plan at its cut, 1.2 m up
+        let frame = app.drawing_frame(&plan).unwrap();
+        assert_eq!(frame.world([2.0, 3.0]), Vec3::new(2.0, 3.0, 1.2));
+        let mut state = MarksState::default();
+        let off = iced::Vector::new(3.0, -2.0);
+        assert!(message(press(&marks, &mut state, on_screen(&app, [0.0, 0.0]) + off)).is_none());
+        assert_eq!(state.first, Some([0.0, 0.0]), "snapped to the corner");
+        let made = message(press(&marks, &mut state, on_screen(&app, [8.0, 0.0]) + off)).expect("a dimension");
+        assert!(matches!(&made, Message::AddDimension(v, [0.0, 0.0], [8.0, 0.0]) if *v == plan), "{made:?}");
+        let _ = app.update(made);
+        assert_eq!(app.document.plan(&plan).unwrap().dimensions.len(), 1);
+        // picked by a click on its line, and removed with Delete
+        let _ = app.update(Message::DimensionTool(false));
+        let marks = layer(&app);
+        let screen = marks.screen(bounds());
+        let (a, b) = marks.dimension_line(&screen, 0).expect("drawn");
+        let pick = message(press(&marks, &mut MarksState::default(), Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)));
+        assert!(matches!(pick, Some(Message::PickMark(Some(MarkPick::Dimension(0))))), "{pick:?}");
+        let _ = app.update(pick.unwrap());
+        let _ = app.update(Message::DeletePicked);
+        assert!(app.document.plan(&plan).unwrap().dimensions.is_empty());
+        assert_eq!(app.mark_pick, None);
+    }
+
+    #[test]
+    fn the_level_tool_marks_the_height_of_a_click_in_a_section_and_nothing_on_a_plan() {
+        let (mut app, plan) = plan_shown();
+        let _ = app.update(Message::LevelTool(true));
+        assert!(app.note_tool && app.level_tool);
+        assert!(!layer(&app).levelling, "a floor plan has no heights");
+        let section: Arc<str> = app.document.add_section("Section A", [0.0, 0.0], [8.0, 0.0], 6.0).unwrap().into();
+        let _ = app.update(Message::AddLevelMark(section.clone(), [1.0, 2.7]));
+        let _ = app.update(Message::AddLevelMark(plan.clone(), [1.0, 2.7]));
+        assert_eq!(app.document.view_notes(&section).unwrap().iter().map(|n| (n.text.as_str(), n.level)).collect::<Vec<_>>(), [("+2.700", true)]);
+        assert!(app.document.view_notes(&plan).unwrap().is_empty());
+        // the text tool takes over: texts again
+        let _ = app.update(Message::NoteTool(true));
+        assert!(app.note_tool && !app.level_tool);
+        let _ = app.update(Message::OpenPlan(plan));
+    }
+
+    #[test]
+    fn two_clicks_with_the_section_tool_draw_a_section_on_the_floor_plan() {
+        let (mut app, plan) = plan_shown();
+        let _ = app.update(Message::SectionTool(true));
+        assert!(app.cuts.contains_key(&*plan), "cut to snap to");
+        let marks = layer(&app);
+        assert!(marks.cutting);
+        let mut state = MarksState::default();
+        let off = iced::Vector::new(3.0, -2.0);
+        assert!(message(press(&marks, &mut state, on_screen(&app, [0.0, 0.0]) + off)).is_none());
+        let made = message(press(&marks, &mut state, on_screen(&app, [8.0, 0.0]) + off)).expect("a section");
+        assert!(matches!(&made, Message::NewSection([0.0, 0.0], [8.0, 0.0], _)), "{made:?}");
+        let _ = app.update(made);
+        assert_eq!(app.document.sections().len(), 1);
+        assert!(!app.section_tool, "one section a time");
+        // back on the floor plan, its tab draws the section's line with its letter
+        let _ = app.update(Message::OpenPlan(plan.clone()));
+        let marks = layer(&app);
+        assert_eq!(marks.sections.len(), 1);
+        assert_eq!((marks.sections[0].1, marks.sections[0].2), ([0.0, 0.0], [8.0, 0.0]));
+        assert!(marks.sections[0].0.ends_with('A'), "{:?}", marks.sections[0]);
+    }
+
+    #[test]
+    fn a_section_is_not_drawn_on_a_section() {
+        let (mut app, _) = plan_shown();
+        let _ = app.update(Message::NewSection([0.0, 0.0], [8.0, 0.0], "Section"));
+        // the new section shows in its tab: no section tool and no section marks there
+        let _ = app.update(Message::SectionTool(true));
+        let marks = layer(&app);
+        assert!(!marks.cutting && marks.sections.is_empty());
+    }
+
+    #[test]
+    fn a_text_is_placed_with_a_click_picked_dragged_and_reworded() {
+        let (mut app, plan) = plan_shown();
+        let _ = app.update(Message::NoteTool(true));
+        let _ = app.update(Message::NoteText("Kitchen".into()));
+        let marks = layer(&app);
+        let placed = message(press(&marks, &mut MarksState::default(), on_screen(&app, [2.0, 3.0]))).expect("a text");
+        let Message::AddNote(v, at, wording) = &placed else { panic!("{placed:?}") };
+        assert!(*v == plan && (at[0] - 2.0).abs() < 1e-3 && (at[1] - 3.0).abs() < 1e-3 && wording == "Kitchen", "{placed:?}");
+        let _ = app.update(placed);
+        assert_eq!(app.document.view_notes(&plan).unwrap()[0].text, "Kitchen");
+        // without a tool: a press on it picks it and a drag moves it
+        let _ = app.update(Message::NoteTool(false));
+        let marks = layer(&app);
+        let mut state = MarksState::default();
+        let on_it = on_screen(&app, [2.0, 3.0]) + iced::Vector::new(6.0, -5.0);
+        let pick = message(press(&marks, &mut state, on_it));
+        assert!(matches!(pick, Some(Message::PickMark(Some(MarkPick::Note(0))))), "{pick:?}");
+        let _ = app.update(pick.unwrap());
+        assert_eq!(app.note_text, "Kitchen", "its wording to edit");
+        let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position: Point::ORIGIN });
+        let to = on_screen(&app, [4.0, 1.0]) + iced::Vector::new(6.0, -5.0);
+        let drag = message(canvas::Program::update(&marks, &mut state, &moved, bounds(), mouse::Cursor::Available(to))).expect("a move");
+        let _ = app.update(drag);
+        let note = &app.document.view_notes(&plan).unwrap()[0];
+        assert!((note.at[0] - 4.0).abs() < 1e-3 && (note.at[1] - 1.0).abs() < 1e-3, "{note:?}");
+        let _ = app.update(Message::NoteText("Kitchen 12 m2".into()));
+        assert_eq!(app.document.view_notes(&plan).unwrap()[0].text, "Kitchen 12 m2");
+        // a press beside it lets go of it without taking the click from the model
+        let marks = layer(&app);
+        let beside = press(&marks, &mut MarksState::default(), on_screen(&app, [7.0, 4.5]));
+        let (beside, _, status) = beside.expect("lets go").into_inner();
+        assert!(matches!(beside, Some(Message::PickMark(None))));
+        assert_eq!(status, iced::event::Status::Ignored);
+        // and a sheet the plan is on shows it
+        let _ = app.update(Message::NewSheet("Sheet"));
+        let sheet = Arc::<str>::from(app.document.sheets()[0].path.as_str());
+        let _ = app.update(Message::PlaceOnSheet(sheet, plan.clone()));
+        assert_eq!(app.marks_layer(app.theme.palette(), Language::English).map(|m| m.notes.len()), None, "no tab over the sheet");
+    }
+
+    #[test]
+    fn a_plan_drawn_on_paper_marks_the_grid_lines_picked_and_locked() {
+        let g = |name: &str, a: [f32; 2], b: [f32; 2]| crate::model::GridLine { name: name.into(), a: [a[0], a[1], 0.0], b: [b[0], b[1], 0.0] };
+        let (mut app, _) = plan_shown_with(vec![g("A", [-1.0, 1.0], [9.0, 1.0]), g("B", [-1.0, 4.0], [9.0, 4.0])]);
+        assert!(app.drawing_on_paper);
+        // none to begin with
+        let marks = layer(&app);
+        assert!(marks.picked_grids.is_empty() && marks.locked_grids.is_empty());
+        // the second picked; a grid line of the modelled project locked
+        app.set_picked_grids(vec![1]);
+        let index = app.modeller.model.add_grid(glam::DVec2::new(2.0, -1.0), glam::DVec2::new(2.0, 6.0)).unwrap();
+        app.modeller.model.lock_grid(index, true).unwrap();
+        let marks = layer(&app);
+        assert_eq!(marks.picked_grids, ["B"]);
+        assert_eq!(marks.locked_grids, ["1"]);
+    }
+}

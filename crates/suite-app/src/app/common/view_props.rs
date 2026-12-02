@@ -1,0 +1,116 @@
+//! The View section of the right pane's Properties tab: the view whose layers the pane shows (the
+//! view in the viewport, or the view picked on a sheet), with its name, a floor plan's cut height
+//! and view depth and a section's depth typed in. A value is used as soon as it is valid: the
+//! view's drawing is cut again and its tab's section box follows. Until then the field keeps what
+//! was typed; Enter shows the value in use again.
+
+use crate::app::layers::LayersOf;
+use crate::app::{App, Message};
+use crate::document::parse_elevation;
+use crate::theme::Palette;
+use iced::widget::text::Wrapping;
+use iced::widget::{row, text, text_input};
+use iced::{Center, Element, Length};
+
+/// A property of a view typed in the right pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewField {
+    Name,
+    /// A floor plan's cut above its level.
+    Cut,
+    /// How far a floor plan looks below its level, a section or elevation beyond its line.
+    Depth,
+}
+
+impl App {
+    /// The view of the document whose properties the right pane shows: the view in the viewport
+    /// or the view picked on a sheet; `None` for the 3D view (and where the pane shows no view).
+    pub fn properties_view(&self) -> Option<String> {
+        match self.layers_of()? {
+            LayersOf::Viewport => self.active_plan.clone(),
+            LayersOf::Placed(path) => Some(path),
+        }
+    }
+
+    /// What a field of the View section shows: what is being typed in it, else the value in use.
+    pub fn view_field_text(&self, path: &str, field: ViewField) -> String {
+        if let Some((p, f, typed)) = &self.view_typing {
+            if p == path && *f == field {
+                return typed.clone();
+            }
+        }
+        match field {
+            ViewField::Name => self.document.view_name(path).unwrap_or_default().to_string(),
+            ViewField::Cut => self.document.plan(path).map_or(String::new(), |p| format!("{:.3}", p.cut)),
+            ViewField::Depth => {
+                let depth = self.document.plan(path).map(|p| p.depth).or_else(|| self.document.section(path).map(|s| s.depth));
+                depth.map_or(String::new(), |d| format!("{d:.3}"))
+            }
+        }
+    }
+
+    /// Takes what is typed in a field of the View section, and uses it when it is valid.
+    pub fn type_view_field(&mut self, field: ViewField, typed: String) {
+        let Some(path) = self.properties_view() else { return };
+        let drawn_again = match field {
+            ViewField::Name => {
+                self.document.set_view_name(&path, &typed);
+                false
+            }
+            ViewField::Cut => parse_elevation(&typed).is_some_and(|cut| {
+                self.document.plan(&path).is_some_and(|p| p.cut != cut) && self.document.set_cut(&path, cut)
+            }),
+            ViewField::Depth => parse_elevation(&typed).is_some_and(|depth| self.document.set_view_depth(&path, depth)),
+        };
+        if drawn_again {
+            self.view_changed(&path);
+        }
+        self.view_typing = Some((path, field, typed));
+    }
+
+    /// A view's heights or depth changed: its drawing is cut again where it was cut, its tab's
+    /// section box follows, and the sheet bar shows its cut height.
+    pub fn view_changed(&mut self, path: &str) {
+        self.cut_again(path);
+        self.fit_plan_section(path);
+        if let Some((plan, typed)) = &mut self.cut_edit {
+            if let Some(view) = self.document.plan(path).filter(|_| plan.as_str() == path) {
+                *typed = format!("{:.3}", view.cut);
+            }
+        }
+    }
+}
+
+/// One of a list to pick from: what it stands for, and how it is named.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    pub key: String,
+    pub label: String,
+}
+
+impl std::fmt::Display for Choice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
+/// A property to pick: its label, and the list it is picked from.
+pub fn pick_row<'a>(p: Palette, label: &str, pick: Element<'a, Message>) -> Element<'a, Message> {
+    row![text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), pick].spacing(8).align_y(Center).into()
+}
+
+/// A property to type in: its label, and a field that sends what is typed.
+pub fn field_row(p: Palette, label: &str, value: String, field: ViewField) -> Element<'static, Message> {
+    row![
+        text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
+        text_input("", &value)
+            .on_input(move |typed| Message::ViewField(field, typed))
+            .on_submit(Message::ViewFieldDone)
+            .size(12)
+            .padding([2, 6])
+            .width(Length::FillPortion(3)),
+    ]
+    .spacing(8)
+    .align_y(Center)
+    .into()
+}

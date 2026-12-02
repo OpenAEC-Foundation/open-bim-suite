@@ -1,0 +1,776 @@
+#![allow(unused_imports)]
+use suite_app::app::drawings::paper::*;
+use crate::app::*;
+use crate::app::ext::*;
+use crate::app::{App, Message, FONT_BOLD};
+use crate::document::{parse_elevation, Dimension, SectionKind, Sheet, A3_LANDSCAPE, PAPERS, SCALES};
+use crate::drawing::Cut;
+use crate::drawing2d::clip;
+use crate::sheet_layout::{self, Item};
+use crate::theme::Palette;
+use iced::alignment;
+use iced::keyboard;
+use iced::mouse;
+use iced::widget::canvas::{self, Frame, Path, Stroke};
+use iced::widget::{button, canvas as canvas_widget, container, row, text, Row};
+use iced::{Center, Color, Element, Fill, Point, Rectangle, Size};
+use openaec_ui::Language;
+use std::sync::Arc;
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::app::DocTab;
+    use iced::Vector;
+    use crate::model::{Layer, Model};
+    use std::path::PathBuf;
+
+    /// A room of 8 x 5 m with walls 3 m high, levels at 0 and 3.
+    fn room() -> Arc<Model> {
+        let positions = vec![0.,0.,0., 8.,0.,0., 8.,5.,0., 0.,5.,0., 0.,0.,3., 8.,0.,3., 8.,5.,3., 0.,5.,3.];
+        let indices = vec![0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7];
+        let layer = Layer { name: "Walls".into(), positions, indices, ..Layer::default() };
+        let mut model = Model::new(PathBuf::from("room.rvt"), "Revit", vec![layer]);
+        model.project.levels = vec![("00".into(), 0.0), ("01".into(), 3.0)];
+        Arc::new(model)
+    }
+
+    fn app_with_plan() -> (App, Arc<str>) {
+        let mut app = App::default();
+        app.set_model(room());
+        let level = Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        let plan = Arc::<str>::from(app.document.plans()[0].path.as_str());
+        (app, plan)
+    }
+
+    /// The app with a sheet holding the plan, and the sheet's canvas program.
+    fn sheet_with_plan(tool: bool) -> (App, Arc<str>, Arc<str>, PaperDrawing) {
+        let (mut app, plan) = app_with_plan();
+        let _ = app.update(Message::NewSheet("Sheet"));
+        let sheet = Arc::<str>::from(app.document.sheets()[0].path.as_str());
+        let _ = app.update(Message::PlaceOnSheet(sheet.clone(), plan.clone()));
+        app.dimension_tool = tool;
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        (app, sheet, plan, drawing)
+    }
+
+    #[test]
+    fn pile_legend_can_be_placed_on_two_sheets_from_the_sheet_panel() {
+        let (mut app, first, _, _) = sheet_with_plan(false);
+        let _ = app.update(Message::PlacePileLegend(first.clone(), "Pile legend"));
+        let legend = app.document.sheet(&first).unwrap().views[1].plan.clone();
+        assert_eq!(app.document.view_drawing(&legend), Some("pile-schedule"));
+        assert_eq!(app.active_doc_sheet.as_deref(), Some(first.as_ref()));
+        assert_eq!(app.sheet_pick, Some(SheetPick::View(1)));
+        let _ = app.update(Message::NewSheet("Second sheet"));
+        let second = Arc::<str>::from(app.active_doc_sheet.as_deref().unwrap());
+        let _ = app.update(Message::PlacePileLegend(second.clone(), "Pile legend"));
+        assert_eq!(app.document.sheet(&second).unwrap().views[0].plan, legend);
+        assert_eq!(app.sheet_pick, Some(SheetPick::View(0)));
+    }
+
+    #[test]
+    #[ignore = "requires a local IFCX fixture with a placed pile legend and a new output directory"]
+    fn an_imported_pile_legend_reopens_and_exports_on_its_sheet() {
+        let input = PathBuf::from(std::env::var_os("PILE_LEGEND_IFCX").unwrap());
+        let output = PathBuf::from(std::env::var_os("PILE_LEGEND_OUTPUT").unwrap());
+        std::fs::create_dir(&output).unwrap();
+        let open = |path: &std::path::Path| {
+            let mut app = App::default();
+            app.set_model(Arc::new(crate::loaders::load(path).unwrap()));
+            app
+        };
+        let inspect = |app: &mut App| {
+            let plan = app.document.plans().iter().find(|p| p.drawing.as_deref() == Some("pile-schedule")).unwrap();
+            let path = plan.path.clone();
+            let tags: Vec<_> = plan.tags.iter().map(|n| n.text.clone()).collect();
+            assert!(!tags.is_empty());
+            assert!(!tags.iter().any(|t| matches!(t.as_str(), "X (m)" | "Y (m)")));
+            let sheet = app.document.sheets().iter().find(|s| s.views.iter().any(|v| v.plan == path)).unwrap();
+            let sheet_path = sheet.path.clone();
+            app.open_doc_sheet(&sheet_path);
+            let drawing = app.drawing_to_export().unwrap();
+            assert!(tags.iter().all(|tag| drawing.texts.iter().any(|t| &t.text == tag)));
+            tags
+        };
+        let mut current = open(&input);
+        let tags = inspect(&mut current);
+        current.export_shown_to(&output.join("legend.pdf")).unwrap();
+        let saved = output.join("roundtrip.ifcx");
+        let bytes = crate::export::to_bytes(current.model.as_ref().unwrap(), &current.document_now(), "roundtrip.ifcx").unwrap();
+        std::fs::write(&saved, bytes).unwrap();
+        assert_eq!(inspect(&mut open(&saved)), tags);
+    }
+
+    #[test]
+    #[ignore = "requires a structural sheet IFCX fixture with a plan, axon and linked section"]
+    fn linked_section_on_structural_sheet_exports_without_unrelated_section_marks() {
+        let input = PathBuf::from(std::env::var_os("STRUCTURAL_SHEET_IFCX").unwrap());
+        let mut app = App::default();
+        app.set_model(Arc::new(crate::loaders::load(&input).unwrap()));
+        let sheet = app.document.sheets().iter().find(|s| s.number == "CP-21").unwrap();
+        assert!(sheet.views.len() >= 4);
+        for placement in &sheet.views {
+            let name = app.document.view_name(&placement.plan).unwrap_or_default();
+            if name.starts_with("P1 ·") || name.starts_with("P2 ·") {
+                assert_eq!(Some(placement.scale), app.document.view_scale(&placement.plan));
+                assert!(app.document.view_notes(&placement.plan).unwrap().iter().any(|n| n.text.contains("constructief te bepalen")));
+            }
+        }
+        let plan = &sheet.views[0].plan;
+        let sections = crate::drawing2d::plan_sections(&app.document, plan);
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].0, "A");
+        assert!(crate::drawing2d::plan_sections(&app.document, &sheet.views[1].plan).is_empty());
+        assert_eq!(app.document.plan(plan).unwrap().dimensions.len(), 4);
+        let path = sheet.path.clone();
+        app.open_doc_sheet(&path);
+        let drawing = app.drawing_to_export().unwrap();
+        for pitch in ["Ø12-200", "Ø12-150"] {
+            assert!(drawing.texts.iter().any(|n| n.text.contains(pitch)));
+        }
+        let path = PathBuf::from(std::env::var_os("STRUCTURAL_SHEET_PDF").unwrap());
+        app.export_shown_to(&path).unwrap();
+    }
+
+    #[test]
+    fn a_picked_sheet_dimension_accepts_and_removes_an_individual_reference() {
+        let (mut app, sheet, view, _) = sheet_with_plan(false);
+        let _ = app.update(Message::AddDimension(view.clone(), [0., 0.], [8., 0.]));
+        app.pick_on_sheet(Some(SheetPick::Dimension(0, 0)));
+        let _ = app.update(Message::ArmDimensionReference(Some((view.clone(), 0))));
+        let paper = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        assert_eq!(paper.reference_pick, Some((0, 0)));
+        let _ = app.update(Message::InsertDimensionReference(view.clone(), 0, [3., 0.]));
+        let points = |app: &App| app.document.view_marks(&view).unwrap().0[0].references()
+            .map(|(at, _)| at).collect::<Vec<_>>();
+        assert_eq!(points(&app), [[0., 0.], [3., 0.], [8., 0.]]);
+        assert!(app.reference_target.is_none());
+        let _ = app.update(Message::RemoveDimensionReference(view.clone(), 0, 1));
+        assert_eq!(points(&app), [[0., 0.], [8., 0.]]);
+        assert_eq!(app.active_doc_sheet.as_deref(), Some(sheet.as_ref()));
+    }
+
+    #[test]
+    fn a_remote_crop_keeps_its_paper_position_when_scaled_and_dragged() {
+        let (mut app, sheet, plan, _) = sheet_with_plan(false);
+        let mut nodes = app.document.ifcx_drawing_nodes();
+        let view = nodes.iter_mut().find(|n| n["path"] == &*plan).unwrap();
+        view["attributes"]["o3v::view::plan"]["presentation"]["origin"] = serde_json::json!([0.0, 0.0]);
+        view["attributes"]["o3v::view::plan"]["crop"] = serde_json::json!([[1000.0, 1000.0], [1010.0, 1008.0]]);
+        let nodes = nodes.into_iter().map(|n| (n["path"].as_str().unwrap().to_owned(), n["attributes"].clone())).collect::<Vec<_>>();
+        app.document = crate::document::Document::from_model(&room());
+        app.document.adopt_ifcx(&nodes);
+        app.drop_on_sheet(&plan, [0.2, 0.14]);
+        let centre = |app: &App| {
+            let d = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+            let (lo, hi, _) = d.frame(1);
+            [(lo[0]+hi[0])/2.0, (lo[1]+hi[1])/2.0]
+        };
+        let _ = app.update(Message::SetScale(sheet.clone(), 1, 200.0));
+        let at = centre(&app);
+        assert!((at[0]-0.2).abs() < 1e-9 && (at[1]-0.14).abs() < 1e-9);
+        let old = app.document.sheet(&sheet).unwrap().views[1].at;
+        let _ = app.update(Message::MoveOnSheet(sheet.clone(), 1, [old[0]+0.03, old[1]-0.01]));
+        let at = centre(&app);
+        assert!((at[0]-0.23).abs() < 1e-9 && (at[1]-0.13).abs() < 1e-9);
+        let nodes = app.document.ifcx_drawing_nodes();
+        let v = nodes.iter().find(|n| n["path"] == &*plan).unwrap();
+        assert_eq!(v["attributes"]["o3v::view::plan"]["presentation"]["origin"], serde_json::json!([0.0,0.0]));
+    }
+
+    #[test]
+    fn the_office_stamp_keeps_its_physical_size_on_a_landscape_a1_at_one_to_one_hundred() {
+        let (mut app, path, _, _) = sheet_with_plan(false);
+        app.house.key = "3bm".into();
+        app.scale_placed_view(&path, 0, 100.0);
+        let stamp = |app: &App| crate::title_block::title_block(&app.document, app.document.sheet(&path).unwrap(), &app.house);
+        let _ = app.update(Message::SetPaper(path.clone(), [1.189, 0.841]));
+        let a0 = stamp(&app);
+        let _ = app.update(Message::SetPaper(path.clone(), [0.841, 0.594]));
+        let a1 = stamp(&app);
+        assert!(a1.texts.iter().any(|t| t.text == "A1"));
+        assert!(a1.texts.iter().any(|t| t.text == "1:100"));
+        for (small, large) in a1.polygons.iter().zip(&a0.polygons) {
+            for (p,q) in small.points.iter().zip(&large.points) {
+                assert!((p[0] + 0.348 - q[0]).abs()<1e-9 && (p[1]-q[1]).abs()<1e-9);
+            }
+        }
+        for name in ["Sheet", "Tekeningnr:", "A.", "F."] {
+            let positions = [&a1,&a0].map(|s| s.texts.iter().find(|t| t.text == name).unwrap());
+            assert_eq!(positions[0].height, positions[1].height);
+            assert!((positions[0].at[0]+0.348-positions[1].at[0]).abs()<1e-9);
+            assert_eq!(positions[0].at[1],positions[1].at[1]);
+        }
+    }
+
+    #[test]
+    fn office_frame_and_revision_entries_reopen_at_their_paper_coordinates() {
+        let (mut app, path, _, _) = sheet_with_plan(false);
+        let _ = app.update(Message::ProjectAddress("Projectadres".into()));
+        let _ = app.update(Message::SheetRevision(path.clone(), 0, true, "20-11-2026".into()));
+        let _ = app.update(Message::SheetRevision(path.clone(), 0, false, "Paalnummers gewijzigd".into()));
+        let nodes = app.document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_owned(), n["attributes"].clone())).collect::<Vec<_>>();
+        let mut doc = crate::document::Document::from_model(&room());
+        doc.adopt_ifcx(&nodes);
+        let sheet = doc.sheet(&path).unwrap();
+        let mut style = app.house.clone();
+        style.key = "3bm".into();
+        let block = crate::title_block::title_block(&doc,sheet,&style);
+        assert!(block.owns_frame);
+        let text_at = |value: &str| block.texts.iter().find(|t| t.text == value).unwrap().at;
+        for (value, dx, y) in [("Projectadres",-0.19075,0.06607), ("A.",-0.20622,0.09224), ("F.",-0.20622,0.01724),
+                ("20-11-2026",-0.2085,0.09224), ("Paalnummers gewijzigd",-0.2085,0.08754)] {
+            let p = text_at(value);
+            assert!((p[0]-sheet.paper[0]-dx).abs()<1e-8 && (p[1]-y).abs()<1e-8, "{value}: {p:?}");
+        }
+    }
+
+    #[test]
+    fn branded_stamp_exports_vector_titles_house_colours_and_the_embedded_logo() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let (mut app, _, _, _) = sheet_with_plan(false);
+        app.house.key = "3bm".into();
+        app.house.logo = Some(format!("data:image/png;base64,{}", STANDARD.encode(include_bytes!("../../../assets/icons/128x128.png"))));
+        let drawing = app.drawing_to_export().unwrap();
+        let block = app.paper_drawing(app.theme.palette(), Language::English).unwrap().block;
+        assert_eq!(drawing.images.first(), block.logo.as_ref());
+        assert!(block.logo.is_some());
+        assert_eq!(drawing.polygons, block.polygons);
+        let header = drawing.texts.iter().find(|t| t.text == "Sheet").unwrap();
+        assert_eq!(header.color, Some([255,255,255]));
+        let pdf = crate::export::pdf::pdf(&drawing);
+        let pdf = String::from_utf8_lossy(&pdf);
+        assert!(pdf.contains("/Subtype /Image") && pdf.contains("(Sheet) Tj"));
+    }
+
+    #[test]
+    fn edited_title_fields_survive_reopening_and_match_the_export() {
+        use bim_library::house::Field;
+        let (mut app, sheet, _, _) = sheet_with_plan(false);
+        app.scale_placed_view(&sheet, 0, 100.0);
+        let second = app.document.add_sheet("Details");
+        for (field, value) in [(Field::ProjectNumber, "42"), (Field::Title, "Fundering"), (Field::Number, "CP-21"), (Field::Revision, "B")] {
+            let _ = app.update(Message::SheetField(sheet.clone(), field, value.into()));
+        }
+        let nodes = app.document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_owned(), n["attributes"].clone())).collect::<Vec<_>>();
+        let mut reopened = crate::document::Document::from_model(&room());
+        reopened.adopt_ifcx(&nodes);
+        assert_eq!(reopened.title_value(reopened.sheet(&second).unwrap(), Field::ProjectNumber), "42");
+        assert_eq!(reopened.title_value(reopened.sheet(&second).unwrap(), Field::Revision), "");
+        assert_eq!(reopened.sheet(&sheet).unwrap().title, "CP-21 Fundering");
+        app.document = reopened;
+        let drawing = app.drawing_to_export().unwrap();
+        let pdf = crate::export::pdf::pdf(&drawing);
+        for value in ["42", "Fundering", "CP-21", "B", "1:100"] {
+            assert!(drawing.texts.iter().any(|t| t.text == value), "missing {value}: {:?}", drawing.texts.iter().map(|t| &t.text).collect::<Vec<_>>());
+            assert!(String::from_utf8_lossy(&pdf).contains(&format!("({value}) Tj")));
+        }
+    }
+
+    #[test]
+    fn supplied_sheet_frame_is_used_in_exports_and_survives_ifcx_serialization() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let (mut app, key, _, _) = sheet_with_plan(false);
+        app.house.key = "3bm".into();
+        let bytes = include_bytes!("../../../assets/icons/128x128.png");
+        let presentation = serde_json::json!({"image": STANDARD.encode(bytes)});
+        let mut nodes = app.document.ifcx_drawing_nodes();
+        let source = nodes.iter_mut().find(|n| n["path"].as_str() == Some(key.as_ref())).unwrap();
+        source["attributes"]["o3v::sheet"]["presentation"] = presentation.clone();
+        let attrs = nodes.iter().map(|n| (n["path"].as_str().unwrap().to_owned(), n["attributes"].clone())).collect::<Vec<_>>();
+        app.document = crate::document::Document::from_model(app.model.as_ref().unwrap());
+        app.document.adopt_ifcx(&attrs);
+        let drawing = app.drawing_to_export().unwrap();
+        assert!(drawing.images.iter().any(|i| i.bytes.as_ref() == bytes));
+        assert!(!drawing.texts.iter().any(|t| t.text == "Opdrachtgever:"));
+        let nodes = app.document.ifcx_drawing_nodes();
+        let saved = nodes.iter().find(|n| n["path"].as_str() == Some(key.as_ref())).unwrap();
+        assert_eq!(saved["attributes"]["o3v::sheet"]["presentation"], presentation);
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let fit = Fit::of(drawing.sheet.paper, bounds().size());
+        let mut state = PaperState::default();
+        let picked = press_at(&drawing, &mut state, fit.point([0.005,0.005])).unwrap();
+        assert!(matches!(picked, Message::PickOnSheet(Some(SheetPick::Paper))));
+        let _ = app.update(picked);
+        use bim_library::house::Field;
+        let fields = [(Field::ProjectNumber,"3345"),(Field::Project,"Testproject"),(Field::Client,"Opdrachtgever"),
+                      (Field::Phase,"UO"),(Field::Status,"CONCEPT"),(Field::Date,"20-11-2026"),(Field::Number,"CP-21")];
+        for (f, value) in fields {
+            let _ = app.update(Message::SheetField(key.clone(),f,value.into()));
+        }
+        let _ = app.update(Message::ProjectAddress("Projectadres".into()));
+        let nodes = app.document.ifcx_drawing_nodes();
+        let attrs = nodes.into_iter().map(|n| (n["path"].as_str().unwrap().to_owned(), n["attributes"].clone())).collect::<Vec<_>>();
+        let mut restored = crate::document::Document::from_model(app.model.as_ref().unwrap());
+        restored.adopt_ifcx(&attrs);
+        let sheet = restored.sheet(&key).unwrap();
+        assert_eq!(restored.project_address, "Projectadres");
+        for (f,value) in fields { assert_eq!(restored.title_value(sheet,f),value); }
+        let block = crate::title_block::title_block(&restored,sheet,&app.house);
+        assert!(block.logo.is_some());
+        assert!(block.texts.iter().any(|t| t.text == "Projectadres"));
+        assert!(block.texts.iter().any(|t| t.text == "CONCEPT"));
+    }
+
+    #[test]
+    fn sheet_wheel_keeps_cursor_anchor_and_panned_click_picks_the_same_view() {
+        let (mut app, _, _, drawing) = sheet_with_plan(false);
+        let mut state = PaperState::default();
+        let base = Fit::of(drawing.sheet.paper, bounds().size());
+        let target = base.point([0.21, 0.1485]);
+        let at = Point::new(target.x - 31., target.y + 23.);
+        let send = |d: &PaperDrawing, state: &mut PaperState, event, at| {
+            canvas::Program::update(d, state, &event, bounds(), mouse::Cursor::Available(at)).unwrap().into_inner().0
+        };
+        let wheel = iced::Event::Mouse(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Lines { x: 0., y: 3. } });
+        let nav = send(&drawing, &mut state, wheel, at).unwrap();
+        let _ = app.update(nav);
+        let zoomed = base.navigated(bounds().size(), app.sheet_zoom, app.sheet_pan);
+        assert!(zoomed.point(base.paper(at)).distance(at) < 0.001);
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        send(&drawing, &mut state, iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)), at);
+        let end = Point::new(at.x+47., at.y-21.);
+        let nav = send(&drawing, &mut state, iced::Event::Mouse(mouse::Event::CursorMoved { position: end }), end).unwrap();
+        let _ = app.update(nav);
+        send(&drawing, &mut state, iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Middle)), end);
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let shown = base.navigated(bounds().size(), app.sheet_zoom, app.sheet_pan);
+        let click = shown.point(base.paper(target));
+        assert!(matches!(press_at(&drawing, &mut state, click), Some(Message::PickOnSheet(Some(SheetPick::View(0))))));
+        let _ = app.update(Message::Fit);
+        assert_eq!((app.sheet_zoom, app.sheet_pan), (1., [0.;2]));
+    }
+
+    #[test]
+    fn a_picked_view_is_scaled_cut_again_and_taken_off() {
+        let (mut app, sheet, plan, drawing) = sheet_with_plan(false);
+        let fit = Fit::of(drawing.sheet.paper, bounds().size());
+        let mut state = PaperState::default();
+        let message = press_at(&drawing, &mut state, fit.point([0.21, 0.1485])).expect("a pick");
+        assert!(matches!(message, Message::PickOnSheet(Some(SheetPick::View(0)))), "{message:?}");
+        let _ = app.update(message);
+        assert_eq!(app.cut_edit, Some((plan.to_string(), "1.200".to_string())));
+        let _ = app.update(Message::SetScale(sheet.clone(), 0, 50.0));
+        assert_eq!(app.document.sheet(&sheet).unwrap().views[0].scale, 50.0);
+        // the cut height: the plan is cut again, and the floor plan's section box follows
+        let _ = app.update(Message::CutText("2,5".into()));
+        let _ = app.update(Message::ApplyCut);
+        assert_eq!(app.document.plan(&plan).unwrap().cut, 2.5);
+        assert!(app.cuts.contains_key(&*plan));
+        assert_eq!(app.active_plan.as_deref(), Some(&*plan));
+        assert!((app.section.unwrap().max.z - 2.5).abs() < 1e-6);
+        // the paper
+        let _ = app.update(Message::PickOnSheet(None));
+        let _ = app.update(Message::SetPaper(sheet.clone(), PAPERS[3].1));
+        assert_eq!(app.document.sheet(&sheet).unwrap().paper, [0.841, 0.594]);
+        // taken off with Delete
+        let _ = app.update(Message::PickOnSheet(Some(SheetPick::View(0))));
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let delete = iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Delete),
+            modified_key: keyboard::Key::Named(keyboard::key::Named::Delete),
+            physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::default(),
+            text: None,
+            repeat: false,
+        });
+        assert!(canvas::Program::update(&drawing, &mut PaperState::default(), &delete, bounds(), mouse::Cursor::Unavailable).is_none(), "the app takes Delete");
+        let _ = app.update(Message::DeletePicked);
+        assert!(app.document.sheet(&sheet).unwrap().views.is_empty());
+        assert_eq!(app.sheet_pick, None);
+    }
+
+    #[test]
+    fn dragging_a_side_of_a_picked_view_crops_its_floor_plan() {
+        let (mut app, _, plan, _) = sheet_with_plan(false);
+        let _ = app.update(Message::PickOnSheet(Some(SheetPick::View(0))));
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let fit = Fit::of(drawing.sheet.paper, bounds().size());
+        // the right handle, dragged to x = 5 m of the 8 m room
+        let (side, at) = drawing.handles(0)[1];
+        assert_eq!(side, Side::Right);
+        let mut state = PaperState::default();
+        assert!(press_at(&drawing, &mut state, fit.point(at)).is_none());
+        assert_eq!(state.crop, Some((0, Side::Right)));
+        let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position: Point::ORIGIN });
+        let to = fit.point(drawing.to_paper(0, [5.0, 2.5]));
+        let action = canvas::Program::update(&drawing, &mut state, &moved, bounds(), mouse::Cursor::Available(to)).expect("a crop");
+        let message = action.into_inner().0.expect("a message");
+        let Message::CropPlan(_, Some((lo, hi))) = &message else { panic!("{message:?}") };
+        assert!((hi[0] - 5.0).abs() < 0.01 && hi[0] > lo[0], "{lo:?} {hi:?}");
+        let _ = app.update(message);
+        let crop = app.document.plan(&plan).unwrap().crop.expect("cropped");
+        assert!((crop.1[0] - 5.0).abs() < 0.01);
+        // what is drawn stays where it was; the frame is the crop
+        let cropped = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        assert_eq!(cropped.to_paper(0, [0.0, 0.0]), drawing.to_paper(0, [0.0, 0.0]));
+        let (lo, hi, _) = cropped.frame(0);
+        assert!((hi[0] - cropped.to_paper(0, [5.0, 0.0])[0]).abs() < 1e-6 && lo[0] < hi[0]);
+        // the floor plan's tab shows the crop too
+        assert!((app.section.unwrap().max.x - 5.0).abs() < 0.01);
+        assert_eq!(clip([0.0, 0.0], [10.0, 0.0], [1.0, -1.0], [5.0, 1.0]), Some(([1.0, 0.0], [5.0, 0.0])));
+        assert_eq!(clip([0.0, 2.0], [10.0, 2.0], [1.0, -1.0], [5.0, 1.0]), None);
+        // shown whole again
+        let _ = app.update(Message::CropPlan(plan.clone(), None));
+        assert_eq!(app.document.plan(&plan).unwrap().crop, None);
+    }
+
+    #[test]
+    fn two_clicks_with_the_section_tool_draw_a_section_that_opens_and_can_be_placed() {
+        let (mut app, sheet, _, _) = sheet_with_plan(false);
+        let _ = app.update(Message::SectionTool(true));
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let fit = Fit::of(drawing.sheet.paper, bounds().size());
+        let mut state = PaperState::default();
+        // across the room at y = 2.5, from west to east: it looks north
+        assert!(press_at(&drawing, &mut state, fit.point(drawing.to_paper(0, [1.0, 2.5]))).is_none());
+        let message = press_at(&drawing, &mut state, fit.point(drawing.to_paper(0, [7.0, 2.5]))).expect("a section");
+        assert!(matches!(message, Message::NewSection(..)), "{message:?}");
+        let _ = app.update(message);
+        assert!(!app.section_tool);
+        let section = app.document.sections()[0].clone();
+        assert_eq!(section.name, "Section A");
+        assert!((section.from[0] - 1.0).abs() < 1e-6 && (section.to[0] - 7.0).abs() < 1e-6);
+        // it opens like a floor plan, level, in its box
+        assert_eq!(app.active_plan.as_deref(), Some(section.path.as_str()));
+        assert!(app.section_on);
+        // placed on the sheet: a cut through both long walls at u = 0 and 6 m
+        let _ = app.update(Message::PlaceOnSheet(sheet.clone(), Arc::from(section.path.as_str())));
+        let cut = app.cuts.get(&section.path).expect("drawn");
+        let (lo, hi) = cut.extent.expect("something cut");
+        assert!((lo[0] + 1.0).abs() < 1e-4 && (hi[0] - 7.0).abs() < 1e-4 && (hi[1] - 3.0).abs() < 1e-4, "{lo:?} {hi:?}");
+        // and the floor plan on the sheet shows where it is
+        let _ = app.update(Message::OpenDocSheet(sheet.clone()));
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        assert_eq!(drawing.placed[0].sections.len(), 1);
+        // the four elevations at once
+        let _ = app.update(Message::MakeElevations(["North", "East", "South", "West"]));
+        let names: Vec<&str> = app.document.sections().iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Section A", "North", "East", "South", "West"]);
+        let north = &app.document.sections()[1];
+        assert_eq!(north.axes().1, [0.0, -1.0], "the north elevation looks south");
+        let _ = app.update(Message::RemoveSection(Arc::from(north.path.clone().as_str())));
+        assert_eq!(app.document.sections().len(), 4);
+    }
+
+    #[test]
+    fn a_view_dragged_from_the_views_list_is_placed_on_the_sheet_where_it_is_let_go() {
+        let (mut app, plan) = app_with_plan();
+        let _ = app.update(Message::NewSheet("Sheet"));
+        let sheet = Arc::<str>::from(app.document.sheets()[0].path.as_str());
+        // pressed on the plan in the Views list: the sheet carries it, its frame at 1:100
+        let _ = app.update(Message::GrabView(plan.clone()));
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let carried = drawing.carrying.as_ref().expect("carried");
+        assert_eq!((&*carried.0, carried.1.as_str()), (&*plan, "00"));
+        assert_eq!(carried.2, Some(([0.0, 0.0], [8.0, 5.0])), "cut while it is carried");
+        let fit = Fit::of(drawing.sheet.paper, bounds().size());
+        let mut state = PaperState::default();
+        let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position: Point::ORIGIN });
+        let _ = canvas::Program::update(&drawing, &mut state, &moved, bounds(), mouse::Cursor::Available(fit.point([0.1, 0.08])));
+        assert!(state.carry.is_some(), "drawn under the pointer");
+        let release = iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let action = canvas::Program::update(&drawing, &mut state, &release, bounds(), mouse::Cursor::Available(fit.point([0.1, 0.08]))).expect("a drop");
+        let message = action.into_inner().0.expect("a message");
+        assert!(matches!(&message, Message::DropOnSheet(v, at) if *v == plan && (at[0] - 0.1).abs() < 1e-6 && (at[1] - 0.08).abs() < 1e-6), "{message:?}");
+        // the release also lets go of the view, before or after the drop
+        let _ = app.update(Message::LetGoView);
+        let _ = app.update(message);
+        let placed = &app.document.sheet(&sheet).unwrap().views;
+        assert_eq!(placed.len(), 1);
+        assert_eq!(placed[0].plan, *plan);
+        assert!((placed[0].at[0] - 0.1).abs() < 1e-6 && (placed[0].at[1] - 0.08).abs() < 1e-6);
+        assert_eq!(app.sheet_pick, Some(SheetPick::View(0)), "picked, to scale or crop it");
+        assert_eq!(app.dragging_view, None);
+        // let go elsewhere: nothing more is placed
+        let _ = app.update(Message::GrabView(plan.clone()));
+        let _ = app.update(Message::LetGoView);
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        assert!(drawing.carrying.is_none());
+        let action = canvas::Program::update(&drawing, &mut PaperState::default(), &release, bounds(), mouse::Cursor::Available(fit.point([0.3, 0.2])));
+        assert!(!matches!(action.and_then(|a| a.into_inner().0), Some(Message::DropOnSheet(..))));
+        // pressed and let go on the plan in the list (a click): it opens, nothing is carried
+        let _ = app.update(Message::GrabView(plan.clone()));
+        let _ = app.update(Message::ReleaseView(plan.clone()));
+        assert_eq!((app.active_plan.as_deref(), app.dragging_view.as_ref()), (Some(&*plan), None));
+    }
+
+    #[test]
+    fn the_text_tool_puts_a_text_on_a_placed_view_which_a_click_picks() {
+        let (mut app, _, plan, _) = sheet_with_plan(false);
+        let _ = app.update(Message::NoteTool(true));
+        let _ = app.update(Message::NoteText("Living".into()));
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let fit = Fit::of(drawing.sheet.paper, bounds().size());
+        let placed = press_at(&drawing, &mut PaperState::default(), fit.point(drawing.to_paper(0, [3.0, 2.0]))).expect("a text");
+        let Message::AddNote(v, at, wording) = &placed else { panic!("{placed:?}") };
+        assert!(*v == plan && (at[0] - 3.0).abs() < 1e-3 && (at[1] - 2.0).abs() < 1e-3 && wording == "Living", "{placed:?}");
+        let _ = app.update(placed);
+        // the view's own: its tab has it too
+        assert_eq!(app.document.view_notes(&plan).unwrap().len(), 1);
+        let _ = app.update(Message::NoteTool(false));
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        assert_eq!(drawing.placed[0].notes.len(), 1);
+        let on_it = fit.point(drawing.to_paper(0, [3.0, 2.0])) + Vector::new(4.0, -3.0);
+        let pick = press_at(&drawing, &mut PaperState::default(), on_it).expect("a pick");
+        assert!(matches!(pick, Message::PickOnSheet(Some(SheetPick::Note(0, 0)))), "{pick:?}");
+        let _ = app.update(pick);
+        assert_eq!(app.note_text, "Living");
+        let _ = app.update(Message::NoteText("Living room".into()));
+        assert_eq!(app.document.view_notes(&plan).unwrap()[0].text, "Living room");
+        let _ = app.update(Message::DeletePicked);
+        assert!(app.document.view_notes(&plan).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_click_on_a_dimension_picks_it_for_removal() {
+        let (mut app, _, plan, _) = sheet_with_plan(false);
+        let _ = app.update(Message::AddDimension(plan.clone(), [0.0, 0.0], [8.0, 0.0]));
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let fit = Fit::of(drawing.sheet.paper, bounds().size());
+        let (a, b) = drawing.dimension_line(0, 0).expect("a dimension line");
+        let on_line = fit.point([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]) + Vector::new(0.0, 2.0);
+        let message = press_at(&drawing, &mut PaperState::default(), on_line).expect("a pick");
+        assert!(matches!(message, Message::PickOnSheet(Some(SheetPick::Dimension(0, 0)))), "{message:?}");
+        let _ = app.update(message);
+        let _ = app.update(Message::RemovePicked);
+        assert!(app.document.plan(&plan).unwrap().dimensions.is_empty());
+    }
+
+    /// The canvas at 2 pixels per paper millimetre.
+    fn bounds() -> Rectangle {
+        Rectangle::new(Point::ORIGIN, Size::new(420.0 * 2.0 + 2.0 * MARGIN, 297.0 * 2.0 + 2.0 * MARGIN))
+    }
+
+    #[test]
+    fn the_booklet_shows_every_sheet_and_opens_one_on_a_double_click() {
+        use crate::app::DocTab;
+        use bim_library::house::Field;
+        let (mut app, _) = app_with_plan();
+        let _ = app.update(Message::NewSheet("Plattegrond"));
+        let _ = app.update(Message::NewSheet("Doorsnede"));
+        let _ = app.update(Message::ShowBooklet);
+        assert!(app.booklet.shown && app.doc_tabs().contains(&DocTab::Booklet));
+        assert_eq!(app.doc_tabs()[app.active_doc_tab()], DocTab::Booklet);
+        assert!(app.active_doc_sheet.is_none());
+        // a page per sheet, each with its own title block
+        let pages: Vec<PaperDrawing> = app.document.sheets().iter().filter_map(|s| app.booklet_page(&s.path, app.theme.palette(), Language::English)).collect();
+        assert_eq!(pages.len(), 2);
+        let title = |d: &PaperDrawing| d.block.fields.iter().find(|(f, _, _)| *f == Field::Title).map(|(_, r, v)| (*r, v.clone())).unwrap();
+        assert_eq!((title(&pages[0]).1.as_str(), title(&pages[1]).1.as_str()), ("Plattegrond", "Doorsnede"));
+        // the wheel scrolls the booklet, not the page
+        let fit = Fit::of(pages[1].sheet.paper, bounds().size());
+        let wheel = iced::Event::Mouse(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 } });
+        let middle = fit.point([0.1, 0.1]);
+        assert!(canvas::Program::update(&pages[1], &mut PaperState::default(), &wheel, bounds(), mouse::Cursor::Available(middle)).is_none());
+        // the title block of the second sheet is typed into there
+        let ([lo, hi], _) = title(&pages[1]);
+        let mut state = PaperState::default();
+        let _ = press_at(&pages[1], &mut state, fit.point([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]));
+        assert_eq!(state.typing.as_ref().map(|(f, _)| *f), Some(Field::Title));
+        // a double click elsewhere on the page opens that sheet in its tab
+        let mut state = PaperState::default();
+        assert!(press_at(&pages[1], &mut state, middle).is_none());
+        let opened = press_at(&pages[1], &mut state, middle).expect("a double click");
+        let _ = app.update(opened);
+        assert!(!app.booklet.shown && app.booklet.open, "the booklet's tab stays");
+        assert_eq!(app.active_doc_sheet.as_deref(), Some(app.document.sheets()[1].path.as_str()));
+        // the booklet as one PDF: a drawing per sheet
+        assert_eq!(app.booklet_drawings().len(), 2);
+        let _ = app.update(Message::ShowBooklet);
+        assert!(app.booklet.shown && app.active_doc_sheet.is_none());
+        let k = app.doc_tabs().iter().position(|t| *t == DocTab::Booklet).unwrap();
+        let _ = app.close_tab(k);
+        assert!(!app.booklet.open && !app.doc_tabs().contains(&DocTab::Booklet));
+    }
+
+    #[test]
+    fn a_field_of_the_title_block_is_typed_into_on_the_sheet() {
+        use bim_library::house::Field;
+        let (mut app, _) = app_with_plan();
+        let _ = app.update(Message::NewSheet("Sheet"));
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let (_, [lo, hi], value) = drawing.block.fields.iter().find(|(f, _, _)| *f == Field::Title).expect("the title can be typed into").clone();
+        assert_eq!(value, "Sheet");
+        let fit = Fit::of(drawing.sheet.paper, bounds().size());
+        let mut state = PaperState::default();
+        // a click in the field starts typing there, from what it says
+        let middle = fit.point([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]);
+        assert!(press_at(&drawing, &mut state, middle).is_none());
+        assert_eq!(state.typing, Some((Field::Title, "Sheet".to_string())));
+        let key = |key: keyboard::Key, text: Option<&str>| iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: key.clone(), modified_key: key, physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard, modifiers: keyboard::Modifiers::empty(), text: text.map(Into::into), repeat: false,
+        });
+        let send = |state: &mut PaperState, event: iced::Event| canvas::Program::update(&drawing, state, &event, bounds(), mouse::Cursor::Unavailable).and_then(|a| a.into_inner().0);
+        for _ in 0.."Sheet".len() {
+            assert!(send(&mut state, key(keyboard::Key::Named(keyboard::key::Named::Backspace), None)).is_none());
+        }
+        for c in ["P", "l", "a", "n"] {
+            assert!(send(&mut state, key(keyboard::Key::Character(c.into()), Some(c))).is_none(), "a letter goes into the field, not to a shortcut");
+        }
+        // Enter keeps it: the sheet is called that now
+        let message = send(&mut state, key(keyboard::Key::Named(keyboard::key::Named::Enter), None)).expect("the field is set");
+        let _ = app.update(message);
+        assert_eq!(app.document.sheets()[0].name, "Plan");
+        assert!(state.typing.is_none());
+        // Escape leaves a field as it was
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let mut state = PaperState::default();
+        let _ = press_at(&drawing, &mut state, middle);
+        let send = |state: &mut PaperState, event: iced::Event| canvas::Program::update(&drawing, state, &event, bounds(), mouse::Cursor::Unavailable).and_then(|a| a.into_inner().0);
+        let _ = send(&mut state, key(keyboard::Key::Character("x".into()), Some("x")));
+        assert!(send(&mut state, key(keyboard::Key::Named(keyboard::key::Named::Escape), None)).is_none());
+        assert!(state.typing.is_none());
+        assert_eq!(app.document.sheets()[0].name, "Plan");
+    }
+
+    fn press_at(drawing: &PaperDrawing, state: &mut PaperState, at: Point) -> Option<Message> {
+        let press = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        let action = canvas::Program::update(drawing, state, &press, bounds(), mouse::Cursor::Available(at))?;
+        action.into_inner().0
+    }
+
+    #[test]
+    fn a_new_sheet_opens_in_its_tab_and_takes_a_floor_plan_as_its_cut() {
+        let (mut app, plan) = app_with_plan();
+        let _ = app.update(Message::NewSheet("Sheet"));
+        let sheet = Arc::<str>::from(app.document.sheets()[0].path.as_str());
+        assert_eq!(app.doc_tabs(), [DocTab::Model, DocTab::Plan(0), DocTab::DocSheet(0)]);
+        assert_eq!(app.active_doc_tab(), 2);
+        assert_eq!(app.tab_title(DocTab::DocSheet(0)), "A01 Sheet");
+        let _ = app.update(Message::PlaceOnSheet(sheet.clone(), plan.clone()));
+        assert_eq!(app.document.sheet(&sheet).unwrap().views.len(), 1);
+        // the floor plan as the walls' outline at its cut
+        let cut = app.cuts.get(&*plan).expect("cut");
+        assert_eq!(cut.extent, Some(([0.0, 0.0], [8.0, 5.0])));
+        // moved over the paper
+        let _ = app.update(Message::MoveOnSheet(sheet.clone(), 0, [0.1, 0.1]));
+        assert_eq!(app.document.sheet(&sheet).unwrap().views[0].at, [0.1, 0.1]);
+        // the 3D view's tab, then the sheet's again, then closed
+        let _ = app.update(Message::SelectTab(0));
+        assert_eq!(app.active_doc_sheet, None);
+        let _ = app.update(Message::SelectTab(2));
+        assert_eq!(app.active_doc_sheet.as_deref(), Some(&*sheet));
+        let _ = app.update(Message::CloseTab(2));
+        assert_eq!(app.doc_tabs(), [DocTab::Model, DocTab::Plan(0)]);
+        assert_eq!(app.document.sheets().len(), 1, "the sheet stays in the document");
+    }
+
+    #[test]
+    fn arranging_a_sheet_gives_its_views_one_scale_side_by_side_on_the_paper() {
+        let (mut app, sheet, plan, _) = sheet_with_plan(false);
+        let level = Arc::<str>::from(app.document.levels()[1].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        let second = Arc::<str>::from(app.document.plans()[1].path.as_str());
+        let _ = app.update(Message::OpenDocSheet(sheet.clone()));
+        let _ = app.update(Message::PlaceOnSheet(sheet.clone(), second.clone()));
+        let _ = app.update(Message::SetScale(sheet.clone(), 0, 200.0));
+        // both in the middle, on top of each other; arranged they stand side by side at 1:50
+        let _ = app.update(Message::ArrangeSheet(sheet.clone()));
+        let views = app.document.sheet(&sheet).unwrap().views.clone();
+        assert_eq!(views.iter().map(|v| (v.plan.as_str(), v.scale)).collect::<Vec<_>>(), [(&*plan, 50.0), (&*second, 50.0)]);
+        assert!((views[0].at[1] - views[1].at[1]).abs() < 1e-9 && views[0].at[0] < views[1].at[0], "{views:?}");
+        // their frames do not overlap and stay inside the paper's frame
+        let drawing = app.paper_drawing(app.theme.palette(), Language::English).unwrap();
+        let ((lo0, hi0, _), (lo1, hi1, _)) = (drawing.frame(0), drawing.frame(1));
+        assert!(hi0[0] < lo1[0], "{hi0:?} {lo1:?}");
+        assert!(lo0[0] >= 0.02 && hi1[0] <= 0.41 && lo0[1] >= 0.01 && hi0[1] <= 0.287, "{lo0:?} {hi1:?}");
+        // the bar offers it while nothing is picked
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1600.0, 900.0));
+        assert!(ui.find("Arrange").is_ok());
+    }
+
+    #[test]
+    fn the_views_on_no_sheet_fill_new_sheets() {
+        let (mut app, sheet, _, _) = sheet_with_plan(false);
+        let level = Arc::<str>::from(app.document.levels()[1].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        let _ = app.update(Message::MakeElevations(["N", "E", "S", "W"]));
+        // the second floor plan and the four elevations are on no sheet yet
+        let _ = app.update(Message::FillSheets(["Floor plans", "Sections and elevations"]));
+        let sheets = app.document.sheets();
+        assert_eq!(sheets[0].path, *sheet);
+        assert_eq!(sheets[1].name, "Floor plans");
+        assert_eq!(sheets[1].views.len(), 1);
+        assert!(sheets[2..].iter().all(|s| s.name == "Sections and elevations"));
+        assert_eq!(sheets[2..].iter().map(|s| s.views.len()).sum::<usize>(), 4);
+        // every view is on a sheet now, at one scale per kind; the first new sheet shows
+        let placed: std::collections::HashSet<&str> = sheets.iter().flat_map(|s| s.views.iter().map(|v| v.plan.as_str())).collect();
+        assert!(app.document.plans().iter().map(|p| p.path.as_str()).chain(app.document.sections().iter().map(|s| s.path.as_str())).all(|v| placed.contains(v)));
+        assert_eq!(app.active_doc_sheet.as_deref(), Some(sheets[1].path.as_str()));
+        // nothing left: no new sheet
+        let count = app.document.sheets().len();
+        let _ = app.update(Message::FillSheets(["Floor plans", "Sections and elevations"]));
+        assert_eq!(app.document.sheets().len(), count);
+    }
+
+    #[test]
+    fn double_click_activates_a_placed_view() {
+        let (_, _, _, drawing) = sheet_with_plan(false);
+        let at = Fit::of(drawing.sheet.paper, bounds().size()).point([0.20, 0.15]);
+        let mut state = PaperState::default();
+        assert!(matches!(press_at(&drawing, &mut state, at), Some(Message::PickOnSheet(Some(SheetPick::View(0))))));
+        assert!(matches!(press_at(&drawing, &mut state, at), Some(Message::OpenPlan(path)) if path == drawing.placed[0].plan));
+    }
+
+    #[test]
+    fn a_drag_on_a_placed_view_moves_it() {
+        let (_, _, _, drawing) = sheet_with_plan(false);
+        // the frame: the 8 x 5 m room at 1:50 (a floor plan's usual scale in the drawing
+        // standard), with 5 mm around it, in the middle of A3
+        let (lo, hi, middle) = drawing.frame(0);
+        assert!((hi[0] - lo[0] - 0.17).abs() < 1e-9 && (hi[1] - lo[1] - 0.11).abs() < 1e-9, "{lo:?} {hi:?}");
+        assert_eq!(middle, [4.0, 2.5]);
+        assert_eq!(drawing.view_at([0.21, 0.1485]), Some(0));
+        assert_eq!(drawing.view_at([0.03, 0.03]), None);
+        // press on the view (which picks it), move 20 mm right: it follows the pointer
+        let fit = Fit::of(drawing.sheet.paper, bounds().size());
+        let mut state = PaperState::default();
+        let picked = press_at(&drawing, &mut state, fit.point([0.20, 0.15]));
+        assert!(matches!(picked, Some(Message::PickOnSheet(Some(SheetPick::View(0))))), "{picked:?}");
+        let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position: Point::ORIGIN });
+        let action = canvas::Program::update(&drawing, &mut state, &moved, bounds(), mouse::Cursor::Available(fit.point([0.22, 0.15]))).expect("a move");
+        let Some(Message::MoveOnSheet(_, 0, at)) = action.into_inner().0 else { panic!("no move") };
+        assert!((at[0] - 0.23).abs() < 1e-6 && (at[1] - 0.1485).abs() < 1e-6, "{at:?}");
+    }
+
+    #[test]
+    fn two_clicks_with_the_dimension_tool_measure_between_snapped_corners() {
+        let (mut app, sheet, plan, drawing) = sheet_with_plan(true);
+        let fit = Fit::of(drawing.sheet.paper, bounds().size());
+        // a few pixels off the room's lower left and lower right corners: they snap
+        let corner = |q: [f64; 2]| fit.point(drawing.to_paper(0, q)) + Vector::new(3.0, -2.0);
+        let mut state = PaperState::default();
+        assert!(press_at(&drawing, &mut state, corner([0.0, 0.0])).is_none());
+        assert_eq!(state.first, Some((0, [0.0, 0.0])));
+        let message = press_at(&drawing, &mut state, corner([8.0, 0.0])).expect("a dimension");
+        assert!(matches!(&message, Message::AddDimension(p, [0.0, 0.0], [8.0, 0.0]) if *p == plan), "{message:?}");
+        let _ = app.update(message);
+        let dimensions = &app.document.plan(&plan).unwrap().dimensions;
+        assert_eq!(dimensions.len(), 1);
+        assert_eq!(dimensions[0].length(), 8.0);
+        // Escape drops a first point, then switches the tool off
+        let mut state = PaperState::default();
+        let _ = press_at(&drawing, &mut state, corner([0.0, 0.0]));
+        let escape = iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Escape),
+            modified_key: keyboard::Key::Named(keyboard::key::Named::Escape),
+            physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::default(),
+            text: None,
+            repeat: false,
+        });
+        let _ = canvas::Program::update(&drawing, &mut state, &escape, bounds(), mouse::Cursor::Unavailable);
+        assert_eq!(state.first, None);
+        let action = canvas::Program::update(&drawing, &mut state, &escape, bounds(), mouse::Cursor::Unavailable).expect("off");
+        assert!(matches!(action.into_inner().0, Some(Message::DimensionTool(false))));
+        let _ = app.update(Message::DimensionTool(true));
+        assert!(app.dimension_tool);
+        let _ = sheet;
+    }
+}

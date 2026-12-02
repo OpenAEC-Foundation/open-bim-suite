@@ -1,0 +1,86 @@
+#![allow(unused_imports, dead_code)]
+use suite_app::app::common::project_file::*;
+use crate::app::*;
+use crate::app::ext::*;
+use crate::app::{App, Message, Status};
+use crate::loaders;
+use glam::{DVec3, Vec3};
+use iced::Task;
+use serde::{Deserialize, Serialize};
+use std::path::{Component, Path, PathBuf};
+
+pub mod tests {
+    use super::*;
+
+    fn project() -> Project {
+        Project {
+            version: 1,
+            work_packages: Default::default(),
+            fm: Default::default(),
+            models: vec![
+                Source { path: "models/architect.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new() },
+                Source { path: "../structure/frame.rvt".into(), visible: false, moved: [12.5, -3.0, 0.25], zero: [1.0, 2.0, 3.0], turned: 12.5, discipline: "Structure".into(), party: "Engineer BV".into() },
+            ],
+            camera: Some(View { target: [1.0, 2.0, 3.0], distance: 40.0, yaw: 0.5, pitch: 0.3, fov_y: 0.8, ortho: true }),
+            plane: Some(([0.0, 0.0, 1.0], 2.5)),
+        }
+    }
+
+    /// A model of one square, from a file at `path`.
+    fn square(path: &Path) -> std::sync::Arc<crate::model::Model> {
+        let layer = crate::model::Layer {
+            name: "Walls".into(),
+            positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            elements: vec![(10, 0, 6)],
+            ..Default::default()
+        };
+        std::sync::Arc::new(crate::model::Model::new(path.to_path_buf(), "IFC", vec![layer]))
+    }
+
+    #[test]
+    fn a_session_saved_as_a_project_is_set_up_again_as_it_was() {
+        let folder = std::env::temp_dir().join(format!("o3v-project-{}", std::process::id()));
+        let (a, b) = (folder.join("models").join("architect.ifc"), folder.join("structure.ifc"));
+        // the session: two models, the second moved, its zero point set, and hidden
+        let mut app = App::default();
+        app.set_model(square(&a));
+        app.add_model(square(&b));
+        app.models[1].placed.moved = DVec3::new(12.5, -3.0, 0.25);
+        app.models[1].placed.zero = DVec3::new(1.0, 2.0, 3.0);
+        app.models[1].placed.turned = 30.0;
+        app.models[1].discipline = "Structure".into();
+        app.models[1].party = "Engineer BV".into();
+        app.replace_models();
+        app.models[1].visible = false;
+        app.restore_model_visibility();
+        app.camera.yaw = 0.75;
+        app.camera.distance = 42.0;
+        app.plane = Some(crate::section::SectionPlane { normal: Vec3::Z, offset: 2.5 });
+        let project = app.project_now(&folder);
+        assert_eq!(project.models.iter().map(|s| s.path.as_str()).collect::<Vec<_>>(), ["models/architect.ifc", "structure.ifc"]);
+
+        // opened again: the files load one after another, then the set-up is put back
+        let project = Project::read(&project.write()).expect("the project reads back");
+        let mut again = App::default();
+        again.project_opening = Some(Opening { project, folder: folder.clone(), missing: Vec::new() });
+        again.set_model(square(&a));
+        again.add_model(square(&b));
+        again.settle_project();
+        assert!(again.project_opening.is_none());
+        assert_eq!((again.models[0].visible, again.models[1].visible), (true, false));
+        assert_eq!(again.models[1].placed.moved, DVec3::new(12.5, -3.0, 0.25));
+        assert_eq!(again.models[1].placed.zero, DVec3::new(1.0, 2.0, 3.0));
+        assert_eq!(again.models[1].placed.turned, 30.0, "the turn comes back with the project");
+        assert_eq!((again.models[1].discipline.as_str(), again.models[1].party.as_str()), ("Structure", "Engineer BV"), "who made it comes back too");
+        assert_eq!(again.models[0].placed.moved, DVec3::ZERO);
+        // the moved model lies where it was moved to, and its layer is switched off
+        let scene = again.model.as_ref().expect("a scene");
+        let second = &scene.layers[again.models[1].layers.start];
+        assert!((second.positions[0] - 12.5).abs() < 1e-4, "{:?}", &second.positions[..3]);
+        assert!(again.visible[again.models[0].layers.start] && !again.visible[again.models[1].layers.start]);
+        assert_eq!((again.camera.yaw, again.camera.distance), (0.75, 42.0));
+        assert_eq!(again.plane.map(|p| p.offset), Some(2.5));
+    }
+
+}

@@ -64,7 +64,7 @@ pub mod grab;
 pub use grab::GrabExt;
 pub(in crate::app) mod file_types;
 pub mod key_actions;
-pub use key_actions::KeyActionsExt;
+pub use key_actions::{KeyActionsExt, ModelKeyExt};
 pub mod keys;
 pub mod select;
 pub use select::SelectExt;

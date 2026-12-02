@@ -17,7 +17,7 @@ pub struct Announcement {
     pub pid: u32,
 }
 
-#[path = "../ui/settings_dir.rs"]
+#[path = "../../crates/suite-app/src/ui/settings_dir.rs"]
 mod settings_dir_file;
 pub use settings_dir_file::settings_dir;
 

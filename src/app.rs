@@ -2,11 +2,11 @@
 //! ribbon on top, explorer left, 3D viewport centre, properties and layers right, status bar
 //! bottom.
 
-pub mod kinds;
-pub mod common;
+// The imports below are the hub the modules of this folder (and their tests) reach through `super::*`.
+#![allow(unused_imports)]
+
 use common::caps;
 mod validator;
-pub mod drawings;
 use drawings::export_drawing;
 pub use drawings::sheet_export;
 pub use common::fields;
@@ -29,6 +29,8 @@ use common::layers;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 pub use validator::collab;
 pub use validator::work_packages;
+pub use suite_app::app::{common, drawings, kinds, framing, hooks, message, project, selecting, state, tasks, widgets};
+pub use suite_app::app::*;
 pub mod fm;
 mod docs;
 use drawings::drafts;
@@ -132,27 +134,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use web_time::Instant;
 
-pub mod framing;
-pub mod message;
-pub mod project;
-pub mod selecting;
-pub mod state;
-pub mod tasks;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod core_tests;
 mod update;
 mod dispatch;
-pub mod hooks;
 pub mod wiring;
 mod view;
-pub mod widgets;
 
-pub use message::*;
-pub use state::*;
-pub use tasks::*;
 #[cfg(test)]
 pub(crate) use tests::{test_ui, test_ui_of};
-pub use widgets::*;
 
 /// The extension traits that carry the methods of `App` outside its core, in one place.
 pub mod ext {
@@ -183,7 +175,7 @@ pub mod ext {
     pub mod modeller {
         pub use crate::app::modeller::sketch::SegmentExt;
         pub use crate::app::modeller::sketch::SketchOfExt;
-        pub use crate::app::modeller::{ModellerExt, ModellerExt3, BrowserExt, Cursor3dExt, CurtainExt, DimRefsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt};
+        pub use crate::app::modeller::{ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, Cursor3dExt, CurtainExt, DimRefsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt};
         #[cfg(test)]
         pub use crate::app::modeller::ModellerExt2;
     }
@@ -200,7 +192,7 @@ pub mod ext {
         pub use crate::app::update::UpdateExt;
         pub use crate::app::dispatch::DispatchExt;
         pub use crate::app::view::{ComposedExt, ViewExt, PanelsExt, RibbonExt, StatusExt, ViewportExt};
-        pub use crate::app::viewer::ViewerExt;
+        pub use crate::app::viewer::{MessageViewerExt, ViewerExt};
         pub use crate::remote::RemoteExt;
     }
     pub mod library {
