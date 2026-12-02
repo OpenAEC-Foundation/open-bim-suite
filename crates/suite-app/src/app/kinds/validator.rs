@@ -181,6 +181,8 @@ pub struct State {
     pub rule_sets: Vec<RuleSet>,
     pub rule_set: usize,
     pub checked: Vec<Checked>,
+    /// The reports of the check before the last, by model name: the summary sets the last against them.
+    pub checked_before: Vec<(String, Arc<bim_validator_core::ValidationReport>)>,
     /// The specification opened in the list: the checked model and its place in the report.
     pub open_spec: Option<(usize, usize)>,
     pub clashes: Vec<ClashRow>,
@@ -322,6 +324,7 @@ impl Default for State {
             rule_sets: Vec::new(),
             rule_set: 0,
             checked: Vec::new(),
+            checked_before: Vec::new(),
             open_spec: None,
             clashes: Vec::new(),
             clash: None,
@@ -623,6 +626,8 @@ pub enum Report {
     Html,
     Csv,
     Json,
+    /// What passed, failed and changed since the check before, as plain text.
+    Summary,
     ClashesCsv,
     IssuesHtml,
     /// The checks and the clashes as a PDF to read, and as an Excel workbook.

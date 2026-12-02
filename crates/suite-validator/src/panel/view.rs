@@ -547,6 +547,7 @@ pub impl App {
                 w::button(look, "HTML", K::Quiet, D::Compact, None, Some(go(Event::Export(Report::Html)))),
                 w::button(look, "CSV", K::Quiet, D::Compact, None, Some(go(Event::Export(Report::Csv)))),
                 w::button(look, "JSON", K::Quiet, D::Compact, None, Some(go(Event::Export(Report::Json)))),
+                w::button(look, l.text("Samenvatting", "Summary"), K::Quiet, D::Compact, None, Some(go(Event::Export(Report::Summary)))),
             ]
             .spacing(4)
             .wrap(),

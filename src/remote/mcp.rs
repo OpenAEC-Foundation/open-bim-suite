@@ -420,8 +420,8 @@ pub fn tools() -> Vec<Value> {
             }), &["action"], false),
         tool("collab_compare", "Compare two versions of a model open together (by their place among the open models): elements added, removed and changed (properties, place or size), known by their GlobalId.",
             json!({ "old": { "type": "integer" }, "new": { "type": "integer" } }), &[], false),
-        tool("collab_export", "Save a report: the issues as a page with pictures (issues), the check as HTML, CSV or JSON, the clashes as CSV, or as PDF in the house style: the checks, the clashes (each group with a picture of the view on it) and the issues with their pictures (pdf; it answers at once and is written when its pictures are taken: wait until collab_state says report false), the issues alone (issues_pdf), or all as an Excel workbook (xlsx: rules, findings, clash groups, clashes, issues).",
-            json!({ "kind": { "type": "string", "enum": ["issues", "html", "csv", "json", "clashes", "pdf", "issues_pdf", "xlsx"] }, "path": { "type": "string" } }), &["path"], false),
+        tool("collab_export", "Save a report: the issues as a page with pictures (issues), the check as HTML, CSV or JSON, a short summary of the check as text with what changed since the check before (summary), the clashes as CSV, or as PDF in the house style: the checks, the clashes (each group with a picture of the view on it) and the issues with their pictures (pdf; it answers at once and is written when its pictures are taken: wait until collab_state says report false), the issues alone (issues_pdf), or all as an Excel workbook (xlsx: rules, findings, clash groups, clashes, issues).",
+            json!({ "kind": { "type": "string", "enum": ["issues", "html", "csv", "json", "clashes", "pdf", "issues_pdf", "xlsx", "summary"] }, "path": { "type": "string" } }), &["path"], false),
     ]
 }
 

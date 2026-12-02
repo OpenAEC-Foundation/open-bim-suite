@@ -287,11 +287,53 @@ pub impl App {
         }
     }
 
+    /// Keeps the reports of the check shown as those of the check before, ahead of a new one.
+    fn collab_keep_checked(&mut self) {
+        let kept: Vec<_> = self.collab.checked.iter().filter_map(|c| Some((c.name.clone(), c.report.as_ref().ok()?.clone()))).collect();
+        if !kept.is_empty() {
+            self.collab.checked_before = kept;
+        }
+    }
+
+    /// Takes the reports of an earlier check from the JSON file a check wrote (`--check x.json`).
+    fn collab_load_before(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let list: Vec<serde_json::Value> = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.collab.checked_before = list
+            .into_iter()
+            .filter_map(|v| Some((v.get("model")?.as_str()?.to_string(), Arc::new(serde_json::from_value::<bim_validator_core::ValidationReport>(v.get("report")?.clone()).ok()?))))
+            .collect();
+        Ok(())
+    }
+
+    /// What passed and failed in the last check and what changed since the check before, and the
+    /// clashes of the last run; as plain text.
+    fn collab_check_summary(&self, l: Language) -> String {
+        fn named(list: &[(String, Arc<bim_validator_core::ValidationReport>)]) -> Vec<(String, &bim_validator_core::ValidationReport)> {
+            list.iter().map(|(n, r)| (n.clone(), r.as_ref())).collect()
+        }
+        let now: Vec<_> = self.collab.checked.iter().filter_map(|c| Some((c.name.clone(), c.report.as_ref().ok()?.clone()))).collect();
+        let summary = bim_validator_core::summarize(&named(&self.collab.checked_before), &named(&now));
+        let language = if l == Language::Dutch { bim_validator_core::ReportLanguage::Dutch } else { bim_validator_core::ReportLanguage::English };
+        let mut out = bim_validator_core::summary_text(&summary, &self.report_date(), language);
+        if !self.collab.clashes.is_empty() {
+            let open = self.collab.clashes.iter().filter(|c| c.decision != Decision::Accepted).count();
+            out.push_str(&format!("\nClashes: {open} {}", l.text("open", "open")));
+            if self.collab.compared {
+                let new = self.collab.clashes.iter().filter(|c| c.fresh).count();
+                out.push_str(&format!(" · {new} {} · {} {}", l.text("nieuw", "new"), self.collab.resolved.len(), l.text("opgelost", "solved")));
+            }
+            out.push('\n');
+        }
+        out
+    }
+
     /// A report as text: the checks as HTML, CSV or JSON, the issues as HTML, the clashes as CSV.
     fn collab_text_report(&self, kind: Report, l: Language) -> String {
         let reports = || self.collab.checked.iter().filter_map(|c| Some((c.name.as_str(), c.report.as_ref().ok()?)));
         match kind {
             Report::Csv => report_csv(&self.collab.checked),
+            Report::Summary => self.collab_check_summary(l),
             Report::Json => serde_json::to_string_pretty(&reports().map(|(name, r)| serde_json::json!({"model": name, "report": **r})).collect::<Vec<_>>()).unwrap_or_default(),
             Report::Html => {
                 let language = if l == Language::Dutch { bim_validator_core::ReportLanguage::Dutch } else { bim_validator_core::ReportLanguage::English };

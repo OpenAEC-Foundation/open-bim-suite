@@ -55,7 +55,8 @@ pub impl App {
             Some("html" | "htm") => Report::Html,
             Some("json") => Report::Json,
             Some("csv") => Report::Csv,
-            _ => return Err("the report is .html, .json or .csv".into()),
+            Some("txt") => Report::Summary,
+            _ => return Err("the report is .html, .json, .csv or .txt (the summary)".into()),
         };
         self.collab_now(None, ids, Some("check"))?;
         if self.collab.checked.is_empty() {
@@ -97,6 +98,7 @@ pub impl App {
         }
         match run {
             Some("check") => {
+                self.collab_keep_checked();
                 let rules = self.collab.rules().cloned().ok_or("no rule set")?;
                 let cancel = AtomicBool::new(false);
                 let files = self.models.iter().enumerate().filter(|(_, e)| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")));
@@ -480,6 +482,7 @@ pub impl App {
                     "html" | "report" => Report::Html,
                     "csv" => Report::Csv,
                     "json" => Report::Json,
+                    "summary" => Report::Summary,
                     "clashes" => Report::ClashesCsv,
                     "pdf" => Report::Pdf,
                     "xlsx" | "excel" => Report::Xlsx,

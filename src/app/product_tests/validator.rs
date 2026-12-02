@@ -97,6 +97,41 @@ pub mod panel {
     }
 
     #[test]
+    fn the_summary_of_a_check_is_set_against_the_check_before_in_the_app_and_from_a_file() {
+        let dir = std::env::temp_dir().join(format!("o3v-check-summary-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-models/ifc-wall-opening.ifc");
+        let open = || {
+            let mut app = App::default();
+            app.set_model(Arc::new(crate::loaders::load(&file).unwrap()));
+            app
+        };
+        let summary = |app: &mut App, name: &str| {
+            app.collab_check_to(Some("basic"), None, &dir.join(name), None).unwrap();
+            std::fs::read_to_string(dir.join(name)).unwrap()
+        };
+        // the first run has nothing to compare with
+        let mut app = open();
+        let first = summary(&mut app, "first.txt");
+        assert!(first.starts_with("Check summary ") && first.contains("ifc-wall-opening.ifc: ") && first.contains("No run before to compare with."), "{first}");
+        // the second run in the same app is set against the first: the same model, so nothing started or was solved
+        let second = summary(&mut app, "second.txt");
+        assert!(!second.contains("No run before") && !second.contains("Failing since") && !second.contains("Solved since"), "{second}");
+        // a new app takes the earlier run from the JSON file a check wrote, as the command line does with --since
+        summary(&mut app, "before.json");
+        let mut app = open();
+        app.collab_load_before(&dir.join("before.json")).unwrap();
+        let daily = summary(&mut app, "daily.txt");
+        assert!(!daily.contains("No run before") && !daily.contains("Solved since"), "{daily}");
+        // and in Dutch
+        app.collab.language = Language::Dutch;
+        let nl = summary(&mut app, "dutch.txt");
+        assert!(nl.starts_with("Samenvatting controle ") && nl.contains(" regels, "), "{nl}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_clash_is_looked_at_and_cut_where_it_clashes_and_its_issue_gets_a_picture() {
         let mut app = App::default();
         app.set_model(Arc::new(two_blocks()));

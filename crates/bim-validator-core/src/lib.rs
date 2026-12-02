@@ -6,8 +6,10 @@ mod graph;
 mod html;
 mod ils;
 mod rooms;
+mod summary;
 mod values;
 pub use html::{report_html, ReportLanguage};
+pub use summary::{summarize, summary_text, ModelOutcome, RuleChange, Summary};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

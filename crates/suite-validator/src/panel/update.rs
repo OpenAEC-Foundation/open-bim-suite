@@ -479,6 +479,7 @@ pub impl App {
                 self.collab.cancel = Arc::new(AtomicBool::new(false));
                 self.collab.run += 1;
                 self.collab.running = true;
+                self.collab_keep_checked();
                 self.collab.checked.clear();
                 self.collab.open_spec = None;
                 self.collab.notice = None;
@@ -547,6 +548,7 @@ pub impl App {
                     Report::Html => ("check", "html"),
                     Report::Csv => ("check", "csv"),
                     Report::Json => ("check", "json"),
+                    Report::Summary => ("summary", "txt"),
                     Report::ClashesCsv => ("clashes", "csv"),
                     Report::IssuesHtml => ("issues", "html"),
                     Report::Pdf => ("report", "pdf"),

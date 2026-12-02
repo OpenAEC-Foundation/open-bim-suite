@@ -18,7 +18,7 @@
 //!   open-3d-viewer FILE --render OUT.png   (a still rendered by Blender)
 //!   open-3d-viewer FILE.ifcx --element-drawings FOLDER [--drawing-format pdf|dxf|dwg|svg|png|ifccad]
 //!                  (a drawing of every prefab unit of the project's timber frames, without a window)
-//!   open-3d-viewer FILE.ifc --check OUT.html|json|csv [--ids FILE.ids] [--rules NAME] [--issues OUT.bcf]
+//!   open-3d-viewer FILE.ifc --check OUT.html|json|csv|txt [--since EARLIER.json] [--ids FILE.ids] [--rules NAME] [--issues OUT.bcf]
 //!                  (the BIM Validator without a window: the report, and an issue per failed rule;
 //!                  ends with code 1 when a rule failed)
 //!
@@ -117,6 +117,8 @@ struct Args {
     check: Option<PathBuf>,
     rules: Option<String>,
     issues: Option<PathBuf>,
+    /// `--since`: the JSON report of an earlier check, for the summary (`--check OUT.txt`) to set this one against.
+    since: Option<PathBuf>,
     /// `--schema`: the IFC schema `--save-as` writes a `.ifc` in (IFC 4 when not given).
     schema: export::IfcSchema,
     /// Exploded view for `--screenshot`: percent per axis, and the mode.
@@ -225,6 +227,7 @@ fn parse_args() -> Result<Args, String> {
             "--check" => args.check = Some(PathBuf::from(value()?)),
             "--rules" => args.rules = Some(value()?),
             "--issues" => args.issues = Some(PathBuf::from(value()?)),
+            "--since" => args.since = Some(PathBuf::from(value()?)),
             "--schema" => {
                 let v = value()?;
                 args.schema = export::IfcSchema::parse(&v).ok_or_else(|| format!("--schema IFC4|IFC4X3, not {v}"))?;
@@ -378,6 +381,9 @@ fn check(args: &Args, out: &std::path::Path) -> Result<(), String> {
         app.collab.language = language;
     }
     app.set_model(Arc::new(loaders::load(file)?));
+    if let Some(since) = &args.since {
+        app.collab_load_before(since)?;
+    }
     let (lines, failed) = app.collab_check_to(args.rules.as_deref(), args.ids.as_deref(), out, args.issues.as_deref())?;
     for line in lines {
         println!("{line}");
