@@ -275,20 +275,6 @@ pub impl App {
         (level.elevation, height, Some(level.path.clone()))
     }
 
-    /// The point of the work plane under the cursor (scene coordinates).
-    fn plane_point_impl(&self, x: f32, y: f32, width: f32, height: f32, z: f64) -> Option<DVec3> {
-        let inv = (self.camera.view_proj(width / height) * self.model_matrix()).inverse();
-        let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
-        let a = inv.project_point3(Vec3::new(nx, ny, 0.0)).as_dvec3();
-        let b = inv.project_point3(Vec3::new(nx, ny, 1.0)).as_dvec3();
-        let d = b - a;
-        if d.z.abs() < 1e-12 {
-            return None;
-        }
-        let t = (z - a.z) / d.z;
-        (t >= 0.0).then(|| a + d * t)
-    }
-
     /// Where the cursor's ray meets the plane a drag runs in, through `through`: the level plane
     /// when the view looks down on it, else (an elevation, a section) the upright plane that
     /// faces the view. So what is dragged in a floor plan moves over the floor, and what is

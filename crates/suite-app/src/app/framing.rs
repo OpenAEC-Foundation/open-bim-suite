@@ -9,6 +9,27 @@ impl App {
         }
     }
 
+    /// The point of the work plane under the cursor (scene coordinates).
+    pub fn plane_point(&self, x: f32, y: f32, width: f32, height: f32, z: f64) -> Option<glam::DVec3> {
+        let inv = (self.camera.view_proj(width / height) * self.model_matrix()).inverse();
+        let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
+        let a = inv.project_point3(Vec3::new(nx, ny, 0.0)).as_dvec3();
+        let b = inv.project_point3(Vec3::new(nx, ny, 1.0)).as_dvec3();
+        let d = b - a;
+        if d.z.abs() < 1e-12 {
+            return None;
+        }
+        let t = (z - a.z) / d.z;
+        (t >= 0.0).then(|| a + d * t)
+    }
+
+    /// Lets the camera animation under way run to its end at once.
+    pub fn finish_animation(&mut self) {
+        if let Some((_, to, _)) = self.anim.take() {
+            self.camera = to;
+        }
+    }
+
     pub fn aspect(&self) -> f32 {
         self.viewport_size.0 / self.viewport_size.1.max(1.0)
     }

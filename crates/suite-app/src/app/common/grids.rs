@@ -281,6 +281,92 @@ impl App {
         self.more_grids.clear();
     }
 
+    /// The grid lines of the modelled project as the viewport draws them: at the lowest level.
+    pub fn modelled_grid_lines(&self) -> Vec<GridLine> {
+        let z = self.document.levels().iter().map(|l| l.elevation).fold(f64::INFINITY, f64::min);
+        let z = if z.is_finite() { z as f32 } else { 0.0 };
+        self.modeller.model.grids().iter().map(|g| GridLine { name: g.name.clone(), a: [g.start.x as f32, g.start.y as f32, z], b: [g.end.x as f32, g.end.y as f32, z] }).collect()
+    }
+
+    /// Which modelled grid line the grid line picked in the viewport is; `None` when none is
+    /// picked or it is one of an opened file.
+    pub fn picked_modelled_grid(&self) -> Option<usize> {
+        let picked = self.model.as_ref()?.project.grids.get(self.picked_grid?)?;
+        self.modelled_grid_lines().iter().position(|g| g == picked)
+    }
+
+    /// Which modelled grid lines the grid lines picked in the viewport are; those of an opened
+    /// file are left out.
+    pub fn picked_modelled_grids(&self) -> Vec<usize> {
+        let Some(model) = self.model.as_ref() else { return Vec::new() };
+        let modelled = self.modelled_grid_lines();
+        self.grids_picked().into_iter().filter_map(|g| model.project.grids.get(g)).filter_map(|picked| modelled.iter().position(|g| g == picked)).collect()
+    }
+
+    /// The grid lines a selection box takes (indices among the grid lines shown): drawn to the
+    /// right those that lie in it whole, drawn to the left those it touches too, as with elements.
+    pub fn grids_in_box(&self, rect: (glam::Vec2, glam::Vec2), width: f32, height: f32) -> Vec<usize> {
+        if !self.show_grids {
+            return Vec::new();
+        }
+        let (width, height) = (width.max(1.0), height.max(1.0));
+        let view_proj = self.camera.view_proj(width / height);
+        let (lo, hi) = (rect.0.min(rect.1), rect.0.max(rect.1));
+        let touching = rect.1.x < rect.0.x;
+        let inside = |p: glam::Vec2| p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y;
+        let on_screen = |q: [f32; 3]| {
+            let c = view_proj.project_point3(glam::Vec3::from_array(q));
+            (0.0..=1.0).contains(&c.z).then(|| glam::Vec2::new((c.x + 1.0) / 2.0 * width, (1.0 - c.y) / 2.0 * height))
+        };
+        // whether segment a-b crosses segment c-d
+        let crosses = |a: glam::Vec2, b: glam::Vec2, c: glam::Vec2, d: glam::Vec2| {
+            let side = |p: glam::Vec2, q: glam::Vec2, r: glam::Vec2| (q - p).perp_dot(r - p);
+            side(a, b, c) * side(a, b, d) <= 0.0 && side(c, d, a) * side(c, d, b) <= 0.0
+        };
+        let corners = [lo, glam::Vec2::new(hi.x, lo.y), hi, glam::Vec2::new(lo.x, hi.y)];
+        let mut taken = Vec::new();
+        for datum in self.datums() {
+            let crate::annotations::DatumKind::Grid(g) = datum.kind else { continue };
+            let (Some(a), Some(b)) = (on_screen(datum.line.a), on_screen(datum.line.b)) else { continue };
+            let whole = inside(a) && inside(b);
+            let touched = whole || inside(a) || inside(b) || (0..4).any(|k| crosses(a, b, corners[k], corners[(k + 1) % 4]));
+            if (whole || (touching && touched)) && !taken.contains(&g) {
+                taken.push(g);
+            }
+        }
+        taken
+    }
+
+    /// Whether every picked grid line of the modelled project is locked (and one is picked).
+    pub fn picked_grids_locked(&self) -> bool {
+        let indices = self.picked_modelled_grids();
+        !indices.is_empty() && indices.iter().all(|&i| self.modeller.model.grid_locked(i))
+    }
+
+    /// The names of the grid lines picked, for a view drawn on paper.
+    pub fn picked_grid_names(&self) -> Vec<String> {
+        let Some(model) = self.model.as_ref() else { return Vec::new() };
+        self.grids_picked().into_iter().filter_map(|g| model.project.grids.get(g)).map(|g| g.name.clone()).collect()
+    }
+
+    /// The names of the locked grid lines of the modelled project, for a view drawn on paper.
+    pub fn locked_grid_names(&self) -> Vec<String> {
+        self.modeller.model.grids().iter().filter(|g| g.locked).map(|g| g.name.clone()).collect()
+    }
+
+    /// The length of the picked grid lines as the field shows it: the length typed, else theirs
+    /// when they have one length, else nothing.
+    pub fn grid_length_text(&self) -> String {
+        if let Some(typed) = &self.modeller.grid_length {
+            return typed.clone();
+        }
+        let lengths: Vec<f64> = self.picked_modelled_grids().iter().filter_map(|&i| self.modeller.model.grids().get(i)).map(|g| (g.end - g.start).length()).collect();
+        match lengths.first() {
+            Some(first) if lengths.iter().all(|l| (l - first).abs() < 0.0005) => format!("{first:.3}"),
+            _ => String::new(),
+        }
+    }
+
     /// The grid lines picked, the first picked first.
     pub fn grids_picked(&self) -> Vec<usize> {
         let Some(first) = self.picked_grid else { return Vec::new() };

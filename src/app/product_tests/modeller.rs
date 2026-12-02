@@ -4510,6 +4510,7 @@ pub mod temp_dims {
     use suite_modeller::temp_dims::*;
     use suite_modeller::edit::{edit_points};
     use crate::app::{App, Message};
+    use crate::app::view::ViewportExt;
     use bim_core::{ElementId};
     use glam::{DVec2, DVec3};
     use iced::{Color, Point};

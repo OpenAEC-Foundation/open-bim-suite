@@ -372,12 +372,6 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
 
 #[easy_ext::ext(ElementPropsExt)]
 pub impl App {
-    /// The modelled element the Definition section shows: the one selected, alone.
-    fn defined_impl(&self) -> Option<&Element> {
-        let [id] = self.selected_modelled()[..] else { return None };
-        self.modeller.model.get(id)
-    }
-
     /// What a field shows: what is being typed in it, else the value in use.
     fn element_field_text(&self, e: &Element, field: ElementField) -> String {
         if let Some((id, f, typed)) = &self.modeller.typing {

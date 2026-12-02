@@ -98,6 +98,11 @@ pub(crate) fn aligned_by_pairs(by: DVec3, turned: f64, pivot: DVec3, from: [DVec
 }
 
 impl App {
+    /// Whether a model was fetched here: a map layer, which has no zero point of its own.
+    pub fn is_map_layer(&self, model: &Model) -> bool {
+        self.gis.fetched.contains(&model.id)
+    }
+
     /// The remote's `place_model`: where each open model is placed (`list`), a model's move,
     /// turn and zero point set (`set`), a model aligned by two pairs of points (`align`), or a
     /// new revision of its file put in its place (`replace`). A model by its place in the list

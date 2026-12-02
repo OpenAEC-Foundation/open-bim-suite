@@ -1,6 +1,12 @@
 use super::*;
 
 impl App {
+    /// The modelled element the Definition section shows: the one selected, alone.
+    pub fn defined(&self) -> Option<&bim_core::Element> {
+        let [id] = self.selected_modelled()[..] else { return None };
+        self.modeller.model.get(id)
+    }
+
     /// The right pane follows what is picked: a selection shows its properties, and a model picked
     /// in the explorer gives way to it.
     pub fn follow_selection(&mut self) {

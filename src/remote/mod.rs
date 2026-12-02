@@ -374,12 +374,6 @@ pub impl App {
         Task::none()
     }
 
-    fn finish_animation_impl(&mut self) {
-        if let Some((_, to, _)) = self.anim.take() {
-            self.camera = to;
-        }
-    }
-
     fn command(&mut self, cmd: &str, a: &Value) -> Answer {
         match cmd {
             // the lamp changed: nobody waits for the answer, the window just redraws

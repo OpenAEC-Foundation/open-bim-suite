@@ -299,6 +299,23 @@ impl App {
         self.parked_histories.remove(path);
     }
 
+    /// Shows the Docs tab again, as it was.
+    pub fn show_docs(&mut self) {
+        self.active_schedule = None;
+        self.active_sheet = None;
+        self.active_draft = None;
+        self.active_doc_sheet = None; self.booklet.shown = false;
+        self.ifc.shown = false;
+        self.load_view(None);
+        self.docs.shown = true;
+    }
+
+    /// Closes the Docs tab; the project folder stays chosen.
+    pub fn close_docs(&mut self) {
+        self.docs.open = false;
+        self.docs.shown = false;
+    }
+
     /// The camera and section box shown now (where the camera is going, while it turns).
     pub(crate) fn view_slot(&self) -> ViewSlot {
         let camera = self.anim.map_or(self.camera, |(_, to, _)| to);

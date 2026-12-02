@@ -877,23 +877,6 @@ pub impl App {
         any.then(|| rows.into())
     }
 
-    /// Shows the Docs tab again, as it was.
-    fn show_docs_impl(&mut self) {
-        self.active_schedule = None;
-        self.active_sheet = None;
-        self.active_draft = None;
-        self.active_doc_sheet = None; self.booklet.shown = false;
-        self.ifc.shown = false;
-        self.load_view(None);
-        self.docs.shown = true;
-    }
-
-    /// Closes the Docs tab; the project folder stays chosen.
-    fn close_docs_impl(&mut self) {
-        self.docs.open = false;
-        self.docs.shown = false;
-    }
-
     /// Starts reading the project folder, unless it is being read.
     fn docs_read(&mut self) -> Task<Message> {
         let Some(folder) = self.docs.folder.clone().filter(|_| !self.docs.reading) else { return Task::none() };

@@ -7,7 +7,6 @@
 use super::*;
 use bim_core::ElementId;
 use crate::app::kinds::modeller::base::ModelTool;
-use glam::DVec3;
 use bim_core::ConnectionKind;
 use serde_json::Value;
 use crate::app::kinds::modeller::type_follow::{Followed, LinearLink, TypeRef, Use};
@@ -15,66 +14,102 @@ use std::sync::OnceLock;
 
 /// The functions the top layer lends to the core.
 pub struct Hooks {
+    // ---- Provided by the Modeller (`suite-modeller`).
+    /// Provided by the Modeller; see [`App::add_pile_legend`].
     pub add_pile_legend: fn(&mut App, &str, &str) -> Option<String>,
+    /// Provided by the Modeller; see [`App::anchor_last_dimension`].
     pub anchor_last_dimension: fn(&mut App, &str),
-    pub close_docs: fn(&mut App),
+    /// Provided by the Modeller; see [`App::dimension_value_field`].
+    pub dimension_value_field: for<'a> fn(&'a App, &str, usize) -> Option<iced::Element<'a, Message>>,
+    /// Provided by the Modeller; see [`App::drawn_picked`].
+    pub drawn_picked: fn(&App) -> Option<(std::sync::Arc<str>, std::ops::Range<usize>)>,
+    /// Provided by the Modeller; see [`App::first_mark`].
+    pub first_mark: fn(&App, bim_core::ElementId) -> usize,
+    /// Provided by the Modeller; see [`App::level_added`].
+    pub level_added: fn(&mut App, &str),
+    /// Provided by the Modeller; see [`App::rebar_signs`].
+    pub rebar_signs: fn(&App, [f64; 2], [f64; 2], f64) -> Vec<crate::drawing::Segment>,
+    /// Provided by the Modeller; see [`App::selected_modelled`].
+    pub selected_modelled: fn(&App) -> Vec<ElementId>,
+    /// Provided by the Modeller; see [`App::select_modelled`].
+    pub select_modelled: fn(&mut App, ElementId),
+    /// Provided by the Modeller; see [`App::set_model_tool`].
+    pub set_model_tool: fn(&mut App, Option<(ModelTool, &'static str)>),
+    /// Provided by the Modeller; see [`App::show_modelled`].
+    pub show_modelled: fn(&mut App),
+    /// Provided by the Modeller; see [`App::show_files_without`].
+    pub show_files_without: fn(&mut App, Arc<Vec<(u64, u64)>>),
+    /// Provided by the Modeller; see [`App::tag_plans`].
+    pub tag_plans: fn(&mut App),
+    /// Provided by the Modeller; see [`App::work_plane`].
+    pub work_plane: fn(&App) -> (f64, f64, Option<String>),
+    /// Provided by the Modeller; see [`App::adopt_elements`].
+    pub adopt_elements: fn(&mut App, &Model),
+    /// Provided by the Modeller; see [`App::expand_rebar_pick`].
+    pub expand_rebar_pick: fn(&mut App),
+    /// Provided by the Modeller; see [`App::explorer_follow_selection`].
+    pub explorer_follow_selection: fn(&mut App),
+    /// Provided by the Modeller; see [`App::follow_type`].
+    pub follow_type: fn(&mut App, TypeRef) -> Followed,
+    /// Provided by the Modeller; see [`App::follow_linear`].
+    pub follow_linear: fn(&mut App, &[LinearLink]) -> Followed,
+    /// Provided by the Modeller; see [`App::follow_material`].
+    pub follow_material: fn(&mut App, &str) -> Followed,
+    /// Provided by the Modeller; see [`App::type_use`].
+    pub type_use: fn(&App, TypeRef) -> Use,
+    /// Provided by the Modeller; see [`App::set_join_recipe`].
+    pub set_join_recipe: fn(&mut App, ConnectionKind),
+
+    // ---- Provided by the Library (`suite-library`).
+    /// Provided by the Library; see [`App::settle_library_editors`].
+    pub settle_library_editors: fn(&mut App),
+    /// Provided by the Library; see [`App::adopt_standard`].
+    pub adopt_standard: fn(&mut App, &Value),
+    /// Provided by the Library; see [`App::adopt_house`].
+    pub adopt_house: fn(&mut App, &serde_json::Value),
+    /// Provided by the Library; see [`App::assign_system_type`].
+    pub assign_system_type: fn(&mut App, &str) -> usize,
+    /// Provided by the Library; see [`App::assignable_systems`].
+    pub assignable_systems: fn(&App, &str) -> Vec<ElementId>,
+    /// Provided by the Library; see [`App::join_type_picker`].
+    pub join_type_picker: for<'a> fn(&'a App, Palette, Language, &ConnectionKind) -> iced::Element<'a, Message>,
+
+    // ---- Provided by the Validator (`suite-validator`).
+    /// Provided by the Validator; see [`App::collab_go_to`].
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub collab_go_to: fn(&mut App, Vec<u64>),
+    /// Provided by the Validator; see [`App::collab_marks`].
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub collab_marks: fn(&App) -> Vec<crate::views3d::Colored>,
-    pub defined: for<'a> fn(&'a App) -> Option<&'a bim_core::Element>,
-    pub dimension_value_field: for<'a> fn(&'a App, &str, usize) -> Option<iced::Element<'a, Message>>,
-    pub drawn_picked: fn(&App) -> Option<(std::sync::Arc<str>, std::ops::Range<usize>)>,
-    pub first_mark: fn(&App, bim_core::ElementId) -> usize,
-    pub grid_length_text: fn(&App) -> String,
-    pub is_map_layer: fn(&App, &Model) -> bool,
-    pub level_added: fn(&mut App, &str),
-    pub locked_grid_names: fn(&App) -> Vec<String>,
-    pub picked_grid_names: fn(&App) -> Vec<String>,
-    pub picked_grids_locked: fn(&App) -> bool,
-    pub picked_modelled_grid: fn(&App) -> Option<usize>,
-    pub picked_modelled_grids: fn(&App) -> Vec<usize>,
-    pub plane_point: fn(&App, f32, f32, f32, f32, f64) -> Option<DVec3>,
-    pub rebar_signs: fn(&App, [f64; 2], [f64; 2], f64) -> Vec<crate::drawing::Segment>,
+    /// Provided by the Validator; see [`App::refresh_package_index`].
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub refresh_package_index: fn(&mut App),
-    pub selected_modelled: fn(&App) -> Vec<ElementId>,
-    pub set_model_tool: fn(&mut App, Option<(ModelTool, &'static str)>),
-    pub settle_library_editors: fn(&mut App),
-    pub show_docs: fn(&mut App),
-    pub show_files_without: fn(&mut App, Arc<Vec<(u64, u64)>>),
-    pub show_modelled: fn(&mut App),
-    pub tag_plans: fn(&mut App),
-    pub work_plane: fn(&App) -> (f64, f64, Option<String>),
-    pub update: fn(&mut App, Message) -> Task<Message>,
-    pub adopt_elements: fn(&mut App, &Model),
-    pub expand_rebar_pick: fn(&mut App),
-    pub explorer_follow_selection: fn(&mut App),
+    /// Provided by the Validator; see [`App::rule_view_looks`].
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub rule_view_looks: fn(&mut App, usize, &dyn Fn(usize) -> Option<UnitOwner>) -> Option<(Vec<[f32; 4]>, Vec<bool>)>,
+    /// Provided by the Validator; see [`App::painted_looks`].
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub painted_looks: fn(&App, usize, &dyn Fn(usize) -> Option<UnitOwner>) -> Option<Vec<[f32; 4]>>,
+    /// Provided by the Validator; see [`App::clash_looks`].
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub clash_looks: fn(&App, usize, &dyn Fn(usize) -> Option<crate::explode::UnitOwner>) -> Option<Vec<[f32; 4]>>,
-    pub fm_looks: fn(&App, usize, &dyn Fn(usize) -> Option<crate::explode::UnitOwner>) -> Option<Vec<[f32; 4]>>,
-    pub grids_in_box: fn(&App, (glam::Vec2, glam::Vec2), f32, f32) -> Vec<usize>,
+    /// Provided by the Validator; see [`App::model_changed`].
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub model_changed: fn(&mut crate::app::kinds::validator::collab::State),
+
+    // ---- Provided by the point cloud product (`suite-pointcloud`).
+    /// Provided by the point cloud product; see [`App::open_scan_project`].
     #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
     pub open_scan_project: fn(&mut App, &std::path::Path, bool) -> Option<Task<Message>>,
-    pub select_modelled: fn(&mut App, ElementId),
-    pub follow_type: fn(&mut App, TypeRef) -> Followed,
-    pub follow_linear: fn(&mut App, &[LinearLink]) -> Followed,
-    pub follow_material: fn(&mut App, &str) -> Followed,
-    pub type_use: fn(&App, TypeRef) -> Use,
-    pub set_join_recipe: fn(&mut App, ConnectionKind),
-    pub adopt_standard: fn(&mut App, &Value),
-    pub adopt_house: fn(&mut App, &serde_json::Value),
-    pub assign_system_type: fn(&mut App, &str) -> usize,
-    pub assignable_systems: fn(&App, &str) -> Vec<ElementId>,
-    pub join_type_picker: for<'a> fn(&'a App, Palette, Language, &ConnectionKind) -> iced::Element<'a, Message>,
-    pub viewport_view: for<'a> fn(&'a App, Palette, Language) -> iced::Element<'a, Message>,
-    pub finish_animation: fn(&mut App),
+
+    // ---- Provided by facility management (`suite-fm`).
+    /// Provided by facility management; see [`App::fm_looks`].
+    pub fm_looks: fn(&App, usize, &dyn Fn(usize) -> Option<crate::explode::UnitOwner>) -> Option<Vec<[f32; 4]>>,
+
+    // ---- Provided by the top layer (the app crate).
+    /// Provided by the top layer; see [`App::update`].
+    pub update: fn(&mut App, Message) -> Task<Message>,
+
 }
 
 static HOOKS: OnceLock<Hooks> = OnceLock::new();
@@ -89,6 +124,8 @@ fn hooks() -> &'static Hooks {
 }
 
 impl App {
+    /// Adds a structural plan of `level` that shows the pile schedule, named `name`; the path of
+    /// the plan made.
     pub fn add_pile_legend(&mut self, level: &str, name: &str) -> Option<String> {
         (hooks().add_pile_legend)(self, level, name)
     }
@@ -97,11 +134,6 @@ impl App {
     /// they lie on. Nothing outside the Modeller, or in a view that is no floor plan.
     pub fn anchor_last_dimension(&mut self, view: &str) {
         (hooks().anchor_last_dimension)(self, view)
-    }
-
-    /// Closes the Docs tab; the project folder stays chosen.
-    pub fn close_docs(&mut self) {
-        (hooks().close_docs)(self)
     }
 
     /// Goes to elements a list names: selects them, alone when the panel isolates, and frames
@@ -116,11 +148,6 @@ impl App {
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub(crate) fn collab_marks(&self) -> Vec<crate::views3d::Colored> {
         (hooks().collab_marks)(self)
-    }
-
-    /// The modelled element the Definition section shows: the one selected, alone.
-    pub fn defined(&self) -> Option<&bim_core::Element> {
-        (hooks().defined)(self)
     }
 
     /// The field of the picked dimension in the view's bar: its length, to type another over.
@@ -141,52 +168,9 @@ impl App {
         (hooks().first_mark)(self, id)
     }
 
-    /// The length of the picked grid lines as the field shows it: the length typed, else theirs
-    /// when they have one length, else nothing.
-    pub fn grid_length_text(&self) -> String {
-        (hooks().grid_length_text)(self)
-    }
-
-    /// Whether a model was fetched here: a map layer, which has no zero point of its own.
-    pub fn is_map_layer(&self, model: &Model) -> bool {
-        (hooks().is_map_layer)(self, model)
-    }
-
     /// A level was added to the document: in the Modeller it gets a floor plan of its own.
     pub fn level_added(&mut self, path: &str) {
         (hooks().level_added)(self, path)
-    }
-
-    /// The names of the locked grid lines of the modelled project, for a view drawn on paper.
-    pub(crate) fn locked_grid_names(&self) -> Vec<String> {
-        (hooks().locked_grid_names)(self)
-    }
-
-    /// The names of the grid lines picked, for a view drawn on paper.
-    pub(crate) fn picked_grid_names(&self) -> Vec<String> {
-        (hooks().picked_grid_names)(self)
-    }
-
-    /// Whether every picked grid line of the modelled project is locked (and one is picked).
-    pub fn picked_grids_locked(&self) -> bool {
-        (hooks().picked_grids_locked)(self)
-    }
-
-    /// Which modelled grid line the grid line picked in the viewport is; `None` when none is
-    /// picked or it is one of an opened file.
-    pub fn picked_modelled_grid(&self) -> Option<usize> {
-        (hooks().picked_modelled_grid)(self)
-    }
-
-    /// Which modelled grid lines the grid lines picked in the viewport are; those of an opened
-    /// file are left out.
-    pub fn picked_modelled_grids(&self) -> Vec<usize> {
-        (hooks().picked_modelled_grids)(self)
-    }
-
-    /// The point of the work plane under the cursor (scene coordinates).
-    pub fn plane_point(&self, x: f32, y: f32, width: f32, height: f32, z: f64) -> Option<DVec3> {
-        (hooks().plane_point)(self, x, y, width, height, z)
     }
 
     /// The signs of the reinforcement the section along `from` → `to` cuts, in the section's
@@ -200,6 +184,7 @@ impl App {
         (hooks().rebar_signs)(self, from, to, depth)
     }
 
+    /// Makes the index of the work packages of the model shown again.
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub fn refresh_package_index(&mut self) {
         (hooks().refresh_package_index)(self)
@@ -220,11 +205,6 @@ impl App {
     /// editor lets go of what is no longer there.
     pub(crate) fn settle_library_editors(&mut self) {
         (hooks().settle_library_editors)(self)
-    }
-
-    /// Shows the Docs tab again, as it was.
-    pub fn show_docs(&mut self) {
-        (hooks().show_docs)(self)
     }
 
     /// Shows every opened file a wall was taken over from without the walls `taken` names (the
@@ -255,6 +235,7 @@ impl App {
         (hooks().work_plane)(self)
     }
 
+    /// Handles a message: the update loop of the application, which the core calls into.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         (hooks().update)(self, message)
     }
@@ -265,6 +246,7 @@ impl App {
         (hooks().adopt_elements)(self, model)
     }
 
+    /// A bar is picked: the members of its reinforcement are selected with it.
     pub(crate) fn expand_rebar_pick(&mut self) {
         (hooks().expand_rebar_pick)(self)
     }
@@ -300,12 +282,6 @@ impl App {
     /// in the colour of its latest value, the rest see-through. None when no kind is shown.
     pub fn fm_looks(&self, units: usize, owner: impl Fn(usize) -> Option<crate::explode::UnitOwner>) -> Option<Vec<[f32; 4]>> {
         (hooks().fm_looks)(self, units, &owner)
-    }
-
-    /// The grid lines a selection box takes (indices among the grid lines shown): drawn to the
-    /// right those that lie in it whole, drawn to the left those it touches too, as with elements.
-    pub(crate) fn grids_in_box(&self, rect: (glam::Vec2, glam::Vec2), width: f32, height: f32) -> Vec<usize> {
-        (hooks().grids_in_box)(self, rect, width, height)
     }
 
     /// A scan project file or a folder of scans: the scans it lists or holds are opened one after
@@ -382,14 +358,6 @@ impl App {
         (hooks().join_type_picker)(self, p, l, now)
     }
 
-    /// The 3D viewport with its overlays; the shell's workspace.
-    pub fn viewport_view(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        (hooks().viewport_view)(self, p, l)
-    }
-
-    pub fn finish_animation(&mut self) {
-        (hooks().finish_animation)(self)
-    }
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]

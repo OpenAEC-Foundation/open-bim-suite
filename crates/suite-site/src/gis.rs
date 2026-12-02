@@ -100,11 +100,6 @@ pub impl App {
         })
     }
 
-    /// Whether a model was fetched here: a map layer, which has no zero point of its own.
-    fn is_map_layer_impl(&self, model: &Model) -> bool {
-        self.gis.fetched.contains(&model.id)
-    }
-
     /// The height above NAP of the project's zero level: what a model's map conversion says,
     /// else the ground at the zero as the first terrain found it, while a fetched model is open.
     fn gis_level(&self) -> Option<f64> {
