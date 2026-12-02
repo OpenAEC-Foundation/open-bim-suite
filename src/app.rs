@@ -71,7 +71,7 @@ pub use kinds::site::map::{Message as MapMessage, Source as MapSource};
 pub use kinds::site::terrain::Message as TerrainMessage;
 use common::origin;
 pub use common::project_file;
-pub mod modeller;
+pub use suite_modeller as modeller;
 use drawings::paper;
 use modeller::placement;
 use modeller::placing;

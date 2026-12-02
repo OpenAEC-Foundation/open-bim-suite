@@ -218,7 +218,7 @@ pub use crate::app::kinds::docs::base::folder_file;
 /// Who is at this computer: the name given to the BIM Validator, else the name they logged in with.
 pub fn who() -> String {
     let kept = crate::ui::host_io::settings_dir()
-        .filter(|_| !cfg!(test))
+        .filter(|_| !suite_app::testing::active())
         .and_then(|folder| std::fs::read_to_string(folder.join("collaborator-user.txt")).ok())
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty());

@@ -1,0 +1,1606 @@
+//! The modeller: the five base elements of `bim-core` (point, linear, planar, system and
+//! connection) placed with tools on a work plane, and shown as a model of their own.
+//!
+//! The elements are kept in [`Modeller::model`] as definitions in tile frames. After every change
+//! they are evaluated again and shown as one viewer model (a layer per IFC class), which is an
+//! entry of `App::models`: selected, hidden, measured and cut like any other model. Its display
+//! coordinates are those of the scene it is modelled in.
+
+// the core of the application, under the paths the code of the product has always used
+use suite_app::*;
+
+/// The extension traits of this product, under the path the code has always used them by.
+#[allow(unused_imports)]
+pub(crate) mod ext {
+    pub(crate) use super::*;
+    pub(crate) mod modeller {
+        pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
+        pub(crate) use crate::{ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, Cursor3dExt, CurtainExt, DimRefsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt};
+        pub(crate) use crate::ModellerExt2;
+    }
+}
+
+pub mod edit;
+pub use edit::EditExt;
+pub mod grips;
+pub use grips::GripsExt;
+pub mod openings;
+pub use openings::OpeningsExt;
+pub mod placement;
+pub use placement::{PlacementExt, PlacementExt2};
+pub mod placing;
+pub use placing::PlacingExt;
+pub mod rebar;
+pub use rebar::RebarExt;
+pub mod reinforcement;
+pub use reinforcement::ReinforcementExt;
+pub mod take_over;
+pub use take_over::TakeOverExt;
+pub mod transform;
+pub use transform::TransformExt;
+pub mod type_follow;
+pub use type_follow::TypeFollowExt;
+pub mod element_props;
+pub use element_props::ElementPropsExt;
+pub mod join_marks;
+pub use join_marks::JoinMarksExt;
+
+
+#[cfg(test)]
+use crate::ext::modeller::*;
+use crate::app::{App, ModelEntry};
+use crate::model::{Layer, Model};
+use crate::selection::Pickable;
+use bim_core::element::PlanarForm;
+use crate::placement::Settings;
+use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, LinearDef, Mesh, PlanarDef, PointDef, ProfileDef, Refusal, Shape, SystemDef};
+use glam::{DVec2, DVec3, Vec3};
+#[cfg(test)]
+use openaec_ui::Language;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub mod grids;
+pub use grids::GridsExt;
+pub mod browser;
+pub use browser::BrowserExt;
+pub mod cursor3d;
+pub use cursor3d::Cursor3dExt;
+pub mod curtain;
+pub use curtain::CurtainExt;
+pub mod dim_refs;
+pub use dim_refs::DimRefsExt;
+pub mod exchange;
+pub use exchange::ExchangeExt;
+pub mod explorer;
+pub use explorer::ExplorerExt;
+pub mod grab;
+pub use grab::GrabExt;
+pub mod file_types;
+pub mod key_actions;
+pub use key_actions::{KeyActionsExt, ModelKeyExt};
+pub mod keys;
+pub mod select;
+pub use select::SelectExt;
+pub mod services;
+pub use services::ModellerServicesExt;
+pub mod levels;
+pub use levels::LevelsExt;
+pub mod shape_handles;
+pub use shape_handles::ShapeHandlesExt;
+pub mod slab_handles;
+pub use slab_handles::SlabHandlesExt;
+pub mod snaps;
+pub use snaps::SnapsExt;
+pub mod spaces;
+pub use spaces::SpacesExt;
+pub mod pile_symbols;
+pub mod structure;
+pub use structure::{StructureExt, StructureExt2};
+pub mod temp_dims;
+pub use temp_dims::TempDimsExt;
+pub mod sketch;
+pub use sketch::SketchExt;
+pub mod tops;
+pub use tops::{TopsExt, TopsExt2};
+pub mod typed_length;
+pub use typed_length::TypedLengthExt;
+pub mod typed_move;
+pub use typed_move::TypedMoveExt;
+
+pub use crate::app::kinds::modeller::base::ModelTool;
+
+pub use crate::app::kinds::modeller::base::WALL_THICKNESS;
+pub use crate::app::kinds::modeller::base::SLAB_THICKNESS;
+pub use crate::app::kinds::modeller::base::COLUMN;
+pub use crate::app::kinds::modeller::base::BEAM;
+pub use crate::app::kinds::modeller::base::DUCT;
+pub use crate::app::kinds::modeller::base::ROUND_DUCT;
+pub use crate::app::kinds::modeller::base::PIPE;
+pub use crate::app::kinds::modeller::base::CABLE_TRAY;
+pub use crate::app::kinds::modeller::base::SERVICE_HEIGHT;
+pub use crate::app::kinds::modeller::base::OBJECT;
+pub const SYSTEM_SPACING: DVec2 = DVec2::new(1.5, 1.5);
+pub const SYSTEM_MEMBER: DVec2 = DVec2::new(0.05, 0.15);
+pub const SYSTEM_PANEL: f64 = 0.02;
+/// The height of what stands on the work plane when no level lies above it.
+const STOREY: f64 = 3.0;
+/// Clicks within this of a point of an element (logical pixels) take that point.
+pub const SNAP_PIXELS: f32 = 12.0;
+/// A second point within this angle of the first point's horizontal or vertical is put on it.
+const ORTHO_DEGREES: f64 = 4.0;
+/// Clicks off every snap are rounded to this (metres).
+const ROUND: f64 = 0.01;
+
+pub use crate::app::kinds::modeller::base::Modeller;
+
+pub use crate::app::kinds::modeller::base::Step;
+
+#[easy_ext::ext(ModellerExt)]
+pub impl App {
+    /// Takes over the elements an IFCX file this viewer wrote defines (`model` was just loaded),
+    /// and shows them; a definition that cannot be read is left out.
+    fn adopt_elements_impl(&mut self, model: &Model) {
+        if model.project.elements.is_empty() {
+            return;
+        }
+        // what could not be read: saved again, the file would lose it
+        let mut unread = 0usize;
+        for definition in &model.project.elements {
+            // a grid line comes under its own key, an element as it is
+            if let Some(library) = definition.get(crate::export::ifcx::LIBRARY) {
+                // the file's library: what this one lacks of it is added
+                if let Ok(library) = serde_json::from_value::<bim_library::Library>(library.clone()) {
+                    self.library.merge(&library);
+                }
+            } else if let Some(standards) = definition.get(crate::export::ifcx::STANDARDS) {
+                self.adopt_standard(standards);
+            } else if let Some(style) = definition.get(crate::export::ifcx::HOUSE) {
+                self.adopt_house(style);
+            } else if let Some(rooms) = definition.get(crate::export::ifcx::ROOMS) {
+                match serde_json::from_value(rooms.clone()) {
+                    Ok(rooms) => self.modeller.rooms = rooms,
+                    Err(_) => unread += 1,
+                }
+            } else if let Some(grid) = definition.get(crate::export::ifcx::GRID) {
+                match serde_json::from_value::<bim_core::GridDef>(grid.clone()) {
+                    Ok(grid) => {
+                        if self.modeller.model.insert_grid(grid).is_err() {
+                            unread += 1;
+                        }
+                    }
+                    Err(_) => unread += 1,
+                }
+            } else if let Ok(element) = serde_json::from_value::<Element>(definition.clone()) {
+                self.modeller.model.insert(element);
+            } else {
+                unread += 1;
+            }
+        }
+        // a file of the project alone (no meshes of its own) is the modelled project: the model
+        // shown takes its place and its name, not a second model beside it
+        if model.layers.iter().all(|l| l.indices.is_empty()) {
+            self.modeller.shown = Some(model.id);
+            self.modeller.file = Some(model.path.clone());
+        }
+        self.show_modelled();
+        // what a file gives is where its history starts
+        self.settle_modelled();
+        self.fit();
+        if unread > 0 {
+            self.status = crate::app::Status::Error(format!("{unread} parts of the file could not be read and are missing: do not save it over the original"));
+        }
+    }
+
+    /// An empty model to model in, with a first level at 0 named `level`; the model shown before
+    /// (if any) goes.
+    fn new_model(&mut self, level: &str) {
+        let empty = Arc::new(Model::new(PathBuf::from("model.ifcx"), "IFCX", Vec::new()));
+        self.set_model(empty.clone());
+        self.modeller = Modeller { shown: Some(empty.id), ..self.modeller.anew() };
+        // the first level, with its floor plan to draw in, as every level added later gets one
+        if let Ok(index) = self.document.add_level(level, 0.0) {
+            if let Some(path) = self.document.levels().get(index).map(|l| l.path.clone()) {
+                self.level_added(&path);
+            }
+        }
+        // the empty project with its first level is where its history starts
+        self.settle_modelled();
+        self.grid = true;
+        // nothing to fit yet: look at the work plane from above and aside, 20 m around
+        self.camera.target = Vec3::ZERO;
+        self.camera.scene_radius = 20.0;
+        self.camera.distance = 45.0;
+    }
+
+    /// Switches a tool on (its elements named `name`), or off.
+    fn set_model_tool_impl(&mut self, tool: Option<(ModelTool, &'static str)>) {
+        // the sketch of a new floor belongs to the Slab tool: it goes with it
+        if self.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some()) {
+            self.modeller.sketch = None;
+        }
+        let same = tool.map(|t| t.0) == self.modeller.tool.map(|t| t.0);
+        self.modeller.rebar_edit = None;
+        self.modeller.tool = if same { None } else { tool };
+        // the Frame button starts the opening tool used last
+        if let Some((t, _)) = tool.filter(|t| t.0.opens()) {
+            self.modeller.placement.frame = t;
+        }
+        self.modeller.length_typed.clear();
+        self.modeller.grid_tool = false;
+        self.modeller.rebar_tool = None;
+        self.modeller.rebar_on = None;
+        self.modeller.rebar_at = None;
+        self.modeller.points.clear();
+        self.modeller.cursor = None;
+        self.modeller.aim = None;
+        self.modeller.placement.last_wall = None;
+        // what was being typed in a field of the strip was the tool's before: the same field of
+        // the next tool shows its own value, not that text
+        self.modeller.placement.typing = None;
+        self.modeller.refusal = None;
+        if self.modeller.tool.is_some() {
+            self.measure.tool = None;
+            self.plane_picking = false;
+        }
+        // a fresh 3D cursor is where a wall, a beam or a system starts
+        self.tool_from_cursor3d();
+    }
+
+    /// Esc while placing: drop the points clicked, else switch the tool off. False when no tool
+    /// was on.
+    fn escape_model_tool(&mut self) -> bool {
+        if self.modeller.tool.is_none() {
+            return false;
+        }
+        self.modeller.refusal = None;
+        if self.modeller.points.is_empty() {
+            self.modeller.tool = None;
+            self.modeller.cursor = None;
+            self.modeller.aim = None;
+        } else {
+            self.modeller.points.clear();
+            self.modeller.placement.last_wall = None;
+        }
+        true
+    }
+
+    /// The height of the work plane and how high a storey reaches from it: the level of the floor
+    /// plan shown, else the level nearest 0; the storey up to the next level, else [`STOREY`].
+    fn work_plane_impl(&self) -> (f64, f64, Option<String>) {
+        let levels = self.document.levels();
+        let shown = self.active_plan.as_deref().and_then(|p| self.document.plan(p)).and_then(|plan| self.document.level(&plan.level));
+        // the floor plan shown, else the level stepped to, else the one nearest zero
+        let stepped = self.modeller.level.as_deref().and_then(|p| self.document.level(p));
+        let level = shown.or(stepped).or_else(|| levels.iter().min_by(|a, b| a.elevation.abs().total_cmp(&b.elevation.abs())));
+        let Some(level) = level else { return (0.0, STOREY, None) };
+        let above = levels.iter().map(|l| l.elevation).filter(|&z| z > level.elevation + 0.1).fold(f64::INFINITY, f64::min);
+        let height = if above.is_finite() { above - level.elevation } else { STOREY };
+        (level.elevation, height, Some(level.path.clone()))
+    }
+
+    /// The point of the work plane under the cursor (scene coordinates).
+    fn plane_point_impl(&self, x: f32, y: f32, width: f32, height: f32, z: f64) -> Option<DVec3> {
+        let inv = (self.camera.view_proj(width / height) * self.model_matrix()).inverse();
+        let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
+        let a = inv.project_point3(Vec3::new(nx, ny, 0.0)).as_dvec3();
+        let b = inv.project_point3(Vec3::new(nx, ny, 1.0)).as_dvec3();
+        let d = b - a;
+        if d.z.abs() < 1e-12 {
+            return None;
+        }
+        let t = (z - a.z) / d.z;
+        (t >= 0.0).then(|| a + d * t)
+    }
+
+    /// Where the cursor's ray meets the plane a drag runs in, through `through`: the level plane
+    /// when the view looks down on it, else (an elevation, a section) the upright plane that
+    /// faces the view. So what is dragged in a floor plan moves over the floor, and what is
+    /// dragged in a section moves along the section and up and down.
+    fn drag_plane_point(&self, x: f32, y: f32, width: f32, height: f32, through: DVec3) -> Option<DVec3> {
+        /// A view looks from the side when its rays rise or fall less than this (the sine of
+        /// their slope).
+        const FROM_THE_SIDE: f64 = 0.2;
+        let inv = (self.camera.view_proj(width / height) * self.model_matrix()).inverse();
+        let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
+        let a = inv.project_point3(Vec3::new(nx, ny, 0.0)).as_dvec3();
+        let d = inv.project_point3(Vec3::new(nx, ny, 1.0)).as_dvec3() - a;
+        let along = d.try_normalize()?;
+        let normal = if along.z.abs() >= FROM_THE_SIDE { DVec3::Z } else { DVec3::new(along.x, along.y, 0.0).try_normalize()? };
+        let denom = d.dot(normal);
+        if denom.abs() < 1e-12 {
+            return None;
+        }
+        let t = (through - a).dot(normal) / denom;
+        (t >= 0.0).then(|| a + d * t)
+    }
+
+    /// Where a scene point shows in the viewport (logical pixels), if in front of the camera.
+    fn on_screen(&self, p: DVec3, width: f32, height: f32) -> Option<(f32, f32)> {
+        let c = (self.camera.view_proj(width / height) * self.model_matrix()).project_point3(p.as_vec3());
+        ((0.0..=1.0).contains(&c.z)).then(|| ((c.x + 1.0) / 2.0 * width, (1.0 - c.y) / 2.0 * height))
+    }
+
+    /// The points of the modelled elements a click snaps to (scene coordinates): ends, corners
+    /// and placements.
+    fn snap_points(&self) -> Vec<DVec3> {
+        self.snap_points_except(ElementId(0))
+    }
+
+    /// The points a click snaps to, of every modelled element but `except` (ids start at 1).
+    fn snap_points_except(&self, except: ElementId) -> Vec<DVec3> {
+        self.snap_marks_except(except).into_iter().map(|(p, _)| p).collect()
+    }
+
+    /// The points of [`App::snap_points_except`], each with the kind of snap it is.
+    fn snap_marks_except(&self, except: ElementId) -> Vec<(DVec3, snaps::Snap)> {
+        use snaps::Snap;
+        let grid = self.modeller.model.grid;
+        // the 3D cursor, once placed, is a point to land on
+        let mut points: Vec<(DVec3, Snap)> = self.cursor3d_snap().into_iter().map(|p| (p, Snap::End)).collect();
+        let snaps = self.modeller.snaps;
+        // the ends of a line when ends are on, its middle when middles are
+        let mut line = |a: DVec3, b: DVec3| {
+            if snaps.end {
+                points.extend([(a, Snap::End), (b, Snap::End)]);
+            }
+            if snaps.middle {
+                points.push(((a + b) / 2.0, Snap::Middle));
+            }
+        };
+        let (mut corners, mut middles) = (Vec::new(), Vec::new());
+        // a run of a building service lands on the open connectors of its kind and service
+        if let Some((tool, _)) = self.modeller.tool {
+            corners.extend(self.open_connectors(tool).into_iter().map(|c| c.at));
+        }
+        for e in self.modeller.model.iter().filter(|e| e.id != except) {
+            match e.shape_in_project(&grid) {
+                Shape::Point(p) => corners.push(p.at),
+                Shape::Linear(l) => line(l.start, l.end),
+                Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) => line(start.extend(base), end.extend(base)),
+                // a stair: the ends of its line, or the corners of its outline
+                Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, mut shape, .. }, .. }) => corners.extend(shape.points_mut().map(|p| p.extend(base))),
+                Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, .. }, .. }) => {
+                    let n = outline.len();
+                    for k in 0..n {
+                        // each corner once: as the start of its edge
+                        corners.push(outline[k].extend(top));
+                        middles.push(((outline[k] + outline[(k + 1) % n]) / 2.0).extend(top));
+                    }
+                }
+                Shape::System(s) => line(s.start.extend(s.base), s.end.extend(s.base)),
+                Shape::Connection(_) => {}
+            }
+        }
+        if snaps.end {
+            points.extend(corners.into_iter().map(|p| (p, Snap::End)));
+        }
+        if snaps.middle {
+            points.extend(middles.into_iter().map(|p| (p, Snap::Middle)));
+        }
+        if snaps.grid {
+            // the project's origin, where a first grid line or wall usually starts
+            points.push((DVec3::new(0.0, 0.0, self.work_plane().0), Snap::Grid));
+            points.extend(self.grid_snap_points().into_iter().map(|p| (p, Snap::Grid)));
+            // where a grid line crosses the side or the axis of a wall or the edge of a floor: a
+            // column goes against the inside of a wall on its grid line
+            let grids = self.modeller.model.grids();
+            for (a, b, z) in self.outline_lines(except) {
+                for g in grids {
+                    let (u, v) = (b - a, g.end - g.start);
+                    let det = u.perp_dot(v);
+                    if det.abs() < 1e-9 * u.length() * v.length() {
+                        continue;
+                    }
+                    let (t, w) = ((g.start - a).perp_dot(v) / det, (g.start - a).perp_dot(u) / det);
+                    if (-1e-6..=1.0 + 1e-6).contains(&t) && (-1e-6..=1.0 + 1e-6).contains(&w) {
+                        points.push(((a + u * t).extend(z), Snap::Grid));
+                    }
+                }
+            }
+        }
+        points
+    }
+
+    /// The modelled element whose line passes nearest viewport point (x, y), within
+    /// [`NEAR_PIXELS`]: the axis of a wall, a curtain wall or a member (at its foot and at its
+    /// top), the edge of a floor. For a click that hits no body: a curtain wall or a beam seen
+    /// from above is a few pixels wide, too thin to click on.
+    fn element_near(&self, x: f32, y: f32, width: f32, height: f32) -> Option<ElementId> {
+        let grid = self.modeller.model.grid;
+        let mut best: Option<(f32, ElementId)> = None;
+        for e in self.modeller.model.iter() {
+            let mut lines: Vec<(DVec3, DVec3)> = Vec::new();
+            match e.shape_in_project(&grid) {
+                Shape::Linear(l) => lines.push((l.start, l.end)),
+                Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) => lines.extend([(start.extend(base), end.extend(base)), (start.extend(base + height), end.extend(base + height))]),
+                Shape::System(s) if !s.lies() => lines.extend([(s.start.extend(s.base), s.end.extend(s.base)), (s.start.extend(s.base + s.height), s.end.extend(s.base + s.height))]),
+                Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, .. }, .. }) => {
+                    let n = outline.len();
+                    lines.extend((0..n).map(|k| (outline[k].extend(top), outline[(k + 1) % n].extend(top))));
+                }
+                _ => {}
+            }
+            for (a, b) in lines {
+                let (Some(a), Some(b)) = (self.on_screen(a, width, height), self.on_screen(b, width, height)) else { continue };
+                let (a, b, c) = (glam::Vec2::new(a.0, a.1), glam::Vec2::new(b.0, b.1), glam::Vec2::new(x, y));
+                let along = b - a;
+                let t = if along.length_squared() > 0.0 { ((c - a).dot(along) / along.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+                let d = (a + along * t).distance(c);
+                if d <= NEAR_PIXELS && best.is_none_or(|(least, _)| d < least) {
+                    best = Some((d, e.id));
+                }
+            }
+        }
+        best.map(|(_, id)| id)
+    }
+
+    /// The lines of the outlines of the elements in plan, each with the height it lies at: both
+    /// sides and the axis of a wall and of a standing system, the edges of a floor. Not those of
+    /// element `except`.
+    fn outline_lines(&self, except: ElementId) -> Vec<(DVec2, DVec2, f64)> {
+        let grid = self.modeller.model.grid;
+        let mut lines = Vec::new();
+        let mut band = |start: DVec2, end: DVec2, half: f64, z: f64| {
+            let Some(along) = (end - start).try_normalize() else { return };
+            let side = along.perp() * half;
+            lines.extend([(start, end, z), (start + side, end + side, z), (start - side, end - side, z)]);
+        };
+        let mut edges = Vec::new();
+        for e in self.modeller.model.iter().filter(|e| e.id != except) {
+            match e.shape_in_project(&grid) {
+                Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) => band(start, end, p.total_thickness() / 2.0, base),
+                Shape::System(s) if !s.lies() => band(s.start, s.end, s.member.max_element() / 2.0, s.base),
+                Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, .. }, .. }) => {
+                    let n = outline.len();
+                    edges.extend((0..n).map(|k| (outline[k], outline[(k + 1) % n], top)));
+                }
+                _ => {}
+            }
+        }
+        lines.extend(edges);
+        lines
+    }
+
+    /// A click on the work plane at `p`: onto a point of an element near the cursor, else in line
+    /// with the last point when nearly so, else rounded.
+    fn snapped(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> DVec3 {
+        self.snapped_as(p, x, y, width, height).0
+    }
+
+    /// The point of [`App::snapped`], and the kind of snap that took it there (none for a click
+    /// that is where it is, rounded).
+    fn snapped_as(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> (DVec3, Option<snaps::Snap>) {
+        let (q, kind) = self.snapped_free(p, x, y, width, height);
+        // Ortho (unless Polar allows the diagonals too) and Square only hold the point along x or
+        // y from the last one, whatever it landed on: an end or a line it snapped to is taken
+        // across onto that axis, so a wall drawn with Ortho on runs straight every time
+        let snaps = self.modeller.snaps;
+        let held = (snaps.square || (snaps.ortho && !snaps.polar)) && !self.draws_a_rectangle();
+        match self.modeller.points.last().filter(|_| held) {
+            Some(from) => (snaps::squared(from.truncate(), q.truncate()).extend(q.z), kind.or(Some(snaps::Snap::Square))),
+            None => (q, kind),
+        }
+    }
+
+    /// Whether the tool on lays its element in the rectangle between its two clicks (a slab, a
+    /// lying system, the Wall tool's four walls), whose second click is the far corner: Ortho
+    /// does not hold that one to an axis.
+    fn draws_a_rectangle(&self) -> bool {
+        if self.modeller.grid_tool {
+            return false;
+        }
+        match self.modeller.tool {
+            Some((ModelTool::Slab, _)) => true,
+            Some((ModelTool::Wall, _)) => self.modeller.placement.rectangle,
+            Some((ModelTool::System, _)) => {
+                let s = self.modeller.placement.of(ModelTool::System);
+                s.kind.as_deref().and_then(|id| self.library.system_type(id)).is_some_and(|t| t.lying.is_some())
+            }
+            _ => false,
+        }
+    }
+
+    /// The point of [`App::snapped_as`] before Square only holds it to an axis.
+    fn snapped_free(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> (DVec3, Option<snaps::Snap>) {
+        let near = self
+            .snap_marks_except(ElementId(0))
+            .into_iter()
+            .filter_map(|(q, kind)| self.on_screen(q, width, height).map(|s| (q, kind, (s.0 - x).hypot(s.1 - y))))
+            .filter(|(_, _, d)| *d <= SNAP_PIXELS)
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        if let Some((q, kind, _)) = near {
+            return (DVec3::new(q.x, q.y, p.z), Some(kind));
+        }
+        let snaps = self.modeller.snaps;
+        // the nearest point of a line under the cursor
+        if snaps.line {
+            let on_line = self
+                .snap_lines()
+                .into_iter()
+                .filter_map(|(a, b)| {
+                    let d = b - a;
+                    let c = a + d * ((p.truncate() - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+                    let s = self.on_screen(c.extend(p.z), width, height)?;
+                    Some((c, (s.0 - x).hypot(s.1 - y)))
+                })
+                .filter(|(_, d)| *d <= SNAP_PIXELS)
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((c, _)) = on_line {
+                return (c.extend(p.z), Some(snaps::Snap::Line));
+            }
+        }
+        let mut straight = None;
+        let round = |v: f64| if snaps.round { (v / ROUND).round() * ROUND } else { v };
+        let mut p = DVec3::new(round(p.x), round(p.y), p.z);
+        if let Some(first) = self.modeller.points.last().filter(|_| snaps.ortho) {
+            let d = p - *first;
+            let angle = d.y.atan2(d.x).to_degrees().rem_euclid(90.0);
+            if angle < ORTHO_DEGREES || angle > 90.0 - ORTHO_DEGREES {
+                if d.x.abs() >= d.y.abs() {
+                    p.y = first.y;
+                } else {
+                    p.x = first.x;
+                }
+                straight = Some(snaps::Snap::Ortho);
+            }
+        }
+        if straight.is_none() && snaps.polar {
+            if let Some(start) = self.modeller.points.last() {
+                let delta = (p - *start).truncate();
+                let heading = delta.y.atan2(delta.x);
+                let step = std::f64::consts::FRAC_PI_4;
+                let ray = (heading / step).round() * step;
+                if delta.length_squared() > 0.0 && (heading - ray).abs().to_degrees() < ORTHO_DEGREES {
+                    let direction = DVec2::new(ray.cos(), ray.sin());
+                    p = (start.truncate() + direction * delta.dot(direction)).extend(p.z);
+                    straight = Some(snaps::Snap::Polar);
+                }
+            }
+        }
+        (p, straight)
+    }
+
+    /// Project a metric work-plane point onto the active viewport, then use the GUI placement path.
+    fn place_model_point(&mut self, x: f64, y: f64, rotation: Option<f64>, mirrored: Option<bool>) -> Result<serde_json::Value, String> {
+        if !self.annotates || !self.modeller.in_modeller || self.active_doc_tab() != 0 { return Err("Open the Modeller 3D view first".into()) }
+        // a sketch that is open takes the point: of a floor's outline, in plan
+        if let Some(sketch) = &self.modeller.sketch {
+            if sketch.face.is_some() { return Err("The sketch open lies on a wall: its points are clicked in the viewport (pick)".into()) }
+            let lines = self.sketch_place_at(DVec2::new(x, y)).ok_or("The sketch tool that is on takes no points: press Line, Rectangle, Circle or Arc first")?;
+            return Ok(serde_json::json!({"point": [x, y, self.work_plane().0], "snap": null, "created": [], "sketch_lines": lines}));
+        }
+        let (tool, _) = self.modeller.tool.ok_or("Choose a modelling tool in the ribbon first")?;
+        if tool.opens() {
+            // a door or a window with the way its width runs given: it stands there, its foot's
+            // middle at the point, and cuts the walls it stands in
+            let degrees = rotation.ok_or("A door or a window is clicked on a wall in the viewport (pick), or placed here with rotation: the way its width runs, in degrees from the x axis")?;
+            let before = self.modeller.model.iter().map(|e| e.id.0).max().unwrap_or(0);
+            self.place_opening_at(tool, x, y, degrees.to_radians(), mirrored);
+            if let Some(reason) = self.modeller.refusal { return Err(reason.reason().into()) }
+            let created: Vec<_> = self.modeller.model.iter().filter(|e| e.id.0 > before).map(|e| e.id.0).collect();
+            return Ok(serde_json::json!({"point": [x, y, self.work_plane().0], "snap": null, "created": created}));
+        }
+        let (z, _, _) = self.work_plane();
+        let (w, h) = self.viewport_size;
+        let target = DVec3::new(x, y, z);
+        let (px, py) = self.on_screen(target, w, h).filter(|(a,b)| (0.0..w).contains(a) && (0.0..h).contains(b)).ok_or("Point outside the current viewport")?;
+        let before = self.modeller.model.iter().map(|e| e.id.0).max().unwrap_or(0);
+        self.modeller.exact = Some(target);
+        let clicked = self.click_work_plane(tool, px, py, w, h);
+        self.modeller.exact = None;
+        let (point, snap) = clicked.ok_or("The work plane is edge-on")?;
+        if let Some(reason) = self.modeller.refusal { return Err(reason.reason().into()) }
+        let created: Vec<_> = self.modeller.model.iter().filter(|e| e.id.0 > before).map(|e| e.id.0).collect();
+        Ok(serde_json::json!({"point": point.to_array(), "snap": snap.map(|s| s.label(openaec_ui::Language::English)), "created": created}))
+    }
+
+    /// A click in the viewport while a tool is on.
+    fn model_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        let Some((tool, _)) = self.modeller.tool else { return };
+        if tool.opens() {
+            return self.place_opening(tool, x, y, width, height);
+        }
+        let _ = self.click_work_plane(tool, x, y, width, height);
+    }
+
+    fn click_work_plane(&mut self, tool: ModelTool, x: f32, y: f32, width: f32, height: f32) -> Option<(DVec3, Option<snaps::Snap>)> {
+        let (_, name) = self.modeller.tool?;
+        let (z, _, level) = self.work_plane();
+        let p = self.plane_point(x, y, width, height, z)?;
+        let (p, snap) = self.snapped_as(p, x, y, width, height);
+        // a point given in metres (see `place_model_point`) is taken as given where no snap
+        // moved it: the way through the screen and back costs it its last digits
+        let p = match self.modeller.exact.take() {
+            Some(given) if snap.is_none() && p.distance(given) < 1e-4 => given,
+            _ => p,
+        };
+        // walls as a rectangle: the second click is the opposite corner, and four walls go
+        // round, each from the end of the one before, as a chain does
+        if tool == ModelTool::Wall && self.modeller.placement.rectangle {
+            let Some(&a) = self.modeller.points.first() else {
+                self.modeller.points.push(p);
+                self.modeller.refusal = None;
+                return Some((p, snap));
+            };
+            if (a.x - p.x).abs() < 1e-6 || (a.y - p.y).abs() < 1e-6 {
+                return Some((p, snap));
+            }
+            let chained = std::mem::replace(&mut self.modeller.placement.chain, true);
+            self.modeller.points.clear();
+            self.modeller.placement.last_wall = None;
+            for corner in [a, DVec3::new(p.x, a.y, a.z), DVec3::new(p.x, p.y, a.z), DVec3::new(a.x, p.y, a.z), a] {
+                self.model_point(tool, name, level.clone(), corner);
+            }
+            self.modeller.points.clear();
+            self.modeller.placement.last_wall = None;
+            self.modeller.placement.chain = chained;
+            return Some((p, snap));
+        }
+        self.model_point(tool, name, level, p);
+        Some((p, snap))
+    }
+
+    /// The next point of `tool`, already snapped: with its last point the element is placed.
+    fn model_point(&mut self, tool: ModelTool, name: &'static str, level: Option<String>, p: DVec3) {
+        self.modeller.length_typed.clear();
+        self.modeller.points.push(p);
+        self.modeller.refusal = None;
+        if self.modeller.points.len() < tool.clicks() {
+            return;
+        }
+        let (a, b) = (self.modeller.points[0], *self.modeller.points.last().unwrap());
+        let shape = self.shape_for(tool, a, b);
+        // a wall on a face, chained: the last one's end goes to where the axes cross
+        let joined = match (&shape, self.modeller.placement.last_wall.filter(|_| tool == ModelTool::Wall && self.modeller.points.len() > 1)) {
+            (Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, .. }, .. }), Some(last)) => Some((last, *start)),
+            _ => None,
+        };
+        self.modeller.points.clear();
+        if let Some((last, start)) = joined {
+            self.move_wall_end(last, start);
+        }
+        let name = self.placed_name(tool, name);
+        // a run of a service starting where one ends at another height: a riser between them
+        let service = self.tool_service(tool);
+        if let Some(riser) = self.riser_to(tool, service, &shape) {
+            let _ = self.add_element_served(name, level.clone(), None, service, riser);
+        }
+        // and one from each end that is over or under a connector of an appliance
+        let to_connectors = self.risers_to_connectors(tool, &shape);
+        let rise = if let Shape::Linear(l) = &shape { l.end.z - l.start.z } else { 0.0 };
+        let connector_level = level.clone();
+        // with no height typed, what stands reaches the level above, when there is one
+        let storey = matches!(tool, ModelTool::Wall | ModelTool::Column | ModelTool::System) && self.modeller.placement.of(tool).height.is_none() && tops::has_top(&shape);
+        let top = if storey { self.level_above(level.as_deref()).map(|level| bim_core::Top { level, offset: 0.0 }) } else { None };
+        // a column or a beam takes the strip's strength class
+        let grade = self.modeller.placement.of(tool).grade.filter(|_| matches!(tool, ModelTool::Column | ModelTool::Beam));
+        let added = self.add_element_served(name, level, top, service, shape);
+        if let (Ok(id), Some(grade)) = (&added, grade) {
+            if let Some(mut graded) = self.modeller.model.get(*id).cloned() {
+                graded.grade = Some(grade);
+                let _ = self.modeller.model.replace(graded);
+                self.show_modelled();
+            }
+        }
+        match added {
+            Ok(_) if tool.service().is_some() => {
+                self.modeller.placement.risen(tool, a.truncate().distance(b.truncate()) < 1e-6, rise);
+                // a run that ended on a connector is done: the chain stops there
+                let ended = to_connectors.iter().any(|r| matches!(r, Shape::Linear(l) if (l.start - b).truncate().length() < 1e-6));
+                for riser in to_connectors {
+                    let _ = self.add_element_served(name, connector_level.clone(), None, service, riser);
+                }
+                if self.modeller.placement.chain && !ended {
+                    self.modeller.points = vec![b];
+                }
+            }
+            Ok(id) if tool.chains() && self.modeller.placement.chain => {
+                self.modeller.points = vec![b];
+                self.modeller.placement.last_wall = (tool == ModelTool::Wall).then_some(id);
+            }
+            Ok(_) => self.modeller.placement.last_wall = None,
+            Err(refusal) => self.modeller.refusal = Some(refusal),
+        }
+    }
+
+    /// The riser a run of a building service needs before it: when `shape`, a run `tool` is
+    /// about to place, starts straight above or below the end of a run of the same kind and
+    /// service (and it starts on none), a vertical run of that one's profile from that end to the
+    /// start. A rectangular riser keeps its width across the run it comes from.
+    fn riser_to(&self, tool: ModelTool, service: Option<bim_core::Service>, shape: &Shape) -> Option<Shape> {
+        let role = tool.service()?;
+        let Shape::Linear(run) = shape else { return None };
+        // a run that is a riser itself needs none before it
+        if (run.end - run.start).truncate().length() < 1e-6 {
+            return None;
+        }
+        let grid = self.modeller.model.grid;
+        let mut found: Option<(DVec3, DVec3, ProfileDef)> = None;
+        for e in self.modeller.model.iter() {
+            let Shape::Linear(l) = e.shape_in_project(&grid) else { continue };
+            if l.role != role || e.service != service {
+                continue;
+            }
+            // it starts on a run (a riser passing by, say): that is where it joins
+            if bim_core::join::to_segment(run.start, l.start, l.end) < 1e-3 {
+                return None;
+            }
+            for (end, other) in [(l.start, l.end), (l.end, l.start)] {
+                let apart = end - run.start;
+                if apart.truncate().length() > 1e-3 {
+                    continue;
+                }
+                if apart.z.abs() < 1e-6 {
+                    return None;
+                }
+                if found.as_ref().is_none_or(|(at, ..)| apart.z.abs() < (*at - run.start).z.abs()) {
+                    found = Some((end, end - other, l.profile.clone()));
+                }
+            }
+        }
+        let (from, along, profile) = found?;
+        let flat = along.truncate().try_normalize().or_else(|| (run.end - run.start).truncate().try_normalize())?;
+        // across the run it comes from: the riser's own x, by its roll (see `linear_axes`)
+        let across = DVec2::new(-flat.y, flat.x);
+        let roll = if run.start.z > from.z { across.y.atan2(across.x) } else { (-across.y).atan2(across.x) };
+        Some(Shape::Linear(LinearDef { start: from, end: run.start, profile, roll, role }))
+    }
+
+    /// Adds an element defined in scene coordinates, named `name` and a number, and shows it.
+    fn add_element(&mut self, name: &str, level: Option<String>, shape: Shape) -> Result<ElementId, Refusal> {
+        self.add_element_reaching(name, level, None, shape)
+    }
+
+    /// As [`App::add_element`], the element reaching `top` with its top (see `tops`).
+    fn add_element_reaching(&mut self, name: &str, level: Option<String>, top: Option<bim_core::Top>, shape: Shape) -> Result<ElementId, Refusal> {
+        self.add_element_served(name, level, top, None, shape)
+    }
+
+    /// As [`App::add_element_reaching`], the element of `service` when one is given: it joins
+    /// only what is of its own service or of none.
+    fn add_element_served(&mut self, name: &str, level: Option<String>, top: Option<bim_core::Top>, service: Option<bim_core::Service>, shape: Shape) -> Result<ElementId, Refusal> {
+        let grid = self.modeller.model.grid;
+        let mut element = Element::in_project(&grid, name, level, shape);
+        element.top = top;
+        element.service = service;
+        if let Some((tool,_)) = self.modeller.tool.filter(|(tool,_)| tool.service().is_some()) {
+            if matches!(&element.shape, Shape::Linear(_)) {
+                element.service_type = self.modeller.placement.of(tool).kind;
+            }
+        }
+        // a build-up the library lacks (a material and a thickness of the strip) is added to it,
+        // and is the type the tool goes on with
+        if let Shape::Planar(PlanarDef { build_up: Some(b), form, .. }) = &element.shape {
+            if self.library.buildup(&b.id).is_none() {
+                let role = match form {
+                    PlanarForm::Slab { role, .. } => crate::placement::slab_role(*role),
+                    _ => bim_library::Role::Wall,
+                };
+                let layers = b.layers.iter().map(|l| bim_library::Layer::new(&l.material, l.thickness)).collect();
+                if self.library.add_buildup(bim_library::BuildUp::new(&b.id, role, layers)).is_ok() {
+                    if let Some((tool, _)) = self.modeller.tool.filter(|(tool, _)| matches!(tool, ModelTool::Wall | ModelTool::Slab)) {
+                        let mut s = self.modeller.placement.of(tool);
+                        s.kind = Some(b.id.clone());
+                        self.modeller.placement.set(tool, s);
+                    }
+                }
+            }
+        }
+        // numbered per IFC class: Wall 1, Wall 2, Slab 1
+        let number = self.modeller.model.iter().filter(|e| e.class() == element.class()).count() + 1;
+        element.name = format!("{name} {number}");
+        let id = self.modeller.model.add(element)?;
+        self.joins_follow(&[id]);
+        self.show_modelled();
+        Ok(id)
+    }
+
+    /// The joins follow a change of elements `changed`: joins whose members parted go, and their
+    /// ends that meet another linear element get one (see `bim_core::Model::update_joins`).
+    fn joins_follow(&mut self, changed: &[ElementId]) {
+        let word = if self.modeller.join_word.is_empty() { "Connection" } else { self.modeller.join_word };
+        let (added, _) = self.modeller.model.update_joins(word, Some(changed));
+        // a fitting is named for what it is: a bend, a tee, a transition
+        for id in added {
+            let Some(mut e) = self.modeller.model.get(id).cloned() else { continue };
+            let Shape::Connection(c) = &e.shape else { continue };
+            let [bend, tee, transition] = self.modeller.fitting_words;
+            let word = match c.kind {
+                ConnectionKind::Bend(_) if !bend.is_empty() => bend,
+                ConnectionKind::Bend(_) => "Bend",
+                ConnectionKind::Tee(_) if !tee.is_empty() => tee,
+                ConnectionKind::Tee(_) => "Tee",
+                ConnectionKind::Transition(_) if !transition.is_empty() => transition,
+                ConnectionKind::Transition(_) => "Transition",
+                _ => continue,
+            };
+            let number = self.modeller.model.iter().filter(|o| matches!(&o.shape, Shape::Connection(k) if std::mem::discriminant(&k.kind) == std::mem::discriminant(&c.kind))).count();
+            e.name = format!("{word} {number}");
+            let _ = self.modeller.model.replace(e);
+        }
+    }
+
+    /// The modelled elements among the selection, in pick order.
+    fn selected_modelled_impl(&self) -> Vec<ElementId> {
+        let (Some(model), Some(shown)) = (&self.model, self.modeller.shown) else { return Vec::new() };
+        let Some(entry) = self.models.iter().position(|e| e.model.id == shown) else { return Vec::new() };
+        // a model shown alone keeps its own ids
+        let entry = if self.models.len() == 1 { 0 } else { entry as u32 };
+        self.sel
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Pickable::Element(id) => {
+                    let key = model.element_key(*id);
+                    // a space is made from the walls: no element of the modelled project
+                    (key.model == entry && key.source < spaces::SPACE_IDS).then_some(ElementId(key.source))
+                }
+                Pickable::Layer(_) => None,
+            })
+            .filter(|id| self.modeller.model.get(*id).is_some())
+            .collect()
+    }
+
+    /// How many modelled linear elements are selected.
+    fn selected_linear(&self) -> usize {
+        self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::Linear)).count()
+    }
+
+    /// Whether two modelled elements that a butt connection can join are selected: two linear
+    /// ones, or two building systems.
+    fn selected_joinable(&self) -> bool {
+        let bases: Vec<bim_core::BaseKind> = self.selected_modelled().into_iter().filter_map(|id| self.modeller.model.get(id).map(|e| e.base())).filter(|b| *b != bim_core::BaseKind::Connection).collect();
+        matches!(bases[..], [a, b] if a == b && matches!(a, bim_core::BaseKind::Linear | bim_core::BaseKind::System))
+    }
+
+    /// How many modelled elements with a body (not connections) are selected.
+    fn selected_bodies(&self) -> usize {
+        self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() != bim_core::BaseKind::Connection)).count()
+    }
+
+    /// Joins the two linear elements or the two building systems selected: the first is the
+    /// primary.
+    fn connect_selected(&mut self, kind: ConnectionKind, name: &str) {
+        // a join takes two linear elements, butt or apart also two building systems (the kernel
+        // refuses a mixed pair); a cut any two with a body, the first cutting the second
+        let fits = |e: &Element| match kind {
+            ConnectionKind::Cut => e.base() != bim_core::BaseKind::Connection,
+            ConnectionKind::Butt | ConnectionKind::Apart => matches!(e.base(), bim_core::BaseKind::Linear | bim_core::BaseKind::System),
+            ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) => e.base() == bim_core::BaseKind::Linear,
+        };
+        let picked: Vec<ElementId> = self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(fits)).collect();
+        let [primary, secondary] = picked[..] else {
+            self.modeller.refusal = Some(if kind == ConnectionKind::Cut { Refusal::NoBody } else { Refusal::NotLinear });
+            return;
+        };
+        // two members joined already: their join takes the new kind (and this order)
+        let pair = |c: &ConnectionDef| c.kind != ConnectionKind::Cut && ((c.primary, c.secondary) == (primary, secondary) || (c.primary, c.secondary) == (secondary, primary));
+        let existing = self.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if pair(c))).cloned();
+        if let Some(mut joined) = existing.filter(|_| kind != ConnectionKind::Cut) {
+            joined.shape = Shape::Connection(ConnectionDef { kind, primary, secondary });
+            match self.modeller.model.replace(joined) {
+                Ok(()) => self.show_modelled(),
+                Err(refusal) => self.modeller.refusal = Some(refusal),
+            }
+            return;
+        }
+        let level = self.modeller.model.get(primary).and_then(|e| e.level.clone());
+        if let Err(refusal) = self.add_element(name, level, Shape::Connection(ConnectionDef { kind, primary, secondary })) {
+            self.modeller.refusal = Some(refusal);
+        }
+    }
+
+    /// Removes the modelled elements selected (and the connections that join them). False when
+    /// none was selected.
+    fn delete_modelled(&mut self) -> bool {
+        let picked = self.selected_modelled();
+        if picked.is_empty() {
+            return false;
+        }
+        for id in picked {
+            self.modeller.model.remove(id);
+        }
+        if self.modeller.edit.as_ref().is_some_and(|e| self.modeller.model.get(e.element).is_none()) {
+            self.modeller.edit = None;
+        }
+        self.show_modelled();
+        true
+    }
+
+    /// Shows the modelled elements again after a change: their viewer model takes the place of
+    /// the one shown before, and the scene is put together again without moving the camera.
+    fn show_modelled_impl(&mut self) {
+        self.modeller.touched = true;
+        self.issue_pile_numbers();
+        let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
+        let (mut layers, parts, assemblies, bars, symbolised) = viewer_layers_kept(&self.modeller.model, &levels, &self.library, &mut self.modeller.kept);
+        // what is kept of the unchanged elements is what making them all again gives
+        if suite_app::testing::active() {
+            let whole = viewer_layers(&self.modeller.model, &levels, &self.library);
+            let same = |a: &Layer, b: &Layer| a.name == b.name && a.hidden == b.hidden && a.positions == b.positions && a.normals == b.normals && a.colors == b.colors && a.indices == b.indices && a.elements == b.elements && a.props == b.props;
+            assert!(whole.0.len() == layers.len() && whole.0.iter().zip(&layers).all(|(a, b)| same(a, b)) && whole.1 == parts && whole.2 == assemblies && whole.3 == bars && whole.4 == symbolised, "the model shown after a change is not the model made anew");
+        }
+        // the spaces its walls close in stand beside its elements, on a layer of their own
+        layers.extend(spaces::space_layer(&self.spaces(), &levels));
+        let mut built = Model::new(PathBuf::from("model.ifcx"), "IFCX", layers);
+        built.project.grids = self.modelled_grid_lines();
+        // the project's library goes into its file: materials and types, those taken from a file too;
+        // a material with a hatch of its own in the hatch catalogue is cut with it. Made again
+        // when the library changed, not with every change of the model
+        let (types, cut_patterns, part_materials) = self.modeller.kept.of_library.get_or_insert_with(|| (bim_library::ifcx::nodes(&self.library), crate::hatching::library_patterns(&self.library), crate::hatching::part_materials(&self.library))).clone();
+        built.project.types = types;
+        built.project.cut_patterns = cut_patterns;
+        // an element of several materials is cut a face per part, each hatched as its material
+        built.project.parts = parts;
+        // a framed system is an assembly per prefab unit
+        built.project.assemblies = assemblies;
+        built.project.bars = bars;
+        built.project.symbolised = symbolised;
+        built.project.part_materials = part_materials;
+        // and its drawing standard: the kinds of drawing and their settings, a node each
+        built.project.types.extend(bim_library::drawing::nodes(&self.standard));
+        // and the house style it follows
+        built.project.types.push(bim_library::house::node(&self.house));
+        // and the names given to its spaces
+        if !self.modeller.rooms.is_empty() {
+            built.project.types.push(serde_json::json!({ "path": "openaec-rooms", "attributes": { crate::export::ifcx::ROOMS: self.modeller.rooms } }));
+        }
+        if let Some(file) = &self.modeller.file {
+            built.path = file.clone();
+        }
+        let built = Arc::new(built);
+        let before = self.modeller.shown.replace(built.id);
+        if self.models.is_empty() {
+            if let Some(m) = self.model.clone().filter(|m| Some(m.id) != before) {
+                self.models.push(ModelEntry::new(m, 0));
+            }
+        }
+        match before.and_then(|id| self.models.iter().position(|e| e.model.id == id)) {
+            Some(k) => {
+                let old = std::mem::replace(&mut self.models[k], ModelEntry::new(built, 0));
+                // its layers keep their switches by name; new ones show
+                let switched: std::collections::HashMap<&str, bool> = old.model.layers.iter().map(|l| l.name.as_str()).zip(old.layer_visibility.iter().copied()).collect();
+                let entry = &mut self.models[k];
+                entry.visible = old.visible;
+                for (layer, shown) in entry.model.layers.iter().zip(entry.layer_visibility.iter_mut()) {
+                    if let Some(&s) = switched.get(layer.name.as_str()) {
+                        *shown = s;
+                    }
+                }
+            }
+            None => self.models.push(ModelEntry::new(built, 0)),
+        }
+        let mut first = 0;
+        for entry in &mut self.models {
+            entry.layers = first..first + entry.model.layers.len();
+            first = entry.layers.end;
+        }
+        let scene = if self.models.len() == 1 {
+            self.models[0].model.clone()
+        } else {
+            let sources: Vec<Arc<Model>> = self.models.iter().map(|e| e.model.clone()).collect();
+            let mut combined = Model::combine(&sources);
+            // a project that took over an opened file's walls is an IFCX document of its own
+            if let Some(file) = &self.modeller.project_file {
+                combined.path = file.clone();
+                combined.format = "IFCX".into();
+            }
+            Arc::new(combined)
+        };
+        self.replace_scene(scene);
+        // the dimensions that hold on to elements follow them
+        self.follow_dimensions();
+        // and the floor plans say their spaces and draw their doors' swings again
+        self.tag_plans();
+        self.list_piles();
+        self.list_bars();
+        self.list_planks();
+    }
+
+    /// Puts `model` in the place of the scene shown, keeping the camera, the views and the
+    /// document: what follows the scene's layers and ids is built again.
+    fn replace_scene(&mut self, model: Arc<Model>) {
+        self.model = Some(model.clone());
+        self.visible = model.layers.iter().map(|l| !l.hidden).collect();
+        self.restore_model_visibility();
+        self.sel.clear();
+        self.selected = None;
+        self.selection.clear();
+        self.pick_index = None;
+        self.hover_scene = None;
+        self.measure.forget_edges();
+        self.cuts.clear();
+        self.cut_epoch += 1;
+        self.explode_index = Some(Arc::new(crate::explode::ExplodeIndex::new(&model)));
+        self.update_explode();
+        if let Some(b) = self.world_bounds() {
+            self.camera.scene_radius = self.camera.scene_radius.max(b.radius());
+        }
+    }
+}
+
+#[easy_ext::ext(ModellerExt2)]
+pub impl App {
+    /// A small building of all five base elements, for renders: a slab, four walls (one with a
+    /// door and a window), columns and beams joined butt and mitre, a curtain wall and an object.
+    fn add_demo_building(&mut self) {
+        use bim_core::Opening;
+        self.new_model("Level 0");
+        let _ = self.document.add_level("Level 1", 3.0);
+        let level = self.work_plane().2;
+        let p = DVec2::new;
+        let add = |app: &mut App, name: &str, shape: Shape| app.add_element(name, level.clone(), shape).expect("the demo evaluates");
+        let slab = PlanarForm::Slab { outline: vec![p(-0.1, -0.1), p(10.1, -0.1), p(10.1, 6.1), p(-0.1, 6.1)], holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: Default::default(), slope: None };
+        add(self, "Slab", Shape::Planar(PlanarDef { form: slab, thickness: SLAB_THICKNESS, openings: Vec::new(), build_up: None }));
+        let wall = |a: DVec2, b: DVec2, openings: Vec<Opening>| Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: a, end: b, base: 0.0, height: 3.0 }, thickness: WALL_THICKNESS, openings, build_up: None });
+        let door = Opening { along: 1.0, sill: 0.0, width: 1.0, height: 2.3, framing: None };
+        let window = Opening { along: 3.5, sill: 0.9, width: 2.4, height: 1.5, framing: None };
+        add(self, "Wall", wall(p(0.0, 0.0), p(10.0, 0.0), vec![door, window]));
+        let side = add(self, "Wall", wall(p(10.0, 0.0), p(10.0, 6.0), Vec::new()));
+        add(self, "Wall", wall(p(0.0, 6.0), p(0.0, 0.0), Vec::new()));
+        add(self, "Curtain wall", Shape::System(SystemDef { start: p(10.0, 6.0), end: p(0.0, 6.0), base: 0.0, height: 3.0, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None }));
+        // a pergola beside it: two columns and three beams in a U; the joins come by themselves
+        // (butts at the columns, mitres at the far corners), and one butt becomes an end plate
+        let column = |at: DVec2| Shape::Linear(LinearDef { start: at.extend(0.0), end: at.extend(3.0), profile: ProfileDef::Rectangle { width: COLUMN, height: COLUMN }, roll: 0.0, role: Default::default() });
+        let c1 = add(self, "Column", column(p(13.0, 0.0)));
+        add(self, "Column", column(p(13.0, 6.0)));
+        let beam = |a: DVec2, b: DVec2| Shape::Linear(LinearDef { start: a.extend(2.6), end: b.extend(2.6), profile: ProfileDef::Rectangle { width: BEAM.0, height: BEAM.1 }, roll: 0.0, role: Default::default() });
+        add(self, "Beam", beam(p(13.0, 6.0), p(17.0, 6.0)));
+        let b3 = add(self, "Beam", beam(p(13.0, 0.0), p(17.0, 0.0)));
+        add(self, "Beam", beam(p(17.0, 0.0), p(17.0, 6.0)));
+        let butt = self.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if c.primary == c1 && c.secondary == b3)).cloned();
+        if let Some(mut joint) = butt {
+            joint.shape = Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(bim_core::join::EndPlate::default()), primary: c1, secondary: b3 });
+            self.modeller.model.replace(joint).expect("the demo's end plate");
+            self.show_modelled();
+        }
+        add(self, "Object", Shape::Point(PointDef { at: DVec3::new(7.0, 3.0, 0.0), rotation: 0.4, size: OBJECT, opening: None, mirrored: false, role: Default::default() }));
+        // a beam through the side wall, cutting its way
+        let through = add(self, "Beam", beam(p(8.5, 3.0), p(13.0, 3.0)));
+        add(self, "Cut-out", Shape::Connection(ConnectionDef { kind: ConnectionKind::Cut, primary: through, secondary: side }));
+        let _ = self.update(crate::app::Message::Fit);
+    }
+
+}
+
+/// What `tool` places from its first point `a` to its last `b` (scene coordinates), on a work
+/// plane at height `z` with a storey of `storey` above it, with the type and sizes `s` (types
+/// from `library`). A wall's `a` and `b` are its axis ends, already on its location line.
+/// The profile of a run of a building service: a duct of 1 mm sheet `width` × `depth`, a round
+/// duct or a pipe of diameter `width` (a pipe's wall a twentieth of it, at least 1 mm), a cable
+/// tray `width` wide with sides `depth` high, of 2 mm sheet, open above.
+pub fn service_profile(tool: ModelTool, width: f64, depth: f64, wall: Option<f64>) -> ProfileDef {
+    let mm = |v: f64| format!("{}", (v * 1000.0).round());
+    match tool {
+        ModelTool::RoundDuct => ProfileDef::Catalogue { designation: format!("Ø{}", mm(width)), shape: bim_library::ProfileShape::Chs { d: width, t: wall.unwrap_or(0.001) } },
+        ModelTool::Pipe => ProfileDef::Catalogue { designation: format!("Ø{}", mm(width)), shape: bim_library::ProfileShape::Chs { d: width, t: wall.unwrap_or_else(|| (width / 20.0).max(0.001)) } },
+        ModelTool::CableTray => {
+            let (w, h, t) = (width / 2.0, depth, wall.unwrap_or(0.002));
+            let outer = vec![DVec2::new(-w, -h / 2.0), DVec2::new(w, -h / 2.0), DVec2::new(w, h / 2.0), DVec2::new(w - t, h / 2.0), DVec2::new(w - t, -h / 2.0 + t), DVec2::new(-w + t, -h / 2.0 + t), DVec2::new(-w + t, h / 2.0), DVec2::new(-w, h / 2.0)];
+            ProfileDef::Polygon { outer, holes: Vec::new() }
+        }
+        _ => ProfileDef::Catalogue { designation: format!("{}×{}", mm(width), mm(depth)), shape: bim_library::ProfileShape::Rhs { h: depth, b: width, t: wall.unwrap_or(0.001), r_out: 0.0, r_in: 0.0 } },
+    }
+}
+
+pub fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f64, s: &Settings, library: &bim_library::Library) -> Shape {
+    // up to the next level, unless a height was typed
+    let up_to = |base: f64| s.height.unwrap_or(z + storey - base);
+    // a steel profile by its designation, else a linear type of the library, named as the library
+    // names it and whole without it
+    let typed = |id: &str| {
+        let t = library.linear_type(id)?;
+        let designation = library.linear_name(id, bim_library::Lang::En).unwrap_or_else(|| id.to_string());
+        Some(ProfileDef::Catalogue { designation, shape: t.profile.clone() })
+    };
+    let profile = || s.kind.as_deref().and_then(|id| ProfileDef::steel(id).or_else(|| typed(id))).unwrap_or(ProfileDef::Rectangle { width: s.width, height: s.depth });
+    // a type of one layer is as thick as was typed: the type of that material and thickness (the
+    // library's own, else one added to it when the element is: see `add_element_served`)
+    let build_up = |id: &Option<String>, role: bim_library::Role| {
+        let of = library.buildup(id.as_deref()?)?;
+        match &of.layers[..] {
+            [layer] if (layer.thickness - s.width).abs() > 1e-6 && s.width > 0.0 => {
+                let own = crate::app::common::own_buildups::one_layer(library, role, &layer.material, s.width);
+                let cavity = library.material(&layer.material).is_some_and(|m| m.hatch == bim_library::HatchKind::Air);
+                Some(bim_core::BuildUpDef { id: own.id, layers: vec![bim_core::LayerDef { material: layer.material.clone(), thickness: s.width, cavity }] })
+            }
+            _ => bim_core::BuildUpDef::from_library(library, &of.id),
+        }
+    };
+    match tool {
+        // an opening tool places none of its own (see `openings`): an object stands for it
+        ModelTool::Appliance => Shape::Point(PointDef { at: a + DVec3::Z * s.offset, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(OBJECT.z)), opening: None, mirrored: false, role: s.appliance }),
+        ModelTool::Point | ModelTool::Door | ModelTool::Window => {
+            Shape::Point(PointDef { at: a + DVec3::Z * s.offset, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(OBJECT.z)), opening: None, mirrored: false, role: Default::default() })
+        }
+        ModelTool::Column => {
+            let base = z + s.offset;
+            Shape::Linear(LinearDef { start: a.truncate().extend(base), end: a.truncate().extend(base + up_to(base)), profile: profile(), roll: 0.0, role: Default::default() })
+        }
+        // a beam's top lies at the top of the storey, or at the height typed above its level
+        ModelTool::Beam => {
+            let profile = profile();
+            let half = profile.profile().map_or(s.depth / 2.0, |p| p.outer().iter().map(|q| q.y).fold(0.0, f64::max));
+            let up = DVec3::Z * (z + s.height.unwrap_or(storey) - half - a.z);
+            Shape::Linear(LinearDef { start: a + up, end: b + up, profile, roll: 0.0, role: Default::default() })
+        }
+        ModelTool::Duct | ModelTool::RoundDuct | ModelTool::Pipe | ModelTool::CableTray => {
+            let up = DVec3::Z * (z + s.height.unwrap_or(SERVICE_HEIGHT) - a.z);
+            let role = tool.service().unwrap_or_default();
+            // its rise takes its end up (a slope; a riser when both clicks are one point)
+            // and a pipe with a fall drops as it runs: 1 in `sill`
+            let fall = if tool == ModelTool::Pipe && s.sill > 0.0 { a.truncate().distance(b.truncate()) / s.sill } else { 0.0 };
+            Shape::Linear(LinearDef { start: a + up, end: b + up + DVec3::Z * (s.offset - fall), profile: service_profile(tool, s.width, s.depth, s.kind.as_deref().and_then(|id| library.service_type(id)).and_then(|series| series.sizes.iter().find(|size| (size.width-s.width).abs() < 1e-6 && ((size.height-s.depth).abs() < 1e-6 || matches!(tool, ModelTool::Pipe | ModelTool::RoundDuct)))).map(|size| size.wall)), roll: 0.0, role })
+        }
+        ModelTool::Wall => {
+            let base = z + s.offset;
+            let wall = PlanarDef { form: PlanarForm::Wall { start: a.truncate(), end: b.truncate(), base, height: up_to(base) }, thickness: s.width, openings: Vec::new(), build_up: None };
+            Shape::Planar(wall.with_build_up(build_up(&s.kind, bim_library::Role::Wall)))
+        }
+        ModelTool::Stair => {
+            let base = z + s.offset;
+            let height = up_to(base);
+            let risers = stair_risers(s, height);
+            // with a going given the stair is as long as its treads make it, along the way clicked;
+            // with none it runs from click to click
+            let (from, to) = (a.truncate(), b.truncate());
+            let end = match (to - from).try_normalize() {
+                Some(way) if s.depth > 0.0 => from + way * (s.depth * (risers - 1) as f64),
+                _ => to,
+            };
+            let shape = bim_core::StairShape::Run { path: vec![from, end], width: s.width };
+            Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, height, risers, shape, railing: s.railing }, thickness: STAIR_WAIST, openings: Vec::new(), build_up: None })
+        }
+        ModelTool::Slab => {
+            let (lo, hi) = (a.truncate().min(b.truncate()), a.truncate().max(b.truncate()));
+            let outline = vec![lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)];
+            let slab = PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: z + s.offset, bulges: Vec::new(), role: s.role, slope: None }, thickness: s.width, openings: Vec::new(), build_up: None };
+            Shape::Planar(slab.with_build_up(build_up(&s.kind, crate::placement::slab_role(s.role))))
+        }
+        ModelTool::System => {
+            let base = z + s.offset;
+            let generic = SystemDef {
+                start: a.truncate(),
+                end: b.truncate(),
+                base,
+                height: up_to(base),
+                spacing: SYSTEM_SPACING,
+                member: SYSTEM_MEMBER,
+                panel: SYSTEM_PANEL,
+                system_type: None,
+                openings: Vec::new(),
+                breaks: Vec::new(),
+                outline: Vec::new(), grid: None,
+                division: None,
+            };
+            // a lying type (a floor, a ceiling) is laid in the rectangle between the two clicks, as a
+            // slab is: its line along the rectangle's near side, its width to the far one, its top
+            // at the height its type lies above the level
+            if let Some((t, above)) = s.kind.as_deref().and_then(|id| library.system_type(id)).and_then(|t| Some((t, t.lying?))) {
+                let (lo, hi) = (a.truncate().min(b.truncate()), a.truncate().max(b.truncate()));
+                let rectangle = SystemDef { start: lo, end: DVec2::new(hi.x, lo.y), base: base + above, height: hi.y - lo.y, ..generic.clone() };
+                if let Some(laid) = rectangle.laid(t) {
+                    return Shape::System(laid);
+                }
+            }
+            let typed = s.kind.as_deref().and_then(|id| generic.clone().typed_from(library, id));
+            Shape::System(typed.unwrap_or(generic))
+        }
+    }
+}
+
+#[easy_ext::ext(ModellerExt3)]
+pub impl App {
+    /// What the tool places from `a` to `b` (scene coordinates, as clicked) with the strip's type
+    /// and sizes: a wall on its location line, a beam with the side picked on the line.
+    fn shape_for(&self, tool: ModelTool, a: DVec3, b: DVec3) -> Shape {
+        let (z, storey, _) = self.work_plane();
+        let s = self.modeller.placement.of(tool);
+        let (a, b) = match tool {
+            ModelTool::Wall => self.wall_axis(a, b, &s),
+            ModelTool::Beam => self.beam_axis(a, b, &s),
+            _ => (a, b),
+        };
+        tool_shape(tool, a, b, z, storey, &s, &self.library)
+    }
+
+    /// Moves the end of wall `id` to `to` (in plan), if the kernel can make it so.
+    fn move_wall_end(&mut self, id: ElementId, to: DVec2) {
+        let Some(e) = self.modeller.model.get(id).cloned() else { return };
+        let grid = self.modeller.model.grid;
+        let mut shape = e.shape_in_project(&grid);
+        if let Shape::Planar(PlanarDef { form: PlanarForm::Wall { end, .. }, .. }) = &mut shape {
+            *end = to;
+        }
+        let mut moved = e.reshaped(&grid, shape);
+        moved.id = id;
+        let _ = self.modeller.model.replace(moved);
+    }
+}
+
+/// How thick a stair is under its treads, as its tool makes it (metres).
+pub const STAIR_WAIST: f64 = 0.15;
+/// The highest a step of a stair is when its tool counts the steps (metres).
+pub const HIGHEST_RISER: f64 = 0.185;
+
+/// How many steps the Stair tool gives a stair `height` high: what its strip says, else as few
+/// as keep every step under [`HIGHEST_RISER`].
+pub fn stair_risers(s: &Settings, height: f64) -> usize {
+    let typed = s.sill.round() as usize;
+    if typed >= bim_core::element::FEWEST_RISERS {
+        return typed;
+    }
+    ((height / HIGHEST_RISER).ceil().clamp(2.0, 1000.0)) as usize
+}
+
+/// A click this near the line of an element selects it when it hits no body (logical pixels).
+const NEAR_PIXELS: f32 = 6.0;
+
+/// The colour of what belongs to a service (sRGB): supply warm or fresh, return and waste dull.
+fn service_colour(service: bim_core::Service) -> [f32; 3] {
+    use bim_core::Service as S;
+    match service {
+        S::SupplyAir => [0.30, 0.58, 0.90],
+        S::ReturnAir => [0.80, 0.50, 0.72],
+        S::ExhaustAir => [0.56, 0.70, 0.36],
+        S::HeatingSupply => [0.86, 0.26, 0.22],
+        S::HeatingReturn => [0.24, 0.36, 0.72],
+        S::ColdWater => [0.30, 0.74, 0.86],
+        S::HotWater => [0.94, 0.52, 0.20],
+        S::Waste => [0.52, 0.42, 0.32],
+        S::RainWater => [0.28, 0.62, 0.58],
+        S::Gas => [0.92, 0.82, 0.24],
+        S::Power => [0.88, 0.72, 0.28],
+        S::Data => [0.58, 0.46, 0.80],
+    }
+}
+
+/// The colour of a layer of modelled elements, by IFC class (sRGB).
+fn class_colour(class: &str) -> [f32; 3] {
+    match class {
+        "IfcWall" => [0.86, 0.84, 0.80],
+        "IfcSlab" => [0.70, 0.70, 0.72],
+        "IfcRoof" => [0.66, 0.42, 0.36],
+        "IfcCovering" => [0.93, 0.93, 0.90],
+        "IfcColumn" | "IfcBeam" => [0.55, 0.62, 0.72],
+        "IfcMember" => [0.45, 0.47, 0.52],
+        "IfcPlate" => [0.62, 0.80, 0.92],
+        "IfcCurtainWall" => [0.62, 0.80, 0.92],
+        "IfcDoor" => [0.72, 0.55, 0.38],
+        "IfcWindow" => [0.95, 0.95, 0.93],
+        "IfcDuctSegment" | "IfcDuctFitting" => [0.45, 0.68, 0.86],
+        "IfcPipeSegment" | "IfcPipeFitting" => [0.36, 0.66, 0.42],
+        "IfcCableCarrierSegment" | "IfcCableCarrierFitting" => [0.88, 0.72, 0.28],
+        // a stair as concrete is
+        "IfcStair" => [0.74, 0.74, 0.72],
+        "IfcSpaceHeater" | "IfcSanitaryTerminal" => [0.94, 0.94, 0.95],
+        "IfcBoiler" | "IfcPump" | "IfcFan" | "IfcUnitaryEquipment" | "IfcTank" | "IfcValve" => [0.72, 0.74, 0.78],
+        "IfcAirTerminal" | "IfcOutlet" | "IfcLightFixture" => [0.90, 0.90, 0.86],
+        _ => [0.90, 0.60, 0.30],
+    }
+}
+
+/// The viewer model of modelled elements: one layer per IFC class, every element's parts as its
+/// triangles (each part in the colour of its own class: a curtain wall's members and panels), its
+/// definition as its properties. A refused element shows nothing.
+/// `levels` names the levels by path.
+/// A part of a layered element has the colour of its layer's material in `library`.
+pub fn viewer_model(model: &bim_core::Model, levels: &[(String, String)], library: &bim_library::Library) -> Model {
+    let (layers, parts, assemblies, bars, symbolised) = viewer_layers(model, levels, library);
+    let mut built = Model::new(PathBuf::from("model.ifcx"), "IFCX", layers);
+    built.project.symbolised = symbolised;
+    built.project.parts = parts;
+    built.project.assemblies = assemblies;
+    built.project.bars = bars;
+    built.project.part_materials = crate::hatching::part_materials(library);
+    built.project.cut_patterns = crate::hatching::library_patterns(library);
+    built
+}
+
+/// The layers of the model shown: one per class, each element with its properties; and the
+/// parts of the elements that are of several materials (see `ProjectData::parts`): the layer,
+/// the first index and the index count of each part, and its material in the library's order.
+/// And the assemblies of the framed systems (see `ProjectData::assemblies`): the parts of such
+/// a system are drawn assembly by assembly. And the runs of reinforcing bars (see
+/// `ProjectData::bars`).
+#[allow(clippy::type_complexity)]
+fn viewer_layers(model: &bim_core::Model, levels: &[(String, String)], library: &bim_library::Library) -> (Vec<Layer>, Vec<(usize, u32, u32, u32)>, Vec<crate::model::Assembly>, Vec<(usize, u32, u32)>, Vec<(usize, u32, u32)>) {
+    viewer_layers_kept(model, levels, library, &mut Kept::default())
+}
+
+pub use crate::app::kinds::modeller::base::Shown;
+
+pub use crate::app::kinds::modeller::base::Kept;
+
+/// As `viewer_layers`, making again only what changed since `kept` was made, and keeping what
+/// is shown now in it.
+#[allow(clippy::type_complexity)]
+fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], library: &bim_library::Library, kept: &mut Kept) -> (Vec<Layer>, Vec<(usize, u32, u32, u32)>, Vec<crate::model::Assembly>, Vec<(usize, u32, u32)>, Vec<(usize, u32, u32)>) {
+    let same = kept.levels == levels && kept.library.as_ref() == Some(library);
+    let touched = kept.model.as_ref().filter(|_| same).and_then(|before| model.touched_since(before));
+    match &touched {
+        Some(touched) => kept.shown.retain(|id, _| !touched.contains(id) && model.get(*id).is_some()),
+        None => kept.shown.clear(),
+    }
+    if !same {
+        kept.levels = levels.to_vec();
+        kept.library = Some(library.clone());
+        kept.of_library = None;
+    }
+    kept.model = Some(model.clone());
+    let mut layers: Vec<Layer> = Vec::new();
+    let mut of_parts: Vec<(usize, u32, u32, u32)> = Vec::new();
+    let has_rebar_areas = model.iter().any(|e| !e.reinforcement_areas.is_empty());
+    let mut of_assemblies: Vec<crate::model::Assembly> = Vec::new();
+    let mut bars: Vec<(usize, u32, u32)> = Vec::new();
+    let mut symbolised: Vec<(usize, u32, u32)> = Vec::new();
+    for element in model.iter() {
+        let shown = kept.shown.entry(element.id).or_insert_with(|| shown_element(model, element, levels, library).map(Arc::new));
+        let Some(shown) = shown else { continue };
+        let class = shown.class;
+        let k = match layers.iter().position(|l| l.name == class) {
+            Some(k) => k,
+            None => {
+                layers.push(Layer { name: class.into(), hidden: class == "IfcReinforcingBar" && !has_rebar_areas, color: class_colour(class), ..Layer::default() });
+                layers.len() - 1
+            }
+        };
+        let layer = &mut layers[k];
+        let first = layer.indices.len() as u32;
+        let base = (layer.positions.len() / 3) as u32;
+        layer.positions.extend_from_slice(&shown.positions);
+        layer.normals.extend_from_slice(&shown.normals);
+        layer.colors.get_or_insert_with(Vec::new).extend_from_slice(&shown.colours);
+        layer.indices.extend(shown.indices.iter().map(|i| i + base));
+        of_parts.extend(shown.parts.iter().map(|&(part_first, count, material)| (k, first + part_first, count, material)));
+        for &(bar_first, count) in &shown.bars {
+            match bars.last_mut() {
+                Some(run) if run.0 == k && run.1 + run.2 == base + bar_first => run.2 += count,
+                _ => bars.push((k, base + bar_first, count)),
+            }
+        }
+        symbolised.extend(shown.symbol.map(|(symbol_first, count)| (k, base + symbol_first, count)));
+        of_assemblies.extend(shown.assemblies.iter().map(|a| crate::model::Assembly { layer: k, first: first + a.first, ..a.clone() }));
+        layer.elements.push((element.id.0, first, shown.indices.len() as u32));
+        layer.props.push((element.id.0, shown.props.clone()));
+    }
+    of_parts.sort_unstable();
+    of_assemblies.sort_by_key(|a| (a.layer, a.first));
+    bars.sort_unstable();
+    symbolised.sort_unstable();
+    (layers, of_parts, of_assemblies, bars, symbolised)
+}
+
+/// What `element` shows; `None` for one without a body (a connection without parts, one that
+/// cannot be made).
+fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, String)], library: &bim_library::Library) -> Option<Shown> {
+    let grid = model.grid;
+    let mut parts = model.evaluate(element.id).ok()?;
+    if parts.is_empty() {
+        return None;
+    }
+    // a framed system: its parts in the order of its prefab units, and where each unit ends
+    let units = bim_core::system::assemblies(model, element, &parts).unwrap_or_default();
+    let mut ends: Vec<usize> = Vec::with_capacity(units.len());
+    if !units.is_empty() && units.iter().map(|u| u.parts.len()).sum::<usize>() == parts.len() {
+        let mut taken: Vec<Option<bim_core::Part>> = parts.into_iter().map(Some).collect();
+        parts = Vec::with_capacity(taken.len());
+        for u in &units {
+            parts.extend(u.parts.iter().filter_map(|&i| taken[i].take()));
+            ends.push(parts.len());
+        }
+    }
+    let mut unit_firsts: Vec<u32> = Vec::with_capacity(ends.len() + 1);
+    let mut shown = Shown { class: element.class(), positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), props: String::new() };
+    // of several materials: each part is told from the others where it is cut
+    // (its reinforcing bars are no part of that: no drawing cuts them)
+    let bar = |p: &bim_core::Part| p.class == bim_core::reinforcement::BAR_CLASS;
+    let several = parts.iter().filter(|p| !bar(p)).filter_map(|p| p.material.as_deref()).collect::<std::collections::HashSet<_>>().len() > 1;
+    let filling = match &element.shape {
+        Shape::Point(p) if p.opening.is_some() && parts.len() > 1 => Some(parts.len() - 1),
+        _ => None,
+    };
+    for (n, part) in parts.iter().enumerate() {
+        if n == 0 || ends.contains(&n) {
+            unit_firsts.push(shown.indices.len() as u32);
+        }
+        let Ok(mesh) = Mesh::of(&part.solid) else { continue };
+        let part_first = shown.indices.len() as u32;
+        // tile-local f64 to the scene's f32, through the tile origin in f64
+        let origin = grid.origin(part.tile);
+        let base = (shown.positions.len() / 3) as u32;
+        if part.class == bim_core::reinforcement::BAR_CLASS {
+            shown.bars.push((base, mesh.positions.len() as u32));
+        }
+        // what fills a door or a window (the last of its solids, see `opening_solids`)
+        if filling == Some(n) {
+            shown.symbol = Some((base, mesh.positions.len() as u32));
+        }
+        let material = part.material.as_deref().and_then(|key| library.material(key));
+        // of a service: in its colour, so the systems are told apart
+        let plain = element.service.map_or_else(|| class_colour(part.class), service_colour);
+        let colour = material.map_or_else(|| plain.map(|c| (c * 255.0).round() as u8), |m| m.colour);
+        shown.colours.extend(std::iter::repeat_n([colour[0], colour[1], colour[2], 255], mesh.positions.len()));
+        for (p, n) in mesh.positions.iter().zip(&mesh.normals) {
+            shown.positions.extend((origin + *p).as_vec3().to_array());
+            shown.normals.extend(n.as_vec3().to_array());
+        }
+        shown.indices.extend(mesh.indices.iter().map(|i| i + base));
+        if let Some(material) = part.material.as_deref().filter(|_| several && !bar(part)).and_then(|key| library.materials.iter().position(|m| m.key == key)) {
+            shown.parts.push((part_first, shown.indices.len() as u32 - part_first, material as u32));
+        }
+    }
+    unit_firsts.push(shown.indices.len() as u32);
+    if !ends.is_empty() {
+        let mut from = 0;
+        for ((u, range), &to) in units.iter().zip(unit_firsts.windows(2)).zip(&ends) {
+            shown.assemblies.push(crate::model::Assembly { layer: 0, first: range[0], count: range[1] - range[0], element: element.id.0, number: u.number as u32, of: units.len() as u32, mark: u.mark(element), length: u.length(), parts: (to - from) as u32 });
+            from = to;
+        }
+    }
+    let level = element.level.as_deref().and_then(|path| levels.iter().find(|(p, _)| p == path)).map(|(_, name)| name.as_str());
+    shown.props = properties(model, element, &parts, level, library);
+    Some(shown)
+}
+
+/// The NL-SfB code of an element: of its build-up, its linear type (found by the name its
+/// profile has) or its system type as the library has it; of a type the library lacks, the
+/// rule's for its layers. None for what has no type.
+fn nlsfb_of(e: &Element, library: &bim_library::Library) -> Option<String> {
+    match &e.shape {
+        Shape::Planar(p) => {
+            let b = p.build_up.as_ref()?;
+            let role = match p.form {
+                PlanarForm::Wall { .. } => bim_library::Role::Wall,
+                _ => library.buildup(&b.id).map_or(bim_library::Role::Floor, |of| of.role),
+            };
+            let of = library.buildup(&b.id).cloned().unwrap_or_else(|| bim_library::BuildUp::new(&b.id, role, b.layers.iter().map(|l| bim_library::Layer::new(&l.material, l.thickness)).collect()));
+            Some(of.nlsfb(&library.materials))
+        }
+        Shape::Linear(l) => {
+            let name = l.profile.name();
+            library.linear_types.iter().find(|t| library.linear_name(&t.id, bim_library::Lang::En).as_deref() == Some(name.as_str())).map(|t| t.nlsfb())
+        }
+        Shape::System(s) => library.system_type(&s.system_type.as_ref()?.id).map(|t| t.nlsfb()),
+        _ => None,
+    }
+}
+
+/// An element's properties as a flat JSON object.
+fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], level: Option<&str>, library: &bim_library::Library) -> String {
+    let grid = model.grid;
+    let m = |v: f64| format!("{v:.3} m");
+    let mut props = serde_json::Map::new();
+    let mut put = |k: &str, v: String| {
+        props.insert(k.into(), serde_json::Value::String(v));
+    };
+    put("Name", e.name.clone());
+    put("class", e.class().into());
+    put("Base element", e.base().name().into());
+    put("Tile", format!("{}, {}", e.tile.x, e.tile.y));
+    put("id", e.id.0.to_string());
+    if let Some(level) = level {
+        put("level", level.into());
+    }
+    // the service it is of, and the kind of system that is in IFC
+    if let Some(key) = &e.service_type { put("Service type", key.clone()); }
+    if let Some(service) = e.service {
+        put("Service", service.name().into());
+        put("System type", service.ifc_system().into());
+    }
+    // the definitions an IFCX file keeps and gives back: the element's, and those of the
+    // connections it is the primary member of (a connection has no body, so no node of its own)
+    let joints = model.connections_of(e.id).filter(|c| matches!(&c.shape, Shape::Connection(j) if j.primary == e.id));
+    let definitions: Vec<&Element> = std::iter::once(e).chain(joints).collect();
+    put(crate::export::ifcx::DEFINITION, serde_json::to_string(&definitions).unwrap_or_default());
+    match e.shape_in_project(&grid) {
+        Shape::Point(p) => {
+            put("Size", format!("{} × {} × {}", m(p.size.x), m(p.size.y), m(p.size.z)));
+        }
+        Shape::Linear(l) => {
+            put("Profile", l.profile.name());
+            if let Some(grade) = &e.grade {
+                put("Grade", grade.clone());
+            }
+            let span = l.end.distance(l.start);
+            put("Length", m(e.hairpin_leg.map_or(span, |leg| 2.0 * leg + std::f64::consts::PI * span / 2.0)));
+            if let Some(r) = &e.reinforcement {
+                put("Reinforcement", crate::element_props::bars_text(r));
+            }
+        }
+        Shape::Planar(p) => {
+            put("Thickness", m(p.total_thickness()));
+            if let Some(n) = &e.nets {
+                put("Reinforcement", crate::element_props::nets_text(n, "bottom", "top"));
+            }
+            if let Some(b) = &p.build_up {
+                // property values are data, in English as an IFC file's
+                put("Type", library.name(&b.id, bim_library::Lang::En).unwrap_or_else(|| b.id.clone()));
+                let layer = |l: &bim_core::LayerDef| format!("{} {}", library.material(&l.material).map_or(l.material.as_str(), |m| m.name(bim_library::Lang::En)), bim_library::millimetres(l.thickness, bim_library::Lang::En));
+                put("Layers", b.layers.iter().map(layer).collect::<Vec<_>>().join(", "));
+            }
+            if let PlanarForm::Wall { start, end, height, .. } = p.form {
+                put("Length", m((end - start).length()));
+                put("Height", m(height));
+            }
+            // a stair: its steps, how high each is and, where they are all one depth, its going
+            if let PlanarForm::Stair { height, risers, shape, .. } = &p.form {
+                put("Height", m(*height));
+                put("Risers", risers.to_string());
+                put("Riser height", format!("{} mm", bim_library::millimetres(height / *risers as f64, bim_library::Lang::En)));
+                if let bim_core::StairShape::Run { path, width } = shape {
+                    put("Width", m(*width));
+                    if let ([a, b], true) = (&path[..], *risers > 1) {
+                        put("Going", format!("{} mm", bim_library::millimetres(a.distance(*b) / (*risers - 1) as f64, bim_library::Lang::En)));
+                    }
+                }
+            }
+        }
+        Shape::System(s) => {
+            put("Length", m((s.end - s.start).length()));
+            put("Height", m(s.height));
+            put("Parts", parts.len().to_string());
+            // the prefab units it is made of, by their marks
+            let units = bim_core::system::assemblies(model, e, parts).unwrap_or_default();
+            if !units.is_empty() {
+                put("Assemblies", units.iter().map(|u| u.mark(e)).collect::<Vec<_>>().join(", "));
+            }
+            if let Some(t) = &s.system_type {
+                put("Type", library.system_name(&t.id, bim_library::Lang::En).unwrap_or_else(|| t.id.clone()));
+                // a system is a curtain wall by class, which carries nothing: its type's group
+                // says whether it does, and so whether a structural plan draws it
+                if let Some(group) = library.system_type(&t.id).map(|t| t.group) {
+                    put("LoadBearing", group.carries().to_string());
+                }
+            }
+        }
+        Shape::Connection(c) => {
+            let kind = match c.kind {
+                ConnectionKind::Butt => "Butt",
+                ConnectionKind::Mitre => "Mitre",
+                ConnectionKind::Cut => "Cut",
+                ConnectionKind::EndPlate(_) => "End plate",
+                ConnectionKind::FinPlate(_) => "Fin plate",
+                ConnectionKind::Splice(_) => "Splice",
+                ConnectionKind::Bend(_) => "Bend",
+                ConnectionKind::Tee(_) => "Tee",
+                ConnectionKind::Transition(_) => "Transition",
+                ConnectionKind::BasePlate(_) => "Base plate",
+                ConnectionKind::Apart => "Apart",
+            };
+            put("Kind", kind.into());
+            match c.kind.fixity() {
+                Some(bim_core::Fixity::Pinned) => put("Fixity", "Pinned".into()),
+                Some(bim_core::Fixity::Rigid) => put("Fixity", "Rigid".into()),
+                None => {}
+            }
+            put("Primary", c.primary.0.to_string());
+            put("Secondary", c.secondary.0.to_string());
+        }
+    }
+    // its NL-SfB code: that of its type in the library, else the rule's for what it is
+    if let Some(code) = nlsfb_of(e, library) {
+        put(crate::export::ifc::NLSFB, code);
+    }
+    // what it is made of, when it is of one material: the cut of it takes that material's hatch
+    // (the bars in it apart: concrete with bars is concrete)
+    let body = || parts.iter().filter(|p| p.class != bim_core::reinforcement::BAR_CLASS);
+    if let Some(key) = body().next().and_then(|p| p.material.as_deref()).filter(|key| body().all(|p| p.material.as_deref() == Some(key))) {
+        put("Material", library.material(key).map_or(key, |m| m.name(bim_library::Lang::En)).to_string());
+    } else if e.reinforcement.is_some() || e.nets.is_some() {
+        // of no material told, with bars in it: reinforced concrete, and cut as concrete
+        put("Material", "Reinforced concrete".into());
+    }
+    // what is round in it (a round column, a bowed slab edge) measured on its true curves, not
+    // on the chords it is drawn in
+    let exact = bim_core::exact::has_curves(e).then(|| bim_core::exact::parts(model, e.id).ok()).flatten();
+    let volume: f64 = match &exact {
+        Some(exact) => bim_core::exact::volume(exact),
+        None => parts.iter().map(|p| p.solid.volume()).sum(),
+    };
+    if volume > 0.0 {
+        put("Volume", format!("{volume:.3} m³"));
+    }
+    serde_json::Value::Object(props).to_string()
+}

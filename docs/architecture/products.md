@@ -48,7 +48,7 @@ other products should not offer). Until then the product decides only what its i
 | `crates/suite-domain/src/export/{ifc,ifcx,ifcx_structure}.rs`, `src/app/common/ifc.rs` (IFC tab) | ✓ | ✓ | ✓ | shared |
 | `src/app/common/{schedules,grids}.rs`, `src/app/drawings/marks.rs`, `src/view3d/annotations.rs` | ✓ | ✓ | ✓ | shared |
 | `crates/bim-structural`, `crates/suite-domain/src/structural/`, `src/app/common/structural.rs` | show | show, later edit | show | shared |
-| `crates/bim-core`, `src/app/modeller/`: the kernel and the modelling tools | – | ✓ | – | **Modeller**; first module behind `modeller` |
+| `crates/bim-core`, `crates/suite-modeller`: the kernel and the modelling tools | – | ✓ | – | **Modeller**; first module behind `modeller` |
 | validator and BCF crates of the draft validator branch | – | – | ✓ | **Validator**, behind `validator` |
 | `crates/suite-domain/src/view3d/explode.rs`: exploded view | ✓ | – | ✓ | shared |
 | `crates/suite-library/`: Library, the libraries a project draws on (general, country, company, project) | – | – | – | **Library**, a product of its own on the switch in every build (alpha): a first setup that shows what each source holds in 2D and 3D |

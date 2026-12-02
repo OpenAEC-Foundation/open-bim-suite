@@ -21,3 +21,4 @@ pub mod ifc;
 pub mod ifc_graph;
 pub mod structural;
 pub mod analysis_props;
+pub mod own_buildups;

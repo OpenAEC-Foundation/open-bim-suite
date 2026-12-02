@@ -1,0 +1,174 @@
+//! Grips, as in Revit: a selected wall or curtain wall shows a square at each end of its axis and
+//! one in its middle, without edit mode. Dragging an end moves that end; dragging the middle moves
+//! the whole element. The move snaps and is rounded as in edit mode, X and Y hold it to an axis,
+//! and Esc drops it.
+//!
+//! When it is put down, the walls and curtain walls joined to the moved one follow:
+//! - an end that met a moved end (a corner) moves with it;
+//! - an end that lay on the moved axis, between its ends (a T-junction), slides along its own line
+//!   to where it meets the moved axis.
+//!
+//! The kernel then cuts their corners again. If it refuses any of them, nothing moves and the
+//! banner says why.
+
+use crate::ext::modeller::*;
+use crate::edit::{edit_points, with_points, Edit, EditOverlay};
+use crate::app::App;
+use bim_core::element::PlanarForm;
+use bim_core::{ElementId, PlanarDef, Shape};
+use glam::{DVec2, DVec3};
+use iced::Color;
+
+/// Ends this close in plan meet (metres), as the kernel's wall corners take them.
+const MEET: f64 = 1e-3;
+
+/// How far either side of its axis an element with grips reaches: half a wall's thickness, half a
+/// curtain wall's member. `None` for an element without grips (anything but those two).
+fn half_width(shape: &Shape) -> Option<f64> {
+    match shape {
+        Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) => Some(p.total_thickness() / 2.0),
+        Shape::System(s) if !s.lies() => Some(s.member.max_element() / 2.0),
+        _ => None,
+    }
+}
+
+/// Where the line through `a` and `b` meets the line through `c` and `d` (in plan), unless they
+/// run (nearly) parallel.
+pub fn crossing(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> Option<DVec2> {
+    let (r, s) = (b - a, d - c);
+    let denom = r.perp_dot(s);
+    if denom.abs() < 1e-9 * r.length() * s.length() {
+        return None;
+    }
+    Some(a + r * ((c - a).perp_dot(s) / denom))
+}
+
+#[easy_ext::ext(GripsExt)]
+pub impl App {
+    /// The selected element with grips: one alone, outside edit mode and with no tool on.
+    fn gripped(&self) -> Option<ElementId> {
+        if self.modeller.edit.is_some() || self.modeller.sketch.is_some() || self.modeller.tool.is_some() || self.measure.tool.is_some() || self.plane_picking {
+            return None;
+        }
+        let [id] = self.selected_modelled()[..] else { return None };
+        half_width(&self.modeller.model.get(id)?.shape).map(|_| id)
+    }
+
+    /// The grips of the selected element over the viewport: its ends, then its middle. A wall of
+    /// an opened file that the Modeller can take over has them too (see `take_over`).
+    fn grip_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
+        if self.copying() || !self.annotates { return None; }
+        // a floor has grips of its own: its edges, its top and its underside
+        if let Some(overlay) = self.slab_overlay(ink, fill) {
+            return Some(overlay);
+        }
+        let shape = match self.gripped() {
+            Some(id) => self.modeller.model.get(id)?.shape_in_project(&self.modeller.model.grid),
+            None => self.source_gripped()?.shape,
+        };
+        let (mut points, _) = edit_points(&shape);
+        points.push((points[0] + points[1]) / 2.0);
+        // a modelled wall or system: the grip of its top, where it shows apart from the middle
+        if self.gripped().is_some() {
+            points.extend(self.height_grip(&shape));
+        }
+        Some(EditOverlay {
+            selected_sketch_line: None,
+            picked: vec![false; points.len()],
+            points: points.iter().map(|p| p.as_vec3()).collect(),
+            closed: false,
+            lines: None,
+            view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(),
+            ink,
+            fill,
+        })
+    }
+
+    /// A press on grip `index` of the selected element: an end, or (past them) the middle, which
+    /// moves both.
+    fn grip_press(&mut self, mut index: usize) {
+        if self.gripped().is_none() {
+            // a wall of an opened file: taken over first, then dragged as a modelled wall
+            let Some(source) = self.source_gripped() else { return };
+            let (shown, _) = edit_points(&source.shape);
+            let Some(taken) = self.take_over(source) else { return };
+            // taken over with its ends changed round, the grip pressed is its other end
+            let ends = self.modeller.model.get(taken).map(|e| edit_points(&e.shape_in_project(&self.modeller.model.grid)).0);
+            if index < 2 && ends.is_some_and(|e| e[0].distance(shown[0]) > e[0].distance(shown[1])) {
+                index = 1 - index;
+            }
+        }
+        let Some(element) = self.gripped() else { return };
+        if index == crate::shape_handles::TOP_GRIP {
+            return self.begin_height_drag(element);
+        }
+        let picked = if index < 2 { vec![index] } else { vec![0, 1] };
+        self.modeller.edit = Some(Edit { element, picked, grab: None, grips: true });
+        self.begin_grab(index, false);
+    }
+
+    /// Puts a grip's move down, the element's points now at `points`: it and the walls joined to
+    /// it take their new places, if the kernel can make every one; else nothing moves.
+    fn put_grip_down(&mut self, points: Vec<DVec3>, moved: bool) {
+        let edited = self.edited().map(|(e, s)| (e.id, s));
+        self.modeller.edit = None;
+        let Some((id, shape)) = edited.filter(|_| moved) else { return };
+        let (before, _) = edit_points(&shape);
+        let mut changes = vec![(id, with_points(&shape, &points))];
+        changes.extend(self.followers(id, &shape, [before[0], before[1]], [points[0], points[1]]));
+        let kept = self.modeller.model.clone();
+        let grid = self.modeller.model.grid;
+        for (e, shape) in changes {
+            let Some(old) = self.modeller.model.get(e) else { continue };
+            let mut element = old.reshaped(&grid, shape);
+            element.id = e;
+            if let Err(refusal) = self.modeller.model.replace(element) {
+                self.modeller.model = kept;
+                self.modeller.refusal = Some(refusal);
+                return;
+            }
+        }
+        self.modeller.refusal = None;
+        self.show_modelled();
+        self.select_modelled(id);
+    }
+
+    /// The walls and curtain walls joined to element `id` (definition `shape`, its axis ends moved
+    /// from `from` to `to`) with their ends moved to follow it, scene coordinates.
+    fn followers(&self, id: ElementId, shape: &Shape, from: [DVec3; 2], to: [DVec3; 2]) -> Vec<(ElementId, Shape)> {
+        let grid = self.modeller.model.grid;
+        let half = half_width(shape).unwrap_or(0.0);
+        let (a, b) = (from[0].truncate(), from[1].truncate());
+        let length = a.distance(b);
+        let mut out = Vec::new();
+        for e in self.modeller.model.iter().filter(|e| e.id != id) {
+            let theirs = e.shape_in_project(&grid);
+            if half_width(&theirs).is_none() {
+                continue;
+            }
+            let (mut ends, _) = edit_points(&theirs);
+            let mut changed = false;
+            for k in 0..2 {
+                let q = ends[k].truncate();
+                let moved_to = if let Some(i) = (0..2).find(|&i| q.distance(from[i].truncate()) <= MEET) {
+                    // a corner: the end goes with the moved end
+                    Some(to[i].truncate())
+                } else {
+                    // a T-junction: the end lies on the axis, away from its ends, within its half width
+                    let t = (q - a).dot(b - a) / (length * length).max(1e-300);
+                    let on = t * length > MEET && (1.0 - t) * length > MEET && (a + (b - a) * t).distance(q) <= half + MEET;
+                    let other = ends[1 - k].truncate();
+                    if on { crossing(other, q, to[0].truncate(), to[1].truncate()) } else { None }
+                };
+                if let Some(p) = moved_to.filter(|p| p.distance(q) > 1e-9) {
+                    ends[k] = p.extend(ends[k].z);
+                    changed = true;
+                }
+            }
+            if changed {
+                out.push((e.id, with_points(&theirs, &ends)));
+            }
+        }
+        out
+    }
+}

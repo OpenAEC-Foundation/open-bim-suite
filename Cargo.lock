@@ -4441,7 +4441,6 @@ dependencies = [
  "dgn-export",
  "dgn-read",
  "e57",
- "earcutr",
  "easy-ext",
  "fem-read",
  "flate2",
@@ -4491,6 +4490,7 @@ dependencies = [
  "suite-domain",
  "suite-fm",
  "suite-library",
+ "suite-modeller",
  "suite-pointcloud",
  "suite-site",
  "suite-validator",
@@ -6526,6 +6526,23 @@ dependencies = [
  "serde_json",
  "suite-app",
  "ureq",
+]
+
+[[package]]
+name = "suite-modeller"
+version = "0.1.0"
+dependencies = [
+ "bim-core",
+ "bim-library",
+ "earcutr",
+ "easy-ext",
+ "glam 0.30.10",
+ "iced",
+ "openaec-ui",
+ "rfd",
+ "serde_json",
+ "suite-app",
+ "web-time",
 ]
 
 [[package]]

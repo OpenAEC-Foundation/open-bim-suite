@@ -1,0 +1,206 @@
+//! The project browser: the Project tab of the explorer, in the Modeller only. One list of what
+//! the modelled project holds, in the order a project is read:
+//!
+//! - **Views**: the floor plans (highest level first), the other plans per kind, the 3D views,
+//!   the elevations, the sections and the sheets. A click opens the view in its tab; the one
+//!   shown is marked.
+//! - **Building components**: the modelled elements per kind with how many there are. A click
+//!   selects them all.
+//!
+//! The levels and the grid lines are in the model explorer (`super::explorer`), as in the reference
+//! modeller. The other tabs of the explorer stay as they are: this one gathers, it does not replace.
+
+#[cfg(test)]
+use crate::ext::*;
+use crate::ext::modeller::*;
+use crate::app::{App, Message, FONT_BOLD};
+use crate::document::{PlanKind, SectionKind};
+use crate::selection::Pickable;
+use crate::theme::Palette;
+use iced::widget::text::Wrapping;
+use iced::widget::{button, column, container, row, scrollable, text, Column};
+use iced::{Center, Element, Fill, Padding};
+use openaec_ui::Language;
+use std::sync::Arc;
+
+pub use crate::app::kinds::modeller::browser::BrowserMessage;
+
+/// The kinds of building components in the order they are listed, with their names.
+pub fn class_label(class: &str, l: Language) -> &'static str {
+    match class {
+        "IfcWall" => l.text("Wanden", "Walls"),
+        "IfcSlab" => l.text("Vloeren", "Slabs"),
+        "IfcRoof" => l.text("Daken", "Roofs"),
+        "IfcCovering" => l.text("Plafonds", "Ceilings"),
+        "IfcDoor" => l.text("Deuren", "Doors"),
+        "IfcWindow" => l.text("Ramen", "Windows"),
+        "IfcColumn" => l.text("Kolommen", "Columns"),
+        "IfcBeam" => l.text("Balken", "Beams"),
+        "IfcMember" => l.text("Staven", "Members"),
+        "IfcCurtainWall" => l.text("Bouwsystemen", "Building systems"),
+        "IfcBuildingElementProxy" => l.text("Objecten", "Objects"),
+        _ => l.text("Verbindingen", "Connections"),
+    }
+}
+
+/// The order of the kinds in the list.
+pub const CLASSES: [&str; 13] = ["IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcColumn", "IfcBeam", "IfcMember", "IfcCurtainWall", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements"];
+
+#[easy_ext::ext(BrowserExt)]
+pub impl App {
+    /// Whether the explorer has its Project tab: the Modeller is shown.
+    fn has_project_browser(&self) -> bool {
+        self.modeller.in_modeller
+    }
+
+    /// The modelled elements per kind, in list order: the class and how many; connections of
+    /// either class count as one kind.
+    fn component_counts(&self) -> Vec<(&'static str, usize)> {
+        let mut counts: Vec<(&'static str, usize)> = Vec::new();
+        for class in CLASSES {
+            let n = self.modeller.model.iter().filter(|e| e.class() == class).count();
+            if n == 0 {
+                continue;
+            }
+            match counts.last_mut().filter(|_| class == "IfcRelConnectsElements") {
+                Some(last) if last.0 == "IfcElementAssembly" => last.1 += n,
+                _ => counts.push((class, n)),
+            }
+        }
+        counts
+    }
+
+    /// A message of a row of the project browser.
+    fn browser_message(&mut self, message: BrowserMessage) {
+        match message {
+            BrowserMessage::Level(path) => {
+                let plan = self.document.plans().iter().find(|p| p.level == *path && p.kind == PlanKind::Floor).map(|p| p.path.clone());
+                match plan {
+                    Some(plan) => self.open_plan(&plan),
+                    None => self.new_plan(&path),
+                }
+            }
+            BrowserMessage::Grid(index) => {
+                let shown = self.modelled_grid_lines().into_iter().nth(index).and_then(|line| self.model.as_ref()?.project.grids.iter().position(|g| *g == line));
+                self.pick_grid(shown);
+            }
+            BrowserMessage::Class(class) => self.select_class(class),
+            BrowserMessage::Space(k) => self.select_space(k),
+        }
+    }
+
+    /// Selects every modelled element of a kind (connections of either class together).
+    fn select_class(&mut self, class: &str) {
+        let Some(scene) = self.model.clone() else { return };
+        let entry = if self.models.len() == 1 { 0 } else { self.models.iter().position(|e| Some(e.model.id) == self.modeller.shown).unwrap_or(0) as u32 };
+        let joins = |c: &str| matches!(c, "IfcElementAssembly" | "IfcRelConnectsElements");
+        let of_kind = |c: &str| c == class || (joins(c) && joins(class));
+        self.pick_grid(None);
+        let ids: Vec<u64> = self.modeller.model.iter().filter(|e| of_kind(e.class())).map(|e| e.id.0).collect();
+        for id in ids {
+            if let Some(shown) = scene.element_with_key(crate::model::ElementKey { model: entry, source: id }) {
+                self.sel.toggle(Pickable::Element(shown));
+            }
+        }
+        self.selection_changed();
+    }
+
+    /// The Project tab: the views, the levels, the grid lines and the building components.
+    fn project_browser(&self, p: Palette, l: Language) -> Element<'_, Message> {
+        if self.model.is_none() {
+            return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
+        }
+        let header = |label: &str, count: usize| -> Element<'static, Message> {
+            container(row![text(label.to_string()).size(12).font(FONT_BOLD).width(Fill), text(count.to_string()).size(11).color(p.text_secondary)].spacing(6).align_y(Center))
+                .padding([4, 6])
+                .style(move |_| p.panel_header())
+                .into()
+        };
+        // a row: its name, what stands beside it, whether it is the one shown or picked
+        let item = |name: String, beside: String, active: bool, message: Message| -> Element<'static, Message> {
+            let name = text(name).size(12).color(if active { p.accent } else { p.text }).wrapping(Wrapping::WordOrGlyph).width(Fill);
+            let beside = text(beside).size(11).color(p.text_secondary);
+            button(row![name, beside].spacing(6).align_y(Center))
+                .padding(Padding { top: 3.0, right: 6.0, bottom: 3.0, left: 14.0 })
+                .width(Fill)
+                .style(move |_, s| if active { p.ribbon_button(true, s) } else { p.row_button(s) })
+                .on_press(message)
+                .into()
+        };
+        let none = |what: &str| -> Element<'static, Message> { container(text(what.to_string()).size(11).color(p.text_muted)).padding(Padding { top: 2.0, right: 6.0, bottom: 2.0, left: 14.0 }).into() };
+        let document = &self.document;
+        let shown = self.active_plan.as_deref();
+        let open = |path: &str| Message::OpenPlan(Arc::from(path));
+        let elevation = |path: &str| document.level(path).map_or(f64::NEG_INFINITY, |level| level.elevation);
+        let mut body = Column::new().spacing(1);
+
+        // the views: plans per kind by level from high to low, sections, 3D views, sheets
+        body = body.push(self.view_group_header(p, "view-root", l.text("Weergaven", "Views")));
+        if !self.collapsed_view_groups.contains("view-root") {
+            for kind in PlanKind::ALL {
+                let mut plans: Vec<_> = document.plans().iter().filter(|plan| plan.kind == kind).collect();
+                if plans.is_empty() && kind != PlanKind::Floor {
+                    continue;
+                }
+                plans.sort_by(|a, b| elevation(&b.level).total_cmp(&elevation(&a.level)));
+                body = body.push(self.view_group_header(p, kind.key(), match kind {
+                    PlanKind::Floor => l.text("Plattegronden", "Floor plans"),
+                    PlanKind::Structural => l.text("Constructieve plattegronden", "Structural plans"),
+                    PlanKind::Ceiling => l.text("Plafondplannen", "Ceiling plans"),
+                    PlanKind::StructuralUp => l.text("Constructieve plattegronden, omhoog gezien", "Structural plans, looking up"),
+                }));
+                if self.collapsed_view_groups.contains(kind.key()) { continue; }
+                if plans.is_empty() {
+                    body = body.push(none(l.text("Nog geen plattegrond", "No floor plan yet")));
+                }
+                for plan in plans {
+                    body = body.push(item(plan.name.clone(), String::new(), shown == Some(plan.path.as_str()), open(&plan.path)));
+                }
+            }
+            if !document.views_3d().is_empty() {
+                body = body.push(self.view_group_header(p, "3d", l.text("3D-weergaven", "3D views")));
+                for view in document.views_3d().iter().filter(|_| !self.collapsed_view_groups.contains("3d")) {
+                    body = body.push(item(view.name.clone(), String::new(), shown == Some(view.path.as_str()), open(&view.path)));
+                }
+            }
+            // the elevations, then the sections, each in the order they were made
+            for (kind, label) in [(SectionKind::Elevation, l.text("Aanzichten", "Elevations")), (SectionKind::Section, l.text("Doorsneden", "Sections"))] {
+                let of_kind: Vec<_> = document.sections().iter().filter(|s| s.kind == kind).collect();
+                if of_kind.is_empty() {
+                    continue;
+                }
+                body = body.push(self.view_group_header(p, kind.key(), label));
+                if self.collapsed_view_groups.contains(kind.key()) { continue; }
+                for section in of_kind {
+                    body = body.push(item(section.name.clone(), String::new(), shown == Some(section.path.as_str()), open(&section.path)));
+                }
+            }
+            if !document.sheets().is_empty() {
+                body = body.push(self.view_group_header(p, "sheets", l.text("Tekenbladen", "Sheets")));
+                for sheet in document.sheets().iter().filter(|_| !self.collapsed_view_groups.contains("sheets")) {
+                    let active = self.active_doc_sheet.as_deref() == Some(sheet.path.as_str());
+                    body = body.push(item(format!("{}  {}", sheet.number, sheet.name), String::new(), active, Message::OpenDocSheet(Arc::from(sheet.path.as_str()))));
+                }
+            }
+
+        }
+        // the building components per kind
+        let counts = self.component_counts();
+        body = body.push(header(l.text("Bouwdelen", "Building components"), counts.iter().map(|c| c.1).sum()));
+        if counts.is_empty() {
+            body = body.push(none(l.text("Nog niets gemodelleerd", "Nothing modelled yet")));
+        }
+        for (class, n) in counts {
+            body = body.push(item(class_label(class, l).to_string(), n.to_string(), false, Message::Browser(BrowserMessage::Class(class))));
+        }
+        // the spaces the walls close in, each with its area
+        let spaces = self.spaces();
+        if !spaces.is_empty() {
+            body = body.push(header(l.text("Ruimten", "Spaces"), spaces.len()));
+            for (k, s) in spaces.iter().enumerate() {
+                body = body.push(item(s.name.clone(), format!("{:.2} m²", s.area), false, Message::Browser(BrowserMessage::Space(k))));
+            }
+        }
+        scrollable(column![body].padding(Padding { top: 0.0, right: 4.0, bottom: 8.0, left: 0.0 })).height(Fill).spacing(4).into()
+    }
+}

@@ -1,0 +1,162 @@
+//! What the Modeller's keys do (see [`super::keys`]): each the command of the ribbon it stands for.
+
+use crate::ext::modeller::*;
+use super::keys::ModelKey;
+use super::ModelTool;
+use crate::transform::TransformKind;
+use crate::app::{App, Message};
+use openaec_ui::Language;
+
+#[easy_ext::ext(ModelKeyExt)]
+pub impl ModelKey {
+    /// What it does, as the ribbon names it.
+    fn label(self, l: Language) -> &'static str {
+        match self {
+            ModelKey::Select => l.text("Selecteren", "Select"),
+            ModelKey::Wall => ModelTool::Wall.label(l),
+            ModelKey::Slab => ModelTool::Slab.label(l),
+            ModelKey::Column => ModelTool::Column.label(l),
+            ModelKey::Beam => ModelTool::Beam.label(l),
+            ModelKey::System => ModelTool::System.label(l),
+            ModelKey::Object => ModelTool::Point.label(l),
+            ModelKey::Door => ModelTool::Door.label(l),
+            ModelKey::Window => ModelTool::Window.label(l),
+            ModelKey::Grid => l.text("Stramien", "Grid"),
+            ModelKey::Section => l.text("Doorsnede", "Section"),
+            ModelKey::Dimension => l.text("Maatvoering", "Dimension"),
+            ModelKey::Text => l.text("Tekst", "Text"),
+            ModelKey::DrawLine => l.text("Lijn", "Line"),
+            ModelKey::DrawRectangle => l.text("Rechthoek", "Rectangle"),
+            ModelKey::DrawCircle => l.text("Cirkel", "Circle"),
+            ModelKey::DrawPolyline => l.text("Polylijn", "Polyline"),
+            ModelKey::DrawArc => l.text("Boog", "Arc"),
+            ModelKey::DrawEllipse => l.text("Ellips", "Ellipse"),
+            ModelKey::CreateSimilar => l.text("Nog zo een maken", "Create similar"),
+            ModelKey::Grab => l.text("Pakken: de selectie volgt de muis", "Grab: the selection follows the mouse"),
+            ModelKey::Move => TransformKind::Move.label(l),
+            ModelKey::Copy => TransformKind::Copy.label(l),
+            ModelKey::Rotate => TransformKind::Rotate.label(l),
+            ModelKey::Mirror => TransformKind::Mirror.label(l),
+            ModelKey::Align => TransformKind::Align.label(l),
+            ModelKey::Delete => l.text("Verwijderen", "Delete"),
+            ModelKey::LevelUp => l.text("Niveau hoger", "Level up"),
+            ModelKey::LevelDown => l.text("Niveau lager", "Level down"),
+            ModelKey::ZoomAll => l.text("Alles in beeld", "Zoom all"),
+        }
+    }
+}
+
+/// The Modeller's keys for the shortcuts page: each letter, pair and page key with what it does.
+pub fn key_list<'a, M: 'a>(look: openaec_ui::design::Look, l: Language) -> iced::Element<'a, M> {
+    use openaec_ui::design::widgets as w;
+    let mut rows = iced::widget::column![w::mono_label(look, "MODELLER")].spacing(4);
+    let keys = super::keys::SINGLE.iter().map(|(c, k)| (c.to_ascii_uppercase().to_string(), *k));
+    let pairs = super::keys::PAIRS.iter().map(|(p, k)| (p.to_ascii_uppercase(), *k));
+    let pages = [("PgUp".to_string(), ModelKey::LevelUp), ("PgDn".to_string(), ModelKey::LevelDown)];
+    for (key, command) in keys.chain(pairs).chain(pages) {
+        rows = rows.push(w::property_row(look, command.label(l), w::secondary(look, key).into()));
+    }
+    // the 3D cursor has its own gestures (see `cursor3d`)
+    let cursor = [
+        (l.text("3D-cursor plaatsen", "Place the 3D cursor"), l.text("Shift + rechtermuisknop", "Shift + right button")),
+        (l.text("3D-cursor naar de oorsprong", "3D cursor home"), "Shift+C"),
+        (l.text("Roteren om de 3D-cursor", "Rotate about the 3D cursor"), "RO, Enter"),
+    ];
+    for (what, key) in cursor {
+        rows = rows.push(w::property_row(look, what, w::secondary(look, key).into()));
+    }
+    rows.into()
+}
+
+#[easy_ext::ext(KeyActionsExt)]
+pub impl App {
+    /// Steps the level worked on to the next one up (or down); with a floor plan shown, that
+    /// level's floor plan opens, made when it has none. At the highest (lowest) level nothing
+    /// changes.
+    fn step_level(&mut self, up: bool) {
+        let (_, _, now) = self.work_plane();
+        let levels = self.document.levels();
+        let at = now.as_deref().and_then(|p| levels.iter().position(|l| l.path == p));
+        let next = match (at, up) {
+            (Some(i), true) => levels.get(i + 1),
+            (Some(i), false) => i.checked_sub(1).and_then(|i| levels.get(i)),
+            (None, _) => levels.first(),
+        };
+        let Some(next) = next.map(|l| l.path.clone()) else { return };
+        self.modeller.level = Some(next.clone());
+        let plan_shown = self.active_plan.as_deref().is_some_and(|p| self.document.plan(p).is_some());
+        if plan_shown {
+            let _ = self.update(Message::Browser(super::browser::BrowserMessage::Level(std::sync::Arc::from(next.as_str()))));
+        }
+    }
+
+    /// The command of key `key`, in the interface language `l`.
+    fn model_key(&mut self, key: ModelKey, l: Language) {
+        let tool = |t: ModelTool| Some((t, t.label(l)));
+        match key {
+            ModelKey::Select => self.select_tool(),
+            ModelKey::Wall => self.set_model_tool(tool(ModelTool::Wall)),
+            ModelKey::Slab => self.start_model_tool(tool(ModelTool::Slab)),
+            ModelKey::Column => self.set_model_tool(tool(ModelTool::Column)),
+            ModelKey::Beam => self.set_model_tool(tool(ModelTool::Beam)),
+            ModelKey::System => self.set_model_tool(tool(ModelTool::System)),
+            ModelKey::Object => self.set_model_tool(tool(ModelTool::Point)),
+            ModelKey::Door => self.set_model_tool(tool(ModelTool::Door)),
+            ModelKey::Window => self.set_model_tool(tool(ModelTool::Window)),
+            // GR: the G before it grabbed the selection, which goes back where it was
+            ModelKey::Grid => {
+                self.drop_grab();
+                self.toggle_grid_tool();
+            }
+            ModelKey::Text => {
+                let _ = self.update(Message::NoteTool(!self.note_tool));
+            }
+            ModelKey::CreateSimilar => self.create_similar(l),
+            ModelKey::DrawLine | ModelKey::DrawPolyline | ModelKey::DrawRectangle | ModelKey::DrawCircle | ModelKey::DrawArc | ModelKey::DrawEllipse => {
+                use crate::app::drawings::marks::DrawKind;
+                let kind = match key {
+                    ModelKey::DrawLine => DrawKind::Line,
+                    ModelKey::DrawPolyline => DrawKind::Polyline,
+                    ModelKey::DrawRectangle => DrawKind::Rectangle,
+                    ModelKey::DrawArc => DrawKind::Arc,
+                    ModelKey::DrawEllipse => DrawKind::Ellipse,
+                    _ => DrawKind::Circle,
+                };
+                let _ = self.update(Message::DrawTool(Some(kind)));
+            }
+            ModelKey::Section => {
+                let _ = self.update(Message::SectionTool(!self.section_tool));
+            }
+            ModelKey::Dimension => {
+                let _ = self.update(Message::DimensionTool(!self.dimension_tool));
+            }
+            ModelKey::Grab if self.modeller.edit.is_some() => self.edit_key('g'),
+            // outside edit mode G grabs the selection, which follows the cursor at once
+            ModelKey::Grab => {
+                self.begin_grab_objects();
+            }
+            ModelKey::Move => self.begin_transform(TransformKind::Move),
+            ModelKey::Copy => {
+                if let Some(sketch) = self.modeller.sketch.as_mut() {
+                    sketch.tool = super::sketch::SketchTool::Copy;
+                    sketch.first = None;
+                    sketch.second = None;
+                    sketch.held = None;
+                } else {
+                    self.begin_transform(TransformKind::Copy);
+                }
+            }
+            ModelKey::Rotate => self.begin_transform(TransformKind::Rotate),
+            ModelKey::Mirror => self.begin_transform(TransformKind::Mirror),
+            ModelKey::Align => self.begin_transform(TransformKind::Align),
+            ModelKey::Delete => {
+                let _ = self.update(Message::DeletePicked);
+            }
+            ModelKey::LevelUp => self.step_level(true),
+            ModelKey::LevelDown => self.step_level(false),
+            ModelKey::ZoomAll => {
+                let _ = self.update(Message::Fit);
+            }
+        }
+    }
+}

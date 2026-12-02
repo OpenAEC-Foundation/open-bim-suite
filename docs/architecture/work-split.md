@@ -8,8 +8,8 @@ Modeller and Library are products in the same Rust suite.
 
 | Account | Starting point | First deliverable and check |
 | --- | --- | --- |
-| **Quint** — building modeller and shared kernel | #301, with the plan editor in `src/app/drawings/drawn_edit.rs`, transforms in `src/app/modeller/transform.rs` and sheets in `src/app/drawings/paper.rs` | Draw one room of the reference house using the existing wall, grid and align tools. Place its plan and section on a sheet and reopen the IFCX. Record the first operation that prevents completing the drawing. |
-| **Fluit** — structure | #342, followed by #343 and #344. `src/app/modeller/structure.rs` already labels beams and derives pile numbers and a schedule from modelled columns below a level. | Give one pile a persistent identity in IFCX. Check that the same pile keeps its number in plan and schedule after reopening. Reuse the existing pile query while extending the model. |
+| **Quint** — building modeller and shared kernel | #301, with the plan editor in `src/app/drawings/drawn_edit.rs`, transforms in `crates/suite-modeller/src/transform.rs` and sheets in `src/app/drawings/paper.rs` | Draw one room of the reference house using the existing wall, grid and align tools. Place its plan and section on a sheet and reopen the IFCX. Record the first operation that prevents completing the drawing. |
+| **Fluit** — structure | #342, followed by #343 and #344. `crates/suite-modeller/src/structure.rs` already labels beams and derives pile numbers and a schedule from modelled columns below a level. | Give one pile a persistent identity in IFCX. Check that the same pile keeps its number in plan and schedule after reopening. Reuse the existing pile query while extending the model. |
 | **Octaaf** — library | #317 and #308. Connections already have kernel geometry. Materials and their stable keys live in `crates/bim-library`. The local `product-tabs` worktree also contains uncommitted hatch editing work. | Compare that hatch work with main before adding another picker. For the connection catalogue, start with an existing fin plate type and test lookup by stable key through a library save and reload. |
 | **Prestant** — building services | #319 depends on the connection model in #316 and the catalogue in #317. Prefab panel and floor manufacturing drawings from #353 already live in `crates/suite-domain/src/drawing/element_drawing.rs`. | Specify one duct or pipe junction with its member references, catalogue key and dimensions. Agree the shared fields with Quint and Octaaf before implementing routing. |
 
@@ -34,7 +34,7 @@ the building, profiles and materials for the structure, duct and pipe sizes for 
 
 - A new type, material or profile is asked of Octaaf (an issue, or a small pull request that
   Octaaf reviews), not added to `bim-library` on the side.
-- A change to the kernel (`crates/bim-core`) or to `src/app/modeller/` goes through Quint, in
+- A change to the kernel (`crates/bim-core`) or to `crates/suite-modeller/src/` goes through Quint, in
   the same way. All four build on these two, so they have one owner.
 - Structural elements that are also building elements (columns, beams) are drawn with the
   Modeller's tools, which are Quint's; their analysis model is Fluit's.

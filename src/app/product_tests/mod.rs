@@ -5,5 +5,7 @@ pub mod fm;
 pub mod site;
 pub mod docs;
 pub mod library;
+pub mod modeller;
+pub mod modeller_showcase;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 pub mod validator;
