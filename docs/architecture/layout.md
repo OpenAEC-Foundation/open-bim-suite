@@ -41,6 +41,7 @@ Beside these layers in `src/`: `remote/` (`mod.rs`, `link.rs`, `mcp.rs`, `ui_con
 ## Rules
 
 - Dependencies point downward only: platform -> shell -> app (common first, then each product)
-  -> suite-domain -> the crates. Nothing below imports from above.
+  -> suite-domain -> the crates. The compiler holds `suite-domain` and the crates to this; inside
+  `src/` it is the rule new code follows.
 - The app crate re-exports the old paths (`crate::model`, `crate::loaders`, `crate::document`,
   `crate::drawing2d`, ...) from `suite-domain`, so code and documents that use them keep working.
