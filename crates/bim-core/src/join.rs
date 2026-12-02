@@ -76,8 +76,17 @@ impl Member {
 pub enum JoinKind {
     /// Both members are cut by the plane that halves the angle between them.
     Mitre,
-    /// The second member stops at the face of the first, which runs through.
+    /// The second member stops at the face of the first, which runs through: square, at the plane
+    /// at the farthest reach of the first's profile towards it (an I-section's flange tips). The
+    /// default butt, which connections and systems use.
     Butt,
+    /// A butt that follows the first member's profile: the second runs on to the deepest face of
+    /// the first that its section meets (an I-section's web, the back of a channel, the sides of
+    /// a round section) and is cut around the rest of the first's outline (coped around flanges,
+    /// cut to the curve of a round section). Against a flat face it is the same as [`Butt`].
+    ///
+    /// [`Butt`]: JoinKind::Butt
+    ButtToProfile,
     /// The second member stops a plate's thickness short of the first's face; a steel plate
     /// against that face takes its end and is bolted to the first member.
     EndPlate(EndPlate),
@@ -266,6 +275,11 @@ pub fn cuts(kind: JoinKind, members: &[Member]) -> Result<JoinResult, Refusal> {
         JoinKind::Butt => {
             let (end, plane) = butt(first, second)?;
             result.trims.push((1, end, plane));
+        }
+        JoinKind::ButtToProfile => {
+            let (end, plane, cope) = butt_to_profile(first, second)?;
+            result.trims.push((1, end, plane));
+            result.removals.extend(cope.map(|s| (1, s)));
         }
         JoinKind::Mitre => {
             let ((e0, e1), plane) = mitre(first, second)?;
@@ -716,6 +730,16 @@ pub fn to_segment(q: DVec3, a: DVec3, b: DVec3) -> f64 {
 /// A butt joint: the end of `secondary` nearest `primary` stops at the primary's face, the plane
 /// along the primary at the reach of its profile towards the secondary.
 fn butt(primary: &Member, secondary: &Member) -> Result<(MemberEnd, Plane), Refusal> {
+    let (which, foot, n) = butt_frame(primary, secondary)?;
+    let axes = &primary.axes;
+    let reach = primary.profile.support(DVec2::new(n.dot(axes.x), n.dot(axes.y)));
+    Ok((which, Plane { point: foot + n * reach, normal: -n }))
+}
+
+/// Where a butt of `secondary` against `primary` lies: the secondary's end nearest the primary,
+/// the point of the primary's axis nearest that end, and the direction from there towards the
+/// secondary, square to the primary.
+fn butt_frame(primary: &Member, secondary: &Member) -> Result<(MemberEnd, DVec3, DVec3), Refusal> {
     let axes = &primary.axes;
     let (a, b) = (primary.start(), primary.end());
     let which = if to_segment(secondary.start(), a, b) <= to_segment(secondary.end(), a, b) { MemberEnd::Start } else { MemberEnd::End };
@@ -725,14 +749,81 @@ fn butt(primary: &Member, secondary: &Member) -> Result<(MemberEnd, Plane), Refu
     }
     // the direction from the primary's axis towards the secondary, square to the primary
     let n = (into - axes.z * into.dot(axes.z)).try_normalize().ok_or(Refusal::Parallel)?;
-    let reach = primary.profile.support(DVec2::new(n.dot(axes.x), n.dot(axes.y)));
     let radius = primary.radius();
     if to_segment(q, a - axes.z * radius, b + axes.z * radius) > radius + JOIN_TOLERANCE {
         return Err(Refusal::NotTouching);
     }
-    // the face: through the point of the axis nearest q, moved out by the reach
     let foot = a + axes.z * (q - a).dot(axes.z);
-    Ok((which, Plane { point: foot + n * reach, normal: -n }))
+    Ok((which, foot, n))
+}
+
+/// A butt that follows `primary`'s profile ([`JoinKind::ButtToProfile`]): the end of
+/// `secondary` nearest it stops at the deepest face of the primary's outline within the strip
+/// the secondary's section covers across the primary (seen along the primary), square to the
+/// direction from the primary towards it; what of the secondary then lies inside the primary's
+/// outline (its flanges, the curve of a round section) is the removal. No removal where the face
+/// is flat across the strip (a rectangle, a beam narrower than the gap between flanges).
+fn butt_to_profile(primary: &Member, secondary: &Member) -> Result<(MemberEnd, Plane, Option<Solid>), Refusal> {
+    let (which, foot, n) = butt_frame(primary, secondary)?;
+    let axes = &primary.axes;
+    // across: square to the primary and to n; in the primary's profile plane, n and across
+    let across = n.cross(axes.z);
+    let in_plane = |v: DVec3| DVec2::new(v.dot(axes.x), v.dot(axes.y));
+    let (n2, e2) = (in_plane(n), in_plane(across));
+    // the strip the secondary's section covers across the primary, from the primary's axis
+    let (end, _) = secondary.end_of(which);
+    let (lo, hi) = secondary
+        .profile
+        .outer()
+        .iter()
+        .map(|p| (end + secondary.axes.x * p.x + secondary.axes.y * p.y - foot).dot(across))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), s| (lo.min(s), hi.max(s)));
+    // how far the outline reaches towards the secondary along the line across at `s`
+    let outline = primary.profile.outer();
+    let surface = |s: f64| -> Option<f64> {
+        let mut best: Option<f64> = None;
+        for k in 0..outline.len() {
+            let (a, b) = (outline[k], outline[(k + 1) % outline.len()]);
+            let (ea, eb) = (a.dot(e2), b.dot(e2));
+            let hits: Vec<f64> = if (ea - eb).abs() < 1e-15 {
+                if (ea - s).abs() < 1e-12 { vec![a.dot(n2), b.dot(n2)] } else { Vec::new() }
+            } else if (s - ea) * (s - eb) <= 0.0 {
+                vec![(a + (b - a) * ((s - ea) / (eb - ea))).dot(n2)]
+            } else {
+                Vec::new()
+            };
+            for h in hits {
+                best = Some(best.map_or(h, |b: f64| b.max(h)));
+            }
+        }
+        best
+    };
+    // the surface is straight between the outline's corners: its least and greatest lie at the
+    // strip's sides or just beside a corner
+    let step = 1e-9;
+    let mut at: Vec<f64> = vec![lo, hi];
+    for v in outline {
+        let s = v.dot(e2);
+        if s > lo && s < hi {
+            at.extend([s - step, s, s + step].into_iter().map(|s| s.clamp(lo, hi)));
+        }
+    }
+    let depths: Vec<f64> = at.into_iter().filter_map(surface).collect();
+    let deepest = depths.iter().copied().fold(f64::INFINITY, f64::min);
+    let farthest = depths.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if !deepest.is_finite() {
+        return Err(Refusal::NotTouching);
+    }
+    let plane = Plane { point: foot + n * deepest, normal: -n };
+    if farthest - deepest <= crate::LINEAR_TOLERANCE {
+        return Ok((which, plane, None));
+    }
+    // the primary's outline (without its holes), along it past the secondary on both sides
+    let past = secondary.radius() + primary.radius() + JOIN_TOLERANCE;
+    let body = Profile::new(outline.to_vec(), Vec::new())?;
+    let along = Axes::new(primary.start() - axes.z * past, axes.x, axes.z)?;
+    let cope = Solid::extrude(&body, &along, primary.length + 2.0 * past)?;
+    Ok((which, plane, Some(cope)))
 }
 
 /// A mitre: the nearest ends of the two members meet (within [`JOIN_TOLERANCE`]); both are cut by
@@ -870,6 +961,74 @@ mod tests {
         let thin = BasePlate { margin: 0.02, ..plate };
         assert_eq!(cuts(JoinKind::BasePlate(thin), &[beam.clone(), column(0.0)]), Err(Refusal::BoltsDoNotFit));
         assert_eq!(cuts(JoinKind::BasePlate(BasePlate { grout: 0.0, ..plate }), &[beam, column(0.0)]), Err(Refusal::NotPositive));
+    }
+
+    /// A column of `profile` standing at the origin, 4 m high (its profile's x is the project's x).
+    fn column(profile: ProfileDef) -> Member {
+        Member::of(&LinearDef { start: DVec3::ZERO, end: DVec3::new(0.0, 0.0, 4.0), profile, roll: 0.0, role: Default::default() }).unwrap()
+    }
+
+    /// A beam `width` × 0.4 along x from the origin to x = 5, at 2.5 m.
+    fn beam(width: f64) -> Member {
+        Member::of(&LinearDef { start: DVec3::new(0.0, 0.0, 2.5), end: DVec3::new(5.0, 0.0, 2.5), profile: ProfileDef::Rectangle { width, height: 0.4 }, roll: 0.0, role: Default::default() }).unwrap()
+    }
+
+    /// The beam's body as join `kind` with `primary` leaves it.
+    fn butted(kind: JoinKind, primary: &Member, beam: &Member) -> (JoinResult, Solid) {
+        let r = cuts(kind, &[primary.clone(), beam.clone()]).unwrap();
+        let removals: Vec<Solid> = r.removals.iter().filter(|(k, _)| *k == 1).map(|(_, s)| s.clone()).collect();
+        let body = finish(beam, Some(r.trims[0].2), None, &[], &removals).unwrap();
+        (r, body)
+    }
+
+    #[test]
+    fn a_butt_to_the_profile_runs_on_to_an_i_columns_web_and_is_coped_round_its_flanges() {
+        // an I-column 300 × 300, web 10, flanges 20: its web is the plane x = ±0.005, its flanges
+        // reach x = ±0.15 at 0.13 ≤ |y| ≤ 0.15; the beam comes along x, square to the web
+        let i = column(ProfileDef::ISection { height: 0.3, width: 0.3, web: 0.01, flange: 0.02 });
+        // the square butt stops at the flange tips, x = 0.15
+        let (_, body) = butted(JoinKind::Butt, &i, &beam(0.28));
+        assert!((body.bounds().0.x - 0.15).abs() < 1e-12);
+        // following the profile, a beam 0.28 wide (|y| ≤ 0.14) runs on to the web face x = 0.005
+        // and is coped where it meets the flanges: two blocks 0.145 long (x from 0.005 to 0.15),
+        // 0.01 wide (0.13 ≤ |y| ≤ 0.14) and 0.4 high, 2 × 0.145 × 0.01 × 0.4 = 0.00116
+        let (r, body) = butted(JoinKind::ButtToProfile, &i, &beam(0.28));
+        assert_eq!((r.trims.len(), r.trims[0].0, r.trims[0].1), (1, 1, MemberEnd::Start));
+        assert!((r.trims[0].2.point.x - 0.005).abs() < 1e-12, "{}", r.trims[0].2.point);
+        assert_eq!(r.removals.len(), 1);
+        assert!((body.bounds().0.x - 0.005).abs() < 1e-12, "its end face lies at the web: {:?}", body.bounds());
+        let coped = 2.0 * 0.145 * 0.01 * 0.4;
+        assert!((body.volume() - ((5.0 - 0.005) * 0.28 * 0.4 - coped)).abs() < 1e-9, "{}", body.volume());
+        // a beam 0.2 wide fits between the flanges (0.26 apart): it reaches the web uncoped
+        let (r, body) = butted(JoinKind::ButtToProfile, &i, &beam(0.2));
+        assert!(r.removals.is_empty());
+        assert!((body.volume() - (5.0 - 0.005) * 0.2 * 0.4).abs() < 1e-9, "{}", body.volume());
+        // against a flat face it is the square butt: a 0.3 × 0.3 column's face x = 0.15
+        let square = column(ProfileDef::Rectangle { width: 0.3, height: 0.3 });
+        let r = cuts(JoinKind::ButtToProfile, &[square.clone(), beam(0.2)]).unwrap();
+        assert_eq!(r, cuts(JoinKind::Butt, &[square, beam(0.2)]).unwrap());
+    }
+
+    #[test]
+    fn a_butt_to_the_profile_is_cut_to_the_curve_of_a_round_column() {
+        // a round column Ø 0.4 (r = 0.2); the beam 0.2 wide (|y| ≤ 0.1) meets its curve at its
+        // middle at x = 0.2 and at its sides at x = √(0.2² − 0.1²) = √0.03 ≈ 0.1732, so it runs to
+        // x = √0.03 and loses what lies inside the circle there: the segment of the circle beyond
+        // the chord √0.03 from its centre, r² acos(√0.03 / r) − √0.03 · 0.1 = 0.04 π / 6 − 0.1 √0.03
+        // ≈ 0.0036235 m², 0.4 high
+        let round = column(ProfileDef::Circle { diameter: 0.4 });
+        let (r, body) = butted(JoinKind::ButtToProfile, &round, &beam(0.2));
+        // the circle is a polygon within the chord tolerance 0.1 mm of it, measured square to the
+        // curve, which at the beam's sides leans 30° from the beam's end: along x, 0.1 mm / cos 30°
+        let chord = crate::profile::CHORD_TOLERANCE / (3f64.sqrt() / 2.0);
+        let side = 0.03f64.sqrt();
+        assert!((r.trims[0].2.point.x - side).abs() <= chord + 1e-12, "{}", r.trims[0].2.point);
+        let segment = 0.04 * std::f64::consts::PI / 6.0 - 0.1 * side;
+        let expected = (5.0 - side) * 0.2 * 0.4 - segment * 0.4;
+        assert!((body.volume() - expected).abs() < 0.2 * 0.4 * chord, "{} vs {expected}", body.volume());
+        // the square butt stops at the plane x = 0.2, leaving gaps at the beam's sides
+        let (_, square) = butted(JoinKind::Butt, &round, &beam(0.2));
+        assert!((square.bounds().0.x - 0.2).abs() < 1e-12);
     }
 
     #[test]
