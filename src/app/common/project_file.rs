@@ -9,6 +9,7 @@
 //! It is an IFCX file with one node that holds the project (`openaec::project`), written first
 //! so the start of the file says what it is.
 
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::ext::*;
 use crate::app::{App, Message, Status};
 #[cfg(not(target_arch = "wasm32"))]
