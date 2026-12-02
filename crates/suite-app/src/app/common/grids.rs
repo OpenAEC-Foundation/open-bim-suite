@@ -278,6 +278,7 @@ impl App {
         self.selection_changed();
         self.set_structural_selection(Vec::new());
         self.picked_grid = g;
+        self.modeller.grid_name = None;
         self.more_grids.clear();
     }
 
@@ -383,6 +384,7 @@ impl App {
     /// show.
     pub fn set_picked_grids(&mut self, grids: Vec<usize>) {
         self.picked_grid = grids.first().copied();
+        self.modeller.grid_name = None;
         self.more_grids = grids.into_iter().skip(1).collect();
     }
 
@@ -403,7 +405,25 @@ impl App {
         if self.grids_picked().len() > 1 {
             rows = rows.push(row(l.text("Geselecteerd", "Selected"), self.grids_picked().len().to_string()));
         }
-        rows = rows.push(row(l.text("Naam", "Name"), grid.name.clone()));
+        if modelled && self.grids_picked().len() == 1 {
+            // the name of one grid line is a field: Enter takes what was typed
+            let label = l.text("Naam", "Name");
+            let value = self.modeller.grid_name.clone().unwrap_or_else(|| grid.name.clone());
+            rows = rows.push(
+                iced::widget::row![
+                    text(label.to_string()).size(12).color(p.text_secondary).width(Length::FillPortion(2)),
+                    container(a11y::node(
+                        text_input("", &value).on_input(Message::GridName).on_submit(Message::GridNameDone).size(12).padding([2, 6]),
+                        a11y::Node::new(a11y::Role::TextField, label).value(value.clone()),
+                    ))
+                    .width(Length::FillPortion(3)),
+                ]
+                .spacing(8)
+                .align_y(Center),
+            );
+        } else {
+            rows = rows.push(row(l.text("Naam", "Name"), grid.name.clone()));
+        }
         if modelled {
             // the length of every one picked: one field
             let label = l.text("Lengte (m)", "Length (m)");

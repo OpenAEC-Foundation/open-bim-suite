@@ -413,7 +413,7 @@ impl Studio {
                     // while a tool draws, digits type the length of what it draws
                     if let Key::Character(c) = &press.key {
                         if let Some(c) = c.chars().next().filter(|c| !c.is_ascii_alphabetic() && self.app.tool_drawing()) {
-                            if !press.modifiers.shift() {
+                            if !press.modifiers.shift() || c == '*' {
                                 return self.update(Msg::App(Message::ToolDigit(c)));
                             }
                         }

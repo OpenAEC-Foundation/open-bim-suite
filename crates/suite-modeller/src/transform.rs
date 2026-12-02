@@ -198,6 +198,7 @@ pub impl App {
         self.modeller.edit = None;
         self.modeller.refusal = None;
         self.modeller.turn_typed.clear();
+        self.modeller.length_typed.clear();
         let copy_faces = if kind == TransformKind::Copy {
             self.modeller.cursor = None;
             self.copy_source_faces(&elements, grids.first().copied(), drawn.as_ref())
@@ -260,9 +261,24 @@ pub impl App {
         }
     }
 
+    /// `map` for grid lines moved or copied alone: a shift keeps only what is square to the lines
+    /// when they all run the same way (see [`crate::grids::across_shift`]); any other map as it is.
+    fn grids_slide(&self, done: &Transform, map: &Map) -> Map {
+        let alone = done.elements.is_empty() && done.drawn.is_none();
+        match map {
+            Map::Shift(by) if alone && !done.grids.is_empty() => {
+                let lines: Vec<(DVec2, DVec2)> = done.grids.iter().filter_map(|&i| self.modeller.model.grids().get(i)).map(|g| (g.start, g.end)).collect();
+                Map::Shift(crate::grids::across_shift(&lines, by.truncate()).extend(by.z))
+            }
+            other => *other,
+        }
+    }
+
     /// What transform `done` took goes through `map`: its elements, then its grid lines, which
     /// stay picked (the copies, when it copies).
     fn transform_picked(&mut self, done: &Transform, map: &Map) {
+        // grid lines alone slide sideways: what is along them of a move or copy is let go
+        let map = &self.grids_slide(done, map);
         if !done.elements.is_empty() {
             self.transform_elements(&done.elements, map, done.kind.copies());
         }

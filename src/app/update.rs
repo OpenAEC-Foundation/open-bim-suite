@@ -204,6 +204,8 @@ pub impl App {
             Message::GridLockNew(on) => self.modeller.lock_new_grids = on,
             Message::GridLength(typed) => self.modeller.grid_length = Some(typed),
             Message::GridLengthDone => self.apply_grid_length(),
+            Message::GridName(typed) => self.modeller.grid_name = Some(typed),
+            Message::GridNameDone => self.apply_grid_name(),
             Message::CurtainTool(tool) => self.toggle_curtain_tool(tool),
             Message::RemoveGridLine(upright, index) => self.remove_grid_line(upright, index),
             Message::EqualGrid => self.equal_grid(),

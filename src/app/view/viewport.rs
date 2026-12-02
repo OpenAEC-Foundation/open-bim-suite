@@ -177,7 +177,7 @@ pub impl App {
             let hint = t.kind.hint(l, t.points.len());
             Some(match self.modeller.refusal {
                 Some(refusal) => format!("{}: {} · {}", t.kind.label(l), l.translate(refusal.reason()), hint),
-                None => format!("{}: {}", t.kind.label(l), hint),
+                None => format!("{}: {}{}", t.kind.label(l), hint, self.copy_grids_hint(l)),
             })
         } else if let Some(hint) = self.offset_hint(l).or_else(|| self.pair_hint(l)) {
             Some(hint)
@@ -281,7 +281,7 @@ pub impl App {
                 .height(Fill)
             });
         // the zero point of each model, over everything it could hide behind
-        let zero_points = (overlay.is_none() && !clean).then(|| self.zero_points()).filter(|marks| !marks.is_empty()).map(|marks| {
+        let zero_points = (overlay.is_none() && !clean).then(|| self.zero_points().into_iter().chain(self.project_origin_mark(l)).collect::<Vec<_>>()).filter(|marks| !marks.is_empty()).map(|marks| {
             canvas(origin::ZeroPoints { marks, view_proj: self.camera.view_proj(self.aspect()), ink: p.text, fill: p.surface, accent: p.accent })
                 .width(Fill)
                 .height(Fill)

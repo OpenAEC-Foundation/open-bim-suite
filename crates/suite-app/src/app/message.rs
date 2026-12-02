@@ -462,6 +462,9 @@ pub enum Message {
     /// The length typed for the picked grid lines (metres); Enter sets it.
     GridLength(String),
     GridLengthDone,
+    /// The name typed for the picked grid line; Enter sets it.
+    GridName(String),
+    GridNameDone,
     /// A tool on the grid of curtain walls: on, or off when it is on.
     CurtainTool(crate::app::kinds::modeller::curtain::CurtainTool),
     /// Grid line `index` of the selected curtain wall goes: an upright one (true) or a level one.

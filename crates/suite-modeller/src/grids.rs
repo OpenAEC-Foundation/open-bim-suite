@@ -34,6 +34,15 @@
 //!   further, then three times 5.4 m). The new lines are parallel copies with the next free
 //!   names: to the right of a line that runs up the plan, above one that runs across it. The line
 //!   stays picked, so more can be added from it.
+//! - **Copying.** Move and Copy slide grid lines square to themselves: what a click says along
+//!   them is let go. With Copy under way, distances can be typed at once (`5400, 5400, 3600`, or
+//!   `3*5400` for a count and a spacing): every grid line picked is copied once per distance, each
+//!   that far from the copy before, to the side the cursor is on. It is one step to take back.
+//!   A copy gets the next free name; the properties pane has a Name field to change it.
+//! - **Dragging.** A drag moves a grid line square to its own direction only, and a drag by a
+//!   bubble changes its length along its own direction only.
+//! - **Origin.** The Modeller marks the project's zero point (0, 0, 0) in 3D and in every plan; a
+//!   click snaps to it as to the ends and crossings of grid lines.
 //!
 //! They are kept in the kernel's model beside the elements, so undo takes a grid line back as it
 //! takes back an element, and the project's IFCX file holds them.
@@ -73,6 +82,51 @@ pub fn spacings(typed: &str) -> Option<Vec<f64>> {
     (!out.is_empty() && out.len() <= 500).then_some(out)
 }
 
+/// The distances a row of copies is typed as, in metres: millimetres, separated by commas,
+/// semicolons or spaces (`5400, 5400, 3600`), `N*D` or `NxD` for N times D (`3*5400`). A point is
+/// the decimal mark. Each distance is from the copy before it. `None` when the text is no such
+/// list, or empty.
+pub fn distances(typed: &str) -> Option<Vec<f64>> {
+    let mut out = Vec::new();
+    for word in typed.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|w| !w.is_empty()) {
+        let lower = word.to_ascii_lowercase();
+        let (times, each) = match lower.split_once(['*', 'x']) {
+            Some((n, d)) => (n.parse::<usize>().ok().filter(|n| (1..=200).contains(n))?, d),
+            None => (1, lower.as_str()),
+        };
+        let each = each.parse::<f64>().ok().filter(|d| d.is_finite() && *d > 0.0)? / 1000.0;
+        out.extend(std::iter::repeat_n(each, times));
+    }
+    (!out.is_empty() && out.len() <= 500).then_some(out)
+}
+
+/// The way a copy of the grid line from `start` to `end` goes: a unit vector square to it. Towards
+/// the side `toward` (the cursor) lies on; when that is on the line itself, or none is given, to
+/// the right of a line that runs up the plan and above one that runs across it.
+pub fn side(start: DVec2, end: DVec2, toward: Option<DVec2>) -> DVec2 {
+    let perp = (end - start).normalize_or_zero().perp();
+    if let Some(c) = toward {
+        let off = (c - start).dot(perp);
+        if off.abs() > 1e-9 {
+            return if off > 0.0 { perp } else { -perp };
+        }
+    }
+    if perp.x < -1e-9 || (perp.x.abs() <= 1e-9 && perp.y < 0.0) { -perp } else { perp }
+}
+
+/// What of the shift `by` a move or copy of the grid `lines` keeps: when they all run the same way,
+/// only what is square to them (a grid line slides sideways as a whole, never along itself); else
+/// the shift as it is.
+pub fn across_shift(lines: &[(DVec2, DVec2)], by: DVec2) -> DVec2 {
+    let Some(first) = lines.first().and_then(|(a, b)| (*b - *a).try_normalize()) else { return by };
+    let alike = lines.iter().all(|(a, b)| (*b - *a).try_normalize().is_some_and(|d| d.perp_dot(first).abs() < 1e-9));
+    if !alike {
+        return by;
+    }
+    let across = first.perp();
+    across * by.dot(across)
+}
+
 #[easy_ext::ext(GridsExt)]
 pub impl App {
     /// A message of the series field.
@@ -95,12 +149,8 @@ pub impl App {
     fn add_grid_series(&mut self, apart: &[f64]) -> bool {
         let Some(index) = self.picked_modelled_grid() else { return false };
         let Some(line) = self.modeller.model.grids().get(index).cloned() else { return false };
-        let along = (line.end - line.start).normalize_or_zero();
         // square to the line, towards the right, or upwards for a line that runs across
-        let mut side = along.perp();
-        if side.x < -1e-9 || (side.x.abs() <= 1e-9 && side.y < 0.0) {
-            side = -side;
-        }
+        let side = side(line.start, line.end, None);
         let mut offset = 0.0;
         for d in apart {
             offset += d;
@@ -149,6 +199,83 @@ pub impl App {
         self.modeller.refusal = refused.then_some(bim_core::Refusal::Locked);
         self.show_modelled();
         self.pick_modelled_grids(&now);
+    }
+
+    /// Enter in the name field: the picked grid line takes the name typed (trimmed). A name that
+    /// is empty or in use by another grid line is not taken; a locked line keeps its name.
+    fn apply_grid_name(&mut self) {
+        let Some(typed) = self.modeller.grid_name.take() else { return };
+        let Some(index) = self.picked_modelled_grid() else { return };
+        let name = typed.trim().to_string();
+        let Some(line) = self.modeller.model.grids().get(index).cloned() else { return };
+        let in_use = self.modeller.model.grids().iter().enumerate().any(|(i, g)| i != index && g.name == name);
+        if name.is_empty() || in_use || name == line.name {
+            return;
+        }
+        match self.modeller.model.set_grid(index, bim_core::GridDef { name, ..line }) {
+            Ok(()) => {
+                self.modeller.refusal = None;
+                self.show_modelled();
+                self.pick_modelled_grids(&[index]);
+            }
+            Err(refusal) => self.modeller.refusal = Some(refusal),
+        }
+    }
+
+    /// A copy of the picked grid lines is under way with no element: a row of copies can be typed.
+    fn grid_copying(&self) -> bool {
+        self.modeller.transform.as_ref().is_some_and(|t| t.kind == crate::transform::TransformKind::Copy && !t.grids.is_empty() && t.elements.is_empty() && t.drawn.is_none())
+    }
+
+    /// Enter in a copy of grid lines with distances typed (see [`distances`]): every grid line
+    /// picked is copied once per distance, each a distance further than the one before, square to
+    /// itself and to the side the cursor is on. All of it is one step to take back; the last
+    /// copies are picked. True when something was typed, whether or not it was a list.
+    fn copy_grids_typed(&mut self) -> bool {
+        let Some(apart) = distances(&self.modeller.length_typed) else { return !self.modeller.length_typed.is_empty() };
+        let Some(t) = self.modeller.transform.clone() else { return false };
+        let lines: Vec<bim_core::GridDef> = t.grids.iter().filter_map(|&i| self.modeller.model.grids().get(i).cloned()).collect();
+        let toward = self.modeller.cursor.map(|c| c.truncate());
+        let mut last = Vec::new();
+        let mut offset = 0.0;
+        for d in &apart {
+            offset += d;
+            last.clear();
+            for line in &lines {
+                let way = side(line.start, line.end, toward) * offset;
+                if let Ok(made) = self.modeller.model.add_grid(line.start + way, line.end + way) {
+                    self.lock_if_asked(made);
+                    last.push(made);
+                }
+            }
+        }
+        self.modeller.transform = None;
+        self.modeller.length_typed.clear();
+        self.modeller.refusal = None;
+        self.show_modelled();
+        self.pick_modelled_grids(&last);
+        true
+    }
+
+
+    /// The project's own zero point, drawn in the 3D view and in every floor plan as the zero
+    /// point of an opened model is: its three axes at (0, 0, 0), the place grid lines are laid
+    /// from and a file is exchanged against. Only in the Modeller.
+    fn project_origin_mark(&self, l: Language) -> Option<(glam::Vec3, String, bool)> {
+        self.modeller.in_modeller.then(|| (glam::Vec3::ZERO, l.text("Oorsprong", "Origin").to_string(), false))
+    }
+
+    /// What the status line adds to the hint of a copy of grid lines: the distances typed, or how
+    /// to type them. Nothing when no such copy is under way.
+    fn copy_grids_hint(&self, l: Language) -> String {
+        if !self.grid_copying() {
+            return String::new();
+        }
+        match self.modeller.length_typed.as_str() {
+            "" => l.text(" · of typ afstanden in mm, bijvoorbeeld 5400, 5400 of 3*5400, en druk Enter", " · or type distances in mm, for example 5400, 5400 or 3*5400, and press Enter").to_string(),
+            typed if distances(typed).is_some() => format!(" · {typed} mm · Enter"),
+            typed => format!(" · {typed} mm · {}", l.text("geen geldige afstanden", "not valid distances")),
+        }
     }
 
     /// Locks grid line `index` of the modelled project when new grid lines are locked as they are
@@ -273,12 +400,24 @@ pub impl App {
         if let Some(at) = self.plane_point(to.0, to.1, width, height, z) {
             match drag.end {
                 None => {
-                    let by = ((at.truncate() - drag.origin) / DRAG_ROUND).round() * DRAG_ROUND;
+                    // a grid line slides sideways as a whole: only what is square to its own
+                    // direction of the cursor's way counts, rounded to 10 mm, so it neither shears
+                    // nor drifts along its length
+                    let raw = at.truncate() - drag.origin;
+                    let across = |line: &bim_core::GridDef| (line.end - line.start).normalize_or_zero().perp();
+                    let held = drag.before.get(drag.held).cloned();
+                    let held_across = held.as_ref().map_or(DVec2::ZERO, across);
+                    let mut held_by = (raw.dot(held_across) / DRAG_ROUND).round() * DRAG_ROUND;
                     // near the axis or a side of a wall that runs its way (or the edge of a floor), the
                     // line held lands on it
-                    let by = by + drag.before.get(drag.held).map_or(DVec2::ZERO, |line| self.onto_parallel(line, by, width, height, z));
+                    if let Some(line) = &held {
+                        held_by += self.onto_parallel(line, held_across * held_by, width, height, z).dot(held_across);
+                    }
                     for &index in &drag.indices {
                         let Some(line) = drag.before.get(index).cloned() else { continue };
+                        let own = across(&line);
+                        // the lines that run as the one held keep its distance, the others their own
+                        let by = if own.perp_dot(held_across).abs() < 1e-9 { own * (held_by * own.dot(held_across)) } else { own * ((raw.dot(own) / DRAG_ROUND).round() * DRAG_ROUND) };
                         let _ = self.modeller.model.set_grid(index, bim_core::GridDef { start: line.start + by, end: line.end + by, ..line });
                     }
                 }
@@ -596,5 +735,61 @@ pub impl App {
         // the line as a face of two corners: its outline is the line
         let faces = points.first().map(|first| vec![vec![vec![*first, cursor.as_vec3()]]]).unwrap_or_default();
         Some(PlacingOverlay { faces, points, cursor: cursor.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout: self.tool_readout() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_distances_are_separated_by_commas_semicolons_or_spaces_and_may_repeat() {
+        assert_eq!(distances("5400"), Some(vec![5.4]));
+        assert_eq!(distances("5400, 5400, 3600"), Some(vec![5.4, 5.4, 3.6]));
+        assert_eq!(distances("5400,5400;3600 1200"), Some(vec![5.4, 5.4, 3.6, 1.2]));
+        // a count and a spacing: 3 times 5400
+        assert_eq!(distances("3*5400, 3600"), Some(vec![5.4, 5.4, 5.4, 3.6]));
+        assert_eq!(distances("2x2500"), Some(vec![2.5, 2.5]));
+        // a point is the decimal mark; a trailing separator is harmless
+        assert_eq!(distances("1500.5,"), Some(vec![1.5005]));
+        // nothing, zero, negative, or text is no list
+        for bad in ["", " , ", "0", "-300", "abc", "5400, x", "0*100", "1000*100"] {
+            assert_eq!(distances(bad), None, "{bad:?}");
+        }
+    }
+
+    fn v(x: f64, y: f64) -> DVec2 {
+        DVec2::new(x, y)
+    }
+
+    #[test]
+    fn the_side_a_copy_goes_to_is_square_to_the_grid_line_and_follows_the_cursor() {
+        // by default: to the right of a line that runs up, above one that runs across
+        assert_eq!(side(v(0.0, 0.0), v(0.0, 8.0), None), v(1.0, 0.0));
+        assert_eq!(side(v(0.0, 8.0), v(0.0, 0.0), None), v(1.0, 0.0));
+        assert_eq!(side(v(0.0, 0.0), v(8.0, 0.0), None), v(0.0, 1.0));
+        assert_eq!(side(v(8.0, 0.0), v(0.0, 0.0), None), v(0.0, 1.0));
+        // towards the cursor when it is to one side
+        assert_eq!(side(v(0.0, 0.0), v(0.0, 8.0), Some(v(-3.0, 4.0))), v(-1.0, 0.0));
+        assert_eq!(side(v(0.0, 0.0), v(8.0, 0.0), Some(v(4.0, -2.0))), v(0.0, -1.0));
+        // on the line itself it is the default
+        assert_eq!(side(v(0.0, 0.0), v(0.0, 8.0), Some(v(0.0, 4.0))), v(1.0, 0.0));
+        // a diagonal one stays a unit vector, square to it
+        let d = side(v(0.0, 0.0), v(4.0, 4.0), None);
+        assert!((d.length() - 1.0).abs() < 1e-12 && d.dot(v(1.0, 1.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_shift_of_parallel_grid_lines_keeps_only_what_is_square_to_them() {
+        let up = [(v(0.0, 0.0), v(0.0, 8.0)), (v(5.0, 1.0), v(5.0, 9.0))];
+        // 3 m sideways and 2 m along: only the 3 m stays
+        assert_eq!(across_shift(&up, v(3.0, 2.0)), v(3.0, 0.0));
+        assert_eq!(across_shift(&up, v(-3.0, 2.0)), v(-3.0, 0.0));
+        let across = [(v(0.0, 0.0), v(8.0, 0.0))];
+        assert_eq!(across_shift(&across, v(3.0, 2.0)), v(0.0, 2.0));
+        // lines that do not run alike are shifted as they are
+        let mixed = [(v(0.0, 0.0), v(0.0, 8.0)), (v(0.0, 0.0), v(8.0, 0.0))];
+        assert_eq!(across_shift(&mixed, v(3.0, 2.0)), v(3.0, 2.0));
+        assert_eq!(across_shift(&[], v(3.0, 2.0)), v(3.0, 2.0));
     }
 }

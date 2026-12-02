@@ -1607,6 +1607,81 @@ pub mod grids {
         assert!(names(&app).is_empty());
     }
 
+
+    #[test]
+    fn a_dragged_grid_line_slides_sideways_only_and_does_not_drift_along_its_length() {
+        let mut app = three_grid_lines();
+        let (w, h) = app.viewport_size;
+        let at = |app: &crate::app::App, x: f64, y: f64| app.on_screen(glam::DVec3::new(x, y, 0.0), w, h).unwrap();
+        app.pick_grid(None);
+        // the cursor goes 1.2 m across and 3 m up: the line goes 1.2 m across and stays as long
+        let (from, to) = (at(&app, 5.0, 2.0), at(&app, 6.2, 5.0));
+        drag(&mut app, from, to);
+        let line = &app.modeller.model.grids()[1];
+        assert!((line.start - DVec2::new(6.2, -1.0)).length() < 0.011 && (line.end - DVec2::new(6.2, 4.0)).length() < 0.011, "{line:?}");
+        assert_eq!(line.start.x, line.end.x, "it stays upright");
+        // a line across the plan only goes up and down
+        let mut app = modelling();
+        app.modeller.in_modeller = true;
+        app.add_grid_line(DVec2::new(-1.0, 3.0), DVec2::new(9.0, 3.0)).unwrap();
+        app.pick_grid(None);
+        let (from, to) = (at(&app, 2.0, 3.0), at(&app, 6.0, 5.0));
+        drag(&mut app, from, to);
+        let line = &app.modeller.model.grids()[0];
+        assert!((line.start - DVec2::new(-1.0, 5.0)).length() < 0.011 && (line.end - DVec2::new(9.0, 5.0)).length() < 0.011, "{line:?}");
+    }
+
+    #[test]
+    fn a_click_move_of_a_grid_line_goes_square_to_it_only() {
+        use suite_modeller::transform::TransformKind;
+        let mut app = three_grid_lines();
+        app.show_modelled();
+        app.set_picked_grids(vec![2]);
+        let _ = app.update(Message::Transform(TransformKind::Move));
+        click(&mut app, 8.0, -1.0);
+        click(&mut app, 9.5, 3.0);
+        let line = &app.modeller.model.grids()[2];
+        assert_eq!((line.start, line.end), (DVec2::new(9.5, -1.0), DVec2::new(9.5, 8.0)));
+    }
+
+    #[test]
+    fn the_grid_tool_snaps_to_the_origin_and_to_the_crossings_of_grid_lines() {
+        let mut app = modelling();
+        // Ortho would hold the second point along an axis: this is about the snap
+        app.modeller.snaps.ortho = false;
+        app.add_grid_line(DVec2::new(3.0, -2.0), DVec2::new(3.0, 6.0)).unwrap();
+        app.add_grid_line(DVec2::new(-2.0, 4.0), DVec2::new(8.0, 4.0)).unwrap();
+        app.show_modelled();
+        app.pick_grid(None);
+        let _ = app.update(Message::GridTool);
+        // a click near the origin (a few pixels off) lands exactly on it
+        let (sx, sy) = app.on_screen(glam::DVec3::new(0.0, 0.0, 0.0), 1000.0, 800.0).unwrap();
+        let _ = app.update(Message::Navigate(crate::viewport::Navigate::Pick { x: sx + 3.0, y: sy - 2.0, width: 1000.0, height: 800.0, add: false }));
+        assert_eq!(app.modeller.points.first().copied(), Some(glam::DVec3::ZERO));
+        // the second click near where two grid lines cross lands on the crossing
+        let (sx, sy) = app.on_screen(glam::DVec3::new(3.0, 4.0, 0.0), 1000.0, 800.0).unwrap();
+        let _ = app.update(Message::Navigate(crate::viewport::Navigate::Pick { x: sx - 2.0, y: sy + 2.0, width: 1000.0, height: 800.0, add: false }));
+        let line = app.modeller.model.grids().last().unwrap();
+        assert_eq!((line.start, line.end), (DVec2::ZERO, DVec2::new(3.0, 4.0)));
+        // and another tool snaps to the crossing too: the first point of a wall
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        let (sx, sy) = app.on_screen(glam::DVec3::new(3.0, 4.0, 0.0), 1000.0, 800.0).unwrap();
+        let _ = app.update(Message::Navigate(crate::viewport::Navigate::Pick { x: sx + 2.0, y: sy - 3.0, width: 1000.0, height: 800.0, add: false }));
+        assert_eq!(app.modeller.points.first().copied(), Some(glam::DVec3::new(3.0, 4.0, 0.0)));
+    }
+
+    #[test]
+    fn a_new_project_shows_its_origin_at_zero_and_other_tools_snap_to_it() {
+        let mut app = modelling();
+        app.modeller.in_modeller = true;
+        // the mark sits at (0, 0, 0) of a project that has no model opened
+        let mark = app.project_origin_mark(openaec_ui::Language::English).unwrap();
+        assert_eq!((mark.0, mark.1.as_str()), (glam::Vec3::ZERO, "Origin"));
+        assert_eq!(app.project_origin_mark(openaec_ui::Language::Dutch).unwrap().1, "Oorsprong");
+        // outside the Modeller there is none
+        app.modeller.in_modeller = false;
+        assert!(app.project_origin_mark(openaec_ui::Language::English).is_none());
+    }
     #[test]
     fn the_lock_button_locks_all_picked_unless_all_are_locked_and_is_a_step_to_take_back() {
         let mut app = three_grid_lines();
@@ -1663,6 +1738,110 @@ pub mod grids {
         let json = serde_json::to_value(app.modeller.model.grids()).unwrap();
         let read: Vec<bim_core::GridDef> = serde_json::from_value(json).unwrap();
         assert_eq!(read.iter().map(|g| g.locked).collect::<Vec<_>>(), [false, false, true]);
+    }
+
+    /// Types `text` the way the keyboard does while a tool draws, then Enter.
+    fn type_and_enter(app: &mut crate::app::App, text: &str) {
+        for c in text.chars() {
+            let _ = app.update(Message::ToolDigit(c));
+        }
+        let _ = app.update(Message::MeasureFinish);
+    }
+
+    fn type_name(app: &mut crate::app::App, name: &str) {
+        let _ = app.update(Message::GridName(name.into()));
+        let _ = app.update(Message::GridNameDone);
+    }
+
+    fn starts(app: &crate::app::App) -> Vec<(String, f64, f64)> {
+        app.modeller.model.grids().iter().map(|g| (g.name.clone(), g.start.x, g.start.y)).collect()
+    }
+
+    #[test]
+    fn copy_with_typed_distances_makes_a_row_of_grid_lines_in_one_step() {
+        use suite_modeller::transform::TransformKind;
+        let mut app = modelling();
+        app.add_grid_line(DVec2::new(2.0, -1.0), DVec2::new(2.0, 8.0)).unwrap();
+        app.show_modelled();
+        app.pick_grid(Some(0));
+        let _ = app.update(Message::Transform(TransformKind::Copy));
+        // no click is needed: the distances are typed at once, one after another
+        type_and_enter(&mut app, "5400, 5400, 3600");
+        let rounded: Vec<(String, f64, f64)> = starts(&app).into_iter().map(|(n, x, y)| (n, (x * 1000.0).round() / 1000.0, y)).collect();
+        assert_eq!(rounded, [("1".into(), 2.0, -1.0), ("2".into(), 7.4, -1.0), ("3".into(), 12.8, -1.0), ("4".into(), 16.4, -1.0)]);
+        // each copy keeps the length of its source
+        assert!(app.modeller.model.grids().iter().all(|g| (g.end.y - 8.0).abs() < 1e-9));
+        assert!(app.modeller.transform.is_none() && app.modeller.length_typed.is_empty());
+        assert_eq!(app.picked_modelled_grids(), vec![3], "the last copy is picked, to copy on");
+        let _ = app.update(Message::Undo);
+        assert_eq!(names(&app), ["1"], "one undo takes the row back");
+    }
+
+    #[test]
+    fn copy_with_a_count_and_a_spacing_goes_towards_the_cursor_and_names_letters() {
+        use suite_modeller::transform::TransformKind;
+        let mut app = modelling();
+        app.add_grid_line(DVec2::new(-1.0, 4.0), DVec2::new(9.0, 4.0)).unwrap();
+        app.show_modelled();
+        app.pick_grid(Some(0));
+        let _ = app.update(Message::Transform(TransformKind::Copy));
+        // the cursor is below the line: the copies go down
+        app.modeller.cursor = Some(glam::DVec3::new(3.0, 1.0, 0.0));
+        type_and_enter(&mut app, "3*2500");
+        let ys: Vec<(String, f64)> = app.modeller.model.grids().iter().map(|g| (g.name.clone(), (g.start.y * 1000.0).round() / 1000.0)).collect();
+        assert_eq!(ys, [("A".into(), 4.0), ("B".into(), 1.5), ("C".into(), -1.0), ("D".into(), -3.5)]);
+        // a text that is no list leaves everything as it is, and stays typed
+        let _ = app.update(Message::Transform(TransformKind::Copy));
+        for c in "abc".chars() {
+            let _ = app.update(Message::ToolDigit(c));
+        }
+        let _ = app.update(Message::MeasureFinish);
+        assert_eq!(app.modeller.model.grids().len(), 4);
+    }
+
+    #[test]
+    fn a_click_copy_of_a_grid_line_goes_square_to_it_and_every_picked_line_is_copied() {
+        use suite_modeller::transform::TransformKind;
+        let mut app = three_grid_lines();
+        app.show_modelled();
+        // the first two, together
+        app.set_picked_grids(vec![0, 1]);
+        let _ = app.update(Message::Transform(TransformKind::Copy));
+        // 3 m across, 2 m up: only the 3 m counts
+        click(&mut app, 2.0, -1.0);
+        click(&mut app, 5.0, 1.0);
+        let grids = app.modeller.model.grids();
+        assert_eq!(names(&app), ["1", "2", "3", "4", "5"]);
+        assert_eq!((grids[3].start, grids[3].end), (DVec2::new(5.0, -1.0), DVec2::new(5.0, 8.0)));
+        assert_eq!((grids[4].start, grids[4].end), (DVec2::new(8.0, -1.0), DVec2::new(8.0, 4.0)));
+    }
+
+    #[test]
+    fn a_copy_names_itself_in_every_floor_plan_and_the_name_can_be_changed() {
+        use suite_modeller::transform::TransformKind;
+        let mut app = modelling();
+        app.add_grid_line(DVec2::new(2.0, -1.0), DVec2::new(2.0, 8.0)).unwrap();
+        app.show_modelled();
+        // a second storey, with its plan shown
+        app.document.add_level("Level 1", 3.0).unwrap();
+        app.show_modelled();
+        let level = std::sync::Arc::<str>::from(app.document.levels()[1].path.as_str());
+        let _ = app.update(Message::Browser(suite_modeller::browser::BrowserMessage::Level(level)));
+        assert!(app.shown_view().is_some(), "a floor plan is shown");
+        app.pick_grid(Some(0));
+        let _ = app.update(Message::Transform(TransformKind::Copy));
+        type_and_enter(&mut app, "5400");
+        assert_eq!(names(&app), ["1", "2"]);
+        assert!((app.modeller.model.grids()[1].start.x - 7.4).abs() < 1e-9);
+        // the copy is picked: its name is typed in the properties
+        type_name(&mut app, "B1");
+        assert_eq!(names(&app), ["1", "B1"]);
+        // a name in use, or none, is not taken
+        type_name(&mut app, "1");
+        type_name(&mut app, "  ");
+        assert_eq!(names(&app), ["1", "B1"]);
+        let _ = app.update(Message::Undo);
+        assert_eq!(names(&app), ["1", "2"], "the rename is a step of its own");
     }
 }
 

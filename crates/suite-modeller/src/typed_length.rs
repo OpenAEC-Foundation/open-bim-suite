@@ -16,13 +16,15 @@ pub impl App {
     /// A tool has its first point and waits for the next: a length can be typed.
     fn tool_drawing(&self) -> bool {
         let tool = self.modeller.grid_tool || self.modeller.tool.is_some_and(|(t, _)| !t.opens() && t.clicks() > 1);
-        tool && !self.modeller.points.is_empty()
+        // a copy of grid lines takes its distances at once, with or without a click
+        self.grid_copying() || (tool && !self.modeller.points.is_empty())
     }
 
     /// A character typed while a tool draws. False when it is none of a length's, or no tool
     /// draws.
     fn tool_digit(&mut self, c: char) -> bool {
-        if !self.tool_drawing() || !DIGITS.contains(c) {
+        // distances are told apart by a comma, a semicolon or a space, and a count by a star
+        if !self.tool_drawing() || !(DIGITS.contains(c) || (self.grid_copying() && ";* ".contains(c))) {
             return false;
         }
         self.modeller.length_typed.push(c);
@@ -44,6 +46,9 @@ pub impl App {
     fn tool_enter(&mut self) -> bool {
         if self.modeller.length_typed.is_empty() || !self.tool_drawing() {
             return false;
+        }
+        if self.grid_copying() {
+            return self.copy_grids_typed();
         }
         let Some(length) = self.typed_length() else { return true };
         let first = *self.modeller.points.last().unwrap();
