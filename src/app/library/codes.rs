@@ -159,7 +159,7 @@ impl App {
 
     /// The right pane of the Project page: the editor of the picked code.
     pub fn code_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.code_view;
         let library = &self.library;
         let Some(code) = view.picked.as_deref().and_then(|code| library.code(code)) else {
@@ -225,7 +225,7 @@ pub(in crate::app) fn named(library: &Library, code: &str, lang: Lang) -> String
 /// The codes a type can have: the rule's first, then every code of the library, and the type's
 /// own when the library does not have it (a type of a file).
 pub(in crate::app) fn choices(l: Language, library: &Library, rule: &str, own: Option<&str>) -> Vec<CodeChoice> {
-    let lang = crate::app::library::lang(l);
+    let lang = crate::app::library::explorer_tab::lang(l);
     let by_rule = CodeChoice { code: None, label: format!("{} ({})", named(library, rule, lang), l.text("volgens regel", "by rule")) };
     let of_library = library.codes.iter().map(|c| CodeChoice { code: Some(c.code.clone()), label: named(library, &c.code, lang) });
     let stray = own.filter(|own| library.code(own).is_none()).map(|own| CodeChoice { code: Some(own.to_string()), label: named(library, own, lang) });

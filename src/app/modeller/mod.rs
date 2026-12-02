@@ -6,6 +6,20 @@
 //! entry of `App::models`: selected, hidden, measured and cut like any other model. Its display
 //! coordinates are those of the scene it is modelled in.
 
+pub(in crate::app) mod edit;
+pub(in crate::app) mod grips;
+pub(in crate::app) mod openings;
+pub(in crate::app) mod placement;
+pub(in crate::app) mod placing;
+pub(crate) mod rebar;
+pub mod reinforcement;
+pub(in crate::app) mod take_over;
+pub mod transform;
+pub mod type_follow;
+pub(in crate::app) mod element_props;
+pub(in crate::app) mod join_marks;
+
+
 use crate::app::{App, ModelEntry};
 use crate::model::{Layer, Model};
 use crate::selection::Pickable;

@@ -362,7 +362,7 @@ impl App {
     /// The service types of `carrier` of the source shown as tiles: a type's range of sizes
     /// as its look, its name and its key.
     pub(in crate::app) fn service_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, carrier: Carrier) -> Vec<Element<'a, Message>> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         library
             .service_types_of(carrier)
             .map(|service| {
@@ -375,7 +375,7 @@ impl App {
 
     /// The cover types of the source shown as tiles: a cover's thickness as its look.
     pub(in crate::app) fn cover_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library) -> Vec<Element<'a, Message>> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         library
             .cover_types
             .iter()
@@ -389,7 +389,7 @@ impl App {
 
     /// The right pane for the service types: the picked one of `library`, on `shelf`.
     pub fn service_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.service_view;
         let Some(service) = view.picked.as_deref().and_then(|id| library.service_type(id)) else {
             let hint = l.text("Klik een type om zijn maten en hulpstukken te zien.", "Click a type to see its sizes and fittings.");
@@ -476,7 +476,7 @@ impl App {
 
     /// The right pane for the cover types: the picked one of `library`, on `shelf`.
     pub fn cover_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.service_view;
         let Some(cover) = view.cover.as_deref().and_then(|id| library.cover_type(id)) else {
             let hint = l.text("Klik een isolatie of bekleding om te zien wat ze is.", "Click an insulation or a lining to see what it is.");

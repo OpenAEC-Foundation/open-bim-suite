@@ -325,7 +325,7 @@ impl App {
     /// The drawing sets of the source shown as tiles: its name, and how many label types and
     /// rules it has.
     pub(in crate::app) fn drawing_set_tiles(&self, p: Palette, l: Language, library: &bim_library::Library) -> Vec<Element<'_, Message>> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         library
             .drawing_sets
             .iter()
@@ -342,7 +342,7 @@ impl App {
     /// The right pane for the drawing sets: the picked one's label types, its rules and a
     /// preview on sample elements.
     pub fn drawing_set_pane<'a>(&'a self, p: Palette, l: Language, library: &'a bim_library::Library) -> Element<'a, Message> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let Some(set) = self.drawing_set_view.picked.as_deref().and_then(|key| library.drawing_set(key)) else {
             let hint = l.text("Klik een tekeningset om zijn labels en regels te zien.", "Click a drawing set to see its labels and rules.");
             return container(text(hint).size(12).color(p.text_muted).wrapping(Wrapping::Word)).padding(8).into();

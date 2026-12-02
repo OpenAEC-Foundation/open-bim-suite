@@ -246,7 +246,7 @@ impl App {
     /// The view templates of the source shown as tiles: the phase as its look, the name, and
     /// its scale with how many rules it has.
     pub(in crate::app) fn view_template_tiles(&self, p: Palette, l: Language, library: &bim_library::Library) -> Vec<Element<'_, Message>> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         library
             .view_templates
             .iter()
@@ -261,7 +261,7 @@ impl App {
 
     /// The right pane for the view templates: the picked one.
     pub fn view_template_pane<'a>(&'a self, p: Palette, l: Language, library: &'a bim_library::Library) -> Element<'a, Message> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let Some(template) = self.view_template_view.picked.as_deref().and_then(|key| library.view_template(key)) else {
             let hint = l.text("Klik een weergavesjabloon om te zien wat het toont.", "Click a view template to see what it shows.");
             return container(text(hint).size(12).color(p.text_muted).wrapping(Wrapping::Word)).padding(8).into();
@@ -296,7 +296,7 @@ impl App {
                 pane = pane.push(line(l.text("niet getoond", "not shown").to_string()));
             } else {
                 let detail = wall.detail.unwrap_or_else(|| bim_library::template::detail_at(template.scale));
-                pane = pane.push(crate::app::library::buildup_drawn(p, library, sample, detail, wall.hatched.unwrap_or(false), 70.0));
+                pane = pane.push(crate::app::library::explorer_tab::buildup_drawn(p, library, sample, detail, wall.hatched.unwrap_or(false), 70.0));
                 pane = pane.push(line(format!("{} · {}", library.name(&sample.id, lang).unwrap_or_default(), template.level().name())));
             }
         }

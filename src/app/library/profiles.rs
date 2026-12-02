@@ -394,10 +394,10 @@ impl App {
     /// a tile with its outline. In the project a click on a tile gives that profile to the
     /// picked type, or makes a type of it of the role shown; in another library it looks at it.
     pub(in crate::app) fn steel_table(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        use crate::app::library::profile_outline;
+        use crate::app::library::explorer_tab::profile_outline;
         /// How many profiles show at once.
         const SHOWN: usize = 48;
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.profile_view;
         let library = &self.library;
         let project = self.libraries.source == Source::Project;
@@ -448,8 +448,8 @@ impl App {
 
     /// The right pane of the Project page while a linear type is picked: its profile editor.
     pub fn profile_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        use crate::app::library::{linear_role_label, profile_outline};
-        let lang = crate::app::library::lang(l);
+        use crate::app::library::explorer_tab::{linear_role_label, profile_outline};
+        let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.profile_view;
         let library = &self.library;
         let Some(t) = view.picked.as_deref().and_then(|id| library.linear_type(id)) else {

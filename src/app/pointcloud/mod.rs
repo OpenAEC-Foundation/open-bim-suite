@@ -20,6 +20,10 @@
 //!
 //! The section box, when on, limits the meshes, the export of the points and the drawing.
 
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub mod scan_project;
+
+
 use crate::app::{App, Message, Status};
 use crate::loaders;
 use crate::section::SectionBox;

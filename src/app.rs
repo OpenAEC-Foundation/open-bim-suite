@@ -2,105 +2,95 @@
 //! ribbon on top, explorer left, 3D viewport centre, properties and layers right, status bar
 //! bottom.
 
-mod analysis_props;
-mod caps;
+mod common;
+use common::caps;
+mod validator;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod cloud;
-mod export_drawing;
-pub mod sheet_export;
-pub mod fields;
+use validator::cloud;
+mod drawings;
+use drawings::export_drawing;
+pub use drawings::sheet_export;
+pub use common::fields;
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub mod pointcloud;
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-pub mod scan_project;
-mod grids;
-mod hatch;
-mod ifc;
-mod ifc_graph;
+pub use pointcloud::scan_project;
+use drawings::hatch;
+use common::ifc;
+use common::ifc_graph;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod inform;
+use validator::inform;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod rule_views;
+use validator::rule_views;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod classify;
+use validator::classify;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod clash_words;
+use validator::reports;
+use common::layers;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod room_checks;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod shape_checks;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-mod reports;
-mod layers;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-pub mod collab;
-pub mod work_packages;
+pub use validator::collab;
+pub use validator::work_packages;
 pub mod fm;
 mod docs;
-mod drawing_kinds;
-mod solid_view;
-mod drafts;
-pub mod drawn_edit;
-mod element_drawings;
-pub mod drawn_props;
-mod edit;
-mod element_drawing;
-mod element_props;
-pub(crate) mod rebar;
-mod grips;
-mod openings;
+use drawings::drafts;
+pub use drawings::drawn_edit;
+pub use drawings::drawn_props;
+use modeller::edit;
+use drawings::element_drawing;
+use modeller::element_props;
+pub(crate) use modeller::rebar;
+use modeller::grips;
+use modeller::openings;
 #[cfg(test)]
-pub(crate) use take_over::{across_mesh, house as revit_house};
-mod join_marks;
-mod later;
-mod precut;
-mod levels;
-pub mod buildups;
-pub mod codes;
-pub mod drawing_sets;
-pub mod view_templates;
-pub mod house;
-pub mod connections;
-pub mod services;
-pub mod objects;
-pub mod online;
-pub mod libraries;
+pub(crate) use modeller::take_over::{across_mesh, house as revit_house};
+use common::precut;
+use common::levels;
+pub use library::buildups;
+pub use library::codes;
+pub use library::drawing_sets;
+pub use library::view_templates;
+pub use library::house;
+pub use library::connections;
+pub use library::services;
+pub use library::objects;
+pub use library::online;
+pub use library as libraries;
 pub mod library;
-pub mod materials;
-pub mod profiles;
-pub mod standards;
-pub mod systems;
-pub mod type_follow;
-mod marks;
-mod navigation;
-mod gis;
-mod geo;
-mod map;
-mod terrain;
+pub use library::materials;
+pub use library::profiles;
+pub use library::standards;
+pub use library::systems;
+pub use modeller::type_follow;
+use drawings::marks;
+use common::navigation;
+mod site;
+use site::gis;
+use site::geo;
+use site::map;
+use site::terrain;
 pub use geo::Message as GeoMessage;
 pub use gis::Message as GisMessage;
 pub use map::{Message as MapMessage, Source as MapSource};
 pub use terrain::Message as TerrainMessage;
-mod origin;
-pub mod project_file;
-mod origin_map;
+use common::origin;
+pub use common::project_file;
+use site::origin_map;
 pub mod modeller;
-mod paper;
-mod placement;
-mod placing;
-pub mod reinforcement;
-mod schedules;
-mod take_over;
-pub mod transform;
-mod undo;
+use drawings::paper;
+use modeller::placement;
+use modeller::placing;
+pub use modeller::reinforcement;
+use common::schedules;
+pub use modeller::transform;
+use common::undo;
 mod viewer;
-mod view_props;
-mod views;
-mod sheets;
-mod structural;
-mod underlays;
-mod views_in_3d;
-pub mod walk;
+use common::view_props;
+use common::views;
+use drawings::sheets;
+use common::structural;
+use drawings::underlays;
+use drawings::views_in_3d;
+pub use common::walk;
 
 pub use docs::{DocsMessage, DocsTab};
 pub use libraries::LibrariesMessage;
@@ -314,7 +304,7 @@ pub struct App {
     /// The project's library: materials, layered build-ups and linear types.
     pub library: bim_library::Library,
     /// The Library tab's open groups and pick.
-    pub library_view: library::LibraryView,
+    pub library_view: library::explorer_tab::LibraryView,
     /// The BIM Validator's issues, checks and clashes of this project.
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub collab: collab::State,
@@ -691,7 +681,7 @@ pub enum Message {
     /// Show a tab of the explorer.
     ExplorerTab(ExplorerTab),
     /// The Library tab.
-    Library(library::LibraryMessage),
+    Library(library::explorer_tab::LibraryMessage),
     /// Docs: the documents of the project folder.
     Docs(docs::DocsMessage),
     /// Facility management (see `fm`).
@@ -1252,7 +1242,7 @@ impl Default for App {
             explorer_open: [false, false, true, false, false, false, false],
             explorer_tab: ExplorerTab::Model,
             library: bim_library::Library::starter(),
-            library_view: library::LibraryView::default(),
+            library_view: library::explorer_tab::LibraryView::default(),
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
             collab: collab::State::default(),
             document: Document::default(),

@@ -162,7 +162,7 @@ impl App {
 
     /// The libraries of the place's index as tiles, and a tile that fetches the index.
     pub(in crate::app) fn online_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let mut tiles: Vec<Element<'_, Message>> = self
             .online
             .index
@@ -182,7 +182,7 @@ impl App {
     /// The right pane for the online libraries: the place, what was last said, and the picked
     /// library with the button that adds it to the project.
     pub fn online_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.online;
         let line = |content: String| text(content).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph);
         let mut pane: Column<'_, Message> = column![

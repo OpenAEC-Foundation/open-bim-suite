@@ -92,7 +92,7 @@ impl App {
 
     /// The name of the type element `e` uses, in the interface language; `None` without one.
     fn type_name(&self, e: &Element, l: Language) -> Option<String> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         match &e.shape {
             Shape::Planar(p) => p.build_up.as_ref().map(|b| self.library.name(&b.id, lang).unwrap_or_else(|| b.id.clone())),
             Shape::System(s) => s.system_type.as_ref().map(|t| self.library.system_name(&t.id, lang).unwrap_or_else(|| t.id.clone())),
@@ -186,7 +186,7 @@ impl App {
         // the types the elements use, by name
         // (a build-up's name follows from all those of its role: they are named once a role,
         // not once an element, or a large model would take its time at every frame)
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let mut named: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
         let mut roles = Vec::new();
         let mut types: Vec<(String, Vec<ElementId>)> = Vec::new();

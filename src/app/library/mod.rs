@@ -25,6 +25,23 @@
 //! copy. A click on a node's name picks the thing, as a click on its tile does; the one picked
 //! stands first.
 
+pub mod explorer_tab;
+pub mod buildups;
+pub mod codes;
+pub mod connections;
+pub mod drawing_sets;
+pub mod house;
+pub mod materials;
+pub mod objects;
+pub mod online;
+pub mod profiles;
+pub mod services;
+pub mod standards;
+pub mod systems;
+pub mod view_templates;
+pub(in crate::app) mod solid_view;
+
+
 use crate::app::buildups::BuildUpMessage;
 use crate::app::materials::MaterialMessage;
 use crate::app::profiles::ProfileMessage;
@@ -268,7 +285,7 @@ impl Category {
                 LinearRole::Pile => l.text("Palen", "Piles"),
             },
             Category::Steel => l.text("Staalprofielen", "Steel profiles"),
-            Category::Systems(group) => crate::app::library::system_group_label(group, l),
+            Category::Systems(group) => crate::app::library::explorer_tab::system_group_label(group, l),
             Category::Kinds => l.text("Tekeningsoorten", "Kinds of drawing"),
             Category::Scales => l.text("Schalen", "Scales"),
             Category::LinePatterns => l.text("Lijnpatronen", "Line patterns"),
@@ -280,11 +297,11 @@ impl Category {
             Category::Codes => "NL-SfB",
             Category::DrawingSets => l.text("Tekeningsets", "Drawing sets"),
             Category::ViewTemplates => l.text("Weergavesjablonen", "View templates"),
-            Category::Objects(group) => group.name(crate::app::library::lang(l)),
-            Category::Connections(family) => family.name(crate::app::library::lang(l)),
-            Category::Services(carrier) => carrier.name(crate::app::library::lang(l)),
+            Category::Objects(group) => group.name(crate::app::library::explorer_tab::lang(l)),
+            Category::Connections(family) => family.name(crate::app::library::explorer_tab::lang(l)),
+            Category::Services(carrier) => carrier.name(crate::app::library::explorer_tab::lang(l)),
             Category::Covers => l.text("isolatie en bekleding", "insulation and lining"),
-            Category::Components(series) => bim_library::component::series().get(usize::from(series)).map_or("", |s| s.title(crate::app::library::lang(l))),
+            Category::Components(series) => bim_library::component::series().get(usize::from(series)).map_or("", |s| s.title(crate::app::library::explorer_tab::lang(l))),
             Category::Lod(lod) => lod.name(),
             Category::Online => l.text("Open BIM Library", "Open BIM Library"),
             Category::Colours => l.text("Kleuren", "Colours"),
@@ -754,7 +771,7 @@ impl App {
         if needle.chars().count() < 2 {
             return Vec::new();
         }
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let hit = |texts: &[&str]| texts.iter().any(|text| text.to_lowercase().contains(&needle));
         let mut found: Vec<Found> = Vec::new();
         let add = |found: &mut Vec<Found>, name: String, kind: &'static str, place: &'static str, item: Item| {
@@ -938,8 +955,8 @@ impl App {
     /// The right pane for a tile of a library that is not the project's: what it is, drawn and
     /// listed, and a button that makes a copy of it in the project to edit.
     fn look_pane(&self, p: Palette, l: Language, item: &Item) -> Element<'_, Message> {
-        use crate::app::library::{buildup_detail, material_detail, profile_detail, system_detail};
-        let lang = crate::app::library::lang(l);
+        use crate::app::library::explorer_tab::{buildup_detail, material_detail, profile_detail, system_detail};
+        let lang = crate::app::library::explorer_tab::lang(l);
         let copy_label = l.text("Bewerk een kopie in het project", "Edit a copy in the project");
         let found: Option<(String, Element<'_, Message>, Option<(&'static str, Message)>)> = match item {
             Item::Material(shelf, key) => self.shelf(*shelf).material(key).map(|m| (m.name(lang).to_string(), material_detail(p, l, m), Some((copy_label, Message::Material(MaterialMessage::Copy(*shelf, key.clone())))))),
@@ -949,7 +966,7 @@ impl App {
             }
             Item::Linear(shelf, id) => {
                 let library = self.shelf(*shelf);
-                library.linear_type(id).map(|t| (library.linear_name(id, lang).unwrap_or_default(), column![profile_detail(p, &t.profile, library.material(&t.material), Some(t.profile.ifc().0)), crate::app::library::linear_levels(p, l, library, t)].spacing(6).into(), Some((copy_label, Message::Profile(ProfileMessage::Copy(*shelf, id.clone()))))))
+                library.linear_type(id).map(|t| (library.linear_name(id, lang).unwrap_or_default(), column![profile_detail(p, &t.profile, library.material(&t.material), Some(t.profile.ifc().0)), crate::app::library::explorer_tab::linear_levels(p, l, library, t)].spacing(6).into(), Some((copy_label, Message::Profile(ProfileMessage::Copy(*shelf, id.clone()))))))
             }
             Item::System(shelf, id) => {
                 let library = self.shelf(*shelf);
@@ -987,8 +1004,8 @@ impl App {
     /// The tiles of `category` of the source shown. A tile of the project opens in its editor;
     /// one of another library is looked at; the last tile of the project makes one more.
     fn category_tiles(&self, p: Palette, l: Language, category: Category) -> Vec<Element<'_, Message>> {
-        use crate::app::library::{buildup_look, material_look, profile_outline, system_look};
-        let lang = crate::app::library::lang(l);
+        use crate::app::library::explorer_tab::{buildup_look, material_look, profile_outline, system_look};
+        let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.libraries;
         let project = view.source == Source::Project;
         let looked = |item: &Item| view.looked.as_ref() == Some(item);
@@ -1134,7 +1151,7 @@ impl App {
     /// nodes of a file.
     pub fn category_code(&self, l: Language, category: Category) -> Vec<(String, Option<Message>, bool, serde_json::Value)> {
         use bim_library::{drawing, ifcx};
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.libraries;
         let project = view.source == Source::Project;
         let looked = |item: &Item| view.looked.as_ref() == Some(item);
@@ -1255,13 +1272,13 @@ impl App {
     /// project in its editor, one of another library on its page, a kind of drawing or a setting
     /// in its standard.
     fn found_tiles(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        use crate::app::library::{buildup_look, material_look, profile_outline, system_look};
+        use crate::app::library::explorer_tab::{buildup_look, material_look, profile_outline, system_look};
         let found = self.library_search(&self.libraries.query, l);
         let title = text(format!("{} · {}", l.text("Zoekresultaten", "Search results"), found.len())).size(20).font(FONT_BOLD).color(p.text);
         if found.is_empty() {
             return column![title, text(l.text("Niets gevonden.", "Nothing found.")).size(12).color(p.text_secondary)].spacing(8).into();
         }
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let words = |words: String| -> Element<'_, Message> { container(text(words).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph)).width(Fill).into() };
         let tiles = found.into_iter().filter_map(|f| {
             let about = format!("{} · {}", f.kind, f.place);
@@ -1527,7 +1544,7 @@ impl<M> canvas::Program<M> for ComponentLook {
 /// A component in the right pane: how it is categorised, its layer, and where it is from.
 fn component_detail<'a>(p: Palette, l: Language, c: bim_library::component::Item<'static>) -> Element<'a, Message> {
     use bim_library::component::{Kind, LICENCE, MAKER};
-    let lang = crate::app::library::lang(l);
+    let lang = crate::app::library::explorer_tab::lang(l);
     let fact = |label: &'static str, value: String| row![text(label).size(11).color(p.text_muted).width(84), text(value).size(12).color(p.text).width(Fill).wrapping(Wrapping::WordOrGlyph)].spacing(6);
     let kind = match c.kind() {
         Kind::Detail => l.text("detail", "detail"),
@@ -1564,7 +1581,7 @@ fn hatch_about(h: &Hatch, lang: bim_library::Lang) -> String {
 
 /// A hatch of the catalogue in the right pane: drawn larger, and what it is made of.
 fn hatch_detail<'a>(p: Palette, l: Language, h: &'static Hatch) -> Element<'a, Message> {
-    let lang = crate::app::library::lang(l);
+    let lang = crate::app::library::explorer_tab::lang(l);
     let fact = |label: &'static str, value: String| row![text(label).size(11).color(p.text_muted).width(84), text(value).size(12).color(p.text).width(Fill).wrapping(Wrapping::WordOrGlyph)].spacing(6);
     let mm = |v: f64| bim_library::millimetres(v / 1000.0, lang);
     let of_sign = hatch::sign(h.set, h.sign).map_or(String::new(), |s| s.name(lang).to_string());
@@ -1623,7 +1640,7 @@ impl<M> canvas::Program<M> for HatchLook {
         }
         let geometry = state.cache.draw(renderer, bounds.size(), |frame| {
             let area = Rectangle::new(Point::ORIGIN, bounds.size());
-            crate::app::library::draw_tile_hatch(frame, area, self.hatch, self.scale);
+            crate::app::library::explorer_tab::draw_tile_hatch(frame, area, self.hatch, self.scale);
             frame.stroke(&Path::rectangle(area.position(), area.size()), Stroke::default().with_color(self.edge).with_width(1.0));
         });
         vec![geometry]
@@ -1661,7 +1678,7 @@ impl<M> canvas::Program<M> for HatchTiles {
         let mut frame = Frame::new(renderer, bounds.size());
         let tile = Rectangle::new(Point::ORIGIN, Size::new(bounds.width, bounds.height));
         // (a hatch keeps its lines inside the band it is given)
-        crate::app::library::draw_hatch(&mut frame, tile, self.pattern, Self::SCALE);
+        crate::app::library::explorer_tab::draw_hatch(&mut frame, tile, self.pattern, Self::SCALE);
         frame.stroke(&Path::rectangle(tile.position(), tile.size()), Stroke::default().with_color(self.edge).with_width(1.0));
         vec![frame.into_geometry()]
     }

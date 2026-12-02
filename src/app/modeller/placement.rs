@@ -581,7 +581,7 @@ impl App {
         match (tool, group, language) {
             // an appliance is named for what it is: Radiator 1, Boiler 1
             (ModelTool::Appliance, _, Some(l)) => appliance_label(self.modeller.placement.of(tool).appliance, l),
-            (ModelTool::System, Some(group), Some(l)) => group.name(crate::app::library::lang(l)),
+            (ModelTool::System, Some(group), Some(l)) => group.name(crate::app::library::explorer_tab::lang(l)),
             _ => name,
         }
     }
@@ -657,7 +657,7 @@ impl App {
         }
         if matches!(tool, ModelTool::Wall | ModelTool::Slab) {
             // the material of a wall, a floor or a roof of one layer
-            let lang = crate::app::library::lang(l);
+            let lang = crate::app::library::explorer_tab::lang(l);
             let name = |m: &bim_library::Material, lang| m.name(lang).to_string();
             let materials = std::iter::once(("-".to_string(), "-".to_string())).chain(self.library.materials.iter().map(|m| (name(m, bim_library::Lang::En), name(m, lang)))).collect();
             let picked = one_layer_of(&self.library, tool, &s).and_then(|(key, _)| self.library.material(&key).map(|m| name(m, bim_library::Lang::En)));
@@ -675,7 +675,7 @@ impl App {
             return false;
         }
         let message = match list {
-            "material" => Some(PlaceMessage::Material(self.library.materials.iter().find(|m| is(m.name(bim_library::Lang::En), m.name(crate::app::library::lang(l)))).map(|m| m.key.clone()))),
+            "material" => Some(PlaceMessage::Material(self.library.materials.iter().find(|m| is(m.name(bim_library::Lang::En), m.name(crate::app::library::explorer_tab::lang(l)))).map(|m| m.key.clone()))),
             "kind" => bim_core::PointRole::APPLIANCES.into_iter().find(|r| is(appliance_label(*r, Language::English), appliance_label(*r, l))).map(PlaceMessage::Appliance),
             _ => Some(PlaceMessage::Service(bim_core::Service::ALL.into_iter().find(|v| is(v.name(), service_label(*v, l))))),
         };
@@ -711,7 +711,7 @@ impl App {
         if matches!(tool, ModelTool::Wall | ModelTool::Slab) {
             // what it is made of: the type of that material alone, as thick as typed below, so
             // its cut is hatched as the material
-            let lang = crate::app::library::lang(l);
+            let lang = crate::app::library::explorer_tab::lang(l);
             let none = Choice { id: None, name: "-".to_string() };
             let choices: Vec<Choice> = std::iter::once(none).chain(self.library.materials.iter().map(|m| Choice { id: Some(m.key.clone()), name: m.name(lang).to_string() })).collect();
             let picked = choices.iter().find(|c| c.id == one_layer.as_ref().map(|(material, _)| material.clone())).cloned();
@@ -822,7 +822,7 @@ impl App {
 
     /// The types `tool` can take, generic first; `None` for a tool without types.
     fn kinds(&self, tool: ModelTool, l: Language) -> Option<Vec<Choice>> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let generic = Choice { id: None, name: l.text("Generiek", "Generic").to_string() };
         let mut choices = vec![generic];
         match tool {
@@ -976,7 +976,7 @@ mod tests {
     #[test]
     fn a_wall_and_a_column_of_an_inb_type_are_placed_and_say_what_they_are_made_of() {
         let mut app = modelling();
-        let _ = app.update(Message::Library(crate::app::library::LibraryMessage::AddInb));
+        let _ = app.update(Message::Library(crate::app::library::explorer_tab::LibraryMessage::AddInb));
         // the wall tool lists the catalogue's types under the names the template gives them
         app.set_model_tool(Some((ModelTool::Wall, "Wall")));
         let kinds = app.kinds(ModelTool::Wall, Language::Dutch).unwrap();
@@ -1241,7 +1241,7 @@ mod tests {
             assert_eq!(app.placed_name(ModelTool::System, ModelTool::System.label(Language::English)), en);
             for l in [Language::German, Language::French] {
                 let group = app.library.system_type(id).unwrap().group;
-                assert_eq!(app.placed_name(ModelTool::System, ModelTool::System.label(l)), group.name(crate::app::library::lang(l)));
+                assert_eq!(app.placed_name(ModelTool::System, ModelTool::System.label(l)), group.name(crate::app::library::explorer_tab::lang(l)));
             }
         }
         // a name that is no language's name of the tool is kept

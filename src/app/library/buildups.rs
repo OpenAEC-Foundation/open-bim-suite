@@ -273,7 +273,7 @@ impl App {
 
     /// The right pane of the Project page: the editor of the picked build-up.
     pub fn buildup_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.buildup_view;
         let library = &self.library;
         let Some(b) = view.picked.as_deref().and_then(|id| library.buildup(id)) else {
@@ -349,7 +349,7 @@ impl App {
         .spacing(8);
         let pane = column![
             text(title).size(14).font(FONT_BOLD).color(p.text).wrapping(Wrapping::Word),
-            crate::app::library::buildup_section(p, library, b),
+            crate::app::library::explorer_tab::buildup_section(p, library, b),
             text(side).size(11).color(p.text_muted),
             Element::from(editor).map(Message::BuildUp),
         ]

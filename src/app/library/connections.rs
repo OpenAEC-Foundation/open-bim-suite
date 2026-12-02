@@ -262,7 +262,7 @@ impl App {
     /// The connection types of `family` of the source shown as tiles: what a type does to
     /// start with, its name and its key.
     pub(in crate::app) fn connection_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, family: Family) -> Vec<Element<'a, Message>> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         library
             .connection_types_of(family)
             .map(|connection| {
@@ -276,7 +276,7 @@ impl App {
 
     /// The right pane for the connections: the picked one of `library`, on `shelf`.
     pub fn connection_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.connection_view;
         let Some(connection) = view.picked.as_deref().and_then(|id| library.connection_type(id)) else {
             let hint = l.text("Klik een verbinding om te zien wat ze is.", "Click a connection to see what it is.");
@@ -326,7 +326,7 @@ impl App {
     /// between two members, with the one the join is of now picked (none when its sizes are
     /// its own).
     pub(in crate::app) fn join_type_picker<'a>(&'a self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'a, Message> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.connection_view;
         // the favourites first, then the last used, then the others; only those the typed words find
         let listed: Vec<&ConnectionType> = bim_library::connection::pick_order(for_members(&self.library), &view.recent).into_iter().filter(|t| bim_library::connection::found(t, &view.find, lang)).collect();

@@ -329,7 +329,7 @@ impl App {
 
     /// The editor of the picked object of the project.
     fn object_editor<'a>(&'a self, p: Palette, l: Language, object: &'a ObjectType) -> Element<'a, Message> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let library = &self.library;
         let view = &self.object_view;
         let input = |of: Field, label: String| -> Element<'a, ObjectMessage> {
@@ -387,7 +387,7 @@ impl App {
     /// The objects of `group` of the source shown as tiles: an object's size as its look, its
     /// name, and its level with its IFC class.
     pub(in crate::app) fn object_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, group: ObjectGroup) -> Vec<Element<'a, Message>> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         library
             .object_types_of(group)
             .map(|object| {
@@ -401,7 +401,7 @@ impl App {
 
     /// Every type of the source shown at `lod` as tiles: its name, and the kind of thing it is.
     pub(in crate::app) fn lod_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, lod: Lod) -> Vec<Element<'a, Message>> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         at_level(library, lod, lang, l)
             .into_iter()
             .map(|(name, kind, category)| {
@@ -413,7 +413,7 @@ impl App {
 
     /// The right pane for the objects: the picked one of `library`, on `shelf`.
     pub fn object_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
-        let lang = crate::app::library::lang(l);
+        let lang = crate::app::library::explorer_tab::lang(l);
         let Some(object) = self.object_view.picked.as_deref().and_then(|id| library.object_type(id)) else {
             let hint = l.text("Klik een object om te zien wat het is.", "Click an object to see what it is.");
             return container(text(hint).size(12).color(p.text_muted).wrapping(Wrapping::Word)).padding(8).into();

@@ -1972,7 +1972,7 @@ mod tests {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let (mut app, _, _, _) = sheet_with_plan(false);
         app.house.key = "3bm".into();
-        app.house.logo = Some(format!("data:image/png;base64,{}", STANDARD.encode(include_bytes!("../../assets/icons/128x128.png"))));
+        app.house.logo = Some(format!("data:image/png;base64,{}", STANDARD.encode(include_bytes!("../../../assets/icons/128x128.png"))));
         let drawing = app.drawing_to_export().unwrap();
         let block = app.paper_drawing(app.theme.palette(), Language::English).unwrap().block;
         assert_eq!(drawing.images.first(), block.logo.as_ref());
@@ -2014,7 +2014,7 @@ mod tests {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let (mut app, key, _, _) = sheet_with_plan(false);
         app.house.key = "3bm".into();
-        let bytes = include_bytes!("../../assets/icons/128x128.png");
+        let bytes = include_bytes!("../../../assets/icons/128x128.png");
         let presentation = serde_json::json!({"image": STANDARD.encode(bytes)});
         let mut nodes = app.document.ifcx_drawing_nodes();
         let source = nodes.iter_mut().find(|n| n["path"].as_str() == Some(key.as_ref())).unwrap();
