@@ -10,3 +10,8 @@ git-fetch-with-cli = true
 # the default 2 MiB, and overflow it now and then (an access violation on Windows).
 [env]
 RUST_MIN_STACK = "8388608"
+
+# A debug build of the viewer with the GNU toolchain, linked by lld (`ld.lld` on the PATH): the link
+# takes 7 s where the GNU linker takes 20 to 30. Only the last step differs, so nothing else is built again.
+[alias]
+viewer-lld = "rustc -p open-3d-viewer --bin open-3d-viewer -- -C link-arg=-fuse-ld=lld"
