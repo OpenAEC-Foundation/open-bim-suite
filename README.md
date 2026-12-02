@@ -279,7 +279,7 @@ Every pull request and every release starts the Linux build this way on GitHub A
 
 | Folder | What is in it |
 |--------|---------------|
-| [`src/`](src/) | The viewer: the window ([`shell.rs`](src/shell.rs)), the app state ([`app.rs`](src/app.rs)), the 3D view ([`viewport/`](src/viewport/)), measuring, sections, the exploded view, and the remote control for the MCP server |
+| [`src/`](src/) | The viewer: the window ([`shell/`](src/shell/)), the app state ([`app.rs`](src/app.rs)), the 3D view ([`viewport/`](src/view3d/viewport/)), measuring, sections, the exploded view, and the remote control for the MCP server |
 | [`src/loaders/`](src/loaders/) | One adapter per file format; [`src/export/`](src/export/) writes IFC 4, IFC 4x3 and IFCX |
 | [`src/bin/open-3d-viewer-mcp.rs`](src/bin/open-3d-viewer-mcp.rs) | The MCP server for AI agents |
 | [`vendor/openaec-ui/`](vendor/openaec-ui/), [`assets/b2/`](assets/b2/) | The shared OpenAEC window shell and icons, copied from [OpenAEC Blueprint](https://github.com/OpenAEC-Foundation/OpenAEC-Blueprint) 2026.44.1 |
