@@ -15,7 +15,7 @@ default-run = "open-3d-viewer"
 # The desktop app includes Revit, Vertex BD and BTL support; the web target uses byte-oriented readers.
 # Headless crates live under crates/; `cargo test` in the root still tests only the app.
 [workspace]
-members = ["crates/suite-domain", "crates/suite-app", "crates/suite-pointcloud", "crates/suite-fm", "crates/suite-site", "crates/suite-docs", "crates/suite-library", "crates/bim-structural", "crates/bim-core", "crates/bim-library", "crates/bim-validator-core", "crates/bim-bcf", "crates/bim-docs", "crates/bim-gis", "crates/bim-civil", "crates/dcm-read", "crates/xodr-read", "crates/urdf-read", "crates/vox-read"]
+members = ["crates/suite-domain", "crates/suite-app", "crates/suite-pointcloud", "crates/suite-fm", "crates/suite-site", "crates/suite-docs", "crates/suite-library", "crates/suite-validator", "crates/bim-structural", "crates/bim-core", "crates/bim-library", "crates/bim-validator-core", "crates/bim-bcf", "crates/bim-docs", "crates/bim-gis", "crates/bim-civil", "crates/dcm-read", "crates/xodr-read", "crates/urdf-read", "crates/vox-read"]
 
 [lib]
 name = "open_3d_viewer"
@@ -50,13 +50,13 @@ required-features = ["pointcloud"]
 # Code that serves one product moves behind its feature module by module.
 [features]
 default = ["viewer", "modeller", "validator", "pointcloud", "planner"]
-viewer = ["suite-domain/viewer", "suite-app/viewer", "suite-fm/viewer", "suite-site/viewer", "suite-docs/viewer", "suite-library/viewer"]
-modeller = ["suite-domain/modeller", "suite-app/modeller", "suite-fm/modeller", "suite-site/modeller", "suite-docs/modeller", "suite-library/modeller"]
-validator = ["suite-domain/validator", "suite-app/validator", "suite-fm/validator", "suite-site/validator", "suite-docs/validator", "suite-library/validator"]
+viewer = ["suite-domain/viewer", "suite-app/viewer", "suite-fm/viewer", "suite-site/viewer", "suite-docs/viewer", "suite-library/viewer", "suite-validator?/viewer"]
+modeller = ["suite-domain/modeller", "suite-app/modeller", "suite-fm/modeller", "suite-site/modeller", "suite-docs/modeller", "suite-library/modeller", "suite-validator?/modeller"]
+validator = ["suite-domain/validator", "suite-app/validator", "suite-fm/validator", "suite-site/validator", "suite-docs/validator", "suite-library/validator", "dep:suite-validator", "suite-validator?/validator"]
 # Its meshing comes from the library of Open Pointcloud Studio, on the desktop.
-pointcloud = ["dep:suite-pointcloud", "suite-domain/pointcloud", "suite-app/pointcloud", "suite-fm/pointcloud", "suite-site/pointcloud", "suite-docs/pointcloud", "suite-library/pointcloud"]
+pointcloud = ["dep:suite-pointcloud", "suite-domain/pointcloud", "suite-app/pointcloud", "suite-fm/pointcloud", "suite-site/pointcloud", "suite-docs/pointcloud", "suite-library/pointcloud", "suite-validator?/pointcloud"]
 # A trial: the web version of Open Planner Studio in a web frame inside the window, on Windows.
-planner = ["dep:wry", "suite-domain/planner", "suite-app/planner", "suite-fm/planner", "suite-site/planner", "suite-docs/planner", "suite-library/planner"]
+planner = ["dep:wry", "suite-domain/planner", "suite-app/planner", "suite-fm/planner", "suite-site/planner", "suite-docs/planner", "suite-library/planner", "suite-validator?/planner"]
 
 [dependencies]
 # Everything below the interface: scene, document, drawings, readers and writers
@@ -199,6 +199,8 @@ ifc-lite-geometry = "=25.0.1"
 easy-ext = "1.0.3"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The Validator product: rule sets, clash and room checks, issues (BCF), work packages and reports
+suite-validator = { path = "crates/suite-validator", default-features = false, optional = true }
 # The Pointcloud product: its jobs on an open cloud (meshes, exports, section drawings) and the scan project files
 suite-pointcloud = { path = "crates/suite-pointcloud", optional = true }
 # decodes the images of Revit title blocks

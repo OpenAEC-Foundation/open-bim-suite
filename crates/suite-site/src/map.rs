@@ -398,24 +398,6 @@ mod tests {
     }
 
     #[test]
-    fn a_map_made_is_a_map_layer_at_the_zero_of_the_project() {
-        let center = Rd::new(155_000.0, 463_000.0);
-        let (picture, bounds) = halves(center);
-        let frame = Frame::at(center);
-        let mut app = App::default();
-        app.gis.place = Some(Place { name: "Test".into(), kind: "adres".into(), rd: center });
-        let model = Arc::new(map_model(&picture, &frame, bounds, None, &words()));
-        let _ = app.update_map(Message::Done(Ok(Done { model: model.clone(), frame, pixel: 50.0 })));
-        assert_eq!(app.side_tab, SideTab::Gis);
-        assert!(app.is_map_layer(&model));
-        assert_eq!(app.gis.zero, Some(center));
-        assert_eq!(app.gis.map.note, Some(Note::Loaded(50.0)));
-        // a service that fails says so and adds nothing
-        let _ = app.update_map(Message::Done(Err("no network".into())));
-        assert_eq!(app.gis.map.note, Some(Note::Failed("no network".into())));
-    }
-
-    #[test]
     fn an_own_service_needs_its_address_and_layer() {
         let mut app = App::default();
         app.gis.place = Some(Place { name: "Test".into(), kind: "adres".into(), rd: Rd::new(155_000.0, 463_000.0) });

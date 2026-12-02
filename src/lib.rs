@@ -27,7 +27,7 @@ pub(crate) use platform::bench;
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::desktop;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-pub mod collab;
+pub use suite_validator::collab;
 pub use view3d::build_film;
 #[cfg(windows)]
 pub(crate) use platform::dpi_drag;

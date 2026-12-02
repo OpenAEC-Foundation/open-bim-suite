@@ -358,3 +358,137 @@ pub mod terrain {
         assert_eq!(app.gis.terrain.interval, 1.0);
     }
 }
+
+pub mod geo_hooked {
+    #![allow(unused_imports, dead_code)]
+    use suite_site::geo::*;
+    use crate::app::ext::*;
+    use crate::app::ext::*;
+    use crate::app::{App, Message as AppMessage};
+    use crate::model::{Layer, Model};
+    use crate::theme::Palette;
+    use bim_civil::ground::{Boring, Soil, Sounding};
+    use bim_gis::{Frame, Rd};
+    use glam::DVec3;
+    use iced::widget::text::Wrapping;
+    use iced::widget::{button, column, text};
+    use iced::{Element, Task};
+    use openaec_ui::Language;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use suite_site::geo::*;
+
+    use crate::app::SideTab;
+
+    use bim_civil::ground::Row;
+
+    fn words() -> Words {
+        Words { model: "Soundings".into(), columns: "Soundings".into(), graphs: "Cone resistance".into() }
+    }
+
+    /// A test of 2 m: soft to 1 m (1 MPa), then firm (20 MPa).
+    fn sounding(name: &str, place: Option<[f64; 2]>, ground: Option<f64>) -> Sounding {
+        let rows = (1..=8).map(|i| Row { depth: i as f64 * 0.25, cone: if i <= 4 { 1.0 } else { 20.0 }, friction: None, ratio: None }).collect();
+        Sounding { name: name.into(), place, ground, date: Some("2020-03-09".into()), rows }
+    }
+
+    fn extent(layer: &Layer) -> ([f32; 3], [f32; 3]) {
+        layer.positions.chunks_exact(3).fold(([f32::MAX; 3], [f32::MIN; 3]), |(low, high), p| (std::array::from_fn(|k| low[k].min(p[k])), std::array::from_fn(|k| high[k].max(p[k]))))
+    }
+
+    fn boring(name: &str, place: Option<[f64; 2]>, ground: Option<f64>, clay_from: f64) -> Boring {
+        use bim_civil::ground::Stratum;
+        Boring { name: name.into(), place, ground, date: None, layers: vec![Stratum { top: 0.0, bottom: clay_from, name: "zand".into() }, Stratum { top: clay_from, bottom: 5.0, name: "siltigeKlei".into() }] }
+    }
+
+    #[test]
+    fn soundings_read_become_a_model_and_set_the_zero_of_an_empty_project() {
+        let mut app = App::default();
+        let read = Read { soundings: vec![sounding("S01", Some([155_010.0, 463_020.0]), Some(4.0))], source: "GEF".into(), more: false, failed: vec!["x.gef: not a GEF file".into()] };
+        let _ = app.update_geo(Message::Done(Language::English, Some(Ok(read))));
+        assert_eq!(app.side_tab, SideTab::Geo);
+        assert_eq!(app.models.len().max(1), 1);
+        // no place was chosen: the zero of the project lies at the test, its ground at the zero level
+        assert_eq!(app.gis.zero, Some(Rd::new(155_010.0, 463_020.0)));
+        assert_eq!(app.gis.zero_level, Some(4.0));
+        assert_eq!(app.gis.geo.note, Some(Note::Loaded { count: 1, unplaced: 0, more: false, failed: vec!["x.gef: not a GEF file".into()] }));
+        // nothing found says so; files that are no soundings say why
+        let _ = app.update_geo(Message::Done(Language::English, Some(Ok(Read { soundings: Vec::new(), source: String::new(), more: false, failed: Vec::new() }))));
+        assert_eq!(app.gis.geo.note, Some(Note::Nothing));
+        let _ = app.update_geo(Message::Done(Language::English, Some(Ok(Read { soundings: Vec::new(), source: String::new(), more: false, failed: vec!["a".into(), "b".into()] }))));
+        assert_eq!(app.gis.geo.note, Some(Note::Failed("a; b".into())));
+    }
+
+    #[test]
+    fn borings_read_are_kept_and_modelled_on_request() {
+        let mut app = App::default();
+        let read = Bored { borings: vec![boring("W", Some([154_980.0, 463_000.0]), Some(2.0), 2.0), boring("E", Some([155_020.0, 463_000.0]), Some(2.5), 3.0)], source: "GEF".into(), more: false, failed: Vec::new() };
+        let _ = app.update_geo(Message::Bored(Language::English, Some(Ok(read))));
+        assert_eq!(app.gis.geo.borings.len(), 2);
+        assert_eq!(app.gis.geo.borings_note, Some(Note::Loaded { count: 2, unplaced: 0, more: false, failed: Vec::new() }));
+        // the zero of the project lies at the first boring, its ground at the zero level
+        assert_eq!((app.gis.zero, app.gis.zero_level), (Some(Rd::new(154_980.0, 463_000.0)), Some(2.0)));
+        let _ = app.update_geo(Message::Model(Language::English));
+        assert_eq!(app.gis.geo.modelled, Some(4));
+        assert_eq!(app.models.len(), 2);
+        assert!(app.models.iter().all(|entry| app.is_map_layer(&entry.model)));
+        assert_eq!(app.side_tab, SideTab::Geo);
+    }
+}
+
+pub mod map {
+    #![allow(unused_imports, dead_code)]
+    use suite_site::map::*;
+    use crate::app::ext::*;
+    use crate::app::ext::*;
+    use crate::app::{App, Message as AppMessage};
+    use crate::model::{Layer, Model};
+    use crate::theme::Palette;
+    use bim_civil::Tin;
+    use bim_gis::map::{Picture, Wms};
+    use bim_gis::pdok::Bounds;
+    use bim_gis::{Frame, Rd};
+    use glam::DVec3;
+    use iced::widget::text::Wrapping;
+    use iced::widget::{button, column, row, text, text_input};
+    use iced::{Center, Element, Task};
+    use openaec_ui::Language;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use suite_site::map::*;
+
+    use crate::app::SideTab;
+
+    use bim_gis::pdok::Place;
+
+    fn words() -> Words {
+        Words { model: "Map".into(), layer: "Background map".into(), source: "test".into() }
+    }
+
+    /// A picture of 200 m around a place: its west half red, its east half blue.
+    fn halves(center: Rd) -> (Picture, Bounds) {
+        let bounds = Bounds::around(center, 100.0);
+        let pixels = (0..4).flat_map(|_| [[255, 0, 0], [255, 0, 0], [0, 0, 255], [0, 0, 255]]).collect();
+        (Picture::new(bounds, 4, 4, pixels).unwrap(), bounds)
+    }
+
+    #[test]
+    fn a_map_made_is_a_map_layer_at_the_zero_of_the_project() {
+        let center = Rd::new(155_000.0, 463_000.0);
+        let (picture, bounds) = halves(center);
+        let frame = Frame::at(center);
+        let mut app = App::default();
+        app.gis.place = Some(Place { name: "Test".into(), kind: "adres".into(), rd: center });
+        let model = Arc::new(map_model(&picture, &frame, bounds, None, &words()));
+        let _ = app.update_map(Message::Done(Ok(Done { model: model.clone(), frame, pixel: 50.0 })));
+        assert_eq!(app.side_tab, SideTab::Gis);
+        assert!(app.is_map_layer(&model));
+        assert_eq!(app.gis.zero, Some(center));
+        assert_eq!(app.gis.map.note, Some(Note::Loaded(50.0)));
+        // a service that fails says so and adds nothing
+        let _ = app.update_map(Message::Done(Err("no network".into())));
+        assert_eq!(app.gis.map.note, Some(Note::Failed("no network".into())));
+    }
+}

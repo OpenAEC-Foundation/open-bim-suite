@@ -6,7 +6,6 @@
 #![allow(unused_imports)]
 
 use common::caps;
-mod validator;
 use drawings::export_drawing;
 pub use drawings::sheet_export;
 pub use common::fields;
@@ -18,17 +17,17 @@ use drawings::hatch;
 use common::ifc;
 use common::ifc_graph;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-use validator::inform;
+use suite_validator::inform;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-use validator::rule_views;
+use suite_validator::rule_views;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-use validator::classify;
+use suite_validator::classify;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-use validator::reports;
+use suite_validator::reports;
 use common::layers;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-pub use validator::collab;
-pub use validator::work_packages;
+pub use suite_validator::panel as collab;
+pub use kinds::validator::work_packages;
 pub use suite_app::app::{common, drawings, kinds, framing, hooks, message, project, selecting, state, tasks, widgets};
 pub use suite_app::app::*;
 pub use suite_fm as fm;
@@ -163,7 +162,7 @@ pub mod ext {
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         pub use crate::collab::rules::ClassificationExt;
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-        pub use crate::app::validator::collab::StateExt;
+        pub use suite_validator::panel::StateExt;
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         pub use crate::collab::rules::SelectorExt;
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -171,7 +170,7 @@ pub mod ext {
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         pub use crate::collab::rules::RuleSetExt;
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-        pub use crate::app::validator::{ClashWordsExt, ClassifyExt, CloudExt, InformExt, ReportsExt, RoomChecksExt, RuleViewsExt, ShapeChecksExt};
+        pub use suite_validator::{ClashWordsExt, ClassifyExt, CloudExt, InformExt, ReportsExt, RoomChecksExt, RuleViewsExt, ShapeChecksExt};
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         pub use crate::app::collab::{CommandsExt, PackagesExt, PackagesExt2, PackagesExt3, ReportJobsExt, RunExt, ValidatorUpdateExt, ValidatorViewExt, ViewpointsExt};
     }

@@ -1,0 +1,439 @@
+//! The BIM Validator's work on the open project: issues (BCF), information checks (IDS, the
+//! built-in model checks, the BIM basis ILS profile) and clash tests, kept together in a rule
+//! set. The panel lists what each found; a click goes to it in the model.
+//!
+//! An issue goes to its viewpoint: the camera, what is selected, what is hidden and where the
+//! model is cut. A new issue takes those from the view as it is, with a picture of it. BCF
+//! writes its coordinates in metres in the model's own place, so they pass through the model's
+//! origin on the way in and out.
+
+mod commands;
+pub use commands::CommandsExt;
+mod events;
+mod report_jobs;
+pub use report_jobs::ReportJobsExt;
+mod run;
+pub use run::RunExt;
+mod state;
+mod update;
+pub use update::ValidatorUpdateExt;
+mod view;
+pub use view::ValidatorViewExt;
+mod viewpoints;
+pub use viewpoints::ViewpointsExt;
+
+pub mod packages;
+pub use packages::{PackagesExt, PackagesExt2, PackagesExt3};
+
+
+pub use events::*;
+pub use run::*;
+pub use state::*;
+use view::*;
+
+use crate::ext::validator::*;
+use crate::app::{App, Message};
+use crate::collab::clash::{self, Kind, Solid};
+use crate::collab::rules::{ClashKind, ClashRule, RuleSet, Selector};
+use crate::model::Model;
+use crate::section::SectionPlane;
+use crate::selection::Pickable;
+use crate::units::UnitKey;
+use bim_bcf::issues::{ClippingPlane, Issues, Lens, Topic, ViewCamera, Viewpoint};
+use bim_validator_core::{IlsOptions, Severity, SpecificationResult, ValidationOptions, ValidationReport, ValidationStatus};
+use glam::{DVec3, Vec3};
+use iced::widget::{button, container, row, scrollable, text, Space};
+use iced::{Alignment, Element, Length, Task};
+use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D, Tone};
+use openaec_ui::design::a11y::{node as named, Node, Role};
+use openaec_ui::design::{site, Look};
+use openaec_ui::Language;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+
+/// The most clashes and findings a list shows; the reports hold all.
+const SHOWN: usize = 300;
+/// The most clashes a run keeps.
+const MOST_CLASHES: usize = 5000;
+
+pub use crate::app::kinds::validator::collab::State;
+
+#[easy_ext::ext(StateExt)]
+pub impl State {
+    /// Pictures are being taken, for a report or for issues made of clashes.
+    fn picturing(&self) -> bool {
+        self.report_job.is_some() || self.clash_shot_back.is_some()
+    }
+
+    /// The rule set in use.
+    fn rules(&self) -> Option<&RuleSet> {
+        self.rule_sets.get(self.rule_set)
+    }
+
+    fn rules_mut(&mut self) -> Option<&mut RuleSet> {
+        self.rule_sets.get_mut(self.rule_set)
+    }
+
+    /// Reads the pictures of the viewpoints that were not read yet, and forgets those of
+    /// viewpoints that are gone.
+    fn refresh_pictures(&mut self) {
+        let wanted = || self.issues.topics.iter().flat_map(|t| &t.viewpoints).filter_map(|v| v.snapshot.as_ref().map(|(_, bytes)| ((v.guid.clone(), bytes.len()), bytes)));
+        let count = wanted().count();
+        if count == self.pictures.len() && wanted().all(|(key, _)| self.pictures.contains_key(&key)) {
+            return;
+        }
+        let mut pictures = HashMap::with_capacity(count);
+        for (key, bytes) in wanted() {
+            let kept = self.pictures.get(&key).cloned();
+            let picture = kept.unwrap_or_else(|| {
+                let whole = iced::widget::image::Handle::from_bytes(bytes.clone());
+                // small for the list: a few thousand pixels instead of the whole screenshot
+                let small = image::load_from_memory(bytes).ok().map(|picture| {
+                    let small = picture.thumbnail(168, 126).to_rgba8();
+                    iced::widget::image::Handle::from_rgba(small.width(), small.height(), small.into_raw())
+                });
+                (small.unwrap_or_else(|| whole.clone()), whole)
+            });
+            pictures.insert(key, picture);
+        }
+        self.pictures = pictures;
+    }
+
+    /// Brings what the panel chooses from up to date: the rule sets the app comes with, their
+    /// names, the statuses and priorities in the language of the interface, the amounts of the
+    /// clash tests.
+    fn refresh(&mut self) {
+        let l = self.language;
+        self.refresh_pictures();
+        if self.rule_sets.is_empty() {
+            self.rule_sets = RuleSet::built_in(l == Language::Dutch);
+        }
+        if self.labelled != Some(l) {
+            self.statuses = STATUSES.iter().map(|&s| Label(s, status_label(s, l))).collect();
+            self.priorities = PRIORITIES.iter().map(|&s| Label(s, priority_label(s, l))).collect();
+            self.groupings = groupings(l);
+            self.labelled = Some(l);
+        }
+        let mut people: Vec<String> = std::iter::once(self.author.clone())
+            .chain(self.issues.topics.iter().flat_map(|t| [t.creation_author.clone(), t.assigned_to.clone(), t.modified_author.clone()].into_iter().chain(t.comments.iter().map(|c| c.author.clone()))))
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+        people.sort_by_key(|p| p.to_lowercase());
+        people.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        let team: Vec<Choice> = people.into_iter().enumerate().map(|(k, p)| Choice(k, p)).collect();
+        if team != self.team {
+            self.team = team;
+        }
+        let names: Vec<Choice> = self.rule_sets.iter().enumerate().map(|(k, r)| Choice(k, r.name.clone())).collect();
+        if names != self.rule_names {
+            self.rule_names = names;
+        }
+        let amounts: Vec<f32> = self.rules().map(|r| r.clashes.iter().map(|c| match c.kind { ClashKind::Hard => c.tolerance_mm, ClashKind::Clearance => c.clearance_mm, ClashKind::Sight => c.sight_m, ClashKind::Frame => c.frame_reach_mm }).collect()).unwrap_or_default();
+        // what is typed stays as typed while it says the same amount
+        let same = |typed: &String, amount: f32| typed.trim().replace(',', ".").parse::<f32>().ok() == Some(amount);
+        if amounts.len() != self.amounts.len() || !self.amounts.iter().zip(&amounts).all(|(t, a)| same(t, *a) || t.trim().is_empty() || t.ends_with(['.', ','])) {
+            self.amounts = amounts.iter().map(|a| a.to_string()).collect();
+        }
+        let shares: Vec<f32> = self.rules().map(|r| r.clashes.iter().map(|c| c.sight_blocked_pct).collect()).unwrap_or_default();
+        if shares.len() != self.sight_shares.len() || !self.sight_shares.iter().zip(&shares).all(|(t, v)| same(t, *v) || t.trim().is_empty() || t.ends_with(['.', ','])) {
+            self.sight_shares = shares.iter().map(|v| v.to_string()).collect();
+        }
+        if let Some(r) = self.rules().map(|r| r.rooms.clone()) {
+            let values = [r.room_height, r.door_width, r.door_height, r.escape_distance, r.threshold, r.ramp_run, r.turning_circle, r.door_space, r.compartment_area];
+            if self.room_amounts.len() != 9 || !self.room_amounts.iter().zip(values).all(|(t, v)| same(t, v) || t.trim().is_empty() || t.ends_with(['.', ','])) {
+                self.room_amounts = values.iter().map(|v| v.to_string()).collect();
+            }
+        }
+        if let Some(mm) = self.rules().map(|r| r.matrix_tolerance_mm) {
+            let typed = &self.matrix_amount;
+            if !(same(typed, mm) || (!typed.is_empty() && typed.ends_with(['.', ',']))) {
+                self.matrix_amount = mm.to_string();
+            }
+        }
+    }
+
+    /// A model changed: the clash tests run again when the rule set asks for it and there are
+    /// clashes of the models as they were.
+    fn model_changed_impl(&mut self) {
+        if !self.clashes.is_empty() && self.rules().is_some_and(|r| r.auto_rerun) {
+            self.rerun = true;
+        }
+    }
+
+    /// Whether the clash tests are to run again; asked once.
+    fn rerun_due(&mut self) -> bool {
+        std::mem::take(&mut self.rerun)
+    }
+
+    /// The model was only drawn again (its points recoloured): no new run.
+    fn same_model(&mut self) {
+        self.rerun = false;
+    }
+
+    /// How many issues are not closed.
+    fn open_issues(&self) -> usize {
+        self.issues.topics.iter().filter(|t| !closed(&t.status)).count()
+    }
+}
+
+fn closed(status: &str) -> bool {
+    matches!(status.to_ascii_lowercase().as_str(), "closed" | "resolved" | "done")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Layer;
+
+    /// Two boxes as elements 1 and 2 of one layer, the second sunk into the first.
+    pub fn two_blocks() -> Model {
+        let mut layer = Layer { name: "Walls".into(), color: [0.8; 3], positions: Vec::new(), normals: Vec::new(), colors: None, indices: Vec::new(), elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None };
+        for (id, lo, hi) in [(1u64, [0.0f32, 0.0, 0.0], [4.0f32, 0.2, 3.0]), (2, [1.0, -1.0, 1.0], [1.3, 1.0, 1.3])] {
+            let first = layer.indices.len() as u32;
+            let base = (layer.positions.len() / 3) as u32;
+            for i in 0..8 {
+                layer.positions.extend([if i & 1 == 0 { lo[0] } else { hi[0] }, if i & 2 == 0 { lo[1] } else { hi[1] }, if i & 4 == 0 { lo[2] } else { hi[2] }]);
+                layer.normals.extend([0.0, 0.0, 1.0]);
+            }
+            for quad in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+                layer.indices.extend([quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]].map(|i: u32| base + i));
+            }
+            layer.elements.push((id, first, 36));
+            let class = if id == 1 { "IfcWall" } else { "IfcPipeSegment" };
+            layer.props.push((id, format!("{{\"IfcType\":\"{class}\",\"Name\":\"E{id}\",\"GlobalId\":\"guid-{id}\"}}")));
+        }
+        Model::new(PathBuf::from("house.ifc"), "IFC", vec![layer])
+    }
+
+    #[test]
+    fn two_versions_tell_what_was_added_removed_and_changed() {
+        let old = two_blocks();
+        // the new version: the pipe renamed and moved, the wall as it was, and a third element
+        let mut new = two_blocks();
+        new.path = PathBuf::from("house-2.ifc");
+        let renamed = new.props[&2].replace("\"E2\"", "\"E2 moved\"");
+        new.props.insert(2, renamed);
+        for p in new.layers[0].positions.chunks_exact_mut(3).skip(8) {
+            p[0] += 0.5;
+        }
+        new.props.insert(3, "{\"IfcType\":\"IfcSlab\",\"Name\":\"E3\",\"GlobalId\":\"guid-3\"}".into());
+        new.props.insert(1, "{\"IfcType\":\"IfcWall\",\"Name\":\"E1\",\"GlobalId\":\"guid-1\",\"ExpressId\":\"99\"}".into());
+        let both = Model::combine(&[Arc::new(old), Arc::new(new)]);
+        let c = compare_models(&both, 0, 1);
+        assert_eq!((c.added.len(), c.removed.len(), c.counts), (1, 0, (2, 3)), "{c:?}");
+        assert_eq!(c.added[0].1, "E3 (IfcSlab)");
+        // the pipe changed in name and place; the wall's new express id is no change
+        assert_eq!(c.changed.len(), 1, "{c:?}");
+        assert!(c.changed[0].2.contains("geometry") && c.changed[0].2.contains("Name"), "{c:?}");
+    }
+
+    fn row(rule: &str, a: u64, b: u64, at: [f32; 3]) -> ClashRow {
+        ClashRow { rule: rule.into(), a, b, a_name: format!("E{a}"), b_name: format!("E{b}"), kind: Kind::Crossing, at, distance: 0.01, decision: Decision::Open, group: 0, copy: false, key: String::new(), assigned: String::new(), note: String::new(), fresh: false, reach: Reach::Partly, severity: Default::default() }
+    }
+
+    #[test]
+    fn a_bcf_from_another_party_is_taken_in_with_the_issues_here_and_one_is_sent_back() {
+        let dir = std::env::temp_dir().join(format!("o3v-bcf-exchange-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::default();
+        app.collab.author = "an".into();
+        // two issues of our own
+        let mut ours = Issues::new();
+        let mut duct = Topic::new("Duct through beam", "an");
+        duct.creation_date = "2026-11-01T09:00:00Z".into();
+        duct.modified_date = duct.creation_date.clone();
+        let mut door = Topic::new("Door too narrow", "an");
+        door.status = "Closed".into();
+        ours.topics = vec![duct.clone(), door];
+        std::fs::write(dir.join("ours.bcf"), ours.write().unwrap()).unwrap();
+        let _ = app.collab_handle(Event::Opened(File::Bcf, Some(dir.join("ours.bcf"))));
+        assert_eq!((app.collab.issues.topics.len(), app.collab.exchanges.len()), (2, 1));
+        // the installer answers the duct and sends an issue of its own
+        let mut reply = duct.clone();
+        reply.status = "Resolved".into();
+        reply.comment("Moved 150 mm down", "bo", None);
+        let mut theirs = Issues::new();
+        theirs.topics = vec![reply, Topic::new("Sprinkler under duct", "bo")];
+        std::fs::write(dir.join("from-installer.bcf"), theirs.write().unwrap()).unwrap();
+        let _ = app.collab_handle(Event::Opened(File::Bcf, Some(dir.join("from-installer.bcf"))));
+        assert_eq!(app.collab.issues.topics.len(), 3, "taken in with ours, not in their place");
+        let taken = &app.collab.exchanges[0];
+        assert_eq!((taken.incoming, taken.file.as_str(), taken.party.as_str(), taken.issues, taken.added, taken.updated), (true, "from-installer.bcf", "bo", 2, 1, 1));
+        assert_eq!(app.collab.issues.topics[0].status, "Resolved");
+        assert!(app.collab.issues_changed);
+        // and the open issues go back to them
+        app.collab.party = "Installer".into();
+        let _ = app.collab_handle(Event::SendTo(Some(dir.join("to-installer.bcf"))));
+        let sent = Issues::read(&std::fs::read(dir.join("to-installer.bcf")).unwrap()).unwrap();
+        assert_eq!(sent.topics.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Sprinkler under duct"], "the open ones only");
+        let out = &app.collab.exchanges[0];
+        assert_eq!((out.incoming, out.party.as_str(), out.issues), (false, "Installer", 1));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clashes_group_by_the_element_they_share_or_by_where_they_are() {
+        // a duct (9) through three beams, a pipe (7) through one of them, and another test
+        let found = vec![row("S×I", 1, 9, [0.0; 3]), row("S×I", 7, 2, [40.0, 0.0, 0.0]), row("other", 1, 9, [0.0; 3]), row("S×I", 2, 9, [1.0, 0.0, 0.0]), row("S×I", 3, 9, [2.0, 0.0, 0.0])];
+        let mut rows = found.clone();
+        group_clashes(&mut rows, Grouping::Element);
+        let seen: Vec<(&str, u64, u64, usize)> = rows.iter().map(|r| (r.rule.as_str(), r.a, r.b, r.group)).collect();
+        // the duct's three clashes together, then the pipe's (its beam clashes twice, the pipe once,
+        // but the duct took that beam's other clash), each test apart, in their order
+        assert_eq!(seen, [("S×I", 1, 9, 0), ("S×I", 2, 9, 0), ("S×I", 3, 9, 0), ("S×I", 7, 2, 1), ("other", 1, 9, 2)]);
+        let title = group_title(&rows[..3].iter().collect::<Vec<_>>());
+        assert_eq!(title, "E9");
+        // by place: the three near each other, the one far away apart
+        let mut rows = found.clone();
+        group_clashes(&mut rows, Grouping::Place);
+        assert_eq!(rows.iter().map(|r| r.group).collect::<Vec<_>>(), [0, 0, 0, 1, 2]);
+        // not grouped: each on its own, the tests still together
+        let mut rows = found;
+        group_clashes(&mut rows, Grouping::Off);
+        assert_eq!(rows.iter().map(|r| (r.a, r.group)).collect::<Vec<_>>(), [(1, 0), (7, 1), (2, 2), (3, 3), (1, 4)]);
+    }
+
+    #[test]
+    fn a_sign_behind_a_wall_is_out_of_sight() {
+        // a room of 8 × 6 m; a wall across it at x = 4; a sign at x = 7 on the far side wall
+        let mut layer = Layer { name: "L".into(), color: [0.8; 3], positions: Vec::new(), normals: Vec::new(), colors: None, indices: Vec::new(), elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None };
+        let boxes: [(u64, &str, &str, [f32; 3], [f32; 3]); 3] = [(1, "IfcSpace", "0.01", [0.0, 0.0, 0.0], [8.0, 6.0, 3.0]), (2, "IfcWall", "Wand", [4.0, 0.0, 0.0], [4.1, 6.0, 3.0]), (3, "IfcBuildingElementProxy", "Vluchtwegbord", [7.9, 2.8, 2.2], [7.95, 3.2, 2.4])];
+        for (id, class, name, lo, hi) in boxes {
+            let first = layer.indices.len() as u32;
+            let base = (layer.positions.len() / 3) as u32;
+            for i in 0..8 {
+                layer.positions.extend([if i & 1 == 0 { lo[0] } else { hi[0] }, if i & 2 == 0 { lo[1] } else { hi[1] }, if i & 4 == 0 { lo[2] } else { hi[2] }]);
+                layer.normals.extend([0.0, 0.0, 1.0]);
+            }
+            for q in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+                layer.indices.extend([q[0], q[1], q[2], q[0], q[2], q[3]].map(|i: u32| base + i));
+            }
+            layer.elements.push((id, first, layer.indices.len() as u32 - first));
+            layer.props.push((id, format!("{{\"IfcType\":\"{class}\",\"Name\":\"{name}\",\"GlobalId\":\"g{id}\"}}")));
+        }
+        let model = Model::new(PathBuf::from("room.ifc"), "IFC", vec![layer]);
+        let models = vec![("room.ifc".to_string(), 0..1)];
+        let rule = ClashRule { name: "signs".into(), kind: ClashKind::Sight, sight_names: "*exit*, *vlucht*".into(), sight_blocked_pct: 40.0, ..ClashRule::default() };
+        let found = run_clashes(&model, &models, std::slice::from_ref(&rule), &AtomicBool::new(false));
+        // from the half of the room before the wall the sign is not seen
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((found[0].a, found[0].b, found[0].kind), (3, 2, Kind::Hidden));
+        assert!((found[0].distance - 0.5).abs() < 0.01, "{}", found[0].distance);
+        // half may be without sight of it: then it passes; and without the wall too
+        let lenient = ClashRule { sight_blocked_pct: 60.0, ..rule.clone() };
+        assert!(run_clashes(&model, &models, &[lenient], &AtomicBool::new(false)).is_empty());
+    }
+
+    #[test]
+    fn a_frame_test_finds_the_steel_missing_around_windows_and_doors() {
+        // a sandwich wall along x with a window (posts and a lintel, no sill) and a door (nothing
+        // around it); a window in a brick wall is not tested
+        let mut layer = Layer { name: "L".into(), color: [0.8; 3], positions: Vec::new(), normals: Vec::new(), colors: None, indices: Vec::new(), elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None };
+        let boxes: [(u64, &str, &str, [f32; 3], [f32; 3]); 8] = [
+            (1, "IfcWall", "Sandwichpaneel 120", [0.0, 0.0, 0.0], [6.0, 0.135, 3.0]),
+            (2, "IfcWindow", "Raam", [1.0, 0.03, 1.0], [1.9, 0.1, 2.8]),
+            (3, "IfcColumn", "Stijl", [0.9, -0.12, 0.0], [0.96, 0.0, 3.0]),
+            (4, "IfcColumn", "Stijl", [1.94, -0.12, 0.0], [2.0, 0.0, 3.0]),
+            (5, "IfcBeam", "Latei", [0.9, -0.1, 2.8], [2.0, 0.0, 2.88]),
+            (6, "IfcDoor", "Deur", [3.0, 0.03, 0.0], [4.0, 0.1, 2.4]),
+            (7, "IfcWall", "Metselwerk", [0.0, 10.0, 0.0], [6.0, 10.2, 3.0]),
+            (8, "IfcWindow", "Raam", [1.0, 10.05, 1.0], [1.9, 10.15, 2.8]),
+        ];
+        for (id, class, name, lo, hi) in boxes {
+            let first = layer.indices.len() as u32;
+            let base = (layer.positions.len() / 3) as u32;
+            for i in 0..8 {
+                layer.positions.extend([if i & 1 == 0 { lo[0] } else { hi[0] }, if i & 2 == 0 { lo[1] } else { hi[1] }, if i & 4 == 0 { lo[2] } else { hi[2] }]);
+                layer.normals.extend([0.0, 0.0, 1.0]);
+            }
+            for q in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+                layer.indices.extend([q[0], q[1], q[2], q[0], q[2], q[3]].map(|i: u32| base + i));
+            }
+            layer.elements.push((id, first, layer.indices.len() as u32 - first));
+            layer.props.push((id, format!("{{\"IfcType\":\"{class}\",\"Name\":\"{name}\",\"GlobalId\":\"g{id}\"}}")));
+        }
+        let model = Model::new(PathBuf::from("frames.ifc"), "IFC", vec![layer]);
+        let models = vec![("frames.ifc".to_string(), 0..1)];
+        let rule = ClashRule {
+            name: "frames".into(),
+            kind: ClashKind::Frame,
+            a: Selector { classes: vec!["IfcWindow*".into(), "IfcDoor*".into()], ..Selector::default() },
+            b: Selector { classes: vec!["IfcBeam*".into(), "IfcColumn*".into()], ..Selector::default() },
+            frame_reach_mm: 250.0,
+            frame_walls: "*sandwich*".into(),
+            ..ClashRule::default()
+        };
+        let mut found = run_clashes(&model, &models, std::slice::from_ref(&rule), &AtomicBool::new(false));
+        found.sort_by_key(|c| c.a);
+        use crate::collab::frame::{BOTTOM, LEFT, RIGHT, TOP};
+        assert_eq!(found.iter().map(|c| (c.a, c.b, c.kind, c.distance as u8)).collect::<Vec<_>>(), [(2, 1, Kind::Unframed, BOTTOM), (6, 1, Kind::Unframed, LEFT | RIGHT | TOP)], "{found:?}");
+        // all walls: the window in brickwork lacks everything
+        let all = ClashRule { frame_walls: String::new(), ..rule };
+        assert_eq!(run_clashes(&model, &models, &[all], &AtomicBool::new(false)).len(), 3);
+    }
+
+    #[test]
+    fn own_rules_are_checked_by_the_ids_check() {
+        use crate::collab::rules::InfoRule;
+        // two walls: one rated 60, one without a rating
+        let ifc = [
+            "ISO-10303-21;",
+            "HEADER;",
+            "FILE_SCHEMA(('IFC4'));",
+            "ENDSEC;",
+            "DATA;",
+            "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,$);",
+            "#30=IFCWALL('0000000000000000000030',$,'Rated',$,$,$,$,$,.NOTDEFINED.);",
+            "#31=IFCWALL('0000000000000000000031',$,'Bare',$,$,$,$,$,.NOTDEFINED.);",
+            "#40=IFCPROPERTYSET('0000000000000000000040',$,'Pset_WallCommon',$,(#41));",
+            "#41=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('60'),$);",
+            "#42=IFCRELDEFINESBYPROPERTIES('0000000000000000000042',$,$,$,(#30),#40);",
+            "ENDSEC;",
+            "END-ISO-10303-21;",
+        ]
+        .join("\n");
+        let mut set = RuleSet { name: "Project".into(), model_checks: false, ..RuleSet::default() };
+        set.info_rules.push(InfoRule { class: "IfcWall".into(), set: "Pset_WallCommon".into(), property: "FireRating".into(), value: "6*".into(), ..InfoRule::default() });
+        let folder = std::env::temp_dir().join(format!("o3v-own-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("walls.ifc");
+        std::fs::write(&path, ifc).unwrap();
+        let report = check_file(&path, &set, &AtomicBool::new(false)).unwrap();
+        let spec = &report.specifications[0];
+        assert_eq!((spec.applicable_count, spec.passed_count, spec.failed_count), (2, 1, 1), "{spec:?}");
+        assert_eq!(spec.findings.iter().filter(|f| f.status == ValidationStatus::Failed).map(|f| f.express_id).collect::<Vec<_>>(), [31]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_field_reads_from_flat_properties() {
+        let props = r#"{"IfcType":"IfcWall","Name":"W \"1\"","GlobalId":"0LV8Pid0X3IA3jJLVDPidY"}"#;
+        assert_eq!((field(props, "GlobalId"), field(props, "IfcType"), field(props, "Name"), field(props, "Tag")), (Some("0LV8Pid0X3IA3jJLVDPidY"), Some("IfcWall"), Some(r#"W \"1\""#), None));
+    }
+
+    #[test]
+    fn a_rule_finds_the_pipe_through_the_wall_by_class() {
+        let model = two_blocks();
+        let models = vec![("house.ifc".to_string(), 0..1)];
+        let rule = |a: &[&str], b: &[&str]| ClashRule { name: "test".into(), a: Selector::classes(a), b: Selector::classes(b), ..ClashRule::default() };
+        let found = run_clashes(&model, &models, &[rule(&["IfcWall*"], &["IfcPipe*"])], &AtomicBool::new(false));
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].a, found[0].b, found[0].kind, found[0].a_name.as_str()), (1, 2, Kind::Crossing, "E1 (IfcWall)"));
+        // all against all: the pair once; walls against walls: nothing
+        assert_eq!(run_clashes(&model, &models, &[rule(&[], &[])], &AtomicBool::new(false)).len(), 1);
+        assert!(run_clashes(&model, &models, &[rule(&["IfcWall*"], &["IfcWall*"])], &AtomicBool::new(false)).is_empty());
+        // only between models: in one model the test is as it was; with the wall and the pipe in
+        // one of two models, they are left alone
+        let between = ClashRule { between_models: true, ..rule(&[], &[]) };
+        assert_eq!(run_clashes(&model, &models, std::slice::from_ref(&between), &AtomicBool::new(false)).len(), 1);
+        let two = vec![("house.ifc".to_string(), 0..model.layers.len()), ("pipes.ifc".to_string(), model.layers.len()..model.layers.len() + 1)];
+        assert!(run_clashes(&model, &two, &[between], &AtomicBool::new(false)).is_empty());
+        assert_eq!(run_clashes(&model, &two, &[rule(&[], &[])], &AtomicBool::new(false)).len(), 1);
+    }
+
+}

@@ -788,24 +788,6 @@ mod tests {
         assert_eq!(columns.elements.len(), 3);
     }
 
-    #[test]
-    fn soundings_read_become_a_model_and_set_the_zero_of_an_empty_project() {
-        let mut app = App::default();
-        let read = Read { soundings: vec![sounding("S01", Some([155_010.0, 463_020.0]), Some(4.0))], source: "GEF".into(), more: false, failed: vec!["x.gef: not a GEF file".into()] };
-        let _ = app.update_geo(Message::Done(Language::English, Some(Ok(read))));
-        assert_eq!(app.side_tab, SideTab::Geo);
-        assert_eq!(app.models.len().max(1), 1);
-        // no place was chosen: the zero of the project lies at the test, its ground at the zero level
-        assert_eq!(app.gis.zero, Some(Rd::new(155_010.0, 463_020.0)));
-        assert_eq!(app.gis.zero_level, Some(4.0));
-        assert_eq!(app.gis.geo.note, Some(Note::Loaded { count: 1, unplaced: 0, more: false, failed: vec!["x.gef: not a GEF file".into()] }));
-        // nothing found says so; files that are no soundings say why
-        let _ = app.update_geo(Message::Done(Language::English, Some(Ok(Read { soundings: Vec::new(), source: String::new(), more: false, failed: Vec::new() }))));
-        assert_eq!(app.gis.geo.note, Some(Note::Nothing));
-        let _ = app.update_geo(Message::Done(Language::English, Some(Ok(Read { soundings: Vec::new(), source: String::new(), more: false, failed: vec!["a".into(), "b".into()] }))));
-        assert_eq!(app.gis.geo.note, Some(Note::Failed("a; b".into())));
-    }
-
     fn boring(name: &str, place: Option<[f64; 2]>, ground: Option<f64>, clay_from: f64) -> Boring {
         use bim_civil::ground::Stratum;
         Boring { name: name.into(), place, ground, date: None, layers: vec![Stratum { top: 0.0, bottom: clay_from, name: "zand".into() }, Stratum { top: clay_from, bottom: 5.0, name: "siltigeKlei".into() }] }
@@ -844,22 +826,6 @@ mod tests {
         assert!((sand_bottom(true) + 2.0).abs() < 1e-5 && (sand_bottom(false) + 3.0).abs() < 1e-5);
         // no boring with a place: no model
         assert!(ground_model(&borings[2..], &Frame::at(center), 0.0, None, "Ground", "Ground").is_none());
-    }
-
-    #[test]
-    fn borings_read_are_kept_and_modelled_on_request() {
-        let mut app = App::default();
-        let read = Bored { borings: vec![boring("W", Some([154_980.0, 463_000.0]), Some(2.0), 2.0), boring("E", Some([155_020.0, 463_000.0]), Some(2.5), 3.0)], source: "GEF".into(), more: false, failed: Vec::new() };
-        let _ = app.update_geo(Message::Bored(Language::English, Some(Ok(read))));
-        assert_eq!(app.gis.geo.borings.len(), 2);
-        assert_eq!(app.gis.geo.borings_note, Some(Note::Loaded { count: 2, unplaced: 0, more: false, failed: Vec::new() }));
-        // the zero of the project lies at the first boring, its ground at the zero level
-        assert_eq!((app.gis.zero, app.gis.zero_level), (Some(Rd::new(154_980.0, 463_000.0)), Some(2.0)));
-        let _ = app.update_geo(Message::Model(Language::English));
-        assert_eq!(app.gis.geo.modelled, Some(4));
-        assert_eq!(app.models.len(), 2);
-        assert!(app.models.iter().all(|entry| app.is_map_layer(&entry.model)));
-        assert_eq!(app.side_tab, SideTab::Geo);
     }
 
     /// Asks the live register; left out by default.

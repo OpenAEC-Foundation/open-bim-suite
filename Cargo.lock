@@ -4493,6 +4493,7 @@ dependencies = [
  "suite-library",
  "suite-pointcloud",
  "suite-site",
+ "suite-validator",
  "svx-model",
  "svx-read",
  "tekla-read",
@@ -6554,6 +6555,24 @@ dependencies = [
  "image",
  "openaec-ui",
  "rfd",
+ "serde_json",
+ "suite-app",
+ "ureq",
+]
+
+[[package]]
+name = "suite-validator"
+version = "0.1.0"
+dependencies = [
+ "bim-bcf",
+ "bim-validator-core",
+ "easy-ext",
+ "glam 0.30.10",
+ "iced",
+ "image",
+ "openaec-ui",
+ "rfd",
+ "serde",
  "serde_json",
  "suite-app",
  "ureq",
