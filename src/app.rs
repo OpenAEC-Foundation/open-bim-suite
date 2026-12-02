@@ -63,7 +63,7 @@ pub use library::systems;
 pub use modeller::type_follow;
 use drawings::marks;
 use common::navigation;
-mod site;
+pub use suite_site as site;
 use site::gis;
 pub use kinds::site::geo::Message as GeoMessage;
 pub use kinds::site::gis::Message as GisMessage;

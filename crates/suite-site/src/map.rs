@@ -9,7 +9,7 @@
 //!
 //! A request tells the service which square is looked at; nothing of the model goes along.
 
-use crate::app::ext::site::*;
+use crate::ext::site::*;
 use crate::app::{App, Message as AppMessage};
 use crate::model::{Layer, Model};
 use crate::theme::Palette;
@@ -171,7 +171,7 @@ pub impl App {
             }
         };
         let place = self.gis.place.as_ref().map_or_else(String::new, |place| place.name.clone());
-        let model = crate::app::gis::file_name(&layer, &place).trim_end_matches(".geojson").trim().to_string();
+        let model = crate::gis::file_name(&layer, &place).trim_end_matches(".geojson").trim().to_string();
         Some(Asked { wms, words: Words { model, layer, source } })
     }
 
@@ -213,7 +213,7 @@ pub impl App {
     fn map_section(&self, p: Palette, l: Language) -> Element<'_, AppMessage> {
         let section = |title: &str| text(title.to_uppercase()).size(11).font(crate::app::FONT_BOLD).color(p.group_label);
         let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
-        let send = |message: Message| AppMessage::Gis(crate::app::gis::Message::Map(message));
+        let send = |message: Message| AppMessage::Gis(crate::gis::Message::Map(message));
         let state = &self.gis.map;
         let mut rows = column![section(l.text("Kaart", "Map"))].spacing(6);
         if cfg!(target_arch = "wasm32") {
@@ -227,7 +227,7 @@ pub impl App {
         rows = rows.push(sources);
         if state.source == Source::Own {
             let field = |hint: &'static str, value: &str, name: &'static str, to: fn(String) -> Message| {
-                openaec_ui::design::a11y::named(text_input(hint, value).on_input(move |typed| AppMessage::Gis(crate::app::gis::Message::Map(to(typed)))).size(12).padding([3, 6]), openaec_ui::design::a11y::Role::Label, name)
+                openaec_ui::design::a11y::named(text_input(hint, value).on_input(move |typed| AppMessage::Gis(crate::gis::Message::Map(to(typed)))).size(12).padding([3, 6]), openaec_ui::design::a11y::Role::Label, name)
             };
             rows = rows
                 .push(field(l.text("Adres van de WMS-dienst (https://…)", "Address of the WMS service (https://…)"), &state.url, l.text("Adres van de kaartdienst", "Address of the map service"), Message::Url))
@@ -270,7 +270,7 @@ fn decode(bytes: &[u8]) -> Result<image::RgbImage, String> {
 /// The picture of `bounds` from the service asked.
 #[cfg(not(target_arch = "wasm32"))]
 fn picture(asked: &Asked, bounds: Bounds) -> Result<Picture, String> {
-    let get = |url: &str| crate::app::gis::get_bytes(url).map_err(|why| why.replacen("PDOK: ", "", 1));
+    let get = |url: &str| crate::gis::get_bytes(url).map_err(|why| why.replacen("PDOK: ", "", 1));
     let side = bounds.max.x - bounds.min.x;
     match &asked.wms {
         Some(wms) => {
@@ -328,14 +328,14 @@ fn fetch_task(asked: Asked, bounds: Bounds, frame: Frame, terrain: Option<Arc<Ti
             });
             rx.await.unwrap_or_else(|_| Err("the map did not come back".into()))
         },
-        |result| AppMessage::Gis(crate::app::gis::Message::Map(Message::Done(result))),
+        |result| AppMessage::Gis(crate::gis::Message::Map(Message::Done(result))),
     )
 }
 
 /// The browser build does not fetch yet.
 #[cfg(target_arch = "wasm32")]
 fn fetch_task(_: Asked, _: Bounds, _: Frame, _: Option<Arc<Tin>>) -> Task<AppMessage> {
-    Task::done(AppMessage::Gis(crate::app::gis::Message::Map(Message::Done(Err("the browser build does not fetch a map yet".into())))))
+    Task::done(AppMessage::Gis(crate::gis::Message::Map(Message::Done(Err("the browser build does not fetch a map yet".into())))))
 }
 
 #[cfg(test)]

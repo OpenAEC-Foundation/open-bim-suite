@@ -1,0 +1,360 @@
+#![allow(unused_imports, dead_code)]
+//! Tests of the site crate that drive `update` or the views, so they run here.
+
+pub mod geo {
+    #![allow(unused_imports, dead_code)]
+    use suite_site::geo::*;
+    use crate::app::ext::*;
+    use crate::app::ext::*;
+    use crate::app::{App, Message as AppMessage};
+    use crate::model::{Layer, Model};
+    use crate::theme::Palette;
+    use bim_civil::ground::{Boring, Soil, Sounding};
+    use bim_gis::{Frame, Rd};
+    use glam::DVec3;
+    use iced::widget::text::Wrapping;
+    use iced::widget::{button, column, text};
+    use iced::{Element, Task};
+    use openaec_ui::Language;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use suite_site::geo::*;
+
+    use crate::app::SideTab;
+
+    use bim_civil::ground::Row;
+
+    use bim_gis::pdok::Place;
+
+    fn words() -> Words {
+        Words { model: "Soundings".into(), columns: "Soundings".into(), graphs: "Cone resistance".into() }
+    }
+
+    /// A test of 2 m: soft to 1 m (1 MPa), then firm (20 MPa).
+    fn sounding(name: &str, place: Option<[f64; 2]>, ground: Option<f64>) -> Sounding {
+        let rows = (1..=8).map(|i| Row { depth: i as f64 * 0.25, cone: if i <= 4 { 1.0 } else { 20.0 }, friction: None, ratio: None }).collect();
+        Sounding { name: name.into(), place, ground, date: Some("2020-03-09".into()), rows }
+    }
+
+    fn extent(layer: &Layer) -> ([f32; 3], [f32; 3]) {
+        layer.positions.chunks_exact(3).fold(([f32::MAX; 3], [f32::MIN; 3]), |(low, high), p| (std::array::from_fn(|k| low[k].min(p[k])), std::array::from_fn(|k| high[k].max(p[k]))))
+    }
+
+    fn boring(name: &str, place: Option<[f64; 2]>, ground: Option<f64>, clay_from: f64) -> Boring {
+        use bim_civil::ground::Stratum;
+        Boring { name: name.into(), place, ground, date: None, layers: vec![Stratum { top: 0.0, bottom: clay_from, name: "zand".into() }, Stratum { top: clay_from, bottom: 5.0, name: "siltigeKlei".into() }] }
+    }
+
+    #[test]
+    fn the_geotechnics_tab_offers_the_soundings() {
+        let mut app = App::default();
+        app.side_tab = SideTab::Geo;
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+        assert!(ui.find("Open GEF files").is_ok());
+        assert!(ui.find("Load soundings around the place").is_ok());
+        drop(ui);
+        app.gis.place = Some(Place { name: "Test".into(), kind: "adres".into(), rd: Rd::new(155_000.0, 463_000.0) });
+        assert!(app.gis_center().is_some());
+    }
+}
+
+pub mod gis {
+    #![allow(unused_imports, dead_code)]
+    use suite_site::gis::*;
+    use crate::app::ext::*;
+    use crate::app::ext::*;
+    use crate::app::{App, Message as AppMessage, ModelEntry};
+    use crate::model::Model;
+    use crate::theme::Palette;
+    use bim_gis::pdok::{self, Layer, Place};
+    use bim_gis::{Frame, Rd};
+    use glam::DVec3;
+    use iced::widget::text::Wrapping;
+    use iced::widget::{button, checkbox, column, row, text, text_input};
+    use iced::{Center, Element, Length, Task};
+    use openaec_ui::Language;
+    use std::sync::Arc;
+
+    /// The model of a layer's features, as the GeoJSON reader makes it.
+    fn model_of(name: String, layer: Layer, items: &[serde_json::Value], frame: &Frame, more: bool) -> Result<Fetched, String> {
+        model_on(name, layer, items, frame, more, None)
+    }
+
+    use suite_site::gis::*;
+
+    use crate::app::SideTab;
+
+    use serde_json::json;
+
+    fn place() -> Place {
+        Place { name: "Stadhuisplein 1, 3811LM Amersfoort".into(), kind: "adres".into(), rd: Rd::new(154_792.05, 463_172.16) }
+    }
+
+    /// A building of the register: a triangle with a corner at `corner`.
+    fn building(corner: [f64; 2]) -> serde_json::Value {
+        let [x, y] = corner;
+        json!({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[x, y],[x + 10.0, y],[x, y + 8.0],[x, y]]]},"properties":{"identificatie":"0307100000370278","bouwjaar":1974}})
+    }
+
+    /// A parcel of the cadastral map: a square with a corner at `corner`.
+    fn parcel(corner: [f64; 2]) -> serde_json::Value {
+        let [x, y] = corner;
+        json!({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[x, y],[x + 20.0, y],[x + 20.0, y + 20.0],[x, y + 20.0],[x, y]]]},
+            "properties":{"akr_kadastrale_gemeente_code_waarde":"AMF00","sectie":"E","perceelnummer":7948}})
+    }
+
+    /// The lowest corner of what the scene draws of the model at `index`.
+    fn low_corner(app: &App, index: usize) -> [f32; 3] {
+        let scene = app.model.as_ref().unwrap();
+        let entry = &app.models[index];
+        let mut low = [f32::INFINITY; 3];
+        for layer in &scene.layers[entry.layers.clone()] {
+            for p in layer.positions.chunks_exact(3) {
+                for k in 0..3 {
+                    low[k] = low[k].min(p[k]);
+                }
+            }
+        }
+        low
+    }
+
+    #[test]
+    fn typed_coordinates_choose_a_place_without_a_search() {
+        let mut app = App::default();
+        let _ = app.update(AppMessage::Gis(Message::Query("155000 463000".into())));
+        let _ = app.update(AppMessage::Gis(Message::Search));
+        assert_eq!(app.gis.place.as_ref().map(|p| p.rd), Some(Rd::new(155_000.0, 463_000.0)));
+        assert!(!app.gis.searching);
+        assert_eq!(app.gis_center(), Some(Rd::new(155_000.0, 463_000.0)));
+        // an address is searched: the tab waits for the places
+        let _ = app.update(AppMessage::Gis(Message::Query("Stadhuisplein 1 Amersfoort".into())));
+        let _ = app.update(AppMessage::Gis(Message::Search));
+        assert!(app.gis.searching);
+    }
+
+    #[test]
+    fn the_best_place_found_is_chosen_and_another_can_be_picked() {
+        let mut app = App::default();
+        let other = Place { name: "Stadhuisplein, Amersfoort".into(), kind: "weg".into(), rd: Rd::new(154_841.405, 463_136.52) };
+        let _ = app.update(AppMessage::Gis(Message::Found(Ok(vec![other.clone(), place()]))));
+        assert_eq!(app.gis.place, Some(other));
+        let _ = app.update(AppMessage::Gis(Message::Pick(1)));
+        assert_eq!(app.gis.place, Some(place()));
+        // a number typed: the address, not the street the search puts first
+        let street = Place { name: "Stadhuisplein, Amersfoort".into(), kind: "weg".into(), rd: Rd::new(154_841.405, 463_136.52) };
+        let found = [street.clone(), place()];
+        assert_eq!(best("Stadhuisplein 1 Amersfoort", &found), Some(&place()));
+        assert_eq!(best("Stadhuisplein Amersfoort", &found), Some(&street));
+        assert_eq!(best("Stadhuisplein 1", &[street.clone()]), Some(&street));
+        assert_eq!(best("3811LM", &[]), None);
+        // a search that fails says why and keeps the place
+        let _ = app.update(AppMessage::Gis(Message::Found(Err("PDOK: no connection".into()))));
+        assert_eq!((app.gis.place.clone(), app.gis.note.clone()), (Some(place()), Some(Note::Failed("PDOK: no connection".into()))));
+    }
+
+    #[test]
+    fn fetched_layers_become_models_around_the_place_at_the_zero_of_the_project() {
+        let mut app = App::default();
+        app.gis.place = Some(place());
+        let center = app.gis_center().unwrap();
+        let (frame, _) = app.gis_frame(center);
+        assert_eq!(frame, Frame::at(center));
+        // a parcel 30 m east and 40 m north of the place, a building 5 m west and 2 m south
+        let parcels = model_of("Percelen.geojson".into(), Layer::Parcels, &[parcel([center.x + 30.0, center.y + 40.0])], &frame, false).unwrap();
+        let buildings = model_of("Panden.geojson".into(), Layer::Buildings, &[building([center.x - 5.0, center.y - 2.0])], &frame, true).unwrap();
+        let empty = model_of("Leeg.geojson".into(), Layer::Buildings, &[], &frame, false).unwrap();
+        assert!(empty.model.is_none());
+        let _ = app.update(AppMessage::Gis(Message::Fetched(Ok((frame, vec![parcels, buildings])))));
+        assert_eq!(app.models.len(), 2);
+        assert_eq!(app.side_tab, SideTab::Gis);
+        // map layers have no zero point of their own to mark in the view
+        assert!(app.zero_points().is_empty());
+        assert_eq!(app.gis.note, Some(Note::Loaded(vec![(Layer::Parcels, 1), (Layer::Buildings, 1)], true)));
+        // each lies where the grid puts it, whatever its reader took off
+        let low = low_corner(&app, 0);
+        assert!((low[0] - 30.0).abs() < 0.2 && (low[1] - 40.0).abs() < 0.2, "{low:?}");
+        let low = low_corner(&app, 1);
+        assert!((low[0] + 5.0).abs() < 1e-3 && (low[1] + 2.0).abs() < 1e-3, "{low:?}");
+        // the register's words are the element's properties
+        let scene = app.model.as_ref().unwrap();
+        assert!(scene.props.values().any(|props| props.contains("0307100000370278") && props.contains("1974")), "{:?}", scene.props.values().next());
+        assert!(scene.props.values().any(|props| props.contains("AMF00 E 7948")));
+        // a second fetch, around another place, lands in the same frame
+        app.gis.place = Some(Place { name: "Elders".into(), kind: "adres".into(), rd: Rd::new(center.x + 400.0, center.y) });
+        let again = app.gis_center().unwrap();
+        let (frame_again, _) = app.gis_frame(again);
+        assert_eq!(frame_again, frame);
+        let more = model_of("Panden elders.geojson".into(), Layer::Buildings, &[building([again.x, again.y])], &frame_again, false).unwrap();
+        let _ = app.update(AppMessage::Gis(Message::Fetched(Ok((frame_again, vec![more])))));
+        let far = low_corner(&app, 2);
+        assert!((far[0] - 400.0).abs() < 1e-3 && far[1].abs() < 1e-3, "{far:?}");
+        assert!((low_corner(&app, 1)[0] + 5.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_georeferenced_model_takes_the_surroundings_at_their_true_place_turned_as_it_is() {
+        // a model whose zero lies at a grid point, its x axis pointing north, drawn 100 m off
+        // its own zero (the anchor its reader took off)
+        let layer = crate::model::Layer { name: "Walls".into(), positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0], indices: vec![0, 1, 2], elements: vec![(10, 0, 3)], ..Default::default() };
+        let mut model = Model::new(std::path::PathBuf::from("x.ifc"), "IFC", vec![layer]);
+        model.project.info.extend([
+            ("Georeference coordinate system".to_string(), "EPSG:28992".to_string()),
+            ("Georeference eastings, northings (m)".to_string(), "154800.000, 463200.000".to_string()),
+            ("Georeference rotation (degrees)".to_string(), "90".to_string()),
+        ]);
+        model.origins = vec![crate::model::Origin { anchor: Some(DVec3::new(100.0, 0.0, 0.0)), shift: DVec3::ZERO }];
+        let mut app = App::default();
+        app.set_model(Arc::new(model));
+        // no place is chosen: the model says where it lies
+        assert_eq!(app.gis_center(), Some(Rd::new(154_800.0, 463_200.0)));
+        let (frame, to_scene) = app.gis_frame(Rd::new(154_800.0, 463_200.0));
+        assert_eq!((frame, to_scene), (Frame { origin: Rd::new(154_800.0, 463_200.0), rotation: 90.0 }, DVec3::new(-100.0, 0.0, 0.0)));
+        // a building 10 m east of the model's zero: at y = -10 in the model, 100 m back in the scene
+        let fetched = model_of("Panden.geojson".into(), Layer::Buildings, &[building([154_810.0, 463_200.0])], &frame, false).unwrap();
+        let _ = app.update(AppMessage::Gis(Message::Fetched(Ok((frame, vec![fetched])))));
+        assert_eq!(app.models.len(), 2);
+        let low = low_corner(&app, 1);
+        // its corners: (0, -10), (0, -20) and (8, -10) in the model
+        assert!((low[0] + 100.0).abs() < 1e-3 && (low[1] + 20.0).abs() < 1e-3, "{low:?}");
+    }
+
+    #[test]
+    fn the_gis_tab_searches_and_offers_the_surroundings() {
+        let mut app = App::default();
+        let _ = app.update(AppMessage::SideTab(SideTab::Gis));
+        {
+            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+            assert!(ui.find("Search a place first, or open a model with a georeference.").is_ok());
+            assert!(ui.find("Parcels").is_ok() && ui.find("Buildings").is_ok() && ui.find("250 m").is_ok());
+            // nothing to fetch around yet
+            let _ = ui.click("Load surroundings");
+            assert!(ui.into_messages().next().is_none());
+        }
+        let _ = app.update(AppMessage::Gis(Message::Found(Ok(vec![place()]))));
+        let _ = app.update(AppMessage::Gis(Message::Layer(Layer::Parcels, false)));
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+        let shown = coordinates(place().rd);
+        assert!(shown.starts_with("RD 154792.05, 463172.16 · 52.1567") && ui.find(shown.as_str()).is_ok(), "{shown}");
+        ui.click("500 m").expect("the radius");
+        ui.click("Load surroundings").expect("the place is chosen");
+        let messages: Vec<AppMessage> = ui.into_messages().collect();
+        assert!(matches!(messages[..], [AppMessage::Gis(Message::Radius(500)), AppMessage::Gis(Message::Fetch(_))]), "{messages:?}");
+    }
+}
+
+pub mod terrain {
+    #![allow(unused_imports, dead_code)]
+    use suite_site::terrain::*;
+    use crate::app::ext::*;
+    use crate::app::ext::*;
+    use crate::app::{App, Message as AppMessage};
+    use crate::model::{Layer, Model};
+    use crate::theme::Palette;
+    use bim_civil::tin::{self, Input, Tin};
+    use bim_gis::{Frame, Rd};
+    use glam::DVec3;
+    use iced::widget::text::Wrapping;
+    use iced::widget::{button, column, row, text};
+    use iced::{Center, Element, Task};
+    use openaec_ui::Language;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use suite_site::terrain::*;
+
+    use crate::app::SideTab;
+
+    use bim_gis::heights::Grid;
+
+    use bim_gis::pdok::Place;
+
+    fn words() -> Words {
+        Words { model: "Terrain".into(), ground: "Terrain".into(), contours: "Contours".into() }
+    }
+
+    /// A grid of 11 by 11 heights every 10 m around a place: one metre up every ten to the east,
+    /// from 2 m above NAP at the west edge, and a gap (a building) in the middle.
+    fn grid(center: Rd) -> Grid {
+        let mut heights: Vec<f32> = (0..11).flat_map(|_| (0..11).map(|c| 2.0 + c as f32)).collect();
+        heights[5 * 11 + 5] = f32::NAN;
+        Grid { west: center.x - 55.0, north: center.y + 55.0, cell: [10.0, 10.0], cols: 11, rows: 11, heights }
+    }
+
+    /// The lowest and highest place of what the scene draws of the model at `index`.
+    fn extent(app: &App, index: usize) -> ([f32; 3], [f32; 3]) {
+        let scene = app.model.as_ref().unwrap();
+        let mut ends = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for layer in &scene.layers[app.models[index].layers.clone()] {
+            for p in layer.positions.chunks_exact(3) {
+                for k in 0..3 {
+                    ends.0[k] = ends.0[k].min(p[k]);
+                    ends.1[k] = ends.1[k].max(p[k]);
+                }
+            }
+        }
+        ends
+    }
+
+    #[test]
+    fn a_grid_of_heights_becomes_ground_with_contours_around_the_zero_of_the_project() {
+        let center = Rd::new(154_800.0, 463_200.0);
+        let done = of_grid(&grid(center), &Frame::at(center), None, 1.0, &words()).unwrap();
+        // the ground at the place is the zero level: 7 m above NAP there (the gap is filled)
+        assert!((done.level - 7.0).abs() < 1e-6 || (done.level - 6.0).abs() < 1e-6, "{}", done.level);
+        assert_eq!((done.facts.points, done.facts.triangles), (121, 200));
+        assert_eq!((done.facts.low, done.facts.high), (2.0, 12.0));
+        // every whole metre of the source between its ends: 2 up to 11
+        assert_eq!(done.facts.contours, 10);
+        let mut app = App::default();
+        app.gis.place = Some(Place { name: "Hier".into(), kind: "adres".into(), rd: center });
+        let _ = app.update(AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Done(Some(Ok(done.clone()))))));
+        assert_eq!((app.models.len(), app.side_tab), (1, SideTab::Gis));
+        assert_eq!(app.gis.terrain.note, Some(Note::Loaded(done.facts)));
+        // 100 by 100 m around the place, from 5 m below to 5 m above the zero level (and the contours a little over it)
+        let (low, high) = extent(&app, 0);
+        assert!((low[0] + 50.0).abs() < 1e-3 && (high[0] - 50.0).abs() < 1e-3 && (low[1] + 50.0).abs() < 1e-3, "{low:?} {high:?}");
+        assert!((f64::from(low[2]) - (2.0 - done.level)).abs() < 1e-3 && (f64::from(high[2]) - (12.0 - done.level)).abs() < 0.05, "{low:?} {high:?}");
+        // the properties say the heights of the source; a contour says its own
+        let scene = app.model.as_ref().unwrap();
+        assert!(scene.props.values().any(|props| props.contains("\"Lowest (m)\":2.0") && props.contains("\"Highest (m)\":12.0")), "{:?}", scene.props.values().next());
+        assert!(scene.props.values().any(|props| props.contains("\"Height (m)\":5.0")));
+        // the surface is kept: measured against a level of the source, 7 m above NAP
+        let _ = app.update(AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Level("7,0".into()))));
+        let _ = app.update(AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Measure)));
+        let (level, volume) = app.gis.terrain.measured.expect("measured");
+        // 100 by 100 m rising from 2 to 12 m: a wedge of 12 500 m³ each way about the middle
+        assert!(level == 7.0 && (volume.above - 12_500.0).abs() < 1.0 && (volume.below - 12_500.0).abs() < 1.0, "{volume:?}");
+        assert!(app.kept_terrain().is_some_and(|kept| kept.mapped && kept.tin.height(20.0, 0.0).is_some_and(|z| (z - 2.0).abs() < 1e-6)));
+        // words that are no number measure nothing
+        let _ = app.update(AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Level("hoog".into()))));
+        let _ = app.update(AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Measure)));
+        assert!(app.gis.terrain.measured.is_none());
+        // it is a map layer: no zero point of its own, and the next fetch keeps this zero and level
+        assert!(app.zero_points().is_empty());
+        assert_eq!(app.gis_level(), Some(done.level));
+        assert_eq!(app.gis_frame(Rd::new(center.x + 300.0, center.y)).0, Frame::at(center));
+    }
+
+    #[test]
+    fn the_gis_tab_offers_the_terrain() {
+        let mut app = App::default();
+        let _ = app.update(AppMessage::SideTab(SideTab::Gis));
+        {
+            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+            assert!(ui.find("Load terrain").is_ok() && ui.find("Surface from a points file…").is_ok());
+            // no place yet: nothing to fetch around
+            let _ = ui.click("Load terrain");
+            assert!(ui.into_messages().next().is_none());
+        }
+        app.gis.place = Some(Place { name: "Hier".into(), kind: "adres".into(), rd: Rd::new(154_800.0, 463_200.0) });
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+        ui.click("1 m").expect("the interval");
+        ui.click("Load terrain").expect("the place is chosen");
+        let messages: Vec<AppMessage> = ui.into_messages().collect();
+        use crate::app::gis::Message as Gis;
+        assert!(matches!(messages[..], [AppMessage::Gis(Gis::Terrain(Message::Interval(i))), AppMessage::Gis(Gis::Terrain(Message::Fetch(_)))] if i == 1.0), "{messages:?}");
+        let _ = app.update(AppMessage::Gis(Gis::Terrain(Message::Interval(1.0))));
+        assert_eq!(app.gis.terrain.interval, 1.0);
+    }
+}

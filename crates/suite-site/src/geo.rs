@@ -13,7 +13,7 @@
 //!
 //! A request tells the register which place is looked at; nothing of the model goes along.
 
-use crate::app::ext::site::*;
+use crate::ext::site::*;
 use crate::app::{App, Message as AppMessage};
 use crate::model::{Layer, Model};
 use crate::theme::Palette;
@@ -418,7 +418,7 @@ pub impl App {
     /// The name of a model of what was investigated: what it is and the place.
     fn ground_name(&self, what: &str) -> String {
         let place = self.gis.place.as_ref().map_or_else(String::new, |place| place.name.clone());
-        crate::app::gis::file_name(what, &place).trim_end_matches(".geojson").trim().to_string()
+        crate::gis::file_name(what, &place).trim_end_matches(".geojson").trim().to_string()
     }
 
     /// Adds the tests to the project as one model, each where the grid puts it.
@@ -474,7 +474,7 @@ pub impl App {
         let section = |title: &str| text(title.to_uppercase()).size(11).font(crate::app::FONT_BOLD).color(p.group_label);
         let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
         let plain = |words: String| text(words).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph);
-        let send = |message: Message| AppMessage::Gis(crate::app::gis::Message::Geo(message));
+        let send = |message: Message| AppMessage::Gis(crate::gis::Message::Geo(message));
         let state = &self.gis.geo;
         let mut rows = column![section(l.text("Sonderingen", "Soundings"))].spacing(6);
         if cfg!(target_arch = "wasm32") {
@@ -609,7 +609,7 @@ fn fetch_task(center: Rd, radius: f64, l: Language) -> Task<AppMessage> {
             });
             rx.await.unwrap_or_else(|_| Err("the soundings did not come back".into()))
         },
-        move |result| AppMessage::Gis(crate::app::gis::Message::Geo(Message::Done(l, Some(result)))),
+        move |result| AppMessage::Gis(crate::gis::Message::Geo(Message::Done(l, Some(result)))),
     )
 }
 
@@ -630,7 +630,7 @@ fn pick_task(l: Language) -> Task<AppMessage> {
             }
             Some(Ok(Read { soundings, source: "GEF".into(), more: false, failed }))
         },
-        move |result| AppMessage::Gis(crate::app::gis::Message::Geo(Message::Done(l, result))),
+        move |result| AppMessage::Gis(crate::gis::Message::Geo(Message::Done(l, result))),
     )
 }
 
@@ -674,7 +674,7 @@ fn borings_task(center: Rd, radius: f64, l: Language) -> Task<AppMessage> {
             });
             rx.await.unwrap_or_else(|_| Err("the borings did not come back".into()))
         },
-        move |result| AppMessage::Gis(crate::app::gis::Message::Geo(Message::Bored(l, Some(result)))),
+        move |result| AppMessage::Gis(crate::gis::Message::Geo(Message::Bored(l, Some(result)))),
     )
 }
 
@@ -694,29 +694,29 @@ fn pick_borings_task(l: Language) -> Task<AppMessage> {
             }
             Some(Ok(Bored { borings, source: "GEF".into(), more: false, failed }))
         },
-        move |result| AppMessage::Gis(crate::app::gis::Message::Geo(Message::Bored(l, result))),
+        move |result| AppMessage::Gis(crate::gis::Message::Geo(Message::Bored(l, result))),
     )
 }
 
 #[cfg(target_arch = "wasm32")]
 fn borings_task(_: Rd, _: f64, l: Language) -> Task<AppMessage> {
-    Task::done(AppMessage::Gis(crate::app::gis::Message::Geo(Message::Bored(l, None))))
+    Task::done(AppMessage::Gis(crate::gis::Message::Geo(Message::Bored(l, None))))
 }
 
 #[cfg(target_arch = "wasm32")]
 fn pick_borings_task(l: Language) -> Task<AppMessage> {
-    Task::done(AppMessage::Gis(crate::app::gis::Message::Geo(Message::Bored(l, None))))
+    Task::done(AppMessage::Gis(crate::gis::Message::Geo(Message::Bored(l, None))))
 }
 
 /// The browser build does not fetch or pick yet.
 #[cfg(target_arch = "wasm32")]
 fn fetch_task(_: Rd, _: f64, l: Language) -> Task<AppMessage> {
-    Task::done(AppMessage::Gis(crate::app::gis::Message::Geo(Message::Done(l, None))))
+    Task::done(AppMessage::Gis(crate::gis::Message::Geo(Message::Done(l, None))))
 }
 
 #[cfg(target_arch = "wasm32")]
 fn pick_task(l: Language) -> Task<AppMessage> {
-    Task::done(AppMessage::Gis(crate::app::gis::Message::Geo(Message::Done(l, None))))
+    Task::done(AppMessage::Gis(crate::gis::Message::Geo(Message::Done(l, None))))
 }
 
 #[cfg(test)]
@@ -724,7 +724,6 @@ mod tests {
     use super::*;
     use crate::app::SideTab;
     use bim_civil::ground::Row;
-    use bim_gis::pdok::Place;
 
     fn words() -> Words {
         Words { model: "Soundings".into(), columns: "Soundings".into(), graphs: "Cone resistance".into() }
@@ -861,18 +860,6 @@ mod tests {
         assert_eq!(app.models.len(), 2);
         assert!(app.models.iter().all(|entry| app.is_map_layer(&entry.model)));
         assert_eq!(app.side_tab, SideTab::Geo);
-    }
-
-    #[test]
-    fn the_geotechnics_tab_offers_the_soundings() {
-        let mut app = App::default();
-        app.side_tab = SideTab::Geo;
-        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
-        assert!(ui.find("Open GEF files").is_ok());
-        assert!(ui.find("Load soundings around the place").is_ok());
-        drop(ui);
-        app.gis.place = Some(Place { name: "Test".into(), kind: "adres".into(), rd: Rd::new(155_000.0, 463_000.0) });
-        assert!(app.gis_center().is_some());
     }
 
     /// Asks the live register; left out by default.

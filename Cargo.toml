@@ -15,7 +15,7 @@ default-run = "open-3d-viewer"
 # The desktop app includes Revit, Vertex BD and BTL support; the web target uses byte-oriented readers.
 # Headless crates live under crates/; `cargo test` in the root still tests only the app.
 [workspace]
-members = ["crates/suite-domain", "crates/suite-app", "crates/suite-pointcloud", "crates/suite-fm", "crates/bim-structural", "crates/bim-core", "crates/bim-library", "crates/bim-validator-core", "crates/bim-bcf", "crates/bim-docs", "crates/bim-gis", "crates/bim-civil", "crates/dcm-read", "crates/xodr-read", "crates/urdf-read", "crates/vox-read"]
+members = ["crates/suite-domain", "crates/suite-app", "crates/suite-pointcloud", "crates/suite-fm", "crates/suite-site", "crates/bim-structural", "crates/bim-core", "crates/bim-library", "crates/bim-validator-core", "crates/bim-bcf", "crates/bim-docs", "crates/bim-gis", "crates/bim-civil", "crates/dcm-read", "crates/xodr-read", "crates/urdf-read", "crates/vox-read"]
 
 [lib]
 name = "open_3d_viewer"
@@ -50,13 +50,13 @@ required-features = ["pointcloud"]
 # Code that serves one product moves behind its feature module by module.
 [features]
 default = ["viewer", "modeller", "validator", "pointcloud", "planner"]
-viewer = ["suite-domain/viewer", "suite-app/viewer", "suite-fm/viewer"]
-modeller = ["suite-domain/modeller", "suite-app/modeller", "suite-fm/modeller"]
-validator = ["suite-domain/validator", "suite-app/validator", "suite-fm/validator"]
+viewer = ["suite-domain/viewer", "suite-app/viewer", "suite-fm/viewer", "suite-site/viewer"]
+modeller = ["suite-domain/modeller", "suite-app/modeller", "suite-fm/modeller", "suite-site/modeller"]
+validator = ["suite-domain/validator", "suite-app/validator", "suite-fm/validator", "suite-site/validator"]
 # Its meshing comes from the library of Open Pointcloud Studio, on the desktop.
-pointcloud = ["dep:suite-pointcloud", "suite-domain/pointcloud", "suite-app/pointcloud", "suite-fm/pointcloud"]
+pointcloud = ["dep:suite-pointcloud", "suite-domain/pointcloud", "suite-app/pointcloud", "suite-fm/pointcloud", "suite-site/pointcloud"]
 # A trial: the web version of Open Planner Studio in a web frame inside the window, on Windows.
-planner = ["dep:wry", "suite-domain/planner", "suite-app/planner", "suite-fm/planner"]
+planner = ["dep:wry", "suite-domain/planner", "suite-app/planner", "suite-fm/planner", "suite-site/planner"]
 
 [dependencies]
 # Everything below the interface: scene, document, drawings, readers and writers
@@ -65,6 +65,8 @@ suite-domain = { path = "crates/suite-domain", default-features = false }
 suite-app = { path = "crates/suite-app", default-features = false }
 # Facility management: assets, sensors, readings and their colours over the model
 suite-fm = { path = "crates/suite-fm", default-features = false }
+# Site and GIS: maps, geo data, terrain and the surroundings of a project
+suite-site = { path = "crates/suite-site", default-features = false }
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # GUI: iced (MIT) with the wgpu renderer (MIT OR Apache-2.0); `advanced` gives the custom shader widget.

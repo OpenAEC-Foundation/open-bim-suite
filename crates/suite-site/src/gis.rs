@@ -13,7 +13,7 @@
 //! A request tells the service which place is looked at; nothing of the model goes along. The
 //! browser build does not ask yet.
 
-use crate::app::ext::site::*;
+use crate::ext::site::*;
 use crate::app::{App, Message as AppMessage, ModelEntry};
 use crate::model::Model;
 use crate::theme::Palette;
@@ -55,7 +55,7 @@ fn georeference(model: &Model) -> Option<Frame> {
 
 /// The place a search is taken to mean: the first found, but the first address where a number
 /// was typed and the search puts the street before it.
-fn best<'a>(query: &str, places: &'a [Place]) -> Option<&'a Place> {
+pub fn best<'a>(query: &str, places: &'a [Place]) -> Option<&'a Place> {
     let first = places.first()?;
     let numbered = first.kind == "weg" && query.chars().any(|c| c.is_ascii_digit());
     places.iter().find(|place| numbered && place.kind == "adres").or(Some(first))
@@ -70,7 +70,7 @@ fn word(layer: Layer, l: Language) -> &'static str {
 }
 
 /// A grid point as shown: `RD 154792.05, 463172.16 · 52.156720, 5.384165`.
-fn coordinates(rd: Rd) -> String {
+pub fn coordinates(rd: Rd) -> String {
     let place = rd.to_wgs84();
     format!("RD {:.2}, {:.2} · {:.6}, {:.6}", rd.x, rd.y, place.lat, place.lon)
 }
@@ -350,20 +350,14 @@ pub impl App {
 }
 
 /// The name of a fetched model: the layer and the place, as a file a GeoJSON reader takes.
-pub(in crate::app) fn file_name(layer: &str, place: &str) -> String {
+pub fn file_name(layer: &str, place: &str) -> String {
     let place: String = place.chars().map(|c| if c.is_alphanumeric() || " ,.-".contains(c) { c } else { ' ' }).collect();
     format!("{layer} {}.geojson", place.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-/// The model of a layer's features, as the GeoJSON reader makes it.
-#[cfg(test)]
-fn model_of(name: String, layer: Layer, items: &[serde_json::Value], frame: &Frame, more: bool) -> Result<Fetched, String> {
-    model_on(name, layer, items, frame, more, None)
-}
-
 /// As [`model_of`], with the features laid on the terrain where it is given.
 #[cfg(not(target_arch = "wasm32"))]
-fn model_on(name: String, layer: Layer, items: &[serde_json::Value], frame: &Frame, more: bool, terrain: Option<&bim_civil::Tin>) -> Result<Fetched, String> {
+pub fn model_on(name: String, layer: Layer, items: &[serde_json::Value], frame: &Frame, more: bool, terrain: Option<&bim_civil::Tin>) -> Result<Fetched, String> {
     let ground = terrain.map(|tin| move |x: f64, y: f64| tin.height(x, y));
     let collection = pdok::collection_on(layer, items, frame, ground.as_ref().map(|g| g as pdok::Ground));
     let (Some(first), true) = (collection.first, collection.count > 0) else {
@@ -376,7 +370,7 @@ fn model_on(name: String, layer: Layer, items: &[serde_json::Value], frame: &Fra
 
 /// What a service answers at an address, as bytes.
 #[cfg(not(target_arch = "wasm32"))]
-pub(in crate::app) fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
+pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).user_agent(concat!("OpenBIMSuite/", env!("CARGO_PKG_VERSION"))).build();
     let response = agent.get(url).call().map_err(|e| format!("PDOK: {e}"))?;
@@ -454,12 +448,7 @@ fn fetch_task(_: Vec<(Layer, String)>, _: pdok::Bounds, _: Frame, _: Option<Arc<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::SideTab;
     use serde_json::json;
-
-    fn place() -> Place {
-        Place { name: "Stadhuisplein 1, 3811LM Amersfoort".into(), kind: "adres".into(), rd: Rd::new(154_792.05, 463_172.16) }
-    }
 
     /// A building of the register: a triangle with a corner at `corner`.
     fn building(corner: [f64; 2]) -> serde_json::Value {
@@ -472,144 +461,6 @@ mod tests {
         let [x, y] = corner;
         json!({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[x, y],[x + 20.0, y],[x + 20.0, y + 20.0],[x, y + 20.0],[x, y]]]},
             "properties":{"akr_kadastrale_gemeente_code_waarde":"AMF00","sectie":"E","perceelnummer":7948}})
-    }
-
-    /// The lowest corner of what the scene draws of the model at `index`.
-    fn low_corner(app: &App, index: usize) -> [f32; 3] {
-        let scene = app.model.as_ref().unwrap();
-        let entry = &app.models[index];
-        let mut low = [f32::INFINITY; 3];
-        for layer in &scene.layers[entry.layers.clone()] {
-            for p in layer.positions.chunks_exact(3) {
-                for k in 0..3 {
-                    low[k] = low[k].min(p[k]);
-                }
-            }
-        }
-        low
-    }
-
-    #[test]
-    fn typed_coordinates_choose_a_place_without_a_search() {
-        let mut app = App::default();
-        let _ = app.update(AppMessage::Gis(Message::Query("155000 463000".into())));
-        let _ = app.update(AppMessage::Gis(Message::Search));
-        assert_eq!(app.gis.place.as_ref().map(|p| p.rd), Some(Rd::new(155_000.0, 463_000.0)));
-        assert!(!app.gis.searching);
-        assert_eq!(app.gis_center(), Some(Rd::new(155_000.0, 463_000.0)));
-        // an address is searched: the tab waits for the places
-        let _ = app.update(AppMessage::Gis(Message::Query("Stadhuisplein 1 Amersfoort".into())));
-        let _ = app.update(AppMessage::Gis(Message::Search));
-        assert!(app.gis.searching);
-    }
-
-    #[test]
-    fn the_best_place_found_is_chosen_and_another_can_be_picked() {
-        let mut app = App::default();
-        let other = Place { name: "Stadhuisplein, Amersfoort".into(), kind: "weg".into(), rd: Rd::new(154_841.405, 463_136.52) };
-        let _ = app.update(AppMessage::Gis(Message::Found(Ok(vec![other.clone(), place()]))));
-        assert_eq!(app.gis.place, Some(other));
-        let _ = app.update(AppMessage::Gis(Message::Pick(1)));
-        assert_eq!(app.gis.place, Some(place()));
-        // a number typed: the address, not the street the search puts first
-        let street = Place { name: "Stadhuisplein, Amersfoort".into(), kind: "weg".into(), rd: Rd::new(154_841.405, 463_136.52) };
-        let found = [street.clone(), place()];
-        assert_eq!(best("Stadhuisplein 1 Amersfoort", &found), Some(&place()));
-        assert_eq!(best("Stadhuisplein Amersfoort", &found), Some(&street));
-        assert_eq!(best("Stadhuisplein 1", &[street.clone()]), Some(&street));
-        assert_eq!(best("3811LM", &[]), None);
-        // a search that fails says why and keeps the place
-        let _ = app.update(AppMessage::Gis(Message::Found(Err("PDOK: no connection".into()))));
-        assert_eq!((app.gis.place.clone(), app.gis.note.clone()), (Some(place()), Some(Note::Failed("PDOK: no connection".into()))));
-    }
-
-    #[test]
-    fn fetched_layers_become_models_around_the_place_at_the_zero_of_the_project() {
-        let mut app = App::default();
-        app.gis.place = Some(place());
-        let center = app.gis_center().unwrap();
-        let (frame, _) = app.gis_frame(center);
-        assert_eq!(frame, Frame::at(center));
-        // a parcel 30 m east and 40 m north of the place, a building 5 m west and 2 m south
-        let parcels = model_of("Percelen.geojson".into(), Layer::Parcels, &[parcel([center.x + 30.0, center.y + 40.0])], &frame, false).unwrap();
-        let buildings = model_of("Panden.geojson".into(), Layer::Buildings, &[building([center.x - 5.0, center.y - 2.0])], &frame, true).unwrap();
-        let empty = model_of("Leeg.geojson".into(), Layer::Buildings, &[], &frame, false).unwrap();
-        assert!(empty.model.is_none());
-        let _ = app.update(AppMessage::Gis(Message::Fetched(Ok((frame, vec![parcels, buildings])))));
-        assert_eq!(app.models.len(), 2);
-        assert_eq!(app.side_tab, SideTab::Gis);
-        // map layers have no zero point of their own to mark in the view
-        assert!(app.zero_points().is_empty());
-        assert_eq!(app.gis.note, Some(Note::Loaded(vec![(Layer::Parcels, 1), (Layer::Buildings, 1)], true)));
-        // each lies where the grid puts it, whatever its reader took off
-        let low = low_corner(&app, 0);
-        assert!((low[0] - 30.0).abs() < 0.2 && (low[1] - 40.0).abs() < 0.2, "{low:?}");
-        let low = low_corner(&app, 1);
-        assert!((low[0] + 5.0).abs() < 1e-3 && (low[1] + 2.0).abs() < 1e-3, "{low:?}");
-        // the register's words are the element's properties
-        let scene = app.model.as_ref().unwrap();
-        assert!(scene.props.values().any(|props| props.contains("0307100000370278") && props.contains("1974")), "{:?}", scene.props.values().next());
-        assert!(scene.props.values().any(|props| props.contains("AMF00 E 7948")));
-        // a second fetch, around another place, lands in the same frame
-        app.gis.place = Some(Place { name: "Elders".into(), kind: "adres".into(), rd: Rd::new(center.x + 400.0, center.y) });
-        let again = app.gis_center().unwrap();
-        let (frame_again, _) = app.gis_frame(again);
-        assert_eq!(frame_again, frame);
-        let more = model_of("Panden elders.geojson".into(), Layer::Buildings, &[building([again.x, again.y])], &frame_again, false).unwrap();
-        let _ = app.update(AppMessage::Gis(Message::Fetched(Ok((frame_again, vec![more])))));
-        let far = low_corner(&app, 2);
-        assert!((far[0] - 400.0).abs() < 1e-3 && far[1].abs() < 1e-3, "{far:?}");
-        assert!((low_corner(&app, 1)[0] + 5.0).abs() < 1e-3);
-    }
-
-    #[test]
-    fn a_georeferenced_model_takes_the_surroundings_at_their_true_place_turned_as_it_is() {
-        // a model whose zero lies at a grid point, its x axis pointing north, drawn 100 m off
-        // its own zero (the anchor its reader took off)
-        let layer = crate::model::Layer { name: "Walls".into(), positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0], indices: vec![0, 1, 2], elements: vec![(10, 0, 3)], ..Default::default() };
-        let mut model = Model::new(std::path::PathBuf::from("x.ifc"), "IFC", vec![layer]);
-        model.project.info.extend([
-            ("Georeference coordinate system".to_string(), "EPSG:28992".to_string()),
-            ("Georeference eastings, northings (m)".to_string(), "154800.000, 463200.000".to_string()),
-            ("Georeference rotation (degrees)".to_string(), "90".to_string()),
-        ]);
-        model.origins = vec![crate::model::Origin { anchor: Some(DVec3::new(100.0, 0.0, 0.0)), shift: DVec3::ZERO }];
-        let mut app = App::default();
-        app.set_model(Arc::new(model));
-        // no place is chosen: the model says where it lies
-        assert_eq!(app.gis_center(), Some(Rd::new(154_800.0, 463_200.0)));
-        let (frame, to_scene) = app.gis_frame(Rd::new(154_800.0, 463_200.0));
-        assert_eq!((frame, to_scene), (Frame { origin: Rd::new(154_800.0, 463_200.0), rotation: 90.0 }, DVec3::new(-100.0, 0.0, 0.0)));
-        // a building 10 m east of the model's zero: at y = -10 in the model, 100 m back in the scene
-        let fetched = model_of("Panden.geojson".into(), Layer::Buildings, &[building([154_810.0, 463_200.0])], &frame, false).unwrap();
-        let _ = app.update(AppMessage::Gis(Message::Fetched(Ok((frame, vec![fetched])))));
-        assert_eq!(app.models.len(), 2);
-        let low = low_corner(&app, 1);
-        // its corners: (0, -10), (0, -20) and (8, -10) in the model
-        assert!((low[0] + 100.0).abs() < 1e-3 && (low[1] + 20.0).abs() < 1e-3, "{low:?}");
-    }
-
-    #[test]
-    fn the_gis_tab_searches_and_offers_the_surroundings() {
-        let mut app = App::default();
-        let _ = app.update(AppMessage::SideTab(SideTab::Gis));
-        {
-            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
-            assert!(ui.find("Search a place first, or open a model with a georeference.").is_ok());
-            assert!(ui.find("Parcels").is_ok() && ui.find("Buildings").is_ok() && ui.find("250 m").is_ok());
-            // nothing to fetch around yet
-            let _ = ui.click("Load surroundings");
-            assert!(ui.into_messages().next().is_none());
-        }
-        let _ = app.update(AppMessage::Gis(Message::Found(Ok(vec![place()]))));
-        let _ = app.update(AppMessage::Gis(Message::Layer(Layer::Parcels, false)));
-        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
-        let shown = coordinates(place().rd);
-        assert!(shown.starts_with("RD 154792.05, 463172.16 · 52.1567") && ui.find(shown.as_str()).is_ok(), "{shown}");
-        ui.click("500 m").expect("the radius");
-        ui.click("Load surroundings").expect("the place is chosen");
-        let messages: Vec<AppMessage> = ui.into_messages().collect();
-        assert!(matches!(messages[..], [AppMessage::Gis(Message::Radius(500)), AppMessage::Gis(Message::Fetch(_))]), "{messages:?}");
     }
 
     #[test]

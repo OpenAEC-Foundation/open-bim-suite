@@ -12,7 +12,7 @@
 //! model says at which height it stands; a file in coordinates of its own keeps them, moved to
 //! its first point.
 
-use crate::app::ext::site::*;
+use crate::ext::site::*;
 use crate::app::{App, Message as AppMessage};
 use crate::model::{Layer, Model};
 use crate::theme::Palette;
@@ -216,7 +216,7 @@ pub impl App {
         let place = self.gis.place.as_ref().map_or_else(String::new, |place| place.name.clone());
         let model = match named {
             Some(name) => name.to_string(),
-            None => crate::app::gis::file_name(l.text("Terrein", "Terrain"), &place).trim_end_matches(".geojson").trim().to_string(),
+            None => crate::gis::file_name(l.text("Terrein", "Terrain"), &place).trim_end_matches(".geojson").trim().to_string(),
         };
         Words { model, ground: l.text("Terrein", "Terrain").to_string(), contours: l.text("Hoogtelijnen", "Contours").to_string() }
     }
@@ -273,12 +273,12 @@ pub impl App {
         for interval in INTERVALS {
             let chosen = state.interval == interval;
             intervals = intervals.push(
-                button(text(format!("{interval} m")).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(chosen, s)).on_press(AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Interval(interval)))),
+                button(text(format!("{interval} m")).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(chosen, s)).on_press(AppMessage::Gis(crate::gis::Message::Terrain(Message::Interval(interval)))),
             );
         }
         rows = rows.push(intervals);
         let ready = !state.working;
-        let send = |message: Message| AppMessage::Gis(crate::app::gis::Message::Terrain(message));
+        let send = |message: Message| AppMessage::Gis(crate::gis::Message::Terrain(message));
         rows = rows.push(
             button(text(if state.working { l.text("Terrein wordt opgehaald…", "Fetching the terrain…") } else { l.text("Terrein laden", "Load terrain") }).size(12))
                 .padding([4, 12])
@@ -329,7 +329,7 @@ pub impl App {
 fn fetch(bounds: bim_gis::pdok::Bounds, frame: Frame, level: Option<f64>, interval: f64, words: Words) -> Result<Done, String> {
     let side = bounds.max.x - bounds.min.x;
     let cells = bim_gis::heights::cells(side, CELLS);
-    let answer = crate::app::gis::get_bytes(&bim_gis::heights::coverage_url(bounds, cells, cells))?;
+    let answer = crate::gis::get_bytes(&bim_gis::heights::coverage_url(bounds, cells, cells))?;
     of_grid(&bim_gis::heights::parse(&answer)?, &frame, level, interval, &words)
 }
 
@@ -344,7 +344,7 @@ fn fetch_task(bounds: bim_gis::pdok::Bounds, frame: Frame, level: Option<f64>, i
             });
             rx.await.unwrap_or_else(|_| Err("the terrain did not come back".into()))
         },
-        |result| AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Done(Some(result)))),
+        |result| AppMessage::Gis(crate::gis::Message::Terrain(Message::Done(Some(result)))),
     )
 }
 
@@ -371,27 +371,25 @@ fn pick_task(frame: Option<Frame>, level: Option<f64>, interval: f64, mut words:
             });
             Some(rx.await.unwrap_or_else(|_| Err("the surface was not made".into())))
         },
-        |result| AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Done(result))),
+        |result| AppMessage::Gis(crate::gis::Message::Terrain(Message::Done(result))),
     )
 }
 
 /// The browser build does not fetch or pick yet.
 #[cfg(target_arch = "wasm32")]
 fn fetch_task(_: bim_gis::pdok::Bounds, _: Frame, _: Option<f64>, _: f64, _: Words) -> Task<AppMessage> {
-    Task::done(AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Done(None))))
+    Task::done(AppMessage::Gis(crate::gis::Message::Terrain(Message::Done(None))))
 }
 
 #[cfg(target_arch = "wasm32")]
 fn pick_task(_: Option<Frame>, _: Option<f64>, _: f64, _: Words) -> Task<AppMessage> {
-    Task::done(AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Done(None))))
+    Task::done(AppMessage::Gis(crate::gis::Message::Terrain(Message::Done(None))))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::SideTab;
     use bim_gis::heights::Grid;
-    use bim_gis::pdok::Place;
 
     fn words() -> Words {
         Words { model: "Terrain".into(), ground: "Terrain".into(), contours: "Contours".into() }
@@ -403,61 +401,6 @@ mod tests {
         let mut heights: Vec<f32> = (0..11).flat_map(|_| (0..11).map(|c| 2.0 + c as f32)).collect();
         heights[5 * 11 + 5] = f32::NAN;
         Grid { west: center.x - 55.0, north: center.y + 55.0, cell: [10.0, 10.0], cols: 11, rows: 11, heights }
-    }
-
-    /// The lowest and highest place of what the scene draws of the model at `index`.
-    fn extent(app: &App, index: usize) -> ([f32; 3], [f32; 3]) {
-        let scene = app.model.as_ref().unwrap();
-        let mut ends = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-        for layer in &scene.layers[app.models[index].layers.clone()] {
-            for p in layer.positions.chunks_exact(3) {
-                for k in 0..3 {
-                    ends.0[k] = ends.0[k].min(p[k]);
-                    ends.1[k] = ends.1[k].max(p[k]);
-                }
-            }
-        }
-        ends
-    }
-
-    #[test]
-    fn a_grid_of_heights_becomes_ground_with_contours_around_the_zero_of_the_project() {
-        let center = Rd::new(154_800.0, 463_200.0);
-        let done = of_grid(&grid(center), &Frame::at(center), None, 1.0, &words()).unwrap();
-        // the ground at the place is the zero level: 7 m above NAP there (the gap is filled)
-        assert!((done.level - 7.0).abs() < 1e-6 || (done.level - 6.0).abs() < 1e-6, "{}", done.level);
-        assert_eq!((done.facts.points, done.facts.triangles), (121, 200));
-        assert_eq!((done.facts.low, done.facts.high), (2.0, 12.0));
-        // every whole metre of the source between its ends: 2 up to 11
-        assert_eq!(done.facts.contours, 10);
-        let mut app = App::default();
-        app.gis.place = Some(Place { name: "Hier".into(), kind: "adres".into(), rd: center });
-        let _ = app.update(AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Done(Some(Ok(done.clone()))))));
-        assert_eq!((app.models.len(), app.side_tab), (1, SideTab::Gis));
-        assert_eq!(app.gis.terrain.note, Some(Note::Loaded(done.facts)));
-        // 100 by 100 m around the place, from 5 m below to 5 m above the zero level (and the contours a little over it)
-        let (low, high) = extent(&app, 0);
-        assert!((low[0] + 50.0).abs() < 1e-3 && (high[0] - 50.0).abs() < 1e-3 && (low[1] + 50.0).abs() < 1e-3, "{low:?} {high:?}");
-        assert!((f64::from(low[2]) - (2.0 - done.level)).abs() < 1e-3 && (f64::from(high[2]) - (12.0 - done.level)).abs() < 0.05, "{low:?} {high:?}");
-        // the properties say the heights of the source; a contour says its own
-        let scene = app.model.as_ref().unwrap();
-        assert!(scene.props.values().any(|props| props.contains("\"Lowest (m)\":2.0") && props.contains("\"Highest (m)\":12.0")), "{:?}", scene.props.values().next());
-        assert!(scene.props.values().any(|props| props.contains("\"Height (m)\":5.0")));
-        // the surface is kept: measured against a level of the source, 7 m above NAP
-        let _ = app.update(AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Level("7,0".into()))));
-        let _ = app.update(AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Measure)));
-        let (level, volume) = app.gis.terrain.measured.expect("measured");
-        // 100 by 100 m rising from 2 to 12 m: a wedge of 12 500 m³ each way about the middle
-        assert!(level == 7.0 && (volume.above - 12_500.0).abs() < 1.0 && (volume.below - 12_500.0).abs() < 1.0, "{volume:?}");
-        assert!(app.kept_terrain().is_some_and(|kept| kept.mapped && kept.tin.height(20.0, 0.0).is_some_and(|z| (z - 2.0).abs() < 1e-6)));
-        // words that are no number measure nothing
-        let _ = app.update(AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Level("hoog".into()))));
-        let _ = app.update(AppMessage::Gis(crate::app::gis::Message::Terrain(Message::Measure)));
-        assert!(app.gis.terrain.measured.is_none());
-        // it is a map layer: no zero point of its own, and the next fetch keeps this zero and level
-        assert!(app.zero_points().is_empty());
-        assert_eq!(app.gis_level(), Some(done.level));
-        assert_eq!(app.gis_frame(Rd::new(center.x + 300.0, center.y)).0, Frame::at(center));
     }
 
     #[test]
@@ -495,28 +438,6 @@ mod tests {
         // too few points, or none
         assert!(of_points("1,0,0,1\n2,1,1,1\n", "two.csv", &frame, None, 0.5, &words()).unwrap_err().starts_with("two.csv"));
         assert!(of_points("nothing here\n", "none.csv", &frame, None, 0.5, &words()).is_err());
-    }
-
-    #[test]
-    fn the_gis_tab_offers_the_terrain() {
-        let mut app = App::default();
-        let _ = app.update(AppMessage::SideTab(SideTab::Gis));
-        {
-            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
-            assert!(ui.find("Load terrain").is_ok() && ui.find("Surface from a points file…").is_ok());
-            // no place yet: nothing to fetch around
-            let _ = ui.click("Load terrain");
-            assert!(ui.into_messages().next().is_none());
-        }
-        app.gis.place = Some(Place { name: "Hier".into(), kind: "adres".into(), rd: Rd::new(154_800.0, 463_200.0) });
-        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
-        ui.click("1 m").expect("the interval");
-        ui.click("Load terrain").expect("the place is chosen");
-        let messages: Vec<AppMessage> = ui.into_messages().collect();
-        use crate::app::gis::Message as Gis;
-        assert!(matches!(messages[..], [AppMessage::Gis(Gis::Terrain(Message::Interval(i))), AppMessage::Gis(Gis::Terrain(Message::Fetch(_)))] if i == 1.0), "{messages:?}");
-        let _ = app.update(AppMessage::Gis(Gis::Terrain(Message::Interval(1.0))));
-        assert_eq!(app.gis.terrain.interval, 1.0);
     }
 
     #[test]

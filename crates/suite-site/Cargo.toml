@@ -1,0 +1,40 @@
+[package]
+name = "suite-site"
+version = "0.1.0"
+description = "Open BIM Suite, site and GIS: maps, geo data, terrain and the surroundings of a project"
+license = "LGPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.96"
+publish = false
+
+[lib]
+name = "suite_site"
+path = "src/lib.rs"
+
+# The products a build holds, as in the core: the features only pass on to it
+[features]
+default = ["viewer", "modeller", "validator", "pointcloud", "planner"]
+viewer = ["suite-app/viewer"]
+modeller = ["suite-app/modeller"]
+validator = ["suite-app/validator"]
+pointcloud = ["suite-app/pointcloud"]
+planner = ["suite-app/planner"]
+
+[dependencies]
+# The core of the application: the state, the messages and the views this product adds to
+suite-app = { path = "../suite-app", default-features = false }
+iced = { version = "0.14", default-features = false }
+openaec-ui = { path = "../../vendor/openaec-ui" }
+glam = { version = "0.30", features = ["bytemuck"] }
+bim-gis = { path = "../bim-gis" }
+bim-civil = { path = "../bim-civil" }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# File dialogs: native dialogs on the desktop, the browser's file picker on the web (MIT)
+rfd = "0.17"
+# the extension traits of this product on `App`
+easy-ext = "1.0.3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# fetches maps and geo data from their services (MIT OR Apache-2.0)
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
