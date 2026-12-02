@@ -217,7 +217,7 @@ impl Category {
     pub fn label(self, l: Language) -> &'static str {
         match self {
             Category::Materials => l.text("Materialen", "Materials"),
-            Category::Planar(role) => crate::app::buildups::role_title(role, l),
+            Category::Planar(role) => crate::app::kinds::library::buildups::role_title(role, l),
             Category::Linear(role) => match role {
                 LinearRole::Column => l.text("Kolommen", "Columns"),
                 LinearRole::Beam => l.text("Balken", "Beams"),
@@ -230,7 +230,7 @@ impl Category {
                 LinearRole::Pile => l.text("Palen", "Piles"),
             },
             Category::Steel => l.text("Staalprofielen", "Steel profiles"),
-            Category::Systems(group) => crate::app::library::explorer_tab::system_group_label(group, l),
+            Category::Systems(group) => crate::app::kinds::library::explorer_tab::system_group_label(group, l),
             Category::Kinds => l.text("Tekeningsoorten", "Kinds of drawing"),
             Category::Scales => l.text("Schalen", "Scales"),
             Category::LinePatterns => l.text("Lijnpatronen", "Line patterns"),
@@ -242,11 +242,11 @@ impl Category {
             Category::Codes => "NL-SfB",
             Category::DrawingSets => l.text("Tekeningsets", "Drawing sets"),
             Category::ViewTemplates => l.text("Weergavesjablonen", "View templates"),
-            Category::Objects(group) => group.name(crate::app::library::explorer_tab::lang(l)),
-            Category::Connections(family) => family.name(crate::app::library::explorer_tab::lang(l)),
-            Category::Services(carrier) => carrier.name(crate::app::library::explorer_tab::lang(l)),
+            Category::Objects(group) => group.name(crate::app::kinds::library::explorer_tab::lang(l)),
+            Category::Connections(family) => family.name(crate::app::kinds::library::explorer_tab::lang(l)),
+            Category::Services(carrier) => carrier.name(crate::app::kinds::library::explorer_tab::lang(l)),
             Category::Covers => l.text("isolatie en bekleding", "insulation and lining"),
-            Category::Components(series) => bim_library::component::series().get(usize::from(series)).map_or("", |s| s.title(crate::app::library::explorer_tab::lang(l))),
+            Category::Components(series) => bim_library::component::series().get(usize::from(series)).map_or("", |s| s.title(crate::app::kinds::library::explorer_tab::lang(l))),
             Category::Lod(lod) => lod.name(),
             Category::Online => l.text("Open BIM Library", "Open BIM Library"),
             Category::Colours => l.text("Kleuren", "Colours"),
@@ -313,7 +313,8 @@ pub enum Shelf {
 
 pub mod explorer_tab {
 use bim_library::profile::Series;
-use bim_library::{Role, SystemGroup};
+use bim_library::{Lang, Role, SystemGroup};
+use openaec_ui::Language;
 use std::collections::HashSet;
 
 /// The Library tab's state: the groups opened and what is picked.
@@ -363,6 +364,32 @@ pub enum Pick {
     Linear(String),
     /// A profile of the steel table, by designation.
     Steel(String),
+}
+
+pub fn system_group_label(group: SystemGroup, l: Language) -> &'static str {
+    match group {
+        SystemGroup::CurtainWall => l.text("Vliesgevels", "Curtain walls"),
+        SystemGroup::Frame => l.text("Kozijnen", "Frames"),
+        SystemGroup::TimberFrame => l.text("Houtskeletbouw", "Timber frames"),
+        SystemGroup::MetalStud => l.text("Metal stud", "Metal stud walls"),
+        SystemGroup::SteelFrame => l.text("Staalframebouw", "Steel frames"),
+        SystemGroup::Masonry => l.text("Metselwerk", "Masonry"),
+        SystemGroup::Cladding => l.text("Gevelbekleding", "Cladding"),
+        SystemGroup::Floor => l.text("Vloeren", "Floors"),
+        SystemGroup::Ceiling => l.text("Plafonds", "Ceilings"),
+    }
+}
+
+/// The library's language for an interface language.
+pub fn lang(l: Language) -> Lang {
+    match l {
+        Language::Dutch => Lang::Nl,
+        Language::English => Lang::En,
+        Language::German => Lang::De,
+        Language::French => Lang::Fr,
+        // the library has no texts in the other languages: English
+        _ => Lang::En,
+    }
 }
 }
 
@@ -473,8 +500,9 @@ pub enum Part {
 }
 
 pub mod buildups {
-use crate::app::kinds::library::base::Shelf;
 use bim_library::Role;
+use openaec_ui::Language;
+use crate::app::kinds::library::base::Shelf;
 
 /// Which role's build-ups show, which one is edited, what is being typed as a thickness, and why
 /// the last change was refused.
@@ -529,6 +557,15 @@ pub enum BuildUpMessage {
     Copy(Shelf, String),
     /// Make the elements of the picked build-up as it is now.
     Follow,
+}
+
+pub fn role_title(role: Role, l: Language) -> &'static str {
+    match role {
+        Role::Wall => l.text("Wanden", "Walls"),
+        Role::Floor => l.text("Vloeren", "Floors"),
+        Role::Roof => l.text("Daken", "Roofs"),
+        Role::Ceiling => l.text("Plafonds", "Ceilings"),
+    }
 }
 }
 

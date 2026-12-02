@@ -376,6 +376,29 @@ pub struct Shown {
     pub assemblies: Vec<crate::model::Assembly>,
     pub props: String,
 }
+
+pub const SERVICE_HEIGHT: f64 = 2.6;
+
+pub const BEAM: (f64, f64) = (0.2, 0.4);
+
+pub const CABLE_TRAY: (f64, f64) = (0.3, 0.06);
+
+pub const COLUMN: f64 = 0.3;
+
+/// A rectangular duct's width and height, a round duct's and a pipe's diameter, a cable tray's
+/// width and height, and how high above its level the centre of a run lies.
+pub const DUCT: (f64, f64) = (0.4, 0.2);
+
+pub const OBJECT: DVec3 = DVec3::new(0.6, 0.6, 0.9);
+
+pub const PIPE: f64 = 0.054;
+
+pub const ROUND_DUCT: f64 = 0.25;
+
+pub const SLAB_THICKNESS: f64 = 0.25;
+
+/// Sizes the tools give what they place (metres).
+pub const WALL_THICKNESS: f64 = 0.2;
 }
 
 pub mod transform {
@@ -664,6 +687,11 @@ pub enum ElementField {
     /// A pipe's fall, as the n of 1:n (0: level): how far it runs for every metre it drops.
     Fall,
 }
+
+/// A door's and a window's size and sill when added (metres).
+pub const DOOR: (f64, f64, f64) = (0.9, 2.1, 0.0);
+
+pub const WINDOW: (f64, f64, f64) = (1.2, 1.2, 0.9);
 }
 
 pub mod grids {
@@ -923,7 +951,7 @@ impl Placement {
         if tool.service().is_none() || rise == 0.0 {
             return;
         }
-        s.height = Some(s.height.unwrap_or(crate::app::modeller::SERVICE_HEIGHT) + rise);
+        s.height = Some(s.height.unwrap_or(crate::app::kinds::modeller::base::SERVICE_HEIGHT) + rise);
         if vertical {
             s.offset = 0.0;
         }
@@ -1033,8 +1061,18 @@ impl Settings {
     /// What a tool places when nothing was typed.
     pub fn default_for(tool: ModelTool) -> Self {
         let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, railing: true, mirrored: false };
-        use crate::app::element_props::{DOOR, WINDOW};
-        use crate::app::modeller::{BEAM, CABLE_TRAY, COLUMN, DUCT, OBJECT, PIPE, ROUND_DUCT, SERVICE_HEIGHT, SLAB_THICKNESS, WALL_THICKNESS};
+        use crate::app::kinds::modeller::element_props::DOOR;
+use crate::app::kinds::modeller::element_props::WINDOW;
+        use crate::app::kinds::modeller::base::BEAM;
+use crate::app::kinds::modeller::base::CABLE_TRAY;
+use crate::app::kinds::modeller::base::COLUMN;
+use crate::app::kinds::modeller::base::DUCT;
+use crate::app::kinds::modeller::base::OBJECT;
+use crate::app::kinds::modeller::base::PIPE;
+use crate::app::kinds::modeller::base::ROUND_DUCT;
+use crate::app::kinds::modeller::base::SERVICE_HEIGHT;
+use crate::app::kinds::modeller::base::SLAB_THICKNESS;
+use crate::app::kinds::modeller::base::WALL_THICKNESS;
         match tool {
             ModelTool::Wall => plain(WALL_THICKNESS, 0.0, None),
             ModelTool::Slab => plain(SLAB_THICKNESS, 0.0, None),

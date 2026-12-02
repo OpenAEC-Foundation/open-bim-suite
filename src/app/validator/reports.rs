@@ -22,14 +22,8 @@ const IN_PDF: usize = 60;
 /// The most groups of clashes the PDF shows with a picture.
 pub const PICTURED: usize = 40;
 
-/// What a report takes in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scope {
-    /// The checks, the clashes and the issues.
-    All,
-    /// The issues alone.
-    Issues,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::reports::Scope;
 
 fn mark(status: S, severity: Severity) -> Mark {
     match (status, severity) {

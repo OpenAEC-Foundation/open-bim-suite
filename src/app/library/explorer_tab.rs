@@ -31,31 +31,9 @@ pub use crate::app::kinds::library::explorer_tab::LibraryView;
 
 pub use crate::app::kinds::library::explorer_tab::LibraryMessage;
 
-/// The library's language for an interface language.
-pub fn lang(l: Language) -> Lang {
-    match l {
-        Language::Dutch => Lang::Nl,
-        Language::English => Lang::En,
-        Language::German => Lang::De,
-        Language::French => Lang::Fr,
-        // the library has no texts in the other languages: English
-        _ => Lang::En,
-    }
-}
+pub use crate::app::kinds::library::explorer_tab::lang;
 
-pub(in crate::app) fn system_group_label(group: SystemGroup, l: Language) -> &'static str {
-    match group {
-        SystemGroup::CurtainWall => l.text("Vliesgevels", "Curtain walls"),
-        SystemGroup::Frame => l.text("Kozijnen", "Frames"),
-        SystemGroup::TimberFrame => l.text("Houtskeletbouw", "Timber frames"),
-        SystemGroup::MetalStud => l.text("Metal stud", "Metal stud walls"),
-        SystemGroup::SteelFrame => l.text("Staalframebouw", "Steel frames"),
-        SystemGroup::Masonry => l.text("Metselwerk", "Masonry"),
-        SystemGroup::Cladding => l.text("Gevelbekleding", "Cladding"),
-        SystemGroup::Floor => l.text("Vloeren", "Floors"),
-        SystemGroup::Ceiling => l.text("Plafonds", "Ceilings"),
-    }
-}
+pub use crate::app::kinds::library::explorer_tab::system_group_label;
 
 pub(in crate::app) fn linear_role_label(role: LinearRole, l: Language) -> &'static str {
     match role {

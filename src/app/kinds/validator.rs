@@ -638,7 +638,7 @@ pub enum Report {
 /// was, to come back to.
 pub struct ReportJob {
     pub path: PathBuf,
-    pub scope: crate::app::reports::Scope,
+    pub scope: crate::app::kinds::validator::reports::Scope,
     pub todo: Vec<Shot>,
     pub pictures: HashMap<usize, crate::export::report::Jpeg>,
     pub issue_pictures: HashMap<usize, crate::export::report::Jpeg>,
@@ -1515,7 +1515,7 @@ pub struct HotSpot {
 
 pub mod state {
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-use crate::collab::clash::Kind;
+use crate::app::kinds::validator::clash::Kind;
 use crate::app::kinds::validator::rules::Selector;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use bim_validator_core::ValidationReport;
@@ -1789,7 +1789,7 @@ impl std::fmt::Display for Label {
 
 pub mod packages {
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-use crate::app::validator::collab::*;
+use crate::app::kinds::validator::state::Side;
 use crate::app::kinds::validator::inform::Key;
 use crate::app::kinds::validator::work_packages::InputStatus;
 use crate::app::kinds::validator::work_packages::Member;
@@ -1859,5 +1859,38 @@ pub enum Action {
     GroupKeep,
     /// The package's elements by type, with how many and their quantities, for buying them.
     Quantities,
+}
+}
+
+pub mod reports {
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What a report takes in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// The checks, the clashes and the issues.
+    All,
+    /// The issues alone.
+    Issues,
+}
+}
+
+pub mod clash {
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// How two elements clash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Their surfaces cross.
+    Crossing,
+    /// The first lies inside the second, or the second inside the first.
+    Inside,
+    /// They are nearer than the clearance.
+    Near,
+    /// The second stands in the line of sight to the first (a sight-line test).
+    Hidden,
+    /// The opening `a` lacks steel around it (a frame test): which sides, as the bits of
+    /// [`frame`], is in the clash's distance.
+    Unframed,
 }
 }

@@ -97,19 +97,16 @@ mod showcase;
 
 pub use crate::app::kinds::modeller::base::ModelTool;
 
-/// Sizes the tools give what they place (metres).
-pub(in crate::app) const WALL_THICKNESS: f64 = 0.2;
-pub(in crate::app) const SLAB_THICKNESS: f64 = 0.25;
-pub(in crate::app) const COLUMN: f64 = 0.3;
-pub(in crate::app) const BEAM: (f64, f64) = (0.2, 0.4);
-/// A rectangular duct's width and height, a round duct's and a pipe's diameter, a cable tray's
-/// width and height, and how high above its level the centre of a run lies.
-pub(in crate::app) const DUCT: (f64, f64) = (0.4, 0.2);
-pub(in crate::app) const ROUND_DUCT: f64 = 0.25;
-pub(in crate::app) const PIPE: f64 = 0.054;
-pub(in crate::app) const CABLE_TRAY: (f64, f64) = (0.3, 0.06);
-pub(in crate::app) const SERVICE_HEIGHT: f64 = 2.6;
-pub(in crate::app) const OBJECT: DVec3 = DVec3::new(0.6, 0.6, 0.9);
+pub use crate::app::kinds::modeller::base::WALL_THICKNESS;
+pub use crate::app::kinds::modeller::base::SLAB_THICKNESS;
+pub use crate::app::kinds::modeller::base::COLUMN;
+pub use crate::app::kinds::modeller::base::BEAM;
+pub use crate::app::kinds::modeller::base::DUCT;
+pub use crate::app::kinds::modeller::base::ROUND_DUCT;
+pub use crate::app::kinds::modeller::base::PIPE;
+pub use crate::app::kinds::modeller::base::CABLE_TRAY;
+pub use crate::app::kinds::modeller::base::SERVICE_HEIGHT;
+pub use crate::app::kinds::modeller::base::OBJECT;
 const SYSTEM_SPACING: DVec2 = DVec2::new(1.5, 1.5);
 const SYSTEM_MEMBER: DVec2 = DVec2::new(0.05, 0.15);
 const SYSTEM_PANEL: f64 = 0.02;

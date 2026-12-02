@@ -88,14 +88,7 @@ pub fn copy(library: &mut Library, from: &Library, id: &str) -> Result<String, L
     Ok(new)
 }
 
-pub(in crate::app) fn role_title(role: Role, l: Language) -> &'static str {
-    match role {
-        Role::Wall => l.text("Wanden", "Walls"),
-        Role::Floor => l.text("Vloeren", "Floors"),
-        Role::Roof => l.text("Daken", "Roofs"),
-        Role::Ceiling => l.text("Plafonds", "Ceilings"),
-    }
-}
+pub use crate::app::kinds::library::buildups::role_title;
 
 /// A material to pick for a layer.
 #[derive(Debug, Clone, PartialEq)]

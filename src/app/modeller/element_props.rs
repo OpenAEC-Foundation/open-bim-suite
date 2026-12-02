@@ -21,9 +21,8 @@ use openaec_ui::Language;
 
 pub use crate::app::kinds::modeller::element_props::ElementField;
 
-/// A door's and a window's size and sill when added (metres).
-pub(in crate::app) const DOOR: (f64, f64, f64) = (0.9, 2.1, 0.0);
-pub(in crate::app) const WINDOW: (f64, f64, f64) = (1.2, 1.2, 0.9);
+pub use crate::app::kinds::modeller::element_props::DOOR;
+pub use crate::app::kinds::modeller::element_props::WINDOW;
 
 /// A number typed: metres (a comma or a point, `m` after it allowed), or degrees (`°` allowed).
 fn number(typed: &str) -> Option<f64> {

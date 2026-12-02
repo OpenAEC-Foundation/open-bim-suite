@@ -39,21 +39,8 @@ pub enum Test {
     Clearance { distance: f32 },
 }
 
-/// How two elements clash.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// Their surfaces cross.
-    Crossing,
-    /// The first lies inside the second, or the second inside the first.
-    Inside,
-    /// They are nearer than the clearance.
-    Near,
-    /// The second stands in the line of sight to the first (a sight-line test).
-    Hidden,
-    /// The opening `a` lacks steel around it (a frame test): which sides, as the bits of
-    /// [`crate::collab::frame`], is in the clash's distance.
-    Unframed,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::clash::Kind;
 
 /// A clash of element `a` of the first set with element `b` of the second.
 #[derive(Debug, Clone, Copy, PartialEq)]
