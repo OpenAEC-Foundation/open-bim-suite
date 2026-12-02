@@ -7,6 +7,15 @@
 //!   mitre; for walls of two thicknesses it still meets face to face.
 //! - **A T.** A wall whose axis end lies on another wall's axis (within that wall's half thickness),
 //!   away from its ends: the end stops at the other wall's face; the other runs through.
+//! - **A crossing.** Two walls whose axes cross away from the ends of both: one runs through, the
+//!   other is cut at both its faces (it is left in two pieces, with no volume in common). Which
+//!   runs through is a property of the join: a butt connection between the two walls names it
+//!   (its primary). Without one, the thicker wall runs through, and of two equally thick ones the
+//!   one with the lower id (the one drawn first).
+//!
+//! A connection element between two walls sets how they are joined: butt (its primary runs
+//! through), mitre (the default) or apart (not joined at all). Two walls one of which cuts the
+//! other (a cut connection) are not joined either: the cut says what becomes of them.
 //!
 //! Three or more walls at one point, walls at heights that do not overlap, and corners so sharp
 //! that the cut would reach far beyond the joint are left as they are.
@@ -21,7 +30,7 @@
 //! layer by layer.
 
 use crate::boolean::{boolean, BooleanOp};
-use crate::element::{Element, PlanarDef, PlanarForm, Shape};
+use crate::element::{ConnectionDef, ConnectionKind, Element, ElementId, PlanarDef, PlanarForm, Shape};
 use crate::model::{Model, JOIN_TOLERANCE};
 use crate::profile::Profile;
 use crate::solid::{Axes, Solid};
@@ -39,6 +48,7 @@ const REACH: f64 = 8.0;
 /// A wall's axis, heights and half thickness, in one tile's frame.
 #[derive(Debug, Clone, Copy)]
 struct Wall {
+    id: ElementId,
     start: DVec2,
     end: DVec2,
     base: f64,
@@ -70,7 +80,7 @@ impl Wall {
 fn wall_of(model: &Model, e: &Element, tile: TileKey) -> Option<Wall> {
     let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) = &e.shape else { return None };
     let offset = model.grid.offset(e.tile, tile).truncate();
-    let wall = Wall { start: *start + offset, end: *end + offset, base: *base, top: base + height, half: p.total_thickness() / 2.0 };
+    let wall = Wall { id: e.id, start: *start + offset, end: *end + offset, base: *base, top: base + height, half: p.total_thickness() / 2.0 };
     (wall.length() > LINEAR_TOLERANCE && wall.half > 0.0).then_some(wall)
 }
 
@@ -92,12 +102,31 @@ pub(crate) struct Band {
     pub footprint: Vec<DVec2>,
 }
 
-/// What a wall's joints make of it: how far its solid reaches past its start and its end, and
-/// its footprint in plan per height band, from its base to its top.
+/// Where a wall that runs through crosses this one: the other's footprint in plan, reaching a
+/// little past this wall's faces, from `base` to `top`. It is taken out of this wall.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Slot {
+    pub base: f64,
+    pub top: f64,
+    pub footprint: [DVec2; 4],
+}
+
+impl Slot {
+    pub fn solid(&self) -> Result<Solid, Refusal> {
+        let outline = Profile::new(self.footprint.to_vec(), Vec::new())?;
+        let axes = Axes::new(DVec3::new(0.0, 0.0, self.base), DVec3::X, DVec3::Z)?;
+        Solid::extrude(&outline, &axes, self.top - self.base)
+    }
+}
+
+/// What a wall's joints make of it: how far its solid reaches past its start and its end, its
+/// footprint in plan per height band, from its base to its top (none when its ends are not
+/// joined), and the slots the walls running through it take out of it.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct WallJoin {
     pub extend: [f64; 2],
     pub bands: Vec<Band>,
+    pub slots: Vec<Slot>,
 }
 
 impl WallJoin {
@@ -126,22 +155,129 @@ fn shares(o: &Wall, base: f64, top: f64) -> bool {
     o.top.min(top) - o.base.max(base) > LINEAR_TOLERANCE
 }
 
+/// The connection (not a cut) that `model` has between walls `a` and `b`, either way round.
+fn connection_between(model: &Model, a: ElementId, b: ElementId) -> Option<&ConnectionDef> {
+    model.connections_of(a).find_map(|e| match &e.shape {
+        Shape::Connection(c) if c.kind != ConnectionKind::Cut && ((c.primary, c.secondary) == (a, b) || (c.primary, c.secondary) == (b, a)) => Some(c),
+        _ => None,
+    })
+}
+
+/// Whether walls `a` and `b` are kept out of each other's joints: a connection keeps them apart,
+/// or one cuts the other (the cut says what becomes of them).
+fn apart(model: &Model, a: ElementId, b: ElementId) -> bool {
+    model.connections_of(a).any(|e| match &e.shape {
+        Shape::Connection(c) => matches!(c.kind, ConnectionKind::Apart | ConnectionKind::Cut) && ((c.primary, c.secondary) == (a, b) || (c.primary, c.secondary) == (b, a)),
+        _ => false,
+    })
+}
+
+/// Whether both elements of connection `c` are walls; such a connection is checked by
+/// [`connection`].
+pub(crate) fn both_walls(model: &Model, c: &ConnectionDef) -> bool {
+    let wall = |id| model.get(id).is_some_and(|e| matches!(e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })));
+    wall(c.primary) && wall(c.secondary)
+}
+
+/// Whether connection `c` between two walls can be made: joined butt (the primary runs through
+/// where they cross, or at their corner), mitre (the default) or apart (not joined), and meeting:
+/// their axes come within their half thicknesses of each other.
+pub(crate) fn connection(model: &Model, c: &ConnectionDef) -> Result<(), Refusal> {
+    if c.primary == c.secondary {
+        return Err(Refusal::SameMember);
+    }
+    if !matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre | ConnectionKind::Apart) {
+        return Err(Refusal::WallJoin);
+    }
+    let wall = |id| model.get(id).ok_or(Refusal::Missing).and_then(|e| wall_of(model, e, TileKey::default()).ok_or(Refusal::NotLinear));
+    let (a, b) = (wall(c.primary)?, wall(c.secondary)?);
+    if axis_distance(&a, &b) > a.half + b.half + JOIN_TOLERANCE {
+        return Err(Refusal::NotTouching);
+    }
+    Ok(())
+}
+
+/// The least distance between the axes of two walls.
+fn axis_distance(a: &Wall, b: &Wall) -> f64 {
+    let to = |q: DVec2, w: &Wall| {
+        let t = ((q - w.start).dot(w.end - w.start) / (w.end - w.start).length_squared()).clamp(0.0, 1.0);
+        q.distance(w.start + (w.end - w.start) * t)
+    };
+    if crossing_at(a, b).is_some() {
+        return 0.0;
+    }
+    [to(a.start, b), to(a.end, b), to(b.start, a), to(b.end, a)].into_iter().fold(f64::INFINITY, f64::min)
+}
+
+/// Where the axes of two walls cross, between the ends of both: the point and how far along each.
+fn crossing_at(a: &Wall, b: &Wall) -> Option<(DVec2, f64, f64)> {
+    let p = crossing((a.start, a.dir()), (b.start, b.dir()))?;
+    let (s, t) = ((p - a.start).dot(a.dir()), (p - b.start).dot(b.dir()));
+    ((0.0..=a.length()).contains(&s) && (0.0..=b.length()).contains(&t)).then_some((p, s, t))
+}
+
+/// Whether walls `me` and `o` cross: their axes cross away from the ends of both, and no end of
+/// either lies within the other's thickness (that is a corner or a T, which their ends make).
+fn crosses(me: &Wall, o: &Wall) -> bool {
+    let Some((_, s, t)) = crossing_at(me, o) else { return false };
+    let inside = |x: f64, length: f64| x > JOIN_TOLERANCE && x < length - JOIN_TOLERANCE;
+    let within = |w: &Wall, q: DVec2| (q - w.start).dot(w.left()).abs() <= w.half + JOIN_TOLERANCE;
+    inside(s, me.length()) && inside(t, o.length()) && ![me.start, me.end].into_iter().any(|q| within(o, q)) && ![o.start, o.end].into_iter().any(|q| within(me, q))
+}
+
+/// Whether, where walls `me` and `o` cross, `me` runs through and `o` is cut. A butt connection
+/// between them says which: its primary runs through. Without one, the thicker runs through, and
+/// of two equally thick the one with the lower id (the one drawn first).
+fn runs_through(model: &Model, me: &Wall, o: &Wall) -> bool {
+    if let Some(c) = connection_between(model, me.id, o.id).filter(|c| c.kind == ConnectionKind::Butt) {
+        return c.primary == me.id;
+    }
+    if (me.half - o.half).abs() > LINEAR_TOLERANCE {
+        return me.half > o.half;
+    }
+    me.id < o.id
+}
+
+/// The slot wall `o`, running through, takes out of `me` where they cross: its footprint between
+/// where `me`'s faces cross its faces (and a little more), over the heights they share; where that
+/// is `me`'s own base or top, the slot reaches a metre past it.
+fn slot(me: &Wall, o: &Wall) -> Option<Slot> {
+    let mut along = Vec::with_capacity(4);
+    for mine in [me.face(1.0), me.face(-1.0)] {
+        for theirs in [o.face(1.0), o.face(-1.0)] {
+            along.push((crossing(mine, theirs)? - o.start).dot(o.dir()));
+        }
+    }
+    let lo = along.iter().copied().fold(f64::INFINITY, f64::min) - MARGIN;
+    let hi = along.iter().copied().fold(f64::NEG_INFINITY, f64::max) + MARGIN;
+    let (d, l) = (o.dir(), o.left() * o.half);
+    let (a, b) = (o.start + d * lo, o.start + d * hi);
+    let (base, top) = (o.base.max(me.base), o.top.min(me.top));
+    let base = if base <= me.base + LINEAR_TOLERANCE { me.base - 1.0 } else { base };
+    let top = if top >= me.top - LINEAR_TOLERANCE { me.top + 1.0 } else { top };
+    Some(Slot { base, top, footprint: [a - l, b - l, b + l, a + l] })
+}
+
 /// The joints of wall `element` with the other walls of `model`, in its tile's frame; `None` when
 /// it meets none (it is made as it is).
 pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
     let me = wall_of(model, element, element.tile)?;
-    // the walls that reach one of its ends: those among all that an end can meet
+    // the walls that reach it: those among all whose footprint reaches its box in plan
     let origin = model.grid.origin(element.tile).truncate();
+    let reach = me.half + 4.0 * JOIN_TOLERANCE;
     let others: Vec<Wall> = model
-        .walls_near(&[me.start + origin, me.end + origin])
+        .walls_in(me.start.min(me.end) + origin - reach, me.start.max(me.end) + origin + reach)
         .into_iter()
         .filter(|e| e.id != element.id)
         .filter_map(|e| wall_of(model, e, element.tile))
         .filter(|o| shares(o, me.base, me.top))
+        .filter(|o| !apart(model, me.id, o.id))
         .collect();
     if others.is_empty() {
         return None;
     }
+    // the walls that cross it and run through: each takes a slot out of it
+    let slots: Vec<Slot> = others.iter().filter(|o| crosses(&me, o) && runs_through(model, o, &me)).filter_map(|o| slot(&me, o)).collect();
     // the bands: split where another wall begins or ends within its height
     let mut heights = vec![me.base, me.top];
     heights.extend(others.iter().flat_map(|o| [o.base, o.top]).filter(|&z| z > me.base + LINEAR_TOLERANCE && z < me.top - LINEAR_TOLERANCE));
@@ -158,7 +294,7 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
         .collect();
     let joined = [0, 1].map(|k| cut.iter().any(|c| c.2[k].is_some()));
     if !joined.contains(&true) {
-        return None;
+        return (!slots.is_empty()).then_some(WallJoin { extend: [0.0; 2], bands: Vec::new(), slots });
     }
     let (d, l) = (me.dir(), me.left() * me.half);
     // an end without a joint in a band is square at the wall's own end there; one without a joint
@@ -187,7 +323,7 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
             _ => bands.push(Band { base, top, footprint }),
         }
     }
-    Some(WallJoin { extend, bands })
+    Some(WallJoin { extend, bands, slots })
 }
 
 /// The corners of `me`'s end at `j` (its end when `at_end`, else its start) where another wall
@@ -290,6 +426,73 @@ mod tests {
                 Err(e) => panic!("{e}"),
             })
             .sum()
+    }
+
+    /// A connection of `kind` between walls `primary` and `secondary`.
+    fn connect(m: &mut Model, kind: crate::ConnectionKind, primary: ElementId, secondary: ElementId) -> Result<ElementId, crate::Refusal> {
+        let grid = m.grid;
+        m.add(Element::in_project(&grid, "j", None, Shape::Connection(crate::ConnectionDef { kind, primary, secondary })))
+    }
+
+    /// The volume two elements have in common.
+    fn common(m: &Model, a: ElementId, b: ElementId) -> f64 {
+        use crate::boolean::{boolean, BooleanOp};
+        let (pa, pb) = (m.evaluate(a).unwrap(), m.evaluate(b).unwrap());
+        let mut v = 0.0;
+        for x in &pa {
+            for y in &pb {
+                // both in the frame of the first's tile
+                let other = y.solid.translated(m.grid.offset(y.tile, x.tile));
+                v += match boolean(&x.solid, &other, BooleanOp::Intersection) {
+                    Ok(s) => s.volume(),
+                    Err(crate::Refusal::Empty) => 0.0,
+                    Err(e) => panic!("{e}"),
+                };
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn walls_that_cross_are_joined_one_running_through() {
+        use crate::ConnectionKind;
+        // two walls 0.2 thick and 3 m high crossing at (5, 0)
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, wall((0.0, 0.0), (10.0, 0.0), 0.2));
+        let b = add(&mut m, wall((5.0, -2.0), (5.0, 3.0), 0.2));
+        // equally thick: the first drawn runs through (10 × 0.2 × 3 = 6.0), the other loses the
+        // 0.2 × 0.2 where they cross ((5 − 0.2) × 0.2 × 3 = 2.88)
+        assert!(close(volume(&m, a), 6.0), "{}", volume(&m, a));
+        assert!(close(volume(&m, b), 2.88), "{}", volume(&m, b));
+        assert!(close(common(&m, a, b), 0.0), "{}", common(&m, a, b));
+        // together the plus in plan: (10 × 0.2 + 5 × 0.2 − 0.2 × 0.2) × 3 = 8.88
+        assert!(close(volume(&m, a) + volume(&m, b), 8.88));
+        // a butt connection makes its primary run through
+        let joint = connect(&mut m, ConnectionKind::Butt, b, a).unwrap();
+        assert!(close(volume(&m, b), 5.0 * 0.2 * 3.0) && close(volume(&m, a), 9.8 * 0.2 * 3.0), "{} {}", volume(&m, a), volume(&m, b));
+        assert!(close(common(&m, a, b), 0.0));
+        // and apart, they are not joined: both whole, overlapping by 0.2 × 0.2 × 3 = 0.12
+        m.remove(joint);
+        connect(&mut m, ConnectionKind::Apart, a, b).unwrap();
+        assert!(close(volume(&m, a), 6.0) && close(volume(&m, b), 3.0));
+        assert!(close(common(&m, a, b), 0.12), "{}", common(&m, a, b));
+
+        // the thicker runs through: a 0.1 wall crossed by a 0.3 one drawn after it, at (2, 1)
+        let mut m = Model::new(TileGrid::default());
+        let thin = add(&mut m, wall((0.0, 1.0), (4.0, 1.0), 0.1));
+        let thick = add(&mut m, wall((2.0, -1.0), (2.0, 3.0), 0.3));
+        assert!(close(volume(&m, thick), 4.0 * 0.3 * 3.0));
+        assert!(close(volume(&m, thin), 3.7 * 0.1 * 3.0), "{}", volume(&m, thin));
+        // a lower wall crossing a high one: the cut is over the height they share, 1 m; above it
+        // the high wall bridges over: 4.0 × 0.3 × 3 − 0.1 × 0.3 × 1 = 3.57
+        let low = add(&mut m, wall_at((0.0, 2.0), (4.0, 2.0), 0.1, 0.0, 1.0));
+        connect(&mut m, ConnectionKind::Butt, low, thick).unwrap();
+        assert!(close(volume(&m, thick), 3.6 - 0.03), "{}", volume(&m, thick));
+        assert!(close(common(&m, low, thick), 0.0));
+        // a wall join takes butt, mitre or apart, between walls that meet
+        assert_eq!(connect(&mut m, ConnectionKind::Splice(Default::default()), thin, thick), Err(crate::Refusal::WallJoin));
+        let far = add(&mut m, wall((20.0, 0.0), (24.0, 0.0), 0.2));
+        assert_eq!(connect(&mut m, ConnectionKind::Butt, far, thick), Err(crate::Refusal::NotTouching));
     }
 
     #[test]
