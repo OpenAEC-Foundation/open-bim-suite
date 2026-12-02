@@ -8,16 +8,16 @@ Modeller and Library are products in the same Rust suite.
 
 | Account | Starting point | First deliverable and check |
 | --- | --- | --- |
-| **Quint** — building modeller and shared kernel | #301, with the plan editor in `src/app/drawn_edit.rs`, transforms in `src/app/transform.rs` and sheets in `src/app/paper.rs` | Draw one room of the reference house using the existing wall, grid and align tools. Place its plan and section on a sheet and reopen the IFCX. Record the first operation that prevents completing the drawing. |
+| **Quint** — building modeller and shared kernel | #301, with the plan editor in `src/app/drawings/drawn_edit.rs`, transforms in `src/app/modeller/transform.rs` and sheets in `src/app/drawings/paper.rs` | Draw one room of the reference house using the existing wall, grid and align tools. Place its plan and section on a sheet and reopen the IFCX. Record the first operation that prevents completing the drawing. |
 | **Fluit** — structure | #342, followed by #343 and #344. `src/app/modeller/structure.rs` already labels beams and derives pile numbers and a schedule from modelled columns below a level. | Give one pile a persistent identity in IFCX. Check that the same pile keeps its number in plan and schedule after reopening. Reuse the existing pile query while extending the model. |
 | **Octaaf** — library | #317 and #308. Connections already have kernel geometry. Materials and their stable keys live in `crates/bim-library`. The local `product-tabs` worktree also contains uncommitted hatch editing work. | Compare that hatch work with main before adding another picker. For the connection catalogue, start with an existing fin plate type and test lookup by stable key through a library save and reload. |
-| **Prestant** — building services | #319 depends on the connection model in #316 and the catalogue in #317. Prefab panel and floor manufacturing drawings from #353 already live in `src/element_drawing.rs`. | Specify one duct or pipe junction with its member references, catalogue key and dimensions. Agree the shared fields with Quint and Octaaf before implementing routing. |
+| **Prestant** — building services | #319 depends on the connection model in #316 and the catalogue in #317. Prefab panel and floor manufacturing drawings from #353 already live in `crates/suite-domain/src/drawing/element_drawing.rs`. | Specify one duct or pipe junction with its member references, catalogue key and dimensions. Agree the shared fields with Quint and Octaaf before implementing routing. |
 
 ## Findings from integration
 
 | Area | Existing behavior | Where the next change belongs |
 | --- | --- | --- |
-| Element drawings | Fluit's `src/app/element_drawing.rs` creates an editable view and sheet for a selected element. Prestant's `src/app/element_drawings.rs` writes fabrication drawings for framed systems and laying plans for floors, using `src/element_drawing.rs`. | Keep the sheet and batch export commands distinct. Share 2D primitives in `src/drawing2d.rs`. Screen marks, sheets and exports now use its single rectangle clipping implementation. |
+| Element drawings | Fluit's `src/app/drawings/element_drawing.rs` creates an editable view and sheet for a selected element. Prestant's `src/app/drawings/element_drawings.rs` writes fabrication drawings for framed systems and laying plans for floors, using `crates/suite-domain/src/drawing/element_drawing.rs`. | Keep the sheet and batch export commands distinct. Share 2D primitives in `crates/suite-domain/src/drawing/primitives.rs`. Screen marks, sheets and exports now use its single rectangle clipping implementation. |
 | Materials | The starter catalogue uses `clt` for cross-laminated timber. The INB template and Dutch layered build-ups use `timber-clt`. They have different display colours. Library lookup uses the exact key. | Preserve both keys when loading existing projects. Before choosing a preferred key for new types, test an IFCX project containing both keys and a project-specific colour. The two catalogue importers now share the same name-to-ID conversion. |
 | Heights and annotation | `document::level_text` formats a level mark in metres with three decimals. Structural tags use `modeller::structure::to_level` for signed millimetres. A level mark has its own flag on a document note. | Keep each unit explicit. For #303 and #304, distinguish a persistent label linked to an element from a tag calculated while drawing the plan. |
 | Connections | `bim_core::ConnectionKind` already represents end plates and fin plates. The geometry is in `crates/bim-core/src/join.rs`. | Quint owns member references and placement, Octaaf owns catalogue records, Fluit supplies steel geometry, and Prestant supplies the services case. Exercise the same connection identity across these layers. |
@@ -34,7 +34,7 @@ the building, profiles and materials for the structure, duct and pipe sizes for 
 
 - A new type, material or profile is asked of Octaaf (an issue, or a small pull request that
   Octaaf reviews), not added to `bim-library` on the side.
-- A change to the kernel (`crates/bim-core`) or to `src/app/modeller.rs` goes through Quint, in
+- A change to the kernel (`crates/bim-core`) or to `src/app/modeller/` goes through Quint, in
   the same way. All four build on these two, so they have one owner.
 - Structural elements that are also building elements (columns, beams) are drawn with the
   Modeller's tools, which are Quint's; their analysis model is Fluit's.

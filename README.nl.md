@@ -282,7 +282,8 @@ Elke pull request en elke release start de Linux-build zo op GitHub Actions, op 
 | Map | Wat erin staat |
 |-----|----------------|
 | [`src/`](src/) | De viewer: het venster ([`shell/`](src/shell/)), de app-toestand ([`app.rs`](src/app.rs)), de 3D-weergave ([`viewport/`](src/view3d/viewport/)), meten, doorsnedes, uit elkaar halen, en de afstandsbediening voor de MCP-server |
-| [`src/loaders/`](src/loaders/) | Eén adapter per bestandsformaat; [`src/export/`](src/export/) schrijft IFC 4, IFC 4x3 en IFCX |
+| [`crates/suite-domain/src/loaders/`](crates/suite-domain/src/loaders/) | Eén adapter per bestandsformaat; [`crates/suite-domain/src/export/`](crates/suite-domain/src/export/) schrijft IFC 4, IFC 4x3 en IFCX |
+| [`crates/suite-domain/`](crates/suite-domain/) | Alles onder de interface: het scènemodel, het document, tekeningen, exports, loaders en constructiegegevens, zonder vensterbeheer |
 | [`src/bin/open-3d-viewer-mcp.rs`](src/bin/open-3d-viewer-mcp.rs) | De MCP-server voor AI-agents |
 | [`vendor/openaec-ui/`](vendor/openaec-ui/), [`assets/b2/`](assets/b2/) | De gedeelde OpenAEC-vensterschil en iconen, overgenomen uit [OpenAEC Blueprint](https://github.com/OpenAEC-Foundation/OpenAEC-Blueprint) 2026.44.1 |
 | [`packaging/`](packaging/) | De Windows-installer, de macOS-appbundel, de Linux-pakketten en de Android-app ([`packaging/android/`](packaging/android/)) |

@@ -38,10 +38,10 @@ moves out.
 3. The reader depends on nothing of the app. It returns its own plain types: meshes with their
    names, colours and properties, and where the format has them views, sheets, drawings, texts,
    dimensions, tags, schedules, levels and grids.
-4. The app holds one adapter per format in `src/loaders/`: it reads the file's bytes, calls the
+4. The app holds one adapter per format in `crates/suite-domain/src/loaders/`: it reads the file's bytes, calls the
    reader, and copies the reader's types into the app's model (`Layer`, views, sheets, drafts).
    An adapter names no record, field or class of the format, does no decoding and makes no
-   decisions about the format. `src/loaders/skp.rs` is the example: 26 lines.
+   decisions about the format. `crates/suite-domain/src/loaders/skp.rs` is the example: 26 lines.
 5. A fix or an addition to how a format is read is made in the reader's repository, released
    there, and reaches the app by moving the pinned revision in `Cargo.toml`. It is never made in
    the adapter.
@@ -50,7 +50,7 @@ moves out.
 
 ## What there is today
 
-Lines of Rust in `src/loaders/` per format, tests included.
+Lines of Rust in `crates/suite-domain/src/loaders/` per format, tests included.
 
 ### Formats of one program
 
@@ -116,7 +116,7 @@ Together this is some 30,000 lines of format knowledge in the app.
   of the texts (`rvt_read::fonts`; 429 lines and three tests left the app, which copies the
   reader's `Organization` and `FontFace` into its `ViewOrder` and `Face`).
 
-- 2026-11-18, 3MF: the whole reader (`src/loaders/threemf.rs`, 347 lines and three tests) moved
+- 2026-11-18, 3MF: the whole reader (`crates/suite-domain/src/loaders/threemf.rs`, 347 lines and three tests) moved
   unchanged into `3mf-dll`, which then gained the materials, beam lattice and slice extensions and
   the project files of slicers.
 
@@ -136,7 +136,7 @@ it; the owner sets those.
 
 ## While the moves are under way
 
-- No new format knowledge goes into `src/loaders/`. A change to how a format is read goes to its
+- No new format knowledge goes into `crates/suite-domain/src/loaders/`. A change to how a format is read goes to its
   repository, or waits until it has one.
 - A file that is being moved is not changed here in the same days: say in the pull request which
   files a slice takes.
