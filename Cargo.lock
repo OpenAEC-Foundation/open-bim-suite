@@ -4435,7 +4435,6 @@ dependencies = [
  "cadmpeg-codec-step",
  "cadmpeg-ir",
  "cadmpeg-tessellate",
- "chrono",
  "console_error_panic_hook",
  "ctor",
  "dcm-read",
@@ -4488,6 +4487,7 @@ dependencies = [
  "splat-read",
  "stl_io",
  "suite-app",
+ "suite-docs",
  "suite-domain",
  "suite-fm",
  "suite-pointcloud",
@@ -6386,6 +6386,21 @@ dependencies = [
  "web-sys",
  "web-time",
  "windows 0.58.0",
+]
+
+[[package]]
+name = "suite-docs"
+version = "0.1.0"
+dependencies = [
+ "bim-docs",
+ "chrono",
+ "easy-ext",
+ "iced",
+ "openaec-ui",
+ "rfd",
+ "serde_json",
+ "suite-app",
+ "web-time",
 ]
 
 [[package]]

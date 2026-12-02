@@ -40,3 +40,21 @@ pub mod testing {
         cfg!(test) || ACTIVE.load(Ordering::Relaxed)
     }
 }
+
+/// The version of the application, as the top crate names it: the product crates would otherwise
+/// report their own. The top sets it at start; until then it is the version of the core.
+pub mod version {
+    use std::sync::OnceLock;
+
+    static APP: OnceLock<&'static str> = OnceLock::new();
+
+    /// Called once by the top at start.
+    pub fn set(version: &'static str) {
+        let _ = APP.set(version);
+    }
+
+    /// The version of the application.
+    pub fn app() -> &'static str {
+        APP.get().copied().unwrap_or(env!("CARGO_PKG_VERSION"))
+    }
+}

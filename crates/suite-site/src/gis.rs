@@ -372,7 +372,7 @@ pub fn model_on(name: String, layer: Layer, items: &[serde_json::Value], frame: 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).user_agent(concat!("OpenBIMSuite/", env!("CARGO_PKG_VERSION"))).build();
+    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).user_agent(&format!("OpenBIMSuite/{}", suite_app::version::app())).build();
     let response = agent.get(url).call().map_err(|e| format!("PDOK: {e}"))?;
     let mut answer = Vec::new();
     // an answer far larger than a page of features or a height grid is not read

@@ -72,6 +72,7 @@ pub(crate) fn hooks() -> Hooks {
 
 /// Call once at start, before the first `App` is made.
 pub fn install() {
+    suite_app::version::set(env!("CARGO_PKG_VERSION"));
     hooks::register(hooks());
 }
 

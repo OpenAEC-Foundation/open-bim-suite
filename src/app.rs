@@ -32,7 +32,7 @@ pub use validator::work_packages;
 pub use suite_app::app::{common, drawings, kinds, framing, hooks, message, project, selecting, state, tasks, widgets};
 pub use suite_app::app::*;
 pub use suite_fm as fm;
-mod docs;
+pub use suite_docs as docs;
 use drawings::drafts;
 pub use drawings::drawn_edit;
 pub use drawings::drawn_props;

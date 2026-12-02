@@ -1,0 +1,39 @@
+[package]
+name = "suite-docs"
+version = "0.1.0"
+description = "Open BIM Suite, Docs: the documents of the project folder, their status, revisions and links to elements"
+license = "LGPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.96"
+publish = false
+
+[lib]
+name = "suite_docs"
+path = "src/lib.rs"
+
+# The products a build holds, as in the core: the features only pass on to it
+[features]
+default = ["viewer", "modeller", "validator", "pointcloud", "planner"]
+viewer = ["suite-app/viewer"]
+modeller = ["suite-app/modeller"]
+validator = ["suite-app/validator"]
+pointcloud = ["suite-app/pointcloud"]
+planner = ["suite-app/planner"]
+
+[dependencies]
+# The core of the application: the state, the messages and the views this product adds to
+suite-app = { path = "../suite-app", default-features = false }
+iced = { version = "0.14", default-features = false }
+openaec-ui = { path = "../../vendor/openaec-ui" }
+bim-docs = { path = "../bim-docs" }
+serde_json = "1"
+# File dialogs: native dialogs on the desktop, the browser's file picker on the web (MIT)
+rfd = "0.17"
+# std::time::Instant / SystemTime that also work in the browser (MIT OR Apache-2.0)
+web-time = "1"
+# the extension traits of this product on `App`
+easy-ext = "1.0.3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# when a file changed, in the time of this computer
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

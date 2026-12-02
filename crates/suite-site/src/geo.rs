@@ -573,7 +573,7 @@ pub impl App {
 #[cfg(not(target_arch = "wasm32"))]
 fn fetch(center: Rd, radius: f64) -> Result<Read, String> {
     use std::io::Read as _;
-    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).user_agent(concat!("OpenBIMSuite/", env!("CARGO_PKG_VERSION"))).build();
+    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).user_agent(&format!("OpenBIMSuite/{}", suite_app::version::app())).build();
     let text = |response: ureq::Response| {
         let mut answer = String::new();
         response.into_reader().take(64 << 20).read_to_string(&mut answer).map(|_| answer).map_err(|e| format!("BRO: {e}"))
@@ -639,7 +639,7 @@ fn pick_task(l: Language) -> Task<AppMessage> {
 fn fetch_borings(center: Rd, radius: f64) -> Result<Bored, String> {
     use bim_gis::bro::Register::Borings;
     use std::io::Read as _;
-    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).user_agent(concat!("OpenBIMSuite/", env!("CARGO_PKG_VERSION"))).build();
+    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).user_agent(&format!("OpenBIMSuite/{}", suite_app::version::app())).build();
     let text = |response: ureq::Response| {
         let mut answer = String::new();
         response.into_reader().take(64 << 20).read_to_string(&mut answer).map(|_| answer).map_err(|e| format!("BRO: {e}"))
