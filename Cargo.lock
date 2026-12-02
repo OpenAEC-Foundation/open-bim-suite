@@ -4468,7 +4468,6 @@ dependencies = [
  "openusd",
  "ply-reader",
  "png 0.18.1",
- "pointcloud-core",
  "quicklz",
  "resvg",
  "rfd",
@@ -4490,6 +4489,7 @@ dependencies = [
  "stl_io",
  "suite-app",
  "suite-domain",
+ "suite-pointcloud",
  "svx-model",
  "svx-read",
  "tekla-read",
@@ -6479,6 +6479,21 @@ dependencies = [
  "wry",
  "xodr-read",
  "zip 9.3.0",
+]
+
+[[package]]
+name = "suite-pointcloud"
+version = "0.1.0"
+dependencies = [
+ "easy-ext",
+ "flate2",
+ "glam 0.30.10",
+ "iced",
+ "openaec-ui",
+ "pointcloud-core",
+ "rfd",
+ "suite-app",
+ "tempfile",
 ]
 
 [[package]]

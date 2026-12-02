@@ -20,8 +20,10 @@
 //!
 //! The section box, when on, limits the meshes, the export of the points and the drawing.
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub mod scan_project;
+
+// the core of the application, under the paths the code of the product has always used
+use suite_app::*;
 
 
 use crate::app::{App, Message, Status};
@@ -42,23 +44,18 @@ use std::time::Instant;
 /// The sizes a point is drawn at (pixels), from small to large.
 pub const POINT_SIZES: [f32; 6] = [1.0, 1.5, 2.5, 4.0, 6.0, 9.0];
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use crate::app::kinds::pointcloud::base::Mesh;
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use crate::app::kinds::pointcloud::base::View;
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use crate::app::kinds::pointcloud::base::Vertices;
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use crate::app::kinds::pointcloud::base::Voxel;
 
 /// A width in centimetres in a list of choices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Width(pub u16);
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use crate::app::kinds::pointcloud::base::Share;
 
 const VERTICES: [Vertices; 6] = [Vertices(25_000), Vertices(50_000), Vertices(100_000), Vertices(250_000), Vertices(500_000), Vertices(1_000_000)];
@@ -77,22 +74,16 @@ impl std::fmt::Display for Width {
     }
 }
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use crate::app::kinds::pointcloud::base::grouped;
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use crate::app::kinds::pointcloud::base::Settings;
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use crate::app::kinds::pointcloud::base::Setting;
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use crate::app::kinds::pointcloud::base::Details;
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use crate::app::kinds::pointcloud::base::Meshed;
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 #[easy_ext::ext(MeshedExt)]
 pub impl Meshed {
     /// The figures of the mesh in a line.
@@ -108,16 +99,12 @@ pub impl Meshed {
     }
 }
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use crate::app::kinds::pointcloud::base::Export;
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use crate::app::kinds::pointcloud::base::Done;
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use crate::app::kinds::pointcloud::base::State;
 
-#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use crate::app::kinds::pointcloud::base::Event;
 
 /// The cloud a job works on: its file, and where the view draws the origin of that file

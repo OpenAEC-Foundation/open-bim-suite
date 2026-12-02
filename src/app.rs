@@ -11,7 +11,7 @@ use drawings::export_drawing;
 pub use drawings::sheet_export;
 pub use common::fields;
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-pub mod pointcloud;
+pub use suite_pointcloud as pointcloud;
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use pointcloud::scan_project;
 use drawings::hatch;

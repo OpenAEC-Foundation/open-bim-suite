@@ -1,0 +1,31 @@
+[package]
+name = "suite-pointcloud"
+version = "0.1.0"
+description = "Open BIM Suite, the Pointcloud product: meshes, exports and section drawings from an open point cloud, and its scan project files"
+license = "LGPL-3.0-or-later"
+edition = "2021"
+rust-version = "1.96"
+publish = false
+
+[lib]
+name = "suite_pointcloud"
+path = "src/lib.rs"
+
+[dependencies]
+# The core of the application: the state, the messages and the views this product adds to
+suite-app = { path = "../suite-app", default-features = false, features = ["pointcloud"] }
+iced = { version = "0.14", default-features = false }
+openaec-ui = { path = "../../vendor/openaec-ui" }
+glam = { version = "0.30", features = ["bytemuck"] }
+# File dialogs: native dialogs on the desktop (MIT)
+rfd = "0.17"
+# The library of Open Pointcloud Studio: reads a cloud from its file and meshes it (LGPL-3.0-or-later)
+pointcloud-core = { git = "https://github.com/OpenAEC-Foundation/open-pointcloud-studio", tag = "v2026.45.1", default-features = false }
+# decodes the zlib streams of scan project files (MIT OR Apache-2.0)
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# the extension traits of this product on `App`
+easy-ext = "1.0.3"
+
+[dev-dependencies]
+# folders of their own for the tests of the scan project reader
+tempfile = "3"

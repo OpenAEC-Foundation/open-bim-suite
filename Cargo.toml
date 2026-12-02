@@ -15,7 +15,7 @@ default-run = "open-3d-viewer"
 # The desktop app includes Revit, Vertex BD and BTL support; the web target uses byte-oriented readers.
 # Headless crates live under crates/; `cargo test` in the root still tests only the app.
 [workspace]
-members = ["crates/suite-domain", "crates/suite-app", "crates/bim-structural", "crates/bim-core", "crates/bim-library", "crates/bim-validator-core", "crates/bim-bcf", "crates/bim-docs", "crates/bim-gis", "crates/bim-civil", "crates/dcm-read", "crates/xodr-read", "crates/urdf-read", "crates/vox-read"]
+members = ["crates/suite-domain", "crates/suite-app", "crates/suite-pointcloud", "crates/bim-structural", "crates/bim-core", "crates/bim-library", "crates/bim-validator-core", "crates/bim-bcf", "crates/bim-docs", "crates/bim-gis", "crates/bim-civil", "crates/dcm-read", "crates/xodr-read", "crates/urdf-read", "crates/vox-read"]
 
 [lib]
 name = "open_3d_viewer"
@@ -54,7 +54,7 @@ viewer = ["suite-domain/viewer", "suite-app/viewer"]
 modeller = ["suite-domain/modeller", "suite-app/modeller"]
 validator = ["suite-domain/validator", "suite-app/validator"]
 # Its meshing comes from the library of Open Pointcloud Studio, on the desktop.
-pointcloud = ["dep:pointcloud-core", "suite-domain/pointcloud", "suite-app/pointcloud"]
+pointcloud = ["dep:suite-pointcloud", "suite-domain/pointcloud", "suite-app/pointcloud"]
 # A trial: the web version of Open Planner Studio in a web frame inside the window, on Windows.
 planner = ["dep:wry", "suite-domain/planner", "suite-app/planner"]
 
@@ -191,8 +191,8 @@ ifc-lite-geometry = "=25.0.1"
 easy-ext = "1.0.3"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# The library of Open Pointcloud Studio: reads a cloud from its file and meshes it (LGPL-3.0-or-later)
-pointcloud-core = { git = "https://github.com/OpenAEC-Foundation/open-pointcloud-studio", tag = "v2026.45.1", default-features = false, optional = true }
+# The Pointcloud product: its jobs on an open cloud (meshes, exports, section drawings) and the scan project files
+suite-pointcloud = { path = "crates/suite-pointcloud", optional = true }
 # decodes the images of Revit title blocks
 image = "0.25"
 # fetches the map tiles of a georeferenced model (MIT OR Apache-2.0)
