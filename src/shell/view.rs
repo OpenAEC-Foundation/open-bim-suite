@@ -1,0 +1,1051 @@
+use super::*;
+use openaec_ui::iced::widget::column;
+
+impl Studio {
+    pub fn view(&self) -> Element<'_, Msg> {
+        crate::frame_log::time(crate::frame_log::Phase::View, String::new, || self.view_now())
+    }
+
+    fn view_now(&self) -> Element<'_, Msg> {
+        // what the commands were for the view before says nothing of this one
+        *self.commands_kept.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let look = self.look();
+        let l = self.l();
+        let c = look.color;
+        // the ribbon's tabs are the product's
+        let tabs: Vec<&str> = self.product().pages().iter().map(|p| p.label(l)).collect();
+        let mut left = vec![self.status_text()];
+        let selected = self.app.selection.len() + self.app.structural.selected.len();
+        if selected > 0 {
+            left.push(format!("{selected} {}", l.text("geselecteerd", "selected")));
+        }
+        let compact = self.compact();
+        let folded = compact && self.ribbon_folded;
+        let ribbon: Element<'_, Msg> = if folded { Space::new().into() } else { self.ribbon(look) };
+        // a phone has no room for the version, and the web app has no remote control
+        let status: Element<'_, Msg> = if compact { w::status_bar(look, vec![one_line(&left.join(" · "), self.width)], Vec::new()) } else { row![w::status_bar(look, left, vec![format!("{} {VERSION}", self.edition.name())]), self.snap_switches(look), self.mcp_lamp(look)].into() };
+        let screen = column![
+            self.title_bar(look),
+            w::ribbon_tabs(look, l.text("Bestand", "File"), Some(Msg::Backstage(!self.backstage)), &tabs, if folded { usize::MAX } else { self.ribbon_tab.min(tabs.len() - 1) }, Msg::RibbonTab),
+            // Bestand takes the place of the ribbon and the documents until it closes
+            if self.backstage { self.backstage_view(look) } else { column![ribbon, self.document_area(look)].into() },
+            status,
+        ]
+        .height(Length::Fill);
+        let mut layers = vec![focus::inert(container(screen).style(move |_| container::Style { background: Some(c.frame.into()), ..Default::default() }), self.dialog.is_some())];
+        if let Some(dialog) = self.dialog {
+            layers.push(mouse_area(w::overlay(look, self.dialog_card(look, dialog))).into());
+        }
+        // the window has no system frame (the shell draws the title bar), so its edges resize it here
+        crate::resize_frame::resize_frame(iced::widget::Stack::with_children(layers), !self.maximized && cfg!(not(target_arch = "wasm32")), Msg::ResizeEdge)
+    }
+
+    /// The snaps of the Modeller at the right of the status bar, each a switch: on in the accent
+    /// colour. Nothing in the other products.
+    fn snap_switches(&self, look: Look) -> Element<'_, Msg> {
+        use crate::app::modeller::snaps::Snap;
+        if self.product() != Product::Modeller {
+            return Space::new().into();
+        }
+        let l = self.l();
+        let c = look.color;
+        let mut line = iced::widget::Row::new().spacing(2).align_y(iced::Alignment::Center);
+        line = line.push(iced::widget::text("SNAP").size(10).font(fonts::MONO).color(c.statusbar_text));
+        for snap in Snap::ALL {
+            let on = self.app.modeller.snaps.is(snap);
+            let label = iced::widget::text(snap.label(l)).size(11).color(if on { c.accent } else { c.statusbar_text });
+            let switch = iced::widget::button(label)
+                .padding([1, 6])
+                .style(move |_, status| iced::widget::button::Style {
+                    background: matches!(status, iced::widget::button::Status::Hovered).then(|| c.frame.into()),
+                    border: iced::Border { radius: 3.0.into(), width: if on { 1.0 } else { 0.0 }, color: c.accent },
+                    ..Default::default()
+                })
+                .on_press(Msg::App(Message::SnapToggle(snap)));
+            let switch = openaec_ui::design::a11y::node(switch, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, snap.label(l)).checked(on));
+            line = line.push(w::with_tooltip(look, switch, snap.tip(l), None));
+        }
+        let cell = column![
+            w::divider(look),
+            container(line.spacing(6))
+                .height(openaec_ui::design::tokens::shell::STATUSBAR - 1.0)
+                .padding([0, 10])
+                .align_y(iced::alignment::Vertical::Center)
+                .style(move |_| container::Style { background: Some(c.statusbar.into()), ..Default::default() }),
+        ]
+        .width(Length::Shrink);
+        cell.into()
+    }
+
+    /// The lamp at the right of the status bar: grey when remote control is off, amber when the
+    /// MCP server can connect, green while it is connected.
+    fn mcp_lamp(&self, look: Look) -> Element<'_, Msg> {
+        use crate::remote::{link_status, LinkStatus};
+        let l = self.l();
+        let c = look.color;
+        let status = if self.app.remote.enabled { link_status() } else { LinkStatus::Off };
+        let (color, label, tip) = match status {
+            LinkStatus::Connected => (iced::Color::from_rgb8(0x2e, 0xa0, 0x43), l.text("MCP verbonden", "MCP connected"), l.text("Een AI-agent is verbonden via open-3d-viewer-mcp", "An AI agent is connected through open-3d-viewer-mcp")),
+            LinkStatus::Ready => (iced::Color::from_rgb8(0xd2, 0x99, 0x22), l.text("MCP beschikbaar", "MCP available"), l.text("Klaar voor een AI-agent via open-3d-viewer-mcp", "Ready for an AI agent through open-3d-viewer-mcp")),
+            LinkStatus::Off => (c.statusbar_text, l.text("MCP uit", "MCP off"), l.text("Afstandsbediening staat uit (--no-remote of O3V_REMOTE=0)", "Remote control is off (--no-remote or O3V_REMOTE=0)")),
+        };
+        let dot = container(Space::new().width(8).height(8)).style(move |_| container::Style {
+            background: Some(color.into()),
+            border: iced::Border { radius: 4.0.into(), ..Default::default() },
+            ..Default::default()
+        });
+        let line = row![dot, iced::widget::text(label).size(11).font(fonts::MONO).color(c.statusbar_text)].spacing(6).align_y(iced::Alignment::Center);
+        let cell = column![
+            w::divider(look),
+            container(line)
+                .height(openaec_ui::design::tokens::shell::STATUSBAR - 1.0)
+                .padding([0, 10])
+                .align_y(iced::alignment::Vertical::Center)
+                .style(move |_| container::Style { background: Some(c.statusbar.into()), ..Default::default() }),
+        ]
+        .width(Length::Shrink);
+        w::with_tooltip(look, cell.into(), tip, None)
+    }
+
+    fn title_bar(&self, look: Look) -> Element<'_, Msg> {
+        // the Modeller changes the model, so taking a step back or forth is at hand there
+        let modelling = self.product() == Product::Modeller;
+        let ids: &[&str] = if self.product() == Product::Viewer { &["file.open"] } else if modelling { &["file.new", "file.open", "file.save", "edit.undo", "edit.redo"] } else { &["file.new", "file.open", "file.save"] };
+        let mut quick = vec![cm::button(look, &self.command("view.3d"), K::Quiet, D::Compact)];
+        quick.extend(ids.iter().map(|id| cm::icon_button(look, &self.command(id), 28.0)));
+        let mut extra = Vec::new();
+        if let Some(available) = &self.update {
+            extra.push(container(upd::notice(look, available, Msg::Update)).padding([0, 8]).into());
+        }
+        if self.compact() {
+            // the panels have no room beside the 3D view: these buttons swap them in and out
+            extra.push(cm::icon_button(look, &self.command("view.left"), 28.0));
+            extra.push(cm::icon_button(look, &self.command("view.right"), 28.0));
+        }
+        // the products, at the top right
+        if self.products.len() > 1 {
+            extra.push(self.product_switch(look));
+        }
+        // feedback on the app, from the desktop app (it sends it itself)
+        #[cfg(not(target_arch = "wasm32"))]
+        extra.push(w::button(look, self.l().text("Feedback", "Feedback"), K::Quiet, D::Compact, Some(small("ui.feedback")), Some(Msg::Dialog(Some(Dialog::Feedback)))));
+        extra.push(cm::icon_button(look, &self.command("app.settings"), 28.0));
+        let name = self.title();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let window = WindowActions { drag: Msg::TitlePress, minimize: Msg::Minimize, maximize: Msg::Maximize, close: Msg::CloseWindow, maximized: self.maximized };
+            let icons = WindowIcons { minimize: small("window.minimize"), maximize: small("window.maximize"), restore: small("window.restore"), close: small("window.close") };
+            ch::title_bar(look, name, quick, extra, window, icons)
+        }
+        // in the browser the page is the window: no drag area and no window buttons
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (WindowActions::<Msg>::clone, WindowIcons::clone);
+            let c = look.color;
+            // a phone has no room for the file name next to the buttons (the status bar has it)
+            let name: Element<'_, Msg> = if self.compact() { Space::new().width(Length::Fill).into() } else { container(w::body(look, name)).width(Length::Fill).center_x(Length::Fill).into() };
+            container(row(quick).spacing(2).push(name).extend(extra).spacing(2).padding([0, 4]).align_y(iced::Alignment::Center))
+                .height(32)
+                .width(Length::Fill)
+                .style(move |_| container::Style { background: Some(c.frame.into()), ..Default::default() })
+                .into()
+        }
+    }
+
+    /// The switch between the products of this build: a segment per product, the one shown marked.
+    /// Narrow windows use one menu for all available products.
+    fn product_switch(&self, look: Look) -> Element<'_, Msg> {
+        use iced::widget::{button, text};
+        use openaec_ui::design::a11y::{self, Node, Role};
+        use openaec_ui::design::tokens::{font, radius};
+        let l = self.l();
+        let c = look.color;
+        let shown = self.product();
+        let segment = move |product: Product, on: bool, message: Msg| -> Element<'_, Msg> {
+            // grey while it is not ready to work with yet; its tooltip says how far along it is
+            let ink = if on {
+                c.text
+            } else if product.stage().is_some() {
+                c.text_disabled
+            } else {
+                c.text_secondary
+            };
+            let label = text(product.label()).size(font::SIZE_BODY).font(if on { fonts::STRONG } else { fonts::MEDIUM }).color(ink);
+            let control = button(container(label).height(Length::Fill).align_y(iced::alignment::Vertical::Center))
+                .height(22)
+                .padding([0, 10])
+                .on_press(message)
+                .style(move |_, status| button::Style {
+                    snap: false,
+                    background: if on {
+                        Some(c.selected.into())
+                    } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                        Some(c.hover.into())
+                    } else {
+                        None
+                    },
+                    text_color: c.text,
+                    border: iced::Border { color: if on { c.accent } else { iced::Color::TRANSPARENT }, width: if on { 1.0 } else { 0.0 }, radius: (radius::MEDIUM - 2.0).into() },
+                    shadow: iced::Shadow::default(),
+                });
+            a11y::node(focus::focusable(look, control, true, radius::MEDIUM - 2.0), Node::new(Role::Tab, product.label()).selected(on))
+        };
+        if self.width < 1280.0 {
+            return a11y::node(container(w::select(look, &self.products, Some(shown), Msg::Product, D::Compact)).width(112), Node::new(Role::ComboBox, shown.label()));
+        }
+        let segments = self.products.iter().map(|&p| w::with_tooltip(look, segment(p, p == shown, Msg::Product(p)), p.purpose(l), p.stage()));
+        // the products to come: named, not to be chosen yet (names as the products', the same in
+        // every language)
+        let soon = |name: &'static str| -> Element<'_, Msg> { container(text(name).size(font::SIZE_BODY).font(fonts::MEDIUM).color(c.text_disabled)).height(22).padding([0, 8]).align_y(iced::alignment::Vertical::Center).into() };
+        let note: Element<'_, Msg> = container(text("(coming soon)").size(font::SIZE_BODY - 2.0).font(fonts::BODY).color(c.text_disabled)).height(22).padding(iced::Padding { right: 8.0, ..iced::Padding::ZERO }).align_y(iced::alignment::Vertical::Center).into();
+        // (where the window has room for them beside the title)
+        let room = self.width >= SOON_WIDTH;
+        let segments = segments.chain(SOON.map(soon).into_iter().filter(move |_| room)).chain(room.then_some(note));
+        container(row(segments).spacing(2).align_y(iced::Alignment::Center))
+            .padding(2)
+            .style(move |_| container::Style { border: iced::Border { color: c.border, width: 1.0, radius: radius::MEDIUM.into() }, ..Default::default() })
+            .into()
+    }
+
+    /// The groups of the ribbon tab shown, each its label and its parts, before the user's
+    /// choice of which to show.
+    pub(super) fn ribbon_groups(&self) -> Vec<(&'static str, Vec<RibbonPart>)> {
+        self.ribbon_groups_of(self.ribbon_page())
+    }
+
+    /// The groups of a ribbon tab: the tools of the extension it belongs to.
+    pub(super) fn ribbon_groups_of(&self, page: RibbonPage) -> Vec<(&'static str, Vec<RibbonPart>)> {
+        let l = self.l();
+        // a group is its label and its parts: a large button, or a column of small ones
+        let large = |id: &'static str| RibbonPart::Large(id);
+        let smalls = |ids: &[&'static str]| RibbonPart::Smalls(ids.to_vec());
+        // One tab: the main command of a group large, the rest small in columns of three
+        let tools: Vec<&str> = Tool::ALL.iter().map(|t| Self::tool_id(*t)).collect();
+        let (first_tools, more_tools) = tools.split_at(3.min(tools.len()));
+        // the Viewer's tools, also the View tab of the Modeller and the Validator
+        let view_groups = || {
+            let mut measure = vec![smalls(first_tools)];
+            for column in more_tools.chunks(3) {
+                measure.push(smalls(column));
+            }
+            measure.push(smalls(&["measure.clear", "measure.clear-saved"]));
+            vec![
+                (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows"])]),
+                (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"])]),
+                ("IFC", vec![large("view.ifc")]),
+                (l.text("Camera", "Camera"), vec![large("view.3d"), large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"]), smalls(&["camera.right", "camera.perspective", "camera.ortho"])]),
+                (l.text("Selectie", "Selection"), vec![smalls(&["object.hide", "object.isolate", "object.show-all"]), smalls(&["selection.layer"])]),
+                (l.text("Doorsnede", "Section"), vec![large("section.box"), large("section.plane"), smalls(&["section.flip", "section.selection", "section.fill"]), smalls(&["section.reset"])]),
+                (l.text("Meten", "Measure"), measure),
+                (l.text("Extra", "More"), vec![large("view.explode"), smalls(&["view.left", "view.right"])]),
+            ]
+        };
+        let groups: Vec<(&'static str, Vec<RibbonPart>)> = match page {
+            RibbonPage::Home => {
+                let mut groups = vec![(l.text("Bestand", "File"), vec![large("file.new"), large("file.open"), smalls(&["file.open-folder", "file.add", "file.save-as"])])];
+                #[cfg(target_arch = "wasm32")]
+                if crate::host::renders() {
+                    groups[0].1.push(large("file.render-blender"));
+                }
+                // a simulation file: its fields and time steps beside the file
+                if self.app.shown_fields().is_some() {
+                    groups.push((l.text("Velden", "Fields"), vec![smalls(&["field.next", "field.previous"]), smalls(&["field.step-next", "field.step-previous"])]));
+                }
+                // a model with sheets (a Revit model's): the series exported or printed at once
+                if !self.app.exportable_sheets().is_empty() {
+                    groups.push((l.text("Sheets", "Sheets"), vec![large("sheets.export")]));
+                }
+                groups.extend(view_groups());
+                groups.push((l.text("Visualisatie", "Visualisation"), vec![smalls(&["file.render", "file.build-film"])]));
+                groups
+            }
+            RibbonPage::View => view_groups(),
+            // what is built, in the order of the five base elements: planar (wall, slab), linear
+            // (column, beam), system, point; then the openings in walls, the connection that joins
+            // two selected elements, and changes. New, open and save are on the File page and in
+            // the title bar, as in other BIM modellers.
+            RibbonPage::Model => vec![
+                (l.text("Selecteren", "Select"), vec![large("model.select")]),
+                // what the building is set out on: its grid lines and its levels
+                (l.text("Referenties", "Datums"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"]), large("project.level")]),
+                (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof")]),
+                (l.text("Lijnvormig", "Linear"), vec![large("model.column"), large("model.beam")]),
+                (l.text("Systeem", "System"), vec![large("model.system"), smalls(&["model.curtain-line", "model.curtain-panel"])]),
+                (l.text("Puntvormig", "Point"), vec![large("model.point")]),
+                // a door and a window are one button, the Frame; the stair is an object too
+                (l.text("Objecten", "Objects"), vec![large("model.frame"), large("model.stair")]),
+                (l.text("Verbinding", "Connection"), vec![smalls(&["model.butt", "model.mitre", "model.cut"]), smalls(&["model.end-plate", "model.apart"]), smalls(&["model.fin-plate", "model.splice", "model.base-plate"])]),
+                (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), smalls(&["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins"])]),
+                (l.text("Wijzigen", "Modify"), vec![large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align"]), large("model.delete")]),
+            ],
+            // building services, by discipline as other BIM modellers have them: air, water and
+            // power. Where two runs of one kind meet, their fitting (a bend, a tee) is a connection
+            // made by itself, as a join between beams is.
+            RibbonPage::Mep => vec![
+                (l.text("Selecteren", "Select"), vec![large("model.select")]),
+                (l.text("Ventilatie", "HVAC"), vec![large("mep.duct"), large("mep.round-duct")]),
+                (l.text("Leidingen", "Plumbing"), vec![large("mep.pipe")]),
+                (l.text("Elektra", "Electrical"), vec![large("mep.cable-tray")]),
+                (l.text("Toestellen", "Equipment"), vec![large("mep.appliance")]),
+                (l.text("Verbinding", "Connection"), vec![smalls(&["model.cut", "model.apart"])]),
+                (l.text("Wijzigen", "Modify"), vec![large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "model.delete"])]),
+            ],
+            // the project as its IFCX file has it: the ways to look at it, and saving it
+            RibbonPage::Ifcx => vec![
+                ("IFCX", crate::app::IfcView::ALL.iter().map(|v| large(v.command())).collect()),
+                (l.text("Bestand", "File"), vec![large("file.save-as")]),
+            ],
+            // what the model is drawn on and in: its levels, its views and sheets, its types
+            RibbonPage::Project => vec![
+                (l.text("Niveaus", "Levels"), vec![large("project.level")]),
+                (l.text("Stramien", "Grid"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"])]),
+                (l.text("Weergaven", "Views"), vec![large("project.floor-plan"), smalls(&["project.structural-plan", "project.ceiling-plan", "annotate.section"])]),
+                (l.text("Tekenbladen", "Sheets"), vec![large("project.sheet"), smalls(&["project.booklet", "project.booklet-pdf", "sheets.export"])]),
+                (l.text("Bibliotheek", "Library"), vec![large("project.library")]),
+            ],
+            // drawing in the floor plan, section or sheet shown, in the order of a drawing program's
+            // first tab: selecting, the lines and shapes that are no model, what is written and
+            // measured on the drawing, and changing what is selected
+            RibbonPage::Draw => vec![
+                (l.text("Selectie", "Selection"), vec![large("model.select")]),
+                (l.text("Tekenen", "Draw"), vec![smalls(&["draw.line", "draw.polyline", "draw.rectangle"]), smalls(&["draw.circle", "draw.arc", "draw.ellipse"])]),
+                (l.text("Annoteren", "Annotate"), vec![large("annotate.dimension"), smalls(&["annotate.standard-dimensions", "annotate.text", "annotate.level"])]),
+                (l.text("Wijzigen", "Modify"), vec![smalls(&["model.move", "model.copy", "model.rotate"]), smalls(&["model.mirror", "model.edit", "model.delete"])]),
+                (l.text("Bewerken", "Edit"), vec![smalls(&["edit.trim", "edit.extend", "edit.offset"]), smalls(&["edit.fillet", "edit.chamfer", "edit.explode"])]),
+            ],
+            // the clouds of the project, how their points show and the meshes made of them
+            RibbonPage::Analysis => vec![
+                (l.text("Rekenmodellen", "Analysis models"), vec![large("file.open"), smalls(&["file.open-folder", "file.add", "file.save-as"])]),
+                (l.text("Snedekrachten", "Internal forces"), vec![smalls(&["analysis.n", "analysis.vy", "analysis.vz"]), smalls(&["analysis.mx", "analysis.my", "analysis.mz"])]),
+                (l.text("Resultaten", "Results"), vec![large("analysis.deformed"), large("analysis.reactions"), large("analysis.supports"), smalls(&["analysis.set-next", "analysis.set-previous"])]),
+                (l.text("Belastingen", "Loads"), vec![large("analysis.loads"), smalls(&["analysis.case-next", "analysis.case-previous"])]),
+                (l.text("Schaal", "Scale"), vec![smalls(&["analysis.larger", "analysis.smaller"])]),
+                (l.text("Velden", "Fields"), vec![smalls(&["field.next", "field.previous"]), smalls(&["field.step-next", "field.step-previous"])]),
+            ],
+            // the four sources of library content
+            RibbonPage::Library => vec![(l.text("Bibliotheek", "Library"), vec![large("library.general"), large("library.country"), large("library.company"), large("library.project")])],
+            // the project folder, the picked document, and its link with the model
+            RibbonPage::Docs => vec![
+                (l.text("Projectmap", "Project folder"), vec![large("docs.folder"), smalls(&["docs.refresh", "docs.leave"])]),
+                (l.text("Document", "Document"), vec![large("docs.open"), smalls(&["docs.open-outside", "docs.reveal"])]),
+                (l.text("Model", "Model"), vec![large("docs.link"), large("docs.save")]),
+            ],
+            // the place is searched in the GIS tab of the right pane; what is fetched around it is here
+            RibbonPage::Gis => vec![
+                (l.text("Bestand", "File"), vec![large("file.open"), smalls(&["file.add", "file.save-as"])]),
+                (l.text("Kaart", "Map"), vec![large("gis.map"), smalls(&["camera.top", "camera.ortho", "camera.perspective"])]),
+                (l.text("Omgeving", "Surroundings"), vec![large("gis.surroundings")]),
+                (l.text("Terrein", "Terrain"), vec![large("gis.terrain"), large("gis.points")]),
+            ],
+            // roads, structures and rail: the pages are there, their tools are still to come
+            RibbonPage::Infra | RibbonPage::Civil | RibbonPage::Rail => vec![(l.text("Bestand", "File"), vec![large("file.open"), smalls(&["file.add", "file.save-as"])])],
+            // the page itself is the program; the ribbon only loads it again or opens it outside
+            RibbonPage::Planner => vec![("Planner", vec![large("planner.reload"), large("planner.browser")])],
+            // FM: the models, the readings read in, and the model coloured by them
+            RibbonPage::Fm => vec![
+                (l.text("Bestand", "File"), vec![large("file.open"), smalls(&["file.add", "file.save-as"])]),
+                (l.text("Meetwaarden", "Readings"), vec![large("fm.import"), large("fm.colour")]),
+            ],
+            // the ground under the project: what was investigated
+            RibbonPage::Geo => vec![
+                (l.text("Bestand", "File"), vec![large("file.open"), smalls(&["file.add", "file.save-as"])]),
+                (l.text("Sonderingen", "Soundings"), vec![large("geo.fetch"), large("geo.open")]),
+                (l.text("Boringen", "Borings"), vec![large("geo.borings"), large("geo.open-borings")]),
+                (l.text("Ondergrond", "Ground"), vec![large("geo.model")]),
+            ],
+            RibbonPage::Cloud => vec![
+                (l.text("Puntenwolken", "Point clouds"), vec![large("file.open"), smalls(&["file.open-folder", "file.add", "file.save-as"]), large("cloud.details")]),
+                (l.text("Punten", "Points"), vec![smalls(&["cloud.points-smaller", "cloud.points-larger", "cloud.depth"])]),
+                (l.text("Kleur", "Colour"), vec![smalls(&["cloud.color-stored", "cloud.color-elevation"]), smalls(&["cloud.color-intensity", "cloud.color-class"])]),
+                (l.text("Doorsnede", "Section"), vec![large("section.box"), large("cloud.drawing")]),
+                (l.text("Mesh", "Mesh"), vec![large("cloud.mesh-terrain"), large("cloud.mesh-surface"), large("cloud.mesh-closed"), large("cloud.faces"), smalls(&["cloud.cancel"])]),
+                (l.text("Exporteren", "Export"), vec![large("cloud.export-points"), large("cloud.export-mesh")]),
+            ],
+            // the project's models together; issues, checks, comments and sharing to come
+            RibbonPage::Collaborate => vec![
+                (l.text("Modellen", "Models"), vec![large("file.open"), smalls(&["file.open-folder", "file.add", "file.save-as"])]),
+                (l.text("Issues", "Issues"), vec![large("collaborate.issue"), smalls(&["collaborate.bcf-import", "collaborate.bcf-export"])]),
+                (l.text("Controle", "Check"), vec![large("collaborate.check"), smalls(&["collaborate.ids", "collaborate.report"])]),
+                (l.text("Clashes", "Clashes"), vec![large("collaborate.clash")]),
+                (l.text("Regelset", "Rule set"), vec![smalls(&["collaborate.rules-open", "collaborate.rules-save"])]),
+            ],
+        };
+        groups
+    }
+
+    fn ribbon(&self, look: Look) -> Element<'_, Msg> {
+        // without the groups switched off in the settings
+        let groups: Vec<(&'static str, Vec<RibbonPart>)> = self.ribbon_groups().into_iter().filter(|g| !self.prefs.ribbon_hidden.iter().any(|k| k == group_key(g))).collect();
+        // drawn to fit the window: where the ribbon is wider, its groups show their small
+        // buttons as icons only, from the last group back; narrower still, it scrolls sideways
+        let commands = self.commands_of_view();
+        let command = |id: &str| commands.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("command {id}"));
+        let letters = |id: &str| command(id).label.trim_end_matches('…').chars().count() as f32;
+        let part_width = |part: &RibbonPart, icons: bool| match part {
+            RibbonPart::Large(id) => (letters(id) * 5.8).max(52.0),
+            RibbonPart::Smalls(_) if icons => RIBBON_ICON + 4.0,
+            RibbonPart::Smalls(ids) => ids.iter().map(|id| letters(id) * 6.4 + 21.0).fold(0.0, f32::max),
+        };
+        let group_width = |(label, parts): &(&'static str, Vec<RibbonPart>), icons: bool| {
+            let buttons: f32 = parts.iter().map(|p| part_width(p, icons)).sum::<f32>() + 2.0 * parts.len().saturating_sub(1) as f32;
+            buttons.max(label.chars().count() as f32 * 6.6) + 13.0
+        };
+        // a group folded into one button: as wide as a large button or its caption
+        let folded_width = |label: &str| (label.chars().count() as f32 * 6.6).max(56.0) + 13.0;
+        let mut icons = vec![false; groups.len()];
+        let mut folded = vec![false; groups.len()];
+        let width = |icons: &[bool], folded: &[bool]| {
+            groups.iter().zip(icons).zip(folded).map(|((g, i), f)| if *f { folded_width(g.0) } else { group_width(g, *i) }).sum::<f32>()
+        };
+        for k in (0..groups.len()).rev() {
+            if width(&icons, &folded) <= self.width {
+                break;
+            }
+            icons[k] = groups[k].1.iter().any(|p| matches!(p, RibbonPart::Smalls(_)));
+        }
+        // narrower still: the groups fold into one button each, from the last group back; the
+        // button opens the group's tools as a menu
+        for k in (0..groups.len()).rev() {
+            if width(&icons, &folded) <= self.width {
+                break;
+            }
+            folded[k] = true;
+        }
+        let fits = width(&icons, &folded) <= self.width;
+        let groups: Vec<Element<'_, Msg>> = groups
+            .iter()
+            .zip(icons.iter().zip(&folded))
+            .map(|(group, (icons, folded))| {
+                let (label, parts) = group;
+                if *folded {
+                    let key = group_key(group);
+                    let ids: Vec<&'static str> = parts.iter().flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
+                    let first = command(ids.first().copied().unwrap_or(key));
+                    let open = self.ribbon_open == Some(key);
+                    let toggle = Msg::RibbonFold((!open).then_some(key));
+                    let anchor = w::ribbon_large(look, first.icon_large.or(first.icon).unwrap_or_default(), label, open, Some(toggle));
+                    let items = ids
+                        .iter()
+                        .map(|id| {
+                            let c = command(id);
+                            ch::MenuItem::Action {
+                                icon: c.icon,
+                                label: c.description(),
+                                shortcut: c.shortcut_label(),
+                                checked: c.kind.is_on(),
+                                danger: c.danger,
+                                on_press: c.on_press().map(|m| Msg::RibbonRun(Box::new(m))),
+                            }
+                        })
+                        .collect();
+                    let menu = container(ch::menu(look, items, small("object.show"))).width(ch::MENU_WIDTH);
+                    return w::ribbon_group(look, label, vec![openaec_ui::widgets::popover(anchor, menu.into(), open, Msg::RibbonFold(None))]);
+                }
+                let parts = parts
+                    .iter()
+                    .map(|part| match part {
+                        RibbonPart::Large(id) => cm::ribbon_large(look, command(id)),
+                        RibbonPart::Smalls(ids) if *icons => column(ids.iter().map(|id| cm::icon_button(look, command(id), RIBBON_ICON))).spacing(1).into(),
+                        RibbonPart::Smalls(ids) => column(ids.iter().map(|id| cm::ribbon_small(look, command(id)))).spacing(2).into(),
+                    })
+                    .collect();
+                w::ribbon_group(look, label, parts)
+            })
+            .collect();
+        if self.compact() || !fits {
+            // narrower than the ribbon: it scrolls sideways (a finger drags it)
+            use iced::widget::scrollable::{Direction, Scrollbar};
+            let c = look.color;
+            let id = iced::widget::Id::new("ribbon");
+            let band = iced::widget::scrollable(row(groups).height(Length::Fill)).id(id.clone()).direction(Direction::Horizontal(Scrollbar::new().width(3).scroller_width(3))).width(Length::Fill);
+            return container(crate::swipe::swipe(id, true, band))
+                .height(openaec_ui::design::tokens::shell::RIBBON)
+                .width(Length::Fill)
+                .style(move |_| container::Style { background: Some(c.panel.into()), ..Default::default() })
+                .into();
+        }
+        w::ribbon(look, groups)
+    }
+
+    fn tool_id(tool: Tool) -> &'static str {
+        match tool {
+            Tool::Distance => "measure.distance",
+            Tool::Angle => "measure.angle",
+            Tool::Area => "measure.area",
+            Tool::Volume => "measure.volume",
+            Tool::Polygon => "measure.polygon",
+            Tool::Note => "measure.note",
+            Tool::Arrow => "measure.arrow",
+            Tool::Line => "measure.line",
+            Tool::Cloud => "measure.cloud",
+        }
+    }
+
+    /// Bestand: new, open, save as, settings, and the files opened last.
+    pub(super) fn backstage_view(&self, look: Look) -> Element<'_, Msg> {
+        let l = self.l();
+        let c = look.color;
+        let writable = self.product() != Product::Viewer;
+        let loaded = writable && self.app.model.is_some();
+        let mut nav = column![
+            t::file_nav_row(look, small("file.new"), l.text("Nieuw", "New"), false, writable.then_some(Msg::App(Message::NewModel(l.text("Niveau 0", "Level 0"))))),
+            t::file_nav_row(look, small("file.open"), l.text("Openen", "Open"), false, Some(Msg::App(Message::OpenDialog))),
+            t::file_nav_row(look, small("file.open"), l.text("Map openen", "Open folder"), false, Some(Msg::App(Message::OpenFolderDialog))),
+            t::file_nav_row(look, small("file.import"), l.text("Toevoegen", "Add"), false, Some(Msg::App(Message::AddDialog))),
+            t::file_nav_row(look, small("file.save-as"), l.text("Opslaan", "Save"), false, loaded.then_some(Msg::App(Message::Save))),
+            t::file_nav_row(look, small("file.save-as"), l.text("Opslaan als", "Save as"), false, loaded.then_some(Msg::App(Message::SaveDialog))),
+            t::file_nav_row(look, small("file.save-as"), l.text("Project opslaan", "Save project"), false, loaded.then_some(Msg::App(Message::SaveProjectDialog))),
+            t::file_nav_row(look, small("file.save-as"), l.text("Exporteren als IFC 4x3", "Export IFC 4x3"), false, loaded.then_some(Msg::App(Message::SaveIfcDialog(crate::export::IfcSchema::Ifc4x3)))),
+        ]
+        .width(260);
+        // the Modeller's elements out to CAD, as exact solids
+        if self.product() == Product::Modeller {
+            nav = nav.push(t::file_nav_row(look, small("file.save-as"), l.text("Exporteren als STEP", "Export STEP"), false, (!self.app.modeller.model.is_empty()).then_some(Msg::App(Message::ExportStep))));
+        }
+        nav = nav.push(t::file_nav_row(look, small("ui.settings"), l.text("Instellingen", "Settings"), false, Some(Msg::Dialog(Some(Dialog::Settings)))));
+        #[cfg(target_arch = "wasm32")]
+        if crate::host::renders() {
+            nav = nav.push(t::file_nav_row(look, small("mesh.surface"), l.text("Renderen met Blender", "Render with Blender"), false, crate::host::can_render().then_some(Msg::App(Message::BlenderRender))));
+        }
+        let files: Vec<t::RecentFile<'_, Msg>> = self
+            .prefs
+            .recent
+            .iter()
+            .map(|path| t::RecentFile {
+                icon: small("file.open"),
+                name: path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+                path: path.parent().and_then(|p| p.to_str()).unwrap_or(""),
+                date: "",
+                on_press: Some(Msg::OpenRecent(path.clone())),
+            })
+            .collect();
+        let recent: Element<'_, Msg> = if files.is_empty() {
+            w::secondary(look, l.text("Nog geen bestanden. Hier komen de laatst geopende modellen.", "No files yet. The models you open last appear here.")).into()
+        } else {
+            t::recent_files(look, files)
+        };
+        let about = t::info_card(
+            look,
+            self.edition.name(),
+            vec![
+                (l.text("Versie", "Version"), VERSION.to_string()),
+                (l.text("Licentie", "License"), "LGPL-3.0".to_string()),
+                ("Blueprint", "OpenAEC UI 0.4".to_string()),
+            ],
+        );
+        let page = column![w::heading(look, l.text("Recente bestanden", "Recent files"), 16.0), recent, Space::new().height(16), about].spacing(8).padding(24).max_width(720);
+        let page = iced::widget::scrollable(page).width(Length::Fill);
+        // a phone: the commands above the recent files
+        let content: Element<'_, Msg> = if self.compact() {
+            column![container(nav.width(Length::Fill)).style(move |_| w::panel_style(look)), page].into()
+        } else {
+            row![container(nav).height(Length::Fill).style(move |_| w::panel_style(look)), page].into()
+        };
+        container(content)
+            .height(Length::Fill)
+            .style(move |_| container::Style { background: Some(c.panel.into()), ..Default::default() })
+            .into()
+    }
+
+    fn document_area(&self, look: Look) -> Element<'_, Msg> {
+        let l = self.l();
+        // the Planner is a web page in a frame over the whole workspace: no panels, no tabs. This
+        // lies under the frame, and shows while the page is not there (a dialog, no web view)
+        if self.product() == Product::Planner {
+            let explanation = if self.planner_failed.is_some() {
+                l.text(
+                    "De webweergave van het systeem (WebView2 Runtime) ontbreekt of start niet. Open de planning in de browser, of kies Vernieuwen om het opnieuw te proberen.",
+                    "The system's web view runtime (WebView2 Runtime) is missing or does not start. Open the planning in the browser, or choose Refresh to try again.",
+                )
+            } else {
+                l.text(
+                    "De webversie van Open Planner Studio opent hier in een webframe. Blijft dit leeg, dan ontbreekt de webweergave van het systeem of is er geen internet.",
+                    "The web version of Open Planner Studio opens here in a web frame. If this stays empty, the system's web view is missing or there is no internet.",
+                )
+            };
+            return container(w::empty_state(look, large("drawing.plan"), "Open Planner Studio", explanation, Some(cm::button(look, &self.command("planner.browser"), K::Secondary, D::Regular))))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| container::Style { background: Some(look.color.workspace.into()), ..Default::default() })
+                .into();
+        }
+        let p = palette(look);
+        let app = &self.app;
+        let library = self.product() == Product::Library;
+        let workspace: Element<'_, Msg> = if library {
+            // Library: its page is the workspace, with or without a model
+            app.libraries_page(p, l).map(Msg::App)
+        } else if app.model.is_none() && !app.docs.shown && !matches!(app.status, Status::Loading { .. }) {
+            // each product starts its own way: open a model, make one, or open the project's
+            let open = |kind| cm::button(look, &self.command("file.open"), kind, D::Regular);
+            let (icon, title, explanation, action): (_, _, _, Element<'_, Msg>) = match self.product() {
+                Product::Viewer | Product::Docs | Product::Gis | Product::Library | Product::Ifcx | Product::Planner | Product::Fm => (
+                    "project.folder",
+                    l.text("Geen model geopend", "No model open"),
+                    formats_hint(l),
+                    // open a model, or start an empty project to model in
+                    row![open(K::Primary), cm::button(look, &self.command("file.new"), K::Secondary, D::Regular)].spacing(8).into(),
+                ),
+                Product::Modeller => (
+                    "object.add",
+                    l.text("Nog geen model", "No model yet"),
+                    l.text("Begin een nieuw model, of open een IFCX-bestand om verder te modelleren.", "Start a new model, or open an IFCX file to model on."),
+                    row![cm::button(look, &self.command("model.new"), K::Primary, D::Regular), open(K::Secondary)].spacing(8).into(),
+                ),
+                Product::Analysis => (
+                    "measure.perimeter",
+                    l.text("Geen rekenmodel geopend", "No analysis model open"),
+                    l.text("Open een constructief rekenmodel om het te bekijken met zijn belastingen en rekenresultaten.", "Open a structural analysis model to look at it with its loads and results."),
+                    open(K::Primary),
+                ),
+                Product::Pointcloud => (
+                    "mesh.surface",
+                    l.text("Geen puntenwolk geopend", "No point cloud open"),
+                    l.text("Open een puntenwolk (LAS, LAZ, E57, PLY, PTS, PTX, PCD, XYZ) om hem te bekijken, te meten, door te snijden en er een mesh van te maken.", "Open a point cloud (LAS, LAZ, E57, PLY, PTS, PTX, PCD, XYZ) to look at it, measure it, cut it and make a mesh of it."),
+                    open(K::Primary),
+                ),
+                Product::Validator => (
+                    "team.add",
+                    l.text("Geen modellen geopend", "No models open"),
+                    l.text(
+                        "Open de modellen van het project om ze samen te bekijken, te controleren en issues af te spreken.",
+                        "Open the project's models to look at them together, check them and agree on issues.",
+                    ),
+                    open(K::Primary),
+                ),
+            };
+            container(w::empty_state(look, large(icon), title, explanation, Some(action)))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| container::Style { background: Some(look.color.workspace.into()), ..Default::default() })
+            .into()
+        } else {
+            app.workspace_view(p, l).map(Msg::App)
+        };
+        // document tabs once a view, schedule or sheet is open: the model (the 3D view, pinned),
+        // the floor plans, the schedules and the sheets
+        let model_name = app.model.as_ref().and_then(|m| m.path.file_name()).and_then(|n| n.to_str()).unwrap_or("3D");
+        let mut middle = column![].width(Length::Fill);
+        // the open projects, as soon as one holds a model: its tab says which file this is
+        if self.shows_project_tabs() {
+            let tabs: Vec<DocumentTab<'_>> = self
+                .tabs
+                .iter()
+                .map(|&id| if id == self.project { &self.app } else { self.parked.iter().find(|(p, _)| *p == id).map_or(&self.app, |(_, a)| a) })
+                .map(|a| DocumentTab::new(Self::project_title(a, l), false))
+                .collect();
+            let active = self.tabs.iter().position(|&id| id == self.project).unwrap_or(0);
+            middle = middle.push(w::document_tabs(look, &tabs, active, small("window.close"), Msg::SelectProject, Msg::CloseProject, Msg::SelectProject));
+        }
+        let doc_tabs = app.doc_tabs();
+        // Docs opens without a model too; in its own product it then needs no tab
+        // (the Library page is no view of the model: no tabs of views over it)
+        if (app.model.is_some() || (app.docs.open && !app.docs.in_product)) && doc_tabs.len() > 1 && !library {
+            let tabs: Vec<DocumentTab<'_>> = doc_tabs
+                .iter()
+                .map(|&t| match t {
+                    DocTab::Model => DocumentTab::pinned(model_name),
+                    DocTab::Booklet => DocumentTab::new(l.text("Boekje", "Booklet"), false),
+                    _ => DocumentTab::new(app.tab_title(t), false),
+                })
+                .collect();
+            middle = middle.push(w::document_tabs(look, &tabs, app.active_doc_tab(), small("window.close"), Msg::SelectTab, Msg::CloseTab, Msg::SelectTab));
+        }
+        let middle = middle.push(workspace);
+        if self.compact() {
+            // one panel at a time, the full width, in place of the 3D view
+            let width = self.width;
+            return match self.compact_panel {
+                Some(Side::Left) => {
+                    let hide = l.text("Verkenner verbergen", "Hide explorer");
+                    let actions = vec![w::icon_button(look, small("panel.left"), 20.0, true, hide, Some(Msg::ToggleLeft))];
+                    let (title, body) = self.left_panel(look);
+                    w::panel(look, title, width, actions, body)
+                }
+                Some(Side::Right) => {
+                    let hide = l.text("Eigenschappen verbergen", "Hide properties");
+                    let actions = vec![w::icon_button(look, small("panel.right"), 20.0, true, hide, Some(Msg::ToggleRight))];
+                    w::panel(look, l.text("Eigenschappen", "Properties"), width, actions, self.right_body(look))
+                }
+                None => middle.into(),
+            };
+        }
+        let dragging = |side| self.drag.is_some_and(|(s, ..)| s == side);
+        let mut body = row![].height(Length::Fill);
+        if self.prefs.left {
+            let hide = l.text("Verkenner verbergen", "Hide explorer");
+            let actions = vec![w::with_tooltip(look, w::icon_button(look, small("panel.left"), 20.0, true, hide, Some(Msg::ToggleLeft)), hide, Some(self.command("view.left").shortcut_label().unwrap_or("")))];
+            let (title, content) = self.left_panel(look);
+            body = body
+                .push(w::panel(look, title, self.left_width(), actions, content))
+                .push(ch::splitter(look, dragging(Side::Left), Msg::SplitterPress(Side::Left)));
+        }
+        body = body.push(middle);
+        if self.prefs.right {
+            let hide = l.text("Eigenschappen verbergen", "Hide properties");
+            let actions = vec![w::with_tooltip(look, w::icon_button(look, small("panel.right"), 20.0, true, hide, Some(Msg::ToggleRight)), hide, Some(self.command("view.right").shortcut_label().unwrap_or("")))];
+            body = body
+                .push(ch::splitter(look, dragging(Side::Right), Msg::SplitterPress(Side::Right)))
+                .push(w::panel(look, l.text("Eigenschappen", "Properties"), self.prefs.right_width, actions, self.right_body(look)));
+        }
+        body.into()
+    }
+
+    /// The left panel of the product shown, with its title: the explorer, or in the Validator
+    /// the project's models, issues and checks.
+    pub(super) fn left_panel(&self, look: Look) -> (&'static str, Element<'_, Msg>) {
+        let l = self.l();
+        match self.product() {
+            Product::Validator => {
+                #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+                let body = container(Self::pane(self.app.collab_body(look, l))).padding([4, 8]).width(Length::Fill).height(Length::Fill);
+                #[cfg(not(all(feature = "validator", not(target_arch = "wasm32"))))]
+                let body = {
+                    let models: Vec<&str> = self.app.models.iter().map(|m| m.model.path.file_name().and_then(|n| n.to_str()).unwrap_or("3D")).collect();
+                    container(crate::product::collaboration_panel(look, l, models)).padding([4, 8]).width(Length::Fill).height(Length::Fill)
+                };
+                (l.text("Samenwerken", "Collaboration"), body.into())
+            }
+            // Docs: the folders of the project folder
+            Product::Docs => (l.text("Projectmap", "Project folder"), Self::pane(self.app.docs_tree_pane(palette(look), l))),
+            // FM: the installations, the sensors and their readings
+            Product::Fm => ("Facility management", Self::pane(self.app.fm_pane(look, palette(look), l))),
+            // Library: the sources of library content, and the countries
+            Product::Library => (l.text("Bibliotheken", "Libraries"), Self::pane(self.app.libraries_pane(palette(look), l))),
+            Product::Viewer | Product::Modeller | Product::Pointcloud | Product::Analysis | Product::Gis | Product::Ifcx | Product::Planner => (l.text("Verkenner", "Explorer"), Self::pane(self.app.explorer_body(palette(look), l))),
+        }
+    }
+
+    /// The viewer's content of a side panel, clear of the panel's edges.
+    /// The right panel's body: the properties; in the Modeller the model explorer above them, as in
+    /// the reference modeller.
+    fn right_body(&self, look: Look) -> Element<'_, Msg> {
+        let (app, l) = (&self.app, self.l());
+        let p = palette(look);
+        // the GIS and Geo tabs belong to GIC
+        let geo = self.product() == Product::Gis;
+        // Library: the editor of the picked build-up, or the fields of what is picked of the
+        // drawing standard
+        if self.product() == Product::Library {
+            return Self::pane(app.library_side(p, l));
+        }
+        if self.product() != Product::Modeller || (app.active_doc_sheet.is_some() && app.sheet_pick.is_some()) {
+            return Self::pane(app.properties_body_for(p, l, geo));
+        }
+        column![
+            container(w::mono_label(look, l.text("Modelverkenner", "Model explorer"))).padding([4, 8]),
+            container(app.model_explorer(p, l).map(Msg::App)).padding([0, 4]).width(Length::Fill).height(Length::FillPortion(2)),
+            iced::widget::rule::horizontal(1),
+            container(Self::pane(app.properties_body_for(p, l, geo))).height(Length::FillPortion(3)),
+        ]
+        .into()
+    }
+
+    fn pane(content: Element<'_, Message>) -> Element<'_, Msg> {
+        container(content.map(Msg::App)).padding([4, 8]).width(Length::Fill).height(Length::Fill).into()
+    }
+
+    fn dialog_card(&self, look: Look, dialog: Dialog) -> Element<'_, Msg> {
+        let l = self.l();
+        let close_icon = small("window.close");
+        match dialog {
+            Dialog::Settings => {
+                let tab = |page, label| w::button(look, label, if self.settings_page == page { K::Secondary } else { K::Quiet }, D::Compact, None, Some(Msg::SettingsPage(page)));
+                let tabs = row![tab(SettingsPage::General, l.text("Algemeen", "General")), tab(SettingsPage::Ribbon, l.text("Lint", "Ribbon")), tab(SettingsPage::Shortcuts, l.text("Sneltoetsen", "Shortcuts")), tab(SettingsPage::Extensions, l.text("Extensies", "Extensions"))].spacing(4);
+                let scale = Scale::ALL.into_iter().find(|s| (s.0 - self.prefs.scale()).abs() < 0.01);
+                let groups = [
+                    ("file", l.text("Bestand", "File")),
+                    ("view", l.text("Weergave", "Display")),
+                    ("camera", l.text("Camera", "Camera")),
+                    ("section", l.text("Doorsnede", "Section")),
+                    ("measure", l.text("Meten", "Measure")),
+                    ("app", l.text("Programma", "Application")),
+                ];
+                let themes = options(&THEMES, l, self.prefs.theme());
+                let workspaces = options(&WORKSPACES, l, self.prefs.workspace());
+                let statusbars = options(&STATUSBARS, l, self.prefs.statusbar());
+                let text_sizes = options(&TEXT_SIZES, l, self.prefs.text_size());
+                let buttons = self.app.mouse_buttons;
+                // every page scrolls in the same height, so the dialog keeps its size from tab to
+                // tab; a low window makes it lower (the room over and under the body: title, tabs,
+                // footer and margins)
+                let body_height = SETTINGS_BODY_HEIGHT.min((self.height / self.prefs.scale() as f32 - 230.0).max(200.0));
+                let body: Element<'_, Msg> = match self.settings_page {
+                    SettingsPage::General => settings_scrolled(column![
+                        w::mono_label(look, l.text("Weergave", "Appearance")),
+                        w::property_row(look, l.text("Thema", "Theme"), w::select(look, themes.0, themes.1, |n| Msg::Theme(n.value), D::Regular)),
+                        w::property_row(look, l.text("Werkruimte", "Workspace"), w::select(look, workspaces.0, workspaces.1, |n| Msg::Workspace(n.value), D::Regular)),
+                        w::property_row(look, l.text("Statusbalk", "Status bar"), w::select(look, statusbars.0, statusbars.1, |n| Msg::Statusbar(n.value), D::Regular)),
+                        w::property_row(look, l.text("Tekstgrootte", "Text size"), w::select(look, text_sizes.0, text_sizes.1, |n| Msg::TextSize(n.value), D::Regular)),
+                        w::property_row(look, l.text("Interfacegrootte", "Interface size"), w::select(look, &Scale::ALL, scale, |s: Scale| Msg::Scale(s.0), D::Regular)),
+                        w::mono_label(look, l.text("3D-weergave", "3D view")),
+                        w::checkbox(look, l.text("Omgevingsschaduw tonen", "Show ambient shadows"), self.app.ambient, Some(|_| Msg::App(Message::ToggleAmbient))),
+                        w::checkbox(look, l.text("Model afsnijden bij inzoomen (parallelle weergave)", "Cut the model when zooming in (parallel view)"), self.app.front_cut, Some(|_| Msg::App(Message::ToggleFrontCut))),
+                        w::checkbox(look, l.text("Stramienbollen achter het model verbergen", "Hide grid heads behind the model"), self.app.grid_heads_hidden, Some(|_| Msg::App(Message::ToggleGridHeadsHidden))),
+                        w::checkbox(look, l.text("Maten tussen de stramienen tonen", "Show the dimensions between grid lines"), self.app.grid_dims, Some(|_| Msg::App(Message::ToggleGridDims))),
+                        w::checkbox(look, l.text("Peilen met peilmaten tonen", "Show the levels with their marks"), self.app.levels_3d, Some(|_| Msg::App(Message::ToggleLevels3d))),
+                        w::mono_label(look, l.text("Muisknoppen", "Mouse buttons")),
+                        mouse_button_row(look, l, l.text("Linkermuisknop slepen", "Left button drag"), buttons.left, move |a| MouseButtons { left: a, ..buttons }),
+                        mouse_button_row(look, l, l.text("Wiel ingedrukt slepen", "Wheel pressed drag"), buttons.middle, move |a| MouseButtons { middle: a, ..buttons }),
+                        mouse_button_row(look, l, l.text("Rechtermuisknop slepen", "Right button drag"), buttons.right, move |a| MouseButtons { right: a, ..buttons }),
+                        w::secondary(look, l.text("Draaien gaat om het punt onder de muis. Een dubbelklik of het rechtermuismenu zet een vast draaipunt; dat blijft staan tot een dubbelklik in de lucht of het menu het opheft. Bij rondkijken blijft de muis op zijn plek, zoals in een game. Shift + links pant, Shift + wiel draait.", "Orbiting turns about the point under the cursor. A double click or the right-click menu sets a fixed pivot; it stays until a double click in empty space or the menu clears it. Looking around holds the cursor in place, as in a game. Shift + left pans, Shift + wheel orbits.")),
+                        w::mono_label(look, l.text("Bewegen met toetsen", "Moving with keys")),
+                        {
+                            let (list, picked) = options(&KEY_NAVIGATION, l, self.app.key_navigation);
+                            w::property_row(look, l.text("W A S D", "W A S D"), w::select(look, list, picked, |n: Named<KeyNavigation>| Msg::App(Message::KeyNavigation(n.value)), D::Regular))
+                        },
+                        w::secondary(look, l.text("W, A, S en D bewegen zolang je ze vasthoudt, Q en E gaan recht omlaag en omhoog, met Shift ga je sneller. Vliegen gaat waar je kijkt, ook omhoog en omlaag; lopen blijft horizontaal. In de Modeller, waar de letters gereedschappen zijn, werken ze terwijl je met de rechtermuisknop rondkijkt.", "W, A, S and D move as long as you hold them, Q and E go straight down and up, Shift goes faster. Flying goes where you look, also up and down; walking stays level. In the Modeller, whose letters are its tools, they work while you look around with the right mouse button.")),
+                        w::mono_label(look, l.text("Taal", "Language")),
+                        w::property_row(look, l.text("Taal", "Language"), w::select(look, &Language::ALL, Some(l), Msg::Language, D::Regular)),
+                    ]
+                    .spacing(6)
+                    .into()),
+                    // the groups of the ribbon tab shown: each on or off
+                    SettingsPage::Ribbon => {
+                        let hidden = &self.prefs.ribbon_hidden;
+                        let groups = self.ribbon_groups();
+                        let mut list = column![w::secondary(look, l.text("De groepen van het linttabblad dat nu open staat. Zet uit wat je niet gebruikt.", "The groups of the ribbon tab that is open now. Switch off what you do not use."))].spacing(8);
+                        for group in &groups {
+                            let key = group_key(group);
+                            let shown = !hidden.iter().any(|k| k == key);
+                            list = list.push(w::checkbox(look, group.0, shown, Some(move |on| Msg::RibbonGroup(key, on))));
+                        }
+                        settings_scrolled(list.push(w::button(look, l.text("Alle groepen tonen", "Show all groups"), K::Secondary, D::Compact, None, (!hidden.is_empty()).then_some(Msg::RibbonReset))).into())
+                    }
+                    // the extension manager: every integrated tool, on the switch or not
+                    SettingsPage::Extensions => {
+                        let mut list = column![w::secondary(look, l.text("Elk onderdeel van de suite is een extensie. Zet uit wat je niet gebruikt: het verdwijnt van de schakelaar bovenaan het venster en komt terug als je het weer aanzet.", "Every part of the suite is an extension. Switch off what you do not use: it leaves the switch at the top of the window and comes back when you switch it on again."))].spacing(8);
+                        for product in self.extensions() {
+                            // the Viewer is the suite itself
+                            let toggle = (product != Product::Viewer && !matches!(self.edition, Edition::Only(_))).then_some(move |on| Msg::Extension(product, on));
+                            let mut entry = column![w::checkbox(look, product.full_name(), self.extension_on(product), toggle), w::secondary(look, product.purpose(l))].spacing(2);
+                            // nested under it: the tools that run on it, the groups of its own ribbon tabs
+                            // (the View tab is the Viewer's and is listed there)
+                            let mut tools = column![].spacing(2);
+                            for page in product.pages().iter().filter(|page| **page != RibbonPage::View || product == Product::Viewer) {
+                                for group in self.ribbon_groups_of(*page) {
+                                    let key = group_key(&group);
+                                    let shown = !self.prefs.ribbon_hidden.iter().any(|k| k == key);
+                                    tools = tools.push(w::checkbox(look, group.0, shown, self.extension_on(product).then_some(move |on| Msg::RibbonGroup(key, on))));
+                                }
+                            }
+                            entry = entry.push(container(tools).padding(iced::Padding { top: 2.0, right: 0.0, bottom: 4.0, left: 28.0 }));
+                            list = list.push(entry);
+                        }
+                        iced::widget::scrollable(container(list.push(w::secondary(look, l.text("Onder elke extensie staan de tools die erop draaien. Een tool die uit staat, verdwijnt van het lint.", "Under each extension are the tools that run on it. A tool that is switched off leaves the ribbon."))).padding(iced::Padding { top: 0.0, right: 22.0, bottom: 0.0, left: 0.0 }))).height(iced::Length::Fill).into()
+                    }
+                    // in the Modeller its own keys follow the commands' shortcuts
+                    SettingsPage::Shortcuts => settings_scrolled(
+                        column![sc::page(look, &self.shortcuts, &self.commands(), &self.keymap, &groups, Msg::Shortcuts)]
+                            .push((self.product() == Product::Modeller).then(|| crate::app::modeller::key_actions::key_list(look, l)))
+                            .spacing(14)
+                            .into(),
+                    ),
+                };
+                w::dialog(
+                    look,
+                    l.text("Instellingen", "Settings"),
+                    close_icon,
+                    Some(Msg::Dialog(None)),
+                    column![tabs, container(body).height(iced::Length::Fixed(body_height))].spacing(14).into(),
+                    None,
+                    vec![w::button(look, l.text("Sluiten", "Close"), K::Primary, D::Regular, None, Some(Msg::Dialog(None)))],
+                    true,
+                )
+            }
+            Dialog::Feedback => {
+                let form = &self.feedback;
+                let send = |m: FeedbackMsg| Msg::Feedback(m);
+                if form.state == FeedbackState::Sent {
+                    return w::dialog(
+                        look,
+                        l.text("Feedback verzenden", "Send feedback"),
+                        close_icon,
+                        Some(Msg::Dialog(None)),
+                        column![w::heading(look, l.text("Bedankt!", "Thank you!"), 16.0), w::body(look, l.text("Je feedback is verzonden.", "Your feedback was sent."))].spacing(6).into(),
+                        None,
+                        vec![
+                            w::button(look, l.text("Nog een verzenden", "Send another"), K::Quiet, D::Regular, None, Some(send(FeedbackMsg::Again))),
+                            w::button(look, l.text("Sluiten", "Close"), K::Primary, D::Regular, None, Some(Msg::Dialog(None))),
+                        ],
+                        false,
+                    );
+                }
+                let sending = form.state == FeedbackState::Sending;
+                let wrong_email = (!form.email.trim().is_empty() && !form.email_ok()).then(|| l.text("Dit is geen e-mailadres.", "This is not an e-mail address."));
+                let kinds = row(FEEDBACK_KINDS.iter().enumerate().map(|(k, kind)| w::radio(look, l.text(kind.1, kind.2), k, Some(form.kind), |k| send(FeedbackMsg::Kind(k))))).spacing(16);
+                let moods = row(FEEDBACK_MOODS.iter().enumerate().map(|(m, mood)| {
+                    w::button(look, l.text(mood.1, mood.2), if form.mood == Some(m) { K::Secondary } else { K::Quiet }, D::Compact, None, Some(send(FeedbackMsg::Mood(m))))
+                }))
+                .spacing(4);
+                let c = look.color;
+                let message = iced::widget::text_editor(&form.message)
+                    .placeholder(l.text("Vertel wat je ervan vindt (minstens 10 tekens)", "Tell us what you think (at least 10 characters)"))
+                    .on_action(|a| Msg::Feedback(FeedbackMsg::Message(a)))
+                    .height(140)
+                    .size(13)
+                    .font(fonts::BODY)
+                    .style(move |_, status| iced::widget::text_editor::Style {
+                        background: c.raised.into(),
+                        border: iced::Border { color: if matches!(status, iced::widget::text_editor::Status::Focused { .. }) { c.accent } else { c.border }, width: 1.0, radius: 4.0.into() },
+                        placeholder: c.text_disabled,
+                        value: c.text,
+                        selection: iced::Color { a: 0.35, ..c.accent },
+                    });
+                let count = form.wording().chars().count();
+                let mut body = column![
+                    w::property_row(look, l.text("E-mail", "E-mail"), w::text_field(look, "naam@voorbeeld.nl", &form.email, Some(|e| Msg::Feedback(FeedbackMsg::Email(e))), D::Regular, wrong_email)),
+                    w::property_row(look, l.text("Naam", "Name"), w::text_field(look, l.text("Je naam (hoeft niet)", "Your name (optional)"), &form.name, Some(|n| Msg::Feedback(FeedbackMsg::Name(n))), D::Regular, None)),
+                    w::property_row(look, l.text("Soort", "Kind"), kinds.into()),
+                    message,
+                    w::secondary(look, format!("{count} / {FEEDBACK_LONGEST}")),
+                    w::property_row(look, l.text("Hoe bevalt het?", "How is it going?"), moods.into()),
+                    w::secondary(look, l.text(
+                        "Verzonden worden: wat je hier invult en de versie van het programma. Niets van je model.",
+                        "Sent are: what you fill in here and the version of the app. Nothing of your model.",
+                    )),
+                ]
+                .spacing(10);
+                if let FeedbackState::Failed(why) = &form.state {
+                    body = body.push(w::body(look, format!("{} ({why})", l.text("Verzenden is niet gelukt.", "Sending failed."))).color(c.error));
+                }
+                w::dialog(
+                    look,
+                    l.text("Feedback verzenden", "Send feedback"),
+                    close_icon,
+                    Some(Msg::Dialog(None)),
+                    body.into(),
+                    None,
+                    vec![
+                        w::button(look, l.text("Annuleren", "Cancel"), K::Quiet, D::Regular, None, Some(Msg::Dialog(None))),
+                        w::button(look, if sending { l.text("Bezig met verzenden…", "Sending…") } else { l.text("Verzenden", "Send") }, K::Primary, D::Regular, None, form.ready().then(|| send(FeedbackMsg::Send))),
+                    ],
+                    true,
+                )
+            }
+            Dialog::SheetsExport => {
+                let can = !self.app.picked_sheets().is_empty() && !self.app.sheets_not_ready();
+                w::dialog(
+                    look,
+                    l.text("Sheets exporteren", "Export sheets"),
+                    close_icon,
+                    Some(Msg::Dialog(None)),
+                    self.app.sheet_export_card(look, l).map(Msg::App),
+                    None,
+                    vec![
+                        w::button(look, l.text("Annuleren", "Cancel"), K::Quiet, D::Regular, None, Some(Msg::Dialog(None))),
+                        w::button(look, l.text("Exporteren…", "Export…"), K::Primary, D::Regular, None, can.then_some(Msg::App(Message::SheetExport(crate::app::sheet_export::Event::Go)))),
+                    ],
+                    true,
+                )
+            }
+            Dialog::Cloud => {
+                #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+                let body: Element<'_, Msg> = self.app.cloud_card(look, l).map(Msg::App);
+                #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
+                let body: Element<'_, Msg> = w::body(look, desktop_only_text(l, "LAS")).into();
+                w::dialog(
+                    look,
+                    l.text("Puntenwolk", "Point cloud"),
+                    close_icon,
+                    Some(Msg::Dialog(None)),
+                    body,
+                    None,
+                    vec![w::button(look, l.text("Sluiten", "Close"), K::Primary, D::Regular, None, Some(Msg::Dialog(None)))],
+                    true,
+                )
+            }
+            Dialog::Unsaved(tab) => {
+                // the tab closed, or every project with work not saved when the window closes
+                let names = match tab {
+                    Some(i) => {
+                        let id = self.tabs.get(i).copied();
+                        let app = if id == Some(self.project) { Some(&self.app) } else { self.parked.iter().find(|(p, _)| Some(*p) == id).map(|(_, a)| a) };
+                        app.and_then(|a| a.model.as_ref()).map(|m| vec![m.file_name()]).unwrap_or_default()
+                    }
+                    None => self.unsaved_projects(),
+                };
+                // Save writes the project shown; another one is saved from its own tab
+                let shown = match tab {
+                    Some(i) => self.tabs.get(i) == Some(&self.project),
+                    None => self.app.unsaved(),
+                };
+                let body = column![
+                    w::body(look, l.text("Er zijn wijzigingen die nog niet zijn opgeslagen:", "There are changes that are not saved yet:")),
+                    w::body(look, names.join(", ")),
+                    w::secondary(look, l.text("Niet opslaan gooit ze weg.", "Don't save throws them away.")),
+                ]
+                .spacing(6);
+                let mut buttons = vec![
+                    w::button(look, l.text("Annuleren", "Cancel"), K::Quiet, D::Regular, None, Some(Msg::Dialog(None))),
+                    w::button(look, l.text("Niet opslaan", "Don't save"), K::Secondary, D::Regular, None, Some(Msg::CloseAnyway(tab))),
+                ];
+                if shown {
+                    buttons.push(w::button(look, l.text("Opslaan…", "Save…"), K::Primary, D::Regular, None, Some(Msg::SaveAndStay)));
+                }
+                w::dialog(look, l.text("Niet opgeslagen", "Not saved"), close_icon, Some(Msg::Dialog(None)), body.into(), None, buttons, false)
+            }
+            Dialog::DesktopOnly(format) => w::dialog(
+                look,
+                l.text("Desktop-app nodig", "Desktop app needed"),
+                close_icon,
+                Some(Msg::Dialog(None)),
+                w::body(look, desktop_only_text(l, format)).into(),
+                None,
+                vec![
+                    w::button(look, l.text("Sluiten", "Close"), K::Quiet, D::Regular, None, Some(Msg::Dialog(None))),
+                    w::button(look, l.text("Downloaden", "Download"), K::Primary, D::Regular, None, Some(Msg::DownloadDesktop)),
+                ],
+                false,
+            ),
+        }
+    }
+}
+
+/// What the desktop-only dialog says about a `format` file.
+pub(super) fn desktop_only_text(l: Language, format: &str) -> String {
+    l.text(
+        "{format}-bestanden openen alleen in de desktop-app; de browserversie kan ze niet lezen. De desktop-app is gratis, voor Windows, macOS en Linux: Downloaden opent de releasepagina op GitHub.",
+        "{format} files open only in the desktop app; the browser version cannot read them. The desktop app is free, for Windows, macOS and Linux: Download opens the releases page on GitHub.",
+    )
+    .replace("{format}", format)
+}
+
+/// The start screen's hint: the featured formats this build opens, from the loader registry
+/// (as the file dialog), and how many more it opens. Built once per language: the registry is
+/// fixed before the app starts.
+pub(super) fn formats_hint(l: Language) -> &'static str {
+    static HINTS: std::sync::OnceLock<[String; LANGUAGES]> = std::sync::OnceLock::new();
+    let hints = HINTS.get_or_init(|| {
+        let (featured, others) = crate::loaders::featured_formats();
+        Language::ALL.map(|l| hint_text(l, &featured, others))
+    });
+    &hints[l.index()]
+}
+
+/// The start screen's hint in language `l`: the `featured` format names, then how many `others`.
+pub(super) fn hint_text(l: Language, featured: &[&str], others: usize) -> String {
+    let or = l.text("of", "or");
+    let mut items: Vec<String> = featured.iter().map(|s| s.to_string()).collect();
+    match others {
+        0 => {}
+        1 => items.push(l.text("een ander formaat", "one other format").into()),
+        n => items.push(l.text("een van {n} andere formaten", "one of {n} other formats").replace("{n}", &n.to_string())),
+    }
+    let list = match items.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} {or} {last}", rest.join(", ")),
+    };
+    format!("{}: {list}.", l.text("Open een bestand of sleep het hierheen", "Open a file or drop it here"))
+}
+
+/// `text` cut to what fits on one line of the status bar `width` wide (logical pixels).
+pub(super) fn one_line(text: &str, width: f32) -> String {
+    // the status bar's 11 px text is about 6.5 px a character, between 10 px of padding each side
+    let fits = ((width - 20.0) / 6.5).max(8.0) as usize;
+    if text.chars().count() <= fits {
+        return text.to_string();
+    }
+    text.chars().take(fits - 1).chain(std::iter::once('…')).collect()
+}

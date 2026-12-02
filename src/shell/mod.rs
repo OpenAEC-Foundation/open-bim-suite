@@ -1,0 +1,535 @@
+//! The window shell after the OpenAEC Blueprint standard application (`src/bin/blueprint.rs` in
+//! OpenAEC-Blueprint 2026.44.1), built from library 0.4 (`openaec_ui::design`): title bar with
+//! quick actions and the update notice, ribbon with Bestand, document tabs, explorer and
+//! properties with splitters, status bar, settings with themes and own shortcuts, and one command
+//! list for buttons, menus and shortcuts. The viewer (`App`) fills the workspace and the panels.
+
+mod commands;
+mod feedback;
+mod prefs;
+mod products;
+mod projects;
+mod ribbon_data;
+#[cfg(test)]
+mod tests;
+mod ui_control;
+mod update;
+mod view;
+
+use feedback::*;
+use prefs::*;
+pub(crate) use products::*;
+use ribbon_data::*;
+
+use crate::app::{App, DocTab, Message, Status};
+use crate::b2::{large, small};
+use crate::measure::Tool;
+use crate::product::{Edition, Product, RibbonPage, PLANNED};
+use crate::theme::{Palette, ThemeKind};
+use crate::viewport::camera::ViewPreset;
+use crate::app::walk::KeyNavigation;
+use crate::viewport::{MouseAction, MouseButtons};
+use crate::viewport::render::RenderMode;
+use openaec_ui::design::chrome::{self as ch, WindowActions, WindowIcons};
+use openaec_ui::design::command::{self as cm, Command, Shortcut, ShortcutKey};
+use openaec_ui::design::shortcuts::{self as sc, Keymap};
+use openaec_ui::design::tiles as t;
+use openaec_ui::design::update::{self as upd, Available};
+use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D, DocumentTab};
+use openaec_ui::design::{focus, Look, StatusbarSetting, TextSize, ThemeId, WorkspaceSetting};
+use openaec_ui::iced::widget::{container, mouse_area, row, Space};
+use openaec_ui::iced::{self, Element, Length, Point, Subscription, Task};
+use openaec_ui::keyboard::{KeyPress, Navigation};
+use openaec_ui::{fonts, Language};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use web_time::{Duration, Instant};
+
+/// Version: OpenAEC calendar versioning (year.ISO week.patch).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+const PANEL_MIN: f32 = 190.0;
+const PANEL_MAX: f32 = 520.0;
+const RECENT: usize = 8;
+/// At or below this width (a phone, or a narrow browser window) the layout is compact: the ribbon
+/// scrolls sideways and folds away, and a side panel takes the place of the 3D view.
+const COMPACT_WIDTH: f32 = 720.0;
+
+/// The viewport palette for a theme: the 3D background and grid of the nearest viewport theme.
+pub(crate) fn viewport_kind(theme: ThemeId) -> ThemeKind {
+    match theme {
+        ThemeId::Light | ThemeId::HighContrastLight => ThemeKind::Light,
+        ThemeId::Dark | ThemeId::HighContrastDark => ThemeKind::Night,
+        ThemeId::Blueprint => ThemeKind::Blueprint,
+    }
+}
+
+/// The palette the viewer draws its panels and workspace with: the 0.4 tokens of the theme, and
+/// the 3D colours of its viewport theme.
+pub fn palette(look: Look) -> Palette {
+    let c = look.color;
+    let kind = viewport_kind(look.theme).palette();
+    Palette {
+        bg: c.panel,
+        surface: c.raised,
+        docbar: c.docbar,
+        border: c.border,
+        text: c.text,
+        text_secondary: c.text_secondary,
+        text_muted: c.text_disabled,
+        accent: c.accent,
+        accent_hover: c.accent_hover,
+        accent_text: c.accent_text,
+        hover: c.hover,
+        active: c.selected,
+        group_label: c.text_secondary,
+        status_bg: c.statusbar,
+        status_text: c.statusbar_text,
+        ..kind
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dialog {
+    Settings,
+    /// A file of this format (such as Revit) opens only in the desktop app: where to get it.
+    DesktopOnly(&'static str),
+    /// The form to send feedback on the app.
+    Feedback,
+    /// The card of the Pointcloud product: what the cloud's file holds and how its jobs are done.
+    Cloud,
+    /// A series of sheets exported at once: which, and as what.
+    SheetsExport,
+    /// Work not saved would be lost: by closing the window (None) or project tab `i`.
+    Unsaved(Option<usize>),
+}
+
+/// What a screenshot shows: the workspace, the Bestand page or a page of the settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Page {
+    #[default]
+    Workspace,
+    File,
+    Settings,
+    Shortcuts,
+    Ribbon,
+    Extensions,
+    Feedback,
+    /// The card of the Pointcloud product.
+    Cloud,
+}
+
+impl Page {
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "workspace" => Page::Workspace,
+            "file" => Page::File,
+            "settings" => Page::Settings,
+            "shortcuts" => Page::Shortcuts,
+            "feedback" => Page::Feedback,
+            "cloud" => Page::Cloud,
+            "ribbon" => Page::Ribbon,
+            "extensions" => Page::Extensions,
+            _ => return None,
+        })
+    }
+}
+
+/// A theme by its Blueprint key (`light`, `dark`, `blueprint`, `high-contrast-dark`,
+/// `high-contrast-light`) or by the name of an earlier viewer theme.
+pub fn theme_from_arg(s: &str) -> Option<ThemeId> {
+    ThemeId::from_key(s).or(match s.to_ascii_lowercase().as_str() {
+        "night" | "forge" => Some(ThemeId::Dark),
+        "light" => Some(ThemeId::Light),
+        "blueprint" => Some(ThemeId::Blueprint),
+        _ => None,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsPage {
+    General,
+    Ribbon,
+    Shortcuts,
+    /// The extension manager: the integrated tools, each switched on or off.
+    Extensions,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone)]
+pub enum Msg {
+    /// Opens the tools of a ribbon group folded into one button, or closes them (`None`).
+    RibbonFold(Option<&'static str>),
+    /// A tool chosen from a folded ribbon group: its tools close, then it runs.
+    RibbonRun(Box<Msg>),
+    /// While a letter waits for its pair: the time to look at.
+    KeyWindow,
+    /// The window's size changed (layout units).
+    Sized(iced::Size),
+    /// The window's size, asked for before a remote command on the window runs.
+    #[cfg(not(target_arch = "wasm32"))]
+    SizedFor(iced::Size, crate::remote::RemoteCall),
+    /// A message for the project shown (from its view and subscriptions).
+    App(Message),
+    /// A message for project `id`, shown or not: what its tasks (a load, say) return.
+    Project(u64, Message),
+    /// The project tabs: show or close tab `i`.
+    SelectProject(usize),
+    CloseProject(usize),
+    /// The switch at the top right: show this product.
+    Product(Product),
+    RibbonTab(usize),
+    Backstage(bool),
+    OpenRecent(PathBuf),
+    Dialog(Option<Dialog>),
+    Feedback(FeedbackMsg),
+    SettingsPage(SettingsPage),
+    Shortcuts(sc::Message),
+    Theme(ThemeId),
+    Workspace(WorkspaceSetting),
+    /// A ribbon group (by its first command) shown or not; and all of them shown again.
+    RibbonGroup(&'static str, bool),
+    RibbonReset,
+    /// The extension manager: an integrated tool switched on or off.
+    Extension(Product, bool),
+    TextSize(TextSize),
+    Statusbar(StatusbarSetting),
+    Language(Language),
+    Scale(f64),
+    ToggleLeft,
+    ToggleRight,
+    SplitterPress(Side),
+    SplitterMove(Point),
+    SplitterRelease,
+    ShowModel3d,
+    SelectTab(usize),
+    CloseTab(usize),
+    Key(KeyPress),
+    Navigate(Navigation),
+    TitlePress,
+    /// The window's width (logical pixels), for the compact layout.
+    Resized(f32),
+    Minimize,
+    Maximize,
+    /// A press on an edge or corner of the window: the system resizes it from there.
+    ResizeEdge(iced::window::Direction),
+    /// The window opened: its native handle is asked for.
+    WindowOpened(iced::window::Id),
+    /// The window's native id (its `HWND` on Windows).
+    NativeWindow(u64),
+    CloseWindow,
+    /// Closes the window (None) or project tab `i` without saving what was not saved.
+    CloseAnyway(Option<usize>),
+    /// Saves the project shown from the dialog about work not saved, which closes; the window
+    /// stays, to be closed again once it is saved.
+    SaveAndStay,
+    Update,
+    /// The Planner's web frame loads its page again.
+    PlannerReload,
+    /// The page of the Planner's web frame opens in the system's browser.
+    PlannerBrowser,
+    /// What laying or hiding the Planner's web frame gave: an error when it could not be made.
+    PlannerFrame(Result<(), String>),
+    /// What reloading the frame's page, or taking the keyboard back from it, gave.
+    PlannerDone(Result<(), String>),
+    /// Where the pointer is over the app's own drawing while the Planner shows (`None`: over the
+    /// web frame or outside the window).
+    PlannerPointer(Option<iced::Point>),
+    /// A press on the app's own drawing while the Planner shows: the keyboard comes back to it.
+    PlannerPress,
+    /// The window changed while the Planner shows: its frame is laid again.
+    PlannerWindow,
+    /// Opens the desktop app's download page (from [`Dialog::DesktopOnly`]).
+    DownloadDesktop,
+}
+
+pub struct Studio {
+    /// The project shown.
+    pub app: App,
+    /// The commands as they stand while one view is built: a view asks for them a dozen times,
+    /// and making the whole list each time took a good part of every frame.
+    commands_kept: std::sync::Mutex<Option<Vec<Command<Msg>>>>,
+    /// The Modeller's letters typed so far (one waiting for its pair).
+    pub(crate) keys: crate::app::modeller::keys::KeySequence,
+    /// Its id, the other open projects with theirs, and the order of the project tabs.
+    project: u64,
+    parked: Vec<(u64, App)>,
+    tabs: Vec<u64>,
+    next_project: u64,
+    prefs: Prefs,
+    /// Where the preferences and own shortcuts are kept; `None` on the web and in tests.
+    prefs_path: Option<PathBuf>,
+    keymap_path: Option<PathBuf>,
+    keymap: Keymap,
+    shortcuts: sc::Editor,
+    backstage: bool,
+    dialog: Option<Dialog>,
+    /// What the feedback form holds while it is open.
+    feedback: Feedback,
+    settings_page: SettingsPage,
+    update: Option<Available>,
+    maximized: bool,
+    last_title_press: Option<Instant>,
+    /// The splitter being dragged, with the cursor and panel width where it started.
+    drag: Option<(Side, Option<f32>, f32)>,
+    /// The window's width in layout units: iced reports it already divided by the interface size.
+    width: f32,
+    /// Its height, likewise: with the width, the size a remote client's clicks are laid out at.
+    height: f32,
+    /// Whether the window has told its size (it does when it changes, not always when it opens).
+    sized: bool,
+    /// The window is open, and where the Planner's web frame was last laid in it (`None`: hidden).
+    window_open: bool,
+    planner_shown: Option<[f32; 4]>,
+    /// Why the web frame could not be made (no web view runtime), until Refresh tries again.
+    planner_failed: Option<String>,
+    /// Where the pointer is over the app's own drawing while the Planner shows.
+    planner_pointer: Option<iced::Point>,
+    /// In the compact layout: the side panel shown instead of the 3D view, and the folded ribbon.
+    compact_panel: Option<Side>,
+    ribbon_folded: bool,
+    /// The ribbon group folded into one button (a window too narrow for it) whose tools are open,
+    /// by its first command.
+    ribbon_open: Option<&'static str>,
+    /// What this build is (its name, its installer id), and the products it offers, in the order of
+    /// the switch; the switch shows with two or more.
+    edition: Edition,
+    products: Vec<Product>,
+    /// The ribbon's tab shown, of the product's [`Product::pages`].
+    ribbon_tab: usize,
+    /// A dev build started by `scripts/dev.ps1`: the open projects kept for its next start.
+    dev: Option<DevSession>,
+}
+
+/// The open projects of a dev build, kept for its next start: `scripts/dev.ps1` restarts the viewer
+/// after every change to its source, and the new build opens the same files, each in its tab, and
+/// shows the same tab. The file (`O3V_DEV_SESSION`) holds a line `tab N`, then a file per tab.
+pub struct DevSession {
+    path: PathBuf,
+    /// What the file holds now.
+    written: String,
+    /// The files still to open at the start, each in a tab of its own, and the tab to show then.
+    to_open: Vec<PathBuf>,
+    tab: Option<usize>,
+    /// The file each project opened.
+    opened: Vec<(u64, PathBuf)>,
+    /// What the window title adds, such as the branch (`O3V_DEV_LABEL`).
+    label: Option<String>,
+}
+
+impl DevSession {
+    /// The files and the tab shown in a session file.
+    fn parse(text: &str) -> (Vec<PathBuf>, usize) {
+        let (mut files, mut tab) = (Vec::new(), 0);
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            match line.strip_prefix("tab ") {
+                Some(n) => tab = n.parse().unwrap_or(0),
+                None => files.push(PathBuf::from(line)),
+            }
+        }
+        (files, tab)
+    }
+}
+
+impl Studio {
+    /// The time is `now`: a letter that waited too long for its pair does what it does alone.
+    pub(crate) fn expire_keys(&mut self, now: Instant) {
+        if let Some(step) = self.keys.expire_step(now) {
+            if self.app.modeller.sketch.is_some() { return; }
+            let _ = self.key_step(step);
+        }
+    }
+
+    /// What a letter typed in the Modeller came to: its command, or, when the Modeller has no use
+    /// for the letter, the app's own shortcut on it (F fits, H hides).
+    fn key_step(&mut self, step: crate::app::modeller::keys::Step) -> Task<Msg> {
+        use crate::app::modeller::keys::Step;
+        match step {
+            Step::Key(key) => {
+                let l = self.l();
+                self.update(Msg::App(Message::ModelKey(key, l)))
+            }
+            Step::Letter(c) => match cm::find(&self.commands(), &iced::keyboard::Key::Character(c.to_string().into()), iced::keyboard::Modifiers::empty()) {
+                Some(message) => self.update(message),
+                None => Task::none(),
+            },
+        }
+    }
+
+    pub fn new(mut app: App) -> Self {
+        app.set_viewer_mode(Prefs::default().product == Product::Viewer);
+        Self {
+            keys: Default::default(),
+            app,
+            commands_kept: std::sync::Mutex::new(None),
+            project: 0,
+            parked: Vec::new(),
+            tabs: vec![0],
+            next_project: 1,
+            prefs: Prefs::default(),
+            prefs_path: None,
+            keymap_path: None,
+            keymap: Keymap::default(),
+            shortcuts: sc::Editor::default(),
+            backstage: false,
+            dialog: None,
+            feedback: Feedback::default(),
+            settings_page: SettingsPage::General,
+            update: None,
+            maximized: false,
+            last_title_press: None,
+            drag: None,
+            width: 1280.0,
+            height: 800.0,
+            sized: false,
+            window_open: false,
+            planner_shown: None,
+            planner_failed: None,
+            planner_pointer: None,
+            compact_panel: None,
+            ribbon_folded: false,
+            ribbon_open: None,
+            edition: Edition::Studio,
+            products: Edition::Studio.products(),
+            ribbon_tab: 0,
+            dev: None,
+        }
+    }
+
+    /// A dev build: keeps its open projects in `path` and, without a file of its own to open,
+    /// opens the ones kept there by the build before.
+    pub fn with_dev_session(mut self, path: PathBuf, label: Option<String>) -> Self {
+        let mut dev = DevSession { path, written: String::new(), to_open: Vec::new(), tab: None, opened: Vec::new(), label };
+        if self.app.pending_open.is_none() {
+            if let Ok(text) = std::fs::read_to_string(&dev.path) {
+                let (mut files, tab) = DevSession::parse(&text);
+                files.retain(|f| f.exists());
+                if !files.is_empty() {
+                    self.app.pending_open = Some(files.remove(0));
+                    dev.to_open = files;
+                    dev.tab = Some(tab);
+                    dev.written = text;
+                }
+            }
+        }
+        self.dev = Some(dev);
+        self
+    }
+
+    /// Project `id`: the one shown or a parked one.
+    fn project_app(&self, id: u64) -> &App {
+        if id == self.project {
+            return &self.app;
+        }
+        self.parked.iter().find(|(p, _)| *p == id).map_or(&self.app, |(_, a)| a)
+    }
+
+    /// Writes the open projects of a dev build to its session file when they changed, once the
+    /// files of the start are all open.
+    fn keep_dev_session(&mut self) {
+        let Some(dev) = &self.dev else { return };
+        if !dev.to_open.is_empty() || self.app.pending_open.is_some() {
+            return;
+        }
+        let open: Vec<(u64, &PathBuf)> = self
+            .tabs
+            .iter()
+            .filter(|&&id| self.project_app(id).busy())
+            .filter_map(|&id| dev.opened.iter().find(|(p, _)| *p == id).map(|(_, f)| (id, f)))
+            .collect();
+        let tab = open.iter().position(|(id, _)| *id == self.project).unwrap_or(0);
+        let mut text = format!("tab {tab}\n");
+        for (_, f) in &open {
+            text += &format!("{}\n", std::path::absolute(f).unwrap_or_else(|_| f.to_path_buf()).display());
+        }
+        if text != dev.written {
+            let path = dev.path.clone();
+            if let Err(e) = std::fs::write(&path, &text) {
+                eprintln!("dev session {}: {e}", path.display());
+            }
+            if let Some(dev) = &mut self.dev {
+                dev.written = text;
+            }
+        }
+    }
+
+    /// A phone or a narrow window: see [`COMPACT_WIDTH`].
+    fn compact(&self) -> bool {
+        self.width <= COMPACT_WIDTH
+    }
+
+    /// Whether the side panel shows: from the preferences, or in the compact layout the one panel
+    /// that takes the place of the 3D view.
+    fn panel_shown(&self, side: Side) -> bool {
+        match (self.compact(), side) {
+            (true, side) => self.compact_panel == Some(side),
+            (false, Side::Left) => self.prefs.left,
+            (false, Side::Right) => self.prefs.right,
+        }
+    }
+
+    fn look(&self) -> Look {
+        Look::new(self.prefs.theme(), self.prefs.workspace(), self.prefs.statusbar()).with_text_size(self.prefs.text_size())
+    }
+
+    /// The width of the left panel: the Validator's lists need more than the explorer's tree.
+    fn left_width(&self) -> f32 {
+        if self.product() == Product::Validator { self.prefs.left_width.max(340.0) } else { self.prefs.left_width }
+    }
+
+    fn l(&self) -> Language {
+        self.prefs.language
+    }
+
+    fn save_prefs(&self) {
+        if let Some(path) = &self.prefs_path {
+            if let Err(e) = self.prefs.save(path) {
+                eprintln!("preferences: {e}");
+            }
+        }
+    }
+
+    /// Puts a file at the top of the recent files.
+    pub fn remember(&mut self, path: PathBuf) {
+        self.prefs.recent.retain(|p| p != &path);
+        self.prefs.recent.insert(0, path);
+        self.prefs.recent.truncate(RECENT);
+        self.save_prefs();
+    }
+}
+
+/// Starts the viewer in its window: the shell around `studio`, with the shared fonts and no
+/// system title bar (the shell draws its own).
+/// `antialiasing`: smooth the overlay's shapes (the view cube, measurements, gizmos) with MSAA.
+pub fn run(studio: Studio, icon: Option<iced::window::Icon>, antialiasing: bool) -> iced::Result {
+    fonts::install_fallback();
+    // the installer reports updates; the app only shows them, and not in managed mode
+    #[cfg(not(target_arch = "wasm32"))]
+    let studio = Studio { update: if crate::managed::managed() { None } else { upd::check_installed(studio.edition.app_id(), VERSION) }, ..studio };
+    let initial = std::sync::Mutex::new(Some(studio));
+    let builder = iced::application(move || (initial.lock().unwrap_or_else(|e| e.into_inner()).take().expect("the application boots once"), Task::none()), Studio::update_with_frame, Studio::view)
+        .title(Studio::title)
+        .subscription(Studio::subscription)
+        .theme(|s: &Studio| s.prefs.theme().iced())
+        .scale_factor(|s: &Studio| s.prefs.scale() as f32)
+        .font(crate::INTER_REGULAR)
+        .font(crate::INTER_SEMIBOLD)
+        .antialiasing(antialiasing)
+        .default_font(fonts::BODY);
+    fonts::FILES
+        .iter()
+        .fold(builder, |builder, file| builder.font(*file))
+        .window(iced::window::Settings {
+            size: iced::Size::new(1280.0, 800.0),
+            min_size: Some(iced::Size::new(960.0, 600.0)),
+            decorations: false,
+            exit_on_close_request: false,
+            icon,
+            ..Default::default()
+        })
+        .run()
+}

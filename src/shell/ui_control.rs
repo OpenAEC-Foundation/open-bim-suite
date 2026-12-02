@@ -1,0 +1,171 @@
+use super::*;
+
+impl Studio {
+    /// The window's controls, as a remote client sees them (see [`crate::ui_control`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn ui_controls(&self) -> Vec<openaec_ui::design::a11y::Found> {
+        crate::ui_control::controls(self.view(), self.layout_size())
+    }
+
+    /// A remote command on the window itself: `ui_controls` lists what it shows; `ui_press`
+    /// clicks a control, `ui_type` types into a field and `ui_key` presses a key, through the
+    /// widgets as a person's mouse and keyboard reach them. The messages they send go on as the
+    /// window's would; with `dry_run` they are only told.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn ui_command(&mut self, call: crate::remote::RemoteCall) -> Task<Msg> {
+        use crate::ui_control as ui;
+        use serde_json::json;
+        // the clicks are laid out at the window's size: asked for first when it is not known
+        if !self.sized {
+            self.sized = true;
+            return iced::window::latest().and_then(iced::window::size).map(move |size| Msg::SizedFor(size, call.clone()));
+        }
+        let size = self.layout_size();
+        let found = self.ui_controls();
+        let args = call.args.clone();
+        let answer: Result<serde_json::Value, String> = match call.cmd.as_str() {
+            "ui_controls" => {
+                let filter = args.get("filter").and_then(|v| v.as_str()).map(str::to_lowercase);
+                let all = args.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
+                let list: Vec<serde_json::Value> = found
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| all || ui::is_control(f))
+                    .filter(|(_, f)| filter.as_deref().is_none_or(|q| f.node.name.to_lowercase().contains(q) || format!("{:?}", f.node.role).to_lowercase() == q))
+                    .map(|(k, f)| ui::describe(k, f))
+                    .collect();
+                Ok(json!({ "size": [size.width, size.height], "product": self.product().key(), "count": list.len(), "controls": list }))
+            }
+            "ui_press" | "ui_type" | "ui_key" => {
+                let dry = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
+                // a point of the window in place of a control: what lies there is clicked, named or not
+                let point = args.get("at").and_then(|v| v.as_array()).filter(|a| a.len() == 2).and_then(|a| Some(iced::Point::new(a[0].as_f64()? as f32, a[1].as_f64()? as f32)));
+                let unnamed = args.get("name").is_none() && args.get("index").is_none();
+                let target = if unnamed && (call.cmd == "ui_key" || point.is_some()) { None } else { Some(ui::find(&found, &args)) };
+                match target {
+                    Some(Err(e)) => Err(e),
+                    Some(Ok((_, f))) if f.node.state.disabled => Err(format!("'{}' is disabled", f.node.name)),
+                    target => {
+                        let what = match &target {
+                            Some(Ok((k, f))) => ui::describe(*k, f),
+                            _ => serde_json::Value::Null,
+                        };
+                        // the click, on a copy of the window; `scroll`: first the list it lies in
+                        // scrolls that far, so a control below the end of a panel comes in view
+                        // the click, on a copy of the window laid out at `size`, on the control
+                        // within `bounds`
+                        let run = |size: iced::Size, bounds: Option<iced::Rectangle>| -> Vec<Msg> {
+                            let settings = iced::Settings { fonts: [crate::INTER_REGULAR, crate::INTER_SEMIBOLD].into_iter().chain(fonts::FILES.iter().copied()).map(std::borrow::Cow::Borrowed).collect(), default_font: fonts::BODY, ..Default::default() };
+                            let mut sim = iced_test::Simulator::with_size(settings, size, self.view());
+                            if let Some(at) = bounds.and_then(|b| ui::aim(b, size)).or(point) {
+                                sim.point_at(at);
+                                let _ = sim.simulate(iced_test::simulator::click());
+                            }
+                        match call.cmd.as_str() {
+                            "ui_type" => {
+                                let text = args.get("text").and_then(|v| v.as_str()).unwrap_or_default();
+                                // a field's old text goes first
+                                if args.get("replace").and_then(|v| v.as_bool()).unwrap_or(true) {
+                                    let old = target.as_ref().and_then(|t| t.as_ref().ok()).and_then(|(_, f)| f.node.value.as_ref()).map_or(64, |v| v.chars().count() + 2);
+                                    for named in [iced::keyboard::key::Named::Backspace, iced::keyboard::key::Named::Delete] {
+                                        for _ in 0..old {
+                                            let _ = sim.simulate(iced_test::simulator::tap_key(iced::keyboard::Key::Named(named), None));
+                                        }
+                                    }
+                                }
+                                let _ = sim.typewrite(text);
+                            }
+                            "ui_key" => {
+                                let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("Enter");
+                                use iced::keyboard::key::Named;
+                                let named = match key.to_ascii_lowercase().as_str() {
+                                    "enter" | "return" => Some(Named::Enter),
+                                    "escape" | "esc" => Some(Named::Escape),
+                                    "tab" => Some(Named::Tab),
+                                    "delete" => Some(Named::Delete),
+                                    "backspace" => Some(Named::Backspace),
+                                    _ => None,
+                                };
+                                let key = named.map_or_else(|| iced::keyboard::Key::Character(key.to_lowercase().into()), iced::keyboard::Key::Named);
+                                let _ = sim.simulate(iced_test::simulator::tap_key(key, None));
+                            }
+                            _ => {}
+                        }
+                            sim.into_messages().collect()
+                        };
+                        let first = match &target {
+                            Some(Ok((_, f))) => Some(f.bounds),
+                            _ => None,
+                        };
+                        let mut messages = run(size, first);
+                        // a control at the very edge of the window lies under the border the window
+                        // is resized by: the click on it is not a pull at that border, and the
+                        // control is clicked where it shows whole (see below)
+                        if target.is_some() {
+                            messages.retain(|m| !matches!(m, Msg::ResizeEdge(_)));
+                        }
+                        // a key no control took, with none named: the window's own key, as the
+                        // keyboard sends it (a shortcut, a key of the Modeller, Tab)
+                        if messages.is_empty() && call.cmd == "ui_key" && target.is_none() && point.is_none() {
+                            use iced::keyboard::key::Named;
+                            use iced::keyboard::{Key, Modifiers};
+                            let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("Enter");
+                            let held = |name: &str| args.get(name).and_then(|v| v.as_bool()).unwrap_or(false);
+                            let mut modifiers = Modifiers::empty();
+                            modifiers.set(Modifiers::SHIFT, held("shift"));
+                            modifiers.set(Modifiers::CTRL, held("ctrl"));
+                            let named = match key.to_ascii_lowercase().as_str() {
+                                "enter" | "return" => Some(Named::Enter),
+                                "escape" | "esc" => Some(Named::Escape),
+                                "tab" => Some(Named::Tab),
+                                "delete" => Some(Named::Delete),
+                                "backspace" => Some(Named::Backspace),
+                                "pageup" => Some(Named::PageUp),
+                                "pagedown" => Some(Named::PageDown),
+                                _ => None,
+                            };
+                            messages = match named {
+                                Some(Named::Tab) => vec![Msg::Navigate(openaec_ui::keyboard::Navigation::Next)],
+                                // Enter and Delete are also the app's own keys (its subscription), beside the
+                                // shell's shortcuts
+                                Some(Named::Enter) => vec![Msg::App(Message::MeasureFinish)],
+                                Some(Named::Delete | Named::Backspace) => vec![Msg::App(Message::DeletePicked)],
+                                Some(named) => vec![Msg::Key(openaec_ui::keyboard::KeyPress { key: Key::Named(named), modifiers })],
+                                // a walking key is let go again at once: no key goes up after a typed one
+                                None => std::iter::once(Msg::Key(openaec_ui::keyboard::KeyPress { key: Key::Character(key.to_lowercase().into()), modifiers }))
+                                    .chain(key.chars().next().and_then(|c| Message::walk(c, false, false)).map(Msg::App))
+                                    .collect(),
+                            };
+                        }
+                        // nothing answered: the control may lie past the end of the list it is in,
+                        // out of view; the window is laid out tall enough to show it, and the same
+                        // control (by its name and role, the same one of those) is clicked there
+                        if messages.is_empty() && call.cmd != "ui_key" {
+                            if let Some(Ok((k, f))) = &target {
+                                let same = |g: &openaec_ui::design::a11y::Found| g.node.name == f.node.name && g.node.role == f.node.role;
+                                let before = found[..*k].iter().filter(|g| same(g)).count();
+                                let tall = iced::Size::new(size.width, 6000.0);
+                                let there = crate::ui_control::controls(self.view(), tall);
+                                if let Some(g) = there.iter().filter(|g| same(g)).nth(before) {
+                                    messages = run(tall, Some(g.bounds));
+                                }
+                            }
+                        }
+                        let said: Vec<String> = messages.iter().map(|m| format!("{m:?}").chars().take(240).collect()).collect();
+                        let answered = !messages.is_empty();
+                        if dry {
+                            Ok(json!({ "control": what, "messages": said, "answered": answered, "dry_run": true }))
+                        } else {
+                            let tasks: Vec<Task<Msg>> = messages.into_iter().map(|m| self.update(m)).collect();
+                            call.answer(Ok(json!({ "control": what, "messages": said, "answered": answered })));
+                            return Task::batch(tasks);
+                        }
+                    }
+                }
+            }
+            other => Err(format!("unknown command {other}")),
+        };
+        call.answer(answer);
+        Task::none()
+    }
+}
