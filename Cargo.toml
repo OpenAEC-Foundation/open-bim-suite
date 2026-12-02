@@ -144,6 +144,9 @@ saf-read = { git = "https://github.com/OpenAEC-Foundation/saf-dll", rev = "7578a
 threemf-read = { git = "https://github.com/OpenAEC-Foundation/3mf-dll", rev = "d2cbf02a606aa3f7d4956d5fcd2cc5e79a649c27" }
 # 3D Gaussian splat scenes: splat PLY, SPZ and glTF with KHR_gaussian_splatting (LGPL-3.0-or-later, public)
 splat-read = { git = "https://github.com/OpenAEC-Foundation/splat-dll", rev = "34dbe7c7fc0f842dd729cc3421075a56085f9123" }
+# The objects of AutoCAD Architecture drawings (walls, doors, slabs) through the public autocad-dll
+# library; pure Rust on the bytes the DWG codec hands over, so also in the browser
+aec-read = { git = "https://github.com/OpenAEC-Foundation/autocad-dll", rev = "c68c6ccff85a4bdbd988ef1840eb7d33a1e0411d" }
 # Vectorworks (.vwx) through the private vwx-dll library; pure Rust on bytes, so also in the browser
 vwx-read = { git = "https://github.com/OpenAEC-Foundation/vwx-dll", rev = "f99bada6cd4b2e2e6076a8f9f3937a5a8b370e0b" }
 # SolidWorks parts and assemblies (.sldprt, .sldasm) through the private solidworks-dll library; pure Rust on bytes
@@ -153,7 +156,7 @@ sedge-read = { git = "https://github.com/OpenAEC-Foundation/solidedge-dll", rev 
 # Rhino .3dm files (texts are set in the viewer's own Inter, so without the crate's copy)
 threedm-read = { git = "https://github.com/OpenAEC-Foundation/rhino-dll", rev = "104d9f9fb4cec48633e6e2e2c54893c4c2ac70aa", default-features = false }
 # Private standalone Inventor library (parts and assemblies, clean-room); reads in the browser too.
-inventor-read = { git = "https://github.com/OpenAEC-Foundation/inventor-dll", rev = "c496ca45a1419f2620a60c703c0996efd56b0fd3" }
+inventor-read = { git = "https://github.com/OpenAEC-Foundation/inventor-dll", rev = "908736b9b07c86a373a368efbbdc7e116c4b6e82" }
 # Private standalone MicroStation DGN library (V7 and V8, clean-room); reads in the browser too.
 dgn-read = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "4740c4fb140917699e8cf52e893f922410693542" }
 dgn-export = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "4740c4fb140917699e8cf52e893f922410693542" }
@@ -274,6 +277,6 @@ opt-level = 2
 # DGN files written in the tests from the specification
 dgn-read = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "4740c4fb140917699e8cf52e893f922410693542", features = ["synth"] }
 # Inventor files written in the tests from the specification
-inventor-read = { git = "https://github.com/OpenAEC-Foundation/inventor-dll", rev = "c496ca45a1419f2620a60c703c0996efd56b0fd3", features = ["synth"] }
+inventor-read = { git = "https://github.com/OpenAEC-Foundation/inventor-dll", rev = "908736b9b07c86a373a368efbbdc7e116c4b6e82", features = ["synth"] }
 # The 3dm writer of the Rhino tests
 threedm-core = { git = "https://github.com/OpenAEC-Foundation/rhino-dll", rev = "104d9f9fb4cec48633e6e2e2c54893c4c2ac70aa" }

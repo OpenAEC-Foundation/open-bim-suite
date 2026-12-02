@@ -3,11 +3,17 @@
 //!
 //! This importer deliberately renders model-space polygon geometry, not a complete CAD
 //! drawing. ACIS solids, annotations, curves and external references are counted as omitted.
+//!
+//! The objects of AutoCAD Architecture (walls, doors, windows, slabs, roof slabs, curtain walls,
+//! members) are custom objects the codec hands over undecoded; the autocad-dll library reads
+//! them (see its README for what it reads and what not).
 
 use super::{Loaded, Loader, Phase, Progress, Source, DEFAULT_COLOR};
 use crate::model::{Layer, ProjectData};
 use opencaddocument::acadrust;
-use acadrust::{CadDocument, Color, DwgReader, DxfReader, EntityType, Vector3};
+use acadrust::entities::{EntityCommon, ExtendedEntity, ExtendedEntityData};
+use acadrust::objects::ObjectType;
+use acadrust::{CadDocument, Color, DwgReader, DxfReader, EntityType, Handle, Vector3};
 use glam::{DMat4, DVec3};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
@@ -66,15 +72,15 @@ fn convert(document: &CadDocument) -> Result<Loaded, String> {
             transform: DMat4::IDENTITY, layer: None, color: [184, 184, 189, 255], hidden: false,
         })?;
     }
-    builder.layers.retain(|_, layer| !layer.indices.is_empty());
+    builder.layers.retain(|_, layer| !layer.indices.is_empty() || !layer.lines.is_empty());
     let omitted = builder.omitted.iter().map(|(name, count)| format!("{name}: {count}")).collect::<Vec<_>>().join(", ");
     if builder.layers.is_empty() {
-        return Err(format!("DWG/DXF: no supported polygon geometry in model space. Supported: 3DFACE, polyface, polygon and MESH faces. ACIS solids and line drawings are not rendered yet. Omitted: {}", if omitted.is_empty() { "none" } else { &omitted }));
+        return Err(format!("DWG/DXF: no supported polygon geometry in model space. Supported: 3DFACE, polyface, polygon and MESH faces, and AutoCAD Architecture objects. ACIS solids and line drawings are not rendered yet. Omitted: {}", if omitted.is_empty() { "none" } else { &omitted }));
     }
     let origin = builder.origin.unwrap_or(DVec3::ZERO);
     let mut project = ProjectData::default();
     project.info = vec![
-        ("CAD import scope".into(), "Model-space polygon faces and mesh blocks; no ACIS solids or annotations".into()),
+        ("CAD import scope".into(), "Model-space polygon faces, mesh blocks and AutoCAD Architecture objects; no ACIS solids or annotations".into()),
         ("CAD insertion units".into(), document.header.insertion_units.to_string()),
         ("CAD metres per file unit".into(), builder.scale.to_string()),
         ("CAD world origin (metres)".into(), format!("{}, {}, {}", origin.x, origin.y, origin.z)),
@@ -132,6 +138,12 @@ impl Builder<'_> {
             }
             stack.remove(&key);
             return Ok(());
+        }
+        if let EntityType::Extended(extended) = entity {
+            if let Some(object) = aec_object(extended) {
+                let layer_color = layer_record.map(|layer| layer.color);
+                return self.aec(&object, extended, common, layer_name, hidden, color, layer_color, parent);
+            }
         }
         let mut faces = Vec::<(Vec<Vector3>, [u8; 4])>::new();
         match entity {
@@ -229,6 +241,116 @@ impl Builder<'_> {
     }
 }
 
+/// The AutoCAD Architecture object behind a custom entity, read by autocad-dll from the graphics
+/// the entity carries and its record. `None` for any other custom entity.
+fn aec_object(extended: &ExtendedEntity) -> Option<aec_read::Object> {
+    let (class_name, record) = match &extended.data {
+        ExtendedEntityData::Arch(arch) => (arch.dxf_name.as_str(), arch.raw_dwg_data.as_deref()),
+        ExtendedEntityData::Proxy(proxy) => (proxy.dxf_subclass.as_str(), None),
+        ExtendedEntityData::RegisteredClass(class) => (class.dxf_name.as_str(), None),
+        _ => return None,
+    };
+    aec_read::read_object(&aec_read::Source { class_name, graphics: extended.common.graphic_data.as_deref(), record })
+}
+
+/// The name of the style an AutoCAD Architecture object refers to: the key under which the
+/// dictionary of styles keeps the style object. `None` when the object names no style object.
+fn aec_style(document: &CadDocument, extended: &ExtendedEntity) -> Option<String> {
+    let ExtendedEntityData::Arch(arch) = &extended.data else { return None };
+    arch.decode().handles.into_iter().find_map(|handle| {
+        let handle = Handle::new(handle);
+        let Some(ObjectType::Arch(style)) = document.objects.get(&handle) else { return None };
+        if !style.dxf_name.to_ascii_uppercase().contains("STYLE") { return None; }
+        let Some(ObjectType::Dictionary(dictionary)) = document.objects.get(&style.owner) else { return None };
+        dictionary.entries.iter().find(|(_, entry)| *entry == handle).map(|(name, _)| name.clone())
+    })
+}
+
+impl Builder<'_> {
+    /// Adds an AutoCAD Architecture object as an element on its layer: its triangles, or the
+    /// lines of its extents when the library could not make a body of a part of the building.
+    #[allow(clippy::too_many_arguments)]
+    fn aec(&mut self, object: &aec_read::Object, extended: &ExtendedEntity, common: &EntityCommon, layer_name: &str, hidden: bool, color: [u8; 4], layer_color: Option<Color>, parent: &Placement) -> Result<(), String> {
+        use aec_read::{Paint, Shape};
+        let label = object.class.label();
+        let lines_only = object.geometry.triangle_count() == 0;
+        if object.geometry.is_empty() { self.omit(&format!("AEC {label} without graphics")); return Ok(()); }
+        // Extents of annotation, symbols and spaces are no part of the building.
+        if lines_only && !(object.shape == Shape::Graphics || object.class.is_building_part()) {
+            self.omit(&format!("AEC {label}"));
+            return Ok(());
+        }
+        let rgba = |paint: Paint| match paint {
+            Paint::Object => color,
+            Paint::ByLayer => resolve_color(Color::ByLayer, layer_color),
+            Paint::ByBlock => parent.color,
+            Paint::Index(index) => resolve_color(Color::from_index(i16::from(index)), layer_color),
+            Paint::Rgb([r, g, b]) => [r, g, b, 255],
+        };
+        let (transform, scale) = (parent.transform, self.scale);
+        let world = |p: &[f64; 3]| transform.transform_point3(DVec3::from_array(*p)) * scale;
+        let first_point = object.geometry.corners.first().or_else(|| object.geometry.lines.first().and_then(|line| line.points.first())).map(world);
+        let Some(first_point) = first_point.filter(|p| p.is_finite()) else { self.omit(&format!("AEC {label} with non-finite coordinates")); return Ok(()); };
+        let origin = *self.origin.get_or_insert(first_point);
+        let triangles = object.geometry.triangle_count();
+        self.triangles += triangles;
+        if self.triangles > MAX_TRIANGLES { return Err("DWG/DXF: triangle limit exceeded".into()); }
+        let id = self.next_id;
+        self.next_id += 1;
+        let name = if hidden { format!("{layer_name} [hidden]") } else { layer_name.to_owned() };
+        let layer = self.layers.entry(name.clone()).or_insert_with(|| Layer {
+            name, color: DEFAULT_COLOR, colors: Some(Vec::new()), hidden, ..Layer::default()
+        });
+        let limit = |count: usize| u32::try_from(count).map_err(|_| "DWG/DXF: layer index limit exceeded".to_string());
+        let first = limit(layer.indices.len())?;
+        for (corners, paint) in object.geometry.corners.chunks_exact(3).zip(&object.geometry.paints) {
+            let points = [world(&corners[0]), world(&corners[1]), world(&corners[2])];
+            let normal = (points[1] - points[0]).cross(points[2] - points[0]);
+            if !normal.is_finite() || normal.length_squared() <= 1e-24 { continue; }
+            let normal = normal.normalize().as_vec3().to_array();
+            let base = limit(layer.vertex_count())?;
+            for p in points {
+                let local = (p - origin).as_vec3();
+                if !local.is_finite() { return Err("DWG/DXF: model extent exceeds supported coordinates".into()); }
+                layer.positions.extend(local.to_array());
+                layer.normals.extend(normal);
+                layer.colors.as_mut().unwrap().push(rgba(*paint));
+            }
+            layer.indices.extend([base, base + 1, base + 2]);
+        }
+        let count = limit(layer.indices.len())? - first;
+        if count > 0 { layer.elements.push((id, first, count)); }
+        let first_line = limit(layer.lines.len())?;
+        for line in &object.geometry.lines {
+            let points = line.points.iter().map(|p| (world(p) - origin).as_vec3()).collect::<Vec<_>>();
+            if points.len() < 2 || points.iter().any(|p| !p.is_finite()) { continue; }
+            let base = limit(layer.vertex_count())?;
+            for p in &points {
+                layer.positions.extend(p.to_array());
+                layer.normals.extend([0.0; 3]);
+                layer.colors.as_mut().unwrap().push(rgba(line.paint));
+            }
+            layer.lines.extend((0..limit(points.len())? - 1).flat_map(|k| [base + k, base + k + 1]));
+        }
+        let line_count = limit(layer.lines.len())? - first_line;
+        if line_count > 0 { layer.line_elements.push((id, first_line, line_count)); }
+        if count == 0 && line_count == 0 { return Ok(()); }
+        let mut props = serde_json::json!({
+            "CAD handle": common.handle.to_string(), "CAD entity": extended.class_name(),
+            "Layer": layer_name, "AEC class": label, "Import": format!("AutoCAD Architecture object: {}", object.shape.label())
+        });
+        if let Some(style) = aec_style(self.document, extended) { props["AEC style"] = style.into(); }
+        if let Some([along, across, up]) = object.sizes {
+            // Along the object's own axes: for a wall its length, thickness and height.
+            for (key, size) in [("AEC size along (m)", along), ("AEC size across (m)", across), ("AEC size up (m)", up)] {
+                props[key] = ((size * scale * 1e4).round() / 1e4).into();
+            }
+        }
+        layer.props.push((id, props.to_string()));
+        Ok(())
+    }
+}
+
 fn resolve_color(color: Color, layer: Option<Color>) -> [u8; 4] {
     let (r, g, b) = color.rgb().or_else(|| layer.and_then(|value| value.rgb())).unwrap_or((184, 184, 189));
     [r, g, b, 255]
@@ -322,6 +444,26 @@ mod tests {
         let bytes = DwgWriter::write_to_vec(&doc).unwrap();
         let loaded = CadLoader.load_with(&Source::Bytes { name: "surface.dwg".into(), data: Arc::new(bytes) }, &Progress::default()).unwrap();
         assert_eq!(total(&loaded), 2);
+    }
+
+    #[test]
+    fn an_autocad_architecture_wall_is_a_box_on_its_layer() {
+        // 5 m long from (0, 0) to (3, 4), 200 mm thick, 2.7 m high, written and read back as DWG.
+        let mut doc = acadrust::classes::arch::wall(Vector3::ZERO, Vector3::new(3000.0, 4000.0, 0.0), 200.0, 2700.0, None).unwrap();
+        doc.header.insertion_units = 4;
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        let loaded = CadLoader.load_with(&Source::Bytes { name: "wall.dwg".into(), data: Arc::new(bytes) }, &Progress::default()).unwrap();
+        assert_eq!(total(&loaded), 12);
+        let layer = &loaded.layers[0];
+        assert_eq!((layer.name.as_str(), layer.elements.len()), ("A-Wall", 1));
+        let props: serde_json::Value = serde_json::from_str(&layer.props[0].1).unwrap();
+        assert_eq!(props["AEC class"], "wall");
+        assert_eq!(props["CAD entity"], "AEC_WALL");
+        assert_eq!((props["AEC size along (m)"].as_f64(), props["AEC size across (m)"].as_f64(), props["AEC size up (m)"].as_f64()), (Some(5.0), Some(0.2), Some(2.7)));
+        let (mut low, mut high) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for p in layer.positions.chunks_exact(3) { for k in 0..3 { low[k] = low[k].min(p[k]); high[k] = high[k].max(p[k]); } }
+        // The base line is the diagonal of a 3 by 4 m rectangle; the thickness adds 0.16 and 0.12 m.
+        for (size, expected) in (0..3).map(|k| high[k] - low[k]).zip([3.16, 4.12, 2.7]) { assert!((size - expected).abs() < 1e-4, "{size} {expected}"); }
     }
 
     #[test]
