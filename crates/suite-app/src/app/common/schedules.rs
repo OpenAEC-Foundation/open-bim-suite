@@ -18,10 +18,10 @@ use std::collections::HashSet;
 /// The document tab of the 3D view.
 pub const VIEW_3D: &str = "3d";
 /// Height of a table row (logical pixels).
-pub const ROW: f32 = 22.0;
+pub(crate) const ROW: f32 = 22.0;
 /// The scrollable of the table rows, to show a schedule from its top, and that of the headings.
-pub const TABLE: &str = "schedule-rows";
-pub const HEADER: &str = "schedule-headings";
+pub(crate) const TABLE: &str = "schedule-rows";
+pub(crate) const HEADER: &str = "schedule-headings";
 
 /// The document tab of a schedule.
 pub fn tab_id(schedule: usize) -> String {
@@ -35,7 +35,7 @@ pub fn tab_schedule(id: &str) -> Option<usize> {
 
 /// Runs the schedules a loader left (see [`crate::model::Later`]) on a worker thread.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn later_task(id: u64, work: Box<dyn FnOnce() -> Vec<Schedule> + Send>) -> Task<Message> {
+pub(crate) fn later_task(id: u64, work: Box<dyn FnOnce() -> Vec<Schedule> + Send>) -> Task<Message> {
     Task::perform(
         async move {
             let (tx, rx) = iced::futures::channel::oneshot::channel();
@@ -50,7 +50,7 @@ pub fn later_task(id: u64, work: Box<dyn FnOnce() -> Vec<Schedule> + Send>) -> T
 
 /// The browser has no threads: the schedules are computed in the task.
 #[cfg(target_arch = "wasm32")]
-pub fn later_task(id: u64, work: Box<dyn FnOnce() -> Vec<Schedule> + Send>) -> Task<Message> {
+pub(crate) fn later_task(id: u64, work: Box<dyn FnOnce() -> Vec<Schedule> + Send>) -> Task<Message> {
     Task::perform(async move { work() }, move |schedules| Message::Schedules(id, schedules))
 }
 
@@ -294,7 +294,7 @@ impl App {
 // ---- remote control ----
 
 /// Element ids listed per row at most (a group row can hold a thousand walls).
-pub const REMOTE_IDS: usize = 100;
+pub(crate) const REMOTE_IDS: usize = 100;
 
 impl App {
     /// Remote `list_schedules`: every schedule with its columns and row count.
@@ -358,7 +358,7 @@ impl App {
     }
 
     /// A schedule by index or name (exact, else the first containing it, ignoring case).
-    pub fn find_schedule(&self, spec: Option<&Value>) -> Result<usize, String> {
+    pub(crate) fn find_schedule(&self, spec: Option<&Value>) -> Result<usize, String> {
         self.model.as_ref().ok_or("no model is open: call open_file first")?;
         if self.schedules_pending {
             return Err("the schedules are still being computed: try again in a few seconds".into());

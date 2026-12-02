@@ -115,7 +115,7 @@ impl App {
 
     /// Whether the project's library or its drawing standard is no longer as the history last
     /// saw it.
-    pub fn setup_changed(&mut self) -> bool {
+    pub(crate) fn setup_changed(&mut self) -> bool {
         self.look_at_setup();
         let base = &self.modeller.base;
         base.library.as_deref() != Some(&self.library) || base.standard.as_deref() != Some(&self.standard) || base.house.as_deref() != Some(&self.house)
@@ -123,7 +123,7 @@ impl App {
 
     /// A move being made in edit mode or with a grip: the model changes at every move of the
     /// cursor, and is one step once it is put down.
-    pub fn moving(&self) -> bool {
+    pub(crate) fn moving(&self) -> bool {
         self.modeller.edit.as_ref().is_some_and(|e| e.grab.is_some()) || self.modeller.grab.is_some() || self.modeller.grid_drag.is_some()
     }
 
@@ -167,12 +167,12 @@ impl App {
 
     /// The modelled project as it is now: its elements, the walls taken over from opened files,
     /// the document it became, and its library and drawing standard.
-    pub fn modelled_step(&self) -> Step {
+    pub(crate) fn modelled_step(&self) -> Step {
         self.modelled_step_of(Arc::new(self.modeller.model.clone()))
     }
 
     /// The modelled project as it is now, its elements being `model`.
-    pub fn modelled_step_of(&self, model: Arc<bim_core::Model>) -> Step {
+    pub(crate) fn modelled_step_of(&self, model: Arc<bim_core::Model>) -> Step {
         Step {
             model,
             taken: self.modeller.taken.clone(),
@@ -254,7 +254,7 @@ impl App {
     /// Which history the next step comes from: the one `trail` names last that still has a step
     /// (a view's history is parked with its tab, so the trail can name steps that are away),
     /// else whichever has one.
-    pub fn next_step(trail: &mut Vec<bool>, view: bool, modelled: bool) -> Option<bool> {
+    pub(crate) fn next_step(trail: &mut Vec<bool>, view: bool, modelled: bool) -> Option<bool> {
         while let Some(of_model) = trail.pop() {
             if if of_model { modelled } else { view } {
                 return Some(of_model);
@@ -269,7 +269,7 @@ impl App {
 
     /// Shows the modelled project as `step` has it, out of edit mode and with no step begun: its
     /// elements, and of the opened files the walls that were not taken over yet.
-    pub fn restore_modelled(&mut self, step: Step) {
+    pub(crate) fn restore_modelled(&mut self, step: Step) {
         // the library and the drawing standard as they stood: a type is taken back with the
         // elements that followed it
         let mut setup = false;

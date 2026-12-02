@@ -25,17 +25,17 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Height of a line of text or a row (logical pixels).
-pub const LINE: f32 = 20.0;
+pub(crate) const LINE: f32 = 20.0;
 /// Width of a character of the monospaced font at size 12 (logical pixels).
-pub const CHAR: f32 = 7.3;
+pub(crate) const CHAR: f32 = 7.3;
 /// Indentation of a tree level (logical pixels).
-pub const STEP: f32 = 16.0;
+pub(crate) const STEP: f32 = 16.0;
 /// Elements a picked node selects at most (a storey of a large model).
-pub const SELECT_LIMIT: usize = 100_000;
+pub(crate) const SELECT_LIMIT: usize = 100_000;
 /// The scrollable of the table's headings.
-pub const TABLE_HEAD: &str = "ifc-table-head";
+pub(crate) const TABLE_HEAD: &str = "ifc-table-head";
 /// Nodes found whose place in the tree is opened, at most.
-pub const MATCHES_OPENED: usize = 5_000;
+pub(crate) const MATCHES_OPENED: usize = 5_000;
 
 /// What the IFC tab shows of the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -122,7 +122,7 @@ pub struct IfcTab {
 }
 
 impl IfcTab {
-    pub fn scroll(&self, view: IfcView) -> (f32, f32) {
+    pub(crate) fn scroll(&self, view: IfcView) -> (f32, f32) {
         self.scroll[view as usize]
     }
 }
@@ -169,7 +169,7 @@ impl App {
     }
 
     /// Shows the IFC tab again, as it was.
-    pub fn show_ifc(&mut self) {
+    pub(crate) fn show_ifc(&mut self) {
         self.active_schedule = None;
         self.active_sheet = None; self.active_draft = None;
         self.active_doc_sheet = None; self.booklet.shown = false;
@@ -186,7 +186,7 @@ impl App {
 
     /// The IFCX the tab shows: the file the model was opened from (desktop), else what Save as
     /// writes for the model and its document; with the node path of each of the model's elements.
-    pub fn ifcx_source(&self) -> Result<(String, Vec<u8>, Vec<(String, Pickable)>), String> {
+    pub(crate) fn ifcx_source(&self) -> Result<(String, Vec<u8>, Vec<(String, Pickable)>), String> {
         let model = self.model.as_ref().ok_or("no model is open")?;
         #[cfg(not(target_arch = "wasm32"))]
         if self.models.len() <= 1 && model.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
@@ -229,7 +229,7 @@ impl App {
 
     /// The rows of the tree as it is opened; while searching, the nodes found with the rows above
     /// them only (opened down to them).
-    pub fn ifc_rows(&mut self) {
+    pub(crate) fn ifc_rows(&mut self) {
         let Some(s) = self.ifc.structure.clone() else { return };
         if self.ifc.query.is_empty() {
             self.ifc.rows = s.tree_rows(&self.ifc.opened);
@@ -243,7 +243,7 @@ impl App {
 
     /// The links the Relations view shows: of the relation asked for, and while searching those
     /// from or to a node found, or named after what is searched for.
-    pub fn ifc_links(&mut self) {
+    pub(crate) fn ifc_links(&mut self) {
         let Some(s) = &self.ifc.structure else { return };
         let want = self.ifc.relation;
         let query = self.ifc.query.to_lowercase();
@@ -258,7 +258,7 @@ impl App {
     }
 
     /// What the search finds: the lines, nodes, entries, tree rows and links.
-    pub fn ifc_filter(&mut self) {
+    pub(crate) fn ifc_filter(&mut self) {
         let Some(s) = self.ifc.structure.clone() else { return };
         let query = self.ifc.query.to_lowercase();
         let holds = |t: &str| t.to_lowercase().contains(&query);
@@ -306,7 +306,7 @@ impl App {
     }
 
     /// Scrolls the text to the line found that is jumped to.
-    pub fn ifc_jump(&self) -> Task<Message> {
+    pub(crate) fn ifc_jump(&self) -> Task<Message> {
         let Some(&line) = self.ifc.hits.get(self.ifc.hit) else { return Task::none() };
         let (_, height) = self.ifc.scroll(IfcView::Text);
         let top = (line as f32 * LINE - height.max(LINE * 6.0) / 3.0).max(0.0);
@@ -378,7 +378,7 @@ impl App {
     }
 
     /// Scrolls the shown view to the picked node (always, or only when it is out of sight).
-    pub fn ifc_scroll_to_pick(&self, always: bool) -> Task<Message> {
+    pub(crate) fn ifc_scroll_to_pick(&self, always: bool) -> Task<Message> {
         let (Some(s), Some(node)) = (&self.ifc.structure, self.ifc.pick) else { return Task::none() };
         let n = &s.nodes[node as usize];
         let view = self.ifc.view;
@@ -488,7 +488,7 @@ impl App {
     }
 
     /// The rows in sight of a view with `count` rows: first and last.
-    pub fn ifc_sight(&self, view: IfcView, count: usize) -> (usize, usize) {
+    pub(crate) fn ifc_sight(&self, view: IfcView, count: usize) -> (usize, usize) {
         let (offset, height) = self.ifc.scroll(view);
         let first = ((offset / LINE).floor().max(0.0) as usize).min(count);
         let last = (first + (height.max(1200.0) / LINE).ceil() as usize + 2).min(count);
@@ -496,7 +496,7 @@ impl App {
     }
 
     /// A row that picks a node, marked when it is the picked one.
-    pub fn ifc_row<'a>(&self, p: Palette, content: impl Into<Element<'a, Message>>, node: Option<u32>) -> Element<'a, Message> {
+    pub(crate) fn ifc_row<'a>(&self, p: Palette, content: impl Into<Element<'a, Message>>, node: Option<u32>) -> Element<'a, Message> {
         let picked = node.is_some() && node == self.ifc.pick;
         let b = button(container(content).height(LINE).align_y(Center)).padding(0).width(Fill).style(move |_, st| if picked { p.ribbon_button(true, st) } else { p.row_button(st) });
         match node {
@@ -506,7 +506,7 @@ impl App {
     }
 
     /// Rows in a scrollable, with space for those out of sight.
-    pub fn ifc_scrollable<'a>(&self, view: IfcView, rows: Column<'a, Message>, width: Option<f32>) -> Element<'a, Message> {
+    pub(crate) fn ifc_scrollable<'a>(&self, view: IfcView, rows: Column<'a, Message>, width: Option<f32>) -> Element<'a, Message> {
         let s = match width {
             Some(w) => scrollable(rows.width(w)).direction(Direction::Both { vertical: Scrollbar::new(), horizontal: Scrollbar::new() }),
             None => scrollable(rows.width(Fill)),
@@ -516,7 +516,7 @@ impl App {
 
     /// The text: line numbers, then the lines in sight (a cut line ends in its length); the lines
     /// of the picked node in the accent colour, a click on an entry's line picks its node.
-    pub fn ifc_text<'a>(&self, p: Palette, s: &'a Structure) -> Element<'a, Message> {
+    pub(crate) fn ifc_text<'a>(&self, p: Palette, s: &'a Structure) -> Element<'a, Message> {
         let mono = openaec_ui::fonts::MONO;
         let (first, last) = self.ifc_sight(IfcView::Text, s.lines.len());
         let digits = s.lines.len().max(1).to_string().len();
@@ -547,7 +547,7 @@ impl App {
 
     /// The tree: per row an arrow that opens it, its name where it hangs, the node's class and
     /// name, what it inherits from, and its attributes.
-    pub fn ifc_tree<'a>(&'a self, p: Palette, l: Language, s: &'a Structure) -> Element<'a, Message> {
+    pub(crate) fn ifc_tree<'a>(&'a self, p: Palette, l: Language, s: &'a Structure) -> Element<'a, Message> {
         let rows = &self.ifc.rows;
         let (first, last) = self.ifc_sight(IfcView::Nodes, rows.len());
         let mut list = column![Space::new().height(first as f32 * LINE)];
@@ -593,7 +593,7 @@ impl App {
     }
 
     /// The table: an entry per row, in file order.
-    pub fn ifc_table<'a>(&'a self, p: Palette, l: Language, s: &'a Structure) -> Element<'a, Message> {
+    pub(crate) fn ifc_table<'a>(&'a self, p: Palette, l: Language, s: &'a Structure) -> Element<'a, Message> {
         const W: [f32; 7] = [56.0, 300.0, 170.0, 220.0, 260.0, 200.0, 360.0];
         let cell = |t: iced::widget::Text<'a>, w: f32| container(t.wrapping(Wrapping::None)).width(w).padding([0, 6]).clip(true);
         let headings = [
@@ -638,7 +638,7 @@ impl App {
 
     /// The relations: a filter per relation with its count, then a link per row: the node, the
     /// relation, its name there and the node it points at; either end picks its node.
-    pub fn ifc_relations<'a>(&'a self, p: Palette, l: Language, s: &'a Structure) -> Element<'a, Message> {
+    pub(crate) fn ifc_relations<'a>(&'a self, p: Palette, l: Language, s: &'a Structure) -> Element<'a, Message> {
         let mut count: HashMap<Relation, usize> = HashMap::new();
         for link in &s.links {
             *count.entry(link.kind).or_default() += 1;

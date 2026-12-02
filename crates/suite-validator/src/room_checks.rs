@@ -32,7 +32,7 @@ fn result(code: &str, name: &str) -> SpecificationResult {
 }
 
 /// Whether an element's properties name a fire rating.
-pub fn fire_rated(props: &str) -> bool {
+pub(crate) fn fire_rated(props: &str) -> bool {
     const KEY: &str = "FireRating\":\"";
     props.match_indices(KEY).any(|(at, _)| {
         let value = &props[at + KEY.len()..];

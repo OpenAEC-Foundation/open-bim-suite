@@ -33,9 +33,9 @@ use openaec_ui::Language;
 pub const SCALES: [f64; 6] = [5.0, 10.0, 20.0, 50.0, 100.0, 200.0];
 /// How much of an A3 sheet the element itself may take (metres on paper): the rest is for its
 /// dimensions, its text block and the sheet's edge.
-pub const ROOM: [f64; 2] = [0.30, 0.17];
+pub(crate) const ROOM: [f64; 2] = [0.30, 0.17];
 /// Between dimension lines, and from the element to the first (metres on paper).
-pub const STEP: f64 = 0.008;
+pub(crate) const STEP: f64 = 0.008;
 
 /// What an element drawing shows: where it looks from, and the element's extent in its drawing.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,7 +55,7 @@ pub struct Frame {
 
 /// An elevation of what runs from `a` to `b` in plan, `half` to each side of that line and from
 /// `low` to `high`: seen from its right, a little outside it.
-pub fn side(a: DVec2, b: DVec2, half: f64, low: f64, high: f64) -> (Option<([f64; 2], [f64; 2], f64)>, DVec2, DVec2) {
+pub(crate) fn side(a: DVec2, b: DVec2, half: f64, low: f64, high: f64) -> (Option<([f64; 2], [f64; 2], f64)>, DVec2, DVec2) {
     const OUT: f64 = 0.02;
     let along = (b - a).normalize_or_zero();
     let right = -along.perp() * (half + OUT);
@@ -300,7 +300,7 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
 
 impl App {
     /// The lines of the text block of `e`'s drawing.
-    pub fn element_text(&self, e: &Element, shape: &Shape, frame: &Frame, l: Language) -> Vec<String> {
+    pub(crate) fn element_text(&self, e: &Element, shape: &Shape, frame: &Frame, l: Language) -> Vec<String> {
         let lang = crate::app::kinds::library::explorer_tab::lang(l);
         let kind = match shape {
             Shape::Planar(p) => p.build_up.as_ref().map(|b| self.library.name(&b.id, lang).unwrap_or_else(|| b.id.clone())),

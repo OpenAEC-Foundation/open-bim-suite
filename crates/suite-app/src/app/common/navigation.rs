@@ -26,17 +26,17 @@ use web_time::{Duration, Instant};
 
 /// How far the cursor may move (logical pixels) while the wheel turns before the point under it
 /// is looked up again.
-pub const WHEEL_SLOP: f32 = 3.0;
+pub(crate) const WHEEL_SLOP: f32 = 3.0;
 /// How long the wheel may rest before the point under the cursor is looked up again.
-pub const WHEEL_PAUSE: Duration = Duration::from_millis(180);
+pub(crate) const WHEEL_PAUSE: Duration = Duration::from_millis(180);
 /// The viewport height (logical pixels) at which a pixel of drag turns the view by the camera's
 /// own rate; a taller viewport turns less a pixel, a smaller one more, so a drag across the
 /// whole view turns as far on a phone as on a large screen (issue #324). Below 250 pixels it
 /// turns no faster.
-pub const REFERENCE_HEIGHT: f32 = 900.0;
+pub(crate) const REFERENCE_HEIGHT: f32 = 900.0;
 /// How far apart in height the two ends of a segment, and two segments, may lie and still be
 /// one level of 2D drawing: this share of the model's size.
-pub const FLAT_SHARE: f32 = 1e-5;
+pub(crate) const FLAT_SHARE: f32 = 1e-5;
 
 /// What the navigation under way holds on to.
 #[derive(Default)]
@@ -179,7 +179,7 @@ impl App {
     }
 
     /// How far a pixel of drag turns, against the camera's own rate (`REFERENCE_HEIGHT`).
-    pub fn turn_scale(&self) -> f32 {
+    pub(crate) fn turn_scale(&self) -> f32 {
         REFERENCE_HEIGHT / self.viewport_size.1.max(250.0)
     }
 
@@ -278,7 +278,7 @@ impl App {
 
     /// The point (world) to navigate about at (x, y): the surface shown there, else a point on
     /// the ray inside what is shown.
-    pub fn nav_anchor_at(&mut self, x: f32, y: f32, width: f32, height: f32) -> Vec3 {
+    pub(crate) fn nav_anchor_at(&mut self, x: f32, y: f32, width: f32, height: f32) -> Vec3 {
         let (width, height) = (width.max(1.0), height.max(1.0));
         if let Some(point) = self.surface_at(x, y, width, height) {
             return point;
@@ -291,7 +291,7 @@ impl App {
     /// The nearest point (world) of the model shown at (x, y): not cut away, not hidden.
     /// A level of 2D drawing counts as a sheet (`FlatLevels`): the nearer of it and the
     /// triangle hit is taken.
-    pub fn surface_at(&mut self, x: f32, y: f32, width: f32, height: f32) -> Option<Vec3> {
+    pub(crate) fn surface_at(&mut self, x: f32, y: f32, width: f32, height: f32) -> Option<Vec3> {
         let model = self.model.clone()?;
         let (origin, dir, hit) = self.cast(&model, x, y, width, height);
         let along = |p: Vec3| (p - origin).dot(dir) / dir.length_squared().max(1e-20);
@@ -313,7 +313,7 @@ impl App {
 
     /// Where the ray (world, `dir` a unit vector) meets nothing: the middle of the part of it
     /// inside the section box, or else the model's bounds; past them, at the target's depth.
-    pub fn virtual_point(&self, origin: Vec3, dir: Vec3) -> Vec3 {
+    pub(crate) fn virtual_point(&self, origin: Vec3, dir: Vec3) -> Vec3 {
         let span = match self.active_section() {
             Some(s) => {
                 let o = s.to_local(origin);
@@ -337,7 +337,7 @@ impl App {
 
 /// Where the ray `origin + t·dir` enters and leaves the box from `min` to `max`, if it meets it
 /// ahead of `origin` (slabs).
-pub fn ray_box(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<(f32, f32)> {
+pub(crate) fn ray_box(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<(f32, f32)> {
     let (mut near, mut far) = (f32::NEG_INFINITY, f32::INFINITY);
     for i in 0..3 {
         if dir[i].abs() < 1e-12 {
@@ -364,7 +364,7 @@ pub struct PivotMark {
 }
 
 /// How long an arm of the pivot mark is (logical pixels) when it lies across the view.
-pub const ARM: f32 = 30.0;
+pub(crate) const ARM: f32 = 30.0;
 
 impl<M> canvas::Program<M> for PivotMark {
     type State = ();
@@ -409,8 +409,8 @@ pub struct Crosshair {
 }
 
 /// The open middle of the crosshair and the length of its strokes (logical pixels).
-pub const CROSS_GAP: f32 = 4.0;
-pub const CROSS_ARM: f32 = 9.0;
+pub(crate) const CROSS_GAP: f32 = 4.0;
+pub(crate) const CROSS_ARM: f32 = 9.0;
 
 impl<M> canvas::Program<M> for Crosshair {
     type State = ();

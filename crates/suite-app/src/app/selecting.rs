@@ -12,7 +12,7 @@ impl App {
         self.had_selection = selected;
     }
 
-    pub fn hover_scene(&self) -> HoverScene {
+    pub(crate) fn hover_scene(&self) -> HoverScene {
         (self.active_section(), self.plane, self.visible.clone(), self.hidden.clone())
     }
 

@@ -70,7 +70,7 @@ pub use crate::app::kinds::validator::state::Reach;
 pub use crate::app::kinds::validator::state::ClashRow;
 
 /// What a group of clashes is called: the element most of them have.
-pub fn group_title(rows: &[&ClashRow]) -> String {
+pub(crate) fn group_title(rows: &[&ClashRow]) -> String {
     let mut count: Vec<(&str, usize)> = Vec::new();
     for r in rows {
         for name in [r.a_name.as_str(), r.b_name.as_str()] {
@@ -89,7 +89,7 @@ pub use crate::app::kinds::validator::state::Grouping;
 pub use crate::app::kinds::validator::state::GroupChoice;
 
 /// The ways to group, in the language of the interface.
-pub fn groupings(l: Language) -> Vec<GroupChoice> {
+pub(crate) fn groupings(l: Language) -> Vec<GroupChoice> {
     vec![
         GroupChoice(Grouping::Off, l.text("Niet groeperen", "No groups").to_string()),
         GroupChoice(Grouping::Element, l.text("Per element", "By element").to_string()),

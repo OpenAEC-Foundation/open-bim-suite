@@ -2,7 +2,7 @@ use crate::ext::validator::*;
 use super::*;
 use iced::widget::column;
 
-pub fn status_key(status: ValidationStatus) -> &'static str {
+pub(crate) fn status_key(status: ValidationStatus) -> &'static str {
     match status {
         ValidationStatus::Passed => "passed",
         ValidationStatus::Failed => "failed",
@@ -11,10 +11,10 @@ pub fn status_key(status: ValidationStatus) -> &'static str {
 }
 
 /// The statuses and priorities an issue can have, as BCF names them.
-pub const STATUSES: [&str; 4] = ["Open", "In Progress", "Resolved", "Closed"];
-pub const PRIORITIES: [&str; 4] = ["Low", "Normal", "High", "Critical"];
+pub(crate) const STATUSES: [&str; 4] = ["Open", "In Progress", "Resolved", "Closed"];
+pub(crate) const PRIORITIES: [&str; 4] = ["Low", "Normal", "High", "Critical"];
 
-pub fn status_label(status: &str, l: Language) -> String {
+pub(crate) fn status_label(status: &str, l: Language) -> String {
     match status.to_ascii_lowercase().as_str() {
         "open" | "active" => l.text("Open", "Open").to_string(),
         "in progress" | "inprogress" => l.text("In behandeling", "In progress").to_string(),
@@ -24,7 +24,7 @@ pub fn status_label(status: &str, l: Language) -> String {
     }
 }
 
-pub fn priority_label(priority: &str, l: Language) -> String {
+pub(crate) fn priority_label(priority: &str, l: Language) -> String {
     match priority.to_ascii_lowercase().as_str() {
         "low" => l.text("Laag", "Low").to_string(),
         "normal" | "medium" => l.text("Normaal", "Normal").to_string(),
@@ -45,7 +45,7 @@ fn status_tone(status: &str) -> Option<Tone> {
 }
 
 /// The kinds an issue can be, as BCF names them.
-pub const KINDS: [&str; 5] = ["Issue", "Clash", "Remark", "Request", "Fault"];
+pub(crate) const KINDS: [&str; 5] = ["Issue", "Clash", "Remark", "Request", "Fault"];
 
 fn kind_label(kind: &str, l: Language) -> String {
     match kind {

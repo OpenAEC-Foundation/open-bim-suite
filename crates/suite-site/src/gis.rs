@@ -370,7 +370,7 @@ pub fn model_on(name: String, layer: Layer, items: &[serde_json::Value], frame: 
 
 /// What a service answers at an address, as bytes.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).user_agent(&format!("OpenBIMSuite/{}", suite_app::version::app())).build();
     let response = agent.get(url).call().map_err(|e| format!("PDOK: {e}"))?;

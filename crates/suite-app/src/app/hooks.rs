@@ -114,7 +114,7 @@ impl App {
     /// The lines the 3D view draws for the clash picked: the boxes of its two elements, the
     /// first red and the second blue, and a cross where they clash.
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    pub fn collab_marks(&self) -> Vec<crate::views3d::Colored> {
+    pub(crate) fn collab_marks(&self) -> Vec<crate::views3d::Colored> {
         (hooks().collab_marks)(self)
     }
 
@@ -125,7 +125,7 @@ impl App {
 
     /// The field of the picked dimension in the view's bar: its length, to type another over.
     /// `None` when it holds on to no element, so no length can move anything.
-    pub fn dimension_value_field(&self, view: &str, index: usize) -> Option<Element<'_, Message>> {
+    pub(crate) fn dimension_value_field(&self, view: &str, index: usize) -> Option<Element<'_, Message>> {
         (hooks().dimension_value_field)(self, view, index)
     }
 
@@ -137,7 +137,7 @@ impl App {
     }
 
     /// The mark of the first row `id` has in the bar schedule: its rows are marked on from it.
-    pub fn first_mark(&self, id: bim_core::ElementId) -> usize {
+    pub(crate) fn first_mark(&self, id: bim_core::ElementId) -> usize {
         (hooks().first_mark)(self, id)
     }
 
@@ -158,12 +158,12 @@ impl App {
     }
 
     /// The names of the locked grid lines of the modelled project, for a view drawn on paper.
-    pub fn locked_grid_names(&self) -> Vec<String> {
+    pub(crate) fn locked_grid_names(&self) -> Vec<String> {
         (hooks().locked_grid_names)(self)
     }
 
     /// The names of the grid lines picked, for a view drawn on paper.
-    pub fn picked_grid_names(&self) -> Vec<String> {
+    pub(crate) fn picked_grid_names(&self) -> Vec<String> {
         (hooks().picked_grid_names)(self)
     }
 
@@ -218,7 +218,7 @@ impl App {
     /// After a step of the history put the library or the drawing standard back as it was: what
     /// was being typed in an editor is forgotten (its fields show what is there now), and an
     /// editor lets go of what is no longer there.
-    pub fn settle_library_editors(&mut self) {
+    pub(crate) fn settle_library_editors(&mut self) {
         (hooks().settle_library_editors)(self)
     }
 
@@ -261,17 +261,17 @@ impl App {
 
     /// Takes over the elements an IFCX file this viewer wrote defines (`model` was just loaded),
     /// and shows them; a definition that cannot be read is left out.
-    pub fn adopt_elements(&mut self, model: &Model) {
+    pub(crate) fn adopt_elements(&mut self, model: &Model) {
         (hooks().adopt_elements)(self, model)
     }
 
-    pub fn expand_rebar_pick(&mut self) {
+    pub(crate) fn expand_rebar_pick(&mut self) {
         (hooks().expand_rebar_pick)(self)
     }
 
     /// The selection changed: in the Modeller the branches that hold the elements selected open,
     /// so their rows are seen.
-    pub fn explorer_follow_selection(&mut self) {
+    pub(crate) fn explorer_follow_selection(&mut self) {
         (hooks().explorer_follow_selection)(self)
     }
 
@@ -279,20 +279,20 @@ impl App {
     /// rule that takes it says, the rest (and what is no element) as the view says of others.
     /// Sorts the elements again when the model is another than the one they were sorted for.
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    pub fn rule_view_looks(&mut self, units: usize, owner: impl Fn(usize) -> Option<UnitOwner>) -> Option<(Vec<[f32; 4]>, Vec<bool>)> {
+    pub(crate) fn rule_view_looks(&mut self, units: usize, owner: impl Fn(usize) -> Option<UnitOwner>) -> Option<(Vec<[f32; 4]>, Vec<bool>)> {
         (hooks().rule_view_looks)(self, units, &owner)
     }
 
     /// The look of each unit when the model is coloured by a property: its value's colour, the
     /// elements without a value grey and see-through. None when it is not coloured.
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    pub fn painted_looks(&self, units: usize, owner: impl Fn(usize) -> Option<UnitOwner>) -> Option<Vec<[f32; 4]>> {
+    pub(crate) fn painted_looks(&self, units: usize, owner: impl Fn(usize) -> Option<UnitOwner>) -> Option<Vec<[f32; 4]>> {
         (hooks().painted_looks)(self, units, &owner)
     }
 
     /// The look of each unit while a picture of clashes is taken; None otherwise.
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    pub fn clash_looks(&self, units: usize, owner: impl Fn(usize) -> Option<crate::explode::UnitOwner>) -> Option<Vec<[f32; 4]>> {
+    pub(crate) fn clash_looks(&self, units: usize, owner: impl Fn(usize) -> Option<crate::explode::UnitOwner>) -> Option<Vec<[f32; 4]>> {
         (hooks().clash_looks)(self, units, &owner)
     }
 
@@ -304,7 +304,7 @@ impl App {
 
     /// The grid lines a selection box takes (indices among the grid lines shown): drawn to the
     /// right those that lie in it whole, drawn to the left those it touches too, as with elements.
-    pub fn grids_in_box(&self, rect: (glam::Vec2, glam::Vec2), width: f32, height: f32) -> Vec<usize> {
+    pub(crate) fn grids_in_box(&self, rect: (glam::Vec2, glam::Vec2), width: f32, height: f32) -> Vec<usize> {
         (hooks().grids_in_box)(self, rect, width, height)
     }
 

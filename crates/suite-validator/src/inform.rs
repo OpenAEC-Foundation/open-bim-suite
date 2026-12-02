@@ -34,7 +34,7 @@ pub const TYPE: &str = "@type";
 pub const MATERIAL: &str = "@material";
 
 /// The material of an element by its properties, as [`MATERIAL`] reads it.
-pub fn material_of(props: &str) -> Option<String> {
+pub(crate) fn material_of(props: &str) -> Option<String> {
     if let Some(v) = prop_value(props, "Material").filter(|v| !v.trim().is_empty()) {
         return Some(v);
     }

@@ -13,13 +13,13 @@ use std::sync::Arc;
 
 /// What a view cuts through.
 #[derive(Debug, Clone, Copy)]
-pub enum CutKind {
+pub(crate) enum CutKind {
     Section { from: [f64; 2], to: [f64; 2], depth: f64 },
     Plan { kind: PlanKind, low: f64, high: f64 },
 }
 
 /// All a cut of a view needs, taken from the app so that it can be made on another thread.
-pub struct CutJob {
+pub(crate) struct CutJob {
     pub model: Arc<Model>,
     pub layers: Vec<bool>,
     /// The units (see [`ExplodeIndex`]) the view leaves out, and those it draws in halftone.

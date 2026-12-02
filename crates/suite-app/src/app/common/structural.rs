@@ -106,7 +106,7 @@ pub type BuiltGrid = Arc<(HoverKey, HoverGrid)>;
 
 /// Builds the hover grid of `key` on a thread of its own.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn grid_task(key: HoverKey) -> Task<Message> {
+pub(crate) fn grid_task(key: HoverKey) -> Task<Message> {
     Task::perform(
         async move {
             let (tx, rx) = iced::futures::channel::oneshot::channel();
@@ -123,7 +123,7 @@ pub fn grid_task(key: HoverKey) -> Task<Message> {
 /// Builds the hover grid of `key` in the browser (no threads there): after the next frame, so the
 /// frame that is due is not held up.
 #[cfg(target_arch = "wasm32")]
-pub fn grid_task(key: HoverKey) -> Task<Message> {
+pub(crate) fn grid_task(key: HoverKey) -> Task<Message> {
     Task::perform(
         async move {
             crate::ui::host_io::next_frame().await;
@@ -177,7 +177,7 @@ impl StructuralView {
         true
     }
 
-    pub fn resting(&self) -> bool {
+    pub(crate) fn resting(&self) -> bool {
         self.camera_seen.is_none_or(|(_, since)| since.elapsed() >= HOVER_REST)
     }
 
@@ -207,14 +207,14 @@ impl App {
 
     /// Whether hit `h` is not behind `triangle` (the world point of the triangle under the same
     /// cursor): a triangle in front of it by more than 1 % of the view distance hides it.
-    pub fn not_hidden_by(&self, triangle: Option<Vec3>) -> impl Fn(&Hit) -> bool {
+    pub(crate) fn not_hidden_by(&self, triangle: Option<Vec3>) -> impl Fn(&Hit) -> bool {
         let seen = self.not_behind(triangle);
         move |h: &Hit| seen(h.world)
     }
 
     /// Whether a world point is not behind `triangle` (the world point of the triangle under the
     /// same cursor) by more than 1 % of the view distance.
-    pub fn not_behind(&self, triangle: Option<Vec3>) -> impl Fn(Vec3) -> bool {
+    pub(crate) fn not_behind(&self, triangle: Option<Vec3>) -> impl Fn(Vec3) -> bool {
         let eye = self.camera.eye();
         let forward = (self.camera.target - eye).normalize_or_zero();
         let depth = move |w: Vec3| (w - eye).dot(forward);
@@ -265,7 +265,7 @@ impl App {
 
     /// The instance ranges that draw `ids`: a node or member itself, the item a load or line
     /// support sits on.
-    pub fn structural_marks(&self, ids: &[u64]) -> Marks {
+    pub(crate) fn structural_marks(&self, ids: &[u64]) -> Marks {
         let Some(model) = &self.model else { return Marks::default() };
         let Some(display) = &model.structural_display else { return Marks::default() };
         let items = ids
@@ -324,7 +324,7 @@ impl App {
     }
 
     /// The world point of the visible triangle under viewport point (x, y), if any.
-    pub fn triangle_under(&mut self, x: f32, y: f32, width: f32, height: f32) -> Option<Vec3> {
+    pub(crate) fn triangle_under(&mut self, x: f32, y: f32, width: f32, height: f32) -> Option<Vec3> {
         let model = self.model.clone().filter(|m| !m.layers.is_empty())?;
         if !self.visible.iter().any(|&v| v) {
             return None;
@@ -361,7 +361,7 @@ impl App {
     /// Per source model of `model` (an index into its origins) whether its structural objects
     /// show: not while its model is switched off in the models list, nor after "Hide all". The
     /// loads and results of an analysis model follow this too.
-    pub fn structural_models_on(&self, model: &crate::model::Model) -> Vec<bool> {
+    pub(crate) fn structural_models_on(&self, model: &crate::model::Model) -> Vec<bool> {
         let mut on = vec![!self.structural.all_hidden; model.origins.len().max(1)];
         let mut first = 0;
         for entry in &self.models {

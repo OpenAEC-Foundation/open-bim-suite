@@ -37,7 +37,7 @@ pub struct LevelForm {
 
 impl App {
     /// A new project: the document of the model only.
-    pub fn new_document(&mut self) {
+    pub(crate) fn new_document(&mut self) {
         self.document = Document::default();
         self.level_form = None;
         self.cuts.clear();

@@ -40,7 +40,7 @@ const TRANSPARENCIES: [u8; 5] = [0, 25, 50, 75, 90];
 pub use crate::app::kinds::validator::rule_views::Pick;
 
 /// The colours to choose from, in language `l` (the first: their own).
-pub fn colour_choices(l: Language) -> &'static [Pick<Option<[u8; 3]>>] {
+pub(crate) fn colour_choices(l: Language) -> &'static [Pick<Option<[u8; 3]>>] {
     &lists(l).colours
 }
 

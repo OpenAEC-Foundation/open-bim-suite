@@ -71,14 +71,14 @@ impl App {
     }
 
     /// Whether the view at `path` is a structural plan, which leaves out what carries nothing.
-    pub fn is_structural_plan(&self, path: Option<&str>) -> bool {
+    pub(crate) fn is_structural_plan(&self, path: Option<&str>) -> bool {
         path.and_then(|p| self.document.plan(p)).is_some_and(|p| p.kind.structural())
     }
 
     /// Per unit of the shown model, whether a structural plan leaves it out: an element whose
     /// class or `LoadBearing` says it carries nothing ([`crate::element_class::load_bearing`]).
     /// Elements nothing is known of, and the rest of a layer, stay. Worked out once per model.
-    pub fn non_structural_units(&mut self) -> Arc<Vec<bool>> {
+    pub(crate) fn non_structural_units(&mut self) -> Arc<Vec<bool>> {
         let Some(index) = self.explode_index.clone() else { return Arc::default() };
         if let Some((of, units)) = &self.structure_units {
             if Arc::ptr_eq(of, &index) {
@@ -90,7 +90,7 @@ impl App {
         units
     }
 
-    pub fn carrying_nothing(&self, index: &ExplodeIndex) -> Vec<bool> {
+    pub(crate) fn carrying_nothing(&self, index: &ExplodeIndex) -> Vec<bool> {
         let Some(model) = self.model.as_deref() else { return Vec::new() };
         // the first layer of every element, for its category where its properties name none
         let mut layer_of = std::collections::HashMap::new();
@@ -185,7 +185,7 @@ impl App {
     }
 
     /// The camera and section box a 3D view opens with: as it was left.
-    pub fn view_3d_slot(&self, path: &str) -> Option<ViewSlot> {
+    pub(crate) fn view_3d_slot(&self, path: &str) -> Option<ViewSlot> {
         let view = self.document.view_3d(path)?;
         let radius = self.world_bounds().map_or(10.0, |b| b.radius().max(1e-3));
         let section = view.section.map(|b| section_box(&b));
@@ -193,7 +193,7 @@ impl App {
     }
 
     /// Lets the 3D view at `path` (if it is one) keep the camera and section box of `slot`.
-    pub fn keep_view_3d(&mut self, path: &str, slot: &ViewSlot) {
+    pub(crate) fn keep_view_3d(&mut self, path: &str, slot: &ViewSlot) {
         if !self.annotates { return; }
         let section = slot.section.filter(|_| slot.section_on).map(|b| view_box(&b));
         self.document.set_view_3d_camera(path, camera_3d(&slot.camera), section);
@@ -218,7 +218,7 @@ impl App {
 
     /// A view of the document as the viewport shows it: a floor plan from above in its range, a
     /// section or elevation level, looking to the left of its line, in its box.
-    pub fn saved_view_of(&self, path: &str) -> Option<SavedView> {
+    pub(crate) fn saved_view_of(&self, path: &str) -> Option<SavedView> {
         if let Some(plan) = self.document.plan(path) {
             let (low, high) = self.document.plan_range(plan)?;
             return Some(SavedView {
@@ -247,7 +247,7 @@ impl App {
 
     /// The box a section or elevation shows: beyond its line up to its depth, within its crop
     /// (u along the line, v up), else the model's height.
-    pub fn section_box(&self, path: &str) -> Option<SectionBox> {
+    pub(crate) fn section_box(&self, path: &str) -> Option<SectionBox> {
         let section = self.document.section(path)?;
         let world = self.world_bounds()?;
         let (d, n) = section.axes();
@@ -300,7 +300,7 @@ impl App {
     }
 
     /// The camera and section box shown now (where the camera is going, while it turns).
-    pub fn view_slot(&self) -> ViewSlot {
+    pub(crate) fn view_slot(&self) -> ViewSlot {
         let camera = self.anim.map_or(self.camera, |(_, to, _)| to);
         ViewSlot { camera, section: self.section, section_on: self.section_on }
     }
@@ -593,7 +593,7 @@ impl App {
 
     /// The sections or the elevations of the document, to open (a click), drag onto a sheet or
     /// remove.
-    pub fn section_rows<'a>(&'a self, p: Palette, mut body: Column<'a, Message>, kind: SectionKind) -> Column<'a, Message> {
+    pub(crate) fn section_rows<'a>(&'a self, p: Palette, mut body: Column<'a, Message>, kind: SectionKind) -> Column<'a, Message> {
         for section in self.document.sections().iter().filter(|s| s.kind == kind) {
             let active = self.active_plan.as_deref() == Some(section.path.as_str());
             let name = text(section.name.clone()).size(12).color(if active { p.accent } else { p.text }).wrapping(Wrapping::WordOrGlyph).width(Fill);
@@ -619,7 +619,7 @@ impl App {
     }
 
     /// The levels to make a plan of `kind` of, high to low, under its kind's header.
-    pub fn level_picker<'a>(&'a self, p: Palette, l: Language, mut body: Column<'a, Message>, kind: PlanKind, word: &'static str) -> Column<'a, Message> {
+    pub(crate) fn level_picker<'a>(&'a self, p: Palette, l: Language, mut body: Column<'a, Message>, kind: PlanKind, word: &'static str) -> Column<'a, Message> {
         let levels = self.document.levels();
         let hint = if levels.is_empty() { l.text("Dit model heeft geen niveaus. Voeg er een toe in het tabblad Niveaus.", "This model has no levels. Add one in the Levels tab.") } else { l.text("Van niveau", "Of level") };
         body = body.push(container(text(hint).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)).padding([2, 8]));
@@ -655,7 +655,7 @@ pub fn camera_3d(c: &Camera) -> Camera3d {
 
 /// The camera of a 3D view, orbiting its target; `radius`: the scene's, for the near and far
 /// planes.
-pub fn camera_of(v: &Camera3d, radius: f32) -> Camera {
+pub(crate) fn camera_of(v: &Camera3d, radius: f32) -> Camera {
     let f = |a: [f64; 3]| glam::Vec3::new(a[0] as f32, a[1] as f32, a[2] as f32);
     let (eye, target) = (f(v.eye), f(v.target));
     let d = eye - target;
@@ -674,20 +674,20 @@ pub fn camera_of(v: &Camera3d, radius: f32) -> Camera {
 }
 
 /// A section box as a 3D view keeps it.
-pub fn view_box(b: &SectionBox) -> ViewBox {
+pub(crate) fn view_box(b: &SectionBox) -> ViewBox {
     let f = |v: glam::Vec3| [f64::from(v.x), f64::from(v.y), f64::from(v.z)];
     ViewBox { min: f(b.min), max: f(b.max), turn: f64::from(b.turn), pivot: f(b.pivot) }
 }
 
 /// The section box of a 3D view.
-pub fn section_box(b: &ViewBox) -> SectionBox {
+pub(crate) fn section_box(b: &ViewBox) -> SectionBox {
     let f = |a: [f64; 3]| glam::Vec3::new(a[0] as f32, a[1] as f32, a[2] as f32);
     SectionBox { min: f(b.min), max: f(b.max), turn: b.turn as f32, pivot: f(b.pivot) }
 }
 
 /// The name of a view in the list, which a press takes (to drag onto the sheet shown) and a
 /// release on it opens; the press does not reach the row's button, so the click is the release.
-pub fn draggable<'a>(name: iced::widget::Text<'a>, path: &str) -> Element<'a, Message> {
+pub(crate) fn draggable<'a>(name: iced::widget::Text<'a>, path: &str) -> Element<'a, Message> {
     let path: Arc<str> = Arc::from(path);
     iced::widget::mouse_area(name).on_press(Message::GrabView(path.clone())).on_release(Message::ReleaseView(path)).into()
 }

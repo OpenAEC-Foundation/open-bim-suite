@@ -27,7 +27,7 @@ use std::sync::Arc;
 pub use crate::app::kinds::modeller::browser::BrowserMessage;
 
 /// The kinds of building components in the order they are listed, with their names.
-pub fn class_label(class: &str, l: Language) -> &'static str {
+pub(crate) fn class_label(class: &str, l: Language) -> &'static str {
     match class {
         "IfcWall" => l.text("Wanden", "Walls"),
         "IfcSlab" => l.text("Vloeren", "Slabs"),
@@ -45,7 +45,7 @@ pub fn class_label(class: &str, l: Language) -> &'static str {
 }
 
 /// The order of the kinds in the list.
-pub const CLASSES: [&str; 13] = ["IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcColumn", "IfcBeam", "IfcMember", "IfcCurtainWall", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements"];
+pub(crate) const CLASSES: [&str; 13] = ["IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcColumn", "IfcBeam", "IfcMember", "IfcCurtainWall", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements"];
 
 #[easy_ext::ext(BrowserExt)]
 pub impl App {

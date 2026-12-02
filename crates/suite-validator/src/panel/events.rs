@@ -1,13 +1,13 @@
 use super::*;
 
-pub fn go(event: Event) -> Message {
+pub(crate) fn go(event: Event) -> Message {
     Message::Collab(event)
 }
 
 pub use crate::app::kinds::validator::events::Exchange;
 
 /// The name most of `names` are (the first of those most named); empty without names.
-pub fn most<'a>(names: impl Iterator<Item = &'a str>) -> String {
+pub(crate) fn most<'a>(names: impl Iterator<Item = &'a str>) -> String {
     let mut count: Vec<(&str, usize)> = Vec::new();
     for name in names.filter(|n| !n.is_empty()) {
         match count.iter_mut().find(|(n, _)| *n == name) {
@@ -32,7 +32,7 @@ pub use crate::app::kinds::validator::events::Event;
 
 /// Asks for a file to open (or, with `save`, where to save one) in a dialog that belongs to the
 /// window, so it opens in front of it, and then the message `then` makes of the answer.
-pub fn ask_file(
+pub(crate) fn ask_file(
     make: impl Fn() -> rfd::AsyncFileDialog + Send + Sync + Clone + 'static,
     save: bool,
     then: impl Fn(Option<PathBuf>) -> Message + Send + Sync + Clone + 'static,

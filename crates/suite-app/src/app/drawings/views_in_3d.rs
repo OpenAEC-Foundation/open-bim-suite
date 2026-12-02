@@ -14,12 +14,12 @@ pub const UNDERLAY: [u8; 4] = [52, 128, 204, 255];
 
 impl App {
     /// The 3D view's tab is shown (not a view's, a sheet's or a schedule's).
-    pub fn model_tab_shown(&self) -> bool {
+    pub(crate) fn model_tab_shown(&self) -> bool {
         matches!(self.doc_tabs().get(self.active_doc_tab()), Some(DocTab::Model) | None)
     }
 
     /// The views drawn in 3D now: none unless switched on and in the 3D view's tab.
-    pub fn views_in_3d_now(&self) -> Views3d {
+    pub(crate) fn views_in_3d_now(&self) -> Views3d {
         if !self.model_tab_shown() {
             return Views3d::default();
         }
@@ -44,7 +44,7 @@ impl App {
 
     /// What the views in 3D are drawn from: whether they show, and every view with its cut and
     /// crop; the lines are made again when it changes.
-    pub fn views_in_3d_key(&self) -> Vec<u64> {
+    pub(crate) fn views_in_3d_key(&self) -> Vec<u64> {
         let mut key = vec![u64::from(self.views_in_3d && self.model_tab_shown()), self.model.as_ref().map_or(0, |m| Arc::as_ptr(m) as u64)];
         // the views laid in 3D in full: which, and the cut of each
         if self.model_tab_shown() {

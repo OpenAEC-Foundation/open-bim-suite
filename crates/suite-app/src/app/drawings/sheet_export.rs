@@ -81,7 +81,7 @@ pub struct State {
 }
 
 /// Names for `count` drawings that do not clash in one folder: a name given twice gets a number.
-pub fn unique_names(drawings: &[Drawing2d], format: DrawingFormat) -> Vec<String> {
+pub(crate) fn unique_names(drawings: &[Drawing2d], format: DrawingFormat) -> Vec<String> {
     let mut seen: HashSet<String> = HashSet::new();
     drawings
         .iter()
@@ -288,7 +288,7 @@ impl App {
 
 /// Asks for the folder, then writes a file per sheet in it on a worker thread.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn each_task(drawings: Vec<Drawing2d>, format: DrawingFormat, folder: Option<PathBuf>) -> Task<Message> {
+pub(crate) fn each_task(drawings: Vec<Drawing2d>, format: DrawingFormat, folder: Option<PathBuf>) -> Task<Message> {
     let mut dialog = rfd::AsyncFileDialog::new().set_title("Export sheets");
     if let Some(folder) = folder {
         dialog = dialog.set_directory(folder);
@@ -309,7 +309,7 @@ pub fn each_task(drawings: Vec<Drawing2d>, format: DrawingFormat, folder: Option
 
 /// The browser has no folder: each file goes to the downloads.
 #[cfg(target_arch = "wasm32")]
-pub fn each_task(drawings: Vec<Drawing2d>, format: DrawingFormat, _folder: Option<PathBuf>) -> Task<Message> {
+pub(crate) fn each_task(drawings: Vec<Drawing2d>, format: DrawingFormat, _folder: Option<PathBuf>) -> Task<Message> {
     Task::perform(
         async move {
             crate::ui::host_io::next_frame().await;

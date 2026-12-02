@@ -18,20 +18,20 @@ use openaec_ui::Language;
 use std::sync::Arc;
 
 /// How close the pointer must come to the end of a line to snap to it (logical pixels).
-pub const SNAP: f32 = 8.0;
+pub(crate) const SNAP: f32 = 8.0;
 /// How close a click must come to a dimension line or a text to pick it (logical pixels).
 pub const PICK: f32 = 5.0;
 /// The colour of the mark of an object snap.
-pub const OSNAP: Color = Color { r: 0.1, g: 0.72, b: 0.3, a: 1.0 };
+pub(crate) const OSNAP: Color = Color { r: 0.1, g: 0.72, b: 0.3, a: 1.0 };
 /// How far a dimension line stands off what it measures, on paper (metres): a view's tab draws
 /// its marks at its scale, so they keep their size on the drawing as the view zooms.
-pub const OFFSET: f64 = 0.006;
+pub(crate) const OFFSET: f64 = 0.006;
 /// The height of a dimension's figures, and of a text being placed, on paper (metres).
-pub const NOTE_SIZE: f64 = crate::document::NOTE_HEIGHT;
+pub(crate) const NOTE_SIZE: f64 = crate::document::NOTE_HEIGHT;
 /// The smallest a text is drawn (logical pixels).
 pub const SMALLEST: f32 = 1.0;
 /// How long the arrows of a section's mark are on a floor plan's tab (logical pixels).
-pub const SECTION_ARROW: f32 = 14.0;
+pub(crate) const SECTION_ARROW: f32 = 14.0;
 
 /// What can be picked on the view shown in its tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +45,7 @@ pub enum MarkPick {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ReferenceChoice(pub usize, pub [f64; 2]);
+pub(crate) struct ReferenceChoice(pub usize, pub [f64; 2]);
 
 impl std::fmt::Display for ReferenceChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -307,7 +307,7 @@ impl App {
     }
 
     /// The text a click of the text tool places: the one typed, else "Text".
-    pub fn note_to_place(&self, l: Language) -> String {
+    pub(crate) fn note_to_place(&self, l: Language) -> String {
         match self.note_text.trim() {
             "" => l.text("Tekst", "Text").to_string(),
             typed => typed.to_string(),
@@ -492,7 +492,7 @@ impl App {
     }
 
     /// Picks lines `lines` drawn on the view shown (none: lets a picked line go).
-    pub fn set_lines_picked(&mut self, lines: Vec<usize>) {
+    pub(crate) fn set_lines_picked(&mut self, lines: Vec<usize>) {
         if lines.is_empty() {
             if matches!(self.mark_pick, Some(MarkPick::Line(_))) {
                 self.mark_pick = None;
@@ -506,7 +506,7 @@ impl App {
 
     /// The lines and shapes drawn on the view shown that a selection box takes, each by its first
     /// line: drawn to the right those that lie in it whole, to the left those it touches too.
-    pub fn lines_in_box(&self, rect: (glam::Vec2, glam::Vec2), width: f32, height: f32) -> Vec<usize> {
+    pub(crate) fn lines_in_box(&self, rect: (glam::Vec2, glam::Vec2), width: f32, height: f32) -> Vec<usize> {
         let Some(marks) = self.marks_layer(self.theme.palette(), crate::app::standalone_language()) else { return Vec::new() };
         let screen = marks.screen(Rectangle::new(Point::ORIGIN, Size::new(width.max(1.0), height.max(1.0))));
         let (lo, hi) = (rect.0.min(rect.1), rect.0.max(rect.1));
@@ -547,7 +547,7 @@ impl App {
         true
     }
 
-    pub fn reference_controls(&self, view: &str, index: usize, l: Language) -> Element<'static, Message> {
+    pub(crate) fn reference_controls(&self, view: &str, index: usize, l: Language) -> Element<'static, Message> {
         use iced::widget::{column, pick_list};
         let path: Arc<str> = Arc::from(view);
         let target = (path.clone(), index);
@@ -696,7 +696,7 @@ impl App {
     }
 
     /// The dimension picked on the view shown, or on the sheet shown: its view and index.
-    pub fn picked_dimension(&self) -> Option<(String, usize)> {
+    pub(crate) fn picked_dimension(&self) -> Option<(String, usize)> {
         match (self.shown_view(), self.mark_pick, self.sheet_pick) {
             (Some(view), Some(MarkPick::Dimension(k)), _) => Some((view.to_string(), k)),
             (None, _, Some(crate::app::paper::SheetPick::Dimension(i, k))) => self.placed_plan(i).map(|v| (v, k)),
@@ -847,7 +847,7 @@ pub struct MarksState {
 
 /// The cut of a view as its tab shows it under its marks: the cut faces in their hatch and, on
 /// paper, the lines of the cut and of what is seen beyond it.
-pub struct CutUnder {
+pub(crate) struct CutUnder {
     pub frame: DrawingFrame,
     pub camera: crate::viewport::camera::Camera,
     pub scale: f64,
@@ -858,11 +858,11 @@ pub struct CutUnder {
 }
 
 impl CutUnder {
-    pub fn screen(&self, size: iced::Size) -> Screen {
+    pub(crate) fn screen(&self, size: iced::Size) -> Screen {
         Screen { view_proj: self.camera.view_proj(size.width / size.height.max(1.0)), size: (size.width, size.height) }
     }
 
-    pub fn px(&self, screen: &Screen, q: [f64; 2]) -> Option<Point> {
+    pub(crate) fn px(&self, screen: &Screen, q: [f64; 2]) -> Option<Point> {
         screen.project(self.frame.world(q)).map(|p| Point::new(p.x, p.y))
     }
 
@@ -986,7 +986,7 @@ impl ViewMarks {
 
     /// How many logical pixels a metre of paper is at drawing point `q`: the view's scale times
     /// what a metre of the model is on screen there.
-    pub fn paper(&self, screen: &Screen, q: [f64; 2]) -> f32 {
+    pub(crate) fn paper(&self, screen: &Screen, q: [f64; 2]) -> f32 {
         match (self.px(screen, q), self.px(screen, [q[0] + 1.0, q[1]])) {
             (Some(a), Some(b)) => a.distance(b) * self.scale as f32,
             _ => 0.0,
@@ -994,11 +994,11 @@ impl ViewMarks {
     }
 
     /// The size of a text of `height` on paper standing on `q` (logical pixels).
-    pub fn note_size(&self, screen: &Screen, q: [f64; 2], height: f64) -> f32 {
+    pub(crate) fn note_size(&self, screen: &Screen, q: [f64; 2], height: f64) -> f32 {
         (self.paper(screen, q) * height as f32).max(SMALLEST)
     }
 
-    pub fn note_font_size(&self, screen: &Screen, note: &Note) -> f32 {
+    pub(crate) fn note_font_size(&self, screen: &Screen, note: &Note) -> f32 {
         if note.face.family.is_empty() { self.note_size(screen, note.at, note.size) }
         else { self.paper(screen, note.at) * note.size as f32 }
     }
@@ -1025,7 +1025,7 @@ impl ViewMarks {
     }
 
     /// Where text `k` is on screen: from its point to the right and up.
-    pub fn note_box(&self, screen: &Screen, k: usize) -> Option<Rectangle> {
+    pub(crate) fn note_box(&self, screen: &Screen, k: usize) -> Option<Rectangle> {
         let note = self.notes.get(k)?;
         let at = self.px(screen, note.at)?;
         let size = self.note_font_size(screen, note);
@@ -1040,7 +1040,7 @@ impl ViewMarks {
     }
 
     /// The text or dimension under the pointer, the texts first.
-    pub fn mark_at(&self, screen: &Screen, pointer: Point) -> Option<MarkPick> {
+    pub(crate) fn mark_at(&self, screen: &Screen, pointer: Point) -> Option<MarkPick> {
         let note = (0..self.notes.len()).rev().find(|&k| self.note_box(screen, k).is_some_and(|b| b.expand(PICK).contains(pointer)));
         note.map(MarkPick::Note).or_else(|| {
             (0..self.dimensions.len())
@@ -1063,7 +1063,7 @@ impl ViewMarks {
 
     /// Ends the polyline being drawn: through the points clicked, and back to the first when it
     /// is closed. One point alone is let go.
-    pub fn end_polyline(&self, state: &mut MarksState, closed: bool) -> Option<canvas::Action<Message>> {
+    pub(crate) fn end_polyline(&self, state: &mut MarksState, closed: bool) -> Option<canvas::Action<Message>> {
         let mut points = std::mem::take(&mut state.points);
         if points.len() < 2 {
             return Some(canvas::Action::request_redraw().and_capture());
@@ -1080,13 +1080,13 @@ impl ViewMarks {
     }
 
     /// The tools of two clicks (dimension, section, drawing), which snap to the view's lines.
-    pub fn two_clicks(&self) -> bool {
+    pub(crate) fn two_clicks(&self) -> bool {
         self.measuring || self.cutting || self.drawing.is_some()
     }
 
     /// Where a drawing tool's click lands: on an object snap of what is drawn there (see
     /// [`Osnap`]), `from` being the point clicked before; else on the point under the pointer.
-    pub fn draw_snap(&self, screen: &Screen, pointer: Point, from: Option<[f64; 2]>) -> Option<([f64; 2], Option<Osnap>)> {
+    pub(crate) fn draw_snap(&self, screen: &Screen, pointer: Point, from: Option<[f64; 2]>) -> Option<([f64; 2], Option<Osnap>)> {
         let (q, kind) = match self.object_snap(screen, pointer, from) {
             Some((q, kind)) => (q, Some(kind)),
             None => (self.at(screen, pointer)?, None),
@@ -1192,7 +1192,7 @@ impl ViewMarks {
 
     /// A section's mark on the floor plan, as a sheet draws it: its line dash-dotted, at each end
     /// an arrow the way it looks (to the left of `from` -> `to`) and its letter past it.
-    pub fn draw_section(&self, frame: &mut Frame, screen: &Screen, from: [f64; 2], to: [f64; 2], letter: String, color: Color) {
+    pub(crate) fn draw_section(&self, frame: &mut Frame, screen: &Screen, from: [f64; 2], to: [f64; 2], letter: String, color: Color) {
         let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
         let run = dx.hypot(dy);
         let (Some(a), Some(b)) = (self.px(screen, from), self.px(screen, to)) else { return };
@@ -1242,7 +1242,7 @@ pub enum Osnap {
 }
 
 /// The mean of points; the origin of none.
-pub fn mean(points: impl Iterator<Item = [f64; 2]>) -> [f64; 2] {
+pub(crate) fn mean(points: impl Iterator<Item = [f64; 2]>) -> [f64; 2] {
     let (mut sum, mut n) = ([0.0, 0.0], 0.0);
     for q in points {
         sum = [sum[0] + q[0], sum[1] + q[1]];
@@ -1252,7 +1252,7 @@ pub fn mean(points: impl Iterator<Item = [f64; 2]>) -> [f64; 2] {
 }
 
 /// The centre of the circle through three points; none when they lie on one line.
-pub fn circumcentre(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> Option<[f64; 2]> {
+pub(crate) fn circumcentre(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> Option<[f64; 2]> {
     let d = 2.0 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
     if d.abs() < 1e-12 {
         return None;
@@ -1264,7 +1264,7 @@ pub fn circumcentre(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> Option<[f64; 2]> {
 /// The mark of an object snap at `c`, as a drafting program draws them: a square on an end, a
 /// cross where lines cross, a triangle on a middle, a circle on a centre, a diamond on a
 /// quadrant, a square corner for square to a line, an hourglass on the nearest point.
-pub fn draw_osnap(frame: &mut Frame, c: Point, kind: Osnap, color: Color) {
+pub(crate) fn draw_osnap(frame: &mut Frame, c: Point, kind: Osnap, color: Color) {
     let r = 6.0;
     let at = |dx: f32, dy: f32| Point::new(c.x + dx, c.y + dy);
     let path = match kind {
@@ -1640,11 +1640,11 @@ pub struct DimensionLook<'a> {
 /// A dimension between two screen points: the dimension line `look.offset` to the left of
 /// a → b (as seen with y up), extension lines from just off the points to just past it, its
 /// style's mark at each end, and the length in its style's unit over the middle.
-pub fn draw_dimension_px(frame: &mut Frame, a: Point, b: Point, length: f64, color: Color, look: DimensionLook) {
+pub(crate) fn draw_dimension_px(frame: &mut Frame, a: Point, b: Point, length: f64, color: Color, look: DimensionLook) {
     draw_interval_px(frame, a, b, [a,b], true, length, color, look);
 }
 
-pub fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses: [Point; 2], first_witness: bool, length: f64, color: Color, look: DimensionLook) {
+pub(crate) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses: [Point; 2], first_witness: bool, length: f64, color: Color, look: DimensionLook) {
     let run = a.distance(b);
     if run <= 0.0 {
         return;
@@ -1721,7 +1721,7 @@ pub fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses: [Point
     });
 }
 
-pub fn draw_detail_lines(frame: &mut Frame, lines: &[[[f64; 2]; 2]], pens: &[(std::ops::Range<usize>, [u8; 3], f64)], crop: Option<([f64; 2], [f64; 2])>, ink: Color, to: &dyn Fn([f64; 2]) -> Option<Point>, px_per_mm: f32) {
+pub(crate) fn draw_detail_lines(frame: &mut Frame, lines: &[[[f64; 2]; 2]], pens: &[(std::ops::Range<usize>, [u8; 3], f64)], crop: Option<([f64; 2], [f64; 2])>, ink: Color, to: &dyn Fn([f64; 2]) -> Option<Point>, px_per_mm: f32) {
     let mut draw = |range: std::ops::Range<usize>, color, width| {
         if range.is_empty() { return; }
         let path = Path::new(|p| {
@@ -1749,7 +1749,7 @@ pub fn draw_detail_lines(frame: &mut Frame, lines: &[[[f64; 2]; 2]], pens: &[(st
 /// it (its width, its dashes, its colour where it has one, else `ink`); a grid line with its
 /// name in a bubble past both ends, a level with its name past its end.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, level: bool, px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
+pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, level: bool, px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
     let length = a.distance(b);
     if length < 1.0 || !px_per_mm.is_finite() || px_per_mm <= 0.0 {
         return;
@@ -1804,14 +1804,14 @@ pub fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, level: bool
 /// What a grid line shows besides its drawing: that it is picked (light blue, heavier) or locked
 /// (amber, with a padlock at the bubbles). A sheet shows neither: it is the drawing as it goes out.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct GridMark {
+pub(crate) struct GridMark {
     pub picked: bool,
     pub locked: bool,
 }
 
 /// The triangle of a level mark, its point down on `at`, as high as its text (`size`), with a short
 /// line at that height; returns where its text stands, beside it.
-pub fn draw_level_mark(frame: &mut Frame, at: Point, size: f32, color: Color) -> Point {
+pub(crate) fn draw_level_mark(frame: &mut Frame, at: Point, size: f32, color: Color) -> Point {
     let h = size * 0.9;
     let mark = Path::new(|b| {
         b.move_to(at);
@@ -1827,13 +1827,13 @@ pub fn draw_level_mark(frame: &mut Frame, at: Point, size: f32, color: Color) ->
 
 /// A text standing on a screen point: its lower left, the middle of its foot or its lower right,
 /// turned about it by `angle` (radians, counter-clockwise).
-pub fn draw_note(frame: &mut Frame, at: Point, wording: &str, size: f32, color: Color, align: Align, angle: f32) {
+pub(crate) fn draw_note(frame: &mut Frame, at: Point, wording: &str, size: f32, color: Color, align: Align, angle: f32) {
     draw_note_in(frame, at, wording, size, color, align, angle, &crate::typeface::Face::default());
 }
 
 /// A text as [`draw_note`] draws it, set in the typeface its file names.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_paper_note(frame: &mut Frame, at: Point, note: &crate::document::Note, size: f32, color: Color, angle: f32) {
+pub(crate) fn draw_paper_note(frame: &mut Frame, at: Point, note: &crate::document::Note, size: f32, color: Color, angle: f32) {
     let face = note.paper_face();
     let descent = face.baseline_to_bottom(&note.text, size);
     let (sin, cos) = angle.sin_cos();
@@ -1841,7 +1841,7 @@ pub fn draw_paper_note(frame: &mut Frame, at: Point, note: &crate::document::Not
     draw_note_in(frame, bottom, &note.text, size, color, note.align, angle, &face);
 }
 
-pub fn draw_note_in(frame: &mut Frame, at: Point, wording: &str, size: f32, color: Color, align: Align, angle: f32, face: &crate::typeface::Face) {
+pub(crate) fn draw_note_in(frame: &mut Frame, at: Point, wording: &str, size: f32, color: Color, align: Align, angle: f32, face: &crate::typeface::Face) {
     let align_x = match align {
         Align::Left => alignment::Horizontal::Left,
         Align::Center => alignment::Horizontal::Center,

@@ -184,7 +184,7 @@ pub impl App {
 
 /// A code to pick for a type: the rule's (`code` none), or one of the library's.
 #[derive(Debug, Clone, PartialEq)]
-pub struct CodeChoice {
+pub(crate) struct CodeChoice {
     pub code: Option<String>,
     label: String,
 }
@@ -205,7 +205,7 @@ pub fn named(library: &Library, code: &str, lang: Lang) -> String {
 
 /// The codes a type can have: the rule's first, then every code of the library, and the type's
 /// own when the library does not have it (a type of a file).
-pub fn choices(l: Language, library: &Library, rule: &str, own: Option<&str>) -> Vec<CodeChoice> {
+pub(crate) fn choices(l: Language, library: &Library, rule: &str, own: Option<&str>) -> Vec<CodeChoice> {
     let lang = crate::explorer_tab::lang(l);
     let by_rule = CodeChoice { code: None, label: format!("{} ({})", named(library, rule, lang), l.text("volgens regel", "by rule")) };
     let of_library = library.codes.iter().map(|c| CodeChoice { code: Some(c.code.clone()), label: named(library, &c.code, lang) });
@@ -214,7 +214,7 @@ pub fn choices(l: Language, library: &Library, rule: &str, own: Option<&str>) ->
 }
 
 /// The line of a type's editor that picks its code.
-pub fn picker<'a, M: Clone + 'a>(p: Palette, l: Language, library: &Library, rule: &str, own: Option<&str>, on: impl Fn(Option<String>) -> M + 'a) -> Element<'a, M> {
+pub(crate) fn picker<'a, M: Clone + 'a>(p: Palette, l: Language, library: &Library, rule: &str, own: Option<&str>, on: impl Fn(Option<String>) -> M + 'a) -> Element<'a, M> {
     let choices = choices(l, library, rule, own);
     let now = choices.iter().find(|c| c.code.as_deref() == own).cloned();
     let pick = pick_list(choices, now, move |c: CodeChoice| on(c.code)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));

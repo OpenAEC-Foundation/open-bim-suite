@@ -58,19 +58,19 @@ impl App {
 
     /// A view's own switch of every layer: its switches over the model's (the models' switches
     /// aside).
-    pub fn switches_of(&self, path: &str) -> Vec<bool> {
+    pub(crate) fn switches_of(&self, path: &str) -> Vec<bool> {
         let Some(model) = &self.model else { return Vec::new() };
         let own = self.document.view_layers(path);
         model.layers.iter().map(|l| own.and_then(|o| o.get(&l.name)).copied().unwrap_or(!l.hidden)).collect()
     }
 
     /// The layers a view shows: its own switches, where their model is on.
-    pub fn view_visibility(&self, path: &str) -> Vec<bool> {
+    pub(crate) fn view_visibility(&self, path: &str) -> Vec<bool> {
         self.switches_of(path).into_iter().enumerate().map(|(i, on)| on && self.model_on(i)).collect()
     }
 
     /// Every layer's own switch in the viewport (the models' switches aside).
-    pub fn viewport_switches(&self) -> Vec<bool> {
+    pub(crate) fn viewport_switches(&self) -> Vec<bool> {
         let mut on = self.visible.clone();
         for entry in &self.models {
             for (i, &v) in entry.layers.clone().zip(&entry.layer_visibility) {
@@ -83,13 +83,13 @@ impl App {
     }
 
     /// Layer switches as a view keeps them: by name, those otherwise than the model has them.
-    pub fn own_switches(&self, on: &[bool]) -> LayerSwitches {
+    pub(crate) fn own_switches(&self, on: &[bool]) -> LayerSwitches {
         let Some(model) = &self.model else { return LayerSwitches::new() };
         model.layers.iter().zip(on).filter(|(l, &on)| on == l.hidden).map(|(l, &on)| (l.name.clone(), on)).collect()
     }
 
     /// Shows every layer as `on` says in the viewport, where its model is on.
-    pub fn set_viewport_switches(&mut self, on: &[bool]) {
+    pub(crate) fn set_viewport_switches(&mut self, on: &[bool]) {
         for entry in &mut self.models {
             for (i, v) in entry.layers.clone().zip(entry.layer_visibility.iter_mut()) {
                 if let Some(&o) = on.get(i) {
@@ -104,7 +104,7 @@ impl App {
     }
 
     /// Every layer shown where its model is on and its own switch is on.
-    pub fn refresh_visible(&mut self) {
+    pub(crate) fn refresh_visible(&mut self) {
         for entry in &self.models {
             for (i, &v) in entry.layers.clone().zip(&entry.layer_visibility) {
                 if let Some(shown) = self.visible.get_mut(i) {
@@ -118,7 +118,7 @@ impl App {
     /// The viewport goes from the view shown so far to `target` (a view's path; `None`: the 3D
     /// view): the layers, the hidden elements and the undo history of the one stay with it,
     /// those of the other come.
-    pub fn swap_view_layers(&mut self, target: Option<&str>) {
+    pub(crate) fn swap_view_layers(&mut self, target: Option<&str>) {
         let from = self.active_plan.clone();
         if from.is_none() {
             self.parked_layers = Some((self.visible.clone(), self.models.iter().map(|e| e.layer_visibility.clone()).collect()));
@@ -169,13 +169,13 @@ impl App {
     }
 
     /// Per unit of the shown model, whether `hidden` holds it (empty when it holds nothing).
-    pub fn hidden_units(&self, hidden: &crate::units::UnitKeySet) -> Vec<bool> {
+    pub(crate) fn hidden_units(&self, hidden: &crate::units::UnitKeySet) -> Vec<bool> {
         let Some(index) = self.explode_index.as_deref().filter(|_| !hidden.is_empty()) else { return Vec::new() };
         (0..index.len()).map(|u| u > 0 && index.owner(u).is_some_and(|o| hidden.contains(&self.unit_key(o)))).collect()
     }
 
     /// Cuts a view again that was cut, through its layers as they are now.
-    pub fn cut_again(&mut self, path: &str) {
+    pub(crate) fn cut_again(&mut self, path: &str) {
         if self.document.plan(path).is_some_and(|p| p.kind.structural()) { self.tag_plans(); }
         self.cut_epoch += 1;
         if self.cuts.remove(path).is_some() {

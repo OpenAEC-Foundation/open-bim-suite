@@ -114,13 +114,13 @@ pub fn draw(
 }
 
 /// Projected profile rings relative to the head, shared by the plan and its legend.
-pub struct HeadSymbol {
+pub(crate) struct HeadSymbol {
     rings: Vec<Vec<DVec2>>,
     pub radius: f64,
 }
 
 impl HeadSymbol {
-    pub fn from_member(member: &bim_core::LinearDef) -> Option<Self> {
+    pub(crate) fn from_member(member: &bim_core::LinearDef) -> Option<Self> {
         let (axes, _) = bim_core::element::linear_axes(member).ok()?;
         let profile = member.profile.profile().ok()?;
         let rings: Vec<Vec<_>> = std::iter::once(profile.outer()).chain(profile.holes().iter().map(Vec::as_slice))

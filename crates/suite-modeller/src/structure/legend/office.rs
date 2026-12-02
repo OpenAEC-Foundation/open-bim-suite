@@ -12,7 +12,7 @@ fn words(text: &str) -> String {
 
 /// Bind the known sheet layout only after finding its title, diagram and complete eight-column table.
 /// Other editable instructions remain ordinary view notes at their authored positions.
-pub fn adopt(plan: &mut PlanView) -> bool {
+pub(crate) fn adopt(plan: &mut PlanView) -> bool {
     let texts: Vec<_> = plan.notes.iter().map(|n| words(&n.text)).collect();
     let index = |s: &str| texts.iter().position(|n| n.eq_ignore_ascii_case(s));
     let (Some(table), Some(datum), Some(symbol)) = (

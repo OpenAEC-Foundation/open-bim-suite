@@ -70,7 +70,7 @@ impl App {
 
     /// A view's heights or depth changed: its drawing is cut again where it was cut, its tab's
     /// section box follows, and the sheet bar shows its cut height.
-    pub fn view_changed(&mut self, path: &str) {
+    pub(crate) fn view_changed(&mut self, path: &str) {
         self.cut_again(path);
         self.fit_plan_section(path);
         if let Some((plan, typed)) = &mut self.cut_edit {

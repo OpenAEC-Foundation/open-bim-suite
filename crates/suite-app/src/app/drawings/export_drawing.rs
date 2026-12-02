@@ -99,7 +99,7 @@ impl App {
 
     /// The grid lines and levels a view's tab shows (none while the grid lines are off), on the
     /// view's drawing: a floor plan's in plan, a section's along its line and up.
-    pub fn view_datums(&self, view: &str) -> Vec<Datum2> {
+    pub(crate) fn view_datums(&self, view: &str) -> Vec<Datum2> {
         if self.document.view_is_schedule(view) {
             return Vec::new();
         }
@@ -145,7 +145,7 @@ impl App {
 /// The format of the file `path`: that of its extension when it is one of the formats (typed in
 /// the dialog), else the one `chosen` with the button. The browser has no dialog.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-pub fn format_for(path: &std::path::Path, chosen: DrawingFormat) -> DrawingFormat {
+pub(crate) fn format_for(path: &std::path::Path, chosen: DrawingFormat) -> DrawingFormat {
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     // a drawing typed as `.ifcx`, as older exports were named, is an IFCCAD drawing too
     if ext == "ifcx" {
@@ -156,7 +156,7 @@ pub fn format_for(path: &std::path::Path, chosen: DrawingFormat) -> DrawingForma
 
 /// Asks where the drawing goes, then writes it there on a worker thread.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn export_task(drawing: Drawing2d, format: DrawingFormat, folder: Option<PathBuf>) -> Task<Message> {
+pub(crate) fn export_task(drawing: Drawing2d, format: DrawingFormat, folder: Option<PathBuf>) -> Task<Message> {
     let mut dialog = rfd::AsyncFileDialog::new().set_title("Export").set_file_name(file_name(&drawing, format)).add_filter(format.name(), &[format.extension()]);
     if let Some(folder) = folder {
         dialog = dialog.set_directory(folder);
@@ -183,7 +183,7 @@ pub fn export_task(drawing: Drawing2d, format: DrawingFormat, folder: Option<Pat
 
 /// The booklet as one PDF, a page per sheet, where the save dialog says.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn booklet_task(drawings: Vec<Drawing2d>, title: String, folder: Option<PathBuf>) -> Task<Message> {
+pub(crate) fn booklet_task(drawings: Vec<Drawing2d>, title: String, folder: Option<PathBuf>) -> Task<Message> {
     let mut dialog = rfd::AsyncFileDialog::new().set_title("Export").set_file_name(format!("{title}.pdf")).add_filter("PDF", &["pdf"]);
     if let Some(folder) = folder {
         dialog = dialog.set_directory(folder);
@@ -208,7 +208,7 @@ pub fn booklet_task(drawings: Vec<Drawing2d>, title: String, folder: Option<Path
 
 /// The browser has no save dialog: the booklet goes to the downloads.
 #[cfg(target_arch = "wasm32")]
-pub fn booklet_task(drawings: Vec<Drawing2d>, title: String, _folder: Option<PathBuf>) -> Task<Message> {
+pub(crate) fn booklet_task(drawings: Vec<Drawing2d>, title: String, _folder: Option<PathBuf>) -> Task<Message> {
     Task::perform(
         async move {
             crate::ui::host_io::next_frame().await;
@@ -223,7 +223,7 @@ pub fn booklet_task(drawings: Vec<Drawing2d>, title: String, _folder: Option<Pat
 
 /// The browser has no save dialog: the drawing goes to the downloads.
 #[cfg(target_arch = "wasm32")]
-pub fn export_task(drawing: Drawing2d, format: DrawingFormat, _folder: Option<PathBuf>) -> Task<Message> {
+pub(crate) fn export_task(drawing: Drawing2d, format: DrawingFormat, _folder: Option<PathBuf>) -> Task<Message> {
     Task::perform(
         async move {
             crate::ui::host_io::next_frame().await;

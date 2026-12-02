@@ -14,20 +14,20 @@ use std::sync::Arc;
 
 /// A model with more triangles than this keeps the plain cut fill: cutting it again at every
 /// move of the section would hold the view up.
-pub const MOST_TRIANGLES: usize = 3_000_000;
+pub(crate) const MOST_TRIANGLES: usize = 3_000_000;
 
 /// What the cut faces were made from: the section box, the plane, the layers shown, and which
 /// model and hidden elements (by their addresses).
 /// What the faces of the section box cut before (see [`crate::caps::cut_faces_kept`]), with the
 /// model, the layers shown and the hidden elements they hold for.
-pub type KeptCutFaces = Arc<std::sync::Mutex<(Option<(usize, Vec<bool>, usize)>, KeptFaces)>>;
+pub(crate) type KeptCutFaces = Arc<std::sync::Mutex<(Option<(usize, Vec<bool>, usize)>, KeptFaces)>>;
 
-pub type CutFacesKey = (Option<SectionBox>, Option<SectionPlane>, Vec<bool>, usize, usize);
+pub(crate) type CutFacesKey = (Option<SectionBox>, Option<SectionPlane>, Vec<bool>, usize, usize);
 
 impl App {
     /// What the cut faces are made from now; `None` where none are drawn: without a section, with
     /// the cut fill off, in a view's own tab (it draws its cut itself), or on a model turned up.
-    pub fn cut_faces_key(&self) -> Option<CutFacesKey> {
+    pub(crate) fn cut_faces_key(&self) -> Option<CutFacesKey> {
         let model = self.model.as_ref()?;
         let (section, plane) = (self.active_section(), self.plane);
         let drawn = self.section_fill && (section.is_some() || plane.is_some()) && self.shown_view().is_none() && self.model_matrix() == Mat4::IDENTITY;
@@ -75,7 +75,7 @@ impl App {
     }
 
     /// The work of making the cut faces of `key`, to run on any thread; `None` where none are drawn.
-    pub fn cut_faces_job(&self, key: &Option<CutFacesKey>) -> Option<impl FnOnce() -> CutFaces + Send + 'static> {
+    pub(crate) fn cut_faces_job(&self, key: &Option<CutFacesKey>) -> Option<impl FnOnce() -> CutFaces + Send + 'static> {
         let (section, plane, layers, ..) = key.clone()?;
         let model = self.model.clone()?;
         // the hidden elements, by the unit of a triangle's first vertex

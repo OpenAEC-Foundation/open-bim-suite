@@ -23,7 +23,7 @@ const UPRIGHT: f64 = 1e-6;
 
 /// Whether an element of `shape` can reach a level with its top: a wall, a standing system, a
 /// column.
-pub fn has_top(shape: &Shape) -> bool {
+pub(crate) fn has_top(shape: &Shape) -> bool {
     match shape {
         Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => true,
         Shape::System(s) => !s.lies(),
@@ -33,7 +33,7 @@ pub fn has_top(shape: &Shape) -> bool {
 }
 
 /// Where `shape` stands and how high its top is: (base, top), in its own coordinates.
-pub fn base_and_top(shape: &Shape) -> Option<(f64, f64)> {
+pub(crate) fn base_and_top(shape: &Shape) -> Option<(f64, f64)> {
     if !has_top(shape) {
         return None;
     }
@@ -47,7 +47,7 @@ pub fn base_and_top(shape: &Shape) -> Option<(f64, f64)> {
 
 /// `shape` with its top at height `z`, its base where it was; a top at or below the base is
 /// refused. `None` for a shape that has no top.
-pub fn topped(shape: &Shape, z: f64) -> Option<Result<Shape, Refusal>> {
+pub(crate) fn topped(shape: &Shape, z: f64) -> Option<Result<Shape, Refusal>> {
     let (base, _) = base_and_top(shape)?;
     if z - base <= bim_core::LINEAR_TOLERANCE {
         return Some(Err(Refusal::NotPositive));
@@ -71,7 +71,7 @@ pub fn topped(shape: &Shape, z: f64) -> Option<Result<Shape, Refusal>> {
 /// Gives every element of `model` that reaches a level the top that level says (`elevation`: a
 /// level's height by its path; a level that is gone leaves its elements as they are). Returns
 /// the elements that changed; the first one the kernel cannot make so is the refusal.
-pub fn fit_tops(model: &mut bim_core::Model, elevation: &dyn Fn(&str) -> Option<f64>) -> Result<Vec<ElementId>, Refusal> {
+pub(crate) fn fit_tops(model: &mut bim_core::Model, elevation: &dyn Fn(&str) -> Option<f64>) -> Result<Vec<ElementId>, Refusal> {
     let grid = model.grid;
     let reaching: Vec<bim_core::Element> = model.iter().filter(|e| e.top.is_some()).cloned().collect();
     let mut changed = Vec::new();

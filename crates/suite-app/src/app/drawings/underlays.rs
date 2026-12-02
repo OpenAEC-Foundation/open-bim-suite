@@ -57,7 +57,7 @@ impl App {
     }
 
     /// Makes the lines the 3D view draws again, after an underlay changed.
-    pub fn refresh_underlays(&mut self) {
+    pub(crate) fn refresh_underlays(&mut self) {
         self.refresh_overlay();
     }
 
@@ -127,7 +127,7 @@ impl App {
 /// Asks for a drawing (the native dialog), then reads it on a worker thread; nothing when the
 /// dialog is cancelled.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn pick_and_read(level: Arc<str>, folder: Option<std::path::PathBuf>) -> Task<Message> {
+pub(crate) fn pick_and_read(level: Arc<str>, folder: Option<std::path::PathBuf>) -> Task<Message> {
     let mut dialog = rfd::AsyncFileDialog::new().set_title("Underlay").add_filter("DWG, DXF, IFCCAD, PDF", &["dwg", "dxf", "ifccad", "ifcx", "pdf"]);
     if let Some(folder) = folder {
         dialog = dialog.set_directory(folder);
@@ -152,7 +152,7 @@ pub fn pick_and_read(level: Arc<str>, folder: Option<std::path::PathBuf>) -> Tas
 
 /// In the browser: the browser's file picker, which hands over the bytes, read on the page.
 #[cfg(target_arch = "wasm32")]
-pub fn pick_and_read(level: Arc<str>, _folder: Option<std::path::PathBuf>) -> Task<Message> {
+pub(crate) fn pick_and_read(level: Arc<str>, _folder: Option<std::path::PathBuf>) -> Task<Message> {
     let dialog = rfd::AsyncFileDialog::new().set_title("Underlay").add_filter("DWG, DXF, IFCCAD, PDF", &["dwg", "dxf", "ifccad", "ifcx", "pdf"]);
     Task::perform(
         async move {

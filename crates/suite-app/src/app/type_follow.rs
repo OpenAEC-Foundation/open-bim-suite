@@ -44,7 +44,7 @@ pub fn linear_links(library: &Library) -> Vec<LinearLink> {
 /// The tie element `e` holds to: by its profile's designation and by what it is. A column is of
 /// a column type and any other member of a beam type, as the tools place them; a type of
 /// another role has no tool of its own and takes either.
-pub fn link_of<'a>(links: &'a [LinearLink], e: &Element) -> Option<&'a LinearLink> {
+pub(crate) fn link_of<'a>(links: &'a [LinearLink], e: &Element) -> Option<&'a LinearLink> {
     let Shape::Linear(LinearDef { profile: ProfileDef::Catalogue { designation, .. }, .. }) = &e.shape else { return None };
     let role = if e.class() == "IfcColumn" { LinearRole::Column } else { LinearRole::Beam };
     let named = || links.iter().filter(|link| link.name == *designation);
@@ -78,7 +78,7 @@ pub fn as_typed(shape: &Shape, library: &Library) -> Option<Shape> {
 /// What element `e` is to become to be as type `of` is now: `None` when it is not of that type,
 /// `Some(None)` when it is and is as the type is, `Some(Some(shape))` when it is to be made
 /// again. `links` are the ties of the library's linear types.
-pub fn due(e: &Element, library: &Library, links: &[LinearLink], of: TypeRef) -> Option<Option<Shape>> {
+pub(crate) fn due(e: &Element, library: &Library, links: &[LinearLink], of: TypeRef) -> Option<Option<Shape>> {
     let held = match (&e.shape, of) {
         (Shape::Planar(p), TypeRef::BuildUp(id)) => p.build_up.as_ref().is_some_and(|b| b.id == id),
         (Shape::System(s), TypeRef::System(id)) => s.system_type.as_ref().is_some_and(|t| t.id == id),
@@ -111,7 +111,7 @@ pub fn users(model: &Model, library: &Library, of: TypeRef) -> Use {
 }
 
 /// Makes each of `shapes` the shape of its element, as far as the kernel can make it.
-pub fn replace_all(model: &mut Model, shapes: Vec<(ElementId, Shape)>) -> Followed {
+pub(crate) fn replace_all(model: &mut Model, shapes: Vec<(ElementId, Shape)>) -> Followed {
     let mut done = Followed::default();
     for (id, shape) in shapes {
         let Some(mut element) = model.get(id).cloned() else { continue };

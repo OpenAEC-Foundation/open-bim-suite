@@ -2,7 +2,7 @@ use crate::ext::validator::*;
 use super::*;
 
 /// Work on a thread of its own, its result as an event.
-pub fn job(work: impl FnOnce() -> Event + Send + 'static) -> Task<Message> {
+pub(crate) fn job(work: impl FnOnce() -> Event + Send + 'static) -> Task<Message> {
     Task::perform(
         async move {
             let (tx, rx) = iced::futures::channel::oneshot::channel();
@@ -28,7 +28,7 @@ pub fn field<'a>(props: &'a str, key: &str) -> Option<&'a str> {
 }
 
 /// An element's name for a list: its name, else its class.
-pub fn element_name(model: &Model, id: u64) -> String {
+pub(crate) fn element_name(model: &Model, id: u64) -> String {
     let props = model.props.get(&id).map(String::as_str).unwrap_or("");
     let (name, class) = (field(props, "Name").unwrap_or("").trim(), field(props, "IfcType").unwrap_or(""));
     match (name.is_empty(), class.is_empty()) {
@@ -276,7 +276,7 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
 
 /// Checks the files of the models open on a rule set, several at a time: each file is read and
 /// checked on its own, so they share the processor's cores. The answers come in the files' order.
-pub fn check_files(files: Vec<(usize, String, PathBuf)>, rules: &RuleSet, cancel: &AtomicBool) -> Vec<Checked> {
+pub(crate) fn check_files(files: Vec<(usize, String, PathBuf)>, rules: &RuleSet, cancel: &AtomicBool) -> Vec<Checked> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let done: std::sync::Mutex<Vec<(usize, Checked)>> = std::sync::Mutex::new(Vec::new());
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 8).min(files.len().max(1));
@@ -297,7 +297,7 @@ pub fn check_files(files: Vec<(usize, String, PathBuf)>, rules: &RuleSet, cancel
 }
 
 /// Checks one IFC file on a rule set: each IDS in turn, the built-in checks with the first.
-pub fn check_file(path: &std::path::Path, rules: &RuleSet, cancel: &AtomicBool) -> Result<ValidationReport, String> {
+pub(crate) fn check_file(path: &std::path::Path, rules: &RuleSet, cancel: &AtomicBool) -> Result<ValidationReport, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let ils = rules.ils.then(|| IlsOptions {
         storey_name_pattern: if rules.storey_pattern.trim().is_empty() { bim_validator_core::DEFAULT_STOREY_PATTERN.into() } else { rules.storey_pattern.clone() },

@@ -298,7 +298,7 @@ pub impl App {
 /// is external, each said or left to its code (`bears` and `external` are what the code says),
 /// its fire rating, and a line of what it still lacks.
 #[allow(clippy::too_many_arguments)]
-pub fn delivery_controls<'a, M: Clone + 'a>(
+pub(crate) fn delivery_controls<'a, M: Clone + 'a>(
     p: Palette,
     l: Language,
     bears: Option<bool>,

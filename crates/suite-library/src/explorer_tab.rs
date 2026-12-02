@@ -32,7 +32,7 @@ pub use crate::app::kinds::library::explorer_tab::lang;
 
 pub use crate::app::kinds::library::explorer_tab::system_group_label;
 
-pub fn linear_role_label(role: LinearRole, l: Language) -> &'static str {
+pub(crate) fn linear_role_label(role: LinearRole, l: Language) -> &'static str {
     match role {
         LinearRole::Column => l.text("Kolom", "Column"),
         LinearRole::Beam => l.text("Balk", "Beam"),
@@ -354,7 +354,7 @@ fn small<'a>(s: String, p: Palette) -> Element<'a, Message> {
 }
 
 /// A material's hatch (NEN 47) on a square, and its key.
-pub fn material_detail<'a>(p: Palette, l: Language, m: &Material) -> Element<'a, Message> {
+pub(crate) fn material_detail<'a>(p: Palette, l: Language, m: &Material) -> Element<'a, Message> {
     let look: Element<'a, Message> = match m.catalogue_hatch() {
         Some(hatch) => column![crate::tile_hatch_look(hatch, p, 60.0, crate::HATCH_LOOK_SCALE), small(format!("{} · {}", m.key, hatch.key), p)].spacing(4).into(),
         None => column![material_hatch(p, m), small(m.key.clone(), p)].spacing(4).into(),
@@ -374,7 +374,7 @@ fn data_per_level<'a>(p: Palette, l: Language, known: Vec<bim_library::detail::D
 /// A linear type at each level of detail, side by side: at 200 the box its profile fits in,
 /// without a fill; above that its profile in its material's colour. Under them what is known
 /// of it, with the level each is filled in from.
-pub fn linear_levels<'a>(p: Palette, l: Language, lib: &Library, t: &bim_library::LinearType) -> Element<'a, Message> {
+pub(crate) fn linear_levels<'a>(p: Palette, l: Language, lib: &Library, t: &bim_library::LinearType) -> Element<'a, Message> {
     use bim_library::detail::Detail;
     let colour = lib.material(&t.material).map_or([95, 100, 110], |m| m.colour);
     let size = t.profile.size();
@@ -393,7 +393,7 @@ pub fn linear_levels<'a>(p: Palette, l: Language, lib: &Library, t: &bim_library
 /// exterior at the top: at 200 one band as deep as it reaches, above that its face and its
 /// layers in their hatches. Under them what is known of it, with the level each is filled in
 /// from.
-pub fn system_levels<'a>(p: Palette, l: Language, lib: &Library, t: &SystemType) -> Element<'a, Message> {
+pub(crate) fn system_levels<'a>(p: Palette, l: Language, lib: &Library, t: &SystemType) -> Element<'a, Message> {
     use bim_library::detail::Detail;
     let (interior, exterior) = t.extent();
     let depth = exterior - interior;
@@ -426,7 +426,7 @@ pub fn material_hatch<'a>(p: Palette, m: &Material) -> Element<'a, Message> {
 
 /// A build-up drawn as a section through its layers, the exterior (or the top) at the top, and
 /// its layers listed.
-pub fn buildup_detail<'a>(p: Palette, l: Language, lib: &Library, b: &BuildUp) -> Element<'a, Message> {
+pub(crate) fn buildup_detail<'a>(p: Palette, l: Language, lib: &Library, b: &BuildUp) -> Element<'a, Message> {
     let colour = |key: &str| lib.material(key).map_or([175, 182, 195], |m| m.colour);
     let hatch = |key: &str| lib.material(key).map_or(HatchKind::Generic, |m| m.hatch);
     let bands = b.layers.iter().map(|layer| (layer.thickness, hatch(&layer.material), colour(&layer.material))).collect();
@@ -463,7 +463,7 @@ pub fn buildup_detail<'a>(p: Palette, l: Language, lib: &Library, b: &BuildUp) -
 
 /// A section through build-up `b` as a drawing of `detail` shows it: its outline, one hatch or
 /// its layers, without hatches where the drawing does not hatch.
-pub fn buildup_drawn<'a>(p: Palette, lib: &Library, b: &BuildUp, detail: bim_library::template::Detail, hatched: bool, height: f32) -> Element<'a, Message> {
+pub(crate) fn buildup_drawn<'a>(p: Palette, lib: &Library, b: &BuildUp, detail: bim_library::template::Detail, hatched: bool, height: f32) -> Element<'a, Message> {
     let bands = b.drawn(detail).iter().map(|band| (band.thickness, band.material.and_then(|key| lib.material(key)).map_or(HatchKind::Generic, |m| m.hatch), [0, 0, 0])).collect::<Vec<_>>();
     let plain = !hatched || b.drawn(detail).iter().all(|band| band.material.is_none());
     canvas_widget(Section { bands, depth: b.thickness(), line: p.text, plain }).width(Fill).height(height).into()
@@ -471,7 +471,7 @@ pub fn buildup_drawn<'a>(p: Palette, lib: &Library, b: &BuildUp, detail: bim_lib
 
 /// A build-up at each level of detail, side by side: its outline at 200, its layers with their
 /// hatches at 350, and at 500 as many things known of its materials as there are.
-pub fn buildup_levels<'a>(p: Palette, l: Language, lib: &Library, b: &BuildUp) -> Element<'a, Message> {
+pub(crate) fn buildup_levels<'a>(p: Palette, l: Language, lib: &Library, b: &BuildUp) -> Element<'a, Message> {
     use bim_library::detail::{Detail, Shown};
     let total = b.thickness();
     let height = (total * 300.0).clamp(24.0, 110.0) as f32;
@@ -488,7 +488,7 @@ pub fn buildup_levels<'a>(p: Palette, l: Language, lib: &Library, b: &BuildUp) -
 }
 
 /// A build-up's section alone: its layers as bands with their hatches, the exterior or the top up.
-pub fn buildup_section<'a>(p: Palette, lib: &Library, b: &BuildUp) -> Element<'a, Message> {
+pub(crate) fn buildup_section<'a>(p: Palette, lib: &Library, b: &BuildUp) -> Element<'a, Message> {
     let bands = b.layers.iter().map(|layer| (layer.thickness, lib.material(&layer.material).map_or(HatchKind::Generic, |m| m.hatch), lib.material(&layer.material).map_or([175, 182, 195], |m| m.colour))).collect();
     let total = b.thickness();
     let height = (total * 400.0).clamp(24.0, 150.0) as f32;
@@ -497,7 +497,7 @@ pub fn buildup_section<'a>(p: Palette, lib: &Library, b: &BuildUp) -> Element<'a
 
 /// A system type drawn as its face, a few bays and rows of it as the kernel generates them, with a
 /// section through its layers when it has any, and its grid, members, panels and layers listed.
-pub fn system_detail<'a>(p: Palette, l: Language, lib: &Library, t: &SystemType) -> Element<'a, Message> {
+pub(crate) fn system_detail<'a>(p: Palette, l: Language, lib: &Library, t: &SystemType) -> Element<'a, Message> {
     let colour = |key: &str| lib.material(key).map_or([175, 182, 195], |m| m.colour);
     let material = |key: &str| lib.material(key).map_or(key.to_string(), |m| m.name(lang(l)).to_string());
     let line = |key: &str, what: String| -> Element<'a, Message> {
@@ -583,7 +583,7 @@ pub fn system_detail<'a>(p: Palette, l: Language, lib: &Library, t: &SystemType)
 
 /// A look at a material on a tile: the hatch of a cut through it over a strip of its colour in the
 /// 3D model.
-pub fn material_look<'a>(p: Palette, m: &Material) -> Element<'a, Message> {
+pub(crate) fn material_look<'a>(p: Palette, m: &Material) -> Element<'a, Message> {
     let c = rgb(m.colour);
     let colour = container(text("")).width(Fill).height(10).style(move |_| Palette::swatch(c));
     // its own hatch of the catalogue, where it has one
@@ -594,13 +594,13 @@ pub fn material_look<'a>(p: Palette, m: &Material) -> Element<'a, Message> {
 }
 
 /// A look at a build-up on a tile: its section, `height` high whatever its thickness.
-pub fn buildup_look<'a>(p: Palette, lib: &Library, b: &BuildUp, height: f32) -> Element<'a, Message> {
+pub(crate) fn buildup_look<'a>(p: Palette, lib: &Library, b: &BuildUp, height: f32) -> Element<'a, Message> {
     let bands = b.layers.iter().map(|layer| (layer.thickness, lib.material(&layer.material).map_or(HatchKind::Generic, |m| m.hatch), lib.material(&layer.material).map_or([175, 182, 195], |m| m.colour))).collect();
     canvas_widget(Section { bands, depth: b.thickness(), line: p.text, plain: false }).width(Fill).height(height).into()
 }
 
 /// A look at a system type on a tile: its face, `height` high.
-pub fn system_look<'a>(p: Palette, lib: &Library, t: &SystemType, height: f32) -> Element<'a, Message> {
+pub(crate) fn system_look<'a>(p: Palette, lib: &Library, t: &SystemType, height: f32) -> Element<'a, Message> {
     let face = elevation(t, lib, p.text);
     // as wide as the face is at that height, so it stands in the middle of its tile
     let width = ((height - 8.0) * (face.size[0] / face.size[1].max(1e-6)) as f32 + 8.0).clamp(24.0, 168.0);
@@ -609,7 +609,7 @@ pub fn system_look<'a>(p: Palette, lib: &Library, t: &SystemType, height: f32) -
 
 /// What the members of a system of `group` are: a frame's mullions and transoms, a ceiling's
 /// profiles, or joints.
-pub fn member_word(group: SystemGroup, l: Language) -> &'static str {
+pub(crate) fn member_word(group: SystemGroup, l: Language) -> &'static str {
     match group {
         SystemGroup::CurtainWall | SystemGroup::Frame | SystemGroup::TimberFrame | SystemGroup::MetalStud | SystemGroup::SteelFrame => l.text("Stijlen en regels", "Members"),
         SystemGroup::Ceiling => l.text("Profielen", "Profiles"),
@@ -618,7 +618,7 @@ pub fn member_word(group: SystemGroup, l: Language) -> &'static str {
 }
 
 /// A system type's face alone, a few bays and rows of it as the kernel generates them.
-pub fn system_face<'a>(p: Palette, lib: &Library, t: &SystemType) -> Element<'a, Message> {
+pub(crate) fn system_face<'a>(p: Palette, lib: &Library, t: &SystemType) -> Element<'a, Message> {
     let face = elevation(t, lib, p.text);
     // as high as the face's shape asks, in a canvas about 240 wide
     let tall = (240.0 * face.size[1] / face.size[0]).clamp(40.0, 170.0) as f32;
@@ -626,7 +626,7 @@ pub fn system_face<'a>(p: Palette, lib: &Library, t: &SystemType) -> Element<'a,
 }
 
 /// A section through a system type's face and layers alone, the exterior at the top.
-pub fn system_cut<'a>(p: Palette, lib: &Library, t: &SystemType) -> Element<'a, Message> {
+pub(crate) fn system_cut<'a>(p: Palette, lib: &Library, t: &SystemType) -> Element<'a, Message> {
     let section = system_section(t, lib, p.text);
     let height = (section.depth * 400.0).clamp(24.0, 150.0) as f32;
     canvas_widget(section).width(Fill).height(height).into()
@@ -669,7 +669,7 @@ pub fn system_section(t: &SystemType, lib: &Library, line: Color) -> Section {
 }
 
 /// A profile drawn as its outline, with its sizes, area and second moments.
-pub fn profile_detail<'a>(p: Palette, shape: &ProfileShape, material: Option<&Material>, standard: Option<&str>) -> Element<'a, Message> {
+pub(crate) fn profile_detail<'a>(p: Palette, shape: &ProfileShape, material: Option<&Material>, standard: Option<&str>) -> Element<'a, Message> {
     let mut lines = vec![match *shape {
         ProfileShape::Rectangle { width, depth } => format!("b {} · h {} mm", mm_en(width), mm_en(depth)),
         ProfileShape::Circle { diameter } => format!("d {} mm", mm_en(diameter)),
@@ -695,7 +695,7 @@ pub fn profile_detail<'a>(p: Palette, shape: &ProfileShape, material: Option<&Ma
 /// A profile's outline in its material's colour, `height` pixels high: a look at it. A small one
 /// (a line of a list, a tile to pick) stands in the middle of its width; a large one at the left,
 /// as the sections do.
-pub fn profile_outline<'a, M: 'a>(p: Palette, shape: &ProfileShape, material: Option<&Material>, height: f32) -> Element<'a, M> {
+pub(crate) fn profile_outline<'a, M: 'a>(p: Palette, shape: &ProfileShape, material: Option<&Material>, height: f32) -> Element<'a, M> {
     let small = height < 80.0;
     let colour = material.map_or([95, 100, 110], |m| m.colour);
     // a small one needs no finer arcs than its pixels show
@@ -748,7 +748,7 @@ impl canvas::Program<Message> for Section {
 
 /// A hatch in a band: its fill, then its lines (angle in degrees on paper, spacing in metres on
 /// the model at `scale` px per metre), crossed lines, or one zigzag along the band.
-pub fn draw_hatch(frame: &mut Frame, band: Rectangle, hatch: bim_library::HatchPattern, scale: f32) {
+pub(crate) fn draw_hatch(frame: &mut Frame, band: Rectangle, hatch: bim_library::HatchPattern, scale: f32) {
     frame.fill_rectangle(band.position(), band.size(), rgb(hatch.fill));
     let ink = Stroke::default().with_color(rgb(hatch.line)).with_width(0.8);
     if hatch.zigzag {
@@ -784,7 +784,7 @@ pub fn draw_hatch(frame: &mut Frame, band: Rectangle, hatch: bim_library::HatchP
 
 /// A hatch of the catalogue over `area`: its fill (the paper where it has none), then its filled
 /// areas, its lines and its dots, at `scale` px per millimetre of paper.
-pub fn draw_tile_hatch(frame: &mut Frame, area: Rectangle, hatch: &bim_library::Hatch, scale: f32) {
+pub(crate) fn draw_tile_hatch(frame: &mut Frame, area: Rectangle, hatch: &bim_library::Hatch, scale: f32) {
     let drawn = hatch.over([0.0, 0.0], [f64::from(area.width / scale), f64::from(area.height / scale)]);
     frame.fill_rectangle(area.position(), area.size(), drawn.fill.map_or(Color::WHITE, rgb));
     let at = |p: &[f64; 2]| Point::new(area.x + p[0] as f32 * scale, area.y + p[1] as f32 * scale);

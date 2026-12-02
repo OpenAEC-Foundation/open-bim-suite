@@ -24,9 +24,9 @@ pub const MARGIN: f32 = 24.0;
 /// Space between a placed view's lines and its frame (paper metres).
 pub const FRAME: f64 = 0.005;
 /// How far a dimension line stands off the points it measures (paper metres).
-pub const DIMENSION_OFFSET: f64 = 0.006;
+pub(crate) const DIMENSION_OFFSET: f64 = 0.006;
 /// How close the pointer must come to the end of a line to snap to it (logical pixels).
-pub const SNAP: f32 = 8.0;
+pub(crate) const SNAP: f32 = 8.0;
 /// How close a click must come to a dimension line to pick it (logical pixels).
 pub const PICK: f32 = 5.0;
 
@@ -69,7 +69,7 @@ impl App {
     }
 
     /// Closes the booklet's tab.
-    pub fn close_booklet(&mut self) {
+    pub(crate) fn close_booklet(&mut self) {
         self.booklet = Booklet::default();
     }
 
@@ -115,7 +115,7 @@ impl App {
     }
 
     /// The floor plan of placed view `index` on the sheet shown.
-    pub fn placed_plan(&self, index: usize) -> Option<String> {
+    pub(crate) fn placed_plan(&self, index: usize) -> Option<String> {
         let sheet = self.document.sheet(self.active_doc_sheet.as_deref()?)?;
         Some(sheet.views.get(index)?.plan.clone())
     }
@@ -222,14 +222,14 @@ impl App {
     }
 
     /// The offset of a cropped drawing's visible centre from its placement anchor, in model metres.
-    pub fn crop_offset(&self, path: &str) -> [f64; 2] {
+    pub(crate) fn crop_offset(&self, path: &str) -> [f64; 2] {
         let Some((_, Some((lo, hi)))) = self.document.view_marks(path) else { return [0.0; 2] };
         let bounds = self.cuts.get(path).and_then(|c| c.extent);
         let origin = self.document.view_origin(path).or_else(|| bounds.map(|(a, b)| [(a[0] + b[0]) as f64 / 2.0, (a[1] + b[1]) as f64 / 2.0])).unwrap_or_default();
         [(lo[0] + hi[0]) / 2.0 - origin[0], (lo[1] + hi[1]) / 2.0 - origin[1]]
     }
 
-    pub fn place_view_at(&mut self, sheet: &str, path: &str, centre: [f64; 2]) -> Option<usize> {
+    pub(crate) fn place_view_at(&mut self, sheet: &str, path: &str, centre: [f64; 2]) -> Option<usize> {
         let index = self.document.place_plan(sheet, path)?;
         self.cut_view(path);
         let delta = self.crop_offset(path);
@@ -290,7 +290,7 @@ impl App {
 
     /// What cutting a view takes (see `precut`): what it cuts through and what it leaves out or
     /// draws in halftone; `None` for a path that is no view.
-    pub fn cut_job(&mut self, path: &str) -> Option<crate::app::precut::CutJob> {
+    pub(crate) fn cut_job(&mut self, path: &str) -> Option<crate::app::precut::CutJob> {
         use crate::app::precut::{CutJob, CutKind};
         let model = self.model.clone()?;
         let mut layers = self.view_visibility(path);
@@ -382,7 +382,7 @@ impl App {
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or
     /// else the whole cut, with the points its dimensions measure, around the middle of the
     /// whole cut (the point a placed view's place stands for). Views not cut yet are cut first.
-    pub fn layout_items(&mut self, views: &[String]) -> Vec<Item> {
+    pub(crate) fn layout_items(&mut self, views: &[String]) -> Vec<Item> {
         for view in views {
             self.cut_view(view);
         }
@@ -408,7 +408,7 @@ impl App {
             .collect()
     }
 
-    pub fn placement_area(&self, paper: [f64; 2]) -> ([f64; 2], [f64; 2]) {
+    pub(crate) fn placement_area(&self, paper: [f64; 2]) -> ([f64; 2], [f64; 2]) {
         let (mut lo, hi) = sheet_layout::area(paper);
         lo[1] = lo[1].max(crate::title_block::reserved_bottom(paper, &self.house));
         (lo, hi)
@@ -433,7 +433,7 @@ impl App {
 
     /// The views on no sheet yet: the floor plans from the lowest level up, then the sections
     /// and elevations as they were made.
-    pub fn unplaced_views(&self) -> (Vec<String>, Vec<String>) {
+    pub(crate) fn unplaced_views(&self) -> (Vec<String>, Vec<String>) {
         let placed: std::collections::HashSet<&str> = self.document.sheets().iter().flat_map(|s| s.views.iter().map(|v| v.plan.as_str())).collect();
         let mut plans: Vec<&crate::document::PlanView> = self.document.plans().iter().filter(|p| !placed.contains(p.path.as_str())).collect();
         let elevation = |p: &crate::document::PlanView| self.document.level(&p.level).map_or(f64::INFINITY, |l| l.elevation);
@@ -510,7 +510,7 @@ impl App {
     }
 
     /// Sheet `path` as its canvas draws it, with the tools and picks of the sheet's tab.
-    pub fn paper_drawing_of(&self, path: &str, p: Palette, l: Language) -> Option<PaperDrawing> {
+    pub(crate) fn paper_drawing_of(&self, path: &str, p: Palette, l: Language) -> Option<PaperDrawing> {
         let sheet = self.document.sheet(path)?;
         let placed = sheet
             .views
@@ -596,7 +596,7 @@ impl App {
 
     /// The booklet's tab: every sheet of the document under the one before, each with its title
     /// block to type into; the wheel scrolls through them.
-    pub fn booklet_workspace(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    pub(crate) fn booklet_workspace(&self, p: Palette, l: Language) -> Element<'_, Message> {
         use iced::widget::{column, responsive, scrollable};
         let paths: Vec<String> = self.document.sheets().iter().map(|s| s.path.clone()).collect();
         if paths.is_empty() {
@@ -618,7 +618,7 @@ impl App {
 
 /// A sheet's canvas over the images of its views and its background; with `fit`, the button that
 /// fits the sheet in its tab.
-pub fn paper_canvas<'a>(mut drawing: PaperDrawing, p: Palette, fit: Option<Language>) -> Element<'a, Message> {
+pub(crate) fn paper_canvas<'a>(mut drawing: PaperDrawing, p: Palette, fit: Option<Language>) -> Element<'a, Message> {
     {
         let mut images: Vec<_> = drawing.placed.iter().enumerate().filter_map(|(i, placed)| {
             placed.image.as_ref()?.placed(None, |q| drawing.to_paper(i, q))
@@ -818,7 +818,7 @@ pub struct Placed {
 /// The stroke of a line as its line style draws it on a sheet shown `scale` pixels to a metre of
 /// paper: its width, its colour where it has one (else `plain`) and its dashes (`dash`, made by
 /// [`dashes_on_screen`]).
-pub fn stroke_of<'a>(line: &bim_library::drawing::Drawn, plain: Color, scale: f64, dash: &'a [f32]) -> Stroke<'a> {
+pub(crate) fn stroke_of<'a>(line: &bim_library::drawing::Drawn, plain: Color, scale: f64, dash: &'a [f32]) -> Stroke<'a> {
     let color = line.colour.map_or(plain, |c| Color { a: plain.a, ..Color::from_rgb8(c[0], c[1], c[2]) });
     let mut stroke = Stroke::default().with_color(color).with_width(on_screen(scale, line.width));
     stroke.line_dash = canvas::LineDash { segments: dash, offset: 0 };
@@ -826,12 +826,12 @@ pub fn stroke_of<'a>(line: &bim_library::drawing::Drawn, plain: Color, scale: f6
 }
 
 /// The dashes and gaps of a line style in logical canvas pixels.
-pub fn dashes_on_screen(line: &bim_library::drawing::Drawn, scale: f64) -> Vec<f32> {
+pub(crate) fn dashes_on_screen(line: &bim_library::drawing::Drawn, scale: f64) -> Vec<f32> {
     line.dashes.iter().map(|mm| on_screen(scale, *mm)).collect()
 }
 
 /// Converts a paper line weight in millimetres to logical canvas pixels.
-pub fn on_screen(scale: f64, millimetres: f64) -> f32 {
+pub(crate) fn on_screen(scale: f64, millimetres: f64) -> f32 {
     (millimetres * scale / 1000.0) as f32
 }
 
@@ -926,7 +926,7 @@ impl PaperDrawing {
 
     /// The model point that placed view `i`'s position on the paper stands for: the middle of
     /// its whole cut, so cropping never moves what is drawn.
-    pub fn middle(&self, i: usize) -> [f64; 2] {
+    pub(crate) fn middle(&self, i: usize) -> [f64; 2] {
         if let Some(origin) = self.placed.get(i).and_then(|p| p.origin) { return origin; }
         match self.placed.get(i).and_then(|p| p.cut.as_ref()?.extent) {
             Some((lo, hi)) => [(lo[0] + hi[0]) as f64 / 2.0, (lo[1] + hi[1]) as f64 / 2.0],
@@ -964,7 +964,7 @@ impl PaperDrawing {
 
     /// The crop of placed view `i` with `side` moved to the paper point `at` (model, at least
     /// 10 cm each way).
-    pub fn crop_to(&self, i: usize, side: Side, at: [f64; 2]) -> ([f64; 2], [f64; 2]) {
+    pub(crate) fn crop_to(&self, i: usize, side: Side, at: [f64; 2]) -> ([f64; 2], [f64; 2]) {
         let (lo, hi, _) = self.frame(i);
         let (mut lo, mut hi) = (self.to_model(i, lo), self.to_model(i, hi));
         let q = self.to_model(i, at);
@@ -1001,7 +1001,7 @@ impl PaperDrawing {
     }
 
     /// The dimension whose line passes within [`PICK`] pixels of `pointer`.
-    pub fn dimension_at(&self, fit: &Fit, pointer: Point) -> Option<(usize, usize)> {
+    pub(crate) fn dimension_at(&self, fit: &Fit, pointer: Point) -> Option<(usize, usize)> {
         let near = |a: Point, b: Point| {
             let (ab, ap) = (b - a, pointer - a);
             let t = ((ap.x * ab.x + ap.y * ab.y) / (ab.x * ab.x + ab.y * ab.y).max(1e-6)).clamp(0.0, 1.0);
@@ -1021,17 +1021,17 @@ impl PaperDrawing {
     }
 
     /// The field of the title block at paper point `at`, with what it says.
-    pub fn field_at(&self, at: [f64; 2]) -> Option<(bim_library::house::Field, &str)> {
+    pub(crate) fn field_at(&self, at: [f64; 2]) -> Option<(bim_library::house::Field, &str)> {
         self.block.fields.iter().find(|(_, [lo, hi], _)| (lo[0]..=hi[0]).contains(&at[0]) && (lo[1]..=hi[1]).contains(&at[1])).map(|(f, _, v)| (*f, v.as_str()))
     }
 
     /// The text's paper capitals in canvas font pixels.
-    pub fn note_size(fit: &Fit, note: &crate::document::Note) -> f32 {
+    pub(crate) fn note_size(fit: &Fit, note: &crate::document::Note) -> f32 {
         (note.size * fit.scale) as f32
     }
 
     /// Where text `k` of placed view `i` is on the canvas.
-    pub fn note_box(&self, fit: &Fit, i: usize, k: usize) -> Option<Rectangle> {
+    pub(crate) fn note_box(&self, fit: &Fit, i: usize, k: usize) -> Option<Rectangle> {
         let note = self.placed.get(i)?.notes.get(k)?;
         let size = Self::note_size(fit, note);
         let at = fit.point(self.to_paper(i, note.at));
@@ -1045,7 +1045,7 @@ impl PaperDrawing {
     }
 
     /// The text under `pointer`, the topmost view first.
-    pub fn note_at(&self, fit: &Fit, pointer: Point) -> Option<(usize, usize)> {
+    pub(crate) fn note_at(&self, fit: &Fit, pointer: Point) -> Option<(usize, usize)> {
         (0..self.placed.len())
             .rev()
             .find_map(|i| (0..self.placed[i].notes.len()).rev().find(|&k| self.note_box(fit, i, k).is_some_and(|b| b.expand(PICK).contains(pointer))).map(|k| (i, k)))
@@ -1084,7 +1084,7 @@ pub struct PaperState {
 
 /// The sheet's canvas as its tab shows it: the one drawing for the layer kept under it and for
 /// the canvas over that.
-pub struct PaperTop(pub std::rc::Rc<PaperDrawing>);
+pub(crate) struct PaperTop(pub std::rc::Rc<PaperDrawing>);
 
 impl canvas::Program<Message> for PaperTop {
     type State = PaperState;
@@ -1105,7 +1105,7 @@ impl canvas::Program<Message> for PaperTop {
 /// What of a sheet takes time to draw and changes least: its paper, and its views' filled
 /// regions and cuts, hatched and in their lines. Kept under the sheet's canvas while the sheet
 /// is only moved or zoomed.
-pub struct PaperUnder(pub std::rc::Rc<PaperDrawing>);
+pub(crate) struct PaperUnder(pub std::rc::Rc<PaperDrawing>);
 
 impl crate::kept_canvas::Drawing for PaperUnder {
     fn name(&self) -> &'static str {
@@ -1135,12 +1135,12 @@ impl crate::kept_canvas::Drawing for PaperUnder {
 
 impl PaperDrawing {
     /// The sheet shows its own paper: no picture lies under it that a canvas below draws on its.
-    pub fn paper_shows(&self) -> bool {
+    pub(crate) fn paper_shows(&self) -> bool {
         self.sheet.background.is_none() && self.placed.iter().all(|v| v.image.is_none())
     }
 
     /// See [`PaperUnder`].
-    pub fn draw_under(&self, frame: &mut Frame, fit: Fit) {
+    pub(crate) fn draw_under(&self, frame: &mut Frame, fit: Fit) {
         let p = self.palette;
         let rect = |lo: [f64; 2], hi: [f64; 2]| {
             let a = fit.point([lo[0], hi[1]]);
@@ -1670,7 +1670,7 @@ impl canvas::Program<Message> for PaperDrawing {
 /// ends and an arrow at each end towards where it looks (its left).
 /// A section's mark on a sheet: its line as `line` draws it (in its colour where it has one,
 /// else `color`), an arrow at each end the way it looks and its letter past them.
-pub fn draw_section_mark(frame: &mut Frame, fit: &Fit, from: [f64; 2], to: [f64; 2], letter: String, line: &bim_library::drawing::Drawn, color: Color) {
+pub(crate) fn draw_section_mark(frame: &mut Frame, fit: &Fit, from: [f64; 2], to: [f64; 2], letter: String, line: &bim_library::drawing::Drawn, color: Color) {
     let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
     let run = dx.hypot(dy);
     if run <= 0.0 {
@@ -1705,17 +1705,17 @@ pub fn draw_section_mark(frame: &mut Frame, fit: &Fit, from: [f64; 2], to: [f64;
 /// A dimension between two paper points: the dimension line [`DIMENSION_OFFSET`] to the left of
 /// from → to, extension lines from the points to just past it, a slash at each end, and the
 /// length in millimetres over the middle.
-pub fn draw_dimension(frame: &mut Frame, fit: &Fit, from: [f64; 2], to: [f64; 2], length: f64, color: Color, style: &crate::document::DimensionStyle) {
+pub(crate) fn draw_dimension(frame: &mut Frame, fit: &Fit, from: [f64; 2], to: [f64; 2], length: f64, color: Color, style: &crate::document::DimensionStyle) {
     crate::app::marks::draw_dimension_px(frame, fit.point(from), fit.point(to), length, color, dimension_look(fit, style));
 }
 
-pub fn dimension_look<'a>(fit: &Fit, style: &'a crate::document::DimensionStyle) -> crate::app::marks::DimensionLook<'a> {
+pub(crate) fn dimension_look<'a>(fit: &Fit, style: &'a crate::document::DimensionStyle) -> crate::app::marks::DimensionLook<'a> {
     let px = |m: f64| (m * fit.scale) as f32;
     crate::app::marks::DimensionLook { offset: px(DIMENSION_OFFSET), paper: fit.scale as f32, size: px(style.paper_font_size()), style }
 }
 
 /// The sheets of the document in the explorer's Views tab: each opens in its tab; New sheet.
-pub fn sheets_list<'a>(app: &'a App, p: Palette, l: Language, mut body: iced::widget::Column<'a, Message>) -> iced::widget::Column<'a, Message> {
+pub(crate) fn sheets_list<'a>(app: &'a App, p: Palette, l: Language, mut body: iced::widget::Column<'a, Message>) -> iced::widget::Column<'a, Message> {
     for sheet in app.document.sheets() {
         let active = app.active_doc_sheet.as_deref() == Some(sheet.path.as_str());
         let title = text(format!("{}  {}", sheet.number, sheet.name)).size(12).color(if active { p.accent } else { p.text }).width(Fill);

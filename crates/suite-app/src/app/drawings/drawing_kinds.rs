@@ -22,7 +22,7 @@ use bim_library::drawing::{DrawingKind, View};
 impl App {
     /// What kind of view `path` is to the drawing standard, and the key of the kind of drawing
     /// usual for it; `None` for a 3D view, a sheet or no view.
-    pub fn view_sort(&self, path: &str) -> Option<(View, &'static str)> {
+    pub(crate) fn view_sort(&self, path: &str) -> Option<(View, &'static str)> {
         if let Some(plan) = self.document.plan(path) {
             return Some(match plan.kind {
                 PlanKind::Floor => (View::Plan, "floor-plan"),
@@ -70,7 +70,7 @@ impl App {
     }
 
     /// A view was just made: it takes the usual scale of its kind.
-    pub fn view_made(&mut self, path: &str) {
+    pub(crate) fn view_made(&mut self, path: &str) {
         if let Some(scale) = self.view_kind(path).and_then(|kind| kind.scales.first().copied()) {
             self.document.set_view_scale(path, f64::from(scale));
         }

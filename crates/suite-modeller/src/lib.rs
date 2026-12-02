@@ -22,7 +22,7 @@ pub(crate) mod ext {
 
 pub mod edit;
 pub use edit::EditExt;
-pub mod grips;
+pub(crate) mod grips;
 pub use grips::GripsExt;
 pub mod openings;
 pub use openings::OpeningsExt;
@@ -42,7 +42,7 @@ pub mod type_follow;
 pub use type_follow::TypeFollowExt;
 pub mod element_props;
 pub use element_props::ElementPropsExt;
-pub mod join_marks;
+pub(crate) mod join_marks;
 pub use join_marks::JoinMarksExt;
 
 
@@ -72,7 +72,7 @@ pub mod explorer;
 pub use explorer::ExplorerExt;
 pub mod grab;
 pub use grab::GrabExt;
-pub mod file_types;
+pub(crate) mod file_types;
 pub mod key_actions;
 pub use key_actions::{KeyActionsExt, ModelKeyExt};
 pub mod keys;
@@ -90,7 +90,7 @@ pub mod snaps;
 pub use snaps::SnapsExt;
 pub mod spaces;
 pub use spaces::SpacesExt;
-pub mod pile_symbols;
+pub(crate) mod pile_symbols;
 pub mod structure;
 pub use structure::{StructureExt, StructureExt2};
 pub mod temp_dims;
@@ -122,7 +122,7 @@ pub const SYSTEM_PANEL: f64 = 0.02;
 /// The height of what stands on the work plane when no level lies above it.
 const STOREY: f64 = 3.0;
 /// Clicks within this of a point of an element (logical pixels) take that point.
-pub const SNAP_PIXELS: f32 = 12.0;
+pub(crate) const SNAP_PIXELS: f32 = 12.0;
 /// A second point within this angle of the first point's horizontal or vertical is put on it.
 const ORTHO_DEGREES: f64 = 4.0;
 /// Clicks off every snap are rounded to this (metres).
@@ -1066,7 +1066,7 @@ pub impl App {
 /// The profile of a run of a building service: a duct of 1 mm sheet `width` × `depth`, a round
 /// duct or a pipe of diameter `width` (a pipe's wall a twentieth of it, at least 1 mm), a cable
 /// tray `width` wide with sides `depth` high, of 2 mm sheet, open above.
-pub fn service_profile(tool: ModelTool, width: f64, depth: f64, wall: Option<f64>) -> ProfileDef {
+pub(crate) fn service_profile(tool: ModelTool, width: f64, depth: f64, wall: Option<f64>) -> ProfileDef {
     let mm = |v: f64| format!("{}", (v * 1000.0).round());
     match tool {
         ModelTool::RoundDuct => ProfileDef::Catalogue { designation: format!("Ø{}", mm(width)), shape: bim_library::ProfileShape::Chs { d: width, t: wall.unwrap_or(0.001) } },
@@ -1080,7 +1080,7 @@ pub fn service_profile(tool: ModelTool, width: f64, depth: f64, wall: Option<f64
     }
 }
 
-pub fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f64, s: &Settings, library: &bim_library::Library) -> Shape {
+pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f64, s: &Settings, library: &bim_library::Library) -> Shape {
     // up to the next level, unless a height was typed
     let up_to = |base: f64| s.height.unwrap_or(z + storey - base);
     // a steel profile by its designation, else a linear type of the library, named as the library
@@ -1222,7 +1222,7 @@ pub const HIGHEST_RISER: f64 = 0.185;
 
 /// How many steps the Stair tool gives a stair `height` high: what its strip says, else as few
 /// as keep every step under [`HIGHEST_RISER`].
-pub fn stair_risers(s: &Settings, height: f64) -> usize {
+pub(crate) fn stair_risers(s: &Settings, height: f64) -> usize {
     let typed = s.sill.round() as usize;
     if typed >= bim_core::element::FEWEST_RISERS {
         return typed;

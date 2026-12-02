@@ -114,7 +114,7 @@ impl App {
     /// Moves the eye and what it looks at together by `distance`: ahead (`forward`), where the
     /// camera looks when flying and level that way when walking, to its right, or straight up;
     /// the view keeps its direction.
-    pub fn walk_by(&mut self, forward: f32, right: f32, up: f32, distance: f32) {
+    pub(crate) fn walk_by(&mut self, forward: f32, right: f32, up: f32, distance: f32) {
         let (sin, cos) = self.camera.yaw.sin_cos();
         let ahead = match self.key_navigation {
             KeyNavigation::Fly => self.camera.forward(),

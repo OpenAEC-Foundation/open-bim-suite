@@ -74,7 +74,7 @@ impl App {
 
     /// Which grid lines are off because their model is: the grids of several models stand in
     /// the order of the models, each model's together. Empty when none is off.
-    pub fn grids_off(&self) -> Vec<bool> {
+    pub(crate) fn grids_off(&self) -> Vec<bool> {
         let Some(model) = self.model.as_ref() else { return Vec::new() };
         if self.models.len() < 2 || self.models.iter().all(|e| e.visible) {
             return Vec::new();
@@ -127,7 +127,7 @@ impl App {
     /// The levels in the 3D view, when they are asked for: each a rectangle a metre around the
     /// grids (or the model) at its height, its front and back with a level mark at both ends (so each corner
     /// has one), its sides plain.
-    pub fn level_outlines(&self) -> Vec<Datum> {
+    pub(crate) fn level_outlines(&self) -> Vec<Datum> {
         let Some(world) = self.world_bounds().filter(|_| self.levels_3d) else { return Vec::new() };
         // around the grids where the model has them (a model can hold its whole neighbourhood),
         // else around the model
@@ -168,7 +168,7 @@ impl App {
 
     /// What the heads seen depend on: the camera, the model and what of it is shown. None where
     /// no heads are left out (the option off, no grids, a view's tab, the exploded view).
-    pub fn heads_key(&self) -> Option<(crate::viewport::camera::Camera, u64, (f32, f32), usize, usize)> {
+    pub(crate) fn heads_key(&self) -> Option<(crate::viewport::camera::Camera, u64, (f32, f32), usize, usize)> {
         let model = self.model.as_ref().filter(|m| self.grid_heads_hidden && (self.grids_shown() || self.levels_3d) && self.shown_view().is_none() && !self.explode_on && (!m.project.grids.is_empty() || self.levels_3d))?;
         // what is drawn is part of it: the dimensions and the levels switch on and off
         let drawn = self.visible.iter().filter(|v| **v).count() * 4 + usize::from(self.grid_dims) * 2 + usize::from(self.levels_3d);
@@ -224,7 +224,7 @@ impl App {
     /// A section's datum lines, just in front of its cut: the grids it crosses (within their
     /// length and its crop), upright from the bottom to the top of the model and its levels; the
     /// levels across the model's width along it, 1 m past it on both sides (or its crop).
-    pub fn section_datums(&self, s: &SectionView, grids: &[GridLine]) -> Vec<Datum> {
+    pub(crate) fn section_datums(&self, s: &SectionView, grids: &[GridLine]) -> Vec<Datum> {
         let Some(world) = self.world_bounds() else { return Vec::new() };
         let (along, n) = s.axes();
         let cross = |a: [f64; 2], b: [f64; 2]| a[0] * b[1] - a[1] * b[0];

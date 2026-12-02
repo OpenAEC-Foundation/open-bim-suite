@@ -18,9 +18,9 @@ use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
 /// The attribute of the node that holds the project.
-pub const MARK: &str = "openaec::project";
+pub(crate) const MARK: &str = "openaec::project";
 /// How much of a file is read to see whether it is a project.
-pub const HEAD: usize = 4096;
+pub(crate) const HEAD: usize = 4096;
 /// The end of the name a project file is offered with.
 pub const SUFFIX: &str = ".project.ifcx";
 
@@ -66,7 +66,7 @@ pub struct Source {
     pub party: String,
 }
 
-pub fn is_zero(v: &f64) -> bool {
+pub(crate) fn is_zero(v: &f64) -> bool {
     *v == 0.0
 }
 
@@ -209,7 +209,7 @@ impl App {
 
     /// Opens the files of a project one after another; the set-up is put back when the last is in.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_project(&mut self, file: &Path, project: Project) -> Task<Message> {
+    pub(crate) fn open_project(&mut self, file: &Path, project: Project) -> Task<Message> {
         let (folder, there, missing) = Self::files(file, &project);
         let mut sources = there.into_iter().map(loaders::Source::File);
         let Some(first) = sources.next() else {

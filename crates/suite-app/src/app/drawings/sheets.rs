@@ -23,7 +23,7 @@ pub const MARGIN: f32 = 24.0;
 pub const SMALLEST: f32 = 1.5;
 /// The letters of a view's title on the sheet, and of the scale under it (metres on paper).
 pub const TITLE: f32 = 0.0035;
-pub const TITLE_SCALE: f32 = 0.0025;
+pub(crate) const TITLE_SCALE: f32 = 0.0025;
 
 impl App {
     /// The sheets of the model.
@@ -70,7 +70,7 @@ impl App {
 
     /// Draws a 3D view of the file in hidden lines when it is not drawn yet: looked at along its
     /// camera's direction, within its section box. A view in perspective is left as its frame.
-    pub fn cut_view_3d(&mut self, view: usize) {
+    pub(crate) fn cut_view_3d(&mut self, view: usize) {
         let Some(model) = self.model.clone() else { return };
         let key = view3d_key(view);
         let Some(saved) = model.views.get(view).filter(|v| v.kind == crate::model::ViewKind::ThreeD) else { return };
@@ -234,7 +234,7 @@ impl App {
     }
 
     /// A sheet by index, number or name (exact, else the first containing it, ignoring case).
-    pub fn find_sheet(&self, spec: Option<&Value>) -> Result<usize, String> {
+    pub(crate) fn find_sheet(&self, spec: Option<&Value>) -> Result<usize, String> {
         self.model.as_ref().ok_or("no model is open: call open_file first")?;
         let spec = spec.ok_or("sheet (index, number or name) is required")?;
         let sheets = self.sheets();
@@ -346,7 +346,7 @@ impl Fit {
 /// A text of a drawing on the canvas: `on` places its points, `scale` is what a metre of the
 /// drawing is on screen. Left out when its letters are too small to see or it lies off the canvas.
 /// An outline cut to the box `lo`..`hi` (Sutherland-Hodgman): what of the region lies in it.
-pub fn clip_outline(outline: &[[f64; 2]], lo: [f64; 2], hi: [f64; 2]) -> Vec<[f64; 2]> {
+pub(crate) fn clip_outline(outline: &[[f64; 2]], lo: [f64; 2], hi: [f64; 2]) -> Vec<[f64; 2]> {
     let mut out = outline.to_vec();
     // each side of the box in turn: the axis, the bound, and whether inside is above it
     for (k, bound, above) in [(0, lo[0], true), (0, hi[0], false), (1, lo[1], true), (1, hi[1], false)] {
@@ -369,7 +369,7 @@ pub fn clip_outline(outline: &[[f64; 2]], lo: [f64; 2], hi: [f64; 2]) -> Vec<[f6
     out
 }
 
-pub fn draw_text(frame: &mut Frame, t: &crate::model::DraftText, on: &dyn Fn([f32; 2]) -> Point, scale: f32, color: Color, canvas: Size) {
+pub(crate) fn draw_text(frame: &mut Frame, t: &crate::model::DraftText, on: &dyn Fn([f32; 2]) -> Point, scale: f32, color: Color, canvas: Size) {
     let size = t.size * scale;
     let x = [t.at[0], t.at[0] + t.width / 2.0, t.at[0] + t.width][t.align.min(2) as usize];
     let (top, foot) = (on([x, t.at[1] + t.height]), on([x, t.at[1]]));

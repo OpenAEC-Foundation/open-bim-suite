@@ -190,7 +190,7 @@ mod tests {
     use crate::model::Layer;
 
     /// Two boxes as elements 1 and 2 of one layer, the second sunk into the first.
-    pub fn two_blocks() -> Model {
+    pub(crate) fn two_blocks() -> Model {
         let mut layer = Layer { name: "Walls".into(), color: [0.8; 3], positions: Vec::new(), normals: Vec::new(), colors: None, indices: Vec::new(), elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None };
         for (id, lo, hi) in [(1u64, [0.0f32, 0.0, 0.0], [4.0f32, 0.2, 3.0]), (2, [1.0, -1.0, 1.0], [1.3, 1.0, 1.3])] {
             let first = layer.indices.len() as u32;

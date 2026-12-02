@@ -65,7 +65,7 @@ pub mod systems;
 pub use systems::SystemsExt;
 pub mod view_templates;
 pub use view_templates::ViewTemplatesExt;
-pub mod solid_view;
+pub(crate) mod solid_view;
 pub use solid_view::SolidViewExt;
 
 
@@ -179,7 +179,7 @@ fn inb() -> &'static Library {
 }
 
 /// How large the tile of a catalogue hatch shows on a look.
-pub const HATCH_LOOK_SCALE: f32 = HatchLook::SCALE;
+pub(crate) const HATCH_LOOK_SCALE: f32 = HatchLook::SCALE;
 
 /// How wide a tile of the page is, and how high the look at its thing.
 pub const TILE: f32 = 184.0;
@@ -194,7 +194,7 @@ fn tile_frame(p: Palette, on: bool) -> container::Style {
 
 /// A tile of the page: a look at one thing, its name and a line about it; `on` when it is the
 /// one picked. A click sends `press`; a tile without one only shows.
-pub fn tile<'a>(p: Palette, look: Element<'a, Message>, name: String, about: String, on: bool, press: Option<Message>) -> Element<'a, Message> {
+pub(crate) fn tile<'a>(p: Palette, look: Element<'a, Message>, name: String, about: String, on: bool, press: Option<Message>) -> Element<'a, Message> {
     let body = column![
         container(look).width(Fill).height(LOOK).align_y(Center).clip(true),
         text(name).size(12).font(FONT_BOLD).color(p.text).wrapping(Wrapping::WordOrGlyph),
@@ -209,7 +209,7 @@ pub fn tile<'a>(p: Palette, look: Element<'a, Message>, name: String, about: Str
 }
 
 /// The last tile of a category of the project: it makes one more.
-pub fn tile_more<'a>(p: Palette, label: &'static str, message: Message) -> Element<'a, Message> {
+pub(crate) fn tile_more<'a>(p: Palette, label: &'static str, message: Message) -> Element<'a, Message> {
     let body = container(text(label).size(13).color(p.accent)).width(TILE).height(TILE_HEIGHT).align_x(Center).align_y(Center).style(move |_| container::Style { border: iced::Border { color: p.border, width: 1.0, radius: 6.0.into() }, ..Default::default() });
     button(body).padding(0).style(move |_, s| p.row_button(s)).on_press(message).into()
 }
@@ -1119,7 +1119,7 @@ pub impl App {
 
 /// A node as text: indented as JSON is, but a list of numbers, of texts or of points stays on one
 /// line, so a colour or a line reads as one.
-pub fn code_text(value: &serde_json::Value) -> String {
+pub(crate) fn code_text(value: &serde_json::Value) -> String {
     use serde_json::Value;
     /// A list of plain values, or of lists of plain values.
     fn flat(items: &[Value]) -> bool {
@@ -1345,7 +1345,7 @@ fn hatch_detail<'a>(p: Palette, l: Language, h: &'static Hatch) -> Element<'a, M
 
 /// A look at a hatch of the catalogue: its tiles over the whole look, `height` high, at `scale`
 /// px per millimetre of paper.
-pub fn tile_hatch_look<'a, M: 'a>(hatch: &'static Hatch, p: Palette, height: f32, scale: f32) -> Element<'a, M> {
+pub(crate) fn tile_hatch_look<'a, M: 'a>(hatch: &'static Hatch, p: Palette, height: f32, scale: f32) -> Element<'a, M> {
     canvas_widget(HatchLook { hatch, edge: p.border, scale }).width(Fill).height(height).into()
 }
 
@@ -1389,12 +1389,12 @@ impl<M> canvas::Program<M> for HatchLook {
 }
 
 /// One hatch on a small tile, drawn as a section shows it: a look at a material.
-pub fn hatch_tile<'a, M: 'a>(pattern: HatchPattern, p: Palette) -> Element<'a, M> {
+pub(crate) fn hatch_tile<'a, M: 'a>(pattern: HatchPattern, p: Palette) -> Element<'a, M> {
     hatch_look(pattern, p, HatchTiles::SIDE)
 }
 
 /// One hatch on a square `side` wide, drawn as a section shows it.
-pub fn hatch_look<'a, M: 'a>(pattern: HatchPattern, p: Palette, side: f32) -> Element<'a, M> {
+pub(crate) fn hatch_look<'a, M: 'a>(pattern: HatchPattern, p: Palette, side: f32) -> Element<'a, M> {
     canvas_widget(HatchTiles { pattern, edge: p.border }).width(side).height(side).into()
 }
 

@@ -7,7 +7,7 @@ use glam::DVec2;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-pub fn registered(presentation: &Value) -> bool {
+pub(crate) fn registered(presentation: &Value) -> bool {
     let legend = &presentation["legend"];
     legend["source"] == "openaec::element" && legend["symbolSource"] == "pile profile"
 }

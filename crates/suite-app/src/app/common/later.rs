@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 /// Runs the work on a worker thread.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn later_task(id: u64, work: Box<dyn FnOnce() -> Drawings + Send>) -> Task<Message> {
+pub(crate) fn later_task(id: u64, work: Box<dyn FnOnce() -> Drawings + Send>) -> Task<Message> {
     Task::perform(
         async move {
             let (tx, rx) = iced::futures::channel::oneshot::channel();
@@ -25,7 +25,7 @@ pub fn later_task(id: u64, work: Box<dyn FnOnce() -> Drawings + Send>) -> Task<M
 
 /// The browser has no threads: the drawings are read in the task.
 #[cfg(target_arch = "wasm32")]
-pub fn later_task(id: u64, work: Box<dyn FnOnce() -> Drawings + Send>) -> Task<Message> {
+pub(crate) fn later_task(id: u64, work: Box<dyn FnOnce() -> Drawings + Send>) -> Task<Message> {
     Task::perform(async move { work() }, move |drawings| Message::Drawings(id, Box::new(drawings)))
 }
 

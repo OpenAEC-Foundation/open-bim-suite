@@ -102,7 +102,7 @@ fn material_of(library: &mut Library, layer: &SourceLayer) -> Option<String> {
 /// The build-up of a wall of a file, `thickness` thick, of type `type_name` with `layers` (from
 /// the exterior in): the library's wall type of those layers, made when it has none. `None` when
 /// the file gives no layers, or layers that are not the wall's thickness together.
-pub fn file_build_up(library: &mut Library, type_name: &str, thickness: f64, layers: &[SourceLayer]) -> Option<BuildUpDef> {
+pub(crate) fn file_build_up(library: &mut Library, type_name: &str, thickness: f64, layers: &[SourceLayer]) -> Option<BuildUpDef> {
     let kept: Vec<&SourceLayer> = layers.iter().filter(|l| l.thickness >= THINNEST).collect();
     if kept.is_empty() || (kept.iter().map(|l| l.thickness).sum::<f64>() - thickness).abs() > SAME_WALL {
         return None;
@@ -128,7 +128,7 @@ pub fn file_build_up(library: &mut Library, type_name: &str, thickness: f64, lay
 
 /// `wall` with its ends changed round: it stands where it stood, its openings counted from its
 /// other end, and what was on its left is on its right.
-pub fn turned_round(mut wall: PlanarDef) -> PlanarDef {
+pub(crate) fn turned_round(mut wall: PlanarDef) -> PlanarDef {
     if let PlanarForm::Wall { start, end, .. } = &mut wall.form {
         let length = start.distance(*end);
         std::mem::swap(start, end);

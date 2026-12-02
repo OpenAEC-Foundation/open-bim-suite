@@ -49,7 +49,7 @@ impl std::fmt::Display for Choice {
 }
 
 /// How many swatches the legend's bar has.
-pub const SWATCHES: usize = 24;
+pub(crate) const SWATCHES: usize = 24;
 
 impl App {
     /// The fields of the open models: of the first that has them.
@@ -83,7 +83,7 @@ impl App {
 
     /// Colours the layers of the open models with fields as [`App::field`] says, keeping the
     /// camera and what is shown.
-    pub fn paint_fields(&mut self) {
+    pub(crate) fn paint_fields(&mut self) {
         if self.models.is_empty() {
             let Some(model) = self.model.clone() else { return };
             self.models.push(ModelEntry::new(model, 0));

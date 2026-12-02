@@ -11,19 +11,19 @@ pub mod collab;
 pub mod panel;
 pub mod classify;
 pub use classify::ClassifyExt;
-pub mod clash_words;
+pub(crate) mod clash_words;
 pub use clash_words::ClashWordsExt;
-pub mod cloud;
+pub(crate) mod cloud;
 pub use cloud::CloudExt;
 pub mod inform;
 pub use inform::InformExt;
 pub mod reports;
 pub use reports::ReportsExt;
-pub mod room_checks;
+pub(crate) mod room_checks;
 pub use room_checks::RoomChecksExt;
 pub mod rule_views;
 pub use rule_views::RuleViewsExt;
-pub mod shape_checks;
+pub(crate) mod shape_checks;
 pub use shape_checks::ShapeChecksExt;
 
 /// The extension traits of this product, under the path the code has always used them by.

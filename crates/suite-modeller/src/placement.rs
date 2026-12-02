@@ -237,7 +237,7 @@ fn shown(s: &Settings, field: PlaceField) -> String {
 /// is where its top lies to its level, so it may be 0 or below it (a foundation beam); so may a
 /// service run's centre (a pipe under the floor).
 /// The library's role of what the Slab tool makes as `role`.
-pub fn slab_role(role: bim_core::SlabRole) -> bim_library::Role {
+pub(crate) fn slab_role(role: bim_core::SlabRole) -> bim_library::Role {
     match role {
         bim_core::SlabRole::Floor => bim_library::Role::Floor,
         bim_core::SlabRole::Roof => bim_library::Role::Roof,

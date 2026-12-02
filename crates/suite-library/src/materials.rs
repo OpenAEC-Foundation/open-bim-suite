@@ -156,7 +156,7 @@ pub fn colour_of(typed: &str) -> Option<[u8; 3]> {
 }
 
 /// A language of the library's names, as it names itself.
-pub fn lang_name(lang: Lang) -> &'static str {
+pub(crate) fn lang_name(lang: Lang) -> &'static str {
     match lang {
         Lang::Nl => "Nederlands",
         Lang::En => "English",
@@ -175,7 +175,7 @@ fn name_mut(names: &mut Names, lang: Lang) -> &mut String {
 }
 
 /// The material of the general library a hatch kind is named after: brickwork, concrete, ...
-pub fn hatch_material(kind: HatchKind) -> &'static str {
+pub(crate) fn hatch_material(kind: HatchKind) -> &'static str {
     match kind {
         HatchKind::Brick => "brick",
         HatchKind::SandLime => "sand-lime",

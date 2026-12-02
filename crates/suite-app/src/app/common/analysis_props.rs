@@ -28,7 +28,7 @@ impl std::fmt::Display for Choice {
 }
 
 /// A result set as the list names it: what it is of, then its name.
-pub fn set_name(doc: &AnalysisModel, at: usize, l: Language) -> String {
+pub(crate) fn set_name(doc: &AnalysisModel, at: usize, l: Language) -> String {
     let set = &doc.results[at];
     let kind = match &set.for_ {
         ResultFor::Case(_) => l.text("Geval", "Case"),
@@ -38,7 +38,7 @@ pub fn set_name(doc: &AnalysisModel, at: usize, l: Language) -> String {
     format!("{kind}: {}", set.name)
 }
 
-pub fn force_name(force: Force, l: Language) -> &'static str {
+pub(crate) fn force_name(force: Force, l: Language) -> &'static str {
     match force {
         Force::N => l.text("Normaalkracht N", "Axial force N"),
         Force::Vy => l.text("Dwarskracht Vy", "Shear force Vy"),

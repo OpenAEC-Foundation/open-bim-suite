@@ -347,7 +347,7 @@ impl<M> canvas::Program<M> for SolidView {
 }
 
 /// `scene` in 3D, `height` high and as wide as its place: a drag turns it.
-pub fn solid_view<'a, M: 'a>(scene: Scene, p: Palette, height: f32) -> Element<'a, M> {
+pub(crate) fn solid_view<'a, M: 'a>(scene: Scene, p: Palette, height: f32) -> Element<'a, M> {
     canvas_widget(SolidView { scene, paper: p.surface }).width(Fill).height(height).into()
 }
 
