@@ -1,10 +1,11 @@
 use super::*;
 use super::column;
 
-impl App {
+#[easy_ext::ext(PanelsExt)]
+pub impl App {
     // ---- panels ---------------------------------------------------------------------------
 
-    pub(in crate::app) fn layers_panel(&self, p: Palette) -> Element<'_, Message> {
+    fn layers_panel(&self, p: Palette) -> Element<'_, Message> {
         let header = panel_header(p, "Explorer", None);
         panel(p, header, self.explorer_body(p, standalone_language()), 220)
     }
@@ -12,7 +13,7 @@ impl App {
     /// The explorer's Model tab, organised as Revit's project browser: one search field, the
     /// models, then collapsible groups (views by kind, schedules, sheets, rooms by level) with
     /// their counts. The layers are in the right pane, per view.
-    pub fn model_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn model_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let Some(model) = &self.model else {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
         };
@@ -248,7 +249,7 @@ impl App {
             .into()
     }
 
-    pub(in crate::app) fn properties_panel(&self, p: Palette) -> Element<'_, Message> {
+    fn properties_panel(&self, p: Palette) -> Element<'_, Message> {
         let header = panel_header(p, "Properties", None);
         panel(p, header, self.properties_body(p, standalone_language()), 290)
     }
@@ -256,7 +257,7 @@ impl App {
     /// The right pane's Properties tab: the view shown and project data (nothing selected) or the
     /// selection, the section box, then file, geometry and bounds. Labels and values share the
     /// width 2 : 3 and wrap, so long words never run into each other.
-    pub(in crate::app) fn properties_tab(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn properties_tab(&self, p: Palette, l: Language) -> Element<'_, Message> {
         // Docs shown: the project folder and the picked document, also without a model
         if let Some(docs) = self.docs_properties(p, l) {
             return docs;

@@ -16,6 +16,7 @@ mod ui_control;
 mod update;
 mod view;
 
+use crate::app::ext::*;
 use feedback::*;
 use prefs::*;
 pub(crate) use products::*;

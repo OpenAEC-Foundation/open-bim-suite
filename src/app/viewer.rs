@@ -2,8 +2,9 @@
 use crate::app::ext::*;
 use crate::app::{App, Message};
 
-impl App {
-    pub(crate) fn set_viewer_mode(&mut self, viewer: bool) {
+#[easy_ext::ext(ViewerExt)]
+pub impl App {
+    fn set_viewer_mode(&mut self, viewer: bool) {
         if viewer && self.annotates {
             self.drop_grab();
             self.select_tool();

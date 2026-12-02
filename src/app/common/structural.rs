@@ -414,6 +414,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ext::*;
     use super::*;
     use crate::app::Message;
     use crate::loaders;

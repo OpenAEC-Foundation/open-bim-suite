@@ -1,8 +1,9 @@
 use crate::app::ext::*;
 use super::*;
 
-impl App {
-    pub fn update(&mut self, message: Message) -> Task<Message> {
+#[easy_ext::ext(UpdateExt)]
+pub impl App {
+    fn update(&mut self, message: Message) -> Task<Message> {
         if !self.annotates && !message.allowed_in_viewer() { return Task::none(); }
         let before = changes_visibility(&message).then(|| self.view_state());
         let shown = before.is_some() || matches!(message, Message::Undo | Message::Redo);
@@ -61,7 +62,7 @@ impl App {
         Some(edges_task(model, layers))
     }
 
-    pub(in crate::app) fn handle(&mut self, message: Message) -> Task<Message> {
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::OpenDialog => return pick_model_task(false),
             Message::OpenFolderDialog => return pick_folder_task(),
@@ -1281,7 +1282,7 @@ impl App {
         Task::none()
     }
 
-    pub fn subscription(&self) -> Subscription<Message> {
+    fn subscription(&self) -> Subscription<Message> {
         let ticks = if matches!(self.status, Status::Loading { .. } | Status::Saving { .. })
             || self.anim.is_some()
             || self.hover_request.is_some()

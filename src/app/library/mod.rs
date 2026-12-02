@@ -1702,6 +1702,7 @@ impl<M> canvas::Program<M> for HatchTiles {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ext::*;
     use super::*;
 
     fn categories(tree: &[(Heading, Vec<(Category, usize)>)], heading: Heading) -> Vec<Category> {

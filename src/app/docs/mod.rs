@@ -1824,6 +1824,7 @@ pub impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ext::*;
     use crate::app::{DocTab, Status};
     use super::*;
     use crate::model::{Layer, Model};

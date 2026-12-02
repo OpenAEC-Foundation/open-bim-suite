@@ -170,6 +170,7 @@ fn pick_and_read(level: Arc<str>, _folder: Option<std::path::PathBuf>) -> Task<M
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ext::*;
     use super::*;
     use crate::model::{Layer, Model};
     use std::path::PathBuf;

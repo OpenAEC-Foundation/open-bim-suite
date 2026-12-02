@@ -3,6 +3,7 @@
 //! both origins and aligns a 5 km offset within 1 mm, box selection finds nodes and members, and
 //! the MCP tools answer.
 
+use crate::app::ext::*;
 use crate::structural::*;
 use crate::model::Bounds;
 #[allow(unused_imports)]

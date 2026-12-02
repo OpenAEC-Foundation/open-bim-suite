@@ -1,13 +1,18 @@
 mod panels;
+pub use panels::PanelsExt;
 mod ribbon;
+pub use ribbon::RibbonExt;
 mod status;
+pub use status::StatusExt;
 mod viewport;
+pub use viewport::ViewportExt;
 
 use super::*;
 use super::column;
 
-impl App {
-    pub fn view(&self) -> Element<'_, Message> {
+#[easy_ext::ext(ViewExt)]
+pub impl App {
+    fn view(&self) -> Element<'_, Message> {
         let p = self.theme.palette();
         let body = row![]
             .push(self.show_layers.then(|| self.layers_panel(p)))

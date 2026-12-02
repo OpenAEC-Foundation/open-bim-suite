@@ -1,9 +1,10 @@
 use super::*;
 
-impl App {
+#[easy_ext::ext(StatusExt)]
+pub impl App {
     // ---- status bar -----------------------------------------------------------------------
 
-    pub(in crate::app) fn status_bar(&self, p: Palette) -> Element<'_, Message> {
+    fn status_bar(&self, p: Palette) -> Element<'_, Message> {
         let (msg, color) = match &self.status {
             Status::Ready => ("Ready".to_string(), p.status_text),
             Status::Loading { file, since, .. } => {

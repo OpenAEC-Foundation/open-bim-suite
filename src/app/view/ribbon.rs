@@ -1,10 +1,11 @@
 use super::*;
 use super::column;
 
-impl App {
+#[easy_ext::ext(RibbonExt)]
+pub impl App {
     // ---- ribbon ---------------------------------------------------------------------------
 
-    pub(in crate::app) fn ribbon(&self, p: Palette) -> Element<'_, Message> {
+    fn ribbon(&self, p: Palette) -> Element<'_, Message> {
         let tab = |label: &'static str, t: RibbonTab| {
             let active = self.tab == t;
             button(text(label).size(12).font(if active { FONT_BOLD } else { FONT }))

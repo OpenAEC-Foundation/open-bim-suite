@@ -1,11 +1,12 @@
 use super::*;
 use super::column;
 
-impl App {
+#[easy_ext::ext(ViewportExt)]
+pub impl App {
     // ---- viewport -------------------------------------------------------------------------
 
     /// The 3D viewport with its overlays; the shell's workspace.
-    pub fn viewport_view(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn viewport_view(&self, p: Palette, l: Language) -> Element<'_, Message> {
         // a picture for a report or an issue: the model alone, without the cube, the grids, the
         // handles and the hints
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]

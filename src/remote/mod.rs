@@ -346,7 +346,7 @@ fn props_json(props: Vec<(String, String)>) -> Value {
 
 /// What a ray hit: layer, triangle, element, the point and the face normal (world, towards the
 /// viewer).
-struct Hit {
+pub struct Hit {
     layer: usize,
     triangle: usize,
     element: Option<u64>,
@@ -356,10 +356,11 @@ struct Hit {
 
 // ---- commands ---------------------------------------------------------------------------------
 
-impl App {
+#[easy_ext::ext(RemoteExt)]
+pub impl App {
     /// Runs a remote command. Most answer at once; `open_file` answers when the model is in and
     /// `screenshot` when the window is captured.
-    pub fn remote(&mut self, call: RemoteCall) -> Task<Message> {
+    fn remote(&mut self, call: RemoteCall) -> Task<Message> {
         if !self.annotates && (matches!(call.cmd.as_str(), "save_file" | "place_model_point" | "drag_handle" | "tool_type" | "click_drawing" | "element_drawings") || call.cmd.starts_with("collab_")) {
             call.answer(Err("The Viewer is read-only.".into()));
             return Task::none();
@@ -421,7 +422,7 @@ impl App {
         Task::none()
     }
 
-    pub(crate) fn finish_animation(&mut self) {
+    fn finish_animation(&mut self) {
         if let Some((_, to, _)) = self.anim.take() {
             self.camera = to;
         }
@@ -717,7 +718,7 @@ impl App {
     /// Only formats the viewer writes, and an existing file only with `overwrite`. The default is
     /// never the open file itself: the viewer's IFCX is a re-export (triangles, the properties it
     /// shows), so an open `a.ifcx` is saved as `a-viewer.ifcx` beside it.
-    pub(crate) fn save_target(&self, a: &Value) -> Result<PathBuf, String> {
+    fn save_target(&self, a: &Value) -> Result<PathBuf, String> {
         let model = self.require_model()?;
         if matches!(self.status, Status::Loading { .. } | Status::Saving { .. }) {
             return Err("a file is still loading or saving".into());
@@ -751,7 +752,7 @@ impl App {
 
     /// The schema `save_file` writes a `.ifc` in: `schema` (IFC4, IFC4X3), else IFC 4. Only for a
     /// `.ifc`.
-    pub(crate) fn save_schema_of(a: &Value, path: &std::path::Path) -> Result<crate::export::IfcSchema, String> {
+    fn save_schema_of(a: &Value, path: &std::path::Path) -> Result<crate::export::IfcSchema, String> {
         let Some(name) = a.get("schema").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
             return Ok(crate::export::IfcSchema::Ifc4);
         };
@@ -779,7 +780,7 @@ impl App {
 
     /// Answers the `save_file` calls once the file is written (one save runs at a time, see
     /// [`App::start_save`], so this result is theirs).
-    pub fn remote_saved(&mut self, result: &Result<(PathBuf, f32), String>) {
+    fn remote_saved(&mut self, result: &Result<(PathBuf, f32), String>) {
         let answer = result.clone().map(|(path, secs)| {
             let bytes = std::fs::metadata(&path).map(|m| m.len()).ok();
             json!({ "saved": path.display().to_string(), "bytes": bytes, "seconds": round(secs) })
@@ -790,7 +791,7 @@ impl App {
     }
 
     /// Answers the `open_file` calls once a load has finished.
-    pub fn remote_loaded(&mut self) {
+    fn remote_loaded(&mut self) {
         let answer = match &self.status {
             Status::Error(e) => Err(e.clone()),
             _ => Ok(self.model_json()),
@@ -803,7 +804,7 @@ impl App {
     // ---- screenshots ----
 
     /// Answers the `screenshot` calls with the captured window (or its viewport).
-    pub fn remote_shot(&mut self, shot: window::Screenshot) {
+    fn remote_shot(&mut self, shot: window::Screenshot) {
         for call in std::mem::take(&mut self.remote.pending_shots) {
             let answer = self.shot_answer(&shot, &call.args);
             call.answer(answer);
