@@ -31,58 +31,11 @@ use iced::{Center, Element, Fill, Length};
 use openaec_ui::design::a11y::{self, Role as Aria};
 use openaec_ui::Language;
 
-/// What is typed into, of the picked type of the project.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Field {
-    Name(Lang),
-    /// The nominal size of a size, by its place in the series.
-    Nominal(usize),
-    Width(usize),
-    Height(usize),
-    Wall(usize),
-    /// The radius of a bend, in sizes.
-    Radius,
-    /// The thickness of the picked cover type.
-    Cover,
-}
+pub use crate::app::kinds::library::services::Field;
 
-#[derive(Debug, Clone)]
-pub enum ServiceMessage {
-    /// Show this service type of the source shown.
-    Pick(String),
-    /// Show this cover type of the source shown.
-    PickCover(String),
-    /// Take this service type of another library into the project's.
-    Take(Shelf, String),
-    /// Take this cover type of another library into the project's.
-    TakeCover(Shelf, String),
-    /// A copy of the picked type of the project, under a key of its own.
-    Copy,
-    /// Remove the picked type from the project's library.
-    Remove,
-    /// Typed into a field of the picked type of the project.
-    Typed(Field, String),
-    /// One more size after the last of the picked type.
-    AddSize,
-    RemoveSize(usize),
-    Bend(Bend),
-    Tee(Tee),
-    Transition(Transition),
-    Joint(Joint),
-    /// The size with this nominal size of a type of this shelf, into the project as a linear
-    /// type, named in this language.
-    Run(Shelf, String, String, Lang),
-}
+pub use crate::app::kinds::library::services::ServiceMessage;
 
-/// Which service type and which cover type the right pane shows, why the last change was
-/// refused, and what is typed in a field that does not hold together yet.
-#[derive(Debug, Clone, Default)]
-pub struct ServiceView {
-    pub picked: Option<String>,
-    pub cover: Option<String>,
-    pub refused: Option<String>,
-    pub draft: Option<(Field, String)>,
-}
+pub use crate::app::kinds::library::services::ServiceView;
 
 /// A material of `from` that `library` lacks, taken with a type that is of it.
 fn bring(library: &mut Library, from: &Library, key: &str) -> Result<(), LibraryError> {

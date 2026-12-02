@@ -32,59 +32,11 @@ use iced::{Center, Element, Fill, Length};
 use openaec_ui::design::a11y::{self, Role as Aria};
 use openaec_ui::Language;
 
-/// A field of an object that is typed into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Field {
-    Name(Lang),
-    /// Its width (0), depth (1) or height (2), in millimetres.
-    Size(usize),
-    /// How high its underside is above the floor, in millimetres.
-    Base,
-    Predefined,
-    /// The name of its property at this place.
-    Property(usize),
-    /// The value of its property at this place.
-    Value(usize),
-}
+pub use crate::app::kinds::library::objects::Field;
 
-#[derive(Debug, Clone)]
-pub enum ObjectMessage {
-    /// Show this object of the source shown.
-    Pick(String),
-    /// Take this object of another library into the project's.
-    Take(Shelf, String),
-    /// Remove the picked object from the project's library.
-    Remove,
-    /// A generic object more in this group of the project's library.
-    Add(ObjectGroup),
-    /// A copy of the picked object of the project.
-    Copy,
-    /// Typed into a field of the picked object of the project.
-    Typed(Field, String),
-    Level(Lod),
-    /// Its own NL-SfB code, or its group's (none).
-    Coded(Option<String>),
-    /// Whether it is external, said by itself; none: as its code says.
-    External(Option<bool>),
-    /// Typed as its fire rating; empty for none.
-    FireRating(String),
-    /// (Not asked of an object: nothing changes.)
-    Bearing(Option<bool>),
-    /// The material it is of, or none.
-    Made(Option<String>),
-    /// A property more, to be named.
-    AddProperty,
-    RemoveProperty(usize),
-}
+pub use crate::app::kinds::library::objects::ObjectMessage;
 
-/// Which object the right pane shows, why the last change was refused, and what is typed in a
-/// field that does not hold together yet.
-#[derive(Debug, Clone, Default)]
-pub struct ObjectView {
-    pub picked: Option<String>,
-    pub refused: Option<String>,
-    pub draft: Option<(Field, String)>,
-}
+pub use crate::app::kinds::library::objects::ObjectView;
 
 /// What is typed as a size: millimetres, with a point or a comma; in metres.
 fn metres(typed: &str) -> Option<f64> {
@@ -183,28 +135,9 @@ fn shown(object: &ObjectType, field: Field) -> String {
     }
 }
 
-/// A level to pick: "LOD 300".
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Level(Lod);
+pub use crate::app::kinds::library::objects::Level;
 
-impl std::fmt::Display for Level {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0.name())
-    }
-}
-
-/// A material to pick for an object, or none.
-#[derive(Debug, Clone, PartialEq)]
-struct Made {
-    key: Option<String>,
-    label: String,
-}
-
-impl std::fmt::Display for Made {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.label)
-    }
-}
+pub use crate::app::kinds::library::objects::Made;
 
 /// A field of the pane: its label, and beside it what sets it.
 fn field<'a>(p: Palette, label: String, control: Element<'a, ObjectMessage>) -> Element<'a, ObjectMessage> {

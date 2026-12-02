@@ -28,25 +28,9 @@ use iced::widget::{button, checkbox, column, container, pick_list, row, text, te
 use iced::{Center, Element, Fill};
 use openaec_ui::Language;
 
-/// A field of the picked template that is typed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Field {
-    Name,
-    Scale,
-}
+pub use crate::app::kinds::library::view_templates::Field;
 
-/// Something of the picked template that is on or off.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Flag {
-    Dimensions,
-    Levels,
-    /// Whether what no rule takes is hatched where it is cut.
-    Hatched,
-    /// Whether the elements of a rule (its key) show.
-    Shown(String),
-    /// Whether the elements of a rule (its key) are drawn faint.
-    Faint(String),
-}
+pub use crate::app::kinds::library::view_templates::Flag;
 
 /// A choice in a list, with the text it shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -61,39 +45,9 @@ impl<T> std::fmt::Display for Choice<T> {
     }
 }
 
-#[derive(Debug, Clone)]
-pub enum ViewTemplateMessage {
-    /// Show this view template of the source shown.
-    Pick(String),
-    /// Take this template of the library shown into the project as a copy, and show it there.
-    Copy(String),
-    /// Take the picked template of the project away.
-    Remove,
-    Typed(Field, String),
-    Phase(Phase),
-    Set(Flag, bool),
-    /// The drawing set that annotates it (its key), or none.
-    DrawingSet(Option<String>),
-    /// The detail of a rule (its key), or of what no rule takes; none: as its scale gives.
-    Detail(Option<String>, Option<Detail>),
-    /// Move a rule (its key) one place up, or down.
-    Move(String, bool),
-    RuleRemove(String),
-    /// A rule more, tried last.
-    RuleAdd,
-    /// Typed as the IFC classes a rule (its key) takes, between commas.
-    Classes(String, String),
-}
+pub use crate::app::kinds::library::view_templates::ViewTemplateMessage;
 
-/// Which view template the right pane shows.
-#[derive(Debug, Clone, Default)]
-pub struct ViewTemplateView {
-    pub picked: Option<String>,
-    /// What is being typed in a field, as it is typed.
-    pub typing: Option<(Field, String)>,
-    /// The classes of a rule (its key) as they are being typed (a comma at the end stays).
-    pub classes: Option<(String, String)>,
-}
+pub use crate::app::kinds::library::view_templates::ViewTemplateView;
 
 /// A scale as it is typed: "100", "1:50".
 fn scale_of(typed: &str) -> Option<u32> {

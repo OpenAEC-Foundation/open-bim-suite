@@ -20,56 +20,16 @@ use iced::widget::text::Wrapping;
 use iced::widget::{button, canvas as canvas_widget, column, container, row, scrollable, text, Column};
 use iced::{Center, Color, Element, Fill, Padding, Point, Rectangle, Size, Task};
 use openaec_ui::Language;
+#[cfg(test)]
 use std::collections::HashSet;
 
-/// A group of the Library tab.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Group {
-    Materials,
-    BuildUps(Role),
-    Systems,
-    SystemGroup(SystemGroup),
-    Linear,
-    Steel,
-    Series(Series),
-}
+pub use crate::app::kinds::library::explorer_tab::Group;
 
-/// What is picked in the Library tab, shown with its drawing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Pick {
-    Material(String),
-    BuildUp(String),
-    /// A system type, by id.
-    System(String),
-    Linear(String),
-    /// A profile of the steel table, by designation.
-    Steel(String),
-}
+pub use crate::app::kinds::library::explorer_tab::Pick;
 
-/// The Library tab's state: the groups opened and what is picked.
-#[derive(Debug, Clone, Default)]
-pub struct LibraryView {
-    pub open: HashSet<Group>,
-    pub picked: Option<Pick>,
-}
+pub use crate::app::kinds::library::explorer_tab::LibraryView;
 
-#[derive(Debug, Clone)]
-pub enum LibraryMessage {
-    Toggle(Group),
-    Pick(Pick),
-    /// Give the selected modelled elements this build-up (its id).
-    Assign(String),
-    /// Give the selected modelled systems this system type (its id).
-    AssignSystem(String),
-    Import,
-    /// Add the types of the INB template to the project's library.
-    AddInb,
-    /// The name and bytes of the library file picked.
-    Imported(Option<(String, Vec<u8>)>),
-    Export,
-    /// The file written, or why not; `None` when the dialog was cancelled.
-    Exported(Option<Result<String, String>>),
-}
+pub use crate::app::kinds::library::explorer_tab::LibraryMessage;
 
 /// The library's language for an interface language.
 pub fn lang(l: Language) -> Lang {

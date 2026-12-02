@@ -22,30 +22,9 @@ use iced::{Center, Element, Fill, Length, Task};
 use openaec_ui::design::a11y::{self, Role as Aria};
 use openaec_ui::Language;
 
-#[derive(Debug, Clone)]
-pub enum CodeMessage {
-    /// Edit this code of the project.
-    Pick(String),
-    /// A code more: under the picked one, else under the external walls.
-    Add,
-    Remove,
-    /// Typed as the code itself.
-    Typed(String),
-    /// Enter: the typed code is taken, and its types with it.
-    Done,
-    /// Typed as its name in a language.
-    Named(Lang, String),
-}
+pub use crate::app::kinds::library::codes::CodeMessage;
 
-/// Which code is edited, what is being typed as the code, and why the last change was refused.
-#[derive(Debug, Clone, Default)]
-pub struct CodeView {
-    pub picked: Option<String>,
-    pub draft: Option<String>,
-    pub refused: Option<String>,
-    /// How many types have the code a removal was asked of.
-    pub in_use: Option<usize>,
-}
+pub use crate::app::kinds::library::codes::CodeView;
 
 /// A code more under `under`: the first free one a digit deeper ("21" gives "21.1", "21.1"
 /// gives "21.11"), beside it when it is four digits already; named as the one it stands under.

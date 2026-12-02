@@ -75,171 +75,11 @@ use iced::{Center, Color, Element, Fill, Point, Rectangle, Size, Task};
 use openaec_ui::Language;
 use std::sync::OnceLock;
 
-/// Where library content comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum Source {
-    /// The library every project starts with.
-    #[default]
-    General,
-    /// The content of a country: its drawing standard and its types.
-    Country,
-    /// The house style of a company.
-    Company,
-    /// The library of the open project, a library file or a component.
-    Project,
-}
+pub use crate::app::kinds::library::base::Source;
 
-impl Source {
-    pub const ALL: [Source; 4] = [Source::General, Source::Country, Source::Company, Source::Project];
+pub use crate::app::kinds::library::base::Country;
 
-    pub fn label(self, l: Language) -> &'static str {
-        match self {
-            Source::General => l.text("Algemeen", "General"),
-            Source::Country => l.text("Land", "Country"),
-            Source::Company => l.text("Bedrijf", "Company"),
-            Source::Project => l.text("Project", "Project"),
-        }
-    }
-
-    /// What it holds, in a line: what its button on the ribbon says.
-    pub fn purpose(self, l: Language) -> &'static str {
-        match self {
-            Source::General => l.text(
-                "De algemene bibliotheek: waar elk project mee begint, in elk land en bij elk bedrijf.",
-                "The general library: what every project starts with, in any country and at any company.",
-            ),
-            Source::Country => l.text(
-                "De inhoud van een land: de tekennorm met haar arceringen, en de types, profielen en producten die daar gebruikelijk zijn.",
-                "The content of a country: its drawing standard with its hatches, and the types, profiles and products that are usual there.",
-            ),
-            Source::Company => l.text(
-                "De huisstijl van een bedrijf: logo, kleuren en lettertypen, het titelblok en de sjablonen van zijn tekeningen, en zijn eigen types.",
-                "The house style of a company: logo, colours and fonts, the title block and templates of its drawings, and its own types.",
-            ),
-            Source::Project => l.text(
-                "De bibliotheek van het open project: wat het tabblad Bibliotheek van de Modeller toont. Een bibliotheekbestand of een onderdeel dat je opent, staat hier ook.",
-                "The library of the open project: what the Modeller's Library tab lists. A library file or a component you open shows here too.",
-            ),
-        }
-    }
-
-    /// Its command on the ribbon.
-    pub fn command(self) -> &'static str {
-        match self {
-            Source::General => "library.general",
-            Source::Country => "library.country",
-            Source::Company => "library.company",
-            Source::Project => "library.project",
-        }
-    }
-
-    pub fn icon(self) -> &'static str {
-        match self {
-            Source::General => "construction.library",
-            Source::Country => "draw.coordinate",
-            Source::Company => "theme.light",
-            Source::Project => "project.folder",
-        }
-    }
-}
-
-/// A country whose content the suite holds: so far, its drawing standard.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum Country {
-    #[default]
-    Netherlands,
-    Germany,
-    UnitedKingdom,
-    UnitedStates,
-}
-
-impl Country {
-    pub const ALL: [Country; 4] = [Country::Netherlands, Country::Germany, Country::UnitedKingdom, Country::UnitedStates];
-
-    pub fn label(self, l: Language) -> &'static str {
-        match self {
-            Country::Netherlands => l.text("Nederland", "Netherlands"),
-            Country::Germany => l.text("Duitsland", "Germany"),
-            Country::UnitedKingdom => l.text("Verenigd Koninkrijk", "United Kingdom"),
-            Country::UnitedStates => l.text("Verenigde Staten", "United States"),
-        }
-    }
-
-    /// The drawing standard its hatches follow.
-    pub fn standard(self) -> DrawingStandard {
-        match self {
-            Country::Netherlands => DrawingStandard::Nen47,
-            Country::Germany => DrawingStandard::Din1356,
-            Country::UnitedKingdom => DrawingStandard::Iso128,
-            Country::UnitedStates => DrawingStandard::Ansi,
-        }
-    }
-
-    /// That standard's name, as it is written everywhere.
-    pub fn standard_name(self) -> &'static str {
-        match self {
-            Country::Netherlands => "NEN 47",
-            Country::Germany => "DIN 1356",
-            Country::UnitedKingdom => "ISO 128 / BS 1192",
-            Country::UnitedStates => "ANSI",
-        }
-    }
-
-    /// Whether the steel table of the suite (European sections) is the one used there.
-    fn european_steel(self) -> bool {
-        matches!(self, Country::Netherlands | Country::Germany)
-    }
-}
-
-/// A kind of thing a library holds: what the tree lists and the page shows the tiles of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Category {
-    Materials,
-    /// Planar elements, by what they are for: walls, floors, roofs, ceilings.
-    Planar(Role),
-    /// Linear elements, by their role: columns, beams and the others.
-    Linear(LinearRole),
-    /// The steel table linear elements take their profile from.
-    Steel,
-    /// Systems, by their group.
-    Systems(SystemGroup),
-    /// The drawing standard: its kinds of drawing and the settings they pick from.
-    Kinds,
-    Scales,
-    LinePatterns,
-    Pens,
-    LineStyles,
-    TextStyles,
-    /// The hatches of a set of the catalogue: the signs of NEN 47, or the suite's coloured ones.
-    HatchSet(HatchSet),
-    /// What each kind of material is drawn with under the drawing standard a source follows.
-    Hatches,
-    /// The NL-SfB codes of a library, each with the types that have it.
-    Codes,
-    /// The drawing sets of a library: the rules by which a drawing of a kind is annotated.
-    DrawingSets,
-    /// The view templates of a library: what a drawing of a kind shows in a phase.
-    ViewTemplates,
-    /// The objects of a library, by their group: doors, luminaires, air terminals and the rest.
-    Objects(bim_library::object::ObjectGroup),
-    /// The connection types of a library, by their family: steel, timber and the rest.
-    Connections(bim_library::connection::Family),
-    /// The service types of a library, by what they carry: ducts, pipes, cable trays and the rest.
-    Services(bim_library::service::Carrier),
-    /// The insulation and lining types of a library.
-    Covers,
-    /// The 2D components of Project Ocondat of one series (its place in the catalogue).
-    Components(u8),
-    /// Every type of a library at one level of development.
-    Lod(bim_library::lod::Lod),
-    /// The libraries of the online place, to add to the project.
-    Online,
-    /// A company's house style.
-    Colours,
-    Fonts,
-    /// The sheet formats of the house style, each with its margins and its title block.
-    Sheets,
-}
+pub use crate::app::kinds::library::base::Category;
 
 /// What a category stands under in the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -283,117 +123,11 @@ impl Heading {
     }
 }
 
-impl Category {
-    pub fn label(self, l: Language) -> &'static str {
-        match self {
-            Category::Materials => l.text("Materialen", "Materials"),
-            Category::Planar(role) => crate::app::buildups::role_title(role, l),
-            Category::Linear(role) => match role {
-                LinearRole::Column => l.text("Kolommen", "Columns"),
-                LinearRole::Beam => l.text("Balken", "Beams"),
-                LinearRole::Member => l.text("Staven", "Members"),
-                LinearRole::Mullion => l.text("Stijlen", "Mullions"),
-                LinearRole::Skirting => l.text("Plinten", "Skirtings"),
-                LinearRole::Pipe => l.text("Leidingen", "Pipes"),
-                LinearRole::Duct => l.text("Kanalen", "Ducts"),
-                LinearRole::CableTray => l.text("Kabelgoten", "Cable trays"),
-                LinearRole::Pile => l.text("Palen", "Piles"),
-            },
-            Category::Steel => l.text("Staalprofielen", "Steel profiles"),
-            Category::Systems(group) => crate::app::library::explorer_tab::system_group_label(group, l),
-            Category::Kinds => l.text("Tekeningsoorten", "Kinds of drawing"),
-            Category::Scales => l.text("Schalen", "Scales"),
-            Category::LinePatterns => l.text("Lijnpatronen", "Line patterns"),
-            Category::Pens => l.text("Lijndiktes", "Line weights"),
-            Category::LineStyles => l.text("Lijnstijlen", "Line styles"),
-            Category::TextStyles => l.text("Tekststijlen", "Text styles"),
-            Category::HatchSet(set) => set.name(),
-            Category::Hatches => l.text("Per materiaalsoort", "By kind of material"),
-            Category::Codes => "NL-SfB",
-            Category::DrawingSets => l.text("Tekeningsets", "Drawing sets"),
-            Category::ViewTemplates => l.text("Weergavesjablonen", "View templates"),
-            Category::Objects(group) => group.name(crate::app::library::explorer_tab::lang(l)),
-            Category::Connections(family) => family.name(crate::app::library::explorer_tab::lang(l)),
-            Category::Services(carrier) => carrier.name(crate::app::library::explorer_tab::lang(l)),
-            Category::Covers => l.text("isolatie en bekleding", "insulation and lining"),
-            Category::Components(series) => bim_library::component::series().get(usize::from(series)).map_or("", |s| s.title(crate::app::library::explorer_tab::lang(l))),
-            Category::Lod(lod) => lod.name(),
-            Category::Online => l.text("Open BIM Library", "Open BIM Library"),
-            Category::Colours => l.text("Kleuren", "Colours"),
-            Category::Fonts => l.text("Lettertypen", "Fonts"),
-            Category::Sheets => l.text("Bladformaten", "Sheet formats"),
-        }
-    }
+pub use crate::app::kinds::library::base::Page;
 
-    /// Whether it is a part of the drawing standard that is set in the right pane.
-    pub fn of_standard(self) -> bool {
-        matches!(self, Category::Kinds | Category::Scales | Category::LinePatterns | Category::Pens | Category::LineStyles | Category::TextStyles)
-    }
+pub use crate::app::kinds::library::base::LibrariesView;
 
-    /// The category a setting of the drawing standard is shown in.
-    pub fn of_setting(setting: &Setting) -> Category {
-        match setting {
-            Setting::Kind(_) => Category::Kinds,
-            Setting::LinePattern(_) => Category::LinePatterns,
-            Setting::Pen(_) => Category::Pens,
-            Setting::LineStyle(_) => Category::LineStyles,
-            Setting::TextStyle(_) => Category::TextStyles,
-            Setting::Scale(_) => Category::Scales,
-        }
-    }
-}
-
-/// What the page shows of a category.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Page {
-    /// Its things as tiles.
-    #[default]
-    Tiles,
-    /// The picked thing in 3D.
-    Solid,
-    /// Its things as an IFCX file keeps them.
-    Code,
-}
-
-/// The Library product's state: the source and the country shown, what is searched for, the
-/// category whose tiles show, and what is looked at of a library that is not the project's.
-#[derive(Debug, Clone, Default)]
-pub struct LibrariesView {
-    pub source: Source,
-    pub country: Country,
-    /// What is typed in the search field; from two letters on the page shows what is found.
-    pub query: String,
-    /// The category picked in the tree; `None`: the first the source has.
-    pub category: Option<Category>,
-    /// The tile picked of a library that is not the project's: the right pane shows it.
-    pub looked: Option<Item>,
-    /// What the page shows of the category: its tiles, the picked thing in 3D, or the IFCX code.
-    pub page: Page,
-    /// The 3D view shows its thing with its layers pulled apart.
-    pub apart: bool,
-}
-
-#[derive(Debug, Clone)]
-pub enum LibrariesMessage {
-    Source(Source),
-    /// Show this country's content (and so the country source).
-    Country(Country),
-    /// Typed in the search field.
-    Search(String),
-    /// A found kind of drawing or setting: show it in its standard, with its fields.
-    Open(Setting),
-    /// Show the tiles of this category of the source.
-    Category(Category),
-    /// Look at something of a library that is not the project's, where it lives: from its page
-    /// or from a search.
-    Look(Item),
-    /// Show the category's things as tiles, the picked one in 3D, or their IFCX code.
-    Page(Page),
-    /// Pull the layers of the thing in the 3D view apart (`true`), or leave them as they lie.
-    Apart(bool),
-    /// Put this text on the clipboard: the IFCX code of a thing.
-    Copy(String),
-}
+pub use crate::app::kinds::library::base::LibrariesMessage;
 
 /// What the right pane of the Project page edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -405,30 +139,9 @@ pub enum Editor {
     Code,
 }
 
-/// A library something was found in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shelf {
-    General,
-    Netherlands,
-    Project,
-}
+pub use crate::app::kinds::library::base::Shelf;
 
-/// What a search finds, and what a tile of the page is of.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Item {
-    Material(Shelf, String),
-    BuildUp(Shelf, String),
-    Linear(Shelf, String),
-    System(Shelf, String),
-    /// A profile of the steel table, by its designation.
-    Steel(String),
-    /// A kind of drawing or a setting of the drawing standard.
-    Setting(Setting),
-    /// A hatch of the catalogue, by its key.
-    Hatch(String),
-    /// A 2D component of Project Ocondat, by its id.
-    Component(String),
-}
+pub use crate::app::kinds::library::base::Item;
 
 /// Something found: its name, what kind of thing it is, where it is from, and the thing itself.
 #[derive(Debug, Clone, PartialEq)]

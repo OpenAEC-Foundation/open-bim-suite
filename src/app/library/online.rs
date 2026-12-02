@@ -18,40 +18,11 @@ use iced::widget::{button, column, container, row, text, Column, Space};
 use iced::{Center, Element, Fill, Task};
 use openaec_ui::Language;
 
-/// Where the suite's own online libraries are kept: the address of the index's folder.
-pub const PLACE: &str = "https://raw.githubusercontent.com/octaafpc/open-bim-library/main/";
+pub use crate::app::kinds::library::online::PLACE;
 
-#[derive(Debug, Clone)]
-pub enum OnlineMessage {
-    /// Fetch the index of the place.
-    Refresh,
-    /// The index came back, or why it did not.
-    Index(Result<String, String>),
-    /// Show this library of the index.
-    Pick(String),
-    /// Fetch this library and add it to the project's.
-    Take(String),
-    /// A library came back, or why it did not.
-    Library(String, Result<String, String>),
-}
+pub use crate::app::kinds::library::online::OnlineMessage;
 
-/// The place, its index once fetched, which library is picked, whether something is being
-/// fetched, and what was last said: how many things were added, or why not.
-#[derive(Debug, Clone)]
-pub struct OnlineView {
-    pub place: String,
-    pub index: Option<Index>,
-    pub picked: Option<String>,
-    pub busy: bool,
-    pub added: Option<(String, usize)>,
-    pub failed: Option<String>,
-}
-
-impl Default for OnlineView {
-    fn default() -> Self {
-        Self { place: PLACE.into(), index: None, picked: None, busy: false, added: None, failed: None }
-    }
-}
+pub use crate::app::kinds::library::online::OnlineView;
 
 /// The address of `file` of the place: the place's folder and the file's path in it.
 pub fn address(place: &str, file: &str) -> String {

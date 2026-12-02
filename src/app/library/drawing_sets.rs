@@ -27,62 +27,13 @@ use iced::widget::{button, checkbox, column, container, pick_list, row, text, te
 use iced::{Center, Element, Fill};
 use openaec_ui::Language;
 
-/// A field of the picked set that is typed.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Field {
-    Name,
-    Scale,
-    /// The IFC classes a rule (its key) takes.
-    Classes(String),
-    /// The NL-SfB codes a rule (its key) takes.
-    Codes(String),
-    /// The fields a label type (its key) reads, as words.
-    Fields(String),
-}
+pub use crate::app::kinds::library::drawing_sets::Field;
 
-/// What a rule gives, as it is picked: a label of the set or a dimension.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GivesChoice {
-    pub gives: Gives,
-    label: String,
-}
+pub use crate::app::kinds::library::drawing_sets::GivesChoice;
 
-impl std::fmt::Display for GivesChoice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.label)
-    }
-}
+pub use crate::app::kinds::library::drawing_sets::DrawingSetMessage;
 
-#[derive(Debug, Clone)]
-pub enum DrawingSetMessage {
-    /// Show this drawing set of the source shown.
-    Pick(String),
-    /// Take this set of the library shown into the project as a copy, and show it there.
-    Copy(String),
-    /// Take the picked set of the project away.
-    Remove,
-    Typed(Field, String),
-    /// Move a rule (its key) one place up, or down.
-    Move(String, bool),
-    RuleRemove(String),
-    RuleAdd,
-    Gives(String, GivesChoice),
-    /// Turn a rule (its key) on or off.
-    RuleOn(String, bool),
-    /// The frame, the place, the text style (its key) and the leader of a label type (its key).
-    LabelFrame(String, Frame),
-    LabelPlace(String, Place),
-    LabelStyle(String, String),
-    LabelLeader(String, bool),
-}
-
-/// Which drawing set the right pane shows.
-#[derive(Debug, Clone, Default)]
-pub struct DrawingSetView {
-    pub picked: Option<String>,
-    /// What is being typed in a field, as it is typed (a comma at its end stays).
-    pub typing: Option<(Field, String)>,
-}
+pub use crate::app::kinds::library::drawing_sets::DrawingSetView;
 
 /// A scale as it is typed: "100", "1:50"; empty: every scale.
 fn scale_of(typed: &str) -> Option<Option<u32>> {

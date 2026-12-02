@@ -77,68 +77,9 @@ pub fn like(shape: &ProfileShape, definition: &str) -> Option<ProfileShape> {
     })
 }
 
-#[derive(Debug, Clone)]
-pub enum ProfileMessage {
-    /// Show the types of this role on the Project page.
-    Open(LinearRole),
-    /// Edit this type of the project.
-    Pick(String),
-    /// A type more of the role shown, a rectangle to start with.
-    Add,
-    Duplicate,
-    Remove,
-    /// A name of its own, in place of the rule's; empty for the rule's.
-    Named(String),
-    /// An NL-SfB code of its own, one of the library's; none for the rule's.
-    Coded(Option<String>),
-    /// Whether it bears, said by itself; none: as its code and its role say.
-    Bearing(Option<bool>),
-    /// Whether it is external, said by itself; none: as its code says.
-    External(Option<bool>),
-    /// Typed as its fire rating; empty for none.
-    FireRating(String),
-    Role(LinearRole),
-    /// The material, by its key.
-    Material(String),
-    /// Another of IFC's profile definitions, about the size of the one it had.
-    Definition(&'static str),
-    /// Typed as the value of an attribute of the profile definition.
-    Typed(usize, String),
-    /// Enter: the typed value is taken.
-    Done,
-    /// Typed to find a profile of the steel table.
-    Find(String),
-    /// Show one series of the steel table (by its name in a designation), or all.
-    Series(Option<&'static str>),
-    /// A profile of the steel table is clicked: the picked type takes it; with none picked, a
-    /// type of the role shown is made of it.
-    Steel(String),
-    /// From a search: a beam of this profile of the steel table, in the project.
-    FromSteel(String),
-    /// Edit a type of another library as a copy in the project.
-    Copy(Shelf, String),
-    /// Make the elements of the picked type as it is now.
-    Follow,
-}
+pub use crate::app::kinds::library::profiles::ProfileMessage;
 
-/// Which role's types show, which one is edited, what is being typed, what of the steel table
-/// shows, and why the last change was refused.
-#[derive(Debug, Clone, Default)]
-pub struct ProfileView {
-    pub role: Option<LinearRole>,
-    pub picked: Option<String>,
-    pub draft: Option<(usize, String)>,
-    pub find: String,
-    pub series: Option<&'static str>,
-    pub refused: Option<String>,
-}
-
-impl ProfileView {
-    /// The role whose types show: columns until another is opened.
-    pub fn shown(&self) -> LinearRole {
-        self.role.unwrap_or(LinearRole::Column)
-    }
-}
+pub use crate::app::kinds::library::profiles::ProfileView;
 
 /// Changes linear type `id` of `library`; it stays as it was when it would no longer check.
 pub fn change(library: &mut Library, id: &str, change: impl FnOnce(&mut LinearType)) -> Result<(), LibraryError> {

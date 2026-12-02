@@ -11,7 +11,9 @@
 //! `type_follow`): the pane says how many there are.
 
 use crate::app::ext::*;
-use crate::app::libraries::{Category, Editor, Shelf};
+use crate::app::libraries::{Category, Editor};
+#[cfg(test)]
+use crate::app::libraries::Shelf;
 use crate::app::type_follow::{use_note, TypeRef};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
@@ -22,60 +24,9 @@ use iced::{Center, Element, Fill, Length, Task};
 use openaec_ui::design::a11y::{self, Role as Aria};
 use openaec_ui::Language;
 
-#[derive(Debug, Clone)]
-pub enum BuildUpMessage {
-    /// Show the build-ups of this role on the Project page.
-    Open(Role),
-    /// Edit this build-up of the project.
-    Pick(String),
-    /// A build-up more of the role shown, of one layer to start with.
-    Add,
-    /// A copy of the picked one, to change.
-    Duplicate,
-    Remove,
-    /// A name of its own, in place of the rule's; empty for the rule's.
-    Named(String),
-    /// An NL-SfB code of its own, one of the library's; none for the rule's.
-    Coded(Option<String>),
-    /// Whether it bears, said by itself; none: as its code says.
-    Bearing(Option<bool>),
-    /// Whether it is external, said by itself; none: as its code says.
-    External(Option<bool>),
-    /// Typed as its fire rating; empty for none.
-    FireRating(String),
-    /// The material (its key) of a layer.
-    Material(usize, String),
-    /// Typed as a layer's thickness in millimetres.
-    Typed(usize, String),
-    /// Enter: the typed thickness is taken.
-    Done,
-    /// A layer more after this one, like it.
-    AddLayer(usize),
-    RemoveLayer(usize),
-    /// Moves a layer towards the exterior or the top (`true`), or away from it.
-    Move(usize, bool),
-    /// Edit a build-up of another library as a copy in the project.
-    Copy(Shelf, String),
-    /// Make the elements of the picked build-up as it is now.
-    Follow,
-}
+pub use crate::app::kinds::library::buildups::BuildUpMessage;
 
-/// Which role's build-ups show, which one is edited, what is being typed as a thickness, and why
-/// the last change was refused.
-#[derive(Debug, Clone, Default)]
-pub struct BuildUpView {
-    pub role: Option<Role>,
-    pub picked: Option<String>,
-    pub draft: Option<(usize, String)>,
-    pub refused: Option<String>,
-}
-
-impl BuildUpView {
-    /// The role whose build-ups show: walls until another is opened.
-    pub fn shown(&self) -> Role {
-        self.role.unwrap_or(Role::Wall)
-    }
-}
+pub use crate::app::kinds::library::buildups::BuildUpView;
 
 /// Changes build-up `id` of `library`; it stays as it was when it would no longer check.
 pub fn change(library: &mut Library, id: &str, change: impl FnOnce(&mut BuildUp)) -> Result<(), LibraryError> {

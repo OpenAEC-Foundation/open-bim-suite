@@ -27,25 +27,7 @@ use iced::{Center, Color, Element, Fill, Length, Task};
 use openaec_ui::design::a11y::{self, Role as Aria};
 use openaec_ui::Language;
 
-/// A property of the picked material that is typed: its physics, and where they are from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Prop {
-    Density,
-    Conductivity,
-    SpecificHeat,
-    Vapour,
-    Fire,
-    Source,
-    Date,
-}
-
-impl Prop {
-    pub const ALL: [Prop; 7] = [Prop::Density, Prop::Conductivity, Prop::SpecificHeat, Prop::Vapour, Prop::Fire, Prop::Source, Prop::Date];
-
-    fn at(self) -> usize {
-        Prop::ALL.iter().position(|p| *p == self).unwrap_or(0)
-    }
-}
+pub use crate::app::kinds::library::materials::Prop;
 
 /// The physics of a material as its fields show them: each value as text, empty where open.
 pub fn props_of(library: &Library, key: &str) -> [String; 7] {
@@ -70,29 +52,7 @@ pub fn props_read(typed: &[String; 7]) -> Result<(bim_library::physics::Physics,
     Ok((physics, bim_library::aspect::Origin { source: typed[Prop::Source.at()].trim().to_string(), date: typed[Prop::Date.at()].trim().to_string(), region: None }))
 }
 
-/// A field of the price of the picked material that is typed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Price {
-    Currency,
-    Material,
-    Labour,
-    Equipment,
-    Subcontractor,
-    Other,
-    IndexName,
-    IndexValue,
-    Source,
-    Date,
-    Region,
-}
-
-impl Price {
-    pub const ALL: [Price; 11] = [Price::Currency, Price::Material, Price::Labour, Price::Equipment, Price::Subcontractor, Price::Other, Price::IndexName, Price::IndexValue, Price::Source, Price::Date, Price::Region];
-
-    fn at(self) -> usize {
-        Price::ALL.iter().position(|p| *p == self).unwrap_or(0)
-    }
-}
+pub use crate::app::kinds::library::materials::Price;
 
 /// The price of a material as its fields show it: each part as text, empty where nothing.
 pub fn price_of(library: &Library, key: &str) -> ([String; 11], bim_library::cost::Unit, bool) {
@@ -176,84 +136,9 @@ impl std::fmt::Display for UnitChoice {
     }
 }
 
-#[derive(Debug, Clone)]
-pub enum MaterialMessage {
-    /// The level of detail the project's drawings show its materials at.
-    Detail(bim_library::detail::Detail),
-    /// Typed as a part of its price, or as where the price is from.
-    Priced(Price, String),
-    /// The unit its price is per.
-    PriceUnit(bim_library::cost::Unit),
-    /// Whether its price was checked against its source.
-    PriceVerified(bool),
-    /// Take its price away.
-    PriceRemove,
-    /// Typed as a property of its physics, or as their source or their date.
-    Property(Prop, String),
-    /// Edit this material of the project.
-    Pick(String),
-    /// A material more, to be named.
-    Add,
-    Duplicate,
-    Remove,
-    /// Typed as its name in a language.
-    Named(Lang, String),
-    /// Typed as its colour: "#b9b9b9".
-    Hex(String),
-    /// Its red, green or blue (0, 1, 2) set.
-    Channel(usize, u8),
-    /// A slider is let go: the model takes the colour.
-    Shown,
-    Hatch(HatchKind),
-    /// Typed as its grade or strength class ("C24"); empty for none.
-    Graded(String),
-    /// It names this exposure class of concrete ("XC4"), or names it no more.
-    Exposed(String, bool),
-    /// Its own hatch of the hatch catalogue, by its key; none: drawn by its hatch kind.
-    Sign(Option<String>),
-    /// Edit a material of another library: a copy of it in the project, under its key.
-    Copy(Shelf, String),
-    /// The hatch standard the project hatches by, by its key.
-    Standard(String),
-    /// A standard more: a copy of the chosen one, to be named, and chosen.
-    AddStandard,
-    /// Typed as the name of the chosen standard.
-    StandardNamed(String),
-    /// Under the chosen standard: the hatch of a cut through the material, by its key; none:
-    /// by its hatch kind.
-    Cut(Option<String>),
-    /// Under the chosen standard: the hatch of a face of it that is seen; none: no hatch.
-    Face(Option<String>),
-    /// Typed as the scale from which its hatch is drawn ("100" for 1 : 100); empty: always.
-    From(String),
-    /// What a smaller drawing shows.
-    Below(Below),
-    /// Under the chosen standard it names no hatch of its own any more: its sign gives it.
-    Usual,
-}
+pub use crate::app::kinds::library::materials::MaterialMessage;
 
-/// Which material is edited, what is being typed, and how many types held a removal back.
-#[derive(Debug, Clone, Default)]
-pub struct MaterialView {
-    pub picked: Option<String>,
-    /// A name as it is being typed, in its language: a name cannot be empty, its field can.
-    pub name: Option<(Lang, String)>,
-    /// A colour as it is being typed.
-    pub hex: Option<String>,
-    /// How many types are made of the material a removal was asked of.
-    pub in_use: Option<usize>,
-    /// The scale its hatch is drawn from, as it is being typed.
-    pub from: Option<String>,
-    /// The name of the chosen hatch standard, as it is being typed.
-    pub standard: Option<String>,
-    /// Its physics as they are being typed, and why they are not taken yet.
-    pub props: Option<[String; 7]>,
-    pub props_refused: Option<String>,
-    /// Its price as it is being typed, with its unit and whether it is verified, and why it is
-    /// not taken yet.
-    pub price: Option<([String; 11], bim_library::cost::Unit, bool)>,
-    pub price_refused: Option<String>,
-}
+pub use crate::app::kinds::library::materials::MaterialView;
 
 /// A colour as it is typed: "#b9b9b9".
 pub fn hex(colour: [u8; 3]) -> String {

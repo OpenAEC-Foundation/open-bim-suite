@@ -2,6 +2,7 @@
 //! ribbon on top, explorer left, 3D viewport centre, properties and layers right, status bar
 //! bottom.
 
+pub mod kinds;
 mod common;
 use common::caps;
 mod validator;

@@ -33,113 +33,15 @@ use iced::{Center, Color, Element, Fill, Length, Task};
 use openaec_ui::design::a11y::{self, Role as Aria};
 use openaec_ui::Language;
 
-/// A part of a system type across its face: the face itself, or a layer by its place.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Part {
-    #[default]
-    Face,
-    Layer(usize),
-}
+pub use crate::app::kinds::library::systems::Part;
 
-/// A size of a type or of one of its parts, typed in millimetres.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Size {
-    /// A grid's bays, centre to centre.
-    Bay,
-    /// A grid's rows, centre to centre.
-    Row,
-    /// The panels' thickness.
-    Thickness,
-    /// The members' size in the face.
-    Width,
-    /// The members' size across the face.
-    Depth,
-    /// How high a frame's header over an opening is.
-    Header,
-    /// How long a frame's prefab units are at most; empty for a frame made in one piece.
-    Unit,
-    /// A layer's centre from the face, the exterior positive.
-    Offset,
-    /// How high above its level a lying type lies.
-    Lying,
-}
+pub use crate::app::kinds::library::systems::Size;
 
-/// How a part's members lie.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Lie {
-    /// A layer of boards alone, laid edge to edge.
-    None,
-    /// On the lines of the grid.
-    Grid,
-    /// As a frame: plates along its foot and head, studs between them.
-    Framed,
-}
+pub use crate::app::kinds::library::systems::Lie;
 
-#[derive(Debug, Clone)]
-pub enum SystemMessage {
-    /// Whether it bears, said by itself; none: as its code and its group say.
-    Bearing(Option<bool>),
-    /// Whether it is external, said by itself; none: as its code says.
-    External(Option<bool>),
-    /// Typed as its fire rating; empty for none.
-    FireRating(String),
-    /// Show the types of this group on the Project page.
-    Open(SystemGroup),
-    /// Edit this type of the project.
-    Pick(String),
-    /// A type more of the group shown: the general library's first of that group.
-    Add,
-    Duplicate,
-    Remove,
-    /// Another group, and so another IFC class; a floor or a ceiling lies, the others stand.
-    Group(SystemGroup),
-    Corners(Corner),
-    /// An NL-SfB code of its own, one of the library's; none for the rule's.
-    Coded(Option<String>),
-    /// Show the fields of this part.
-    Part(Part),
-    /// Typed as a size.
-    Typed(Part, Size, String),
-    /// Enter: the typed size is taken.
-    Done,
-    /// The material (its key) of a part's panels.
-    PanelMaterial(Part, String),
-    /// The material (its key) of a part's members.
-    MemberMaterial(Part, String),
-    Pattern(Part, Pattern),
-    Members(Part, Lie),
-    /// How many plates lie at a frame's head (`true`) or its foot.
-    Plates(Part, bool, u8),
-    /// A layer more at the exterior (`true`) or the interior, against the outermost there.
-    AddLayer(bool),
-    RemoveLayer(usize),
-    /// Moves a layer towards the exterior (`true`) or the interior.
-    Move(usize, bool),
-    /// Lays the layers against one another.
-    CloseUp,
-    /// Edit a type of another library as a copy in the project.
-    Copy(Shelf, String),
-    /// Make the elements of the picked type as it is now.
-    Follow,
-}
+pub use crate::app::kinds::library::systems::SystemMessage;
 
-/// Which group's types show, which one is edited, which of its parts shows its fields, what is
-/// being typed, and why the last change was refused.
-#[derive(Debug, Clone, Default)]
-pub struct SystemView {
-    pub group: Option<SystemGroup>,
-    pub picked: Option<String>,
-    pub part: Part,
-    pub draft: Option<(Part, Size, String)>,
-    pub refused: Option<String>,
-}
-
-impl SystemView {
-    /// The group whose types show: curtain walls until another is opened.
-    pub fn shown(&self) -> SystemGroup {
-        self.group.unwrap_or(SystemGroup::CurtainWall)
-    }
-}
+pub use crate::app::kinds::library::systems::SystemView;
 
 /// The grid, the members and the panels of a part of a type.
 fn part_of(t: &SystemType, part: Part) -> Option<(&Grid, Option<&Members>, &Panels)> {

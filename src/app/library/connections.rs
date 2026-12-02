@@ -69,49 +69,11 @@ pub fn type_of<'a>(library: &'a Library, kind: &ConnectionKind) -> Option<&'a Co
     for_members(library).find(|t| t.recipe == recipe)
 }
 
-/// A size of a plate that is typed into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Field {
-    Thickness,
-    /// An end plate's margin past the profile; a fin plate's edge distance.
-    Margin,
-    /// A fin plate's gap to the face.
-    Gap,
-    Bolt,
-    Hole,
-    Rows,
-}
+pub use crate::app::kinds::library::connections::Field;
 
-#[derive(Debug, Clone)]
-pub enum ConnectionMessage {
-    /// Show this type of the source shown.
-    Pick(String),
-    /// Take this type of another library into the project's.
-    Take(Shelf, String),
-    /// A copy of the picked type of the project, under a key of its own.
-    Copy,
-    /// Remove the picked type from the project's library.
-    Remove,
-    /// Typed into a size of the picked type of the project.
-    Typed(Field, String),
-    /// Make the picked type of the project a favourite, or no longer one.
-    Favourite,
-    /// Typed to find a type for the selected join.
-    Find(String),
-}
+pub use crate::app::kinds::library::connections::ConnectionMessage;
 
-/// Which type the right pane shows, why the last change was refused, and what is typed in a
-/// field that does not hold together yet.
-#[derive(Debug, Clone, Default)]
-pub struct ConnectionView {
-    pub picked: Option<String>,
-    pub refused: Option<String>,
-    pub draft: Option<(Field, String)>,
-    /// The types last given to a join, the latest first (five at most).
-    pub recent: Vec<String>,
-    /// What is typed to find a type for the selected join.
-    pub find: String,
-}
+pub use crate::app::kinds::library::connections::ConnectionView;
 
 /// A type of `from` taken into `library`, with the material its parts are of; its key. A type
 /// the library has is not taken twice.

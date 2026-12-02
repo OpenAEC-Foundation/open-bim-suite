@@ -23,68 +23,11 @@ use iced::{Center, Color, Element, Fill, Length, Point, Rectangle, Size, Task};
 use openaec_ui::design::a11y::{self, Role as Aria};
 use openaec_ui::Language;
 
-/// A field of the house style that is typed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Typed {
-    Name,
-    Address,
-    Postcode,
-    City,
-    Country,
-    Phone,
-    Email,
-    Website,
-    Registration,
-    TextFont,
-    HeadingFont,
-    /// The colour picked, as six hexadecimal digits.
-    Hex,
-    /// The name of the colour picked, in the interface's language.
-    ColourName,
-    TextHeight,
-    TerminatorSize,
-    Gap,
-    Overshoot,
-    BlockWidth,
-}
+pub use crate::app::kinds::library::house::Typed;
 
-#[derive(Debug, Clone)]
-pub enum HouseMessage {
-    /// Set this colour, by its key.
-    Colour(String),
-    /// A colour more, of the office's own.
-    AddColour,
-    /// Removes the colour picked, when it is one of the office's own.
-    RemoveColour,
-    /// Show this sheet format as the sample.
-    Sheet(String),
-    Typed(Typed, String, Lang),
-    Terminator(Terminator),
-    /// The hatch standard the office hatches by (its key); none: the library's own choice.
-    HatchStandard(Option<String>),
-    /// Pick a `brand.yaml` of the OpenAEC Blueprint to take the name, the colours and the
-    /// typefaces from.
-    OpenBrand,
-    /// The text of the picked file, or why it could not be read; none: nothing was picked.
-    BrandRead(Option<Result<String, String>>),
-    /// Save the house style's name, colours and typefaces as a `brand.yaml`.
-    SaveBrand,
-    /// The name of the file it was saved as, or why not; none: nothing was picked.
-    BrandSaved(Option<Result<String, String>>),
-}
+pub use crate::app::kinds::library::house::HouseMessage;
 
-/// Which colour is set, which sheet format the sample shows, what is being typed that was not
-/// taken, and why not.
-#[derive(Debug, Clone, Default)]
-pub struct HouseView {
-    pub colour: Option<String>,
-    pub sheet: Option<String>,
-    pub draft: Option<(Typed, String)>,
-    pub refused: Option<String>,
-    /// What the last `brand.yaml` did: how many things were taken from one, or where one was
-    /// saved.
-    pub brand: Option<String>,
-}
+pub use crate::app::kinds::library::house::HouseView;
 
 /// The roles a house style's colours have from the start: they are not removed.
 const ROLES: [&str; 6] = ["primary", "secondary", "accent", "text", "muted", "background"];

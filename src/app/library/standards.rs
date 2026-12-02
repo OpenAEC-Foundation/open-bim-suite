@@ -18,106 +18,15 @@ use iced::{Center, Color, Element, Fill, Length, Point, Rectangle, Task};
 use openaec_ui::Language;
 use serde_json::Value;
 
-/// A part of the standard that can be picked and set.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Setting {
-    Kind(String),
-    LinePattern(String),
-    Pen(String),
-    /// A line style: a pen, a line pattern and a colour under a name.
-    LineStyle(String),
-    TextStyle(String),
-    /// A scale, as 1 to this.
-    Scale(u32),
-}
+pub use crate::app::kinds::library::standards::Setting;
 
-/// A kind of setting one more can be added of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Part {
-    LinePattern,
-    Pen,
-    LineStyle,
-    TextStyle,
-}
+pub use crate::app::kinds::library::standards::Part;
 
-/// A field of a picked setting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Field {
-    Name,
-    Code,
-    Number,
-    Discipline,
-    View,
-    /// The usual scale.
-    Scale,
-    Cut,
-    Beyond,
-    Hidden,
-    Text,
-    Width,
-    Height,
-    Dashes,
-    /// A pen's widths at scales: "100=0.35 200=0.25".
-    Scaled,
-    /// The pen of a line style.
-    Pen,
-    /// The line pattern of a line style.
-    Pattern,
-    /// The colour of a line style: "#rrggbb", or nothing.
-    Colour,
-    /// The line style a kind of drawing draws a line in; nothing: by the kind's pens.
-    Line(Line),
-}
+pub use crate::app::kinds::library::standards::Field;
 
-impl Field {
-    /// Whether what is typed is taken at once; a number waits for Enter, half typed it is none.
-    fn live(self) -> bool {
-        matches!(self, Field::Name | Field::Code | Field::Number)
-    }
-}
+pub use crate::app::kinds::library::standards::StandardMessage;
 
-#[derive(Debug, Clone)]
-pub enum StandardMessage {
-    Pick(Setting),
-    /// Typed into a field of the picked setting, in the language its name is shown in.
-    Typed(Field, String, Lang),
-    /// Enter in a field: what was typed is taken.
-    Done,
-    /// Picked from a list for a field.
-    Set(Field, String),
-    /// A scale the picked kind is drawn at, on or off.
-    Scale(u32),
-    Hatched(bool),
-    AddKind,
-    /// A line pattern, a pen, a line style or a text style more, to be set after.
-    Add(Part),
-    /// Reads a file of AutoCAD linetypes (`.lin`) into the line patterns.
-    OpenLin,
-    /// The text of the file picked; none when none was.
-    LinRead(Option<Result<String, String>>),
-    /// Writes the line patterns as a file of AutoCAD linetypes.
-    SaveLin,
-    /// The name of the file written; none when none was.
-    LinSaved(Option<Result<String, String>>),
-    /// Typed as a scale to add: "1:25".
-    ScaleTyped(String),
-    /// Enter in the field of a scale to add.
-    AddScale,
-    /// What is picked leaves the standard, unless a kind of drawing still uses it.
-    Remove,
-}
-
-/// What is picked of the standard, what is being typed, and why the last change was refused.
-#[derive(Debug, Clone, Default)]
-pub struct StandardView {
-    pub picked: Option<Setting>,
-    pub draft: Option<(Field, String, Lang)>,
-    pub refused: Option<String>,
-    /// What is typed as a scale to add.
-    pub scale: String,
-    /// What came of the last file of linetypes: how many patterns were read, or its name.
-    pub lin: Option<String>,
-}
+pub use crate::app::kinds::library::standards::StandardView;
 
 /// A number as typed, with a decimal point or comma.
 pub(in crate::app) fn number(text: &str) -> Option<f64> {
