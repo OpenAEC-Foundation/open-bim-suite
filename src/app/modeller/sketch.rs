@@ -66,22 +66,16 @@ const ON_LINE: f32 = 4.0;
 /// A click is rounded to this (metres).
 const ROUND: f64 = 0.01;
 
-/// A line of the sketch, in plan: from `a` to `b`, straight or an arc with `bulge` (the tangent
-/// of a quarter of its angle, above zero where it bows to the right of its way).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Segment {
-    pub a: DVec2,
-    pub b: DVec2,
-    pub bulge: f64,
-}
+pub use crate::app::kinds::modeller::sketch::Segment;
 
-impl Segment {
-    pub fn line(a: DVec2, b: DVec2) -> Self {
+#[easy_ext::ext(SegmentExt)]
+pub impl Segment {
+    fn line(a: DVec2, b: DVec2) -> Self {
         Self { a, b, bulge: 0.0 }
     }
 
     /// The arc from `a` to `b` through `p`; a straight line where the three lie on one.
-    pub fn through(a: DVec2, b: DVec2, p: DVec2) -> Self {
+    fn through(a: DVec2, b: DVec2, p: DVec2) -> Self {
         let side = (b - a).perp_dot(p - a);
         if side.abs() < MEET * a.distance(b) {
             return Self::line(a, b);
@@ -188,210 +182,14 @@ impl Segment {
     }
 }
 
-/// What a click in the sketch does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SketchTool {
-    /// Picks a line; a drag moves a point.
-    #[default]
-    Pick,
-    Copy,
-    Line,
-    Rectangle,
-    Circle,
-    Arc,
-    /// Takes over the line under the click: a wall's side, a floor's edge, a grid line.
-    Trace,
-    Trim,
-    /// The line a stair climbs along, from its foot: each click a point of it.
-    Path,
-}
+pub use crate::app::kinds::modeller::sketch::SketchTool;
 
-/// Why the lines of a sketch make no outline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SketchError {
-    /// No lines.
-    Empty,
-    /// A line ends where no other begins.
-    Gap,
-    /// More than two lines meet in a point.
-    Branch,
-    /// A stair's sketch without the line it climbs along.
-    NoPath,
-    /// A loop inside a wall's outline is not a rectangle with level and plumb sides.
-    OpeningNotSquare,
-    /// A loop inside a system floor's outline is not a rectangle along its laying direction.
-    OpeningNotAlong,
-}
+pub use crate::app::kinds::modeller::sketch::SketchError;
 
-impl SketchError {
-    pub fn reason(self, l: Language) -> &'static str {
-        match self {
-            Self::Empty => l.text("De schets heeft geen lijnen", "The sketch has no lines"),
-            Self::Gap => l.text("De omtrek is niet gesloten", "The outline is not closed"),
-            Self::Branch => l.text("In een punt komen meer dan twee lijnen samen", "More than two lines meet in a point"),
-            Self::NoPath => l.text("Teken de looplijn (P) van de voet naar de kop van de trap", "Draw the line it climbs along (P), from the foot of the stair to its head"),
-            Self::OpeningNotAlong => l.text("Een opening in een systeemvloer is een rechthoek langs de legrichting", "An opening in a system floor is a rectangle along its laying direction"),
-            Self::OpeningNotSquare => l.text("Een opening in een wand is een rechthoek, waterpas en te lood", "An opening in a wall is a rectangle, level and plumb"),
-        }
-    }
-}
+pub use crate::app::kinds::modeller::sketch::Sketch;
 
-/// The sketch of a floor's outline, open.
-#[derive(Debug, Clone)]
-pub struct Sketch {
-    /// The floor whose outline it is; none for a new floor, made when the sketch is finished.
-    pub element: Option<ElementId>,
-    /// A new floor's name and level, as the Slab tool gives them.
-    pub new: Option<(&'static str, Option<String>)>,
-    /// The sketch is a stair's: what is drawn becomes a stair, not a floor.
-    pub stair: bool,
-    /// A stair's line: where it climbs along, from its foot.
-    pub path: Vec<DVec2>,
-    /// The lines of a roof's outline with an angle of their own (degrees; 0: no slope, a gable),
-    /// each by its two ends.
-    pub slopes: Vec<(DVec2, DVec2, f64)>,
-    /// The height the sketch lies at: the floor's top (scene coordinates).
-    pub top: f64,
-    pub segments: Vec<Segment>,
-    pub tool: SketchTool,
-    /// The point clicked first, of a line, a rectangle or an arc under way.
-    pub first: Option<DVec2>,
-    /// The end of an arc under way, clicked second.
-    pub second: Option<DVec2>,
-    /// Where the next click would land, while the cursor is over the viewport.
-    pub cursor: Option<DVec2>,
-    /// The line picked.
-    pub picked: Option<usize>,
-    /// The point being dragged, where it is now.
-    pub held: Option<DVec2>,
-    /// Why Tab could not finish it.
-    pub error: Option<SketchError>,
-    /// The sketch of a wall: where its face stands. None for a floor's, which lies at `top`.
-    pub face: Option<Face>,
-}
-
-/// The face of a standing wall a sketch is drawn in: a point of the sketch is so far `along` it
-/// from `origin` and so far up.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Face {
-    pub origin: DVec3,
-    pub along: DVec3,
-}
-
-impl Sketch {
-    /// Where point `p` of the sketch is in the scene.
-    fn lift(&self, p: DVec2) -> DVec3 {
-        match self.face {
-            Some(f) => f.origin + f.along * p.x + DVec3::Z * p.y,
-            None => p.extend(self.top),
-        }
-    }
-}
-
-/// A closed loop of a sketch: its corners in order, each with the bulge of the edge that leaves it.
-pub type Loop = Vec<(DVec2, f64)>;
-
-/// The closed loops the lines make. Every point must be the end of two lines.
-pub fn loops(segments: &[Segment]) -> Result<Vec<Loop>, SketchError> {
-    let segments: Vec<Segment> = segments.iter().copied().filter(|s| s.length() > MEET).collect();
-    if segments.is_empty() {
-        return Err(SketchError::Empty);
-    }
-    // the points, and for each line the two it runs between
-    let mut points: Vec<DVec2> = Vec::new();
-    let mut node = |p: DVec2| match points.iter().position(|q| q.distance(p) <= MEET) {
-        Some(i) => i,
-        None => {
-            points.push(p);
-            points.len() - 1
-        }
-    };
-    let ends: Vec<[usize; 2]> = segments.iter().map(|s| [node(s.a), node(s.b)]).collect();
-    let degree = |n: usize| ends.iter().flatten().filter(|&&e| e == n).count();
-    if (0..points.len()).any(|n| degree(n) > 2) {
-        return Err(SketchError::Branch);
-    }
-    if (0..points.len()).any(|n| degree(n) < 2) {
-        return Err(SketchError::Gap);
-    }
-    // every point has two lines: walk each loop from a line not yet walked, round to its start
-    let mut used = vec![false; segments.len()];
-    let mut out = Vec::new();
-    while let Some(first) = used.iter().position(|u| !u) {
-        used[first] = true;
-        let start = ends[first][0];
-        let mut ring: Loop = vec![(points[start], segments[first].bulge)];
-        let mut at = ends[first][1];
-        while at != start {
-            let Some(next) = (0..segments.len()).find(|&k| !used[k] && ends[k].contains(&at)) else { return Err(SketchError::Gap) };
-            used[next] = true;
-            // walked from its end to its start, a line bows the other way
-            let forward = ends[next][0] == at;
-            ring.push((points[at], if forward { segments[next].bulge } else { -segments[next].bulge }));
-            at = ends[next][if forward { 1 } else { 0 }];
-        }
-        out.push(ring);
-    }
-    Ok(out)
-}
-
-/// The corners and the bulges of a loop apart.
-fn apart(ring: &Loop) -> (Vec<DVec2>, Vec<f64>) {
-    ring.iter().copied().unzip()
-}
-
-/// Twice the area inside a ring of points, whichever way it runs.
-fn area2(ring: &[DVec2]) -> f64 {
-    let n = ring.len();
-    (0..n).map(|k| ring[k].perp_dot(ring[(k + 1) % n])).sum::<f64>().abs()
-}
-
-/// The lines with the stretch of line `index` under point `at` taken away: between the two
-/// nearest places where other lines cross or touch it, or the whole line where none does.
-pub fn trimmed(segments: &[Segment], index: usize, at: DVec2) -> Vec<Segment> {
-    let Some(&s) = segments.get(index) else { return segments.to_vec() };
-    let t0 = s.along(at);
-    let cuts: Vec<f64> = segments.iter().enumerate().filter(|(k, _)| *k != index).flat_map(|(_, o)| s.crossings(o)).collect();
-    let from = cuts.iter().copied().filter(|t| *t <= t0).fold(0.0, f64::max);
-    let to = cuts.iter().copied().filter(|t| *t >= t0).fold(1.0, f64::min);
-    let mut left = Vec::new();
-    if from > 0.0 {
-        left.push(s.part(0.0, from));
-    }
-    if to < 1.0 {
-        left.push(s.part(to, 1.0));
-    }
-    let mut out = segments.to_vec();
-    out.splice(index..=index, left);
-    out
-}
-
-/// The circle about `centre` through `on`, as four quarter arcs that run round anticlockwise.
-fn circle(centre: DVec2, on: DVec2) -> [Segment; 4] {
-    let r = on - centre;
-    let at = |k: usize| centre + DVec2::from_angle(k as f64 * PI / 2.0).rotate(r);
-    // a quarter turn: the tangent of a quarter of it; it bows to the right of its way
-    let bulge = (PI / 8.0).tan();
-    [0, 1, 2, 3].map(|k| Segment { a: at(k), b: at(k + 1), bulge })
-}
-
-/// How far the end of a line taken over may lie from the corner it is made to end in (metres):
-/// the sides of two walls that meet end short of their corner or run past it by a wall's
-/// thickness.
-const CORNER: f64 = 1.0;
-
-/// Whether `line` runs between `a` and `b`, either way.
-fn same_line(a: DVec2, b: DVec2, line: &Segment) -> bool {
-    (line.a.distance(a) <= MEET && line.b.distance(b) <= MEET) || (line.a.distance(b) <= MEET && line.b.distance(a) <= MEET)
-}
-
-/// The four sides of the rectangle between corners `a` and `b`.
-fn rectangle(a: DVec2, b: DVec2) -> [Segment; 4] {
-    let (c, d) = (DVec2::new(b.x, a.y), DVec2::new(a.x, b.y));
-    [Segment::line(a, c), Segment::line(c, b), Segment::line(b, d), Segment::line(d, a)]
-}
-
-impl Sketch {
+#[easy_ext::ext(SketchOfExt)]
+pub impl Sketch {
     /// The points of the sketch, each once: the ends of its lines.
     fn points(&self) -> Vec<DVec2> {
         let mut points: Vec<DVec2> = Vec::new();
@@ -507,6 +305,111 @@ impl Sketch {
             self.segments.push(line);
         }
     }
+}
+
+pub use crate::app::kinds::modeller::sketch::Face;
+
+/// A closed loop of a sketch: its corners in order, each with the bulge of the edge that leaves it.
+pub type Loop = Vec<(DVec2, f64)>;
+
+/// The closed loops the lines make. Every point must be the end of two lines.
+pub fn loops(segments: &[Segment]) -> Result<Vec<Loop>, SketchError> {
+    let segments: Vec<Segment> = segments.iter().copied().filter(|s| s.length() > MEET).collect();
+    if segments.is_empty() {
+        return Err(SketchError::Empty);
+    }
+    // the points, and for each line the two it runs between
+    let mut points: Vec<DVec2> = Vec::new();
+    let mut node = |p: DVec2| match points.iter().position(|q| q.distance(p) <= MEET) {
+        Some(i) => i,
+        None => {
+            points.push(p);
+            points.len() - 1
+        }
+    };
+    let ends: Vec<[usize; 2]> = segments.iter().map(|s| [node(s.a), node(s.b)]).collect();
+    let degree = |n: usize| ends.iter().flatten().filter(|&&e| e == n).count();
+    if (0..points.len()).any(|n| degree(n) > 2) {
+        return Err(SketchError::Branch);
+    }
+    if (0..points.len()).any(|n| degree(n) < 2) {
+        return Err(SketchError::Gap);
+    }
+    // every point has two lines: walk each loop from a line not yet walked, round to its start
+    let mut used = vec![false; segments.len()];
+    let mut out = Vec::new();
+    while let Some(first) = used.iter().position(|u| !u) {
+        used[first] = true;
+        let start = ends[first][0];
+        let mut ring: Loop = vec![(points[start], segments[first].bulge)];
+        let mut at = ends[first][1];
+        while at != start {
+            let Some(next) = (0..segments.len()).find(|&k| !used[k] && ends[k].contains(&at)) else { return Err(SketchError::Gap) };
+            used[next] = true;
+            // walked from its end to its start, a line bows the other way
+            let forward = ends[next][0] == at;
+            ring.push((points[at], if forward { segments[next].bulge } else { -segments[next].bulge }));
+            at = ends[next][if forward { 1 } else { 0 }];
+        }
+        out.push(ring);
+    }
+    Ok(out)
+}
+
+/// The corners and the bulges of a loop apart.
+fn apart(ring: &Loop) -> (Vec<DVec2>, Vec<f64>) {
+    ring.iter().copied().unzip()
+}
+
+/// Twice the area inside a ring of points, whichever way it runs.
+fn area2(ring: &[DVec2]) -> f64 {
+    let n = ring.len();
+    (0..n).map(|k| ring[k].perp_dot(ring[(k + 1) % n])).sum::<f64>().abs()
+}
+
+/// The lines with the stretch of line `index` under point `at` taken away: between the two
+/// nearest places where other lines cross or touch it, or the whole line where none does.
+pub fn trimmed(segments: &[Segment], index: usize, at: DVec2) -> Vec<Segment> {
+    let Some(&s) = segments.get(index) else { return segments.to_vec() };
+    let t0 = s.along(at);
+    let cuts: Vec<f64> = segments.iter().enumerate().filter(|(k, _)| *k != index).flat_map(|(_, o)| s.crossings(o)).collect();
+    let from = cuts.iter().copied().filter(|t| *t <= t0).fold(0.0, f64::max);
+    let to = cuts.iter().copied().filter(|t| *t >= t0).fold(1.0, f64::min);
+    let mut left = Vec::new();
+    if from > 0.0 {
+        left.push(s.part(0.0, from));
+    }
+    if to < 1.0 {
+        left.push(s.part(to, 1.0));
+    }
+    let mut out = segments.to_vec();
+    out.splice(index..=index, left);
+    out
+}
+
+/// The circle about `centre` through `on`, as four quarter arcs that run round anticlockwise.
+fn circle(centre: DVec2, on: DVec2) -> [Segment; 4] {
+    let r = on - centre;
+    let at = |k: usize| centre + DVec2::from_angle(k as f64 * PI / 2.0).rotate(r);
+    // a quarter turn: the tangent of a quarter of it; it bows to the right of its way
+    let bulge = (PI / 8.0).tan();
+    [0, 1, 2, 3].map(|k| Segment { a: at(k), b: at(k + 1), bulge })
+}
+
+/// How far the end of a line taken over may lie from the corner it is made to end in (metres):
+/// the sides of two walls that meet end short of their corner or run past it by a wall's
+/// thickness.
+const CORNER: f64 = 1.0;
+
+/// Whether `line` runs between `a` and `b`, either way.
+fn same_line(a: DVec2, b: DVec2, line: &Segment) -> bool {
+    (line.a.distance(a) <= MEET && line.b.distance(b) <= MEET) || (line.a.distance(b) <= MEET && line.b.distance(a) <= MEET)
+}
+
+/// The four sides of the rectangle between corners `a` and `b`.
+fn rectangle(a: DVec2, b: DVec2) -> [Segment; 4] {
+    let (c, d) = (DVec2::new(b.x, a.y), DVec2::new(a.x, b.y));
+    [Segment::line(a, c), Segment::line(c, b), Segment::line(b, d), Segment::line(d, a)]
 }
 
 #[easy_ext::ext(SketchExt)]

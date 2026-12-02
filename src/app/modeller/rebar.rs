@@ -22,6 +22,7 @@ use bim_core::element::PlanarForm;
 use bim_core::reinforcement::{Extra, LineForm};
 use bim_core::{PlanarDef, Shape};
 use glam::{DVec2, DVec3, Vec3};
+#[cfg(test)]
 use openaec_ui::Language;
 
 /// Places along a member are rounded to this (metres).
@@ -34,40 +35,7 @@ const BARS: u32 = 2;
 const HAIRPIN: (f64, f64, f64) = (0.008, 0.15, 0.6);
 const STRAIGHT: (f64, f64, f64) = (0.012, 0.15, 2.0);
 
-/// A reinforcement tool.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RebarTool {
-    /// The usual reinforcement of what is clicked.
-    Usual,
-    /// Stirrups over a stretch of a member.
-    Stirrups,
-    /// More bars over a stretch of a member, or straight bars along a line in a slab.
-    Bars,
-    /// Hairpins along a line in a slab.
-    Hairpins,
-}
-
-impl RebarTool {
-    pub fn label(self, l: Language) -> &'static str {
-        match self {
-            RebarTool::Usual => l.text("Wapening", "Reinforcement"),
-            RebarTool::Stirrups => l.text("Beugels", "Stirrups"),
-            RebarTool::Bars => l.text("Bijleg", "Extra bars"),
-            RebarTool::Hairpins => l.text("Haarspelden", "Hairpins"),
-        }
-    }
-
-    /// What to click next; `started`: the first click is made.
-    pub fn hint(self, l: Language, started: bool) -> &'static str {
-        match (self, started) {
-            (RebarTool::Usual, _) => l.text("Klik een balk, kolom, vloer of wand · Esc: stoppen", "Click a beam, a column, a slab or a wall · Esc: stop"),
-            (_, true) => l.text("Klik het einde · Esc: opnieuw", "Click the end · Esc: start again"),
-            (RebarTool::Stirrups, false) => l.text("Klik op een balk of kolom waar het traject begint · Esc: stoppen", "Click a beam or a column where the stretch starts · Esc: stop"),
-            (RebarTool::Bars, false) => l.text("Klik op een balk, kolom of vloer waar de bijleg begint · Esc: stoppen", "Click a beam, a column or a slab where the extra bars start · Esc: stop"),
-            (RebarTool::Hairpins, false) => l.text("Klik op een vloer waar de lijn begint · Esc: stoppen", "Click a slab where the line starts · Esc: stop"),
-        }
-    }
-}
+pub use crate::app::kinds::modeller::rebar::RebarTool;
 
 /// How far along the line from `start` to `end` its point nearest the ray from `a` along `d`
 /// lies (metres from `start`, within the line). `None` where the ray runs along the line.

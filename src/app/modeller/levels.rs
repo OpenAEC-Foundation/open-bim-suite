@@ -22,35 +22,11 @@ use iced::{Color, Element as Widget, Fill};
 use openaec_ui::Language;
 use std::sync::Arc;
 
-/// The form of a level being edited, as typed.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LevelEdit {
-    /// The level's path.
-    pub level: String,
-    pub name: String,
-    pub elevation: String,
-    /// Why the last Apply was refused.
-    pub error: Option<LevelEditError>,
-}
+pub use crate::app::kinds::modeller::levels::LevelEdit;
 
-/// Why a level could not be changed.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum LevelEditError {
-    Level(LevelError),
-    /// An element of the level cannot be made at the new elevation.
-    Element(bim_core::Refusal),
-}
+pub use crate::app::kinds::modeller::levels::LevelEditError;
 
-/// What the form of a level sends.
-#[derive(Debug, Clone)]
-pub enum LevelEditMessage {
-    /// Open the form of the level at this path.
-    Open(Arc<str>),
-    Name(String),
-    Elevation(String),
-    Apply,
-    Cancel,
-}
+pub use crate::app::kinds::modeller::levels::LevelEditMessage;
 
 /// `shape` (in project coordinates) lifted by `dz`.
 fn lifted(mut shape: Shape, dz: f64) -> Shape {

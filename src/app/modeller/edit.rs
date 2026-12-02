@@ -26,52 +26,13 @@ use glam::{DVec3, Mat4, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
 use iced::{keyboard, mouse, Color, Point, Rectangle, Size};
 
-/// An axis a move is held to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Axis {
-    X,
-    Y,
-    Z,
-}
+pub use crate::app::kinds::modeller::edit::Axis;
 
-/// A move under way.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Grab {
-    /// The element's points when the move began (scene coordinates).
-    pub from: Vec<DVec3>,
-    /// Where the point the cursor holds was when the move began: one of `from`, or a grip's middle.
-    pub origin: DVec3,
-    /// How far the picked points have moved.
-    pub delta: DVec3,
-    pub axis: Option<Axis>,
-    /// Begun with G: it follows the cursor and a click puts it down (a drag ends when the button
-    /// comes up).
-    pub by_key: bool,
-    /// The distance typed for the move (see `modeller::typed_move`); empty: the cursor says.
-    pub typed: String,
-}
+pub use crate::app::kinds::modeller::edit::Grab;
 
-/// Edit mode on a modelled element.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Edit {
-    pub element: ElementId,
-    /// The picked points (indices into [`edit_points`]).
-    pub picked: Vec<usize>,
-    pub grab: Option<Grab>,
-    /// A drag of a grip, not edit mode: it ends when the move is put down or dropped.
-    pub grips: bool,
-}
+pub use crate::app::kinds::modeller::edit::Edit;
 
-/// What the edit overlay reports.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum EditEvent {
-    /// The button went down on point `index` (`add`: with Ctrl).
-    Press { index: usize, add: bool },
-    /// The cursor moved while a point is dragged, to (x, y) in a viewport of width × height.
-    Drag { x: f32, y: f32, width: f32, height: f32 },
-    /// The button came up after dragging.
-    Release,
-}
+pub use crate::app::kinds::modeller::edit::EditEvent;
 
 /// A press on point `index` (for renders and tests outside the app module).
 #[cfg(test)]

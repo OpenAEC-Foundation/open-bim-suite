@@ -49,22 +49,7 @@ pub struct ExplorerRow {
     pub on_click: ExplorerMessage,
 }
 
-/// What a row of the explorer sends.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ExplorerMessage {
-    /// Open or close the branch of this key.
-    Toggle(String),
-    /// Select these elements in place of the selection.
-    Select(Vec<ElementId>),
-    /// Open the floor plan of the level at this path.
-    Level(Arc<str>),
-    /// Pick this grid line of the modelled project.
-    Grid(usize),
-    /// Open this view (a plan, a section, a 3D view).
-    View(Arc<str>),
-    /// Open this sheet.
-    Sheet(Arc<str>),
-}
+pub use crate::app::kinds::modeller::explorer::ExplorerMessage;
 
 /// The kinds the tree lists: the building components (a connection has no body and is listed by
 /// the elements it joins).

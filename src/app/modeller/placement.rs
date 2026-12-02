@@ -26,209 +26,26 @@ use crate::app::{App, Message};
 use crate::document::parse_elevation;
 use crate::theme::Palette;
 use bim_core::element::PlanarForm;
-use bim_core::{ElementId, PlanarDef, Shape};
+use bim_core::{PlanarDef, Shape};
+#[cfg(test)]
+use bim_core::ElementId;
 use glam::{DVec2, DVec3};
 use iced::widget::{button, container, pick_list, text, text_input, Row};
 use iced::{Center, Element, Fill};
 use openaec_ui::Language;
-use std::collections::HashMap;
 
-/// Where a wall or a beam stands on the line drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LocationLine {
-    /// Its axis on the line.
-    #[default]
-    Centre,
-    /// Its exterior face (on its right) on the line; a beam's right side.
-    Exterior,
-    /// Its interior face (on its left) on the line; a beam's left side.
-    Interior,
-}
+pub use crate::app::kinds::modeller::placement::LocationLine;
 
-impl LocationLine {
-    pub const ALL: [LocationLine; 3] = [LocationLine::Centre, LocationLine::Exterior, LocationLine::Interior];
-
-    /// Its name for `tool`: a wall has an exterior and an interior face, a beam a left and a
-    /// right side.
-    fn label(self, tool: ModelTool, l: Language) -> &'static str {
-        match (self, tool == ModelTool::Beam) {
-            (LocationLine::Centre, _) => l.text("Hartlijn", "Centre line"),
-            (LocationLine::Exterior, false) => l.text("Buitenzijde", "Exterior face"),
-            (LocationLine::Interior, false) => l.text("Binnenzijde", "Interior face"),
-            (LocationLine::Exterior, true) => l.text("Rechterzijde", "Right side"),
-            (LocationLine::Interior, true) => l.text("Linkerzijde", "Left side"),
-        }
-    }
-
-    /// How far the axis lies to the left of the line drawn, for a wall or a beam `thickness`
-    /// thick.
-    fn shift(self, thickness: f64) -> f64 {
-        match self {
-            LocationLine::Centre => 0.0,
-            LocationLine::Exterior => thickness / 2.0,
-            LocationLine::Interior => -thickness / 2.0,
-        }
-    }
-}
-
-/// What a tool's next element gets.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Settings {
-    /// Its type by id: a build-up (wall, slab), a steel profile's designation (column, beam) or a
-    /// system type (curtain wall); `None`: sized by the values below.
-    pub kind: Option<String>,
-    /// A wall's or slab's thickness; a column's, beam's, object's, door's or window's width.
-    pub width: f64,
-    /// A column's or object's depth, a beam's profile height.
-    pub depth: f64,
-    /// A wall's, column's, curtain wall's, object's, door's or window's height; a beam's top above
-    /// its level. `None`: up to the next level.
-    pub height: Option<f64>,
-    /// How far above its level a wall, column, curtain wall or object stands and a slab's top
-    /// lies.
-    pub offset: f64,
-    /// A window's sill.
-    pub sill: f64,
-    pub location: LocationLine,
-    /// A column's or beam's strength class (see [`GRADES`]); `None`: not given.
-    pub grade: Option<String>,
-    /// What the Slab tool makes: a floor, a roof or a ceiling.
-    pub role: bim_core::SlabRole,
-    /// The service a duct, pipe or cable tray is drawn in, or an appliance is of; `None`: not given.
-    pub service: Option<bim_core::Service>,
-    /// What the Appliance tool places.
-    pub appliance: bim_core::PointRole,
-    /// The Stair tool gives its stairs a railing.
-    pub railing: bool,
-    /// The Door tool hangs its doors the other way: hinged at the end of their width.
-    pub mirrored: bool,
-}
-
-impl Settings {
-    /// These settings for appliance `role`: its usual size and height above the level.
-    pub fn of_appliance(self, role: bim_core::PointRole) -> Self {
-        let (size, above) = role.usual();
-        Settings { width: size.x, depth: size.y, height: Some(size.z), offset: above, appliance: role, ..self }
-    }
-
-    /// What a tool places when nothing was typed.
-    pub fn default_for(tool: ModelTool) -> Self {
-        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, railing: true, mirrored: false };
-        use crate::app::element_props::{DOOR, WINDOW};
-        use crate::app::modeller::{BEAM, CABLE_TRAY, COLUMN, DUCT, OBJECT, PIPE, ROUND_DUCT, SERVICE_HEIGHT, SLAB_THICKNESS, WALL_THICKNESS};
-        match tool {
-            ModelTool::Wall => plain(WALL_THICKNESS, 0.0, None),
-            ModelTool::Slab => plain(SLAB_THICKNESS, 0.0, None),
-            // a stair 1 m wide with treads of 250 mm, up to the next level, its steps counted
-            ModelTool::Stair => plain(1.0, 0.25, None),
-            ModelTool::Column => plain(COLUMN, COLUMN, None),
-            ModelTool::Beam => plain(BEAM.0, BEAM.1, None),
-            ModelTool::System => plain(0.0, 0.0, None),
-            ModelTool::Point => plain(OBJECT.x, OBJECT.y, Some(OBJECT.z)),
-            ModelTool::Duct => plain(DUCT.0, DUCT.1, Some(SERVICE_HEIGHT)),
-            ModelTool::RoundDuct => plain(ROUND_DUCT, ROUND_DUCT, Some(SERVICE_HEIGHT)),
-            ModelTool::Pipe => plain(PIPE, PIPE, Some(SERVICE_HEIGHT)),
-            ModelTool::CableTray => plain(CABLE_TRAY.0, CABLE_TRAY.1, Some(SERVICE_HEIGHT)),
-            ModelTool::Appliance => Settings::default_for(ModelTool::Point).of_appliance(bim_core::PointRole::Radiator),
-            ModelTool::Door => plain(DOOR.0, 0.0, Some(DOOR.1)),
-            ModelTool::Window => Settings { sill: WINDOW.2, ..plain(WINDOW.0, 0.0, Some(WINDOW.1)) },
-        }
-    }
-}
+pub use crate::app::kinds::modeller::placement::Settings;
 
 /// The strength classes the strip offers a column or a beam: structural steel (EN 10025),
 /// concrete (EN 206) and timber (EN 338, EN 14080).
 pub const GRADES: [&str; 12] = ["S235", "S275", "S355", "S460", "C20/25", "C25/30", "C30/37", "C35/45", "C18", "C24", "GL24h", "GL28h"];
 
-/// A value of the strip typed in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PlaceField {
-    Width,
-    Depth,
-    Height,
-    Offset,
-    Sill,
-}
+pub use crate::app::kinds::modeller::placement::PlaceField;
 
-/// What the strip sends.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PlaceMessage {
-    /// The type picked (`None`: generic).
-    Kind(Option<String>),
-    /// The material picked for a wall, a floor or a roof (`None`: of no material): its type is
-    /// the one of that material alone, as thick as the strip says.
-    Material(Option<String>),
-    Field(PlaceField, String),
-    /// Enter: the fields show the values in use.
-    Done,
-    Location(LocationLine),
-    /// A column's or beam's strength class (`None`: not given).
-    Grade(Option<String>),
-    /// What the Slab tool makes; its type goes, as types are per role.
-    Role(bim_core::SlabRole),
-    /// The service a run is drawn in (`None`: not given).
-    Service(Option<bim_core::Service>),
-    /// What the Appliance tool places; its fields take that one's usual size.
-    Appliance(bim_core::PointRole),
-    /// The Door tool hangs its doors the other way, or as usual.
-    Mirrored(bool),
-    /// The Stair tool gives its stairs a railing, or none.
-    Railing(bool),
-    Chain(bool),
-    /// The Wall tool draws a rectangle, or single walls.
-    Rectangle(bool),
-}
+pub use crate::app::kinds::modeller::placement::PlaceMessage;
 
-/// The settings of every tool, the chain, and a value being typed.
-#[derive(Debug, Clone)]
-pub struct Placement {
-    settings: HashMap<ModelTool, Settings>,
-    pub chain: bool,
-    /// The Wall tool draws a rectangle of four walls with two clicks.
-    pub rectangle: bool,
-    pub(in crate::app) typing: Option<(PlaceField, String)>,
-    /// The wall placed last while chaining: the next one on a face meets it where their axes cross.
-    pub last_wall: Option<ElementId>,
-    /// What the Frame button starts: the Door or the Window tool, whichever was used last.
-    pub frame: ModelTool,
-}
-
-impl Default for Placement {
-    fn default() -> Self {
-        Self { settings: HashMap::new(), chain: true, rectangle: false, typing: None, last_wall: None, frame: ModelTool::Window }
-    }
-}
-
-impl Placement {
-    /// What `tool`'s next element gets.
-    pub fn of(&self, tool: ModelTool) -> Settings {
-        self.settings.get(&tool).cloned().unwrap_or_else(|| Settings::default_for(tool))
-    }
-
-    /// Puts `settings` in the place of `tool`'s.
-    pub(in crate::app) fn set_tool(&mut self, tool: ModelTool, settings: Settings) {
-        self.set(tool, settings);
-    }
-
-    pub(in crate::app) fn set(&mut self, tool: ModelTool, settings: Settings) {
-        self.settings.insert(tool, settings);
-    }
-
-    /// A run of a service was placed and its end lies `rise` above its start (a rise typed, or a
-    /// pipe's fall): the next one starts at the height it ended at. One that went straight up or down (`vertical`) was a riser, so the next runs level.
-    pub(in crate::app) fn risen(&mut self, tool: ModelTool, vertical: bool, rise: f64) {
-        let mut s = self.of(tool);
-        if tool.service().is_none() || rise == 0.0 {
-            return;
-        }
-        s.height = Some(s.height.unwrap_or(crate::app::modeller::SERVICE_HEIGHT) + rise);
-        if vertical {
-            s.offset = 0.0;
-        }
-        self.typing = None;
-        self.set(tool, s);
-    }
-}
 
 #[easy_ext::ext(PlacementExt)]
 pub impl App {
@@ -330,15 +147,7 @@ impl std::fmt::Display for Served {
     }
 }
 
-/// A kind of appliance in the strip, named in the interface language.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Appliance(bim_core::PointRole, &'static str);
-
-impl std::fmt::Display for Appliance {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.1)
-    }
-}
+pub use crate::app::kinds::modeller::placement::Appliance;
 
 /// The name of a kind of point element in the interface language.
 pub fn appliance_label(role: bim_core::PointRole, l: Language) -> &'static str {

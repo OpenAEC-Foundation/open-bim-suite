@@ -7,104 +7,10 @@ use crate::app::App;
 use bim_core::element::PlanarForm;
 use bim_core::{PlanarDef, Shape};
 use glam::DVec2;
-use openaec_ui::Language;
 
-/// A kind of snap.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Snap {
-    /// Ends of walls, beams and columns, corners of slabs, where an object stands.
-    End,
-    /// The middle of a wall's or member's line and of a slab's edge.
-    Middle,
-    /// The ends of the grid lines and where they cross.
-    Grid,
-    /// The nearest point on a wall's or member's line, a slab's edge or a grid line.
-    Line,
-    /// Straight on from the last point clicked, along the axes.
-    Ortho,
-    Polar,
-    /// Whole centimetres.
-    Round,
-    /// Square only: whatever is drawn runs along x or along y from the last point, whichever is
-    /// nearer, wherever the click is. Off: any angle.
-    Square,
-}
+pub use crate::app::kinds::modeller::snaps::Snap;
 
-impl Snap {
-    pub const ALL: [Snap; 8] = [Snap::End, Snap::Middle, Snap::Grid, Snap::Line, Snap::Ortho, Snap::Polar, Snap::Round, Snap::Square];
-
-    /// Its name on its switch.
-    pub fn label(self, l: Language) -> &'static str {
-        match self {
-            Snap::End => l.text("Eindpunt", "Endpoint"),
-            Snap::Middle => l.text("Midden", "Midpoint"),
-            Snap::Grid => l.text("Stramien", "Grid"),
-            Snap::Line => l.text("Op lijn", "On line"),
-            Snap::Ortho => l.text("Ortho", "Ortho"),
-            Snap::Polar => l.text("Polair", "Polar"),
-            Snap::Round => l.text("Hele cm", "Whole cm"),
-            Snap::Square => l.text("Alleen haaks", "Square only"),
-        }
-    }
-
-    /// What it does, for its tooltip.
-    pub fn tip(self, l: Language) -> &'static str {
-        match self {
-            Snap::End => l.text("Snap op eindpunten en hoeken van elementen", "Snap to the ends and corners of elements"),
-            Snap::Middle => l.text("Snap op het midden van wanden, balken en vloerranden", "Snap to the middle of walls, beams and slab edges"),
-            Snap::Grid => l.text("Snap op stramienlijnen: hun einden en kruisingen", "Snap to grid lines: their ends and crossings"),
-            Snap::Line => l.text("Snap op het dichtstbijzijnde punt van een lijn", "Snap to the nearest point on a line"),
-            Snap::Ortho => l.text("Trek recht door vanaf het vorige punt", "Go straight on from the last point"),
-            Snap::Polar => l.text("Volg een richting om de 45 graden", "Track directions at 45 degree intervals"),
-            Snap::Round => l.text("Rond af op hele centimeters", "Round to whole centimetres"),
-            Snap::Square => l.text("Teken alleen horizontaal en verticaal vanaf het vorige punt; uit: elke hoek", "Draw only level and upright from the last point; off: any angle"),
-        }
-    }
-}
-
-/// Which snaps are on. All of them, until switched off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Snaps {
-    pub end: bool,
-    pub middle: bool,
-    pub grid: bool,
-    pub line: bool,
-    pub ortho: bool,
-    pub polar: bool,
-    pub round: bool,
-    /// Square only (see [`Snap::Square`]); off until it is asked for.
-    pub square: bool,
-}
-
-impl Default for Snaps {
-    fn default() -> Self {
-        Self { end: true, middle: true, grid: true, line: true, ortho: true, round: true, square: false, polar: false }
-    }
-}
-
-impl Snaps {
-    fn slot(&mut self, snap: Snap) -> &mut bool {
-        match snap {
-            Snap::End => &mut self.end,
-            Snap::Middle => &mut self.middle,
-            Snap::Grid => &mut self.grid,
-            Snap::Line => &mut self.line,
-            Snap::Ortho => &mut self.ortho,
-            Snap::Polar => &mut self.polar,
-            Snap::Round => &mut self.round,
-            Snap::Square => &mut self.square,
-        }
-    }
-
-    pub fn is(mut self, snap: Snap) -> bool {
-        *self.slot(snap)
-    }
-
-    pub fn toggle(&mut self, snap: Snap) {
-        let slot = self.slot(snap);
-        *slot = !*slot;
-    }
-}
+pub use crate::app::kinds::modeller::snaps::Snaps;
 
 /// `p` brought square to `from`: onto the line along x or along y through `from`, whichever it
 /// lies nearer.

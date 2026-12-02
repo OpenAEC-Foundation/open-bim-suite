@@ -41,7 +41,6 @@ use drawings::element_drawing;
 use modeller::element_props;
 pub(crate) use modeller::rebar;
 use modeller::grips;
-use modeller::openings;
 #[cfg(test)]
 pub(crate) use modeller::take_over::{across_mesh, house as revit_house};
 use common::precut;
@@ -160,6 +159,8 @@ pub use widgets::*;
 
 /// The extension traits that carry the methods of `App` outside its core, in one place.
 pub mod ext {
+    pub use super::modeller::sketch::SegmentExt;
+    pub use super::modeller::sketch::SketchOfExt;
     pub use super::fm::FmExt;
     pub use super::docs::DocsExt;
     #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]

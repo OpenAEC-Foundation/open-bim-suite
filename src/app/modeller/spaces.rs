@@ -33,13 +33,7 @@ const NARROW: f64 = 0.25;
 /// The labels show over the viewport when the view looks down at least this steeply (radians).
 const LOOKING_DOWN: f32 = 1.0;
 
-/// A wall as the spaces see it: its axis in plan and half its thickness.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Bound {
-    pub a: DVec2,
-    pub b: DVec2,
-    pub half: f64,
-}
+pub use crate::app::kinds::modeller::spaces::Bound;
 
 /// A space: the region between its walls' inner faces (anticlockwise) and its area.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,14 +47,7 @@ pub struct Space {
     pub z: f64,
 }
 
-/// A name given to a space: it stands at a point, and the space around that point on its level
-/// carries it, however its walls move.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Room {
-    pub level: Option<String>,
-    pub at: [f64; 2],
-    pub name: String,
-}
+pub use crate::app::kinds::modeller::spaces::Room;
 
 /// Whether `p` lies inside `ring`.
 fn inside(ring: &[DVec2], p: DVec2) -> bool {

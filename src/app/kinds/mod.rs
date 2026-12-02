@@ -4,3 +4,4 @@
 
 pub mod fm;
 pub mod library;
+pub mod modeller;

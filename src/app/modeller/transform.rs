@@ -10,97 +10,10 @@ use crate::selection::Pickable;
 use bim_core::element::{Opening, PlanarForm};
 use bim_core::{ElementId, Shape};
 use glam::{DVec2, DVec3};
-use openaec_ui::Language;
 
-/// What the clicks do with the selected elements.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TransformKind {
-    Move,
-    Copy,
-    Rotate,
-    Mirror,
-    /// The line clicked first is where the point clicked next comes to lie: the elements move
-    /// square to that line, as Revit's Align does.
-    Align,
-}
+pub use crate::app::kinds::modeller::transform::TransformKind;
 
-impl TransformKind {
-    pub const ALL: [TransformKind; 5] = [TransformKind::Move, TransformKind::Copy, TransformKind::Rotate, TransformKind::Mirror, TransformKind::Align];
-
-    /// Its command id.
-    pub fn id(self) -> &'static str {
-        match self {
-            TransformKind::Move => "model.move",
-            TransformKind::Copy => "model.copy",
-            TransformKind::Rotate => "model.rotate",
-            TransformKind::Mirror => "model.mirror",
-            TransformKind::Align => "model.align",
-        }
-    }
-
-    pub fn label(self, l: Language) -> &'static str {
-        match self {
-            TransformKind::Move => l.text("Verplaatsen", "Move"),
-            TransformKind::Copy => l.text("Kopiëren", "Copy"),
-            TransformKind::Rotate => l.text("Roteren", "Rotate"),
-            TransformKind::Mirror => l.text("Spiegelen", "Mirror"),
-            TransformKind::Align => l.text("Uitlijnen", "Align"),
-        }
-    }
-
-    pub fn icon(self) -> &'static str {
-        match self {
-            TransformKind::Move => "draw.coordinate",
-            TransformKind::Copy => "object.add",
-            TransformKind::Rotate => "view.orbit",
-            TransformKind::Mirror => "transform.mirror",
-            TransformKind::Align => "transform.flip-vertical",
-        }
-    }
-
-    /// The clicks it takes.
-    fn clicks(self) -> usize {
-        if self == TransformKind::Rotate { 3 } else { 2 }
-    }
-
-    /// Whether it leaves what was selected where it is and makes new elements.
-    fn copies(self) -> bool {
-        matches!(self, TransformKind::Copy | TransformKind::Mirror)
-    }
-
-    /// What to click next, `placed` points in.
-    pub fn hint(self, l: Language, placed: usize) -> &'static str {
-        match (self, placed) {
-            (TransformKind::Copy, 0) => l.text("Kies het basispunt van de kopie", "Pick the base point for the copy"),
-            (TransformKind::Copy, _) => l.text("Kies het doelpunt van de kopie", "Pick the destination for the copy"),
-            (TransformKind::Rotate, 0) => l.text("Klik het draaipunt · Esc: stoppen", "Click the centre to turn about · Esc: stop"),
-            (TransformKind::Rotate, 1) => l.text("Klik een punt om vanaf te draaien · Esc: opnieuw", "Click a point to turn from · Esc: start again"),
-            (TransformKind::Rotate, _) => l.text("Klik waar dat punt heen draait · Esc: opnieuw", "Click where that point turns to · Esc: start again"),
-            (TransformKind::Mirror, 0) => l.text("Klik een punt van de spiegelas · Esc: stoppen", "Click a point of the mirror axis · Esc: stop"),
-            (TransformKind::Mirror, _) => l.text("Klik een tweede punt van de spiegelas · Esc: opnieuw", "Click a second point of the mirror axis · Esc: start again"),
-            (TransformKind::Align, 0) => l.text("Klik de lijn om op uit te lijnen (stramien, wand, rand) · Esc: stoppen", "Click the line to align to (grid, wall, edge) · Esc: stop"),
-            (TransformKind::Align, _) => l.text("Klik het punt dat op die lijn komt · Esc: opnieuw", "Click the point that comes onto that line · Esc: start again"),
-            (_, 0) => l.text("Klik het beginpunt · Esc: stoppen", "Click the start point · Esc: stop"),
-            (_, _) => l.text("Klik het eindpunt · Esc: opnieuw", "Click the end point · Esc: start again"),
-        }
-    }
-}
-
-/// A move, copy, turn or mirror under way: the elements it takes and the points clicked so far.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Transform {
-    pub kind: TransformKind,
-    pub elements: Vec<ElementId>,
-    /// The picked grid lines it takes too (of the modelled project).
-    pub grids: Vec<usize>,
-    /// The line to align to: a point on it and the way it runs.
-    pub line: Option<(DVec2, DVec2)>,
-    pub points: Vec<DVec3>,
-    pub(in crate::app) copy_faces: crate::app::placing::Faces,
-    /// What is drawn on a floor plan that it takes in place of elements: the plan, and the run of
-    /// its lines that is the line or shape picked.
-    pub drawn: Option<(std::sync::Arc<str>, std::ops::Range<usize>)>,
-}
+pub use crate::app::kinds::modeller::transform::Transform;
 
 /// How points go from where they are to where they come: in plan, heights as they are but for a
 /// shift.

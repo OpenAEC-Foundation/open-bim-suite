@@ -13,7 +13,7 @@ use glam::{Mat4, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
 use iced::{mouse, Color, Point, Rectangle, Size};
 
-pub(in crate::app) type Faces = Vec<Vec<Vec<Vec3>>>;
+pub use crate::app::kinds::modeller::placing::Faces;
 
 fn part_faces(grid: &bim_core::TileGrid, part: &bim_core::Part) -> Faces {
     let origin = grid.origin(part.tile);

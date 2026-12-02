@@ -24,14 +24,7 @@ const CROSS: (f32, f32) = (5.0, 16.0);
 /// The ring is drawn in this many stretches, red and white in turn.
 const STRETCHES: usize = 16;
 
-/// The 3D cursor: where it is (scene coordinates), whether the user placed it (at home it is no
-/// snap point), and whether it moved since a tool last used it.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Cursor3d {
-    pub at: DVec3,
-    pub placed: bool,
-    pub fresh: bool,
-}
+pub use crate::app::kinds::modeller::cursor3d::Cursor3d;
 
 #[easy_ext::ext(Cursor3dExt)]
 pub impl App {

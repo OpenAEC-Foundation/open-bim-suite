@@ -55,32 +55,9 @@ const CARD: f32 = 240.0;
 /// A drag of grid lines is rounded to this (metres).
 const DRAG_ROUND: f64 = 0.01;
 
-/// The picked grid lines being dragged: which (of the modelled project), the grid lines as they
-/// were when the drag began, and where on the work plane it began.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GridDrag {
-    /// The one the drag took hold of: it is the one that lands on a wall's line.
-    held: usize,
-    /// The grid lines that follow (the locked ones among the picked are not here).
-    indices: Vec<usize>,
-    /// All the grid lines picked, locked or not: they stay picked while the others follow.
-    picked: Vec<usize>,
-    before: Vec<bim_core::GridDef>,
-    origin: DVec2,
-    /// Which end (0: start, 1: end) the drag took by its bubble: then only that end moves, along
-    /// its line, and every grid line picked follows by the same distance. `None`: the lines move.
-    end: Option<usize>,
-}
+pub use crate::app::kinds::modeller::grids::GridDrag;
 
-/// A message of the series field of the picked grid line.
-#[derive(Debug, Clone, PartialEq)]
-pub enum SeriesMessage {
-    /// The plus: opens the field, or closes it.
-    Toggle,
-    Typed(String),
-    /// Enter or Create: the lines are added.
-    Create,
-}
+pub use crate::app::kinds::modeller::grids::SeriesMessage;
 
 /// The spacings a series is typed as, in metres: millimetres apart, `NxD` for N times D.
 /// `None` when the text is no such list, or empty.

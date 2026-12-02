@@ -26,20 +26,7 @@ use std::sync::Arc;
 /// A grabbed move is rounded to this (metres).
 const ROUND: f64 = 0.01;
 
-/// A grab under way.
-#[derive(Debug, Clone)]
-pub struct ObjectGrab {
-    pub elements: Vec<ElementId>,
-    /// The model as it was when the grab began: every move is made from it.
-    before: Arc<bim_core::Model>,
-    /// Where the cursor was when it first came over the view (scene coordinates).
-    origin: Option<DVec3>,
-    /// How far the elements have gone.
-    pub delta: DVec3,
-    pub axis: Option<Axis>,
-    /// The distance being typed.
-    pub typed: String,
-}
+pub use crate::app::kinds::modeller::grab::ObjectGrab;
 
 #[easy_ext::ext(GrabExt)]
 pub impl App {

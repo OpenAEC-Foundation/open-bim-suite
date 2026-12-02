@@ -12,45 +12,7 @@ use web_time::{Duration, Instant};
 /// How long a letter that starts a pair waits for the second one.
 pub const WINDOW: Duration = Duration::from_millis(750);
 
-/// A command of the Modeller a key gives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ModelKey {
-    Select,
-    Wall,
-    Slab,
-    Column,
-    Beam,
-    System,
-    Object,
-    Door,
-    Window,
-    Grid,
-    Section,
-    Dimension,
-    /// A text on the drawing shown.
-    Text,
-    /// Lines, a rectangle or a circle drawn on the view shown.
-    DrawLine,
-    DrawPolyline,
-    DrawRectangle,
-    DrawCircle,
-    DrawArc,
-    DrawEllipse,
-    /// Another element like the one selected: its tool, with its type and sizes.
-    CreateSimilar,
-    /// G: grabs the picked points in edit mode, else moves the selection.
-    Grab,
-    Move,
-    Copy,
-    Rotate,
-    Mirror,
-    Align,
-    Delete,
-    LevelUp,
-    LevelDown,
-    /// ZA: the whole model in view (Zoom All).
-    ZoomAll,
-}
+pub use crate::app::kinds::modeller::keys::ModelKey;
 
 /// The letters that are a command alone (lower case).
 pub const SINGLE: &[(char, ModelKey)] = &[

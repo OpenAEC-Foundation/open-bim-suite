@@ -31,26 +31,9 @@ const BESIDE: f64 = 0.5;
 /// The width of a dimension's field (logical pixels).
 const FIELD: f32 = 64.0;
 
-/// A temporary dimension of the selected wall.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TempDim {
-    /// The middle of the wall's axis, at its base (scene coordinates).
-    pub from: DVec3,
-    /// The foot on the line it is measured to.
-    pub to: DVec3,
-    pub distance: f64,
-    /// From the wall towards that line, in plan, of length 1.
-    pub toward: DVec2,
-}
+pub use crate::app::kinds::modeller::temp_dims::TempDim;
 
-/// What a temporary dimension's field says.
-#[derive(Debug, Clone, PartialEq)]
-pub enum TempDimMessage {
-    /// Dimension `0` has this text typed in its field.
-    Typed(usize, String),
-    /// Enter: the value typed moves the wall.
-    Apply(usize),
-}
+pub use crate::app::kinds::modeller::temp_dims::TempDimMessage;
 
 /// The axis of a wall or a standing system in plan, and its base; `None` for anything else.
 fn axis(shape: &Shape) -> Option<(DVec2, DVec2, f64)> {

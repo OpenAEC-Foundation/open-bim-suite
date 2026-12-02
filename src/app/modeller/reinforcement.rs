@@ -15,27 +15,9 @@ use iced::{
 };
 use openaec_ui::Language;
 
-#[derive(Clone, Debug)]
-pub enum Action {
-    Select(ElementId, String),
-    Edit(ElementId, String),
-    Hairpins(ElementId),
-    Redraw,
-    Finish,
-    Cancel,
-    Parameter(usize, String),
-}
+pub use crate::app::kinds::modeller::reinforcement::Action;
 
-#[derive(Clone, Debug)]
-pub struct Editor {
-    wall: ElementId,
-    area: Area,
-    drawing: bool,
-    cursor: Option<DVec2>,
-    held: Option<usize>,
-    error: Option<&'static str>,
-    params: [String; 4],
-}
+pub use crate::app::kinds::modeller::reinforcement::Editor;
 
 #[derive(Clone, Copy)]
 struct Frame {
