@@ -157,6 +157,14 @@ impl Model {
         self.index().joints.get(&id).into_iter().flatten().filter_map(|c| self.elements.get(c))
     }
 
+    /// The joints wall `id` makes with other walls, as they are made: at its start and end per
+    /// height band, and where walls cross it, each with its finish (a mitre, a bevelled sharp
+    /// corner, running through, stopping at a face, cut, or left unjoined). Empty for an element
+    /// that is no wall or meets none.
+    pub fn wall_joints(&self, id: ElementId) -> Vec<crate::joins::WallJoint> {
+        self.elements.get(&id).and_then(|e| crate::joins::wall_join(self, e)).map(|j| j.joints).unwrap_or_default()
+    }
+
     /// The walls that may reach into the box from `lo` to `hi` in plan (in the project's own
     /// coordinates), in id order: every wall whose footprint reaches into it is among them. A box
     /// over too many cells gives all walls.
@@ -555,7 +563,7 @@ impl Model {
             Shape::Planar(p) => {
                 // a wall meeting other walls is cut to its corners; when that cannot be made, it is
                 // made as it is
-                let joined = crate::joins::wall_join(self, element).and_then(|join| joined_parts(p, &join).ok());
+                let joined = crate::joins::wall_join(self, element).filter(|join| join.cuts()).and_then(|join| joined_parts(p, &join).ok());
                 let parts = match joined {
                     Some(parts) => parts,
                     None => planar_parts(p)?,
