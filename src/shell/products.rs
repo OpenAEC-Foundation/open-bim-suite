@@ -1,0 +1,289 @@
+use super::*;
+
+impl Studio {
+    /// The product shown: the one chosen last, when this build offers it.
+    pub fn product(&self) -> Product {
+        if self.products.contains(&self.prefs.product) {
+            self.prefs.product
+        } else {
+            self.products.first().copied().unwrap_or_default()
+        }
+    }
+
+    /// Shows `product` (when this build offers it): its ribbon from its first tab, its panels and
+    /// its start screen, over the same projects. A modelling tool that was on goes off outside the
+    /// Modeller, in every project.
+    pub fn set_product(&mut self, product: Product) {
+        if !self.products.contains(&product) {
+            return;
+        }
+        if product != self.product() {
+            self.keys.clear();
+            self.ribbon_tab = 0;
+        }
+        // GIS works from its tab of the right pane
+        if product == Product::Gis && self.app.side_tab != crate::app::SideTab::Geo {
+            self.app.side_tab = crate::app::SideTab::Gis;
+        }
+        if product != Product::Modeller {
+            for app in std::iter::once(&mut self.app).chain(self.parked.iter_mut().map(|(_, a)| a)) {
+                app.modeller.rebar_edit = None;
+                if app.modeller.tool.is_some() {
+                    let _ = app.update(Message::ModelTool(None));
+                }
+            }
+        }
+        // the Viewer only looks at a view: its bar has no tools to dimension, write or cut
+        for app in std::iter::once(&mut self.app).chain(self.parked.iter_mut().map(|(_, a)| a)) {
+            app.set_viewer_mode(product == Product::Viewer);
+            if product == Product::Modeller && app.modeller.sketch.is_none() {
+                app.modeller.sketch = app.modeller.parked_sketch.take();
+            }
+        }
+        // the Modeller's explorer opens on its project browser; elsewhere that tab is not there
+        let (browser, model) = (crate::app::ExplorerTab::Project, crate::app::ExplorerTab::Model);
+        if product == Product::Modeller && self.product() != product && self.app.explorer_tab == model {
+            self.app.explorer_tab = browser;
+        } else if product != Product::Modeller && self.app.explorer_tab == browser {
+            self.app.explorer_tab = model;
+        }
+        self.prefs.product = product;
+        self.app.modeller.in_modeller = product == Product::Modeller;
+        self.backstage = false;
+        self.ribbon_folded = false;
+        self.save_prefs();
+    }
+
+    /// Docs is a product: its page is open while it is the product shown, and closed in the
+    /// others. Opening it reads the project folder again.
+    pub(super) fn docs_follow_product(&mut self) -> Task<Msg> {
+        let docs = self.product() == Product::Docs;
+        self.app.docs.in_product = docs;
+        match (docs, self.app.docs.open) {
+            (true, false) => self.app.update(Message::Docs(crate::app::DocsMessage::Open)).map(Msg::App),
+            (false, true) => {
+                let _ = self.app.update(Message::Docs(crate::app::DocsMessage::Close));
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// IFCX is a product: while it is the one shown, the project's IFCX fills the workspace in
+    /// place of the views; another product gives them back. It opens once a model is there.
+    pub(super) fn ifcx_follow_product(&mut self) -> Task<Msg> {
+        let on = self.product() == Product::Ifcx;
+        if on && !self.app.ifc.full && self.app.model.is_some() {
+            // the first time it opens on the graph
+            if !self.app.ifc.open {
+                self.app.ifc.view = crate::app::IfcView::Graph;
+            }
+            self.app.ifc.full = true;
+            return self.app.update(Message::OpenIfc).map(Msg::App);
+        }
+        if !on && self.app.ifc.full {
+            self.app.ifc.full = false;
+            self.app.ifc.shown = false;
+        }
+        Task::none()
+    }
+
+    /// The ribbon tab shown.
+    pub(super) fn ribbon_page(&self) -> RibbonPage {
+        let pages = self.product().pages();
+        pages[self.ribbon_tab.min(pages.len() - 1)]
+    }
+
+    /// A build of `edition`: the Studio, or one product alone.
+    pub fn with_edition(mut self, edition: Edition) -> Self {
+        self.edition = edition;
+        self.apply_extensions();
+        self
+    }
+
+    /// The integrated tools of this build: the extensions the manager lists.
+    pub fn extensions(&self) -> Vec<Product> {
+        self.edition.products()
+    }
+
+    /// Whether an extension is switched on. A build of one product has it on.
+    pub fn extension_on(&self, product: Product) -> bool {
+        matches!(self.edition, Edition::Only(_)) || product == Product::Viewer || !self.prefs.extensions_off.iter().any(|key| key == product.key())
+    }
+
+    /// Puts the extensions that are switched on on the switch; a product shown that is switched
+    /// off makes way for the first that is on.
+    pub(super) fn apply_extensions(&mut self) {
+        let shown = self.product();
+        self.products = self.extensions().into_iter().filter(|p| self.extension_on(*p)).collect();
+        if !self.products.contains(&shown) {
+            if let Some(first) = self.products.first().copied() {
+                self.set_product(first);
+            }
+        }
+    }
+
+    /// Reads the preferences and own shortcuts in `dir`, and keeps them there.
+    pub fn with_settings_in(mut self, dir: PathBuf) -> Self {
+        let prefs = dir.join("preferences.json");
+        self.prefs = Prefs::load(&prefs);
+        self.apply_extensions();
+        (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient) = (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient);
+        self.app.front_cut = self.prefs.front_cut;
+        self.app.mouse_buttons = self.prefs.mouse_buttons;
+        self.app.key_navigation = self.prefs.key_navigation;
+        self.prefs_path = Some(prefs);
+        let keymap = dir.join("shortcuts.json");
+        self.keymap = Keymap::load(&keymap);
+        self.keymap_path = Some(keymap);
+        self
+    }
+
+    /// Theme and language from the command line, kept until the user changes them; the
+    /// preferences file is not written for them.
+    pub fn set_look(&mut self, theme: Option<ThemeId>, language: Option<Language>) {
+        if let Some(theme) = theme {
+            self.prefs.theme = theme.key().into();
+        }
+        if let Some(language) = language {
+            self.prefs.language = language;
+        }
+    }
+
+    /// Shows a page over the workspace, for `--screenshot`.
+    pub fn show(&mut self, page: Page) {
+        self.backstage = page == Page::File;
+        self.dialog = match page {
+            Page::Settings | Page::Shortcuts | Page::Ribbon | Page::Extensions => Some(Dialog::Settings),
+            Page::Feedback => Some(Dialog::Feedback),
+            Page::Cloud => Some(Dialog::Cloud),
+            _ => None,
+        };
+        // the card of a cloud shows what its file holds: read here, as no message runs
+        #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+        if page == Page::Cloud {
+            self.app.cloud.details = self.app.cloud().map(|cloud| (cloud.file.clone(), crate::app::pointcloud::details(&cloud.file)));
+        }
+        self.settings_page = match page {
+            Page::Shortcuts => SettingsPage::Shortcuts,
+            Page::Ribbon => SettingsPage::Ribbon,
+            Page::Extensions => SettingsPage::Extensions,
+            _ => SettingsPage::General,
+        };
+    }
+
+    /// Where the Planner's web frame lies in the window, in the window's own units (layout units
+    /// times the interface size): the whole workspace, from under the ribbon to the status bar.
+    /// `None` when it is hidden: another product, File, or a dialog, which the app draws itself
+    /// and which a frame over the window would cover; and when the web view could not be made.
+    ///
+    /// The frame is a window of the system, over all the app draws. So it stays clear of the
+    /// window's left and right edge, where a press resizes the window (the bottom edge is the
+    /// status bar's), and it makes room for a tip that hangs into the workspace while the pointer
+    /// is where such a tip opens: on the ribbon, whose buttons reach almost to its lower edge (or
+    /// on the tabs when the ribbon is folded), and on the status bar, whose tips open above it.
+    /// The tips of the title bar end above the workspace.
+    pub fn planner_area(&self) -> Option<[f32; 4]> {
+        let scale = self.prefs.scale() as f32;
+        self.planner_insets().map(|[left, top, right, bottom]| [left, top, (self.width * scale - left - right).max(1.0), (self.height * scale - top - bottom).max(1.0)])
+    }
+
+    /// How far the Planner's web frame stays from the window's left, top, right and bottom, in
+    /// the window's own units: what [`Studio::planner_area`] is laid by. The frame is laid from
+    /// these and the window's size as the system gives it at that moment, which the size the
+    /// window last told the shell may not be (a window just opened, or moved to another display).
+    pub fn planner_insets(&self) -> Option<[f32; 4]> {
+        use openaec_ui::design::shell::{RIBBON, RIBBON_TABS, STATUSBAR, TITLEBAR};
+        if self.product() != Product::Planner || self.backstage || self.dialog.is_some() || !self.window_open || self.planner_failed.is_some() {
+            return None;
+        }
+        let folded = self.compact() && self.ribbon_folded;
+        let (mut top, mut bottom) = (TITLEBAR + RIBBON_TABS + if folded { 0.0 } else { RIBBON }, STATUSBAR);
+        if let Some(at) = self.planner_pointer {
+            if at.y >= if folded { TITLEBAR } else { TITLEBAR + RIBBON_TABS } && at.y < top {
+                top += if folded { PLANNER_TIP } else { PLANNER_RIBBON_TIP };
+            }
+            if at.y >= self.height - STATUSBAR {
+                bottom += PLANNER_TIP;
+            }
+        }
+        let edge = if self.maximized { 0.0 } else { crate::resize_frame::EDGE };
+        let scale = self.prefs.scale() as f32;
+        Some([edge * scale, top * scale, edge * scale, bottom * scale])
+    }
+
+    /// [`Studio::update`], and then the Planner's web frame laid where the window now has its
+    /// workspace, when that changed: the frame follows the product, the window and the ribbon.
+    pub fn update_with_frame(&mut self, message: Msg) -> Task<Msg> {
+        // what laying the frame answers lays no frame again
+        let answer = matches!(message, Msg::PlannerFrame(_) | Msg::PlannerDone(_));
+        let named = if crate::frame_log::on() { format!("{message:?}") } else { String::new() };
+        let task = crate::frame_log::time(crate::frame_log::Phase::Update, || named, || self.update(message));
+        if self.product() != Product::Planner {
+            // the pointer is followed on the Planner only: what it was says nothing on return
+            self.planner_pointer = None;
+        }
+        // a frame that shows is laid again after every message: the window may have changed
+        // without telling (the frame itself skips what it already is)
+        let area = self.planner_insets();
+        if answer || (area.is_none() && self.planner_shown.is_none()) {
+            return task;
+        }
+        self.planner_shown = area;
+        #[cfg(all(feature = "planner", windows))]
+        return Task::batch([task, iced::window::latest().and_then(move |id| iced::window::run(id, move |window| crate::planner_frame::place(&window, area))).map(Msg::PlannerFrame)]);
+        #[cfg(not(all(feature = "planner", windows)))]
+        task
+    }
+
+    /// The size of the 3D view in a window of `width` x `height`, with the panels as they are.
+    pub fn viewport_in(&self, width: f32, height: f32) -> (f32, f32) {
+        use openaec_ui::design::shell::{DOCUMENT_TABS, RIBBON, RIBBON_TABS, STATUSBAR, TITLEBAR};
+        let panels = [(self.prefs.left, self.left_width()), (self.prefs.right, self.prefs.right_width)];
+        let side: f32 = panels.iter().filter(|(shown, _)| *shown).map(|(_, w)| w + 4.0).sum();
+        let bars = TITLEBAR + RIBBON_TABS + RIBBON + DOCUMENT_TABS + STATUSBAR;
+        ((width - side).max(1.0), (height - bars).max(1.0))
+    }
+
+    /// Renders the window without opening it (iced_test on an offscreen wgpu device) and writes
+    /// a PNG to `out`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn snapshot(&self, size: iced::Size, out: &std::path::Path) -> Result<(), String> {
+        let settings = iced::Settings {
+            fonts: [crate::INTER_REGULAR, crate::INTER_SEMIBOLD].into_iter().chain(fonts::FILES.iter().copied()).map(std::borrow::Cow::Borrowed).collect(),
+            default_font: fonts::BODY,
+            antialiasing: true,
+            ..Default::default()
+        };
+        let mut ui = iced_test::Simulator::with_size(settings, size, self.view());
+        let snapshot = ui.snapshot(&self.prefs.theme().iced()).map_err(|e| e.to_string())?;
+        // iced_test writes "<stem>-<renderer>.png" and keeps one that is there; rename it to OUT
+        let stem = out.file_stem().unwrap_or_default().to_string_lossy();
+        let written = out.with_file_name(format!("{stem}-wgpu.png"));
+        let _ = std::fs::remove_file(&written);
+        snapshot.matches_image(out).map_err(|e| e.to_string())?;
+        if !written.exists() {
+            let _ = std::fs::remove_file(out.with_file_name(format!("{stem}-tiny-skia.png")));
+            return Err("no wgpu adapter for the headless renderer (tiny-skia cannot draw the 3D view)".into());
+        }
+        std::fs::rename(&written, out).map_err(|e| e.to_string())
+    }
+
+    /// The size the window is laid out at.
+    pub(super) fn layout_size(&self) -> iced::Size {
+        // a window folded to the taskbar is laid out at the size it opens at
+        if self.width < 640.0 || self.height < 400.0 {
+            return iced::Size::new(1280.0, 800.0);
+        }
+        iced::Size::new(self.width, self.height)
+    }
+}
+
+/// Opens `url` in the browser: a new tab on the web, the default browser on the desktop.
+/// The page the Planner shows in its web frame.
+pub(crate) const PLANNER_URL: &str = "https://open-planner-studio.open-aec.com/";
+/// The room the Planner's web frame makes for a tip of the app that hangs into the workspace:
+/// a line of text, its padding and the gap to its control.
+pub(super) const PLANNER_TIP: f32 = 32.0;
+/// The same under the open ribbon: how far the tip of one of its large buttons hangs below it.
+pub(super) const PLANNER_RIBBON_TIP: f32 = 16.0;

@@ -1,0 +1,249 @@
+use super::*;
+
+/// A3 landscape, the paper of a new sheet (metres).
+pub const A3_LANDSCAPE: [f64; 2] = [0.420, 0.297];
+/// The ISO papers a sheet can have, landscape: name, width and height (metres).
+pub const PAPERS: [(&str, [f64; 2]); 5] =
+    [("A4", [0.297, 0.210]), ("A3", A3_LANDSCAPE), ("A2", [0.594, 0.420]), ("A1", [0.841, 0.594]), ("A0", [1.189, 0.841])];
+
+/// The scales a placed view can have (1 : this).
+pub const SCALES: [f64; 6] = [20.0, 50.0, 100.0, 200.0, 500.0, 1000.0];
+/// The scale a view gets when it is placed on a sheet (1 : this).
+pub const SHEET_SCALE: f64 = 100.0;
+
+/// A sheet: paper with views placed on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sheet {
+    /// The IfcX path, a UUID.
+    pub path: String,
+    pub number: String,
+    pub(super) fields: TitleFields,
+    pub revisions: [SheetRevision; 6],
+    pub name: String,
+    /// Number and name, as a tab shows them.
+    pub title: String,
+    /// Width and height (metres).
+    pub paper: [f64; 2],
+    pub background: Option<crate::raster::PlacedImage>,
+    pub(super) presentation: Option<Arc<Value>>,
+    pub views: Vec<PlacedView>,
+}
+
+impl Sheet {
+    fn mark_stamp_field(&mut self, field: Field) {
+        if self.background.is_none() { return; }
+        let Some(presentation) = self.presentation.as_mut() else { return };
+        let fields = &mut Arc::make_mut(presentation)["edited_stamp_fields"];
+        if !fields.is_array() { *fields = json!([]); }
+        if let Some(list) = fields.as_array_mut() {
+            let key = json!(field);
+            if !list.contains(&key) { list.push(key); }
+        }
+    }
+
+    pub fn edited_stamp_fields(&self) -> impl Iterator<Item=Field> + '_ {
+        self.presentation.as_ref().and_then(|p| p["edited_stamp_fields"].as_array()).into_iter().flatten()
+            .filter_map(|v| serde_json::from_value(v.clone()).ok())
+    }
+}
+
+/// One dated change in the sheet revision column.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SheetRevision {
+    pub date: String,
+    pub description: String,
+}
+
+/// A view on a sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedView {
+    /// The path of the floor plan.
+    pub plan: String,
+    /// Where its middle is on the paper (metres from the lower left corner).
+    pub at: [f64; 2],
+    /// 1 : `scale`.
+    pub scale: f64,
+    /// Overrides the view's default name and scale caption on this placement only.
+    pub show_title: Option<bool>,
+}
+
+impl PlacedView {
+    pub fn to_paper(&self, origin: [f64; 2], point: [f64; 2]) -> [f64; 2] {
+        [self.at[0] + (point[0] - origin[0]) / self.scale, self.at[1] + (point[1] - origin[1]) / self.scale]
+    }
+
+    pub fn to_model(&self, origin: [f64; 2], point: [f64; 2]) -> [f64; 2] {
+        [origin[0] + (point[0] - self.at[0]) * self.scale, origin[1] + (point[1] - self.at[1]) * self.scale]
+    }
+}
+
+impl Document {
+    /// Pile layouts and their schedules supply their own annotation on paper.
+    pub fn view_has_sheet_caption(&self, path: &str) -> bool {
+        self.view_presentation(path)["sheet_caption"].as_bool().unwrap_or_else(|| {
+            !matches!(self.view_drawing(path), Some("pile-plan" | "pile-schedule"))
+                && !self.view_presentation(path)["legend"].is_object()
+        })
+    }
+
+    pub fn placed_view_has_title(&self, view: &PlacedView) -> bool {
+        view.show_title.unwrap_or_else(|| self.view_has_sheet_caption(&view.plan))
+    }
+
+    pub fn set_placed_title(&mut self, sheet: &str, index: usize, show: Option<bool>) {
+        if let Some(v) = self.sheets.iter_mut().find(|s| s.path == sheet).and_then(|s| s.views.get_mut(index)) {
+            v.show_title = show;
+        }
+    }
+
+    /// The sheets, in the order they were made.
+    pub fn sheets(&self) -> &[Sheet] {
+        &self.sheets
+    }
+
+    /// The sheet at `path`.
+    pub fn sheet(&self, path: &str) -> Option<&Sheet> {
+        self.sheets.iter().find(|s| s.path == path)
+    }
+
+    pub fn view_origin(&self, path: &str) -> Option<[f64; 2]> {
+        let origin = self.view_presentation(path).get("origin")?;
+        Some([origin.get(0)?.as_f64()?, origin.get(1)?.as_f64()?])
+    }
+
+    pub fn set_revision(&mut self, sheet: &str, index: usize, date: bool, value: String) {
+        if let Some(entry) = self.sheets.iter_mut().find(|s| s.path == sheet).and_then(|s| s.revisions.get_mut(index)) {
+            if date { entry.date = value; } else { entry.description = value; }
+        }
+    }
+
+    pub fn set_project_address(&mut self, address: String) {
+        if self.project_address != address {
+            for sheet in &mut self.sheets { sheet.mark_stamp_field(Field::Address); }
+            self.project_address = address;
+        }
+    }
+
+    pub fn title_value<'a>(&'a self, sheet: &'a Sheet, field: Field) -> &'a str {
+        match field {
+            Field::Number => &sheet.number,
+            Field::Title => &sheet.name,
+            Field::Project | Field::ProjectNumber | Field::Client => self.project_fields.get(&field).map_or("", String::as_str),
+            _ => sheet.fields.get(&field).map_or("", String::as_str),
+        }
+    }
+
+    pub fn set_title_value(&mut self, path: &str, field: Field, value: String) {
+        let Some(current) = self.sheet(path) else { return };
+        if self.title_value(current, field) == value { return; }
+        let shared = matches!(field, Field::Project | Field::ProjectNumber | Field::Client);
+        for sheet in self.sheets.iter_mut().filter(|s| shared || s.path == path) {
+            sheet.mark_stamp_field(field);
+        }
+        let Some(sheet) = self.sheets.iter_mut().find(|s| s.path == path) else { return };
+        match field {
+            Field::Number => sheet.number = value,
+            Field::Title => sheet.name = value,
+            Field::Project | Field::ProjectNumber | Field::Client => {
+                self.project_fields.insert(field, value);
+                return;
+            }
+            Field::Logo | Field::Company | Field::Address | Field::Format | Field::Scale => return,
+            _ => {
+                sheet.fields.insert(field, value);
+                return;
+            }
+        }
+        sheet.title = format!("{} {}", sheet.number, sheet.name);
+    }
+
+    /// Makes an empty A3 sheet numbered after the last (`A01`, `A02`, ..) and named `name`, and
+    /// gives its path.
+    pub fn add_sheet(&mut self, name: &str) -> String {
+        let mut n = self.sheets.len() + 1;
+        while self.sheets.iter().any(|s| s.number == format!("A{n:02}")) {
+            n += 1;
+        }
+        self.added += 1;
+        let path = uuid(&format!("sheet/{}/{n}", self.added));
+        let number = format!("A{n:02}");
+        let title = format!("{number} {name}");
+        self.sheets.push(Sheet { background: None, presentation: None, path: path.clone(), number, revisions: Default::default(), fields: TitleFields::new(), name: name.to_string(), title, paper: A3_LANDSCAPE, views: Vec::new() });
+        path
+    }
+
+    /// Removes the sheet at `path`.
+    pub fn remove_sheet(&mut self, path: &str) -> bool {
+        let before = self.sheets.len();
+        self.sheets.retain(|s| s.path != path);
+        self.sheets.len() < before
+    }
+
+    /// Places a view (a floor plan, section or elevation) in the middle of a sheet at the view's
+    /// own scale and gives its index on the sheet.
+    pub fn place_plan(&mut self, sheet: &str, plan: &str) -> Option<usize> {
+        self.view_name(plan)?;
+        let scale = self.view_scale(plan).unwrap_or(SHEET_SCALE);
+        let sheet = self.sheets.iter_mut().find(|s| s.path == sheet)?;
+        let at = [sheet.paper[0] / 2.0, sheet.paper[1] / 2.0];
+        sheet.views.push(PlacedView { plan: plan.to_string(), at, scale, show_title: None });
+        Some(sheet.views.len() - 1)
+    }
+
+    /// Moves a placed view so that its middle is at `at`, kept on the paper.
+    pub fn move_placed(&mut self, sheet: &str, index: usize, at: [f64; 2]) -> bool {
+        let Some(sheet) = self.sheets.iter_mut().find(|s| s.path == sheet) else { return false };
+        let paper = sheet.paper;
+        let Some(view) = sheet.views.get_mut(index) else { return false };
+        if !(at[0].is_finite() && at[1].is_finite()) {
+            return false;
+        }
+        view.at = [at[0].clamp(0.0, paper[0]), at[1].clamp(0.0, paper[1])];
+        true
+    }
+
+    /// Puts a placed view's middle at `at`, wherever that is: the middle of all a view cuts may
+    /// lie off the paper while the part its crop keeps lies on it.
+    pub fn put_placed(&mut self, sheet: &str, index: usize, at: [f64; 2]) -> bool {
+        let Some(view) = self.sheets.iter_mut().find(|s| s.path == sheet).and_then(|s| s.views.get_mut(index)) else { return false };
+        if !(at[0].is_finite() && at[1].is_finite()) {
+            return false;
+        }
+        view.at = at;
+        true
+    }
+
+    /// Sets the scale of a placed view (1 : `scale`).
+    pub fn set_scale(&mut self, sheet: &str, index: usize, scale: f64) -> bool {
+        if !(scale.is_finite() && scale > 0.0) {
+            return false;
+        }
+        let Some(view) = self.sheets.iter_mut().find(|s| s.path == sheet).and_then(|s| s.views.get_mut(index)) else { return false };
+        view.scale = scale;
+        true
+    }
+
+    /// Gives a sheet another paper; its views stay on it.
+    pub fn set_paper(&mut self, sheet: &str, paper: [f64; 2]) -> bool {
+        if !(paper.iter().all(|v| v.is_finite() && *v > 0.0)) {
+            return false;
+        }
+        let Some(sheet) = self.sheets.iter_mut().find(|s| s.path == sheet) else { return false };
+        sheet.paper = paper;
+        for view in &mut sheet.views {
+            view.at = [view.at[0].min(paper[0]), view.at[1].min(paper[1])];
+        }
+        true
+    }
+
+    /// Takes a view off a sheet.
+    pub fn remove_placed(&mut self, sheet: &str, index: usize) -> bool {
+        let Some(sheet) = self.sheets.iter_mut().find(|s| s.path == sheet) else { return false };
+        if index >= sheet.views.len() {
+            return false;
+        }
+        sheet.views.remove(index);
+        true
+    }
+}

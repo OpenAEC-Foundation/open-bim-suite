@@ -1,0 +1,603 @@
+use super::*;
+
+impl Studio {
+    /// Every command of the viewer with its default shortcut: the ribbon, the title bar, the
+    /// Bestand page and the keyboard all use this list.
+    pub(super) fn default_commands(&self) -> Vec<Command<Msg>> {
+        let l = self.l();
+        let app = &self.app;
+        let loaded = app.model.is_some();
+        let has_grids = app.model.as_ref().is_some_and(|m| !m.project.grids.is_empty());
+        let key = |c: char| Shortcut { key: ShortcutKey::Char(c), ctrl: false, shift: false, alt: false };
+        let go = |m: Message| Msg::App(m);
+        let mut list = vec![
+            // an empty project to model in, with a first level; beside a model it opens in a tab of its own
+            Command::new("file.new", l.text("Nieuw", "New"), go(Message::NewModel(l.text("Niveau 0", "Level 0")))).icon(small("file.new"), large("file.new")).shortcut(Shortcut::ctrl('n')),
+            Command::new("file.open", l.text("Openen…", "Open…"), go(Message::OpenDialog)).icon(small("file.open"), large("file.open")).shortcut(Shortcut::ctrl('o')).dialog(),
+            // a model kept as a folder: a Tekla model folder, an Allplan project
+            Command::new("file.open-folder", l.text("Map openen…", "Open folder…"), go(Message::OpenFolderDialog)).icon(small("file.open"), large("file.open")).dialog(),
+            Command::new("file.add", l.text("Toevoegen…", "Add…"), go(Message::AddDialog))
+                .icon(small("file.import"), large("file.import"))
+                .shortcut(Shortcut::ctrl_shift('o'))
+                .dialog(),
+            Command::new("file.save", l.text("Opslaan", "Save"), go(Message::Save))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .shortcut(Shortcut::ctrl('s'))
+                .enabled(loaded),
+            Command::new("file.save-as", l.text("Opslaan als…", "Save as…"), go(Message::SaveDialog))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .shortcut(Shortcut::ctrl_shift('s'))
+                .enabled(loaded)
+                .dialog(),
+            Command::new("file.save-project", l.text("Project opslaan…", "Save project…"), go(Message::SaveProjectDialog))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .enabled(loaded)
+                .dialog(),
+            Command::new("file.render", l.text("Renderen…", "Render…"), go(Message::RenderDialog))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .enabled(loaded && cfg!(not(target_arch = "wasm32")))
+                .detail(l.text("Schrijft een afbeelding van het model zoals het beeld het toont (Blender rendert hem)", "Writes an image of the model as the view shows it (Blender renders it)"))
+                .dialog(),
+            Command::new("file.build-film", l.text("Bouwfilm…", "Build film…"), go(Message::BuildFilmDialog))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .enabled(loaded && cfg!(not(target_arch = "wasm32")))
+                .detail(l.text("Schrijft een film waarin het model wordt opgebouwd (Blender rendert hem)", "Writes a film in which the model is built up (Blender renders it)"))
+                .dialog(),
+            Command::new("file.export-step", l.text("Exporteren als STEP…", "Export STEP…"), go(Message::ExportStep))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .enabled(self.product() == Product::Modeller && !self.app.modeller.model.is_empty())
+                .detail(l.text("Schrijft de gemodelleerde elementen als exacte solids voor CAD: ronde kolommen en gebogen randen als echte cilinders en bogen", "Writes the modelled elements as exact solids for CAD: round columns and bowed edges as true cylinders and arcs"))
+                .dialog(),
+            Command::new("file.export-ifc4x3", l.text("Exporteren als IFC 4x3…", "Export IFC 4x3…"), go(Message::SaveIfcDialog(crate::export::IfcSchema::Ifc4x3)))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .enabled(loaded)
+                .dialog(),
+            Command::new("view.solid", l.text("Volledig", "Solid"), go(Message::Mode(RenderMode::Solid)))
+                .icon(small("mesh.surface"), large("mesh.surface"))
+                .shortcut(key('4'))
+                .mode(app.mode == RenderMode::Solid),
+            Command::new("view.wireframe", l.text("Draadmodel", "Wireframe"), go(Message::Mode(RenderMode::Wireframe)))
+                .icon(small("mesh.faces"), large("mesh.faces"))
+                .shortcut(key('5'))
+                .mode(app.mode == RenderMode::Wireframe),
+            Command::new("view.edges", l.text("Randen", "Edges"), go(Message::Mode(RenderMode::SolidEdges)))
+                .icon(small("mesh.closed"), large("mesh.closed"))
+                .shortcut(key('6'))
+                .mode(app.mode == RenderMode::SolidEdges),
+            Command::new("view.hidden", l.text("Verborgen lijnen", "Hidden line"), go(Message::Mode(RenderMode::HiddenLine)))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .mode(app.mode == RenderMode::HiddenLine),
+            Command::new("view.shadows", l.text("Schaduw", "Shadows"), go(Message::ToggleAmbient)).icon(small("theme.light"), large("theme.light")).toggle(app.ambient),
+            Command::new("view.grid", l.text("Raster", "Grid"), go(Message::ToggleGrid)).icon(small("view.grid"), large("view.grid")).shortcut(key('g')).toggle(app.grid),
+            Command::new("view.grid-lines", l.text("Stramien", "Grid lines"), go(Message::ToggleGrids))
+                .icon(small("measure.distance"), large("measure.distance"))
+                .toggle(app.show_grids && has_grids)
+                .enabled(has_grids),
+            Command::new("view.grid-dims", l.text("Stramienmaten", "Grid dimensions"), go(Message::ToggleGridDims))
+                .icon(small("measure.distance"), large("measure.distance"))
+                .toggle(app.grid_dims && has_grids)
+                .enabled(has_grids),
+            Command::new("view.levels-3d", l.text("Peilen in 3D", "Levels in 3D"), go(Message::ToggleLevels3d))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .toggle(app.levels_3d)
+                .enabled(loaded),
+            Command::new("view.3d", "3D", Msg::ShowModel3d).icon(small("view.isometric"), large("view.isometric")).detail(l.text("Open de 3D-weergave van het huidige project.", "Open the current project’s 3D view.")),
+            Command::new("view.views-3d", l.text("Weergaven in 3D", "Views in 3D"), go(Message::ToggleViewsIn3d))
+                .icon(small("view.saved"), large("view.saved"))
+                .toggle(app.views_in_3d || !app.projected.is_empty())
+                .enabled(loaded),
+            Command::new("view.flip-up", l.text("Z-as omdraaien", "Flip up"), go(Message::ToggleFlipUp))
+                .icon(small("transform.flip-vertical"), large("transform.flip-vertical"))
+                .toggle(app.flip_up)
+                .enabled(loaded),
+            Command::new("view.left", l.text("Verkenner", "Explorer"), Msg::ToggleLeft).icon(small("panel.left"), large("panel.left")).shortcut(Shortcut::ctrl('1')).toggle(self.panel_shown(Side::Left)),
+            Command::new("view.right", l.text("Eigenschappen", "Properties"), Msg::ToggleRight)
+                .icon(small("panel.right"), large("panel.right"))
+                .shortcut(Shortcut::ctrl('2'))
+                .toggle(self.panel_shown(Side::Right)),
+            Command::new("camera.fit", l.text("Passend", "Fit"), go(Message::Fit)).icon(small("view.fit"), large("view.fit")).shortcut(key('f')).enabled(loaded),
+            Command::new("camera.iso", l.text("Iso", "Iso"), go(Message::Preset(ViewPreset::Iso))).icon(small("view.isometric"), large("view.isometric")).shortcut(key('0')),
+            Command::new("camera.top", l.text("Boven", "Top"), go(Message::Preset(ViewPreset::Top))).icon(small("view.top"), large("view.top")).shortcut(key('1')),
+            Command::new("camera.front", l.text("Voor", "Front"), go(Message::Preset(ViewPreset::Front))).icon(small("view.front"), large("view.front")).shortcut(key('2')),
+            Command::new("camera.right", l.text("Rechts", "Right"), go(Message::Preset(ViewPreset::Right))).icon(small("view.right"), large("view.right")).shortcut(key('3')),
+            Command::new("camera.perspective", l.text("Perspectief", "Perspective"), go(Message::Ortho(false)))
+                .icon(small("view.orbit"), large("view.orbit"))
+                .shortcut(key('p'))
+                .mode(!app.camera.ortho),
+            Command::new("camera.ortho", l.text("Orthografisch", "Orthographic"), go(Message::Ortho(true)))
+                .icon(small("view.zoom-out"), large("view.zoom-out"))
+                .shortcut(Shortcut { alt: true, ..key('o') })
+                .mode(app.camera.ortho),
+            Command::new("section.box", l.text("Doorsnedebox", "Section box"), go(Message::ToggleSection)).icon(small("section.box"), large("section.box")).toggle(app.section_on).enabled(loaded),
+            Command::new("section.plane", l.text("Doorsnedevlak", "Section plane"), go(Message::TogglePlane))
+                .icon(small("section.plane-z"), large("section.plane-z"))
+                .toggle(app.plane.is_some() || app.plane_picking)
+                .enabled(loaded),
+            Command::new("section.flip", l.text("Omdraaien", "Flip"), go(Message::FlipPlane)).icon(small("transform.mirror"), large("transform.mirror")).enabled(app.plane.is_some()),
+            Command::new("edit.undo", l.text("Ongedaan maken", "Undo"), go(Message::Undo)).icon(small("edit.undo"), large("edit.undo")).shortcut(Shortcut::ctrl('z')).enabled(app.can_undo()),
+            Command::new("edit.redo", l.text("Opnieuw", "Redo"), go(Message::Redo)).icon(small("edit.redo"), large("edit.redo")).shortcut(Shortcut::ctrl('y')).enabled(app.can_redo()),
+            Command::new("selection.layer", l.text("Laag selecteren", "Select layer"), go(Message::SelectLayerOfSelection))
+                .icon(small("view.fit-selection"), large("view.fit-selection"))
+                .enabled(!app.sel.is_empty()),
+            Command::new("object.hide", l.text("Verbergen", "Hide"), go(Message::HideSelection))
+                .icon(small("object.hide"), large("object.hide"))
+                .shortcut(key('h'))
+                .enabled(app.has_selection()),
+            Command::new("object.isolate", l.text("Isoleren", "Isolate"), go(Message::IsolateSelection))
+                .icon(small("object.show"), large("object.show"))
+                .shortcut(key('i'))
+                .enabled(app.has_selection()),
+            Command::new("object.show-all", l.text("Alles tonen", "Show all"), go(Message::ShowAllElements))
+                .icon(small("object.show"), large("object.show"))
+                .shortcut(Shortcut::ctrl_shift('h'))
+                .enabled(!app.hidden.is_empty()),
+            Command::new("section.selection", l.text("Om selectie", "To selection"), go(Message::SectionToSelection))
+                .icon(small("section.fit-selection"), large("section.fit-selection"))
+                .enabled(!app.selection.is_empty()),
+            Command::new("section.fill", l.text("Snijvlak vullen", "Fill cut"), go(Message::ToggleSectionFill))
+                .icon(small("section.clear"), large("section.clear"))
+                .toggle(app.section_fill)
+                .enabled(app.section_on || app.plane.is_some()),
+            Command::new("section.reset", l.text("Herstellen", "Reset"), go(Message::ResetSection))
+                .icon(small("section.reset-box"), large("section.reset-box"))
+                .enabled(app.section_on || app.plane.is_some()),
+            // Docs: the project folder, and opening and linking the picked document
+            Command::new("docs.folder", l.text("Projectmap", "Project folder"), go(Message::Docs(crate::app::DocsMessage::Choose))).icon(small("project.folder"), large("project.folder")),
+            // FM: readings read from a CSV file, and the model coloured by the temperatures (or off)
+            Command::new("fm.import", l.text("CSV inlezen", "Read CSV"), go(Message::Fm(crate::app::fm::Event::Import))).icon(small("file.import"), large("file.import")),
+            Command::new(
+                "fm.colour",
+                l.text("Kleuren op meetwaarde", "Colour by reading"),
+                go(Message::Fm(crate::app::fm::Event::Show(if app.fm.shown.is_some() { None } else { Some(crate::app::fm::SensorKind::Temperature) }))),
+            )
+            .icon(small("theme.light"), large("theme.light"))
+            .toggle(app.fm.shown.is_some()),
+            Command::new("planner.reload", l.text("Vernieuwen", "Refresh"), Msg::PlannerReload).icon(small("view.reset-camera"), large("view.reset-camera")),
+            Command::new("planner.browser", l.text("In browser openen", "Open in browser"), Msg::PlannerBrowser).icon(small("file.import"), large("file.import")),
+            Command::new("gis.map", l.text("Kaart laden", "Load map"), go(Message::Gis(crate::app::GisMessage::Map(crate::app::MapMessage::Fetch(l))))).icon(small("view.top"), large("view.top")).detail(l.text("Legt de kaart die in het tabblad GIS rechts gekozen is onder het project: de achtergrondkaart, de luchtfoto of een eigen WMS-dienst.", "Lays the map chosen in the GIS tab on the right under the project: the background map, the aerial photograph or a WMS service of your own.")),
+            Command::new("geo.fetch", l.text("Sonderingen laden", "Load soundings"), go(Message::Gis(crate::app::GisMessage::Geo(crate::app::GeoMessage::Fetch(l))))).icon(small("draw.coordinate"), large("draw.coordinate")).detail(l.text("Haalt de sonderingen rond de plek op uit de Basisregistratie Ondergrond en zet ze in het model.", "Fetches the soundings around the place from the Dutch register of the subsurface and puts them in the model.")),
+            Command::new("geo.borings", l.text("Boringen laden", "Load borings"), go(Message::Gis(crate::app::GisMessage::Geo(crate::app::GeoMessage::FetchBorings(l))))).icon(small("pile.columns"), large("pile.columns")).detail(l.text("Haalt de geotechnische boringen rond de plek op uit de Basisregistratie Ondergrond en zet ze in het model.", "Fetches the geotechnical borings around the place from the Dutch register of the subsurface and puts them in the model.")),
+            Command::new("geo.open-borings", l.text("GEF openen", "Open GEF"), go(Message::Gis(crate::app::GisMessage::Geo(crate::app::GeoMessage::PickBorings(l))))).icon(small("file.import"), large("file.import")).detail(l.text("Opent boringen uit GEF-bestanden en zet ze in het model.", "Opens borings from GEF files and puts them in the model.")).dialog(),
+            Command::new("geo.model", l.text("Ondergrondmodel", "Ground model"), go(Message::Gis(crate::app::GisMessage::Geo(crate::app::GeoMessage::Model(l))))).icon(small("mesh.closed"), large("mesh.closed")).detail(l.text("Maakt een 3D-model van de ondergrond uit de geladen boringen: elke plek krijgt de lagen van de dichtstbijzijnde boring.", "Makes a 3D model of the ground of the borings loaded: every place takes the layers of the nearest boring.")),
+            Command::new("geo.open", l.text("GEF openen", "Open GEF"), go(Message::Gis(crate::app::GisMessage::Geo(crate::app::GeoMessage::Pick(l))))).icon(small("file.import"), large("file.import")).detail(l.text("Opent sonderingen uit GEF-bestanden en zet ze in het model.", "Opens soundings from GEF files and puts them in the model.")).dialog(),
+            Command::new("gis.surroundings", l.text("Omgeving laden", "Load surroundings"), go(Message::Gis(crate::app::GisMessage::Fetch(l)))).icon(small("drawing.plan"), large("drawing.plan")).detail(l.text("Haalt de percelen en panden rond de plek op die in het tabblad GIS rechts gekozen is.", "Fetches the parcels and buildings around the place chosen in the GIS tab on the right.")),
+            Command::new("gis.terrain", l.text("Terrein laden", "Load terrain"), go(Message::Gis(crate::app::GisMessage::Terrain(crate::app::TerrainMessage::Fetch(l))))).icon(small("mesh.surface"), large("mesh.surface")).detail(l.text("Haalt het maaiveld rond de plek op, met hoogtelijnen.", "Fetches the ground around the place, with contours.")),
+            Command::new("gis.points", l.text("Oppervlak uit punten", "Surface from points"), go(Message::Gis(crate::app::GisMessage::Terrain(crate::app::TerrainMessage::Pick(l))))).icon(small("file.import"), large("file.import")).detail(l.text("Maakt een oppervlak met hoogtelijnen van een puntenbestand van een landmeter.", "Makes a surface with contours of a surveyor's file of points.")),
+            Command::new("docs.refresh", l.text("Vernieuwen", "Refresh"), go(Message::Docs(crate::app::DocsMessage::Refresh)))
+                .icon(small("view.reset-camera"), large("view.reset-camera"))
+                .enabled(app.docs.folder.is_some()),
+            Command::new("docs.leave", l.text("Loslaten", "Let go"), go(Message::Docs(crate::app::DocsMessage::Leave)))
+                .icon(small("edit.clear-all"), large("edit.clear-all"))
+                .enabled(app.docs.folder.is_some()),
+            Command::new("docs.open", l.text("Openen in de suite", "Open in the suite"), go(Message::Docs(crate::app::DocsMessage::OpenModel { add: false })))
+                .icon(small("file.open"), large("file.open"))
+                .enabled(app.docs_reads_picked()),
+            Command::new("docs.open-outside", l.text("Openen in programma", "Open in its program"), go(Message::Docs(crate::app::DocsMessage::OpenOutside)))
+                .icon(small("file.import"), large("file.import"))
+                .enabled(app.docs_picked().is_some()),
+            Command::new("docs.reveal", l.text("Tonen in map", "Show in folder"), go(Message::Docs(crate::app::DocsMessage::Reveal)))
+                .icon(small("panel.left"), large("panel.left"))
+                .enabled(app.docs_picked().is_some()),
+            Command::new("docs.save", l.text("Model opslaan in projectmap", "Save model in project folder"), go(Message::Docs(crate::app::DocsMessage::Save)))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .enabled(app.docs_save_target().is_some()),
+            Command::new("docs.link", l.text("Koppelen aan selectie", "Link to selection"), go(Message::Docs(crate::app::DocsMessage::Link)))
+                .icon(small("grid.end-couple"), large("grid.end-couple"))
+                .enabled(app.docs_can_link()),
+            Command::new("view.ifc", l.text("IFC-structuur", "IFC structure"), go(Message::OpenIfc))
+                .icon(small("panel.model-tree"), large("panel.model-tree"))
+                .toggle(app.ifc.shown)
+                .enabled(loaded),
+            Command::new("view.explode", l.text("Uit elkaar", "Explode"), go(Message::ToggleExplode))
+                .icon(small("transform.explode"), large("transform.explode"))
+                .toggle(app.explode_on)
+                .enabled(loaded),
+            Command::new("measure.clear-saved", l.text("Metingen wissen", "Clear measurements"), go(Message::ClearMeasurements))
+                .icon(small("edit.clear-all"), large("edit.clear-all"))
+                .enabled(!app.measurements.is_empty()),
+            Command::new("measure.clear", l.text("Alles wissen", "Clear all"), go(Message::MeasureClear))
+                .icon(small("edit.clear-all"), large("edit.clear-all"))
+                .enabled(!app.measure.results.is_empty()),
+            Command::new("app.settings", l.text("Instellingen…", "Settings…"), Msg::Dialog(Some(Dialog::Settings))).icon(small("ui.settings"), large("ui.settings")).shortcut(Shortcut::ctrl(',')).dialog(),
+            Command::new("model.new", l.text("Nieuw model", "New model"), go(Message::NewModel(l.text("Niveau 0", "Level 0")))).icon(small("object.add"), large("object.add")),
+            // the Select tool of the Modeller: on when no other tool is
+            Command::new("model.select", l.text("Selecteren", "Select"), go(Message::SelectTool))
+                .icon(small("view.fit-selection"), large("view.fit-selection"))
+                .mode(app.selecting())
+                .enabled(app.modeller.shown.is_some()),
+            Command::new("model.butt", l.text("Stomp", "Butt"), go(Message::Connect(bim_core::ConnectionKind::Butt, l.text("Verbinding", "Connection"))))
+                .icon(small("grid.end-couple"), large("grid.end-couple"))
+                .enabled(app.selected_joinable()),
+            Command::new("model.apart", l.text("Los", "Apart"), go(Message::Connect(bim_core::ConnectionKind::Apart, l.text("Verbinding", "Connection"))))
+                .icon(small("edit.clear-all"), large("edit.clear-all"))
+                .enabled(app.selected_joinable()),
+            Command::new("model.end-plate", l.text("Kopplaat", "End plate"), go(Message::Connect(bim_core::ConnectionKind::EndPlate(bim_core::join::EndPlate::default()), l.text("Kopplaat", "End plate"))))
+                .icon(small("frame.combination"), large("frame.combination"))
+                .enabled(app.selected_linear() == 2),
+            Command::new("model.fin-plate", l.text("Lip", "Fin plate"), go(Message::Connect(bim_core::ConnectionKind::FinPlate(bim_core::join::FinPlate::default()), l.text("Lip", "Fin plate"))))
+                .icon(small("frame.combination"), large("frame.combination"))
+                .enabled(app.selected_linear() == 2),
+            Command::new("model.splice", l.text("Stuik", "Splice"), go(Message::Connect(bim_core::ConnectionKind::Splice(bim_core::join::EndPlate::default()), l.text("Stuik", "Splice"))))
+                .icon(small("frame.combination"), large("frame.combination"))
+                .enabled(app.selected_linear() == 2),
+            Command::new("model.base-plate", l.text("Voetplaat", "Base plate"), go(Message::Connect(bim_core::ConnectionKind::BasePlate(bim_core::join::BasePlate::default()), l.text("Voetplaat", "Base plate"))))
+                .icon(small("frame.combination"), large("frame.combination"))
+                .enabled(app.selected_linear() == 2),
+            // the Reinforcement tool: a click gives a member its bars, a slab or a wall its nets
+            Command::new("model.rebar", l.text("Wapening", "Reinforcement"), go(Message::RebarTool(crate::app::rebar::RebarTool::Usual)))
+                .icon(small("mesh.surface"), large("mesh.surface"))
+                .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Usual))
+                .enabled(app.modeller.shown.is_some()),
+            // over a stretch or along a line, with two clicks
+            Command::new("model.rebar-stirrups", l.text("Beugels", "Stirrups"), go(Message::RebarTool(crate::app::rebar::RebarTool::Stirrups)))
+                .icon(small("mesh.closed"), large("mesh.closed"))
+                .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Stirrups))
+                .enabled(app.modeller.shown.is_some()),
+            Command::new("model.rebar-extra", l.text("Bijleg", "Extra bars"), go(Message::RebarTool(crate::app::rebar::RebarTool::Bars)))
+                .icon(small("draw.line"), large("draw.line"))
+                .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Bars))
+                .enabled(app.modeller.shown.is_some()),
+            Command::new("model.rebar-hairpins", l.text("Haarspelden", "Hairpins"), go(Message::RebarTool(crate::app::rebar::RebarTool::Hairpins)))
+                .icon(small("grid.end-couple"), large("grid.end-couple"))
+                .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Hairpins))
+                .enabled(app.modeller.shown.is_some()),
+            Command::new("model.cut", l.text("Uitsparen", "Cut"), go(Message::Connect(bim_core::ConnectionKind::Cut, l.text("Uitsparing", "Cut-out"))))
+                .icon(small("edit.cut"), large("edit.cut"))
+                .enabled(app.selected_bodies() == 2),
+            Command::new("model.mitre", l.text("Verstek", "Mitre"), go(Message::Connect(bim_core::ConnectionKind::Mitre, l.text("Verbinding", "Connection"))))
+                .icon(small("draw.l-shape"), large("draw.l-shape"))
+                .enabled(app.selected_linear() == 2),
+            Command::new("model.edit", l.text("Bewerken", "Edit"), go(Message::EditMode))
+                .icon(small("object.edit"), large("object.edit"))
+                .toggle(app.modeller.edit.is_some() || app.modeller.sketch.is_some())
+                .enabled(app.wants_tab()),
+            Command::new("model.delete", l.text("Verwijderen", "Delete"), go(Message::DeletePicked))
+                .icon(small("edit.delete"), large("edit.delete"))
+                .enabled(!app.selected_modelled().is_empty() || !app.picked_modelled_grids().is_empty() || app.mark_pick.is_some()),
+        ];
+        // in an environment with Blender (the web app): a render of the file opened from Docs
+        #[cfg(target_arch = "wasm32")]
+        if crate::host::renders() {
+            list.push(
+                Command::new("file.render-blender", l.text("Renderen met Blender", "Render with Blender"), go(Message::BlenderRender))
+                    .icon(small("mesh.surface"), large("mesh.surface"))
+                    .enabled(crate::host::can_render()),
+            );
+        }
+        // through the clashes with the keys: the next and the one before, accept, reject, issue
+        // (the Validator's, which the web build leaves out)
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        list.extend([
+            Command::new("clash.next", l.text("Volgende clash", "Next clash"), go(Message::Collab(crate::app::collab::Event::Step(1)))).shortcut(key('j')).enabled(!app.collab.clashes.is_empty()),
+            Command::new("clash.previous", l.text("Vorige clash", "Previous clash"), go(Message::Collab(crate::app::collab::Event::Step(-1)))).shortcut(key('k')).enabled(!app.collab.clashes.is_empty()),
+            Command::new("clash.accept", l.text("Clash akkoord", "Accept clash"), go(Message::Collab(crate::app::collab::Event::DecidePicked(crate::app::collab::Decision::Accepted))))
+                .shortcut(key('y'))
+                .enabled(app.collab.clash.is_some() || app.collab.open_group.is_some()),
+            Command::new("clash.reject", l.text("Clash afwijzen", "Reject clash"), go(Message::Collab(crate::app::collab::Event::DecidePicked(crate::app::collab::Decision::Rejected))))
+                .shortcut(key('r'))
+                .enabled(app.collab.clash.is_some() || app.collab.open_group.is_some()),
+            Command::new("clash.issue", l.text("Issue van clash", "Issue of clash"), go(Message::Collab(crate::app::collab::Event::IssueFromPicked)))
+                .shortcut(key('t'))
+                .enabled(app.collab.clash.is_some() || app.collab.open_group.is_some()),
+        ]);
+        // a roof by its footprint: the Slab tool making a roof, in its sketch
+        let roofing = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Roof;
+        list.push(Command::new("model.roof", l.text("Dak", "Roof"), go(Message::RoofTool(l.text("Dak", "Roof")))).icon(small("curtain.new"), large("curtain.new")).mode(roofing).enabled(loaded));
+        // the grid of curtain walls: a line added or taken away, a bay's panel
+        list.extend(crate::app::modeller::curtain::CurtainTool::ALL.map(|tool| {
+            Command::new(tool.id(), tool.label(l), go(Message::CurtainTool(tool))).icon(small(tool.icon()), large(tool.icon())).mode(app.modeller.curtain == Some(tool)).enabled(loaded)
+        }));
+        // move, copy, turn and mirror what is selected
+        list.extend(crate::app::transform::TransformKind::ALL.map(|kind| {
+            Command::new(kind.id(), kind.label(l), go(Message::Transform(kind)))
+                .icon(small(kind.icon()), large(kind.icon()))
+                .toggle(app.modeller.transform.as_ref().is_some_and(|t| t.kind == kind))
+                .enabled(!app.selected_modelled().is_empty() || app.modeller.transform.is_some() || app.drawn_picked().is_some() || (kind != crate::app::transform::TransformKind::Align && !app.picked_modelled_grids().is_empty()))
+        }));
+        // the Edit tools of the Draw tab, on the line or shape picked on a floor plan
+        list.push(
+            Command::new("edit.offset", l.text("Offset", "Offset"), go(Message::OffsetTool))
+                .icon(small("transform.offset"), large("transform.offset"))
+                .toggle(app.modeller.offset.is_some())
+                .enabled(app.drawn_picked().is_some() || app.modeller.offset.is_some()),
+        );
+        let on_plan = app.shown_drawing().is_some_and(|v| app.document.plan(&v).is_some());
+        list.extend(crate::app::drawn_edit::PairKind::ALL.map(|kind| {
+            Command::new(kind.id(), kind.label(l), go(Message::PairEdit(kind)))
+                .icon(small(kind.icon()), large(kind.icon()))
+                .toggle(app.modeller.pair_edit.as_ref().is_some_and(|e| e.kind == kind))
+                .enabled(on_plan)
+        }));
+        list.push(Command::new("edit.explode", l.text("Exploderen", "Explode"), go(Message::ExplodeDrawn)).icon(small("transform.explode"), large("transform.explode")).enabled(app.shape_picked()));
+        // the project's levels, views, sheets and library
+        use crate::document::PlanKind;
+        let plan = |id: &'static str, label: &'static str, kind: PlanKind| {
+            Command::new(id, label, go(Message::PickLevelFor((app.views_picker != Some(kind)).then_some(kind)))).icon(small("drawing.plan"), large("drawing.plan")).mode(app.views_picker == Some(kind)).enabled(loaded)
+        };
+        for view in crate::app::IfcView::ALL {
+            list.push(
+                Command::new(view.command(), view.label(l), go(Message::IfcView(view)))
+                    .icon(small("panel.model-tree"), large("panel.model-tree"))
+                    .mode(app.ifc.shown && app.ifc.view == view)
+                    .enabled(loaded),
+            );
+        }
+        list.push(Command::new("project.level", l.text("Bouwlaagpeil", "Level datum"), go(Message::NewLevel(l.text("Niveau", "Level")))).icon(small("modeller.level"), large("modeller.level")).enabled(loaded));
+        // every grid line of the modelled project picked at once, and the picked ones pinned
+        // (locked) or released: a locked grid line keeps its place, its length and its name
+        let grids_in_project = !app.modeller.model.grids().is_empty();
+        let all_locked = app.picked_grids_locked();
+        list.push(
+            Command::new("grid.select-all", l.text("Alle stramienen", "All grid lines"), go(Message::GridSelectAll))
+                .icon(small("view.grid"), large("view.grid"))
+                .shortcut(Shortcut::ctrl('a'))
+                .enabled(grids_in_project),
+        );
+        list.push(
+            Command::new("grid.lock", if all_locked { l.text("Ontgrendelen", "Unlock") } else { l.text("Vergrendelen", "Lock") }, go(Message::GridLock))
+                .icon(small("grid.end-couple"), large("grid.end-couple"))
+                .toggle(all_locked)
+                .enabled(!app.picked_modelled_grids().is_empty()),
+        );
+        // a grid line of the modelled project: two clicks on the work plane
+        list.push(Command::new("project.grid", l.text("Stramienas", "Grid axis"), go(Message::GridTool)).icon(small("modeller.axis"), large("modeller.axis")).mode(app.modeller.grid_tool).enabled(app.modeller.shown.is_some()));
+        list.push(plan("project.floor-plan", l.text("Plattegrond", "Floor plan"), PlanKind::Floor));
+        list.push(plan("project.structural-plan", l.text("Constructieplan", "Structural plan"), PlanKind::Structural));
+        list.push(plan("project.ceiling-plan", l.text("Plafondplan", "Ceiling plan"), PlanKind::Ceiling));
+        list.push(Command::new("project.sheet", l.text("Tekenblad", "Sheet"), go(Message::NewSheet(l.text("Tekenblad", "Sheet")))).icon(small("drawing.sheet-new"), large("drawing.sheet-new")).enabled(loaded));
+        let sheets = !app.document.sheets().is_empty();
+        list.push(
+            Command::new("project.booklet", l.text("Boekje", "Booklet"), go(Message::ShowBooklet))
+                .icon(small("drawing.plan"), large("drawing.plan"))
+                .detail(l.text("Alle tekenbladen onder elkaar in één tab, met hun titelblokken om in te vullen.", "Every sheet one under the other in one tab, with their title blocks to fill in."))
+                .enabled(sheets),
+        );
+        list.push(
+            Command::new("sheets.export", l.text("Sheets exporteren…", "Export sheets…"), Msg::Dialog(Some(Dialog::SheetsExport)))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .detail(l.text("Meerdere sheets tegelijk: als één PDF om te printen, of een PDF, DWG, DXF of SVG per sheet.", "Several sheets at once: as one PDF to print, or a PDF, DWG, DXF or SVG per sheet."))
+                .dialog()
+                .enabled(!app.exportable_sheets().is_empty()),
+        );
+        list.push(
+            Command::new("project.booklet-pdf", l.text("Boekje als PDF", "Booklet as PDF"), go(Message::ExportBooklet))
+                .icon(small("file.save-as"), large("file.save-as"))
+                .detail(l.text("Alle tekenbladen als één PDF, een pagina per blad.", "Every sheet as one PDF, a page per sheet."))
+                .dialog()
+                .enabled(sheets),
+        );
+        list.push(
+            Command::new("project.library", l.text("Bibliotheek", "Library"), go(Message::ExplorerTab(crate::app::ExplorerTab::Library)))
+                .icon(small("construction.library"), large("construction.library"))
+                .mode(app.explorer_tab == crate::app::ExplorerTab::Library),
+        );
+        // dimensions, texts and sections in the floor plan or on the sheet shown
+        let (annotatable, sections) = app.annotatable();
+        list.push(
+            Command::new("annotate.dimension", l.text("Maatvoering", "Dimension"), go(Message::DimensionTool(!app.dimension_tool)))
+                .icon(small("draw.dimension"), large("draw.dimension"))
+                .toggle(app.dimension_tool && annotatable)
+                .enabled(annotatable),
+        );
+        // the standard dimensions of the drawing view shown
+        let plan_shown = app.shown_drawing();
+        list.push(
+            Command::new(
+                "annotate.standard-dimensions",
+                l.text("Standaard maatvoering", "Standard dimensions"),
+                plan_shown.clone().map_or(Msg::Dialog(None), |v| go(Message::StandardDimensions(v))),
+            )
+            .icon(small("draw.dimension"), large("draw.dimension"))
+            .enabled(plan_shown.is_some()),
+        );
+        for kind in crate::app::DrawKind::ALL {
+            let icon = kind.icon();
+            let on = app.draw_tool == Some(kind);
+            let drawable = app.shown_drawing().is_some();
+            list.push(Command::new(kind.command(), kind.label(l), go(Message::DrawTool(Some(kind)))).icon(small(icon), large(icon)).toggle(on && drawable).enabled(drawable));
+        }
+        list.push(
+            Command::new("annotate.text", l.text("Tekst", "Text"), go(Message::NoteTool(!app.note_tool)))
+                .icon(small("draw.text"), large("draw.text"))
+                .toggle(app.note_tool && !app.level_tool && annotatable)
+                .enabled(annotatable),
+        );
+        list.push(
+            Command::new("annotate.level", l.text("Peilmaat", "Level mark"), go(Message::LevelTool(!(app.note_tool && app.level_tool))))
+                .icon(small("resource.level"), large("resource.level"))
+                .toggle(app.note_tool && app.level_tool && annotatable)
+                .enabled(annotatable),
+        );
+        list.push(
+            Command::new("annotate.section", l.text("Doorsnede", "Section"), go(Message::SectionTool(!app.section_tool)))
+                .icon(small("drawing.section"), large("drawing.section"))
+                .toggle(app.section_tool && sections)
+                .enabled(sections),
+        );
+        for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::SERVICES).chain(crate::app::modeller::ModelTool::APPLIANCES) {
+            let on = app.modeller.tool.is_some_and(|t| t.0 == tool);
+            list.push(Command::new(tool.id(), tool.label(l), go(Message::ModelTool(Some((tool, tool.label(l)))))).icon(small(tool.icon()), large(tool.icon())).mode(on).enabled(loaded));
+        }
+        // one button for the frame of a door or a window: it starts the one used last, and the
+        // strip of the tool switches between them
+        {
+            let frame = app.modeller.placement.frame;
+            let on = app.modeller.tool.is_some_and(|t| t.0.opens());
+            list.push(
+                Command::new("model.frame", l.text("Kozijn", "Frame"), go(Message::ModelTool(Some((frame, frame.label(l))))))
+                    .icon(small(frame.icon()), large(frame.icon()))
+                    .mode(on)
+                    .enabled(loaded),
+            );
+        }
+        for tool in Tool::ALL {
+            let (id, icon) = match tool {
+                Tool::Distance => ("measure.distance", "measure.distance"),
+                Tool::Angle => ("measure.angle", "measure.angle"),
+                Tool::Area => ("measure.area", "measure.area"),
+                Tool::Volume => ("measure.volume", "measure.takeoff"),
+                Tool::Polygon => ("measure.polygon", "measure.perimeter"),
+                Tool::Note => ("measure.note", "draw.text"),
+                Tool::Arrow => ("measure.arrow", "draw.dimension"),
+                Tool::Line => ("measure.line", "draw.line"),
+                Tool::Cloud => ("measure.cloud", "draw.filled-area"),
+            };
+            list.push(Command::new(id, tool.label(l), go(Message::Measure(tool))).icon(small(icon), large(icon)).mode(app.measure.tool == Some(tool)).enabled(loaded));
+        }
+        // the switch at the top right; no shortcuts of their own until one is set
+        let shown = self.product();
+        for &product in &self.products {
+            list.push(Command::new(product.command(), product.full_name(), Msg::Product(product)).mode(product == shown).detail(product.purpose(l)));
+        }
+        // Library, the product: the source whose library its page shows
+        for source in crate::app::libraries::Source::ALL {
+            let show = go(Message::Libraries(crate::app::LibrariesMessage::Source(source)));
+            list.push(Command::new(source.command(), source.label(l), show).icon(small(source.icon()), large(source.icon())).mode(app.libraries.source == source).detail(source.purpose(l)));
+        }
+        // the Validator's commands: issues, checks, clashes and the rule set
+        // Pointcloud: how the points show, the meshes, exports and drawing made of a cloud (on the
+        // desktop) and the card with what the file holds and how the jobs are done
+        {
+            #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+            let (cloud, idle, last, running) = (app.cloud_file().is_some(), !app.meshing, app.cloud.last.is_some(), app.meshing);
+            #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+            let event = |e: crate::app::pointcloud::Event| Some(go(Message::Pointcloud(e)));
+            #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+            use crate::app::pointcloud::{Event as Cloud, Export, Mesh};
+            #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+            let faces = event(Cloud::Mesh(Mesh::Faces));
+            #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+            let (terrain, surface, closed, smaller, larger) = (event(Cloud::Mesh(Mesh::Terrain)), event(Cloud::Mesh(Mesh::Surface)), event(Cloud::Mesh(Mesh::Closed)), event(Cloud::PointSize(false)), event(Cloud::PointSize(true)));
+            #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+            let (points, mesh, drawing, cancel) = (event(Cloud::Export(Export::Points)), event(Cloud::Export(Export::Mesh)), event(Cloud::Export(Export::Drawing)), event(Cloud::Cancel));
+            #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
+            let (cloud, idle, last, running) = (false, false, false, false);
+            #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
+            let (terrain, surface, closed, smaller, larger, points, mesh, drawing, cancel): (Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>, Option<Msg>) = (None, None, None, None, None, None, None, None, None);
+            #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
+            let faces: Option<Msg> = None;
+            let boxed = app.active_section().is_some();
+            let mut add = |id: &'static str, label: &'static str, icon: &'static str, message: Option<Msg>, on: bool, detail: &'static str| {
+                list.push(Command::new(id, label, message.clone().unwrap_or(Msg::Dialog(None))).icon(small(icon), large(icon)).enabled(message.is_some() && on).detail(detail));
+            };
+            add("cloud.mesh-terrain", l.text("Terreinmesh", "Terrain mesh"), "mesh.surface", terrain, cloud && idle, l.text("Maakt een oppervlak over de punten, van boven gezien: maaiveld, een terrein, een dakvlak. Wanden en overstekken komen er niet in.", "Makes a surface over the points as seen from above: ground, a site, a roof plane. Walls and overhangs are left out."));
+            add("cloud.mesh-surface", l.text("Oppervlakmesh", "Surface mesh"), "mesh.faces", surface, cloud && idle, l.text("Maakt een oppervlak door de punten in alle richtingen: wanden, plafonds, objecten.", "Makes a surface through the points in all directions: walls, ceilings, objects."));
+            add("cloud.mesh-closed", l.text("Gesloten mesh", "Closed mesh"), "mesh.closed", closed, cloud && idle, l.text("Past een oppervlak op de punten, dicht kleine gaten en vereenvoudigt vlakke delen. Het langzaamst en het best voor gebouwen; zet de doorsnedebox om het deel dat je nodig hebt.", "Fits a surface to the points, closes small gaps and simplifies flat parts. The slowest and the best for buildings; put the section box around the part you need."));
+            add("cloud.faces", l.text("Vlakken", "Faces"), "mesh.faces", faces, cloud && idle, l.text("Zoekt de vlakke wanden, vloeren, plafonds en daken en de ronde kolommen en leidingen in de punten, elk als een eigen vlak in de kleur van zijn soort. Zet de doorsnedebox om de ruimte die je nodig hebt.", "Finds the flat walls, floors, ceilings and roofs and the round columns and pipes in the points, each as a face of its own in the colour of its kind. Put the section box around the room you need."));
+            add("cloud.points-smaller", l.text("Punten kleiner", "Smaller points"), "view.zoom-out", smaller, loaded, l.text("Tekent de punten van een puntenwolk een stap kleiner.", "Draws the points of a cloud a step smaller."));
+            add("cloud.points-larger", l.text("Punten groter", "Larger points"), "view.zoom-in", larger, loaded, l.text("Tekent de punten van een puntenwolk een stap groter.", "Draws the points of a cloud a step larger."));
+            add("cloud.export-points", l.text("Punten exporteren…", "Export points…"), "file.save-as", points, cloud && idle, l.text("Schrijft de punten van de wolk als LAS, LAZ, E57, PLY, XYZ, PTS of CSV: alle punten, een aandeel ervan, of wat in de doorsnedebox ligt.", "Writes the points of the cloud as LAS, LAZ, E57, PLY, XYZ, PTS or CSV: all of them, a share of them, or what lies in the section box."));
+            add("cloud.export-mesh", l.text("Mesh exporteren…", "Export mesh…"), "bcf.export", mesh, last && idle, l.text("Schrijft de laatst gemaakte mesh als OBJ, PLY, STL, DXF, DWG of IFC, op de coördinaten van de puntenwolk.", "Writes the mesh made last as OBJ, PLY, STL, DXF, DWG or IFC, at the coordinates of the point cloud."));
+            add("cloud.drawing", l.text("Doorsnedetekening…", "Section drawing…"), "drawing.section", drawing, cloud && idle && boxed, l.text("Tekent de punten in een plak bij een vlak van de doorsnedebox als DXF of DWG: de plattegrond bij het bovenvlak, of een aanzicht.", "Draws the points in a slab at a face of the section box as DXF or DWG: the plan at the top face, or an elevation."));
+            add("cloud.cancel", l.text("Stoppen", "Stop"), "edit.clear-all", cancel, running, l.text("Stopt de mesh, de export of de tekening die wordt gemaakt.", "Stops the mesh, the export or the drawing that is being made."));
+            list.push(
+                Command::new("cloud.details", l.text("Gegevens", "Details"), Msg::Dialog(Some(Dialog::Cloud)))
+                    .icon(small("status.info"), large("status.info"))
+                    .enabled(cfg!(all(feature = "pointcloud", not(target_arch = "wasm32"))))
+                    .detail(l.text("Wat het bestand van de puntenwolk bevat, en hoe de meshes, de export en de tekening worden gemaakt.", "What the file of the point cloud holds, and how the meshes, the export and the drawing are made."))
+                    .dialog(),
+            );
+        }
+        list.push(Command::new("cloud.depth", l.text("Diepte", "Depth"), go(Message::ToggleCloudDepth)).icon(small("view.isometric"), large("view.isometric")).toggle(app.cloud_depth).enabled(loaded).detail(l.text("Maakt punten donkerder waar ze achter hun buren liggen, zodat de vorm van een wolk te zien is.", "Darkens points where they lie behind their neighbours, so the shape of a cloud shows.")));
+        // Structural Analysis: the internal forces, the deformed shape, reactions and loads
+        {
+            use crate::structural::diagrams::{Change, Force};
+            let doc = app.model.as_ref().and_then(|m| m.structural.first()).map(|p| p.doc.clone());
+            let results = doc.as_ref().and_then(|d| d.results.get(app.analysis.set)).and_then(|r| r.inline.as_ref());
+            let (forces, moved, held) = (results.is_some_and(|r| r.member_forces.is_some()), results.is_some_and(|r| r.node_displacements.is_some()), results.is_some_and(|r| r.reactions.is_some()));
+            let (cases, sets) = doc.as_ref().map_or((0, 0), |d| (d.load_cases.len(), d.results.len()));
+            let named = [
+                (Force::N, "analysis.n", l.text("Normaalkracht N", "Axial force N")),
+                (Force::Vy, "analysis.vy", l.text("Dwarskracht Vy", "Shear force Vy")),
+                (Force::Vz, "analysis.vz", l.text("Dwarskracht Vz", "Shear force Vz")),
+                (Force::Mx, "analysis.mx", l.text("Wringing Mx", "Torsion Mx")),
+                (Force::My, "analysis.my", l.text("Moment My", "Moment My")),
+                (Force::Mz, "analysis.mz", l.text("Moment Mz", "Moment Mz")),
+            ];
+            for (force, id, label) in named {
+                list.push(Command::new(id, label, go(Message::Analysis(Change::Force(force)))).icon(small("measure.perimeter"), large("measure.perimeter")).mode(app.analysis.force == Some(force)).enabled(forces).detail(l.text("Tekent deze snedekracht langs elke staaf, met de grootste waarde erbij.", "Draws this internal force along every member, with its largest value.")));
+            }
+            let mut add = |id: &'static str, label: &'static str, icon: &'static str, change: Change, on: bool, enabled: bool, detail: &'static str| {
+                list.push(Command::new(id, label, go(Message::Analysis(change))).icon(small(icon), large(icon)).mode(on).enabled(enabled).detail(detail));
+            };
+            add("analysis.deformed", l.text("Vervorming", "Deformed shape"), "transform.flip-vertical", Change::Deformed, app.analysis.deformed, moved, l.text("Tekent de staven tussen hun verplaatste knopen, vergroot.", "Draws the members between their displaced nodes, enlarged."));
+            add("analysis.reactions", l.text("Reacties", "Reactions"), "section.plane-z", Change::Reactions, app.analysis.reactions, held, l.text("Tekent bij elke oplegging de kracht op de constructie.", "Draws at every support the force on the structure."));
+            add("analysis.supports", l.text("Opleggingen", "Supports"), "section.plane-z", Change::Supports, app.analysis.supports, loaded, l.text("Tekent bij elke oplegging haar symbool en bij elk scharnierend staafeinde een cirkel.", "Draws a symbol at every support and a circle at every released member end."));
+            add("analysis.loads", l.text("Belastingen", "Loads"), "file.import", Change::Loads, app.analysis.loads.is_some(), cases > 0, l.text("Tekent de belastingen van een belastinggeval als pijlen.", "Draws the loads of a load case as arrows."));
+            add("analysis.case-next", l.text("Volgend geval", "Next case"), "page.next", Change::Case(true), false, cases > 1, l.text("Toont de belastingen van het volgende belastinggeval.", "Shows the loads of the next load case."));
+            add("analysis.case-previous", l.text("Vorig geval", "Previous case"), "page.previous", Change::Case(false), false, cases > 1, l.text("Toont de belastingen van het vorige belastinggeval.", "Shows the loads of the previous load case."));
+            add("analysis.set-next", l.text("Volgend resultaat", "Next result set"), "page.next", Change::Set(true), false, sets > 1, l.text("Toont de resultaten van het volgende belastinggeval of de volgende combinatie.", "Shows the results of the next load case or combination."));
+            add("analysis.set-previous", l.text("Vorig resultaat", "Previous result set"), "page.previous", Change::Set(false), false, sets > 1, l.text("Toont de resultaten van het vorige belastinggeval of de vorige combinatie.", "Shows the results of the previous load case or combination."));
+            add("analysis.larger", l.text("Groter", "Larger"), "view.zoom-in", Change::Scale(true), false, loaded, l.text("Tekent de lijnen en pijlen groter.", "Draws the diagrams and arrows larger."));
+            add("analysis.smaller", l.text("Kleiner", "Smaller"), "view.zoom-out", Change::Scale(false), false, loaded, l.text("Tekent de lijnen en pijlen kleiner.", "Draws the diagrams and arrows smaller."));
+        }
+        // which field of a simulation file colours its mesh, at which time step
+        {
+            use crate::app::fields::FieldChange as F;
+            let fields = app.shown_fields();
+            let (channels, steps) = fields.as_ref().map_or((0, 0), |f| (f.channels.len(), f.steps.len()));
+            let ways = [
+                ("field.next", F::NextChannel(true), l.text("Volgend veld", "Next field"), "page.next", channels > 0, l.text("Kleurt het net naar het volgende veld van het bestand, zoals een temperatuur of een verplaatsing.", "Colours the mesh by the file's next field, such as a temperature or a displacement.")),
+                ("field.previous", F::NextChannel(false), l.text("Vorig veld", "Previous field"), "page.previous", channels > 0, l.text("Kleurt het net naar het vorige veld van het bestand.", "Colours the mesh by the file's previous field.")),
+                ("field.step-next", F::NextStep(true), l.text("Volgende stap", "Next step"), "page.next", steps > 1, l.text("Toont de waarden van de volgende tijdstap.", "Shows the values of the next time step.")),
+                ("field.step-previous", F::NextStep(false), l.text("Vorige stap", "Previous step"), "page.previous", steps > 1, l.text("Toont de waarden van de vorige tijdstap.", "Shows the values of the previous time step.")),
+            ];
+            for (id, change, label, icon, enabled, detail) in ways {
+                list.push(Command::new(id, label, go(Message::Field(change))).icon(small(icon), large(icon)).enabled(enabled).detail(detail));
+            }
+        }
+        // how the points of a cloud are coloured
+        {
+            use crate::cloud_color::CloudColor as C;
+            let ways = [
+                ("cloud.color-stored", C::Stored, l.text("Eigen kleur", "Stored colour"), "object.show", l.text("Kleurt de punten zoals het bestand ze bewaart: hun kleuren, of hun klasse of scan met de intensiteit als tint.", "Colours the points as the file stores them: their colours, or their class or scan shaded by intensity.")),
+                ("cloud.color-elevation", C::Elevation, l.text("Hoogte", "Elevation"), "resource.level", l.text("Kleurt de punten naar hun hoogte, van blauw laag naar rood hoog.", "Colours the points by their height, from blue low to red high.")),
+                ("cloud.color-intensity", C::Intensity, l.text("Intensiteit", "Intensity"), "theme.light", l.text("Kleurt de punten naar wat ze terugkaatsten, van donker naar licht. Een bestand zonder intensiteit wordt wit.", "Colours the points by what they reflected, from dark to light. A file without intensity turns white.")),
+                ("cloud.color-class", C::Class, l.text("Klasse of scan", "Class or scan"), "construction.types", l.text("Geeft elke klasse van een geclassificeerde wolk, of elke scan, één kleur.", "Gives every class of a classified cloud, or every scan, one colour.")),
+            ];
+            for (id, way, label, icon, detail) in ways {
+                list.push(Command::new(id, label, go(Message::CloudColor(way))).icon(small(icon), large(icon)).mode(app.cloud_color == way).enabled(loaded).detail(detail));
+            }
+        }
+        for planned in PLANNED {
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            let message = planned.event().map(|e| go(Message::Collab(e)));
+            #[cfg(not(all(feature = "validator", not(target_arch = "wasm32"))))]
+            let message: Option<Msg> = None;
+            list.push(Command::new(planned.id, planned.label(l), message.clone().unwrap_or(Msg::Dialog(None))).icon(small(planned.icon), large(planned.icon)).enabled(message.is_some()).detail(planned.detail(l)));
+        }
+        list
+    }
+
+    /// The commands with the user's own shortcuts.
+    pub(super) fn commands(&self) -> Vec<Command<Msg>> {
+        let mut commands = self.default_commands();
+        if self.product() == Product::Viewer {
+            for command in &mut commands {
+                if let Msg::App(message) = &command.message {
+                    command.enabled &= message.allowed_in_viewer();
+                }
+            }
+        }
+        self.keymap.apply(&mut commands);
+        commands
+    }
+
+    pub(super) fn command(&self, id: &str) -> Command<Msg> {
+        let mut kept = self.commands_kept.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.is_none() {
+            // (made with the lock let go: the list asks for nothing of it)
+            drop(kept);
+            let made = self.commands();
+            kept = self.commands_kept.lock().unwrap_or_else(|e| e.into_inner());
+            *kept = Some(made);
+        }
+        kept.as_ref().and_then(|all| all.iter().find(|c| c.id == id)).cloned().unwrap_or_else(|| panic!("command {id}"))
+    }
+
+    /// The commands of the view being built, made once for it.
+    pub(super) fn commands_of_view(&self) -> Vec<Command<Msg>> {
+        let _ = self.command("file.open");
+        self.commands_kept.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+    }
+}

@@ -1,0 +1,531 @@
+use super::*;
+
+impl App {
+    /// Run the same background selection check as the Clashes pane.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn collab_selection_run(&mut self) -> (Result<serde_json::Value, String>, Task<Message>) {
+        if !self.sel.items().iter().any(|item| matches!(item, Pickable::Element(_))) {
+            return (Err("Select at least one element".into()), Task::none());
+        }
+        let task = self.collab_handle(Event::ClashSelection);
+        (Ok(serde_json::json!({ "started": true })), task)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn collab_clash_issue_remote(&mut self, a: &serde_json::Value) -> (Result<serde_json::Value, String>, Task<Message>) {
+        use serde_json::json;
+        self.collab.refresh();
+        if a.get("action").and_then(|v| v.as_str()) == Some("issues") {
+            let task = self.collab_handle(Event::IssuesFromClashes);
+            return (Ok(json!({ "issues": self.collab.issues.topics.len(), "pictures": self.collab.clash_shots.len() })), task);
+        }
+        let Some(k) = a.get("index").and_then(|v| v.as_u64()).map(|k| k as usize).filter(|&k| k < self.collab.clashes.len()) else {
+            return (Err("give the clash's index".into()), Task::none());
+        };
+        let task = self.collab_handle(Event::IssueFromClash(k));
+        (Ok(json!({ "guid": self.collab.topic, "issues": self.collab.issues.topics.len(), "pictures": self.collab.clash_shots.len() })), task)
+    }
+
+    pub(crate) fn collab_pdf_remote(&mut self, a: &serde_json::Value) -> (Result<serde_json::Value, String>, Task<Message>) {
+        let Some(path) = a.get("path").and_then(|v| v.as_str()).map(PathBuf::from) else { return (Err("give the path".into()), Task::none()) };
+        let kind = if a.get("kind").and_then(|v| v.as_str()) == Some("issues_pdf") { Report::IssuesPdf } else { Report::Pdf };
+        self.collab.refresh();
+        let task = self.collab_handle(Event::ExportTo(kind, Some(path.clone())));
+        let pictures = self.collab.report_job.as_ref().map_or(0, |j| j.todo.len());
+        (Ok(serde_json::json!({ "started": true, "path": path.display().to_string(), "pictures": pictures, "note": "the report is written when its pictures are taken; ask collab_state until report is false" })), task)
+    }
+
+    /// Opens a BCF file, adds an IDS and runs a check or the clash tests, all at once and
+    /// before returning: for a picture of the window without one (`--screenshot`).
+    /// Checks the open IFC models without a window, for the command line: on the rule set named
+    /// (else the one in use), with `ids` added to it, and writes the report to `out` (by its
+    /// extension: `.html`, `.json` or `.csv`) and, when asked, an issue per failed rule to
+    /// `issues` as BCF. Returns a line per model and the number of rules that failed.
+    pub fn collab_check_to(&mut self, rules: Option<&str>, ids: Option<&std::path::Path>, out: &std::path::Path, issues: Option<&std::path::Path>) -> Result<(Vec<String>, usize), String> {
+        self.collab.refresh();
+        if let Some(name) = rules {
+            let k = self.collab.rule_sets.iter().position(|r| r.name.to_lowercase().contains(&name.to_lowercase())).ok_or_else(|| {
+                format!("no rule set named {name}; there are: {}", self.collab.rule_sets.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", "))
+            })?;
+            let _ = self.collab_update(Event::RuleSet(k));
+        }
+        let kind = match out.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+            Some("html" | "htm") => Report::Html,
+            Some("json") => Report::Json,
+            Some("csv") => Report::Csv,
+            _ => return Err("the report is .html, .json or .csv".into()),
+        };
+        self.collab_now(None, ids, Some("check"))?;
+        if self.collab.checked.is_empty() {
+            return Err("nothing to check: the check reads IFC files (.ifc)".into());
+        }
+        let (mut lines, mut failed) = (Vec::new(), 0);
+        for c in &self.collab.checked {
+            match &c.report {
+                Ok(report) => {
+                    let count = |status: ValidationStatus| report.specifications.iter().filter(|s| s.status == status).count();
+                    failed += count(ValidationStatus::Failed);
+                    lines.push(format!("{}: {} rules, {} passed, {} failed", c.name, report.specifications.len(), count(ValidationStatus::Passed), count(ValidationStatus::Failed)));
+                }
+                Err(e) => return Err(format!("{}: {e}", c.name)),
+            }
+        }
+        std::fs::write(out, self.collab_text_report(kind, self.collab.language)).map_err(|e| format!("{}: {e}", out.display()))?;
+        if let Some(path) = issues {
+            let _ = self.collab_update(Event::IssuesFromChecks);
+            self.collab.issues.write_as(self.collab.bcf3).and_then(|bytes| std::fs::write(path, bytes).map_err(|e| e.to_string())).map_err(|e| format!("{}: {e}", path.display()))?;
+            lines.push(format!("{} issues in {}", self.collab.issues.topics.len(), path.display()));
+        }
+        Ok((lines, failed))
+    }
+
+    pub fn collab_now(&mut self, bcf: Option<&std::path::Path>, ids: Option<&std::path::Path>, run: Option<&str>) -> Result<(), String> {
+        let _ = self.collab_update(Event::Tab(Tab::Issues));
+        if let Some(path) = bcf {
+            let _ = self.collab_update(Event::Opened(File::Bcf, Some(path.to_path_buf())));
+            if let Some((Tone::Error, e)) = &self.collab.notice {
+                return Err(e.clone());
+            }
+            let first = self.collab.issues.topics.first().map(|t| t.guid.clone());
+            let _ = self.collab_update(Event::Topic(first));
+            self.finish_animation();
+        }
+        if let Some(path) = ids {
+            let _ = self.collab_update(Event::Opened(File::Ids, Some(path.to_path_buf())));
+        }
+        match run {
+            Some("check") => {
+                let rules = self.collab.rules().cloned().ok_or("no rule set")?;
+                let cancel = AtomicBool::new(false);
+                let files = self.models.iter().enumerate().filter(|(_, e)| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")));
+                let mut checked: Vec<Checked> = check_files(files.map(|(model, e)| (model, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone())).collect(), &rules, &cancel);
+                self.collab.routes = self.shape_checks(&mut checked, &rules);
+                self.collab.checked = checked;
+                let failed = self.collab.checked.first().and_then(|c| c.report.as_ref().ok()).and_then(|r| r.specifications.iter().position(|s| s.status == ValidationStatus::Failed));
+                self.collab.open_spec = failed.map(|s| (0, s));
+                self.collab.tab = Tab::Checks;
+            }
+            Some(what @ ("clash" | "clash-isolate")) => {
+                self.collab.isolate = what == "clash-isolate";
+                let (model, rules) = (self.model.clone().ok_or("no model")?, self.collab.rules().cloned().ok_or("no rule set")?);
+                let models: Vec<(String, std::ops::Range<usize>)> = self.models.iter().map(|e| (e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.layers.clone())).collect();
+                let started = Instant::now();
+                self.collab_remember();
+                self.collab.partial_run = false;
+                let mut tests = rules.clash_rules();
+                tests.extend(self.class_clash_tests(&rules));
+                let mut rows = run_clashes(&model, &models, &tests, &AtomicBool::new(false));
+                self.collab_take_clashes(&mut rows);
+                // the clash picked in the run before is no longer there, nor its marker
+                self.collab.clash = None;
+                self.collab.open_group = None;
+                self.collab.clashes = rows;
+                group_clashes(&mut self.collab.clashes, self.collab.grouping);
+                self.collab.show_tests = self.collab.clashes.is_empty();
+                eprintln!("{} clashes in {:.2} s", self.collab.clashes.len(), started.elapsed().as_secs_f32());
+                self.collab.tab = Tab::Clashes;
+                if !self.collab.clashes.is_empty() {
+                    let _ = self.collab_update(Event::PickClash(0));
+                    self.finish_animation();
+                } else {
+                    self.refresh_overlay();
+                }
+            }
+            Some("issues") | None => {}
+            Some(other) => return Err(format!("--collab issues|check|clash|clash-isolate, not {other}")),
+        }
+        Ok(())
+    }
+
+    /// A remote command of the Validator (`collab_…`): what a person does in its panel,
+    /// answered at once; checks and clash tests run before the answer.
+    pub(crate) fn collab_command(&mut self, cmd: &str, a: &serde_json::Value) -> Result<serde_json::Value, String> {
+        use serde_json::json;
+        self.collab.refresh();
+        self.collab_refresh_sides();
+        self.inform_refresh();
+        if cmd == "collab_server" {
+            match a.get("action").and_then(|v| v.as_str()).unwrap_or("sync") {
+                "set" => {
+                    let text = |key: &str| a.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let mut server = crate::collab::bcf_api::Server { base: text("base"), token: text("token"), ..Default::default() };
+                    server.version = crate::collab::bcf_api::version(&server.base, &server.token)?;
+                    let projects = crate::collab::bcf_api::projects(&server)?;
+                    let wanted = text("project");
+                    let (id, name) = projects.iter().find(|(id, name)| wanted.is_empty() || *id == wanted || *name == wanted).cloned().ok_or("the server has no such project")?;
+                    self.collab.server = server;
+                    self.collab.server.project = id;
+                    self.collab.server.project_name = name;
+                }
+                "off" => {
+                    let _ = self.collab_handle(Event::ServerOff);
+                }
+                _ => {}
+            }
+            let mut synced = None;
+            if self.collab.server.ready() {
+                let removed = std::mem::take(&mut self.collab.server_removed);
+                let mut seen = std::mem::take(&mut self.collab.server_seen);
+                let done = crate::collab::bcf_api::sync(&self.collab.server, &mut self.collab.issues, &removed, &mut seen);
+                self.collab.server_seen = seen;
+                synced = Some(done?);
+            }
+            return Ok(serde_json::json!({ "project": self.collab.server.project_name, "version": self.collab.server.version, "issues": self.collab.issues.topics.len(), "pulled": synced.map(|s| s.pulled), "pushed": synced.map(|s| s.pushed) }));
+        }
+        if cmd == "collab_house" {
+            if let Some(v) = a.get("company").and_then(|v| v.as_str()) {
+                let _ = self.collab_handle(Event::House(0, v.to_string()));
+            }
+            if let Some(v) = a.get("accent").and_then(|v| v.as_str()) {
+                let _ = self.collab_handle(Event::House(1, v.to_string()));
+            }
+            match a.get("logo") {
+                Some(serde_json::Value::Null) => {
+                    let _ = self.collab_handle(Event::HouseLogoOff);
+                }
+                Some(v) => {
+                    let path = v.as_str().map(PathBuf::from).filter(|p| p.is_file()).ok_or("give an existing logo file")?;
+                    let _ = self.collab_handle(Event::HouseLogoIs(Some(path)));
+                }
+                None => {}
+            }
+            return Ok(serde_json::json!({ "company": self.collab.house.company, "accent": self.collab.house.accent, "logo": self.collab.house.logo.as_ref().map(|p| p.display().to_string()) }));
+        }
+        if cmd == "collab_share" {
+            match a.get("action").and_then(|v| v.as_str()).unwrap_or("sync") {
+                "set" => {
+                    let folder = a.get("folder").and_then(|v| v.as_str()).map(PathBuf::from).filter(|p| p.is_dir()).ok_or("give an existing folder")?;
+                    let _ = self.collab_handle(Event::ShareFolderIs(Some(folder)));
+                }
+                "off" => {
+                    let _ = self.collab_handle(Event::Unshare);
+                }
+                _ => self.collab_sync(true),
+            }
+            return Ok(serde_json::json!({ "folder": self.collab.share_folder.as_ref().map(|p| p.display().to_string()), "issues": self.collab.issues.topics.len(), "notice": self.collab.notice.as_ref().map(|(_, m)| m.clone()) }));
+        }
+        if cmd == "collab_cloud" {
+            return self.cloud_command(a);
+        }
+        if cmd == "collab_views" {
+            return self.rule_views_command(a);
+        }
+        if cmd == "collab_classification" {
+            return self.classify_command(a);
+        }
+        if matches!(cmd, "collab_colours" | "collab_sets" | "collab_takeoff") {
+            return self.inform_command(cmd, a);
+        }
+        let text = |k: &str| a.get(k).and_then(|v| v.as_str()).map(str::to_string);
+        let action = text("action").unwrap_or_default();
+        let topic_json = |t: &Topic, full: bool| {
+            let mut v = json!({
+                "guid": t.guid, "title": t.title, "type": t.kind, "status": t.status, "priority": t.priority,
+                "assigned_to": t.assigned_to, "due_date": t.due_date, "labels": t.labels, "author": t.creation_author,
+                "created": t.creation_date, "comments": t.comments.len(), "viewpoints": t.viewpoints.len(),
+                "snapshot": t.viewpoints.first().is_some_and(|v| v.snapshot.is_some()), "elements": t.elements().len(),
+            });
+            if full {
+                v["description"] = json!(t.description);
+                v["comments"] = json!(t.comments.iter().map(|c| json!({ "author": c.author, "date": c.date, "text": c.text })).collect::<Vec<_>>());
+                v["element_guids"] = json!(t.elements());
+            }
+            v
+        };
+        let guid_of = |app: &App| -> Result<String, String> {
+            let by_place = a.get("index").and_then(|v| v.as_u64()).and_then(|k| app.collab.issues.topics.get(k as usize)).map(|t| t.guid.clone());
+            let guid = text("guid").or(by_place).or_else(|| app.collab.topic.clone()).ok_or("give the issue's guid or its index in the list")?;
+            app.collab.issues.topics.iter().any(|t| t.guid == guid).then_some(guid.clone()).ok_or(format!("no issue {guid}"))
+        };
+        let answer = match cmd {
+            "collab_state" => {
+                let rules = self.collab.rules();
+                Ok(json!({
+                    "user": self.collab.author,
+                    "tab": format!("{:?}", self.collab.tab),
+                    "rule_set": rules.map(|r| r.name.clone()),
+                    "rule_sets": self.collab.rule_sets.iter().map(|r| r.name.clone()).collect::<Vec<_>>(),
+                    "issues": self.collab.issues.topics.len(), "open_issues": self.collab.open_issues(), "report": self.collab.report_job.is_some(),
+                    "issues_file": self.collab.issues_path.as_ref().map(|p| p.display().to_string()), "issues_changed": self.collab.issues_changed,
+                    "shown_issue": self.collab.topic,
+                    "checked_models": self.collab.checked.len(), "clashes": self.collab.clashes.len(), "picked_clash": self.collab.clash,
+                    "isolate": self.collab.isolate, "team": self.collab.team.iter().map(|c| c.1.clone()).collect::<Vec<_>>(),
+                    "models": self.models.iter().map(|e| e.model.path.file_name().map(|n| n.to_string_lossy().into_owned())).collect::<Vec<_>>(),
+                    "notice": self.collab.notice.as_ref().map(|(_, m)| m.clone()),
+                }))
+            }
+            "collab_issue" => match action.as_str() {
+                "list" | "" => {
+                    let status = text("status").map(|s| s.to_lowercase());
+                    Ok(json!({ "issues": self.collab.issues.topics.iter().filter(|t| status.as_deref().is_none_or(|s| t.status.to_lowercase() == s)).map(|t| topic_json(t, false)).collect::<Vec<_>>() }))
+                }
+                "get" => {
+                    let guid = guid_of(self)?;
+                    Ok(topic_json(self.collab.issues.topics.iter().find(|t| t.guid == guid).ok_or("gone")?, true))
+                }
+                "new" => {
+                    let _ = self.collab_handle(Event::NewIssue);
+                    let guid = self.collab.topic.clone().ok_or("no issue made")?;
+                    self.collab_edit_topic(&guid, a);
+                    Ok(json!({ "guid": guid, "note": "the picture of the view is taken by the window; from here use screenshot to see it" }))
+                }
+                "update" => {
+                    let guid = guid_of(self)?;
+                    self.collab_edit_topic(&guid, a);
+                    Ok(topic_json(self.collab.issues.topics.iter().find(|t| t.guid == guid).ok_or("gone")?, false))
+                }
+                "comment" => {
+                    let guid = guid_of(self)?;
+                    self.collab.topic = Some(guid.clone());
+                    let _ = self.collab_handle(Event::Comment(text("text").ok_or("give the comment's text")?));
+                    let _ = self.collab_handle(Event::AddComment);
+                    Ok(json!({ "guid": guid, "comments": self.collab.issues.topics.iter().find(|t| t.guid == guid).map_or(0, |t| t.comments.len()) }))
+                }
+                "show" => {
+                    let guid = guid_of(self)?;
+                    let k = a.get("viewpoint").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    self.collab.topic = Some(guid.clone());
+                    self.collab.tab = Tab::Issues;
+                    let _ = self.collab_handle(Event::Viewpoint(guid.clone(), k));
+                    Ok(json!({ "guid": guid, "selected": self.sel.len(), "notice": self.collab.notice.as_ref().map(|(_, m)| m.clone()) }))
+                }
+                "remove" => {
+                    let guid = guid_of(self)?;
+                    self.collab.topic = Some(guid.clone());
+                    let _ = self.collab_handle(Event::RemoveTopic);
+                    Ok(json!({ "removed": guid, "issues": self.collab.issues.topics.len() }))
+                }
+                other => Err(format!("collab_issue: unknown action {other} (list, get, new, update, comment, show, remove)")),
+            },
+            "collab_bcf" => {
+                let path = text("path").map(PathBuf::from).ok_or("give the .bcfzip path")?;
+                match action.as_str() {
+                    "open" => {
+                        let _ = self.collab_handle(Event::Opened(File::Bcf, Some(path)));
+                        match &self.collab.notice {
+                            Some((Tone::Error, e)) => Err(e.clone()),
+                            _ => Ok(json!({ "issues": self.collab.issues.topics.len(), "version": self.collab.issues.version, "exchange": self.collab.exchanges.first() })),
+                        }
+                    }
+                    "save" => {
+                        if let Some(version) = text("version") {
+                            self.collab.bcf3 = version.starts_with('3');
+                        }
+                        let _ = self.collab_handle(Event::SaveIssuesTo(Some(path.clone())));
+                        match &self.collab.notice {
+                            Some((Tone::Error, e)) => Err(e.clone()),
+                            _ => Ok(json!({ "saved": path.display().to_string(), "issues": self.collab.issues.topics.len() })),
+                        }
+                    }
+                    "send" => {
+                        if let Some(party) = text("party") {
+                            self.collab.party = party;
+                        }
+                        if let Some(open) = a.get("open_only").and_then(|v| v.as_bool()) {
+                            self.collab.send_open = open;
+                        }
+                        if let Some(version) = text("version") {
+                            self.collab.bcf3 = version.starts_with('3');
+                        }
+                        let _ = self.collab_handle(Event::SendTo(Some(path.clone())));
+                        match &self.collab.notice {
+                            Some((Tone::Error, e)) => Err(e.clone()),
+                            _ => Ok(json!({ "sent": path.display().to_string(), "exchanges": self.collab.exchanges })),
+                        }
+                    }
+                    other => Err(format!("collab_bcf: unknown action {other} (open, save, send)")),
+                }
+            }
+            "collab_rules" => match action.as_str() {
+                "list" | "" => Ok(json!({
+                    "current": self.collab.rule_set,
+                    "rule_sets": self.collab.rule_sets.iter().map(|r| json!({
+                        "name": r.name, "description": r.description, "model_checks": r.model_checks, "ils": r.ils,
+                        "ids": r.ids.iter().map(|p| crate::collab::rules::ids_name(p)).collect::<Vec<_>>(),
+                        "clash_tests": r.clashes.iter().map(|c| json!({ "name": c.name, "on": c.on, "kind": format!("{:?}", c.kind), "tolerance_mm": c.tolerance_mm, "clearance_mm": c.clearance_mm, "between_models": c.between_models })).collect::<Vec<_>>(),
+                    })).collect::<Vec<_>>(),
+                })),
+                "select" => {
+                    let k = match a.get("rule_set") {
+                        Some(serde_json::Value::Number(n)) => n.as_u64().map(|n| n as usize),
+                        Some(serde_json::Value::String(s)) => self.collab.rule_sets.iter().position(|r| r.name.to_lowercase().contains(&s.to_lowercase())),
+                        _ => None,
+                    }
+                    .ok_or("give rule_set: its index or name")?;
+                    let _ = self.collab_handle(Event::RuleSet(k));
+                    Ok(json!({ "current": self.collab.rule_set, "name": self.collab.rules().map(|r| r.name.clone()) }))
+                }
+                "open" => {
+                    let _ = self.collab_handle(Event::Opened(File::Rules, Some(text("path").map(PathBuf::from).ok_or("give the path")?)));
+                    Ok(json!({ "current": self.collab.rule_set, "name": self.collab.rules().map(|r| r.name.clone()), "notice": self.collab.notice.as_ref().map(|(_, m)| m.clone()) }))
+                }
+                "save" => {
+                    let _ = self.collab_handle(Event::SaveRulesTo(Some(text("path").map(PathBuf::from).ok_or("give the path")?)));
+                    Ok(json!({ "notice": self.collab.notice.as_ref().map(|(_, m)| m.clone()) }))
+                }
+                "load_ids" => {
+                    let _ = self.collab_handle(Event::Opened(File::Ids, Some(text("path").map(PathBuf::from).ok_or("give the .ids path")?)));
+                    Ok(json!({ "ids": self.collab.rules().map(|r| r.ids.iter().map(|p| crate::collab::rules::ids_name(p)).collect::<Vec<_>>()) }))
+                }
+                "set" => {
+                    if let Some(on) = a.get("model_checks").and_then(|v| v.as_bool()) {
+                        let _ = self.collab_handle(Event::ModelChecks(on));
+                    }
+                    if let Some(on) = a.get("ils").and_then(|v| v.as_bool()) {
+                        let _ = self.collab_handle(Event::Ils(on));
+                    }
+                    if let Some(on) = a.get("rooms").and_then(|v| v.as_bool()) {
+                        let _ = self.collab_handle(Event::Rooms(on));
+                    }
+                    if let Some(name) = text("user") {
+                        let _ = self.collab_handle(Event::User(name));
+                    }
+                    Ok(json!({ "user": self.collab.author, "model_checks": self.collab.rules().map(|r| r.model_checks), "ils": self.collab.rules().map(|r| r.ils) }))
+                }
+                other => Err(format!("collab_rules: unknown action {other} (list, select, open, save, load_ids, set)")),
+            },
+            "collab_check" => {
+                self.collab_now(None, None, Some("check"))?;
+                Ok(json!({ "models": self.collab.checked.iter().map(|c| match &c.report {
+                    Ok(r) => json!({
+                        "model": c.name, "status": status_key(r.status),
+                        "rules": r.specifications.iter().map(|s| json!({ "code": s.identifier, "name": s.name, "status": status_key(s.status), "warning": s.severity == Severity::Warning, "passed": s.passed_count, "applicable": s.applicable_count })).collect::<Vec<_>>(),
+                    }),
+                    Err(e) => json!({ "model": c.name, "error": e }),
+                }).collect::<Vec<_>>() }))
+            }
+            "collab_clashes" => match action.as_str() {
+                "run" | "" => {
+                    let started = Instant::now();
+                    self.collab_now(None, None, Some("clash"))?;
+                    let mut by_rule = std::collections::BTreeMap::<&str, usize>::new();
+                    for c in &self.collab.clashes {
+                        *by_rule.entry(c.rule.as_str()).or_default() += 1;
+                    }
+                    // at the most kept, the tests after it did not run
+                    Ok(json!({ "clashes": self.collab.clashes.len(), "groups": self.collab.clashes.last().map_or(0, |c| c.group + 1), "compared": self.collab.compared, "new": self.collab.clashes.iter().filter(|c| c.fresh).count(), "solved": self.collab.resolved.len(), "runs": self.collab.rules().map_or(0, |r| r.clash_runs.len()), "by_rule": by_rule, "capped": self.collab.clashes.len() >= MOST_CLASHES, "seconds": started.elapsed().as_secs_f32() }))
+                }
+                "list" => {
+                    let offset = a.get("offset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                    let limit = a.get("limit").and_then(|v| v.as_u64()).unwrap_or(50).min(500) as usize;
+                    Ok(json!({ "total": self.collab.clashes.len(), "clashes": self.collab.clashes.iter().enumerate().skip(offset).take(limit).map(|(k, c)| json!({
+                        "index": k, "rule": c.rule, "a": c.a, "b": c.b, "a_name": c.a_name, "b_name": c.b_name,
+                        "kind": format!("{:?}", c.kind), "distance_mm": (c.distance * 1000.0).round(), "decision": c.decision.key(),
+                        "group": c.group, "double": c.copy, "new": c.fresh, "reach": c.reach.key(),
+                        "missing": (c.kind == Kind::Unframed).then(|| crate::collab::frame::words(c.distance as u8, false)),
+                    })).collect::<Vec<_>>() }))
+                }
+                "group" => {
+                    let by = match text("by").as_deref().unwrap_or("element") {
+                        "off" | "none" => Grouping::Off,
+                        "element" => Grouping::Element,
+                        "place" => Grouping::Place,
+                        other => return Err(format!("group by off, element or place, not {other}")),
+                    };
+                    let _ = self.collab_handle(Event::GroupBy(GroupChoice(by, String::new())));
+                    Ok(json!({ "groups": self.collab.clashes.last().map_or(0, |c| c.group + 1), "clashes": self.collab.clashes.len() }))
+                }
+                "open_group" => {
+                    let g = a.get("group").and_then(|v| v.as_u64()).ok_or("give the group")? as usize;
+                    let _ = self.collab_handle(Event::PickGroup(g));
+                    Ok(json!({ "open": self.collab.open_group, "selected": self.sel.len() }))
+                }
+                "pick" => {
+                    let k = a.get("index").and_then(|v| v.as_u64()).ok_or("give the clash's index")? as usize;
+                    let _ = self.collab_handle(Event::PickClash(k));
+                    Ok(json!({ "picked": self.collab.clash, "selected": self.sel.len() }))
+                }
+                "section" => {
+                    let k = a.get("index").and_then(|v| v.as_u64()).ok_or("give the clash's index")? as usize;
+                    let _ = self.collab_handle(Event::PickClash(k));
+                    let _ = self.collab_handle(Event::SectionAround);
+                    Ok(json!({ "picked": self.collab.clash, "section": self.section.map(|s| json!({ "min": s.min.to_array(), "max": s.max.to_array() })) }))
+                }
+                "decide" => {
+                    let k = a.get("index").and_then(|v| v.as_u64()).ok_or("give the clash's index")? as usize;
+                    let d = text("decision").as_deref().and_then(Decision::parse).ok_or("decision: open, accepted or rejected")?;
+                    let _ = self.collab_handle(Event::Decide(k, d));
+                    Ok(json!({ "index": k, "decision": self.collab.clashes.get(k).map(|c| c.decision.key()) }))
+                }
+                "issue" => {
+                    let k = a.get("index").and_then(|v| v.as_u64()).ok_or("give the clash's index")? as usize;
+                    let _ = self.collab_handle(Event::IssueFromClash(k));
+                    Ok(json!({ "guid": self.collab.topic, "issues": self.collab.issues.topics.len() }))
+                }
+                "issues" => {
+                    let _ = self.collab_handle(Event::IssuesFromClashes);
+                    Ok(json!({ "issues": self.collab.issues.topics.len() }))
+                }
+                other => Err(format!("collab_clashes: unknown action {other} (run, list, group, open_group, pick, section, decide, issue, issues)")),
+            },
+            "collab_compare" => {
+                let pick = |k: &str| a.get(k).and_then(|v| v.as_u64()).map(|n| n as usize);
+                if let (Some(old), Some(new)) = (pick("old"), pick("new")) {
+                    self.collab.compare_pair = (old, new);
+                }
+                let _ = self.collab_handle(Event::Compare);
+                match &self.collab.comparison {
+                    Some(c) if self.collab.tab == Tab::Compare => Ok(json!({
+                        "old": c.old, "new": c.new, "old_elements": c.counts.0, "new_elements": c.counts.1, "added": c.added.len(), "removed": c.removed.len(), "changed": c.changed.len(),
+                        "changed_first": c.changed.iter().take(20).map(|x| json!({ "element": x.0, "name": x.1, "what": x.2 })).collect::<Vec<_>>(),
+                    })),
+                    _ => Err(self.collab.notice.as_ref().map_or("nothing to compare".to_string(), |(_, m)| m.clone())),
+                }
+            }
+            "collab_export" => {
+                let path = text("path").map(PathBuf::from).ok_or("give the path")?;
+                let kind = match text("kind").as_deref().unwrap_or("issues") {
+                    "html" | "report" => Report::Html,
+                    "csv" => Report::Csv,
+                    "json" => Report::Json,
+                    "clashes" => Report::ClashesCsv,
+                    "pdf" => Report::Pdf,
+                    "xlsx" | "excel" => Report::Xlsx,
+                    _ => Report::IssuesHtml,
+                };
+                let _ = self.collab_handle(Event::ExportTo(kind, Some(path.clone())));
+                match &self.collab.notice {
+                    Some((Tone::Error, e)) => Err(e.clone()),
+                    _ => Ok(json!({ "saved": path.display().to_string() })),
+                }
+            }
+            other => Err(format!("unknown command {other}")),
+        };
+        self.collab.refresh();
+        answer
+    }
+
+    /// Sets the fields of an issue that a remote command names.
+    fn collab_edit_topic(&mut self, guid: &str, a: &serde_json::Value) {
+        self.collab.topic = Some(guid.to_string());
+        let text = |k: &str| a.get(k).and_then(|v| v.as_str()).map(str::to_string);
+        if let Some(t) = text("title") {
+            let _ = self.collab_handle(Event::Title(t));
+        }
+        if let Some(t) = text("description") {
+            let _ = self.collab_handle(Event::Description(t));
+        }
+        if let Some(s) = text("status").and_then(|s| STATUSES.iter().find(|x| x.eq_ignore_ascii_case(&s)).copied()) {
+            let _ = self.collab_handle(Event::Status(s));
+        }
+        if let Some(s) = text("priority").and_then(|s| PRIORITIES.iter().find(|x| x.eq_ignore_ascii_case(&s)).copied()) {
+            let _ = self.collab_handle(Event::Priority(s));
+        }
+        if let Some(s) = text("type").and_then(|s| KINDS.iter().find(|x| x.eq_ignore_ascii_case(&s)).copied()) {
+            let _ = self.collab_handle(Event::KindOf(s));
+        }
+        if let Some(t) = text("assigned_to") {
+            let _ = self.collab_handle(Event::Assigned(t));
+        }
+        if let Some(t) = text("due_date") {
+            let _ = self.collab_handle(Event::Due(t));
+        }
+        if let Some(list) = a.get("labels") {
+            let joined = match list {
+                serde_json::Value::Array(l) => l.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(","),
+                other => other.as_str().unwrap_or_default().to_string(),
+            };
+            let _ = self.collab_handle(Event::Labels(joined));
+        }
+    }
+}

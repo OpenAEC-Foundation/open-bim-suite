@@ -1,0 +1,153 @@
+use super::*;
+
+/// What is drawn by hand on the views: per view its path, its lines and the shapes among them.
+pub type Drawn = Vec<(String, Vec<[[f64; 2]; 2]>, Vec<Shape>)>;
+
+impl Document {
+    /// The lines of a view that are no model: the shapes and leaders of its tags.
+    pub fn view_lines(&self, path: &str) -> &[[[f64; 2]; 2]] {
+        if let Some(p) = self.plan(path) {
+            return &p.lines;
+        }
+        self.section(path).map_or(&[], |s| &s.lines[..])
+    }
+
+    /// The shapes drawn on a view: the runs of its lines that are one thing each.
+    pub fn view_shapes(&self, path: &str) -> &[Shape] {
+        if let Some(p) = self.plan(path) {
+            return &p.shapes;
+        }
+        self.section(path).map_or(&[], |s| &s.shapes[..])
+    }
+
+    /// What is drawn by hand on every view: its path, its lines and the shapes among them. For
+    /// the history, which takes a line drawn or removed back as it takes back an element.
+    pub fn drawn(&self) -> Drawn {
+        let plans = self.plans.iter().map(|p| (p.path.clone(), p.lines.clone(), p.shapes.clone()));
+        plans.chain(self.sections.iter().map(|s| (s.path.clone(), s.lines.clone(), s.shapes.clone()))).collect()
+    }
+
+    /// Whether what is drawn on the views is `drawn` (see [`Document::drawn`]), without copying.
+    pub fn drawn_is(&self, drawn: &Drawn) -> bool {
+        let plans = self.plans.iter().map(|p| (&p.path, &p.lines, &p.shapes));
+        let mut now = plans.chain(self.sections.iter().map(|s| (&s.path, &s.lines, &s.shapes)));
+        let mut then = drawn.iter();
+        loop {
+            match (now.next(), then.next()) {
+                (None, None) => return true,
+                (Some((path, lines, shapes)), Some((p, l, s))) if path == p && lines == l && shapes == s => {}
+                _ => return false,
+            }
+        }
+    }
+
+    /// Puts back what was drawn on the views (see [`Document::drawn`]): a view that is still
+    /// there gets its lines as they were then; one made since has none.
+    pub fn set_drawn(&mut self, drawn: &Drawn) {
+        let then = |path: &str| drawn.iter().find(|(p, ..)| p == path).map(|(_, lines, shapes)| (lines.clone(), shapes.clone())).unwrap_or_default();
+        for p in self.plans.iter_mut() {
+            (p.lines, p.shapes) = then(&p.path);
+        }
+        for s in self.sections.iter_mut() {
+            (s.lines, s.shapes) = then(&s.path);
+        }
+    }
+
+    /// A view's lines and the shapes among them.
+    fn drawn_mut(&mut self, path: &str) -> Option<(&mut Vec<[[f64; 2]; 2]>, &mut Vec<Shape>)> {
+        if let Some(p) = self.plans.iter_mut().find(|p| p.path == path) {
+            return Some((&mut p.lines, &mut p.shapes));
+        }
+        self.sections.iter_mut().find(|s| s.path == path).map(|s| (&mut s.lines, &mut s.shapes))
+    }
+
+    /// Adds lines to a view's drawing (its own points, metres), each a line of its own; one
+    /// without length or with a point that is not finite is left out. How many were added.
+    pub fn add_view_lines(&mut self, view: &str, lines: &[[[f64; 2]; 2]]) -> usize {
+        let Some((own, _)) = self.drawn_mut(view) else { return 0 };
+        let before = own.len();
+        own.extend(lines.iter().filter(|l| l.iter().flatten().all(|v| v.is_finite()) && l[0] != l[1]));
+        own.len() - before
+    }
+
+    /// Adds a shape to a view's drawing: its lines, kept together as one thing. A shape of one
+    /// line is that line. How many lines were added.
+    pub fn add_view_shape(&mut self, view: &str, kind: ShapeKind, lines: &[[[f64; 2]; 2]]) -> usize {
+        let Some((own, shapes)) = self.drawn_mut(view) else { return 0 };
+        let first = own.len();
+        own.extend(lines.iter().filter(|l| l.iter().flatten().all(|v| v.is_finite()) && l[0] != l[1]));
+        let count = own.len() - first;
+        if count > 1 {
+            shapes.push(Shape { kind, first, count });
+        }
+        count
+    }
+
+    /// The lines of a view that are one thing with its line `index`: the run of its shape and
+    /// what that is, or the line alone.
+    pub fn shape_of(&self, view: &str, index: usize) -> (std::ops::Range<usize>, Option<ShapeKind>) {
+        match self.view_shapes(view).iter().find(|s| s.run().contains(&index)) {
+            Some(s) => (s.run(), Some(s.kind)),
+            None => (index..index + 1, None),
+        }
+    }
+
+    /// Puts the lines `run` of a view's drawing through `map`: where they are, or (`copy`) as new
+    /// lines after the others, a shape again when they were one. The run they are in now.
+    pub fn map_view_lines(&mut self, view: &str, run: std::ops::Range<usize>, copy: bool, map: &dyn Fn([f64; 2]) -> [f64; 2]) -> Option<std::ops::Range<usize>> {
+        let kind = self.view_shapes(view).iter().find(|s| s.run() == run).map(|s| s.kind);
+        let (own, shapes) = self.drawn_mut(view)?;
+        if run.is_empty() || run.end > own.len() {
+            return None;
+        }
+        let mapped: Vec<[[f64; 2]; 2]> = own[run.clone()].iter().map(|l| [map(l[0]), map(l[1])]).collect();
+        if !mapped.iter().flatten().flatten().all(|v| v.is_finite()) {
+            return None;
+        }
+        if !copy {
+            own[run.clone()].copy_from_slice(&mapped);
+            return Some(run);
+        }
+        let first = own.len();
+        own.extend(mapped);
+        if let Some(kind) = kind {
+            shapes.push(Shape { kind, first, count: run.len() });
+        }
+        Some(first..first + run.len())
+    }
+
+    /// Gives line `index` of a view's drawing other ends. False for a line that is none.
+    pub fn set_view_line(&mut self, view: &str, index: usize, line: [[f64; 2]; 2]) -> bool {
+        let Some((own, _)) = self.drawn_mut(view) else { return false };
+        if index >= own.len() || line[0] == line[1] || !line.iter().flatten().all(|v| v.is_finite()) {
+            return false;
+        }
+        own[index] = line;
+        true
+    }
+
+    /// Makes the shape that line `index` of a view is part of loose lines again. False when the
+    /// line is of no shape.
+    pub fn explode_view_shape(&mut self, view: &str, index: usize) -> bool {
+        let Some((_, shapes)) = self.drawn_mut(view) else { return false };
+        let before = shapes.len();
+        shapes.retain(|s| !s.run().contains(&index));
+        shapes.len() != before
+    }
+
+    /// Removes a line of a view's drawing, with the shape it is part of.
+    pub fn remove_view_line(&mut self, view: &str, index: usize) -> bool {
+        let (run, _) = self.shape_of(view, index);
+        let Some((own, shapes)) = self.drawn_mut(view) else { return false };
+        if run.end > own.len() {
+            return false;
+        }
+        own.drain(run.clone());
+        shapes.retain(|s| s.first != run.start || s.count != run.len());
+        // the shapes after it count their lines from where they are now
+        for s in shapes.iter_mut().filter(|s| s.first >= run.end) {
+            s.first -= run.len();
+        }
+        true
+    }
+}

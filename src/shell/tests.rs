@@ -1,0 +1,1225 @@
+use super::*;
+use super::update::url_opener;
+use super::view::{desktop_only_text, formats_hint, hint_text, one_line};
+use openaec_ui::design::a11y::Collect;
+use openaec_ui::iced::advanced::layout::{self, Layout};
+use openaec_ui::iced::advanced::widget::Tree;
+
+#[test]
+fn start_screen_names_only_formats_this_build_opens() {
+    let featured = ["IFC", "SketchUp", "glTF", "OBJ", "STL", "PLY"];
+    assert_eq!(
+        hint_text(Language::English, &featured, 29),
+        "Open a file or drop it here: IFC, SketchUp, glTF, OBJ, STL, PLY or one of 29 other formats."
+    );
+    assert_eq!(
+        hint_text(Language::Dutch, &featured, 29),
+        "Open een bestand of sleep het hierheen: IFC, SketchUp, glTF, OBJ, STL, PLY of een van 29 andere formaten."
+    );
+    assert_eq!(hint_text(Language::English, &["IFC", "PLY"], 0), "Open a file or drop it here: IFC or PLY.");
+    // from the registry: this build's featured formats, the desktop-only ones on the desktop alone
+    let (names, others) = crate::loaders::featured_formats();
+    let hint = formats_hint(Language::English);
+    assert!(names.iter().all(|name| hint.contains(name)), "{hint}");
+    assert!(hint.contains("IFC") && hint.contains(&format!("{others} other formats")), "{hint}");
+    assert_eq!(hint.contains("Revit"), cfg!(not(target_arch = "wasm32")), "{hint}");
+}
+
+#[test]
+fn status_bar_shows_the_desktop_app_message_in_the_chosen_language() {
+    let mut studio = Studio::new(App::default());
+    studio.app.status = Status::Error(crate::loaders::desktop_only_message("Revit", false));
+    studio.prefs.language = Language::Dutch;
+    assert_eq!(studio.status_text(), "Fout: Revit vereist de desktop-app");
+    studio.prefs.language = Language::English;
+    assert_eq!(studio.status_text(), "Error: Revit needs the desktop app");
+    // short enough for one status-bar line on a phone (390 px), where one_line cuts the rest
+    assert_eq!(one_line(&studio.status_text(), 390.0), studio.status_text());
+    studio.app.status = Status::Error("Unsupported file type: .abc".into());
+    assert_eq!(studio.status_text(), "Error: Unsupported file type: .abc");
+}
+
+/// A model of one triangle, opened from file `name`.
+fn triangle(name: &str) -> std::sync::Arc<crate::model::Model> {
+    let layer = crate::model::Layer {
+        name: "Walls".into(),
+        positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0],
+        indices: vec![0, 1, 2],
+        elements: vec![(1, 0, 3)],
+        ..Default::default()
+    };
+    std::sync::Arc::new(crate::model::Model::new(PathBuf::from(name), "Revit", vec![layer]))
+}
+
+/// Sheets and views open as document tabs of the application's own window, beside the 3D
+/// view's, on the desktop as in the browser.
+#[test]
+fn sheets_and_views_are_tabs_of_the_main_window() {
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    studio.prefs.language = Language::English;
+    let _ = studio.update(Msg::App(Message::Loaded(Ok(triangle("a.rvt")))));
+    let _ = studio.update(Msg::App(Message::NewSheet("Sheet")));
+    assert_eq!(studio.app.doc_tabs(), [DocTab::Model, DocTab::DocSheet(0)]);
+    assert_eq!(studio.app.active_doc_tab(), 1);
+    let names = accessibility(&studio).summary();
+    assert!(names.iter().any(|n| n.contains("A01 Sheet")), "{names:?}");
+}
+
+#[test]
+fn global_3d_button_returns_to_the_current_project_from_every_product() {
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    let _ = studio.update(Msg::App(Message::Loaded(Ok(triangle("project.ifc")))));
+    let _ = studio.update(Msg::App(Message::NewSheet("Sheet")));
+    for product in studio.products.clone() {
+        let _ = studio.update(Msg::Product(product));
+        let _ = studio.update(Msg::SelectTab(1));
+        studio.backstage = true;
+        studio.compact_panel = Some(Side::Left);
+        let _ = studio.update(Msg::ShowModel3d);
+        assert_eq!(studio.app.active_doc_tab(), 0, "{product:?}");
+        assert!(studio.app.doc_tabs().contains(&DocTab::DocSheet(0)));
+        assert!(!studio.backstage && studio.compact_panel.is_none());
+        assert_eq!(studio.product(), Product::Viewer);
+        let tabs = studio.app.doc_tabs();
+        let _ = studio.update(Msg::App(Message::NewSheet("Forbidden")));
+        assert_eq!(studio.app.doc_tabs(), tabs);
+        assert!(!studio.command("model.edit").enabled);
+    }
+}
+
+#[test]
+fn every_file_opened_beside_a_model_gets_a_tab_of_its_own() {
+    let mut studio = Studio::new(App::default());
+    // the first file goes in the empty project
+    let _ = studio.update(Msg::App(Message::Open(PathBuf::from("a.rvt"))));
+    assert_eq!(studio.tabs.len(), 1);
+    let a = studio.project;
+    // two more dropped while it loads: each in a tab of its own, loading at the same time
+    let _ = studio.update(Msg::App(Message::Open(PathBuf::from("b.ifc"))));
+    let _ = studio.update(Msg::App(Message::Open(PathBuf::from("c.skp"))));
+    assert_eq!(studio.tabs.len(), 3);
+    let (b, c) = (studio.tabs[1], studio.tabs[2]);
+    assert_eq!(studio.project, c, "the newest tab is shown");
+    assert!(matches!(studio.app.status, Status::Loading { .. }));
+    assert!(studio.parked.iter().all(|(_, app)| matches!(app.status, Status::Loading { .. })));
+    // the loads end in any order, each in its own tab
+    let _ = studio.update(Msg::Project(a, Message::Loaded(Ok(triangle("a.rvt")))));
+    let _ = studio.update(Msg::Project(c, Message::Loaded(Ok(triangle("c.skp")))));
+    assert_eq!(studio.app.model.as_ref().map(|m| m.file_name()).as_deref(), Some("c.skp"));
+    let _ = studio.update(Msg::SelectProject(0));
+    assert_eq!(studio.project, a);
+    assert_eq!(studio.app.model.as_ref().map(|m| m.file_name()).as_deref(), Some("a.rvt"));
+    assert!(matches!(studio.parked.iter().find(|(p, _)| *p == b).map(|(_, app)| &app.status), Some(Status::Loading { .. })));
+    // the tabs carry the file names
+    studio.prefs.language = Language::English;
+    let names = accessibility(&studio).summary();
+    assert!(["a.rvt", "b.ifc", "c.skp"].iter().all(|f| names.iter().any(|n| n.contains(f))), "{names:?}");
+}
+
+#[test]
+fn one_open_model_has_its_tab_already() {
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::English;
+    assert!(!studio.shows_project_tabs(), "no tab over the start page");
+    let _ = studio.update(Msg::App(Message::Open(PathBuf::from("a.rvt"))));
+    assert!(studio.shows_project_tabs(), "a tab while the file loads");
+    let a = studio.project;
+    let _ = studio.update(Msg::Project(a, Message::Loaded(Ok(triangle("a.rvt")))));
+    let names = accessibility(&studio).summary();
+    assert!(names.iter().any(|n| n.contains("a.rvt")), "{names:?}");
+}
+
+#[test]
+fn a_dev_build_opens_the_projects_the_build_before_had_open() {
+    let dir = std::env::temp_dir().join(format!("o3v-dev-session-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (a, b, session) = (dir.join("a.rvt"), dir.join("b.ifc"), dir.join("session.txt"));
+    for f in [&a, &b] {
+        std::fs::write(f, b"").unwrap();
+    }
+    let _ = std::fs::remove_file(&session);
+    let kept = || std::fs::read_to_string(&session).unwrap();
+    // the build before: two files in tabs, the first one shown
+    let mut before = Studio::new(App::default()).with_dev_session(session.clone(), None);
+    let _ = before.update(Msg::App(Message::Open(a.clone())));
+    let _ = before.update(Msg::App(Message::Open(b.clone())));
+    assert_eq!(kept(), format!("tab 1\n{}\n{}\n", a.display(), b.display()));
+    let _ = before.update(Msg::SelectProject(0));
+    assert_eq!(kept(), format!("tab 0\n{}\n{}\n", a.display(), b.display()));
+    // the next build opens them again, in that order, and shows the same tab
+    let mut after = Studio::new(App::default()).with_dev_session(session.clone(), Some("dev".into()));
+    assert_eq!(after.app.pending_open.as_ref(), Some(&a));
+    let _ = after.update(Msg::App(Message::Open(a.clone())));
+    assert_eq!(after.dev.as_ref().map(|d| d.to_open.clone()), Some(vec![b.clone()]));
+    let _ = after.update(Msg::App(Message::Open(b.clone())));
+    assert_eq!(after.tabs.len(), 2);
+    assert_eq!(after.project, after.tabs[0], "the tab shown before");
+    assert!(after.title().ends_with(" · dev"), "{}", after.title());
+    // a closed tab leaves the session
+    let _ = after.update(Msg::CloseProject(0));
+    assert_eq!(kept(), format!("tab 0\n{}\n", b.display()));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// File, New (Ctrl+N): an empty project with a first level, in the empty project shown, else
+/// in a tab of its own beside the model.
+#[test]
+fn new_starts_an_empty_project_with_a_level_beside_the_model_open() {
+    use iced::keyboard::{Key, Modifiers};
+    let ctrl_n = Msg::Key(KeyPress { key: Key::Character("n".into()), modifiers: Modifiers::CTRL });
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::English;
+    let _ = studio.update(ctrl_n.clone());
+    assert!(studio.app.model.is_none(), "Viewer cannot create models");
+    studio.set_product(Product::Modeller);
+    let _ = studio.update(ctrl_n.clone());
+    assert_eq!(studio.tabs.len(), 1, "in the empty project");
+    let model = studio.app.model.clone().expect("an empty model");
+    assert!(model.layers.is_empty());
+    assert_eq!(studio.app.document.levels().iter().map(|l| (l.name.as_str(), l.elevation)).collect::<Vec<_>>(), [("Level 0", 0.0)]);
+    // beside it, the next new project in a tab of its own, shown
+    let first = studio.project;
+    let _ = studio.update(ctrl_n);
+    assert_eq!(studio.tabs.len(), 2);
+    assert_ne!(studio.project, first);
+    assert_ne!(studio.app.model.as_ref().map(|m| m.id), Some(model.id));
+    assert_eq!(studio.app.document.levels().len(), 1);
+    // the File page has it first, and the start page beside Open
+    studio.backstage = true;
+    let names = accessibility(&studio).summary();
+    assert!(names.iter().any(|n| n.contains("New")), "{names:?}");
+    let mut blank = Studio::new(App::default());
+    blank.prefs.language = Language::English;
+    let names = accessibility(&blank).summary();
+    assert!(names.iter().any(|n| n.contains("New")) && names.iter().any(|n| n.contains("Open…")), "{names:?}");
+}
+
+#[test]
+fn closing_a_tab_shows_its_neighbour_and_the_last_leaves_an_empty_project() {
+    let mut studio = Studio::new(App::default());
+    studio.app.set_model(triangle("a.rvt"));
+    let _ = studio.update(Msg::App(Message::Open(PathBuf::from("b.ifc"))));
+    let b = studio.project;
+    let _ = studio.update(Msg::Project(b, Message::Loaded(Ok(triangle("b.ifc")))));
+    let _ = studio.update(Msg::CloseProject(1));
+    assert_eq!(studio.tabs.len(), 1);
+    assert_eq!(studio.app.model.as_ref().map(|m| m.file_name()).as_deref(), Some("a.rvt"));
+    // a load for the closed tab that still comes in goes nowhere
+    let _ = studio.update(Msg::Project(b, Message::Loaded(Ok(triangle("b.ifc")))));
+    assert_eq!(studio.app.model.as_ref().map(|m| m.file_name()).as_deref(), Some("a.rvt"));
+    let _ = studio.update(Msg::CloseProject(0));
+    assert_eq!(studio.tabs.len(), 1);
+    assert!(studio.app.model.is_none(), "an empty project in its place");
+}
+
+#[test]
+fn desktop_only_file_opens_a_dialog_with_the_download_link() {
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::App(Message::Loaded(Err(crate::loaders::desktop_only_message("Vertex BD", false)))));
+    assert_eq!(studio.dialog, Some(Dialog::DesktopOnly("Vertex BD")));
+    assert!(matches!(&studio.app.status, Status::Error(e) if e == "Vertex BD needs the desktop app"));
+    // the dialog names the format and the button, in both languages, and is reachable by assistive tech
+    assert!(desktop_only_text(Language::English, "Vertex BD").starts_with("Vertex BD files open only in the desktop app"));
+    assert!(desktop_only_text(Language::Dutch, "Vertex BD").contains("Downloaden opent de releasepagina"));
+    studio.prefs.language = Language::English;
+    let names = accessibility(&studio).summary();
+    assert!(names.iter().any(|n| n.ends_with(": Desktop app needed")) && names.iter().any(|n| n.ends_with(": Download")), "{names:?}");
+    let _ = studio.update(Msg::Dialog(None));
+    // any other load error leaves the dialog closed
+    let _ = studio.update(Msg::App(Message::Loaded(Err("Unsupported file type: .abc".into()))));
+    assert_eq!(studio.dialog, None);
+}
+
+fn accessibility(studio: &Studio) -> Collect {
+    let mut element = studio.view();
+    let mut tree = Tree::new(&element);
+    let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(fonts::BODY, iced::Pixels(12.0)));
+    let limits = layout::Limits::new(iced::Size::ZERO, iced::Size::new(1600.0, 900.0));
+    let node = element.as_widget_mut().layout(&mut tree, &renderer, &limits);
+    let mut collect = Collect::default();
+    element.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, &mut collect);
+    collect
+}
+
+/// Renders the shell's screens to `target/shell-renders` for review:
+/// `cargo test --release --lib shell -- --ignored`.
+#[test]
+#[ignore = "writes PNG files"]
+fn export_renders() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/shell-renders");
+    std::fs::create_dir_all(&dir).expect("folder");
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::Dutch;
+    studio.prefs.recent = vec![PathBuf::from("C:/Projecten/Kade 12/kade12.ifc"), PathBuf::from("C:/Projecten/Snowdon/snowdon_arch_2025.rvt")];
+    let shots: [(&str, ThemeId, bool, Option<Dialog>, SettingsPage); 6] = [
+        ("leeg-light", ThemeId::Light, false, None, SettingsPage::General),
+        ("leeg-dark", ThemeId::Dark, false, None, SettingsPage::General),
+        ("leeg-blueprint", ThemeId::Blueprint, false, None, SettingsPage::General),
+        ("bestand", ThemeId::Light, true, None, SettingsPage::General),
+        ("instellingen", ThemeId::Light, false, Some(Dialog::Settings), SettingsPage::General),
+        ("sneltoetsen", ThemeId::Light, false, Some(Dialog::Settings), SettingsPage::Shortcuts),
+    ];
+    for (name, theme, backstage, dialog, page) in shots {
+        studio.prefs.theme = theme.key().into();
+        studio.backstage = backstage;
+        studio.dialog = dialog;
+        studio.settings_page = page;
+        studio.snapshot(iced::Size::new(1280.0, 800.0), &dir.join(format!("{name}.png"))).expect("snapshot");
+    }
+}
+
+#[test]
+#[ignore = "writes PNG files"]
+fn export_modeller_renders() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/shell-renders");
+    std::fs::create_dir_all(&dir).expect("folder");
+    for l in Language::ALL {
+        let mut app = App::default();
+        app.add_demo_building();
+        // the wall with the door and the window, selected
+        app.select_modelled(bim_core::ElementId(2));
+        let mut studio = Studio::new(app);
+        studio.prefs.language = l;
+        studio.set_product(Product::Modeller);
+        let _ = studio.update(Msg::App(Message::ModelTool(Some((crate::app::modeller::ModelTool::Wall, "Wall")))));
+        studio.snapshot(iced::Size::new(1440.0, 900.0), &dir.join(format!("modeller-{}.png", l.code()))).expect("snapshot");
+    }
+    // edit mode (Tab) on the slab, its far corner picked
+    let mut app = App::default();
+    app.add_demo_building();
+    app.select_modelled(bim_core::ElementId(1));
+    let mut studio = Studio::new(app);
+    studio.prefs.language = Language::Dutch;
+    studio.set_product(Product::Modeller);
+    let _ = studio.update(Msg::App(Message::EditMode));
+    let _ = studio.update(Msg::App(Message::Edit(crate::app::edit_press(2))));
+    studio.snapshot(iced::Size::new(1440.0, 900.0), &dir.join("modeller-edit-nl.png")).expect("snapshot");
+    // the selected wall's grips, without edit mode
+    let mut app = App::default();
+    app.add_demo_building();
+    app.select_modelled(bim_core::ElementId(2));
+    let mut studio = Studio::new(app);
+    studio.prefs.language = Language::Dutch;
+    studio.set_product(Product::Modeller);
+    studio.snapshot(iced::Size::new(1440.0, 900.0), &dir.join("modeller-grips-nl.png")).expect("snapshot");
+    // a wall being placed: from the building's corner to the cursor
+    let _ = studio.update(Msg::App(Message::ModelTool(Some((crate::app::modeller::ModelTool::Wall, "Wand")))));
+    studio.app.modeller.points = vec![glam::DVec3::new(10.0, 0.0, 0.0)];
+    studio.app.modeller.cursor = Some(glam::DVec3::new(10.0, -4.0, 0.0));
+    studio.snapshot(iced::Size::new(1440.0, 900.0), &dir.join("modeller-placing-nl.png")).expect("snapshot");
+    // a window aimed at the front wall's face
+    let _ = studio.update(Msg::App(Message::ModelTool(Some((crate::app::modeller::ModelTool::Window, "Raam")))));
+    let (w, h) = studio.viewport_in(1440.0, 900.0);
+    studio.app.viewport_size = (w, h);
+    let (x, y) = studio.app.on_screen(glam::DVec3::new(7.0, -0.1, 1.5), w, h).expect("on screen");
+    let _ = studio.update(Msg::App(Message::Navigate(crate::viewport::Navigate::Hover { x, y, width: w, height: h })));
+    assert!(studio.app.modeller.aim.is_some(), "the cursor is over the wall");
+    studio.snapshot(iced::Size::new(1440.0, 900.0), &dir.join("modeller-window-nl.png")).expect("snapshot");
+    // the Project tab, and the Draw tab in a floor plan
+    let _ = studio.update(Msg::App(Message::ModelTool(None)));
+    studio.ribbon_tab = 2;
+    studio.snapshot(iced::Size::new(1440.0, 900.0), &dir.join("modeller-project-nl.png")).expect("snapshot");
+    let level: std::sync::Arc<str> = studio.app.document.levels()[0].path.as_str().into();
+    let _ = studio.update(Msg::App(Message::NewPlan(level)));
+    studio.ribbon_tab = 1;
+    studio.snapshot(iced::Size::new(1440.0, 900.0), &dir.join("modeller-annotate-nl.png")).expect("snapshot");
+    // a wall of an opened Revit file: its grips in the Modeller, then taken over by a drag of
+    // its end, the project now an IFCX document
+    let mut app = App::default();
+    app.set_model(crate::app::revit_house());
+    let mut studio = Studio::new(app);
+    studio.prefs.language = Language::Dutch;
+    studio.set_product(Product::Modeller);
+    studio.app.modeller.in_modeller = true;
+    studio.app.click(Some(crate::selection::Pickable::Element(7)), false);
+    studio.snapshot(iced::Size::new(1440.0, 900.0), &dir.join("modeller-revit-wall-nl.png")).expect("snapshot");
+    let _ = studio.update(Msg::App(Message::Edit(crate::app::edit_press(1))));
+    if let Some(g) = studio.app.modeller.edit.as_mut().and_then(|e| e.grab.as_mut()) {
+        g.delta = glam::DVec3::new(2.0, 0.0, 0.0);
+    }
+    let _ = studio.update(Msg::App(Message::Edit(crate::app::edit_release())));
+    studio.snapshot(iced::Size::new(1440.0, 900.0), &dir.join("modeller-revit-taken-nl.png")).expect("snapshot");
+    // the end plate joining the pergola's beam to its column, selected, seen close up
+    let mut app = App::default();
+    app.add_demo_building();
+    let plate = app.modeller.model.iter().find(|e| e.class() == "IfcElementAssembly").map(|e| e.id).expect("the demo's end plate");
+    app.select_modelled(plate);
+    app.camera.target = glam::Vec3::new(13.3, 0.0, 2.6);
+    app.camera.distance = 3.5;
+    app.camera.yaw = -0.9;
+    app.camera.pitch = 0.35;
+    let mut studio = Studio::new(app);
+    studio.prefs.language = Language::Dutch;
+    studio.set_product(Product::Modeller);
+    studio.snapshot(iced::Size::new(1440.0, 900.0), &dir.join("modeller-end-plate-nl.png")).expect("snapshot");
+}
+
+/// The Library tab with a build-up and a steel profile picked, in every language:
+/// `cargo test --lib export_library_renders -- --ignored`.
+#[test]
+#[ignore = "writes PNG files"]
+fn export_library_renders() {
+    use crate::app::library::explorer_tab::{Group, LibraryMessage, Pick};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/shell-renders");
+    std::fs::create_dir_all(&dir).expect("folder");
+    let shots: [(&str, Group, Pick); 4] = [
+        ("wall", Group::BuildUps(bim_library::Role::Wall), Pick::BuildUp("wall.timber-frame-outer".into())),
+        ("steel", Group::Series(bim_library::Series::Hea), Pick::Steel("HEA 200".into())),
+        ("masonry", Group::SystemGroup(bim_library::SystemGroup::Masonry), Pick::System("system.masonry-waal-stretcher".into())),
+        ("timber-frame", Group::SystemGroup(bim_library::SystemGroup::TimberFrame), Pick::System("system.timber-frame-140".into())),
+    ];
+    for l in Language::ALL {
+        for (name, group, pick) in shots.clone() {
+            let mut app = App::default();
+            app.explorer_tab = crate::app::ExplorerTab::Library;
+            match group {
+                Group::Series(_) => {
+                    let _ = app.update(Message::Library(LibraryMessage::Toggle(Group::Steel)));
+                }
+                Group::SystemGroup(_) => {
+                    let _ = app.update(Message::Library(LibraryMessage::Toggle(Group::Systems)));
+                }
+                _ => {}
+            }
+            let _ = app.update(Message::Library(LibraryMessage::Toggle(group)));
+            let _ = app.update(Message::Library(LibraryMessage::Pick(pick)));
+            let mut studio = Studio::new(app);
+            studio.prefs.language = l;
+            studio.snapshot(iced::Size::new(1440.0, 900.0), &dir.join(format!("library-{name}-{}.png", l.code()))).expect("snapshot");
+        }
+    }
+}
+
+/// The three products, empty and with the demo building: target/shell-renders/product-*.png.
+#[test]
+#[ignore = "writes PNG files"]
+fn export_product_renders() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/shell-renders");
+    std::fs::create_dir_all(&dir).expect("folder");
+    for product in Product::ALL {
+        for model in [false, true] {
+            let mut app = App::default();
+            if model {
+                app.add_demo_building();
+            }
+            let mut studio = Studio::new(app);
+            studio.prefs.language = Language::Dutch;
+            studio.set_product(product);
+            let name = format!("product-{}{}.png", product.key(), if model { "" } else { "-leeg" });
+            studio.snapshot(iced::Size::new(1440.0, 900.0), &dir.join(name)).expect("snapshot");
+        }
+    }
+}
+
+/// A floor plan of the demo building in its tab, with the fields of its kind of drawing open
+/// in the View section of the right pane: target/shell-renders/view-kind.png.
+#[test]
+#[ignore = "writes PNG files"]
+fn export_view_kind_render() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/shell-renders");
+    std::fs::create_dir_all(&dir).expect("folder");
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.prefs.language = Language::Dutch;
+    studio.set_product(Product::Viewer);
+    let level = std::sync::Arc::<str>::from(studio.app.document.levels()[0].path.as_str());
+    for message in [Message::NewPlan(level), Message::ViewKindEdit(true)] {
+        let _ = studio.update(Msg::App(message));
+    }
+    studio.snapshot(iced::Size::new(1440.0, 900.0), &dir.join("view-kind.png")).expect("snapshot");
+}
+
+/// The Library product with each of its sources: target/shell-renders/library-product-*.png.
+#[test]
+#[ignore = "writes PNG files"]
+fn export_library_product_renders() {
+    use crate::app::libraries::{Country, Source};
+    use crate::app::LibrariesMessage;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/shell-renders");
+    std::fs::create_dir_all(&dir).expect("folder");
+    let shots = [
+        ("general", LibrariesMessage::Source(Source::General)),
+        ("country-nl", LibrariesMessage::Country(Country::Netherlands)),
+        ("country-de", LibrariesMessage::Country(Country::Germany)),
+        ("company", LibrariesMessage::Source(Source::Company)),
+        ("project", LibrariesMessage::Source(Source::Project)),
+        ("search", LibrariesMessage::Search("beton 2".into())),
+        ("buildup", LibrariesMessage::Source(Source::Project)),
+        ("profile", LibrariesMessage::Source(Source::Project)),
+        ("material", LibrariesMessage::Source(Source::Project)),
+        ("system", LibrariesMessage::Source(Source::Project)),
+        ("system-layer", LibrariesMessage::Source(Source::Project)),
+        ("follow", LibrariesMessage::Source(Source::Project)),
+        ("search-steel", LibrariesMessage::Search("hea 2".into())),
+        ("hatches-nen47", LibrariesMessage::Country(Country::Netherlands)),
+        ("hatches-openaec", LibrariesMessage::Source(Source::Project)),
+        ("ifcx", LibrariesMessage::Source(Source::Project)),
+        ("ifcx-hatch", LibrariesMessage::Source(Source::General)),
+        ("search-hatch", LibrariesMessage::Search("isolatie".into())),
+        ("3d-system", LibrariesMessage::Source(Source::Project)),
+        ("3d-system-apart", LibrariesMessage::Source(Source::Project)),
+        ("3d-wall", LibrariesMessage::Source(Source::Project)),
+        ("3d-steel", LibrariesMessage::Source(Source::General)),
+    ];
+    for (name, show) in shots {
+        let mut studio = Studio::new(App::default());
+        studio.prefs.language = Language::Dutch;
+        studio.set_product(Product::Library);
+        let _ = studio.update(Msg::App(Message::Libraries(show)));
+        // the Netherlands with a kind of drawing picked, so the right pane shows its fields
+        // the project with its first wall picked, so the right pane is its editor
+        if name == "buildup" {
+            let id = studio.app.library.buildups[0].id.clone();
+            let _ = studio.update(Msg::App(Message::BuildUp(crate::app::buildups::BuildUpMessage::Pick(id))));
+        }
+        // the project with a column of the steel table picked, in its profile editor, and
+        // the series it is of shown under the types
+        if name == "profile" {
+            use crate::app::profiles::ProfileMessage;
+            let _ = studio.update(Msg::App(Message::Libraries(LibrariesMessage::Category(crate::app::libraries::Category::Steel))));
+            for message in [ProfileMessage::Add, ProfileMessage::Steel("HEB 300".into()), ProfileMessage::Series(Some("HEB"))] {
+                let _ = studio.update(Msg::App(Message::Profile(message)));
+            }
+        }
+        // the project with a material picked, in its editor
+        if name == "material" {
+            let _ = studio.update(Msg::App(Message::Material(crate::app::materials::MaterialMessage::Pick("brick".into()))));
+        }
+        // the project with a timber frame picked, in its editor: the face open, or a layer
+        if name.starts_with("system") {
+            use crate::app::systems::{Part, SystemMessage};
+            let _ = studio.update(Msg::App(Message::SystemType(SystemMessage::Pick("system.timber-frame-140".into()))));
+            if name == "system-layer" {
+                let _ = studio.update(Msg::App(Message::SystemType(SystemMessage::Part(Part::Layer(3)))));
+            }
+        }
+        // the project with a model: a wall of the demo building given the first build-up,
+        // and the build-up then made thicker without its wall (as in a file whose elements
+        // are older than their type), so the pane says the wall is not as its type is now
+        if name == "follow" {
+            use crate::app::buildups::BuildUpMessage;
+            studio.app.add_demo_building();
+            let wall = studio.app.modeller.model.iter().find(|e| e.class() == "IfcWall").map(|e| e.id).expect("a wall of the demo");
+            let id = studio.app.library.buildups[0].id.clone();
+            studio.app.select_modelled(wall);
+            let _ = studio.update(Msg::App(Message::Library(crate::app::library::explorer_tab::LibraryMessage::Assign(id.clone()))));
+            crate::app::buildups::change(&mut studio.app.library, &id, |b| b.layers[0].thickness = 0.12).expect("a thicker layer");
+            let _ = studio.update(Msg::App(Message::BuildUp(BuildUpMessage::Pick(id))));
+        }
+        // the hatches: the signs of NEN 47 with one looked at, the suite's own with a species
+        // of wood looked at
+        if name.starts_with("hatches") {
+            use crate::app::libraries::{Category, Item};
+            let (set, key) = if name == "hatches-nen47" { (bim_library::HatchSet::Nen47, "nen47-25") } else { (bim_library::HatchSet::OpenAec, "openaec-12-larch") };
+            let _ = studio.update(Msg::App(Message::Libraries(LibrariesMessage::Category(Category::HatchSet(set)))));
+            let _ = studio.update(Msg::App(Message::Libraries(LibrariesMessage::Look(Item::Hatch(key.into())))));
+        }
+        // the IFCX tab: the project's materials with one picked, and the general library's
+        // hatches with one looked at
+        if name == "ifcx" {
+            let _ = studio.update(Msg::App(Message::Material(crate::app::materials::MaterialMessage::Pick("brick".into()))));
+            let _ = studio.update(Msg::App(Message::Libraries(LibrariesMessage::Page(crate::app::libraries::Page::Code))));
+        }
+        if name == "ifcx-hatch" {
+            use crate::app::libraries::{Category, Item};
+            let _ = studio.update(Msg::App(Message::Libraries(LibrariesMessage::Category(Category::HatchSet(bim_library::HatchSet::OpenAec)))));
+            let _ = studio.update(Msg::App(Message::Libraries(LibrariesMessage::Look(Item::Hatch("openaec-17-pir".into())))));
+            let _ = studio.update(Msg::App(Message::Libraries(LibrariesMessage::Page(crate::app::libraries::Page::Code))));
+        }
+        // the 3D tab: a timber frame of the project as it lies and pulled apart, a wall of the
+        // project pulled apart, and a profile of the steel table
+        if name.starts_with("3d") {
+            use crate::app::libraries::{Item, Page};
+            match name {
+                "3d-wall" => {
+                    let id = studio.app.library.buildups.iter().find(|b| b.layers.len() >= 4).map(|b| b.id.clone()).expect("a layered wall");
+                    let _ = studio.update(Msg::App(Message::BuildUp(crate::app::buildups::BuildUpMessage::Pick(id))));
+                }
+                "3d-steel" => {
+                    let _ = studio.update(Msg::App(Message::Libraries(LibrariesMessage::Look(Item::Steel("HEB 300".into())))));
+                }
+                _ => {
+                    let _ = studio.update(Msg::App(Message::SystemType(crate::app::systems::SystemMessage::Pick("system.timber-frame-140".into()))));
+                }
+            }
+            let _ = studio.update(Msg::App(Message::Libraries(LibrariesMessage::Page(Page::Solid))));
+            if name != "3d-system" {
+                let _ = studio.update(Msg::App(Message::Libraries(LibrariesMessage::Apart(true))));
+            }
+        }
+        if name == "country-nl" {
+            let _ = studio.update(Msg::App(Message::Standard(crate::app::standards::StandardMessage::Pick(crate::app::standards::Setting::Kind("floor-plan".into())))));
+        }
+        studio.snapshot(iced::Size::new(1440.0, 900.0), &dir.join(format!("library-product-{name}.png"))).expect("snapshot");
+    }
+}
+
+#[test]
+fn every_setting_has_a_name_in_every_language() {
+    for i in 0..LANGUAGES {
+        assert_eq!(THEMES[i].map(|n| n.value), ThemeId::ALL);
+        assert_eq!(WORKSPACES[i].map(|n| n.value), WorkspaceSetting::ALL);
+        assert_eq!(STATUSBARS[i].map(|n| n.value), StatusbarSetting::ALL);
+    }
+    // the Dutch names are the library's
+    assert!(THEMES[0].iter().all(|n| n.label == n.value.name()));
+    assert!(WORKSPACES[0].iter().all(|n| n.label == n.value.name()));
+    assert!(STATUSBARS[0].iter().all(|n| n.label == n.value.name()));
+}
+
+#[test]
+fn no_two_commands_share_a_shortcut() {
+    let studio = Studio::new(App::default());
+    assert_eq!(cm::conflicts(&studio.default_commands()), Vec::<(&str, &str)>::new());
+}
+
+#[test]
+fn every_ribbon_and_title_command_exists() {
+    let studio = Studio::new(App::default());
+    let _ = studio.view();
+    let _ = studio.backstage_view(studio.look());
+}
+
+#[test]
+fn closing_with_work_not_saved_asks_first_and_saving_it_lets_it_close() {
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    // a new model, nothing done: it closes at once
+    assert!(studio.unsaved_projects().is_empty());
+    let _ = studio.update(Msg::CloseWindow);
+    assert!(studio.dialog.is_none());
+    // a grid line drawn: closing asks
+    studio.app.modeller_insert_grid_for_test();
+    assert_eq!(studio.unsaved_projects(), ["model.ifcx"]);
+    let _ = studio.update(Msg::CloseWindow);
+    assert_eq!(studio.dialog, Some(Dialog::Unsaved(None)));
+    let _ = studio.update(Msg::Dialog(None));
+    // closing its tab asks too, and Don't save closes it
+    let _ = studio.update(Msg::CloseProject(0));
+    assert_eq!(studio.dialog, Some(Dialog::Unsaved(Some(0))));
+    let _ = studio.update(Msg::CloseAnyway(Some(0)));
+    assert!(studio.dialog.is_none() && studio.unsaved_projects().is_empty());
+    // saved as IFCX, it closes without asking
+    studio.app.modeller_insert_grid_for_test();
+    studio.app.saved_to_for_test(std::path::Path::new("project.ifcx"));
+    assert!(studio.unsaved_projects().is_empty());
+    // an IFC 4 export is no save of the project
+    studio.app.modeller_insert_grid_for_test();
+    studio.app.saved_to_for_test(std::path::Path::new("export.ifc"));
+    assert_eq!(studio.unsaved_projects().len(), 1);
+}
+
+#[test]
+fn new_from_the_file_page_closes_it_on_the_new_model() {
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    let _ = studio.update(Msg::Backstage(true));
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    assert!(!studio.backstage, "the new model is shown, not the file page");
+    assert!(studio.app.model.is_some());
+    // its first level has its floor plan to draw in
+    assert_eq!(studio.app.document.plans().len(), 1);
+}
+
+#[test]
+fn the_modellers_right_pane_shows_the_explorer_above_the_properties() {
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::English;
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    assert!(iced_test::simulator(studio.view()).find("MODEL EXPLORER").is_err(), "not in the Viewer");
+    studio.set_product(Product::Modeller);
+    let mut ui = iced_test::simulator(studio.view());
+    for label in ["MODEL EXPLORER", "Storeys", "Grid lines", "Properties"] {
+        assert!(ui.find(label).is_ok(), "{label}");
+    }
+}
+
+#[test]
+fn the_gis_and_geo_tabs_of_the_right_pane_are_only_in_gic() {
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::English;
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    for (product, there) in [(Product::Validator, false), (Product::Viewer, false), (Product::Gis, true)] {
+        studio.set_product(product);
+        let mut ui = iced_test::simulator(studio.view());
+        assert_eq!(ui.find("Geo").is_ok(), there, "{product:?}");
+    }
+    // GIC opened its tab; elsewhere the pane shows the properties instead
+    assert_eq!(studio.app.side_tab, crate::app::SideTab::Gis);
+    studio.set_product(Product::Validator);
+    assert!(iced_test::simulator(studio.view()).find("Properties").is_ok());
+}
+
+#[test]
+fn the_shortcuts_page_of_the_modeller_lists_its_keys() {
+    let mut studio = Studio::new(App::default());
+    studio.dialog = Some(Dialog::Settings);
+    studio.settings_page = SettingsPage::Shortcuts;
+    studio.prefs.language = Language::English;
+    assert!(iced_test::simulator(studio.view()).find("MV").is_err(), "not in the Viewer");
+    studio.set_product(Product::Modeller);
+    // the dialog scrolls: its first rows show, the list itself has them all
+    let mut ui = iced_test::simulator(studio.view());
+    for label in ["MODELLER", "MV", "Move", "Select"] {
+        assert!(ui.find(label).is_ok(), "{label}");
+    }
+    let mut list = iced_test::simulator(crate::app::modeller::key_actions::key_list::<Msg>(studio.look(), Language::English));
+    for label in ["S", "W", "CL", "FL", "PgUp", "PgDn", "Level up"] {
+        assert!(list.find(label).is_ok(), "{label}");
+    }
+}
+
+#[test]
+fn an_extension_switched_off_leaves_the_switch_and_comes_back() {
+    let mut studio = Studio::new(App::default());
+    assert_eq!(studio.products, studio.extensions());
+    let _ = studio.update(Msg::Product(Product::Gis));
+    assert_eq!(studio.product(), Product::Gis);
+    // the product shown is switched off: the first that is on is shown
+    let _ = studio.update(Msg::Extension(Product::Gis, false));
+    assert!(!studio.products.contains(&Product::Gis) && !studio.extension_on(Product::Gis));
+    assert_eq!(studio.product(), Product::Viewer);
+    let tabs: Vec<String> = accessibility(&studio).summary().into_iter().filter(|n| n.starts_with("Tab: ")).collect();
+    assert!(!tabs.contains(&"Tab: GIC".to_string()) && tabs.contains(&"Tab: Docs".to_string()), "{tabs:?}");
+    // the manager still lists it, and switching it on puts it back where it stood
+    assert!(studio.extensions().contains(&Product::Gis));
+    let _ = studio.update(Msg::Extension(Product::Gis, true));
+    assert_eq!(studio.products, studio.extensions());
+    // the Viewer is the suite itself: it cannot be switched off
+    let _ = studio.update(Msg::Extension(Product::Viewer, false));
+    assert!(studio.products.contains(&Product::Viewer) && studio.extension_on(Product::Viewer));
+    // the page lists every extension by its name
+    studio.dialog = Some(Dialog::Settings);
+    studio.settings_page = SettingsPage::Extensions;
+    let mut ui = iced_test::simulator(studio.view());
+    for product in studio.extensions() {
+        assert!(ui.find(product.full_name()).is_ok(), "{product:?}");
+    }
+}
+
+#[test]
+fn the_tools_of_an_extension_are_listed_under_it_and_switch_off() {
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Product(Product::Gis));
+    let groups = studio.ribbon_groups_of(RibbonPage::Gis);
+    assert!(groups.len() >= 3, "the GIS tab has its file, map, surroundings and terrain");
+    let (name, key) = (groups[2].0, group_key(&groups[2]));
+    // the page lists the tools of every extension under it
+    studio.dialog = Some(Dialog::Settings);
+    studio.settings_page = SettingsPage::Extensions;
+    assert!(iced_test::simulator(studio.view()).find(name).is_ok(), "{name}");
+    // a tool switched off there leaves the ribbon, and comes back
+    studio.dialog = None;
+    let shown = |studio: &Studio| !studio.prefs.ribbon_hidden.iter().any(|hidden| hidden == key);
+    assert!(shown(&studio));
+    let _ = studio.update(Msg::RibbonGroup(key, false));
+    assert!(!shown(&studio));
+    let _ = studio.update(Msg::RibbonGroup(key, true));
+    assert!(shown(&studio));
+}
+
+#[test]
+fn every_control_has_a_name_in_every_view() {
+    let mut studio = Studio::new(App::default());
+    studio.update = Some(Available { app: studio.edition.app_id().into(), current: VERSION.into(), latest: "2099.1.0".into(), page_url: None, installer: None });
+    for (backstage, dialog, page) in [(false, None, SettingsPage::General), (true, None, SettingsPage::General), (false, Some(Dialog::Settings), SettingsPage::General), (false, Some(Dialog::Settings), SettingsPage::Shortcuts), (false, Some(Dialog::DesktopOnly("Revit")), SettingsPage::General)] {
+        studio.backstage = backstage;
+        studio.dialog = dialog;
+        studio.settings_page = page;
+        let unnamed = accessibility(&studio).unnamed;
+        assert!(unnamed.is_empty(), "unnamed controls with backstage {backstage}, dialog {dialog:?}, {page:?}: {unnamed:?}");
+    }
+    // every product's ribbon tabs and panels, also in the compact layout
+    studio.dialog = None;
+    studio.backstage = false;
+    for width in [1280.0, 400.0] {
+        studio.width = width;
+        for product in Product::ALL {
+            studio.set_product(product);
+            for tab in 0..product.pages().len() {
+                studio.ribbon_tab = tab;
+                let unnamed = accessibility(&studio).unnamed;
+                assert!(unnamed.is_empty(), "unnamed controls in {product:?}, tab {tab}, width {width}: {unnamed:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_modellers_project_and_annotate_tabs_open_levels_views_and_marks() {
+    use crate::app::ExplorerTab;
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    studio.prefs.left = false;
+    // Level opens the form of a new level in the explorer's Levels tab, and shows the explorer
+    let _ = studio.update(studio.command("project.level").message);
+    assert!(studio.prefs.left && studio.app.explorer_tab == ExplorerTab::Levels && studio.app.level_form.is_some());
+    // Floor plan lists the levels to make one of, in the Views tab; again closes the list
+    let _ = studio.update(studio.command("project.floor-plan").message);
+    assert_eq!((studio.app.explorer_tab, studio.app.views_picker), (ExplorerTab::Views, Some(crate::document::PlanKind::Floor)));
+    let _ = studio.update(studio.command("project.floor-plan").message);
+    assert_eq!(studio.app.views_picker, None);
+    let _ = studio.update(studio.command("project.library").message);
+    assert_eq!(studio.app.explorer_tab, ExplorerTab::Library);
+    // dimensions, texts and sections need a floor plan (or a sheet) shown
+    for id in ["annotate.dimension", "annotate.standard-dimensions", "annotate.text", "annotate.section"] {
+        assert!(!studio.command(id).enabled, "{id} without a plan");
+    }
+    let level: std::sync::Arc<str> = studio.app.document.levels()[0].path.as_str().into();
+    let _ = studio.update(Msg::App(Message::NewPlan(level)));
+    for id in ["annotate.dimension", "annotate.standard-dimensions", "annotate.text", "annotate.section"] {
+        assert!(studio.command(id).enabled, "{id} in a plan");
+    }
+    // the Draw tab, second after Model: selecting, the six drawing tools, what is written and
+    // measured on the drawing, and changing what is selected; each a command that is there
+    let _ = studio.update(Msg::RibbonTab(1));
+    assert_eq!(studio.ribbon_page(), RibbonPage::Draw);
+    let groups = studio.ribbon_groups();
+    assert_eq!(groups.iter().map(|g| g.0).collect::<Vec<_>>(), ["Selection", "Draw", "Annotate", "Modify", "Edit"]);
+    let ids: Vec<&str> = groups
+        .iter()
+        .flat_map(|g| &g.1)
+        .flat_map(|part| match part {
+            RibbonPart::Large(id) => vec![*id],
+            RibbonPart::Smalls(ids) => ids.clone(),
+        })
+        .collect();
+    for kind in crate::app::DrawKind::ALL {
+        assert!(ids.contains(&kind.command()) && studio.command(kind.command()).enabled, "{kind:?}");
+    }
+    for id in &ids {
+        assert_eq!(studio.command(id).id, *id);
+    }
+    let _ = studio.update(studio.command("draw.arc").message);
+    assert_eq!(studio.app.draw_tool, Some(crate::app::DrawKind::Arc));
+    assert!(studio.command("draw.arc").kind == openaec_ui::design::command::CommandKind::Toggle(true));
+    let _ = studio.update(studio.command("annotate.dimension").message);
+    assert!(studio.app.dimension_tool && studio.command("annotate.dimension").kind == openaec_ui::design::command::CommandKind::Toggle(true));
+    // the door and window tools are on the Model tab
+    assert!(studio.command("model.door").enabled && studio.command("model.window").enabled);
+}
+
+/// The command ids of the ribbon group of the Model tab that holds `id`.
+fn model_group_with(studio: &Studio, id: &str) -> Vec<&'static str> {
+    let part_ids = |part: &RibbonPart| match part {
+        RibbonPart::Large(id) => vec![*id],
+        RibbonPart::Smalls(ids) => ids.clone(),
+    };
+    let groups = studio.ribbon_groups_of(RibbonPage::Model);
+    let group = groups.iter().find(|(_, parts)| parts.iter().flat_map(part_ids).any(|c| c == id)).unwrap_or_else(|| panic!("{id} is on no group of the Model tab"));
+    group.1.iter().flat_map(part_ids).collect()
+}
+
+#[test]
+fn the_grid_buttons_pick_all_grid_lines_and_lock_the_picked_ones() {
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    // the Grid tool, picking all and locking, and the Level tool are together on the Model tab; the Project tab has them too
+    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "grid.select-all", "grid.lock", "project.level"]);
+    let project = studio.ribbon_groups_of(RibbonPage::Project);
+    let group = project.iter().find(|g| g.1.iter().any(|p| matches!(p, RibbonPart::Large("project.grid")))).expect("a Grid group on the Project tab");
+    let ids: Vec<&str> = group.1.iter().flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
+    assert_eq!(ids, ["project.grid", "grid.select-all", "grid.lock"]);
+    // no grid lines: nothing to pick or lock
+    assert!(!studio.command("grid.select-all").enabled && !studio.command("grid.lock").enabled);
+    studio.app.add_grid_line(glam::DVec2::new(0.0, 0.0), glam::DVec2::new(0.0, 9.0)).unwrap();
+    studio.app.add_grid_line(glam::DVec2::new(4.0, 0.0), glam::DVec2::new(4.0, 9.0)).unwrap();
+    studio.app.pick_grid(None);
+    // (the shell keeps its command list until the next message: the app was changed behind its back)
+    *studio.commands_kept.lock().unwrap() = None;
+    assert!(studio.command("grid.select-all").enabled, "Ctrl+A is on it");
+    assert!(!studio.command("grid.lock").enabled, "none picked");
+    let _ = studio.update(studio.command("grid.select-all").message);
+    assert_eq!(studio.app.picked_modelled_grids(), [0, 1]);
+    assert!(studio.command("grid.lock").enabled);
+    let _ = studio.update(studio.command("grid.lock").message);
+    assert!(studio.app.modeller.model.grid_locked(0) && studio.app.modeller.model.grid_locked(1));
+    // all locked: the same button is Unlock, and shows as on
+    assert!(studio.command("grid.lock").kind == openaec_ui::design::command::CommandKind::Toggle(true));
+}
+
+#[test]
+fn a_door_and_a_window_are_one_frame_button_beside_the_stair_and_the_roof_is_planar() {
+    // a model is open: the buttons of the Model tab need one
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    assert!(studio.command("model.frame").enabled);
+    assert_eq!(model_group_with(&studio, "model.wall"), ["model.wall", "model.slab", "model.roof"]);
+    assert_eq!(model_group_with(&studio, "model.frame"), ["model.frame", "model.stair"]);
+    // the door and window have no buttons of their own; their tools stay for the keys
+    let on_ribbon: Vec<&str> = studio.ribbon_groups_of(RibbonPage::Model).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
+    assert!(!on_ribbon.contains(&"model.door") && !on_ribbon.contains(&"model.window"));
+    assert!(on_ribbon.iter().all(|id| studio.commands().iter().any(|c| c.id == *id)), "every button is a command");
+    // the button starts the tool used last, a window at first, and a second press stops it
+    let tool = |studio: &Studio| studio.app.modeller.tool.map(|t| t.0);
+    let press = |studio: &mut Studio| {
+        let _ = studio.update(studio.command("model.frame").message);
+    };
+    press(&mut studio);
+    assert_eq!(tool(&studio), Some(crate::app::modeller::ModelTool::Window));
+    press(&mut studio);
+    assert_eq!(tool(&studio), None);
+    let _ = studio.update(Msg::App(Message::ModelTool(Some((crate::app::modeller::ModelTool::Door, "Deur")))));
+    let _ = studio.update(Msg::App(Message::ModelTool(None)));
+    press(&mut studio);
+    assert_eq!(tool(&studio), Some(crate::app::modeller::ModelTool::Door));
+}
+
+/// A project folder for a test: `drawings/A-101.pdf` and `notes.docx`.
+fn project_folder(name: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("o3v-shell-docs-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("drawings")).expect("folder");
+    std::fs::write(root.join("drawings/A-101.pdf"), b"plan").expect("file");
+    std::fs::write(root.join("notes.docx"), b"notes").expect("file");
+    root
+}
+
+#[test]
+fn the_planner_lays_its_web_frame_over_the_workspace_and_hides_it_elsewhere() {
+    use openaec_ui::design::shell::{RIBBON, RIBBON_TABS, STATUSBAR, TITLEBAR};
+    let mut studio = Studio::new(App::default());
+    // a web frame in the window: on Windows, for now
+    assert_eq!(studio.products.contains(&Product::Planner), cfg!(windows));
+    if !Product::Planner.built() {
+        return;
+    }
+    let _ = studio.update(Msg::Product(Product::Planner));
+    assert_eq!((studio.product(), studio.ribbon_page()), (Product::Planner, RibbonPage::Planner));
+    // no window yet: no frame; under it the page names the program and opens it outside
+    assert_eq!(studio.planner_area(), None);
+    {
+        let mut ui = iced_test::simulator(studio.view());
+        assert!(ui.find("Open Planner Studio").is_ok() && ui.find("Open in browser").is_ok());
+    }
+    // the frame is the workspace: the window's width, from under the ribbon to the status bar
+    studio.window_open = true;
+    let _ = studio.update(Msg::Sized(iced::Size::new(1400.0, 900.0)));
+    // (but for the window's left and right edge, where a press resizes the window)
+    let (top, scale, edge) = (TITLEBAR + RIBBON_TABS + RIBBON, studio.prefs.scale() as f32, crate::resize_frame::EDGE);
+    assert_eq!(studio.planner_area(), Some([edge * scale, top * scale, (1400.0 - 2.0 * edge) * scale, (900.0 - top - STATUSBAR) * scale]));
+    // a maximized window has no edges to drag
+    studio.maximized = true;
+    assert_eq!(studio.planner_area(), Some([0.0, top * scale, 1400.0 * scale, (900.0 - top - STATUSBAR) * scale]));
+    studio.maximized = false;
+    // it follows the window
+    let _ = studio.update(Msg::Sized(iced::Size::new(1000.0, 700.0)));
+    assert_eq!(studio.planner_area().map(|[_, _, w, h]| (w, h)), Some(((1000.0 - 2.0 * edge) * scale, (700.0 - top - STATUSBAR) * scale)));
+    // and the app's interface size: the frame is laid in the window's own units
+    studio.prefs.scale = 1.5;
+    let _ = studio.update(Msg::Sized(iced::Size::new(800.0, 500.0)));
+    assert_eq!(studio.planner_area(), Some([edge * 1.5, top * 1.5, (800.0 - 2.0 * edge) * 1.5, (500.0 - top - STATUSBAR) * 1.5]));
+    studio.prefs.scale = scale as f64;
+    let _ = studio.update(Msg::Sized(iced::Size::new(1000.0, 700.0)));
+    // the pointer on the status bar: a tip there opens above it, and the frame makes room
+    let full = studio.planner_area().expect("frame");
+    let _ = studio.update(Msg::PlannerPointer(Some(iced::Point::new(900.0, 695.0))));
+    assert_eq!(studio.planner_area().map(|[_, y, _, h]| (y, h)), Some((full[1], full[3] - PLANNER_TIP * scale)));
+    // on the ribbon: the tip of a large button hangs a little below it
+    let _ = studio.update(Msg::PlannerPointer(Some(iced::Point::new(60.0, 100.0))));
+    assert_eq!(studio.planner_area().map(|[_, y, _, h]| (y, h)), Some((full[1] + PLANNER_RIBBON_TIP * scale, full[3] - PLANNER_RIBBON_TIP * scale)));
+    // on the title bar its tips end above the workspace, and over the page the app sees no pointer
+    let _ = studio.update(Msg::PlannerPointer(Some(iced::Point::new(60.0, 10.0))));
+    assert_eq!(studio.planner_area(), Some(full));
+    let _ = studio.update(Msg::PlannerPointer(Some(iced::Point::new(900.0, 695.0))));
+    let _ = studio.update(Msg::PlannerPointer(None));
+    assert_eq!(studio.planner_area(), Some(full));
+    // no web view on this computer: no frame, the page says so and still opens the browser
+    let _ = studio.update(Msg::PlannerFrame(Err("no runtime".into())));
+    assert_eq!(studio.planner_area(), None);
+    assert!(matches!(&studio.app.status, Status::Error(e) if e.contains("no runtime")));
+    {
+        let mut ui = iced_test::simulator(studio.view());
+        assert!(ui.find("The system's web view runtime (WebView2 Runtime) is missing or does not start. Open the planning in the browser, or choose Refresh to try again.").is_ok());
+        assert!(ui.find("Open in browser").is_ok());
+    }
+    assert_eq!(url_opener(), if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
+    // Refresh tries again
+    let _ = studio.update(Msg::PlannerReload);
+    assert_eq!(studio.planner_area(), Some(full));
+    // a dialog and File are drawn by the app, which a frame would cover: it hides for them
+    studio.dialog = Some(Dialog::Settings);
+    assert_eq!(studio.planner_area(), None);
+    studio.dialog = None;
+    studio.backstage = true;
+    assert_eq!(studio.planner_area(), None);
+    studio.backstage = false;
+    assert!(studio.planner_area().is_some());
+    // and for every other product
+    let _ = studio.update(Msg::Product(Product::Viewer));
+    assert_eq!(studio.planner_area(), None);
+}
+
+#[test]
+fn docs_is_a_product_with_its_ribbon_its_page_and_the_folders_in_the_left_pane() {
+    let root = project_folder("product");
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Product(Product::Docs));
+    assert_eq!((studio.product(), studio.ribbon_page()), (Product::Docs, RibbonPage::Docs));
+    assert!(studio.app.docs.open && studio.app.docs.shown, "its page shows");
+    // it is on the switch once: a product there is, is no product to come; it stands where it
+    // was announced, after the Modeller (GIS and the Planner came after it)
+    assert!(Product::ALL.iter().all(|p| !SOON.contains(&p.label())), "{SOON:?}");
+    assert_eq!(Product::ALL[Product::Modeller.index() + 1], Product::Docs);
+    assert_eq!(Product::ALL.last(), Some(&Product::Planner));
+    // no project folder yet: the page asks for one
+    assert!(iced_test::simulator(studio.view()).find("Choose project folder…").is_ok());
+    // with one: its folders are the left pane, its files the page
+    studio.app.docs_at(root.clone(), None);
+    let _ = studio.update(Msg::Resized(1600.0));
+    assert_eq!(studio.left_panel(studio.look()).0, "Project folder");
+    {
+        let mut ui = iced_test::simulator(studio.view());
+        assert!(ui.find("drawings").is_ok() && ui.find("notes.docx").is_ok());
+    }
+    // the ribbon's commands follow what is picked: a text opens in its program, not in the suite
+    assert!(studio.command("docs.refresh").enabled);
+    assert!(!studio.command("docs.open-outside").enabled && !studio.command("docs.link").enabled);
+    let _ = studio.update(Msg::App(Message::Docs(crate::app::DocsMessage::Pick("notes.docx".into()))));
+    assert!(studio.command("docs.open-outside").enabled && studio.command("docs.reveal").enabled);
+    assert!(!studio.command("docs.open").enabled);
+    // in another product Docs is closed: it is no tab of theirs, and no command of their ribbon
+    let _ = studio.update(Msg::Product(Product::Viewer));
+    assert!(!studio.app.docs.open && !studio.app.docs.shown);
+    assert!(studio.default_commands().iter().all(|c| c.id != "view.docs"));
+    // back in Docs the folder is still there
+    let _ = studio.update(Msg::Product(Product::Docs));
+    assert!(studio.app.docs.shown && studio.app.docs.folder.as_deref() == Some(root.as_path()));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_document_of_an_element_opens_in_the_docs_product() {
+    let root = project_folder("show");
+    let mut studio = Studio::new(App::default());
+    studio.app.docs.folder = Some(root.clone());
+    assert_eq!(studio.product(), Product::Viewer);
+    let _ = studio.update(Msg::App(Message::Docs(crate::app::DocsMessage::Show("drawings/A-101.pdf".into()))));
+    assert_eq!(studio.product(), Product::Docs);
+    assert!(studio.app.docs.shown);
+    assert_eq!(studio.app.docs.pick.as_deref(), Some("drawings/A-101.pdf"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_switch_at_the_top_right_shows_each_product_with_its_own_ribbon() {
+    let mut studio = Studio::new(App::default());
+    assert_eq!(studio.product(), Product::Viewer);
+    let tabs = |studio: &Studio| -> Vec<String> { accessibility(studio).summary().into_iter().filter(|n| n.starts_with("Tab: ")).collect() };
+    // the switch names the three products; the Viewer's ribbon has one tab, without modelling
+    let shown = tabs(&studio);
+    for product in studio.extensions() {
+        assert!(shown.contains(&format!("Tab: {}", product.label())), "{shown:?}");
+    }
+    assert!(shown.contains(&"Tab: Home".to_string()) && !shown.contains(&"Tab: Model".to_string()), "{shown:?}");
+    let _ = studio.update(Msg::Product(Product::Modeller));
+    assert_eq!((studio.product(), studio.ribbon_page()), (Product::Modeller, RibbonPage::Model));
+    let shown = tabs(&studio);
+    for tab in ["Tab: Model", "Tab: Draw", "Tab: Project", "Tab: View"] {
+        assert!(shown.contains(&tab.to_string()), "{shown:?}");
+    }
+    let _ = studio.update(Msg::RibbonTab(3));
+    assert_eq!(studio.ribbon_page(), RibbonPage::View);
+    // another product opens on its first tab
+    let _ = studio.update(Msg::Product(Product::Validator));
+    assert_eq!(studio.ribbon_page(), RibbonPage::Collaborate);
+    assert_eq!(studio.left_panel(studio.look()).0, "Collaboration");
+    // the commands to come are there but do nothing yet; the switch marks the product shown
+    let commands = studio.default_commands();
+    for planned in PLANNED {
+        assert!(commands.iter().any(|c| c.id == planned.id && c.enabled), "{}", planned.id);
+    }
+    assert!(commands.iter().any(|c| c.id == Product::Validator.command() && c.kind == openaec_ui::design::command::CommandKind::Mode(true)));
+}
+
+#[test]
+fn leaving_the_modeller_ends_its_tool_in_every_project() {
+    use crate::app::modeller::ModelTool;
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Product(Product::Modeller));
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    let _ = studio.update(Msg::App(Message::ModelTool(Some((ModelTool::Wall, "Wall")))));
+    // a second project with a tool on, then back to the first
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    let _ = studio.update(Msg::App(Message::ModelTool(Some((ModelTool::Beam, "Beam")))));
+    assert_eq!(studio.tabs.len(), 2);
+    let _ = studio.update(Msg::SelectProject(0));
+    assert!(studio.app.modeller.tool.is_some());
+    let _ = studio.update(Msg::Product(Product::Viewer));
+    assert!(studio.app.modeller.tool.is_none());
+    assert!(studio.parked.iter().all(|(_, a)| a.modeller.tool.is_none()));
+    // the project and its model stay
+    assert!(studio.app.model.is_some());
+}
+
+#[test]
+fn the_product_chosen_last_shows_at_the_next_start() {
+    let dir = std::env::temp_dir().join(format!("o3v-products-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut studio = Studio::new(App::default()).with_settings_in(dir.clone());
+    studio.set_product(Product::Validator);
+    let again = Studio::new(App::default()).with_settings_in(dir.clone());
+    assert_eq!(again.product(), Product::Validator);
+    let _ = std::fs::remove_dir_all(&dir);
+    // older preferences have no product: the Viewer
+    let prefs: Prefs = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+    assert_eq!(prefs.product, Product::Viewer);
+}
+
+#[test]
+fn ifcx_is_a_product_of_its_own_and_shows_the_project_as_ifcx() {
+    // not a tab of the Modeller's ribbon: on the switch, for every project
+    assert!(Product::ALL.iter().all(|p| (*p == Product::Ifcx) == p.pages().contains(&RibbonPage::Ifcx)));
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    let _ = studio.update(Msg::Product(Product::Ifcx));
+    assert_eq!((studio.product(), studio.ribbon_page()), (Product::Ifcx, RibbonPage::Ifcx));
+    assert!(studio.app.ifc.full && studio.app.ifc.shown && studio.app.ifc.structure.is_some(), "the project's IFCX fills the workspace");
+    // another product gives the views back
+    let _ = studio.update(Msg::Product(Product::Viewer));
+    assert!(!studio.app.ifc.full && !studio.app.ifc.shown);
+    // without a model there is nothing to show yet, and no error either
+    let mut empty = Studio::new(App::default());
+    let _ = empty.update(Msg::Product(Product::Ifcx));
+    assert!(!empty.app.ifc.full && !matches!(empty.app.status, Status::Error(_)));
+}
+
+#[test]
+fn a_build_of_one_product_shows_it_without_the_switch() {
+    let mut studio = Studio::new(App::default());
+    studio.products = vec![Product::Modeller];
+    // what the preferences say does not count when the build lacks it
+    assert_eq!(studio.product(), Product::Modeller);
+    studio.set_product(Product::Viewer);
+    assert_eq!(studio.product(), Product::Modeller);
+    let names = accessibility(&studio).summary();
+    assert!(!names.iter().any(|n| n == "Tab: Validator" || n == "Tab: PointCloud"), "{names:?}");
+    assert!(names.contains(&"Tab: Model".to_string()), "{names:?}");
+    // a product binary: its own name in the title and About
+    let alone = Studio::new(App::default()).with_edition(Edition::Only(Product::Validator));
+    assert_eq!((alone.products.clone(), alone.product(), alone.title()), (vec![Product::Validator], Product::Validator, format!("Open BIM Validator {VERSION}")));
+    assert_eq!(Studio::new(App::default()).title(), format!("Open BIM Suite {VERSION}"));
+}
+
+#[test]
+fn keys_go_through_the_command_list() {
+    use iced::keyboard::{Key, Modifiers};
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Key(KeyPress { key: Key::Character("g".into()), modifiers: Modifiers::empty() }));
+    assert!(!studio.app.grid || App::default().grid != studio.app.grid);
+    let left = studio.prefs.left;
+    let _ = studio.update(Msg::Key(KeyPress { key: Key::Character("1".into()), modifiers: Modifiers::CTRL }));
+    assert_eq!(studio.prefs.left, !left);
+}
+
+#[test]
+fn tab_on_a_modelled_element_opens_edit_mode_and_its_keys_are_its_own() {
+    use iced::keyboard::{Key, Modifiers};
+    use openaec_ui::keyboard::Navigation;
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.app.select_modelled(bim_core::ElementId(2));
+    let before = studio.app.modeller.model.clone();
+    let _ = studio.update(Msg::Navigate(Navigation::Next));
+    let _ = studio.update(Msg::App(Message::DeletePicked));
+    let _ = studio.update(Msg::App(Message::Undo));
+    assert!(studio.app.modeller.edit.is_none() && studio.app.handles_shown().is_none());
+    assert_eq!(studio.app.modeller.model, before);
+    studio.set_product(Product::Modeller);
+    let _ = studio.update(Msg::App(Message::ContextMenu(crate::app::MenuItem::ClearSelection)));
+    // nothing selected: Tab moves the focus, edit mode stays shut
+    let _ = studio.update(Msg::Navigate(Navigation::Next));
+    assert!(studio.app.modeller.edit.is_none());
+    studio.app.select_modelled(bim_core::ElementId(2));
+    let _ = studio.update(Msg::Navigate(Navigation::Next));
+    assert!(studio.app.modeller.edit.is_some(), "Tab opens edit mode");
+    // G is edit mode's, not the grid's
+    let grid = studio.app.grid;
+    let _ = studio.update(Msg::Key(KeyPress { key: Key::Character("a".into()), modifiers: Modifiers::empty() }));
+    let _ = studio.update(Msg::Key(KeyPress { key: Key::Character("g".into()), modifiers: Modifiers::empty() }));
+    assert_eq!(studio.app.grid, grid);
+    assert!(studio.app.modeller.edit.as_ref().is_some_and(|e| e.grab.is_some()), "G grabbed the points A picked");
+    let _ = studio.update(Msg::Key(KeyPress { key: Key::Named(iced::keyboard::key::Named::Escape), modifiers: Modifiers::empty() }));
+    let _ = studio.update(Msg::Navigate(Navigation::Next));
+    assert!(studio.app.modeller.edit.is_none(), "Tab leaves");
+}
+
+#[test]
+fn w_a_s_d_walk_in_the_validator_and_in_the_modeller_while_looking_around() {
+    use crate::viewport::Navigate;
+    use iced::keyboard::{Key, Modifiers};
+    let press = |c: &str| Msg::Key(KeyPress { key: Key::Character(c.into()), modifiers: Modifiers::empty() });
+    let mut app = App::default();
+    app.set_model(std::sync::Arc::new(crate::model::Model::new(PathBuf::from("box.obj"), "OBJ", Vec::new())));
+    let mut studio = Studio::new(app);
+    for product in [Product::Viewer, Product::Validator] {
+        studio.set_product(product);
+        let mode = studio.app.mode;
+        let _ = studio.update(press("w"));
+        assert!(studio.app.is_walking(), "{product:?}: W walks");
+        assert_eq!(studio.app.mode, mode, "{product:?}: W is no longer the wireframe");
+        let _ = studio.update(Msg::App(Message::WalkStop));
+    }
+    // the render modes moved to 4, 5 and 6, beside the views on 0 to 3
+    let _ = studio.update(press("5"));
+    assert_eq!(studio.app.mode, RenderMode::Wireframe);
+    // in the Modeller a letter is a tool, unless the right button looks around
+    studio.set_product(Product::Modeller);
+    let _ = studio.update(press("d"));
+    assert!(!studio.app.is_walking());
+    let _ = studio.update(Msg::App(Message::Navigate(Navigate::Hold { x: 100.0, y: 100.0 })));
+    let _ = studio.update(press("d"));
+    assert!(studio.app.is_walking(), "D walks while looking around");
+}
+
+#[test]
+fn a_splitter_drag_follows_the_cursor_within_bounds() {
+    let mut studio = Studio::new(App::default());
+    let start = studio.prefs.left_width;
+    let _ = studio.update(Msg::SplitterPress(Side::Left));
+    let _ = studio.update(Msg::SplitterMove(Point::new(300.0, 10.0)));
+    let _ = studio.update(Msg::SplitterMove(Point::new(340.0, 10.0)));
+    assert_eq!(studio.prefs.left_width, start + 40.0);
+    let _ = studio.update(Msg::SplitterMove(Point::new(5000.0, 10.0)));
+    assert_eq!(studio.prefs.left_width, PANEL_MAX);
+    let _ = studio.update(Msg::SplitterRelease);
+    assert!(studio.drag.is_none());
+}
+
+#[test]
+fn the_compact_layout_follows_the_width_in_layout_units() {
+    let mut studio = Studio::new(App::default());
+    // a 1500 px window at interface size 1.5: iced reports 1000 layout units
+    let _ = studio.update(Msg::Scale(1.5));
+    let _ = studio.update(Msg::Resized(1000.0));
+    assert!(!studio.compact());
+    // twice the interface size on the same window: 750 units, still room for the panels
+    let _ = studio.update(Msg::Scale(2.0));
+    assert_eq!(studio.width, 750.0);
+    assert!(!studio.compact());
+    // a 412 px phone at size 1: compact; at 0.75 the same phone is 549 units wide
+    let _ = studio.update(Msg::Scale(1.0));
+    let _ = studio.update(Msg::Resized(412.0));
+    assert!(studio.compact());
+    let _ = studio.update(Msg::Scale(0.75));
+    assert!((studio.width - 412.0 / 0.75).abs() < 0.01 && studio.compact());
+}
+
+#[test]
+fn old_preferences_still_load() {
+    let old = r#"{"theme":"Forge","language":"Dutch","scale":1.25,"explorer_visible":false}"#;
+    let prefs: Prefs = serde_json::from_str(old).unwrap();
+    assert_eq!((prefs.theme(), prefs.language, prefs.scale()), (ThemeId::Light, Language::Dutch, 1.25));
+}
