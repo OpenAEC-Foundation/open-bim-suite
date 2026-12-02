@@ -18,7 +18,7 @@ pub fn load_task(sources: Vec<loaders::Source>, progress: Arc<loaders::Progress>
 
 /// Builds the edges of `layers` for snapping on a worker thread.
 #[cfg(not(target_arch = "wasm32"))]
-pub(in crate::app) fn edges_task(model: Arc<Model>, layers: Vec<usize>) -> Task<Message> {
+pub fn edges_task(model: Arc<Model>, layers: Vec<usize>) -> Task<Message> {
     Task::perform(
         async move {
             let (tx, rx) = iced::futures::channel::oneshot::channel();
@@ -35,7 +35,7 @@ pub(in crate::app) fn edges_task(model: Arc<Model>, layers: Vec<usize>) -> Task<
 /// Builds the edges of `layers` in the browser (no threads there): after the next frame, so the
 /// tool shows as chosen first.
 #[cfg(target_arch = "wasm32")]
-pub(in crate::app) fn edges_task(model: Arc<Model>, layers: Vec<usize>) -> Task<Message> {
+pub fn edges_task(model: Arc<Model>, layers: Vec<usize>) -> Task<Message> {
     Task::perform(
         async move {
             crate::ui::host_io::next_frame().await;
@@ -60,7 +60,7 @@ pub fn load_task(sources: Vec<loaders::Source>, progress: Arc<loaders::Progress>
 
 /// Asks for a model file: the native dialog on the desktop, the browser's file picker on the web
 /// (which hands over the bytes, not a path).
-pub(in crate::app) fn pick_model_task(add: bool) -> Task<Message> {
+pub fn pick_model_task(add: bool) -> Task<Message> {
     let mut exts = loaders::supported_extensions();
     exts.sort_unstable();
     Task::perform(
@@ -97,7 +97,7 @@ pub(in crate::app) fn pick_model_task(add: bool) -> Task<Message> {
 }
 
 /// "Open folder": a model kept as a folder, such as a Tekla model folder (desktop only).
-pub(in crate::app) fn pick_folder_task() -> Task<Message> {
+pub fn pick_folder_task() -> Task<Message> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         Task::perform(
@@ -124,7 +124,7 @@ fn save_name(model: &Model) -> String {
 
 /// Asks where to write the film of how the model is built: a video, or its USD stage alone.
 #[cfg(not(target_arch = "wasm32"))]
-pub(in crate::app) fn build_film_dialog_task(model: &Model) -> Task<Message> {
+pub fn build_film_dialog_task(model: &Model) -> Task<Message> {
     let name = model.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "model".into());
     let mut dialog = rfd::AsyncFileDialog::new().set_title("Build film").set_file_name(format!("{name}.mp4")).add_filter("Video (MP4)", &["mp4"]).add_filter("USD", &["usda"]);
     if let Some(dir) = crate::ui::host_io::dialog_folder(model.path.parent().map(PathBuf::from), crate::ui::host_io::work_folder()) {
@@ -135,7 +135,7 @@ pub(in crate::app) fn build_film_dialog_task(model: &Model) -> Task<Message> {
 
 /// Asks where to write the still.
 #[cfg(not(target_arch = "wasm32"))]
-pub(in crate::app) fn render_dialog_task(model: &Model) -> Task<Message> {
+pub fn render_dialog_task(model: &Model) -> Task<Message> {
     let name = model.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "model".into());
     let mut dialog = rfd::AsyncFileDialog::new().set_title("Render").set_file_name(format!("{name}.png")).add_filter("PNG", &["png"]);
     if let Some(dir) = crate::ui::host_io::dialog_folder(model.path.parent().map(PathBuf::from), crate::ui::host_io::work_folder()) {
@@ -145,13 +145,13 @@ pub(in crate::app) fn render_dialog_task(model: &Model) -> Task<Message> {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(in crate::app) fn render_dialog_task(_model: &Model) -> Task<Message> {
+pub fn render_dialog_task(_model: &Model) -> Task<Message> {
     Task::done(Message::BuildFilmDone(Err("Rendering needs the desktop app".into())))
 }
 
 /// Renders the still on a worker thread.
 #[cfg(not(target_arch = "wasm32"))]
-pub(in crate::app) fn render_task(model: Arc<Model>, path: PathBuf, shot: crate::build_film::Shot) -> Task<Message> {
+pub fn render_task(model: Arc<Model>, path: PathBuf, shot: crate::build_film::Shot) -> Task<Message> {
     Task::perform(
         async move {
             let (tx, rx) = iced::futures::channel::oneshot::channel();
@@ -165,19 +165,19 @@ pub(in crate::app) fn render_task(model: Arc<Model>, path: PathBuf, shot: crate:
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(in crate::app) fn render_task(_model: Arc<Model>, _path: PathBuf, _shot: crate::build_film::Shot) -> Task<Message> {
+pub fn render_task(_model: Arc<Model>, _path: PathBuf, _shot: crate::build_film::Shot) -> Task<Message> {
     Task::none()
 }
 
 /// A browser cannot start the program that renders the film.
 #[cfg(target_arch = "wasm32")]
-pub(in crate::app) fn build_film_dialog_task(_model: &Model) -> Task<Message> {
+pub fn build_film_dialog_task(_model: &Model) -> Task<Message> {
     Task::done(Message::BuildFilmDone(Err("The build film needs the desktop app".into())))
 }
 
 /// Writes the film on a worker thread: rendering takes minutes.
 #[cfg(not(target_arch = "wasm32"))]
-pub(in crate::app) fn build_film_task(model: Arc<Model>, path: PathBuf) -> Task<Message> {
+pub fn build_film_task(model: Arc<Model>, path: PathBuf) -> Task<Message> {
     Task::perform(
         async move {
             let (tx, rx) = iced::futures::channel::oneshot::channel();
@@ -191,13 +191,13 @@ pub(in crate::app) fn build_film_task(model: Arc<Model>, path: PathBuf) -> Task<
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(in crate::app) fn build_film_task(_model: Arc<Model>, _path: PathBuf) -> Task<Message> {
+pub fn build_film_task(_model: Arc<Model>, _path: PathBuf) -> Task<Message> {
     Task::none()
 }
 
 /// Asks where to save the model, one filter per writer.
 #[cfg(not(target_arch = "wasm32"))]
-pub(in crate::app) fn save_dialog_task(model: &Model) -> Task<Message> {
+pub fn save_dialog_task(model: &Model) -> Task<Message> {
     // several models open: this writes them as one model; the project file keeps them apart
     let title = if model.format == "Multiple models" { "Save all models as one merged model (Save project keeps them apart)" } else { "Save as" };
     let mut dialog = rfd::AsyncFileDialog::new().set_title(title).set_file_name(save_name(model));
@@ -212,7 +212,7 @@ pub(in crate::app) fn save_dialog_task(model: &Model) -> Task<Message> {
 
 /// The browser has no save dialog: the file goes to the downloads.
 #[cfg(target_arch = "wasm32")]
-pub(in crate::app) fn save_dialog_task(model: &Model) -> Task<Message> {
+pub fn save_dialog_task(model: &Model) -> Task<Message> {
     Task::done(Message::SavePicked(Some(PathBuf::from(save_name(model)))))
 }
 
@@ -224,7 +224,7 @@ fn ifc_name(model: &Model) -> String {
 
 /// Asks where to save the model as a `.ifc` in `schema` (the dialog shows that schema's name).
 #[cfg(not(target_arch = "wasm32"))]
-pub(in crate::app) fn ifc_dialog_task(model: &Model, schema: export::IfcSchema) -> Task<Message> {
+pub fn ifc_dialog_task(model: &Model, schema: export::IfcSchema) -> Task<Message> {
     let mut dialog = rfd::AsyncFileDialog::new().set_title(format!("Export {}", schema.label())).set_file_name(ifc_name(model));
     if let Some(dir) = crate::ui::host_io::dialog_folder(model.path.parent().map(PathBuf::from), crate::ui::host_io::work_folder()) {
         dialog = dialog.set_directory(dir);
@@ -235,7 +235,7 @@ pub(in crate::app) fn ifc_dialog_task(model: &Model, schema: export::IfcSchema) 
 
 /// The browser: the `.ifc` goes to the downloads.
 #[cfg(target_arch = "wasm32")]
-pub(in crate::app) fn ifc_dialog_task(model: &Model, _schema: export::IfcSchema) -> Task<Message> {
+pub fn ifc_dialog_task(model: &Model, _schema: export::IfcSchema) -> Task<Message> {
     Task::done(Message::SavePicked(Some(PathBuf::from(ifc_name(model)))))
 }
 

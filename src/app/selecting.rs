@@ -3,7 +3,7 @@ use super::*;
 impl App {
     /// The right pane follows what is picked: a selection shows its properties, and a model picked
     /// in the explorer gives way to it.
-    pub(in crate::app) fn follow_selection(&mut self) {
+    pub fn follow_selection(&mut self) {
         let selected = self.selected.is_some() || !self.structural.selected.is_empty() || self.picked_grid.is_some();
         if selected && !self.had_selection {
             self.picked_model = None;
@@ -12,18 +12,18 @@ impl App {
         self.had_selection = selected;
     }
 
-    pub(in crate::app) fn hover_scene(&self) -> HoverScene {
+    pub fn hover_scene(&self) -> HoverScene {
         (self.active_section(), self.plane, self.visible.clone(), self.hidden.clone())
     }
 
-    pub(in crate::app) fn hover_scene_holds(&self) -> bool {
+    pub fn hover_scene_holds(&self) -> bool {
         self.hover_scene.as_ref().is_some_and(|(section, plane, visible, hidden)| {
             *section == self.active_section() && *plane == self.plane && *visible == self.visible && Arc::ptr_eq(hidden, &self.hidden)
         })
     }
 
     /// The section or the shown layers changed under the hover: look again where the cursor rests.
-    pub(in crate::app) fn refresh_hover(&mut self) {
+    pub fn refresh_hover(&mut self) {
         if self.measure.hover.is_none() || self.hover_scene_holds() {
             return;
         }
@@ -40,7 +40,7 @@ impl App {
     /// hands the click to the measure tool, with what is highlighted under the cursor.
     /// A right click (or a long press) at (x, y): what lies there is selected, unless it already
     /// is; empty space keeps the selection. The menu opens there.
-    pub(in crate::app) fn context_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
+    pub fn context_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
         let Some(model) = self.model.clone() else { return };
         if self.plane_picking {
             return;
@@ -67,7 +67,7 @@ impl App {
     }
 
     /// Something is selected: elements or layers, or structural objects picked by a click.
-    pub(crate) fn has_selection(&self) -> bool {
+    pub fn has_selection(&self) -> bool {
         !self.sel.is_empty() || !self.structural.selected.is_empty()
     }
 
@@ -81,7 +81,7 @@ impl App {
     /// nothing.
     /// A click on `hit` (None: empty space). Without `add` it selects only `hit`, so empty space
     /// clears; with `add` (Ctrl) it adds or removes `hit` and keeps the selection on empty space.
-    pub(crate) fn click(&mut self, hit: Option<Pickable>, add: bool) {
+    pub fn click(&mut self, hit: Option<Pickable>, add: bool) {
         // structural objects are selected apart (`app::structural`); a plain click replaces them too
         if !add {
             self.set_structural_selection(Vec::new());
@@ -97,7 +97,7 @@ impl App {
 
     /// After `sel` changed: the shown element (the first picked), the index ranges and the flags
     /// of the units.
-    pub(crate) fn selection_changed(&mut self) {
+    pub fn selection_changed(&mut self) {
         // a grid is picked alone
         self.picked_grid = None;
         // the Modeller's explorer shows what is selected
@@ -112,7 +112,7 @@ impl App {
     }
 
     /// The stable key of a unit of the shown model.
-    pub(crate) fn unit_key(&self, owner: UnitOwner) -> UnitKey {
+    pub fn unit_key(&self, owner: UnitOwner) -> UnitKey {
         match owner {
             UnitOwner::Element(id) => UnitKey::Element(self.model.as_ref().map_or(crate::model::ElementKey { model: 0, source: id }, |m| m.element_key(id))),
             UnitOwner::LayerRest(l) => {
@@ -124,7 +124,7 @@ impl App {
 
     /// The unit of the shown model with `key`, if it is there.
     #[cfg(test)]
-    pub(crate) fn unit_of_key(&self, key: UnitKey) -> Option<usize> {
+    pub fn unit_of_key(&self, key: UnitKey) -> Option<usize> {
         let index = self.explode_index.as_ref()?;
         match key {
             UnitKey::Element(k) => index.element_unit(self.model.as_ref()?.element_with_key(k)?),
@@ -136,7 +136,7 @@ impl App {
     }
 
     /// The state the renderer gets per unit: the explode offsets and the selected flags.
-    pub(in crate::app) fn update_units(&mut self) {
+    pub fn update_units(&mut self) {
         let Some(index) = self.explode_index.clone() else {
             self.units = Arc::default();
             self.unit_looks = Arc::default();
@@ -239,7 +239,7 @@ impl App {
 
     /// Select layer: adds every element (and every layer without elements) of the layers the
     /// selection touches.
-    pub(in crate::app) fn select_layer_of_selection(&mut self) {
+    pub fn select_layer_of_selection(&mut self) {
         let Some(model) = self.model.clone().filter(|_| !self.sel.is_empty()) else { return };
         let layers: std::collections::BTreeSet<usize> = self.selection.iter().map(|r| r.0).collect();
         let items: Vec<Pickable> = layers
@@ -260,7 +260,7 @@ impl App {
     /// Selects what the box `rect` (viewport pixels of a viewport of width × height) holds:
     /// elements, and layers without elements; nothing hidden or switched off. With `add` beside
     /// the selection, else in its place.
-    pub(in crate::app) fn select_box(&mut self, rect: (Vec2, Vec2), width: f32, height: f32, add: bool) {
+    pub fn select_box(&mut self, rect: (Vec2, Vec2), width: f32, height: f32, add: bool) {
         let (Some(model), Some(index)) = (self.model.clone(), self.explode_index.clone()) else { return };
         // the elements on layers that are switched on; with every layer on, all of them
         let all_on = self.visible.iter().all(|&v| v);
@@ -335,7 +335,7 @@ impl App {
     }
 
     /// What is shown now, for undo.
-    pub(in crate::app) fn view_state(&self) -> ViewState {
+    pub fn view_state(&self) -> ViewState {
         ViewState {
             hidden: self.hidden.clone(),
             layers: self.visible.clone(),
@@ -368,7 +368,7 @@ impl App {
     }
 
     /// Hide: the selection joins the hidden elements and empties.
-    pub(in crate::app) fn hide_selection(&mut self) {
+    pub fn hide_selection(&mut self) {
         if !self.has_selection() {
             return;
         }
@@ -381,7 +381,7 @@ impl App {
     }
 
     /// Isolate: every unit of the shown models is hidden but the selected ones.
-    pub(in crate::app) fn isolate_selection(&mut self) {
+    pub fn isolate_selection(&mut self) {
         let Some(index) = self.explode_index.clone().filter(|_| self.has_selection()) else { return };
         let keep: UnitKeySet = self.selection_keys().collect();
         let hidden = (1..index.len()).filter_map(|u| index.owner(u)).map(|o| self.unit_key(o)).filter(|k| !keep.contains(k)).collect();
@@ -390,7 +390,7 @@ impl App {
     }
 
     /// Show all: nothing stays hidden by Hide or Isolate; layer and model switches stay as they are.
-    pub(in crate::app) fn show_all_elements(&mut self) {
+    pub fn show_all_elements(&mut self) {
         if !self.hidden.is_empty() {
             self.hidden = Arc::default();
             self.update_units();
@@ -398,30 +398,30 @@ impl App {
     }
 
     /// Whether vertex `v` of layer `l` belongs to a hidden unit, as drawn now.
-    pub(crate) fn hidden_test(&self) -> impl Fn(usize, u32) -> bool + '_ {
+    pub fn hidden_test(&self) -> impl Fn(usize, u32) -> bool + '_ {
         let index = self.explode_index.as_deref();
         move |l, v| index.is_some_and(|ix| self.units.get(ix.unit(l, v)).is_some_and(|s| s[3] as u8 & UNIT_HIDDEN != 0))
     }
 
     /// The camera's view of a viewport of width × height.
-    pub(in crate::app) fn screen(&self, width: f32, height: f32) -> Screen {
+    pub fn screen(&self, width: f32, height: f32) -> Screen {
         Screen { view_proj: self.camera.view_proj(width / height), size: (width, height) }
     }
 
     /// Whether a world point is shown: not cut away by the section box or plane.
-    pub(in crate::app) fn shown(&self) -> impl Fn(Vec3) -> bool {
+    pub fn shown(&self) -> impl Fn(Vec3) -> bool {
         let (section, plane) = (self.active_section(), self.plane);
         move |w: Vec3| section.is_none_or(|s| s.contains(w)) && plane.is_none_or(|pl| !pl.cuts(w))
     }
 
     /// The ray through viewport point (x, y) (model space) and the nearest visible triangle it
     /// hits: (layer, triangle, how far the exploded view moved it (model space)).
-    pub(in crate::app) fn cast(&mut self, model: &Model, x: f32, y: f32, width: f32, height: f32) -> (Vec3, Vec3, Option<(usize, usize, Vec3)>) {
+    pub fn cast(&mut self, model: &Model, x: f32, y: f32, width: f32, height: f32) -> (Vec3, Vec3, Option<(usize, usize, Vec3)>) {
         let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
         self.cast_from_view(model, self.camera.view_proj(width / height), nx, ny)
     }
 
-    pub(in crate::app) fn cast_from_view(&mut self, model: &Model, view_proj: glam::Mat4, nx: f32, ny: f32) -> (Vec3, Vec3, Option<(usize, usize, Vec3)>) {
+    pub fn cast_from_view(&mut self, model: &Model, view_proj: glam::Mat4, nx: f32, ny: f32) -> (Vec3, Vec3, Option<(usize, usize, Vec3)>) {
         let mm = self.model_matrix();
         let inv = (view_proj * mm).inverse();
         let origin = inv.project_point3(Vec3::new(nx, ny, 0.0));
@@ -458,7 +458,7 @@ impl App {
 
     /// Looks up what the cursor rests on for the measure tool. The next lookup waits twice as long
     /// as the last one took, so a large model keeps responding (the frame ticks come back for it).
-    pub(in crate::app) fn update_hover(&mut self) {
+    pub fn update_hover(&mut self) {
         let Some((x, y, width, height)) = self.hover_request else { return };
         let Some(model) = self.model.clone().filter(|_| self.measure.tool.is_some() && !self.plane_picking) else {
             self.hover_request = None;

@@ -15,12 +15,12 @@ pub type UnderlayRead = Result<(Vec<Segment2>, usize), String>;
 
 impl App {
     /// Asks for a drawing to lay on `level`, and reads it on a worker thread.
-    pub(in crate::app) fn add_underlay(&mut self, level: Arc<str>) -> Task<Message> {
+    pub fn add_underlay(&mut self, level: Arc<str>) -> Task<Message> {
         pick_and_read(level, self.model.as_ref().and_then(|m| m.path.parent().map(std::path::PathBuf::from)))
     }
 
     /// Lays the drawing read (`name`) on `level`, or says why it could not be read.
-    pub(in crate::app) fn underlay_read(&mut self, level: &str, name: &str, read: UnderlayRead) {
+    pub fn underlay_read(&mut self, level: &str, name: &str, read: UnderlayRead) {
         let (segments, left_out) = match read {
             Ok(read) => read,
             Err(e) => {
@@ -69,7 +69,7 @@ impl App {
     }
 
     /// Lays PDF underlay `i` at the next scale, and places it again.
-    pub(in crate::app) fn next_underlay_scale(&mut self, i: usize) {
+    pub fn next_underlay_scale(&mut self, i: usize) {
         let Some(u) = self.underlays.get(i) else { return };
         let scales = crate::underlay::PDF_SCALES;
         let k = scales.iter().position(|s| *s == u.scale).map_or(0, |k| (k + 1) % scales.len());
@@ -81,7 +81,7 @@ impl App {
     }
 
     /// Switches underlay `i` on or off.
-    pub(in crate::app) fn toggle_underlay(&mut self, i: usize) {
+    pub fn toggle_underlay(&mut self, i: usize) {
         if let Some(u) = self.underlays.get_mut(i) {
             u.shown = !u.shown;
             self.refresh_underlays();
@@ -89,7 +89,7 @@ impl App {
     }
 
     /// Takes underlay `i` away.
-    pub(in crate::app) fn remove_underlay(&mut self, i: usize) {
+    pub fn remove_underlay(&mut self, i: usize) {
         if i < self.underlays.len() {
             self.underlays.remove(i);
             self.refresh_underlays();
@@ -98,7 +98,7 @@ impl App {
 
     /// The underlays on `level` under it in the Levels tab: a switch with the file's name, and a
     /// cross; `None` when it has none.
-    pub(in crate::app) fn underlay_rows(&self, level: &str, p: Palette, _l: Language) -> Option<Element<'_, Message>> {
+    pub fn underlay_rows(&self, level: &str, p: Palette, _l: Language) -> Option<Element<'_, Message>> {
         let mut rows = Column::new().spacing(1);
         let mut any = false;
         for (i, u) in self.underlays.iter().enumerate().filter(|(_, u)| u.level == level) {

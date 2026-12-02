@@ -44,7 +44,7 @@ pub enum SheetPick {
 
 /// The booklet: every sheet of the document in one tab, one under the other.
 #[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct Booklet {
+pub struct Booklet {
     /// Its tab is open.
     pub open: bool,
     /// Its tab shows.
@@ -54,7 +54,7 @@ pub(crate) struct Booklet {
 impl App {
     /// Shows the booklet in its tab, opening the tab the first time; the views on its sheets are
     /// cut first where they are not yet.
-    pub(in crate::app) fn show_booklet(&mut self) {
+    pub fn show_booklet(&mut self) {
         let paths: Vec<String> = self.document.sheets().iter().map(|s| s.path.clone()).collect();
         for path in &paths {
             self.cut_placed_plans(path);
@@ -87,13 +87,13 @@ impl App {
     }
 
     /// Makes a sheet and shows it in its tab.
-    pub(in crate::app) fn new_sheet(&mut self, name: &str) {
+    pub fn new_sheet(&mut self, name: &str) {
         let path = self.document.add_sheet(name);
         self.open_doc_sheet(&path);
     }
 
     /// Shows a sheet of the document in its tab, opening the tab the first time.
-    pub(in crate::app) fn open_doc_sheet(&mut self, path: &str) {
+    pub fn open_doc_sheet(&mut self, path: &str) {
         if self.document.sheet(path).is_none() {
             return;
         }
@@ -122,7 +122,7 @@ impl App {
 
     /// Picks a placed view or a dimension on the sheet shown; a view's cut height can then be
     /// typed.
-    pub(in crate::app) fn pick_on_sheet(&mut self, pick: Option<SheetPick>) {
+    pub fn pick_on_sheet(&mut self, pick: Option<SheetPick>) {
         self.reference_target = None;
         self.sheet_pick = pick;
         if pick == Some(SheetPick::Paper) {
@@ -143,7 +143,7 @@ impl App {
     }
 
     /// Removes what is picked: a view from the sheet, or a dimension from its floor plan.
-    pub(in crate::app) fn remove_picked(&mut self) {
+    pub fn remove_picked(&mut self) {
         let Some(sheet) = self.active_doc_sheet.clone() else { return };
         match self.sheet_pick {
             Some(SheetPick::View(i)) => {
@@ -166,7 +166,7 @@ impl App {
 
     /// Uses the typed cut height for its floor plan: its drawing is cut again, and its tab's
     /// section box follows.
-    pub(in crate::app) fn apply_cut(&mut self) {
+    pub fn apply_cut(&mut self) {
         let Some((plan, text)) = self.cut_edit.clone() else { return };
         let Some(cut) = parse_elevation(&text) else { return };
         if !self.document.set_cut(&plan, cut) {
@@ -181,7 +181,7 @@ impl App {
     }
 
     /// Closes a sheet's tab; when it showed, the sheet before it (or the view under it) shows.
-    pub(in crate::app) fn close_doc_sheet(&mut self, path: &str) {
+    pub fn close_doc_sheet(&mut self, path: &str) {
         let Some(k) = self.open_doc_sheets.iter().position(|s| s == path) else { return };
         self.open_doc_sheets.remove(k);
         if self.active_doc_sheet.as_deref() == Some(path) {
@@ -190,13 +190,13 @@ impl App {
     }
 
     /// Places a floor plan on a sheet, in its middle.
-    pub(in crate::app) fn place_on_sheet(&mut self, sheet: &str, plan: &str) {
+    pub fn place_on_sheet(&mut self, sheet: &str, plan: &str) {
         if let Some(paper) = self.document.sheet(sheet).map(|s| s.paper) {
             self.place_view_at(sheet, plan, paper.map(|side| side / 2.0));
         }
     }
 
-    pub(in crate::app) fn place_pile_legend(&mut self, sheet: &str, name: &str) {
+    pub fn place_pile_legend(&mut self, sheet: &str, name: &str) {
         if self.document.sheet(sheet).is_none() { return; }
         // The legend covers the whole project, so its placed views can share one definition.
         let existing = self.document.plans().iter()
@@ -214,7 +214,7 @@ impl App {
     }
 
     /// Centre for placing a legend with 15 mm between its actual crop and the upper and right sheet edges.
-    pub(in crate::app) fn pile_legend_centre(&self, sheet: &str, legend: &str) -> Option<[f64; 2]> {
+    pub fn pile_legend_centre(&self, sheet: &str, legend: &str) -> Option<[f64; 2]> {
         let paper = self.document.sheet(sheet)?.paper;
         let plan = self.document.plan(legend)?;
         let (lo, hi) = plan.crop?;
@@ -239,7 +239,7 @@ impl App {
     }
 
     /// Rescaling keeps the visible centre fixed, including crops far from their model origin.
-    pub(in crate::app) fn scale_placed_view(&mut self, sheet: &str, index: usize, scale: f64) {
+    pub fn scale_placed_view(&mut self, sheet: &str, index: usize, scale: f64) {
         let Some(view) = self.document.sheet(sheet).and_then(|s| s.views.get(index)) else { return };
         let delta = self.crop_offset(&view.plan);
         let at = view.at;
@@ -252,7 +252,7 @@ impl App {
 
     /// Takes a view from the Views list: while a sheet shows, it is cut now, so the sheet can
     /// show its frame under the pointer.
-    pub(in crate::app) fn grab_view(&mut self, view: Arc<str>) {
+    pub fn grab_view(&mut self, view: Arc<str>) {
         if self.active_doc_sheet.is_some() {
             self.cut_view(&view);
         }
@@ -260,7 +260,7 @@ impl App {
     }
 
     /// Places a view let go over the sheet shown with its middle at `at` (paper), and picks it.
-    pub(in crate::app) fn drop_on_sheet(&mut self, view: &str, at: [f64; 2]) {
+    pub fn drop_on_sheet(&mut self, view: &str, at: [f64; 2]) {
         self.dragging_view = None;
         let Some(sheet) = self.active_doc_sheet.clone() else { return };
         let Some(i) = self.place_view_at(&sheet, view, at) else { return };
@@ -269,7 +269,7 @@ impl App {
 
     /// Cuts the views on a sheet that are not cut yet: a floor plan at its cut height, through
     /// its own layers.
-    pub(in crate::app) fn cut_placed_plans(&mut self, sheet: &str) {
+    pub fn cut_placed_plans(&mut self, sheet: &str) {
         let Some(sheet) = self.document.sheet(sheet) else { return };
         let plans: Vec<String> = sheet.views.iter().map(|v| v.plan.clone()).collect();
         for plan in plans {
@@ -279,7 +279,7 @@ impl App {
 
     /// Cuts a view when it is not cut yet: a floor plan at its cut height, a section or
     /// elevation along its line, through its own layers.
-    pub(in crate::app) fn cut_view(&mut self, path: &str) {
+    pub fn cut_view(&mut self, path: &str) {
         if self.cuts.contains_key(path) {
             return;
         }
@@ -416,7 +416,7 @@ impl App {
 
     /// Lays the views of a sheet out: one scale for all, the largest drawing at which they fit,
     /// in rows, centred on the paper.
-    pub(in crate::app) fn arrange_sheet(&mut self, path: &str) {
+    pub fn arrange_sheet(&mut self, path: &str) {
         let Some(sheet) = self.document.sheet(path) else { return };
         let paper = sheet.paper;
         let views: Vec<String> = sheet.views.iter().map(|v| v.plan.clone()).collect();
@@ -446,7 +446,7 @@ impl App {
     /// Puts the views that are on no sheet on new A3 sheets, the floor plans on sheets named
     /// `names[0]`, the sections and elevations on sheets named `names[1]`: per kind one scale,
     /// as many on a sheet as fit; the first new sheet shows.
-    pub(in crate::app) fn fill_sheets(&mut self, names: [&str; 2]) {
+    pub fn fill_sheets(&mut self, names: [&str; 2]) {
         let (plans, sections) = self.unplaced_views();
         let mut first = None;
         for (name, views) in [(names[0], plans), (names[1], sections)] {
@@ -473,7 +473,7 @@ impl App {
 
     /// Makes the four elevations of the model: 2 m outside it, each looking at it across its
     /// whole depth, and opens the first.
-    pub(in crate::app) fn make_elevations(&mut self, names: [&str; 4]) {
+    pub fn make_elevations(&mut self, names: [&str; 4]) {
         let Some(b) = self.world_bounds() else { return };
         let ([x0, y0, _], [x1, y1, _]) = (b.min.map(f64::from), b.max.map(f64::from));
         let m = 2.0;
@@ -495,7 +495,7 @@ impl App {
 
     /// Makes a section along a line drawn on a floor plan, looking to its left as far as the
     /// model reaches, and opens it.
-    pub(in crate::app) fn new_section(&mut self, from: [f64; 2], to: [f64; 2], word: &str) {
+    pub fn new_section(&mut self, from: [f64; 2], to: [f64; 2], word: &str) {
         let depth = self.world_bounds().map_or(100.0, |b| f64::from((b.max[0] - b.min[0]).hypot(b.max[1] - b.min[1]))).max(1.0);
         let name = self.document.next_section_name(word);
         if let Some(path) = self.document.add_section(&name, from, to, depth) {
@@ -584,7 +584,7 @@ impl App {
 
     /// The workspace of a sheet's tab: the sheet alone. Everything of the sheet, and what a tool
     /// on waits for, is in the right pane (see [`App::sheet_properties`]) and in the ribbon.
-    pub(in crate::app) fn doc_sheet_workspace(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub fn doc_sheet_workspace(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
         if self.booklet.shown {
             return Some(self.booklet_workspace(p, l));
         }
@@ -658,7 +658,7 @@ impl App {
     /// The Sheet section of the right pane while a sheet is shown: its paper, its arranging, its
     /// export and the views to place on it; or, for what is picked on it, what can be done with
     /// that (a view's scale and crop, a text's wording, a dimension's side).
-    pub(in crate::app) fn sheet_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub fn sheet_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
         let path = self.active_doc_sheet.as_ref()?;
         if !self.annotates { return Some(self.export_control(p, l)); }
         let sheet = self.document.sheet(path)?;

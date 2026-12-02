@@ -59,14 +59,14 @@ impl App {
     }
 
     /// Takes what is typed in the scale field; a number (with a point or a comma) is drawn at once.
-    pub(in crate::app) fn type_analysis_scale(&mut self, typed: String) -> Option<Change> {
+    pub fn type_analysis_scale(&mut self, typed: String) -> Option<Change> {
         let scale = typed.trim().replace(',', ".").parse::<f32>().ok().filter(|s| s.is_finite() && *s > 0.0);
         self.analysis_scale = Some(typed);
         scale.map(Change::ScaleTo)
     }
 
     /// The Visibility and the Results section, for a model with a structural analysis model.
-    pub(in crate::app) fn analysis_properties(&self, p: Palette, l: Language) -> Option<(Element<'_, Message>, Element<'_, Message>)> {
+    pub fn analysis_properties(&self, p: Palette, l: Language) -> Option<(Element<'_, Message>, Element<'_, Message>)> {
         let model = self.model.as_ref()?;
         let doc = &model.structural.first()?.doc;
         let shown = &self.analysis;

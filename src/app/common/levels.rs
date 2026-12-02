@@ -50,13 +50,13 @@ impl App {
 
     /// Opens the form of a new level, filled with the next free name (`word` and a number) and
     /// an elevation above the highest level.
-    pub(in crate::app) fn new_level(&mut self, word: &str) {
+    pub fn new_level(&mut self, word: &str) {
         let (name, elevation) = self.document.next_level(word);
         self.level_form = Some(LevelForm { name, elevation: format!("{elevation:.3}"), error: None });
     }
 
     /// Adds the level of the form; a refusal stays in the form.
-    pub(in crate::app) fn add_level(&mut self) {
+    pub fn add_level(&mut self) {
         let Some(form) = &mut self.level_form else { return };
         let added = match parse_elevation(&form.elevation) {
             Some(elevation) => self.document.add_level(&form.name, elevation),

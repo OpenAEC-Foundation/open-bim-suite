@@ -41,7 +41,7 @@ const STEP: f64 = 0.008;
 
 /// What an element drawing shows: where it looks from, and the element's extent in its drawing.
 #[derive(Debug, Clone, PartialEq)]
-pub(in crate::app) struct Frame {
+pub struct Frame {
     /// An elevation along `from` → `to` looking `depth` deep to its left; `None`: a plan.
     pub side: Option<([f64; 2], [f64; 2], f64)>,
     /// The element in the drawing: lower left and upper right (an elevation's u, v; a plan's x, y).
@@ -66,7 +66,7 @@ fn side(a: DVec2, b: DVec2, half: f64, low: f64, high: f64) -> (Option<([f64; 2]
 
 /// The frame of the drawing of `shape` (project coordinates); `None` for what has no drawing of
 /// its own (an object, a join, a system that lies).
-pub(in crate::app) fn frame(shape: &Shape) -> Option<Frame> {
+pub fn frame(shape: &Shape) -> Option<Frame> {
     match shape {
         Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, height }, openings, .. }) => {
             let (t, length) = (p.total_thickness(), (*end - *start).length());
@@ -347,7 +347,7 @@ impl App {
 
     /// Makes the element drawing of the one element selected and shows its sheet: a view of the
     /// element alone with its dimensions and its text block, on a sheet named after it.
-    pub(in crate::app) fn element_drawing(&mut self, l: Language) {
+    pub fn element_drawing(&mut self, l: Language) {
         let Some(e) = self.defined().cloned() else { return };
         let shape = e.shape_in_project(&self.modeller.model.grid);
         let Some(frame) = frame(&shape) else { return };

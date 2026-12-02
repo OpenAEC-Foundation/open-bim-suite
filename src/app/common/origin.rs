@@ -102,7 +102,7 @@ impl App {
     /// turn and zero point set (`set`), a model aligned by two pairs of points (`align`), or a
     /// new revision of its file put in its place (`replace`). A model by its place in the list
     /// or its file name.
-    pub(crate) fn place_model_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
+    pub fn place_model_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
         use serde_json::json;
         let list = |app: &App| -> serde_json::Value {
             json!(app.models.iter().enumerate().map(|(k, e)| json!({
@@ -184,7 +184,7 @@ fn shown(v: f64) -> String {
 }
 
 impl App {
-    pub(in crate::app) fn update_origin(&mut self, message: Message) -> Task<AppMessage> {
+    pub fn update_origin(&mut self, message: Message) -> Task<AppMessage> {
         if let Message::Map(id, result) = message {
             if let Some(entry) = self.models.iter_mut().find(|entry| entry.model.id == id) {
                 entry.placed.map = match result {
@@ -200,7 +200,7 @@ impl App {
 
     /// Where the file of a model says it lies: latitude and longitude (degrees), of its map
     /// conversion when it has one, else of its site.
-    pub(in crate::app) fn located(entry: &ModelEntry) -> Option<(f64, f64)> {
+    pub fn located(entry: &ModelEntry) -> Option<(f64, f64)> {
         let info = &entry.model.project.info;
         let value = ["Georeference latitude, longitude", "Site latitude, longitude"].iter().find_map(|key| info.iter().find(|(k, _)| k == key))?;
         let (lat, lon) = value.1.split_once(',')?;
@@ -208,7 +208,7 @@ impl App {
     }
 
     /// Asks for the map of the picked model, once, when its file says where it lies.
-    pub(in crate::app) fn load_map(&mut self) -> Task<AppMessage> {
+    pub fn load_map(&mut self) -> Task<AppMessage> {
         let Some(entry) = self.picked_model.and_then(|i| self.models.get_mut(i)) else { return Task::none() };
         let (Some((lat, lon)), Map::None) = (Self::located(entry), &entry.placed.map) else { return Task::none() };
         entry.placed.map = Map::Loading;
@@ -262,7 +262,7 @@ impl App {
 
     /// Combines the models again, each at the place it was moved to; one model that was not
     /// moved shows as it was loaded.
-    pub(in crate::app) fn replace_models(&mut self) {
+    pub fn replace_models(&mut self) {
         let picked = self.picked_model;
         let sources: Vec<Arc<Model>> = self.models.iter().map(|entry| entry.model.clone()).collect();
         let moves: Vec<DVec3> = self.models.iter().map(|entry| entry.placed.moved).collect();
@@ -279,7 +279,7 @@ impl App {
 
     /// Where the zero point of each shown model lies in the 3D view, with the model's name and
     /// whether it is the picked one.
-    pub(in crate::app) fn zero_points(&self) -> Vec<(Vec3, String, bool)> {
+    pub fn zero_points(&self) -> Vec<(Vec3, String, bool)> {
         let Some(scene) = &self.model else { return Vec::new() };
         let mut first = 0usize;
         let mut out = Vec::new();
@@ -297,7 +297,7 @@ impl App {
 
     /// The rows of the right pane for the picked model: where it is moved to and where its zero
     /// point lies in it, each typed in and used on Enter.
-    pub(in crate::app) fn origin_section(&self, p: Palette, l: Language, entry: &ModelEntry) -> Element<'_, AppMessage> {
+    pub fn origin_section(&self, p: Palette, l: Language, entry: &ModelEntry) -> Element<'_, AppMessage> {
         let fields = |moves: Moves, at: DVec3| {
             let mut fields = row![].spacing(4).width(Length::FillPortion(3));
             for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {

@@ -27,12 +27,12 @@ const TITLE_SCALE: f32 = 0.0025;
 
 impl App {
     /// The sheets of the model.
-    pub(in crate::app) fn sheets(&self) -> &[Sheet] {
+    pub fn sheets(&self) -> &[Sheet] {
         self.model.as_ref().map_or(&[], |m| &m.project.sheets)
     }
 
     /// Opens a sheet in its own tab, or shows its tab when it is open.
-    pub(in crate::app) fn open_sheet(&mut self, i: usize) -> Task<Message> {
+    pub fn open_sheet(&mut self, i: usize) -> Task<Message> {
         if !self.open_sheets.contains(&i) {
             self.open_sheets.push(i);
         }
@@ -40,7 +40,7 @@ impl App {
     }
 
     /// Shows a sheet's tab (`None`: the 3D view, or the schedule that was shown).
-    pub(in crate::app) fn show_sheet(&mut self, i: Option<usize>) -> Task<Message> {
+    pub fn show_sheet(&mut self, i: Option<usize>) -> Task<Message> {
         self.active_sheet = i;
         if i.is_some() {
             self.active_schedule = None;
@@ -97,7 +97,7 @@ impl App {
     }
 
     /// Closes a sheet's tab; when it was shown, the sheet before it (or the 3D view) shows.
-    pub(in crate::app) fn close_sheet(&mut self, i: usize) -> Task<Message> {
+    pub fn close_sheet(&mut self, i: usize) -> Task<Message> {
         let Some(k) = self.open_sheets.iter().position(|&s| s == i) else { return Task::none() };
         self.open_sheets.remove(k);
         if self.active_sheet != Some(i) {
@@ -108,14 +108,14 @@ impl App {
     }
 
     /// A view on a sheet clicked: the 3D view shows it.
-    pub(in crate::app) fn sheet_view(&mut self, view: usize) -> Task<Message> {
+    pub fn sheet_view(&mut self, view: usize) -> Task<Message> {
         self.active_sheet = None; self.active_draft = None;
         self.apply_view(view);
         Task::none()
     }
 
     /// The explorer group of the sheets, by number (Revit's "Sheets").
-    pub(in crate::app) fn sheets_group<'a>(&self, p: Palette, l: Language, query: &str, of: std::ops::Range<usize>, mut body: Column<'a, Message>) -> Column<'a, Message> {
+    pub fn sheets_group<'a>(&self, p: Palette, l: Language, query: &str, of: std::ops::Range<usize>, mut body: Column<'a, Message>) -> Column<'a, Message> {
         let sheets = self.sheets();
         let of = of.start.min(sheets.len())..of.end.min(sheets.len());
         if of.is_empty() {
@@ -142,7 +142,7 @@ impl App {
     }
 
     /// The shown sheet, drawn to fit the workspace.
-    pub(in crate::app) fn sheet_view_element(&self, p: Palette, l: Language, sheet: &Sheet) -> Element<'_, Message> {
+    pub fn sheet_view_element(&self, p: Palette, l: Language, sheet: &Sheet) -> Element<'_, Message> {
         let empty = l.text("Geen geplaatste views", "No placed views").to_string();
         let (Some(model), Some(index)) = (self.model.clone(), self.active_sheet) else {
             return container(text(empty).size(13).color(p.text_muted)).center(Fill).style(move |_| p.panel()).into();
@@ -186,7 +186,7 @@ impl App {
 
 impl App {
     /// Remote `list_sheets`: every sheet with its number, name and placed views.
-    pub(crate) fn sheets_json(&self) -> Result<Value, String> {
+    pub fn sheets_json(&self) -> Result<Value, String> {
         self.model.as_ref().ok_or("no model is open: call open_file first")?;
         let list: Vec<Value> = self
             .sheets()
@@ -207,7 +207,7 @@ impl App {
 
     /// Remote `get_sheet`: a sheet's paper and placed views (sheet millimetres, x right, y up;
     /// `view` is the index for apply_view); with `show`, it opens in its document tab.
-    pub(crate) fn remote_sheet(&mut self, a: &Value) -> (Result<Value, String>, Task<Message>) {
+    pub fn remote_sheet(&mut self, a: &Value) -> (Result<Value, String>, Task<Message>) {
         let i = match self.find_sheet(a.get("sheet")) {
             Ok(i) => i,
             Err(e) => return (Err(e), Task::none()),

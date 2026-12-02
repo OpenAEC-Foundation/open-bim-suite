@@ -38,7 +38,7 @@ impl App {
     }
 
     /// The kinds of drawing view `path` can be: those of the standard that are its kind of view.
-    pub(in crate::app) fn view_kinds(&self, path: &str) -> Vec<&DrawingKind> {
+    pub fn view_kinds(&self, path: &str) -> Vec<&DrawingKind> {
         let Some((view, _)) = self.view_sort(path) else { return Vec::new() };
         self.standard.kinds.iter().filter(|kind| kind.view == view).collect()
     }
@@ -46,7 +46,7 @@ impl App {
     /// The kind of drawing view `path` is: the one it was given, while the standard has it and
     /// it is that kind of view; else the one usual for what it is; else the first of the
     /// standard that is its kind of view.
-    pub(in crate::app) fn view_kind(&self, path: &str) -> Option<&DrawingKind> {
+    pub fn view_kind(&self, path: &str) -> Option<&DrawingKind> {
         let (view, usual) = self.view_sort(path)?;
         let fits = |key: &str| self.standard.kind(key).filter(|kind| kind.view == view);
         self.document.view_drawing(path).and_then(fits).or_else(|| fits(usual)).or_else(|| self.standard.kinds.iter().find(|kind| kind.view == view))
@@ -54,7 +54,7 @@ impl App {
 
     /// How view `path` is drawn by itself: by the rules of its kind of drawing at the scale it is
     /// drawn at (that of the first sheet it is on, else its own), or plainly without a kind.
-    pub(in crate::app) fn view_rules(&self, path: &str) -> Rules {
+    pub fn view_rules(&self, path: &str) -> Rules {
         self.view_rules_at(path, crate::drawing2d::drawn_scale(&self.document, path))
     }
 
@@ -78,7 +78,7 @@ impl App {
 
     /// Gives the view the right pane shows the kind of drawing `key`: it takes that kind's usual
     /// scale. A key the standard lacks, or a kind of another kind of view, is not taken.
-    pub(in crate::app) fn set_view_kind(&mut self, key: &str) {
+    pub fn set_view_kind(&mut self, key: &str) {
         let Some(path) = self.properties_view() else { return };
         if !self.view_kinds(&path).iter().any(|kind| kind.key == key) {
             return;
@@ -92,7 +92,7 @@ impl App {
     }
 
     /// Sets the scale the view the right pane shows is drawn at in its own tab (1 : `scale`).
-    pub(in crate::app) fn set_view_scale(&mut self, scale: u32) {
+    pub fn set_view_scale(&mut self, scale: u32) {
         if let Some(path) = self.properties_view() {
             self.document.set_view_scale(&path, f64::from(scale));
         }
@@ -100,7 +100,7 @@ impl App {
 
     /// Opens the fields of the kind of drawing of the view the right pane shows, under the
     /// view's own, or closes them.
-    pub(in crate::app) fn edit_view_kind(&mut self, open: bool) {
+    pub fn edit_view_kind(&mut self, open: bool) {
         let kind = self.properties_view().and_then(|path| self.view_kind(&path).map(|kind| kind.key.clone()));
         self.standard_view = StandardView { picked: kind.filter(|_| open).map(Setting::Kind), ..StandardView::default() };
     }

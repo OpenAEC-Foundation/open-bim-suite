@@ -136,7 +136,7 @@ fn grid_task(key: HoverKey) -> Task<Message> {
 
 /// The structural selection and hover.
 #[derive(Debug, Default)]
-pub(crate) struct StructuralView {
+pub struct StructuralView {
     /// Selected element ids; the first one's properties show.
     pub selected: Vec<u64>,
     /// Its instance ranges, for the renderer.
@@ -225,7 +225,7 @@ impl App {
     /// The structural node or member under (x, y), leaving out what a triangle lies clearly in
     /// front of (`triangle` is the world point of the triangle the same click hits) before a node
     /// is preferred over a member. Looks in the hover grid when it is fresh, else at everything.
-    pub(crate) fn pick_structural(&self, x: f32, y: f32, width: f32, height: f32, triangle: Option<Vec3>) -> Option<Hit> {
+    pub fn pick_structural(&self, x: f32, y: f32, width: f32, height: f32, triangle: Option<Vec3>) -> Option<Hit> {
         let key = self.structural_key(width, height)?;
         let scene = key.scene();
         let shown = self.shown();
@@ -240,7 +240,7 @@ impl App {
 
     /// Selects structural element ids (none: clears), the first one's properties shown. Leaves the
     /// mesh selection alone.
-    pub(crate) fn set_structural_selection(&mut self, ids: Vec<u64>) {
+    pub fn set_structural_selection(&mut self, ids: Vec<u64>) {
         self.structural.selected_marks = Arc::new(self.structural_marks(&ids));
         self.structural.selected = ids;
     }
@@ -248,7 +248,7 @@ impl App {
     /// A click on structural element `id`: without `add` it is the selection (the mesh selection
     /// cleared); with `add` (Ctrl) it is added, or removed when it was selected, and the rest of the
     /// selection stays.
-    pub(crate) fn click_structural(&mut self, id: u64, add: bool) {
+    pub fn click_structural(&mut self, id: u64, add: bool) {
         if !add {
             self.click(None, false);
             return self.set_structural_selection(vec![id]);
@@ -278,7 +278,7 @@ impl App {
     /// Looks up the structural object under the cursor (viewport point (x, y) of width ×
     /// height) for the hover highlight, in a screen grid. Once the camera rests and no grid is
     /// there for it, starts building one (the task's message looks again).
-    pub(crate) fn hover_structural(&mut self, x: f32, y: f32, width: f32, height: f32) -> Task<Message> {
+    pub fn hover_structural(&mut self, x: f32, y: f32, width: f32, height: f32) -> Task<Message> {
         self.structural.cursor = Some((x, y, width, height));
         let Some(key) = self.structural_key(width, height) else {
             self.set_structural_hover(None);
@@ -304,7 +304,7 @@ impl App {
     }
 
     /// A hover grid arrived: kept if it is still the one wanted, and the cursor looked up again.
-    pub(crate) fn structural_grid_built(&mut self, built: Option<BuiltGrid>) -> Task<Message> {
+    pub fn structural_grid_built(&mut self, built: Option<BuiltGrid>) -> Task<Message> {
         let Some(built) = built else {
             self.structural.building = None;
             return Task::none();
@@ -336,7 +336,7 @@ impl App {
         Some(self.model_matrix().transform_point3(p + s))
     }
 
-    pub(crate) fn set_structural_hover(&mut self, element: Option<u64>) {
+    pub fn set_structural_hover(&mut self, element: Option<u64>) {
         if self.structural.hovered == element {
             return;
         }
@@ -345,13 +345,13 @@ impl App {
     }
 
     /// The cursor left the viewport.
-    pub(crate) fn structural_hover_off(&mut self) {
+    pub fn structural_hover_off(&mut self) {
         self.structural.cursor = None;
         self.set_structural_hover(None);
     }
 
     /// Whether the viewport reports the cursor for the structural hover.
-    pub(crate) fn structural_hover_on(&self) -> bool {
+    pub fn structural_hover_on(&self) -> bool {
         self.model.as_ref().and_then(|m| m.structural_display.as_ref()).is_some_and(|d| !d.is_empty())
     }
 
@@ -374,7 +374,7 @@ impl App {
         on
     }
 
-    pub(crate) fn refresh_structural_visibility(&mut self) {
+    pub fn refresh_structural_visibility(&mut self) {
         let Some(model) = self.model.clone() else { return };
         let Some(display) = model.structural_display.as_ref().filter(|d| !d.is_empty()) else { return };
         let on = self.structural_models_on(&model);

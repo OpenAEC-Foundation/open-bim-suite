@@ -70,7 +70,7 @@ impl App {
 
     /// After any change: the views in 3D cut where they are not yet, and drawn again when what
     /// they are drawn from changed.
-    pub(in crate::app) fn keep_views_in_3d(&mut self) {
+    pub fn keep_views_in_3d(&mut self) {
         if self.views_in_3d && self.model_tab_shown() {
             let paths: Vec<String> = self.document.plans().iter().map(|p| p.path.clone()).chain(self.document.sections().iter().map(|s| s.path.clone())).collect();
             for path in paths {
@@ -90,7 +90,7 @@ impl App {
     }
 
     /// Makes the lines the 3D view draws over the model again: the underlays' and the views'.
-    pub(in crate::app) fn refresh_overlay(&mut self) {
+    pub fn refresh_overlay(&mut self) {
         let mut lines: Vec<Colored> = self.underlay_segments().into_iter().map(|s| (s, UNDERLAY)).collect();
         let views = self.views_in_3d_now();
         lines.extend(views.lines);
@@ -119,7 +119,7 @@ impl App {
 }
 
 /// The names of the views in 3D, at the corners of their frames.
-pub(in crate::app) struct ViewLabels {
+pub struct ViewLabels {
     pub labels: Vec<(String, [f32; 3])>,
     pub view_proj: Mat4,
     pub ink: Color,

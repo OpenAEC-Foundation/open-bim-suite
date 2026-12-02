@@ -68,7 +68,7 @@ pub fn grid_dimensions(grids: &[GridLine]) -> Vec<crate::annotations::Measuremen
 
 impl App {
     /// Whether the grid lines are drawn (not in the flipped view, whose up is another axis).
-    pub(in crate::app) fn grids_shown(&self) -> bool {
+    pub fn grids_shown(&self) -> bool {
         self.show_grids && !self.flip_up
     }
 
@@ -86,7 +86,7 @@ impl App {
 
     /// The grid lines and levels the viewport draws, where the view shown draws them (nothing
     /// while the grid lines are off).
-    pub(in crate::app) fn datums(&self) -> Vec<Datum> {
+    pub fn datums(&self) -> Vec<Datum> {
         let Some(model) = self.model.as_ref().filter(|_| self.grids_shown() || self.levels_3d) else { return Vec::new() };
         // the 3D view can draw the levels without the grids
         let none: &[GridLine] = &[];
@@ -151,7 +151,7 @@ impl App {
     }
 
     /// The distances between the grid lines, for the 3D view, when they are asked for.
-    pub(in crate::app) fn grid_dimensions(&self) -> Vec<crate::annotations::Measurement> {
+    pub fn grid_dimensions(&self) -> Vec<crate::annotations::Measurement> {
         match self.model.as_ref().filter(|_| self.grid_dims && self.grids_shown() && self.shown_view().is_none()) {
             Some(model) => {
                 let off = self.grids_off();
@@ -176,13 +176,13 @@ impl App {
     }
 
     /// Whether the heads seen are to be worked out again: the view changed since.
-    pub(in crate::app) fn heads_stale(&self) -> bool {
+    pub fn heads_stale(&self) -> bool {
         self.heads_key() != self.heads_seen.0
     }
 
     /// Works out which heads of the grid lines are seen in the 3D view: one whose end of the
     /// line lies behind the model, as the camera looks, is not. Only when the view changed.
-    pub(in crate::app) fn update_heads_seen(&mut self) {
+    pub fn update_heads_seen(&mut self) {
         let Some(key) = self.heads_key() else {
             self.heads_seen = (None, Vec::new());
             self.marks_seen = (Vec::new(), Vec::new());
@@ -266,14 +266,14 @@ impl App {
     /// The grid under viewport point (x, y) of a viewport of width x height, unless a triangle
     /// lies clearly in front of its line there (`triangle`: the world point of the triangle the
     /// same click hits); `None` while the grid lines are not drawn.
-    pub(crate) fn grid_under(&self, x: f32, y: f32, width: f32, height: f32, triangle: Option<Vec3>) -> Option<usize> {
+    pub fn grid_under(&self, x: f32, y: f32, width: f32, height: f32, triangle: Option<Vec3>) -> Option<usize> {
         let datums = self.datums();
         let view_proj = self.camera.view_proj(width / height);
         crate::annotations::grid_at(&view_proj, (width, height), &datums, Point::new(x, y), self.not_behind(triangle))
     }
 
     /// Picks grid `g` (`None`: no grid) instead of the elements selected.
-    pub(crate) fn pick_grid(&mut self, g: Option<usize>) {
+    pub fn pick_grid(&mut self, g: Option<usize>) {
         self.sel.clear();
         self.selection_changed();
         self.set_structural_selection(Vec::new());
@@ -282,7 +282,7 @@ impl App {
     }
 
     /// The grid lines picked, the first picked first.
-    pub(crate) fn grids_picked(&self) -> Vec<usize> {
+    pub fn grids_picked(&self) -> Vec<usize> {
         let Some(first) = self.picked_grid else { return Vec::new() };
         let mut all = vec![first];
         for &g in &self.more_grids {
@@ -295,7 +295,7 @@ impl App {
 
     /// Picks grid lines `grids` beside what is selected; the first is the one whose properties
     /// show.
-    pub(crate) fn set_picked_grids(&mut self, grids: Vec<usize>) {
+    pub fn set_picked_grids(&mut self, grids: Vec<usize>) {
         self.picked_grid = grids.first().copied();
         self.more_grids = grids.into_iter().skip(1).collect();
     }
@@ -304,7 +304,7 @@ impl App {
     /// elevation and ends (x, y in metres). For a grid line of the modelled project the length is
     /// a field (it sets the length of every grid line picked), and the lock is shown, with the
     /// button that sets it and the switch for new grid lines.
-    pub(in crate::app) fn grid_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
+    pub fn grid_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
         let grid = self.model.as_ref()?.project.grids.get(self.picked_grid?)?;
         let (a, b) = (Vec3::from_array(grid.a), Vec3::from_array(grid.b));
         let along = b - a;

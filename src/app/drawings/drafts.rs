@@ -29,12 +29,12 @@ pub enum DraftPick {
 
 impl App {
     /// The legends and drafting views of the model.
-    pub(in crate::app) fn drafts(&self) -> &[Draft] {
+    pub fn drafts(&self) -> &[Draft] {
         self.model.as_ref().map_or(&[], |m| &m.project.drafts)
     }
 
     /// Opens a legend or drafting view in its own tab, or shows its tab when it is open.
-    pub(in crate::app) fn open_draft(&mut self, i: usize) -> Task<Message> {
+    pub fn open_draft(&mut self, i: usize) -> Task<Message> {
         if !self.open_drafts.contains(&i) {
             self.open_drafts.push(i);
         }
@@ -69,7 +69,7 @@ impl App {
     }
 
     /// The explorer groups of the legends and of the drafting views, by name.
-    pub(in crate::app) fn drafts_groups<'a>(&self, p: Palette, l: Language, query: &str, of: std::ops::Range<usize>, mut body: Column<'a, Message>) -> Column<'a, Message> {
+    pub fn drafts_groups<'a>(&self, p: Palette, l: Language, query: &str, of: std::ops::Range<usize>, mut body: Column<'a, Message>) -> Column<'a, Message> {
         let drafts = self.drafts();
         let of = of.start.min(drafts.len())..of.end.min(drafts.len());
         for (kind, slot, title) in [(DraftKind::Legend, 5, l.text("Legenda's", "Legends")), (DraftKind::Drafting, 6, l.text("Detailtekeningen", "Drafting views")), (DraftKind::Drawing, 6, l.text("2D-tekeningen", "2D drawings"))] {
@@ -100,7 +100,7 @@ impl App {
     }
 
     /// The shown drawing in the workspace.
-    pub(in crate::app) fn draft_view_element(&self, p: Palette, l: Language, draft: &Draft) -> Element<'_, Message> {
+    pub fn draft_view_element(&self, p: Palette, l: Language, draft: &Draft) -> Element<'_, Message> {
         let drawing = DraftDrawing {
             draft: draft.clone(),
             pick: self.draft_pick,

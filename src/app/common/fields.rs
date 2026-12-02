@@ -53,14 +53,14 @@ const SWATCHES: usize = 24;
 
 impl App {
     /// The fields of the open models: of the first that has them.
-    pub(crate) fn shown_fields(&self) -> Option<Arc<Fields>> {
+    pub fn shown_fields(&self) -> Option<Arc<Fields>> {
         match self.models.is_empty() {
             true => self.model.as_ref()?.project.fields.clone(),
             false => self.models.iter().find_map(|e| e.model.project.fields.clone()),
         }
     }
 
-    pub(in crate::app) fn change_field(&mut self, change: FieldChange) {
+    pub fn change_field(&mut self, change: FieldChange) {
         let Some(fields) = self.shown_fields() else { return };
         let (channels, steps) = (fields.channels.len(), fields.steps.len().max(1));
         let mut view = self.field;
@@ -115,7 +115,7 @@ impl App {
     }
 
     /// The Field section: the field, the time step and the legend.
-    pub(in crate::app) fn field_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub fn field_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
         let fields = self.shown_fields()?;
         let label = |k: &str| text(k.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2));
         let pick = |k: &str, choices: Vec<Choice>, picked: Option<Choice>| -> Element<'_, Message> {

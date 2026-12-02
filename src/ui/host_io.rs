@@ -43,22 +43,22 @@ mod browser {
         web_sys::Url::revoke_object_url(&url).map_err(js)
     }
 
-    pub(crate) fn host() -> Option<JsValue> {
+    pub fn host() -> Option<JsValue> {
         Reflect::get(&js_sys::global(), &"openaecHost".into()).ok().filter(JsValue::is_object)
     }
 
     /// A member of `of` that is there.
-    pub(crate) fn member(of: &JsValue, name: &str) -> Option<JsValue> {
+    pub fn member(of: &JsValue, name: &str) -> Option<JsValue> {
         Reflect::get(of, &name.into()).ok().filter(|v| !v.is_undefined() && !v.is_null())
     }
 
     /// What an error from the environment says.
-    pub(crate) fn said(e: JsValue) -> String {
+    pub fn said(e: JsValue) -> String {
         member(&e, "message").and_then(|m| m.as_string()).or_else(|| e.as_string()).unwrap_or_else(|| format!("{e:?}"))
     }
 
     /// Calls `of.name(args)` and waits for its answer.
-    pub(crate) async fn call(of: &JsValue, name: &str, args: &[JsValue]) -> Result<JsValue, String> {
+    pub async fn call(of: &JsValue, name: &str, args: &[JsValue]) -> Result<JsValue, String> {
         let function: Function = member(of, name).and_then(|f| f.dyn_into().ok()).ok_or_else(|| format!("The environment has no {name}"))?;
         let answer = function.apply(of, &args.iter().collect::<js_sys::Array>()).map_err(said)?;
         match answer.dyn_into::<Promise>() {

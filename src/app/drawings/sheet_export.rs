@@ -114,7 +114,7 @@ pub fn write_each(drawings: &[Drawing2d], format: DrawingFormat, folder: &Path) 
 impl App {
     /// Every sheet there is to export, in order: the file's, then the document's, each with
     /// what it is called.
-    pub(crate) fn exportable_sheets(&self) -> Vec<(SheetRef, String)> {
+    pub fn exportable_sheets(&self) -> Vec<(SheetRef, String)> {
         let file = self.sheets().iter().enumerate().map(|(i, s)| (SheetRef::File(i), if s.title.trim().is_empty() { format!("{} {}", s.number, s.name) } else { s.title.clone() }));
         let doc = self.document.sheets().iter().map(|s| (SheetRef::Doc(s.path.clone()), s.title.clone()));
         file.chain(doc).collect()
@@ -122,12 +122,12 @@ impl App {
 
     /// The drawings of a model are still being read after it opened: its sheets would come out
     /// without their views.
-    pub(crate) fn sheets_not_ready(&self) -> bool {
+    pub fn sheets_not_ready(&self) -> bool {
         !self.drawings_pending.is_empty()
     }
 
     /// The sheets picked in the dialog.
-    pub(crate) fn picked_sheets(&self) -> Vec<SheetRef> {
+    pub fn picked_sheets(&self) -> Vec<SheetRef> {
         self.exportable_sheets().into_iter().map(|(r, _)| r).filter(|r| !self.sheet_export.left_out.contains(r)).collect()
     }
 
@@ -151,7 +151,7 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn sheet_export_handle(&mut self, event: Event) -> Task<Message> {
+    pub fn sheet_export_handle(&mut self, event: Event) -> Task<Message> {
         match event {
             Event::Pick(sheet, on) => {
                 if on {
@@ -189,7 +189,7 @@ impl App {
     /// written as `format` (pdf, dwg, dxf, svg, png), one PDF with a page each at `path` or a
     /// file each in `folder`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn export_sheets_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
+    pub fn export_sheets_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
         use serde_json::json;
         let all = self.exportable_sheets();
         if a.get("action").and_then(|v| v.as_str()) == Some("list") {
@@ -239,7 +239,7 @@ impl App {
     }
 
     /// The dialog's body: the sheets to tick, and what they are written as.
-    pub(crate) fn sheet_export_card<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
+    pub fn sheet_export_card<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let go = |e: Event| Message::SheetExport(e);
         let sheets = self.exportable_sheets();
         if sheets.is_empty() {

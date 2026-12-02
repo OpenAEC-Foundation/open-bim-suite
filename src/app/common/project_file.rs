@@ -188,7 +188,7 @@ impl App {
     }
 
     /// Writes the project file at `path`.
-    pub(in crate::app) fn save_project(&mut self, mut path: PathBuf) {
+    pub fn save_project(&mut self, mut path: PathBuf) {
         if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
             path.set_extension("ifcx");
         }
@@ -261,7 +261,7 @@ impl App {
 
     /// Puts the set-up of the project that was being opened back, now its files are in: each
     /// model where it was moved to and shown or not, the camera and the section plane.
-    pub(in crate::app) fn settle_project(&mut self) {
+    pub fn settle_project(&mut self) {
         let Some(Opening { project, folder, missing }) = self.project_opening.take() else { return };
         self.work_packages = project.work_packages;
         self.work_packages.map_sources(|path| resolved(&folder, &path.to_string_lossy()));
@@ -305,7 +305,7 @@ impl App {
 
 /// Asks where to save the project, beside its first file.
 #[cfg(not(target_arch = "wasm32"))]
-pub(in crate::app) fn save_dialog_task(app: &App) -> Task<Message> {
+pub fn save_dialog_task(app: &App) -> Task<Message> {
     let first = app.models.iter().map(|entry| entry.model.path.clone()).find(|p| p.is_absolute());
     let name = first.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into());
     let mut dialog = rfd::AsyncFileDialog::new().set_title("Save project").set_file_name(format!("{name}{SUFFIX}")).add_filter("Project (IFCX)", &["ifcx"]);
@@ -317,7 +317,7 @@ pub(in crate::app) fn save_dialog_task(app: &App) -> Task<Message> {
 
 /// The browser keeps no paths of the files it was given: there is no project to name them in.
 #[cfg(target_arch = "wasm32")]
-pub(in crate::app) fn save_dialog_task(_app: &App) -> Task<Message> {
+pub fn save_dialog_task(_app: &App) -> Task<Message> {
     Task::none()
 }
 

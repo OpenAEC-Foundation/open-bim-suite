@@ -30,7 +30,7 @@ use iced::Rectangle;
 use crate::section::SectionBox;
 use std::sync::Arc;
 
-pub(crate) const SAMPLES: u32 = 4;
+pub const SAMPLES: u32 = 4;
 /// With stencil, for the cut fill of the section box.
 pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 /// The depth the ambient shadows read: a texture of its own, as a multisampled one cannot be

@@ -30,7 +30,7 @@ impl App {
 
     /// The sections of the element picked in the shown legend or drafting view: a title and its
     /// rows each. `None` when nothing is picked there.
-    pub(in crate::app) fn drawn_properties(&self, p: Palette, l: Language) -> Option<Vec<(String, Element<'static, Message>)>> {
+    pub fn drawn_properties(&self, p: Palette, l: Language) -> Option<Vec<(String, Element<'static, Message>)>> {
         self.active_draft?;
         let (element, kind) = self.draft_pick?;
         let rows = |rows: &[(Word, Word)]| -> Element<'static, Message> {

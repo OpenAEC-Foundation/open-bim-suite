@@ -4,7 +4,7 @@ impl App {
     /// Starts saving the model to `path` (Save as, or `save_file`). One save at a time: a dialog
     /// that was open before another save started gets nothing, so the `Saved` that follows is
     /// always the answer to the save that is running.
-    pub(crate) fn start_save(&mut self, mut path: PathBuf, replace: bool) -> Task<Message> {
+    pub fn start_save(&mut self, mut path: PathBuf, replace: bool) -> Task<Message> {
         let Some(model) = self.model.clone() else { return Task::none() };
         if matches!(self.status, Status::Loading { .. } | Status::Saving { .. }) {
             return Task::none();
@@ -103,13 +103,13 @@ impl App {
     }
 
     /// Files to add after the one that is loading (see `add_queue`).
-    pub(crate) fn queue_added(&mut self, sources: Vec<loaders::Source>) {
+    pub fn queue_added(&mut self, sources: Vec<loaders::Source>) {
         self.add_queue = sources;
     }
 
     /// Takes a model in among the open ones without building the scene: more follow, and the
     /// scene is built once (`add_model` of the last, or `rebuild_scene`).
-    pub(in crate::app) fn add_model_later(&mut self, model: Arc<Model>) {
+    pub fn add_model_later(&mut self, model: Arc<Model>) {
         if self.models.is_empty() {
             if let Some(shown) = self.model.clone() {
                 self.models.push(ModelEntry::new(shown, 0));
@@ -122,13 +122,13 @@ impl App {
     }
 
     /// Builds the scene again from the open models.
-    pub(in crate::app) fn rebuild_scene(&mut self) {
+    pub fn rebuild_scene(&mut self) {
         if self.models.len() > 1 {
             self.combine_models();
         }
     }
 
-    pub(in crate::app) fn restore_model_visibility(&mut self) {
+    pub fn restore_model_visibility(&mut self) {
         for entry in &self.models {
             for (layer, shown) in entry.layers.clone().zip(&entry.layer_visibility) {
                 self.visible[layer] = entry.visible && *shown;
@@ -152,7 +152,7 @@ impl App {
         self.refresh_structural_visibility();
     }
 
-    pub(in crate::app) fn set_scene(&mut self, model: Arc<Model>) {
+    pub fn set_scene(&mut self, model: Arc<Model>) {
         // its edges are found ahead, so wireframe and hidden lines show at once
         crate::viewport::render::precompute_edges(&model);
         // the views' tabs close: the 3D view's layers and undo come back first
@@ -225,7 +225,7 @@ impl App {
     }
 
     /// Starts loading a model, unless one is loading already.
-    pub(in crate::app) fn open(&mut self, source: loaders::Source, add: bool) -> Task<Message> {
+    pub fn open(&mut self, source: loaders::Source, add: bool) -> Task<Message> {
         self.pending_open = None;
         if matches!(self.status, Status::Loading { .. }) {
             return Task::none();
@@ -264,7 +264,7 @@ impl App {
     }
 
     /// Puts a model in the place of the last one (an IFCX stack with a file added).
-    pub(in crate::app) fn replace_last_model(&mut self, model: Arc<Model>) {
+    pub fn replace_last_model(&mut self, model: Arc<Model>) {
         if self.models.len() <= 1 {
             // the same project: the levels added stay
             let document = std::mem::take(&mut self.document);
@@ -279,7 +279,7 @@ impl App {
 
     /// Moving a model by two points: once the line between them is drawn, the model moves by it
     /// (its zero point along) and the line is not kept.
-    pub(in crate::app) fn move_model_by_line(&mut self) {
+    pub fn move_model_by_line(&mut self) {
         let Some((i, before)) = self.moving_model else { return };
         if self.measure.results.len() <= before {
             return;
@@ -350,7 +350,7 @@ impl App {
 
     /// Puts `model`, a new revision of model `i`'s file, in its place: shown or not, moved and
     /// turned as the one it replaces.
-    pub(crate) fn replace_model(&mut self, i: usize, model: Arc<Model>) {
+    pub fn replace_model(&mut self, i: usize, model: Arc<Model>) {
         let Some(old) = self.models.get(i) else { return self.add_model(model) };
         let (mut placed, visible, was) = (old.placed.clone(), old.visible, old.model.file_name());
         placed.map = origin::Map::None;

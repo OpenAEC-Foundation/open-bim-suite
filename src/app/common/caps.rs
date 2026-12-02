@@ -37,7 +37,7 @@ impl App {
     /// After any change: the cut faces made again when what they are made from changed. In the
     /// window on a worker thread, one at a time: while it works the section may move on, and the
     /// faces of where it is then are made next (those of where it was are not kept).
-    pub(in crate::app) fn keep_cut_faces(&mut self) -> Task<Message> {
+    pub fn keep_cut_faces(&mut self) -> Task<Message> {
         let key = self.cut_faces_key();
         if key == self.cut_faces_key {
             return Task::none();
@@ -96,7 +96,7 @@ impl App {
 
     /// Cut faces that were made: shown when they are still those of what the view shows, else
     /// those of what it shows now are made.
-    pub(in crate::app) fn take_cut_faces(&mut self, key: Option<CutFacesKey>, faces: Arc<CutFaces>) -> Task<Message> {
+    pub fn take_cut_faces(&mut self, key: Option<CutFacesKey>, faces: Arc<CutFaces>) -> Task<Message> {
         self.cut_faces_running = false;
         if key == self.cut_faces_key() {
             self.cut_faces = faces;

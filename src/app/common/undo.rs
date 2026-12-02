@@ -21,7 +21,7 @@ use std::sync::Arc;
 /// A field of a Library editor that changes the library or the standard at every keystroke, or
 /// a slider at every move: what is typed or dragged there in one go is one step to take back.
 #[derive(Debug, Clone, PartialEq)]
-pub(in crate::app) enum Typing {
+pub enum Typing {
     /// The classes typed for a rule (its key) of a view template (its key).
     ViewTemplateClasses(String, String),
     /// The fire rating typed for an object type (its id).
@@ -70,7 +70,7 @@ pub(in crate::app) enum Typing {
 
 impl App {
     /// The field `message` types into, when it is one that takes every keystroke.
-    pub(in crate::app) fn typing_of(&self, message: &Message) -> Option<Typing> {
+    pub fn typing_of(&self, message: &Message) -> Option<Typing> {
         match message {
             Message::Material(MaterialMessage::Named(lang, _)) => Some(Typing::MaterialName(self.material_view.picked.clone()?, *lang)),
             Message::Material(MaterialMessage::Hex(_) | MaterialMessage::Channel(..) | MaterialMessage::Shown) => Some(Typing::MaterialColour(self.material_view.picked.clone()?)),
@@ -102,7 +102,7 @@ impl App {
     /// Before a message is handled: when the history has not looked at the library and the
     /// drawing standard yet (at the start, or in a project just begun), it notes how they are,
     /// so the first change of them is a step too.
-    pub(in crate::app) fn look_at_setup(&mut self) {
+    pub fn look_at_setup(&mut self) {
         let base = &mut self.modeller.base;
         if base.library.is_none() {
             base.library = Some(Arc::new(self.library.clone()));
@@ -131,7 +131,7 @@ impl App {
 
     /// After any message: when the modelled elements, the library or the drawing standard
     /// changed, the project as it was goes into the history, as one step to take back.
-    pub(in crate::app) fn keep_model_history(&mut self) {
+    pub fn keep_model_history(&mut self) {
         if self.moving() {
             return;
         }
@@ -189,7 +189,7 @@ impl App {
 
     /// A step went into a history (`modelled`: the model's, else the view's): it is the next to
     /// take back, and what was undone before can no longer be redone.
-    pub(in crate::app) fn note_step(&mut self, modelled: bool) {
+    pub fn note_step(&mut self, modelled: bool) {
         self.undo_trail.push(modelled);
         self.redo_trail.clear();
         // (typing after another step is a step of its own)
@@ -203,7 +203,7 @@ impl App {
 
     /// The model as it is now is what later changes are measured against, with nothing to take
     /// back: after a file gave its elements.
-    pub(in crate::app) fn settle_modelled(&mut self) {
+    pub fn settle_modelled(&mut self) {
         self.modeller.base = self.modelled_step();
         self.modeller.history.clear();
         self.modeller.touched = false;
@@ -212,14 +212,14 @@ impl App {
 
     /// A grid line drawn, as the Grid tool draws one: a change to save.
     #[cfg(test)]
-    pub(crate) fn modeller_insert_grid_for_test(&mut self) {
+    pub fn modeller_insert_grid_for_test(&mut self) {
         let n = self.modeller.model.grids().len();
         let grid = bim_core::GridDef { name: format!("T{n}"), start: glam::DVec2::new(n as f64, 0.0), end: glam::DVec2::new(n as f64, 5.0), locked: false };
         let _ = self.modeller.model.insert_grid(grid);
     }
 
     #[cfg(test)]
-    pub(crate) fn saved_to_for_test(&mut self, path: &std::path::Path) {
+    pub fn saved_to_for_test(&mut self, path: &std::path::Path) {
         self.saved_to(path);
     }
 
@@ -234,7 +234,7 @@ impl App {
 
     /// The project was written to `path`: when that keeps the modelled project (its IFCX file or
     /// a project file), it is saved as it is now.
-    pub(in crate::app) fn saved_to(&mut self, path: &std::path::Path) {
+    pub fn saved_to(&mut self, path: &std::path::Path) {
         let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
         if ext == "ifcx" || crate::app::project_file::Project::peek(path).is_some() {
             self.modeller.saved = Some(self.modelled_step());
@@ -320,7 +320,7 @@ impl App {
     }
 
     /// Takes back the last step.
-    pub(in crate::app) fn undo_step(&mut self) {
+    pub fn undo_step(&mut self) {
         // a move under way is dropped first: the model is then as its last step left it
         if self.moving() || !self.can_undo() { return; }
         match Self::next_step(&mut self.undo_trail, self.history.can_undo(), self.modeller.history.can_undo()) {
@@ -341,7 +341,7 @@ impl App {
     }
 
     /// Makes the step taken back last again.
-    pub(in crate::app) fn redo_step(&mut self) {
+    pub fn redo_step(&mut self) {
         if self.moving() || !self.can_redo() { return; }
         match Self::next_step(&mut self.redo_trail, self.history.can_redo(), self.modeller.history.can_redo()) {
             Some(true) => {

@@ -22,7 +22,7 @@ pub struct Written {
 impl App {
     /// Writes the element drawings of `only` (of every framed system when none are named) into
     /// `folder`, made if it is not there, in `format`, the materials named in language `l`.
-    pub(crate) fn write_element_drawings(&self, folder: &Path, format: DrawingFormat, only: &[ElementId], l: Language) -> Result<Written, String> {
+    pub fn write_element_drawings(&self, folder: &Path, format: DrawingFormat, only: &[ElementId], l: Language) -> Result<Written, String> {
         let model = &self.modeller.model;
         let lang = crate::app::kinds::library::explorer_tab::lang(l);
         let named = |key: &str| self.library.material(key).map_or_else(|| key.to_string(), |m| m.name(lang).to_string());
@@ -47,7 +47,7 @@ impl App {
     }
 
     /// The properties panel's button: asks for a folder for the drawings of the selected system.
-    pub(in crate::app) fn element_drawings_dialog(&mut self, l: Language) -> Task<Message> {
+    pub fn element_drawings_dialog(&mut self, l: Language) -> Task<Message> {
         #[cfg(not(target_arch = "wasm32"))]
         return Task::perform(async { rfd::AsyncFileDialog::new().set_title("Element drawings").pick_folder().await.map(|f| f.path().to_path_buf()) }, move |folder| Message::ElementDrawingsTo(folder, l));
         #[cfg(target_arch = "wasm32")]
@@ -58,7 +58,7 @@ impl App {
     }
 
     /// Writes the drawings of the selected systems into `folder` as PDF and says what was written.
-    pub(in crate::app) fn element_drawings_to(&mut self, folder: &Path, l: Language) {
+    pub fn element_drawings_to(&mut self, folder: &Path, l: Language) {
         let only = self.selected_modelled();
         self.status = match self.write_element_drawings(folder, DrawingFormat::Pdf, &only, l) {
             Ok(w) => Status::Loaded(format!("{} {} → {}", w.drawings, l.text("elementtekeningen", "element drawings"), folder.display())),

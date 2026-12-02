@@ -38,7 +38,7 @@ pub(in crate::app) struct CutJob {
 
 impl CutJob {
     /// The cut, with its cut faces hatched.
-    pub(in crate::app) fn run(self) -> Cut {
+    pub fn run(self) -> Cut {
         let CutJob { axes, model, layers, units, halftone, index, kind, scale, looks, signs } = self;
         // the pens the view's filters give the lines of elements: the inks, and per unit which
         let (inks, unit_ink) = inks(looks.as_deref(), index.as_deref());
@@ -185,7 +185,7 @@ impl App {
     }
 
     /// Takes a view cut ahead: kept when nothing changed what views show since it was started.
-    pub(in crate::app) fn take_cut(&mut self, epoch: u64, view: String, cut: Option<Arc<Cut>>) -> Task<Message> {
+    pub fn take_cut(&mut self, epoch: u64, view: String, cut: Option<Arc<Cut>>) -> Task<Message> {
         self.cutting.remove(&view);
         match cut {
             Some(cut) if epoch == self.cut_epoch => {

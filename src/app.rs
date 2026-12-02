@@ -3,10 +3,10 @@
 //! bottom.
 
 pub mod kinds;
-mod common;
+pub mod common;
 use common::caps;
 mod validator;
-mod drawings;
+pub mod drawings;
 use drawings::export_drawing;
 pub use drawings::sheet_export;
 pub use common::fields;
@@ -132,12 +132,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use web_time::Instant;
 
-mod framing;
-mod message;
-mod project;
-mod selecting;
-mod state;
-mod tasks;
+pub mod framing;
+pub mod message;
+pub mod project;
+pub mod selecting;
+pub mod state;
+pub mod tasks;
 #[cfg(test)]
 mod tests;
 mod update;
@@ -145,7 +145,7 @@ mod dispatch;
 pub mod hooks;
 pub mod wiring;
 mod view;
-mod widgets;
+pub mod widgets;
 
 pub use message::*;
 pub use state::*;

@@ -130,7 +130,7 @@ impl IfcTab {
 impl App {
     /// Opens the IFC tab, or shows it: the file is read again, so it follows the model and its
     /// document.
-    pub(in crate::app) fn open_ifc(&mut self) -> Task<Message> {
+    pub fn open_ifc(&mut self) -> Task<Message> {
         // an IFC file in STEP form is taken apart as it is; anything else as its IFCX
         let read = |name: &str, bytes: &[u8]| if bytes.trim_ascii_start().starts_with(b"ISO-10303-21") { Structure::read_step(name, bytes) } else { Structure::read(name, bytes) };
         let s = match self.ifcx_source().and_then(|(name, bytes, links)| Ok((read(&name, &bytes)?, links))) {
@@ -179,7 +179,7 @@ impl App {
     }
 
     /// Closes the IFC tab.
-    pub(in crate::app) fn close_ifc(&mut self) {
+    pub fn close_ifc(&mut self) {
         let view = self.ifc.view;
         self.ifc = IfcTab { view, ..IfcTab::default() };
     }
@@ -287,7 +287,7 @@ impl App {
     }
 
     /// Searches the file: every view shows what holds `query`, the text jumps to the first line.
-    pub(in crate::app) fn ifc_query(&mut self, query: String) -> Task<Message> {
+    pub fn ifc_query(&mut self, query: String) -> Task<Message> {
         self.ifc.query = query;
         self.ifc_filter();
         let jump = self.ifc_jump();
@@ -296,7 +296,7 @@ impl App {
     }
 
     /// The next (or the previous) line found in the text, round the end.
-    pub(in crate::app) fn ifc_next(&mut self, forward: bool) -> Task<Message> {
+    pub fn ifc_next(&mut self, forward: bool) -> Task<Message> {
         let n = self.ifc.hits.len();
         if n == 0 {
             return Task::none();
@@ -314,13 +314,13 @@ impl App {
     }
 
     /// Shows another view of the file, scrolled to the picked node.
-    pub(in crate::app) fn ifc_show_view(&mut self, view: IfcView) -> Task<Message> {
+    pub fn ifc_show_view(&mut self, view: IfcView) -> Task<Message> {
         self.ifc.view = view;
         self.ifc_scroll_to_pick(true)
     }
 
     /// Opens or closes a row of the tree.
-    pub(in crate::app) fn ifc_toggle(&mut self, key: String) {
+    pub fn ifc_toggle(&mut self, key: String) {
         if !self.ifc.opened.remove(&key) {
             self.ifc.opened.insert(key);
         }
@@ -328,7 +328,7 @@ impl App {
     }
 
     /// The Relations view shows one relation, or all.
-    pub(in crate::app) fn ifc_relation(&mut self, relation: Option<Relation>) -> Task<Message> {
+    pub fn ifc_relation(&mut self, relation: Option<Relation>) -> Task<Message> {
         self.ifc.relation = relation;
         self.ifc_links();
         operation::snap_to(IfcView::Relations.id(), iced::widget::scrollable::RelativeOffset::START)
@@ -336,7 +336,7 @@ impl App {
 
     /// A node picked in the tab: its elements (and those of what it holds) are selected in the
     /// model; a node without any (a body) selects the element it is part of.
-    pub(in crate::app) fn ifc_pick(&mut self, node: u32) {
+    pub fn ifc_pick(&mut self, node: u32) {
         let Some(s) = self.ifc.structure.clone() else { return };
         self.ifc.pick = Some(node);
         let mut seen = HashSet::new();
@@ -357,7 +357,7 @@ impl App {
 
     /// The element selected in the model: its node is picked, the tree opened down to it, and
     /// the shown view scrolled to it when it is out of sight.
-    pub(in crate::app) fn ifc_follow(&mut self) -> Task<Message> {
+    pub fn ifc_follow(&mut self) -> Task<Message> {
         let Some(s) = self.ifc.structure.clone() else { return Task::none() };
         let id = self.selected.and_then(|(_, id)| id);
         if id == self.ifc.followed {
@@ -405,7 +405,7 @@ impl App {
 
     /// A view scrolled: remembers which rows are in sight; the table's headings follow its rows
     /// sideways.
-    pub(in crate::app) fn ifc_scrolled(&mut self, view: IfcView, v: Viewport) -> Task<Message> {
+    pub fn ifc_scrolled(&mut self, view: IfcView, v: Viewport) -> Task<Message> {
         self.ifc.scroll[view as usize] = (v.absolute_offset().y, v.bounds().height);
         match view {
             IfcView::Table => operation::scroll_to(TABLE_HEAD, AbsoluteOffset { x: Some(v.absolute_offset().x), y: None }),
@@ -414,7 +414,7 @@ impl App {
     }
 
     /// The panel under the 3D view: a bar with the file and what it holds, then the view of it.
-    pub(in crate::app) fn ifc_panel(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    pub fn ifc_panel(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let Some(s) = self.ifc.structure.as_deref() else { return Space::new().into() };
         match self.ifc.view {
             IfcView::Text => self.ifc_text(p, s),
@@ -433,7 +433,7 @@ impl App {
 
     /// The IFCX section of the right pane while the file shows: what it is, the ways to look at
     /// it, the search, and closing it. Nothing stands over the view itself.
-    pub(in crate::app) fn ifc_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
+    pub fn ifc_properties(&self, p: Palette, l: Language) -> Option<Element<'_, Message>> {
         let s = self.ifc.structure.as_deref().filter(|_| self.ifc.shown)?;
         let size = if s.bytes >= 1 << 20 { format!("{:.1} MB", s.bytes as f64 / (1 << 20) as f64) } else { format!("{} kB", s.bytes.div_ceil(1024)) };
         let info = format!(

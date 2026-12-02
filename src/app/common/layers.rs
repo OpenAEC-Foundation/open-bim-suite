@@ -30,7 +30,7 @@ pub enum SideTab {
 
 /// Whose layers the Layers tab shows and switches.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::app) enum LayersOf {
+pub enum LayersOf {
     /// The view in the viewport: the 3D view or a view's tab (also under a sheet, when it is the
     /// view picked there).
     Viewport,
@@ -41,7 +41,7 @@ pub(in crate::app) enum LayersOf {
 impl App {
     /// Whose layers the Layers tab shows: the viewport's, or on a sheet of the document the placed
     /// view picked; none on such a sheet without one, on a schedule or on a sheet of the model.
-    pub(in crate::app) fn layers_of(&self) -> Option<LayersOf> {
+    pub fn layers_of(&self) -> Option<LayersOf> {
         if self.active_doc_sheet.is_some() {
             let Some(SheetPick::View(i)) = self.sheet_pick else { return None };
             let path = self.placed_plan(i)?;
@@ -157,7 +157,7 @@ impl App {
 
     /// Keeps the layer switches and the hidden elements of the view in the viewport in the
     /// document (the 3D view keeps its own in the app), and cuts it again when they changed.
-    pub(in crate::app) fn keep_view_layers(&mut self) {
+    pub fn keep_view_layers(&mut self) {
         if !self.annotates { return; }
         let Some(path) = self.active_plan.clone() else { return };
         let own = self.own_switches(&self.viewport_switches());
@@ -184,7 +184,7 @@ impl App {
     }
 
     /// Cuts every view again that was cut (a model was switched on or off).
-    pub(in crate::app) fn cut_all_again(&mut self) {
+    pub fn cut_all_again(&mut self) {
         let paths: Vec<String> = self.cuts.keys().cloned().collect();
         for path in paths {
             self.cut_again(&path);
@@ -193,7 +193,7 @@ impl App {
 
     /// Switches layers on or off in the view whose layers the Layers tab shows (the viewport's
     /// while it shows none).
-    pub(in crate::app) fn switch_layers(&mut self, layers: &[usize], on: bool) {
+    pub fn switch_layers(&mut self, layers: &[usize], on: bool) {
         match self.layers_of() {
             Some(LayersOf::Placed(path)) => {
                 if !self.annotates { return; }
@@ -217,14 +217,14 @@ impl App {
     }
 
     /// The layers the search of the Layers tab finds (all without a search).
-    pub(in crate::app) fn layers_found(&self) -> Vec<usize> {
+    pub fn layers_found(&self) -> Vec<usize> {
         let Some(model) = &self.model else { return Vec::new() };
         let query = self.layers_query.trim().to_lowercase();
         (0..model.layers.len()).filter(|&i| query.is_empty() || model.layers[i].name.to_lowercase().contains(&query)).collect()
     }
 
     /// The name of the view whose layers the Layers tab shows.
-    pub(in crate::app) fn layers_view_name(&self, of: &LayersOf, l: Language) -> String {
+    pub fn layers_view_name(&self, of: &LayersOf, l: Language) -> String {
         let path = match of {
             LayersOf::Viewport => self.active_plan.as_deref(),
             LayersOf::Placed(path) => Some(path.as_str()),
@@ -365,7 +365,7 @@ impl App {
 }
 
 #[cfg(test)]
-pub(in crate::app) mod tests {
+pub mod tests {
     use super::*;
     use crate::app::paper::SheetPick;
     use crate::app::Message;
@@ -376,7 +376,7 @@ pub(in crate::app) mod tests {
 
     /// A room of 8 x 5 m with walls 3 m high (layer 0, "Walls") and a cupboard in it (layer 1,
     /// "Furniture", a box 2 m high), levels 00 at 0 and 01 at 3.
-    pub(in crate::app) fn room() -> Arc<Model> {
+    pub fn room() -> Arc<Model> {
         let positions = vec![0.,0.,0., 8.,0.,0., 8.,5.,0., 0.,5.,0., 0.,0.,3., 8.,0.,3., 8.,5.,3., 0.,5.,3.];
         let indices = vec![0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7];
         let walls = Layer { name: "Walls".into(), positions, indices, elements: vec![(10, 0, 24)], ..Layer::default() };
@@ -402,7 +402,7 @@ pub(in crate::app) mod tests {
         (app, plan)
     }
 
-    pub(in crate::app) fn shows(app: &App, wording: &str) -> bool {
+    pub fn shows(app: &App, wording: &str) -> bool {
         let mut ui = crate::app::test_ui(app, iced::Size::new(1400.0, 900.0));
         ui.find(wording).is_ok()
     }

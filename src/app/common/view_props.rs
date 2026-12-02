@@ -25,7 +25,7 @@ pub enum ViewField {
 impl App {
     /// The view of the document whose properties the right pane shows: the view in the viewport
     /// or the view picked on a sheet; `None` for the 3D view (and where the pane shows no view).
-    pub(in crate::app) fn properties_view(&self) -> Option<String> {
+    pub fn properties_view(&self) -> Option<String> {
         match self.layers_of()? {
             LayersOf::Viewport => self.active_plan.clone(),
             LayersOf::Placed(path) => Some(path),
@@ -33,7 +33,7 @@ impl App {
     }
 
     /// What a field of the View section shows: what is being typed in it, else the value in use.
-    pub(in crate::app) fn view_field_text(&self, path: &str, field: ViewField) -> String {
+    pub fn view_field_text(&self, path: &str, field: ViewField) -> String {
         if let Some((p, f, typed)) = &self.view_typing {
             if p == path && *f == field {
                 return typed.clone();
@@ -50,7 +50,7 @@ impl App {
     }
 
     /// Takes what is typed in a field of the View section, and uses it when it is valid.
-    pub(in crate::app) fn type_view_field(&mut self, field: ViewField, typed: String) {
+    pub fn type_view_field(&mut self, field: ViewField, typed: String) {
         let Some(path) = self.properties_view() else { return };
         let drawn_again = match field {
             ViewField::Name => {

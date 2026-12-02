@@ -30,7 +30,7 @@ pub enum KeyNavigation {
 
 /// The keys that walk, held now, and when the camera last moved.
 #[derive(Debug, Default, Clone)]
-pub(crate) struct Walking {
+pub struct Walking {
     /// W, S, D, A, E, Q: forward, back, right, left, up, down.
     held: [bool; 6],
     fast: bool,
@@ -38,12 +38,12 @@ pub(crate) struct Walking {
 }
 
 /// The place of a walking key in [`Walking::held`].
-pub(crate) fn walk_key(c: char) -> Option<usize> {
+pub fn walk_key(c: char) -> Option<usize> {
     "wsdaeq".find(c.to_ascii_lowercase())
 }
 
 impl Walking {
-    pub(crate) fn any(&self) -> bool {
+    pub fn any(&self) -> bool {
         self.held.iter().any(|&h| h)
     }
 
@@ -56,23 +56,23 @@ impl Walking {
 
 impl App {
     /// The 3D view shows a model to walk through (no sheet, view or drawing over it).
-    pub(crate) fn can_walk(&self) -> bool {
+    pub fn can_walk(&self) -> bool {
         self.model.is_some() && self.shown_view().is_none() && self.active_sheet.is_none() && self.active_doc_sheet.is_none()
     }
 
     /// A walking key is held.
     #[cfg(test)]
-    pub(crate) fn is_walking(&self) -> bool {
+    pub fn is_walking(&self) -> bool {
         self.walking.any()
     }
 
     /// Looking around with the right button.
-    pub(crate) fn looking(&self) -> bool {
+    pub fn looking(&self) -> bool {
         self.nav.held.is_some()
     }
 
     /// A walking key went down or up.
-    pub(in crate::app) fn walk_key(&mut self, key: char, down: bool, fast: bool) {
+    pub fn walk_key(&mut self, key: char, down: bool, fast: bool) {
         let Some(k) = walk_key(key) else { return };
         if down && (!self.can_walk() || self.key_navigation == KeyNavigation::Off) {
             return;
@@ -94,12 +94,12 @@ impl App {
     }
 
     /// Every key let go (the window lost the keyboard).
-    pub(in crate::app) fn walk_stop(&mut self) {
+    pub fn walk_stop(&mut self) {
         self.walking = Walking::default();
     }
 
     /// A frame while keys are held: the camera moves on by the time since the last one.
-    pub(in crate::app) fn walk_frame(&mut self, now: Instant) {
+    pub fn walk_frame(&mut self, now: Instant) {
         let Some(last) = self.walking.last else { return };
         if !self.can_walk() {
             self.walk_stop();
@@ -131,7 +131,7 @@ impl App {
 
 impl Message {
     /// A walking key from the keyboard, W A S D Q E, pressed or let go.
-    pub(crate) fn walk(key: char, down: bool, fast: bool) -> Option<Message> {
+    pub fn walk(key: char, down: bool, fast: bool) -> Option<Message> {
         walk_key(key).map(|_| Message::WalkKey { key: key.to_ascii_lowercase(), down, fast })
     }
 }

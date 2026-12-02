@@ -56,13 +56,13 @@ pub enum DocTab {
 
 impl App {
     /// Makes a floor plan of a level and shows it in its tab.
-    pub(in crate::app) fn new_plan(&mut self, level: &str) {
+    pub fn new_plan(&mut self, level: &str) {
         self.new_plan_of(level, PlanKind::Floor, "");
     }
 
     /// Makes a plan of `kind` of a level (named with `word` after the level's name, a floor plan
     /// excepted) and shows it in its tab; the level list of the Views tab closes.
-    pub(in crate::app) fn new_plan_of(&mut self, level: &str, kind: PlanKind, word: &str) {
+    pub fn new_plan_of(&mut self, level: &str, kind: PlanKind, word: &str) {
         self.views_picker = None;
         if let Some(plan) = self.document.add_plan_of(level, kind, word) {
             self.view_made(&plan);
@@ -117,7 +117,7 @@ impl App {
     /// Shows a view of the document in its tab, opening the tab the first time: a plan from
     /// above, orthographic, the section box from just under its level up to its cut; a section
     /// or elevation level, in its box; a 3D view as it was left.
-    pub(in crate::app) fn open_plan(&mut self, path: &str) {
+    pub fn open_plan(&mut self, path: &str) {
         self.active_doc_sheet = None; self.booklet.shown = false;
         let mut drawing = None;
         if !self.open_plans.iter().any(|o| o.path == path) {
@@ -153,7 +153,7 @@ impl App {
 
     /// Makes a 3D view of what the 3D tab shows (its camera, section box, layers and hidden
     /// elements), named `<word> <n>`, and shows it in its tab.
-    pub(in crate::app) fn new_view_3d(&mut self, word: &str) {
+    pub fn new_view_3d(&mut self, word: &str) {
         if self.model.is_none() {
             return;
         }
@@ -206,7 +206,7 @@ impl App {
 
     /// The document as it is now: with the camera and section box of the 3D view whose tab
     /// shows, which it keeps for good when its tab is left.
-    pub(crate) fn document_now(&self) -> crate::document::Document {
+    pub fn document_now(&self) -> crate::document::Document {
         let mut document = self.document.clone();
         if let Some(path) = self.active_plan.as_deref().filter(|p| document.view_3d(p).is_some()) {
             let slot = self.view_slot();
@@ -262,7 +262,7 @@ impl App {
 
     /// The section box of a view's open tab: a floor plan's range in height and crop in plan
     /// (all of the model without one), a section's box.
-    pub(in crate::app) fn fit_plan_section(&mut self, path: &str) {
+    pub fn fit_plan_section(&mut self, path: &str) {
         let b = if self.document.section(path).is_some() {
             let Some(b) = self.section_box(path) else { return };
             b
@@ -289,7 +289,7 @@ impl App {
     }
 
     /// Closes a floor plan's tab; when it showed, the plan before it (or the 3D view) shows.
-    pub(in crate::app) fn close_plan(&mut self, path: &str) {
+    pub fn close_plan(&mut self, path: &str) {
         let Some(k) = self.open_plans.iter().position(|o| o.path == path) else { return };
         if self.active_plan.as_deref() == Some(path) {
             let next = k.checked_sub(1).or((self.open_plans.len() > 1).then_some(1)).map(|i| self.open_plans[i].path.clone());
@@ -307,7 +307,7 @@ impl App {
 
     /// Lets the viewport show the 3D view (`None`) or a floor plan's tab: the camera and section
     /// box of the tab shown so far stay with it, those of the other come back.
-    pub(in crate::app) fn load_view(&mut self, target: Option<String>) {
+    pub fn load_view(&mut self, target: Option<String>) {
         if self.active_plan == target {
             return;
         }
@@ -389,7 +389,7 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn select_tab(&mut self, i: usize) -> Task<Message> {
+    pub fn select_tab(&mut self, i: usize) -> Task<Message> {
         match self.doc_tabs().get(i).copied() {
             Some(DocTab::Model) => {
                 self.active_sheet = None; self.active_draft = None;
@@ -428,7 +428,7 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn close_tab(&mut self, i: usize) -> Task<Message> {
+    pub fn close_tab(&mut self, i: usize) -> Task<Message> {
         match self.doc_tabs().get(i).copied() {
             Some(DocTab::Plan(k)) => {
                 let path = self.open_plans[k].path.clone();
@@ -460,14 +460,14 @@ impl App {
     }
 
     /// The Views tab.
-    pub(in crate::app) fn view_group_header(&self, p: Palette, key: &'static str, label: &str) -> Element<'static, Message> {
+    pub fn view_group_header(&self, p: Palette, key: &'static str, label: &str) -> Element<'static, Message> {
         let arrow = if self.collapsed_view_groups.contains(key) { "▸" } else { "▾" };
         button(row![text(arrow).size(12), text(if key == "view-root" { label.to_owned() } else { label.to_uppercase() }).size(11).font(FONT_BOLD)].spacing(5).align_y(Center))
             .padding([3, 7]).width(Fill).style(move |_, state| p.row_button(state))
             .on_press(Message::ToggleViewGroup(key)).into()
     }
 
-    pub(in crate::app) fn views_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    pub fn views_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
         if self.model.is_none() {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
         }

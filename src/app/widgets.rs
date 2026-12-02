@@ -7,18 +7,18 @@ pub const FONT_BOLD: Font = Font { weight: iced::font::Weight::Semibold, ..FONT 
 /// The choice of how the model is drawn under the view cube: its width, its top (under the
 /// cube's lens button) and the distance of the cube's middle from the right edge
 /// ([`crate::view_cube`]), in logical pixels.
-pub(in crate::app) const STYLE_WIDTH: f32 = 116.0;
-pub(in crate::app) const STYLE_TOP: f32 = 150.0;
-pub(in crate::app) const CUBE_RIGHT: f32 = 73.0;
+pub const STYLE_WIDTH: f32 = 116.0;
+pub const STYLE_TOP: f32 = 150.0;
+pub const CUBE_RIGHT: f32 = 73.0;
 
 /// A way of drawing the model, named in the interface language, as the view cube offers it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(in crate::app) struct Look(pub(in crate::app) RenderMode, pub(in crate::app) &'static str);
+pub struct Look(pub(in crate::app) RenderMode, pub(in crate::app) &'static str);
 
 /// A way to order the views in the explorer: its label and the name of its browser organization
 /// (empty: by kind).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::app) struct OrderChoice(pub(in crate::app) String, pub(in crate::app) String);
+pub struct OrderChoice(pub(in crate::app) String, pub(in crate::app) String);
 
 impl std::fmt::Display for OrderChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -34,7 +34,7 @@ impl std::fmt::Display for Look {
 
 /// Overall progress of a load: each step owns a share of the bar and fills it asymptotically
 /// with its running time (the loaders report steps, not percentages).
-pub(in crate::app) fn load_fraction(phase: loaders::Phase, seconds: f32, slow: bool) -> f32 {
+pub fn load_fraction(phase: loaders::Phase, seconds: f32, slow: bool) -> f32 {
     use loaders::Phase;
     let (start, share, tau) = match phase {
         Phase::Read => (0.0, 0.3, if slow { 3.0 } else { 0.8 }),
@@ -49,7 +49,7 @@ pub(in crate::app) fn load_fraction(phase: loaders::Phase, seconds: f32, slow: b
 /// The loading card (as the OpenAEC dialogs: 12 px radius, amber accent): format badge, file name
 /// and elapsed time; the three steps; a bar that eases within the current step with a moving
 /// sheen; the step and percentage; for Revit after a few seconds a hint why it takes a while.
-pub(in crate::app) fn loading_card<'a>(
+pub fn loading_card<'a>(
     p: Palette,
     l: Language,
     file: &'a str,
@@ -184,7 +184,7 @@ pub(in crate::app) fn loading_card<'a>(
 /// A property: label and value side by side (2 : 3), both wrapping, so long words never overlap;
 /// a long label (a project parameter such as "opdrachtgever_projectmanager") gets its own line
 /// with the value below it, instead of being broken mid-word.
-pub(in crate::app) fn prop_row(p: Palette, label: String, value: String) -> Element<'static, Message> {
+pub fn prop_row(p: Palette, label: String, value: String) -> Element<'static, Message> {
     if label.chars().count() > 16 {
         return column![
             text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph),
@@ -207,14 +207,14 @@ pub(in crate::app) fn prop_row(p: Palette, label: String, value: String) -> Elem
 pub const LAYER_GROUP: &str = " › ";
 
 /// The group of a layer name and the layer's own name (the whole name without a group).
-pub(in crate::app) fn layer_group(name: &str) -> (Option<&str>, &str) {
+pub fn layer_group(name: &str) -> (Option<&str>, &str) {
     match name.split_once(LAYER_GROUP) {
         Some((group, rest)) if !group.trim().is_empty() && !rest.trim().is_empty() => (Some(group), rest),
         _ => (None, name),
     }
 }
 
-pub(in crate::app) fn group_header(p: Palette, title: &str, tag: Option<&'static str>, count: usize, open: bool, msg: Message) -> Element<'static, Message> {
+pub fn group_header(p: Palette, title: &str, tag: Option<&'static str>, count: usize, open: bool, msg: Message) -> Element<'static, Message> {
     use openaec_ui::icons::Icon;
     let arrow = svg(svg::Handle::from_memory(if open { Icon::DisclosureExpanded } else { Icon::DisclosureCollapsed }.bytes()))
         .width(12)
@@ -235,7 +235,7 @@ pub(in crate::app) fn group_header(p: Palette, title: &str, tag: Option<&'static
     .into()
 }
 
-pub(in crate::app) fn big_button<'a>(p: Palette, icon: &'static str, label: &'static str, msg: Message, active: bool) -> Element<'a, Message> {
+pub fn big_button<'a>(p: Palette, icon: &'static str, label: &'static str, msg: Message, active: bool) -> Element<'a, Message> {
     let tint = if active { p.accent } else { p.text };
     button(
         column![
@@ -257,7 +257,7 @@ pub(in crate::app) fn big_button<'a>(p: Palette, icon: &'static str, label: &'st
     .into()
 }
 
-pub(in crate::app) fn group<'a>(p: Palette, label: &'static str, content: Element<'a, Message>) -> Element<'a, Message> {
+pub fn group<'a>(p: Palette, label: &'static str, content: Element<'a, Message>) -> Element<'a, Message> {
     column![
         container(content).height(Fill).align_y(Center),
         text(label).size(10).color(p.group_label).font(FONT_BOLD),
@@ -268,7 +268,7 @@ pub(in crate::app) fn group<'a>(p: Palette, label: &'static str, content: Elemen
     .into()
 }
 
-pub(in crate::app) fn separator<'a>(p: Palette) -> Element<'a, Message> {
+pub fn separator<'a>(p: Palette) -> Element<'a, Message> {
     container(rule::vertical(1).style(move |_| rule::Style {
         color: p.border,
         radius: 0.0.into(),
@@ -280,7 +280,7 @@ pub(in crate::app) fn separator<'a>(p: Palette) -> Element<'a, Message> {
     .into()
 }
 
-pub(in crate::app) fn panel_header<'a>(p: Palette, title: &'static str, badge: Option<String>) -> Element<'a, Message> {
+pub fn panel_header<'a>(p: Palette, title: &'static str, badge: Option<String>) -> Element<'a, Message> {
     container(
         row![text(title).size(12).font(FONT_BOLD).color(p.text).width(Fill)]
             .push(badge.map(|b| text(b).size(11).color(p.text_muted)))
@@ -294,13 +294,13 @@ pub(in crate::app) fn panel_header<'a>(p: Palette, title: &'static str, badge: O
 
 /// The language of the stand-alone layout (`--screenshot`): English, or the language of
 /// `O3V_LANG` (`nl`, `de`, `fr`).
-pub(crate) fn standalone_language() -> Language {
+pub fn standalone_language() -> Language {
     std::env::var("O3V_LANG").ok().and_then(|code| Language::from_code(&code)).unwrap_or(Language::English)
 }
 
 /// A side panel of the stand-alone layout, as wide as the shell's pane (explorer 220, properties
 /// 290), so `--screenshot` shows what the window shows.
-pub(in crate::app) fn panel<'a>(p: Palette, header: Element<'a, Message>, content: Element<'a, Message>, width: u32) -> Element<'a, Message> {
+pub fn panel<'a>(p: Palette, header: Element<'a, Message>, content: Element<'a, Message>, width: u32) -> Element<'a, Message> {
     container(column![header, container(content).padding(10).height(Fill)])
         .width(width)
         .height(Fill)
@@ -320,7 +320,7 @@ pub fn format_count(n: usize) -> String {
     out
 }
 
-pub(in crate::app) fn format_bytes(n: u64) -> String {
+pub fn format_bytes(n: u64) -> String {
     match n {
         0..1024 => format!("{n} B"),
         1024..1_048_576 => format!("{:.1} KB", n as f64 / 1024.0),
@@ -328,12 +328,12 @@ pub(in crate::app) fn format_bytes(n: u64) -> String {
     }
 }
 
-pub(in crate::app) fn format_vec(v: [f32; 3]) -> String {
+pub fn format_vec(v: [f32; 3]) -> String {
     format!("{:.2}, {:.2}, {:.2}", v[0], v[1], v[2])
 }
 
 impl Palette {
-    pub(in crate::app) fn dim(c: iced::Color) -> iced::Color {
+    pub fn dim(c: iced::Color) -> iced::Color {
         iced::Color { a: c.a * 0.7, ..c }
     }
 }

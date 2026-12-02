@@ -14,7 +14,7 @@ use web_time::Instant;
 
 impl App {
     /// The bar's Export button; open, the formats to export in follow it.
-    pub(in crate::app) fn export_control(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    pub fn export_control(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let open = self.export_menu;
         let export = button(text(l.text("Exporteren", "Export")).size(12))
             .padding([3, 10])
@@ -31,7 +31,7 @@ impl App {
 
     /// The drawing of the sheet or view shown, its views cut first where they are not yet;
     /// `None` when neither shows.
-    pub(in crate::app) fn drawing_to_export(&mut self) -> Option<Drawing2d> {
+    pub fn drawing_to_export(&mut self) -> Option<Drawing2d> {
         if let Some(sheet) = self.active_doc_sheet.clone() {
             let views: Vec<String> = self.document.sheet(&sheet)?.views.iter().map(|v| v.plan.clone()).collect();
             for view in &views {
@@ -58,7 +58,7 @@ impl App {
     /// Writes the drawing of the sheet or view shown to `path`, in the format its extension names
     /// (pdf, svg, dxf, dwg, png, ifccad). How many bytes were written. For the remote control.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn export_shown_to(&mut self, path: &std::path::Path) -> Result<usize, String> {
+    pub fn export_shown_to(&mut self, path: &std::path::Path) -> Result<usize, String> {
         let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
         let format = match extension.as_str() {
             "pdf" => DrawingFormat::Pdf,
@@ -76,7 +76,7 @@ impl App {
     }
 
     /// Exports the drawing of the sheet or view shown in `format`.
-    pub(in crate::app) fn export_drawing(&mut self, format: DrawingFormat) -> Task<Message> {
+    pub fn export_drawing(&mut self, format: DrawingFormat) -> Task<Message> {
         match self.drawing_to_export() {
             Some(drawing) => export_task(drawing, format, self.document_folder()),
             None => {
@@ -87,7 +87,7 @@ impl App {
     }
 
     /// Writes every sheet of the document as one PDF, a page per sheet in their order.
-    pub(in crate::app) fn export_booklet(&mut self) -> Task<Message> {
+    pub fn export_booklet(&mut self) -> Task<Message> {
         let drawings = self.booklet_drawings();
         if drawings.is_empty() {
             self.status = crate::app::Status::Error("The document has no sheets".to_string());
@@ -134,7 +134,7 @@ impl App {
     }
 
     /// Where the dialog starts: the model's folder, else the work folder.
-    pub(crate) fn document_folder(&self) -> Option<PathBuf> {
+    pub fn document_folder(&self) -> Option<PathBuf> {
         #[cfg(not(target_arch = "wasm32"))]
         return crate::ui::host_io::dialog_folder(self.model.as_ref().and_then(|m| m.path.parent().map(PathBuf::from)), crate::ui::host_io::work_folder());
         #[cfg(target_arch = "wasm32")]

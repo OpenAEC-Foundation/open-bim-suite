@@ -1,7 +1,7 @@
 use super::*;
 
 impl App {
-    pub(crate) fn model_matrix(&self) -> Mat4 {
+    pub fn model_matrix(&self) -> Mat4 {
         match (&self.model, self.flip_up) {
             (Some(m), true) if m.source_y_up => Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2),
             (Some(_), true) => Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2),
@@ -9,7 +9,7 @@ impl App {
         }
     }
 
-    pub(crate) fn aspect(&self) -> f32 {
+    pub fn aspect(&self) -> f32 {
         self.viewport_size.0 / self.viewport_size.1.max(1.0)
     }
 
@@ -24,7 +24,7 @@ impl App {
     }
 
     /// `camera` framing the whole model.
-    pub(in crate::app) fn fitted(&self, mut camera: Camera) -> Camera {
+    pub fn fitted(&self, mut camera: Camera) -> Camera {
         if let Some(b) = self.framing_bounds() {
             camera.fit(&b, self.aspect());
         }
@@ -34,7 +34,7 @@ impl App {
     /// Keeps the depth drawn reaching the whole model from wherever the view looks. The near and
     /// far planes hang on the radius of what was framed last (a selection, a view, a clash) about
     /// the point looked at: zoomed in on that, the rest of the model was cut away.
-    pub(in crate::app) fn keep_reach(&mut self) {
+    pub fn keep_reach(&mut self) {
         self.camera.cut_at_eye = self.front_cut;
         if let Some(b) = self.framing_bounds() {
             let reach = b.radius() + self.camera.target.distance(Vec3::from_array(b.center()));
@@ -58,21 +58,21 @@ impl App {
 
     /// The model's bounds in world space (after the up-axis override), as drawn: pulled apart
     /// by the exploded view.
-    pub(crate) fn world_bounds(&self) -> Option<Bounds> {
+    pub fn world_bounds(&self) -> Option<Bounds> {
         let model = self.model.as_ref()?;
         // an empty model (one to model in) has no bounds yet
         self.explode_bounds.or_else(|| model.bounds.is_valid().then(|| transform_bounds(&model.bounds, &self.model_matrix())))
     }
 
     /// The offset (world) of vertex `i` of layer `l` in the exploded view.
-    pub(crate) fn explode_offset(&self, l: usize, i: u32) -> Vec3 {
+    pub fn explode_offset(&self, l: usize, i: u32) -> Vec3 {
         let unit = self.explode_index.as_ref().map_or(0, |e| e.unit(l, i));
         self.explode_offsets.get(unit).map_or(Vec3::ZERO, |o| Vec3::new(o[0], o[1], o[2]))
     }
 
     /// Recomputes where the units of the exploded view are drawn, after its switch, mode or
     /// amounts, or the up axis changed; the far plane makes room for the model pulled apart.
-    pub(in crate::app) fn update_explode(&mut self) {
+    pub fn update_explode(&mut self) {
         let Some(index) = self.explode_index.clone() else { return };
         let amount = if self.explode_on { self.explode.map(|v| v / 100.0) } else { [0.0; 3] };
         let mm = self.model_matrix();
@@ -85,7 +85,7 @@ impl App {
     }
 
     /// World bounds of the selected triangles.
-    pub(crate) fn selection_bounds(&self) -> Option<Bounds> {
+    pub fn selection_bounds(&self) -> Option<Bounds> {
         let model = self.model.as_ref()?;
         let mm = self.model_matrix();
         let mut b = Bounds::empty();
@@ -249,7 +249,7 @@ impl App {
     }
 
     /// Turns the camera to (yaw, pitch) and frames the model, animated.
-    pub(in crate::app) fn turn_to(&mut self, yaw: f32, pitch: f32) {
+    pub fn turn_to(&mut self, yaw: f32, pitch: f32) {
         let mut to = self.camera;
         to.yaw = yaw;
         to.pitch = pitch.clamp(-89.9f32.to_radians(), 89.9f32.to_radians());

@@ -4,7 +4,7 @@ pub struct ModelEntry {
     pub model: Arc<Model>,
     pub visible: bool,
     pub layers: std::ops::Range<usize>,
-    pub(in crate::app) layer_visibility: Vec<bool>,
+    pub layer_visibility: Vec<bool>,
     /// Where it was moved to and where its zero point lies in it.
     pub placed: origin::Placed,
     /// The discipline and the party that made it (typed; kept in the project).
@@ -13,7 +13,7 @@ pub struct ModelEntry {
 }
 
 impl ModelEntry {
-    pub(in crate::app) fn new(model: Arc<Model>, first_layer: usize) -> Self {
+    pub fn new(model: Arc<Model>, first_layer: usize) -> Self {
         let layers = first_layer..first_layer + model.layers.len();
         let layer_visibility = model.layers.iter().map(|layer| !layer.hidden).collect();
         Self { model, visible: true, layers, layer_visibility, placed: origin::Placed::default(), discipline: String::new(), party: String::new() }
@@ -38,7 +38,7 @@ pub enum Status {
 
 /// Where Save writes: a model file in a format (and IFC schema), or a project.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum SaveTarget {
+pub enum SaveTarget {
     Model(PathBuf, export::IfcSchema),
     Project(PathBuf),
 }
@@ -47,24 +47,24 @@ pub struct App {
     pub theme: ThemeKind,
     pub model: Option<Arc<Model>>,
     pub models: Vec<ModelEntry>,
-    pub(in crate::app) adding_model: bool,
+    pub adding_model: bool,
     /// The files still to add after the one loading, when several are added at once: each is
     /// read, and the scene is built once, after the last.
-    pub(in crate::app) add_queue: Vec<loaders::Source>,
-    pub(in crate::app) work_packages: crate::app::kinds::validator::work_packages::Register,
+    pub add_queue: Vec<loaders::Source>,
+    pub work_packages: crate::app::kinds::validator::work_packages::Register,
     /// Facility management: the installations, their sensors and readings (see `fm`).
     pub fm: crate::app::kinds::fm::Fm,
     /// The project whose files are loading: its set-up is put back when the last is in.
-    pub(in crate::app) project_opening: Option<project_file::Opening>,
+    pub project_opening: Option<project_file::Opening>,
     /// Models read from the queue that the scene does not show yet.
-    pub(in crate::app) scene_stale: bool,
+    pub scene_stale: bool,
     /// What laying the added models on the first by their grids did, for the status bar.
-    pub(in crate::app) aligned: Vec<String>,
+    pub aligned: Vec<String>,
     /// The files of the last model when they layer over each other (IFCX) and that model: a
     /// file of the same kind added next composes with them into that model.
-    pub(in crate::app) layer_stack: (Vec<loaders::Source>, Option<u64>),
+    pub layer_stack: (Vec<loaders::Source>, Option<u64>),
     /// The files of the load running now, and whether it replaces the last model (a restack).
-    pub(in crate::app) loading_stack: (Vec<loaders::Source>, bool),
+    pub loading_stack: (Vec<loaders::Source>, bool),
     pub visible: Vec<bool>,
     pub camera: Camera,
     pub mode: RenderMode,
@@ -107,10 +107,10 @@ pub struct App {
     pub status: Status,
     /// The schema the next save writes a `.ifc` in (Export IFC 4x3, `save_file` with a schema);
     /// back to IFC 4 once that save starts.
-    pub(crate) save_schema: export::IfcSchema,
+    pub save_schema: export::IfcSchema,
     /// Where Save (Ctrl+S) writes without asking: the file or project saved to, or opened as a
     /// project, last.
-    pub(crate) save_target: Option<SaveTarget>,
+    pub save_target: Option<SaveTarget>,
     pub viewport_size: (f32, f32),
     /// The last press was a finger's, not the mouse's: the hint shows the touch gestures.
     pub fingers: bool,
@@ -144,9 +144,9 @@ pub struct App {
     /// there were when it began (the line drawn between the two points is not kept).
     pub moving_model: Option<(usize, usize)>,
     /// The move by picked points aligns by two pairs of them, turning the model as well.
-    pub(crate) align_pairs: bool,
+    pub align_pairs: bool,
     /// The model (by its place among the models) a new revision is loading for.
-    pub(in crate::app) replacing: Option<usize>,
+    pub replacing: Option<usize>,
     /// The saved view last shown.
     pub active_view: Option<usize>,
     /// Show the model's grid lines with their bubbles.
@@ -185,20 +185,20 @@ pub struct App {
     /// Sheets of the document open in a document tab (paths), and the one shown.
     pub open_doc_sheets: Vec<String>,
     pub active_doc_sheet: Option<String>,
-    pub(crate) sheet_zoom: f64,
-    pub(crate) sheet_pan: [f64; 2],
+    pub sheet_zoom: f64,
+    pub sheet_pan: [f64; 2],
     /// The cut of every floor plan placed on a sheet, by the plan's path.
     pub cuts: std::collections::HashMap<String, Arc<crate::drawing::Cut>>,
     /// The drawings laid on the levels.
     pub underlays: Vec<crate::underlay::Underlay>,
     /// The lines the 3D view draws over the model, with their colours: the underlays' and the
     /// views' in 3D (world), made again when they change.
-    pub(in crate::app) overlay_lines: Arc<Vec<crate::views3d::Colored>>,
+    pub overlay_lines: Arc<Vec<crate::views3d::Colored>>,
     /// The filled triangles drawn with them: the arrow heads, supports and deformed profiles of
     /// a structural analysis model.
-    pub(in crate::app) overlay_faces: Arc<Vec<crate::structural::diagrams::Face>>,
+    pub overlay_faces: Arc<Vec<crate::structural::diagrams::Face>>,
     /// The cut faces of the section box and plane in their hatches, and what they were made from.
-    pub(in crate::app) cut_faces: Arc<crate::caps::CutFaces>,
+    pub cut_faces: Arc<crate::caps::CutFaces>,
     pub(in crate::app) cut_faces_key: Option<caps::CutFacesKey>,
     /// The cut faces are being made on a worker thread (see `caps`).
     pub(in crate::app) cut_faces_running: bool,
@@ -238,18 +238,18 @@ pub struct App {
     /// A parallel view cuts the model at the eye when zoomed in (`Camera::cut_at_eye`).
     pub front_cut: bool,
     /// Which heads are seen (per grid, its two ends), and for what view they were worked out.
-    pub(crate) heads_seen: (Option<(Camera, u64, (f32, f32), usize, usize)>, Vec<[bool; 2]>),
+    pub heads_seen: (Option<(Camera, u64, (f32, f32), usize, usize)>, Vec<[bool; 2]>),
     /// As seen: each dimension between the grids, and each level's two marks.
-    pub(crate) marks_seen: (Vec<bool>, Vec<[bool; 2]>),
+    pub marks_seen: (Vec<bool>, Vec<[bool; 2]>),
     pub(in crate::app) views_3d_key: Vec<u64>,
-    pub(in crate::app) views_3d_labels: Vec<(String, [f32; 3])>,
+    pub views_3d_labels: Vec<(String, [f32; 3])>,
     /// The bar's Export button is open: the formats to export the drawing shown in follow it.
     pub export_menu: bool,
     /// The sheets picked to export together, and as what.
-    pub(crate) sheet_export: sheet_export::State,
+    pub sheet_export: sheet_export::State,
     /// The dimension tool of the sheets is on.
     pub dimension_tool: bool,
-    pub(in crate::app) reference_target: Option<(Arc<str>, usize)>,
+    pub reference_target: Option<(Arc<str>, usize)>,
     /// The view's bar offers its tools to dimension, write and cut (the Modeller and the
     /// Validator; the Viewer only looks).
     pub annotates: bool,
@@ -279,7 +279,7 @@ pub struct App {
     pub more_marks: Vec<usize>,
     /// Groups of layers opened in the explorer (closed by default).
     pub open_layer_groups: HashSet<String>,
-    pub(in crate::app) collapsed_view_groups: HashSet<&'static str>,
+    pub collapsed_view_groups: HashSet<&'static str>,
     /// Sheets open in a document tab, in tab order, and the one shown in the workspace.
     pub open_sheets: Vec<usize>,
     pub active_sheet: Option<usize>,
@@ -295,7 +295,7 @@ pub struct App {
     /// The IFC tab: how the model's IFCX file is built up.
     pub ifc: IfcTab,
     /// The booklet: every sheet of the document in one tab.
-    pub(crate) booklet: paper::Booklet,
+    pub booklet: paper::Booklet,
     /// Docs: the documents of the project folder.
     pub docs: DocsTab,
     /// Library, the product: the source and the country its page shows.
@@ -379,7 +379,7 @@ pub struct App {
     /// The field of a Library editor the message being handled types into, if it does; and the
     /// one the last step of the history was typed into: typing on in it is the same step (see
     /// `undo`).
-    pub(in crate::app) step_typing: Option<undo::Typing>,
+    pub step_typing: Option<undo::Typing>,
     pub(in crate::app) last_typing: Option<undo::Typing>,
     /// The selection box while it is dragged: from, to (viewport pixels).
     pub box_select: Option<(Vec2, Vec2)>,
@@ -390,33 +390,33 @@ pub struct App {
     pub measure: MeasureState,
     /// Where the cursor rests in the viewport (x, y, width, height), waiting to be looked up for
     /// the measure tool; when the last lookup ended and how long it took.
-    pub(in crate::app) hover_request: Option<(f32, f32, f32, f32)>,
-    pub(in crate::app) hover_last: Option<(Instant, std::time::Duration)>,
+    pub hover_request: Option<(f32, f32, f32, f32)>,
+    pub hover_last: Option<(Instant, std::time::Duration)>,
     /// What the hover was found in besides the view: the section box and plane and the shown
     /// layers. When they change, it is looked up again.
-    pub(in crate::app) hover_scene: Option<HoverScene>,
+    pub hover_scene: Option<HoverScene>,
     /// Boxes around blocks of triangles of the model, for the ray of a click or hover.
-    pub(in crate::app) pick_index: Option<PickIndex>,
+    pub pick_index: Option<PickIndex>,
     /// The navigation under way: the point a drag orbits about, the depth it pans at, the
     /// point the wheel moves towards.
-    pub(in crate::app) nav: navigation::Navigation,
+    pub nav: navigation::Navigation,
     /// The keys that walk through the model (W, A, S, D, Q, E), held now.
-    pub(in crate::app) walking: walk::Walking,
+    pub walking: walk::Walking,
     /// Ctrl, Shift and Alt as they are held now.
-    pub(crate) modifiers: keyboard::Modifiers,
+    pub modifiers: keyboard::Modifiers,
     /// The row of a schedule (or takeoff) clicked last, while the Validator isolates what is
     /// clicked: clicking it again shows everything.
     pub(crate) picked_row: Option<(usize, usize)>,
     /// The selection and hover of structural nodes and members.
-    pub(crate) structural: structural::StructuralView,
+    pub structural: structural::StructuralView,
     /// The modelled elements and the tool placing them.
     pub modeller: crate::app::kinds::modeller::base::Modeller,
 }
 
 /// Width of the right-click menu (logical pixels), and about its height, to keep it inside the
 /// viewport.
-pub(in crate::app) const MENU_WIDTH: f32 = 230.0;
-pub(in crate::app) const MENU_HEIGHT: f32 = 292.0;
+pub const MENU_WIDTH: f32 = 230.0;
+pub const MENU_HEIGHT: f32 = 292.0;
 
 pub(in crate::app) type HoverScene = (Option<SectionBox>, Option<SectionPlane>, Vec<bool>, Arc<UnitKeySet>);
 
@@ -437,7 +437,7 @@ pub enum MenuItem {
 }
 
 /// Length of a camera transition (view cube, presets).
-pub(in crate::app) const ANIM_SECONDS: f32 = 0.45;
+pub const ANIM_SECONDS: f32 = 0.45;
 
 impl Default for App {
     fn default() -> Self {
