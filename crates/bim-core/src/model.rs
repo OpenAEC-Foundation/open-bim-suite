@@ -157,14 +157,21 @@ impl Model {
         self.index().joints.get(&id).into_iter().flatten().filter_map(|c| self.elements.get(c))
     }
 
-    /// The walls that may reach one of `points` (in the project's own coordinates), in id order:
-    /// every wall whose axis passes within its half thickness of one of them is among them.
-    pub(crate) fn walls_near(&self, points: &[DVec2]) -> Vec<&Element> {
+    /// The walls that may reach into the box from `lo` to `hi` in plan (in the project's own
+    /// coordinates), in id order: every wall whose footprint reaches into it is among them. A box
+    /// over too many cells gives all walls.
+    pub(crate) fn walls_in(&self, lo: DVec2, hi: DVec2) -> Vec<&Element> {
+        let cell = |v: f64| (v / CELL).floor() as i64;
+        let (x0, x1, y0, y1) = (cell(lo.x), cell(hi.x), cell(lo.y), cell(hi.y));
+        if !(lo.is_finite() && hi.is_finite()) || (x1 - x0 + 1).saturating_mul(y1 - y0 + 1) > MOST_CELLS {
+            return self.elements.values().filter(|e| matches!(e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }))).collect();
+        }
         let index = self.index();
         let mut ids: Vec<ElementId> = index.long_walls.clone();
-        for p in points {
-            let cell = ((p.x / CELL).floor() as i64, (p.y / CELL).floor() as i64);
-            ids.extend(index.walls.get(&cell).into_iter().flatten());
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                ids.extend(index.walls.get(&(x, y)).into_iter().flatten());
+            }
         }
         ids.sort_unstable();
         ids.dedup();
@@ -672,6 +679,11 @@ impl Model {
         if c.kind == ConnectionKind::Cut {
             return Ok((Vec::new(), JoinResult::default()));
         }
+        // two walls: the connection says how their joint is made (see `crate::joins`)
+        if crate::joins::both_walls(self, c) {
+            crate::joins::connection(self, c)?;
+            return Ok((Vec::new(), JoinResult::default()));
+        }
         // two building systems: they end at each other as their corner or T junction says
         if self.joins_systems(c) {
             crate::system::connection(self, c)?;
@@ -736,12 +748,23 @@ struct Joined {
     removals: Vec<Solid>,
 }
 
-/// A wall's layers reaching past its ends, cut back to its footprint at its corners.
+/// A wall's layers reaching past its ends, cut back to its footprint at its corners, with the
+/// walls that run through it taken out.
 fn joined_parts(p: &crate::element::PlanarDef, join: &crate::joins::WallJoin) -> Result<Vec<(Option<String>, Solid)>, Refusal> {
-    let prism = join.prism()?;
+    let prism = if join.bands.is_empty() { None } else { Some(join.prism()?) };
+    let slots: Vec<Solid> = join.slots.iter().map(|s| s.solid()).collect::<Result<_, _>>()?;
     crate::element::planar_parts_extended(p, join.extend)?
         .into_iter()
-        .map(|(material, solid)| Ok((material, boolean(&solid, &prism, BooleanOp::Intersection)?)))
+        .map(|(material, solid)| {
+            let mut solid = match &prism {
+                Some(prism) => boolean(&solid, prism, BooleanOp::Intersection)?,
+                None => solid,
+            };
+            for slot in &slots {
+                solid = boolean(&solid, slot, BooleanOp::Difference)?;
+            }
+            Ok((material, solid))
+        })
         .collect()
 }
 

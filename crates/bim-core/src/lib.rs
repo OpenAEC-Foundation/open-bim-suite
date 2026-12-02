@@ -115,6 +115,8 @@ pub enum Refusal {
     NotConvex,
     /// A grid line that is locked (pinned) was to be changed or removed.
     Locked,
+    /// Two walls are joined butt, mitre or kept apart.
+    WallJoin,
 }
 
 impl Refusal {
@@ -155,6 +157,7 @@ impl Refusal {
             Refusal::TooShortForFitting => "A run is too short for the fitting at its end.",
             Refusal::NotConvex => "A sloped roof needs an outline without inward corners: draw each wing as a roof of its own.",
             Refusal::Locked => "The grid line is locked: unlock it to change it.",
+            Refusal::WallJoin => "Two walls are joined butt, mitre or kept apart.",
         }
     }
 }
