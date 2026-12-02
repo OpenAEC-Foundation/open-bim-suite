@@ -18,10 +18,6 @@
 
 use crate::ext::modeller::*;
 use crate::app::App;
-use bim_core::{BuildUpDef, Element, ElementId, LinearDef, Model, ProfileDef, Refusal, Shape};
-use bim_library::{Lang, Library, LinearRole};
-use openaec_ui::Language;
-use crate::theme::Palette;
 
 pub use suite_app::app::type_follow::*;
 

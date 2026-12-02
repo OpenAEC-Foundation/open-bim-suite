@@ -341,7 +341,6 @@ fn fetch_task(_: Asked, _: Bounds, _: Frame, _: Option<Arc<Tin>>) -> Task<AppMes
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::SideTab;
     use bim_gis::pdok::Place;
 
     fn words() -> Words {

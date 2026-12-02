@@ -1,22 +1,9 @@
-#![allow(unused_imports, dead_code)]
+#![allow(dead_code)]
 use suite_app::app::drawings::sheets::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{group_header, App, Message};
-use crate::document::{Dimension, DimensionStyle, Note, Tick};
-use crate::drawing::Cut;
-use crate::model::{Model, Sheet, SheetRect};
+use crate::app::{App};
+use crate::model::{Sheet, SheetRect};
 use std::sync::Arc;
-use crate::theme::Palette;
-use iced::alignment;
-use iced::mouse;
-use iced::widget::canvas::{self, Frame, Path, Stroke};
-use iced::widget::text::Wrapping;
-use iced::widget::{button, canvas as canvas_widget, container, text, Column};
-use iced::{Color, Element, Fill, Padding, Point, Rectangle, Size, Task, Vector};
-use openaec_ui::Language;
-use serde_json::{json, Value};
-use crate::model::view3d_key;
+use iced::{Size};
 
 pub mod tests {
     use super::*;

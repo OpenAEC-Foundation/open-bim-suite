@@ -12,6 +12,7 @@
 
 #[cfg(test)]
 use crate::ext::*;
+#[cfg(not(test))]
 use crate::ext::modeller::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::document::{PlanKind, SectionKind};

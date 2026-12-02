@@ -1,14 +1,5 @@
-#![allow(unused_imports)]
 use suite_app::app::common::fields::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{App, Message, ModelEntry, Palette};
-use crate::fields::{number, Fields};
-use crate::model::Model;
-use iced::widget::text::Wrapping;
-use iced::widget::{column, container, pick_list, row, text, Space};
-use iced::{Center, Element, Length};
-use openaec_ui::Language;
+use crate::app::{App, Message};
 use std::sync::Arc;
 
 #[cfg(test)]

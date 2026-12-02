@@ -1,16 +1,9 @@
-#![allow(unused_imports, dead_code)]
+#![allow(dead_code)]
 use suite_app::app::drawings::marks::*;
-use crate::app::*;
-use crate::app::ext::*;
 use crate::app::{App, Message};
-use crate::document::{Align, Dimension, DimensionStyle, DimensionUnit, Note, Tick};
-use crate::drawing::Cut;
-use crate::measure::hover::Screen;
-use crate::theme::Palette;
-use glam::{Vec2, Vec3};
-use iced::widget::canvas::{self, Frame, Path, Stroke};
-use iced::widget::{button, container, text, text_input, Row};
-use iced::{alignment, keyboard, mouse, Center, Color, Element, Point, Rectangle, Size};
+use glam::{Vec3};
+use iced::widget::canvas::{self};
+use iced::{mouse, Point, Rectangle, Size};
 use openaec_ui::Language;
 use std::sync::Arc;
 

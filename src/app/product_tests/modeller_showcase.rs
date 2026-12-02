@@ -1,4 +1,4 @@
-#![allow(unused_imports, dead_code)]
+#![allow(dead_code)]
 //! A project that shows every system type of the library and the joins between elements, written
 //! as an IFCX file: a timber-frame house (corners, T junctions, openings, prefab units), a sample
 //! of every system type per group, corners and T junctions of framed systems apart, wall joins and
@@ -7,17 +7,10 @@
 //! `SHOWCASE_OUT=path.ifcx cargo test --lib writes_the_systems_showcase -- --ignored --nocapture`
 
 use suite_modeller::*;
-use crate::app::ext::*;
-use crate::app::{App, ModelEntry};
-use crate::model::{Layer, Model};
-use crate::selection::Pickable;
+use crate::app::{App};
 use bim_core::element::PlanarForm;
-use suite_modeller::placement::Settings;
-use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, LinearDef, Mesh, PlanarDef, PointDef, ProfileDef, Refusal, Shape, SystemDef};
-use glam::{DVec2, DVec3, Vec3};
-use openaec_ui::Language;
-use std::path::PathBuf;
-use std::sync::Arc;
+use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, LinearDef, PlanarDef, ProfileDef, Refusal, Shape, SystemDef};
+use glam::{DVec2, DVec3};
 use bim_core::Opening;
 use bim_library::{Lang, SystemGroup};
 use std::iter::once;
@@ -101,7 +94,7 @@ pub fn build() -> (App, Log) {
     // 1. the house: timber frames 140 around, an interior frame ending on two of them, a floor
     //    under it and a ceiling in it
     let outer = "system.timber-frame-140";
-    let mut frame = |app: &mut App, log: &mut Log, id: &str, a: DVec2, b: DVec2, openings: Vec<Opening>| system(app, id, a, b, h, openings).and_then(|s| add(app, log, &name(id), s));
+    let frame = |app: &mut App, log: &mut Log, id: &str, a: DVec2, b: DVec2, openings: Vec<Opening>| system(app, id, a, b, h, openings).and_then(|s| add(app, log, &name(id), s));
     let south = frame(&mut app, &mut log, outer, p(0.0, 0.0), p(w, 0.0), vec![DOOR, window(2.7), window(5.1)]);
     let east = frame(&mut app, &mut log, outer, p(w, 0.0), p(w, d), vec![window(1.8)]);
     frame(&mut app, &mut log, outer, p(w, d), p(0.0, d), vec![window(1.2), Opening { along: 4.2, sill: 0.0, width: 1.8, height: 2.315, framing: None }]);
@@ -145,7 +138,7 @@ pub fn build() -> (App, Log) {
     if on(3) {
     // 3. framed systems meeting: corners of one and of two thicknesses, a T, two kept apart, and
     //    the same corners in the other groups
-    let mut meet = |app: &mut App, log: &mut Log, at: DVec2, first: &str, second: &str, tee: bool, kind: Option<ConnectionKind>| {
+    let meet = |app: &mut App, log: &mut Log, at: DVec2, first: &str, second: &str, tee: bool, kind: Option<ConnectionKind>| {
         if !has(first) || !has(second) {
             return;
         }
@@ -418,7 +411,7 @@ fn build_building() -> (App, Log) {
     for storey in 0..2 {
         let base = 3.0 * storey as f64;
         let level = app.document.levels().iter().find(|l| (l.elevation - base).abs() < 1e-6).map(|l| l.path.clone());
-        let mut place = |app: &mut App, log: &mut Log, name: &str, shape: Option<Shape>| match shape {
+        let place = |app: &mut App, log: &mut Log, name: &str, shape: Option<Shape>| match shape {
             Some(shape) => match app.add_element(name, level.clone(), shape) {
                 Ok(_) => log.placed += 1,
                 Err(refusal) => log.refused.push(format!("storey {storey}, {name}: {refusal:?}")),

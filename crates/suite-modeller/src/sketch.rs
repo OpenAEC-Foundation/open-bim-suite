@@ -1212,19 +1212,7 @@ pub impl App {
 #[cfg(test)]
 mod tests {
 
-    fn modelling() -> App {
-        let mut app = App::default();
-        app.new_model("Level 0");
-        app.viewport_size = (1000.0, 800.0);
-        app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
-        app.camera.ortho = true;
-        app.camera.target = glam::Vec3::ZERO;
-        app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
-        app
-    }
     use super::*;
-    use crate::app::Message;
-    use crate::viewport::Navigate;
 
     fn seg(a: (f64, f64), b: (f64, f64)) -> Segment {
         Segment::line(DVec2::new(a.0, a.1), DVec2::new(b.0, b.1))
@@ -1288,50 +1276,6 @@ mod tests {
         let left = trimmed(&both, 0, DVec2::new(0.2, -0.6));
         let quarter = Segment { a: DVec2::new(1.0, -1.0), b: DVec2::new(2.0, 0.0), bulge: (PI / 8.0).tan() };
         assert!(near(&left, &[quarter, both[1]]), "{left:?}");
-    }
-
-    /// A floor 4 × 3 m with its top at 0, selected.
-    fn floor() -> (App, ElementId) {
-        let mut app = modelling();
-        let outline = vec![DVec2::ZERO, DVec2::new(4.0, 0.0), DVec2::new(4.0, 3.0), DVec2::new(0.0, 3.0)];
-        let shape = Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.25, openings: Vec::new(), build_up: None });
-        let id = app.add_element("Floor", None, shape).unwrap();
-        app.keep_model_history();
-        app.select_modelled(id);
-        (app, id)
-    }
-
-    /// The outline, the openings and the bulges of floor `id`.
-    fn slab_of(app: &App, id: ElementId) -> (Vec<DVec2>, Vec<Vec<DVec2>>, Vec<f64>) {
-        let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, bulges, .. }, .. }) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
-        (outline, holes, bulges)
-    }
-
-    fn slabs(app: &App) -> Vec<ElementId> {
-        app.modeller.model.iter().filter(|e| e.class() == "IfcSlab").map(|e| e.id).collect()
-    }
-
-    fn stairs(app: &App) -> Vec<ElementId> {
-        app.modeller.model.iter().filter(|e| e.class() == "IfcStair").map(|e| e.id).collect()
-    }
-
-    fn stair_of(app: &App, id: ElementId) -> (f64, f64, usize, bim_core::StairShape) {
-        let Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, height, risers, shape, .. }, .. }) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
-        (base, height, risers, shape)
-    }
-
-    fn roofs(app: &App) -> Vec<(f64, Option<bim_core::Slope>)> {
-        let grid = app.modeller.model.grid;
-        let area = |ring: &[DVec2]| (0..ring.len()).map(|i| ring[i].perp_dot(ring[(i + 1) % ring.len()])).sum::<f64>().abs() / 2.0;
-        app.modeller
-            .model
-            .iter()
-            .filter(|e| e.class() == "IfcRoof")
-            .filter_map(|e| match e.shape_in_project(&grid) {
-                Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, slope, .. }, .. }) => Some(((area(&outline) * 1e6).round() / 1e6, slope)),
-                _ => None,
-            })
-            .collect()
     }
 
 }

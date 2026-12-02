@@ -1,12 +1,6 @@
-#![allow(unused_imports, dead_code)]
+#![allow(dead_code)]
 use suite_app::app::drawings::views_in_3d::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{App, DocTab};
-use crate::views3d::{self, Colored, Views3d};
-use glam::{Mat4, Vec3};
-use iced::widget::canvas::{self, Frame};
-use iced::{alignment, mouse, Color, Point, Rectangle};
+use crate::app::{App};
 use std::sync::Arc;
 
 pub mod tests {

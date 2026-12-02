@@ -392,39 +392,7 @@ pub impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ModelTool;
-    use crate::app::Message;
-    use crate::viewport::Navigate;
     use bim_core::PlanarDef;
-    use glam::Vec3;
-
-    /// A new model seen from the top, 10 px per metre, the origin in the middle of 1000 × 800,
-    /// with a wall from (0, 0) to (4, 0), selected.
-    fn a_wall() -> (App, ElementId) {
-        let mut app = App::default();
-        app.new_model("Level 0");
-        app.viewport_size = (1000.0, 800.0);
-        app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
-        app.camera.ortho = true;
-        app.camera.target = Vec3::ZERO;
-        app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
-        let shape = app.shape_for(ModelTool::Wall, DVec3::ZERO, DVec3::new(4.0, 0.0, 0.0));
-        let id = app.add_element("Wall", None, shape).unwrap();
-        app.keep_model_history();
-        app.select_modelled(id);
-        (app, id)
-    }
-
-    fn ends(app: &App, id: ElementId) -> (DVec2, DVec2) {
-        match app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) {
-            Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => (start, end),
-            other => panic!("{other:?}"),
-        }
-    }
-
-    fn near(a: DVec2, b: [f64; 2]) -> bool {
-        a.distance(DVec2::from(b)) < 1e-6
-    }
 
     #[test]
     fn a_slab_mirrored_keeps_its_way_round() {

@@ -1,13 +1,6 @@
-#![allow(unused_imports, dead_code)]
-use suite_app::app::common::caps::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{App, Message};
-use iced::Task;
-use crate::caps::{cut_faces_kept, CutFaces, KeptFaces};
-use crate::drawing::Shown;
-use crate::section::{SectionBox, SectionPlane};
-use glam::Mat4;
+#![allow(dead_code)]
+use crate::app::{App};
+use crate::section::{SectionPlane};
 use std::sync::Arc;
 
 pub mod tests {

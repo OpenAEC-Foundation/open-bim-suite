@@ -1,20 +1,13 @@
-#![allow(unused_imports, dead_code)]
+#![allow(dead_code)]
 //! Tests of the library crate that drive `update` or the views, so they run here.
 
 pub mod buildups {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::buildups::*;
     use crate::app::ext::*;
-    use suite_library::{Category, Editor};
     use suite_library::Shelf;
-    use crate::app::type_follow::{use_note, TypeRef};
-    use crate::app::{App, Message, FONT_BOLD};
-    use crate::theme::Palette;
-    use bim_library::{BuildUp, Layer, Library, LibraryError, Role};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, container, pick_list, row, text, text_input, Column, Space};
-    use iced::{Center, Element, Fill, Length, Task};
-    use openaec_ui::design::a11y::{self, Role as Aria};
+    use crate::app::{App};
+    use bim_library::{Layer, Role};
     use openaec_ui::Language;
 
     use suite_library::Source;
@@ -139,22 +132,14 @@ pub mod buildups {
 }
 
 pub mod codes {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::codes::*;
     use crate::app::ext::*;
-    use suite_library::{Category, Editor};
-    use crate::app::{App, Message, FONT_BOLD};
-    use crate::theme::Palette;
-    use bim_library::nlsfb::{self, Code};
-    use bim_library::{Lang, Library, LibraryError};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, container, pick_list, row, text, text_input, Column, Space};
-    use iced::{Center, Element, Fill, Length, Task};
-    use openaec_ui::design::a11y::{self, Role as Aria};
+    use crate::app::{App};
+    use bim_library::{Lang};
     use openaec_ui::Language;
 
 
-    use bim_library::Names;
 
     #[test]
     fn a_code_is_added_changed_and_removed_with_its_types() {
@@ -212,21 +197,15 @@ pub mod codes {
 }
 
 pub mod connections {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::connections::*;
     use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_library::{Category, Shelf};
-    use crate::app::{App, Message, FONT_BOLD};
-    use crate::theme::Palette;
+    use suite_library::{Shelf};
+    use crate::app::{App, Message};
     use bim_core::join::{EndPlate, FinPlate};
     use bim_core::ConnectionKind;
     use bim_library::connection::{Between, ConnectionType, Family, Recipe};
-    use bim_library::{Lang, Library, LibraryError};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, container, pick_list, row, text, text_input, Column, Space};
-    use iced::{Center, Element, Fill, Length};
-    use openaec_ui::design::a11y::{self, Role as Aria};
+    use bim_library::{Lang, Library};
     use openaec_ui::Language;
 
 
@@ -379,15 +358,11 @@ pub mod connections {
 }
 
 pub mod drawing_sets {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::drawing_sets::*;
     use crate::app::ext::*;
-    use crate::app::{App, Message, FONT_BOLD};
-    use crate::theme::Palette;
-    use bim_library::annotate::{Described, DrawingSet, Frame, Gives, LabelField, LabelType, Measure, Place, Rule};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, checkbox, column, container, pick_list, row, text, text_input, Column, Space};
-    use iced::{Center, Element, Fill};
+    use crate::app::{App};
+    use bim_library::annotate::{Described, Frame, Gives, LabelField, Measure, Place};
     use openaec_ui::Language;
 
 
@@ -517,23 +492,10 @@ pub mod drawing_sets {
 }
 
 pub mod explorer_tab {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::explorer_tab::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{App, Message, Status, FONT_BOLD};
-    use crate::theme::Palette;
-    use bim_library::profile::{self, LinearRole, Series};
-    use bim_core::element::PlanarForm;
-    use bim_core::{BuildUpDef, ElementId, Shape, SystemDef};
-    use bim_library::{BuildUp, Corner, DrawingStandard, HatchKind, Lang, Library, Material, ProfileShape, Role, SystemGroup, SystemType};
-    use iced::mouse;
-    use iced::widget::canvas::{self, Frame, Path, Stroke};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, canvas as canvas_widget, column, container, row, scrollable, text, Column};
-    use iced::{Center, Color, Element, Fill, Padding, Point, Rectangle, Size, Task};
-    use openaec_ui::Language;
-    use std::collections::HashSet;
+    use crate::app::{App, Message};
+    use iced::{Color};
 
 
     fn simulator(app: &App) -> iced_test::Simulator<'_, Message> {
@@ -614,20 +576,12 @@ pub mod explorer_tab {
 }
 
 pub mod house {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::house::*;
     use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{App, Message, FONT_BOLD};
-    use crate::theme::Palette;
-    use bim_library::house::{Colour, Field, HouseStyle, SheetFormat, Terminator};
-    use bim_library::{Lang, Names};
-    use iced::mouse;
-    use iced::widget::canvas::{self, Frame, Path, Stroke, Text};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, canvas as canvas_widget, column, container, pick_list, row, text, text_input, Column, Space};
-    use iced::{Center, Color, Element, Fill, Length, Point, Rectangle, Size, Task};
-    use openaec_ui::design::a11y::{self, Role as Aria};
+    use crate::app::{App, Message};
+    use bim_library::house::{Terminator};
+    use bim_library::{Lang};
     use openaec_ui::Language;
 
     use suite_library::{LibrariesMessage, Source};
@@ -760,17 +714,12 @@ pub mod house {
 }
 
 pub mod materials {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::materials::*;
     use crate::app::ext::*;
-    use suite_library::{Category, Editor, Shelf};
-    use crate::app::{App, Message, FONT_BOLD};
-    use crate::theme::Palette;
-    use bim_library::{Below, DrawingStandard, HatchKind, HatchStandard, Lang, Library, LibraryError, Material, Names};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, container, pick_list, row, slider, text, text_input, Column, Space};
-    use iced::{Center, Color, Element, Fill, Length, Task};
-    use openaec_ui::design::a11y::{self, Role as Aria};
+    use suite_library::{Shelf};
+    use crate::app::{App};
+    use bim_library::{Below, HatchKind, Lang, Library, Material, Names};
     use openaec_ui::Language;
 
     use suite_library::{LibrariesMessage, Source};
@@ -1135,19 +1084,14 @@ pub mod materials {
 }
 
 pub mod objects {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::objects::*;
     use crate::app::ext::*;
     use suite_library::{Category, Shelf};
-    use crate::app::{App, Message, FONT_BOLD};
-    use crate::theme::Palette;
+    use crate::app::{App, Message};
     use bim_library::lod::Lod;
     use bim_library::object::{ObjectGroup, ObjectType};
-    use bim_library::{Lang, Library, LibraryError};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, container, pick_list, row, text, text_input, Column, Space};
-    use iced::{Center, Element, Fill, Length};
-    use openaec_ui::design::a11y::{self, Role as Aria};
+    use bim_library::{Lang, Library};
     use openaec_ui::Language;
 
 
@@ -1289,16 +1233,11 @@ pub mod objects {
 }
 
 pub mod online {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::online::*;
-    use crate::app::ext::*;
-    use crate::app::{App, Message, FONT_BOLD};
-    use crate::theme::Palette;
+    use crate::app::{App};
     use bim_library::lod::Lod;
-    use bim_library::remote::{Entry, Index};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, container, row, text, Column, Space};
-    use iced::{Center, Element, Fill, Task};
+    use bim_library::remote::{Index};
     use openaec_ui::Language;
 
 
@@ -1359,19 +1298,13 @@ pub mod online {
 }
 
 pub mod profiles {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::profiles::*;
     use crate::app::ext::*;
-    use suite_library::{Category, Editor, Item, LibrariesMessage, Shelf, Source};
-    use crate::app::type_follow::{linear_links, use_note, TypeRef};
-    use crate::app::{App, Message, FONT, FONT_BOLD};
-    use crate::theme::Palette;
-    use bim_library::profile::{steel, steel_profiles};
-    use bim_library::{Lang, Library, LibraryError, LinearRole, LinearType, ProfileShape, Series, SteelProfile};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, container, pick_list, row, text, text_input, Column, Space};
-    use iced::{Center, Element, Fill, Length, Task};
-    use openaec_ui::design::a11y::{self, Role as Aria};
+    use suite_library::{LibrariesMessage, Shelf, Source};
+    use crate::app::{App};
+    use bim_library::profile::{steel_profiles};
+    use bim_library::{Lang, LinearRole, ProfileShape, Series, SteelProfile};
     use openaec_ui::Language;
 
     use suite_library::Country;
@@ -1559,18 +1492,13 @@ pub mod profiles {
 }
 
 pub mod services {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::services::*;
     use crate::app::ext::*;
     use suite_library::{Category, Shelf};
-    use crate::app::{App, Message, FONT_BOLD};
-    use crate::theme::Palette;
-    use bim_library::service::{Bend, Carrier, Joint, Section, ServiceType, Size, Tee, Transition};
-    use bim_library::{Lang, Library, LibraryError};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, container, pick_list, row, text, text_input, Column, Space};
-    use iced::{Center, Element, Fill, Length};
-    use openaec_ui::design::a11y::{self, Role as Aria};
+    use crate::app::{App, Message};
+    use bim_library::service::{Bend, Carrier, Joint, Size, Tee};
+    use bim_library::{Lang, Library};
     use openaec_ui::Language;
 
 
@@ -1727,23 +1655,16 @@ pub mod services {
 }
 
 pub mod standards {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::standards::*;
     use crate::app::ext::*;
-    use suite_library::{tile, tile_more, Category, TILE};
-    use crate::app::{App, Message, FONT_BOLD};
-    use crate::theme::Palette;
-    use bim_library::drawing::{self, scale_text, Discipline, DrawingKind, Line, LinePattern, LineStyle, Origin, Pen, Standard, TextStyle, View};
-    use bim_library::{Lang, LibraryError, Names};
-    use iced::mouse;
-    use iced::widget::canvas::{self, Frame, LineDash, Path, Stroke};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, canvas as canvas_widget, checkbox, column, container, pick_list, row, text, text_input, Column, Space};
-    use iced::{Center, Color, Element, Fill, Length, Point, Rectangle, Task};
+    use suite_library::{Category};
+    use crate::app::{App};
+    use bim_library::drawing::{self, Discipline, Origin, View};
+    use bim_library::{Lang};
     use openaec_ui::Language;
     use serde_json::Value;
 
-    use crate::app::ext::*;
 
 
     #[test]
@@ -2023,18 +1944,12 @@ pub mod standards {
 }
 
 pub mod systems {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::systems::*;
     use crate::app::ext::*;
-    use suite_library::{Category, Editor, Shelf};
-    use crate::app::type_follow::{use_note, TypeRef};
-    use crate::app::{App, Message, FONT, FONT_BOLD};
-    use crate::theme::Palette;
-    use bim_library::{Corner, Framing, Grid, Library, LibraryError, Members, Panels, Pattern, SystemGroup, SystemType};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, container, pick_list, row, scrollable, text, text_input, Column, Space};
-    use iced::{Center, Color, Element, Fill, Length, Task};
-    use openaec_ui::design::a11y::{self, Role as Aria};
+    use suite_library::{Category, Shelf};
+    use crate::app::{App, Message};
+    use bim_library::{Corner, Framing, Library, LibraryError, Members, Panels, Pattern, SystemGroup, SystemType};
     use openaec_ui::Language;
 
     use suite_library::{LibrariesMessage, Source};
@@ -2315,16 +2230,12 @@ pub mod systems {
 }
 
 pub mod view_templates {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::view_templates::*;
     use crate::app::ext::*;
-    use crate::app::{App, Message, FONT_BOLD};
-    use crate::theme::Palette;
+    use crate::app::{App};
     use bim_library::annotate::Described;
-    use bim_library::template::{Detail, Look, Phase, ViewTemplate};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, checkbox, column, container, pick_list, row, text, text_input, Column};
-    use iced::{Center, Element, Fill};
+    use bim_library::template::{Detail, Phase};
     use openaec_ui::Language;
 
 
@@ -2426,26 +2337,15 @@ pub mod view_templates {
 }
 
 pub mod library {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::*;
-    use crate::app::ext::*;
     use suite_library::buildups::BuildUpMessage;
-    use suite_library::materials::MaterialMessage;
-    use suite_library::profiles::ProfileMessage;
-    use suite_library::standards::{Setting, StandardMessage};
+    use suite_library::standards::{Setting};
     use suite_library::systems::SystemMessage;
-    use crate::app::{App, Message, FONT, FONT_BOLD};
-    use crate::theme::Palette;
-    use bim_library::hatch::{self, Hatch};
-    use bim_library::profile::steel_profiles;
-    use bim_library::{DrawingStandard, HatchKind, HatchPattern, HatchSet, Library, LinearRole, Role, SystemGroup};
-    use iced::mouse;
-    use iced::widget::canvas::{self, Frame, Path, Stroke};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, canvas as canvas_widget, column, container, row, scrollable, text, text_input, Column};
-    use iced::{Center, Color, Element, Fill, Point, Rectangle, Size, Task};
+    use crate::app::{App, Message};
+    use bim_library::hatch::{self};
+    use bim_library::{HatchSet, Library, LinearRole, Role, SystemGroup};
     use openaec_ui::Language;
-    use std::sync::OnceLock;
 
 
     fn categories(tree: &[(Heading, Vec<(Category, usize)>)], heading: Heading) -> Vec<Category> {
@@ -2898,25 +2798,15 @@ pub mod library {
 }
 
 pub mod explorer_tab_modelled {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_library::explorer_tab::*;
     use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{App, Message, Status, FONT_BOLD};
-    use crate::theme::Palette;
-    use bim_library::profile::{self, LinearRole, Series};
+    use crate::app::{App};
     use bim_core::element::PlanarForm;
-    use bim_core::{BuildUpDef, ElementId, Shape, SystemDef};
-    use bim_library::{BuildUp, Corner, DrawingStandard, HatchKind, Lang, Library, Material, ProfileShape, Role, SystemGroup, SystemType};
-    use iced::mouse;
-    use iced::widget::canvas::{self, Frame, Path, Stroke};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, canvas as canvas_widget, column, container, row, scrollable, text, Column};
-    use iced::{Center, Color, Element, Fill, Padding, Point, Rectangle, Size, Task};
-    use openaec_ui::Language;
+    use bim_core::{Shape, SystemDef};
+    use bim_library::{Role};
     use std::collections::HashSet;
 
-    use suite_library::explorer_tab::*;
 
     #[test]
     fn a_layered_wall_written_as_ifc4_reads_back_with_its_layers() {

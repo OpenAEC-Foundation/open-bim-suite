@@ -20,16 +20,12 @@
 //! A value is used as soon as it is valid; until then the field keeps what was typed. The preview
 //! follows the strip, so what shows is what a click places.
 
-#[cfg(test)]
-use crate::ext::modeller::*;
 use crate::ModelTool;
 use crate::app::{App, Message};
 use crate::document::parse_elevation;
 use crate::theme::Palette;
 use bim_core::element::PlanarForm;
 use bim_core::{PlanarDef, Shape};
-#[cfg(test)]
-use bim_core::ElementId;
 use glam::{DVec2, DVec3};
 use iced::widget::{button, container, pick_list, text, text_input, Row};
 use iced::{Center, Element, Fill};

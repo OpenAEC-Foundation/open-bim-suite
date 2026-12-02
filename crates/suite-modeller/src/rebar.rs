@@ -22,8 +22,6 @@ use bim_core::element::PlanarForm;
 use bim_core::reinforcement::{Extra, LineForm};
 use bim_core::{PlanarDef, Shape};
 use glam::{DVec2, DVec3, Vec3};
-#[cfg(test)]
-use openaec_ui::Language;
 
 /// Places along a member are rounded to this (metres).
 const ROUND: f64 = 0.01;

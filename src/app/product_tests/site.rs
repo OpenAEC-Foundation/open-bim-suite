@@ -1,25 +1,15 @@
-#![allow(unused_imports, dead_code)]
+#![allow(dead_code)]
 //! Tests of the site crate that drive `update` or the views, so they run here.
 
 pub mod geo {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_site::geo::*;
     use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{App, Message as AppMessage};
-    use crate::model::{Layer, Model};
-    use crate::theme::Palette;
-    use bim_civil::ground::{Boring, Soil, Sounding};
-    use bim_gis::{Frame, Rd};
-    use glam::DVec3;
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, text};
-    use iced::{Element, Task};
-    use openaec_ui::Language;
-    use std::path::PathBuf;
-    use std::sync::Arc;
+    use crate::app::{App};
+    use crate::model::{Layer};
+    use bim_civil::ground::{Boring, Sounding};
+    use bim_gis::{Rd};
 
-    use suite_site::geo::*;
 
     use crate::app::SideTab;
 
@@ -60,20 +50,13 @@ pub mod geo {
 }
 
 pub mod gis {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_site::gis::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{App, Message as AppMessage, ModelEntry};
+    use crate::app::{App, Message as AppMessage};
     use crate::model::Model;
-    use crate::theme::Palette;
-    use bim_gis::pdok::{self, Layer, Place};
+    use bim_gis::pdok::{Layer, Place};
     use bim_gis::{Frame, Rd};
     use glam::DVec3;
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, checkbox, column, row, text, text_input};
-    use iced::{Center, Element, Length, Task};
-    use openaec_ui::Language;
     use std::sync::Arc;
 
     /// The model of a layer's features, as the GeoJSON reader makes it.
@@ -81,7 +64,6 @@ pub mod gis {
         model_on(name, layer, items, frame, more, None)
     }
 
-    use suite_site::gis::*;
 
     use crate::app::SideTab;
 
@@ -244,24 +226,12 @@ pub mod gis {
 }
 
 pub mod terrain {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_site::terrain::*;
-    use crate::app::ext::*;
     use crate::app::ext::*;
     use crate::app::{App, Message as AppMessage};
-    use crate::model::{Layer, Model};
-    use crate::theme::Palette;
-    use bim_civil::tin::{self, Input, Tin};
     use bim_gis::{Frame, Rd};
-    use glam::DVec3;
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, row, text};
-    use iced::{Center, Element, Task};
-    use openaec_ui::Language;
-    use std::path::PathBuf;
-    use std::sync::Arc;
 
-    use suite_site::terrain::*;
 
     use crate::app::SideTab;
 
@@ -360,24 +330,14 @@ pub mod terrain {
 }
 
 pub mod geo_hooked {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_site::geo::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{App, Message as AppMessage};
-    use crate::model::{Layer, Model};
-    use crate::theme::Palette;
-    use bim_civil::ground::{Boring, Soil, Sounding};
-    use bim_gis::{Frame, Rd};
-    use glam::DVec3;
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, text};
-    use iced::{Element, Task};
+    use crate::app::{App};
+    use crate::model::{Layer};
+    use bim_civil::ground::{Boring, Sounding};
+    use bim_gis::{Rd};
     use openaec_ui::Language;
-    use std::path::PathBuf;
-    use std::sync::Arc;
 
-    use suite_site::geo::*;
 
     use crate::app::SideTab;
 
@@ -438,26 +398,14 @@ pub mod geo_hooked {
 }
 
 pub mod map {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_site::map::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{App, Message as AppMessage};
-    use crate::model::{Layer, Model};
-    use crate::theme::Palette;
-    use bim_civil::Tin;
-    use bim_gis::map::{Picture, Wms};
+    use crate::app::{App};
+    use bim_gis::map::{Picture};
     use bim_gis::pdok::Bounds;
     use bim_gis::{Frame, Rd};
-    use glam::DVec3;
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, row, text, text_input};
-    use iced::{Center, Element, Task};
-    use openaec_ui::Language;
-    use std::path::PathBuf;
     use std::sync::Arc;
 
-    use suite_site::map::*;
 
     use crate::app::SideTab;
 

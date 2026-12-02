@@ -608,33 +608,9 @@ impl canvas::Program<Message> for EditOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bim_core::{LinearDef, PointDef, ProfileDef, Refusal, SystemDef};
+    use bim_core::{LinearDef, PointDef, ProfileDef, SystemDef};
     use glam::DVec2;
 
-    use crate::ModelTool;
-    use crate::viewport::Navigate;
-
-    /// A new model seen from the top, 10 px per metre, the origin in the middle of 1000 × 800.
-    fn modelling() -> App {
-        let mut app = App::default();
-        app.new_model("Level 0");
-        app.viewport_size = (1000.0, 800.0);
-        app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
-        app.camera.ortho = true;
-        app.camera.target = Vec3::ZERO;
-        app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
-        app
-    }
-
-    fn screen(app: &App, x: f64, y: f64, z: f64) -> (f32, f32) {
-        app.on_screen(DVec3::new(x, y, z), 1000.0, 800.0).unwrap()
-    }
-
-    fn wall_ends(app: &App) -> (DVec2, DVec2) {
-        let e = app.modeller.model.get(ElementId(1)).unwrap();
-        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) = e.shape_in_project(&app.modeller.model.grid) else { panic!() };
-        (start, end)
-    }
 
     #[test]
     fn a_system_whose_start_moves_keeps_its_openings_where_they_stand() {

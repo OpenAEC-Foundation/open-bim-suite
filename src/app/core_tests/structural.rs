@@ -1,7 +1,4 @@
-#![allow(unused_imports)]
 use suite_app::app::common::structural::*;
-use crate::app::*;
-use crate::app::ext::*;
 use crate::app::{App, Message};
 use crate::loaders;
 use crate::viewport::Navigate;

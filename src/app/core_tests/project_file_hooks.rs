@@ -1,13 +1,8 @@
-#![allow(unused_imports, dead_code)]
+#![allow(dead_code)]
 use suite_app::app::common::project_file::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{App, Message, Status};
-use crate::loaders;
+use crate::app::{App};
 use glam::{DVec3, Vec3};
-use iced::Task;
-use serde::{Deserialize, Serialize};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path};
 
 pub mod tests {
     use super::*;

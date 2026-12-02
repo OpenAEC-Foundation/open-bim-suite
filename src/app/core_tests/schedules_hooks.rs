@@ -1,19 +1,6 @@
-#![allow(unused_imports, dead_code)]
-use suite_app::app::common::schedules::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{group_header, App, Message, FONT, FONT_BOLD};
+#![allow(dead_code)]
+use crate::app::{App};
 use crate::model::Schedule;
-use crate::selection::Pickable;
-use crate::theme::Palette;
-use iced::widget::operation::AbsoluteOffset;
-use iced::widget::scrollable::{Direction, RelativeOffset, Scrollbar, Viewport};
-use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, operation, row, rule, scrollable, text, Column, Space};
-use iced::{Center, Element, Fill, Padding, Task};
-use openaec_ui::Language;
-use serde_json::{json, Value};
-use std::collections::HashSet;
 
 pub mod tests {
     use super::*;

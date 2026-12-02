@@ -1296,7 +1296,7 @@ mod tests {
         use crate::element::Service;
         let mut m = Model::new(TileGrid::default());
         let grid = m.grid;
-        let mut of = |m: &mut Model, service: Option<Service>, start: DVec3, end: DVec3| {
+        let of = |m: &mut Model, service: Option<Service>, start: DVec3, end: DVec3| {
             let mut e = Element::in_project(&grid, "e", None, duct(start, end));
             e.service = service;
             m.add(e).unwrap()

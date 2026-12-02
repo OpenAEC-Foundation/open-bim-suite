@@ -2,28 +2,14 @@
 //! ribbon on top, explorer left, 3D viewport centre, properties and layers right, status bar
 //! bottom.
 
-// The imports below are the hub the modules of this folder (and their tests) reach through `super::*`.
-#![allow(unused_imports)]
 
-use common::caps;
-use drawings::export_drawing;
 pub use drawings::sheet_export;
 pub use common::fields;
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use suite_pointcloud as pointcloud;
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 pub use pointcloud::scan_project;
-use drawings::hatch;
 use common::ifc;
-use common::ifc_graph;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-use suite_validator::inform;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-use suite_validator::rule_views;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-use suite_validator::classify;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-use suite_validator::reports;
 use common::layers;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 pub use suite_validator::panel as collab;
@@ -32,17 +18,12 @@ pub use suite_app::app::{common, drawings, kinds, framing, hooks, message, proje
 pub use suite_app::app::*;
 pub use suite_fm as fm;
 pub use suite_docs as docs;
-use drawings::drafts;
 pub use drawings::drawn_edit;
 pub use drawings::drawn_props;
 use modeller::edit;
-use drawings::element_drawing;
-use modeller::element_props;
 pub(crate) use modeller::rebar;
-use modeller::grips;
 #[cfg(test)]
-pub(crate) use modeller::take_over::{across_mesh, house as revit_house};
-use common::precut;
+pub(crate) use modeller::take_over::house as revit_house;
 use common::levels;
 pub use suite_library::buildups;
 pub use suite_library::codes;
@@ -62,9 +43,7 @@ pub use suite_library::systems;
 pub use modeller::type_follow;
 
 use drawings::marks;
-use common::navigation;
 pub use suite_site as site;
-use site::gis;
 pub use kinds::site::geo::Message as GeoMessage;
 pub use kinds::site::gis::Message as GisMessage;
 pub use kinds::site::map::{Message as MapMessage, Source as MapSource};
@@ -72,19 +51,18 @@ pub use kinds::site::terrain::Message as TerrainMessage;
 use common::origin;
 pub use common::project_file;
 pub use suite_modeller as modeller;
-use drawings::paper;
-use modeller::placement;
-use modeller::placing;
 pub use modeller::reinforcement;
+
+// What the tests of this folder reach through `super::*` and `crate::app::`.
+#[cfg(test)]
+use {common::undo, drawings::paper, site::gis};
+#[cfg(test)]
+use {crate::explode::UnitOwner, crate::model::{Bounds, Model}, crate::units::{UnitKey, UNIT_HIDDEN, UNIT_SELECTED}, std::path::PathBuf};
 use common::schedules;
 pub use modeller::transform;
-use common::undo;
 mod viewer;
 use common::view_props;
 use common::views;
-use drawings::sheets;
-use common::structural;
-use drawings::underlays;
 use drawings::views_in_3d;
 pub use common::walk;
 
@@ -101,36 +79,29 @@ pub use views::{DocTab, OpenPlan, ViewSlot};
 
 pub use schedules::{tab_id, tab_schedule, VIEW_3D};
 
-use crate::document::Document;
-use crate::explode::{ExplodeIndex, ExplodeMode, UnitOwner};
+use crate::explode::ExplodeMode;
 use crate::export;
 use crate::icons;
 use crate::loaders;
 use crate::measure::format::{AreaUnit, Category, LengthUnit, VolumeUnit, MAX_DECIMALS};
-use crate::measure::hover::{Hover, Pointer, Screen};
-use crate::measure::{MeasureState, Tool};
-use crate::model::Model;
+use crate::measure::Tool;
 use crate::theme::{srgb3, srgb4, Palette, ThemeKind};
-use crate::viewport::camera::{Camera, ViewPreset};
+use crate::viewport::camera::ViewPreset;
 use crate::viewport::render::{transform_bounds, RenderMode, RenderSettings};
-use crate::model::{Bounds, ViewKind};
-use crate::section::{PlaneMove, PlaneOverlay, SectionBox, SectionEvent, SectionOverlay, SectionPlane};
-use crate::history::History;
-use crate::selection::{Pickable, Selection};
-use crate::units::{unit_state, UnitKey, UnitKeySet, UNIT_HIDDEN, UNIT_SELECTED};
+use crate::model::ViewKind;
+use crate::section::{PlaneOverlay, SectionBox, SectionEvent, SectionOverlay, SectionPlane};
+use crate::selection::Pickable;
 use crate::view_cube::{view_from, CubeEvent, CubeOverlay, CubeTarget};
 use crate::viewport::{Navigate, Viewport3D};
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Vec2, Vec3};
 use iced::widget::text::Wrapping;
-use iced::{Background, Border, Color, Padding, Shadow};
+use iced::{Background, Border, Color, Padding};
 use openaec_ui::Language;
 use iced::alignment::Vertical;
 use iced::widget::{
     button, canvas, center, column, container, row, rule, scrollable, shader, slider, stack, svg, text, text_input, Space,
 };
-use iced::{event, keyboard, window, Center, Element, Fill, Font, Length, Subscription, Task, Theme};
-use std::collections::HashSet;
-use std::path::PathBuf;
+use iced::{event, keyboard, window, Center, Element, Fill, Subscription, Task};
 use std::sync::Arc;
 use web_time::Instant;
 

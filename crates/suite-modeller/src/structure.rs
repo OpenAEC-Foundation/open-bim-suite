@@ -10,8 +10,6 @@
 //! The pile schedule is a schedule of the project beside those a file brings: per pile its level,
 //! number, place, profile, strength class, cut-off level, tip and length. It follows the model.
 
-#[cfg(test)]
-use crate::ext::modeller::*;
 use crate::document::{Align, Note, NOTE_HEIGHT};
 use bim_core::{ElementId, LinearDef, Model, Shape};
 use glam::DVec2;

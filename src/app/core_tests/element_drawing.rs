@@ -1,9 +1,7 @@
-#![allow(unused_imports)]
 use suite_app::app::drawings::element_drawing::*;
-use crate::app::*;
 use crate::app::ext::*;
 use crate::app::App;
-use crate::document::{PlanKind, SectionKind, ShapeKind, NOTE_HEIGHT};
+use crate::document::{SectionKind, ShapeKind};
 use bim_core::element::PlanarForm;
 use bim_core::{Element, PlanarDef, Shape};
 use glam::DVec2;

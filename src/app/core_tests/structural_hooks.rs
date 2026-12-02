@@ -1,16 +1,10 @@
-#![allow(unused_imports, dead_code)]
+#![allow(dead_code)]
 use suite_app::app::common::structural::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{App, Message};
-use crate::explode::ExplodeIndex;
-use crate::structural::display::{Marks, StructuralDisplay};
-use crate::structural::pick::{best, HoverGrid, Hit, Lod, Scene, View};
+use crate::app::{App};
 use crate::viewport::camera::Camera;
-use glam::{Mat4, Vec2, Vec3};
-use iced::Task;
+use glam::{Vec3};
 use std::sync::Arc;
-use web_time::{Duration, Instant};
+use web_time::{Instant};
 
 pub mod tests {
     use super::*;

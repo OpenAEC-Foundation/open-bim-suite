@@ -6,11 +6,7 @@
 use crate::app::ext::*;
 use crate::structural::*;
 use crate::model::Bounds;
-#[allow(unused_imports)]
-use bim_structural::{
-    frame, hinge, support, AnalysisModel, Curve, Dof, DofFrame, Hinge, Id, ItemKind, ItemRef, Load, LoadRef, ModelKind,
-    NodeOrigin, Orientation, OffsetFrame, ResultFor, Shape, SupportCarrier, SupportPreset, Target, Thickness,
-};
+use bim_structural::{AnalysisModel, Curve, ItemKind, Orientation};
 use glam::DVec3;
 use std::sync::Arc;
 use crate::app::App;

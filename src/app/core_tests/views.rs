@@ -1,18 +1,8 @@
-#![allow(unused_imports)]
 use suite_app::app::common::views::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{App, Message, FONT_BOLD};
-use crate::document::{Camera3d, PlanKind, SectionKind, ViewBox};
-use crate::explode::{ExplodeIndex, UnitOwner};
-use crate::model::{PlanRange, SavedView, ViewKind};
+use crate::app::{App, Message};
+use crate::document::{PlanKind, SectionKind};
 use crate::section::SectionBox;
-use crate::theme::Palette;
 use crate::viewport::camera::Camera;
-use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, scrollable, svg, text, Column};
-use iced::{Center, Element, Fill, Padding, Task};
-use openaec_ui::Language;
 use std::sync::Arc;
 
 #[cfg(test)]

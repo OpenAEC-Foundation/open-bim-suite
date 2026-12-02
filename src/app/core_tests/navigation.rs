@@ -1,18 +1,10 @@
-#![allow(unused_imports)]
-use suite_app::app::common::navigation::*;
-use crate::app::*;
 use crate::app::ext::*;
-use crate::app::{face_at, App};
-use glam::{Vec2, Vec3};
-use std::collections::HashMap;
-use iced::widget::canvas::{self, Frame, Path};
-use iced::{mouse, Color, Point, Rectangle};
-use web_time::{Duration, Instant};
+use crate::app::{App};
 
 use crate::model::{Layer, Model};
 use crate::viewport::camera::ViewPreset;
 use crate::viewport::Navigate;
-use crate::app::{MenuItem, Message};
+use crate::app::{Message};
 use std::sync::Arc;
 
 pub mod tests {

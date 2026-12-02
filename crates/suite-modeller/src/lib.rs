@@ -46,8 +46,6 @@ pub mod join_marks;
 pub use join_marks::JoinMarksExt;
 
 
-#[cfg(test)]
-use crate::ext::modeller::*;
 use crate::app::{App, ModelEntry};
 use crate::model::{Layer, Model};
 use crate::selection::Pickable;
@@ -55,8 +53,6 @@ use bim_core::element::PlanarForm;
 use crate::placement::Settings;
 use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, LinearDef, Mesh, PlanarDef, PointDef, ProfileDef, Refusal, Shape, SystemDef};
 use glam::{DVec2, DVec3, Vec3};
-#[cfg(test)]
-use openaec_ui::Language;
 use std::path::PathBuf;
 use std::sync::Arc;
 

@@ -1,27 +1,17 @@
-#![allow(unused_imports, dead_code)]
+#![allow(dead_code)]
 //! Tests of the modeller crate that drive `update` or the views, or need the hooks of the top, so they run here.
 
 pub mod browser {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::browser::*;
     use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{App, Message, FONT_BOLD};
-    use crate::document::{PlanKind, SectionKind};
-    use crate::selection::Pickable;
-    use crate::theme::Palette;
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, container, row, scrollable, text, Column};
-    use iced::{Center, Element, Fill, Padding};
+    use crate::app::{App, Message};
     use openaec_ui::Language;
     use std::sync::Arc;
 
     use super::modeller_lib::modelling;
 
-    use suite_modeller::browser::*;
 
     use crate::app::ExplorerTab;
 
@@ -89,23 +79,17 @@ pub mod browser {
 }
 
 pub mod cursor3d {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::cursor3d::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
     use suite_modeller::transform::TransformKind;
     use crate::app::App;
-    use glam::{DVec3, Mat4, Vec3};
-    use iced::widget::canvas::{self, Frame, Path};
-    use iced::{mouse, Color, Point, Rectangle};
+    use glam::{DVec3, Vec3};
 
     use super::modeller_lib::click;
 
     use suite_modeller::ModelTool;
 
-    use suite_modeller::cursor3d::*;
 
     use suite_modeller::edit::edit_points;
 
@@ -212,22 +196,17 @@ pub mod cursor3d {
 }
 
 pub mod curtain {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::curtain::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
     use crate::app::App;
-    use bim_core::{BayPanel, ElementId, OwnGrid, Shape, SystemDef};
-    use glam::{DVec3, Vec3};
-    use openaec_ui::Language;
+    use bim_core::{BayPanel, ElementId, Shape, SystemDef};
+    use glam::{DVec3};
 
     use super::modeller_lib::{click, modelling};
 
     use suite_modeller::ModelTool;
 
-    use suite_modeller::curtain::*;
 
     use crate::app::Message;
 
@@ -318,27 +297,19 @@ pub mod curtain {
 }
 
 pub mod dim_refs {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
-    use suite_modeller::dim_refs::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
     use suite_modeller::edit::edit_points;
     use suite_modeller::transform::Map;
     use crate::app::{App, Message};
-    use crate::document::Anchor;
     use bim_core::element::PlanarForm;
     use bim_core::{ElementId, PlanarDef, Shape};
     use glam::{DVec2, DVec3};
-    use iced::widget::text_input;
-    use iced::Element;
 
     use super::modeller_lib::click;
 
     use suite_modeller::ModelTool;
 
-    use suite_modeller::dim_refs::*;
 
     use std::sync::Arc;
 
@@ -445,23 +416,16 @@ pub mod dim_refs {
 }
 
 pub mod edit {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::edit::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
     use crate::app::{App, Message};
-    use crate::selection::Pickable;
     use bim_core::element::PlanarForm;
-    use bim_core::{BaseKind, Element, ElementId, PlanarDef, Shape};
-    use glam::{DVec3, Mat4, Vec3};
-    use iced::widget::canvas::{self, Frame, Path};
-    use iced::{keyboard, mouse, Color, Point, Rectangle, Size};
+    use bim_core::{ElementId, PlanarDef, Shape};
+    use glam::{DVec3, Vec3};
 
-    use suite_modeller::edit::*;
 
-    use bim_core::{LinearDef, PointDef, ProfileDef, Refusal, SystemDef};
+    use bim_core::{LinearDef, ProfileDef, Refusal};
 
     use glam::DVec2;
 
@@ -614,28 +578,17 @@ pub mod edit {
 }
 
 pub mod element_props {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::element_props::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{prop_row, App, Message};
-    use crate::document::parse_elevation;
-    use crate::theme::Palette;
+    use crate::app::{App, Message};
     use bim_core::element::PlanarForm;
-    use bim_core::{ConnectionDef, ConnectionKind, Element, Opening, PlanarDef, ProfileDef, Shape};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, container, row, text, text_input};
-    use iced::{Center, Element as Widget, Length};
-    use openaec_ui::design::a11y;
-    use openaec_ui::Language;
+    use bim_core::{ConnectionDef, ConnectionKind, Opening, PlanarDef, ProfileDef, Shape};
 
-    use suite_modeller::element_props::*;
 
     use suite_modeller::ModelTool;
 
-    use bim_core::{ElementId, LinearDef, PointDef, Refusal};
+    use bim_core::{ElementId, LinearDef, Refusal};
 
     use glam::{DVec2, DVec3};
 
@@ -1017,26 +970,15 @@ pub mod element_props {
 }
 
 pub mod explorer {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::explorer::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_modeller::browser::{class_label, BrowserMessage, CLASSES};
-    use crate::app::{App, Message, FONT_BOLD};
-    use crate::selection::Pickable;
-    use crate::theme::Palette;
-    use bim_core::{Element, ElementId, ProfileDef, Shape};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, container, scrollable, text, Column, Space};
-    use iced::{Center, Element as Widget, Fill, Padding};
+    use crate::app::{App, Message};
+    use bim_core::{Shape};
     use openaec_ui::Language;
-    use std::sync::Arc;
 
     use super::modeller_lib::modelling;
 
-    use suite_modeller::explorer::*;
 
 
     use bim_core::element::PlanarForm;
@@ -1150,25 +1092,17 @@ pub mod explorer {
 }
 
 pub mod grab {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
-    use suite_modeller::grab::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_modeller::edit::Axis;
-    use suite_modeller::transform::Map;
     use crate::app::App;
     use bim_core::{ElementId, Shape};
     use glam::DVec3;
     use openaec_ui::Language;
-    use std::sync::Arc;
 
     use super::modeller_lib::click;
 
     use suite_modeller::ModelTool;
 
-    use suite_modeller::grab::*;
 
     use suite_modeller::edit::edit_points;
 
@@ -1314,20 +1248,10 @@ pub mod grab {
 }
 
 pub mod grids {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
-    use suite_modeller::grids::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_modeller::placing::PlacingOverlay;
-    use crate::app::App;
-    use crate::model::GridLine;
-    use glam::{DVec2, DVec3};
-    use iced::Color;
-    use openaec_ui::Language;
+    use glam::{DVec2};
 
-    use crate::app::ext::*;
 
     use super::modeller_lib::{click, modelling};
 
@@ -1743,20 +1667,14 @@ pub mod grids {
 }
 
 pub mod grips {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
-    use suite_modeller::grips::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_modeller::edit::{edit_points, with_points, Edit, EditOverlay};
+    use suite_modeller::edit::{edit_points};
     use crate::app::App;
-    use bim_core::element::PlanarForm;
-    use bim_core::{ElementId, PlanarDef, Shape};
+    use bim_core::{ElementId};
     use glam::{DVec2, DVec3};
     use iced::Color;
 
-    use suite_modeller::grips::*;
 
     use suite_modeller::edit::EditEvent;
 
@@ -1884,19 +1802,11 @@ pub mod grips {
 }
 
 pub mod key_actions {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
-    use suite_modeller::key_actions::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_modeller::keys::ModelKey;
     use suite_modeller::ModelTool;
-    use suite_modeller::transform::TransformKind;
-    use crate::app::{App, Message};
-    use openaec_ui::Language;
+    use crate::app::{App};
 
-    use crate::app::ext::*;
 
 
 
@@ -2057,26 +1967,18 @@ pub mod key_actions {
 }
 
 pub mod levels {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::levels::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{App, Message, FONT_BOLD};
-    use crate::document::{parse_elevation, LevelError};
-    use crate::theme::Palette;
+    use crate::app::{App, Message};
+    use crate::document::{LevelError};
     use bim_core::element::PlanarForm;
-    use bim_core::{Element, Shape};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, container, row, text, text_input};
-    use iced::{Color, Element as Widget, Fill};
+    use bim_core::{Shape};
     use openaec_ui::Language;
     use std::sync::Arc;
 
     use super::modeller_lib::modelling;
 
-    use suite_modeller::levels::*;
 
     use bim_core::PlanarDef;
 
@@ -2149,22 +2051,18 @@ pub mod levels {
 }
 
 pub mod openings {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::openings::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
     use suite_modeller::element_props::{DOOR, WINDOW};
     use suite_modeller::ModelTool;
     use crate::app::App;
-    use bim_core::element::{Opening, PlanarForm};
-    use bim_core::{OpeningKind, PlanarDef, PointDef, Shape};
+    use bim_core::element::{Opening};
+    use bim_core::{Shape};
     use bim_core::ElementId;
     use glam::{DVec3, Vec3};
     use glam::DVec2;
 
-    use suite_modeller::openings::*;
 
     use crate::app::Message;
 
@@ -2338,25 +2236,17 @@ pub mod openings {
 }
 
 pub mod placement {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::placement::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
     use suite_modeller::ModelTool;
     use crate::app::{App, Message};
-    use crate::document::parse_elevation;
-    use crate::theme::Palette;
     use bim_core::element::PlanarForm;
     use bim_core::{PlanarDef, Shape};
     use bim_core::ElementId;
     use glam::{DVec2, DVec3};
-    use iced::widget::{button, container, pick_list, text, text_input, Row};
-    use iced::{Center, Element, Fill};
     use openaec_ui::Language;
 
-    use suite_modeller::placement::*;
 
     use crate::viewport::Navigate;
 
@@ -2808,19 +2698,14 @@ pub mod placement {
 }
 
 pub mod placing {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::placing::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
     use crate::app::App;
-    use bim_core::{Element, Shape};
-    use glam::{Mat4, Vec3};
-    use iced::widget::canvas::{self, Frame, Path};
-    use iced::{mouse, Color, Point, Rectangle, Size};
+    use bim_core::{Shape};
+    use glam::{Vec3};
+    use iced::{Color};
 
-    use suite_modeller::placing::*;
 
     use suite_modeller::ModelTool;
 
@@ -2910,12 +2795,9 @@ pub mod placing {
 }
 
 pub mod rebar {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::rebar::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
     use crate::app::App;
     use bim_core::element::PlanarForm;
     use bim_core::reinforcement::{Extra, LineForm};
@@ -2923,7 +2805,6 @@ pub mod rebar {
     use glam::{DVec2, DVec3, Vec3};
     use openaec_ui::Language;
 
-    use suite_modeller::rebar::*;
 
     use suite_modeller::element_props::ElementField;
 
@@ -3117,13 +2998,10 @@ pub mod rebar {
 }
 
 pub mod shape_handles {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::shape_handles::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_modeller::edit::{edit_points, Axis, Edit, EditOverlay, Grab};
+    use suite_modeller::edit::{edit_points};
     use crate::app::App;
     use bim_core::element::PlanarForm;
     use bim_core::{ElementId, PlanarDef, Shape};
@@ -3132,7 +3010,6 @@ pub mod shape_handles {
 
     use super::modeller_lib::modelling;
 
-    use suite_modeller::shape_handles::*;
 
     use suite_modeller::edit::EditEvent;
 
@@ -3223,24 +3100,20 @@ pub mod shape_handles {
 }
 
 pub mod sketch {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::sketch::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_modeller::edit::{EditEvent, EditOverlay};
+    use suite_modeller::edit::{EditEvent};
     use crate::app::App;
-    use bim_core::element::{arc_of, arc_points, bowed, PlanarForm};
+    use bim_core::element::{bowed, PlanarForm};
     use bim_core::{ElementId, PlanarDef, Shape};
     use glam::{DVec2, DVec3};
     use iced::Color;
     use openaec_ui::Language;
-    use std::f64::consts::{PI, TAU};
+    use std::f64::consts::{PI};
 
     use super::modeller_lib::modelling;
 
-    use suite_modeller::sketch::*;
 
     use crate::app::Message;
 
@@ -3800,23 +3673,18 @@ pub mod sketch {
 }
 
 pub mod slab_handles {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::slab_handles::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_modeller::edit::{EditEvent, EditOverlay};
-    use suite_modeller::grips::crossing;
+    use suite_modeller::edit::{EditEvent};
     use crate::app::App;
     use bim_core::element::PlanarForm;
     use bim_core::{ElementId, PlanarDef, Shape, SystemDef};
-    use glam::{DVec2, DVec3, Vec3};
+    use glam::{DVec2, DVec3};
     use iced::Color;
 
     use super::modeller_lib::modelling;
 
-    use suite_modeller::slab_handles::*;
 
     use crate::app::Message;
 
@@ -3987,23 +3855,14 @@ pub mod slab_handles {
 }
 
 pub mod snaps {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::snaps::*;
-    use crate::app::ext::*;
     use crate::app::App;
-    use bim_core::element::PlanarForm;
-    use bim_core::{PlanarDef, Shape};
-    use glam::DVec2;
 
-    use crate::app::ext::*;
 
-    use super::modeller_lib::{click, modelling};
 
-    use suite_modeller::ModelTool;
 
-    use suite_modeller::snaps::*;
 
     use glam::DVec3;
 
@@ -4035,24 +3894,17 @@ pub mod snaps {
 }
 
 pub mod spaces {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::spaces::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
     use crate::app::App;
-    use bim_core::element::PlanarForm;
-    use bim_core::{PlanarDef, Shape};
-    use glam::{DVec2, Mat4, Vec3};
-    use iced::widget::canvas::{self, Frame};
-    use iced::{alignment, mouse, Color, Point, Rectangle};
+    use glam::{DVec2};
+    use iced::{Color};
 
     use super::modeller_lib::{click, modelling};
 
     use suite_modeller::ModelTool;
 
-    use suite_modeller::spaces::*;
 
     pub fn wall(a: (f64, f64), b: (f64, f64)) -> Bound {
         Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half: 0.1 }
@@ -4160,17 +4012,11 @@ pub mod spaces {
 }
 
 pub mod structure {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::structure::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::document::{Align, Note, NOTE_HEIGHT};
     use bim_core::{ElementId, LinearDef, Model, Shape};
-    use glam::DVec2;
 
-    use suite_modeller::structure::*;
 
     use bim_core::{Element, ProfileDef, TileGrid};
 
@@ -4357,21 +4203,17 @@ pub mod structure {
 }
 
 pub mod take_over {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::take_over::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{App, ModelEntry};
+    use crate::app::{App};
     use crate::model::Model;
     use crate::selection::Pickable;
     use bim_core::element::PlanarForm;
-    use bim_core::{Element, ElementId, LinearDef, PlanarDef, ProfileDef, Shape};
-    use glam::{DVec2, DVec3};
+    use bim_core::{Element, LinearDef, PlanarDef, ProfileDef, Shape};
+    use glam::{DVec3};
     use std::sync::Arc;
 
-    use suite_modeller::take_over::*;
 
     use suite_modeller::edit::{edit_points, EditEvent};
 
@@ -4663,27 +4505,19 @@ pub mod take_over {
 }
 
 pub mod temp_dims {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::temp_dims::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_modeller::edit::{edit_points, Edit};
+    use suite_modeller::edit::{edit_points};
     use crate::app::{App, Message};
-    use crate::theme::Palette;
-    use bim_core::element::PlanarForm;
-    use bim_core::{ElementId, PlanarDef, Shape};
-    use glam::{DVec2, DVec3, Mat4, Vec3};
-    use iced::widget::canvas::{self, Frame, Path};
-    use iced::widget::{container, stack, text_input};
-    use iced::{mouse, Color, Element, Fill, Padding, Point, Rectangle};
+    use bim_core::{ElementId};
+    use glam::{DVec2, DVec3};
+    use iced::{Color, Point};
 
     use super::modeller_lib::click;
 
     use suite_modeller::ModelTool;
 
-    use suite_modeller::temp_dims::*;
 
     /// A new model in the Modeller, seen from above.
     pub fn modelling() -> App {
@@ -4768,26 +4602,16 @@ pub mod temp_dims {
 }
 
 pub mod tops {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::tops::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{App, Message};
-    use crate::theme::Palette;
+    use crate::app::{App};
     use bim_core::element::PlanarForm;
-    use bim_core::{ElementId, PlanarDef, Refusal, Shape, Top};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{column, pick_list, row, text, text_input};
-    use iced::{Center, Element as Widget, Length};
-    use openaec_ui::Language;
+    use bim_core::{ElementId, PlanarDef, Shape, Top};
 
     use super::modeller_lib::{click, modelling};
 
-    use suite_modeller::tops::*;
 
-    use suite_modeller::transform::TransformKind;
 
     use bim_core::{LinearDef, ProfileDef};
 
@@ -4935,19 +4759,14 @@ pub mod tops {
 }
 
 pub mod transform {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::transform::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
     use crate::app::App;
-    use crate::selection::Pickable;
     use bim_core::element::{Opening, PlanarForm};
     use bim_core::{ElementId, Shape};
     use glam::{DVec2, DVec3};
 
-    use suite_modeller::transform::*;
 
     use suite_modeller::ModelTool;
 
@@ -5195,17 +5014,13 @@ pub mod transform {
 }
 
 pub mod type_follow {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use suite_modeller::type_follow::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
     use crate::app::App;
-    use bim_core::{BuildUpDef, Element, ElementId, LinearDef, Model, ProfileDef, Refusal, Shape};
+    use bim_core::{BuildUpDef, ElementId, LinearDef, ProfileDef, Refusal, Shape};
     use bim_library::{Lang, Library, LinearRole};
     use openaec_ui::Language;
-    use crate::theme::Palette;
 
     use crate::app::buildups::BuildUpMessage;
 
@@ -5217,7 +5032,6 @@ pub mod type_follow {
 
     use crate::app::Message;
 
-    use suite_modeller::type_follow::*;
 
     use bim_core::element::PlanarForm;
 
@@ -5472,16 +5286,10 @@ pub mod type_follow {
 }
 
 pub mod typed_length {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
-    use suite_modeller::typed_length::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::App;
     use glam::DVec3;
 
-    use crate::app::ext::*;
 
     use super::modeller_lib::{click, modelling};
 
@@ -5545,18 +5353,12 @@ pub mod typed_length {
 }
 
 pub mod typed_move {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
-    use suite_modeller::typed_move::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_modeller::edit::Axis;
     use crate::app::App;
     use bim_core::Shape;
     use glam::DVec3;
 
-    use crate::app::ext::*;
 
     use super::modeller_lib::modelling;
 
@@ -5683,24 +5485,16 @@ pub mod typed_move {
 }
 
 pub mod modeller_lib {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use suite_modeller::*;
-    use crate::app::ext::*;
-    use suite_app::*;
-    use crate::app::ext::*;
-    use crate::app::{App, ModelEntry};
-    use crate::model::{Layer, Model};
+    use crate::app::{App};
     use crate::selection::Pickable;
     use bim_core::element::PlanarForm;
-    use suite_modeller::placement::Settings;
-    use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, LinearDef, Mesh, PlanarDef, PointDef, ProfileDef, Refusal, Shape, SystemDef};
+    use bim_core::{ConnectionKind, Element, ElementId, LinearDef, PlanarDef, Refusal, Shape, SystemDef};
     use glam::{DVec2, DVec3, Vec3};
     use openaec_ui::Language;
-    use std::path::PathBuf;
     use std::sync::Arc;
 
-    use suite_modeller::*;
 
     use crate::viewport::Navigate;
 
@@ -6193,27 +5987,17 @@ pub mod modeller_lib {
 }
 
 pub mod temp_dims_more {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
-    use suite_modeller::temp_dims::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_modeller::edit::{edit_points, Edit};
-    use crate::app::{App, Message};
-    use crate::theme::Palette;
-    use bim_core::element::PlanarForm;
-    use bim_core::{ElementId, PlanarDef, Shape};
-    use glam::{DVec2, DVec3, Mat4, Vec3};
-    use iced::widget::canvas::{self, Frame, Path};
-    use iced::widget::{container, stack, text_input};
-    use iced::{mouse, Color, Element, Fill, Padding, Point, Rectangle};
+    use suite_modeller::edit::{edit_points};
+    use crate::app::{App};
+    use bim_core::{ElementId};
+    use glam::{DVec2};
 
     use super::modeller_lib::click;
 
     use suite_modeller::ModelTool;
 
-    use suite_modeller::temp_dims::*;
 
     /// A new model in the Modeller, seen from above.
     pub fn modelling() -> App {
@@ -6265,15 +6049,7 @@ pub mod temp_dims_more {
 }
 
 pub mod exchange_more2 {
-    #![allow(unused_imports, dead_code)]
-    use suite_modeller::*;
-    use super::modeller_lib::*;
-    use suite_modeller::exchange::*;
-    use crate::app::ext::*;
-    use crate::app::{App, Message, Status};
-    use iced::Task;
-    use std::path::PathBuf;
-    use web_time::Instant;
+    #![allow(dead_code)]
 
     /// The systems showcase: a house of timber frames, floors, a roof, a stair, steel and
     /// services, every kind of element the Modeller makes.
@@ -6297,24 +6073,13 @@ pub mod exchange_more2 {
 }
 
 pub mod grids_more2 {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
     use super::modeller_lib::*;
-    use suite_modeller::grids::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_modeller::placing::PlacingOverlay;
-    use crate::app::App;
-    use crate::model::GridLine;
-    use glam::{DVec2, DVec3};
-    use iced::Color;
-    use openaec_ui::Language;
+    use glam::{DVec2};
 
-    use crate::app::ext::*;
 
-    use crate::app::Message;
 
-    use bim_core::Shape;
 
 
     pub fn names(app: &crate::app::App) -> Vec<String> {
@@ -6365,22 +6130,13 @@ pub mod grids_more2 {
 }
 
 pub mod services_more2 {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
     use super::modeller_lib::*;
-    use suite_modeller::services::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{prop_row, App, Message};
-    use crate::selection::Pickable;
-    use crate::theme::Palette;
-    use bim_core::{Connector, Element, LinearDef, Shape};
-    use iced::widget::{button, text, Column};
-    use openaec_ui::design::a11y;
-    use openaec_ui::Language;
+    use crate::app::{App};
+    use bim_core::{Shape};
     use suite_modeller::ModelTool;
 
-    use suite_modeller::services::*;
 
     use suite_modeller::placement::PlaceMessage;
 
@@ -6456,19 +6212,13 @@ pub mod services_more2 {
 }
 
 pub mod snaps_more2 {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
     use super::modeller_lib::*;
     use suite_modeller::snaps::*;
-    use crate::app::ext::*;
     use crate::app::App;
-    use bim_core::element::PlanarForm;
-    use bim_core::{PlanarDef, Shape};
-    use glam::DVec2;
 
-    use crate::app::ext::*;
 
-    use suite_modeller::snaps::*;
 
     use glam::DVec3;
 
@@ -6550,22 +6300,13 @@ pub mod snaps_more2 {
 }
 
 pub mod tops_more2 {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
     use super::modeller_lib::*;
-    use suite_modeller::tops::*;
-    use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{App, Message};
-    use crate::theme::Palette;
+    use crate::app::{App};
     use bim_core::element::PlanarForm;
-    use bim_core::{ElementId, PlanarDef, Refusal, Shape, Top};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{column, pick_list, row, text, text_input};
-    use iced::{Center, Element as Widget, Length};
-    use openaec_ui::Language;
+    use bim_core::{ElementId, PlanarDef, Shape, Top};
 
-    use suite_modeller::tops::*;
 
     use suite_modeller::transform::TransformKind;
 
@@ -6648,7 +6389,7 @@ pub mod tops_more2 {
 }
 
 pub mod select_t1 {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use crate::app::ext::*;
     use super::modeller_lib::{click, modelling};
     use suite_modeller::ModelTool;
@@ -6737,7 +6478,7 @@ pub mod select_t1 {
 }
 
 pub mod select_t2 {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use crate::app::ext::*;
     use super::modeller_lib::modelling;
     use crate::app::{App, Message};
@@ -6792,7 +6533,7 @@ pub mod select_t2 {
 }
 
 pub mod select_t3 {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use crate::app::ext::*;
     use super::modeller_lib::modelling;
     use openaec_ui::Language;
@@ -6813,7 +6554,7 @@ pub mod select_t3 {
 }
 
 pub mod key_level_t {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use crate::app::ext::*;
     use super::modeller_lib::modelling;
     use crate::app::Message;
@@ -6851,29 +6592,17 @@ pub mod key_level_t {
 }
 
 pub mod lib_more3 {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::*;
-    use super::modeller_lib::*;
     use crate::app::ext::*;
-    use suite_app::*;
-    use crate::app::ext::*;
-    use crate::app::{App, ModelEntry};
-    use crate::model::{Layer, Model};
-    use crate::selection::Pickable;
+    use crate::app::{App};
     use bim_core::element::PlanarForm;
-    use suite_modeller::placement::Settings;
-    use bim_core::{ConnectionDef, ConnectionKind, Element, ElementId, LinearDef, Mesh, PlanarDef, PointDef, ProfileDef, Refusal, Shape, SystemDef};
-    use glam::{DVec2, DVec3, Vec3};
-    use openaec_ui::Language;
-    use std::path::PathBuf;
+    use bim_core::{Element, PlanarDef, Shape};
+    use glam::{DVec2, Vec3};
     use std::sync::Arc;
 
-    use suite_modeller::*;
-    use super::modeller_lib::*;
 
-    use crate::viewport::Navigate;
 
-    use crate::app::Message;
 
     /// An app with a new model, seen from the top, the viewport 1000 × 800 with the origin in
     /// its middle and 10 px per metre.
@@ -7082,31 +6811,22 @@ pub mod lib_more3 {
 }
 
 pub mod take_over_more3 {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::take_over::*;
     use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{App, ModelEntry};
+    use crate::app::{App};
     use crate::model::Model;
     use crate::selection::Pickable;
-    use bim_core::element::PlanarForm;
-    use bim_core::{Element, ElementId, LinearDef, PlanarDef, ProfileDef, Shape};
-    use glam::{DVec2, DVec3};
     use std::sync::Arc;
 
-    use suite_modeller::take_over::*;
 
-    use suite_modeller::edit::{edit_points, EditEvent};
 
-    use crate::app::Message;
 
-    use crate::model::ElementKey;
 
     use glam::Vec3;
 
     use iced::Color;
 
-    use std::path::PathBuf;
 
     /// The app with the house open, seen from the top (10 px per metre, the origin in the middle
     /// of 1000 × 800), in the Modeller.
@@ -7160,26 +6880,17 @@ pub mod take_over_more3 {
 }
 
 pub mod element_props_more3 {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::element_props::*;
     use crate::app::ext::*;
-    use crate::app::ext::*;
-    use crate::app::{prop_row, App, Message};
-    use crate::document::parse_elevation;
-    use crate::theme::Palette;
+    use crate::app::{App};
     use bim_core::element::PlanarForm;
-    use bim_core::{ConnectionDef, ConnectionKind, Element, Opening, PlanarDef, ProfileDef, Shape};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, container, row, text, text_input};
-    use iced::{Center, Element as Widget, Length};
-    use openaec_ui::design::a11y;
-    use openaec_ui::Language;
+    use bim_core::{Opening, PlanarDef, ProfileDef, Shape};
 
-    use suite_modeller::element_props::*;
 
     use suite_modeller::ModelTool;
 
-    use bim_core::{ElementId, LinearDef, PointDef, Refusal};
+    use bim_core::{ElementId, LinearDef, PointDef};
 
     use glam::{DVec2, DVec3};
 
@@ -7295,23 +7006,17 @@ pub mod element_props_more3 {
 }
 
 pub mod type_follow_more3 {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::type_follow::*;
-    use crate::app::ext::*;
     use crate::app::ext::*;
     use crate::app::App;
-    use bim_core::{BuildUpDef, Element, ElementId, LinearDef, Model, ProfileDef, Refusal, Shape};
-    use bim_library::{Lang, Library, LinearRole};
-    use openaec_ui::Language;
-    use crate::theme::Palette;
+    use bim_core::{BuildUpDef, ElementId, LinearDef, ProfileDef, Shape};
 
-    use suite_modeller::type_follow::*;
 
     use bim_core::element::PlanarForm;
 
-    use bim_core::{PlanarDef, SystemDef};
+    use bim_core::{PlanarDef};
 
-    use bim_library::HatchKind;
 
     use glam::{DVec2, DVec3};
 
@@ -7377,15 +7082,11 @@ pub mod type_follow_more3 {
 }
 
 pub mod structure_more3 {
-    #![allow(unused_imports, dead_code)]
-    use suite_modeller::structure::*;
-    use crate::app::ext::*;
+    #![allow(dead_code)]
     use crate::app::ext::*;
     use crate::document::{Align, Note, NOTE_HEIGHT};
-    use bim_core::{ElementId, LinearDef, Model, Shape};
-    use glam::DVec2;
+    use bim_core::{LinearDef, Model, Shape};
 
-    use suite_modeller::structure::*;
 
     use bim_core::{Element, ProfileDef, TileGrid};
 
@@ -7522,18 +7223,14 @@ pub mod structure_more3 {
 }
 
 pub mod spaces_more3 {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::spaces::*;
-    use crate::app::ext::*;
     use crate::app::ext::*;
     use crate::app::App;
     use bim_core::element::PlanarForm;
     use bim_core::{PlanarDef, Shape};
-    use glam::{DVec2, Mat4, Vec3};
-    use iced::widget::canvas::{self, Frame};
-    use iced::{alignment, mouse, Color, Point, Rectangle};
+    use glam::{DVec2};
 
-    use suite_modeller::spaces::*;
 
     fn wall(a: (f64, f64), b: (f64, f64)) -> Bound {
         Bound { a: DVec2::new(a.0, a.1), b: DVec2::new(b.0, b.1), half: 0.1 }
@@ -7565,25 +7262,18 @@ pub mod spaces_more3 {
 }
 
 pub mod placement_more3 {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_modeller::placement::*;
     use crate::app::ext::*;
-    use crate::app::ext::*;
     use suite_modeller::ModelTool;
-    use crate::app::{App, Message};
-    use crate::document::parse_elevation;
-    use crate::theme::Palette;
+    use crate::app::{App};
     use bim_core::element::PlanarForm;
     use bim_core::{PlanarDef, Shape};
     use bim_core::ElementId;
-    use glam::{DVec2, DVec3};
-    use iced::widget::{button, container, pick_list, text, text_input, Row};
-    use iced::{Center, Element, Fill};
+    use glam::{DVec2};
     use openaec_ui::Language;
 
-    use suite_modeller::placement::*;
 
-    use crate::viewport::Navigate;
 
     use glam::Vec3;
 

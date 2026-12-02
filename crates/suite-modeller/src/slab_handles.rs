@@ -326,19 +326,7 @@ pub impl App {
 #[cfg(test)]
 mod tests {
 
-    fn modelling() -> App {
-        let mut app = App::default();
-        app.new_model("Level 0");
-        app.viewport_size = (1000.0, 800.0);
-        app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
-        app.camera.ortho = true;
-        app.camera.target = glam::Vec3::ZERO;
-        app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
-        app
-    }
     use super::*;
-    use crate::app::Message;
-    use crate::viewport::camera::ViewPreset;
 
     fn slab_shape(outline: &[(f64, f64)], top: f64, thickness: f64) -> Shape {
         let outline = outline.iter().map(|&(x, y)| DVec2::new(x, y)).collect();
@@ -348,19 +336,6 @@ mod tests {
     fn parts(shape: &Shape) -> (Vec<DVec2>, f64, f64) {
         let (outline, top, thickness, _) = slab(shape).unwrap();
         (outline, top, thickness)
-    }
-
-    /// A floor 4 × 3 m, its top at 3 m, 0.25 m thick, selected, seen from above.
-    fn floor_selected() -> (App, ElementId) {
-        let mut app = modelling();
-        let id = app.add_element("Floor", None, slab_shape(&[(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)], 3.0, 0.25)).unwrap();
-        app.keep_model_history();
-        app.select_modelled(id);
-        (app, id)
-    }
-
-    fn now(app: &App, id: ElementId) -> (Vec<DVec2>, f64, f64) {
-        parts(&app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid))
     }
 
     fn close(a: &[DVec2], b: &[(f64, f64)]) -> bool {
@@ -396,24 +371,6 @@ mod tests {
         assert!((top - 3.1).abs() < 1e-9 && (thickness - 0.35).abs() < 1e-9, "the underside stays at 2.75");
         let (_, top, thickness) = parts(&pushed(&rect, SlabHandle::Under, -0.1).unwrap());
         assert!((top - 3.0).abs() < 1e-9 && (thickness - 0.35).abs() < 1e-9, "the top stays");
-    }
-
-    /// A floor of hollow-core slabs, 3.6 m of line along y = 0 and 6 m wide, its top at 3 m,
-    /// selected, seen from above.
-    fn lying_selected() -> (App, ElementId) {
-        let mut app = modelling();
-        let library = bim_library::Library::starter();
-        let generic = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.6, 0.0), base: 3.0, height: 6.0, spacing: DVec2::new(1.2, 6.0), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
-        let floor = generic.laid(library.system_type("system.hollow-core-260").unwrap()).unwrap();
-        let id = app.add_element("Floor", None, Shape::System(floor)).unwrap();
-        app.keep_model_history();
-        app.select_modelled(id);
-        (app, id)
-    }
-
-    fn lying(app: &App, id: ElementId) -> SystemDef {
-        let Shape::System(s) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!("a system") };
-        s
     }
 
 }

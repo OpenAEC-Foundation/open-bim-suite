@@ -13,8 +13,6 @@
 //! - Openings count for nothing: a doorway does not open a room, and a door or window standing
 //!   between the ends of two walls closes the gap between them. A room open on one side is none.
 
-#[cfg(test)]
-use crate::ext::modeller::*;
 use crate::app::App;
 use bim_core::element::PlanarForm;
 use bim_core::{PlanarDef, Shape};

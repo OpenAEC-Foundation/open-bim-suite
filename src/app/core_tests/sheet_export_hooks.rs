@@ -1,18 +1,8 @@
-#![allow(unused_imports, dead_code)]
+#![allow(dead_code)]
 use suite_app::app::drawings::sheet_export::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{App, Message};
+use crate::app::{App};
 use crate::drawing2d::Drawing2d;
-use crate::export::drawing::{file_name, write, DrawingFormat};
-use iced::widget::{column, row, scrollable, Space};
-use iced::{Alignment, Element, Length, Task};
-use openaec_ui::design::a11y::{node as named, Node, Role};
-use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D};
-use openaec_ui::design::Look;
-use openaec_ui::Language;
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::{PathBuf};
 
 pub mod tests {
     use super::*;

@@ -1,18 +1,8 @@
-#![allow(unused_imports)]
 use suite_app::app::common::ifc::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{App, Message, FONT_BOLD};
-use crate::ifcx_structure::{Relation, Structure, TreeRow, Via};
+use crate::app::{App, Message};
+use crate::ifcx_structure::{Relation, Structure};
 use crate::selection::Pickable;
-use crate::theme::Palette;
-use iced::widget::operation::AbsoluteOffset;
-use iced::widget::scrollable::{Direction, Scrollbar, Viewport};
-use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, operation, row, rule, scrollable, text, text_input, Column, Space};
-use iced::{Center, Color, Element, Fill, Font, Task};
-use openaec_ui::Language;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashSet};
 use std::sync::Arc;
 
 #[cfg(test)]

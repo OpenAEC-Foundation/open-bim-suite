@@ -722,7 +722,6 @@ fn pick_task(l: Language) -> Task<AppMessage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::SideTab;
     use bim_civil::ground::Row;
 
     fn words() -> Words {

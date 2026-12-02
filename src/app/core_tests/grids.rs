@@ -1,17 +1,6 @@
-#![allow(unused_imports)]
 use suite_app::app::common::grids::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{prop_row, App, Message};
-use crate::annotations::{Datum, DatumKind};
-use crate::document::SectionView;
-use crate::model::GridLine;
-use crate::theme::Palette;
-use glam::Vec3;
-use iced::widget::{button, column, container, text, text_input};
-use iced::{Center, Element, Length, Point};
-use openaec_ui::design::a11y;
-use openaec_ui::Language;
+use crate::app::{App};
+use crate::annotations::{DatumKind};
 
 #[cfg(test)]
 pub mod tests {

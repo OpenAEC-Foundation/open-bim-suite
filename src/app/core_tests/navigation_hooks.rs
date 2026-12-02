@@ -1,15 +1,7 @@
-#![allow(unused_imports, dead_code)]
-use suite_app::app::common::navigation::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{face_at, App};
-use crate::model::Model;
-use crate::viewport::camera::{Camera, MIN_STEP};
-use glam::{Vec2, Vec3};
-use std::collections::HashMap;
-use iced::widget::canvas::{self, Frame, Path};
-use iced::{mouse, Color, Point, Rectangle};
-use web_time::{Duration, Instant};
+#![allow(dead_code)]
+use crate::app::{App};
+use glam::{Vec3};
+use iced::{Point};
 
 pub mod tests {
     use super::*;

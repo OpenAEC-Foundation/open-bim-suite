@@ -1,14 +1,5 @@
-#![allow(unused_imports)]
 use suite_app::app::common::view_props::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::layers::LayersOf;
 use crate::app::{App, Message};
-use crate::document::parse_elevation;
-use crate::theme::Palette;
-use iced::widget::text::Wrapping;
-use iced::widget::{row, text, text_input};
-use iced::{Center, Element, Length};
 
 #[cfg(test)]
 pub mod tests {

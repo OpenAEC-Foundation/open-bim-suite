@@ -1,10 +1,6 @@
-#![allow(unused_imports, dead_code)]
-use suite_app::app::common::later::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{App, Message};
+#![allow(dead_code)]
+use crate::app::{App};
 use crate::model::{Drawings, Model};
-use iced::Task;
 use std::sync::Arc;
 
 pub mod tests {

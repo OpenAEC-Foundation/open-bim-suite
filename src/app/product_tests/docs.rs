@@ -1,19 +1,13 @@
-#![allow(unused_imports, dead_code)]
+#![allow(dead_code)]
 //! Tests of the docs crate that drive `update` or the views, so they run here.
 
 pub mod docs {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_docs::*;
-    use crate::app::ext::*;
-    use crate::app::{App, Message, FONT_BOLD};
+    use crate::app::{App, Message};
     use crate::selection::Pickable;
-    use crate::theme::Palette;
-    use bim_docs::git::{Commit, Standing as GitStanding};
-    use bim_docs::{Document, ElementLink, File, Kind, Register, Service, State, Status as Standing, Sync};
-    use iced::widget::text::Wrapping;
-    use iced::widget::{button, column, container, row, rule, scrollable, svg, text, text_input, Column};
-    use iced::{Center, Element, Fill, Padding, Task};
-    use openaec_ui::Language;
+    use bim_docs::git::{Standing as GitStanding};
+    use bim_docs::{Register, Service, Status as Standing};
     use std::path::PathBuf;
     use std::sync::Arc;
     use web_time::{Duration, Instant};

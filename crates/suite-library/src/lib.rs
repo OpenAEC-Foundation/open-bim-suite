@@ -932,7 +932,7 @@ pub impl App {
             return code;
         }
         if let Category::Components(series) = category {
-            for s in bim_library::component::series().get(usize::from(series)) {
+            if let Some(s) = bim_library::component::series().get(usize::from(series)) {
                 for component in &s.components {
                     let c = bim_library::component::Item { series: s, component };
                     let item = Item::Component(component.id.clone());

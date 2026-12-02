@@ -1,15 +1,6 @@
-#![allow(unused_imports)]
 use suite_app::app::common::levels::*;
-use crate::app::*;
-use crate::app::ext::*;
 use crate::app::{App, Message};
-use crate::document::{parse_elevation, Document, LevelError};
-use crate::theme::Palette;
-use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, text, text_input};
-use iced::{Color, Element, Fill};
-use openaec_ui::Language;
-use openaec_ui::design::a11y::{node as named, Node, Role};
+use crate::document::{LevelError};
 use std::sync::Arc;
 
 #[cfg(test)]

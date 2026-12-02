@@ -17,11 +17,7 @@ use crate::ModelTool;
 use crate::app::App;
 use bim_core::element::{Opening, PlanarForm};
 use bim_core::{OpeningKind, PlanarDef, PointDef, Shape};
-#[cfg(test)]
-use bim_core::ElementId;
 use glam::{DVec3, Vec3};
-#[cfg(test)]
-use glam::DVec2;
 
 /// How thick the leaf of a door or the pane of a window is drawn (metres).
 const LEAF: f64 = 0.04;
@@ -142,17 +138,6 @@ fn enter_box(o: DVec3, d: DVec3, lo: DVec3, hi: DVec3) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Message;
-    use crate::viewport::Navigate;
-
-    fn at(app: &App, x: f64, y: f64) -> (f32, f32) {
-        app.on_screen(DVec3::new(x, y, 3.0), 1000.0, 800.0).unwrap()
-    }
-
-    /// The openings of the wall: those the doors and windows standing in it cut.
-    fn openings(app: &App) -> Vec<Opening> {
-        app.modeller.model.openings_of(ElementId(1))
-    }
 
     #[test]
     fn a_ray_enters_a_box_where_it_meets_it() {

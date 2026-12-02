@@ -1,19 +1,11 @@
-#![allow(unused_imports)]
 use suite_app::app::drawings::paper::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{App, Message, FONT_BOLD};
-use crate::document::{parse_elevation, Dimension, SectionKind, Sheet, A3_LANDSCAPE, PAPERS, SCALES};
-use crate::drawing::Cut;
+use crate::app::{App, Message};
+use crate::document::{PAPERS};
 use crate::drawing2d::clip;
-use crate::sheet_layout::{self, Item};
-use crate::theme::Palette;
-use iced::alignment;
 use iced::keyboard;
 use iced::mouse;
-use iced::widget::canvas::{self, Frame, Path, Stroke};
-use iced::widget::{button, canvas as canvas_widget, container, row, text, Row};
-use iced::{Center, Color, Element, Fill, Point, Rectangle, Size};
+use iced::widget::canvas::{self};
+use iced::{Point, Rectangle, Size};
 use openaec_ui::Language;
 use std::sync::Arc;
 

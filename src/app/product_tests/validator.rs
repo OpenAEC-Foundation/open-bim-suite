@@ -1,35 +1,24 @@
-#![allow(unused_imports, dead_code)]
+#![allow(dead_code)]
 //! Tests of the validator crate that drive `update` or the views, or need the hooks of the top, so they run here.
 
 pub mod panel {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use crate::app::kinds::validator::view::Choice;
     use suite_validator::panel::*;
     use crate::app::ext::*;
-    use crate::app::ext::*;
     use crate::app::{App, Message};
-    use crate::collab::clash::{self, Kind, Solid};
-    use crate::collab::rules::{ClashKind, ClashRule, RuleSet, Selector};
+    use crate::collab::clash::{Kind};
+    use crate::collab::rules::{ClashRule, Selector};
     use crate::model::Model;
-    use crate::section::SectionPlane;
     use crate::selection::Pickable;
-    use crate::units::UnitKey;
-    use bim_bcf::issues::{ClippingPlane, Issues, Lens, Topic, ViewCamera, Viewpoint};
-    use bim_validator_core::{IlsOptions, Severity, SpecificationResult, ValidationOptions, ValidationReport, ValidationStatus};
-    use glam::{DVec3, Vec3};
-    use iced::widget::{button, container, scrollable, text, Space};
-    use iced::{Alignment, Element, Length, Task};
-    use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D, Tone};
-    use openaec_ui::design::a11y::{node as named, Node, Role};
-    use openaec_ui::design::{site, Look};
+    use bim_bcf::issues::{Issues, Topic};
+    use glam::{Vec3};
     use openaec_ui::Language;
     use std::collections::HashMap;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool};
     use std::sync::Arc;
-    use std::time::Instant;
 
-    use suite_validator::panel::*;
 
     use crate::model::Layer;
 
@@ -542,26 +531,14 @@ pub mod panel {
 }
 
 pub mod classify {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_validator::classify::*;
     use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_validator::panel::{ask_file, Side};
-    use suite_validator::inform::Key;
-    use suite_validator::rule_views::Pick;
-    use crate::app::{App, Message};
-    use crate::collab::rules::{fits, ClashRule, ClassDef, ClassPair, ClassRule, Classification, Condition, RuleSet, Selector, Severity};
+    use crate::app::{App};
+    use crate::collab::rules::{ClassDef, ClassPair, ClassRule, Classification, Condition, RuleSet, Selector, Severity};
     use crate::selection::Pickable;
-    use iced::widget::{button, column, container, row, Space};
-    use iced::{Alignment, Element, Length, Task};
-    use openaec_ui::design::a11y::{node as named, Node, Role};
-    use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D, Tone};
-    use openaec_ui::design::Look;
-    use openaec_ui::Language;
-    use std::collections::HashMap;
     use std::sync::Arc;
 
-    use suite_validator::classify::*;
 
 
     fn app() -> App {
@@ -673,25 +650,14 @@ pub mod classify {
 }
 
 pub mod rule_views {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_validator::rule_views::*;
     use crate::app::ext::*;
-    use crate::app::ext::*;
-    use suite_validator::panel::Side;
-    use suite_validator::inform::Key;
-    use crate::app::{App, Message};
-    use crate::collab::rules::{matches, Others, RuleView, ViewRule};
-    use crate::explode::UnitOwner;
-    use iced::widget::{column, container, row, Space};
-    use iced::{Alignment, Element, Length, Task};
-    use openaec_ui::design::a11y::{node as named, Node, Role};
-    use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D, Tone};
-    use openaec_ui::design::Look;
+    use crate::app::{App};
+    use crate::collab::rules::{Others, RuleView, ViewRule};
     use openaec_ui::Language;
-    use std::collections::HashMap;
     use std::sync::Arc;
 
-    use suite_validator::rule_views::*;
 
     use crate::collab::rules::{RuleSet, Selector};
 
@@ -773,25 +739,19 @@ pub mod rule_views {
 }
 
 pub mod packages {
-    #![allow(unused_imports, dead_code)]
+    #![allow(dead_code)]
     use suite_validator::panel::*;
-    use crate::app::{App, Message};
+    use crate::app::{App};
     use crate::model::Model;
     use crate::selection::Pickable;
     use std::sync::Arc;
-    use std::path::PathBuf;
     use suite_validator::panel::packages::*;
     use crate::app::ext::*;
-    use crate::app::ext::*;
-    use super::*;
-    use suite_validator::inform::{Key, MATERIAL, TYPE};
-    use crate::app::kinds::validator::work_packages::{Group, Input, InputStatus, Interface, Member, Package, Stage};
-    use crate::collab::rules::{matches, Others, RuleView, Takeoff, ViewRule};
-    use iced::widget::column;
-    use std::collections::BTreeSet;
+    use suite_validator::inform::{MATERIAL};
+    use crate::app::kinds::validator::work_packages::{Stage};
+    use crate::collab::rules::{Others};
     use std::collections::HashSet;
 
-    use suite_validator::panel::packages::*;
 
     use crate::app::project_file::{Opening, Project};
 
@@ -932,9 +892,7 @@ pub mod packages {
 }
 
 pub mod timing {
-    #![allow(unused_imports, dead_code)]
-    use suite_validator::panel::*;
-    use crate::app::ext::*;
+    #![allow(dead_code)]
     use crate::app::{App, Message};
     use crate::model::Model;
     use std::path::PathBuf;

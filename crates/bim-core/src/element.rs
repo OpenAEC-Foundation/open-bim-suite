@@ -786,7 +786,7 @@ fn hull(points: &[DVec2]) -> Vec<DVec2> {
     let mut sorted = points.to_vec();
     sorted.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     sorted.dedup_by(|a, b| a.distance(*b) <= LINEAR_TOLERANCE);
-    let mut chain = |points: &mut dyn Iterator<Item = DVec2>| {
+    let chain = |points: &mut dyn Iterator<Item = DVec2>| {
         let mut out: Vec<DVec2> = Vec::new();
         for p in points {
             while out.len() >= 2 && (out[out.len() - 1] - out[out.len() - 2]).perp_dot(p - out[out.len() - 1]) <= LINEAR_TOLERANCE * LINEAR_TOLERANCE {
@@ -2178,7 +2178,7 @@ mod tests {
         for (ring, slope) in &hip {
             let slope = slope.unwrap();
             let (a, b) = (ring[slope.edge], ring[(slope.edge + 1) % ring.len()]);
-            assert!(rect.iter().zip(rect.iter().cycle().skip(1)).any(|(c, d)| (a.distance(*c) < 1e-9 && b.distance(*d) < 1e-9)), "{ring:?} {slope:?}");
+            assert!(rect.iter().zip(rect.iter().cycle().skip(1)).any(|(c, d)| a.distance(*c) < 1e-9 && b.distance(*d) < 1e-9), "{ring:?} {slope:?}");
             let slab = PlanarDef { form: PlanarForm::Slab { outline: ring.clone(), holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: SlabRole::Roof, slope: Some(slope) }, thickness: 0.2, openings: Vec::new(), build_up: None };
             assert!(planar_solids(&slab).unwrap().iter().all(|s| s.check().is_ok()));
         }

@@ -1,6 +1,4 @@
-#![allow(unused_imports)]
 use suite_app::app::drawings::drawn_edit::*;
-use crate::app::*;
 use crate::app::ext::*;
 use crate::app::marks::MarkPick;
 use crate::app::App;

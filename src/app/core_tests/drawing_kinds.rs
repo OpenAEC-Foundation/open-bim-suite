@@ -1,16 +1,11 @@
-#![allow(unused_imports)]
-use suite_app::app::drawings::drawing_kinds::*;
-use crate::app::*;
 use crate::app::ext::*;
-use crate::app::kinds::library::standards::{Setting, StandardView};
+use crate::app::kinds::library::standards::{Setting};
 use crate::app::App;
 use crate::document::{PlanKind, SectionKind};
 use crate::drawing2d::Rules;
-use bim_library::drawing::{DrawingKind, View};
 
 #[cfg(test)]
 pub mod tests {
-    use crate::app::ext::*;
     use crate::app::core_tests::layers::tests::{app_with_plan, shows};
     use crate::app::standards::{Field, StandardMessage};
     use bim_library::drawing::Line;

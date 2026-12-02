@@ -727,7 +727,7 @@ fn plates(mesh: &results::SurfaceTable, shown: &Shown, moved: f64, pen: &mut Pen
     };
     let top = |node: usize| mid[node] + up[node] * (thick[node] * 0.5);
     let bottom = |node: usize| mid[node] - up[node] * (thick[node] * 0.5);
-    let mut push = |pen: &mut Pen, p: [DVec3; 3], c: [[u8; 4]; 3]| {
+    let push = |pen: &mut Pen, p: [DVec3; 3], c: [[u8; 4]; 3]| {
         if p.iter().all(|q| q.is_finite()) {
             pen.faces.push((p.map(|q| (pen.at)(q)), c));
         }

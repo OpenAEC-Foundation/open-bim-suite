@@ -1,14 +1,5 @@
-#![allow(unused_imports)]
-use suite_app::app::common::analysis_props::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{App, Message, Palette};
-use crate::structural::diagrams::{Change, DeformedAs, Force, Part, ReactionsAs, Style, Values};
-use bim_structural::{AnalysisModel, ResultFor};
-use iced::widget::text::Wrapping;
-use iced::widget::{checkbox, column, container, pick_list, row, slider, text, text_input};
-use iced::{Center, Element, Length};
-use openaec_ui::Language;
+use crate::app::{App, Message};
+use crate::structural::diagrams::{Change, Force, Style, Values};
 
 #[cfg(test)]
 pub mod tests {

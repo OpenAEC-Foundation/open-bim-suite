@@ -1,13 +1,5 @@
-#![allow(unused_imports, dead_code)]
-use suite_app::app::drawings::underlays::*;
-use crate::app::*;
-use crate::app::ext::*;
+#![allow(dead_code)]
 use crate::app::{App, Message, Status};
-use crate::theme::Palette;
-use crate::underlay::{Segment2, Underlay};
-use iced::widget::{button, container, row, svg, text, Column};
-use iced::{Center, Element, Fill, Task};
-use openaec_ui::Language;
 use std::sync::Arc;
 
 pub mod tests {

@@ -1,16 +1,5 @@
-#![allow(unused_imports)]
 use suite_app::app::common::layers::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::paper::SheetPick;
-use crate::app::{format_count, layer_group, App, Message, FONT_BOLD};
-use crate::document::LayerSwitches;
-use crate::icons;
-use crate::theme::Palette;
-use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, scrollable, svg, text, text_input, Column, Space};
-use iced::{Center, Element, Fill, Padding};
-use openaec_ui::Language;
+use crate::app::{App};
 
 #[cfg(test)]
 pub mod tests {

@@ -1,16 +1,7 @@
-#![allow(unused_imports, dead_code)]
-use suite_app::app::drawings::export_drawing::*;
-use crate::app::*;
-use crate::app::ext::*;
+#![allow(dead_code)]
 use crate::app::{App, Message};
-use crate::drawing2d::{sheet_drawing_with_style, view_drawing, Datum2, Drawing2d};
-use crate::export::drawing::{file_name, write, DrawingFormat};
-use crate::theme::Palette;
-use iced::widget::{button, text, Row};
-use iced::{Center, Element, Task};
-use openaec_ui::Language;
-use std::path::PathBuf;
-use web_time::Instant;
+use crate::drawing2d::{Drawing2d};
+use crate::export::drawing::{DrawingFormat};
 
 pub mod tests {
     use super::*;

@@ -1,18 +1,8 @@
-#![allow(unused_imports, dead_code)]
+#![allow(dead_code)]
 use suite_fm::*;
-use crate::app::*;
-use crate::app::ext::*;
-use crate::app::{App, Message};
+use crate::app::{App};
 use crate::model::Model;
 use crate::selection::Pickable;
-use iced::widget::{button, column, container, row, Space};
-use iced::{Alignment, Element, Length, Task};
-use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D, Tone};
-use openaec_ui::design::a11y::{node as named, Node, Role};
-use openaec_ui::design::Look;
-use openaec_ui::Language;
-use crate::theme::Palette;
-use std::collections::BTreeMap;
 
 pub mod tests {
     use super::*;

@@ -1,10 +1,6 @@
-#![allow(unused_imports, dead_code)]
+#![allow(dead_code)]
 use suite_app::app::common::walk::*;
-use crate::app::*;
-use crate::app::ext::*;
 use crate::app::{App, Message};
-use glam::Vec3;
-use web_time::Instant;
 
 pub mod tests {
     use super::*;

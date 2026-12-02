@@ -1325,7 +1325,7 @@ fn matches_triangles(e: &super::ifc_modelled::Extrusion, voided: f64, body: &Bod
 /// `origin` (world): its profile an arbitrary closed one (with voids where it has holes).
 fn extruded_solid(f: &mut Step<impl Write>, e: &super::ifc_modelled::Extrusion, origin: glam::DVec3, decimals: u32) -> io::Result<u64> {
     let q = |v: f64| fixed((v * 10f64.powi(decimals as i32)).round() as i64, decimals);
-    let mut ring = |points: &[glam::DVec2], f: &mut Step<_>| -> io::Result<u64> {
+    let ring = |points: &[glam::DVec2], f: &mut Step<_>| -> io::Result<u64> {
         let mut ids = Vec::with_capacity(points.len() + 1);
         for p in points {
             ids.push(f.add(format!("IFCCARTESIANPOINT(({},{}))", q(p.x), q(p.y)))?);
