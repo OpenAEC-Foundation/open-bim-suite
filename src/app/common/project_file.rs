@@ -311,7 +311,7 @@ pub(in crate::app) fn save_dialog_task(app: &App) -> Task<Message> {
     let first = app.models.iter().map(|entry| entry.model.path.clone()).find(|p| p.is_absolute());
     let name = first.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into());
     let mut dialog = rfd::AsyncFileDialog::new().set_title("Save project").set_file_name(format!("{name}{SUFFIX}")).add_filter("Project (IFCX)", &["ifcx"]);
-    if let Some(dir) = crate::managed::dialog_folder(first.as_ref().and_then(|p| p.parent()).map(PathBuf::from), crate::managed::work_folder()) {
+    if let Some(dir) = crate::ui::host_io::dialog_folder(first.as_ref().and_then(|p| p.parent()).map(PathBuf::from), crate::ui::host_io::work_folder()) {
         dialog = dialog.set_directory(dir);
     }
     Task::perform(async move { dialog.save_file().await.map(|f| f.path().to_path_buf()) }, Message::SaveProjectPicked)

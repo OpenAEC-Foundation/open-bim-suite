@@ -91,7 +91,7 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         {
             let mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-            let done = workbook.and_then(|bytes| crate::web::download(&name, &bytes, mime));
+            let done = workbook.and_then(|bytes| crate::ui::host_io::download(&name, &bytes, mime));
             Task::done(Message::Exported(Some(done.map(|()| (std::path::PathBuf::from(name), 0.0)))))
         }
     }
@@ -364,7 +364,7 @@ impl App {
             Err(e) => return (Err(e), Task::none()),
         };
         let s = &self.schedules[i];
-        let (offset, limit) = crate::remote::page(a, 100, 200);
+        let (offset, limit) = crate::ui::host_io::page(a, 100, 200);
         let rows: Vec<Value> = s
             .rows
             .iter()

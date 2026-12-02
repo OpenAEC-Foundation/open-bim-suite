@@ -209,14 +209,7 @@ fn flag(a: &Value, key: &str) -> Option<bool> {
 /// The most entries a listing gives in one answer.
 const MAX_LIST: usize = 200;
 
-/// `offset` and `limit` of a listing: `limit` defaults to `default` and is at most `max`, so an
-/// answer stays small for the assistant (the SuperCloud contract asks for at most about 30,000
-/// characters); the rest comes with a next `offset`.
-pub(crate) fn page(a: &Value, default: usize, max: usize) -> (usize, usize) {
-    let offset = a.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let limit = a.get("limit").and_then(Value::as_u64).map_or(default, |l| l as usize).min(max);
-    (offset, limit)
-}
+pub(crate) use crate::ui::host_io::page;
 
 /// One page of `items` as `{total, offset, returned, truncated, <key>: [...]}`.
 pub(crate) fn paged(key: &str, items: Vec<Value>, (offset, limit): (usize, usize)) -> Value {

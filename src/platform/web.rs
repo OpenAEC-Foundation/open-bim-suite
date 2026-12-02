@@ -48,41 +48,10 @@ async fn webgpu() -> Option<bool> {
     Some(JsFuture::from(adapter).await.ok()?.is_object())
 }
 
-/// Waits until the browser has drawn the next frame, so a status change shows before a long,
-/// blocking step (the browser has no worker threads here).
-pub async fn next_frame() {
-    let promise = js_sys::Promise::new(&mut |resolve, _| {
-        if let Some(window) = web_sys::window() {
-            // two animation frames: the first runs before paint, the second after it
-            let inner = Closure::once_into_js(move || {
-                let _ = web_sys::window().map(|w| w.request_animation_frame(resolve.unchecked_ref()));
-            });
-            let _ = window.request_animation_frame(inner.unchecked_ref());
-        }
-    });
-    let _ = JsFuture::from(promise).await;
-}
-
 /// Opens `url` in a new browser tab (in the installed Android app: in Chrome).
 pub fn open_url(url: &str) -> Result<(), String> {
     let window = web_sys::window().ok_or("no window")?;
     window.open_with_url_and_target(url, "_blank").map(|_| ()).map_err(|e| format!("Open {url}: {e:?}"))
-}
-
-/// Hands `bytes` to the browser as a download named `name`.
-pub fn download(name: &str, bytes: &[u8], mime: &str) -> Result<(), String> {
-    let js = |e: JsValue| format!("Download {name}: {e:?}");
-    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
-    let options = web_sys::BlobPropertyBag::new();
-    options.set_type(mime);
-    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options).map_err(js)?;
-    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(js)?;
-    let document = web_sys::window().and_then(|w| w.document()).ok_or("no document")?;
-    let link: web_sys::HtmlAnchorElement = document.create_element("a").map_err(js)?.unchecked_into();
-    link.set_href(&url);
-    link.set_download(name);
-    link.click();
-    web_sys::Url::revoke_object_url(&url).map_err(js)
 }
 
 /// Files that arrive from the page: the one in `?file=URL` at start, then every file dropped
@@ -168,3 +137,5 @@ fn listen_for_drops(tx: mpsc::UnboundedSender<Message>) {
 pub fn subscription() -> iced::Subscription<Message> {
     iced::Subscription::run(files)
 }
+
+pub use crate::ui::host_io::{download, next_frame};

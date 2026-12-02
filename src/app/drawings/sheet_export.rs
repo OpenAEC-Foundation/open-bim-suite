@@ -312,12 +312,12 @@ fn each_task(drawings: Vec<Drawing2d>, format: DrawingFormat, folder: Option<Pat
 fn each_task(drawings: Vec<Drawing2d>, format: DrawingFormat, _folder: Option<PathBuf>) -> Task<Message> {
     Task::perform(
         async move {
-            crate::web::next_frame().await;
+            crate::ui::host_io::next_frame().await;
             let start = web_time::Instant::now();
             let names = unique_names(&drawings, format);
             let mut done = Ok(());
             for (drawing, name) in drawings.iter().zip(&names) {
-                done = done.and_then(|()| write(drawing, format).and_then(|bytes| crate::web::download(name, &bytes, format.mime())));
+                done = done.and_then(|()| write(drawing, format).and_then(|bytes| crate::ui::host_io::download(name, &bytes, format.mime())));
             }
             Some(done.map(|()| (PathBuf::new(), names.len(), start.elapsed().as_secs_f32())))
         },

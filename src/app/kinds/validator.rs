@@ -141,6 +141,7 @@ use crate::app::kinds::validator::state::share_file;
 use crate::app::kinds::validator::state::house_file;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::server_file;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rules::RuleSet;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use bim_bcf::issues::Issues;
@@ -1126,6 +1127,7 @@ pub struct Condition {
 pub mod inform {
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::Side;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rules::Takeoff;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use openaec_ui::Language;
@@ -1215,7 +1217,9 @@ pub mod rule_views {
 use crate::app::kinds::validator::state::Side;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::inform::Key;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rules::Others;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rules::RuleView;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::collections::HashMap;
@@ -1294,11 +1298,13 @@ impl<T> std::fmt::Display for Pick<T> {
 }
 
 pub mod classify {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::Side;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::inform::Key;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rule_views::Pick;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rules::Severity;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::collections::HashMap;
@@ -1516,6 +1522,7 @@ pub struct HotSpot {
 pub mod state {
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::clash::Kind;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::rules::Selector;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use bim_validator_core::ValidationReport;
@@ -1725,7 +1732,7 @@ impl Reach {
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 pub fn user_file() -> Option<PathBuf> {
-    Some(crate::remote_link::settings_dir()?.join("collaborator-user.txt"))
+    Some(crate::ui::host_io::settings_dir()?.join("collaborator-user.txt"))
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -1736,7 +1743,7 @@ pub fn share_file() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    Some(crate::remote_link::settings_dir()?.join("collaborator-share.txt"))
+    Some(crate::ui::host_io::settings_dir()?.join("collaborator-share.txt"))
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -1746,7 +1753,7 @@ pub fn house_file() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    Some(crate::remote_link::settings_dir()?.join("collaborator-house.json"))
+    Some(crate::ui::host_io::settings_dir()?.join("collaborator-house.json"))
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -1756,7 +1763,7 @@ pub fn server_file() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    Some(crate::remote_link::settings_dir()?.join("collaborator-server.json"))
+    Some(crate::ui::host_io::settings_dir()?.join("collaborator-server.json"))
 }
 }
 
@@ -1790,9 +1797,13 @@ impl std::fmt::Display for Label {
 pub mod packages {
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::Side;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::inform::Key;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::work_packages::InputStatus;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::work_packages::Member;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::work_packages::Stage;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use std::collections::{BTreeMap, HashSet};

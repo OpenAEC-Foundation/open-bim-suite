@@ -136,7 +136,7 @@ impl App {
     /// Where the dialog starts: the model's folder, else the work folder.
     pub(crate) fn document_folder(&self) -> Option<PathBuf> {
         #[cfg(not(target_arch = "wasm32"))]
-        return crate::managed::dialog_folder(self.model.as_ref().and_then(|m| m.path.parent().map(PathBuf::from)), crate::managed::work_folder());
+        return crate::ui::host_io::dialog_folder(self.model.as_ref().and_then(|m| m.path.parent().map(PathBuf::from)), crate::ui::host_io::work_folder());
         #[cfg(target_arch = "wasm32")]
         None
     }
@@ -211,10 +211,10 @@ pub(in crate::app) fn booklet_task(drawings: Vec<Drawing2d>, title: String, fold
 pub(in crate::app) fn booklet_task(drawings: Vec<Drawing2d>, title: String, _folder: Option<PathBuf>) -> Task<Message> {
     Task::perform(
         async move {
-            crate::web::next_frame().await;
+            crate::ui::host_io::next_frame().await;
             let start = Instant::now();
             let name = format!("{title}.pdf");
-            let done = crate::web::download(&name, &crate::export::pdf::book(&drawings, &title), "application/pdf");
+            let done = crate::ui::host_io::download(&name, &crate::export::pdf::book(&drawings, &title), "application/pdf");
             Some(done.map(|()| (PathBuf::from(name), start.elapsed().as_secs_f32())))
         },
         Message::Exported,
@@ -226,10 +226,10 @@ pub(in crate::app) fn booklet_task(drawings: Vec<Drawing2d>, title: String, _fol
 fn export_task(drawing: Drawing2d, format: DrawingFormat, _folder: Option<PathBuf>) -> Task<Message> {
     Task::perform(
         async move {
-            crate::web::next_frame().await;
+            crate::ui::host_io::next_frame().await;
             let start = Instant::now();
             let name = file_name(&drawing, format);
-            let done = write(&drawing, format).and_then(|bytes| crate::web::download(&name, &bytes, format.mime()));
+            let done = write(&drawing, format).and_then(|bytes| crate::ui::host_io::download(&name, &bytes, format.mime()));
             Some(done.map(|()| (PathBuf::from(name), start.elapsed().as_secs_f32())))
         },
         Message::Exported,

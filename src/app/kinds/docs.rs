@@ -237,6 +237,6 @@ pub fn folder_file() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    Some(crate::remote_link::settings_dir()?.join("docs-folder.txt"))
+    Some(crate::ui::host_io::settings_dir()?.join("docs-folder.txt"))
 }
 }

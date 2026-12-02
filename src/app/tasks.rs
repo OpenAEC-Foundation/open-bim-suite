@@ -38,7 +38,7 @@ pub(in crate::app) fn edges_task(model: Arc<Model>, layers: Vec<usize>) -> Task<
 pub(in crate::app) fn edges_task(model: Arc<Model>, layers: Vec<usize>) -> Task<Message> {
     Task::perform(
         async move {
-            crate::web::next_frame().await;
+            crate::ui::host_io::next_frame().await;
             crate::measure::Edges::build(&model, &layers)
         },
         Message::MeasureEdges,
@@ -51,7 +51,7 @@ pub(in crate::app) fn edges_task(model: Arc<Model>, layers: Vec<usize>) -> Task<
 pub fn load_task(sources: Vec<loaders::Source>, progress: Arc<loaders::Progress>) -> Task<Message> {
     Task::perform(
         async move {
-            crate::web::next_frame().await;
+            crate::ui::host_io::next_frame().await;
             loaders::load_stack(&sources, &progress).map(Arc::new)
         },
         Message::Loaded,
@@ -73,7 +73,7 @@ pub(in crate::app) fn pick_model_task(add: bool) -> Task<Message> {
                 .add_filter("3D models", &exts)
                 .add_filter("All files", &["*"]);
             #[cfg(not(target_arch = "wasm32"))]
-            let dialog = match crate::managed::work_folder() {
+            let dialog = match crate::ui::host_io::work_folder() {
                 Some(work) => dialog.set_directory(work),
                 None => dialog,
             };
@@ -103,7 +103,7 @@ pub(in crate::app) fn pick_folder_task() -> Task<Message> {
         Task::perform(
             async move {
                 let dialog = rfd::AsyncFileDialog::new().set_title("Open model folder");
-                let dialog = match crate::managed::work_folder() {
+                let dialog = match crate::ui::host_io::work_folder() {
                     Some(work) => dialog.set_directory(work),
                     None => dialog,
                 };
@@ -127,7 +127,7 @@ fn save_name(model: &Model) -> String {
 pub(in crate::app) fn build_film_dialog_task(model: &Model) -> Task<Message> {
     let name = model.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "model".into());
     let mut dialog = rfd::AsyncFileDialog::new().set_title("Build film").set_file_name(format!("{name}.mp4")).add_filter("Video (MP4)", &["mp4"]).add_filter("USD", &["usda"]);
-    if let Some(dir) = crate::managed::dialog_folder(model.path.parent().map(PathBuf::from), crate::managed::work_folder()) {
+    if let Some(dir) = crate::ui::host_io::dialog_folder(model.path.parent().map(PathBuf::from), crate::ui::host_io::work_folder()) {
         dialog = dialog.set_directory(dir);
     }
     Task::perform(async move { dialog.save_file().await.map(|f| f.path().to_path_buf()) }, Message::BuildFilmPicked)
@@ -138,7 +138,7 @@ pub(in crate::app) fn build_film_dialog_task(model: &Model) -> Task<Message> {
 pub(in crate::app) fn render_dialog_task(model: &Model) -> Task<Message> {
     let name = model.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "model".into());
     let mut dialog = rfd::AsyncFileDialog::new().set_title("Render").set_file_name(format!("{name}.png")).add_filter("PNG", &["png"]);
-    if let Some(dir) = crate::managed::dialog_folder(model.path.parent().map(PathBuf::from), crate::managed::work_folder()) {
+    if let Some(dir) = crate::ui::host_io::dialog_folder(model.path.parent().map(PathBuf::from), crate::ui::host_io::work_folder()) {
         dialog = dialog.set_directory(dir);
     }
     Task::perform(async move { dialog.save_file().await.map(|f| f.path().to_path_buf()) }, Message::RenderPicked)
@@ -201,7 +201,7 @@ pub(in crate::app) fn save_dialog_task(model: &Model) -> Task<Message> {
     // several models open: this writes them as one model; the project file keeps them apart
     let title = if model.format == "Multiple models" { "Save all models as one merged model (Save project keeps them apart)" } else { "Save as" };
     let mut dialog = rfd::AsyncFileDialog::new().set_title(title).set_file_name(save_name(model));
-    if let Some(dir) = crate::managed::dialog_folder(model.path.parent().map(PathBuf::from), crate::managed::work_folder()) {
+    if let Some(dir) = crate::ui::host_io::dialog_folder(model.path.parent().map(PathBuf::from), crate::ui::host_io::work_folder()) {
         dialog = dialog.set_directory(dir);
     }
     for w in &export::registry() {
@@ -226,7 +226,7 @@ fn ifc_name(model: &Model) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::app) fn ifc_dialog_task(model: &Model, schema: export::IfcSchema) -> Task<Message> {
     let mut dialog = rfd::AsyncFileDialog::new().set_title(format!("Export {}", schema.label())).set_file_name(ifc_name(model));
-    if let Some(dir) = crate::managed::dialog_folder(model.path.parent().map(PathBuf::from), crate::managed::work_folder()) {
+    if let Some(dir) = crate::ui::host_io::dialog_folder(model.path.parent().map(PathBuf::from), crate::ui::host_io::work_folder()) {
         dialog = dialog.set_directory(dir);
     }
     dialog = dialog.add_filter(schema.label(), &["ifc"]);
@@ -262,14 +262,14 @@ pub fn save_task(model: Arc<Model>, document: Document, path: PathBuf, replace: 
 pub fn save_task(model: Arc<Model>, document: Document, path: PathBuf, _replace: bool, ifc: export::IfcSchema) -> Task<Message> {
     Task::perform(
         async move {
-            crate::web::next_frame().await;
+            crate::ui::host_io::next_frame().await;
             let start = Instant::now();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let bytes = export::to_bytes_schema(&model, &document, &name, ifc)?;
-            if crate::host::present() {
-                crate::host::save(&name, &bytes).await?;
+            if crate::ui::host_io::present() {
+                crate::ui::host_io::save(&name, &bytes).await?;
             } else {
-                crate::web::download(&name, &bytes, export::writer_for(&name)?.mime())?;
+                crate::ui::host_io::download(&name, &bytes, export::writer_for(&name)?.mime())?;
             }
             Ok((path, start.elapsed().as_secs_f32()))
         },

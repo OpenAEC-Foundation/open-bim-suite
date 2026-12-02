@@ -126,7 +126,7 @@ fn grid_task(key: HoverKey) -> Task<Message> {
 fn grid_task(key: HoverKey) -> Task<Message> {
     Task::perform(
         async move {
-            crate::web::next_frame().await;
+            crate::ui::host_io::next_frame().await;
             let grid = key.scene().grid();
             Some(Arc::new((key, grid)))
         },
