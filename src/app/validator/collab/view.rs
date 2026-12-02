@@ -60,25 +60,11 @@ fn kind_label(kind: &str, l: Language) -> String {
     }
 }
 
-/// A status or a priority in a list to choose from: as BCF names it, and as the interface says it.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct Label(pub(super) &'static str, pub(super) String);
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::view::Label;
 
-impl std::fmt::Display for Label {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.1)
-    }
-}
-
-/// A rule set in the list to choose from.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Choice(pub(super) usize, pub(super) String);
-
-impl std::fmt::Display for Choice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.1)
-    }
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::view::Choice;
 
 fn status_text(status: ValidationStatus, l: Language) -> &'static str {
     match status {

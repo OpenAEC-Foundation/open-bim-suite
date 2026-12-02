@@ -37,28 +37,12 @@ const COLOURS: [([u8; 3], &str, &str); 8] = [
 /// How see-through a rule can make its elements (per cent).
 const TRANSPARENCIES: [u8; 5] = [0, 25, 50, 75, 90];
 
-/// A value in a list to choose from, with what the list shows.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Pick<T> {
-    pub value: T,
-    label: String,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rule_views::Pick;
 
 /// The colours to choose from, in language `l` (the first: their own).
 pub(in crate::app) fn colour_choices(l: Language) -> &'static [Pick<Option<[u8; 3]>>] {
     &lists(l).colours
-}
-
-impl<T> Pick<T> {
-    pub fn new(value: T, label: String) -> Self {
-        Pick { value, label }
-    }
-}
-
-impl<T> std::fmt::Display for Pick<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.label)
-    }
 }
 
 fn colours(l: Language) -> Vec<Pick<Option<[u8; 3]>>> {
@@ -96,54 +80,13 @@ fn lists(l: Language) -> &'static Lists {
     &made[Language::ALL.iter().position(|&x| x == l).unwrap_or(0)]
 }
 
-#[derive(Debug, Clone)]
-pub enum Event {
-    /// A view of the rule set shown, or none.
-    Show(Option<usize>),
-    /// A view of the rule set to edit, or a new one (`None`).
-    Edit(Option<usize>),
-    Name(String),
-    Others(Pick<Others>),
-    RuleSide(usize, Side),
-    RuleFilter(usize, Key),
-    RuleValue(usize, String),
-    RuleHide(usize, Pick<bool>),
-    RuleColour(usize, Pick<Option<[u8; 3]>>),
-    RuleTransparency(usize, Pick<u8>),
-    AddRule,
-    RemoveRule(usize),
-    /// The view edited kept in the rule set (in its place, or as a new one).
-    Keep,
-    /// Editing stopped without keeping.
-    Cancel,
-    Remove(usize),
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rule_views::Event;
 
-/// What the Colours tab keeps of its views.
-#[derive(Debug, Default)]
-pub struct State {
-    /// The view being edited, and which of the rule set it is (none: a new one).
-    pub draft: Option<RuleView>,
-    pub editing: Option<usize>,
-    /// The view shown now: which of the rule set (none while a draft or a remote's view shows),
-    /// the view, the model its elements were sorted for, and per element the rule that takes it.
-    pub shown: Option<usize>,
-    pub view: Option<RuleView>,
-    taken_for: Option<u64>,
-    taken: Arc<HashMap<u64, usize>>,
-}
 
 /// Rule `k` of the view being edited.
 fn rule(app: &mut App, k: usize) -> Option<&mut ViewRule> {
     app.collab.views.draft.as_mut().and_then(|d| d.rules.get_mut(k))
-}
-
-impl State {
-    /// The elements are sorted again by the rules of the view shown, the next time it is drawn
-    /// (a property its rules read changed).
-    pub(crate) fn forget_taken(&mut self) {
-        self.taken_for = None;
-    }
 }
 
 #[easy_ext::ext(RuleViewsExt)]

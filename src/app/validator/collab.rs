@@ -35,6 +35,7 @@ pub use run::*;
 pub use state::*;
 use view::*;
 
+use crate::app::ext::*;
 use crate::app::{App, Message};
 use crate::collab::clash::{self, Kind, Solid};
 use crate::collab::rules::{ClashKind, ClashRule, RuleSet, Selector};
@@ -62,257 +63,23 @@ const SHOWN: usize = 300;
 /// The most clashes a run keeps.
 const MOST_CLASHES: usize = 5000;
 
-/// The Validator's state of a project.
-pub struct State {
-    pub packages: packages::Panel,
-    pub tab: Tab,
-    pub issues: Issues,
-    /// The pictures of the viewpoints, read once: by the viewpoint's guid and the picture's size
-    /// in bytes, the picture small (for the list) and whole. Drawing a list must not unpack its
-    /// pictures again every frame.
-    pub pictures: HashMap<(String, usize), (iced::widget::image::Handle, iced::widget::image::Handle)>,
-    /// What the clashes looked at look like, by the key of each: the tiles of the list.
-    pub clash_tiles: HashMap<String, iced::widget::image::Handle>,
-    /// Where the issues were read from or last saved.
-    pub issues_path: Option<PathBuf>,
-    pub issues_changed: bool,
-    /// The topic shown, by its guid.
-    pub topic: Option<String>,
-    pub comment: String,
-    pub author: String,
-    /// The rule sets to choose from: the built-in ones, then those opened; and the one in use.
-    pub rule_sets: Vec<RuleSet>,
-    pub rule_set: usize,
-    pub checked: Vec<Checked>,
-    /// The specification opened in the list: the checked model and its place in the report.
-    pub open_spec: Option<(usize, usize)>,
-    pub clashes: Vec<ClashRow>,
-    pub clash: Option<usize>,
-    /// How the clashes are grouped, and the group opened in the list.
-    pub grouping: Grouping,
-    /// Whether the clash tests and the matrix show above the clashes.
-    pub show_tests: bool,
-    pub open_group: Option<usize>,
-    /// Colours, sets and takeoffs.
-    pub inform: crate::app::inform::State,
-    /// The views made of rules, of the Colours tab.
-    pub views: crate::app::rule_views::State,
-    /// The classifications by rules, of the Classification tab.
-    pub classify: crate::app::classify::State,
-    /// A point cloud against the model.
-    pub cloud: crate::app::cloud::State,
-    /// The PDF report being made.
-    pub report_job: Option<ReportJob>,
-    /// A model changed and the rule set asks for the clash tests to run again.
-    rerun: bool,
-    /// The folder the project is shared through; the issues removed here since the last sync;
-    /// what the folder said of the clashes then; and the issues as they were then.
-    pub share_folder: Option<PathBuf>,
-    share_removed: Vec<String>,
-    share_known: HashMap<String, String>,
-    share_seen: u64,
-    /// The house the reports are in the style of, and only the issues given to the person shown.
-    pub house: crate::export::report::House,
-    pub only_mine: bool,
-    /// Sharing and the house style are folded open.
-    pub setup_open: bool,
-    /// The BCF server of the project, the projects it offers to choose from, and the issues
-    /// removed here since it was last brought to the same.
-    pub server: crate::collab::bcf_api::Server,
-    pub server_projects: Vec<(String, String)>,
-    server_removed: Vec<String>,
-    server_seen: crate::collab::bcf_api::Seen,
-    /// The walk of each room to its way out (by the room's element), and the room whose walk
-    /// the 3D view draws.
-    pub routes: HashMap<u64, Vec<[f32; 3]>>,
-    pub route_shown: Option<u64>,
-    /// The issues are written as BCF 3.0, not 2.1.
-    pub bcf3: bool,
-    /// The BCF files taken in and sent out, the last first; and who the next one goes to.
-    pub exchanges: Vec<Exchange>,
-    pub party: String,
-    /// Whether a file sent holds the open issues only.
-    pub send_open: bool,
-    /// The clashes of the run before that this run no longer found, and whether the list shows
-    /// them; whether this run was compared with one before; whether it is of a selection only.
-    pub resolved: Vec<crate::collab::rules::ClashMemo>,
-    pub show_resolved: bool,
-    pub compared: bool,
-    partial_run: bool,
-    /// The clashing elements a picture shows: the first of each clash and the second.
-    pub clash_shown: Option<(std::collections::HashSet<u64>, std::collections::HashSet<u64>)>,
-    /// With them: the elements near enough to show as their surroundings, and the element most
-    /// of the clashes share (a floor many pipes go through), drawn lighter.
-    clash_near: std::collections::HashSet<u64>,
-    clash_shared: Option<u64>,
-    /// The issues made of clashes still to get their picture: the issue, and the clashes it
-    /// shows; with the view as it was before the first, to come back to.
-    clash_shots: Vec<(String, Vec<ClashRow>)>,
-    clash_shot_back: Option<ShotBack>,
-    /// The boxes of the elements, for the model with this id: worked out once for a report.
-    boxes: Option<(u64, Arc<HashMap<u64, crate::model::Bounds>>)>,
-    /// The amounts of the room checks as typed.
-    room_amounts: Vec<String>,
-    /// Per clash test, the share of places that may be without sight, as typed.
-    sight_shares: Vec<String>,
-    /// The tolerance of the matrix as typed, and the ways to group in the list to choose from.
-    matrix_amount: String,
-    groupings: Vec<GroupChoice>,
-    pub running: bool,
-    /// What the list of issues is narrowed to, and whether closed ones show.
-    pub search: String,
-    pub show_closed: bool,
-    /// What a clash test can take as a side: everything, a model, a layer, a class; for the
-    /// model with this id.
-    sides: Vec<Side>,
-    sides_for: Option<(u64, Language)>,
-    /// The labels of the issue shown, as typed.
-    labels_text: String,
-    /// The people an issue can be assigned to: you and everyone the issues name.
-    team: Vec<Choice>,
-    /// Whether the list of clashes shows the accepted ones too.
-    pub show_accepted: bool,
-    /// The two open models compared (their places), and what changed.
-    pub compare_pair: (usize, usize),
-    pub comparison: Option<Comparison>,
-    /// The open models to choose from, by name.
-    model_names: Vec<Choice>,
-    /// Whether what a click in a list goes to shows alone, the rest of the model hidden.
-    pub isolate: bool,
-    /// Whether the checks list only what does not pass.
-    pub only_failed: bool,
-    /// What the lists to choose from offer, in the language of the interface, and the amounts of
-    /// the clash tests as typed: the panel shows them as they are kept here.
-    rule_names: Vec<Choice>,
-    statuses: Vec<Label>,
-    priorities: Vec<Label>,
-    amounts: Vec<String>,
-    labelled: Option<Language>,
-    pub notice: Option<(Tone, String)>,
-    /// A file dialog was asked for and has not answered: Windows can take seconds to show the
-    /// first one, so the panel says it is coming.
-    pub dialog_open: bool,
-    /// The language of the interface: what the panel reports is said in it.
-    pub language: Language,
-    cancel: Arc<AtomicBool>,
-    run: u64,
-    /// The elements of the model by GlobalId, for the model with this id.
-    guids: Option<(u64, Arc<HashMap<String, u64>>)>,
-    /// The topic a picture of the view is being taken for.
-    shot_for: Option<String>,
-    /// The dimensions and remarks drawn in the view came from an issue's viewpoint: they go
-    /// when another issue is shown, the issue is removed or other issues come in.
-    markup: bool,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::collab::State;
 
-impl Default for State {
-    fn default() -> Self {
-        // who you are, as you set it, else the name you log in with
-        let kept = user_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-        let author = kept.unwrap_or_else(|| std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_else(|_| "user".into()));
-        State {
-            packages: Default::default(),
-            pictures: HashMap::new(),
-            clash_tiles: HashMap::new(),
-            tab: Tab::default(),
-            issues: Issues::new(),
-            issues_path: None,
-            issues_changed: false,
-            topic: None,
-            comment: String::new(),
-            author,
-            rule_sets: Vec::new(),
-            rule_set: 0,
-            checked: Vec::new(),
-            open_spec: None,
-            clashes: Vec::new(),
-            clash: None,
-            grouping: Grouping::default(),
-            show_tests: true,
-            open_group: None,
-            matrix_amount: String::new(),
-            inform: Default::default(),
-            views: Default::default(),
-            classify: Default::default(),
-            cloud: Default::default(),
-            report_job: None,
-            rerun: false,
-            share_folder: share_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|s| PathBuf::from(s.trim())).filter(|p| p.is_dir()),
-            share_removed: Vec::new(),
-            share_known: HashMap::new(),
-            share_seen: 0,
-            house: {
-                let house: crate::export::report::House = house_file().and_then(|f| std::fs::read(f).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-                crate::export::report::set_house(house.clone());
-                house
-            },
-            only_mine: false,
-            setup_open: false,
-            server: server_file().and_then(|f| std::fs::read(f).ok()).and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default(),
-            server_projects: Vec::new(),
-            server_removed: Vec::new(),
-            server_seen: Default::default(),
-            routes: HashMap::new(),
-            route_shown: None,
-            bcf3: false,
-            exchanges: Vec::new(),
-            party: String::new(),
-            send_open: true,
-            resolved: Vec::new(),
-            show_resolved: false,
-            compared: false,
-            partial_run: false,
-            clash_shown: None,
-            clash_near: Default::default(),
-            clash_shared: None,
-            clash_shots: Vec::new(),
-            clash_shot_back: None,
-            boxes: None,
-            room_amounts: Vec::new(),
-            sight_shares: Vec::new(),
-            groupings: Vec::new(),
-            running: false,
-            search: String::new(),
-            show_closed: true,
-            team: Vec::new(),
-            labels_text: String::new(),
-            show_accepted: true,
-            compare_pair: (0, 1),
-            comparison: None,
-            model_names: Vec::new(),
-            sides: Vec::new(),
-            sides_for: None,
-            isolate: false,
-            only_failed: true,
-            rule_names: Vec::new(),
-            statuses: Vec::new(),
-            priorities: Vec::new(),
-            amounts: Vec::new(),
-            labelled: None,
-            notice: None,
-            dialog_open: false,
-            language: Language::English,
-            cancel: Arc::default(),
-            run: 0,
-            guids: None,
-            shot_for: None,
-            markup: false,
-        }
-    }
-}
-
-impl State {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[easy_ext::ext(StateExt)]
+pub impl State {
     /// Pictures are being taken, for a report or for issues made of clashes.
-    pub fn picturing(&self) -> bool {
+    fn picturing(&self) -> bool {
         self.report_job.is_some() || self.clash_shot_back.is_some()
     }
 
     /// The rule set in use.
-    pub fn rules(&self) -> Option<&RuleSet> {
+    fn rules(&self) -> Option<&RuleSet> {
         self.rule_sets.get(self.rule_set)
     }
 
-    pub(in crate::app) fn rules_mut(&mut self) -> Option<&mut RuleSet> {
+    fn rules_mut(&mut self) -> Option<&mut RuleSet> {
         self.rule_sets.get_mut(self.rule_set)
     }
 
@@ -344,7 +111,7 @@ impl State {
     /// Brings what the panel chooses from up to date: the rule sets the app comes with, their
     /// names, the statuses and priorities in the language of the interface, the amounts of the
     /// clash tests.
-    pub fn refresh(&mut self) {
+    fn refresh(&mut self) {
         let l = self.language;
         self.refresh_pictures();
         if self.rule_sets.is_empty() {
@@ -397,24 +164,24 @@ impl State {
 
     /// A model changed: the clash tests run again when the rule set asks for it and there are
     /// clashes of the models as they were.
-    pub fn model_changed(&mut self) {
+    fn model_changed(&mut self) {
         if !self.clashes.is_empty() && self.rules().is_some_and(|r| r.auto_rerun) {
             self.rerun = true;
         }
     }
 
     /// Whether the clash tests are to run again; asked once.
-    pub fn rerun_due(&mut self) -> bool {
+    fn rerun_due(&mut self) -> bool {
         std::mem::take(&mut self.rerun)
     }
 
     /// The model was only drawn again (its points recoloured): no new run.
-    pub fn same_model(&mut self) {
+    fn same_model(&mut self) {
         self.rerun = false;
     }
 
     /// How many issues are not closed.
-    pub fn open_issues(&self) -> usize {
+    fn open_issues(&self) -> usize {
         self.issues.topics.iter().filter(|t| !closed(&t.status)).count()
     }
 }

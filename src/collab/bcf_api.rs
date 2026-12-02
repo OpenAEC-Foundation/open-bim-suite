@@ -11,29 +11,8 @@ use super::share::Synced;
 use bim_bcf::issues::{Comment, Issues, Lens, Topic, ViewCamera, Viewpoint};
 use serde_json::{json, Value};
 
-/// A server and the project on it.
-#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct Server {
-    /// Its address, up to and without `/bcf`.
-    pub base: String,
-    pub token: String,
-    /// The project's identifier on the server, and its name there.
-    pub project: String,
-    pub project_name: String,
-    /// The version of the interface the server speaks (`3.0` or `2.1`); found at the first call.
-    pub version: String,
-}
-
-impl Server {
-    pub fn ready(&self) -> bool {
-        !self.base.trim().is_empty() && !self.project.trim().is_empty()
-    }
-
-    fn url(&self, path: &str) -> String {
-        format!("{}/bcf/{}/{path}", self.base.trim().trim_end_matches('/'), if self.version.is_empty() { "3.0" } else { &self.version })
-    }
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::bcf_api::Server;
 
 fn text(v: &Value, key: &str) -> String {
     v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
@@ -203,9 +182,8 @@ pub fn projects(server: &Server) -> Result<Vec<(String, String)>, String> {
     Ok(said.as_array().map(|list| list.iter().map(|p| (text(p, "project_id"), text(p, "name"))).filter(|(id, _)| !id.is_empty()).collect()).unwrap_or_default())
 }
 
-/// What each issue said at the last time, on the server and here (see [`stamp`]): a server sets
-/// its own dates, so what changed is told by what differs from then, not by whose clock is later.
-pub type Seen = std::collections::HashMap<String, (String, String)>;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::bcf_api::Seen;
 
 /// Brings the issues here and those of the project on the server to the same; `removed` are the
 /// issues taken away here since the last time, `seen` what both sides said then.

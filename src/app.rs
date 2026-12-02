@@ -6,8 +6,6 @@ pub mod kinds;
 mod common;
 use common::caps;
 mod validator;
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-use validator::cloud;
 mod drawings;
 use drawings::export_drawing;
 pub use drawings::sheet_export;
@@ -159,6 +157,16 @@ pub use widgets::*;
 
 /// The extension traits that carry the methods of `App` outside its core, in one place.
 pub mod ext {
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub use crate::collab::rules::ClassificationExt;
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub use super::validator::collab::StateExt;
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub use crate::collab::rules::SelectorExt;
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub use crate::collab::rules::ClashRuleExt;
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub use crate::collab::rules::RuleSetExt;
     pub use super::modeller::sketch::SegmentExt;
     pub use super::modeller::sketch::SketchOfExt;
     pub use super::fm::FmExt;

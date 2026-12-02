@@ -4,70 +4,20 @@ use crate::app::inform::{Key, MATERIAL, TYPE};
 use crate::app::work_packages::{Group, Input, InputStatus, Interface, Member, Package, Stage};
 use crate::collab::rules::{matches, Others, RuleView, Takeoff, ViewRule};
 use iced::widget::column;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::BTreeSet;
+#[cfg(test)]
+use std::collections::HashSet;
 
 const PAGE: usize = 20;
 
-#[derive(Default)]
-pub struct Panel {
-    active: Option<usize>,
-    name: String,
-    label: String,
-    reference: String,
-    subject: String,
-    indexed: Option<u64>,
-    items: BTreeMap<u64, Item>,
-    resolved: BTreeMap<Member, u64>,
-    candidates: Vec<u64>,
-    page: usize,
-    pub(crate) hidden: HashSet<u64>,
-    /// The group of the package open lies over the 3D view.
-    group_shown: bool,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::packages::Panel;
 
-struct Item {
-    key: Member,
-    name: String,
-    steel: bool,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::packages::Item;
 
-#[derive(Debug, Clone)]
-pub enum Action {
-    Name(String),
-    Create,
-    Open(usize),
-    Steel(bool),
-    Page(usize),
-    AddSelection,
-    RemoveSelection,
-    Preview(u64),
-    Confirm(u64),
-    ShowMembers,
-    Label(String),
-    Reference(String),
-    AddInput,
-    InputStatus(usize, InputStatus),
-    Subject(String),
-    Link(usize),
-    Agree(usize, bool),
-    Status(Stage),
-    Supersede,
-    Replace,
-    ClearSwap,
-    /// The group: what it takes, by which property and value; the steel of the models.
-    GroupSide(Side),
-    GroupKey(Key),
-    GroupValue(String),
-    GroupSteel,
-    /// Over the view, or off again.
-    GroupShow,
-    /// Its elements into the package.
-    GroupAdd,
-    /// Kept as a view of the rule set.
-    GroupKeep,
-    /// The package's elements by type, with how many and their quantities, for buying them.
-    Quantities,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::packages::Action;
 
 /// The materials of steel, as a value of a property: grades and the word in a few languages.
 pub const STEEL_PATTERN: &str = "*staal*|*steel*|*stahl*|*rvs*|s235*|s275*|s355*|s420*|s460*|b500*";

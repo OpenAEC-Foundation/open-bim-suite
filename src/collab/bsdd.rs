@@ -2,13 +2,8 @@
 //! asking the dictionary of IFC 4.3 for a class gives its property sets and properties. Only the
 //! name of the class goes out; nothing of a model.
 
-/// A property of a class: its property set, its name as IFC writes it, and what it is called.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Property {
-    pub set: String,
-    pub code: String,
-    pub name: String,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::bsdd::Property;
 
 /// The properties in a class's answer of the dictionary.
 pub fn parse(json: &str) -> Result<Vec<Property>, String> {

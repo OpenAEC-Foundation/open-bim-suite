@@ -9,7 +9,7 @@
 use crate::app::ext::*;
 use crate::app::collab::Event as CollabEvent;
 use crate::app::{App, Message};
-use crate::collab::deviation::{colour, fit_turn, summarise, HotSpot, Summary, Surface};
+use crate::collab::deviation::{colour, fit_turn, summarise, HotSpot, Surface};
 use crate::model::Model;
 use bim_bcf::issues::Topic;
 use glam::Vec3;
@@ -26,36 +26,9 @@ const REACH: f32 = 0.5;
 /// The most hot spots listed.
 const SPOTS: usize = 25;
 
-#[derive(Debug, Clone)]
-pub enum Event {
-    Tolerance(String),
-    Compare,
-    /// Moves the scan onto the model, then compares.
-    Align,
-    /// The colours of the points per layer of the scene, and the summary.
-    Done(u64, Arc<Vec<(usize, Vec<[u8; 4]>)>>, Summary),
-    Off,
-    Pick(usize),
-    Issues,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::cloud::Event;
 
-/// What the panel keeps of it.
-#[derive(Debug)]
-pub struct State {
-    /// The tolerance as typed (millimetres).
-    pub tolerance: String,
-    pub summary: Option<Summary>,
-    pub running: bool,
-    run: u64,
-    /// The clouds' own colours, to give back: the open model's place, its layer, its colours.
-    own: Vec<(usize, usize, Option<Vec<[u8; 4]>>)>,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        State { tolerance: "20".into(), summary: None, running: false, run: 0, own: Vec::new() }
-    }
-}
 
 fn go(event: Event) -> Message {
     Message::Collab(CollabEvent::Cloud(event))

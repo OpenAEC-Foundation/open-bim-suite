@@ -6,7 +6,6 @@
 //! a few to start from, among them the Dutch BIM basis ILS and the norm of the
 //! Rijksvastgoedbedrijf as IDS files of its own (`builtin:` paths, see [`builtin_ids`]).
 
-use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// The IDS files the app comes with: their `builtin:` name, what they are called and their text.
@@ -39,54 +38,40 @@ fn is_builtin(path: &Path) -> bool {
     path.to_str().is_some_and(|p| p.starts_with("builtin:"))
 }
 
-/// Which elements a clash test takes: those of the models, layers and classes named. An empty
-/// list takes all; a name matches when the model's, layer's or class's name holds it, in any
-/// case, and `*` at an end stands for anything (`IfcWall*`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Selector {
-    pub models: Vec<String>,
-    pub layers: Vec<String>,
-    pub classes: Vec<String>,
-    /// Elements whose name fits one of these (`*exit*`): a sign has no class of its own.
-    pub names: Vec<String>,
-    /// For a test of the moment, not kept in a file: only these elements, and all but these
-    /// (both sorted, so a large class is looked through fast).
-    #[serde(skip)]
-    pub only: Vec<u64>,
-    #[serde(skip)]
-    pub except: Vec<u64>,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::Selector;
 
-impl Selector {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[easy_ext::ext(SelectorExt)]
+pub impl Selector {
     /// Elements of these classes.
-    pub fn classes(classes: &[&str]) -> Selector {
+    fn classes(classes: &[&str]) -> Selector {
         Selector { classes: classes.iter().map(|c| c.to_string()).collect(), ..Selector::default() }
     }
 
     /// Whether it takes every element.
-    pub fn is_all(&self) -> bool {
+    fn is_all(&self) -> bool {
         self.models.is_empty() && self.layers.is_empty() && self.classes.is_empty() && self.names.is_empty() && self.only.is_empty() && self.except.is_empty()
     }
 
     /// Whether it takes element `id` of this model, layer and class.
-    pub fn takes_element(&self, id: u64, model: &str, layer: &str, class: &str) -> bool {
+    fn takes_element(&self, id: u64, model: &str, layer: &str, class: &str) -> bool {
         (self.only.is_empty() || self.only.binary_search(&id).is_ok()) && self.except.binary_search(&id).is_err() && self.takes(model, layer, class)
     }
 
     /// Whether it takes an element of this model, layer and class.
-    pub fn takes(&self, model: &str, layer: &str, class: &str) -> bool {
+    fn takes(&self, model: &str, layer: &str, class: &str) -> bool {
         let any = |list: &[String], name: &str| list.is_empty() || list.iter().any(|pattern| matches(pattern, name));
         any(&self.models, model) && any(&self.layers, layer) && any(&self.classes, class)
     }
 
     /// Whether it takes an element of this name: any, unless it names some.
-    pub fn takes_name(&self, name: &str) -> bool {
+    fn takes_name(&self, name: &str) -> bool {
         self.names.is_empty() || self.names.iter().any(|pattern| matches(pattern, name))
     }
 
     /// What it takes, in words: `IfcBeam, IfcColumn`, or `everything`.
-    pub fn summary(&self, everything: &str) -> String {
+    fn summary(&self, everything: &str) -> String {
         let parts: Vec<&str> = self.models.iter().chain(&self.layers).chain(&self.classes).chain(&self.names).map(String::as_str).collect();
         if parts.is_empty() { everything.to_string() } else { parts.join(", ") }
     }
@@ -112,114 +97,23 @@ pub fn matches(pattern: &str, name: &str) -> bool {
 const OPENINGS: [&str; 6] = ["*Windows", "*Doors", "*IfcWindow*", "*IfcDoor*", "*Ramen", "*Deuren"];
 const STEEL: [&str; 6] = ["*Structural framing", "*Columns", "*Structural columns", "*IfcBeam*", "*IfcColumn*", "*IfcMember*"];
 
-/// What a clash test looks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ClashKind {
-    /// Elements that cross.
-    #[default]
-    Hard,
-    /// Elements that come too near.
-    Clearance,
-    /// Elements that have to be seen (signs, or what a camera watches from: the camera) with
-    /// something standing in the line of sight to them.
-    Sight,
-    /// Openings (the first side) that lack steel (the second side) around them: a post at each
-    /// side, a lintel above and, a window, a sill member below.
-    Frame,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::ClashKind;
 
-/// How much a clash of a test weighs, to sort out what comes first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Severity {
-    Critical,
-    #[default]
-    Moderate,
-    Low,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::Severity;
 
-/// A pair of the matrix of classes: the elements of the classes whose code fits `a` (`5*`, a
-/// group of classes) against those that fit `b`, in classification `classification`, how far
-/// they may cross, how much a clash weighs, and whether its clashes are agreed to at once (an
-/// electrical box in a wall).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ClassPair {
-    pub classification: String,
-    pub a: String,
-    pub b: String,
-    pub tolerance_mm: f32,
-    pub severity: Severity,
-    pub accept: bool,
-    pub on: bool,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::ClassPair;
 
-impl Default for ClassPair {
-    fn default() -> Self {
-        ClassPair { classification: String::new(), a: String::new(), b: String::new(), tolerance_mm: 2.0, severity: Severity::Moderate, accept: false, on: true }
-    }
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::ClashRule;
 
-impl ClassPair {
-    /// What its test is called: `NL-SfB: 5* × 2*`.
-    pub fn name(&self) -> String {
-        format!("{}: {} × {}", self.classification, self.a.trim(), self.b.trim())
-    }
-}
-
-/// A clash test: the elements of `a` against those of `b`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ClashRule {
-    pub name: String,
-    pub a: Selector,
-    pub b: Selector,
-    pub kind: ClashKind,
-    /// How far elements may cross (millimetres).
-    pub tolerance_mm: f32,
-    /// How near elements may come (millimetres), for a clearance test.
-    pub clearance_mm: f32,
-    /// Whether the test runs with the rule set.
-    pub on: bool,
-    /// Only between models: with several models open, the elements of one model are not tested
-    /// against each other (the parts of one supplier's assembly touch by design).
-    pub between_models: bool,
-    /// Only the elements of these storeys, by name (`00*, 01*`; several with a comma between;
-    /// empty: all). An element is of the highest storey that begins at or under its foot.
-    pub storeys: String,
-    /// Only the elements whose property `property` has the value `value` (`*` at an end
-    /// stands for anything); no property: all.
-    pub property: String,
-    pub value: String,
-    /// How far two classes may cross, where that is more than the test allows:
-    /// `IfcPipe* x IfcWall* = 25; IfcCovering x IfcDuct* = 40` (millimetres).
-    pub pair_tolerances: String,
-    /// A sight-line test: from how far the element has to be seen (metres), and the share of
-    /// the places looked from that may be without sight of it (percent).
-    pub sight_m: f32,
-    pub sight_blocked_pct: f32,
-    /// A sight-line test: only the elements whose name fits one of these have to be seen
-    /// (`*exit*, *vlucht*`; several with a comma between; empty: all the first side takes).
-    pub sight_names: String,
-    /// A frame test: how far steel may stand from the edge of the opening (millimetres), and
-    /// the walls whose openings are tested, by their type or name (`*sandwich*`; empty: all).
-    pub frame_reach_mm: f32,
-    pub frame_walls: String,
-    /// How much its clashes weigh, and whether they are agreed to as they are found.
-    pub severity: Severity,
-    pub accept: bool,
-}
-
-impl Default for ClashRule {
-    fn default() -> Self {
-        ClashRule { name: String::new(), a: Selector::default(), b: Selector::default(), kind: ClashKind::Hard, tolerance_mm: 2.0, clearance_mm: 50.0, on: true, between_models: false, storeys: String::new(), property: String::new(), value: String::new(), pair_tolerances: String::new(), sight_m: 20.0, sight_blocked_pct: 50.0, sight_names: String::new(), frame_reach_mm: 250.0, frame_walls: String::new(), severity: Severity::Moderate, accept: false }
-    }
-}
-
-impl ClashRule {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[easy_ext::ext(ClashRuleExt)]
+pub impl ClashRule {
     /// The geometric test it asks for.
-    pub fn test(&self) -> super::clash::Test {
+    fn test(&self) -> super::clash::Test {
         match self.kind {
             ClashKind::Hard => super::clash::Test::Hard { tolerance: self.tolerance_mm.max(0.0) / 1000.0 },
             ClashKind::Clearance => super::clash::Test::Clearance { distance: self.clearance_mm.max(0.0) / 1000.0 },
@@ -232,7 +126,7 @@ impl ClashRule {
 
     /// How far classes `a` and `b` may cross by the tolerances of their pair (metres), where
     /// one is given for them, either way round.
-    pub fn pair_tolerance(&self, a: &str, b: &str) -> Option<f32> {
+    fn pair_tolerance(&self, a: &str, b: &str) -> Option<f32> {
         self.pair_tolerances.split(';').find_map(|part| {
             let (pair, mm) = part.split_once('=')?;
             let (x, y) = pair.split_once(" x ").or_else(|| pair.split_once('×'))?;
@@ -242,115 +136,64 @@ impl ClashRule {
     }
 
     /// Whether an element of this name is one a sight-line test wants seen.
-    pub fn takes_sight_name(&self, name: &str) -> bool {
+    fn takes_sight_name(&self, name: &str) -> bool {
         let wanted: Vec<&str> = self.sight_names.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
         wanted.is_empty() || wanted.iter().any(|pattern| matches(pattern, name))
     }
 
     /// Whether a wall of this type or name has its openings tested by a frame test.
-    pub fn takes_frame_wall(&self, name: &str) -> bool {
+    fn takes_frame_wall(&self, name: &str) -> bool {
         let wanted: Vec<&str> = self.frame_walls.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
         wanted.is_empty() || wanted.iter().any(|pattern| matches(pattern, name))
     }
 
     /// Whether a storey of this name is in the test's scope.
-    pub fn takes_storey(&self, storey: &str) -> bool {
+    fn takes_storey(&self, storey: &str) -> bool {
         let wanted: Vec<&str> = self.storeys.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
         wanted.is_empty() || wanted.iter().any(|pattern| matches(pattern, storey))
     }
 
     /// Whether both sides take the same elements: each pair is then tested once.
-    pub fn within(&self) -> bool {
+    fn within(&self) -> bool {
         self.a == self.b
     }
 }
 
-/// A discipline of the project: what it is called and which elements are its own (its model, its
-/// layers or its classes).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Discipline {
-    pub name: String,
-    pub take: Selector,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::Discipline;
 
-/// A set of elements kept under a name: those of a selection, by the keys they keep from one
-/// version of a model to the next (GlobalId, else the file's own id), or those whose property
-/// `property` has the value `value` (`*` at an end stands for anything).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SelectionSet {
-    pub name: String,
-    pub keys: Vec<String>,
-    pub property: String,
-    pub value: String,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::SelectionSet;
 
 pub use suite_domain::scene::pattern::fits;
 
-/// A condition of a classification rule: property `property` of the element (a key as the
-/// Colours tab lists them: model, layer, class, type or a property of the element) fits `value`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Condition {
-    pub property: String,
-    pub value: String,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::Condition;
 
-/// A rule that puts elements in a class: those `take` takes (their IFC class, model or layer)
-/// whose conditions all hold.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ClassRule {
-    pub take: Selector,
-    pub conditions: Vec<Condition>,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::ClassRule;
 
-/// A class of a classification: its code, its name, the colour it is shown in, and the rules
-/// that put elements in it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ClassDef {
-    pub code: String,
-    pub name: String,
-    pub colour: Option<[u8; 3]>,
-    pub rules: Vec<ClassRule>,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::ClassDef;
 
-impl ClassDef {
-    /// The class as its elements say it: its code and its name.
-    pub fn label(&self) -> String {
-        match (self.code.trim(), self.name.trim()) {
-            ("", name) => name.to_string(),
-            (code, "") => code.to_string(),
-            (code, name) => format!("{code} {name}"),
-        }
-    }
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::Classification;
 
-/// A classification the project agrees on (NL-SfB, its own): every element of every model in
-/// the first class one of whose rules takes it, whatever its file calls it. Nothing is written
-/// into the files; the class is a property the Validator reads.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Classification {
-    pub name: String,
-    pub classes: Vec<ClassDef>,
-}
-
-impl Classification {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[easy_ext::ext(ClassificationExt)]
+pub impl Classification {
     /// A classification from its own file (JSON), to share one between projects.
-    pub fn read(text: &str) -> Result<Classification, String> {
+    fn read(text: &str) -> Result<Classification, String> {
         serde_json::from_str(text).map_err(|e| format!("classification: {e}"))
     }
 
-    pub fn write(&self) -> String {
+    fn write(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
 
     /// A start in NL-SfB (the element method of '91, two digits), walls, floors and roofs
     /// outside and inside apart: by the IFC class, and for walls by whether they are external.
-    pub fn nl_sfb() -> Classification {
+    fn nl_sfb() -> Classification {
         let rule = |classes: &[&str], conditions: &[(&str, &str)]| ClassRule {
             take: Selector::classes(classes),
             conditions: conditions.iter().map(|&(property, value)| Condition { property: property.into(), value: value.into() }).collect(),
@@ -381,114 +224,26 @@ impl Classification {
     }
 }
 
-/// What a view does with the elements none of its rules takes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Others {
-    /// Shown as they are.
-    #[default]
-    AsTheyAre,
-    /// Grey and see-through, for the context.
-    SeeThrough,
-    Hidden,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::Others;
 
-/// A rule of a view: the elements it takes (what they are, and a property with a value when
-/// `property` is set, `*` at an end for anything), hidden or shown in a colour (none: their own)
-/// and as see-through as `transparency` says (per cent).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ViewRule {
-    pub take: Selector,
-    pub property: String,
-    pub value: String,
-    pub hide: bool,
-    pub colour: Option<[u8; 3]>,
-    pub transparency: u8,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::ViewRule;
 
-/// A view made of rules, kept to look at the models for one purpose (the structure in colours,
-/// what has no fire rating, the services alone): every element as the first of its rules that
-/// takes it says, the others as `others` says.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RuleView {
-    pub name: String,
-    pub rules: Vec<ViewRule>,
-    pub others: Others,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::RuleView;
 
-/// An information takeoff: which elements (what they are, and a property with a value when
-/// `property` is set), grouped by up to two properties, with how many there are and their
-/// length, area and volume.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Takeoff {
-    pub name: String,
-    pub take: Selector,
-    pub property: String,
-    pub value: String,
-    /// The properties the rows are grouped by; none: a row for each element.
-    pub group_by: Vec<String>,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::Takeoff;
 
-/// A clash as the rule set remembers it from the last run: the two elements by the keys they
-/// keep from one version of a model to the next, what was decided on it, and what it was called.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ClashMemo {
-    pub key: String,
-    /// open, accepted or rejected.
-    pub decision: String,
-    pub rule: String,
-    pub a: String,
-    pub b: String,
-    /// Where it is (metres): an element modelled anew has another key, but its clash is still
-    /// between elements of the same names in the same place.
-    pub at: [f32; 3],
-    /// Who it is for, and what was said of it.
-    pub assigned: String,
-    pub note: String,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::ClashMemo;
 
-/// A run of the clash tests: when, how many clashes it found, how many of them the run before
-/// did not have, how many of that run's it no longer found, and how many are not accepted.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ClashRun {
-    pub date: String,
-    pub total: usize,
-    pub new: usize,
-    pub resolved: usize,
-    pub open: usize,
-    /// How many are open per test (a pair of disciplines of the matrix is a test).
-    pub per_test: Vec<(String, usize)>,
-    /// The models it was run on: the name of each file and when it was last written.
-    pub models: Vec<(String, String)>,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::ClashRun;
 
-/// A rule of the project's own on what its elements say: the elements of a class have a
-/// property, with a value when one is asked. The rules are checked as an IDS made of them
-/// ([`RuleSet::own_ids`]), so they hold for every model the IDS check reads.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct InfoRule {
-    pub name: String,
-    /// The IFC class its elements are of (`IfcWall`).
-    pub class: String,
-    /// The property set (empty: any) and the property.
-    pub set: String,
-    pub property: String,
-    /// The value asked: empty for any, a text for that value, with `*` for a pattern.
-    pub value: String,
-    pub on: bool,
-}
-
-impl Default for InfoRule {
-    fn default() -> Self {
-        InfoRule { name: String::new(), class: "IfcWall".into(), set: String::new(), property: String::new(), value: String::new(), on: true }
-    }
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::InfoRule;
 
 fn xml(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
@@ -499,118 +254,14 @@ fn star_pattern(value: &str) -> String {
     value.split('*').map(|part| part.chars().map(|c| if "\\.[]{}()+?|^$-".contains(c) { format!("\\{c}") } else { c.to_string() }).collect::<String>()).collect::<Vec<_>>().join(".*")
 }
 
-/// A rule set.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RuleSet {
-    pub name: String,
-    pub description: String,
-    /// IDS files, as paths beside the rule set's file or absolute.
-    pub ids: Vec<PathBuf>,
-    /// The built-in model checks: project, spatial structure, GlobalIds, units, proxies, materials.
-    pub model_checks: bool,
-    /// The BIM basis ILS profile: file name, storeys, NL-SfB, load bearing, external, fire rating.
-    pub ils: bool,
-    /// The pattern storey names must fit for the ILS profile; empty: the profile's own.
-    pub storey_pattern: String,
-    pub clashes: Vec<ClashRule>,
-    /// The disciplines of the matrix, and which of them are tested against which: each pair by
-    /// the names of its two disciplines, a discipline against itself too.
-    pub disciplines: Vec<Discipline>,
-    pub matrix: Vec<[String; 2]>,
-    /// How far the elements of the matrix may cross (millimetres), and whether a pair of the
-    /// matrix is only tested between models.
-    pub matrix_tolerance_mm: f32,
-    pub matrix_between_models: bool,
-    pub selection_sets: Vec<SelectionSet>,
-    pub takeoffs: Vec<Takeoff>,
-    /// Views made of rules: what to hide, colour and make see-through.
-    pub views: Vec<RuleView>,
-    /// The project's own classifications of its elements, by rules.
-    pub classifications: Vec<Classification>,
-    /// The matrix of classes: pairs of classes tested against each other.
-    pub class_matrix: Vec<ClassPair>,
-    /// The clashes of the last run, with what was decided on them: the next run takes the
-    /// decisions over and tells what is new and what is solved. And the runs so far.
-    pub clash_memory: Vec<ClashMemo>,
-    pub clash_runs: Vec<ClashRun>,
-    /// The project's own rules on properties.
-    pub info_rules: Vec<InfoRule>,
-    /// Whether the clash tests run again when a model changes.
-    pub auto_rerun: bool,
-    /// The room checks: what they ask, in the units the rules give them.
-    pub rooms: RoomRules,
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::RuleSet;
 
-/// What the checks of rooms, doors, escape routes and fire separations ask. The values are those
-/// the Dutch building regulations ask of a dwelling or a building of most uses; a project sets
-/// its own.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RoomRules {
-    pub on: bool,
-    /// The least free height of a room (metres).
-    pub room_height: f32,
-    /// The least free width and height of a door (metres).
-    pub door_width: f32,
-    pub door_height: f32,
-    /// The longest walk from a point of a room to a way out of its storey: a door to outside or
-    /// a stair (metres).
-    pub escape_distance: f32,
-    /// The highest threshold of a door (metres), the steepest ramp (the run for a rise of one)
-    /// and the circle a wheelchair turns in, that each room has to hold (metres).
-    pub threshold: f32,
-    pub ramp_run: f32,
-    pub turning_circle: f32,
-    /// (Each of these: 0 for not asked.)
-    /// The circle that fits at each side of a door, to open it from a wheelchair (metres; 0: not
-    /// asked), and the most floor rooms may have together through doors that do not hold back
-    /// fire (square metres; 0: not asked).
-    pub door_space: f32,
-    pub compartment_area: f32,
-}
-
-impl Default for RoomRules {
-    fn default() -> Self {
-        RoomRules { on: false, room_height: 2.6, door_width: 0.85, door_height: 2.3, escape_distance: 30.0, threshold: 0.02, ramp_run: 12.0, turning_circle: 1.5, door_space: 1.5, compartment_area: 1000.0 }
-    }
-}
-
-impl Default for RuleSet {
-    fn default() -> Self {
-        RuleSet {
-            name: String::new(),
-            description: String::new(),
-            ids: Vec::new(),
-            model_checks: true,
-            ils: false,
-            storey_pattern: String::new(),
-            clashes: Vec::new(),
-            disciplines: Vec::new(),
-            matrix: Vec::new(),
-            matrix_tolerance_mm: 2.0,
-            matrix_between_models: true,
-            selection_sets: Vec::new(),
-            takeoffs: Vec::new(),
-            views: Vec::new(),
-            classifications: Vec::new(),
-            class_matrix: Vec::new(),
-            clash_memory: Vec::new(),
-            clash_runs: Vec::new(),
-            info_rules: Vec::new(),
-            auto_rerun: false,
-            rooms: RoomRules::default(),
-        }
-    }
-}
-
-pub const STRUCTURE: [&str; 9] = ["IfcBeam", "IfcColumn", "IfcSlab", "IfcWall*", "IfcFooting", "IfcPile", "IfcMember", "IfcPlate", "IfcStair*"];
-pub const SERVICES: [&str; 12] = ["IfcDuct*", "IfcPipe*", "IfcCable*", "IfcFlow*", "IfcDistribution*", "IfcAirTerminal*", "IfcValve*", "IfcPump*", "IfcFan*", "IfcTank*", "IfcSanitaryTerminal*", "IfcEnergyConversionDevice*"];
-pub const ARCHITECTURE: [&str; 9] = ["IfcDoor", "IfcWindow", "IfcCovering", "IfcCurtainWall", "IfcRailing", "IfcRoof", "IfcRamp*", "IfcFurnishingElement", "IfcFurniture"];
-
-impl RuleSet {
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+#[easy_ext::ext(RuleSetExt)]
+pub impl RuleSet {
     /// The rule set's own rules as an IDS; none when no rule is on and complete.
-    pub fn own_ids(&self) -> Option<String> {
+    fn own_ids(&self) -> Option<String> {
         let rules: Vec<&InfoRule> = self.info_rules.iter().filter(|r| r.on && !r.class.trim().is_empty() && !r.property.trim().is_empty()).collect();
         if rules.is_empty() {
             return None;
@@ -641,12 +292,12 @@ impl RuleSet {
     }
 
     /// Whether discipline `a` is tested against `b` in the matrix (either way round).
-    pub fn in_matrix(&self, a: &str, b: &str) -> bool {
+    fn in_matrix(&self, a: &str, b: &str) -> bool {
         self.matrix.iter().any(|[x, y]| (x == a && y == b) || (x == b && y == a))
     }
 
     /// Ticks the pair of disciplines `a` and `b` in the matrix, or takes it out.
-    pub fn toggle_matrix(&mut self, a: &str, b: &str) {
+    fn toggle_matrix(&mut self, a: &str, b: &str) {
         if self.in_matrix(a, b) {
             self.matrix.retain(|[x, y]| !((x == a && y == b) || (x == b && y == a)));
         } else {
@@ -656,7 +307,7 @@ impl RuleSet {
 
     /// The clash tests to run: those of the list that are on, then one for each pair of the
     /// matrix, in the order of the disciplines.
-    pub fn clash_rules(&self) -> Vec<ClashRule> {
+    fn clash_rules(&self) -> Vec<ClashRule> {
         let mut rules: Vec<ClashRule> = self.clashes.iter().filter(|r| r.on).cloned().collect();
         for (i, a) in self.disciplines.iter().enumerate() {
             for b in &self.disciplines[i..] {
@@ -671,7 +322,7 @@ impl RuleSet {
     }
 
     /// The rule sets the app comes with: `dutch` gives their names and descriptions in Dutch.
-    pub fn built_in(dutch: bool) -> Vec<RuleSet> {
+    fn built_in(dutch: bool) -> Vec<RuleSet> {
         let t = |nl: &str, en: &str| if dutch { nl.to_string() } else { en.to_string() };
         let rule = |name: String, a: &[&str], b: &[&str], kind: ClashKind| ClashRule { name, a: Selector::classes(a), b: Selector::classes(b), kind, ..ClashRule::default() };
         // coordination is between the models of the disciplines
@@ -793,7 +444,7 @@ impl RuleSet {
     }
 
     /// Reads a rule set file; the paths of its IDS files are taken from where it lies.
-    pub fn read(path: &Path) -> Result<RuleSet, String> {
+    fn read(path: &Path) -> Result<RuleSet, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut set: RuleSet = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("{}: {e}", path.display()))?;
         let folder = path.parent().unwrap_or(Path::new("."));
@@ -809,7 +460,7 @@ impl RuleSet {
     }
 
     /// Writes the rule set to a file; IDS files beside or under it are named from there.
-    pub fn write(&self, path: &Path) -> Result<(), String> {
+    fn write(&self, path: &Path) -> Result<(), String> {
         let folder = path.parent().unwrap_or(Path::new("."));
         let mut set = self.clone();
         for ids in &mut set.ids {
@@ -821,6 +472,13 @@ impl RuleSet {
         std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
     }
 }
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::rules::RoomRules;
+
+pub const STRUCTURE: [&str; 9] = ["IfcBeam", "IfcColumn", "IfcSlab", "IfcWall*", "IfcFooting", "IfcPile", "IfcMember", "IfcPlate", "IfcStair*"];
+pub const SERVICES: [&str; 12] = ["IfcDuct*", "IfcPipe*", "IfcCable*", "IfcFlow*", "IfcDistribution*", "IfcAirTerminal*", "IfcValve*", "IfcPump*", "IfcFan*", "IfcTank*", "IfcSanitaryTerminal*", "IfcEnergyConversionDevice*"];
+pub const ARCHITECTURE: [&str; 9] = ["IfcDoor", "IfcWindow", "IfcCovering", "IfcCurtainWall", "IfcRailing", "IfcRoof", "IfcRamp*", "IfcFurnishingElement", "IfcFurniture"];
 
 #[cfg(test)]
 mod tests {

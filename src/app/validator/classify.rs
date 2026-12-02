@@ -18,8 +18,7 @@ use openaec_ui::design::widgets::{self as w, ButtonKind as K, Density as D, Tone
 use openaec_ui::design::Look;
 use openaec_ui::Language;
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// How a classification's class reads as a property of an element.
 pub const CLASSIFICATION: &str = "@classification:";
@@ -29,8 +28,8 @@ pub fn key_of(name: &str) -> String {
     format!("{CLASSIFICATION}{name}")
 }
 
-/// Per element, the class and the rule of it that took it.
-pub type Sorted = Arc<HashMap<u64, (usize, usize)>>;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::classify::Sorted;
 
 /// How far the elements of a pair of classes may cross, to choose from (millimetres).
 const TOLERANCES: [u32; 7] = [0, 2, 10, 25, 50, 100, 200];
@@ -68,61 +67,9 @@ pub fn severity_word(severity: Severity, l: Language) -> &'static str {
     }
 }
 
-#[derive(Debug, Clone)]
-pub enum Event {
-    /// Which classification of the rule set the tab shows.
-    Pick(usize),
-    New,
-    /// The NL-SfB start added.
-    Example,
-    Remove,
-    Name(String),
-    /// A class opened to edit, or none.
-    Open(Option<usize>),
-    AddClass,
-    RemoveClass(usize),
-    /// A class a place up (-1) or down (1): the first class that takes an element wins.
-    MoveClass(usize, i32),
-    Code(usize, String),
-    ClassName(usize, String),
-    Colour(usize, Pick<Option<[u8; 3]>>),
-    AddRule(usize),
-    RemoveRule(usize, usize),
-    RuleSide(usize, usize, Side),
-    AddCondition(usize, usize),
-    RemoveCondition(usize, usize, usize),
-    ConditionKey(usize, usize, usize, Key),
-    ConditionValue(usize, usize, usize, String),
-    /// The elements of a class selected (none: those no class takes).
-    Select(Option<usize>),
-    /// The model coloured by the classification, in its classes' colours.
-    ColourBy,
-    Import,
-    Imported(Option<PathBuf>),
-    Export,
-    Exported(Option<PathBuf>),
-    /// A pair of the matrix of classes added for the classification shown, or one of the
-    /// rule set's pairs changed.
-    AddPair,
-    RemovePair(usize),
-    PairA(usize, String),
-    PairB(usize, String),
-    PairTolerance(usize, Pick<u32>),
-    PairSeverity(usize, Pick<Severity>),
-    PairAccept(usize, bool),
-    PairOn(usize, bool),
-}
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+pub use crate::app::kinds::validator::classify::Event;
 
-/// What the tab keeps.
-#[derive(Debug, Default)]
-pub struct State {
-    pub picked: usize,
-    pub open: Option<usize>,
-    /// Counts every change of the classifications, so the elements are sorted again.
-    generation: u64,
-    /// The elements sorted per classification: for which model, change and rule set.
-    sorted: Mutex<HashMap<String, (u64, u64, usize, Sorted)>>,
-}
 
 #[easy_ext::ext(ClassifyExt)]
 pub impl App {
