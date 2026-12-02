@@ -54,6 +54,19 @@ pub(crate) fn hooks() -> Hooks {
         model_changed: crate::app::kinds::validator::collab::State::model_changed_impl,
         #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
         open_scan_project: App::open_scan_project_impl,
+        select_modelled: App::select_modelled_impl,
+        follow_type: App::follow_type_impl,
+        follow_linear: App::follow_linear_impl,
+        follow_material: App::follow_material_impl,
+        type_use: App::type_use_impl,
+        set_join_recipe: App::set_join_recipe_impl,
+        adopt_standard: App::adopt_standard_impl,
+        adopt_house: App::adopt_house_impl,
+        assign_system_type: App::assign_system_type_impl,
+        assignable_systems: App::assignable_systems_impl,
+        join_type_picker: App::join_type_picker_impl,
+        viewport_view: App::viewport_view_impl,
+        finish_animation: App::finish_animation_impl,
     }
 }
 

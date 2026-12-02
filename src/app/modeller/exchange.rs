@@ -57,10 +57,10 @@ fn step_task(model: bim_core::Model, title: String, folder: Option<PathBuf>) -> 
 fn step_task(model: bim_core::Model, title: String, _folder: Option<PathBuf>) -> Task<Message> {
     Task::perform(
         async move {
-            crate::web::next_frame().await;
+            crate::ui::host_io::next_frame().await;
             let start = Instant::now();
             let name = format!("{title}.step");
-            let done = step_text(&model, &title).and_then(|text| crate::web::download(&name, text.as_bytes(), "model/step"));
+            let done = step_text(&model, &title).and_then(|text| crate::ui::host_io::download(&name, text.as_bytes(), "model/step"));
             Some(done.map(|()| (PathBuf::from(name), start.elapsed().as_secs_f32())))
         },
         Message::Exported,

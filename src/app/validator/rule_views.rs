@@ -4,7 +4,7 @@
 //! (the structure in colours, the services alone, what has no fire rating in red) travel with
 //! it; one is shown at a time, over the model as its colours and its hidden elements.
 
-use crate::app::ext::*;
+use crate::app::ext::validator::*;
 use crate::app::collab::Side;
 use crate::app::inform::Key;
 use crate::app::{App, Message};

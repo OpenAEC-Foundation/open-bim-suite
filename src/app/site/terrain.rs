@@ -12,7 +12,7 @@
 //! model says at which height it stands; a file in coordinates of its own keeps them, moved to
 //! its first point.
 
-use crate::app::ext::*;
+use crate::app::ext::site::*;
 use crate::app::{App, Message as AppMessage};
 use crate::model::{Layer, Model};
 use crate::theme::Palette;

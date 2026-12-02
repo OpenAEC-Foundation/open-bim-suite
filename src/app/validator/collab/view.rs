@@ -1,4 +1,4 @@
-use crate::app::ext::*;
+use crate::app::ext::validator::*;
 use super::*;
 use iced::widget::column;
 

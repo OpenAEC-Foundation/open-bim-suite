@@ -29,7 +29,7 @@
 //! millimetre), the axis moves to the middle of the mesh (to a tenth of a millimetre, as the mesh
 //! is in single precision), so the editable wall stands where the wall was drawn.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::{App, ModelEntry};
 use crate::model::Model;
 use crate::selection::Pickable;

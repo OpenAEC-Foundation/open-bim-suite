@@ -6,7 +6,7 @@
 //! The preview is the kernel's own evaluation of that element on its own, so it has the thickness,
 //! height and layers the placed element gets; its corners with other walls show once it is placed.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::App;
 use bim_core::{Element, Shape};
 use glam::{Mat4, Vec3};

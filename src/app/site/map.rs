@@ -9,7 +9,7 @@
 //!
 //! A request tells the service which square is looked at; nothing of the model goes along.
 
-use crate::app::ext::*;
+use crate::app::ext::site::*;
 use crate::app::{App, Message as AppMessage};
 use crate::model::{Layer, Model};
 use crate::theme::Palette;

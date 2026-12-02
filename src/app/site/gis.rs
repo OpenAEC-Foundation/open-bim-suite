@@ -13,7 +13,7 @@
 //! A request tells the service which place is looked at; nothing of the model goes along. The
 //! browser build does not ask yet.
 
-use crate::app::ext::*;
+use crate::app::ext::site::*;
 use crate::app::{App, Message as AppMessage, ModelEntry};
 use crate::model::Model;
 use crate::theme::Palette;

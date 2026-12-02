@@ -8,7 +8,7 @@
 //! or below its base) is refused and nothing changes. Removing a level frees the tops that reach
 //! it, each keeping its height.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::{App, Message};
 use crate::theme::Palette;
 use bim_core::element::PlanarForm;

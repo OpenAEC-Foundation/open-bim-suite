@@ -11,7 +11,7 @@
 //! number, place, profile, strength class, cut-off level, tip and length. It follows the model.
 
 #[cfg(test)]
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::document::{Align, Note, NOTE_HEIGHT};
 use bim_core::{ElementId, LinearDef, Model, Shape};
 use glam::DVec2;

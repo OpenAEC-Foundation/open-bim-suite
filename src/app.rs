@@ -157,37 +157,65 @@ pub use widgets::*;
 /// The extension traits that carry the methods of `App` outside its core, in one place.
 pub mod ext {
     #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-    pub use super::pointcloud::MeshedExt;
+    pub mod pointcloud {
+        #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+        pub use crate::app::pointcloud::MeshedExt;
+        #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+        pub use crate::app::pointcloud::PointcloudExt;
+    }
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    pub use crate::collab::rules::ClassificationExt;
-    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    pub use super::validator::collab::StateExt;
-    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    pub use crate::collab::rules::SelectorExt;
-    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    pub use crate::collab::rules::ClashRuleExt;
-    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    pub use crate::collab::rules::RuleSetExt;
-    pub use super::modeller::sketch::SegmentExt;
-    pub use super::modeller::sketch::SketchOfExt;
-    pub use super::fm::FmExt;
-    pub use super::docs::DocsExt;
+    pub mod validator {
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        pub use crate::collab::rules::ClassificationExt;
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        pub use crate::app::validator::collab::StateExt;
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        pub use crate::collab::rules::SelectorExt;
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        pub use crate::collab::rules::ClashRuleExt;
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        pub use crate::collab::rules::RuleSetExt;
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        pub use crate::app::validator::{ClashWordsExt, ClassifyExt, CloudExt, InformExt, ReportsExt, RoomChecksExt, RuleViewsExt, ShapeChecksExt};
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        pub use crate::app::collab::{CommandsExt, PackagesExt, PackagesExt2, PackagesExt3, ReportJobsExt, RunExt, ValidatorUpdateExt, ValidatorViewExt, ViewpointsExt};
+    }
+    pub mod modeller {
+        pub use crate::app::modeller::sketch::SegmentExt;
+        pub use crate::app::modeller::sketch::SketchOfExt;
+        pub use crate::app::modeller::{ModellerExt, ModellerExt3, BrowserExt, Cursor3dExt, CurtainExt, DimRefsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt};
+        #[cfg(test)]
+        pub use crate::app::modeller::ModellerExt2;
+    }
+    pub mod fm {
+        pub use crate::app::fm::FmExt;
+    }
+    pub mod docs {
+        pub use crate::app::docs::DocsExt;
+    }
+    pub mod site {
+        pub use crate::app::site::{GeoExt, GisExt, MapExt, TerrainExt};
+    }
+    pub mod top {
+        pub use crate::app::update::UpdateExt;
+        pub use crate::app::dispatch::DispatchExt;
+        pub use crate::app::view::{ComposedExt, ViewExt, PanelsExt, RibbonExt, StatusExt, ViewportExt};
+        pub use crate::app::viewer::ViewerExt;
+        pub use crate::remote::RemoteExt;
+    }
+    pub mod library {
+        pub use crate::app::library::{BuildupsExt, CodesExt, ConnectionsExt, DrawingSetsExt, ExplorerTabExt, HouseExt, MaterialsExt, LibraryExt, ObjectsExt, OnlineExt, ProfilesExt, LibraryServicesExt, SolidViewExt, StandardsExt, SystemsExt, ViewTemplatesExt};
+    }
     #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-    pub use super::pointcloud::PointcloudExt;
-    pub use super::site::{GeoExt, GisExt, MapExt, TerrainExt};
-    pub use super::modeller::{ModellerExt, ModellerExt3, BrowserExt, Cursor3dExt, CurtainExt, DimRefsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt};
-    #[cfg(test)]
-    pub use super::modeller::ModellerExt2;
-    pub use super::update::UpdateExt;
-    pub use super::dispatch::DispatchExt;
-    pub use super::view::{ComposedExt, ViewExt, PanelsExt, RibbonExt, StatusExt, ViewportExt};
-    pub use super::viewer::ViewerExt;
-    pub use crate::remote::RemoteExt;
-    pub use super::library::{BuildupsExt, CodesExt, ConnectionsExt, DrawingSetsExt, ExplorerTabExt, HouseExt, MaterialsExt, LibraryExt, ObjectsExt, OnlineExt, ProfilesExt, LibraryServicesExt, SolidViewExt, StandardsExt, SystemsExt, ViewTemplatesExt};
+    pub use pointcloud::*;
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    pub use super::validator::{ClashWordsExt, ClassifyExt, CloudExt, InformExt, ReportsExt, RoomChecksExt, RuleViewsExt, ShapeChecksExt};
-    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    pub use super::collab::{CommandsExt, PackagesExt, PackagesExt2, PackagesExt3, ReportJobsExt, RunExt, ValidatorUpdateExt, ValidatorViewExt, ViewpointsExt};
+    pub use validator::*;
+    pub use modeller::*;
+    pub use fm::*;
+    pub use docs::*;
+    pub use site::*;
+    pub use top::*;
+    pub use library::*;
 }
 
 pub use crate::scene::pick::{face_at, pick_triangle, PickIndex};

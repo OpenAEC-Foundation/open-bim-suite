@@ -21,7 +21,7 @@
 //! pane says how many there are. A system keeps the way it was laid out: one that stands does
 //! not follow its type when the type is made to lie.
 
-use crate::app::ext::*;
+use crate::app::ext::library::*;
 use crate::app::libraries::{Category, Editor, Shelf};
 use crate::app::type_follow::{use_note, TypeRef};
 use crate::app::{App, Message, FONT, FONT_BOLD};

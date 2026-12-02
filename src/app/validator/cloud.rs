@@ -6,7 +6,7 @@
 //! The points take their colours in the cloud's own model, which is drawn again; switching the
 //! colours off gives the cloud its own colours back.
 
-use crate::app::ext::*;
+use crate::app::ext::validator::*;
 use crate::app::collab::Event as CollabEvent;
 use crate::app::{App, Message};
 use crate::collab::deviation::{colour, fit_turn, summarise, HotSpot, Surface};

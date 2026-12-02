@@ -246,7 +246,7 @@ pub impl App {
                     Export::Drawing => return Task::none(),
                 };
                 let mut dialog = rfd::AsyncFileDialog::new().set_title(title).set_file_name(name);
-                if let Some(folder) = crate::managed::dialog_folder(cloud.file.parent().map(PathBuf::from), crate::managed::work_folder()) {
+                if let Some(folder) = crate::ui::host_io::dialog_folder(cloud.file.parent().map(PathBuf::from), crate::ui::host_io::work_folder()) {
                     dialog = dialog.set_directory(folder);
                 }
                 for (name, extensions) in filters {

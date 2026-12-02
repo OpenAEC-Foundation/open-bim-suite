@@ -5,7 +5,7 @@
 //! The checks that read an IFC file itself give a report per IFC model; a model of another
 //! format (a coordination file, a native file) gets a report here, with these checks alone.
 
-use crate::app::ext::*;
+use crate::app::ext::validator::*;
 use crate::app::collab::{field, Checked};
 use crate::app::App;
 use crate::collab::rules::RuleSet;

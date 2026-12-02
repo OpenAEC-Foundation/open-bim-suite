@@ -44,7 +44,7 @@
 //!   the outline reaches. An opening that is not a rectangle with level and plumb sides is told.
 //!   In brickwork an opening's sill and head go to the nearest course.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::edit::{EditEvent, EditOverlay};
 use crate::app::App;
 use bim_core::element::{arc_of, arc_points, bowed, PlanarForm};

@@ -11,7 +11,7 @@
 //! The wall is found by the cursor's ray against each wall's box (axis, thickness, base, height),
 //! so a click on a wall's face in 3D finds it as well as one on its axis in a floor plan.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::element_props::{DOOR, WINDOW};
 use crate::app::modeller::ModelTool;
 use crate::app::App;

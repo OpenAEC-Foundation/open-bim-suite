@@ -109,7 +109,7 @@ pub fn viewpoint_json(view: &Viewpoint) -> Value {
     }
     if let Some((name, bytes)) = &view.snapshot {
         let kind = if name.to_ascii_lowercase().ends_with(".png") { "png" } else { "jpg" };
-        v["snapshot"] = json!({ "snapshot_type": kind, "snapshot_data": crate::remote::base64(bytes) });
+        v["snapshot"] = json!({ "snapshot_type": kind, "snapshot_data": crate::ui::host_io::base64(bytes) });
     }
     v
 }

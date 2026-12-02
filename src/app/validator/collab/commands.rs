@@ -1,4 +1,4 @@
-use crate::app::ext::*;
+use crate::app::ext::validator::*;
 use super::*;
 
 #[easy_ext::ext(CommandsExt)]

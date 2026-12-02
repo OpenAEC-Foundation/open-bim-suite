@@ -17,7 +17,7 @@
 //! [`crate::app::grips`]). A drag of a grip is a move of edit mode that ends when the button comes
 //! up, and the walls joined to it follow.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::{App, Message};
 use crate::selection::Pickable;
 use bim_core::element::PlanarForm;
@@ -461,7 +461,7 @@ pub impl App {
     }
 
     /// Selects modelled element `id` alone.
-    fn select_modelled(&mut self, id: ElementId) {
+    fn select_modelled_impl(&mut self, id: ElementId) {
         if let Some(shown) = self.shown_modelled(id) {
             self.click(Some(Pickable::Element(shown)), false);
         }

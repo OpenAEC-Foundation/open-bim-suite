@@ -20,7 +20,9 @@
 //! Not yet: previews in the picker, only the types that fit the meeting, a key, applying a type
 //! to all like meetings at once, and the families the kernel has no recipe for.
 
+#[cfg(test)]
 use crate::app::ext::*;
+use crate::app::ext::library::*;
 use crate::app::libraries::{Category, Shelf};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
@@ -289,7 +291,7 @@ pub impl App {
     /// The line of a join's properties that picks its type: the types of the project's library
     /// between two members, with the one the join is of now picked (none when its sizes are
     /// its own).
-    fn join_type_picker<'a>(&'a self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'a, Message> {
+    fn join_type_picker_impl<'a>(&'a self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'a, Message> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.connection_view;
         // the favourites first, then the last used, then the others; only those the typed words find

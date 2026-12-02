@@ -1,6 +1,6 @@
 //! What the Modeller's keys do (see [`super::keys`]): each the command of the ribbon it stands for.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use super::keys::ModelKey;
 use super::ModelTool;
 use crate::app::transform::TransformKind;

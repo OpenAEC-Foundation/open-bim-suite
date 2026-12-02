@@ -4,7 +4,7 @@
 //! into the files: an element's class is a property the Validator reads
 //! (`@classification:<name>`), so colouring, takeoffs, sets and views by rules all take it.
 
-use crate::app::ext::*;
+use crate::app::ext::validator::*;
 use crate::app::collab::{ask_file, Side};
 use crate::app::inform::Key;
 use crate::app::rule_views::Pick;

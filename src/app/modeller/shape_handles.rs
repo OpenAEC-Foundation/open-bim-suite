@@ -10,7 +10,7 @@
 //! - **When it is put down** the kernel makes the element at its new height, with its corners and
 //!   joins; a height it refuses leaves the element as it was and the banner says why.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::edit::{edit_points, Axis, Edit, EditOverlay, Grab};
 use crate::app::App;
 use bim_core::element::PlanarForm;

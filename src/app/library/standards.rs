@@ -432,7 +432,7 @@ pub impl App {
 
     /// Takes over the drawing standard an opened project's file holds: its nodes, as the reader
     /// gives them under [`crate::export::ifcx::STANDARDS`].
-    fn adopt_standard(&mut self, nodes: &Value) {
+    fn adopt_standard_impl(&mut self, nodes: &Value) {
         if let Ok(mut standards) = drawing::read(&serde_json::json!({ "data": nodes })) {
             if !standards.is_empty() {
                 self.standard = standards.remove(0);

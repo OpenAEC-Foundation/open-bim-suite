@@ -7,6 +7,7 @@
 //! **Import…** adds the types a library file has and the project lacks; **Export…** saves the
 //! project's library as a file of types only.
 
+#[cfg(test)]
 use crate::app::ext::*;
 use crate::app::{App, Message, Status, FONT_BOLD};
 use crate::theme::Palette;
@@ -133,7 +134,7 @@ pub impl App {
     /// The selected modelled systems system type `id` fits: the standing ones for an upright
     /// type, the lying ones (floors, ceilings) for a lying type. A system keeps the way it was
     /// laid out.
-    fn assignable_systems(&self, id: &str) -> Vec<ElementId> {
+    fn assignable_systems_impl(&self, id: &str) -> Vec<ElementId> {
         let Some(lying) = self.library.system_type(id).map(|t| t.lying.is_some()) else { return Vec::new() };
         let fits = |e: &ElementId| matches!(self.modeller.model.get(*e).map(|e| &e.shape), Some(Shape::System(s)) if s.lies() == lying);
         self.selected_modelled().into_iter().filter(fits).collect()
@@ -142,7 +143,7 @@ pub impl App {
     /// Gives the selected systems system type `id` of the library: its grid, members, panels and
     /// layers, each as far as the kernel can make it (a refusal shows); the first stays selected.
     /// Returns how many took it.
-    fn assign_system_type(&mut self, id: &str) -> usize {
+    fn assign_system_type_impl(&mut self, id: &str) -> usize {
         let targets = self.assignable_systems(id);
         let mut assigned = 0;
         for target in &targets {
@@ -959,7 +960,7 @@ fn export_task(library: &Library) -> Task<Message> {
 #[cfg(target_arch = "wasm32")]
 fn export_task(library: &Library) -> Task<Message> {
     let bytes = library_bytes(library, "library.ifcx");
-    Task::done(Message::Library(LibraryMessage::Exported(Some(crate::web::download("library.ifcx", &bytes, "application/json").map(|()| "library.ifcx".to_string())))))
+    Task::done(Message::Library(LibraryMessage::Exported(Some(crate::ui::host_io::download("library.ifcx", &bytes, "application/json").map(|()| "library.ifcx".to_string())))))
 }
 
 #[cfg(test)]

@@ -10,7 +10,9 @@
 //! The levels and the grid lines are in the model explorer (`super::explorer`), as in the reference
 //! modeller. The other tabs of the explorer stay as they are: this one gathers, it does not replace.
 
+#[cfg(test)]
 use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::document::{PlanKind, SectionKind};
 use crate::selection::Pickable;

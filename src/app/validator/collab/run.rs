@@ -1,4 +1,4 @@
-use crate::app::ext::*;
+use crate::app::ext::validator::*;
 use super::*;
 
 /// Work on a thread of its own, its result as an event.

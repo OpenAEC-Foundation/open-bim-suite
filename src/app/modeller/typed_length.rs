@@ -4,7 +4,7 @@
 //! what was typed. Beside the cursor the length and the angle of what is being drawn show, or
 //! what is typed.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::App;
 use glam::DVec3;
 

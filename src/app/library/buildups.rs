@@ -10,7 +10,7 @@
 //! The walls and slabs of the model that are made of a build-up follow a change of it (see
 //! `type_follow`): the pane says how many there are.
 
-use crate::app::ext::*;
+use crate::app::ext::library::*;
 use crate::app::libraries::{Category, Editor};
 #[cfg(test)]
 use crate::app::libraries::Shelf;

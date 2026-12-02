@@ -5,7 +5,7 @@
 //! A property is one of an element's own (its file's), or what every element has: the model it
 //! comes from, its layer and its class.
 
-use crate::app::ext::*;
+use crate::app::ext::validator::*;
 use crate::app::collab::{field, Side};
 use crate::app::{App, Message};
 use crate::collab::rules::{matches, SelectionSet, Takeoff};

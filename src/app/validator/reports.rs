@@ -7,7 +7,7 @@
 //! elements selected and framed), one frame is drawn and taken, and the view comes back as it
 //! was when the report is written. A group that was accepted as a whole gets no picture.
 
-use crate::app::ext::*;
+use crate::app::ext::validator::*;
 use crate::app::collab::{group_title, ClashRow, Decision};
 use crate::app::App;
 use crate::collab::clash::Kind;

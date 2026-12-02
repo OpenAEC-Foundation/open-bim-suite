@@ -14,7 +14,7 @@
 //! The columns and beams of the model that are of a type follow a change of it, by the type's
 //! name (see `type_follow`): the pane says how many there are.
 
-use crate::app::ext::*;
+use crate::app::ext::library::*;
 use crate::app::libraries::{Category, Editor, Item, LibrariesMessage, Shelf, Source};
 use crate::app::type_follow::{linear_links, use_note, TypeRef};
 use crate::app::{App, Message, FONT, FONT_BOLD};

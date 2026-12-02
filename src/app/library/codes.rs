@@ -10,7 +10,7 @@
 //! A type has the code of its group by rule; its editor shows that code and lets another of the
 //! library's codes stand in its place.
 
-use crate::app::ext::*;
+use crate::app::ext::library::*;
 use crate::app::libraries::{Category, Editor};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;

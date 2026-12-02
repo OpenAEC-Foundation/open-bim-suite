@@ -10,7 +10,7 @@
 //!
 //! The level itself is the document's, so undo takes back the elements' move but not the level's.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::document::{parse_elevation, LevelError};
 use crate::theme::Palette;

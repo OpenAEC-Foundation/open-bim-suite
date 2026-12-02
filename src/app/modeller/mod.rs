@@ -32,7 +32,8 @@ pub(in crate::app) mod join_marks;
 pub use join_marks::JoinMarksExt;
 
 
-use crate::app::ext::*;
+#[cfg(test)]
+use crate::app::ext::modeller::*;
 use crate::app::{App, ModelEntry};
 use crate::model::{Layer, Model};
 use crate::selection::Pickable;

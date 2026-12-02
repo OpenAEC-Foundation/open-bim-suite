@@ -19,7 +19,7 @@
 //!
 //! Not yet: placing an object of a type in the Modeller.
 
-use crate::app::ext::*;
+use crate::app::ext::library::*;
 use crate::app::libraries::{Category, Shelf};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;

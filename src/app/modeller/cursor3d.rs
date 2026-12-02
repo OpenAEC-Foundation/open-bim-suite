@@ -11,7 +11,7 @@
 //!   home is not fresh.
 //! - **Rotate.** Enter while Rotate waits for its centre turns about the cursor, fresh or not.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::transform::TransformKind;
 use crate::app::App;
 use glam::{DVec3, Mat4, Vec3};

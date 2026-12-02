@@ -12,7 +12,7 @@
 //!   nothing and the banner says why.
 //! - They show with the Select tool, outside edit mode and sketches, while nothing is dragged.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::edit::{edit_points, Edit};
 use crate::app::{App, Message};
 use crate::theme::Palette;

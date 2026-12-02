@@ -38,7 +38,7 @@
 //! They are kept in the kernel's model beside the elements, so undo takes a grid line back as it
 //! takes back an element, and the project's IFCX file holds them.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::placing::PlacingOverlay;
 use crate::app::App;
 use crate::model::GridLine;

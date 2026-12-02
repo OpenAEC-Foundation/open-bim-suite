@@ -14,7 +14,7 @@
 //! Each change is one step to take back; what the kernel refuses (a line closer to the next than
 //! a member is wide) is told and leaves the wall as it was.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::App;
 use bim_core::{BayPanel, ElementId, OwnGrid, Shape, SystemDef};
 use glam::{DVec3, Vec3};

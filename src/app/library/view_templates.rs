@@ -18,7 +18,7 @@
 //! Not yet: a whole sample building drawn by the template, pens and colours per rule, and a view
 //! of the Modeller that follows one.
 
-use crate::app::ext::*;
+use crate::app::ext::library::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::annotate::Described;

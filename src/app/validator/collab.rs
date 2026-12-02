@@ -35,7 +35,7 @@ pub use run::*;
 pub use state::*;
 use view::*;
 
-use crate::app::ext::*;
+use crate::app::ext::validator::*;
 use crate::app::{App, Message};
 use crate::collab::clash::{self, Kind, Solid};
 use crate::collab::rules::{ClashKind, ClashRule, RuleSet, Selector};

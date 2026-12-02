@@ -18,7 +18,7 @@
 //! Not yet: adding or removing a label type, giving a changed set back to a library, and the
 //! Modeller applying one to a view.
 
-use crate::app::ext::*;
+use crate::app::ext::library::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::annotate::{Described, DrawingSet, Frame, Gives, LabelField, LabelType, Measure, Place, Rule};

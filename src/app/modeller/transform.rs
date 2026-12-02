@@ -4,7 +4,7 @@
 //! a mirrored copy. The clicks snap as a tool's do, the joins follow, and the whole is one step
 //! to take back. Joins themselves are not transformed: they are found again where members meet.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::App;
 use crate::selection::Pickable;
 use bim_core::element::{Opening, PlanarForm};

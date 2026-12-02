@@ -14,7 +14,7 @@
 //! - The walls joined to a moved wall follow, as with Move; what the kernel refuses stays where it
 //!   was and the banner says why.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::edit::Axis;
 use crate::app::transform::Map;
 use crate::app::App;

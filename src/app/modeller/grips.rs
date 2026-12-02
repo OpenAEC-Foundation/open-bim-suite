@@ -11,7 +11,7 @@
 //! The kernel then cuts their corners again. If it refuses any of them, nothing moves and the
 //! banner says why.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::edit::{edit_points, with_points, Edit, EditOverlay};
 use crate::app::App;
 use bim_core::element::PlanarForm;

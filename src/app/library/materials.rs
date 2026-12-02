@@ -16,7 +16,7 @@
 //! The model takes a material's colour as it is. A material hatched as air is a cavity in the
 //! walls and slabs made of it: they follow when its hatch changes (see `type_follow`).
 
-use crate::app::ext::*;
+use crate::app::ext::library::*;
 use crate::app::libraries::{Category, Editor, Shelf};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;

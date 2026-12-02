@@ -1,4 +1,4 @@
-use crate::app::ext::*;
+use crate::app::ext::validator::*;
 use super::*;
 
 /// The findings of a report as CSV.
@@ -60,7 +60,7 @@ fn issues_html(issues: &Issues, l: Language) -> String {
         out += &format!("<div class=\"meta\">{}</div>", meta.join(" · "));
         if let Some((name, bytes)) = t.viewpoints.first().and_then(|v| v.snapshot.as_ref()) {
             let mime = if name.to_ascii_lowercase().ends_with(".jpg") || name.to_ascii_lowercase().ends_with(".jpeg") { "image/jpeg" } else { "image/png" };
-            out += &format!("<img alt=\"\" src=\"data:{mime};base64,{}\">", crate::remote::base64(bytes));
+            out += &format!("<img alt=\"\" src=\"data:{mime};base64,{}\">", crate::ui::host_io::base64(bytes));
         }
         if !t.description.is_empty() {
             out += &format!("<p>{}</p>", esc(&t.description).replace('\n', "<br>"));
@@ -197,7 +197,7 @@ pub impl App {
             return None;
         }
         rgba.chunks_exact_mut(4).for_each(|px| px[3] = 255);
-        crate::remote::encode_png(cw, ch, &rgba).ok()
+        crate::ui::host_io::encode_png(cw, ch, &rgba).ok()
     }
 
     /// The next picture of an issue made of clashes: its clashes shown as a report shows them,

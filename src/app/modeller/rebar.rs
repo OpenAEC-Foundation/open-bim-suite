@@ -16,7 +16,7 @@
 //! first click, then lets the tool go. What is drawn is an extra of the element
 //! (`bim_core::reinforcement::Extra`): its sizes are changed in the properties.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::App;
 use bim_core::element::PlanarForm;
 use bim_core::reinforcement::{Extra, LineForm};

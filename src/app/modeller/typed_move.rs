@@ -8,7 +8,7 @@
 //! - While a distance is typed the cursor does not move the points. Backspace takes a character
 //!   back, Enter puts the move down (one step to take back), Esc drops it.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::edit::Axis;
 use crate::app::App;
 use bim_core::Shape;

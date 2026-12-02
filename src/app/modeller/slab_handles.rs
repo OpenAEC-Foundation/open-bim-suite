@@ -21,7 +21,7 @@
 //!   refuses (an outline that crosses itself, no thickness left) leaves the floor as it was and
 //!   the banner says why.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::edit::{EditEvent, EditOverlay};
 use crate::app::grips::crossing;
 use crate::app::App;

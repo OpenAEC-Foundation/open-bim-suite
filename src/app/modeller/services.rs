@@ -2,7 +2,7 @@
 //! points a run lands on, a run drawn at another height gets its riser to the connector, and what
 //! is connected is a network that is selected as one.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::{prop_row, App, Message};
 use crate::selection::Pickable;
 use crate::theme::Palette;

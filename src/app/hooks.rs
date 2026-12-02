@@ -8,6 +8,9 @@ use super::*;
 use bim_core::ElementId;
 use crate::app::kinds::modeller::base::ModelTool;
 use glam::DVec3;
+use bim_core::ConnectionKind;
+use serde_json::Value;
+use crate::app::kinds::modeller::type_follow::{Followed, LinearLink, TypeRef, Use};
 use std::sync::OnceLock;
 
 /// The functions the top layer lends to the core.
@@ -59,6 +62,19 @@ pub struct Hooks {
     pub model_changed: fn(&mut crate::app::kinds::validator::collab::State),
     #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
     pub open_scan_project: fn(&mut App, &std::path::Path, bool) -> Option<Task<Message>>,
+    pub select_modelled: fn(&mut App, ElementId),
+    pub follow_type: fn(&mut App, TypeRef) -> Followed,
+    pub follow_linear: fn(&mut App, &[LinearLink]) -> Followed,
+    pub follow_material: fn(&mut App, &str) -> Followed,
+    pub type_use: fn(&App, TypeRef) -> Use,
+    pub set_join_recipe: fn(&mut App, ConnectionKind),
+    pub adopt_standard: fn(&mut App, &Value),
+    pub adopt_house: fn(&mut App, &serde_json::Value),
+    pub assign_system_type: fn(&mut App, &str) -> usize,
+    pub assignable_systems: fn(&App, &str) -> Vec<ElementId>,
+    pub join_type_picker: for<'a> fn(&'a App, Palette, Language, &ConnectionKind) -> iced::Element<'a, Message>,
+    pub viewport_view: for<'a> fn(&'a App, Palette, Language) -> iced::Element<'a, Message>,
+    pub finish_animation: fn(&mut App),
 }
 
 static HOOKS: OnceLock<Hooks> = OnceLock::new();
@@ -301,6 +317,81 @@ impl App {
     #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
     pub fn open_scan_project(&mut self, path: &std::path::Path, add: bool) -> Option<Task<Message>> {
         (hooks().open_scan_project)(self, path, add)
+    }
+
+    /// Selects modelled element `id` alone.
+    pub fn select_modelled(&mut self, id: ElementId) {
+        (hooks().select_modelled)(self, id)
+    }
+
+    /// The elements of the modelled project made of type `of` are made as the type is now.
+    pub fn follow_type(&mut self, of: TypeRef) -> Followed {
+        (hooks().follow_type)(self, of)
+    }
+
+    /// The columns and beams of the modelled project follow their linear types, by the ties
+    /// read `before` the types changed.
+    pub fn follow_linear(&mut self, before: &[LinearLink]) -> Followed {
+        (hooks().follow_linear)(self, before)
+    }
+
+    /// The walls and slabs of the modelled project made of a build-up with a layer of material
+    /// `key` follow it: a material hatched as air is a cavity in them.
+    pub fn follow_material(&mut self, key: &str) -> Followed {
+        (hooks().follow_material)(self, key)
+    }
+
+    /// The elements of the modelled project made of type `of`, and those of them that are not
+    /// as the type is now.
+    pub fn type_use(&self, of: TypeRef) -> Use {
+        (hooks().type_use)(self, of)
+    }
+
+    /// Gives the selected join the recipe of a type of the library, sizes and all (a cut stays a
+    /// cut, and a join of members takes no cut).
+    pub fn set_join_recipe(&mut self, kind: ConnectionKind) {
+        (hooks().set_join_recipe)(self, kind)
+    }
+
+    /// Takes over the drawing standard an opened project's file holds: its nodes, as the reader
+    /// gives them under [`crate::export::ifcx::STANDARDS`].
+    pub fn adopt_standard(&mut self, nodes: &Value) {
+        (hooks().adopt_standard)(self, nodes)
+    }
+
+    /// Takes over the house style an opened project's file holds.
+    pub fn adopt_house(&mut self, style: &serde_json::Value) {
+        (hooks().adopt_house)(self, style)
+    }
+
+    /// Gives the selected systems system type `id` of the library: its grid, members, panels and
+    /// layers, each as far as the kernel can make it (a refusal shows); the first stays selected.
+    /// Returns how many took it.
+    pub fn assign_system_type(&mut self, id: &str) -> usize {
+        (hooks().assign_system_type)(self, id)
+    }
+
+    /// The selected modelled systems system type `id` fits: the standing ones for an upright
+    /// type, the lying ones (floors, ceilings) for a lying type. A system keeps the way it was
+    /// laid out.
+    pub fn assignable_systems(&self, id: &str) -> Vec<ElementId> {
+        (hooks().assignable_systems)(self, id)
+    }
+
+    /// The line of a join's properties that picks its type: the types of the project's library
+    /// between two members, with the one the join is of now picked (none when its sizes are
+    /// its own).
+    pub fn join_type_picker(&self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'_, Message> {
+        (hooks().join_type_picker)(self, p, l, now)
+    }
+
+    /// The 3D viewport with its overlays; the shell's workspace.
+    pub fn viewport_view(&self, p: Palette, l: Language) -> Element<'_, Message> {
+        (hooks().viewport_view)(self, p, l)
+    }
+
+    pub fn finish_animation(&mut self) {
+        (hooks().finish_animation)(self)
     }
 }
 

@@ -11,6 +11,7 @@
 //! take back, as a change of the library or the drawing standard is.
 
 #[cfg(test)]
+#[cfg(test)]
 use crate::app::ext::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
@@ -183,7 +184,7 @@ pub impl App {
     }
 
     /// Takes over the house style an opened project's file holds.
-    fn adopt_house(&mut self, style: &serde_json::Value) {
+    fn adopt_house_impl(&mut self, style: &serde_json::Value) {
         if let Ok(style) = serde_json::from_value::<HouseStyle>(style.clone()) {
             if style.check().is_ok() {
                 self.house = style;

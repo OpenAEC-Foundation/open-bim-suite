@@ -14,7 +14,7 @@
 //!   between the ends of two walls closes the gap between them. A room open on one side is none.
 
 #[cfg(test)]
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::App;
 use bim_core::element::PlanarForm;
 use bim_core::{PlanarDef, Shape};

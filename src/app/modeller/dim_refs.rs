@@ -12,7 +12,7 @@
 //!   only its first end holds on to an element, that one moves. The other end stays.
 //! - Only floor plans: their dimensions are in the model's x and y. A section's are not followed.
 
-use crate::app::ext::*;
+use crate::app::ext::modeller::*;
 use crate::app::edit::edit_points;
 use crate::app::transform::Map;
 use crate::app::{App, Message};

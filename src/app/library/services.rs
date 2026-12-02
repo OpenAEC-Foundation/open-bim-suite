@@ -19,7 +19,7 @@
 //! Not yet: the MEP tools of the Modeller taking a type and its fittings, a flat oval's
 //! series, and changing a type's section, material or standard.
 
-use crate::app::ext::*;
+use crate::app::ext::library::*;
 use crate::app::libraries::{Category, Shelf};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;

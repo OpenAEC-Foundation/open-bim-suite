@@ -8,7 +8,7 @@
 //! material's colour, lit from the upper left, its edges drawn darker. A look at a type, not the
 //! model's own viewport: it needs no model and no graphics card.
 
-use crate::app::ext::*;
+use crate::app::ext::library::*;
 use crate::app::libraries::{Item, LibrariesMessage, Shelf, Source};
 use crate::app::{App, Message, FONT, FONT_BOLD};
 use crate::theme::Palette;

@@ -209,7 +209,7 @@ fn flag(a: &Value, key: &str) -> Option<bool> {
 /// The most entries a listing gives in one answer.
 const MAX_LIST: usize = 200;
 
-pub(crate) use crate::ui::host_io::page;
+pub(crate) use crate::ui::host_io::{base64, encode_png, page};
 
 /// One page of `items` as `{total, offset, returned, truncated, <key>: [...]}`.
 pub(crate) fn paged(key: &str, items: Vec<Value>, (offset, limit): (usize, usize)) -> Value {
@@ -374,7 +374,7 @@ pub impl App {
         Task::none()
     }
 
-    fn finish_animation(&mut self) {
+    fn finish_animation_impl(&mut self) {
         if let Some((_, to, _)) = self.anim.take() {
             self.camera = to;
         }
@@ -1970,33 +1970,6 @@ fn downscale(rgba: &[u8], w: u32, h: u32, nw: u32, nh: u32) -> Vec<u8> {
             let o = ((oy * nw + ox) * 4) as usize;
             for c in 0..4 {
                 out[o + c] = (sum[c] / n) as u8;
-            }
-        }
-    }
-    out
-}
-
-pub(crate) fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
-    let mut png = Vec::new();
-    let mut encoder = png::Encoder::new(&mut png, w, h);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-    writer.write_image_data(rgba).map_err(|e| e.to_string())?;
-    writer.finish().map_err(|e| e.to_string())?;
-    Ok(png)
-}
-
-pub(crate) fn base64(bytes: &[u8]) -> String {
-    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
-        for k in 0..4 {
-            if k <= chunk.len() {
-                out.push(ABC[(n >> (18 - 6 * k) & 63) as usize] as char);
-            } else {
-                out.push('=');
             }
         }
     }
