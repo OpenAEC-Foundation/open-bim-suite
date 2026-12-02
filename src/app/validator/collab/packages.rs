@@ -110,7 +110,7 @@ pub impl App {
         self.show_rule_view(Some(view));
     }
 
-    fn refresh_package_index(&mut self) {
+    fn refresh_package_index_impl(&mut self) {
         let panel = &mut self.collab.packages;
         let id = self.model.as_ref().map(|model| model.id);
         if id.is_some() && panel.indexed == id {

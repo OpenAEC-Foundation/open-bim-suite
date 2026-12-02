@@ -7,7 +7,6 @@
 //! the file. Moving the zero point leaves the model where it is: only the mark moves, and the
 //! place is kept with the model while it is open. Neither is written to a file yet.
 
-use crate::app::ext::*;
 use crate::app::{App, Message as AppMessage, ModelEntry};
 use crate::model::Model;
 use crate::theme::Palette;
@@ -189,7 +188,7 @@ impl App {
         if let Message::Map(id, result) = message {
             if let Some(entry) = self.models.iter_mut().find(|entry| entry.model.id == id) {
                 entry.placed.map = match result {
-                    Ok(pixels) => Map::Ready(iced::widget::image::Handle::from_rgba(crate::app::origin_map::SIZE.0, crate::app::origin_map::SIZE.1, pixels.as_ref().clone())),
+                    Ok(pixels) => Map::Ready(iced::widget::image::Handle::from_rgba(crate::app::common::origin_map::SIZE.0, crate::app::common::origin_map::SIZE.1, pixels.as_ref().clone())),
                     Err(why) => Map::Failed(why),
                 };
             }
@@ -403,7 +402,7 @@ fn map_task(id: u64, lat: f64, lon: f64) -> Task<AppMessage> {
         async move {
             let (tx, rx) = iced::futures::channel::oneshot::channel();
             std::thread::spawn(move || {
-                let _ = tx.send(crate::app::origin_map::fetch(lat, lon).map(Arc::new));
+                let _ = tx.send(crate::app::common::origin_map::fetch(lat, lon).map(Arc::new));
             });
             rx.await.unwrap_or_else(|_| Err("the map was not fetched".into()))
         },

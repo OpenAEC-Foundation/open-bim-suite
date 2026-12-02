@@ -20,6 +20,7 @@
 //! A value is used as soon as it is valid; until then the field keeps what was typed. The preview
 //! follows the strip, so what shows is what a click places.
 
+#[cfg(test)]
 use crate::app::ext::*;
 use crate::app::modeller::ModelTool;
 use crate::app::{App, Message};

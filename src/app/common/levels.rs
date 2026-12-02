@@ -2,16 +2,15 @@
 //! high to low, a form to add one and a button to remove a level that was added. Floor plans and
 //! sheets become further tabs.
 
-use crate::app::ext::*;
-use crate::app::{App, Message, FONT, FONT_BOLD};
+use crate::app::{App, Message};
 use crate::document::{parse_elevation, Document, LevelError};
-use crate::icons;
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, rule, scrollable, svg, text, text_input, Column};
-use iced::{Center, Color, Element, Fill, Padding};
+use iced::widget::{button, column, container, row, text, text_input};
+use iced::{Color, Element, Fill};
 use openaec_ui::Language;
 use openaec_ui::design::a11y::{node as named, Node, Role};
+#[cfg(test)]
 use std::sync::Arc;
 
 /// The tabs of the explorer.
@@ -74,115 +73,10 @@ impl App {
             Err(e) => form.error = Some(e),
         }
     }
-
-    /// The explorer pane: its tabs, then the tab shown.
-    pub fn explorer_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        let tab = |label: &'static str, t: ExplorerTab| {
-            let active = self.explorer_tab == t;
-            button(text(label).size(12).font(if active { FONT_BOLD } else { FONT }))
-                .padding([4, 12])
-                .style(move |_, s| p.ribbon_button(active, s))
-                .on_press(Message::ExplorerTab(t))
-        };
-        // the Modeller's project browser comes first; outside the Modeller it is not there
-        let browser = self.has_project_browser();
-        let tabs = row![tab(l.text("Project", "Project"), ExplorerTab::Project)].spacing(2);
-        let tabs = row![
-            browser.then_some(tabs),
-            tab(l.text("Model", "Model"), ExplorerTab::Model),
-            tab(l.text("Niveaus", "Levels"), ExplorerTab::Levels),
-            tab(l.text("Weergaven", "Views"), ExplorerTab::Views),
-            tab(l.text("Bibliotheek", "Library"), ExplorerTab::Library),
-        ]
-        .spacing(2)
-        .wrap()
-        .vertical_spacing(2);
-        let body = match self.explorer_tab {
-            ExplorerTab::Project if browser => self.project_browser(p, l),
-            ExplorerTab::Model | ExplorerTab::Project => self.model_body(p, l),
-            ExplorerTab::Levels => self.levels_body(p, l),
-            ExplorerTab::Views => self.views_body(p, l),
-            ExplorerTab::Library => self.library_body(p, l),
-        };
-        column![tabs, rule::horizontal(1), body].spacing(6).into()
-    }
-
-    /// The Levels tab.
-    fn levels_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        if self.model.is_none() {
-            return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
-        }
-        let levels = self.document.levels();
-        let mut body = Column::new().spacing(1);
-        body = body.push(
-            container(
-                row![
-                    text(l.text("Niveaus", "Levels")).size(12).font(FONT_BOLD).width(Fill),
-                    text(levels.len().to_string()).size(11).color(p.text_secondary),
-                ]
-                .spacing(6)
-                .align_y(Center),
-            )
-            .padding([4, 6])
-            .style(move |_| p.panel_header()),
-        );
-        match &self.level_form {
-            Some(form) => body = body.push(level_form(p, l, form)),
-            None => {
-                let plus = svg(icons::handle(icons::ADD)).width(14).height(14).style(move |_, _| svg::Style { color: Some(p.accent) });
-                let label = text(l.text("Niveau toevoegen", "Add level")).size(12).color(p.text);
-                body = body.push(
-                    button(row![plus, label].spacing(6).align_y(Center))
-                        .padding([5, 8])
-                        .width(Fill)
-                        .style(move |_, s| p.row_button(s))
-                        .on_press(Message::NewLevel(l.text("Niveau", "Level"))),
-                );
-            }
-        }
-        if levels.is_empty() && self.level_form.is_none() {
-            let none = l.text("Dit model heeft geen niveaus. Voeg er een toe.", "This model has no levels. Add one.");
-            body = body.push(container(text(none).size(12).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)).padding([4, 8]));
-        }
-        // high to low, as the levels stand in the building
-        for level in levels.iter().rev() {
-            let name = column![text(level.name.clone()).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph)]
-                .push(level.added.then(|| text(l.text("toegevoegd", "added")).size(10).color(p.accent)))
-                .width(Fill);
-            let elevation = text(format!("{:+.3} m", level.elevation)).size(11).color(p.text_secondary);
-            let underlay = button(text(l.text("Onderlegger", "Underlay")).size(10).color(p.text_secondary))
-                .padding([2, 6])
-                .style(move |_, s| p.row_button(s))
-                .on_press(Message::AddUnderlay(Arc::from(level.path.as_str())));
-            // in the Modeller: the level's form in place of its row while it is edited
-            if let Some(form) = self.level_edit_form(&level.path, p, l) {
-                body = body.push(form);
-                continue;
-            }
-            // the name on a line of its own: beside the height and the buttons a long one
-            // ("03 derde verdieping") was left a few pixels and broke letter by letter
-            let mut item = row![elevation, iced::widget::space::horizontal(), underlay].spacing(6).align_y(Center);
-            item = item.push(self.level_edit_button(&level.path, p, l));
-            if level.added {
-                let close = svg(svg::Handle::from_memory(openaec_ui::icons::Icon::Close.bytes()))
-                    .width(12)
-                    .height(12)
-                    .style(move |_, _| svg::Style { color: Some(p.text_secondary) });
-                item = item.push(
-                    button(close).padding(3).style(move |_, s| p.row_button(s)).on_press(Message::RemoveLevel(Arc::from(level.path.as_str()))),
-                );
-            }
-            body = body.push(container(column![name, item].spacing(2)).padding([4, 8]).width(Fill));
-            if let Some(rows) = self.underlay_rows(&level.path, p, l) {
-                body = body.push(rows);
-            }
-        }
-        scrollable(body.padding(Padding { top: 0.0, right: 4.0, bottom: 8.0, left: 0.0 })).height(Fill).spacing(4).into()
-    }
 }
 
 /// The fields of a new level, Add and Cancel, and why the last Add was refused.
-fn level_form<'a>(p: Palette, l: Language, form: &'a LevelForm) -> Element<'a, Message> {
+pub fn level_form<'a>(p: Palette, l: Language, form: &'a LevelForm) -> Element<'a, Message> {
     let label = |s: &'static str| text(s).size(11).color(p.text_secondary);
     let mut fields = column![
         label(l.text("Naam", "Name")),

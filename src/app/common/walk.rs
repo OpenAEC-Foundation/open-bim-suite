@@ -138,7 +138,6 @@ impl Message {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::ext::*;
     use super::*;
     use std::time::Duration;
 

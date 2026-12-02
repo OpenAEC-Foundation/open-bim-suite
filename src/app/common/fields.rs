@@ -156,7 +156,6 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::ext::*;
     use super::*;
     use crate::loaders::{load_with, Progress, Source};
 

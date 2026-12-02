@@ -2,8 +2,6 @@
 //! drawn with the underlays' lines (made again only when a view, its cut or an underlay changes),
 //! and the views' names drawn at their frames.
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-use crate::app::ext::*;
 use crate::app::{App, DocTab};
 use crate::views3d::{self, Colored, Views3d};
 use glam::{Mat4, Vec3};

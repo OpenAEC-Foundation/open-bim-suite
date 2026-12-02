@@ -178,19 +178,19 @@ pub impl App {
     }
 
     /// Whether every picked grid line of the modelled project is locked (and one is picked).
-    fn picked_grids_locked(&self) -> bool {
+    fn picked_grids_locked_impl(&self) -> bool {
         let indices = self.picked_modelled_grids();
         !indices.is_empty() && indices.iter().all(|&i| self.modeller.model.grid_locked(i))
     }
 
     /// The names of the grid lines picked, for a view drawn on paper.
-    fn picked_grid_names(&self) -> Vec<String> {
+    fn picked_grid_names_impl(&self) -> Vec<String> {
         let Some(model) = self.model.as_ref() else { return Vec::new() };
         self.grids_picked().into_iter().filter_map(|g| model.project.grids.get(g)).map(|g| g.name.clone()).collect()
     }
 
     /// The names of the locked grid lines of the modelled project, for a view drawn on paper.
-    fn locked_grid_names(&self) -> Vec<String> {
+    fn locked_grid_names_impl(&self) -> Vec<String> {
         self.modeller.model.grids().iter().filter(|g| g.locked).map(|g| g.name.clone()).collect()
     }
 
@@ -214,7 +214,7 @@ pub impl App {
 
     /// The length of the picked grid lines as the field shows it: the length typed, else theirs
     /// when they have one length, else nothing.
-    fn grid_length_text(&self) -> String {
+    fn grid_length_text_impl(&self) -> String {
         if let Some(typed) = &self.modeller.grid_length {
             return typed.clone();
         }
@@ -269,7 +269,7 @@ pub impl App {
 
     /// The grid lines a selection box takes (indices among the grid lines shown): drawn to the
     /// right those that lie in it whole, drawn to the left those it touches too, as with elements.
-    fn grids_in_box(&self, rect: (glam::Vec2, glam::Vec2), width: f32, height: f32) -> Vec<usize> {
+    fn grids_in_box_impl(&self, rect: (glam::Vec2, glam::Vec2), width: f32, height: f32) -> Vec<usize> {
         if !self.show_grids {
             return Vec::new();
         }
@@ -601,14 +601,14 @@ pub impl App {
 
     /// Which modelled grid line the grid line picked in the viewport is; `None` when none is
     /// picked or it is one of an opened file.
-    fn picked_modelled_grid(&self) -> Option<usize> {
+    fn picked_modelled_grid_impl(&self) -> Option<usize> {
         let picked = self.model.as_ref()?.project.grids.get(self.picked_grid?)?;
         self.modelled_grid_lines().iter().position(|g| g == picked)
     }
 
     /// Which modelled grid lines the grid lines picked in the viewport are; those of an opened
     /// file are left out.
-    fn picked_modelled_grids(&self) -> Vec<usize> {
+    fn picked_modelled_grids_impl(&self) -> Vec<usize> {
         let Some(model) = self.model.as_ref() else { return Vec::new() };
         let modelled = self.modelled_grid_lines();
         self.grids_picked().into_iter().filter_map(|g| model.project.grids.get(g)).filter_map(|picked| modelled.iter().position(|g| g == picked)).collect()

@@ -120,7 +120,7 @@ pub impl App {
     /// The looks of the units and which are hidden, while a view shows: an element as the first
     /// rule that takes it says, the rest (and what is no element) as the view says of others.
     /// Sorts the elements again when the model is another than the one they were sorted for.
-    fn rule_view_looks(&mut self, units: usize, owner: impl Fn(usize) -> Option<UnitOwner>) -> Option<(Vec<[f32; 4]>, Vec<bool>)> {
+    fn rule_view_looks_impl(&mut self, units: usize, owner: impl Fn(usize) -> Option<UnitOwner>) -> Option<(Vec<[f32; 4]>, Vec<bool>)> {
         let view = self.collab.views.view.clone()?;
         let model = self.model.as_ref().map(|m| m.id);
         if self.collab.views.taken_for != model {

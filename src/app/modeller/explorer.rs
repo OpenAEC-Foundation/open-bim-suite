@@ -262,7 +262,7 @@ pub impl App {
 
     /// The selection changed: in the Modeller the branches that hold the elements selected open,
     /// so their rows are seen.
-    fn explorer_follow_selection(&mut self) {
+    fn explorer_follow_selection_impl(&mut self) {
         if !self.modeller.in_modeller {
             return;
         }

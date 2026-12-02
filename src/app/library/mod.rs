@@ -313,7 +313,7 @@ pub impl App {
     /// After a step of the history put the library or the drawing standard back as it was: what
     /// was being typed in an editor is forgotten (its fields show what is there now), and an
     /// editor lets go of what is no longer there.
-    fn settle_library_editors(&mut self) {
+    fn settle_library_editors_impl(&mut self) {
         let library = &self.library;
         let material = &mut self.material_view;
         (material.name, material.hex, material.in_use, material.from, material.standard) = (None, None, None, None, None);
@@ -1415,7 +1415,6 @@ impl<M> canvas::Program<M> for HatchTiles {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::ext::*;
     use super::*;
 
     fn categories(tree: &[(Heading, Vec<(Category, usize)>)], heading: Heading) -> Vec<Category> {

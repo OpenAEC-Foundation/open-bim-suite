@@ -228,7 +228,7 @@ pub impl App {
         self.sel.clear();
         self.sel.extend(picks);
     }
-    fn expand_rebar_pick(&mut self) {
+    fn expand_rebar_pick_impl(&mut self) {
         if let Some((wall, name)) = self.selected_rebar_key() {
             if let Some(a) = area(&self.modeller.model, wall, &name) {
                 self.select_members(&a.members);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::ext::*;
 
 /// The interface of `app` at `size` in a test, laid out and drawn on the CPU (tiny-skia).
 ///

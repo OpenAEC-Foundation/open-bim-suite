@@ -362,6 +362,7 @@ impl Studio {
     }
 
     pub fn new(mut app: App) -> Self {
+        crate::app::wiring::install();
         app.set_viewer_mode(Prefs::default().product == Product::Viewer);
         Self {
             keys: Default::default(),

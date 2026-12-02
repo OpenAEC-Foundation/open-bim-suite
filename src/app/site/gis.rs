@@ -101,7 +101,7 @@ pub impl App {
     }
 
     /// Whether a model was fetched here: a map layer, which has no zero point of its own.
-    fn is_map_layer(&self, model: &Model) -> bool {
+    fn is_map_layer_impl(&self, model: &Model) -> bool {
         self.gis.fetched.contains(&model.id)
     }
 

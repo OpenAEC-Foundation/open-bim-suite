@@ -10,6 +10,7 @@
 //! The house style is kept with the project, in its IFCX file, and a change of it is a step to
 //! take back, as a change of the library or the drawing standard is.
 
+#[cfg(test)]
 use crate::app::ext::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;

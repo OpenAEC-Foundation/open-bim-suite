@@ -1,0 +1,115 @@
+use crate::app::selecting::pickable_at;
+use super::*;
+use crate::app::ext::*;
+
+#[easy_ext::ext(DispatchExt)]
+pub impl App {
+    fn pick(&mut self, x: f32, y: f32, width: f32, height: f32, add: bool) {
+        let Some(model) = self.model.clone() else { return };
+        let (width, height) = (width.max(1.0), height.max(1.0));
+        // a click puts grabbed elements down
+        if self.put_grab_down() {
+            return;
+        }
+        if self.rebar_point_click(x,y,width,height) { return; }
+        if self.sketch_click(x, y, width, height) {
+            return;
+        }
+        if self.modeller.transform.is_some() {
+            return self.transform_click(x, y, width, height);
+        }
+        if self.modeller.offset.is_some() {
+            return self.offset_click(x, y, width, height);
+        }
+        if self.modeller.pair_edit.is_some() {
+            return self.pair_click(x, y, width, height);
+        }
+        if self.modeller.grid_tool {
+            return self.grid_click(x, y, width, height);
+        }
+        if self.modeller.curtain.is_some() {
+            return self.curtain_click(x, y, width, height, add);
+        }
+        if self.modeller.rebar_on.is_some() {
+            return self.rebar_second(x, y, width, height);
+        }
+        if self.modeller.tool.is_some() {
+            return self.model_click(x, y, width, height);
+        }
+        if self.modeller.edit.is_some() {
+            return self.edit_click();
+        }
+        if let Some(tool) = self.measure.tool.filter(|_| !self.plane_picking) {
+            let screen = self.screen(width, height);
+            let holds = self.hover_scene_holds() && self.measure.hover.as_ref().is_some_and(|h| h.holds_for(&screen, Vec2::new(x, y)));
+            if !holds {
+                self.measure.hover = self.measure_hover(&model, x, y, width, height);
+            }
+            let Some(hover) = self.measure.hover.clone() else { return };
+            self.measure.click(&model, &hover, &self.model_matrix());
+            if self.moving_model.is_some() {
+                self.move_model_by_line();
+                return;
+            }
+            // the measured element is also selected (shows its properties)
+            if tool == Tool::Volume {
+                self.click(Some(pickable_at(&model, hover.layer, hover.triangle)), false);
+            }
+            return;
+        }
+        let (origin, dir, hit) = self.cast(&model, x, y, width, height);
+        if self.plane_picking {
+            let mm = self.model_matrix();
+            if let (Some((l, t, s)), Some(world)) = (hit, self.world_bounds()) {
+                if let Some((point, normal)) = face_at(&model.layers[l], t, origin - s, dir) {
+                    let (point, mut normal) = (mm.transform_point3(point + s), mm.transform_vector3(normal));
+                    // the face as seen: its normal towards the viewer
+                    if normal.dot(mm.transform_vector3(dir)) > 0.0 {
+                        normal = -normal;
+                    }
+                    if let Some(p) = SectionPlane::on_face(point, normal, &world) {
+                        self.plane = Some(p);
+                        self.plane_placed = Some(p);
+                        self.plane_picking = false;
+                    }
+                }
+            }
+            return;
+        }
+        // a grid line, unless a triangle lies clearly in front of it (its bubbles always); then a
+        // structural node or member, the same; Ctrl adds or removes it, keeping the rest of the
+        // selection
+        let mm = self.model_matrix();
+        let triangle = hit.and_then(|(l, t, s)| face_at(&model.layers[l], t, origin - s, dir).map(|(p, _)| mm.transform_point3(p + s)));
+        // (a reinforcement tool takes the element under the cursor, also where a grid line lies on it)
+        let reinforcing = self.modeller.rebar_tool.is_some();
+        if let Some(g) = self.grid_under(x, y, width, height, triangle).filter(|_| !reinforcing) {
+            // with Shift or Ctrl it joins the grid lines picked, or leaves them
+            if add {
+                let mut grids = self.grids_picked();
+                match grids.iter().position(|&p| p == g) {
+                    Some(k) => drop(grids.remove(k)),
+                    None => grids.push(g),
+                }
+                return self.set_picked_grids(grids);
+            }
+            return self.pick_grid(Some(g));
+        }
+        if let Some(h) = self.pick_structural(x, y, width, height, triangle).filter(|_| !reinforcing) {
+            self.click_structural(h.element, add);
+            return;
+        }
+        // a click that hits no body takes the modelled element whose line it is beside: a curtain
+        // wall or a beam seen from above is too thin to click on
+        if hit.is_none() && self.modeller.in_modeller {
+            if let Some(near) = self.element_near(x, y, width, height).and_then(|id| self.shown_modelled(id)) {
+                return self.click(Some(Pickable::Element(near)), add);
+            }
+        }
+        self.click(hit.map(|(l, t, _)| pickable_at(&model, l, t)), add);
+        // a reinforcement tool: what is clicked is reinforced, or its stretch or line starts there
+        if let Some(tool) = self.modeller.rebar_tool {
+            self.rebar_first(tool, x, y, width, height);
+        }
+    }
+}

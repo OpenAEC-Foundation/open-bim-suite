@@ -10,6 +10,7 @@
 //! The pile schedule is a schedule of the project beside those a file brings: per pile its level,
 //! number, place, profile, strength class, cut-off level, tip and length. It follows the model.
 
+#[cfg(test)]
 use crate::app::ext::*;
 use crate::document::{Align, Note, NOTE_HEIGHT};
 use bim_core::{ElementId, LinearDef, Model, Shape};
@@ -210,7 +211,7 @@ pub impl crate::app::App {
         if let Some(path) = self.add_pile_legend(level, name) { self.open_plan(&path); }
     }
 
-    fn add_pile_legend(&mut self, level: &str, name: &str) -> Option<String> {
+    fn add_pile_legend_impl(&mut self, level: &str, name: &str) -> Option<String> {
         let path = self.document.add_plan_of(level, crate::document::PlanKind::Structural, name)?;
         self.document.set_view_drawing(&path, Some("pile-schedule".into()));
         let layers = self.model.iter().flat_map(|model| model.layers.iter().map(|l| (l.name.clone(), false))).collect();
@@ -340,7 +341,7 @@ pub impl crate::app::App {
     }
 
     /// The mark of the first row `id` has in the bar schedule: its rows are marked on from it.
-    fn first_mark(&self, id: bim_core::ElementId) -> usize {
+    fn first_mark_impl(&self, id: bim_core::ElementId) -> usize {
         let model = &self.modeller.model;
         1 + model.iter().take_while(|e| e.id != id).filter_map(|e| crate::app::element_props::bars_of(model, e)?.ok()).map(|rows| rows.len()).sum::<usize>()
     }

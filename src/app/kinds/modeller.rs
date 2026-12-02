@@ -872,6 +872,17 @@ impl Snaps {
         *slot = !*slot;
     }
 }
+
+/// `p` brought square to `from`: onto the line along x or along y through `from`, whichever it
+/// lies nearer.
+pub fn squared(from: glam::DVec2, p: glam::DVec2) -> glam::DVec2 {
+    let d = p - from;
+    if d.x.abs() >= d.y.abs() {
+        glam::DVec2::new(p.x, from.y)
+    } else {
+        glam::DVec2::new(from.x, p.y)
+    }
+}
 }
 
 pub mod placement {

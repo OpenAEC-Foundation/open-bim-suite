@@ -7,12 +7,13 @@
 //! standard alone is a step too, with or without a model. Typing in one field of a Library
 //! editor that takes every keystroke, or dragging its sliders, is one step.
 
+#[cfg(test)]
 use crate::app::ext::*;
-use crate::app::buildups::BuildUpMessage;
-use crate::app::materials::MaterialMessage;
-use crate::app::modeller::Step;
-use crate::app::profiles::ProfileMessage;
-use crate::app::standards::{Field, Setting, StandardMessage};
+use crate::app::kinds::library::buildups::BuildUpMessage;
+use crate::app::kinds::library::materials::MaterialMessage;
+use crate::app::kinds::modeller::base::Step;
+use crate::app::kinds::library::profiles::ProfileMessage;
+use crate::app::kinds::library::standards::{Field, Setting, StandardMessage};
 use crate::app::{App, Message};
 use bim_library::Lang;
 use std::sync::Arc;
@@ -36,15 +37,15 @@ pub(in crate::app) enum Typing {
     /// The physics typed for a material (its key).
     MaterialProperty(String),
     /// A field of a view template (its key).
-    ViewTemplate(String, crate::app::view_templates::Field),
+    ViewTemplate(String, crate::app::kinds::library::view_templates::Field),
     /// A field of a drawing set (its key).
-    DrawingSet(String, crate::app::drawing_sets::Field),
+    DrawingSet(String, crate::app::kinds::library::drawing_sets::Field),
     /// The name of a material (its key) in a language.
     MaterialName(String, Lang),
     /// The colour of a material: typed, or a channel at a time.
     MaterialColour(String),
     /// A field of the house style.
-    House(crate::app::house::Typed),
+    House(crate::app::kinds::library::house::Typed),
     /// The grade typed for a material (its key).
     MaterialGrade(String),
     /// The scale typed from which a material's hatch is drawn (its key).
@@ -54,11 +55,11 @@ pub(in crate::app) enum Typing {
     /// The name of a code in a language.
     CodeName(String, Lang),
     /// A size of a connection type (its key).
-    Connection(String, crate::app::connections::Field),
+    Connection(String, crate::app::kinds::library::connections::Field),
     /// A field of a service type or of a cover type (its key).
-    Service(String, crate::app::services::Field),
+    Service(String, crate::app::kinds::library::services::Field),
     /// A field of an object (its id).
-    Object(String, crate::app::objects::Field),
+    Object(String, crate::app::kinds::library::objects::Field),
     /// The name typed for a build-up (its id).
     BuildUpName(String),
     /// The name typed for a linear type (its id).
@@ -73,24 +74,24 @@ impl App {
         match message {
             Message::Material(MaterialMessage::Named(lang, _)) => Some(Typing::MaterialName(self.material_view.picked.clone()?, *lang)),
             Message::Material(MaterialMessage::Hex(_) | MaterialMessage::Channel(..) | MaterialMessage::Shown) => Some(Typing::MaterialColour(self.material_view.picked.clone()?)),
-            Message::House(crate::app::house::HouseMessage::Typed(field, _, _)) => Some(Typing::House(*field)),
+            Message::House(crate::app::kinds::library::house::HouseMessage::Typed(field, _, _)) => Some(Typing::House(*field)),
             Message::Material(MaterialMessage::Property(..)) => Some(Typing::MaterialProperty(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::Priced(..)) => Some(Typing::MaterialPrice(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::Graded(_)) => Some(Typing::MaterialGrade(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::From(_)) => Some(Typing::MaterialScale(self.material_view.picked.clone()?)),
             Message::Material(MaterialMessage::StandardNamed(_)) => Some(Typing::HatchStandard(self.library.hatch_standard()?.key.clone())),
-            Message::Code(crate::app::codes::CodeMessage::Named(lang, _)) => Some(Typing::CodeName(self.code_view.picked.clone()?, *lang)),
-            Message::Connection(crate::app::connections::ConnectionMessage::Typed(field, _)) => Some(Typing::Connection(self.connection_view.picked.clone()?, *field)),
-            Message::ViewTemplate(crate::app::view_templates::ViewTemplateMessage::Classes(rule, _)) => Some(Typing::ViewTemplateClasses(self.view_template_view.picked.clone()?, rule.clone())),
-            Message::ViewTemplate(crate::app::view_templates::ViewTemplateMessage::Typed(field, _)) => Some(Typing::ViewTemplate(self.view_template_view.picked.clone()?, *field)),
-            Message::DrawingSet(crate::app::drawing_sets::DrawingSetMessage::Typed(field, _)) => Some(Typing::DrawingSet(self.drawing_set_view.picked.clone()?, field.clone())),
-            Message::Service(crate::app::services::ServiceMessage::Typed(crate::app::services::Field::Cover, _)) => Some(Typing::Service(self.service_view.cover.clone()?, crate::app::services::Field::Cover)),
-            Message::Service(crate::app::services::ServiceMessage::Typed(field, _)) => Some(Typing::Service(self.service_view.picked.clone()?, *field)),
-            Message::Object(crate::app::objects::ObjectMessage::FireRating(_)) => Some(Typing::ObjectRating(self.object_view.picked.clone()?)),
-            Message::Object(crate::app::objects::ObjectMessage::Typed(field, _)) => Some(Typing::Object(self.object_view.picked.clone()?, *field)),
+            Message::Code(crate::app::kinds::library::codes::CodeMessage::Named(lang, _)) => Some(Typing::CodeName(self.code_view.picked.clone()?, *lang)),
+            Message::Connection(crate::app::kinds::library::connections::ConnectionMessage::Typed(field, _)) => Some(Typing::Connection(self.connection_view.picked.clone()?, *field)),
+            Message::ViewTemplate(crate::app::kinds::library::view_templates::ViewTemplateMessage::Classes(rule, _)) => Some(Typing::ViewTemplateClasses(self.view_template_view.picked.clone()?, rule.clone())),
+            Message::ViewTemplate(crate::app::kinds::library::view_templates::ViewTemplateMessage::Typed(field, _)) => Some(Typing::ViewTemplate(self.view_template_view.picked.clone()?, *field)),
+            Message::DrawingSet(crate::app::kinds::library::drawing_sets::DrawingSetMessage::Typed(field, _)) => Some(Typing::DrawingSet(self.drawing_set_view.picked.clone()?, field.clone())),
+            Message::Service(crate::app::kinds::library::services::ServiceMessage::Typed(crate::app::kinds::library::services::Field::Cover, _)) => Some(Typing::Service(self.service_view.cover.clone()?, crate::app::kinds::library::services::Field::Cover)),
+            Message::Service(crate::app::kinds::library::services::ServiceMessage::Typed(field, _)) => Some(Typing::Service(self.service_view.picked.clone()?, *field)),
+            Message::Object(crate::app::kinds::library::objects::ObjectMessage::FireRating(_)) => Some(Typing::ObjectRating(self.object_view.picked.clone()?)),
+            Message::Object(crate::app::kinds::library::objects::ObjectMessage::Typed(field, _)) => Some(Typing::Object(self.object_view.picked.clone()?, *field)),
             Message::BuildUp(BuildUpMessage::FireRating(_)) => Some(Typing::BuildUpRating(self.buildup_view.picked.clone()?)),
             Message::BuildUp(BuildUpMessage::Named(_)) => Some(Typing::BuildUpName(self.buildup_view.picked.clone()?)),
-            Message::SystemType(crate::app::systems::SystemMessage::FireRating(_)) => Some(Typing::SystemRating(self.system_view.picked.clone()?)),
+            Message::SystemType(crate::app::kinds::library::systems::SystemMessage::FireRating(_)) => Some(Typing::SystemRating(self.system_view.picked.clone()?)),
             Message::Profile(ProfileMessage::FireRating(_)) => Some(Typing::ProfileRating(self.profile_view.picked.clone()?)),
             Message::Profile(ProfileMessage::Named(_)) => Some(Typing::ProfileName(self.profile_view.picked.clone()?)),
             Message::Standard(StandardMessage::Typed(field, _, lang)) => Some(Typing::Standard(self.standard_view.picked.clone()?, *field, *lang)),
@@ -286,7 +287,7 @@ impl App {
         }
         if let Some(house) = step.house.as_ref().filter(|house| ***house != self.house) {
             self.house = (**house).clone();
-            self.house_view = crate::app::house::HouseView { sheet: self.house_view.sheet.take(), ..Default::default() };
+            self.house_view = crate::app::kinds::library::house::HouseView { sheet: self.house_view.sheet.take(), ..Default::default() };
         }
         if setup {
             self.settle_library_editors();
@@ -363,7 +364,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::modeller::ModelTool;
+    use crate::app::kinds::modeller::base::ModelTool;
 
     /// An app in a new model.
     fn modelling() -> App {

@@ -4,7 +4,6 @@
 //! dimension tool, two clicks on a floor plan (snapping to the ends of its lines) add a
 //! dimension to that plan, shown wherever it is placed.
 
-use crate::app::ext::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::document::{parse_elevation, Dimension, SectionKind, Sheet, A3_LANDSCAPE, PAPERS, SCALES};
 use crate::drawing::Cut;

@@ -9,8 +9,6 @@
 //! It is an IFCX file with one node that holds the project (`openaec::project`), written first
 //! so the start of the file says what it is.
 
-#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-use crate::app::ext::*;
 use crate::app::{App, Message, Status};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::loaders;
@@ -30,11 +28,11 @@ pub const SUFFIX: &str = ".project.ifcx";
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Project {
     pub version: u32,
-    #[serde(default, skip_serializing_if = "crate::app::work_packages::Register::is_empty")]
-    pub work_packages: crate::app::work_packages::Register,
+    #[serde(default, skip_serializing_if = "crate::app::kinds::validator::work_packages::Register::is_empty")]
+    pub work_packages: crate::app::kinds::validator::work_packages::Register,
     /// The sensors of facility management and their readings.
-    #[serde(default, skip_serializing_if = "crate::app::fm::Register::is_empty")]
-    pub fm: crate::app::fm::Register,
+    #[serde(default, skip_serializing_if = "crate::app::kinds::fm::Register::is_empty")]
+    pub fm: crate::app::kinds::fm::Register,
     /// The files, in the order they were opened.
     pub models: Vec<Source>,
     /// How the 3D view looks at them.

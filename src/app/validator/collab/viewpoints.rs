@@ -128,7 +128,7 @@ pub impl App {
 
     /// Goes to elements a list names: selects them, alone when the panel isolates, and frames
     /// them.
-    fn collab_go_to(&mut self, ids: impl IntoIterator<Item = u64>) {
+    fn collab_go_to_impl(&mut self, ids: impl IntoIterator<Item = u64>) {
         if self.collab.isolate {
             self.show_all_elements();
         }
@@ -141,7 +141,7 @@ pub impl App {
 
     /// The lines the 3D view draws for the clash picked: the boxes of its two elements, the
     /// first red and the second blue, and a cross where they clash.
-    fn collab_marks(&self) -> Vec<crate::views3d::Colored> {
+    fn collab_marks_impl(&self) -> Vec<crate::views3d::Colored> {
         const FIRST: [u8; 4] = [214, 40, 40, 255];
         const SECOND: [u8; 4] = [30, 100, 220, 255];
         const AT: [u8; 4] = [255, 140, 0, 255];
@@ -467,7 +467,7 @@ pub impl App {
     }
 
     /// The look of each unit while a picture of clashes is taken; None otherwise.
-    fn clash_looks(&self, units: usize, owner: impl Fn(usize) -> Option<crate::explode::UnitOwner>) -> Option<Vec<[f32; 4]>> {
+    fn clash_looks_impl(&self, units: usize, owner: impl Fn(usize) -> Option<crate::explode::UnitOwner>) -> Option<Vec<[f32; 4]>> {
         let (first, second) = self.collab.clash_shown.as_ref()?;
         let (near, shared) = (&self.collab.clash_near, self.collab.clash_shared);
         let pack = |[r, g, b]: [u8; 3]| ((u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)) + 1) as f32;

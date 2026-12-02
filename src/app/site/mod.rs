@@ -8,4 +8,3 @@ pub(in crate::app) mod map;
 pub use map::MapExt;
 pub(in crate::app) mod terrain;
 pub use terrain::TerrainExt;
-pub(in crate::app) mod origin_map;

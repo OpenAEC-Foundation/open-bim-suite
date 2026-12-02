@@ -684,7 +684,6 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::ext::*;
     use super::*;
     use crate::model::{Layer, Model};
 

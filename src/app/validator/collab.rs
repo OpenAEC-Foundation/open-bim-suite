@@ -164,7 +164,7 @@ pub impl State {
 
     /// A model changed: the clash tests run again when the rule set asks for it and there are
     /// clashes of the models as they were.
-    fn model_changed(&mut self) {
+    fn model_changed_impl(&mut self) {
         if !self.clashes.is_empty() && self.rules().is_some_and(|r| r.auto_rerun) {
             self.rerun = true;
         }

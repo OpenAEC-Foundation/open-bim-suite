@@ -36,7 +36,7 @@ pub use crate::app::kinds::library::view_templates::Flag;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choice<T> {
     pub value: T,
-    label: String,
+    pub label: String,
 }
 
 impl<T> std::fmt::Display for Choice<T> {

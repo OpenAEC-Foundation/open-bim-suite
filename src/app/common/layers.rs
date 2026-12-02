@@ -4,14 +4,13 @@
 //! node), and is cut through them when it is placed on a sheet. On a sheet, the Layers tab shows
 //! the layers of the placed view picked. Undo goes back through the switches of the view shown.
 
-use crate::app::ext::*;
 use crate::app::paper::SheetPick;
-use crate::app::{format_count, layer_group, App, Message, FONT, FONT_BOLD};
+use crate::app::{format_count, layer_group, App, Message, FONT_BOLD};
 use crate::document::LayerSwitches;
 use crate::icons;
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, rule, scrollable, svg, text, text_input, Column, Space};
+use iced::widget::{button, column, container, row, scrollable, svg, text, text_input, Column, Space};
 use iced::{Center, Element, Fill, Padding};
 use openaec_ui::Language;
 
@@ -224,38 +223,6 @@ impl App {
         (0..model.layers.len()).filter(|&i| query.is_empty() || model.layers[i].name.to_lowercase().contains(&query)).collect()
     }
 
-    /// The right pane: its tabs, then the tab shown.
-    pub fn properties_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        self.properties_body_for(p, l, true)
-    }
-
-    /// The right pane, with the GIS and Geo tabs only where `geo` (the GIC product): elsewhere
-    /// they are not there, and a GIS or Geo tab opened by something else shows the properties.
-    pub fn properties_body_for(&self, p: Palette, l: Language, geo: bool) -> Element<'_, Message> {
-        let shown = match self.side_tab {
-            SideTab::Gis | SideTab::Geo if !geo => SideTab::Properties,
-            t => t,
-        };
-        let tab = |label: &'static str, t: SideTab| {
-            let active = shown == t;
-            button(text(label).size(12).font(if active { FONT_BOLD } else { FONT }))
-                .padding([4, 12])
-                .style(move |_, s| p.ribbon_button(active, s))
-                .on_press(Message::SideTab(t))
-        };
-        let mut tabs = row![tab(l.text("Eigenschappen", "Properties"), SideTab::Properties), tab(l.text("Lagen", "Layers"), SideTab::Layers)].spacing(2);
-        if geo {
-            tabs = tabs.push(tab("GIS", SideTab::Gis)).push(tab("Geo", SideTab::Geo));
-        }
-        let body = match shown {
-            SideTab::Properties => self.properties_tab(p, l),
-            SideTab::Layers => self.layers_tab(p, l),
-            SideTab::Gis => self.gis_tab(p, l),
-            SideTab::Geo => self.geo_tab(p, l),
-        };
-        column![tabs, rule::horizontal(1), body].spacing(6).into()
-    }
-
     /// The name of the view whose layers the Layers tab shows.
     pub(in crate::app) fn layers_view_name(&self, of: &LayersOf, l: Language) -> String {
         let path = match of {
@@ -268,7 +235,7 @@ impl App {
 
     /// The Layers tab: the view it applies to, a search field, Show all and Hide all, then the
     /// layers (those named "Group › Layer" under their group).
-    fn layers_tab(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    pub fn layers_tab(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let Some(model) = &self.model else {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
         };

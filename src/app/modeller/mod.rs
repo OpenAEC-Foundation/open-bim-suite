@@ -127,7 +127,7 @@ pub use crate::app::kinds::modeller::base::Step;
 pub impl App {
     /// Takes over the elements an IFCX file this viewer wrote defines (`model` was just loaded),
     /// and shows them; a definition that cannot be read is left out.
-    fn adopt_elements(&mut self, model: &Model) {
+    fn adopt_elements_impl(&mut self, model: &Model) {
         if model.project.elements.is_empty() {
             return;
         }
@@ -201,7 +201,7 @@ pub impl App {
     }
 
     /// Switches a tool on (its elements named `name`), or off.
-    fn set_model_tool(&mut self, tool: Option<(ModelTool, &'static str)>) {
+    fn set_model_tool_impl(&mut self, tool: Option<(ModelTool, &'static str)>) {
         // the sketch of a new floor belongs to the Slab tool: it goes with it
         if self.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some()) {
             self.modeller.sketch = None;
@@ -254,7 +254,7 @@ pub impl App {
 
     /// The height of the work plane and how high a storey reaches from it: the level of the floor
     /// plan shown, else the level nearest 0; the storey up to the next level, else [`STOREY`].
-    fn work_plane(&self) -> (f64, f64, Option<String>) {
+    fn work_plane_impl(&self) -> (f64, f64, Option<String>) {
         let levels = self.document.levels();
         let shown = self.active_plan.as_deref().and_then(|p| self.document.plan(p)).and_then(|plan| self.document.level(&plan.level));
         // the floor plan shown, else the level stepped to, else the one nearest zero
@@ -267,7 +267,7 @@ pub impl App {
     }
 
     /// The point of the work plane under the cursor (scene coordinates).
-    fn plane_point(&self, x: f32, y: f32, width: f32, height: f32, z: f64) -> Option<DVec3> {
+    fn plane_point_impl(&self, x: f32, y: f32, width: f32, height: f32, z: f64) -> Option<DVec3> {
         let inv = (self.camera.view_proj(width / height) * self.model_matrix()).inverse();
         let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
         let a = inv.project_point3(Vec3::new(nx, ny, 0.0)).as_dvec3();
@@ -809,7 +809,7 @@ pub impl App {
     }
 
     /// The modelled elements among the selection, in pick order.
-    fn selected_modelled(&self) -> Vec<ElementId> {
+    fn selected_modelled_impl(&self) -> Vec<ElementId> {
         let (Some(model), Some(shown)) = (&self.model, self.modeller.shown) else { return Vec::new() };
         let Some(entry) = self.models.iter().position(|e| e.model.id == shown) else { return Vec::new() };
         // a model shown alone keeps its own ids
@@ -897,7 +897,7 @@ pub impl App {
 
     /// Shows the modelled elements again after a change: their viewer model takes the place of
     /// the one shown before, and the scene is put together again without moving the camera.
-    fn show_modelled(&mut self) {
+    fn show_modelled_impl(&mut self) {
         self.modeller.touched = true;
         self.issue_pile_numbers();
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();

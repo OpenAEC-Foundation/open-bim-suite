@@ -22,6 +22,7 @@
 //!
 //! The view and the sheet are ordinary ones: they follow the model and can be changed as any.
 
+#[cfg(test)]
 use crate::app::ext::*;
 use crate::app::App;
 use crate::document::{PlanKind, SectionKind, ShapeKind, NOTE_HEIGHT};
@@ -302,7 +303,7 @@ pub(in crate::app) fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, sca
 impl App {
     /// The lines of the text block of `e`'s drawing.
     fn element_text(&self, e: &Element, shape: &Shape, frame: &Frame, l: Language) -> Vec<String> {
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::app::kinds::library::explorer_tab::lang(l);
         let kind = match shape {
             Shape::Planar(p) => p.build_up.as_ref().map(|b| self.library.name(&b.id, lang).unwrap_or_else(|| b.id.clone())),
             Shape::System(s) => s.system_type.as_ref().map(|t| self.library.system_name(&t.id, lang).unwrap_or_else(|| t.id.clone())),
@@ -319,11 +320,11 @@ impl App {
         if frame.volume > 0.0 {
             lines.push(format!("{}: {:.3} m³", l.text("Volume", "Volume"), frame.volume));
         }
-        if let Some(Ok(bars)) = crate::app::element_props::bars_of(&self.modeller.model, e) {
+        if let Some(Ok(bars)) = crate::app::common::bars::bars_of(&self.modeller.model, e) {
             let weight: f64 = bars.iter().map(|b| b.weight()).sum();
             let what = match (&e.reinforcement, &e.nets) {
-                (Some(r), _) => crate::app::element_props::bars_text(r),
-                (_, Some(n)) => crate::app::element_props::nets_text(n, l.text("onder", "bottom"), l.text("boven", "top")),
+                (Some(r), _) => crate::app::common::bars::bars_text(r),
+                (_, Some(n)) => crate::app::common::bars::nets_text(n, l.text("onder", "bottom"), l.text("boven", "top")),
                 _ => String::new(),
             };
             lines.push(format!("{}: {what}", l.text("Wapening", "Reinforcement")));
@@ -620,7 +621,7 @@ mod tests {
         assert_eq!(view.lines.iter().filter(long).count(), 1, "the top bar along it is dashed");
         // a top diameter of 0 takes the top net away
         app.select_modelled(id);
-        app.type_element_field(crate::app::element_props::ElementField::TopBar, "0".into());
+        app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::TopBar, "0".into());
         assert!(app.modeller.model.get(id).unwrap().nets.unwrap().top.is_none());
         assert_eq!(app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap().rows.len(), 2);
     }

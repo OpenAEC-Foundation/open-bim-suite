@@ -93,8 +93,8 @@ pub use crate::app::kinds::library::buildups::role_title;
 /// A material to pick for a layer.
 #[derive(Debug, Clone, PartialEq)]
 struct Choice {
-    key: String,
-    label: String,
+    pub key: String,
+    pub label: String,
 }
 
 impl std::fmt::Display for Choice {

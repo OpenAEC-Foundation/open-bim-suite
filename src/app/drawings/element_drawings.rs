@@ -3,7 +3,6 @@
 //! [`crate::element_drawing`]) written into a folder, for the properties panel's button, the
 //! remote control and the command line.
 
-use crate::app::ext::*;
 use crate::app::{App, Message, Status};
 use crate::export::drawing::{file_name, write, DrawingFormat};
 use bim_core::ElementId;
@@ -25,7 +24,7 @@ impl App {
     /// `folder`, made if it is not there, in `format`, the materials named in language `l`.
     pub(crate) fn write_element_drawings(&self, folder: &Path, format: DrawingFormat, only: &[ElementId], l: Language) -> Result<Written, String> {
         let model = &self.modeller.model;
-        let lang = crate::app::library::explorer_tab::lang(l);
+        let lang = crate::app::kinds::library::explorer_tab::lang(l);
         let named = |key: &str| self.library.material(key).map_or_else(|| key.to_string(), |m| m.name(lang).to_string());
         let mut made = Vec::new();
         let mut systems = 0;

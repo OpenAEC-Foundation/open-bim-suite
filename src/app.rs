@@ -72,7 +72,6 @@ pub use map::{Message as MapMessage, Source as MapSource};
 pub use terrain::Message as TerrainMessage;
 use common::origin;
 pub use common::project_file;
-use site::origin_map;
 pub mod modeller;
 use drawings::paper;
 use modeller::placement;
@@ -145,6 +144,9 @@ mod tasks;
 #[cfg(test)]
 mod tests;
 mod update;
+mod dispatch;
+pub mod hooks;
+pub mod wiring;
 mod view;
 mod widgets;
 
@@ -180,7 +182,8 @@ pub mod ext {
     #[cfg(test)]
     pub use super::modeller::ModellerExt2;
     pub use super::update::UpdateExt;
-    pub use super::view::{ViewExt, PanelsExt, RibbonExt, StatusExt, ViewportExt};
+    pub use super::dispatch::DispatchExt;
+    pub use super::view::{ComposedExt, ViewExt, PanelsExt, RibbonExt, StatusExt, ViewportExt};
     pub use super::viewer::ViewerExt;
     pub use crate::remote::RemoteExt;
     pub use super::library::{BuildupsExt, CodesExt, ConnectionsExt, DrawingSetsExt, ExplorerTabExt, HouseExt, MaterialsExt, LibraryExt, ObjectsExt, OnlineExt, ProfilesExt, LibraryServicesExt, SolidViewExt, StandardsExt, SystemsExt, ViewTemplatesExt};
@@ -189,7 +192,6 @@ pub mod ext {
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub use super::collab::{CommandsExt, PackagesExt, PackagesExt2, PackagesExt3, ReportJobsExt, RunExt, ValidatorUpdateExt, ValidatorViewExt, ViewpointsExt};
 }
-pub use ext::*;
 
 pub use crate::scene::pick::{face_at, pick_triangle, PickIndex};
 #[cfg(test)]

@@ -267,6 +267,7 @@ pub fn main() {
 /// The desktop app as `edition`: the Studio (`open-3d-viewer`) or one product alone
 /// (`open-bim-modeller`, `open-bim-validator`).
 pub fn main_as(edition: crate::product::Edition) {
+    crate::app::wiring::install();
     let args = match parse_args() {
         Ok(a) => Args { edition, ..a },
         Err(e) => {

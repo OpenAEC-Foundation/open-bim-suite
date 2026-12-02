@@ -13,7 +13,7 @@
 //! A view made new takes the usual scale of its kind; given another kind, it takes that one's.
 //! A view placed on a sheet starts at its own scale, and is offered the scales of its kind.
 
-use crate::app::standards::{Setting, StandardView};
+use crate::app::kinds::library::standards::{Setting, StandardView};
 use crate::app::App;
 use crate::document::{PlanKind, SectionKind};
 use crate::drawing2d::Rules;

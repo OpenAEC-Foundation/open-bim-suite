@@ -238,7 +238,6 @@ fn export_task(drawing: Drawing2d, format: DrawingFormat, _folder: Option<PathBu
 
 #[cfg(test)]
 mod tests {
-    use crate::app::ext::*;
     use super::*;
     use crate::drawing2d::Pen;
     use crate::model::{Layer, Model};

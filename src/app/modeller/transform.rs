@@ -212,7 +212,7 @@ pub impl App {
     /// The line or shape picked on the floor plan shown, to move, copy, turn or mirror: the plan
     /// and the run of its lines. A section's drawing stands upright, where these clicks on the
     /// work plane say nothing.
-    fn drawn_picked(&self) -> Option<(std::sync::Arc<str>, std::ops::Range<usize>)> {
+    fn drawn_picked_impl(&self) -> Option<(std::sync::Arc<str>, std::ops::Range<usize>)> {
         let view = self.shown_view().filter(|v| self.document.plan(v).is_some())?;
         match self.mark_pick? {
             crate::app::marks::MarkPick::Line(k) if k < self.document.view_lines(view).len() => Some((std::sync::Arc::from(view), self.document.shape_of(view, k).0)),

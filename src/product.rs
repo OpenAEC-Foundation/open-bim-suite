@@ -417,8 +417,8 @@ impl Planned {
 
     /// What it sets off in the project.
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    pub fn event(self) -> Option<crate::app::collab::Event> {
-        use crate::app::collab::{Event, File, Report};
+    pub fn event(self) -> Option<crate::app::kinds::validator::events::Event> {
+        use crate::app::kinds::validator::events::{Event, File, Report};
         Some(match self.id {
             "collaborate.issue" => Event::NewIssue,
             "collaborate.bcf-import" => Event::Open(File::Bcf),

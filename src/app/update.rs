@@ -3,7 +3,7 @@ use super::*;
 
 #[easy_ext::ext(UpdateExt)]
 pub impl App {
-    fn update(&mut self, message: Message) -> Task<Message> {
+    fn run_update(&mut self, message: Message) -> Task<Message> {
         if !self.annotates && !message.allowed_in_viewer() { return Task::none(); }
         let before = changes_visibility(&message).then(|| self.view_state());
         let shown = before.is_some() || matches!(message, Message::Undo | Message::Redo);

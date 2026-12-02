@@ -5,7 +5,6 @@
 //! so a network of pipes is not hidden under its marks. Over a floor plan only the joins within
 //! the plan's range show: those of the other storeys are no part of it.
 
-use crate::app::ext::*;
 use crate::app::{App, Message};
 use bim_core::ElementId;
 use glam::{Mat4, Vec3};

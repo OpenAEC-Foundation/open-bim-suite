@@ -179,8 +179,8 @@ pub fn found_steel(typed: &str, series: Option<&str>) -> Vec<&'static SteelProfi
 /// One of a list to pick from.
 #[derive(Debug, Clone, PartialEq)]
 struct Choice {
-    key: String,
-    label: String,
+    pub key: String,
+    pub label: String,
 }
 
 impl std::fmt::Display for Choice {

@@ -232,7 +232,7 @@ pub impl App {
     /// its bars as dots in a stirrup, and a slab its bars along the cut as lines with those
     /// across as dots. Elements the plane does not go through show none: their bars lie in
     /// their concrete.
-    fn rebar_signs(&self, from: [f64; 2], to: [f64; 2], depth: f64) -> Vec<crate::drawing::Segment> {
+    fn rebar_signs_impl(&self, from: [f64; 2], to: [f64; 2], depth: f64) -> Vec<crate::drawing::Segment> {
         let (from, to) = (DVec2::from(from), DVec2::from(to));
         let run = from.distance(to);
         let Some(way) = (to - from).try_normalize() else { return Vec::new() };

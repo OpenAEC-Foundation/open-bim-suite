@@ -22,6 +22,7 @@ pub fn main() {
 
 /// Starts `edition` in the page: the Studio or one product alone.
 pub fn main_as(edition: crate::product::Edition) {
+    crate::app::wiring::install();
     console_error_panic_hook::set_once();
     wasm_bindgen_futures::spawn_local(async move {
         // the overlay is smoothed with WebGPU only: on WebGL2 (most phones) iced's multisampled

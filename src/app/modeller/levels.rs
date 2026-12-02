@@ -121,7 +121,7 @@ pub impl App {
     }
 
     /// A level was added to the document: in the Modeller it gets a floor plan of its own.
-    fn level_added(&mut self, path: &str) {
+    fn level_added_impl(&mut self, path: &str) {
         if self.levels_editable() && !self.document.plans().iter().any(|p| p.level == path) {
             let _ = self.document.add_plan(path);
         }

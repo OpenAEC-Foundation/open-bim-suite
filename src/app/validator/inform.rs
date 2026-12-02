@@ -271,7 +271,7 @@ pub impl App {
 
     /// The look of each unit when the model is coloured by a property: its value's colour, the
     /// elements without a value grey and see-through. None when it is not coloured.
-    fn painted_looks(&self, units: usize, owner: impl Fn(usize) -> Option<UnitOwner>) -> Option<Vec<[f32; 4]>> {
+    fn painted_looks_impl(&self, units: usize, owner: impl Fn(usize) -> Option<UnitOwner>) -> Option<Vec<[f32; 4]>> {
         let painted = &self.collab.inform.painted;
         if painted.is_empty() {
             return None;

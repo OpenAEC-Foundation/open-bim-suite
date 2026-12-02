@@ -189,7 +189,6 @@ pub(in crate::app::modeller) fn adopt_registered_symbols(
 
 #[cfg(test)]
 mod tests {
-    use crate::app::ext::*;
     use super::*;
     use crate::document::{Document, PlanKind, ShapeKind};
     use bim_core::{Element, LinearDef, ProfileDef};

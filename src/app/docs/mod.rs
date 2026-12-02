@@ -875,7 +875,7 @@ pub impl App {
     }
 
     /// Shows the Docs tab again, as it was.
-    fn show_docs(&mut self) {
+    fn show_docs_impl(&mut self) {
         self.active_schedule = None;
         self.active_sheet = None;
         self.active_draft = None;
@@ -886,7 +886,7 @@ pub impl App {
     }
 
     /// Closes the Docs tab; the project folder stays chosen.
-    fn close_docs(&mut self) {
+    fn close_docs_impl(&mut self) {
         self.docs.open = false;
         self.docs.shown = false;
     }
@@ -1611,7 +1611,6 @@ pub impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::app::ext::*;
     use crate::app::{DocTab, Status};
     use super::*;
     use crate::model::{Layer, Model};

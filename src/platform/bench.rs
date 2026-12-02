@@ -15,7 +15,6 @@
 //! objects it also times, on the CPU, deriving the display, building the hover grid and a click,
 //! and adds a pass (and a throughput run) with every third member selected.
 
-use crate::app::ext::*;
 use crate::loaders;
 use crate::model::Model;
 use crate::structural::display::Marks;
@@ -160,6 +159,7 @@ pub fn synthetic(n: usize) -> crate::model::Model {
 }
 
 pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
+    crate::app::wiring::install();
     let model = Arc::new(scenario(file)?);
     println!(
         "{}: {} layers, {} vertices, {} triangles, {} points, loaded in {:.2} s",

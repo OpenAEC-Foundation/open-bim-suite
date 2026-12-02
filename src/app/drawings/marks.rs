@@ -5,7 +5,6 @@
 //! Delete removes what is picked. They belong to the view, so every sheet it is placed on shows
 //! them too.
 
-use crate::app::ext::*;
 use crate::app::{App, Message};
 use crate::document::{Align, Dimension, DimensionStyle, DimensionUnit, Note, Tick};
 use crate::drawing::Cut;
@@ -1096,7 +1095,7 @@ impl ViewMarks {
         let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline));
         match from.filter(|_| self.square && lined) {
             Some(from) => {
-                let to = crate::app::modeller::snaps::squared(glam::DVec2::from(from), glam::DVec2::from(q));
+                let to = crate::app::kinds::modeller::snaps::squared(glam::DVec2::from(from), glam::DVec2::from(q));
                 Some(([to.x, to.y], kind.filter(|_| to.distance(glam::DVec2::from(q)) < 1e-9)))
             }
             None => Some((q, kind)),

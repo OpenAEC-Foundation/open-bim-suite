@@ -1,3 +1,5 @@
+mod composed;
+pub use composed::ComposedExt;
 mod panels;
 pub use panels::PanelsExt;
 mod ribbon;
@@ -9,6 +11,7 @@ pub use viewport::ViewportExt;
 
 use super::*;
 use super::column;
+use crate::app::ext::*;
 
 #[easy_ext::ext(ViewExt)]
 pub impl App {

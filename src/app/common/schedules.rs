@@ -2,7 +2,6 @@
 //! A click on a row selects its elements in the model. The table draws only the rows in sight,
 //! so a schedule of a thousand walls keeps the viewport smooth.
 
-use crate::app::ext::*;
 use crate::app::{group_header, App, Message, FONT, FONT_BOLD};
 use crate::model::Schedule;
 use crate::selection::Pickable;
@@ -11,7 +10,7 @@ use iced::widget::operation::AbsoluteOffset;
 use iced::widget::scrollable::{Direction, RelativeOffset, Scrollbar, Viewport};
 use iced::widget::text::Wrapping;
 use iced::widget::{button, column, container, operation, row, rule, scrollable, text, Column, Space};
-use iced::{Center, Element, Fill, FillPortion, Padding, Task};
+use iced::{Center, Element, Fill, Padding, Task};
 use openaec_ui::Language;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -197,47 +196,10 @@ impl App {
         body
     }
 
-    /// The workspace: the shown sheet, or the viewport with the table of the shown schedule
-    /// under it.
-    pub fn workspace_view(&self, p: Palette, l: Language) -> Element<'_, Message> {
-        // Docs: the project folder fills the workspace, also without a model
-        if self.docs.shown {
-            return self.docs_page(p, l);
-        }
-        if let Some(sheet) = self.doc_sheet_workspace(p, l) {
-            return sheet;
-        }
-        if let Some(draft) = self.active_draft.and_then(|i| self.drafts().get(i)) {
-            return self.draft_view_element(p, l, draft);
-        }
-        if let Some(sheet) = self.active_sheet.and_then(|i| self.sheets().get(i)) {
-            // the sheet alone: its export is in the right pane
-            return self.sheet_view_element(p, l, sheet);
-        }
-        let viewport = self.viewport_view(p, l);
-        // nothing stands over the viewport: what a view or a tool offers is in the right pane
-        // the IFCX page: the file fills the workspace
-        if self.ifc.shown && self.ifc.full && self.ifc.structure.is_some() {
-            return container(self.ifc_panel(p, l)).width(iced::Fill).height(iced::Fill).style(move |_| p.panel()).into();
-        }
-        if self.ifc.shown && self.ifc.structure.is_some() {
-            return column![container(viewport).height(FillPortion(1)), rule::horizontal(1), container(self.ifc_panel(p, l)).height(FillPortion(1)).style(move |_| p.panel())].into();
-        }
-        let Some((i, s)) = self.active_schedule.and_then(|i| Some((i, self.schedules.get(i)?))) else {
-            return viewport;
-        };
-        column![
-            container(viewport).height(FillPortion(3)),
-            rule::horizontal(1),
-            container(self.schedule_table(p, l, i, s)).height(FillPortion(2)).style(move |_| p.panel()),
-        ]
-        .into()
-    }
-
     /// A schedule as a table: its title and row count, the headings, then the rows in sight.
     /// Columns are as wide as their longest value (up to a limit); a row with drawn elements
     /// selects them, the row of the selected element is marked.
-    fn schedule_table<'a>(&'a self, p: Palette, l: Language, index: usize, s: &'a Schedule) -> Element<'a, Message> {
+    pub fn schedule_table<'a>(&'a self, p: Palette, l: Language, index: usize, s: &'a Schedule) -> Element<'a, Message> {
         let Some(model) = &self.model else { return Space::new().into() };
         let widths: Vec<f32> = (0..s.columns.len())
             .map(|c| {

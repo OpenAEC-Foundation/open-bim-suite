@@ -13,6 +13,7 @@
 //! - Openings count for nothing: a doorway does not open a room, and a door or window standing
 //!   between the ends of two walls closes the gap between them. A room open on one side is none.
 
+#[cfg(test)]
 use crate::app::ext::*;
 use crate::app::App;
 use bim_core::element::PlanarForm;
@@ -444,7 +445,7 @@ pub impl App {
     /// area of each space of its level, and the swing of each door standing on it; a structural
     /// plan the labels of its beams and columns and the numbers of its piles instead (see
     /// `structure`). Called after every change of the model and when a plan is made.
-    fn tag_plans(&mut self) {
+    fn tag_plans_impl(&mut self) {
         use crate::document::{Align, Note, NOTE_HEIGHT};
         let spaces = self.spaces();
         let grid = self.modeller.model.grid;

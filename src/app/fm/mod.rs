@@ -186,7 +186,7 @@ pub impl App {
 
     /// The looks of the units while a kind of sensor is shown: each element with such a sensor
     /// in the colour of its latest value, the rest see-through. None when no kind is shown.
-    fn fm_looks(&self, units: usize, owner: impl Fn(usize) -> Option<crate::explode::UnitOwner>) -> Option<Vec<[f32; 4]>> {
+    fn fm_looks_impl(&self, units: usize, owner: impl Fn(usize) -> Option<crate::explode::UnitOwner>) -> Option<Vec<[f32; 4]>> {
         let kind = self.fm.shown?;
         let latest: Vec<(u64, f64)> = self
             .fm

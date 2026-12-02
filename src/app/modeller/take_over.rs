@@ -249,7 +249,7 @@ pub impl App {
     /// file, the wall), and keeps `taken` as what is taken over now. A file whose walls are all
     /// back is shown as it was opened. The scene is put together again by the next
     /// [`App::show_modelled`].
-    fn show_files_without(&mut self, taken: Arc<Vec<(u64, u64)>>) {
+    fn show_files_without_impl(&mut self, taken: Arc<Vec<(u64, u64)>>) {
         if *taken != *self.modeller.taken {
             let files: Vec<(u64, Arc<Model>, u64)> = self.modeller.files.iter().map(|(id, (original, shown))| (*id, original.clone(), *shown)).collect();
             for (id, original, shown) in files {

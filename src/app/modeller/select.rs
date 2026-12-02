@@ -1,7 +1,6 @@
 //! The Select tool of the Modeller: selecting is a tool of its own, as in the reference modeller.
 //! It is on when no other tool is.
 
-use crate::app::ext::*;
 use crate::app::App;
 use openaec_ui::Language;
 

@@ -10,18 +10,9 @@ use glam::DVec2;
 
 pub use crate::app::kinds::modeller::snaps::Snap;
 
-pub use crate::app::kinds::modeller::snaps::Snaps;
+pub use crate::app::kinds::modeller::snaps::squared;
 
-/// `p` brought square to `from`: onto the line along x or along y through `from`, whichever it
-/// lies nearer.
-pub fn squared(from: DVec2, p: DVec2) -> DVec2 {
-    let d = p - from;
-    if d.x.abs() >= d.y.abs() {
-        DVec2::new(p.x, from.y)
-    } else {
-        DVec2::new(from.x, p.y)
-    }
-}
+pub use crate::app::kinds::modeller::snaps::Snaps;
 
 #[easy_ext::ext(SnapsExt)]
 pub impl App {

@@ -109,7 +109,7 @@ pub impl App {
 
     /// The dimension added last to floor plan `view`: its ends hold on to the modelled elements
     /// they lie on. Nothing outside the Modeller, or in a view that is no floor plan.
-    fn anchor_last_dimension(&mut self, view: &str) {
+    fn anchor_last_dimension_impl(&mut self, view: &str) {
         if !self.modeller.in_modeller || self.modeller.model.is_empty() || self.document.plan(view).is_none() {
             return;
         }
@@ -178,7 +178,7 @@ pub impl App {
 
     /// The field of the picked dimension in the view's bar: its length, to type another over.
     /// `None` when it holds on to no element, so no length can move anything.
-    fn dimension_value_field(&self, view: &str, index: usize) -> Option<Element<'_, Message>> {
+    fn dimension_value_field_impl(&self, view: &str, index: usize) -> Option<Element<'_, Message>> {
         let d = self.document.plan(view)?.dimensions.get(index)?;
         if d.chain.is_some() { return None; }
         d.anchors.iter().flatten().find(|a| !a.lost)?;

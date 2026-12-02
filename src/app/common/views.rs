@@ -3,7 +3,6 @@
 //! at their height above the level; 3D views keep a camera and a section box; sections and
 //! elevations, and the sheets.
 
-use crate::app::ext::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::document::{Camera3d, PlanKind, SectionKind, ViewBox};
 use crate::explode::{ExplodeIndex, UnitOwner};
