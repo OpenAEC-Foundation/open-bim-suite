@@ -1,0 +1,616 @@
+use super::*;
+
+/// How the ends of a dimension line are marked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tick {
+    /// A diagonal stroke.
+    #[default]
+    Slash,
+    /// A filled arrow head.
+    Arrow,
+    /// A filled dot.
+    Dot,
+    /// Nothing.
+    None,
+}
+
+impl Tick {
+    pub const ALL: [Tick; 4] = [Tick::Slash, Tick::Arrow, Tick::Dot, Tick::None];
+
+    /// Its name in IFCX (`tick` of a dimension style).
+    pub fn key(self) -> &'static str {
+        match self {
+            Tick::Slash => "slash",
+            Tick::Arrow => "arrow",
+            Tick::Dot => "dot",
+            Tick::None => "none",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.key() == key)
+    }
+}
+
+/// The unit a dimension's figure is written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DimensionUnit {
+    #[default]
+    Millimetres,
+    Metres,
+}
+
+impl DimensionUnit {
+    /// Its name in IFCX (`unit` of a dimension style).
+    pub fn key(self) -> &'static str {
+        match self {
+            DimensionUnit::Millimetres => "mm",
+            DimensionUnit::Metres => "m",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        [DimensionUnit::Millimetres, DimensionUnit::Metres].into_iter().find(|u| u.key() == key)
+    }
+}
+
+/// How dimensions look: a dimension names one of the document's styles. Sizes are on paper
+/// (metres); a view's scale makes them that much larger on its drawing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DimensionStyle {
+    pub name: String,
+    /// The height of the figure's letters.
+    pub size: f64,
+    /// Explicit typeface and nominal em size in typographic points on paper.
+    pub font_family: Option<Arc<str>>,
+    pub font_size_pt: Option<f64>,
+    /// Read the figure along its measurement line from the foot or right side of the page.
+    pub aligned_text: bool,
+    /// Give a chain intervals that add up to its rounded reference stations.
+    pub round_stations: bool,
+    pub tick: Tick,
+    /// Half the length of a slash, the length of an arrow, the diameter of a dot.
+    pub tick_size: f64,
+    /// How far an extension line runs past the dimension line.
+    pub extension: f64,
+    /// How far an extension line starts from the point it measures.
+    pub gap: f64,
+    pub unit: DimensionUnit,
+    /// The decimals of the figure, in its unit.
+    pub decimals: u8,
+}
+
+impl DimensionStyle {
+    /// The name of the style every document has.
+    pub const STANDARD: &'static str = "Standard";
+
+    /// The style of a dimension that names none.
+    pub fn standard() -> Self {
+        Self { name: Self::STANDARD.to_string(), size: NOTE_HEIGHT, font_family: None, font_size_pt: None, aligned_text: false, round_stations: false, tick: Tick::Slash, tick_size: 0.0012, extension: 0.0015, gap: 0.0015, unit: DimensionUnit::Millimetres, decimals: 0 }
+    }
+
+    pub fn paper_font_size(&self) -> f64 {
+        self.font_size_pt.map_or(self.size, |pt| pt * 0.0254 / 72.0)
+    }
+
+    pub fn label_family(&self) -> Option<Arc<str>> {
+        self.font_family.clone().or_else(|| self.font_size_pt.map(|_| Arc::from("Inter")))
+    }
+
+    /// A readable baseline in the drawing's y-up coordinate system.
+    pub fn label_angle(&self, dx: f64, dy: f64) -> f64 {
+        if !self.aligned_text { return 0.0; }
+        if dx < 0.0 || (dx == 0.0 && dy < 0.0) {
+            (-dy).atan2(-dx)
+        } else {
+            dy.atan2(dx)
+        }
+    }
+
+    /// Paper distance of a baseline above an aligned dimension line.
+    pub const ALIGNED_LABEL_GAP: f64 = 0.0008;
+
+    /// The figure of a length (metres) in this style.
+    pub fn figure(&self, length: f64) -> String {
+        let decimals = self.decimals.min(6) as usize;
+        match self.unit {
+            DimensionUnit::Millimetres => format!("{:.*}", decimals, length * 1000.0),
+            DimensionUnit::Metres => format!("{:.*}", decimals, length),
+        }
+    }
+
+    pub(super) fn to_ifcx(&self) -> Value {
+        let mut value = json!({"name": self.name, "size": self.size, "tick": self.tick.key(), "tick_size": self.tick_size, "extension": self.extension, "gap": self.gap, "unit": self.unit.key(), "decimals": self.decimals});
+        if let Some(family) = &self.font_family { value["font_family"] = family.as_ref().into(); }
+        if let Some(pt) = self.font_size_pt { value["font_size_pt"] = pt.into(); }
+        if self.round_stations || self.name == "3BM ronde stip" { value["round_stations"] = self.round_stations.into(); }
+        if self.aligned_text || self.name == "3BM ronde stip" { value["aligned_text"] = self.aligned_text.into(); }
+        value
+    }
+
+    /// A style of an IFCX file; a missing or senseless value is the standard style's.
+    pub fn from_ifcx(v: &Value) -> Option<Self> {
+        let standard = Self::standard();
+        let name = v.get("name")?.as_str()?.trim();
+        let size = |key: &str, or: f64| v.get(key).and_then(Value::as_f64).filter(|s| s.is_finite() && (0.0..=0.1).contains(s)).unwrap_or(or);
+        let office = name == "3BM ronde stip";
+        let legacy_size = Some(size("size", standard.size)).filter(|s| *s > 0.0).unwrap_or(standard.size);
+        let font_family = v.get("font_family").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+            .or_else(|| office.then_some(crate::typeface::ARIAL_NARROW)).map(Arc::from);
+        let font_size_pt = v.get("font_size_pt").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0 && *s <= 288.0)
+            .or_else(|| (office && (legacy_size-standard.size).abs()<1e-12).then_some(6.8));
+        (!name.is_empty()).then(|| Self {
+            name: name.to_string(),
+            size: legacy_size,
+            font_family, font_size_pt, aligned_text: v["aligned_text"].as_bool().unwrap_or(office),
+            round_stations: v["round_stations"].as_bool().unwrap_or(office),
+            tick: v.get("tick").and_then(Value::as_str).and_then(Tick::from_key).unwrap_or_default(),
+            tick_size: size("tick_size", standard.tick_size),
+            extension: size("extension", standard.extension),
+            gap: size("gap", standard.gap),
+            unit: v.get("unit").and_then(Value::as_str).and_then(DimensionUnit::from_key).unwrap_or_default(),
+            decimals: v.get("decimals").and_then(Value::as_u64).map_or(0, |d| d.min(6) as u8),
+        })
+    }
+}
+
+/// The dimension styles of a document: the standard one first, always.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct DimensionStyles(pub(super) Vec<DimensionStyle>);
+
+impl Default for DimensionStyles {
+    fn default() -> Self {
+        Self(vec![DimensionStyle::standard()])
+    }
+}
+
+/// Where a text stands on its point: its lower left, the middle of its foot, or its lower right;
+/// its lines are set the same way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+impl Align {
+    /// Its name in IFCX (`align` of a text).
+    pub fn key(self) -> &'static str {
+        match self {
+            Align::Left => "left",
+            Align::Center => "center",
+            Align::Right => "right",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        [Align::Left, Align::Center, Align::Right].into_iter().find(|a| a.key() == key)
+    }
+}
+
+/// A region of a drawing filled in one colour (red, green, blue; black is the ink of the
+/// drawing): its outlines, the first its outer one and the others its holes (a floor plan's x, y,
+/// a section's u, v; metres).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fill {
+    pub loops: Vec<Vec<[f64; 2]>>,
+    pub color: [u8; 3],
+}
+
+impl Fill {
+    pub(super) fn to_ifcx(&self) -> Value {
+        json!({"loops": self.loops, "color": self.color})
+    }
+
+    /// The fills of a view of an IFCX file; one without an outline of three points is left out.
+    pub(super) fn from_ifcx(v: Option<&Value>) -> Vec<Fill> {
+        let point = |p: &Value| Some([p.get(0)?.as_f64()?, p.get(1)?.as_f64()?]).filter(|p| p.iter().all(|x| x.is_finite()));
+        let all = v.and_then(Value::as_array).into_iter().flatten();
+        all.filter_map(|f| {
+            let loops: Vec<Vec<[f64; 2]>> = f.get("loops")?.as_array()?.iter().filter_map(|l| Some(l.as_array()?.iter().filter_map(point).collect::<Vec<_>>())).filter(|l| l.len() >= 3).collect();
+            let c = f.get("color")?.as_array()?;
+            let color = [u8::try_from(c.first()?.as_u64()?).ok()?, u8::try_from(c.get(1)?.as_u64()?).ok()?, u8::try_from(c.get(2)?.as_u64()?).ok()?];
+            (!loops.is_empty()).then_some(Fill { loops, color })
+        })
+        .collect()
+    }
+}
+
+/// A dimension on a drawing: the distance between two of its points (a floor plan's x, y in the
+/// model's frame, a section's u, v; metres).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dimension {
+    pub chain: Option<DimensionChain>,
+    pub from: [f64; 2],
+    pub to: [f64; 2],
+    /// Which of the document's dimension styles it has (0: the standard one).
+    pub style: usize,
+    /// What its ends hold on to, `from` then `to`: an end with an anchor follows its element.
+    pub anchors: [Option<Anchor>; 2],
+}
+
+/// Direction of a continuous dimension and its model references between the ends.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DimensionChain {
+    /// A point on a dimension line placed explicitly in model coordinates.
+    pub(super) baseline: Option<[f64; 2]>,
+    pub(super) offset: f64,
+    pub(super) axis: [f64; 2],
+    pub(super) inner: Vec<([f64; 2], Option<Anchor>)>,
+}
+
+/// What an end of a dimension holds on to: a point of a modelled element (a wall's start or end,
+/// a slab's corner, an object's place: the element's points as edit mode has them), and how far
+/// from that point the end lies. For an element with a direction (a wall, a beam) the offset is
+/// along it and to its left, so the end turns with the element; else along x and y.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Anchor {
+    /// The id of the modelled element.
+    pub element: u64,
+    pub point: usize,
+    pub offset: [f64; 2],
+    /// The element is gone: the end stays where it was, and the dimension is marked.
+    pub lost: bool,
+}
+
+impl Anchor {
+    pub(super) fn to_ifcx(self) -> Value {
+        json!([self.element, self.point, self.offset[0], self.offset[1]])
+    }
+
+    pub(super) fn from_ifcx(v: &Value) -> Option<Self> {
+        Some(Self { element: v.get(0)?.as_u64()?, point: v.get(1)?.as_u64()? as usize, offset: [v.get(2)?.as_f64()?, v.get(3)?.as_f64()?], lost: false })
+    }
+}
+
+impl Dimension {
+    pub fn references(&self) -> impl Iterator<Item = ([f64; 2], Option<Anchor>)> + '_ {
+        std::iter::once((self.from, self.anchors[0]))
+            .chain(self.chain.iter().flat_map(|c| c.inner.iter().copied()))
+            .chain(std::iter::once((self.to, self.anchors[1])))
+    }
+
+    pub fn interval_value(&self, from: [f64; 2], to: [f64; 2], style: &DimensionStyle) -> f64 {
+        let Some(chain) = self.chain.as_ref().filter(|_| style.round_stations) else {
+            return (to[0]-from[0]).hypot(to[1]-from[1]);
+        };
+        let units = match style.unit { DimensionUnit::Millimetres => 1000., DimensionUnit::Metres => 1. };
+        let precision = units * 10.0_f64.powi(i32::from(style.decimals.min(6)));
+        let station = |q: [f64; 2]| ((q[0]*chain.axis[0] + q[1]*chain.axis[1]) * precision).round_ties_even();
+        (station(to)-station(from)).abs() / precision
+    }
+
+    pub fn paper_offset(&self) -> f64 { self.chain.as_ref().map_or(0.006, |c| c.offset) }
+
+    pub fn measured_ends(&self) -> [[f64; 2]; 2] {
+        [self.project(self.from), self.project(self.to)]
+    }
+
+    fn project(&self, q: [f64; 2]) -> [f64; 2] {
+        let Some(c) = &self.chain else { return q };
+        let origin = c.baseline.unwrap_or(self.from);
+        // Preserve exact stations when projecting onto horizontal or vertical measurement lines.
+        if c.axis[1] == 0.0 { return [q[0], origin[1]]; }
+        if c.axis[0] == 0.0 { return [origin[0], q[1]]; }
+        let t = (q[0]-origin[0])*c.axis[0] + (q[1]-origin[1])*c.axis[1];
+        [origin[0]+t*c.axis[0], origin[1]+t*c.axis[1]]
+    }
+
+    fn axis(&self) -> [f64; 2] {
+        self.chain.as_ref().map_or_else(|| {
+            let length = self.length();
+            [(self.to[0] - self.from[0]) / length, (self.to[1] - self.from[1]) / length]
+        }, |c| c.axis)
+    }
+
+    fn station(&self, q: [f64; 2]) -> f64 {
+        let u = self.axis();
+        (q[0] - self.from[0]) * u[0] + (q[1] - self.from[1]) * u[1]
+    }
+
+    /// Actual references and their perpendicular projections onto the measurement axis.
+    pub fn intervals(&self) -> impl Iterator<Item = ([[f64; 2]; 2], [[f64; 2]; 2])> + '_ {
+        self.references().zip(self.references().skip(1)).map(|((a, _), (b, _))| {
+            let actual = [a, b];
+            let projected = actual.map(|q| self.project(q));
+            (actual, projected)
+        })
+    }
+
+    pub fn reference_mut(&mut self, index: usize) -> Option<(&mut [f64; 2], &mut Option<Anchor>)> {
+        let count = self.chain.as_ref().map_or(0, |c| c.inner.len());
+        if index == 0 { return Some((&mut self.from, &mut self.anchors[0])); }
+        if index == count + 1 { return Some((&mut self.to, &mut self.anchors[1])); }
+        let (at, anchor) = self.chain.as_mut()?.inner.get_mut(index - 1)?;
+        Some((at, anchor))
+    }
+
+    pub fn order_references(&mut self) {
+        let Some(chain) = &self.chain else { return };
+        let axis = chain.axis;
+        let mut refs = self.references().collect::<Vec<_>>();
+        refs.sort_by(|a,b| self.station(a.0).total_cmp(&self.station(b.0)));
+        self.set_references(&refs, axis);
+    }
+
+    pub(super) fn set_references(&mut self, refs: &[([f64; 2], Option<Anchor>)], axis: [f64; 2]) {
+        let baseline = self.chain.as_ref().and_then(|c| c.baseline)
+            .or_else(|| (refs.len() > 2).then_some(self.from));
+        (self.from, self.anchors[0]) = refs[0];
+        (self.to, self.anchors[1]) = refs[refs.len() - 1];
+        let offset = self.paper_offset();
+        let end = self.to;
+        let off_axis = ((end[0]-self.from[0])*axis[1] - (end[1]-self.from[1])*axis[0]).abs() > 1e-9;
+        self.chain = (refs.len() > 2 || offset != 0.006 || off_axis || baseline.is_some()).then(|| DimensionChain { axis, offset, baseline, inner: refs[1..refs.len() - 1].to_vec() });
+    }
+
+    /// Its length (metres).
+    pub fn length(&self) -> f64 {
+        if self.chain.is_some() { self.station(self.to).abs() }
+        else { (self.to[0] - self.from[0]).hypot(self.to[1] - self.from[1]) }
+    }
+}
+
+impl PlanView {
+    /// Recover explicit reference points and measurement-line positions from a view that
+    /// also supplies ordinary two-point dimensions for readers without continuous dimensions.
+    pub(super) fn adopt_dimension_chains(&mut self) {
+        let Some(records) = self.presentation["dimensionChains"].as_array() else { return };
+        let mut replacements = std::collections::BTreeMap::new();
+        let mut witnesses = Vec::new();
+        for record in records {
+            let Some(first) = record["firstDimension"].as_u64().and_then(|v| usize::try_from(v).ok()) else { continue };
+            let Some(count) = record["segments"].as_u64().and_then(|v| usize::try_from(v).ok()) else { continue };
+            let Some(end) = first.checked_add(count) else { continue };
+            let Some(segments) = self.dimensions.get(first..end).filter(|s| !s.is_empty()) else { continue };
+            let Some(axis @ 0..=1) = record["axis"].as_u64().map(|v| v as usize) else { continue };
+            let Some(offset) = record["offset"].as_f64().filter(|v| v.is_finite()) else { continue };
+            let Some(points) = record["references"].as_array().and_then(|rs| {
+                rs.iter().map(|r| serde_json::from_value::<[f64; 2]>(r.clone()).ok()).collect::<Option<Vec<_>>>()
+            }).filter(|p| p.len() == count + 1) else { continue };
+            let cross = 1-axis;
+            let mut u = [0.,0.];
+            u[axis] = (points[count][axis]-points[0][axis]).signum();
+            let station_matches = |a: f64,b: f64| (a-b).abs() < 1e-7;
+            if !segments.iter().zip(points.windows(2)).all(|(d,w)| {
+                d.chain.is_none() && d.style == segments[0].style && (w[1][axis]-w[0][axis])*u[axis] >= 0.001
+                    && station_matches(d.from[axis],w[0][axis]) && station_matches(d.to[axis],w[1][axis])
+                    && station_matches(d.from[cross],offset) && station_matches(d.to[cross],offset)
+            }) { continue; }
+            if replacements.range(..end).next_back().is_some_and(|(_, (prev_end,_))| *prev_end > first) { continue; }
+            let mut baseline = points[0];
+            baseline[cross] = offset;
+            let mut refs = Vec::new();
+            for (i,q) in points.iter().copied().enumerate() {
+                let mut anchor = if i == count { segments[count-1].anchors[1] } else { segments[i].anchors[0] };
+                // A fallback anchor belongs to the stored endpoint; an actual reference can
+                // reuse it only when it names that same physical point.
+                if !station_matches(q[cross], offset) { anchor = None; }
+                refs.push((q,anchor));
+            }
+            let mut d = segments[0].clone();
+            d.chain = Some(DimensionChain { axis: u, baseline: Some(baseline), offset: 0., inner: Vec::new() });
+            d.set_references(&refs,u);
+            witnesses.extend(points.iter().map(|q| (axis,*q,offset)));
+            replacements.insert(first,(end,d));
+        }
+        if replacements.is_empty() { return; }
+        let raw = std::mem::take(&mut self.dimensions);
+        let mut skip = 0;
+        for (i,d) in raw.into_iter().enumerate() {
+            if i < skip { continue; }
+            if let Some((end,chain)) = replacements.remove(&i) {
+                self.dimensions.push(chain);
+                skip = end;
+            } else { self.dimensions.push(d); }
+        }
+        // An ungrouped, unstyled perpendicular crossing the very same tick on the
+        // reference's side is fallback witness ink. Leave shape and pen index ranges intact.
+        if self.shapes.is_empty() && self.presentation["pens"].is_null() {
+            self.lines.retain(|[a,b]| {
+                // A centreline through a measured point (e.g. the head of a nearby
+                // pile) belongs to the drawing, even when another row crosses it.
+                let middle = [(a[0]+b[0])/2., (a[1]+b[1])/2.];
+                if witnesses.iter().any(|(_,q,_)| (middle[0]-q[0]).hypot(middle[1]-q[1]) < 1e-7) { return true; }
+                !witnesses.iter().any(|&(axis,q,offset)| {
+                let cross = 1-axis;
+                let side = (q[cross]-offset).signum();
+                let along = |p: [f64;2]| (p[cross]-offset)*side;
+                (a[axis]-q[axis]).abs() < 1e-7 && (b[axis]-q[axis]).abs() < 1e-7
+                    && along(*a).min(along(*b)) < 0. && along(*a).max(along(*b)) > 0.
+                    && along(*a).max(along(*b)) < (q[cross]-offset).abs()
+                })
+            });
+        }
+        if let Some(obj) = self.presentation.as_object_mut() { obj.remove("dimensionChains"); }
+    }
+}
+
+/// Adjacent legacy segments form one axis only when they touch, point in the same
+/// direction and use the same style and shared object reference.
+pub(super) fn join_legacy_dimensions(dimensions: Vec<Dimension>) -> Vec<Dimension> {
+    let mut out: Vec<Dimension> = Vec::new();
+    for next in dimensions {
+        let prev = out.last_mut();
+        if let Some(d) = prev.filter(|d| d.to == next.from && d.style == next.style
+                && d.anchors[1] == next.anchors[0] && next.chain.is_none()) {
+            let axis = d.axis();
+            let u = next.axis();
+            if axis[0] * u[0] + axis[1] * u[1] > 0.999999999999 {
+                let mut refs = d.references().collect::<Vec<_>>();
+                refs.push((next.to, next.anchors[1]));
+                d.set_references(&refs, axis);
+                continue;
+            }
+        }
+        out.push(next);
+    }
+    out
+}
+
+impl Document {
+    /// The dimensions and the crop of a view (floor plan, section or elevation).
+    pub fn view_marks(&self, path: &str) -> Option<(&[Dimension], Option<([f64; 2], [f64; 2])>)> {
+        if let Some(p) = self.plan(path) {
+            return Some((&p.dimensions, p.crop));
+        }
+        self.section(path).map(|s| (&s.dimensions[..], s.crop))
+    }
+
+    /// The dimensions and crop of a view, to change.
+    pub(super) fn marks_mut(&mut self, path: &str) -> Option<(&mut Vec<Dimension>, &mut Option<([f64; 2], [f64; 2])>)> {
+        if let Some(p) = self.plans.iter_mut().find(|p| p.path == path) {
+            return Some((&mut p.dimensions, &mut p.crop));
+        }
+        self.sections.iter_mut().find(|s| s.path == path).map(|s| (&mut s.dimensions, &mut s.crop))
+    }
+
+    /// Adds a dimension between two points to a view's drawing; two points less than a
+    /// millimetre apart, or not finite, measure nothing.
+    pub fn add_dimension(&mut self, view: &str, from: [f64; 2], to: [f64; 2]) -> bool {
+        let dimension = Dimension { from, to, style: 0, anchors: [None, None], chain: None };
+        if !(from.iter().chain(&to).all(|v| v.is_finite()) && dimension.length() >= 0.001) {
+            return false;
+        }
+        let Some((dimensions, _)) = self.marks_mut(view) else { return false };
+        dimensions.push(dimension);
+        true
+    }
+
+    /// Adds an ordered chain, with one measured interval per pair of adjacent references.
+    pub fn add_dimension_chain(&mut self, view: &str, points: &[[f64; 2]]) -> bool {
+        let (Some(&from), Some(&to)) = (points.first(), points.last()) else { return false };
+        if points.len() < 2 || points.iter().flatten().any(|x| !x.is_finite()) { return false; }
+        let mut d = Dimension { from, to, style: 0, anchors: [None, None], chain: None };
+        if d.length() < 0.001 || points.windows(2).any(|p| d.station(p[1]) - d.station(p[0]) < 0.001) { return false; }
+        let refs = points.iter().map(|&q| (q, None)).collect::<Vec<_>>();
+        d.set_references(&refs, d.axis());
+        let Some((dims, _)) = self.marks_mut(view) else { return false };
+        dims.push(d);
+        true
+    }
+
+    pub fn insert_dimension_reference(&mut self, view: &str, index: usize, at: [f64; 2], anchor: Option<Anchor>) -> bool {
+        let Some(d) = self.dimension_mut(view, index) else { return false };
+        let pos = d.station(at);
+        if !pos.is_finite() || d.references().any(|(q, _)| (d.station(q) - pos).abs() < 0.001) { return false; }
+        let mut refs = d.references().collect::<Vec<_>>();
+        refs.push((at, anchor));
+        refs.sort_by(|a,b| d.station(a.0).total_cmp(&d.station(b.0)));
+        d.set_references(&refs, d.axis());
+        true
+    }
+
+    /// An independent overall dimension of the two outside references, one row further out.
+    pub fn add_dimension_chain_total(&mut self, view: &str, index: usize) -> bool {
+        let scale = self.view_scale(view).unwrap_or(SHEET_SCALE);
+        let Some((dims,_)) = self.marks_mut(view) else { return false };
+        let Some(d) = dims.get(index) else { return false };
+        if d.references().count() < 3 { return false; }
+        let axis = d.axis();
+        let line = d.measured_ends()[0];
+        let normal = [-axis[1],axis[0]];
+        let end = [(d.from[0]+d.to[0])/2., (d.from[1]+d.to[1])/2.];
+        let signed = (line[0]-end[0])*normal[0] + (line[1]-end[1])*normal[1] + d.paper_offset()*scale;
+        let offset = d.paper_offset() + if signed < 0. { -0.008 } else { 0.008 };
+        if dims.iter().any(|other| other.from == d.from && other.to == d.to && other.paper_offset() == offset) {
+            return false;
+        }
+        let total = Dimension { from: d.from, to: d.to, style: d.style, anchors: d.anchors,
+            chain: Some(DimensionChain { axis, baseline: d.chain.as_ref().and_then(|c| c.baseline), offset, inner: Vec::new() }) };
+        dims.push(total);
+        true
+    }
+
+    pub fn remove_dimension_reference(&mut self, view: &str, index: usize, reference: usize) -> bool {
+        let Some(d) = self.dimension_mut(view, index) else { return false };
+        let mut refs = d.references().collect::<Vec<_>>();
+        if refs.len() <= 2 || reference >= refs.len() { return false; }
+        refs.remove(reference);
+        d.set_references(&refs, d.axis());
+        true
+    }
+
+    /// The document's dimension styles, the standard one first.
+    pub fn dimension_styles(&self) -> &[DimensionStyle] {
+        &self.dimension_styles.0
+    }
+
+    /// The style a dimension names (the standard one when there is none such).
+    pub fn dimension_style(&self, index: usize) -> &DimensionStyle {
+        self.dimension_styles.0.get(index).unwrap_or(&self.dimension_styles.0[0])
+    }
+
+    /// Takes a style: in place of the one of its name, else as a new one. Gives its place.
+    pub fn set_dimension_style(&mut self, style: DimensionStyle) -> usize {
+        match self.dimension_styles.0.iter().position(|s| s.name == style.name) {
+            Some(k) => {
+                self.dimension_styles.0[k] = style;
+                k
+            }
+            None => {
+                self.dimension_styles.0.push(style);
+                self.dimension_styles.0.len() - 1
+            }
+        }
+    }
+
+    /// Changes a style where it is; false when there is none such.
+    pub fn edit_dimension_style(&mut self, index: usize, edit: impl FnOnce(&mut DimensionStyle)) -> bool {
+        let Some(style) = self.dimension_styles.0.get_mut(index) else { return false };
+        let name = style.name.clone();
+        edit(style);
+        style.name = name;
+        true
+    }
+
+    /// Gives a view's dimension another of the document's styles.
+    pub fn set_dimension_style_of(&mut self, view: &str, index: usize, style: usize) -> bool {
+        if style >= self.dimension_styles.0.len() {
+            return false;
+        }
+        let Some(d) = self.marks_mut(view).and_then(|(d, _)| d.get_mut(index)) else { return false };
+        d.style = style;
+        true
+    }
+
+    /// Puts a view's dimension on the other side of what it measures: its line stands to the
+    /// left of from → to, so the two swap.
+    pub fn flip_dimension(&mut self, view: &str, index: usize) -> bool {
+        let Some(d) = self.marks_mut(view).and_then(|(d, _)| d.get_mut(index)) else { return false };
+        std::mem::swap(&mut d.from, &mut d.to);
+        d.anchors.swap(0, 1);
+        if let Some(c) = &mut d.chain {
+            c.inner.reverse();
+            if let Some(b) = &mut c.baseline {
+                let n = [-c.axis[1], c.axis[0]];
+                let middle = [(d.from[0]+d.to[0])/2., (d.from[1]+d.to[1])/2.];
+                let distance = (b[0]-middle[0])*n[0] + (b[1]-middle[1])*n[1];
+                *b = [b[0]-2.*distance*n[0], b[1]-2.*distance*n[1]];
+            }
+            c.axis = c.axis.map(|x| -x);
+        }
+        true
+    }
+
+    /// Dimension `index` of a view, to change.
+    pub fn dimension_mut(&mut self, view: &str, index: usize) -> Option<&mut Dimension> {
+        self.marks_mut(view)?.0.get_mut(index)
+    }
+
+    /// Every dimension of the floor plans, to change: their points are the model's x and y.
+    pub fn plan_dimensions_mut(&mut self) -> impl Iterator<Item = &mut Dimension> {
+        self.plans.iter_mut().flat_map(|p| p.dimensions.iter_mut())
+    }
+
+    /// Removes a dimension of a view.
+    pub fn remove_dimension(&mut self, view: &str, index: usize) -> bool {
+        let Some((dimensions, _)) = self.marks_mut(view) else { return false };
+        if index >= dimensions.len() {
+            return false;
+        }
+        dimensions.remove(index);
+        true
+    }
+}

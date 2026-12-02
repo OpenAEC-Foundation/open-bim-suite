@@ -1,0 +1,664 @@
+use super::*;
+use std::path::PathBuf;
+
+fn model_with(levels: &[(&str, f32)]) -> Model {
+    let mut model = Model::new(PathBuf::from("house.rvt"), "Revit", Vec::new());
+    model.project.levels = levels.iter().map(|(n, z)| (n.to_string(), *z)).collect();
+    model
+}
+
+fn names(document: &Document) -> Vec<&str> {
+    document.levels().iter().map(|l| l.name.as_str()).collect()
+}
+
+#[test]
+fn office_dimension_typography_preserves_explicit_preferences() {
+    let read = |v: Value| DimensionStyle::from_ifcx(&v).unwrap();
+    let legacy = read(json!({"name":"3BM ronde stip","size":0.0025}));
+    assert_eq!(legacy.font_family.as_deref(), Some("Arial Narrow"));
+    assert_eq!(legacy.font_size_pt, Some(6.8));
+    assert_eq!(read(legacy.to_ifcx()), legacy);
+    let edited = read(json!({"name":"3BM ronde stip","font_family":"Segoe UI","font_size_pt":8.2}));
+    assert_eq!(edited.font_family.as_deref(), Some("Segoe UI"));
+    assert_eq!(edited.font_size_pt, Some(8.2));
+    assert_eq!(read(edited.to_ifcx()), edited);
+    assert_eq!(read(json!({"name":"3BM ronde stip","size":0.004})).paper_font_size(), 0.004);
+    let plain = read(json!({"name":"Other","size":0.004}));
+    assert_eq!(plain.label_family(), None);
+    assert!(plain.to_ifcx().get("font_size_pt").is_none());
+}
+
+#[test]
+fn recognises_the_levels_of_a_model_low_to_high_with_stable_paths() {
+    let model = model_with(&[("01 first floor", 3.1), ("00 ground floor", 0.0), ("-1 basement", -2.8)]);
+    let document = Document::from_model(&model);
+    assert_eq!(names(&document), ["-1 basement", "00 ground floor", "01 first floor"]);
+    let first = &document.levels()[2];
+    assert_eq!(first.elevation, 3.1, "an f32 elevation reads as written");
+    assert!(!first.added);
+    // a UUID, the same every time the model is read
+    assert_eq!(first.path.len(), 36);
+    assert_eq!(first.path.matches('-').count(), 4);
+    assert_eq!(&first.path[14..15], "8", "version 8");
+    assert_eq!(Document::from_model(&model).levels(), document.levels());
+    let paths: std::collections::HashSet<&str> = document.levels().iter().map(|l| l.path.as_str()).collect();
+    assert_eq!(paths.len(), 3);
+}
+
+#[test]
+fn adds_levels_in_their_place_by_elevation() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0), ("02", 6.0)]));
+    assert_eq!(document.add_level("  01  ", 3.0), Ok(1));
+    assert_eq!(names(&document), ["00", "01", "02"]);
+    let added = &document.levels()[1];
+    assert!(added.added);
+    assert_eq!(added.elevation, 3.0);
+    assert_ne!(added.path, document.levels()[0].path);
+    assert_eq!(document.add_level("roof", 9.5), Ok(3));
+    assert_eq!(document.added_levels().count(), 2);
+}
+
+#[test]
+fn refuses_an_empty_or_taken_name_and_a_bad_elevation() {
+    let mut document = Document::from_model(&model_with(&[("Ground Floor", 0.0)]));
+    assert_eq!(document.add_level("   ", 3.0), Err(LevelError::EmptyName));
+    assert_eq!(document.add_level("ground floor", 3.0), Err(LevelError::DuplicateName));
+    assert_eq!(document.add_level("Roof", f64::NAN), Err(LevelError::BadElevation));
+    assert_eq!(document.add_level("Roof", f64::INFINITY), Err(LevelError::BadElevation));
+    assert_eq!(document.levels().len(), 1);
+}
+
+#[test]
+fn removes_only_added_levels() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    document.add_level("01", 3.0).unwrap();
+    let model_level = document.levels()[0].path.clone();
+    let added = document.levels()[1].path.clone();
+    assert!(!document.remove_level(&model_level));
+    assert!(document.remove_level(&added));
+    assert!(!document.remove_level(&added));
+    assert_eq!(names(&document), ["00"]);
+}
+
+#[test]
+fn recognising_again_keeps_added_levels_unless_the_model_has_the_name() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    document.add_level("01", 3.0).unwrap();
+    document.add_level("Roof", 9.0).unwrap();
+    // a second model added: its levels join, the added ones stay
+    document.recognise(&model_with(&[("00", 0.0), ("02", 6.0), ("roof", 9.2)]));
+    assert_eq!(names(&document), ["00", "01", "02", "roof"]);
+    assert_eq!(document.added_levels().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["01"]);
+}
+
+#[test]
+fn suggests_the_next_free_name_three_metres_above_the_highest_level() {
+    assert_eq!(Document::default().next_level("Level"), ("Level 0".to_string(), 0.0));
+    let mut document = Document::from_model(&model_with(&[("Level 0", 0.0), ("Level 2", 3.0)]));
+    assert_eq!(document.next_level("Level"), ("Level 3".to_string(), 6.0));
+    document.add_level("Level 3", 7.5).unwrap();
+    assert_eq!(document.next_level("Niveau"), ("Niveau 3".to_string(), 10.5));
+}
+
+#[test]
+fn parses_elevations_as_typed() {
+    assert_eq!(parse_elevation("3"), Some(3.0));
+    assert_eq!(parse_elevation(" -2,75 "), Some(-2.75));
+    assert_eq!(parse_elevation("+6.000 m"), Some(6.0));
+    assert_eq!(parse_elevation("6m"), Some(6.0));
+    assert_eq!(parse_elevation(""), None);
+    assert_eq!(parse_elevation("three"), None);
+    assert_eq!(parse_elevation("inf"), None);
+}
+
+#[test]
+fn makes_floor_plans_of_levels_named_after_them() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0), ("01", 3.0)]));
+    let first = document.levels()[1].path.clone();
+    let plan = document.add_plan(&first).expect("a plan");
+    let again = document.add_plan(&first).expect("a second plan");
+    assert_ne!(plan, again);
+    let names: Vec<&str> = document.plans().iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["01", "01 (2)"]);
+    let view = document.plan(&plan).unwrap();
+    assert_eq!((view.level.as_str(), view.cut, view.depth), (first.as_str(), PLAN_CUT, PLAN_DEPTH));
+    // from just below the floor up to the cut
+    assert_eq!(document.plan_range(view), Some((3.0 - PLAN_DEPTH, 3.0 + PLAN_CUT)));
+    assert_eq!(document.add_plan("no such level"), None);
+    assert!(document.remove_plan(&again));
+    assert_eq!(document.plans().len(), 1);
+}
+
+/// A structural plan cuts as a floor plan and looks deeper; a ceiling plan looks up from its
+/// cut to the next level (or 1 m without one); IFCX keeps the kind.
+#[test]
+fn plans_of_each_kind_get_their_own_name_and_range_and_come_back_from_ifcx() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0), ("01", 3.0)]));
+    let (ground, first) = (document.levels()[0].path.clone(), document.levels()[1].path.clone());
+    let structural = document.add_plan_of(&ground, PlanKind::Structural, "structure").unwrap();
+    let ceiling = document.add_plan_of(&ground, PlanKind::Ceiling, "ceiling").unwrap();
+    let top = document.add_plan_of(&first, PlanKind::Ceiling, "ceiling").unwrap();
+    let floor = document.add_plan_of(&ground, PlanKind::Floor, "floor").unwrap();
+    let names: Vec<&str> = document.plans().iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["00 (structure)", "00 (ceiling)", "01 (ceiling)", "00"]);
+    let view = |path: &str| document.plan(path).unwrap().clone();
+    assert_eq!((view(&structural).cut, view(&structural).depth), (PLAN_CUT, STRUCTURAL_DEPTH));
+    assert_eq!(document.plan_range(&view(&structural)), Some((-STRUCTURAL_DEPTH, PLAN_CUT)));
+    // from its cut up to the next level, or 1 m beyond the cut at the top
+    let near = |range: Option<(f64, f64)>, want: (f64, f64)| range.is_some_and(|(lo, hi)| (lo - want.0).abs() < 1e-9 && (hi - want.1).abs() < 1e-9);
+    assert!(near(document.plan_range(&view(&ceiling)), (CEILING_CUT, 3.0)));
+    assert!(near(document.plan_range(&view(&top)), (3.0 + CEILING_CUT, 3.0 + CEILING_CUT + CEILING_DEPTH)));
+    assert_eq!(view(&floor).kind, PlanKind::Floor);
+    // a ceiling plan looks up: any cut, a depth above 0
+    assert!(document.set_cut(&ceiling, 2.5));
+    assert!(!document.set_view_depth(&ceiling, 0.0));
+    assert!(document.set_view_depth(&ceiling, 0.4));
+    let nodes: Vec<(String, Value)> =
+        document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+    let mut again = Document::from_model(&model_with(&[("00", 0.0), ("01", 3.0)]));
+    again.adopt_ifcx(&nodes);
+    assert_eq!(again.plans(), document.plans());
+    // an IFCX file from before the kinds: floor plans
+    let mut old = nodes.clone();
+    for (_, attributes) in &mut old {
+        if let Some(plan) = attributes.get_mut("o3v::view::plan").and_then(Value::as_object_mut) {
+            plan.remove("kind");
+        }
+    }
+    let mut before = Document::from_model(&model_with(&[("00", 0.0), ("01", 3.0)]));
+    before.adopt_ifcx(&old);
+    assert!(before.plans().iter().all(|p| p.kind == PlanKind::Floor));
+}
+
+/// Sections and elevations are kinds of their own, kept in IFCX; a node without a kind is a
+/// section.
+#[test]
+fn sections_and_elevations_keep_their_kind_in_ifcx() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    let section = document.add_section("Section A", [0.0, 2.0], [8.0, 2.0], 20.0).unwrap();
+    let north = document.add_section_of(SectionKind::Elevation, "North", [8.0, 7.0], [0.0, 7.0], 12.0).unwrap();
+    assert_eq!(document.section(&section).unwrap().kind, SectionKind::Section);
+    assert_eq!(document.section(&north).unwrap().kind, SectionKind::Elevation);
+    let nodes: Vec<(String, Value)> =
+        document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+    let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
+    again.adopt_ifcx(&nodes);
+    assert_eq!(again.sections(), document.sections());
+    let mut old = nodes;
+    for (_, attributes) in &mut old {
+        if let Some(view) = attributes.get_mut("o3v::view::section").and_then(Value::as_object_mut) {
+            view.remove("kind");
+        }
+    }
+    let mut before = Document::from_model(&model_with(&[("00", 0.0)]));
+    before.adopt_ifcx(&old);
+    assert!(before.sections().iter().all(|s| s.kind == SectionKind::Section));
+}
+
+#[test]
+fn a_3d_view_keeps_its_camera_box_layers_and_name_in_ifcx() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    let camera = Camera3d { eye: [20.0, -15.0, 12.0], target: [4.0, 3.0, 1.5], perspective: true, fov: 50.0 };
+    let section = ViewBox { min: [0.0, 0.0, -0.5], max: [8.0, 6.0, 3.0], turn: 0.25, pivot: [4.0, 3.0, 1.25] };
+    assert_eq!(document.next_view_3d_name("3D view"), "3D view 1");
+    let furniture_off = LayerSwitches::from([("IfcFurniture".to_string(), false)]);
+    let view = document.add_view_3d("3D view 1", camera, Some(section), furniture_off.clone(), Arc::default());
+    assert_eq!(document.next_view_3d_name("3D view"), "3D view 2");
+    // a name is the view's own among all views
+    let level = document.levels()[0].path.clone();
+    let plan = document.add_plan(&level).unwrap();
+    assert!(!document.set_view_name(&view, "00"), "the floor plan's name");
+    assert!(document.set_view_name(&view, "Entrance"));
+    assert_eq!(document.view_name(&view), Some("Entrance"));
+    let parallel = document.add_view_3d("entrance", Camera3d { perspective: false, ..camera }, None, LayerSwitches::new(), Arc::default());
+    assert_eq!(document.view_name(&parallel), Some("entrance (2)"));
+    // it looks again as it was left
+    let turned = Camera3d { eye: [-10.0, 8.0, 30.0], ..camera };
+    assert!(document.set_view_3d_camera(&view, turned, Some(section)));
+    assert!(!document.set_view_3d_camera(&view, turned, Some(section)), "nothing changed");
+    assert!(!document.set_view_3d_camera(&plan, turned, None), "a floor plan has no camera");
+    let nodes: Vec<(String, Value)> =
+        document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+    let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
+    again.adopt_ifcx(&nodes);
+    assert_eq!(again.views_3d(), document.views_3d());
+    assert_eq!(again.view_3d(&view).unwrap().camera, turned);
+    assert_eq!(again.view_layers(&view), Some(&furniture_off));
+    assert_eq!(again.view_3d(&parallel).unwrap().section, None);
+    // what a view shows of the loads and results goes with it
+    let shown = crate::structural::diagrams::Shown { deformed: true, plates: true, plate_value: 3, scale: 2.0, bands: 6, ..Default::default() };
+    assert!(document.set_view_3d_analysis(&parallel, Some(shown)) && !document.set_view_3d_analysis(&parallel, Some(shown)));
+    let nodes: Vec<(String, Value)> = document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+    let mut kept = Document::from_model(&model_with(&[("00", 0.0)]));
+    kept.adopt_ifcx(&nodes);
+    assert_eq!((kept.view_3d(&parallel).unwrap().analysis, kept.view_3d(&view).unwrap().analysis), (Some(shown), None));
+    // a node without its camera is no 3D view; one without a field of view gets one
+    let mut broken = nodes;
+    for (path, attributes) in &mut broken {
+        let Some(v) = attributes.get_mut("o3v::view::3d").and_then(|v| v.get_mut("camera")).and_then(Value::as_object_mut) else { continue };
+        if *path == view { v.remove("eye"); } else { v.remove("fov"); }
+    }
+    let mut other = Document::from_model(&model_with(&[("00", 0.0)]));
+    other.adopt_ifcx(&broken);
+    assert_eq!(other.views_3d().len(), 1);
+    assert_eq!(other.views_3d()[0].camera.fov, VIEW_3D_FOV);
+    assert!(document.remove_view_3d(&view) && document.view_3d(&view).is_none());
+}
+
+#[test]
+fn a_floor_plan_goes_with_its_level() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    document.add_level("Roof", 6.0).unwrap();
+    let ground = document.levels()[0].path.clone();
+    let roof = document.levels()[1].path.clone();
+    document.add_plan(&ground).unwrap();
+    document.add_plan(&roof).unwrap();
+    document.remove_level(&roof);
+    assert_eq!(document.plans().iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["00"]);
+    // the model read again keeps the plan of a level it still has, not of one it lost
+    document.recognise(&model_with(&[("00", 0.0), ("01", 3.0)]));
+    assert_eq!(document.plans().len(), 1);
+    document.recognise(&model_with(&[("01", 3.0)]));
+    assert!(document.plans().is_empty());
+}
+
+#[test]
+fn sheets_hold_floor_plans_that_move_on_the_paper() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0), ("01", 3.0)]));
+    let sheet = document.add_sheet("Floor plans");
+    let second = document.add_sheet("Details");
+    let numbers: Vec<&str> = document.sheets().iter().map(|s| s.number.as_str()).collect();
+    assert_eq!(numbers, ["A01", "A02"]);
+    assert_eq!(document.sheet(&sheet).unwrap().paper, A3_LANDSCAPE);
+    let ground = document.levels()[0].path.clone();
+    let plan = document.add_plan(&ground).unwrap();
+    assert_eq!(document.place_plan(&sheet, &plan), Some(0));
+    assert_eq!(document.place_plan(&sheet, "no plan"), None);
+    assert_eq!(document.place_plan("no sheet", &plan), None);
+    let placed = &document.sheet(&sheet).unwrap().views[0];
+    assert_eq!((placed.at, placed.scale), ([0.21, 0.1485], SHEET_SCALE));
+    // moved, and kept on the paper
+    assert!(document.move_placed(&sheet, 0, [0.1, 0.08]));
+    assert_eq!(document.sheet(&sheet).unwrap().views[0].at, [0.1, 0.08]);
+    assert!(document.move_placed(&sheet, 0, [-1.0, 9.0]));
+    assert_eq!(document.sheet(&sheet).unwrap().views[0].at, [0.0, 0.297]);
+    assert!(!document.move_placed(&sheet, 1, [0.1, 0.1]));
+    // a removed plan leaves its sheets
+    document.remove_plan(&plan);
+    assert!(document.sheet(&sheet).unwrap().views.is_empty());
+    assert!(document.remove_sheet(&second));
+    assert_eq!(document.add_sheet("Again").len(), 36);
+    assert_eq!(document.sheets()[1].number, "A02");
+}
+
+#[test]
+fn a_level_mark_says_its_height_follows_a_move_and_comes_back_from_the_file() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    let level = document.levels()[0].path.clone();
+    let plan = document.add_plan(&level).unwrap();
+    let section = document.add_section("Section A", [0.0, 0.0], [8.0, 0.0], 6.0).unwrap();
+    assert!(!document.add_level_mark(&plan, [1.0, 2.0]), "a floor plan has no heights");
+    assert!(document.add_level_mark(&section, [1.0, 2.7]));
+    let note = &document.view_notes(&section).unwrap()[0];
+    assert_eq!((note.text.as_str(), note.level), ("+2.700", true));
+    // moved: its text is the height it stands at; typed over: it is not
+    assert!(document.move_note(&section, 0, [1.0, -0.0001]));
+    assert_eq!(document.view_notes(&section).unwrap()[0].text, "+0.000");
+    assert!(!document.set_note_text(&section, 0, "Roof"));
+    assert!(document.move_note(&section, 0, [1.0, -1.25]));
+    let nodes: Vec<(String, Value)> =
+        document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+    let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
+    again.adopt_ifcx(&nodes);
+    let back = &again.view_notes(&section).unwrap()[0];
+    assert_eq!((back.text.as_str(), back.level, back.at), ("-1.250", true, [1.0, -1.25]));
+}
+
+#[test]
+fn scale_paper_and_cut_can_change() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    let level = document.levels()[0].path.clone();
+    let plan = document.add_plan(&level).unwrap();
+    let sheet = document.add_sheet("Plans");
+    document.place_plan(&sheet, &plan).unwrap();
+    assert!(document.set_scale(&sheet, 0, 50.0));
+    assert!(!document.set_scale(&sheet, 0, 0.0));
+    assert!(!document.set_scale(&sheet, 3, 50.0));
+    assert_eq!(document.sheet(&sheet).unwrap().views[0].scale, 50.0);
+    // a smaller paper keeps the view on it
+    assert!(document.set_paper(&sheet, PAPERS[0].1));
+    let s = document.sheet(&sheet).unwrap();
+    assert_eq!((s.paper, s.views[0].at), ([0.297, 0.210], [0.21, 0.1485]));
+    assert!(document.set_paper(&sheet, [0.1, 0.1]));
+    assert_eq!(document.sheet(&sheet).unwrap().views[0].at, [0.1, 0.1]);
+    assert!(!document.set_paper(&sheet, [0.0, 0.1]));
+    // the cut, not below the view depth
+    assert!(document.set_cut(&plan, 2.0));
+    assert_eq!(document.plan_range(document.plan(&plan).unwrap()), Some((-PLAN_DEPTH, 2.0)));
+    assert!(!document.set_cut(&plan, -0.5));
+    assert!(!document.set_cut(&plan, f64::NAN));
+}
+
+#[test]
+fn a_floor_plan_is_cropped_to_a_rectangle() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    let level = document.levels()[0].path.clone();
+    let plan = document.add_plan(&level).unwrap();
+    assert!(document.set_crop(&plan, Some(([0.0, 0.0], [4.0, 3.0]))));
+    assert_eq!(document.plan(&plan).unwrap().crop, Some(([0.0, 0.0], [4.0, 3.0])));
+    assert!(!document.set_crop(&plan, Some(([0.0, 0.0], [0.05, 3.0]))), "under 10 cm");
+    assert!(!document.set_crop(&plan, Some(([2.0, 0.0], [1.0, 3.0]))), "inside out");
+    assert!(document.set_crop(&plan, None));
+    assert_eq!(document.plan(&plan).unwrap().crop, None);
+}
+
+#[test]
+fn sections_look_left_of_their_line_and_take_dimensions() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    assert_eq!(document.next_section_name("Section"), "Section A");
+    let a = document.add_section("Section A", [0.0, 2.0], [8.0, 2.0], 20.0).unwrap();
+    assert_eq!(document.next_section_name("Section"), "Section B");
+    assert_eq!(document.add_section("Too short", [0.0, 0.0], [0.05, 0.0], 20.0), None);
+    let s = document.section(&a).unwrap();
+    assert_eq!(s.axes(), ([1.0, 0.0], [-0.0, 1.0]));
+    assert_eq!(document.view_name(&a), Some("Section A"));
+    assert!(document.add_dimension(&a, [0.0, 0.0], [0.0, 3.0]));
+    assert!(document.set_crop(&a, Some(([0.0, -0.5], [8.0, 4.0]))));
+    let (dimensions, crop) = document.view_marks(&a).unwrap();
+    assert_eq!((dimensions.len(), crop), (1, Some(([0.0, -0.5], [8.0, 4.0]))));
+    // on a sheet, then gone with its section
+    let sheet = document.add_sheet("Sections");
+    assert_eq!(document.place_plan(&sheet, &a), Some(0));
+    assert!(document.remove_section(&a));
+    assert!(document.sheet(&sheet).unwrap().views.is_empty());
+}
+
+#[test]
+fn authored_dimension_chains_keep_real_witness_origins_and_separate_outer_lines() {
+    let model = model_with(&[("00",0.)]);
+    let node = json!({"o3v::view::plan":{
+        "level":"00", "name":"Layout", "drawing":"pile-plan", "dimensions":[
+            [[0.,3.],[2.,3.]], [[2.,3.],[5.,3.]], [[0.,5.],[5.,5.]]],
+        "presentation":{"dimensionChains":[
+            {"axis":0,"offset":3.,"references":[[0.,1.],[2.,0.],[5.,1.]],"firstDimension":0,"segments":2},
+            {"axis":0,"offset":5.,"references":[[0.,1.],[5.,1.]],"firstDimension":2,"segments":1}]},
+        "lines":[[[2.,2.8],[2.,3.1]], [[0.,0.],[5.,0.]]]
+    }});
+    let mut doc = Document::from_model(&model);
+    doc.adopt_ifcx(&[("layout".into(),node)]);
+    let plan = doc.plan("layout").unwrap();
+    assert_eq!(plan.lines.len(),1);
+    assert_eq!(plan.dimensions.len(),2);
+    assert_eq!(plan.dimensions[1].measured_ends(),[[0.,5.],[5.,5.]]);
+    let spans = plan.dimensions[0].intervals().collect::<Vec<_>>();
+    assert_eq!(spans[1], ([[2.,0.],[5.,1.]], [[2.,3.],[5.,3.]]));
+    assert_eq!(plan.dimensions[0].paper_offset(),0.);
+    let nodes = doc.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_owned(), n["attributes"].clone())).collect::<Vec<_>>();
+    let mut again = Document::from_model(&model);
+    again.adopt_ifcx(&nodes);
+    assert_eq!(again.plan("layout").unwrap().dimensions, plan.dimensions);
+}
+
+#[test]
+fn station_rounding_keeps_published_intervals_consistent_with_their_references() {
+    let model = model_with(&[("00",0.)]);
+    let mut doc = Document::from_model(&model);
+    let plan = doc.add_plan(&doc.levels()[0].path.clone()).unwrap();
+    assert!(doc.add_dimension_chain(&plan, &[[-44.,1.2],[-42.7308,1.2],[-41.0385,1.2]]));
+    let d = &doc.plan(&plan).unwrap().dimensions[0];
+    let office = DimensionStyle::from_ifcx(&json!({"name":"3BM ronde stip"})).unwrap();
+    let values = |style: &DimensionStyle| d.intervals().map(|(_, [a,b])| style.figure(d.interval_value(a,b,style))).collect::<Vec<_>>();
+    assert_eq!(values(&office), ["1269","1693"]);
+    assert_eq!(values(&DimensionStyle::standard()), ["1269","1692"]);
+    assert!((d.length()-2.9615).abs()<1e-9);
+}
+
+#[test]
+fn an_explicit_negative_chain_stays_on_its_line_after_edits_and_its_total_is_further_out() {
+    let model = model_with(&[("00",0.)]);
+    let mut doc = Document::from_model(&model);
+    let plan = doc.add_plan(&doc.levels()[0].path.clone()).unwrap();
+    assert!(doc.add_dimension_chain(&plan,&[[0.,0.],[2.,0.],[4.,0.]]));
+    let c = doc.dimension_mut(&plan,0).unwrap().chain.as_mut().unwrap();
+    c.baseline = Some([0.,-2.]);
+    c.offset = 0.;
+    assert!(doc.add_dimension_chain_total(&plan,0));
+    assert_eq!(doc.plan(&plan).unwrap().dimensions[1].paper_offset(),-0.008);
+    assert!(doc.insert_dimension_reference(&plan,0,[5.,1.],None));
+    assert!(doc.remove_dimension_reference(&plan,0,0));
+    assert!(doc.remove_dimension_reference(&plan,0,0));
+    let d = doc.dimension_mut(&plan,0).unwrap();
+    d.order_references();
+    assert_eq!(d.measured_ends(), [[4.,-2.],[5.,-2.]]);
+    assert!(doc.flip_dimension(&plan,0));
+    assert_eq!(doc.plan(&plan).unwrap().dimensions[0].measured_ends(), [[5.,3.],[4.,3.]]);
+    let nodes = doc.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_owned(), n["attributes"].clone())).collect::<Vec<_>>();
+    let mut again = Document::from_model(&model);
+    again.adopt_ifcx(&nodes);
+    assert_eq!(again.plan(&plan).unwrap().dimensions, doc.plan(&plan).unwrap().dimensions);
+    assert!(again.flip_dimension(&plan,0));
+    assert_eq!(again.plan(&plan).unwrap().dimensions[0].measured_ends(), [[4.,-2.],[5.,-2.]]);
+}
+
+#[test]
+fn dimension_chain_edits_keep_order_anchors_and_independent_totals_on_reopen() {
+    let model = model_with(&[("00", 0.0)]);
+    let mut doc = Document::from_model(&model);
+    let plan = doc.add_plan(&doc.levels()[0].path.clone()).unwrap();
+    assert!(doc.add_dimension_chain(&plan, &[[0.,0.], [2.,0.], [6.,0.]]));
+    let anchor = Some(Anchor { element: 15, point: 0, offset: [0.,0.], lost: false });
+    assert!(doc.insert_dimension_reference(&plan, 0, [3.,1.], anchor));
+    assert!(!doc.insert_dimension_reference(&plan, 0, [3.,2.], None));
+    assert!(doc.remove_dimension_reference(&plan, 0, 1));
+    assert!(doc.add_dimension_chain_total(&plan, 0));
+    assert!(doc.flip_dimension(&plan, 0));
+    let ds = &doc.plan(&plan).unwrap().dimensions;
+    assert_eq!(ds[0].references().collect::<Vec<_>>(), [([6.,0.],None), ([3.,1.],anchor), ([0.,0.],None)]);
+    let nodes = doc.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_owned(), n["attributes"].clone())).collect::<Vec<_>>();
+    let mut again = Document::from_model(&model);
+    again.adopt_ifcx(&nodes);
+    assert_eq!(&again.plan(&plan).unwrap().dimensions, ds);
+    assert!(again.remove_dimension_reference(&plan, 0, 1));
+    assert!(!again.remove_dimension_reference(&plan, 0, 1));
+}
+
+#[test]
+fn floor_plans_keep_their_dimensions() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    let level = document.levels()[0].path.clone();
+    let plan = document.add_plan(&level).unwrap();
+    assert!(document.add_dimension(&plan, [0.0, 0.0], [3.6, 0.0]));
+    assert!(document.add_dimension(&plan, [0.0, 0.0], [3.0, 4.0]));
+    assert!(!document.add_dimension(&plan, [1.0, 1.0], [1.0, 1.0005]), "less than a millimetre");
+    assert!(!document.add_dimension(&plan, [0.0, f64::NAN], [1.0, 1.0]));
+    assert!(!document.add_dimension("no plan", [0.0, 0.0], [1.0, 0.0]));
+    let lengths: Vec<f64> = document.plan(&plan).unwrap().dimensions.iter().map(Dimension::length).collect();
+    assert_eq!(lengths, [3.6, 5.0]);
+    assert!(document.flip_dimension(&plan, 1));
+    assert_eq!(document.plan(&plan).unwrap().dimensions[1], Dimension { from: [3.0, 4.0], to: [0.0, 0.0], style: 0, anchors: [None, None], chain: None });
+    assert!(!document.flip_dimension(&plan, 9));
+    assert!(document.remove_dimension(&plan, 0));
+    assert!(!document.remove_dimension(&plan, 5));
+    assert_eq!(document.plan(&plan).unwrap().dimensions.len(), 1);
+}
+
+#[test]
+fn the_shapes_drawn_on_a_view_are_runs_of_its_lines_and_are_saved_in_ifcx() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    let level = document.levels()[0].path.clone();
+    let plan = document.add_plan(&level).unwrap();
+    let section = document.add_section("Section A", [0.0, 2.0], [8.0, 2.0], 20.0).unwrap();
+    let square = [[[0.0, 0.0], [1.0, 0.0]], [[1.0, 0.0], [1.0, 1.0]], [[1.0, 1.0], [0.0, 1.0]], [[0.0, 1.0], [0.0, 0.0]]];
+    assert_eq!(document.add_view_lines(&plan, &[[[5.0, 5.0], [6.0, 5.0]]]), 1);
+    assert_eq!(document.add_view_shape(&plan, ShapeKind::Rectangle, &square), 4);
+    // a shape of one line is that line, and a line without length is no line
+    assert_eq!(document.add_view_shape(&plan, ShapeKind::Polyline, &[[[7.0, 7.0], [8.0, 7.0]], [[8.0, 7.0], [8.0, 7.0]]]), 1);
+    assert_eq!(document.add_view_shape(&plan, ShapeKind::Arc, &square[..2]), 2);
+    assert_eq!(document.add_view_shape(&section, ShapeKind::Polyline, &square[..3]), 3);
+    assert_eq!(document.add_view_shape("no view", ShapeKind::Circle, &square), 0);
+    let runs = |d: &Document, view: &str| d.view_shapes(view).iter().map(|s| (s.kind, s.run())).collect::<Vec<_>>();
+    assert_eq!(runs(&document, &plan), [(ShapeKind::Rectangle, 1..5), (ShapeKind::Arc, 6..8)]);
+    assert_eq!(document.shape_of(&plan, 5), (5..6, None));
+    assert_eq!(document.shape_of(&plan, 7), (6..8, Some(ShapeKind::Arc)));
+    // saved with the drawings and taken over again; the lines are what a reader without
+    // shapes sees
+    let nodes: Vec<(String, Value)> =
+        document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+    let written = &nodes.iter().find(|(path, _)| *path == plan).unwrap().1["o3v::view::plan"];
+    assert_eq!(written["shapes"], json!([["rectangle", 1, 4], ["arc", 6, 2]]));
+    assert_eq!(written["lines"].as_array().unwrap().len(), 8);
+    let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
+    again.adopt_ifcx(&nodes);
+    assert_eq!(runs(&again, &plan), runs(&document, &plan));
+    assert_eq!(runs(&again, &section), [(ShapeKind::Polyline, 0..3)]);
+    assert_eq!(again.view_lines(&plan), document.view_lines(&plan));
+    // a view without shapes writes none, and runs that do not fit its lines are not read
+    let bare = document.add_plan(&level).unwrap();
+    let nodes = document.ifcx_drawing_nodes();
+    let node = nodes.iter().find(|n| n["path"] == bare.as_str()).unwrap();
+    assert!(node["attributes"]["o3v::view::plan"].get("shapes").is_none());
+    let mut odd: Vec<(String, Value)> = nodes.iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+    let at = odd.iter().position(|(path, _)| *path == plan).unwrap();
+    odd[at].1["o3v::view::plan"]["shapes"] = json!([["rectangle", 1, 4], ["circle", 3, 2], ["arc", 6, 9], ["blob", 5, 1]]);
+    let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
+    again.adopt_ifcx(&odd);
+    assert_eq!(runs(&again, &plan), [(ShapeKind::Rectangle, 1..5)], "one that overlaps, one past the end and one of no kind are left out");
+    // removing a line of a shape removes the shape; the ones after it count on
+    assert!(document.remove_view_line(&plan, 2));
+    assert_eq!(runs(&document, &plan), [(ShapeKind::Arc, 2..4)]);
+    assert!(document.remove_view_line(&plan, 0));
+    assert_eq!(runs(&document, &plan), [(ShapeKind::Arc, 1..3)]);
+    assert!(document.remove_view_line(&plan, 2));
+    assert!(document.view_shapes(&plan).is_empty() && document.view_lines(&plan).len() == 1);
+    assert!(!document.remove_view_line(&plan, 4));
+}
+
+#[test]
+fn used_sounding_is_projected_once_on_reopen_and_export() {
+    let model = model_with(&[("00", 0.0)]);
+    let mut doc = Document::from_model(&model);
+    let plan = doc.add_plan(&doc.levels()[0].path.clone()).unwrap();
+    // Delivered RD position of the public BRO fixture in bim-civil.
+    let id = "CPT000000000785";
+    doc.plans[0].presentation = json!({"rd_origin":[155000.,463000.], "crs":"EPSG:28992", "rd_unit":"metre",
+        "rd_rotation_degrees":90.0, "soundings":[{"id":id,"rd":[154652.,463125.],"crs":"EPSG:28992","source":"BRO"}]});
+    let nodes = |doc: &Document| doc.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_owned(), n["attributes"].clone())).collect::<Vec<_>>();
+    let mut reopened = Document::from_model(&model);
+    reopened.adopt_ifcx(&nodes(&doc));
+    for _ in 0..2 {
+        let symbol = reopened.view_symbols(&plan);
+        assert_eq!(symbol.len(), 34);
+        let [a,b] = symbol[32];
+        assert!(((a[0]+b[0])/2.0-125.).abs()<1e-8 && (a[1]-348.).abs()<1e-8);
+        assert_eq!(reopened.view_tags(&plan).iter().filter(|n| n.text==id).count(),1);
+        reopened.set_plan_tags(|_| (vec![],vec![]));
+    }
+    let drawing = crate::drawing2d::view_drawing(&reopened,&plan,&Default::default(),&Default::default()).unwrap();
+    assert!(drawing.texts.iter().any(|t| t.text == id));
+    assert!(drawing.lines.len() >= 34);
+    // Documents with a manually drawn and labelled cross keep one marker.
+    let arms = reopened.view_symbols(&plan)[32..].to_vec();
+    reopened.add_view_lines(&plan,&arms);
+    reopened.add_note(&plan,[126.,348.],id);
+    let mut legacy = Document::from_model(&model);
+    legacy.adopt_ifcx(&nodes(&reopened));
+    assert!(legacy.view_tags(&plan).is_empty() && legacy.view_symbols(&plan).is_empty());
+    assert_eq!(legacy.view_lines(&plan).len(),2);
+    assert_eq!(legacy.view_notes(&plan).unwrap()[0].text,id);
+}
+
+#[test]
+fn views_keep_their_notes_and_save_them_in_ifcx() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    let level = document.levels()[0].path.clone();
+    let plan = document.add_plan(&level).unwrap();
+    let section = document.add_section("Section A", [0.0, 2.0], [8.0, 2.0], 20.0).unwrap();
+    assert!(document.add_note(&plan, [1.0, 2.0], "Kitchen"));
+    assert!(document.add_note(&plan, [4.0, 2.0], "Hall"));
+    assert!(document.add_note(&section, [0.5, 3.0], "Roof +3.000"));
+    assert!(!document.add_note(&plan, [1.0, 1.0], "  "), "no text");
+    assert!(!document.add_note(&plan, [f64::NAN, 1.0], "x"));
+    assert!(!document.add_note("no view", [1.0, 1.0], "x"));
+    assert!(document.move_note(&plan, 1, [5.0, 2.5]));
+    assert!(document.set_note_text(&plan, 1, "Hall 2"));
+    assert!(!document.set_note_text(&plan, 1, ""), "a note keeps a text");
+    assert!(!document.move_note(&plan, 7, [0.0, 0.0]));
+    let notes = document.view_notes(&plan).unwrap();
+    assert_eq!(notes, [Note { at: [1.0, 2.0], text: "Kitchen".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false }, Note { at: [5.0, 2.5], text: "Hall 2".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false }]);
+    assert!(document.remove_note(&plan, 0));
+    assert!(!document.remove_note(&plan, 3));
+    // saved with the drawings and taken over again
+    let nodes: Vec<(String, Value)> =
+        document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+    let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
+    again.adopt_ifcx(&nodes);
+    assert_eq!(again.view_notes(&plan).unwrap(), [Note { at: [5.0, 2.5], text: "Hall 2".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false }]);
+    assert_eq!(again.view_notes(&section).unwrap(), [Note { at: [0.5, 3.0], text: "Roof +3.000".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false }]);
+}
+
+#[test]
+fn a_views_own_layers_are_saved_in_ifcx() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    let level = document.levels()[0].path.clone();
+    let plan = document.add_plan(&level).unwrap();
+    let section = document.add_section("Section A", [0.0, 2.0], [8.0, 2.0], 20.0).unwrap();
+    assert!(document.view_layers(&plan).unwrap().is_empty(), "a new view shows the layers as the model does");
+    let switches = LayerSwitches::from([("IfcSpace".to_string(), true), ("IfcFurniture".to_string(), false)]);
+    assert!(document.set_view_layers(&plan, switches.clone()));
+    assert!(!document.set_view_layers(&plan, switches.clone()), "nothing changed");
+    assert!(document.set_view_layers(&section, LayerSwitches::from([("IfcRoof".to_string(), false)])));
+    assert!(!document.set_view_layers("no view", switches.clone()));
+    let nodes: Vec<(String, Value)> =
+        document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+    let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
+    again.adopt_ifcx(&nodes);
+    assert_eq!(again.view_layers(&plan), Some(&switches));
+    assert_eq!(again.view_layers(&section), Some(&LayerSwitches::from([("IfcRoof".to_string(), false)])));
+}
+
+#[test]
+fn a_view_is_renamed_and_looks_as_far_as_is_typed() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0), ("01", 3.0)]));
+    let level = document.levels()[0].path.clone();
+    let plan = document.add_plan(&level).unwrap();
+    let section = document.add_section("Section A", [0.0, 2.0], [8.0, 2.0], 20.0).unwrap();
+    assert!(document.set_view_name(&plan, " Ground floor "));
+    assert_eq!(document.view_name(&plan), Some("Ground floor"));
+    assert!(!document.set_view_name(&plan, "Ground floor"), "nothing changes");
+    assert!(!document.set_view_name(&plan, "  "));
+    assert!(!document.set_view_name(&section, "ground FLOOR"), "another view's name");
+    assert!(document.set_view_name(&section, "Section 1"));
+    assert_eq!(document.view_name(&section), Some("Section 1"));
+    assert!(!document.set_view_name("no view", "X"));
+    // a floor plan looks down to its level at least, and its cut stays above that
+    assert!(document.set_view_depth(&plan, 0.0));
+    assert!(!document.set_view_depth(&plan, 0.0), "nothing changes");
+    assert!(!document.set_view_depth(&plan, -0.1));
+    assert!(!document.set_view_depth(&plan, f64::NAN));
+    assert!(!document.set_cut(&plan, -0.5));
+    assert!(document.set_view_depth(&plan, 1.0));
+    assert!(document.set_cut(&plan, -0.5));
+    assert!(!document.set_view_depth(&plan, 0.4), "the cut would be under it");
+    assert_eq!(document.plan(&plan).unwrap().depth, 1.0);
+    // a section looks beyond its line
+    assert!(!document.set_view_depth(&section, 0.0));
+    assert!(document.set_view_depth(&section, 5.0));
+    assert_eq!(document.section(&section).unwrap().depth, 5.0);
+    assert!(!document.set_view_depth("no view", 1.0));
+}
+
+#[test]
+fn levels_are_ifcx_storey_nodes() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    document.add_level("01", 3.25).unwrap();
+    let nodes = document.ifcx_nodes();
+    assert_eq!(nodes.len(), 2);
+    let node = &nodes[1];
+    assert_eq!(node["path"], document.levels()[1].path.as_str());
+    let attributes = &node["attributes"];
+    assert_eq!(attributes["bsi::ifc::class"]["code"], "IfcBuildingStorey");
+    assert_eq!(attributes["bsi::ifc::class"]["uri"], STOREY_URI);
+    assert_eq!(attributes["bsi::ifc::prop::Name"], "01");
+    assert_eq!(attributes["bsi::ifc::prop::Elevation"], 3.25);
+    assert_eq!(attributes["usd::xformop"]["transform"][3], json!([0.0, 0.0, 3.25, 1.0]));
+}

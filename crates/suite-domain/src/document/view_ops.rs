@@ -1,0 +1,427 @@
+use super::*;
+
+impl Document {
+    /// The floor plans, in the order they were made.
+    pub fn plans(&self) -> &[PlanView] {
+        &self.plans
+    }
+
+    /// The floor plan at `path`.
+    pub fn plan(&self, path: &str) -> Option<&PlanView> {
+        self.plans.iter().find(|p| p.path == path)
+    }
+
+    /// Makes a floor plan of the level at `path`, named after the level (with a number when the
+    /// level has one already), and gives its path.
+    pub fn add_plan(&mut self, level: &str) -> Option<String> {
+        self.add_plan_of(level, PlanKind::Floor, "")
+    }
+
+    /// Makes a plan of `kind` of the level at `path` with that kind's cut and depth, and gives its
+    /// path. A floor plan is named after the level, another kind `<level> (<word>)`; a number
+    /// follows when that name is taken.
+    pub fn add_plan_of(&mut self, level: &str, kind: PlanKind, word: &str) -> Option<String> {
+        let level_name = self.level(level)?.name.clone();
+        let base = if kind == PlanKind::Floor || word.trim().is_empty() { level_name } else { format!("{level_name} ({})", word.trim()) };
+        let (cut, depth) = self.plan_defaults(level, kind);
+        let mut name = base.clone();
+        let mut n = 1;
+        while self.plans.iter().any(|p| same_name(&p.name, &name)) {
+            n += 1;
+            name = format!("{base} ({n})");
+        }
+        self.added += 1;
+        let path = uuid(&format!("plan/{}/{level}", self.added));
+        self.plans.push(PlanView { orthophoto: None, path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, layers: LayerSwitches::new(), hidden: Arc::default() });
+        Some(path)
+    }
+
+    /// The cut and depth a new plan of `kind` of the level at `level` gets: a ceiling plan looks
+    /// up from its cut to the next level, else [`CEILING_DEPTH`].
+    pub(super) fn plan_defaults(&self, level: &str, kind: PlanKind) -> (f64, f64) {
+        match kind {
+            PlanKind::Floor => (PLAN_CUT, PLAN_DEPTH),
+            PlanKind::Structural => (PLAN_CUT, STRUCTURAL_DEPTH),
+            // cut as far under the level as a structural plan looks, up to the level
+            PlanKind::StructuralUp => (-STRUCTURAL_DEPTH, STRUCTURAL_DEPTH),
+            PlanKind::Ceiling => {
+                let z = self.level(level).map_or(0.0, |l| l.elevation);
+                let next = self.levels.iter().map(|l| l.elevation).filter(|&e| e > z + CEILING_CUT + 0.05).fold(f64::INFINITY, f64::min);
+                (CEILING_CUT, if next.is_finite() { micrometres(next - z - CEILING_CUT) } else { CEILING_DEPTH })
+            }
+        }
+    }
+
+    /// Removes the floor plan at `path`, and it from the sheets.
+    pub fn remove_plan(&mut self, path: &str) -> bool {
+        let before = self.plans.len();
+        self.plans.retain(|p| p.path != path);
+        self.drop_orphan_plans();
+        self.plans.len() < before
+    }
+
+    /// The sections and elevations, in the order they were made.
+    pub fn sections(&self) -> &[SectionView] {
+        &self.sections
+    }
+
+    /// The section or elevation at `path`.
+    pub fn section(&self, path: &str) -> Option<&SectionView> {
+        self.sections.iter().find(|s| s.path == path)
+    }
+
+    /// Makes a section along `from` → `to` (at least 10 cm long), looking `depth` beyond it, and
+    /// gives its path.
+    pub fn add_section(&mut self, name: &str, from: [f64; 2], to: [f64; 2], depth: f64) -> Option<String> {
+        self.add_section_of(SectionKind::Section, name, from, to, depth)
+    }
+
+    /// Makes a section or elevation along `from` → `to` (at least 10 cm long), looking `depth`
+    /// beyond it, and gives its path.
+    pub fn add_section_of(&mut self, kind: SectionKind, name: &str, from: [f64; 2], to: [f64; 2], depth: f64) -> Option<String> {
+        let finite = from.iter().chain(&to).chain([&depth]).all(|v| v.is_finite());
+        if !finite || (to[0] - from[0]).hypot(to[1] - from[1]) < 0.1 || depth <= 0.0 {
+            return None;
+        }
+        self.added += 1;
+        let path = uuid(&format!("section/{}/{name}", self.added));
+        self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), shapes: Vec::new(), fills: Vec::new(), crop: None, layers: LayerSwitches::new(), hidden: Arc::default() });
+        Some(path)
+    }
+
+    /// The next free section name: `<word> A`, `<word> B`, ..
+    pub fn next_section_name(&self, word: &str) -> String {
+        let taken = |name: &str| self.sections.iter().any(|s| same_name(&s.name, name));
+        (b'A'..=b'Z').map(|c| format!("{word} {}", c as char)).find(|n| !taken(n)).unwrap_or_else(|| format!("{word} {}", self.sections.len() + 1))
+    }
+
+    /// Removes a section or elevation, and it from the sheets.
+    pub fn remove_section(&mut self, path: &str) -> bool {
+        let before = self.sections.len();
+        self.sections.retain(|s| s.path != path);
+        self.drop_orphan_plans();
+        self.sections.len() < before
+    }
+
+    /// The 3D views, in the order they were made.
+    pub fn views_3d(&self) -> &[View3d] {
+        &self.views_3d
+    }
+
+    /// The 3D view at `path`.
+    pub fn view_3d(&self, path: &str) -> Option<&View3d> {
+        self.views_3d.iter().find(|v| v.path == path)
+    }
+
+    /// Makes a 3D view named `name` (with a number when the name is taken) that looks as `camera`
+    /// within `section`, showing `layers` otherwise than the model and hiding `hidden`, and gives
+    /// its path.
+    pub fn add_view_3d(&mut self, name: &str, camera: Camera3d, section: Option<ViewBox>, layers: LayerSwitches, hidden: Arc<UnitKeySet>) -> String {
+        let base = match name.trim() {
+            "" => "3D".to_string(),
+            name => name.to_string(),
+        };
+        let mut name = base.clone();
+        let mut n = 1;
+        while self.view_name_taken(&name, "") {
+            n += 1;
+            name = format!("{base} ({n})");
+        }
+        self.added += 1;
+        let path = uuid(&format!("view3d/{}/{name}", self.added));
+        self.views_3d.push(View3d { path: path.clone(), name, camera, section, layers, hidden, analysis: None });
+        path
+    }
+
+    /// The next free name of a 3D view: `<word> 1`, `<word> 2`, ..
+    pub fn next_view_3d_name(&self, word: &str) -> String {
+        (1..).map(|n| format!("{word} {n}")).find(|name| !self.view_name_taken(name, "")).unwrap_or_default()
+    }
+
+    /// Lets a 3D view look as `camera`, within `section`; false when there is no such view or
+    /// nothing changes.
+    pub fn set_view_3d_camera(&mut self, path: &str, camera: Camera3d, section: Option<ViewBox>) -> bool {
+        let Some(view) = self.views_3d.iter_mut().find(|v| v.path == path) else { return false };
+        if view.camera == camera && view.section == section {
+            return false;
+        }
+        (view.camera, view.section) = (camera, section);
+        true
+    }
+
+    /// Lets a 3D view show `analysis` of the loads and results (none: it has no say in them);
+    /// false when there is no such view or nothing changes.
+    pub fn set_view_3d_analysis(&mut self, path: &str, analysis: Option<crate::structural::diagrams::Shown>) -> bool {
+        let Some(view) = self.views_3d.iter_mut().find(|v| v.path == path) else { return false };
+        if view.analysis == analysis {
+            return false;
+        }
+        view.analysis = analysis;
+        true
+    }
+
+    /// Removes the 3D view at `path`.
+    pub fn remove_view_3d(&mut self, path: &str) -> bool {
+        let before = self.views_3d.len();
+        self.views_3d.retain(|v| v.path != path);
+        self.views_3d.len() < before
+    }
+
+    /// Whether a view other than the one at `path` has the name `name` (case does not count).
+    fn view_name_taken(&self, name: &str, path: &str) -> bool {
+        let plans = self.plans.iter().map(|p| (&p.path, &p.name));
+        let sections = self.sections.iter().map(|s| (&s.path, &s.name));
+        let views_3d = self.views_3d.iter().map(|v| (&v.path, &v.name));
+        plans.chain(sections).chain(views_3d).any(|(p, n)| p != path && same_name(n, name))
+    }
+
+    /// The name, own layers and hidden elements of a view (a plan, section, elevation or 3D
+    /// view).
+    fn own(&self, path: &str) -> Option<(&str, &LayerSwitches, &Arc<UnitKeySet>)> {
+        if let Some(p) = self.plan(path) {
+            return Some((&p.name, &p.layers, &p.hidden));
+        }
+        if let Some(s) = self.section(path) {
+            return Some((&s.name, &s.layers, &s.hidden));
+        }
+        self.view_3d(path).map(|v| (v.name.as_str(), &v.layers, &v.hidden))
+    }
+
+    /// [`Self::own`], to change.
+    fn own_mut(&mut self, path: &str) -> Option<(&mut String, &mut LayerSwitches, &mut Arc<UnitKeySet>)> {
+        if let Some(p) = self.plans.iter_mut().find(|p| p.path == path) {
+            return Some((&mut p.name, &mut p.layers, &mut p.hidden));
+        }
+        if let Some(s) = self.sections.iter_mut().find(|s| s.path == path) {
+            return Some((&mut s.name, &mut s.layers, &mut s.hidden));
+        }
+        self.views_3d.iter_mut().find(|v| v.path == path).map(|v| (&mut v.name, &mut v.layers, &mut v.hidden))
+    }
+
+    /// The name of a view (a plan, section, elevation or 3D view).
+    pub fn view_name(&self, path: &str) -> Option<&str> {
+        self.own(path).map(|(name, _, _)| name)
+    }
+
+    /// The scale a view's texts and dimensions are sized for (1 : this).
+    pub fn view_scale(&self, path: &str) -> Option<f64> {
+        self.plan(path).map(|p| p.scale).or_else(|| self.section(path).map(|s| s.scale))
+    }
+
+    /// Sets the scale a view's texts and dimensions are sized for (1 : `scale`).
+    pub fn set_view_scale(&mut self, path: &str, scale: f64) -> bool {
+        if !(scale.is_finite() && scale >= 1.0) {
+            return false;
+        }
+        if let Some(p) = self.plans.iter_mut().find(|p| p.path == path) {
+            p.scale = scale;
+            return true;
+        }
+        match self.sections.iter_mut().find(|s| s.path == path) {
+            Some(s) => {
+                s.scale = scale;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The kind of drawing a view was given: a key of the project's drawing standard.
+    pub fn view_drawing(&self, path: &str) -> Option<&str> {
+        self.plan(path).map(|p| &p.drawing).or_else(|| self.section(path).map(|s| &s.drawing))?.as_deref()
+    }
+
+    /// Updates the authored values of the selected legend or group.
+    pub fn set_pile_legend_field(&mut self, path: &str, field: &PileLegendField, value: String) -> bool {
+        let Some(plan) = self.plans.iter_mut().find(|p| p.path == path && p.drawing.as_deref() == Some("pile-schedule")) else { return false };
+        let legend = &mut plan.presentation["legend"];
+        match field {
+            PileLegendField::Report => legend["report"] = value.into(),
+            PileLegendField::Advice => legend["advice"] = value.into(),
+            PileLegendField::Execution => legend["execution"] = value.into(),
+            PileLegendField::Datum => legend["datum"] = value.into(),
+            PileLegendField::Cutoff(key) | PileLegendField::Foot(key) | PileLegendField::Uncut(key) => {
+                if !legend["rows"].as_array().into_iter().flatten().any(|r| r["key"].as_str() == Some(key.as_str())) { return false; }
+                let property = match field { PileLegendField::Foot(_) => "foot", PileLegendField::Uncut(_) => "uncut", _ => "cutoffs" };
+                legend[property][key.as_str()] = value.into();
+            }
+        }
+        true
+    }
+
+    /// Sets the drawing standard used by the view.
+    pub fn set_view_drawing(&mut self, path: &str, kind: Option<String>) -> bool {
+        if let Some(p) = self.plans.iter_mut().find(|p| p.path == path) {
+            p.drawing = kind;
+            return true;
+        }
+        match self.sections.iter_mut().find(|s| s.path == path) {
+            Some(s) => {
+                s.drawing = kind;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// A view's own layers (a plan's, a section's, an elevation's or a 3D view's).
+    pub fn view_layers(&self, path: &str) -> Option<&LayerSwitches> {
+        self.own(path).map(|(_, layers, _)| layers)
+    }
+
+    /// Gives a view its own layers; false when there is no such view or nothing changes.
+    pub fn set_view_layers(&mut self, path: &str, layers: LayerSwitches) -> bool {
+        let Some((_, own, _)) = self.own_mut(path) else { return false };
+        if *own == layers {
+            return false;
+        }
+        *own = layers;
+        true
+    }
+
+    /// The elements a view hides (a plan's, a section's, an elevation's or a 3D view's).
+    pub fn view_hidden(&self, path: &str) -> Option<&Arc<UnitKeySet>> {
+        self.own(path).map(|(_, _, hidden)| hidden)
+    }
+
+    /// Gives a view the elements it hides; false when there is no such view or nothing changes.
+    pub fn set_view_hidden(&mut self, path: &str, hidden: Arc<UnitKeySet>) -> bool {
+        let Some((_, _, own)) = self.own_mut(path) else { return false };
+        if *own == hidden {
+            return false;
+        }
+        *own = hidden;
+        true
+    }
+
+    /// Preserve old view switches when registered columns acquire their own pile layer.
+    pub fn inherit_pile_visibility(&mut self) {
+        for layers in self.plans.iter_mut().map(|p| &mut p.layers).chain(self.sections.iter_mut().map(|s| &mut s.layers)) {
+            if let Some(shown) = layers.get("IfcColumn").copied() {
+                layers.entry("IfcPile".into()).or_insert(shown);
+            }
+        }
+    }
+
+    /// Gives every floor plan what it says and draws by itself: `of` makes them for a plan.
+    pub fn set_plan_tags(&mut self, of: impl Fn(&mut PlanView) -> (Vec<Note>, Vec<[[f64; 2]; 2]>)) {
+        for p in &mut self.plans {
+            p.pile_tags.clear();
+            p.symbol_fills.clear();
+            p.corner_labels = false;
+            p.office_symbol_lines = 0;
+            (p.tags, p.symbols) = of(p);
+            p.append_sounding_marks();
+        }
+    }
+
+    /// The regions of a view filled in one colour that are no model, drawn under its lines.
+    pub fn view_fills(&self, path: &str) -> impl Iterator<Item = &Fill> {
+        let plan = self.plan(path);
+        let authored = plan.map(|p| p.fills.as_slice()).or_else(|| self.section(path).map(|s| s.fills.as_slice())).unwrap_or_default();
+        authored.iter().chain(plan.into_iter().flat_map(|p| &p.symbol_fills))
+    }
+
+    pub fn view_presentation(&self, path: &str) -> &Value {
+        self.plan(path).map(|p| &p.presentation).or_else(|| self.section(path).map(|s| &s.presentation)).unwrap_or(&Value::Null)
+    }
+
+    pub fn view_is_schedule(&self, path: &str) -> bool {
+        self.view_drawing(path) == Some("pile-schedule") || self.view_presentation(path)["legend"].is_object()
+    }
+
+    /// Consecutive detail lines with a common colour and width in millimetres.
+    pub fn detail_pens(&self, path: &str) -> Vec<(std::ops::Range<usize>, [u8; 3], f64)> {
+        let count = self.view_lines(path).len();
+        let mut starts: Vec<_> = self.view_presentation(path)["pens"].as_array().into_iter().flatten().filter_map(|p| {
+            let at = usize::try_from(p.get(0)?.as_u64()?).ok()?;
+            let rgb: [u8; 3] = serde_json::from_value(p.get(1)?.clone()).ok()?;
+            let width = p.get(2)?.as_f64()?;
+            (at < count && width.is_finite() && width > 0.0).then_some((at, rgb, width))
+        }).collect();
+        starts.sort_by_key(|p| p.0);
+        let mut pens: Vec<_> = starts.iter().enumerate().map(|(i, &(at, rgb, width))| (at..starts.get(i+1).map_or(count, |p| p.0), rgb, width)).collect();
+        if let Some(plan) = self.plan(path).filter(|p| p.office_symbol_lines > 0) {
+            pens.push((count..count + plan.office_symbol_lines, [0,0,0], 0.18));
+        }
+        pens
+    }
+
+    /// Sets how far a plan cuts above its level (metres; a plan that looks down: above its view
+    /// depth).
+    pub fn set_cut(&mut self, plan: &str, cut: f64) -> bool {
+        let Some(plan) = self.plans.iter_mut().find(|p| p.path == plan) else { return false };
+        if !(cut.is_finite() && (plan.kind.looks_up() || cut > -plan.depth)) {
+            return false;
+        }
+        plan.cut = cut;
+        true
+    }
+
+    /// Renames a view (a plan, section, elevation or 3D view): not empty, and not another view's
+    /// name; false when it is not renamed.
+    pub fn set_view_name(&mut self, path: &str, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() || self.view_name_taken(name, path) {
+            return false;
+        }
+        let Some((own, _, _)) = self.own_mut(path) else { return false };
+        if own == name {
+            return false;
+        }
+        *own = name.to_string();
+        true
+    }
+
+    /// Sets how far a view looks: a floor plan below its level (at least 0, and its cut stays
+    /// above that), a ceiling plan up from its cut, a section or elevation beyond its line (both
+    /// more than 0); false when it does not change.
+    pub fn set_view_depth(&mut self, path: &str, depth: f64) -> bool {
+        if !depth.is_finite() {
+            return false;
+        }
+        let own = if let Some(p) = self.plans.iter_mut().find(|p| p.path == path) {
+            if if p.kind.looks_up() { depth <= 0.0 } else { depth < 0.0 || p.cut <= -depth } {
+                return false;
+            }
+            &mut p.depth
+        } else if let Some(s) = self.sections.iter_mut().find(|s| s.path == path) {
+            if depth <= 0.0 {
+                return false;
+            }
+            &mut s.depth
+        } else {
+            return false;
+        };
+        if *own == depth {
+            return false;
+        }
+        *own = depth;
+        true
+    }
+
+    /// Crops a floor plan to a rectangle in plan (lower left, upper right; at least 10 cm each
+    /// way), or shows all of it again (`None`).
+    pub fn set_crop(&mut self, plan: &str, crop: Option<([f64; 2], [f64; 2])>) -> bool {
+        if let Some((lo, hi)) = crop {
+            if !(lo.iter().chain(&hi).all(|v| v.is_finite()) && hi[0] - lo[0] >= 0.1 && hi[1] - lo[1] >= 0.1) {
+                return false;
+            }
+        }
+        let Some((_, own)) = self.marks_mut(plan) else { return false };
+        *own = crop;
+        true
+    }
+
+    /// The height of a plan's cut (metres, the model's frame).
+    pub fn cut_height(&self, plan: &PlanView) -> Option<f64> {
+        Some(self.level(&plan.level)?.elevation + plan.cut)
+    }
+
+    /// The heights a plan shows, from low to high (metres, the model's frame): from its view
+    /// depth up to its cut, or, a ceiling plan, from its cut up to its view depth.
+    pub fn plan_range(&self, plan: &PlanView) -> Option<(f64, f64)> {
+        let z = self.level(&plan.level)?.elevation;
+        Some(if plan.kind.looks_up() { (z + plan.cut, z + plan.cut + plan.depth) } else { (z - plan.depth, z + plan.cut) })
+    }
+}

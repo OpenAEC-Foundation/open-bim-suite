@@ -1,0 +1,318 @@
+use super::*;
+
+/// The layers a view shows otherwise than the model has them, by layer name: on (`true`) or off.
+/// Empty: the view shows the layers as the model does.
+pub type LayerSwitches = std::collections::BTreeMap<String, bool>;
+
+/// How far a floor plan cuts above its level (metres), as is usual for floor plans.
+pub const PLAN_CUT: f64 = 1.2;
+/// How far a floor plan looks below its level (metres), so the floor it stands on shows.
+pub const PLAN_DEPTH: f64 = 0.3;
+
+/// How far a structural plan looks below its level (metres), so the beams under its floor show.
+pub const STRUCTURAL_DEPTH: f64 = 1.0;
+/// How far a ceiling plan cuts above its level (metres), under the ceilings.
+pub const CEILING_CUT: f64 = 2.3;
+/// How far a ceiling plan looks up from its cut (metres) when no level lies above its own.
+pub const CEILING_DEPTH: f64 = 1.0;
+
+/// The field of view a 3D view gets when its file names none (degrees, vertical).
+pub const VIEW_3D_FOV: f64 = 45.0;
+
+/// The kinds of plan a level has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlanKind {
+    /// Seen from above, cut [`PLAN_CUT`] above its level, looking [`PLAN_DEPTH`] below it.
+    #[default]
+    Floor,
+    /// The building's structure seen from above: cut as a floor plan, looking
+    /// [`STRUCTURAL_DEPTH`] below its level; elements that carry nothing are left out.
+    Structural,
+    /// A reflected ceiling plan: cut [`CEILING_CUT`] above its level, looking up to the next
+    /// level (else [`CEILING_DEPTH`] beyond its cut), drawn as the floor plan is oriented.
+    Ceiling,
+    /// The structure seen from under it but drawn as from above (a pile plan): cut under the
+    /// foundation, looking up to its view depth; elements that carry nothing are left out.
+    StructuralUp,
+}
+
+impl PlanKind {
+    pub const ALL: [PlanKind; 4] = [PlanKind::Floor, PlanKind::Structural, PlanKind::Ceiling, PlanKind::StructuralUp];
+
+    /// Its name in IFCX (`kind` of an `o3v::view::plan` node).
+    pub fn key(self) -> &'static str {
+        match self {
+            PlanKind::Floor => "floor",
+            PlanKind::Structural => "structural",
+            PlanKind::Ceiling => "ceiling",
+            PlanKind::StructuralUp => "structural-up",
+        }
+    }
+
+    /// The kind named `key` in IFCX; a floor plan for anything else.
+    pub fn from_key(key: &str) -> Self {
+        Self::ALL.into_iter().find(|k| k.key() == key).unwrap_or_default()
+    }
+
+    /// Whether it looks up from its cut, not down.
+    pub fn looks_up(self) -> bool {
+        matches!(self, PlanKind::Ceiling | PlanKind::StructuralUp)
+    }
+
+    /// Whether its tab shows the model from below (a ceiling plan). A structural plan that looks
+    /// up stays a view from above, as it is drawn.
+    pub fn seen_from_below(self) -> bool {
+        self == PlanKind::Ceiling
+    }
+
+    /// Whether it shows the structure only.
+    pub fn structural(self) -> bool {
+        matches!(self, PlanKind::Structural | PlanKind::StructuralUp)
+    }
+}
+
+/// What the lines of a shape drawn on a view are together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShapeKind {
+    /// Lines on from each other, open or closed.
+    Polyline,
+    Rectangle,
+    Circle,
+    Arc,
+    Ellipse,
+}
+
+impl ShapeKind {
+    pub const ALL: [ShapeKind; 5] = [ShapeKind::Polyline, ShapeKind::Rectangle, ShapeKind::Circle, ShapeKind::Arc, ShapeKind::Ellipse];
+
+    /// Its name in IFCX (`shapes` of a view).
+    pub fn key(self) -> &'static str {
+        match self {
+            ShapeKind::Polyline => "polyline",
+            ShapeKind::Rectangle => "rectangle",
+            ShapeKind::Circle => "circle",
+            ShapeKind::Arc => "arc",
+            ShapeKind::Ellipse => "ellipse",
+        }
+    }
+
+    /// The kind named `key` in IFCX.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.key() == key)
+    }
+}
+
+/// A shape drawn on a view: a run of the view's lines that is one thing, picked and removed
+/// together. A line alone needs none. The lines stay what is drawn, exported and read by a
+/// program that knows no shapes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shape {
+    pub kind: ShapeKind,
+    /// Its first line among the view's lines, and how many it has.
+    pub first: usize,
+    pub count: usize,
+}
+
+impl Shape {
+    /// The places of its lines among the view's.
+    pub fn run(&self) -> std::ops::Range<usize> {
+        self.first..self.first + self.count
+    }
+}
+
+/// A plan of a level: the model seen from above (or from below, a ceiling plan), cut at
+/// [`PlanView::cut`] above its level.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanView {
+    pub orthophoto: Option<crate::raster::OrthoPhoto>,
+    /// The IfcX path, a UUID.
+    pub path: String,
+    pub name: String,
+    /// The path of its level.
+    pub level: String,
+    pub kind: PlanKind,
+    /// The cut above the level (metres).
+    pub cut: f64,
+    /// How far it looks below the level (metres); a ceiling plan: how far it looks up from its
+    /// cut.
+    pub depth: f64,
+    /// The scale its texts and dimensions are sized for (1 : this), as in its own tab.
+    pub scale: f64,
+    /// The kind of drawing it is, by the key the project's drawing standard has it under: it is
+    /// drawn by that kind's rules. `None`: the kind usual for what it is.
+    pub drawing: Option<String>,
+    /// Authored line pens, grid visibility and view placement.
+    pub presentation: Value,
+    /// Its dimensions, shown wherever it is placed.
+    pub dimensions: Vec<Dimension>,
+    /// Its texts, shown wherever it is placed.
+    pub notes: Vec<Note>,
+    /// The lines drawn on it that are no model: the shapes and leaders of its tags (x, y, metres).
+    pub lines: Vec<[[f64; 2]; 2]>,
+    /// Which runs of those lines are one shape each (a rectangle, a circle).
+    pub shapes: Vec<Shape>,
+    /// What the modelled project says on it by itself, made again after every change of the
+    /// model and not kept in the file: the names and areas of its spaces.
+    pub tags: Vec<Note>,
+    /// Generate plan symbols from the actual piles. Existing authored plans opt in explicitly.
+    pub pile_symbols: bool,
+    pub pile_tag_marks: bool,
+    /// Per-element tag offset in model metres, relative to the pile head.
+    pub pile_offsets: std::collections::BTreeMap<u64, [f64; 2]>,
+    /// Regenerated tag index, element identity, and head used by drag editing.
+    pub pile_tags: Vec<(usize, u64, [f64; 2])>,
+    pub corner_labels: bool,
+    pub office_symbol_lines: usize,
+    pub symbol_fills: Vec<Fill>,
+    /// And the lines it draws by itself: the swings of its doors.
+    pub symbols: Vec<[[f64; 2]; 2]>,
+    /// The regions drawn on it in one colour that are no model, under its lines.
+    pub fills: Vec<Fill>,
+    /// What it shows of the model in plan: lower left and upper right (x, y, metres); `None`:
+    /// all of it.
+    pub crop: Option<([f64; 2], [f64; 2])>,
+    /// Its own layers: those it shows otherwise than the model.
+    pub layers: LayerSwitches,
+    /// The elements hidden in it with Hide or Isolate.
+    pub hidden: Arc<UnitKeySet>,
+}
+
+impl SectionView {
+    /// What its mark on a floor plan says: a section its letter (the last word of "Section A"),
+    /// an elevation the side it looks at (the first word of "North elevation").
+    pub fn mark(&self) -> String {
+        if let Some(mark) = self.presentation["mark"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            return mark.to_owned();
+        }
+        let word = match self.kind {
+            SectionKind::Section => self.name.rsplit(' ').next(),
+            SectionKind::Elevation => self.name.split(' ').next(),
+        };
+        word.unwrap_or(&self.name).to_string()
+    }
+}
+
+/// Authored information on a pile legend; shaft, length and end levels follow its members.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PileLegendField {
+    Report,
+    Advice,
+    Execution,
+    Datum,
+    Foot(String),
+    Uncut(String),
+    Cutoff(String),
+}
+
+/// The kinds of view along a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SectionKind {
+    /// Cut along its line, inside the model.
+    #[default]
+    Section,
+    /// Outside the model, looking at a side of it: it cuts nothing.
+    Elevation,
+}
+
+impl SectionKind {
+    /// Its name in IFCX (`kind` of an `o3v::view::section` node).
+    pub fn key(self) -> &'static str {
+        match self {
+            SectionKind::Section => "section",
+            SectionKind::Elevation => "elevation",
+        }
+    }
+
+    /// The kind named `key` in IFCX; a section for anything else.
+    pub fn from_key(key: &str) -> Self {
+        if key == "elevation" { SectionKind::Elevation } else { SectionKind::Section }
+    }
+}
+
+/// A section or an elevation: the model seen level, looking to the left of the line `from` →
+/// `to` (plan, metres), cut along that line and seen as far as `depth` beyond it. An elevation
+/// stands outside the model, so it cuts nothing. Its drawing has `u` along the line (from
+/// `from`) and `v` up (the model's height).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SectionView {
+    /// The IfcX path, a UUID.
+    pub path: String,
+    pub name: String,
+    pub kind: SectionKind,
+    pub from: [f64; 2],
+    pub to: [f64; 2],
+    /// How far it looks beyond its line (metres).
+    pub depth: f64,
+    /// The scale its texts and dimensions are sized for (1 : this), as in its own tab.
+    pub scale: f64,
+    /// The kind of drawing it is, by the key the project's drawing standard has it under: it is
+    /// drawn by that kind's rules. `None`: the kind usual for what it is.
+    pub drawing: Option<String>,
+    /// Authored line pens, grid visibility and view placement.
+    pub presentation: Value,
+    /// Its dimensions, in its drawing's (u, v).
+    pub dimensions: Vec<Dimension>,
+    /// Its texts, in its drawing's (u, v).
+    pub notes: Vec<Note>,
+    /// The lines drawn on it that are no model: the shapes and leaders of its tags (u, v).
+    pub lines: Vec<[[f64; 2]; 2]>,
+    /// Which runs of those lines are one shape each (a rectangle, a circle).
+    pub shapes: Vec<Shape>,
+    /// The regions drawn on it in one colour that are no model, under its lines.
+    pub fills: Vec<Fill>,
+    /// What it shows, in its drawing's (u, v); `None`: all of it.
+    pub crop: Option<([f64; 2], [f64; 2])>,
+    /// Its own layers: those it shows otherwise than the model.
+    pub layers: LayerSwitches,
+    /// The elements hidden in it with Hide or Isolate.
+    pub hidden: Arc<UnitKeySet>,
+}
+
+impl SectionView {
+    /// Along the line (unit, plan) and the way it looks (unit, plan: to the left of the line).
+    pub fn axes(&self) -> ([f64; 2], [f64; 2]) {
+        let (dx, dy) = (self.to[0] - self.from[0], self.to[1] - self.from[1]);
+        let run = dx.hypot(dy).max(1e-9);
+        let along = [dx / run, dy / run];
+        (along, [-along[1], along[0]])
+    }
+}
+
+/// Where a 3D view looks from and to (world, Z up, metres), and how.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera3d {
+    pub eye: [f64; 3],
+    pub target: [f64; 3],
+    /// In perspective, else parallel (orthographic).
+    pub perspective: bool,
+    /// The vertical field of view (degrees).
+    pub fov: f64,
+}
+
+/// A 3D view's section box: its limits in its own frame, which is the world turned by −`turn`
+/// (radians, counter-clockwise seen from above) about the vertical through `pivot` (metres).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewBox {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+    pub turn: f64,
+    pub pivot: [f64; 3],
+}
+
+/// A 3D view: the model as its camera sees it, within its section box, with its own layers and
+/// hidden elements.
+#[derive(Debug, Clone, PartialEq)]
+pub struct View3d {
+    /// The IfcX path, a UUID.
+    pub path: String,
+    pub name: String,
+    pub camera: Camera3d,
+    /// Its section box, when it has one on.
+    pub section: Option<ViewBox>,
+    /// Its own layers: those it shows otherwise than the model.
+    pub layers: LayerSwitches,
+    /// The elements hidden in it with Hide or Isolate.
+    pub hidden: Arc<UnitKeySet>,
+    /// What it shows of the loads and results of a structural analysis model.
+    pub analysis: Option<crate::structural::diagrams::Shown>,
+}
