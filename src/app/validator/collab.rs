@@ -8,15 +8,22 @@
 //! origin on the way in and out.
 
 mod commands;
+pub use commands::CommandsExt;
 mod events;
 mod report_jobs;
+pub use report_jobs::ReportJobsExt;
 mod run;
+pub use run::RunExt;
 mod state;
 mod update;
+pub use update::ValidatorUpdateExt;
 mod view;
+pub use view::ValidatorViewExt;
 mod viewpoints;
+pub use viewpoints::ViewpointsExt;
 
 pub mod packages;
+pub use packages::{PackagesExt, PackagesExt2, PackagesExt3};
 
 #[cfg(test)]
 pub(crate) mod tests;

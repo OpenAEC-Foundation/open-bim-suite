@@ -21,6 +21,7 @@
 //! pane says how many there are. A system keeps the way it was laid out: one that stands does
 //! not follow its type when the type is made to lie.
 
+use crate::app::ext::*;
 use crate::app::libraries::{Category, Editor, Shelf};
 use crate::app::type_follow::{use_note, TypeRef};
 use crate::app::{App, Message, FONT, FONT_BOLD};
@@ -441,8 +442,9 @@ fn part_fields<'a>(p: Palette, l: Language, t: &SystemType, part: Part, view: &S
     fields
 }
 
-impl App {
-    pub(in crate::app) fn system_update(&mut self, message: SystemMessage) -> Task<Message> {
+#[easy_ext::ext(SystemsExt)]
+pub impl App {
+    fn system_update(&mut self, message: SystemMessage) -> Task<Message> {
         self.follow_refused.clear();
         match self.system_apply(message) {
             Some(Ok(())) => {
@@ -585,7 +587,7 @@ impl App {
     }
 
     /// The right pane of the Project page while a system type is picked: its editor.
-    pub fn system_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn system_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
         use crate::app::library::explorer_tab::{system_cut, system_face, system_group_label};
         let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.system_view;

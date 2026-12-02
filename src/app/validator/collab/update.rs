@@ -1,7 +1,9 @@
+use crate::app::ext::*;
 use super::*;
 
-impl App {
-    pub(in crate::app) fn collab_update(&mut self, event: Event) -> Task<Message> {
+#[easy_ext::ext(ValidatorUpdateExt)]
+pub impl App {
+    fn collab_update(&mut self, event: Event) -> Task<Message> {
         if let Event::Package(action) = event {
             return self.package_action(action);
         }
@@ -37,7 +39,7 @@ impl App {
         task
     }
 
-    pub(super) fn collab_handle(&mut self, event: Event) -> Task<Message> {
+    fn collab_handle(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
         if self.collab.rule_sets.is_empty() {
             self.collab.rule_sets = RuleSet::built_in(l == Language::Dutch);

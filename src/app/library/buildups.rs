@@ -10,6 +10,7 @@
 //! The walls and slabs of the model that are made of a build-up follow a change of it (see
 //! `type_follow`): the pane says how many there are.
 
+use crate::app::ext::*;
 use crate::app::libraries::{Category, Editor, Shelf};
 use crate::app::type_follow::{use_note, TypeRef};
 use crate::app::{App, Message, FONT_BOLD};
@@ -158,8 +159,9 @@ impl std::fmt::Display for Choice {
     }
 }
 
-impl App {
-    pub(in crate::app) fn buildup_update(&mut self, message: BuildUpMessage) -> Task<Message> {
+#[easy_ext::ext(BuildupsExt)]
+pub impl App {
+    fn buildup_update(&mut self, message: BuildUpMessage) -> Task<Message> {
         self.follow_refused.clear();
         let task = self.buildup_apply(message);
         if self.buildup_view.picked.is_some() {
@@ -272,7 +274,7 @@ impl App {
     }
 
     /// The right pane of the Project page: the editor of the picked build-up.
-    pub fn buildup_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn buildup_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.buildup_view;
         let library = &self.library;

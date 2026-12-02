@@ -19,6 +19,7 @@
 //!
 //! Not yet: placing an object of a type in the Modeller.
 
+use crate::app::ext::*;
 use crate::app::libraries::{Category, Shelf};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
@@ -252,8 +253,9 @@ pub fn at_level(library: &Library, lod: Lod, lang: Lang, l: Language) -> Vec<(St
     out
 }
 
-impl App {
-    pub(in crate::app) fn object_update(&mut self, message: ObjectMessage) {
+#[easy_ext::ext(ObjectsExt)]
+pub impl App {
+    fn object_update(&mut self, message: ObjectMessage) {
         match message {
             ObjectMessage::Pick(id) => self.object_view = ObjectView { picked: Some(id), ..ObjectView::default() },
             ObjectMessage::Take(shelf, id) => {
@@ -386,7 +388,7 @@ impl App {
 
     /// The objects of `group` of the source shown as tiles: an object's size as its look, its
     /// name, and its level with its IFC class.
-    pub(in crate::app) fn object_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, group: ObjectGroup) -> Vec<Element<'a, Message>> {
+    fn object_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, group: ObjectGroup) -> Vec<Element<'a, Message>> {
         let lang = crate::app::library::explorer_tab::lang(l);
         library
             .object_types_of(group)
@@ -400,7 +402,7 @@ impl App {
     }
 
     /// Every type of the source shown at `lod` as tiles: its name, and the kind of thing it is.
-    pub(in crate::app) fn lod_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, lod: Lod) -> Vec<Element<'a, Message>> {
+    fn lod_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, lod: Lod) -> Vec<Element<'a, Message>> {
         let lang = crate::app::library::explorer_tab::lang(l);
         at_level(library, lod, lang, l)
             .into_iter()
@@ -412,7 +414,7 @@ impl App {
     }
 
     /// The right pane for the objects: the picked one of `library`, on `shelf`.
-    pub fn object_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
+    fn object_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let Some(object) = self.object_view.picked.as_deref().and_then(|id| library.object_type(id)) else {
             let hint = l.text("Klik een object om te zien wat het is.", "Click an object to see what it is.");

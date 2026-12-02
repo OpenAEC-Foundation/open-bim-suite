@@ -164,6 +164,11 @@ pub mod ext {
     #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
     pub use super::pointcloud::PointcloudExt;
     pub use super::site::{GeoExt, GisExt, MapExt, TerrainExt};
+    pub use super::library::{BuildupsExt, CodesExt, ConnectionsExt, DrawingSetsExt, ExplorerTabExt, HouseExt, MaterialsExt, LibraryExt, ObjectsExt, OnlineExt, ProfilesExt, LibraryServicesExt, SolidViewExt, StandardsExt, SystemsExt, ViewTemplatesExt};
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub use super::validator::{ClashWordsExt, ClassifyExt, CloudExt, InformExt, ReportsExt, RoomChecksExt, RuleViewsExt, ShapeChecksExt};
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub use super::collab::{CommandsExt, PackagesExt, PackagesExt2, PackagesExt3, ReportJobsExt, RunExt, ValidatorUpdateExt, ValidatorViewExt, ViewpointsExt};
 }
 pub use ext::*;
 

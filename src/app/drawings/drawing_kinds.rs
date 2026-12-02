@@ -108,6 +108,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ext::*;
     use crate::app::layers::tests::{app_with_plan, shows};
     use crate::app::standards::{Field, StandardMessage};
     use bim_library::drawing::Line;

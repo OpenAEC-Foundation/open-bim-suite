@@ -7,6 +7,7 @@
 //! elements selected and framed), one frame is drawn and taken, and the view comes back as it
 //! was when the report is written. A group that was accepted as a whole gets no picture.
 
+use crate::app::ext::*;
 use crate::app::collab::{group_title, ClashRow, Decision};
 use crate::app::App;
 use crate::collab::clash::Kind;
@@ -114,8 +115,9 @@ fn snapshot_jpeg(name: &str, bytes: &[u8]) -> Option<Jpeg> {
     None
 }
 
-impl App {
-    pub(crate) fn report_date(&self) -> String {
+#[easy_ext::ext(ReportsExt)]
+pub impl App {
+    fn report_date(&self) -> String {
         let date = crate::export::ifcx::timestamp();
         date.get(..10).unwrap_or(&date).to_string()
     }
@@ -126,7 +128,7 @@ impl App {
     }
 
     /// The clashes by group, each group's rows in order.
-    pub(crate) fn report_groups(&self) -> Vec<Vec<&ClashRow>> {
+    fn report_groups(&self) -> Vec<Vec<&ClashRow>> {
         let mut groups: Vec<Vec<&ClashRow>> = Vec::new();
         for c in &self.collab.clashes {
             match groups.last_mut() {
@@ -138,12 +140,12 @@ impl App {
     }
 
     /// The groups the PDF shows with a picture: the first that are not accepted as a whole.
-    pub(crate) fn report_pictured(&self) -> Vec<usize> {
+    fn report_pictured(&self) -> Vec<usize> {
         self.report_groups().iter().filter(|g| !g.iter().all(|c| c.decision == Decision::Accepted)).take(PICTURED).map(|g| g[0].group).collect()
     }
 
     /// The title of a report.
-    pub(crate) fn report_title(&self, scope: Scope, l: Language) -> String {
+    fn report_title(&self, scope: Scope, l: Language) -> String {
         match scope {
             Scope::All => l.text("Controle- en clashrapport", "Check and clash report"),
             Scope::Issues => l.text("Issuerapport", "Issue report"),
@@ -152,7 +154,7 @@ impl App {
     }
 
     /// The cover: the project, what was checked and by whom, and the picture of the model.
-    pub(crate) fn report_cover(&self, scope: Scope, l: Language, picture: Option<Jpeg>) -> Cover {
+    fn report_cover(&self, scope: Scope, l: Language, picture: Option<Jpeg>) -> Cover {
         let project = self.collab.checked.iter().filter_map(|c| c.report.as_ref().ok()?.model.as_ref()?.project_name.clone()).find(|n| !n.trim().is_empty());
         let models = self.report_models();
         let subtitle = project.clone().unwrap_or_else(|| models.join(", "));
@@ -169,7 +171,7 @@ impl App {
     }
 
     /// The report as blocks for the PDF, with the pictures taken of the groups of clashes.
-    pub(crate) fn report_blocks(&self, scope: Scope, l: Language, pictures: &HashMap<usize, Jpeg>, issue_pictures: &HashMap<usize, Jpeg>) -> Vec<Block> {
+    fn report_blocks(&self, scope: Scope, l: Language, pictures: &HashMap<usize, Jpeg>, issue_pictures: &HashMap<usize, Jpeg>) -> Vec<Block> {
         let mut blocks = Vec::new();
         if scope == Scope::All {
             self.report_summary(l, &mut blocks);
@@ -396,7 +398,7 @@ impl App {
 
     /// The report as sheets for the workbook: the rules, the findings, the clash groups, the
     /// clashes and the issues.
-    pub(crate) fn report_sheets(&self, l: Language) -> Vec<Schedule> {
+    fn report_sheets(&self, l: Language) -> Vec<Schedule> {
         let about = format!("{} · {}", self.report_models().join(", "), self.report_date());
         let sheet = |name: &str, columns: Vec<&str>, rows: Vec<Vec<String>>| Schedule {
             name: name.to_string(),

@@ -4,6 +4,7 @@
 //! view's drawing is cut again and its tab's section box follows. Until then the field keeps what
 //! was typed; Enter shows the value in use again.
 
+use crate::app::ext::*;
 use crate::app::layers::LayersOf;
 use crate::app::{prop_row, App, Message};
 use crate::document::parse_elevation;

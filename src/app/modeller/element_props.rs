@@ -7,6 +7,7 @@
 //! View section does; until then the field keeps what was typed and the view's banner says why.
 //! Enter shows the value in use again.
 
+use crate::app::ext::*;
 use crate::app::{prop_row, App, Message};
 use crate::document::parse_elevation;
 use crate::theme::Palette;

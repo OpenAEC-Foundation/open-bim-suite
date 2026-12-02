@@ -16,6 +16,7 @@
 //! The model takes a material's colour as it is. A material hatched as air is a cavity in the
 //! walls and slabs made of it: they follow when its hatch changes (see `type_follow`).
 
+use crate::app::ext::*;
 use crate::app::libraries::{Category, Editor, Shelf};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
@@ -423,8 +424,9 @@ impl std::fmt::Display for SignChoice {
     }
 }
 
-impl App {
-    pub(in crate::app) fn material_update(&mut self, message: MaterialMessage) -> Task<Message> {
+#[easy_ext::ext(MaterialsExt)]
+pub impl App {
+    fn material_update(&mut self, message: MaterialMessage) -> Task<Message> {
         self.follow_refused.clear();
         let picked = self.material_view.picked.clone();
         // whether the library changed, and whether the model is to show it now
@@ -633,7 +635,7 @@ impl App {
     }
 
     /// The right pane of the Project page while a material is picked: its editor.
-    pub fn material_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn material_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.material_view;
         let library = &self.library;

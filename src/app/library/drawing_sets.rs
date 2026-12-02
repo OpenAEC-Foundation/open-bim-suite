@@ -18,6 +18,7 @@
 //! Not yet: adding or removing a label type, giving a changed set back to a library, and the
 //! Modeller applying one to a view.
 
+use crate::app::ext::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::annotate::{Described, DrawingSet, Frame, Gives, LabelField, LabelType, Measure, Place, Rule};
@@ -203,8 +204,9 @@ pub fn sample_line(set: &DrawingSet, element: &Described, l: Language) -> Option
     (!parts.is_empty()).then(|| format!("{} {what}: {}", element.class, parts.join(" · ")))
 }
 
-impl App {
-    pub(in crate::app) fn drawing_set_update(&mut self, message: DrawingSetMessage) {
+#[easy_ext::ext(DrawingSetsExt)]
+pub impl App {
+    fn drawing_set_update(&mut self, message: DrawingSetMessage) {
         let picked = self.drawing_set_view.picked.clone();
         // a set of the project is changed; one of another library is only shown
         let project = self.libraries.source == crate::app::libraries::Source::Project;
@@ -324,7 +326,7 @@ impl App {
 
     /// The drawing sets of the source shown as tiles: its name, and how many label types and
     /// rules it has.
-    pub(in crate::app) fn drawing_set_tiles(&self, p: Palette, l: Language, library: &bim_library::Library) -> Vec<Element<'_, Message>> {
+    fn drawing_set_tiles(&self, p: Palette, l: Language, library: &bim_library::Library) -> Vec<Element<'_, Message>> {
         let lang = crate::app::library::explorer_tab::lang(l);
         library
             .drawing_sets
@@ -341,7 +343,7 @@ impl App {
 
     /// The right pane for the drawing sets: the picked one's label types, its rules and a
     /// preview on sample elements.
-    pub fn drawing_set_pane<'a>(&'a self, p: Palette, l: Language, library: &'a bim_library::Library) -> Element<'a, Message> {
+    fn drawing_set_pane<'a>(&'a self, p: Palette, l: Language, library: &'a bim_library::Library) -> Element<'a, Message> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let Some(set) = self.drawing_set_view.picked.as_deref().and_then(|key| library.drawing_set(key)) else {
             let hint = l.text("Klik een tekeningset om zijn labels en regels te zien.", "Click a drawing set to see its labels and rules.");

@@ -165,6 +165,7 @@ fn enter_box(o: DVec3, d: DVec3, lo: DVec3, hi: DVec3) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ext::*;
     use super::*;
     use crate::app::Message;
     use crate::viewport::Navigate;

@@ -20,6 +20,7 @@ pub(in crate::app) mod element_props;
 pub(in crate::app) mod join_marks;
 
 
+use crate::app::ext::*;
 use crate::app::{App, ModelEntry};
 use crate::model::{Layer, Model};
 use crate::selection::Pickable;

@@ -26,20 +26,35 @@
 //! stands first.
 
 pub mod explorer_tab;
+pub use explorer_tab::ExplorerTabExt;
 pub mod buildups;
+pub use buildups::BuildupsExt;
 pub mod codes;
+pub use codes::CodesExt;
 pub mod connections;
+pub use connections::ConnectionsExt;
 pub mod drawing_sets;
+pub use drawing_sets::DrawingSetsExt;
 pub mod house;
+pub use house::HouseExt;
 pub mod materials;
+pub use materials::MaterialsExt;
 pub mod objects;
+pub use objects::ObjectsExt;
 pub mod online;
+pub use online::OnlineExt;
 pub mod profiles;
+pub use profiles::ProfilesExt;
 pub mod services;
+pub use services::LibraryServicesExt;
 pub mod standards;
+pub use standards::StandardsExt;
 pub mod systems;
+pub use systems::SystemsExt;
 pub mod view_templates;
+pub use view_templates::ViewTemplatesExt;
 pub(in crate::app) mod solid_view;
+pub use solid_view::SolidViewExt;
 
 
 use crate::app::buildups::BuildUpMessage;
@@ -382,7 +397,7 @@ pub enum LibrariesMessage {
 
 /// What the right pane of the Project page edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::app) enum Editor {
+pub enum Editor {
     Material,
     BuildUp,
     Profile,
@@ -474,8 +489,9 @@ pub(in crate::app) fn tile_more<'a>(p: Palette, label: &'static str, message: Me
     button(body).padding(0).style(move |_, s| p.row_button(s)).on_press(message).into()
 }
 
-impl App {
-    pub(in crate::app) fn libraries_update(&mut self, message: LibrariesMessage) -> Task<Message> {
+#[easy_ext::ext(LibraryExt)]
+pub impl App {
+    fn libraries_update(&mut self, message: LibrariesMessage) -> Task<Message> {
         match message {
             LibrariesMessage::Source(source) => {
                 self.edit_none();
@@ -532,7 +548,7 @@ impl App {
     }
 
     /// One editor at a time in the right pane: the others let go of what they had picked.
-    pub(in crate::app) fn edit_only(&mut self, editor: Editor) {
+    fn edit_only(&mut self, editor: Editor) {
         if editor != Editor::Material {
             self.material_view.picked = None;
         }
@@ -563,7 +579,7 @@ impl App {
 
     /// The tiles of `category` show; the editor of its kind of type makes its next one of that
     /// role or group.
-    pub(in crate::app) fn set_category(&mut self, category: Category) {
+    fn set_category(&mut self, category: Category) {
         self.libraries.category = Some(category);
         self.libraries.looked = None;
         match category {
@@ -576,7 +592,7 @@ impl App {
 
     /// The project's library shows, at `category`, with nothing searched for: where what is
     /// picked to edit lives.
-    pub(in crate::app) fn show_in_project(&mut self, category: Category) {
+    fn show_in_project(&mut self, category: Category) {
         self.libraries = LibrariesView { source: Source::Project, country: self.libraries.country, page: self.libraries.page, apart: self.libraries.apart, ..LibrariesView::default() };
         self.set_category(category);
     }
@@ -584,7 +600,7 @@ impl App {
     /// After a step of the history put the library or the drawing standard back as it was: what
     /// was being typed in an editor is forgotten (its fields show what is there now), and an
     /// editor lets go of what is no longer there.
-    pub(in crate::app) fn settle_library_editors(&mut self) {
+    fn settle_library_editors(&mut self) {
         let library = &self.library;
         let material = &mut self.material_view;
         (material.name, material.hex, material.in_use, material.from, material.standard) = (None, None, None, None, None);
@@ -624,7 +640,7 @@ impl App {
     }
 
     /// The library of a shelf.
-    pub(in crate::app) fn shelf(&self, shelf: Shelf) -> &Library {
+    fn shelf(&self, shelf: Shelf) -> &Library {
         match shelf {
             Shelf::General => general(),
             Shelf::Netherlands => inb(),
@@ -634,7 +650,7 @@ impl App {
 
     /// The shelf of types the source shown has, if it has one: the general library, the Dutch
     /// template's, or the project's.
-    pub(in crate::app) fn shown_shelf(&self) -> Option<Shelf> {
+    fn shown_shelf(&self) -> Option<Shelf> {
         match (self.libraries.source, self.libraries.country) {
             (Source::General, _) => Some(Shelf::General),
             (Source::Country, Country::Netherlands) => Some(Shelf::Netherlands),
@@ -654,7 +670,7 @@ impl App {
     }
 
     /// How many things the source shown has of `category`.
-    pub fn category_count(&self, category: Category) -> usize {
+    fn category_count(&self, category: Category) -> usize {
         let library = self.shown_shelf().map(|shelf| self.shelf(shelf));
         let of = |count: &dyn Fn(&Library) -> usize| library.map_or(0, count);
         match category {
@@ -691,7 +707,7 @@ impl App {
     /// and how many things each has. A source's own library gives the planar roles and the
     /// system groups in full (a new one can be made in each); of the linear roles the columns,
     /// the beams and the piles, and the others that have a type.
-    pub fn library_tree(&self) -> Vec<(Heading, Vec<(Category, usize)>)> {
+    fn library_tree(&self) -> Vec<(Heading, Vec<(Category, usize)>)> {
         let view = &self.libraries;
         let counted = |categories: Vec<Category>| -> Vec<(Category, usize)> { categories.into_iter().map(|category| (category, self.category_count(category))).collect() };
         let standard = || vec![Category::Kinds, Category::Scales, Category::LinePatterns, Category::Pens, Category::LineStyles, Category::TextStyles];
@@ -758,7 +774,7 @@ impl App {
 
     /// The category whose tiles show: the one picked in the tree while the source has it, else
     /// the first the source has.
-    pub fn category(&self) -> Category {
+    fn category(&self) -> Category {
         let tree = self.library_tree();
         let has = |category: &Category| tree.iter().any(|(_, categories)| categories.iter().any(|(c, _)| c == category));
         self.libraries.category.filter(has).or_else(|| tree.first().and_then(|(_, categories)| categories.first()).map(|(category, _)| *category)).unwrap_or(Category::Materials)
@@ -766,7 +782,7 @@ impl App {
 
     /// What `query` finds in every library and in the drawing standard, by name, code or key:
     /// the project's own first, and nothing twice. From two letters on, at most 60.
-    pub fn library_search(&self, query: &str, l: Language) -> Vec<Found> {
+    fn library_search(&self, query: &str, l: Language) -> Vec<Found> {
         let needle = query.trim().to_lowercase();
         if needle.chars().count() < 2 {
             return Vec::new();
@@ -854,7 +870,7 @@ impl App {
 
     /// The left pane of the Library product: the search field, the sources (and under Country
     /// its countries), and the tree of what the source shown holds.
-    pub fn libraries_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn libraries_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let view = &self.libraries;
         let chip = |label: &'static str, on: bool, message: LibrariesMessage| -> Element<'_, LibrariesMessage> {
             button(text(label).size(12).font(if on { FONT_BOLD } else { FONT }).color(if on { p.text } else { p.text_secondary })).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(message).into()
@@ -900,7 +916,7 @@ impl App {
     /// The right pane of the Library product: the editor of the tile picked of the project, the
     /// fields of the picked setting of the drawing standard, or a look at the tile picked of
     /// another library, with the way to edit a copy of it.
-    pub fn library_side(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn library_side(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let view = &self.libraries;
         let hint = |hint: &'static str| -> Element<'_, Message> { container(text(hint).size(12).color(p.text_muted).wrapping(Wrapping::Word)).padding(8).into() };
         if self.category().of_standard() && view.query.trim().chars().count() < 2 {
@@ -1149,7 +1165,7 @@ impl App {
     /// message a click on it sends (as its tile's), whether it is the one picked, and its IFCX
     /// node. The steel table, what a kind of material is drawn with and a house style are no
     /// nodes of a file.
-    pub fn category_code(&self, l: Language, category: Category) -> Vec<(String, Option<Message>, bool, serde_json::Value)> {
+    fn category_code(&self, l: Language, category: Category) -> Vec<(String, Option<Message>, bool, serde_json::Value)> {
         use bim_library::{drawing, ifcx};
         let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.libraries;
@@ -1324,7 +1340,7 @@ impl App {
 
     /// The Library page: the tiles of the category shown of the source shown, or what a search
     /// found. Nothing stands over it but its own heading.
-    pub fn libraries_page(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn libraries_page(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let view = &self.libraries;
         fn framed<'a>(p: Palette, page: Element<'a, Message>) -> Element<'a, Message> {
             container(scrollable(container(page).padding(20).width(Fill)).height(Fill)).width(Fill).height(Fill).style(move |_| p.panel()).into()

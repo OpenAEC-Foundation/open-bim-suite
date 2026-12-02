@@ -1,9 +1,11 @@
+use crate::app::ext::*;
 use super::*;
 
-impl App {
+#[easy_ext::ext(CommandsExt)]
+pub impl App {
     /// Run the same background selection check as the Clashes pane.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn collab_selection_run(&mut self) -> (Result<serde_json::Value, String>, Task<Message>) {
+    fn collab_selection_run(&mut self) -> (Result<serde_json::Value, String>, Task<Message>) {
         if !self.sel.items().iter().any(|item| matches!(item, Pickable::Element(_))) {
             return (Err("Select at least one element".into()), Task::none());
         }
@@ -12,7 +14,7 @@ impl App {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn collab_clash_issue_remote(&mut self, a: &serde_json::Value) -> (Result<serde_json::Value, String>, Task<Message>) {
+    fn collab_clash_issue_remote(&mut self, a: &serde_json::Value) -> (Result<serde_json::Value, String>, Task<Message>) {
         use serde_json::json;
         self.collab.refresh();
         if a.get("action").and_then(|v| v.as_str()) == Some("issues") {
@@ -26,7 +28,7 @@ impl App {
         (Ok(json!({ "guid": self.collab.topic, "issues": self.collab.issues.topics.len(), "pictures": self.collab.clash_shots.len() })), task)
     }
 
-    pub(crate) fn collab_pdf_remote(&mut self, a: &serde_json::Value) -> (Result<serde_json::Value, String>, Task<Message>) {
+    fn collab_pdf_remote(&mut self, a: &serde_json::Value) -> (Result<serde_json::Value, String>, Task<Message>) {
         let Some(path) = a.get("path").and_then(|v| v.as_str()).map(PathBuf::from) else { return (Err("give the path".into()), Task::none()) };
         let kind = if a.get("kind").and_then(|v| v.as_str()) == Some("issues_pdf") { Report::IssuesPdf } else { Report::Pdf };
         self.collab.refresh();
@@ -41,7 +43,7 @@ impl App {
     /// (else the one in use), with `ids` added to it, and writes the report to `out` (by its
     /// extension: `.html`, `.json` or `.csv`) and, when asked, an issue per failed rule to
     /// `issues` as BCF. Returns a line per model and the number of rules that failed.
-    pub fn collab_check_to(&mut self, rules: Option<&str>, ids: Option<&std::path::Path>, out: &std::path::Path, issues: Option<&std::path::Path>) -> Result<(Vec<String>, usize), String> {
+    fn collab_check_to(&mut self, rules: Option<&str>, ids: Option<&std::path::Path>, out: &std::path::Path, issues: Option<&std::path::Path>) -> Result<(Vec<String>, usize), String> {
         self.collab.refresh();
         if let Some(name) = rules {
             let k = self.collab.rule_sets.iter().position(|r| r.name.to_lowercase().contains(&name.to_lowercase())).ok_or_else(|| {
@@ -79,7 +81,7 @@ impl App {
         Ok((lines, failed))
     }
 
-    pub fn collab_now(&mut self, bcf: Option<&std::path::Path>, ids: Option<&std::path::Path>, run: Option<&str>) -> Result<(), String> {
+    fn collab_now(&mut self, bcf: Option<&std::path::Path>, ids: Option<&std::path::Path>, run: Option<&str>) -> Result<(), String> {
         let _ = self.collab_update(Event::Tab(Tab::Issues));
         if let Some(path) = bcf {
             let _ = self.collab_update(Event::Opened(File::Bcf, Some(path.to_path_buf())));
@@ -139,7 +141,7 @@ impl App {
 
     /// A remote command of the Validator (`collab_…`): what a person does in its panel,
     /// answered at once; checks and clash tests run before the answer.
-    pub(crate) fn collab_command(&mut self, cmd: &str, a: &serde_json::Value) -> Result<serde_json::Value, String> {
+    fn collab_command(&mut self, cmd: &str, a: &serde_json::Value) -> Result<serde_json::Value, String> {
         use serde_json::json;
         self.collab.refresh();
         self.collab_refresh_sides();

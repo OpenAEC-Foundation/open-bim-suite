@@ -42,16 +42,17 @@ pub(in crate::app) fn fire_rated(props: &str) -> bool {
 }
 
 /// The rooms, doors and stairs of a model as the walk takes them, each with its element.
-pub(in crate::app) struct Floors {
+pub struct Floors {
     pub rooms: Vec<(u64, Room)>,
     pub doors: Vec<(u64, Way)>,
     pub stairs: Vec<Way>,
 }
 
-impl App {
+#[easy_ext::ext(RoomChecksExt)]
+pub impl App {
     /// The rooms, doors and stairs of open model `which`: the rooms with their shape seen from
     /// above.
-    pub(in crate::app) fn floors(model: &Model, which: u32) -> Floors {
+    fn floors(model: &Model, which: u32) -> Floors {
         let mut out = Floors { rooms: Vec::new(), doors: Vec::new(), stairs: Vec::new() };
         let mut seen = std::collections::HashSet::new();
         for layer in &model.layers {
@@ -93,7 +94,7 @@ impl App {
 
     /// Adds the checks of the rooms' shapes to the reports of the checked models. Returns the
     /// walk of each room to its way out, by the room's element.
-    pub(in crate::app) fn room_shape_checks(&self, checked: &mut [Checked], rules: &RoomRules) -> std::collections::HashMap<u64, Vec<[f32; 3]>> {
+    fn room_shape_checks(&self, checked: &mut [Checked], rules: &RoomRules) -> std::collections::HashMap<u64, Vec<[f32; 3]>> {
         let mut routes = std::collections::HashMap::new();
         let Some(model) = self.model.clone() else { return routes };
         for c in checked.iter_mut() {

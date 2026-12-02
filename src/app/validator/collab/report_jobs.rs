@@ -1,3 +1,4 @@
+use crate::app::ext::*;
 use super::*;
 
 /// The findings of a report as CSV.
@@ -72,9 +73,10 @@ fn issues_html(issues: &Issues, l: Language) -> String {
     out + "</html>\n"
 }
 
-impl App {
+#[easy_ext::ext(ReportJobsExt)]
+pub impl App {
     /// The viewport out of a picture of the window, as a JPEG at most 1600 pixels wide.
-    pub(super) fn viewport_picture(&self, shot: &iced::window::Screenshot) -> Option<crate::export::report::Jpeg> {
+    fn viewport_picture(&self, shot: &iced::window::Screenshot) -> Option<crate::export::report::Jpeg> {
         let s = shot.scale_factor;
         let (w, h) = (shot.size.width, shot.size.height);
         if w == 0 || h == 0 {
@@ -98,7 +100,7 @@ impl App {
 
     /// Begins a PDF report: with the checks and clashes, the pictures are taken first (the view
     /// as it is for the cover, then each group of clashes shown); the issues alone have theirs.
-    pub(super) fn report_begin(&mut self, path: PathBuf, scope: crate::app::reports::Scope) -> Task<Message> {
+    fn report_begin(&mut self, path: PathBuf, scope: crate::app::reports::Scope) -> Task<Message> {
         let mut todo: Vec<Shot> = Vec::new();
         if self.model.is_some() {
             if scope == crate::app::reports::Scope::All {
@@ -130,7 +132,7 @@ impl App {
     }
 
     /// The next picture of the report, or, when they are all taken, the report written.
-    pub(super) fn report_next(&mut self) -> Task<Message> {
+    fn report_next(&mut self) -> Task<Message> {
         let Some(job) = self.collab.report_job.as_ref() else { return Task::none() };
         let Some(&target) = job.todo.first() else {
             self.report_finish();
@@ -177,7 +179,7 @@ impl App {
     }
 
     /// The viewport out of a picture of the window, as PNG.
-    pub(super) fn viewport_png(&self, shot: &iced::window::Screenshot) -> Option<Vec<u8>> {
+    fn viewport_png(&self, shot: &iced::window::Screenshot) -> Option<Vec<u8>> {
         let s = shot.scale_factor;
         let (w, h) = (shot.size.width, shot.size.height);
         if w == 0 || h == 0 {
@@ -200,7 +202,7 @@ impl App {
 
     /// The next picture of an issue made of clashes: its clashes shown as a report shows them,
     /// then the picture. When all are taken the view comes back as it was.
-    pub(super) fn collab_clash_shot_next(&mut self) -> Task<Message> {
+    fn collab_clash_shot_next(&mut self) -> Task<Message> {
         if self.model.is_none() || self.collab.report_job.is_some() {
             self.collab.clash_shots.clear();
         }
@@ -286,7 +288,7 @@ impl App {
     }
 
     /// A report as text: the checks as HTML, CSV or JSON, the issues as HTML, the clashes as CSV.
-    pub(super) fn collab_text_report(&self, kind: Report, l: Language) -> String {
+    fn collab_text_report(&self, kind: Report, l: Language) -> String {
         let reports = || self.collab.checked.iter().filter_map(|c| Some((c.name.as_str(), c.report.as_ref().ok()?)));
         match kind {
             Report::Csv => report_csv(&self.collab.checked),

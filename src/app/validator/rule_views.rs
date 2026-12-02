@@ -4,6 +4,7 @@
 //! (the structure in colours, the services alone, what has no fire rating in red) travel with
 //! it; one is shown at a time, over the model as its colours and its hidden elements.
 
+use crate::app::ext::*;
 use crate::app::collab::Side;
 use crate::app::inform::Key;
 use crate::app::{App, Message};
@@ -145,7 +146,8 @@ impl State {
     }
 }
 
-impl App {
+#[easy_ext::ext(RuleViewsExt)]
+pub impl App {
     /// Whether rule `rule` takes element `id` (drawn in `layer`).
     fn rule_takes(&self, model: &crate::model::Model, id: u64, layer: usize, rule: &ViewRule) -> bool {
         let value = |key: &str| self.inform_value(model, id, layer, key).unwrap_or_default();
@@ -154,14 +156,14 @@ impl App {
     }
 
     /// Per element of the model, the first rule of `view` that takes it.
-    pub(crate) fn view_rules_taking(&self, view: &RuleView) -> HashMap<u64, usize> {
+    fn view_rules_taking(&self, view: &RuleView) -> HashMap<u64, usize> {
         let Some(model) = self.model.clone() else { return HashMap::new() };
         App::inform_elements(&model).into_iter().filter_map(|(id, layer)| view.rules.iter().position(|r| self.rule_takes(&model, id, layer, r)).map(|k| (id, k))).collect()
     }
 
     /// Shows `view` over the model (none: the model as it is again); colouring by a property
     /// gives way to it.
-    pub(crate) fn show_rule_view(&mut self, view: Option<RuleView>) {
+    fn show_rule_view(&mut self, view: Option<RuleView>) {
         let state = &mut self.collab.views;
         state.view = view;
         state.taken_for = None;
@@ -175,7 +177,7 @@ impl App {
     /// The looks of the units and which are hidden, while a view shows: an element as the first
     /// rule that takes it says, the rest (and what is no element) as the view says of others.
     /// Sorts the elements again when the model is another than the one they were sorted for.
-    pub(crate) fn rule_view_looks(&mut self, units: usize, owner: impl Fn(usize) -> Option<UnitOwner>) -> Option<(Vec<[f32; 4]>, Vec<bool>)> {
+    fn rule_view_looks(&mut self, units: usize, owner: impl Fn(usize) -> Option<UnitOwner>) -> Option<(Vec<[f32; 4]>, Vec<bool>)> {
         let view = self.collab.views.view.clone()?;
         let model = self.model.as_ref().map(|m| m.id);
         if self.collab.views.taken_for != model {
@@ -211,7 +213,7 @@ impl App {
         self.show_rule_view(draft);
     }
 
-    pub(in crate::app) fn rule_views_handle(&mut self, event: Event) -> Task<Message> {
+    fn rule_views_handle(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
         match event {
             Event::Show(None) => {
@@ -353,7 +355,7 @@ impl App {
 
     /// The remote's `collab_views`: list the views, save one given as JSON, show one or none,
     /// remove one.
-    pub(crate) fn rule_views_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
+    fn rule_views_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
         use serde_json::json;
         let index = a.get("index").and_then(|v| v.as_u64()).map(|v| v as usize);
         let list = |app: &App| -> serde_json::Value {
@@ -399,7 +401,7 @@ impl App {
 
     /// The views of the Colours tab: those of the rule set, each to show or edit, and the one
     /// being edited, rule by rule.
-    pub(in crate::app) fn rule_views_panel<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
+    fn rule_views_panel<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
         let state = &self.collab.views;
         let go = |e: Event| Message::Collab(crate::app::collab::Event::Views(e));
         let mut out = column![w::heading(look, l.text("Weergaven op regels", "Views by rules"), 13.0)].spacing(4);

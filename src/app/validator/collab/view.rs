@@ -1,3 +1,4 @@
+use crate::app::ext::*;
 use super::*;
 use iced::widget::column;
 
@@ -104,9 +105,10 @@ fn spec_tone(status: ValidationStatus, severity: Severity) -> Option<Tone> {
     })
 }
 
-impl App {
+#[easy_ext::ext(ValidatorViewExt)]
+pub impl App {
     /// The Validator's panel: its tabs, and under them the issues, the checks or the clashes.
-    pub fn collab_body(&self, look: Look, l: Language) -> Element<'_, Message> {
+    fn collab_body(&self, look: Look, l: Language) -> Element<'_, Message> {
         let p = self.theme.palette();
         let state = &self.collab;
         let tab = |which: Tab, label: String| {

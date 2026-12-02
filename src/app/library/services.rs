@@ -19,6 +19,7 @@
 //! Not yet: the MEP tools of the Modeller taking a type and its fittings, a flat oval's
 //! series, and changing a type's section, material or standard.
 
+use crate::app::ext::*;
 use crate::app::libraries::{Category, Shelf};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
@@ -226,8 +227,9 @@ impl<T> std::fmt::Display for Choice<T> {
     }
 }
 
-impl App {
-    pub(in crate::app) fn service_update(&mut self, message: ServiceMessage) {
+#[easy_ext::ext(LibraryServicesExt)]
+pub impl App {
+    fn service_update(&mut self, message: ServiceMessage) {
         let covers = self.category() == Category::Covers;
         match message {
             ServiceMessage::Pick(id) => self.service_view = ServiceView { picked: Some(id), cover: self.service_view.cover.take(), ..ServiceView::default() },
@@ -361,7 +363,7 @@ impl App {
 
     /// The service types of `carrier` of the source shown as tiles: a type's range of sizes
     /// as its look, its name and its key.
-    pub(in crate::app) fn service_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, carrier: Carrier) -> Vec<Element<'a, Message>> {
+    fn service_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, carrier: Carrier) -> Vec<Element<'a, Message>> {
         let lang = crate::app::library::explorer_tab::lang(l);
         library
             .service_types_of(carrier)
@@ -374,7 +376,7 @@ impl App {
     }
 
     /// The cover types of the source shown as tiles: a cover's thickness as its look.
-    pub(in crate::app) fn cover_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library) -> Vec<Element<'a, Message>> {
+    fn cover_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library) -> Vec<Element<'a, Message>> {
         let lang = crate::app::library::explorer_tab::lang(l);
         library
             .cover_types
@@ -388,7 +390,7 @@ impl App {
     }
 
     /// The right pane for the service types: the picked one of `library`, on `shelf`.
-    pub fn service_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
+    fn service_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.service_view;
         let Some(service) = view.picked.as_deref().and_then(|id| library.service_type(id)) else {
@@ -475,7 +477,7 @@ impl App {
     }
 
     /// The right pane for the cover types: the picked one of `library`, on `shelf`.
-    pub fn cover_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
+    fn cover_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.service_view;
         let Some(cover) = view.cover.as_deref().and_then(|id| library.cover_type(id)) else {

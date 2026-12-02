@@ -1,3 +1,4 @@
+use crate::app::ext::*;
 use super::*;
 
 impl Studio {

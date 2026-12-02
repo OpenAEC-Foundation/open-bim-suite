@@ -14,6 +14,7 @@
 //! The columns and beams of the model that are of a type follow a change of it, by the type's
 //! name (see `type_follow`): the pane says how many there are.
 
+use crate::app::ext::*;
 use crate::app::libraries::{Category, Editor, Item, LibrariesMessage, Shelf, Source};
 use crate::app::type_follow::{linear_links, use_note, TypeRef};
 use crate::app::{App, Message, FONT, FONT_BOLD};
@@ -267,8 +268,9 @@ fn labelled<'a>(p: Palette, label: &'static str, control: Element<'a, ProfileMes
     row![text(label).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(1)), container(control).width(Length::FillPortion(1))].spacing(8).align_y(Center).into()
 }
 
-impl App {
-    pub(in crate::app) fn profile_update(&mut self, message: ProfileMessage) -> Task<Message> {
+#[easy_ext::ext(ProfilesExt)]
+pub impl App {
+    fn profile_update(&mut self, message: ProfileMessage) -> Task<Message> {
         self.follow_refused.clear();
         // what ties the columns and beams to their types, before a type changes
         let before = linear_links(&self.library);
@@ -393,7 +395,7 @@ impl App {
     /// The steel table on the page: a field to find by, its series, and every profile found as
     /// a tile with its outline. In the project a click on a tile gives that profile to the
     /// picked type, or makes a type of it of the role shown; in another library it looks at it.
-    pub(in crate::app) fn steel_table(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn steel_table(&self, p: Palette, l: Language) -> Element<'_, Message> {
         use crate::app::library::explorer_tab::profile_outline;
         /// How many profiles show at once.
         const SHOWN: usize = 48;
@@ -447,7 +449,7 @@ impl App {
     }
 
     /// The right pane of the Project page while a linear type is picked: its profile editor.
-    pub fn profile_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn profile_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
         use crate::app::library::explorer_tab::{linear_role_label, profile_outline};
         let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.profile_view;

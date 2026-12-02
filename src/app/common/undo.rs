@@ -7,6 +7,7 @@
 //! standard alone is a step too, with or without a model. Typing in one field of a Library
 //! editor that takes every keystroke, or dragging its sliders, is one step.
 
+use crate::app::ext::*;
 use crate::app::buildups::BuildUpMessage;
 use crate::app::materials::MaterialMessage;
 use crate::app::modeller::Step;

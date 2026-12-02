@@ -6,6 +6,7 @@
 //! The points take their colours in the cloud's own model, which is drawn again; switching the
 //! colours off gives the cloud its own colours back.
 
+use crate::app::ext::*;
 use crate::app::collab::Event as CollabEvent;
 use crate::app::{App, Message};
 use crate::collab::deviation::{colour, fit_turn, summarise, HotSpot, Summary, Surface};
@@ -75,7 +76,8 @@ fn split(model: &Model, visible: &[bool]) -> (Vec<[Vec3; 3]>, Vec<(usize, Vec<Ve
     (triangles, clouds)
 }
 
-impl App {
+#[easy_ext::ext(CloudExt)]
+pub impl App {
     /// Whether the open models hold a cloud and surfaces to compare it with.
     fn cloud_ready(&self) -> bool {
         self.model.as_ref().is_some_and(|m| m.layers.iter().any(|l| l.points && !l.positions.is_empty()) && m.layers.iter().any(|l| !l.points && !l.indices.is_empty()))
@@ -123,7 +125,7 @@ impl App {
         self.collab.same_model();
     }
 
-    pub(in crate::app) fn cloud_handle(&mut self, event: Event) -> Task<Message> {
+    fn cloud_handle(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
         match event {
             Event::Tolerance(typed) => self.collab.cloud.tolerance = typed,
@@ -264,7 +266,7 @@ impl App {
     }
 
     /// The part of the Compare tab that sets a cloud against the model.
-    pub(in crate::app) fn cloud_view<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
+    fn cloud_view<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab.cloud;
         let p = self.theme.palette();
         let mut out = column![
@@ -334,7 +336,7 @@ impl App {
     }
 
     /// The remote's command: compares at once and answers with the summary.
-    pub(crate) fn cloud_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
+    fn cloud_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
         use serde_json::json;
         if a.get("action").and_then(|v| v.as_str()) == Some("align") {
             let _ = self.cloud_handle(Event::Align);

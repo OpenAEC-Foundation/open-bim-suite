@@ -1,3 +1,4 @@
+use crate::app::ext::*;
 use super::*;
 
 /// Work on a thread of its own, its result as an event.
@@ -350,9 +351,10 @@ pub fn quality_score<'a>(specs: impl Iterator<Item = &'a SpecificationResult>) -
     })
 }
 
-impl App {
+#[easy_ext::ext(RunExt)]
+pub impl App {
     /// The topic of a clash: what clashes, and a viewpoint on it.
-    pub(super) fn collab_clash_topic(&self, row: &ClashRow, l: Language) -> Topic {
+    fn collab_clash_topic(&self, row: &ClashRow, l: Language) -> Topic {
         let mut topic = Topic::new(&format!("{}: {} × {}", row.rule, row.a_name, row.b_name), &self.collab.author);
         topic.kind = "Clash".into();
         // as heavy as its test says, and the classes of its two elements as labels
@@ -393,7 +395,7 @@ impl App {
 
     /// Keeps the clashes as they are now in the rule set, with what was decided on them, for the
     /// next run to compare with. Nothing when there are none: what was remembered stays.
-    pub(super) fn collab_remember(&mut self) {
+    fn collab_remember(&mut self) {
         if self.collab.clashes.is_empty() || self.collab.partial_run {
             return;
         }
@@ -412,7 +414,7 @@ impl App {
     /// it, the decision made on it then; the others are new. What the run before had and this one
     /// has not is solved. The run is added to the runs so far. A run of a selection only takes
     /// the decisions over.
-    pub(super) fn collab_take_clashes(&mut self, rows: &mut [ClashRow]) {
+    fn collab_take_clashes(&mut self, rows: &mut [ClashRow]) {
         let memory: Vec<crate::collab::rules::ClashMemo> = self.collab.rules().map(|r| r.clash_memory.clone()).unwrap_or_default();
         let known: HashMap<&str, &crate::collab::rules::ClashMemo> = memory.iter().map(|m| (m.key.as_str(), m)).collect();
         let compared = !memory.is_empty() && !self.collab.partial_run;
@@ -490,7 +492,7 @@ impl App {
 
     /// What the issues and the decisions on the clashes are now, as one number: a change in them
     /// changes it.
-    pub(super) fn collab_share_mark(&self) -> u64 {
+    fn collab_share_mark(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for t in &self.collab.issues.topics {
@@ -505,7 +507,7 @@ impl App {
 
     /// Brings the issues and the decisions on clashes here and in the shared folder to the
     /// same; `say` tells what it did also when that is nothing.
-    pub(in crate::app) fn collab_sync(&mut self, say: bool) {
+    fn collab_sync(&mut self, say: bool) {
         let Some(folder) = self.collab.share_folder.clone() else { return };
         let l = self.collab.language;
         let removed = std::mem::take(&mut self.collab.share_removed);
@@ -543,7 +545,7 @@ impl App {
     }
 
     /// The groups of the clashes, each as the places of its rows, in their order.
-    pub(super) fn collab_groups(&self) -> Vec<Vec<usize>> {
+    fn collab_groups(&self) -> Vec<Vec<usize>> {
         let mut groups: Vec<Vec<usize>> = Vec::new();
         for (k, c) in self.collab.clashes.iter().enumerate() {
             match groups.last_mut() {
@@ -556,7 +558,7 @@ impl App {
 
     /// The topic of a group of clashes: what they share, each clash in the description, and a
     /// viewpoint on all of them.
-    pub(super) fn collab_group_topic(&self, rows: &[&ClashRow], l: Language) -> Topic {
+    fn collab_group_topic(&self, rows: &[&ClashRow], l: Language) -> Topic {
         let shared = group_title(rows);
         let (words, priority) = self.clash_words(rows, l);
         let title = words.map_or(shared.clone(), |w| format!("{w} · {shared}"));

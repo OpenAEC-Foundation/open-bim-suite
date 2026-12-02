@@ -119,8 +119,9 @@ fn mm(metres: f64, l: Language) -> String {
     bim_library::millimetres(metres, lang(l))
 }
 
-impl App {
-    pub(in crate::app) fn library_update(&mut self, message: LibraryMessage) -> Task<Message> {
+#[easy_ext::ext(ExplorerTabExt)]
+pub impl App {
+    fn library_update(&mut self, message: LibraryMessage) -> Task<Message> {
         match message {
             LibraryMessage::Toggle(group) => {
                 if !self.library_view.open.remove(&group) {
@@ -157,7 +158,7 @@ impl App {
 
     /// The selected modelled elements a build-up of `role` fits: walls for a wall type, slabs for a
     /// floor, roof or ceiling type.
-    pub(in crate::app) fn assignable(&self, role: Role) -> Vec<ElementId> {
+    fn assignable(&self, role: Role) -> Vec<ElementId> {
         let fits = |id: &ElementId| match self.modeller.model.get(*id).map(|e| &e.shape) {
             Some(Shape::Planar(p)) => matches!(p.form, PlanarForm::Wall { .. }) == (role == Role::Wall),
             _ => false,
@@ -167,7 +168,7 @@ impl App {
 
     /// Gives the selected elements build-up `id` of the library, each as far as the kernel can make
     /// it (a refusal shows); the first stays selected. Returns how many took it.
-    pub(in crate::app) fn assign_build_up(&mut self, id: &str) -> usize {
+    fn assign_build_up(&mut self, id: &str) -> usize {
         let (Some(b), Some(def)) = (self.library.buildup(id), BuildUpDef::from_library(&self.library, id)) else { return 0 };
         let targets = self.assignable(b.role);
         let mut assigned = 0;
@@ -193,7 +194,7 @@ impl App {
     /// The selected modelled systems system type `id` fits: the standing ones for an upright
     /// type, the lying ones (floors, ceilings) for a lying type. A system keeps the way it was
     /// laid out.
-    pub(in crate::app) fn assignable_systems(&self, id: &str) -> Vec<ElementId> {
+    fn assignable_systems(&self, id: &str) -> Vec<ElementId> {
         let Some(lying) = self.library.system_type(id).map(|t| t.lying.is_some()) else { return Vec::new() };
         let fits = |e: &ElementId| matches!(self.modeller.model.get(*e).map(|e| &e.shape), Some(Shape::System(s)) if s.lies() == lying);
         self.selected_modelled().into_iter().filter(fits).collect()
@@ -202,7 +203,7 @@ impl App {
     /// Gives the selected systems system type `id` of the library: its grid, members, panels and
     /// layers, each as far as the kernel can make it (a refusal shows); the first stays selected.
     /// Returns how many took it.
-    pub(in crate::app) fn assign_system_type(&mut self, id: &str) -> usize {
+    fn assign_system_type(&mut self, id: &str) -> usize {
         let targets = self.assignable_systems(id);
         let mut assigned = 0;
         for target in &targets {
@@ -225,7 +226,7 @@ impl App {
     }
 
     /// Adds the types of the library file `name` that the project lacks.
-    pub(in crate::app) fn import_library(&mut self, name: &str, bytes: &[u8]) -> Status {
+    fn import_library(&mut self, name: &str, bytes: &[u8]) -> Status {
         let read = serde_json::from_slice(bytes).map_err(|e| e.to_string()).and_then(|v| bim_library::ifcx::read(&v).map_err(|e| e.to_string()));
         match read {
             Ok(other) => {
@@ -237,7 +238,7 @@ impl App {
     }
 
     /// The Library tab.
-    pub(in crate::app) fn library_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn library_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let lib = &self.library;
         let lg = lang(l);
         let view = &self.library_view;

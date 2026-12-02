@@ -141,8 +141,9 @@ fn mm(v: f64) -> String {
     bim_library::millimetres(v / 1000.0, Lang::En)
 }
 
-impl App {
-    pub(in crate::app) fn house_update(&mut self, message: HouseMessage) -> Task<Message> {
+#[easy_ext::ext(HouseExt)]
+pub impl App {
+    fn house_update(&mut self, message: HouseMessage) -> Task<Message> {
         match message {
             HouseMessage::OpenBrand => {
                 let dialog = rfd::AsyncFileDialog::new().set_title("brand.yaml").add_filter("YAML", &["yaml", "yml"]);
@@ -229,7 +230,7 @@ impl App {
 
     /// Chooses the hatch standard the house style names in the project's library, so its
     /// drawings hatch by it; a style that names none, or one the library lacks, changes nothing.
-    pub(in crate::app) fn follow_house_hatches(&mut self) {
+    fn follow_house_hatches(&mut self) {
         let Some(key) = self.house.hatch_standard.clone() else { return };
         if self.library.hatch_standard().is_some_and(|s| s.key != key) && self.library.choose_hatch_standard(&key) && self.modeller.shown.is_some() && self.modeller.model.iter().next().is_some() {
             self.show_modelled();
@@ -237,7 +238,7 @@ impl App {
     }
 
     /// Takes over the house style an opened project's file holds.
-    pub(in crate::app) fn adopt_house(&mut self, style: &serde_json::Value) {
+    fn adopt_house(&mut self, style: &serde_json::Value) {
         if let Ok(style) = serde_json::from_value::<HouseStyle>(style.clone()) {
             if style.check().is_ok() {
                 self.house = style;
@@ -248,7 +249,7 @@ impl App {
     }
 
     /// The colours of the house style as tiles: a swatch, its name and its hexadecimal value.
-    pub(in crate::app) fn house_colour_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
+    fn house_colour_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let mut tiles: Vec<Element<'_, Message>> = self
             .house
@@ -266,14 +267,14 @@ impl App {
     }
 
     /// The typefaces of the house style as tiles.
-    pub(in crate::app) fn house_font_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
+    fn house_font_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
         let tile = |family: &str, role: &'static str| crate::app::libraries::tile(p, container(text("Aa Bb 123").size(26).color(p.text)).width(Fill).align_x(Center).into(), family.to_string(), role.to_string(), false, None);
         vec![tile(&self.house.fonts.text, l.text("lopende tekst", "running text")), tile(&self.house.fonts.heading, l.text("koppen", "headings"))]
     }
 
     /// The sheet formats of the house style as tiles, each drawn with its margins and its title
     /// block; a click shows it as the sample.
-    pub(in crate::app) fn house_sheet_tiles(&self, p: Palette) -> Vec<Element<'_, Message>> {
+    fn house_sheet_tiles(&self, p: Palette) -> Vec<Element<'_, Message>> {
         let shown = self.sample_sheet().map(|s| s.key.clone());
         self.house
             .sheets
@@ -293,7 +294,7 @@ impl App {
     }
 
     /// The right pane of the source Company: a sample sheet, and the fields of the house style.
-    pub fn house_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn house_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let style = &self.house;
         let view = &self.house_view;
@@ -456,6 +457,7 @@ impl<M> canvas::Program<M> for SampleSheet {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ext::*;
     use crate::app::libraries::{LibrariesMessage, Source};
     use super::*;
 

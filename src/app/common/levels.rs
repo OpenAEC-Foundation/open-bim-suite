@@ -2,6 +2,7 @@
 //! high to low, a form to add one and a button to remove a level that was added. Floor plans and
 //! sheets become further tabs.
 
+use crate::app::ext::*;
 use crate::app::{App, Message, FONT, FONT_BOLD};
 use crate::document::{parse_elevation, Document, LevelError};
 use crate::icons;

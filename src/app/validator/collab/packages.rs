@@ -1,3 +1,4 @@
+use crate::app::ext::*;
 use super::*;
 use crate::app::inform::{Key, MATERIAL, TYPE};
 use crate::app::work_packages::{Group, Input, InputStatus, Interface, Member, Package, Stage};
@@ -107,9 +108,10 @@ fn material_is_steel(material: &str) -> bool {
         })
 }
 
-impl App {
+#[easy_ext::ext(PackagesExt)]
+pub impl App {
     /// The elements of the model that group `group` takes, in their order.
-    pub(crate) fn group_elements(&self, group: &Group) -> Vec<u64> {
+    fn group_elements(&self, group: &Group) -> Vec<u64> {
         let Some(model) = self.model.clone() else { return Vec::new() };
         App::inform_elements(&model)
             .into_iter()
@@ -158,7 +160,7 @@ impl App {
         self.show_rule_view(Some(view));
     }
 
-    pub(crate) fn refresh_package_index(&mut self) {
+    fn refresh_package_index(&mut self) {
         let panel = &mut self.collab.packages;
         let id = self.model.as_ref().map(|model| model.id);
         if id.is_some() && panel.indexed == id {
@@ -294,7 +296,7 @@ impl App {
         }
     }
 
-    pub(super) fn package_action(&mut self, action: Action) -> Task<Message> {
+    fn package_action(&mut self, action: Action) -> Task<Message> {
         let l = self.collab.language;
         let panel = &mut self.collab.packages;
         match action {
@@ -561,7 +563,8 @@ impl App {
     }
 }
 
-impl App {
+#[easy_ext::ext(PackagesExt2)]
+pub impl App {
     /// The group of a package: which elements by a filter, how many and how many of them are not
     /// in the package yet; over the view, into the package, kept as a view, and the package's
     /// quantities to buy it by.
@@ -626,8 +629,9 @@ fn input_label(stage: InputStatus, l: Language) -> &'static str {
     }
 }
 
-impl App {
-    pub(super) fn package_panel<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
+#[easy_ext::ext(PackagesExt3)]
+pub impl App {
+    fn package_panel<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
         let panel = &self.collab.packages;
         let register = &self.work_packages;
         let btn = |label, enabled: bool, action| {

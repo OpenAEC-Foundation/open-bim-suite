@@ -117,8 +117,9 @@ pub fn levels(entry: &Entry) -> String {
     Lod::ALL.iter().zip(entry.lod).filter(|(_, count)| *count > 0).map(|(lod, count)| format!("{}: {count}", lod.name())).collect::<Vec<_>>().join(" · ")
 }
 
-impl App {
-    pub(in crate::app) fn online_update(&mut self, message: OnlineMessage) -> Task<Message> {
+#[easy_ext::ext(OnlineExt)]
+pub impl App {
+    fn online_update(&mut self, message: OnlineMessage) -> Task<Message> {
         match message {
             OnlineMessage::Refresh => {
                 self.online.busy = true;
@@ -161,7 +162,7 @@ impl App {
     }
 
     /// The libraries of the place's index as tiles, and a tile that fetches the index.
-    pub(in crate::app) fn online_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
+    fn online_tiles(&self, p: Palette, l: Language) -> Vec<Element<'_, Message>> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let mut tiles: Vec<Element<'_, Message>> = self
             .online
@@ -181,7 +182,7 @@ impl App {
 
     /// The right pane for the online libraries: the place, what was last said, and the picked
     /// library with the button that adds it to the project.
-    pub fn online_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn online_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.online;
         let line = |content: String| text(content).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph);

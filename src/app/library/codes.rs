@@ -10,6 +10,7 @@
 //! A type has the code of its group by rule; its editor shows that code and lets another of the
 //! library's codes stand in its place.
 
+use crate::app::ext::*;
 use crate::app::libraries::{Category, Editor};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
@@ -116,8 +117,9 @@ fn field<'a>(p: Palette, label: String, control: Element<'a, CodeMessage>) -> El
     row![text(label).size(12).color(p.text_secondary).width(Length::FillPortion(2)), container(control).width(Length::FillPortion(3))].spacing(8).align_y(Center).into()
 }
 
-impl App {
-    pub(in crate::app) fn code_update(&mut self, message: CodeMessage) -> Task<Message> {
+#[easy_ext::ext(CodesExt)]
+pub impl App {
+    fn code_update(&mut self, message: CodeMessage) -> Task<Message> {
         let picked = self.code_view.picked.clone();
         match message {
             CodeMessage::Pick(code) => {
@@ -158,7 +160,7 @@ impl App {
     }
 
     /// The right pane of the Project page: the editor of the picked code.
-    pub fn code_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn code_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.code_view;
         let library = &self.library;

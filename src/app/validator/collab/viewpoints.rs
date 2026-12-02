@@ -1,6 +1,7 @@
 use super::*;
 
-impl App {
+#[easy_ext::ext(ViewpointsExt)]
+pub impl App {
     /// The elements of the model by GlobalId, worked out once per model.
     fn collab_guids(&mut self) -> Arc<HashMap<String, u64>> {
         let Some(model) = self.model.clone() else { return Arc::default() };
@@ -15,7 +16,7 @@ impl App {
         index
     }
 
-    pub(in crate::app) fn collab_guid_of(&self, id: u64) -> Option<String> {
+    fn collab_guid_of(&self, id: u64) -> Option<String> {
         self.model.as_ref()?.props.get(&id).and_then(|p| field(p, "GlobalId")).map(str::to_string)
     }
 
@@ -25,20 +26,20 @@ impl App {
         self.model.as_ref().and_then(|m| m.origins.first().copied()).map_or(world, |o| o.display(world)).as_vec3()
     }
 
-    pub(in crate::app) fn collab_to_world(&self, display: Vec3) -> [f64; 3] {
+    fn collab_to_world(&self, display: Vec3) -> [f64; 3] {
         let display = display.as_dvec3();
         self.model.as_ref().and_then(|m| m.origins.first().copied()).map_or(display, |o| o.world(display)).to_array()
     }
 
     /// Selects these elements and nothing else.
-    pub(super) fn collab_select(&mut self, ids: impl IntoIterator<Item = u64>) {
+    fn collab_select(&mut self, ids: impl IntoIterator<Item = u64>) {
         self.sel.clear();
         self.sel.extend(ids.into_iter().map(Pickable::Element));
         self.selection_changed();
     }
 
     /// Moves the camera so the selection fills the view.
-    pub(super) fn collab_frame_selection(&mut self) {
+    fn collab_frame_selection(&mut self) {
         if let Some(bounds) = self.selection_bounds() {
             let mut to = self.camera;
             to.fit(&bounds, self.aspect());
@@ -47,7 +48,7 @@ impl App {
     }
 
     /// Keep the building in frame and look for an exterior view onto the finding.
-    pub(super) fn collab_frame_finding(&mut self, model: &Model, id: u64) {
+    fn collab_frame_finding(&mut self, model: &Model, id: u64) {
         let Some(bounds) = self.selection_bounds() else { return };
         let mut view = self.fitted(self.camera);
         let centre = Vec3::from_array(bounds.center());
@@ -82,7 +83,7 @@ impl App {
 
     /// What a clash test can take as a side, worked out once per model and language: everything,
     /// the structure and the services, each model, each layer and each class of the model.
-    pub(crate) fn collab_refresh_sides(&mut self) {
+    fn collab_refresh_sides(&mut self) {
         let l = self.collab.language;
         // a coordination file brought its issues: they come in, unless issues are being worked on
         if self.collab.issues.topics.is_empty() && !self.collab.issues_changed {
@@ -127,7 +128,7 @@ impl App {
 
     /// Goes to elements a list names: selects them, alone when the panel isolates, and frames
     /// them.
-    pub(in crate::app) fn collab_go_to(&mut self, ids: impl IntoIterator<Item = u64>) {
+    fn collab_go_to(&mut self, ids: impl IntoIterator<Item = u64>) {
         if self.collab.isolate {
             self.show_all_elements();
         }
@@ -140,7 +141,7 @@ impl App {
 
     /// The lines the 3D view draws for the clash picked: the boxes of its two elements, the
     /// first red and the second blue, and a cross where they clash.
-    pub(in crate::app) fn collab_marks(&self) -> Vec<crate::views3d::Colored> {
+    fn collab_marks(&self) -> Vec<crate::views3d::Colored> {
         const FIRST: [u8; 4] = [214, 40, 40, 255];
         const SECOND: [u8; 4] = [30, 100, 220, 255];
         const AT: [u8; 4] = [255, 140, 0, 255];
@@ -174,14 +175,14 @@ impl App {
     /// Shows a viewpoint: what it hides, selects and cuts, from where it looks.
     /// Takes away the dimensions and remarks an issue's viewpoint drew, with what was measured
     /// over them; what was measured while no issue drew any stays.
-    pub(crate) fn collab_clear_markup(&mut self) {
+    fn collab_clear_markup(&mut self) {
         if std::mem::take(&mut self.collab.markup) {
             self.measure.results.clear();
             self.measure.picks.clear();
         }
     }
 
-    pub(super) fn collab_show_viewpoint(&mut self, view: &Viewpoint) {
+    fn collab_show_viewpoint(&mut self, view: &Viewpoint) {
         let guids = self.collab_guids();
         let ids = |list: &[String]| -> Vec<u64> { list.iter().filter_map(|g| guids.get(g).copied()).collect() };
         self.show_all_elements();
@@ -272,7 +273,7 @@ impl App {
     }
 
     /// The view as it is, as a viewpoint without a picture.
-    pub(super) fn collab_viewpoint_now(&self) -> Viewpoint {
+    fn collab_viewpoint_now(&self) -> Viewpoint {
         let mut view = Viewpoint::new();
         let eye = self.camera.eye();
         let f = (self.camera.target - eye).try_normalize().unwrap_or(Vec3::X);
@@ -304,7 +305,7 @@ impl App {
     }
 
     /// A viewpoint that looks at a place from where the camera looks now, with elements selected.
-    pub(in crate::app) fn collab_viewpoint_at(&self, at: Vec3, reach: f32, ids: &[u64]) -> Viewpoint {
+    fn collab_viewpoint_at(&self, at: Vec3, reach: f32, ids: &[u64]) -> Viewpoint {
         let mut view = Viewpoint::new();
         let f = (self.camera.target - self.camera.eye()).try_normalize().unwrap_or(Vec3::new(-0.5, 0.6, -0.6).normalize());
         let up = (Vec3::Z - f * Vec3::Z.dot(f)).try_normalize().unwrap_or(Vec3::Y);
@@ -314,19 +315,19 @@ impl App {
         view
     }
 
-    pub(super) fn collab_topic_mut(&mut self) -> Option<&mut Topic> {
+    fn collab_topic_mut(&mut self) -> Option<&mut Topic> {
         let guid = self.collab.topic.clone()?;
         self.collab.issues_changed = true;
         self.collab.issues.topics.iter_mut().find(|t| t.guid == guid)
     }
 
-    pub(in crate::app) fn collab_note(&mut self, tone: Tone, message: impl Into<String>) {
+    fn collab_note(&mut self, tone: Tone, message: impl Into<String>) {
         self.collab.notice = Some((tone, message.into()));
     }
 
     /// Where a clash is to be looked at: around where it clashes, as far as the smaller of its
     /// two elements reaches (the window, not the wall it stands in), at least a metre across.
-    pub(in crate::app) fn collab_clash_focus(&self, row: &ClashRow) -> Option<crate::model::Bounds> {
+    fn collab_clash_focus(&self, row: &ClashRow) -> Option<crate::model::Bounds> {
         let model = self.model.as_ref()?;
         let (a, b) = (model.element_bounds(row.a), model.element_bounds(row.b));
         let small = match (a, b) {
@@ -353,7 +354,7 @@ impl App {
     /// (the depth of a window or a door, the thickness of a wall), on the side the camera is
     /// on; the camera turned to look at the cut face, a little from the side and from above.
     /// The turn is the camera's yaw and pitch (radians).
-    pub(in crate::app) fn collab_clash_cut(&self, row: &ClashRow) -> Option<(crate::section::SectionBox, f32, f32)> {
+    fn collab_clash_cut(&self, row: &ClashRow) -> Option<(crate::section::SectionBox, f32, f32)> {
         let model = self.model.as_ref()?;
         let focus = self.collab_clash_focus(row)?;
         let matrix = self.model_matrix();
@@ -386,7 +387,7 @@ impl App {
     }
 
     /// Open the local section directly, even when the previous view had clipping switched off.
-    pub(super) fn collab_look_at_clash(&mut self, row: &ClashRow) {
+    fn collab_look_at_clash(&mut self, row: &ClashRow) {
         let Some((cut, yaw, pitch)) = self.collab_clash_cut(row) else { return };
         self.section = Some(cut);
         self.section_on = true;
@@ -397,7 +398,7 @@ impl App {
     }
 
     /// Shows the clashes of group `g` as an issue of them shows.
-    pub(super) fn collab_show_clashes(&mut self, g: usize) {
+    fn collab_show_clashes(&mut self, g: usize) {
         let rows: Vec<ClashRow> = self.collab.clashes.iter().filter(|c| c.group == g).cloned().collect();
         self.collab_show_rows(rows);
     }
@@ -405,7 +406,7 @@ impl App {
     /// Shows clashes as an issue of them shows: the camera on where they clash, as near as
     /// their smaller elements ask, looking the way it looked; their elements red (the first of
     /// each clash) and blue, everything else see-through.
-    pub(super) fn collab_show_rows(&mut self, rows: Vec<ClashRow>) {
+    fn collab_show_rows(&mut self, rows: Vec<ClashRow>) {
         let Some(model) = self.model.clone() else { return };
         // clashes spread over the building make a picture of nothing: of such a group the
         // picture shows those within a few metres of the one with the most others near it
@@ -466,7 +467,7 @@ impl App {
     }
 
     /// The look of each unit while a picture of clashes is taken; None otherwise.
-    pub(crate) fn clash_looks(&self, units: usize, owner: impl Fn(usize) -> Option<crate::explode::UnitOwner>) -> Option<Vec<[f32; 4]>> {
+    fn clash_looks(&self, units: usize, owner: impl Fn(usize) -> Option<crate::explode::UnitOwner>) -> Option<Vec<[f32; 4]>> {
         let (first, second) = self.collab.clash_shown.as_ref()?;
         let (near, shared) = (&self.collab.clash_near, self.collab.clash_shared);
         let pack = |[r, g, b]: [u8; 3]| ((u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)) + 1) as f32;

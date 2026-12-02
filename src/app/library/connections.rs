@@ -20,6 +20,7 @@
 //! Not yet: previews in the picker, only the types that fit the meeting, a key, applying a type
 //! to all like meetings at once, and the families the kernel has no recipe for.
 
+use crate::app::ext::*;
 use crate::app::libraries::{Category, Shelf};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
@@ -193,8 +194,9 @@ impl std::fmt::Display for Choice {
     }
 }
 
-impl App {
-    pub(in crate::app) fn connection_update(&mut self, message: ConnectionMessage) {
+#[easy_ext::ext(ConnectionsExt)]
+pub impl App {
+    fn connection_update(&mut self, message: ConnectionMessage) {
         match message {
             ConnectionMessage::Pick(id) => self.connection_view = ConnectionView { picked: Some(id), ..ConnectionView::default() },
             ConnectionMessage::Take(shelf, id) => {
@@ -249,7 +251,7 @@ impl App {
 
     /// The selected join takes the recipe of type `id` of the project's library (a cut stays a
     /// cut, and takes only a cut's type).
-    pub(in crate::app) fn set_join_type(&mut self, id: &str) {
+    fn set_join_type(&mut self, id: &str) {
         let Some(connection) = self.library.connection_type(id) else { return };
         self.set_join_recipe(kind(&connection.recipe));
         // the last used are listed first the next time
@@ -261,7 +263,7 @@ impl App {
 
     /// The connection types of `family` of the source shown as tiles: what a type does to
     /// start with, its name and its key.
-    pub(in crate::app) fn connection_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, family: Family) -> Vec<Element<'a, Message>> {
+    fn connection_tiles<'a>(&'a self, p: Palette, l: Language, library: &'a Library, family: Family) -> Vec<Element<'a, Message>> {
         let lang = crate::app::library::explorer_tab::lang(l);
         library
             .connection_types_of(family)
@@ -275,7 +277,7 @@ impl App {
     }
 
     /// The right pane for the connections: the picked one of `library`, on `shelf`.
-    pub fn connection_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
+    fn connection_pane<'a>(&'a self, p: Palette, l: Language, library: &'a Library, shelf: Shelf) -> Element<'a, Message> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.connection_view;
         let Some(connection) = view.picked.as_deref().and_then(|id| library.connection_type(id)) else {
@@ -325,7 +327,7 @@ impl App {
     /// The line of a join's properties that picks its type: the types of the project's library
     /// between two members, with the one the join is of now picked (none when its sizes are
     /// its own).
-    pub(in crate::app) fn join_type_picker<'a>(&'a self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'a, Message> {
+    fn join_type_picker<'a>(&'a self, p: Palette, l: Language, now: &ConnectionKind) -> Element<'a, Message> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let view = &self.connection_view;
         // the favourites first, then the last used, then the others; only those the typed words find

@@ -398,8 +398,9 @@ impl std::fmt::Display for Choice {
     }
 }
 
-impl App {
-    pub(in crate::app) fn standard_update(&mut self, message: StandardMessage) -> Task<Message> {
+#[easy_ext::ext(StandardsExt)]
+pub impl App {
+    fn standard_update(&mut self, message: StandardMessage) -> Task<Message> {
         let picked = self.standard_view.picked.clone();
         let typing = matches!(message, StandardMessage::Typed(..));
         let outcome = match message {
@@ -522,7 +523,7 @@ impl App {
 
     /// Takes over the drawing standard an opened project's file holds: its nodes, as the reader
     /// gives them under [`crate::export::ifcx::STANDARDS`].
-    pub(in crate::app) fn adopt_standard(&mut self, nodes: &Value) {
+    fn adopt_standard(&mut self, nodes: &Value) {
         if let Ok(mut standards) = drawing::read(&serde_json::json!({ "data": nodes })) {
             if !standards.is_empty() {
                 self.standard = standards.remove(0);
@@ -534,7 +535,7 @@ impl App {
     /// The tiles of a category of the standard on the Library page: its kinds of drawing, its
     /// scales, its line patterns, its line weights, its line styles or its text styles, each with a look at it. A
     /// click picks one (its fields are in the right pane); the last tile makes one more.
-    pub(in crate::app) fn standard_tiles(&self, p: Palette, l: Language, category: Category) -> Vec<Element<'_, Message>> {
+    fn standard_tiles(&self, p: Palette, l: Language, category: Category) -> Vec<Element<'_, Message>> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let standard = &self.standard;
         let picked = &self.standard_view.picked;
@@ -652,7 +653,7 @@ impl App {
     }
 
     /// The right pane of the Library product: the fields of what is picked of the standard.
-    pub fn standard_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn standard_pane(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let standard = &self.standard;
         let view = &self.standard_view;
@@ -812,6 +813,7 @@ impl<M> canvas::Program<M> for LineSample {
 
 #[cfg(test)]
 mod tests {
+    use crate::app::ext::*;
     use super::*;
 
     #[test]

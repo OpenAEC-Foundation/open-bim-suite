@@ -10,6 +10,7 @@ pub(crate) mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ui_control;
 
+use crate::app::ext::*;
 use crate::annotations::Measurement;
 use crate::app::{face_at, pick_triangle, App, Message, Status};
 use crate::explode::ExplodeMode;

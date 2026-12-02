@@ -5,6 +5,7 @@
 //! The checks that read an IFC file itself give a report per IFC model; a model of another
 //! format (a coordination file, a native file) gets a report here, with these checks alone.
 
+use crate::app::ext::*;
 use crate::app::collab::{field, Checked};
 use crate::app::App;
 use crate::collab::rules::RuleSet;
@@ -87,7 +88,8 @@ fn result(code: &str, name: &str) -> SpecificationResult {
     }
 }
 
-impl App {
+#[easy_ext::ext(ShapeChecksExt)]
+pub impl App {
     /// The elements of open model `which` with a shape and a class that is built.
     fn placed_elements(model: &Model, which: u32) -> Vec<Placed> {
         let mut out = Vec::new();
@@ -112,7 +114,7 @@ impl App {
     /// Adds the checks on the drawn models to `checked`: a report for each open model that has
     /// none, the checks of the rooms when the rule set asks them, and those of the elements'
     /// places with the model checks. Returns the walks of the rooms to their way out.
-    pub(in crate::app) fn shape_checks(&self, checked: &mut Vec<Checked>, rules: &RuleSet) -> std::collections::HashMap<u64, Vec<[f32; 3]>> {
+    fn shape_checks(&self, checked: &mut Vec<Checked>, rules: &RuleSet) -> std::collections::HashMap<u64, Vec<[f32; 3]>> {
         let Some(model) = self.model.clone() else { return Default::default() };
         if !rules.rooms.on && !rules.model_checks {
             return Default::default();

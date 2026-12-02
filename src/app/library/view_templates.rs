@@ -18,6 +18,7 @@
 //! Not yet: a whole sample building drawn by the template, pens and colours per rule, and a view
 //! of the Modeller that follows one.
 
+use crate::app::ext::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_library::annotate::Described;
@@ -137,8 +138,9 @@ pub fn look_line(look: &Look, l: Language) -> String {
     }
 }
 
-impl App {
-    pub(in crate::app) fn view_template_update(&mut self, message: ViewTemplateMessage) {
+#[easy_ext::ext(ViewTemplatesExt)]
+pub impl App {
+    fn view_template_update(&mut self, message: ViewTemplateMessage) {
         let picked = self.view_template_view.picked.clone();
         let picked = picked.as_deref();
         match message {
@@ -245,7 +247,7 @@ impl App {
 
     /// The view templates of the source shown as tiles: the phase as its look, the name, and
     /// its scale with how many rules it has.
-    pub(in crate::app) fn view_template_tiles(&self, p: Palette, l: Language, library: &bim_library::Library) -> Vec<Element<'_, Message>> {
+    fn view_template_tiles(&self, p: Palette, l: Language, library: &bim_library::Library) -> Vec<Element<'_, Message>> {
         let lang = crate::app::library::explorer_tab::lang(l);
         library
             .view_templates
@@ -260,7 +262,7 @@ impl App {
     }
 
     /// The right pane for the view templates: the picked one.
-    pub fn view_template_pane<'a>(&'a self, p: Palette, l: Language, library: &'a bim_library::Library) -> Element<'a, Message> {
+    fn view_template_pane<'a>(&'a self, p: Palette, l: Language, library: &'a bim_library::Library) -> Element<'a, Message> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let Some(template) = self.view_template_view.picked.as_deref().and_then(|key| library.view_template(key)) else {
             let hint = l.text("Klik een weergavesjabloon om te zien wat het toont.", "Click a view template to see what it shows.");

@@ -4,6 +4,7 @@
 //! into the files: an element's class is a property the Validator reads
 //! (`@classification:<name>`), so colouring, takeoffs, sets and views by rules all take it.
 
+use crate::app::ext::*;
 use crate::app::collab::{ask_file, Side};
 use crate::app::inform::Key;
 use crate::app::rule_views::Pick;
@@ -123,7 +124,8 @@ pub struct State {
     sorted: Mutex<HashMap<String, (u64, u64, usize, Sorted)>>,
 }
 
-impl App {
+#[easy_ext::ext(ClassifyExt)]
+pub impl App {
     /// The classification of the rule set named `name`.
     fn classification(&self, name: &str) -> Option<&Classification> {
         self.collab.rules()?.classifications.iter().find(|c| c.name == name)
@@ -140,7 +142,7 @@ impl App {
     /// The elements of the model sorted by classification `name`: for each, the first class one
     /// of whose rules takes it. Worked out again when the model, the rule set or the
     /// classifications changed.
-    pub(crate) fn sorted_by(&self, name: &str) -> Option<Sorted> {
+    fn sorted_by(&self, name: &str) -> Option<Sorted> {
         let model = self.model.clone()?;
         let classification = self.classification(name)?;
         let stamp = (model.id, self.collab.classify.generation, self.collab.rule_set);
@@ -169,7 +171,7 @@ impl App {
 
     /// The clash tests of the matrix of classes, for the models open: each pair on whose two
     /// sides take elements, as a test of those elements against each other.
-    pub(crate) fn class_clash_tests(&self, rules: &RuleSet) -> Vec<ClashRule> {
+    fn class_clash_tests(&self, rules: &RuleSet) -> Vec<ClashRule> {
         let Some(model) = self.model.clone() else { return Vec::new() };
         let elements = App::inform_elements(&model);
         let mut tests = Vec::new();
@@ -202,7 +204,7 @@ impl App {
 
     /// The labels a clash's issue carries: the class of each of its elements, in every
     /// classification of the rule set.
-    pub(crate) fn class_labels(&self, ids: &[u64]) -> Vec<String> {
+    fn class_labels(&self, ids: &[u64]) -> Vec<String> {
         let mut labels: Vec<String> = Vec::new();
         for c in self.collab.rules().map(|r| r.classifications.clone()).unwrap_or_default() {
             for &id in ids {
@@ -221,7 +223,7 @@ impl App {
     }
 
     /// Element `id`'s class in the classification of property `key` (`@classification:<name>`).
-    pub(crate) fn class_value(&self, id: u64, key: &str) -> Option<String> {
+    fn class_value(&self, id: u64, key: &str) -> Option<String> {
         let name = key.strip_prefix(CLASSIFICATION)?;
         let (c, _) = *self.sorted_by(name)?.get(&id)?;
         Some(self.classification(name)?.classes.get(c)?.label())
@@ -229,7 +231,7 @@ impl App {
 
     /// The classifications changed: the elements are sorted again, and what shows them is
     /// drawn again (the properties to choose from, the colours, a view by rules).
-    pub(crate) fn classes_changed(&mut self) {
+    fn classes_changed(&mut self) {
         self.collab.classify.generation += 1;
         self.collab.inform.forget_keys();
         let colour_by = self.collab.inform.colour_by.clone();
@@ -271,7 +273,7 @@ impl App {
         Ok(k)
     }
 
-    pub(in crate::app) fn classify_handle(&mut self, event: Event) -> Task<Message> {
+    fn classify_handle(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
         let changes = !matches!(
             event,
@@ -483,7 +485,7 @@ impl App {
     /// The remote's `collab_classification`: list, add the NL-SfB start, save one given as JSON,
     /// remove one, report how many elements each class has per model and which have none, and
     /// colour the model by one.
-    pub(crate) fn classify_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
+    fn classify_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
         use serde_json::json;
         let index = a.get("index").and_then(|v| v.as_u64()).map(|v| v as usize);
         let list = |app: &App| json!(app.collab.rules().map(|r| r.classifications.iter().enumerate().map(|(k, c)| json!({ "index": k, "name": c.name, "classes": c.classes.len() })).collect::<Vec<_>>()));
@@ -572,7 +574,7 @@ impl App {
     /// The Classification tab: the classifications of the rule set, the classes of the one
     /// picked with how many elements each takes, a class opened with its rules and conditions,
     /// and what no class takes.
-    pub(in crate::app) fn classify_panel<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
+    fn classify_panel<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
         let state = &self.collab.classify;
         let p = self.theme.palette();
         let go = |e: Event| Message::Collab(crate::app::collab::Event::Classes(e));

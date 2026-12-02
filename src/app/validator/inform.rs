@@ -5,6 +5,7 @@
 //! A property is one of an element's own (its file's), or what every element has: the model it
 //! comes from, its layer and its class.
 
+use crate::app::ext::*;
 use crate::app::collab::{field, Side};
 use crate::app::{App, Message};
 use crate::collab::rules::{matches, SelectionSet, Takeoff};
@@ -188,9 +189,10 @@ pub fn quantities(triangles: &[[Vec3; 3]], closed: bool) -> (f32, f32, Option<f3
     (length, area, volume)
 }
 
-impl App {
+#[easy_ext::ext(InformExt)]
+pub impl App {
     /// The drawn elements of the model, each once, with the layer it is first drawn in.
-    pub(in crate::app) fn inform_elements(model: &Model) -> Vec<(u64, usize)> {
+    fn inform_elements(model: &Model) -> Vec<(u64, usize)> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for (l, layer) in model.layers.iter().enumerate().filter(|(_, layer)| !layer.points) {
@@ -204,7 +206,7 @@ impl App {
     }
 
     /// The value of property `key` of element `id`, drawn in layer `layer`.
-    pub(crate) fn inform_value(&self, model: &Model, id: u64, layer: usize, key: &str) -> Option<String> {
+    fn inform_value(&self, model: &Model, id: u64, layer: usize, key: &str) -> Option<String> {
         let props = model.props.get(&id).map(String::as_str).unwrap_or("");
         match key {
             MODEL => {
@@ -229,7 +231,7 @@ impl App {
 
     /// The properties to choose from: none, the model, the layer, the class, then those the
     /// elements have, the most common first. Worked out once per model and language.
-    pub(in crate::app) fn inform_refresh(&mut self) {
+    fn inform_refresh(&mut self) {
         let l = self.collab.language;
         let id = self.model.as_ref().map(|m| m.id);
         if id.is_none() {
@@ -274,7 +276,7 @@ impl App {
 
     /// Colours the model by property `key` (none: as it is): a colour for each value, the most
     /// common first, grey for the elements without one.
-    pub(crate) fn colour_by(&mut self, key: &str) {
+    fn colour_by(&mut self, key: &str) {
         self.collab.inform.colour_by = key.to_string();
         let mut legend: Vec<LegendRow> = Vec::new();
         let mut painted = HashMap::new();
@@ -327,7 +329,7 @@ impl App {
 
     /// The look of each unit when the model is coloured by a property: its value's colour, the
     /// elements without a value grey and see-through. None when it is not coloured.
-    pub(crate) fn painted_looks(&self, units: usize, owner: impl Fn(usize) -> Option<UnitOwner>) -> Option<Vec<[f32; 4]>> {
+    fn painted_looks(&self, units: usize, owner: impl Fn(usize) -> Option<UnitOwner>) -> Option<Vec<[f32; 4]>> {
         let painted = &self.collab.inform.painted;
         if painted.is_empty() {
             return None;
@@ -348,7 +350,7 @@ impl App {
     }
 
     /// The elements of a set as the open models have them now.
-    pub(crate) fn set_elements(&self, set: &SelectionSet) -> Vec<u64> {
+    fn set_elements(&self, set: &SelectionSet) -> Vec<u64> {
         let Some(model) = self.model.clone() else { return Vec::new() };
         let elements = Self::inform_elements(&model);
         if !set.property.is_empty() {
@@ -360,7 +362,7 @@ impl App {
 
     /// Makes the table of a takeoff: a row for each group (or each element), how many, and their
     /// length, area and volume summed; a total under them.
-    pub(crate) fn takeoff_schedule(&self, takeoff: &Takeoff) -> Option<Schedule> {
+    fn takeoff_schedule(&self, takeoff: &Takeoff) -> Option<Schedule> {
         let model = self.model.clone()?;
         let l = self.collab.language;
         let file = |id: u64| self.inform_value(&model, id, 0, MODEL).unwrap_or_default();
@@ -426,7 +428,7 @@ impl App {
     }
 
     /// Shows a takeoff's table under the 3D view, in place of an older one of its name.
-    pub(crate) fn show_takeoff(&mut self, takeoff: &Takeoff) -> Task<Message> {
+    fn show_takeoff(&mut self, takeoff: &Takeoff) -> Task<Message> {
         let l = self.collab.language;
         let Some(schedule) = self.takeoff_schedule(takeoff) else {
             self.collab_note(Tone::Warning, l.text("Open eerst een model.", "Open a model first."));
@@ -447,7 +449,7 @@ impl App {
         self.open_schedule(i)
     }
 
-    pub(in crate::app) fn inform_handle(&mut self, event: Event) -> Task<Message> {
+    fn inform_handle(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
         match event {
             Event::ColourBy(key) => {
@@ -572,7 +574,7 @@ impl App {
     /// The remote's commands: `collab_colours` (colour by a property, or off), `collab_sets`
     /// (list, save the selection, add one by property, apply, remove) and `collab_takeoff` (make
     /// one, keep it in the rule set, list those kept).
-    pub(crate) fn inform_command(&mut self, cmd: &str, a: &serde_json::Value) -> Result<serde_json::Value, String> {
+    fn inform_command(&mut self, cmd: &str, a: &serde_json::Value) -> Result<serde_json::Value, String> {
         use serde_json::json;
         let text = |k: &str| a.get(k).and_then(|v| v.as_str()).map(str::to_string);
         let index = |k: &str| a.get(k).and_then(|v| v.as_u64()).map(|v| v as usize);
@@ -655,7 +657,7 @@ impl App {
 
     /// The tab of colours and sets: what the model is coloured by and its legend; the sets of the
     /// rule set, each to select, show alone or hide.
-    pub(in crate::app) fn inform_colours<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
+    fn inform_colours<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
         let state = &self.collab.inform;
         let p = self.theme.palette();
         let go = |e: Event| Message::Collab(crate::app::collab::Event::Inform(e));
@@ -730,7 +732,7 @@ impl App {
 
     /// The tab of takeoffs: which elements, grouped how, made into a table under the 3D view;
     /// the takeoffs the rule set keeps.
-    pub(in crate::app) fn inform_takeoffs<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
+    fn inform_takeoffs<'a>(&'a self, look: Look, l: Language, sides: &'a [Side]) -> Element<'a, Message> {
         let state = &self.collab.inform;
         let go = |e: Event| Message::Collab(crate::app::collab::Event::Inform(e));
         let draft = &state.draft;

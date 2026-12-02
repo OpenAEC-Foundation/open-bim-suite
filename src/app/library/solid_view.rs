@@ -8,6 +8,7 @@
 //! material's colour, lit from the upper left, its edges drawn darker. A look at a type, not the
 //! model's own viewport: it needs no model and no graphics card.
 
+use crate::app::ext::*;
 use crate::app::libraries::{Item, LibrariesMessage, Shelf, Source};
 use crate::app::{App, Message, FONT, FONT_BOLD};
 use crate::theme::Palette;
@@ -350,12 +351,13 @@ pub(in crate::app) fn solid_view<'a, M: 'a>(scene: Scene, p: Palette, height: f3
     canvas_widget(SolidView { scene, paper: p.surface }).width(Fill).height(height).into()
 }
 
-impl App {
+#[easy_ext::ext(SolidViewExt)]
+pub impl App {
     /// The thing picked on the Library page as the 3D view shows it, with its name: the
     /// build-up, the linear type or the system picked of the project, or the one looked at of
     /// another library (a profile of the steel table too). A material, a hatch and a setting of
     /// the drawing standard have no view in 3D.
-    pub fn library_scene(&self, l: Language) -> Option<(String, Scene)> {
+    fn library_scene(&self, l: Language) -> Option<(String, Scene)> {
         let lang = crate::app::library::explorer_tab::lang(l);
         let item = if self.libraries.source == Source::Project {
             let picked = |view: &Option<String>, item: fn(Shelf, String) -> Item| view.clone().map(|id| item(Shelf::Project, id));
@@ -386,7 +388,7 @@ impl App {
 
     /// The 3D tab of the Library page: the picked thing, turned by a drag, under it its name and
     /// the way to pull its layers apart.
-    pub(in crate::app) fn solid_page(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn solid_page(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let Some((name, scene)) = self.library_scene(l) else {
             let hint = l.text("Kies bij Tegels een opbouw, een staaftype, een staalprofiel of een systeem: hier staat het dan in 3D.", "Pick a build-up, a linear type, a steel profile or a system under Tiles: it stands here in 3D.");
             return text(hint).size(12).color(p.text_secondary).wrapping(Wrapping::Word).into();

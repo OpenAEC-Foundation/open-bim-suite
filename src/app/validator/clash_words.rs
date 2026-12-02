@@ -113,7 +113,8 @@ fn weigh(a: &str, b: &str, kind: Kind, reach: Reach, copy: bool, count: usize) -
     }
 }
 
-impl App {
+#[easy_ext::ext(ClashWordsExt)]
+pub impl App {
     fn class_of(&self, id: u64) -> &str {
         self.model.as_ref().and_then(|m| m.props.get(&id)).and_then(|p| field(p, "IfcType")).unwrap_or("")
     }
@@ -121,7 +122,7 @@ impl App {
     /// What a group of clashes is called and how soon it asks to be picked up: by the pair of
     /// classes most of its clashes are between, and the worst of those. `None` for the words
     /// when the classes have none.
-    pub(in crate::app) fn clash_words(&self, rows: &[&ClashRow], l: Language) -> (Option<String>, Priority) {
+    fn clash_words(&self, rows: &[&ClashRow], l: Language) -> (Option<String>, Priority) {
         let mut pairs: Vec<((String, String), Vec<&ClashRow>)> = Vec::new();
         for r in rows {
             let (a, b) = (self.class_of(r.a).to_ascii_lowercase(), self.class_of(r.b).to_ascii_lowercase());
