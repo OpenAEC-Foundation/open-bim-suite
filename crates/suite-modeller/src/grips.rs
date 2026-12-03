@@ -75,10 +75,11 @@ pub impl App {
             None => self.source_gripped()?.shape,
         };
         let (mut points, _) = edit_points(&shape);
-        points.push((points[0] + points[1]) / 2.0);
-        // a modelled wall or system: the grip of its top, where it shows apart from the middle
-        if self.gripped().is_some() {
-            points.extend(self.height_grip(&shape));
+        // a modelled wall or system seen from aside: the middle at half its height, then the grips
+        // of its top and its foot
+        match self.gripped().and_then(|_| self.standing_grips(&shape)) {
+            Some(standing) => points.extend(standing),
+            None => points.push((points[0] + points[1]) / 2.0),
         }
         Some(EditOverlay {
             selected_sketch_line: None,
@@ -107,12 +108,17 @@ pub impl App {
             }
         }
         let Some(element) = self.gripped() else { return };
-        if index == crate::shape_handles::TOP_GRIP {
-            return self.begin_height_drag(element);
+        if index == crate::shape_handles::TOP_GRIP || index == crate::shape_handles::BASE_GRIP {
+            return self.begin_stand_drag(element, index == crate::shape_handles::BASE_GRIP);
         }
+        // the middle grip seen from aside stands at half the height: the move is held there
+        let shown = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)).and_then(|s| self.standing_grips(&s)).map(|g| g[0]);
         let picked = if index < 2 { vec![index] } else { vec![0, 1] };
         self.modeller.edit = Some(Edit { element, picked, grab: None, grips: true });
         self.begin_grab(index, false);
+        if let (false, Some(held), Some(grab)) = (index < 2, shown, self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut())) {
+            grab.origin = held;
+        }
     }
 
     /// Puts a grip's move down, the element's points now at `points`: it and the walls joined to

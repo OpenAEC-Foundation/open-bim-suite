@@ -1,12 +1,16 @@
 //! Shape handles of a wall and of a standing system: besides the grips at its ends and its
-//! middle (`crate::grips`), a selected one has a grip at the middle of its top.
+//! middle (`crate::grips`), a selected one has a grip at the middle of its top and one at the
+//! middle of its foot.
 //!
-//! - **Dragging it** up or down changes the element's height; its base stays. The drag runs along
-//!   the vertical through the grip and is rounded as other moves are. A top that comes within
-//!   [`LEVEL_SNAP`] of a level goes to that level and reaches it from then on (it follows the
-//!   level); dropped elsewhere the height is the element's own.
-//! - **Where it shows.** Only where it can be told from the middle grip: seen from straight
-//!   above the two lie on one point of the screen, and the top grip is left out.
+//! - **Dragging the top** up or down changes the element's height; its base stays. The drag runs
+//!   along the vertical through the grip and is rounded as other moves are. A top that comes
+//!   within [`LEVEL_SNAP`] of a level goes to that level and reaches it from then on (it follows
+//!   the level); dropped elsewhere the height is the element's own.
+//! - **Dragging the foot** moves the base; the top stays where it is. A foot that comes within
+//!   [`LEVEL_SNAP`] of a level goes to that level.
+//! - **Where they show.** Only where they can be told apart: seen from straight above they lie on
+//!   one point of the screen with the middle grip, and both are left out. Where they show, the
+//!   middle grip (which moves the whole element) stands at half the height, between the two.
 //! - **When it is put down** the kernel makes the element at its new height, with its corners and
 //!   joins; a height it refuses leaves the element as it was and the banner says why.
 
@@ -20,6 +24,8 @@ use iced::Color;
 
 /// The grip of the top comes after the two ends and the middle.
 pub const TOP_GRIP: usize = 3;
+/// The grip of the foot comes after that of the top.
+pub const BASE_GRIP: usize = 4;
 /// A top dragged to within this of a level (metres) goes to the level.
 const LEVEL_SNAP: f64 = 0.1;
 /// The top grip shows when it lies at least this far from the middle grip on screen (logical
@@ -46,6 +52,18 @@ fn with_height(shape: &Shape, height: f64) -> Shape {
     shape
 }
 
+/// `shape` with its base moved to `base`, its top where it was.
+fn with_base(shape: &Shape, base: f64) -> Shape {
+    let Some((old, height)) = stands(shape) else { return shape.clone() };
+    let mut shape = with_height(shape, old + height - base);
+    match &mut shape {
+        Shape::Planar(PlanarDef { form: PlanarForm::Wall { base: b, .. }, .. }) => *b = base,
+        Shape::System(s) => s.base = base,
+        _ => {}
+    }
+    shape
+}
+
 /// The middle of the top of a wall or a standing system (scene coordinates).
 fn top_middle(shape: &Shape) -> Option<DVec3> {
     let (base, height) = stands(shape)?;
@@ -66,11 +84,28 @@ pub impl App {
         ((a.0 - b.0).hypot(a.1 - b.1) >= APART_PIXELS).then_some(top)
     }
 
+    /// The grips of the top, the foot and the middle of `shape` where the top grip shows: the
+    /// middle at half the height, so the three stand apart.
+    fn standing_grips(&self, shape: &Shape) -> Option<[DVec3; 3]> {
+        let top = self.height_grip(shape)?;
+        let (base, height) = stands(shape)?;
+        Some([DVec3::new(top.x, top.y, base + height / 2.0), top, DVec3::new(top.x, top.y, base)])
+    }
+
     /// A press on the top grip of selected element `element`: a drag of its height begins, along
     /// the vertical.
     fn begin_height_drag(&mut self, element: ElementId) {
+        self.begin_stand_drag(element, false)
+    }
+
+    /// A press on the grip of the top (or, `foot`, of the foot) of `element`: a drag along the
+    /// vertical begins.
+    fn begin_stand_drag(&mut self, element: ElementId, foot: bool) {
         let Some(shape) = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)) else { return };
-        let Some(top) = top_middle(&shape) else { return };
+        let Some(mut top) = top_middle(&shape) else { return };
+        if foot {
+            top.z = stands(&shape).map_or(top.z, |(base, _)| base);
+        }
         let (from, _) = edit_points(&shape);
         // no point picked: the element's points stay, only how far the top went is kept
         self.modeller.edit = Some(Edit { element, picked: Vec::new(), grab: Some(Grab { from, origin: top, delta: DVec3::ZERO, axis: Some(Axis::Z), by_key: false, typed: String::new() }), grips: true });
@@ -82,6 +117,21 @@ pub impl App {
         let edit = self.modeller.edit.as_ref().filter(|e| e.grips && e.picked.is_empty())?;
         let grab = edit.grab.as_ref().filter(|g| g.axis == Some(Axis::Z))?;
         Some(grab.delta.z)
+    }
+
+    /// Whether the drag under way is of the foot grip (it began at the element's base).
+    fn foot_dragged(&self) -> bool {
+        let origin = self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()).map(|g| g.origin.z);
+        let base = self.edited().and_then(|(_, s)| stands(&s)).map(|(base, height)| (base, height));
+        matches!((origin, base), (Some(z), Some((base, height))) if height > 0.0 && (z - base).abs() < (z - base - height).abs())
+    }
+
+    /// The base the element gets with its foot dragged by `dz`: on a level when it comes near one.
+    fn dragged_base(&self, shape: &Shape, dz: f64) -> Option<f64> {
+        let (base, height) = stands(shape)?;
+        let foot = base + dz;
+        let level = self.document.levels().iter().filter(|l| (l.elevation - foot).abs() <= LEVEL_SNAP && l.elevation < base + height).min_by(|a, b| (a.elevation - foot).abs().total_cmp(&(b.elevation - foot).abs()));
+        Some(level.map_or(foot, |l| l.elevation))
     }
 
     /// The height the dragged element gets: its own and how far the top went, its top on a level
@@ -105,15 +155,23 @@ pub impl App {
     /// it. False when no such drag was under way.
     fn put_height_down(&mut self) -> bool {
         let Some(dz) = self.height_drag() else { return false };
+        let foot = self.foot_dragged();
         let edited = self.edited().map(|(e, s)| (e.clone(), s));
         self.modeller.edit = None;
         let Some((old, shape)) = edited.filter(|_| dz != 0.0) else { return true };
         let id = old.id;
-        let Some((height, level)) = self.dragged_top(&shape, dz) else { return true };
         let grid = self.modeller.model.grid;
-        let mut element = old.reshaped(&grid, with_height(&shape, height));
-        // dropped on a level its top reaches that level from now on; elsewhere its height is its own
-        element.top = level.map(|level| bim_core::Top { level, offset: 0.0 });
+        let element = if foot {
+            // the foot moved: the base is new, the top (and what it follows) as it was
+            let Some(base) = self.dragged_base(&shape, dz) else { return true };
+            old.reshaped(&grid, with_base(&shape, base))
+        } else {
+            let Some((height, level)) = self.dragged_top(&shape, dz) else { return true };
+            let mut element = old.reshaped(&grid, with_height(&shape, height));
+            // dropped on a level its top reaches that level from now on; elsewhere its height is its own
+            element.top = level.map(|level| bim_core::Top { level, offset: 0.0 });
+            element
+        };
         match self.modeller.model.replace(element) {
             Ok(()) => {
                 self.modeller.refusal = None;
@@ -131,14 +189,18 @@ pub impl App {
     fn height_drag_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
         let dz = self.height_drag()?;
         let (_, shape) = self.edited()?;
-        let (base, _) = stands(&shape)?;
+        let (base, height) = stands(&shape)?;
         let (mut points, _) = edit_points(&shape);
         let middle = (points[0] + points[1]) / 2.0;
-        points.push(middle);
-        points.push(DVec3::new(middle.x, middle.y, base + self.dragged_height(&shape, dz)?));
+        let foot = self.foot_dragged();
+        let (low, high) = if foot { (self.dragged_base(&shape, dz)?, base + height) } else { (base, base + self.dragged_height(&shape, dz)?) };
+        points.push(DVec3::new(middle.x, middle.y, (low + high) / 2.0));
+        points.push(DVec3::new(middle.x, middle.y, high));
+        points.push(DVec3::new(middle.x, middle.y, low));
+        let held = if foot { BASE_GRIP } else { TOP_GRIP };
         Some(EditOverlay {
             selected_sketch_line: None,
-            picked: (0..points.len()).map(|i| i == TOP_GRIP).collect(),
+            picked: (0..points.len()).map(|i| i == held).collect(),
             points: points.iter().map(|p| p.as_vec3()).collect(),
             closed: false,
             lines: None,

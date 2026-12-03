@@ -946,7 +946,7 @@ pub mod element_props {
     }
 
     #[test]
-    fn a_thickness_typed_changes_the_wall_and_keeps_it_selected() {
+    fn a_thickness_typed_changes_nothing_its_type_gives_it_and_a_height_typed_changes_the_wall() {
         let mut app = wall_selected();
         assert_eq!(app.element_field_text(app.defined().unwrap(), ElementField::Thickness), "0.200");
         type_in(&mut app, ElementField::Thickness, "0,3");
@@ -3615,16 +3615,39 @@ pub mod shape_handles {
     #[test]
     fn the_top_grip_shows_where_it_stands_apart_and_drags_the_height() {
         let (mut app, id) = wall_selected();
+    #[test]
+    fn the_foot_grip_moves_the_base_and_leaves_the_top_where_it_is() {
+        use suite_modeller::shape_handles::BASE_GRIP;
+        let (mut app, id) = wall_selected();
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+        let stands_now = |app: &App| stands(&app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid)).unwrap();
+        assert_eq!(stands_now(&app), (0.0, 3.0));
+        // the foot dragged up to 0.5 m: the base is there, the top still at 3 m
+        let (sx, sy) = app.on_screen(DVec3::new(2.0, 0.0, 0.5), 1000.0, 800.0).unwrap();
+        let _ = app.update(Message::Edit(EditEvent::Press { index: BASE_GRIP, add: false }));
+        let _ = app.update(Message::Edit(EditEvent::Drag { x: sx, y: sy, width: 1000.0, height: 800.0 }));
+        let _ = app.update(Message::Edit(EditEvent::Release));
+        let (base, height) = stands_now(&app);
+        assert!((base - 0.5).abs() < 1e-9 && (height - 2.5).abs() < 1e-9, "{base} {height}");
+        let (ends, _) = edit_points(&app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid));
+        assert!((ends[0].truncate() - glam::DVec2::ZERO).length() < 1e-9 && (ends[1].truncate() - glam::DVec2::new(4.0, 0.0)).length() < 1e-9);
+        // one step takes it back
+        let _ = app.update(Message::Undo);
+        assert_eq!(stands_now(&app), (0.0, 3.0));
+    }
+
         // from straight above the top lies on the middle: three grips
         assert_eq!(app.grip_overlay(Color::BLACK, Color::WHITE).unwrap().points.len(), 3);
         // from the front: a fourth, at the middle of the top
         app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
         let grips = app.grip_overlay(Color::BLACK, Color::WHITE).unwrap();
-        assert_eq!(grips.points.len(), 4);
+        assert_eq!(grips.points.len(), 5);
+        assert_eq!(grips.points[2], Vec3::new(2.0, 0.0, 1.5));
         assert_eq!(grips.points[TOP_GRIP], Vec3::new(2.0, 0.0, 3.0));
         // dragged up to 3.5 m: the wall is that high, its base and its ends as they were
         drag_top(&mut app, 3.5);
         assert!((height_of(&app, id) - 3.5).abs() < 1e-9, "{}", height_of(&app, id));
+        assert_eq!(grips.points[suite_modeller::shape_handles::BASE_GRIP], Vec3::new(2.0, 0.0, 0.0));
         let (ends, _) = edit_points(&app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid));
         assert_eq!((ends[0], ends[1]), (DVec3::ZERO, DVec3::new(4.0, 0.0, 0.0)));
         assert!(app.modeller.edit.is_none());
@@ -9400,7 +9423,7 @@ pub mod section_edit {
         pick(&mut app, DVec3::new(2.0, 3.0, 1.5), false);
         // the section looks from the side: the grip of the top shows apart from the middle one
         let grips = app.grip_overlay(Color::BLACK, Color::WHITE).expect("grips");
-        assert_eq!(grips.points.len(), 4);
+        assert_eq!(grips.points.len(), 5);
         assert_eq!(grips.points[TOP_GRIP], glam::Vec3::new(3.0, 3.0, 3.0));
         assert!((top_shown(&app) - 3.0).abs() < 1e-3);
         // dragged up to 3.5 m
