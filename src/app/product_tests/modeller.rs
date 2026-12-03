@@ -8430,6 +8430,18 @@ pub mod options {
     }
 
     #[test]
+    fn the_housing_demo_has_no_corner_left_unjoined() {
+        for variant in [None, Some("Basis"), Some("Comfort"), Some("Maximaal")] {
+            let mut app = house();
+            if let Some(v) = variant {
+                send(&mut app, OptionsMessage::Activate(Some(v.into())));
+            }
+            let corners = app.unjoined_corners();
+            assert!(corners.is_empty(), "{variant:?}: unjoined corners at {corners:?}");
+        }
+    }
+
+    #[test]
     fn the_housing_demo_names_its_levels_walls_and_options_in_the_language_of_the_window() {
         let names = |language: openaec_ui::Language| {
             crate::app::set_ui_language(language);
