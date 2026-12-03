@@ -280,6 +280,30 @@ fn the_right_button_ends_the_command_running_and_returns_to_select() {
     assert!(app.context_menu.is_some());
 }
 
+#[test]
+fn the_right_button_ends_the_level_mark_and_the_other_annotation_tools_too() {
+    use crate::viewport::Navigate;
+    let right = |app: &mut App| {
+        let _ = app.update(Message::Navigate(Navigate::Context { x: 500.0, y: 400.0, width: 1000.0, height: 800.0 }));
+    };
+    let mut app = modelling_from_above();
+    let _ = app.update(Message::LevelTool(true));
+    assert!(app.note_tool && app.level_tool);
+    // the tool stays on after a click: marks go on until the right button or Esc ends it
+    right(&mut app);
+    assert!(!app.note_tool && app.context_menu.is_none());
+    let _ = app.update(Message::DimensionTool(true));
+    right(&mut app);
+    assert!(!app.dimension_tool && app.context_menu.is_none());
+    let _ = app.update(Message::NoteTool(true));
+    right(&mut app);
+    assert!(!app.note_tool && app.context_menu.is_none());
+    // Esc ends the level mark tool as well
+    let _ = app.update(Message::LevelTool(true));
+    let _ = app.update(Message::Escape);
+    assert!(!app.note_tool);
+}
+
 /// A model seen from above with one wall from (1, 1) to (4, 1), selected.
 fn one_wall_selected() -> App {
     use suite_modeller::ModelTool;

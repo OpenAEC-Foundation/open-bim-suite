@@ -26,10 +26,20 @@ pub impl App {
     }
 
     /// The right button: a command running (a tool, a chain of walls, the grid tool, a move or
-    /// copy, the offset, a trim) ends and Select is back, and no menu opens. False when no such
+    /// copy, the offset, a trim, a tool that marks a plan) ends and Select is back, and no menu opens. False when no such
     /// command runs, which leaves the right button to the menu.
     fn right_click_ends_command(&mut self) -> bool {
-        let runs = |app: &App| app.modeller.tool.is_some() || app.modeller.grid_tool || app.modeller.transform.is_some() || app.modeller.offset.is_some() || app.modeller.pair_edit.is_some();
+        let runs = |app: &App| {
+            app.modeller.tool.is_some()
+                || app.modeller.grid_tool
+                || app.modeller.transform.is_some()
+                || app.modeller.offset.is_some()
+                || app.modeller.pair_edit.is_some()
+                // the tools that mark a plan or a section: a level mark, a dimension, a text, a section
+                || app.note_tool
+                || app.dimension_tool
+                || app.section_tool
+        };
         if !self.modeller.in_modeller || !runs(self) {
             return false;
         }

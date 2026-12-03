@@ -3997,6 +3997,50 @@ pub mod sketch {
     }
 
     #[test]
+    fn c_closes_the_line_under_way_and_the_right_button_finishes_an_outline_that_closes() {
+        use crate::viewport::Navigate;
+        let right = |app: &mut App| {
+            let _ = app.update(Message::Navigate(Navigate::Context { x: 500.0, y: 400.0, width: 1000.0, height: 800.0 }));
+        };
+        // three corners of a triangle by the Line tool, then C: the line back to the first closes it
+        let mut app = new_floor();
+        for (x, y) in [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0)] {
+            click(&mut app, x, y);
+        }
+        assert!(app.modeller.sketch.as_ref().is_some_and(|s| s.tool == SketchTool::Line && s.first.is_some()));
+        app.sketch_key('c');
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        assert_eq!((sketch.segments.len(), sketch.tool, sketch.first), (3, SketchTool::Pick, None), "closed: the tool lets go");
+        assert!(loops(&sketch.segments).is_ok());
+        let _ = app.update(Message::MeasureFinish);
+        let made = slabs(&app);
+        assert_eq!(made.len(), 1);
+        assert!((area2(&slab_of(&app, made[0]).0).abs() / 2.0 - 6.0).abs() < 1e-9);
+        // with no line under way C is still the Circle tool
+        let mut app = new_floor();
+        app.sketch_key('c');
+        assert_eq!(app.modeller.sketch.as_ref().map(|s| s.tool), Some(SketchTool::Circle));
+        // the right button with an outline that is not closed stops the line under way, then the
+        // tool, and neither opens the menu nor makes anything
+        let mut app = new_floor();
+        for (x, y) in [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0)] {
+            click(&mut app, x, y);
+        }
+        right(&mut app);
+        assert!(app.modeller.sketch.as_ref().is_some_and(|s| s.first.is_none() && s.tool == SketchTool::Line) && app.context_menu.is_none());
+        right(&mut app);
+        assert!(app.modeller.sketch.as_ref().is_some_and(|s| s.tool == SketchTool::Pick) && slabs(&app).is_empty());
+        // a closed outline: the right button makes the floor, as Enter does
+        let mut app = new_floor();
+        app.sketch_key('r');
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 5.0, 2.0);
+        right(&mut app);
+        assert!(app.modeller.sketch.is_none() && app.context_menu.is_none());
+        assert_eq!(slabs(&app).len(), 1);
+    }
+
+    #[test]
     fn a_circle_drawn_in_the_sketch_is_a_round_floor() {
         let mut app = new_floor();
         app.sketch_key('c');

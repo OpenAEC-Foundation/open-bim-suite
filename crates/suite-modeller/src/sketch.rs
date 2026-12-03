@@ -220,6 +220,18 @@ pub impl Sketch {
         }
     }
 
+    /// C while the Line tool has a line under way: the line goes back to where the chain began, and
+    /// the outline closes. False when no chain runs, which leaves C to the Circle tool.
+    fn close_chain(&mut self) -> bool {
+        let (SketchTool::Line, Some(from)) = (self.tool, self.first) else { return false };
+        // the chain's start is the end of a line that no other line shares
+        let ends: Vec<DVec2> = self.segments.iter().flat_map(|s| [s.a, s.b]).collect();
+        let Some(start) = ends.iter().copied().find(|e| e.distance(from) > MEET && ends.iter().filter(|o| o.distance(*e) <= MEET).count() == 1) else { return false };
+        self.error = None;
+        self.append_contour_edge(Segment::line(from, start));
+        true
+    }
+
     /// A click of the Line, the Rectangle or the Arc tool at `p`.
     fn append_contour_edge(&mut self, edge: Segment) {
         let meets_end = self.segments.iter().any(|s| s.a.distance(edge.b) <= MEET || s.b.distance(edge.b) <= MEET);
@@ -700,6 +712,10 @@ pub impl App {
     /// the tool go.
     fn sketch_key(&mut self, key: char) {
         let Some(sketch) = self.modeller.sketch.as_mut() else { return };
+        // C closes a chain of lines under way, as in a line command; else it is the Circle tool
+        if key.eq_ignore_ascii_case(&'c') && sketch.close_chain() {
+            return;
+        }
         let tool = match key.to_ascii_lowercase() {
             'l' => SketchTool::Line,
             'r' => SketchTool::Rectangle,
@@ -727,6 +743,26 @@ pub impl App {
         if !continues { sketch.first = None; }
         sketch.second = None;
         sketch.picked = None;
+    }
+
+    /// The right button in the sketch, which has no menu: an outline that closes becomes the
+    /// element, as Enter makes it; else the line under way stops, then the tool lets go, as Esc
+    /// does, but the sketch stays. False when no sketch is open.
+    fn sketch_right_click(&mut self) -> bool {
+        let Some(sketch) = self.modeller.sketch.as_ref() else { return false };
+        let closes = !sketch.stair && loops(&sketch.segments).is_ok();
+        if closes {
+            self.finish_sketch();
+            return true;
+        }
+        if let Some(sketch) = self.modeller.sketch.as_mut() {
+            if sketch.first.is_some() {
+                (sketch.first, sketch.second) = (None, None);
+            } else if sketch.tool != SketchTool::Pick {
+                sketch.tool = SketchTool::Pick;
+            }
+        }
+        true
     }
 
     /// Delete in the sketch: the picked line goes. False when no sketch is open.
