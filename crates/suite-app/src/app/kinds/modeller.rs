@@ -116,6 +116,9 @@ pub struct Modeller {
     pub snaps_off_once: bool,
     /// The snaps as they were before F3 put those of objects off; none while they are on.
     pub snaps_saved: Option<crate::app::kinds::modeller::snaps::Snaps>,
+    /// The command run last (a tool or an edit, as its message was), which Enter and Space run
+    /// again.
+    pub last_command: Option<crate::app::Message>,
     /// The names given to spaces, each at a point of its space (see `spaces`).
     pub rooms: Vec<crate::app::kinds::modeller::spaces::Room>,
     /// The name being typed for a space: which one, and the text.

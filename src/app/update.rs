@@ -10,6 +10,7 @@ pub impl App {
         // typing in one field of a Library editor is one step to take back
         self.step_typing = self.typing_of(&message);
         self.look_at_setup();
+        self.remember_command(&message);
         let task = self.handle(message);
         self.keep_reach();
         if let Some(before) = before.filter(|b| *b != self.view_state()) {
@@ -236,6 +237,9 @@ pub impl App {
             Message::AngleFromLast => self.modeller.angles.from_last = !self.modeller.angles.from_last,
             Message::SnapsOffOnce => self.modeller.snaps_off_once = !self.modeller.snaps_off_once,
             Message::SnapsMaster => self.toggle_snaps_master(),
+            Message::RepeatCommand => {
+                self.repeat_last_command();
+            }
             Message::ToolAxis(c) => self.tool_axis(c),
             Message::SpaceName(typed) => self.type_space_name(typed),
             Message::SpaceNameDone => self.modeller.space_typing = None,
@@ -1257,6 +1261,8 @@ pub impl App {
             Message::MeasureFinish if self.edit_enter() => {}
             // Enter while Rotate waits for its centre: about the 3D cursor
             Message::MeasureFinish if self.rotate_about_cursor3d() => {}
+            // Enter with no command running: the last one again
+            Message::MeasureFinish if self.repeat_last_command() => {}
             Message::MeasureFinish => self.measure.finish(),
             Message::StructuralGrid(built) => return self.structural_grid_built(built),
             Message::MeasureEdges(edges) => {

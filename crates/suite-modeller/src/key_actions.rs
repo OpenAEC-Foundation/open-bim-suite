@@ -121,8 +121,38 @@ pub fn key_list<'a, M: 'a>(look: openaec_ui::design::Look, l: Language) -> iced:
     rows.into()
 }
 
+/// Whether the command a key gives is one Enter and Space run again: a tool or an edit, not a
+/// move through the view or the selection.
+pub fn repeatable(key: ModelKey) -> bool {
+    !matches!(key, ModelKey::Select | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::ZoomAll | ModelKey::Delete)
+}
+
 #[easy_ext::ext(KeyActionsExt)]
 pub impl App {
+    /// Keeps `message` as the command run last when it starts a tool or an edit of the Modeller.
+    fn remember_command(&mut self, message: &Message) {
+        let starts = match message {
+            Message::ModelKey(key, _) => repeatable(*key),
+            Message::ModelTool(Some(_)) | Message::GridTool | Message::Transform(_) | Message::DrawTool(Some(_)) | Message::OffsetTool | Message::PairEdit(_) | Message::LabelTool(Some(_)) => true,
+            Message::DimensionTool(on) | Message::NoteTool(on) | Message::LevelTool(on) | Message::SectionTool(on) => *on,
+            _ => false,
+        };
+        if starts && self.modeller.in_modeller {
+            self.modeller.last_command = Some(message.clone());
+        }
+    }
+
+    /// Enter or Space: the command run last, again. False (and nothing done) while a command is
+    /// running, which they belong to, or when none was run yet.
+    fn repeat_last_command(&mut self) -> bool {
+        if !self.modeller.in_modeller || !self.selecting() {
+            return false;
+        }
+        let Some(last) = self.modeller.last_command.clone() else { return false };
+        let _ = self.update(last);
+        true
+    }
+
     /// F3: the snaps of objects (everything but Ortho, Polar, Round and Square only) all off, or
     /// back as they were; those switched since stay as they were put.
     fn toggle_snaps_master(&mut self) {

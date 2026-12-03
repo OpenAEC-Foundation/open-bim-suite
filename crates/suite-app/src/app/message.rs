@@ -536,6 +536,8 @@ pub enum Message {
     /// F3: the snaps of objects (ends, middles, grid, lines, crossings, perpendiculars) all off, or
     /// back on as they were.
     SnapsMaster,
+    /// Enter or Space with no command running: the command run last, again.
+    RepeatCommand,
     /// X or Y typed while a tool draws: the line is held to that axis (again: released).
     ToolAxis(char),
     /// The name typed for the space selected, and Enter in its field.

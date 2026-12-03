@@ -1527,3 +1527,32 @@ fn the_tooltips_of_the_modeller_name_the_letters_of_their_commands() {
     viewer.set_product(Product::Viewer);
     assert!(!description(&viewer, "model.wall").contains("(WA"));
 }
+
+/// Two letters typed at once are a command (WA the wall), Esc ends it, and the space bar runs it
+/// again; a letter that waits for its pair is dropped by Esc.
+#[test]
+fn two_letters_start_a_command_esc_ends_it_and_space_runs_it_again() {
+    use iced::keyboard::{key::Named, Key, Modifiers};
+    let named = |n: Named| Msg::Key(KeyPress { key: Key::Named(n), modifiers: Modifiers::empty() });
+    let press = |c: &str| Msg::Key(KeyPress { key: Key::Character(c.into()), modifiers: Modifiers::empty() });
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    studio.app.new_model("Level 0");
+    let tool = |studio: &Studio| studio.app.modeller.tool.map(|t| t.0);
+    let _ = studio.update(press("w"));
+    let _ = studio.update(press("a"));
+    assert_eq!(tool(&studio), Some(suite_modeller::ModelTool::Wall));
+    let _ = studio.update(named(Named::Escape));
+    assert_eq!(tool(&studio), None);
+    let _ = studio.update(named(Named::Space));
+    assert_eq!(tool(&studio), Some(suite_modeller::ModelTool::Wall));
+    // Space with the tool on does not start another
+    let _ = studio.update(named(Named::Space));
+    assert_eq!(tool(&studio), Some(suite_modeller::ModelTool::Wall));
+    // a letter waiting for its pair goes with Esc, and the tool stays
+    let _ = studio.update(press("l"));
+    assert_eq!(studio.keys.pending(), Some('l'));
+    let _ = studio.update(named(Named::Escape));
+    assert_eq!(studio.keys.pending(), None);
+    assert_eq!(tool(&studio), Some(suite_modeller::ModelTool::Wall));
+}

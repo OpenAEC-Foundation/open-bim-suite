@@ -65,6 +65,55 @@ fn modelling() -> App {
 }
 
 #[test]
+fn enter_and_space_run_the_last_command_again_once_nothing_is_running() {
+    use suite_modeller::ModelTool;
+    let l = Language::English;
+    let mut app = modelling();
+    // nothing run yet: nothing to repeat
+    let _ = app.update(Message::MeasureFinish);
+    assert!(app.modeller.tool.is_none());
+    // WA: the wall tool; Esc ends it; Enter starts it again, and so does the space bar
+    let _ = app.update(Message::ModelKey(ModelKey::Wall, l));
+    assert_eq!(app.modeller.tool.map(|t| t.0), Some(ModelTool::Wall));
+    let _ = app.update(Message::Escape);
+    assert!(app.modeller.tool.is_none());
+    let _ = app.update(Message::MeasureFinish);
+    assert_eq!(app.modeller.tool.map(|t| t.0), Some(ModelTool::Wall));
+    // while it runs Enter does what it did (it ends the tool), and does not start another
+    let _ = app.update(Message::MeasureFinish);
+    assert!(app.modeller.tool.is_none());
+    let _ = app.update(Message::RepeatCommand);
+    assert_eq!(app.modeller.tool.map(|t| t.0), Some(ModelTool::Wall));
+    // a command started from the ribbon is the last one too
+    let _ = app.update(Message::Escape);
+    let _ = app.update(Message::ModelTool(Some((ModelTool::Slab, "Slab"))));
+    let _ = app.update(Message::Escape);
+    let _ = app.update(Message::RepeatCommand);
+    assert_eq!(app.modeller.tool.map(|t| t.0), Some(ModelTool::Slab));
+    // Space with a tool on does not start another
+    let _ = app.update(Message::ModelKey(ModelKey::Wall, l));
+    let _ = app.update(Message::RepeatCommand);
+    assert_eq!(app.modeller.tool.map(|t| t.0), Some(ModelTool::Wall));
+}
+
+#[test]
+fn escape_ends_the_running_command_and_then_clears_the_selection() {
+    use suite_modeller::ModelTool;
+    let mut app = modelling();
+    app.add_demo_building();
+    let wall = app.modeller.model.iter().next().unwrap().id;
+    app.select_modelled(wall);
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    assert!(!app.selected_modelled().is_empty());
+    // the first Esc ends the command and leaves the selection
+    let _ = app.update(Message::Escape);
+    assert!(app.modeller.tool.is_none() && !app.selected_modelled().is_empty());
+    // the second clears it
+    let _ = app.update(Message::Escape);
+    assert!(app.selected_modelled().is_empty());
+}
+
+#[test]
 fn f3_puts_the_snaps_of_objects_off_and_back_as_they_were() {
     use suite_modeller::snaps::Snap;
     let mut app = modelling();

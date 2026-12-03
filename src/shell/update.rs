@@ -347,12 +347,16 @@ impl Studio {
                     return self.update(Msg::App(Message::Escape));
                 }
                 // in the Modeller F3 switches the snaps of objects on and off, F8 Ortho and F10 Polar
-                // tracking
+                // tracking; the space bar runs the last command again once none is running
                 if self.dialog.is_none() && !self.backstage && self.product() == Product::Modeller && !press.modifiers.control() && !press.modifiers.alt() {
                     match &press.key {
                         Key::Named(Named::F8) => return self.update(Msg::App(Message::SnapToggle(crate::app::modeller::snaps::Snap::Ortho))),
                         Key::Named(Named::F10) => return self.update(Msg::App(Message::SnapToggle(crate::app::modeller::snaps::Snap::Polar))),
                         Key::Named(Named::F3) => return self.update(Msg::App(Message::SnapsMaster)),
+                        Key::Named(Named::Space) if self.app.modeller.edit.is_none() && self.app.modeller.sketch.is_none() => {
+                            self.keys.clear();
+                            return self.update(Msg::App(Message::RepeatCommand));
+                        }
                         _ => {}
                     }
                 }
