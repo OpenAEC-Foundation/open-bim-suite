@@ -2,6 +2,8 @@
   "locale": "sv",
   "name": "Svenska",
   "messages": {
+    "All statuses": "Alla statusar",
+    "Everyone": "Alla",
     "Set up server": "Ställ in server",
     "Disconnect": "Koppla från",
     "Fill in the address and the token of a BCF server in the pane": "Fyll i adressen och token för en BCF-server i panelen",

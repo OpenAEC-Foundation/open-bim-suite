@@ -130,6 +130,17 @@ pub impl State {
         if team != self.team {
             self.team = team;
         }
+        let statuses: Vec<Choice> = std::iter::once(Choice(0, l.text("Alle statussen", "All statuses").to_string())).chain(STATUSES.iter().enumerate().map(|(k, s)| Choice(k + 1, status_label(s, l)))).collect();
+        if statuses != self.filter_statuses {
+            self.filter_statuses = statuses;
+        }
+        let mut assigned: Vec<&str> = self.issues.topics.iter().map(|t| t.assigned_to.trim()).filter(|n| !n.is_empty()).collect();
+        assigned.sort_by_key(|p| p.to_lowercase());
+        assigned.dedup();
+        let who: Vec<Choice> = std::iter::once(Choice(0, l.text("Iedereen", "Everyone").to_string())).chain(assigned.into_iter().enumerate().map(|(k, p)| Choice(k + 1, p.to_string()))).collect();
+        if who != self.filter_people {
+            self.filter_people = who;
+        }
         let names: Vec<Choice> = self.rule_sets.iter().enumerate().map(|(k, r)| Choice(k, r.name.clone())).collect();
         if names != self.rule_names {
             self.rule_names = names;

@@ -2,6 +2,8 @@
   "locale": "fr",
   "name": "Français",
   "messages": {
+    "All statuses": "Tous les statuts",
+    "Everyone": "Tout le monde",
     "Set up server": "Configurer le serveur",
     "Disconnect": "Déconnecter",
     "Fill in the address and the token of a BCF server in the pane": "Saisir dans le panneau l'adresse et le jeton d'un serveur BCF",

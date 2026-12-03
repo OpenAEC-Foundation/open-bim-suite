@@ -427,6 +427,8 @@ pub impl App {
             }
             Event::Search(search) => self.collab.search = search,
             Event::ShowClosed(on) => self.collab.show_closed = on,
+            Event::FilterStatus(status) => self.collab.status_filter = status,
+            Event::FilterAssignee(who) => self.collab.assignee_filter = who,
             Event::OnlyFailed(on) => self.collab.only_failed = on,
             Event::AddComment => {
                 let (author, draft) = (self.collab.author.clone(), std::mem::take(&mut self.collab.comment));

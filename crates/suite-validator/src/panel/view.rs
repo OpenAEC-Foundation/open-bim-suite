@@ -311,10 +311,22 @@ pub impl App {
             let said = [&t.title, &t.description, &t.assigned_to, &t.kind].iter().any(|s| s.to_lowercase().contains(&needle)) || t.labels.iter().any(|s| s.to_lowercase().contains(&needle));
             let me = state.author.trim().to_lowercase();
             let mine = !state.only_mine || (!me.is_empty() && t.assigned_to.to_lowercase().contains(&me));
-            (needle.is_empty() || said) && (state.show_closed || !closed(&t.status)) && mine
+            let status = state.status_filter.is_empty() || status_label(&t.status, l) == status_label(&state.status_filter, l);
+            let whose = state.assignee_filter.is_empty() || t.assigned_to == state.assignee_filter;
+            (needle.is_empty() || said) && (state.show_closed || !closed(&t.status)) && mine && status && whose
         };
         let shown: Vec<&Topic> = state.issues.topics.iter().filter(|t| fits(t)).collect();
         list = list.push(w::text_field(look, l.text("Zoeken in issues", "Search issues"), &state.search, Some(|t| go(Event::Search(t))), D::Compact, None));
+        // the list narrowed to a status and to whom the issues are assigned
+        let status_now = state.filter_statuses.iter().find(|c| c.0 > 0 && status_label(STATUSES[c.0 - 1], l) == status_label(&state.status_filter, l)).or(state.filter_statuses.first()).cloned();
+        let whom_now = state.filter_people.iter().find(|c| c.0 > 0 && c.1 == state.assignee_filter).or(state.filter_people.first()).cloned();
+        list = list.push(
+            row![
+                column![w::mono_label(look, l.text("Status", "Status")), w::select(look, &state.filter_statuses, status_now, |c: Choice| go(Event::FilterStatus(if c.0 == 0 { String::new() } else { STATUSES[c.0 - 1].to_string() })), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+                column![w::mono_label(look, l.text("Toegewezen aan", "Assigned to")), w::select(look, &state.filter_people, whom_now, |c: Choice| go(Event::FilterAssignee(if c.0 == 0 { String::new() } else { c.1 })), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+            ]
+            .spacing(8),
+        );
         let name = state.issues_path.as_ref().and_then(|path| path.file_name()).map(|n| n.to_string_lossy().into_owned());
         let mut facts = vec![format!("{} / {}", shown.len(), state.issues.topics.len())];
         facts.extend(name);

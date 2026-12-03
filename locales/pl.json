@@ -2,6 +2,8 @@
   "locale": "pl",
   "name": "Polski",
   "messages": {
+    "All statuses": "Wszystkie statusy",
+    "Everyone": "Wszyscy",
     "Set up server": "Skonfiguruj serwer",
     "Disconnect": "Rozłącz",
     "Fill in the address and the token of a BCF server in the pane": "Wpisz w panelu adres i token serwera BCF",

@@ -2,6 +2,8 @@
   "locale": "tr",
   "name": "Türkçe",
   "messages": {
+    "All statuses": "Tüm durumlar",
+    "Everyone": "Herkes",
     "Set up server": "Sunucuyu ayarla",
     "Disconnect": "Bağlantıyı kes",
     "Fill in the address and the token of a BCF server in the pane": "Panelde bir BCF sunucusunun adresini ve belirtecini gir",

@@ -2,6 +2,8 @@
   "locale": "es",
   "name": "Español",
   "messages": {
+    "All statuses": "Todos los estados",
+    "Everyone": "Todos",
     "Set up server": "Configurar servidor",
     "Disconnect": "Desconectar",
     "Fill in the address and the token of a BCF server in the pane": "Introducir en el panel la dirección y el token de un servidor BCF",

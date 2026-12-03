@@ -273,6 +273,12 @@ pub struct State {
     /// What the list of issues is narrowed to, and whether closed ones show.
     pub search: String,
     pub show_closed: bool,
+    /// The status and the assignee the list is narrowed to; empty is all.
+    pub status_filter: String,
+    pub assignee_filter: String,
+    /// What those two are chosen from, in the language of the interface: all first.
+    pub filter_statuses: Vec<Choice>,
+    pub filter_people: Vec<Choice>,
     /// What a clash test can take as a side: everything, a model, a layer, a class; for the
     /// model with this id.
     pub sides: Vec<Side>,
@@ -392,6 +398,10 @@ impl Default for State {
             running: false,
             search: String::new(),
             show_closed: true,
+            status_filter: String::new(),
+            assignee_filter: String::new(),
+            filter_statuses: Vec::new(),
+            filter_people: Vec::new(),
             team: Vec::new(),
             labels_text: String::new(),
             show_accepted: true,
@@ -504,6 +514,9 @@ pub enum Event {
     Step(i32),
     Search(String),
     ShowClosed(bool),
+    /// Narrow the list to a status, or to an assignee; empty lifts it.
+    FilterStatus(String),
+    FilterAssignee(String),
     OnlyFailed(bool),
     RemoveTopic,
     /// Take away the dimensions and remarks of the viewpoint shown.

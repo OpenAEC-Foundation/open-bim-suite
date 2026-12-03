@@ -2,6 +2,8 @@
   "locale": "de",
   "name": "Deutsch",
   "messages": {
+    "All statuses": "Alle Status",
+    "Everyone": "Alle",
     "Set up server": "Server einrichten",
     "Disconnect": "Trennen",
     "Fill in the address and the token of a BCF server in the pane": "Adresse und Token eines BCF-Servers im Bereich eintragen",

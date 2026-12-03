@@ -2,6 +2,8 @@
   "locale": "it",
   "name": "Italiano",
   "messages": {
+    "All statuses": "Tutti gli stati",
+    "Everyone": "Tutti",
     "Set up server": "Imposta server",
     "Disconnect": "Disconnetti",
     "Fill in the address and the token of a BCF server in the pane": "Inserisci nel pannello l'indirizzo e il token di un server BCF",

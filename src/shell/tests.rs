@@ -1139,6 +1139,40 @@ fn the_pane_of_the_bcf_tab_tells_what_changed_and_an_issue_of_it_can_be_picked()
 }
 
 #[test]
+fn the_issue_list_narrows_to_a_status_and_to_who_it_is_assigned_to() {
+    use crate::app::kinds::validator::events::Event;
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Product(Product::Validator));
+    let _ = studio.update(Msg::RibbonTab(1));
+    let mut topics = Vec::new();
+    for (title, status, whom) in [("Duct clash", "Open", "ann"), ("Stair width", "Resolved", "bob"), ("Door swing", "Open", "bob")] {
+        let mut topic = bim_bcf::issues::Topic::new(title, "bo");
+        topic.status = status.into();
+        topic.assigned_to = whom.into();
+        topics.push(topic);
+    }
+    studio.app.collab.issues.topics = topics;
+    let rows = |studio: &Studio| -> Vec<String> { accessibility(studio).summary().into_iter().filter_map(|n| n.strip_prefix("Row: Issue: ").map(str::to_string)).collect() };
+    assert_eq!(rows(&studio), ["Duct clash", "Stair width", "Door swing"]);
+    let say = |studio: &mut Studio, event: Event| {
+        let _ = studio.update(Msg::App(Message::Collab(event)));
+    };
+    say(&mut studio, Event::FilterStatus("Open".into()));
+    assert_eq!(rows(&studio), ["Duct clash", "Door swing"]);
+    say(&mut studio, Event::FilterAssignee("bob".into()));
+    assert_eq!(rows(&studio), ["Door swing"]);
+    // each filter lifts again by itself
+    say(&mut studio, Event::FilterStatus(String::new()));
+    assert_eq!(rows(&studio), ["Stair width", "Door swing"]);
+    say(&mut studio, Event::FilterAssignee(String::new()));
+    assert_eq!(rows(&studio).len(), 3);
+    // what the two lists to choose from hold: all first, then each status and each assignee
+    let names = |list: &[crate::app::kinds::validator::view::Choice]| list.iter().map(|c| c.1.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&studio.app.collab.filter_statuses)[..2], ["All statuses", "Open"]);
+    assert_eq!(names(&studio.app.collab.filter_people), ["Everyone", "ann", "bob"]);
+}
+
+#[test]
 fn the_pane_leaves_connecting_and_syncing_to_the_bcf_tab_and_keeps_the_fields() {
     let mut studio = Studio::new(App::default());
     let _ = studio.update(Msg::Product(Product::Validator));
