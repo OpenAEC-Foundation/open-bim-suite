@@ -2305,8 +2305,8 @@ pub mod grips {
         assert_eq!(ends(&app, 1), (DVec2::ZERO, DVec2::new(6.0, 1.0)), "that end only");
         assert_eq!(ends(&app, 2), (DVec2::new(4.0, 0.0), DVec2::new(4.0, 3.0)), "the wall at the corner stays");
         // and the start end the same way
-        drag(&mut app, 0, -1.0, 0.0);
-        assert_eq!(ends(&app, 1), (DVec2::new(-1.0, 0.0), DVec2::new(6.0, 1.0)));
+        drag(&mut app, 0, -5.0, -3.0);
+        assert_eq!(ends(&app, 1), (DVec2::new(-5.0, -3.0), DVec2::new(6.0, 1.0)));
     }
 
     #[test]
