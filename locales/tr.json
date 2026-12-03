@@ -2,6 +2,10 @@
   "locale": "tr",
   "name": "Türkçe",
   "messages": {
+    "Group for": "Grup için",
+    "Move left": "Sola taşı",
+    "Move right": "Sağa taşı",
+    "Remark on the group": "Gruba not",
     "(holds itself)": "(kendini içeriyor)",
     "3D view": "3D görünüm",
     "3D views": "3D görünümler",

@@ -2,6 +2,10 @@
   "locale": "sv",
   "name": "Svenska",
   "messages": {
+    "Group for": "Grupp för",
+    "Move left": "Flytta åt vänster",
+    "Move right": "Flytta åt höger",
+    "Remark on the group": "Anmärkning om gruppen",
     "(holds itself)": "(innehåller sig själv)",
     "3D view": "3D-vy",
     "3D views": "3D-vyer",

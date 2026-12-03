@@ -2,6 +2,10 @@
   "locale": "it",
   "name": "Italiano",
   "messages": {
+    "Group for": "Gruppo per",
+    "Move left": "Sposta a sinistra",
+    "Move right": "Sposta a destra",
+    "Remark on the group": "Nota sul gruppo",
     "(holds itself)": "(contiene se stesso)",
     "3D view": "Vista 3D",
     "3D views": "Viste 3D",

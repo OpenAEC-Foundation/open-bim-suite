@@ -2,6 +2,10 @@
   "locale": "pl",
   "name": "Polski",
   "messages": {
+    "Group for": "Grupa dla",
+    "Move left": "Przesuń w lewo",
+    "Move right": "Przesuń w prawo",
+    "Remark on the group": "Uwaga do grupy",
     "(holds itself)": "(zawiera samo siebie)",
     "3D view": "Widok 3D",
     "3D views": "Widoki 3D",
