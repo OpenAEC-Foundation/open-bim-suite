@@ -8784,3 +8784,158 @@ pub mod options_loose_ends {
         }
     }
 }
+
+pub mod section_edit {
+    //! Editing the model from a section: what is picked, moved and changed in the section's tab is
+    //! the model itself, so the floor plan follows, and what is changed in the plan shows in the
+    //! section.
+    use suite_modeller::edit::{edit_points, EditEvent};
+    use suite_modeller::shape_handles::{stands, TOP_GRIP};
+    use suite_modeller::keys::ModelKey;
+    use crate::app::ext::*;
+    use crate::app::kinds::modeller::element_props::ElementField;
+    use crate::app::{App, Message};
+    use crate::viewport::Navigate;
+    use bim_core::{ElementId, PlanarDef, Shape};
+    use glam::DVec3;
+    use iced::Color;
+    use openaec_ui::Language;
+    use std::sync::Arc;
+
+    /// Two walls along x at y = 0 and y = 3 (elements 1 and 2, 6 m long and 3 m high), a floor
+    /// plan with a dimension between them, and a section along x = 2 from y = -1 to y = 5 (looking
+    /// west) shown in its tab.
+    fn in_section() -> (App, Arc<str>, Arc<str>) {
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        let _ = app.update(Message::NewSection([2.0, -1.0], [2.0, 5.0], "Section"));
+        let section: Arc<str> = Arc::from(app.document.sections()[0].path.as_str());
+        if let Some((_, to, _)) = app.anim.take() {
+            app.camera = to;
+        }
+        assert_eq!(app.shown_view(), Some(&*section));
+        (app, plan, section)
+    }
+
+    fn at(app: &App, p: DVec3) -> (f32, f32) {
+        let (x, y) = app.on_screen(p, 1000.0, 800.0).expect("on screen");
+        assert!((0.0..1000.0).contains(&x) && (0.0..800.0).contains(&y), "{p:?}: ({x}, {y}) is off the viewport");
+        (x, y)
+    }
+
+    fn pick(app: &mut App, p: DVec3, add: bool) {
+        let (x, y) = at(app, p);
+        let _ = app.update(Message::Navigate(Navigate::Pick { x, y, width: 1000.0, height: 800.0, add }));
+    }
+
+    fn shape_of(app: &App, id: u64) -> Shape {
+        app.modeller.model.get(ElementId(id)).unwrap().shape_in_project(&app.modeller.model.grid)
+    }
+
+    fn height_of(app: &App, id: u64) -> f64 {
+        stands(&shape_of(app, id)).unwrap().1
+    }
+
+    /// The wall's first end (project coordinates) and its base.
+    fn start_of(app: &App, id: u64) -> DVec3 {
+        edit_points(&shape_of(app, id)).0[0]
+    }
+
+    /// The top of everything the viewport shows (what the floor plan and the 3D view are made of).
+    fn top_shown(app: &App) -> f64 {
+        f64::from(app.model.as_ref().unwrap().bounds.max[2])
+    }
+
+    #[test]
+    fn a_wall_is_picked_by_a_click_on_its_cut_in_the_section() {
+        let (mut app, _, _) = in_section();
+        // the cut of the wall at y = 0 (u = 1) half way up, and of the one at y = 3 (u = 4)
+        pick(&mut app, DVec3::new(2.0, 0.0, 1.5), false);
+        assert_eq!(app.selected_modelled(), [ElementId(1)]);
+        pick(&mut app, DVec3::new(2.0, 3.0, 1.5), false);
+        assert_eq!(app.selected_modelled(), [ElementId(2)]);
+        pick(&mut app, DVec3::new(2.0, 0.0, 1.5), true);
+        assert_eq!(app.selected_modelled().len(), 2, "Shift adds the other");
+    }
+
+    #[test]
+    fn the_top_grip_of_a_wall_picked_in_the_section_changes_its_height_and_the_plan_follows() {
+        let (mut app, plan, _) = in_section();
+        pick(&mut app, DVec3::new(2.0, 3.0, 1.5), false);
+        // the section looks from the side: the grip of the top shows apart from the middle one
+        let grips = app.grip_overlay(Color::BLACK, Color::WHITE).expect("grips");
+        assert_eq!(grips.points.len(), 4);
+        assert_eq!(grips.points[TOP_GRIP], glam::Vec3::new(3.0, 3.0, 3.0));
+        assert!((top_shown(&app) - 3.0).abs() < 1e-3);
+        // dragged up to 3.5 m
+        let (x, y) = at(&app, DVec3::new(3.0, 3.0, 3.5));
+        let _ = app.update(Message::Edit(EditEvent::Press { index: TOP_GRIP, add: false }));
+        let _ = app.update(Message::Edit(EditEvent::Drag { x, y, width: 1000.0, height: 800.0 }));
+        let _ = app.update(Message::Edit(EditEvent::Release));
+        assert!((height_of(&app, 2) - 3.5).abs() < 1e-9, "{}", height_of(&app, 2));
+        assert!((height_of(&app, 1) - 3.0).abs() < 1e-9, "the other wall stays");
+        // the floor plan, opened again, is made of the model as it is now
+        app.open_plan(&plan);
+        assert!((top_shown(&app) - 3.5).abs() < 1e-3, "{}", top_shown(&app));
+        // and one step takes it back
+        let _ = app.update(Message::Undo);
+        assert!((height_of(&app, 2) - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_wall_grabbed_in_the_section_moves_along_the_section_and_up_and_the_dimension_in_the_plan_follows() {
+        let (mut app, plan, _) = in_section();
+        pick(&mut app, DVec3::new(2.0, 3.0, 1.5), false);
+        // G, then the cursor from the wall's foot to half a metre further along, a quarter up
+        let _ = app.update(Message::ModelKey(ModelKey::Grab, Language::English));
+        for p in [DVec3::new(2.0, 3.0, 0.0), DVec3::new(2.0, 3.5, 0.25)] {
+            let (x, y) = at(&app, p);
+            let _ = app.update(Message::Navigate(Navigate::Hover { x, y, width: 1000.0, height: 800.0 }));
+        }
+        let _ = app.update(Message::MeasureFinish);
+        let start = start_of(&app, 2);
+        assert!((start.y - 3.5).abs() < 1e-9 && (start.z - 0.25).abs() < 1e-9 && start.x.abs() < 1e-9, "{start:?}");
+        // the plan's dimension between the two walls follows: 3.5 m now
+        let d = app.document.plan(&plan).unwrap().dimensions[0].clone();
+        assert!((d.length() - 3.5).abs() < 1e-9, "{d:?}");
+        let _ = app.update(Message::Undo);
+        assert!((start_of(&app, 2).y - 3.0).abs() < 1e-9 && start_of(&app, 2).z.abs() < 1e-9, "one step back");
+    }
+
+    #[test]
+    fn an_end_of_a_wall_dragged_in_the_section_moves_along_the_view_and_keeps_its_height() {
+        let (mut app, _, _) = in_section();
+        pick(&mut app, DVec3::new(2.0, 3.0, 1.5), false);
+        // its first end, seen end-on, taken sideways to y = 3.6
+        let (x, y) = at(&app, DVec3::new(0.0, 3.6, 0.0));
+        let _ = app.update(Message::Edit(EditEvent::Press { index: 0, add: false }));
+        let _ = app.update(Message::Edit(EditEvent::Drag { x, y, width: 1000.0, height: 800.0 }));
+        let _ = app.update(Message::Edit(EditEvent::Release));
+        let start = start_of(&app, 2);
+        assert!((start.y - 3.6).abs() < 0.011 && start.z.abs() < 1e-9 && start.x.abs() < 1e-9, "{start:?}");
+    }
+
+    #[test]
+    fn a_height_typed_for_the_wall_picked_in_the_section_is_the_wall_in_the_plan() {
+        let (mut app, plan, _) = in_section();
+        pick(&mut app, DVec3::new(2.0, 0.0, 1.5), false);
+        app.type_element_field(ElementField::Height, "3.4".into());
+        assert!((height_of(&app, 1) - 3.4).abs() < 1e-9);
+        app.open_plan(&plan);
+        assert!((top_shown(&app) - 3.4).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_sill_typed_for_a_window_in_the_wall_picked_in_the_section_changes_it() {
+        let (mut app, _, _) = in_section();
+        pick(&mut app, DVec3::new(2.0, 0.0, 1.5), false);
+        app.add_opening(false);
+        let sill = |app: &App| match shape_of(app, 1) {
+            Shape::Planar(PlanarDef { openings, .. }) => openings[0].sill,
+            _ => panic!(),
+        };
+        let first = sill(&app);
+        assert!(first > 0.0);
+        app.type_element_field(ElementField::Sill(0), "1.1".into());
+        assert!((sill(&app) - 1.1).abs() < 1e-9, "{} was {first}", sill(&app));
+    }
+}
