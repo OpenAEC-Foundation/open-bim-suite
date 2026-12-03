@@ -440,7 +440,11 @@ pub impl App {
             app.collab.rules().and_then(|r| r.classifications.get(k)).map(|c| c.name.clone()).ok_or_else(|| format!("no classification {k}"))
         };
         match a.get("action").and_then(|v| v.as_str()).unwrap_or("list") {
-            "list" => Ok(json!({ "classifications": list(self) })),
+            "list" => {
+                // what the project file keeps of them: all of the rule set in use, written with the project
+                let kept = self.project_classes();
+                Ok(json!({ "classifications": list(self), "kept_in_project": { "classifications": kept.classifications.len(), "pairs": kept.matrix.len() } }))
+            }
             "example" => {
                 let k = self.add_classification(Classification::nl_sfb())?;
                 self.classes_changed();

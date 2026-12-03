@@ -111,6 +111,8 @@ pub impl State {
         if self.rule_sets.is_empty() {
             self.rule_sets = RuleSet::built_in(l == Language::Dutch);
         }
+        // the classifications of a project that was opened before the rule sets were there
+        self.apply_pending_classes();
         if self.labelled != Some(l) {
             self.statuses = STATUSES.iter().map(|&s| Label(s, status_label(s, l))).collect();
             self.priorities = PRIORITIES.iter().map(|&s| Label(s, priority_label(s, l))).collect();

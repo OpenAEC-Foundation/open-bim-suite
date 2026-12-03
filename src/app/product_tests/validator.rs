@@ -978,6 +978,54 @@ pub mod classify {
     }
 
     #[test]
+    fn the_classifications_of_a_project_are_kept_in_its_file_and_apply_when_it_opens() {
+        use crate::app::project_file::{Opening, Project};
+        let folder = std::env::temp_dir().join("o3v-classes");
+        let mut app = app();
+        {
+            let rules = app.collab.rules_mut().unwrap();
+            rules.classifications.push(ours());
+            rules.class_matrix.push(ClassPair { classification: "Ours".into(), a: "5*".into(), b: "2*".into(), severity: Severity::Critical, accept: true, ..ClassPair::default() });
+        }
+        let text = app.project_now(&folder).write();
+        assert!(text.contains("\"Services\""), "the classes are in the project file itself");
+        let project = Project::read(&text).expect("a project");
+        assert_eq!((project.classes.classifications.len(), project.classes.matrix.len()), (1, 1));
+        // opened where the rule set in use has none: they are there, and the elements are sorted by them
+        let mut again = self::app();
+        let key = key_of("Ours");
+        assert_eq!(again.class_value(1, &key), None);
+        again.project_opening = Some(Opening { project: project.clone(), folder: folder.clone(), missing: Vec::new() });
+        again.settle_project();
+        let rules = again.collab.rules().unwrap();
+        assert_eq!(rules.classifications, vec![ours()]);
+        assert_eq!((rules.class_matrix[0].a.as_str(), rules.class_matrix[0].severity, rules.class_matrix[0].accept), ("5*", Severity::Critical, true));
+        assert_eq!(again.class_value(1, &key).as_deref(), Some("21 Walls"));
+        assert_eq!(again.class_value(2, &key).as_deref(), Some("5- Services"));
+        // opened again over what is there: replaced by name, nothing doubled; a rule changed in the project wins
+        let mut changed = project.clone();
+        changed.classes.classifications[0]["classes"][1]["code"] = "5x".into();
+        again.project_opening = Some(Opening { project: changed, folder: folder.clone(), missing: Vec::new() });
+        again.settle_project();
+        let rules = again.collab.rules().unwrap();
+        assert_eq!((rules.classifications.len(), rules.class_matrix.len(), rules.classifications[0].classes[1].code.as_str()), (1, 1, "5x"));
+        assert_eq!(again.class_value(2, &key).as_deref(), Some("5x Services"), "sorted again");
+        let listed = again.classify_command(&serde_json::json!({ "action": "list" })).unwrap();
+        assert_eq!(listed["kept_in_project"], serde_json::json!({ "classifications": 1, "pairs": 1 }));
+        // a project opened before the rule sets are read waits for them, and the built-in ones stay
+        let mut late = App::default();
+        late.set_model(Arc::new(super::panel::two_blocks()));
+        late.project_opening = Some(Opening { project, folder, missing: Vec::new() });
+        late.settle_project();
+        assert!(late.collab.rule_sets.is_empty() && late.collab.classify.pending.is_some());
+        late.collab.refresh();
+        assert!(late.collab.rule_sets.len() > 1, "the rule sets the app comes with");
+        assert_eq!(late.collab.rules().unwrap().classifications, vec![ours()]);
+        assert!(late.collab.classify.pending.is_none());
+        assert_eq!(late.class_value(1, &key).as_deref(), Some("21 Walls"));
+    }
+
+    #[test]
     fn colouring_by_a_classification_takes_its_class_colours_and_keeps_the_unclassified_apart() {
         let mut app = app();
         let mut c = ours();

@@ -33,6 +33,10 @@ pub struct Project {
     /// The sensors of facility management and their readings.
     #[serde(default, skip_serializing_if = "crate::app::kinds::fm::Register::is_empty")]
     pub fm: crate::app::kinds::fm::Register,
+    /// The classifications of the elements, by rules, and the matrix of classes: the project's
+    /// own, whatever the models are called inside.
+    #[serde(default, skip_serializing_if = "Classes::is_empty")]
+    pub classes: Classes,
     /// The files, in the order they were opened.
     pub models: Vec<Source>,
     /// How the 3D view looks at them.
@@ -41,6 +45,23 @@ pub struct Project {
     /// The section plane: its normal and its place along it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plane: Option<([f32; 3], f32)>,
+}
+
+/// The classifications of a project as the rule set holds them (each a JSON object of the
+/// Validator's classification, each pair of the matrix of classes one too), so a project file
+/// carries them without knowing their shape.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Classes {
+    #[serde(default)]
+    pub classifications: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub matrix: Vec<serde_json::Value>,
+}
+
+impl Classes {
+    pub fn is_empty(&self) -> bool {
+        self.classifications.is_empty() && self.matrix.is_empty()
+    }
 }
 
 /// One file of a project.
@@ -231,11 +252,47 @@ impl App {
             version: 1,
             work_packages,
             fm: self.fm.register.clone(),
+            classes: self.project_classes(),
             models,
             camera: Some(View { target: c.target.to_array(), distance: c.distance, yaw: c.yaw, pitch: c.pitch, fov_y: c.fov_y, ortho: c.ortho }),
             plane: self.plane.map(|p| (p.normal.to_array(), p.offset)),
         }
     }
+
+    /// The classifications and the matrix of classes of the rule set in use, to keep in the project.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub fn project_classes(&self) -> Classes {
+        let Some(rules) = self.collab.rule_sets.get(self.collab.rule_set) else { return Classes::default() };
+        let values = |items: &mut dyn Iterator<Item = serde_json::Result<serde_json::Value>>| items.filter_map(Result::ok).collect();
+        Classes {
+            classifications: values(&mut rules.classifications.iter().map(serde_json::to_value)),
+            matrix: values(&mut rules.class_matrix.iter().map(serde_json::to_value)),
+        }
+    }
+
+    #[cfg(not(all(feature = "validator", not(target_arch = "wasm32"))))]
+    pub fn project_classes(&self) -> Classes {
+        Classes::default()
+    }
+
+    /// Puts the classifications of a project in the rule set in use: one of the same name is
+    /// replaced, a new one added, a pair of the matrix the same. Where the rule sets are not
+    /// there yet (the Validator was not shown), they wait for the first time they are.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub fn adopt_project_classes(&mut self, classes: &Classes) {
+        if classes.is_empty() {
+            return;
+        }
+        let classifications = classes.classifications.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect();
+        let matrix = classes.matrix.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect();
+        self.collab.classify.pending = Some((classifications, matrix));
+        if self.collab.rule_sets.get(self.collab.rule_set).is_some() {
+            self.collab.apply_pending_classes();
+        }
+    }
+
+    #[cfg(not(all(feature = "validator", not(target_arch = "wasm32"))))]
+    pub fn adopt_project_classes(&mut self, _: &Classes) {}
 
     /// Writes the project file at `path`.
     pub fn save_project(&mut self, mut path: PathBuf) {
@@ -325,6 +382,7 @@ impl App {
         self.work_packages = project.work_packages;
         self.work_packages.map_sources(|path| resolved(&folder, &path.to_string_lossy()));
         self.fm.register = project.fm;
+        self.adopt_project_classes(&project.classes);
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         { self.refresh_package_index(); self.update_units(); }
         let mut moved = false;
@@ -372,6 +430,23 @@ impl App {
     }
 }
 
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl crate::app::kinds::validator::collab::State {
+    /// Puts the classifications of an opened project in the rule set in use, when there is one;
+    /// the elements are sorted again by them.
+    pub fn apply_pending_classes(&mut self) {
+        let Some((classifications, matrix)) = self.classify.pending.take() else { return };
+        match self.rule_sets.get_mut(self.rule_set) {
+            Some(rules) => {
+                rules.adopt_classes(classifications, matrix);
+                self.classify.generation += 1;
+                self.inform.forget_keys();
+            }
+            None => self.classify.pending = Some((classifications, matrix)),
+        }
+    }
+}
+
 /// Asks where to save the project, beside its first file.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save_dialog_task(app: &App) -> Task<Message> {
@@ -399,6 +474,7 @@ mod tests {
             version: 1,
             work_packages: Default::default(),
             fm: Default::default(),
+            classes: Classes { classifications: vec![serde_json::json!({ "name": "Ours", "classes": [] })], matrix: vec![serde_json::json!({ "a": "5*", "b": "2*" })] },
             models: vec![
                 Source { path: "models/architect.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new() },
                 Source { path: "../structure/frame.rvt".into(), visible: false, moved: [12.5, -3.0, 0.25], zero: [1.0, 2.0, 3.0], turned: 12.5, discipline: "Structure".into(), party: "Engineer BV".into(), pattern: "frame*.rvt".into(), base: "site".into() },
@@ -422,6 +498,8 @@ mod tests {
         let read = Project::read(old).expect("a project");
         assert_eq!(read.models, vec![Source { path: "a.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new() }]);
         assert_eq!((read.camera, read.plane), (None, None));
+        assert!(read.classes.is_empty(), "a project from before the classifications has none");
+        assert!(!Project { classes: Classes::default(), ..project() }.write().contains("classes"), "nothing is written for no classes");
     }
 
     #[test]
@@ -451,7 +529,7 @@ mod tests {
         assert_eq!(newest_match(&folder, "services*.ifc"), None);
         // the project names a revision that is gone: the newest that fits opens, a source without a pattern stays missing
         let named = |path: &str, pattern: &str| Source { path: path.into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: pattern.into(), base: String::new() };
-        let project = Project { version: 1, work_packages: Default::default(), fm: Default::default(), models: vec![named("structure_rev0.ifc", "structure*.ifc"), named("architect_rev0.ifc", ""), named("structure_rev1.ifc", "")], camera: None, plane: None };
+        let project = Project { version: 1, work_packages: Default::default(), fm: Default::default(), classes: Default::default(), models: vec![named("structure_rev0.ifc", "structure*.ifc"), named("architect_rev0.ifc", ""), named("structure_rev1.ifc", "")], camera: None, plane: None };
         let (_, there, missing) = App::files(&folder.join("p.project.ifcx"), &project);
         assert_eq!(there, vec![folder.join("structure_rev3.ifc"), folder.join("structure_rev1.ifc")]);
         assert_eq!(missing, vec![folder.join("architect_rev0.ifc").to_string_lossy().into_owned()]);

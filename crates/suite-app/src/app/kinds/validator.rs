@@ -1012,6 +1012,26 @@ pub struct ClassPair {
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl RuleSet {
+    /// Takes in the classifications and pairs of the matrix of a project: a classification of the
+    /// same name is replaced, a new one added; a pair of the same classification and sides the same.
+    pub fn adopt_classes(&mut self, classifications: Vec<Classification>, matrix: Vec<ClassPair>) {
+        for c in classifications {
+            match self.classifications.iter_mut().find(|own| own.name == c.name) {
+                Some(own) => *own = c,
+                None => self.classifications.push(c),
+            }
+        }
+        for pair in matrix {
+            match self.class_matrix.iter_mut().find(|own| (&own.classification, &own.a, &own.b) == (&pair.classification, &pair.a, &pair.b)) {
+                Some(own) => *own = pair,
+                None => self.class_matrix.push(pair),
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Default for ClassPair {
     fn default() -> Self {
         ClassPair { classification: String::new(), a: String::new(), b: String::new(), tolerance_mm: 2.0, severity: Severity::Moderate, accept: false, on: true }
@@ -1411,6 +1431,9 @@ pub struct State {
     pub generation: u64,
     /// The elements sorted per classification: for which model, change and rule set.
     pub sorted: Mutex<HashMap<String, (u64, u64, usize, Sorted)>>,
+    /// The classifications and class pairs of a project that was opened, until they are put in
+    /// the rule set in use.
+    pub pending: Option<(Vec<crate::app::kinds::validator::rules::Classification>, Vec<crate::app::kinds::validator::rules::ClassPair>)>,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
