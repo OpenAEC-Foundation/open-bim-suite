@@ -47,7 +47,7 @@ pub fn kind(recipe: &Recipe) -> ConnectionKind {
         Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows } => ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows }),
         // a line join: square is the butt (its first runs through), the others the mitre with their
         // finish set (see [`line`])
-        Recipe::LineJoin { finish: EdgeFinish::Square } => ConnectionKind::Butt,
+        Recipe::LineJoin { finish: EdgeFinish::Square, .. } => ConnectionKind::Butt,
         Recipe::LineJoin { .. } => ConnectionKind::Mitre,
     }
 }
@@ -65,28 +65,27 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
     })
 }
 
-/// The line join properties of a recipe: its edge finish, for a line join of planar elements;
-/// plain for every other.
+/// The line join properties of a recipe: its edge finish and bevel distance, for a line join of
+/// planar elements; plain for every other.
 pub fn line(recipe: &Recipe) -> bim_core::LineJoin {
-    let finish = match *recipe {
-        Recipe::LineJoin { finish } => Some(match finish {
-            EdgeFinish::Square => bim_core::EdgeFinish::Square,
-            EdgeFinish::Mitre => bim_core::EdgeFinish::Mitre,
-            EdgeFinish::Bevel => bim_core::EdgeFinish::Bevel,
-        }),
-        _ => None,
+    let Recipe::LineJoin { finish, bevel } = *recipe else { return bim_core::LineJoin::default() };
+    let finish = match finish {
+        EdgeFinish::Square => bim_core::EdgeFinish::Square,
+        EdgeFinish::Mitre => bim_core::EdgeFinish::Mitre,
+        EdgeFinish::Bevel => bim_core::EdgeFinish::Bevel,
     };
-    bim_core::LineJoin { finish }
+    bim_core::LineJoin { finish: Some(finish), bevel }
 }
 
-/// The recipe of a join of two planar elements: a line join with the finish it is made with.
+/// The recipe of a join of two planar elements: a line join with the finish it is made with, and
+/// the bevel distance it sets.
 pub fn line_recipe(c: &bim_core::ConnectionDef) -> Recipe {
     let finish = match c.finish() {
         bim_core::EdgeFinish::Square => EdgeFinish::Square,
         bim_core::EdgeFinish::Mitre => EdgeFinish::Mitre,
         bim_core::EdgeFinish::Bevel => EdgeFinish::Bevel,
     };
-    Recipe::LineJoin { finish }
+    Recipe::LineJoin { finish, bevel: c.line.bevel }
 }
 
 /// The connection a join of two planar elements gets from `recipe`: its kind and its line join
@@ -389,18 +388,23 @@ mod tests {
     fn a_line_join_recipe_makes_the_connection_with_its_finish_and_back() {
         let (a, b) = (bim_core::ElementId(1), bim_core::ElementId(2));
         for finish in [EdgeFinish::Square, EdgeFinish::Mitre, EdgeFinish::Bevel] {
-            let recipe = Recipe::LineJoin { finish };
+            let recipe = Recipe::LineJoin { finish, bevel: None };
             let c = line_join(&recipe, a, b);
             assert_eq!((c.primary, c.secondary), (a, b));
             assert_eq!(line_recipe(&c), recipe, "{finish:?}");
         }
         // square is the butt, its first running through; the others are mitres with the finish set
-        assert_eq!(line_join(&Recipe::LineJoin { finish: EdgeFinish::Square }, a, b).kind, ConnectionKind::Butt);
-        let bevel = line_join(&Recipe::LineJoin { finish: EdgeFinish::Bevel }, a, b);
+        assert_eq!(line_join(&Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None }, a, b).kind, ConnectionKind::Butt);
+        let bevel = line_join(&Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: None }, a, b);
         assert_eq!((bevel.kind, bevel.finish()), (ConnectionKind::Mitre, bim_core::EdgeFinish::Bevel));
         // a plain butt or mitre between two walls reads as the line join it makes
-        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Butt, a, b)), Recipe::LineJoin { finish: EdgeFinish::Square });
-        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Mitre, a, b)), Recipe::LineJoin { finish: EdgeFinish::Mitre });
+        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Butt, a, b)), Recipe::LineJoin { finish: EdgeFinish::Square, bevel: None });
+        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Mitre, a, b)), Recipe::LineJoin { finish: EdgeFinish::Mitre, bevel: None });
+        // a bevel distance of its own goes with it, both ways
+        let at = Recipe::LineJoin { finish: EdgeFinish::Bevel, bevel: Some(0.05) };
+        let c = line_join(&at, a, b);
+        assert_eq!((c.finish(), c.line.bevel), (bim_core::EdgeFinish::Bevel, Some(0.05)));
+        assert_eq!(line_recipe(&c), at);
         assert!(line(&Recipe::Butt).is_plain());
     }
 }

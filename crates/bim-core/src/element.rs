@@ -1125,7 +1125,7 @@ pub enum EdgeFinish {
     /// thickness, the plane that halves the angle between them).
     Mitre,
     /// The mitre with its outer corner cut off square to it, at the bevel distance from the
-    /// joint: for walls, the thicker wall's thickness.
+    /// joint ([`LineJoin::bevel`]; by default the thicker element's thickness).
     Bevel,
 }
 
@@ -1137,12 +1137,31 @@ pub struct LineJoin {
     /// through), a mitre for every other (bevelled where the corner is too sharp for one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish: Option<EdgeFinish>,
+    /// How far from the joint a bevel cuts the mitre off, along it towards its outer corner
+    /// (metres, above zero), for a bevel asked for and for a corner too sharp for a mitre alike.
+    /// None: the thicker element's thickness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bevel: Option<f64>,
 }
 
 impl LineJoin {
     /// Whether it says nothing beyond the kind (and so is not written).
     pub fn is_plain(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The bevel distance for elements whose thicker one is `thicker` thick: the one set, else
+    /// that thickness.
+    pub fn bevel_distance(&self, thicker: f64) -> f64 {
+        self.bevel.unwrap_or(thicker)
+    }
+
+    /// Whether what it sets can be: a bevel distance set is above zero.
+    pub fn check(&self) -> Result<(), crate::Refusal> {
+        match self.bevel {
+            Some(d) if !(d.is_finite() && d > crate::LINEAR_TOLERANCE) => Err(crate::Refusal::NotPositive),
+            _ => Ok(()),
+        }
     }
 }
 

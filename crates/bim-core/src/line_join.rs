@@ -16,7 +16,8 @@
 //!   thicknesses together from the joint is bevelled.
 //! - **Bevel**: the mitre, with what lies past the plane square to it at the bevel distance from
 //!   the joint (where their middle planes meet), towards the outer corner, taken off both. The
-//!   bevel distance is the thicker one's thickness.
+//!   bevel distance is a setting of the join ([`crate::LineJoin::bevel`]); by default the
+//!   thicker one's thickness.
 //!
 //! A join never lengthens either: a mitre meets face to face only where both reach the plane.
 //! The two never have volume in common after it. Two that run parallel (two level floors) are
@@ -183,7 +184,7 @@ fn mitre(a: &Leaf, b: &Leaf, c: &ConnectionDef) -> Result<Split, Refusal> {
     }
     let reach = REACH * 2.0 * (a.half + b.half);
     let sharp = outer.distance(joint) > reach;
-    let distance = 2.0 * a.half.max(b.half);
+    let distance = c.line.bevel_distance(2.0 * a.half.max(b.half));
     let along = (joint - inner).dot(m) + distance;
     let bevel = ((c.finish() == EdgeFinish::Bevel || sharp) && along < span.length() - LINEAR_TOLERANCE).then(|| (inner + m * along, m));
     Ok(Split { edge: e, point: joint - normal * (joint - inner).dot(normal), normal, bevel, reach: reach + outer.distance(joint) })
@@ -277,7 +278,7 @@ mod tests {
 
     fn join(m: &mut Model, kind: ConnectionKind, primary: ElementId, secondary: ElementId, finish: Option<EdgeFinish>) -> Result<ElementId, crate::Refusal> {
         let grid = m.grid;
-        let c = ConnectionDef { line: LineJoin { finish }, ..ConnectionDef::new(kind, primary, secondary) };
+        let c = ConnectionDef { line: LineJoin { finish, bevel: None }, ..ConnectionDef::new(kind, primary, secondary) };
         m.add(Element::in_project(&grid, "j", None, Shape::Connection(c)))
     }
 
@@ -323,8 +324,18 @@ mod tests {
         m.remove(j);
         // a bevel at the thicker one's thickness (0.2) from the joint (0, 2.9) along the mitre
         // lies past the outer corner, 0.1·√2 from it: it takes nothing more off
-        join(&mut m, ConnectionKind::Mitre, w, f, Some(EdgeFinish::Bevel)).unwrap();
+        let j = join(&mut m, ConnectionKind::Mitre, w, f, Some(EdgeFinish::Bevel)).unwrap();
         assert!(close(volume(&m, w), wall_alone - 0.08) && close(volume(&m, f), floor_alone - 0.08), "{} {}", volume(&m, w), volume(&m, f));
+        assert!(close(common(&m, w, f), 0.0));
+        m.remove(j);
+        // a bevel set at 0.05 from the joint lies short of the outer corner, h = 0.1·√2 − 0.05
+        // before it: the corner of the section past it, a right-angled triangle of area h², goes,
+        // half from each: h²/2 × 4 m = 2h² ≈ 0.0167157 more off each
+        let grid = m.grid;
+        let c = ConnectionDef { line: LineJoin { finish: Some(EdgeFinish::Bevel), bevel: Some(0.05) }, ..ConnectionDef::new(ConnectionKind::Mitre, w, f) };
+        m.add(Element::in_project(&grid, "j", None, Shape::Connection(c))).unwrap();
+        let h = 0.1 * 2f64.sqrt() - 0.05;
+        assert!(close(volume(&m, w), wall_alone - 0.08 - 2.0 * h * h) && close(volume(&m, f), floor_alone - 0.08 - 2.0 * h * h), "{} {}", volume(&m, w), volume(&m, f));
         assert!(close(common(&m, w, f), 0.0));
     }
 

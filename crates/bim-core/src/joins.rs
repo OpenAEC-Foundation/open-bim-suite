@@ -18,11 +18,12 @@
 //! other (a cut connection) are not joined either: the cut says what becomes of them. Its line
 //! join properties ([`crate::LineJoin`]) may set the edge finish apart from the kind: square (the
 //! primary runs through, as a butt), mitre, or bevel (a corner cut off at the bevel distance even
-//! where it is not sharp; where the bevel lies past the outer corner it is a plain mitre).
+//! where it is not sharp; where the bevel lies past the outer corner it is a plain mitre), and the
+//! bevel distance (by default the thicker wall's thickness).
 //!
 //! - **A sharp corner.** A corner whose mitre would reach farther than eight wall thicknesses
-//!   (`REACH`) from the joint is bevelled: the mitre is cut off square at the thicker wall's
-//!   thickness from the joint. A butt connection between the two walls finishes it (and any other
+//!   (`REACH`) from the joint is bevelled: the mitre is cut off square at the bevel distance
+//!   from the joint. A butt connection between the two walls finishes it (and any other
 //!   corner) instead with its primary running through and the other stopping at its face.
 //!
 //! Every joint made is told with its finish ([`WallJoint`], [`Model::wall_joints`]), so a view
@@ -145,7 +146,8 @@ pub enum WallFinish {
     /// thickness the mitre.
     Mitre,
     /// A corner too sharp for a mitre (its outer corner would reach farther than eight wall
-    /// thicknesses): the mitre cut off square at the thicker wall's thickness from the joint.
+    /// thicknesses), or a bevel asked for: the mitre cut off square at the bevel distance from the
+    /// joint (by default the thicker wall's thickness).
     Bevel,
     /// It runs on through the other wall: at a corner its end is square, as far as the other's
     /// outer face reaches; at a crossing it is whole.
@@ -497,7 +499,7 @@ fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<En
                     let sharp = left.distance(j) > reach || right.distance(j) > reach;
                     // a bevel asked for cuts the corner off where it reaches past the bevel
                     let asked = link(o.id).is_some_and(|c| c.finish() == EdgeFinish::Bevel);
-                    let distance = bevel_distance(me, o);
+                    let distance = link(o.id).map_or(bevel_distance(me, o), |c| c.line.bevel_distance(bevel_distance(me, o)));
                     if sharp || (asked && bevel_cuts(j, out, left, right, distance)) {
                         (bevel(me, j, out, left, right, distance), vec![o.id], WallFinish::Bevel)
                     } else {
@@ -710,7 +712,8 @@ fn bevel(me: &Wall, j: DVec2, out: DVec2, left: DVec2, right: DVec2, distance: f
     Some(if left_outer { vec![cut, at, inner] } else { vec![inner, at, cut] })
 }
 
-/// How far from the joint a sharp corner's mitre is cut off: the thickness of the thicker wall.
+/// How far from the joint a bevelled corner's mitre is cut off unless the join sets it: the
+/// thickness of the thicker wall.
 fn bevel_distance(a: &Wall, b: &Wall) -> f64 {
     2.0 * a.half.max(b.half)
 }
@@ -1088,7 +1091,7 @@ mod tests {
         let a = add(&mut m, wall((0.0, 0.0), (5.0, 0.0), 0.2));
         let b = add(&mut m, wall((5.0, 0.0), (5.0, 4.0), 0.2));
         let grid = m.grid;
-        let c = ConnectionDef { line: LineJoin { finish: Some(EdgeFinish::Square) }, ..ConnectionDef::new(ConnectionKind::Mitre, a, b) };
+        let c = ConnectionDef { line: LineJoin { finish: Some(EdgeFinish::Square), bevel: None }, ..ConnectionDef::new(ConnectionKind::Mitre, a, b) };
         m.add(Element::in_project(&grid, "j", None, Shape::Connection(c))).unwrap();
         assert!(close(volume(&m, a), 3.06) && close(volume(&m, b), 2.34), "{} {}", volume(&m, a), volume(&m, b));
         assert_eq!(m.wall_joints(b)[0].finish, WallFinish::Stops);
@@ -1097,10 +1100,37 @@ mod tests {
         let mut m = Model::new(TileGrid::default());
         let a = add(&mut m, wall((0.0, 0.0), (5.0, 0.0), 0.2));
         let b = add(&mut m, wall((5.0, 0.0), (5.0, 4.0), 0.2));
-        let c = ConnectionDef { line: LineJoin { finish: Some(EdgeFinish::Bevel) }, ..ConnectionDef::new(ConnectionKind::Mitre, a, b) };
+        let c = ConnectionDef { line: LineJoin { finish: Some(EdgeFinish::Bevel), bevel: None }, ..ConnectionDef::new(ConnectionKind::Mitre, a, b) };
         m.add(Element::in_project(&grid, "j", None, Shape::Connection(c))).unwrap();
         assert!(close(volume(&m, a), 3.0) && close(volume(&m, b), 2.4), "{} {}", volume(&m, a), volume(&m, b));
         assert_eq!(m.wall_joints(a)[0].finish, WallFinish::Mitre);
+    }
+
+    #[test]
+    fn the_bevel_distance_is_a_setting_of_the_join() {
+        use crate::{ConnectionDef, ConnectionKind, EdgeFinish, LineJoin, Refusal, WallFinish};
+        // the right-angled corner of 0.2 walls, 3 m high, bevelled at 0.05 from the joint (5, 0)
+        // along the mitre: h = 0.1·√2 − 0.05 short of the outer corner (5.1, −0.1). What lies
+        // past it is a right-angled triangle of area h² in plan, half in each wall: each loses
+        // h²/2 × 3 m, a 3.0 − 1.5h² and b 2.4 − 1.5h²
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, wall((0.0, 0.0), (5.0, 0.0), 0.2));
+        let b = add(&mut m, wall((5.0, 0.0), (5.0, 4.0), 0.2));
+        let grid = m.grid;
+        let bevelled = |bevel: f64| ConnectionDef { line: LineJoin { finish: Some(EdgeFinish::Bevel), bevel: Some(bevel) }, ..ConnectionDef::new(ConnectionKind::Mitre, a, b) };
+        // a distance that is none is refused
+        for wrong in [0.0, -0.1, f64::NAN] {
+            assert_eq!(m.add(Element::in_project(&grid, "j", None, Shape::Connection(bevelled(wrong)))).err(), Some(Refusal::NotPositive));
+        }
+        m.add(Element::in_project(&grid, "j", None, Shape::Connection(bevelled(0.05)))).unwrap();
+        let h = 0.1 * 2f64.sqrt() - 0.05;
+        assert!(close(volume(&m, a), 3.0 - 1.5 * h * h) && close(volume(&m, b), 2.4 - 1.5 * h * h), "{} {}", volume(&m, a), volume(&m, b));
+        assert!(common(&m, a, b) < 1e-9);
+        assert_eq!(m.wall_joints(a)[0].finish, WallFinish::Bevel);
+        // written with the join, and read back
+        let text = serde_json::to_string(&bevelled(0.05)).unwrap();
+        assert!(text.ends_with(r#""line":{"finish":"bevel","bevel":0.05}}"#), "{text}");
+        assert_eq!(serde_json::from_str::<ConnectionDef>(&text).unwrap(), bevelled(0.05));
     }
 
     /// Three walls 0.2 thick and 3 m high ending at j = (5, 0): `a` from (0, 0), `b` up to

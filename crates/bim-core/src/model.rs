@@ -651,6 +651,7 @@ impl Model {
         if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || !crate::joins::both_walls(self, c)) {
             return Err(Refusal::TwoMembers);
         }
+        c.line.check()?;
         if crate::line_join::applies(self, c) {
             return crate::line_join::connection(self, c);
         }
