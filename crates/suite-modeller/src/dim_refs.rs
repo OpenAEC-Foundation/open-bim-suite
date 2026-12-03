@@ -97,7 +97,7 @@ fn off_segment(q: DVec2, a: DVec2, b: DVec2) -> f64 {
 
 /// How far `q` lies outside the plan of `shape` (0 inside its width); `None` for a shape a
 /// dimension cannot hold on to.
-fn off_shape(shape: &Shape, q: DVec2) -> Option<f64> {
+pub(crate) fn off_shape(shape: &Shape, q: DVec2) -> Option<f64> {
     let (points, _) = frame(shape, Plane::Plan);
     match shape {
         Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) => Some((off_segment(q, points[0], points[1]) - p.total_thickness() / 2.0).max(0.0)),

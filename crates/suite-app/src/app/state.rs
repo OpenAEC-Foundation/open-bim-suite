@@ -251,6 +251,11 @@ pub struct App {
     pub sheet_export: sheet_export::State,
     /// The dimension tool of the sheets is on.
     pub dimension_tool: bool,
+    /// The label tool of a floor plan is on: a click labels the element there (`false`), or every
+    /// element of its kind on the level (`true`).
+    pub label_tool: Option<bool>,
+    /// The label type the tool makes (its name); empty: the first the document has.
+    pub label_type: String,
     pub reference_target: Option<(Arc<str>, usize)>,
     /// The view's bar offers its tools to dimension, write and cut (the Modeller and the
     /// Validator; the Viewer only looks).
@@ -553,6 +558,8 @@ impl Default for App {
             export_menu: false,
             sheet_export: Default::default(),
             dimension_tool: false,
+            label_tool: None,
+            label_type: String::new(),
             reference_target: None,
             annotates: true,
             drawing_on_paper: true,

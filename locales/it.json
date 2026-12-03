@@ -2,6 +2,9 @@
   "locale": "it",
   "name": "Italiano",
   "messages": {
+    "Colour scheme": "Schema di colori",
+    "Colour scheme of": "Schema di colori per",
+    "Areas": "Aree",
     "A name is needed.": "Serve un nome.",
     "Add option": "Aggiungi opzione",
     "Base only": "Solo la base",
@@ -2295,6 +2298,10 @@
     "Git is not installed: the files are saved, not committed.": "Git non è installato: i file sono salvati, non registrati.",
     "Move to the base": "Sposta nella base",
     "This file is a variant put together from the project's files: it is for viewing only. Edit the project from its base file.": "Questo file è una variante composta dai file del progetto: solo da visualizzare. Modifica il progetto dal suo file di base.",
-    "What becomes of the elements of '{name}' ({n})?": "Che ne è degli elementi di '{name}' ({n})?"
+    "What becomes of the elements of '{name}' ({n})?": "Che ne è degli elementi di '{name}' ({n})?",
+    "Label type": "Tipo di etichetta",
+    "Click the element to label. Esc stops.": "Fai clic sull'elemento da etichettare. Esc interrompe.",
+    "Click an element: every element of its kind in this floor plan gets a label. Esc stops.": "Fai clic su un elemento: tutti gli elementi dello stesso tipo in questa pianta ricevono un'etichetta. Esc interrompe.",
+    "Label all of a kind": "Etichetta tutti di un tipo"
   }
 }

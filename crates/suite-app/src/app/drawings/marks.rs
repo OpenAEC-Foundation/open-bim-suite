@@ -343,6 +343,7 @@ impl App {
                 (path.as_ref() == view && self.mark_pick == Some(MarkPick::Dimension(*i))).then_some(*i)),
             noting: self.note_tool.then(|| self.note_to_place(l)),
             levelling: self.note_tool && self.level_tool && !is_plan,
+            labelling: self.label_tool.filter(|_| is_plan),
             heights: (self.document.reference_height(), self.document.level_basis()),
             cutting: self.section_tool && is_plan,
             sections: crate::drawing2d::plan_sections(&self.document, view),
@@ -408,6 +409,16 @@ impl App {
             )));
         } else if let Some(kind) = self.draw_tool.filter(|_| self.annotates) {
             rows = rows.push(hint(kind.hint(l)));
+        } else if let Some(all) = self.label_tool.filter(|_| self.annotates && is_plan) {
+            let types: Vec<String> = self.document.label_types().into_iter().map(|t| t.name).collect();
+            let chosen = Some(if self.label_type.is_empty() { types.first().cloned().unwrap_or_default() } else { self.label_type.clone() });
+            rows = rows.push(hint(l.text("Labeltype", "Label type")));
+            rows = rows.push(iced::widget::pick_list(types, chosen, Message::LabelType).text_size(12).padding([3, 6]));
+            rows = rows.push(hint(if all {
+                l.text("Klik een element: alle elementen van die soort in deze plattegrond krijgen een label. Esc stopt.", "Click an element: every element of its kind in this floor plan gets a label. Esc stops.")
+            } else {
+                l.text("Klik het element dat een label krijgt. Esc stopt.", "Click the element to label. Esc stops.")
+            }));
         } else if self.annotates && self.note_tool && self.level_tool {
             rows = rows.push(hint(if is_plan {
                 l.text("Een peilmaat staat in een doorsnede of een aanzicht: open er een.", "A level mark stands in a section or an elevation: open one.")
@@ -838,6 +849,8 @@ pub struct ViewMarks {
     pub noting: Option<String>,
     /// The text tool places level marks: a click marks the height there.
     pub levelling: bool,
+    /// The label tool is on in a floor plan: a click labels the element there, or all of its kind.
+    pub labelling: Option<bool>,
     /// Where the project zero lies above NAP, and how heights are shown: what a level mark says.
     pub heights: (Option<f64>, bim_core::LevelBasis),
     /// The section tool is on (a floor plan): two clicks draw a section.
@@ -1147,7 +1160,7 @@ impl ViewMarks {
     }
 
     pub fn busy(&self) -> bool {
-        self.measuring || self.cutting || self.noting.is_some() || self.drawing.is_some()
+        self.measuring || self.cutting || self.noting.is_some() || self.labelling.is_some() || self.drawing.is_some()
     }
 
     /// Ends the polyline being drawn: through the points clicked, and back to the first when it
@@ -1525,6 +1538,10 @@ impl canvas::Program<Message> for ViewMarks {
                     let q = self.snap(&screen, p)?;
                     return Some(canvas::Action::publish(Message::AddLevelMark(self.view.clone(), q)).and_capture());
                 }
+                if self.labelling.is_some() {
+                    let q = self.at(&screen, p)?;
+                    return Some(canvas::Action::publish(Message::LabelAt(self.view.clone(), q)).and_capture());
+                }
                 if let Some(wording) = &self.noting {
                     let q = self.at(&screen, p)?;
                     return Some(canvas::Action::publish(Message::AddNote(self.view.clone(), q, wording.clone())).and_capture());
@@ -1587,6 +1604,9 @@ impl canvas::Program<Message> for ViewMarks {
                 }
                 if self.cutting {
                     return Some(canvas::Action::publish(Message::SectionTool(false)).and_capture());
+                }
+                if self.labelling.is_some() {
+                    return Some(canvas::Action::publish(Message::LabelTool(self.labelling)).and_capture());
                 }
                 self.noting.is_some().then(|| canvas::Action::publish(Message::NoteTool(false)).and_capture())
             }

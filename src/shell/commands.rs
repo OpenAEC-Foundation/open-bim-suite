@@ -406,6 +406,14 @@ impl Studio {
                 .toggle(app.note_tool && !app.level_tool && annotatable)
                 .enabled(annotatable),
         );
+        for (id, all, nl, en) in [("annotate.label", false, "Label", "Label"), ("annotate.label-all", true, "Label per soort", "Label all of a kind")] {
+            list.push(
+                Command::new(id, l.text(nl, en), go(Message::LabelTool(Some(all))))
+                    .icon(small("draw.text"), large("draw.text"))
+                    .toggle(app.label_tool == Some(all) && plan_shown.as_deref().is_some_and(|v| app.document.plan(v).is_some()))
+                    .enabled(plan_shown.as_deref().is_some_and(|v| app.document.plan(v).is_some())),
+            );
+        }
         list.push(
             Command::new("annotate.level", l.text("Peilmaat", "Level mark"), go(Message::LevelTool(!(app.note_tool && app.level_tool))))
                 .icon(small("resource.level"), large("resource.level"))

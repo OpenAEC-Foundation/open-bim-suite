@@ -760,6 +760,23 @@ pub impl App {
                 self.pick_on_sheet(None);
                 self.mark_pick = None;
             }
+            Message::LabelTool(mode) => {
+                // the same mode again switches it off
+                self.label_tool = mode.filter(|m| self.label_tool != Some(*m));
+                if self.label_tool.is_some() {
+                    self.note_tool = false;
+                    self.dimension_tool = false;
+                    self.section_tool = false;
+                    self.draw_tool = None;
+                    self.mark_pick = None;
+                }
+            }
+            Message::LabelType(name) => self.label_type = name,
+            Message::LabelAt(view, at) => {
+                if let Some(all) = self.label_tool {
+                    self.label_at(&view, at, all);
+                }
+            }
             Message::NoteText(wording) => self.note_text_changed(wording),
             Message::DrawTool(kind) => {
                 // the same tool again switches it off

@@ -186,6 +186,13 @@ pub enum Message {
     MoveOnSheet(Arc<str>, usize, [f64; 2]),
     /// Switch the dimension tool of the sheets on or off.
     DimensionTool(bool),
+    /// Switch the label tool of a floor plan on (labelling one element, or `true`: all of its kind in
+    /// the view) or off; the same mode again switches it off.
+    LabelTool(Option<bool>),
+    /// The label type the tool makes.
+    LabelType(String),
+    /// A click of the label tool at a point of a floor plan (model x, y).
+    LabelAt(Arc<str>, [f64; 2]),
     /// A key that walks through the model went down or up (W, A, S, D; Q and E down and up),
     /// `fast` with Shift: the camera moves every frame while one is held (`app::walk`).
     WalkKey { key: char, down: bool, fast: bool },

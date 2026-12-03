@@ -2,6 +2,9 @@
   "locale": "es",
   "name": "Español",
   "messages": {
+    "Colour scheme": "Esquema de color",
+    "Colour scheme of": "Esquema de color de",
+    "Areas": "Áreas",
     "A name is needed.": "Se necesita un nombre.",
     "Add option": "Añadir opción",
     "Base only": "Solo la base",
@@ -2295,6 +2298,10 @@
     "Git is not installed: the files are saved, not committed.": "Git no está instalado: los archivos se guardan, no se confirman.",
     "Move to the base": "Mover a la base",
     "This file is a variant put together from the project's files: it is for viewing only. Edit the project from its base file.": "Este archivo es una variante compuesta a partir de los archivos del proyecto: solo para ver. Edite el proyecto desde su archivo base.",
-    "What becomes of the elements of '{name}' ({n})?": "¿Qué se hace con los elementos de '{name}' ({n})?"
+    "What becomes of the elements of '{name}' ({n})?": "¿Qué se hace con los elementos de '{name}' ({n})?",
+    "Label type": "Tipo de etiqueta",
+    "Click the element to label. Esc stops.": "Haga clic en el elemento que se etiqueta. Esc detiene.",
+    "Click an element: every element of its kind in this floor plan gets a label. Esc stops.": "Haga clic en un elemento: todos los elementos de su tipo en esta planta reciben una etiqueta. Esc detiene.",
+    "Label all of a kind": "Etiquetar todos de un tipo"
   }
 }

@@ -2,6 +2,9 @@
   "locale": "tr",
   "name": "Türkçe",
   "messages": {
+    "Colour scheme": "Renk şeması",
+    "Colour scheme of": "Renk şeması hedefi",
+    "Areas": "Alanlar",
     "A name is needed.": "Bir ad gerekli.",
     "Add option": "Seçenek ekle",
     "Base only": "Yalnızca temel",
@@ -2295,6 +2298,10 @@
     "Git is not installed: the files are saved, not committed.": "Git yüklü değil: dosyalar kaydedildi, işlenmedi.",
     "Move to the base": "Tabana taşı",
     "This file is a variant put together from the project's files: it is for viewing only. Edit the project from its base file.": "Bu dosya projenin dosyalarından oluşturulmuş bir varyanttır: yalnızca görüntülemek içindir. Projeyi temel dosyasından düzenleyin.",
-    "What becomes of the elements of '{name}' ({n})?": "'{name}' öğelerine ne olacak ({n})?"
+    "What becomes of the elements of '{name}' ({n})?": "'{name}' öğelerine ne olacak ({n})?",
+    "Label type": "Etiket türü",
+    "Click the element to label. Esc stops.": "Etiketlenecek öğeye tıklayın. Esc durdurur.",
+    "Click an element: every element of its kind in this floor plan gets a label. Esc stops.": "Bir öğeye tıklayın: bu planda aynı türdeki tüm öğeler etiket alır. Esc durdurur.",
+    "Label all of a kind": "Bir türün tümünü etiketle"
   }
 }

@@ -128,6 +128,24 @@ pub impl App {
         made
     }
 
+    /// A click of the label tool at `q` of floor plan `view`: the element nearest there on the
+    /// plan's level (within two millimetres of paper, or 50 mm) is labelled with the type the tool
+    /// makes, or with `all` every element of its class on the level. How many were labelled.
+    fn label_at(&mut self, view: &str, q: [f64; 2], all: bool) -> usize {
+        let Some(plan) = self.document.plan(view) else { return 0 };
+        let (level, reach) = (plan.level.clone(), (plan.scale * 0.002).max(0.05));
+        let grid = self.modeller.model.grid;
+        let at = DVec2::from_array(q);
+        let near = self.modeller.model.iter().filter(|e| e.level.as_deref().is_none_or(|l| l == level)).filter_map(|e| Some((e.id, crate::dim_refs::off_shape(&e.shape_in_project(&grid), at).filter(|d| *d <= reach)?))).min_by(|a, b| a.1.total_cmp(&b.1));
+        let Some((id, _)) = near else { return 0 };
+        let ty = if self.label_type.is_empty() { self.document.label_types().first().map(|t| t.name.clone()).unwrap_or_default() } else { self.label_type.clone() };
+        if all {
+            self.label_kind(view, id, &ty)
+        } else {
+            usize::from(self.label_element(view, id, &ty))
+        }
+    }
+
     /// Says again what every label of every floor plan says and draws, from the model as it is:
     /// added to what the plans tag by themselves. A label keeps what it said last, for when its
     /// element is gone.

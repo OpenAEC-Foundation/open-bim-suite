@@ -2,6 +2,9 @@
   "locale": "de",
   "name": "Deutsch",
   "messages": {
+    "Colour scheme": "Farbschema",
+    "Colour scheme of": "Farbschema für",
+    "Areas": "Flächen",
     "A name is needed.": "Ein Name ist nötig.",
     "Add option": "Option hinzufügen",
     "Base only": "Nur die Basis",
@@ -2295,6 +2298,10 @@
     "Git is not installed: the files are saved, not committed.": "Git ist nicht installiert: Die Dateien sind gespeichert, nicht committet.",
     "Move to the base": "In die Basis verschieben",
     "This file is a variant put together from the project's files: it is for viewing only. Edit the project from its base file.": "Diese Datei ist eine aus den Dateien des Projekts zusammengesetzte Variante: nur zum Ansehen. Bearbeiten Sie das Projekt über seine Basisdatei.",
-    "What becomes of the elements of '{name}' ({n})?": "Was geschieht mit den Elementen von '{name}' ({n})?"
+    "What becomes of the elements of '{name}' ({n})?": "Was geschieht mit den Elementen von '{name}' ({n})?",
+    "Label type": "Beschriftungstyp",
+    "Click the element to label. Esc stops.": "Klicken Sie das zu beschriftende Element an. Esc beendet.",
+    "Click an element: every element of its kind in this floor plan gets a label. Esc stops.": "Klicken Sie ein Element an: Alle Elemente dieser Art in diesem Grundriss erhalten eine Beschriftung. Esc beendet.",
+    "Label all of a kind": "Alle einer Art beschriften"
   }
 }

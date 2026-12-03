@@ -8261,6 +8261,9 @@ pub mod options {
         // the option itself is deleted with its elements
         let garage: Vec<ElementId> = app.modeller.options.option("garage").unwrap().elements.iter().copied().collect();
         send(&mut app, OptionsMessage::DeleteOption("garage".into()));
+        // it has elements: what becomes of them is asked, and here they go with it
+        assert_eq!(app.modeller.options_ui.deleting.as_deref(), Some("garage"));
+        send(&mut app, OptionsMessage::ConfirmDelete("garage".into(), false));
         assert!(app.modeller.options.option("garage").is_none());
         assert!(garage.iter().all(|id| app.modeller.model.get(*id).is_none() && !app.modeller.options.parked.iter().any(|e| e.id == *id)));
         assert_eq!(app.modeller.options.variant("Maximaal").unwrap().options, ["dormer", "extension-2-4-m"]);
@@ -9041,4 +9044,29 @@ pub mod labels {
         let nodes: Vec<(String, serde_json::Value)> = app.document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
         assert!(nodes.iter().any(|(_, a)| a["o3v::view::plan"]["labels"].as_array().is_some_and(|l| l.len() == 2)));
     }
+
+    #[test]
+    fn the_label_tool_labels_the_element_clicked_or_all_of_its_kind() {
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        let count = |app: &App| app.document.view_labels(&plan).len();
+        // nothing happens while the tool is off, or where nothing stands
+        let _ = app.update(Message::LabelAt(plan.clone(), [2.0, 3.0]));
+        assert_eq!(count(&app), 0);
+        let _ = app.update(Message::LabelTool(Some(false)));
+        let _ = app.update(Message::LabelAt(plan.clone(), [2.0, 1.5]));
+        assert_eq!(count(&app), 0, "the space between the walls is no element");
+        // on the second wall (3 m up): that wall alone, with the type chosen
+        let _ = app.update(Message::LabelType("Name and level".into()));
+        let _ = app.update(Message::LabelAt(plan.clone(), [2.0, 3.0]));
+        assert_eq!(app.document.view_labels(&plan).iter().map(|l| (l.element, l.ty.as_str())).collect::<Vec<_>>(), [(2, "Name and level")]);
+        // the tool of all of a kind: the other wall too, the first one not twice
+        let _ = app.update(Message::LabelTool(Some(true)));
+        assert_eq!(app.label_tool, Some(true));
+        let _ = app.update(Message::LabelAt(plan.clone(), [2.0, 3.0]));
+        assert_eq!(count(&app), 2);
+        // the same mode again switches the tool off
+        let _ = app.update(Message::LabelTool(Some(true)));
+        assert_eq!(app.label_tool, None);
+    }
+
 }

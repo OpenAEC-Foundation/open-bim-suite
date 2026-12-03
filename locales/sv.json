@@ -2,6 +2,9 @@
   "locale": "sv",
   "name": "Svenska",
   "messages": {
+    "Colour scheme": "Färgschema",
+    "Colour scheme of": "Färgschema för",
+    "Areas": "Ytor",
     "A name is needed.": "Ett namn behövs.",
     "Add option": "Lägg till alternativ",
     "Base only": "Endast basen",
@@ -2295,6 +2298,10 @@
     "Git is not installed: the files are saved, not committed.": "Git är inte installerat: filerna sparas, men checkas inte in.",
     "Move to the base": "Flytta till basen",
     "This file is a variant put together from the project's files: it is for viewing only. Edit the project from its base file.": "Den här filen är en variant som satts ihop av projektets filer: endast för visning. Redigera projektet från dess basfil.",
-    "What becomes of the elements of '{name}' ({n})?": "Vad händer med elementen i '{name}' ({n})?"
+    "What becomes of the elements of '{name}' ({n})?": "Vad händer med elementen i '{name}' ({n})?",
+    "Label type": "Etikettyp",
+    "Click the element to label. Esc stops.": "Klicka på elementet som ska märkas. Esc avslutar.",
+    "Click an element: every element of its kind in this floor plan gets a label. Esc stops.": "Klicka på ett element: alla element av samma slag i den här planen får en etikett. Esc avslutar.",
+    "Label all of a kind": "Märk alla av ett slag"
   }
 }
