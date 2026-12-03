@@ -730,6 +730,8 @@ pub enum ElementField {
     /// A base plate's bed of grout, and how deep its anchors reach.
     Grout,
     AnchorLength,
+    /// How far from the joint a bevel cuts a line join's mitre off.
+    Bevel,
     /// How a slab rises from its eave (degrees), and which edge of its outline the eave is
     /// (counted from 1).
     Slope,

@@ -569,6 +569,8 @@ pub enum Message {
     JoinKind(bim_core::ConnectionKind),
     /// Turn the selected join round: its other member runs through.
     SwapJoin,
+    /// Give the selected join of planar elements (walls, slabs) another edge finish.
+    JoinFinish(bim_core::EdgeFinish),
     /// A click on a join's mark: it is selected.
     PickJoin(bim_core::ElementId),
     /// A finger (`true`) or a mouse button (`false`) went down.

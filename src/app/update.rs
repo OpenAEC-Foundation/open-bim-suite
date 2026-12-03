@@ -256,6 +256,7 @@ pub impl App {
             }
             Message::JoinKind(kind) => self.set_join_kind(kind),
             Message::SwapJoin => self.swap_join(),
+            Message::JoinFinish(finish) => self.set_join_finish(finish),
             Message::PickJoin(id) => self.select_modelled(id),
             Message::SaveDialog => {
                 let Some(model) = &self.model else { return Task::none() };

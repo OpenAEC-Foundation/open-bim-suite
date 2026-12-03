@@ -8094,6 +8094,7 @@ pub mod join_finishes {
     use bim_core::{ConnectionDef, ConnectionKind, LinearDef, PlanarDef, ProfileDef, Shape, WallFinish};
     use glam::{DVec2, DVec3};
     use openaec_ui::Language;
+    use suite_modeller::element_props::ElementField;
     use suite_modeller::*;
 
     fn wall(start: DVec2, end: DVec2) -> Shape {
@@ -8199,6 +8200,56 @@ pub mod join_finishes {
         ok.add_element("Wall", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0))).unwrap();
         ok.add_element("Wall", None, wall(DVec2::new(5.0, 0.0), DVec2::new(5.0, 4.0))).unwrap();
         assert!(ok.unjoined_corners().is_empty() && ok.join_marks(iced::Color::BLACK, iced::Color::WHITE).is_none());
+    }
+
+    fn line_of(app: &App, join: bim_core::ElementId) -> (ConnectionKind, bim_core::LineJoin) {
+        match &app.modeller.model.get(join).unwrap().shape {
+            Shape::Connection(c) => (c.kind, c.line),
+            _ => unreachable!(),
+        }
+    }
+
+    fn joins(app: &App) -> Vec<bim_core::ElementId> {
+        app.modeller.model.iter().filter(|e| matches!(e.shape, Shape::Connection(_))).map(|e| e.id).collect()
+    }
+
+    #[test]
+    fn the_finish_and_the_bevel_of_a_selected_join_are_set_in_its_properties() {
+        use bim_core::EdgeFinish;
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let a = app.add_element("Wall", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0))).unwrap();
+        let b = app.add_element("Wall", None, wall(DVec2::new(5.0, 0.0), DVec2::new(5.0, 4.0))).unwrap();
+        let join = app.add_element("Joint", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Mitre, a, b))).unwrap();
+        app.select_modelled(join);
+        app.keep_model_history();
+        // the pane offers the three finishes
+        {
+            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+            for word in ["Square", "Mitre", "Bevel"] {
+                assert!(ui.find(word).is_ok(), "{word}");
+            }
+        }
+        let _ = app.update(Message::JoinFinish(EdgeFinish::Square));
+        assert_eq!(line_of(&app, join).1.finish, Some(EdgeFinish::Square));
+        // one step back
+        let _ = app.update(Message::Undo);
+        assert_eq!(line_of(&app, join).1, bim_core::LineJoin::default());
+        app.select_modelled(join);
+        let _ = app.update(Message::JoinFinish(EdgeFinish::Bevel));
+        // a bevel as far out as the corner reaches is a plain mitre
+        assert_eq!(app.modeller.model.wall_joints(a)[0].finish, WallFinish::Mitre);
+        // the distance shows once it is a bevel, and is typed in metres
+        {
+            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+            assert!(ui.find("Bevel distance (m)").is_ok());
+        }
+        let _ = app.update(Message::ElementField(ElementField::Bevel, "0,05".into()));
+        assert_eq!(line_of(&app, join).1, bim_core::LineJoin { finish: Some(EdgeFinish::Bevel), bevel: Some(0.05) });
+        assert_eq!(app.modeller.model.wall_joints(a)[0].finish, WallFinish::Bevel);
+        // nothing at or below zero
+        let _ = app.update(Message::ElementField(ElementField::Bevel, "0".into()));
+        assert_eq!(line_of(&app, join).1.bevel, Some(0.05));
     }
 }
 

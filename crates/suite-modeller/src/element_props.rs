@@ -210,6 +210,7 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::System(s), F::Break(i)) => s.breaks.get(i).copied(),
         (Shape::System(s), F::GridAlong(i)) => s.grid.as_ref()?.along.get(i).copied(),
         (Shape::System(s), F::GridUp(i)) => s.grid.as_ref()?.up.get(i).copied(),
+        (Shape::Connection(c), F::Bevel) => c.line.bevel,
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::FinPlate(e), .. }), f) => match f {
             F::PlateThickness => Some(e.thickness),
             F::PlateMargin => Some(e.edge),
@@ -339,6 +340,7 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
         (Shape::System(s), F::Break(i)) => set(s.breaks.get_mut(i)?),
         (Shape::System(s), F::GridAlong(i)) => set(s.grid.as_mut()?.along.get_mut(i)?),
         (Shape::System(s), F::GridUp(i)) => set(s.grid.as_mut()?.up.get_mut(i)?),
+        (Shape::Connection(c), F::Bevel) if v > 0.0 => c.line.bevel = Some(v),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::FinPlate(e), .. }), f) => match f {
             F::PlateThickness => set(&mut e.thickness),
             F::PlateMargin => set(&mut e.edge),
@@ -381,6 +383,14 @@ pub impl App {
         }
         if field == ElementField::Name {
             return e.name.clone();
+        }
+        // a bevel not set is the thicker element's thickness
+        if let (ElementField::Bevel, Shape::Connection(c)) = (field, &e.shape) {
+            let thickest = c.members().filter_map(|id| match &self.modeller.model.get(id)?.shape {
+                Shape::Planar(p) => Some(p.total_thickness()),
+                _ => None,
+            });
+            return format!("{:.3}", c.line.bevel.unwrap_or_else(|| thickest.fold(0.0, f64::max)));
         }
         if field == ElementField::PileMark { return e.pile_mark.clone().unwrap_or_default(); }
         if field == ElementField::Grade {
@@ -664,6 +674,25 @@ pub impl App {
         self.change_element(changed);
     }
 
+    /// Gives the selected join of planar elements another edge finish: square (the primary runs
+    /// through), mitre or bevel. A join of parts left apart is made again for it.
+    fn set_join_finish(&mut self, finish: bim_core::EdgeFinish) {
+        let Some(e) = self.defined().cloned() else { return };
+        let Shape::Connection(c) = &e.shape else { return };
+        if c.kind == ConnectionKind::Cut || (c.kind != ConnectionKind::Apart && c.line.finish == Some(finish)) {
+            return;
+        }
+        let kind = match (c.kind, finish) {
+            (ConnectionKind::Apart, bim_core::EdgeFinish::Square) => ConnectionKind::Butt,
+            (ConnectionKind::Apart, _) => ConnectionKind::Mitre,
+            (kind, _) => kind,
+        };
+        let mut changed = e.clone();
+        changed.shape = Shape::Connection(ConnectionDef { kind, line: bim_core::LineJoin { finish: Some(finish), ..c.line }, ..c.clone() });
+        self.modeller.refusal = None;
+        self.change_element(changed);
+    }
+
     /// Turns the selected join round: its other member becomes the primary (the one that runs
     /// through).
     fn swap_join(&mut self) {
@@ -920,7 +949,37 @@ pub impl App {
                 };
                 let name = |id: bim_core::ElementId| self.modeller.model.get(id).map_or_else(String::new, |e| e.name.clone());
                 let systems = [c.primary, c.secondary].iter().any(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::System));
-                rows = if systems {
+                let planars = c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.base() == bim_core::BaseKind::Planar));
+                rows = if planars {
+                    // planar elements meeting along a line: how their edges are finished
+                    let finish = |label: &str, f: bim_core::EdgeFinish| {
+                        let on = c.kind != ConnectionKind::Apart && c.finish() == f;
+                        button(text(label.to_string()).size(12))
+                            .padding([3, 10])
+                            .style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) })
+                            .on_press(Message::JoinFinish(f))
+                    };
+                    let rows = rows
+                        .push(text(l.text("Randafwerking", "Edge finish")).size(12).color(p.text_secondary))
+                        .push(
+                            row![
+                                finish(l.text("Haaks", "Square"), bim_core::EdgeFinish::Square),
+                                finish(l.text("Verstek", "Mitre"), bim_core::EdgeFinish::Mitre),
+                                finish(l.text("Afgeschuind", "Bevel"), bim_core::EdgeFinish::Bevel),
+                                choice(l.text("Los", "Apart"), ConnectionKind::Apart),
+                            ]
+                            .spacing(6),
+                        );
+                    let joined = c.kind != ConnectionKind::Apart;
+                    let rows = if joined && c.finish() == bim_core::EdgeFinish::Bevel { rows.push(field(l.text("Afschuinafstand (m)", "Bevel distance (m)"), F::Bevel)) } else { rows };
+                    // square: one runs through, the other stops at its face
+                    if joined && c.finish() == bim_core::EdgeFinish::Square && c.others.is_empty() {
+                        let turn = a11y::named(button(text(l.text("Andere loopt door", "Other runs through")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::SwapJoin), a11y::Role::Button, l.text("Andere loopt door", "Other runs through"));
+                        rows.push(prop_row(p, l.text("Loopt door", "Runs through").to_string(), name(c.primary))).push(prop_row(p, l.text("Stopt ertegen", "Stops against it").to_string(), name(c.secondary))).push(turn)
+                    } else {
+                        rows
+                    }
+                } else if systems {
                     // two building systems: joined butt (the first runs through a corner) or apart
                     let turn = a11y::named(button(text(l.text("Andere loopt door", "Other runs through")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::SwapJoin), a11y::Role::Button, l.text("Andere loopt door", "Other runs through"));
                     let rows = rows.push(row![choice(l.text("Stomp", "Butt"), ConnectionKind::Butt), choice(l.text("Los", "Apart"), ConnectionKind::Apart)].spacing(6));
