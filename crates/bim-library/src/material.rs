@@ -208,16 +208,20 @@ impl Material {
 /// of material. The materials NEN 47 has no sign for are drawn by their hatch kind.
 fn starter_sign(key: &str) -> Option<&'static str> {
     Some(match key {
-        "concrete" => "openaec-5",
+        "concrete" | "topping-concrete" => "openaec-5",
         "steel" | "galvanised-steel" => "openaec-18",
         "aluminium" | "zinc" | "copper" => "openaec-19",
         "roofing" => "openaec-24",
-        "hollow-core-concrete" => "openaec-6",
+        "hollow-core-concrete" | "wide-slab" => "openaec-6",
         "brick" => "openaec-1",
         "sand-lime" => "openaec-3",
         "insulation" | "mineral-wool" => "openaec-17",
         "insulation-pir" => "openaec-17-pir",
-        "timber" | "timber-cladding" => "openaec-12",
+        "timber" | "timber-cladding" | "glulam" => "openaec-12",
+        "clt" => "openaec-12-spruce-clt",
+        "hpl" => "openaec-16",
+        "pvc" | "polyethylene" => "openaec-22",
+        "elastomeric-foam" => "openaec-17",
         "osb" => "openaec-16-osb",
         "plywood" => "openaec-16-plywood",
         "glass" => "openaec-29",
@@ -467,6 +471,27 @@ mod tests {
         }
         assert_eq!(library.material("natural-stone").and_then(|m| m.catalogue_hatch()).map(|h| h.sign), Some(9));
         assert_eq!(library.material("paint").and_then(|m| m.sign.clone()), None);
+    }
+
+    #[test]
+    fn a_material_has_the_sign_of_its_kind_where_the_standard_has_one() {
+        let library = crate::Library::starter();
+        let sign = |key: &str| library.material(key).unwrap_or_else(|| panic!("{key}")).sign.clone();
+        // concrete: cast in situ is the sign of concrete, a plank or a slab made in a factory is precast
+        assert_eq!((sign("concrete").as_deref(), sign("topping-concrete").as_deref()), (Some("openaec-5"), Some("openaec-5")));
+        assert_eq!((sign("hollow-core-concrete").as_deref(), sign("wide-slab").as_deref()), (Some("openaec-6"), Some("openaec-6")));
+        // timber: the sign of softwood, and the catalogue's own for cross-laminated timber
+        assert_eq!((sign("glulam").as_deref(), sign("clt").as_deref()), (Some("openaec-12"), Some("openaec-12-spruce-clt")));
+        // plastics, a cladding board, an insulating foam
+        assert_eq!((sign("pvc").as_deref(), sign("polyethylene").as_deref(), sign("hpl").as_deref(), sign("elastomeric-foam").as_deref()), (Some("openaec-22"), Some("openaec-22"), Some("openaec-16"), Some("openaec-17")));
+        // what the catalogue has no sign for stays without one: mortar, membranes, composites, a cavity, finishes, planting
+        let without: Vec<&str> = library.materials.iter().filter(|m| m.sign.is_none()).map(|m| m.key.as_str()).collect();
+        assert_eq!(
+            without,
+            ["timber-frame-insulated", "gypsum-board", "breather-membrane", "vapour-control-membrane", "metal-stud-insulated", "air", "mortar", "glue", "grout", "mineral-fibre", "generic", "damp-proof-course", "paint", "textile", "grass", "planting", "roof-tile", "reed", "sedum", "roof-substrate", "drainage-layer"]
+        );
+        // every sign a material names is a hatch of the catalogue
+        assert!(library.materials.iter().all(|m| m.sign.is_none() || m.catalogue_hatch().is_some()));
     }
 
 }
