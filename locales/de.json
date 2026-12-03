@@ -2378,6 +2378,16 @@
     "Pen when seen": "Stift in der Ansicht",
     "Radius (× profile)": "Radius (× Profil)",
     "Source of the data": "Quelle der Daten",
-    "pen of the kind of drawing": "Stift der Zeichnungsart"
+    "pen of the kind of drawing": "Stift der Zeichnungsart",
+    "All (F3)": "Alle (F3)",
+    "All snaps": "Alle Fangpunkte",
+    "Centre": "Mittelpunkt",
+    "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off, F10 polar tracking": "Alle Fangpunkte aus für den nächsten Klick; Umschalt hält die Linie auf der Winkelstufe, F8 schaltet Ortho ein oder aus, F10 die polare Verfolgung",
+    "Label": "Beschriftung",
+    "Nearest": "Nächster Punkt",
+    "Next click free": "Nächster Klick frei",
+    "Next click without snaps": "Nächster Klick ohne Fangpunkte",
+    "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Schaltet die Fangpunkte von Objekten (Endpunkte, Mitten, Raster, Linien, Kreuzungen) alle aus oder wieder ein",
+    "Snap to the centre of columns, piles and objects": "Fängt am Mittelpunkt von Stützen, Pfählen und Objekten"
   }
 }

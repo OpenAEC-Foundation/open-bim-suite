@@ -2378,6 +2378,16 @@
     "Pen when seen": "Pióro w widoku",
     "Radius (× profile)": "Promień (× profil)",
     "Source of the data": "Źródło danych",
-    "pen of the kind of drawing": "pióro rodzaju rysunku"
+    "pen of the kind of drawing": "pióro rodzaju rysunku",
+    "All (F3)": "Wszystkie (F3)",
+    "All snaps": "Wszystkie przyciągania",
+    "Centre": "Środek",
+    "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off, F10 polar tracking": "Wszystkie przyciągania wyłączone dla następnego kliknięcia; Shift trzyma linię na kroku kąta, F8 włącza lub wyłącza Orto, F10 śledzenie biegunowe",
+    "Label": "Etykieta",
+    "Nearest": "Najbliższy",
+    "Next click free": "Następne kliknięcie swobodne",
+    "Next click without snaps": "Następne kliknięcie bez przyciągania",
+    "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Wyłącza wszystkie przyciągania do obiektów (końce, środki, siatka, linie, przecięcia) lub włącza je z powrotem",
+    "Snap to the centre of columns, piles and objects": "Przyciąga do środka słupów, pali i obiektów"
   }
 }

@@ -2378,6 +2378,16 @@
     "Pen when seen": "Caneta em vista",
     "Radius (× profile)": "Raio (× perfil)",
     "Source of the data": "Fonte dos dados",
-    "pen of the kind of drawing": "caneta do tipo de desenho"
+    "pen of the kind of drawing": "caneta do tipo de desenho",
+    "All (F3)": "Tudo (F3)",
+    "All snaps": "Todos os snaps",
+    "Centre": "Centro",
+    "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off, F10 polar tracking": "Todos os snaps desligados para o próximo clique; Shift mantém a linha no passo de ângulo, F8 liga ou desliga o Orto, F10 o rastreamento polar",
+    "Label": "Etiqueta",
+    "Nearest": "Mais próximo",
+    "Next click free": "Próximo clique livre",
+    "Next click without snaps": "Próximo clique sem snaps",
+    "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Desliga todos os snaps de objetos (extremidades, pontos médios, grelha, linhas, cruzamentos) ou volta a ligá-los",
+    "Snap to the centre of columns, piles and objects": "Prende ao centro de pilares, estacas e objetos"
   }
 }

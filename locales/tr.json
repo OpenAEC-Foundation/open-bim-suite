@@ -2378,6 +2378,16 @@
     "Pen when seen": "Görünüşte kalem",
     "Radius (× profile)": "Yarıçap (× profil)",
     "Source of the data": "Verilerin kaynağı",
-    "pen of the kind of drawing": "çizim türünün kalemi"
+    "pen of the kind of drawing": "çizim türünün kalemi",
+    "All (F3)": "Tümü (F3)",
+    "All snaps": "Tüm yakalamalar",
+    "Centre": "Merkez",
+    "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off, F10 polar tracking": "Sonraki tıklama için tüm yakalamalar kapalı; Shift çizgiyi açı adımında tutar, F8 Orto'yu açar veya kapatır, F10 kutupsal izlemeyi",
+    "Label": "Etiket",
+    "Nearest": "En yakın",
+    "Next click free": "Sonraki tıklama serbest",
+    "Next click without snaps": "Sonraki tıklama yakalamasız",
+    "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Nesnelerin tüm yakalamalarını (uçlar, orta noktalar, ızgara, çizgiler, kesişimler) kapatır veya yeniden açar",
+    "Snap to the centre of columns, piles and objects": "Kolonların, kazıkların ve nesnelerin merkezine yakalar"
   }
 }

@@ -2378,6 +2378,16 @@
     "Pen when seen": "Penna i vy",
     "Radius (× profile)": "Radie (× profil)",
     "Source of the data": "Källa till uppgifterna",
-    "pen of the kind of drawing": "penna för ritningstypen"
+    "pen of the kind of drawing": "penna för ritningstypen",
+    "All (F3)": "Alla (F3)",
+    "All snaps": "Alla fästpunkter",
+    "Centre": "Centrum",
+    "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off, F10 polar tracking": "Alla fästpunkter av för nästa klick; Skift håller linjen på vinkelsteget, F8 slår Ortho på eller av, F10 polär spårning",
+    "Label": "Etikett",
+    "Nearest": "Närmast",
+    "Next click free": "Nästa klick fritt",
+    "Next click without snaps": "Nästa klick utan fästpunkter",
+    "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Slår av alla fästpunkter för objekt (ändpunkter, mittpunkter, raster, linjer, korsningar) eller slår på dem igen",
+    "Snap to the centre of columns, piles and objects": "Fäster vid mitten av pelare, pålar och objekt"
   }
 }

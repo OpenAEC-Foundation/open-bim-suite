@@ -2378,6 +2378,16 @@
     "Pen when seen": "Plume en vue",
     "Radius (× profile)": "Rayon (× profil)",
     "Source of the data": "Source des données",
-    "pen of the kind of drawing": "plume du type de dessin"
+    "pen of the kind of drawing": "plume du type de dessin",
+    "All (F3)": "Tout (F3)",
+    "All snaps": "Tous les accrochages",
+    "Centre": "Centre",
+    "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off, F10 polar tracking": "Tous les accrochages désactivés pour le prochain clic ; Maj maintient la ligne sur le pas d'angle, F8 active ou désactive Ortho, F10 le repérage polaire",
+    "Label": "Étiquette",
+    "Nearest": "Le plus proche",
+    "Next click free": "Prochain clic libre",
+    "Next click without snaps": "Prochain clic sans accrochage",
+    "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Désactive tous les accrochages d'objets (extrémités, milieux, grille, lignes, croisements) ou les réactive",
+    "Snap to the centre of columns, piles and objects": "S'accroche au centre des poteaux, des pieux et des objets"
   }
 }
