@@ -485,6 +485,8 @@ pub enum Message {
     ElementFieldDone,
     /// A character of the length typed for what a tool draws.
     ToolDigit(char),
+    /// Tab while a tool draws: from the distance on to the angle typed beside it.
+    ToolTab,
     /// The series field of the picked grid line.
     GridSeries(crate::app::kinds::modeller::grids::SeriesMessage),
     /// All the grid lines of the modelled project are picked.

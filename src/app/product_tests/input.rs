@@ -181,3 +181,68 @@ fn each_snap_has_its_own_name_and_mark() {
     }
     assert!(dutch.contains(&"Middelpunt") && english.contains(&"Centre") && english.contains(&"Nearest"));
 }
+
+/// The ends of the walls of the model, in the order they were made.
+fn wall_ends(app: &App) -> Vec<(glam::DVec2, glam::DVec2)> {
+    use bim_core::element::PlanarForm;
+    use bim_core::{PlanarDef, Shape};
+    let grid = app.modeller.model.grid;
+    app.modeller
+        .model
+        .iter()
+        .filter_map(|e| match e.shape_in_project(&grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => Some((start, end)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_typed_distance_may_be_a_sum_and_tab_moves_on_to_the_angle() {
+    use glam::{DVec2, DVec3};
+    use suite_modeller::ModelTool;
+    let mut app = modelling_from_above();
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    click_at(&mut app, 1.0, 1.0);
+    // the cursor points east
+    app.modeller.cursor = Some(DVec3::new(5.0, 1.0, 0.0));
+    for c in "3*50".chars() {
+        assert!(app.tool_digit(c), "{c}");
+    }
+    // a product, a quotient and a bracket are sums too; what is no sum places nothing
+    assert_eq!(app.tool_readout().as_deref(), Some("3*50 = 150 mm"));
+    let _ = app.update(Message::ToolTab);
+    for c in "90".chars() {
+        assert!(app.tool_digit(c));
+    }
+    assert_eq!(app.modeller.length_typed, "3*50<90");
+    assert_eq!(app.tool_readout().as_deref(), Some("3*50 = 150 mm  <90°"));
+    // Tab again stays in the angle: one angle only
+    let _ = app.update(Message::ToolTab);
+    assert_eq!(app.modeller.length_typed, "3*50<90");
+    let _ = app.update(Message::MeasureFinish);
+    let (a, b) = wall_ends(&app)[0];
+    assert!((a - DVec2::new(1.0, 1.0)).length() < 1e-9 && (b - DVec2::new(1.0, 1.15)).length() < 1e-9, "{a} {b}");
+    // the chain goes on: 6000/4 and (2+1)*500 east
+    app.modeller.cursor = Some(DVec3::new(9.0, 1.15, 0.0));
+    for c in "6000/4".chars() {
+        assert!(app.tool_digit(c), "{c}");
+    }
+    assert_eq!(app.tool_readout().as_deref(), Some("6000/4 = 1500 mm"));
+    let _ = app.update(Message::MeasureFinish);
+    let (_, b) = wall_ends(&app)[1];
+    assert!((b - DVec2::new(2.5, 1.15)).length() < 1e-9, "{b}");
+    for c in "(2+1)*500".chars() {
+        assert!(app.tool_digit(c), "{c}");
+    }
+    assert_eq!(app.tool_readout().as_deref(), Some("(2+1)*500 = 1500 mm"));
+    // an unbalanced or unfinished sum is no length: Enter takes it for typed on, and places nothing
+    app.modeller.length_typed = "3*".into();
+    let before = wall_ends(&app).len();
+    let _ = app.update(Message::MeasureFinish);
+    assert_eq!(wall_ends(&app).len(), before);
+    // an operator cannot begin a distance or follow another
+    app.modeller.length_typed.clear();
+    assert!(!app.tool_digit('*') && !app.tool_digit('/') && !app.tool_digit(')'));
+    assert!(app.tool_digit('2') && app.tool_digit('+') && !app.tool_digit('*'));
+}

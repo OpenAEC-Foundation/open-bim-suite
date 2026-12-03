@@ -9,9 +9,62 @@ use crate::app::App;
 use crate::snaps;
 use glam::DVec3;
 
-/// The characters a length is typed with, and a `<` that starts its angle (with a `-` for a
-/// negative one).
-const DIGITS: &str = "0123456789.,<-";
+/// The characters a length is typed with (a simple sum: `+ - * /` and brackets), and a `<` that
+/// starts its angle (with a `-` for a negative one).
+const DIGITS: &str = "0123456789.,<-+*/()";
+
+/// The value of a simple sum typed as a distance: numbers (a point or a comma for the decimals),
+/// `+ - * /`, brackets and a minus in front. `None` when it is no whole sum.
+pub fn evaluate(text: &str) -> Option<f64> {
+    fn sum(t: &[u8], at: &mut usize) -> Option<f64> {
+        let mut v = product(t, at)?;
+        while let Some(&c) = t.get(*at).filter(|c| matches!(c, b'+' | b'-')) {
+            *at += 1;
+            let w = product(t, at)?;
+            v = if c == b'+' { v + w } else { v - w };
+        }
+        Some(v)
+    }
+    fn product(t: &[u8], at: &mut usize) -> Option<f64> {
+        let mut v = factor(t, at)?;
+        while let Some(&c) = t.get(*at).filter(|c| matches!(c, b'*' | b'/')) {
+            *at += 1;
+            let w = factor(t, at)?;
+            v = if c == b'*' { v * w } else { v / w };
+        }
+        Some(v)
+    }
+    fn factor(t: &[u8], at: &mut usize) -> Option<f64> {
+        match *t.get(*at)? {
+            b'-' => {
+                *at += 1;
+                factor(t, at).map(|v| -v)
+            }
+            b'(' => {
+                *at += 1;
+                let v = sum(t, at)?;
+                (*t.get(*at)? == b')').then(|| *at += 1)?;
+                Some(v)
+            }
+            _ => {
+                let from = *at;
+                while t.get(*at).is_some_and(|c| c.is_ascii_digit() || matches!(c, b'.' | b',')) {
+                    *at += 1;
+                }
+                std::str::from_utf8(&t[from..*at]).ok()?.replace(',', ".").parse::<f64>().ok()
+            }
+        }
+    }
+    let text: Vec<u8> = text.bytes().filter(|c| *c != b' ').collect();
+    let mut at = 0;
+    let v = sum(&text, &mut at)?;
+    (at == text.len() && v.is_finite()).then_some(v)
+}
+
+/// Whether `text` is a sum and not just a number: it has an operator or a bracket.
+fn is_sum(text: &str) -> bool {
+    text.trim_start_matches('-').contains(['+', '-', '*', '/', '(', ')'])
+}
 
 #[easy_ext::ext(TypedLengthExt)]
 pub impl App {
@@ -32,10 +85,40 @@ pub impl App {
         // an angle follows a `<` (typed once, not in a copy of grid lines), and may be negative: a
         // `-` only right after the `<`
         let typed = &self.modeller.length_typed;
-        if (c == '<' && (typed.contains('<') || self.grid_copying())) || (c == '-' && !typed.ends_with('<')) {
+        if (c == '<' && (typed.contains('<') || self.grid_copying())) || (c == '-' && typed.contains('<') && !typed.ends_with('<')) {
             return false;
         }
+        // the sum of a distance: none in the angle or in a copy of grid lines (which has its own
+        // `3*5400`); an operator comes after a number or a bracket, a bracket closes only what
+        // was opened
+        if "+-*/()".contains(c) && !(self.grid_copying() && c == '*') && !(c == '-' && typed.ends_with('<')) {
+            let last = typed.chars().last();
+            let after_number = last.is_some_and(|l| l.is_ascii_digit() || l == '.' || l == ',' || l == ')');
+            let open = typed.matches('(').count() > typed.matches(')').count();
+            let fits = !typed.contains('<')
+                && !self.grid_copying()
+                && match c {
+                    '(' => last.is_none_or(|l| "+-*/(".contains(l)),
+                    ')' => open && after_number,
+                    _ => after_number,
+                };
+            if !fits {
+                return false;
+            }
+        }
         self.modeller.length_typed.push(c);
+        true
+    }
+
+    /// Tab: from the distance on to the angle, which is typed after a `<`. False when no tool
+    /// draws or the typing is of a copy of grid lines, which has no angle.
+    fn tool_tab(&mut self) -> bool {
+        if !self.tool_drawing() || self.grid_copying() {
+            return false;
+        }
+        if !self.modeller.length_typed.contains('<') {
+            self.modeller.length_typed.push('<');
+        }
         true
     }
 
@@ -51,7 +134,7 @@ pub impl App {
             Some((l, a)) => (l, Some(a)),
             None => (self.modeller.length_typed.as_str(), None),
         };
-        let length = length.replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).map(|mm| mm / 1000.0);
+        let length = evaluate(length).filter(|v| *v > 0.0).map(|mm| mm / 1000.0);
         (length, angle.and_then(snaps::parse_angle))
     }
 
@@ -127,6 +210,11 @@ pub impl App {
         }
         if !self.modeller.length_typed.is_empty() {
             let (length, angle) = self.modeller.length_typed.split_once('<').map_or((self.modeller.length_typed.as_str(), None), |(l, a)| (l, Some(a)));
+            // a sum shows its value: `3*50 = 150`
+            let length = match evaluate(length).filter(|_| is_sum(length)) {
+                Some(v) => format!("{length} = {}", (v * 1000.0).round() / 1000.0),
+                None => length.to_string(),
+            };
             return Some(match angle {
                 Some(a) if length.is_empty() => format!("<{a}°"),
                 Some(a) => format!("{length} mm  <{a}°"),

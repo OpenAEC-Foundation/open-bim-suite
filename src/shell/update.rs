@@ -428,7 +428,7 @@ impl Studio {
                     // while a tool draws, digits type the length of what it draws
                     if let Key::Character(c) = &press.key {
                         if let Some(c) = c.chars().next().filter(|c| !c.is_ascii_alphabetic() && self.app.tool_drawing()) {
-                            if !press.modifiers.shift() || c == '*' || c == '<' {
+                            if !press.modifiers.shift() || "*+()<".contains(c) {
                                 return self.update(Msg::App(Message::ToolDigit(c)));
                             }
                         }
@@ -459,6 +459,11 @@ impl Studio {
                         return self.update(message);
                     }
                 }
+            }
+            // Tab while a tool draws: from the distance typed on to the angle
+            Msg::Navigate(openaec_ui::keyboard::Navigation::Next) if self.dialog.is_none() && !self.backstage && self.product() == Product::Modeller && self.app.tool_drawing() => {
+                self.keys.clear();
+                return self.update(Msg::App(Message::ToolTab));
             }
             // Tab on a selected modelled element opens its edit mode, as in Blender; else it moves
             // the focus

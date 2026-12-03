@@ -241,6 +241,9 @@ pub impl App {
                 self.repeat_last_command();
             }
             Message::ToolAxis(c) => self.tool_axis(c),
+            Message::ToolTab => {
+                self.tool_tab();
+            }
             Message::SpaceName(typed) => self.type_space_name(typed),
             Message::SpaceNameDone => self.modeller.space_typing = None,
             Message::Place(message) => self.place_message(message),
