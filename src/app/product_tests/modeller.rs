@@ -8277,6 +8277,11 @@ pub mod join_finishes {
             _ => unreachable!(),
         };
         assert_eq!(primary(&app), floor);
+        // the join is selected, to be turned or finished in the pane; its mark lies where they meet
+        assert_eq!(app.selected_modelled(), made);
+        let marks = app.join_marks(iced::Color::BLACK, iced::Color::WHITE).expect("a mark");
+        let at = marks.marks.iter().find(|m| m.0 == made[0]).expect("the mark of the join").1;
+        assert!(at.x > 0.0 && at.x < 5.0 && at.y.abs() < 0.2, "{at}");
         // pressed again, it is the same join, not another
         app.select_modelled_all(&[w, floor]);
         let _ = app.update(Message::JoinPlanes("Connection"));
@@ -8325,6 +8330,11 @@ pub mod join_finishes {
         };
         // the one picked first runs through, the others stop at its face
         assert_eq!(members(&app), (ConnectionKind::Butt, vec![north, east, west]));
+        // selected, and marked where the three meet
+        assert_eq!(app.selected_modelled(), made);
+        let marks = app.join_marks(iced::Color::BLACK, iced::Color::WHITE).expect("a mark");
+        let at = marks.marks.iter().find(|m| m.0 == made[0]).expect("the mark of the join").1;
+        assert!(at.x.abs() < 0.3 && at.y.abs() < 0.3, "{at}");
         let finishes = |app: &App, id| app.modeller.model.wall_joints(id).into_iter().map(|j| j.finish).collect::<Vec<_>>();
         assert!(finishes(&app, east).contains(&WallFinish::Stops), "{:?}", finishes(&app, east));
         // the wall's own list shows how the node is finished

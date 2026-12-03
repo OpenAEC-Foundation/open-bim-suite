@@ -53,10 +53,60 @@ pub impl App {
             .model
             .iter()
             .filter(|e| picked.contains(&e.id) || !matches!(&e.shape, bim_core::Shape::Connection(c) if c.kind.is_fitting()))
-            .filter_map(|e| Some((e.id, self.modeller.model.join_node(e.id)?.as_vec3(), picked.contains(&e.id))))
+            .filter_map(|e| Some((e.id, self.modeller.model.join_node(e.id).or_else(|| self.planar_join_node(e))?.as_vec3(), picked.contains(&e.id))))
             .filter(|(_, at, _)| within(*at))
             .collect();
         (!marks.is_empty() || !unjoined.is_empty()).then(|| JoinMarks { marks, unjoined, view_proj, ink, fill })
+    }
+
+    /// Where the members of a join of planar elements (walls, slabs) meet, in the project frame:
+    /// the middle of the box their bodies have in common, else the middle of their middles.
+    /// `None` for any other element, or members that have no body.
+    fn planar_join_node(&self, e: &Element) -> Option<glam::DVec3> {
+        let Shape::Connection(c) = &e.shape else { return None };
+        let model = &self.modeller.model;
+        // walls: the end of one of their axes that lies nearest the axes of all of them
+        let walls: Vec<(glam::DVec2, glam::DVec2, f64, f64)> = c
+            .members()
+            .filter_map(|id| match model.get(id)?.shape_in_project(&model.grid) {
+                Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) => Some((start, end, base, height)),
+                _ => None,
+            })
+            .collect();
+        if walls.len() == c.members().count() {
+            let away = |p: glam::DVec2, (a, b, ..): &(glam::DVec2, glam::DVec2, f64, f64)| {
+                let run = (*b - *a).length_squared().max(1e-12);
+                (p - (*a + (*b - *a) * ((p - *a).dot(*b - *a) / run).clamp(0.0, 1.0))).length()
+            };
+            let total = |p: glam::DVec2| walls.iter().map(|w| away(p, w)).sum::<f64>();
+            let at = walls.iter().flat_map(|w| [w.0, w.1]).min_by(|a, b| total(*a).total_cmp(&total(*b)))?;
+            let (low, high) = walls.iter().fold((f64::NEG_INFINITY, f64::INFINITY), |(lo, hi), w| (lo.max(w.2), hi.min(w.2 + w.3)));
+            let z = if low <= high { (low + high) / 2.0 } else { walls[0].2 + walls[0].3 / 2.0 };
+            return Some(at.extend(z));
+        }
+        let boxes: Vec<(glam::DVec3, glam::DVec3)> = c
+            .members()
+            .map(|id| {
+                let parts = model.evaluate(id).ok()?;
+                let (mut lo, mut hi) = (glam::DVec3::splat(f64::INFINITY), glam::DVec3::splat(f64::NEG_INFINITY));
+                for part in &parts {
+                    let origin = model.grid.origin(part.tile);
+                    let (a, b) = part.solid.bounds();
+                    lo = lo.min(a + origin);
+                    hi = hi.max(b + origin);
+                }
+                (lo.cmple(hi).all()).then_some((lo, hi))
+            })
+            .collect::<Option<_>>()?;
+        if boxes.len() < 2 {
+            return None;
+        }
+        let lo = boxes.iter().fold(glam::DVec3::splat(f64::NEG_INFINITY), |m, b| m.max(b.0));
+        let hi = boxes.iter().fold(glam::DVec3::splat(f64::INFINITY), |m, b| m.min(b.1));
+        if lo.cmple(hi).all() {
+            return Some((lo + hi) / 2.0);
+        }
+        Some(boxes.iter().map(|b| (b.0 + b.1) / 2.0).sum::<glam::DVec3>() / boxes.len() as f64)
     }
 
     /// The corners of walls that could not be joined, where their ends lie (scene coordinates):

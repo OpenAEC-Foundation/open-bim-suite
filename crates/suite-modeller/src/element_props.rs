@@ -771,16 +771,22 @@ pub impl App {
         };
         let existing = self.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if same(c))).cloned();
         if let Some(mut joined) = existing {
+            let id = joined.id;
             joined.shape = Shape::Connection(made);
             match self.modeller.model.replace(joined) {
-                Ok(()) => self.show_modelled(),
+                Ok(()) => {
+                    self.show_modelled();
+                    self.select_modelled(id);
+                }
                 Err(refusal) => self.modeller.refusal = Some(refusal),
             }
             return;
         }
         let level = self.modeller.model.get(made.primary).and_then(|e| e.level.clone());
-        if let Err(refusal) = self.add_element(name, level, Shape::Connection(made)) {
-            self.modeller.refusal = Some(refusal);
+        // made, the join is the selection: its properties turn it or finish it
+        match self.add_element(name, level, Shape::Connection(made)) {
+            Ok(id) => self.select_modelled(id),
+            Err(refusal) => self.modeller.refusal = Some(refusal),
         }
     }
 
