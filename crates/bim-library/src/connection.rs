@@ -122,8 +122,18 @@ pub enum Recipe {
     /// flanges (the kernel's profile-following butt).
     ButtToProfile,
     /// A plate on the member's end, bolted to the face it stops short of. `margin`: how far the
-    /// plate reaches past the profile; `rows`: bolts in each of its two rows.
-    EndPlate { thickness: f64, margin: f64, bolt: f64, hole: f64, rows: u32 },
+    /// plate reaches past the profile; `rows`: bolts in each of its two rows; `follows_profile`:
+    /// against the web of an I-section, between its flanges, rather than on its outermost face
+    /// (off in a recipe written before it existed).
+    EndPlate {
+        thickness: f64,
+        margin: f64,
+        bolt: f64,
+        hole: f64,
+        rows: u32,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        follows_profile: bool,
+    },
     /// A plate welded to the face, bolted through the member's web. `gap`: from the member's
     /// end to the face; `edge`: from a bolt to the plate's edge (bolts are twice that apart);
     /// `rows`: how many bolts.
@@ -177,12 +187,18 @@ impl Recipe {
         match *self {
             Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile => Vec::new(),
             Recipe::LineJoin { finish } => vec![(say("Afwerking", "Finish"), finish.name(lang).to_string())],
-            Recipe::EndPlate { thickness, margin, bolt, hole, rows } => vec![
-                (say("Plaatdikte", "Plate thickness"), mm(thickness)),
-                (say("Plaat buiten het profiel", "Plate past the profile"), mm(margin)),
-                (say("Bouten", "Bolts"), format!("2 × {rows} M{}", millimetres(bolt, lang))),
-                (say("Gaten", "Holes"), mm(hole)),
-            ],
+            Recipe::EndPlate { thickness, margin, bolt, hole, rows, follows_profile } => {
+                let mut sizes = vec![
+                    (say("Plaatdikte", "Plate thickness"), mm(thickness)),
+                    (say("Plaat buiten het profiel", "Plate past the profile"), mm(margin)),
+                    (say("Bouten", "Bolts"), format!("2 × {rows} M{}", millimetres(bolt, lang))),
+                    (say("Gaten", "Holes"), mm(hole)),
+                ];
+                if follows_profile {
+                    sizes.push((say("Plaats", "Placed"), say("op het lijf", "against the web").to_string()));
+                }
+                sizes
+            }
             Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows } => vec![
                 (say("Plaatdikte", "Plate thickness"), mm(thickness)),
                 (say("Ruimte tot het vlak", "Gap to the face"), mm(gap)),
@@ -207,7 +223,10 @@ impl Recipe {
             Recipe::Mitre => pick("Verstek", "Mitre", "Gehrung", "Assemblage à onglet"),
             Recipe::Cut => pick("Sparing", "Cut-out", "Aussparung", "Réservation"),
             Recipe::ButtToProfile => pick("Stomp op profiel", "Butt to profile", "Stumpfer Anschluss am Profil", "Assemblage bout à bout sur profilé"),
-            Recipe::EndPlate { thickness, bolt, rows, .. } => format!("{} {} mm, 2 × {rows} M{}", pick("Kopplaat", "End plate", "Stirnplatte", "Platine d'about"), mm(thickness), mm(bolt)),
+            Recipe::EndPlate { thickness, bolt, rows, follows_profile, .. } => {
+                let web = if follows_profile { format!(", {}", pick("op het lijf", "to the web", "am Steg", "sur l'âme")) } else { String::new() };
+                format!("{} {} mm, 2 × {rows} M{}{web}", pick("Kopplaat", "End plate", "Stirnplatte", "Platine d'about"), mm(thickness), mm(bolt))
+            }
             Recipe::FinPlate { thickness, bolt, rows, .. } => format!("{} {} mm, {rows} × M{}", pick("Lipplaat", "Fin plate", "Fahnenblech", "Gousset"), mm(thickness), mm(bolt)),
             Recipe::LineJoin { finish } => format!("{}, {}", pick("Lijnaansluiting", "Line join", "Linienanschluss", "Jonction linéaire"), finish.name(lang)),
         }
@@ -232,7 +251,7 @@ impl Recipe {
         };
         match *self {
             Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile | Recipe::LineJoin { .. } => Ok(()),
-            Recipe::EndPlate { thickness, margin, bolt, hole, rows } => {
+            Recipe::EndPlate { thickness, margin, bolt, hole, rows, .. } => {
                 plate(thickness, bolt, hole, rows)?;
                 if !(margin.is_finite() && margin >= hole && margin <= 0.5) {
                     return Err("a margin that holds a bolt hole, up to 500 mm");
@@ -375,7 +394,7 @@ pub fn starter() -> Vec<ConnectionType> {
     };
     let end = |bolt: u32, rows: u32, thickness: f64, margin: f64| {
         let d = f64::from(bolt) / 1000.0;
-        steel(&format!("end-plate.m{bolt}-2x{rows}"), Recipe::EndPlate { thickness, margin, bolt: d, hole: f64::from(bolt + 2) / 1000.0, rows })
+        steel(&format!("end-plate.m{bolt}-2x{rows}"), Recipe::EndPlate { thickness, margin, bolt: d, hole: f64::from(bolt + 2) / 1000.0, rows, follows_profile: false })
     };
     let mut types = vec![steel("butt", Recipe::Butt), steel("mitre", Recipe::Mitre), steel("butt-to-profile", Recipe::ButtToProfile)];
     // fin plates: M16 on an 8 mm plate, M20 on 10 mm (the kernel's own default is M20 × 3),
@@ -425,7 +444,7 @@ mod tests {
         // the kernel's own defaults are types of the catalogue, by their keys
         let by = |key: &str| types.iter().find(|t| t.id == key).unwrap_or_else(|| panic!("{key}"));
         assert_eq!(by("steel.fin-plate.m20-3").recipe, Recipe::FinPlate { thickness: 0.01, gap: 0.01, edge: 0.04, bolt: 0.02, hole: 0.022, rows: 3 });
-        assert_eq!(by("steel.end-plate.m20-2x2").recipe, Recipe::EndPlate { thickness: 0.015, margin: 0.08, bolt: 0.02, hole: 0.022, rows: 2 });
+        assert_eq!(by("steel.end-plate.m20-2x2").recipe, Recipe::EndPlate { thickness: 0.015, margin: 0.08, bolt: 0.02, hole: 0.022, rows: 2, follows_profile: false });
         // named by rule in four languages, or by names of their own
         let fin = by("steel.fin-plate.m20-3");
         assert_eq!((fin.name(Lang::Nl), fin.name(Lang::En), fin.name(Lang::De), fin.name(Lang::Fr)), ("Lipplaat 10 mm, 3 × M20".into(), "Fin plate 10 mm, 3 × M20".into(), "Fahnenblech 10 mm, 3 × M20".into(), "Gousset 10 mm, 3 × M20".into()));
@@ -532,5 +551,26 @@ mod tests {
         let value = serde_json::to_value(mitre.recipe).unwrap();
         assert_eq!(value, json!({"kind": "line_join", "finish": "mitre"}));
         assert_eq!(serde_json::from_value::<Recipe>(value).unwrap(), mitre.recipe);
+    }
+
+    #[test]
+    fn an_end_plate_on_the_web_is_named_so_and_an_old_one_reads_as_on_the_face() {
+        // written before it could follow the profile: it reads as on the outermost face, and
+        // writes as it was
+        let old = json!({"kind": "end_plate", "thickness": 0.015, "margin": 0.08, "bolt": 0.02, "hole": 0.022, "rows": 2});
+        let read: Recipe = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(read, Recipe::EndPlate { thickness: 0.015, margin: 0.08, bolt: 0.02, hole: 0.022, rows: 2, follows_profile: false });
+        assert_eq!(serde_json::to_value(read).unwrap(), old);
+        // on the web: so named in every language, and told among its sizes
+        let web = ConnectionType::new("steel.end-plate.web", Family::Steel, Between::Members, Recipe::EndPlate { thickness: 0.015, margin: 0.08, bolt: 0.02, hole: 0.022, rows: 2, follows_profile: true });
+        assert!(web.check().is_ok());
+        assert_eq!(
+            (web.name(Lang::Nl), web.name(Lang::En), web.name(Lang::De), web.name(Lang::Fr)),
+            ("Kopplaat 15 mm, 2 × 2 M20, op het lijf".into(), "End plate 15 mm, 2 × 2 M20, to the web".into(), "Stirnplatte 15 mm, 2 × 2 M20, am Steg".into(), "Platine d'about 15 mm, 2 × 2 M20, sur l'âme".into())
+        );
+        assert_eq!(web.recipe.sizes(Lang::En).last(), Some(&("Placed", "against the web".to_string())));
+        let value = serde_json::to_value(web.recipe).unwrap();
+        assert_eq!(value["follows_profile"], json!(true));
+        assert_eq!(serde_json::from_value::<Recipe>(value).unwrap(), web.recipe);
     }
 }

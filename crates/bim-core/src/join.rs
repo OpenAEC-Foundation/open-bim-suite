@@ -235,12 +235,20 @@ pub struct EndPlate {
     pub hole: f64,
     /// How many bolts in each of the two rows, spread along the member's profile.
     pub rows: u32,
+    /// Whether the plate follows the profile of the member it is fastened to: it lies where a
+    /// butt to that profile ([`JoinKind::ButtToProfile`]) ends, against the web of an I-section
+    /// between its flanges, as wide as fits between them, and the member it ends is coped round
+    /// them. Off (the default, and what a plate written before it existed reads as), the plate
+    /// lies on the profile's outermost face, as a square butt ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follows_profile: bool,
 }
 
 impl Default for EndPlate {
-    /// A 15 mm plate reaching 80 mm past the profile, two rows of two M20 bolts in 22 mm holes.
+    /// A 15 mm plate reaching 80 mm past the profile, two rows of two M20 bolts in 22 mm holes,
+    /// on the profile's outermost face.
     fn default() -> Self {
-        Self { thickness: 0.015, margin: 0.08, bolt: 0.02, hole: 0.022, rows: 2 }
+        Self { thickness: 0.015, margin: 0.08, bolt: 0.02, hole: 0.022, rows: 2, follows_profile: false }
     }
 }
 
@@ -301,18 +309,42 @@ pub fn cuts(kind: JoinKind, members: &[Member]) -> Result<JoinResult, Refusal> {
 /// plate's thickness short of the first's face; the plate lies against that face, as large as the
 /// second's profile there and `margin` more on every side; two rows of bolts sit in the margin on
 /// either side of the profile across the first member, through holes in the plate and into holes
-/// in the first member.
+/// in the first member. A plate that follows the profile ([`EndPlate::follows_profile`]) lies on
+/// the face a butt to the profile ends at instead (an I-section's web), the second coped round
+/// what of the first it reaches into (the flanges), and plate and bolts reach across no farther
+/// than that face is clear (between the flanges); where the middle of the second meets no such
+/// face (a round section) it lies on the outermost face, as without it.
 fn end_plate(first: &Member, second: &Member, plate: &EndPlate, result: &mut JoinResult) -> Result<(), Refusal> {
     let positive = |v: f64| v.is_finite() && v > crate::LINEAR_TOLERANCE;
     if ![plate.thickness, plate.margin, plate.bolt, plate.hole].into_iter().all(positive) || plate.rows == 0 || plate.hole < plate.bolt {
         return Err(Refusal::NotPositive);
     }
-    let (which, face) = butt(first, second)?;
+    // following the profile: on the face a butt to it ends at, where the middle of the second
+    // lies on that face, no wider than is clear there; else (and when not asked) on the
+    // outermost face, as a square butt ends
+    let on_profile = || -> Result<Option<(MemberEnd, Plane, Option<Solid>, (Option<f64>, Option<f64>))>, Refusal> {
+        let at = ProfileFace::of(first, second)?;
+        let (deepest, _) = at.depths();
+        let Some(clear) = deepest.is_finite().then(|| at.clear(deepest)).flatten() else { return Ok(None) };
+        let (which, face, cope) = butt_to_profile(first, second)?;
+        Ok(Some((which, face, cope, clear)))
+    };
+    let followed = if plate.follows_profile { on_profile()? } else { None };
+    let (which, face, cope, clear) = match followed {
+        Some(found) => found,
+        None => {
+            let (which, face) = butt(first, second)?;
+            (which, face, None, (None, None))
+        }
+    };
     // n: out of the first member's face towards the second; u along the first, v across it
     let n = -face.normal;
     let u = first.axes.z;
     let v = n.cross(u);
     result.trims.push((1, which, Plane { point: face.point + n * plate.thickness, normal: face.normal }));
+    result.removals.extend(cope.map(|s| (1, s)));
+    // across, the plate and its bolts reach no farther than is clear
+    let clip = |a: f64, b: f64| (clear.0.map_or(a, |c| a.max(c)), clear.1.map_or(b, |c| b.min(c)));
     // the second's profile where it meets the plate, in the plate's u, v
     let (end, _) = second.end_of(which);
     let corners = second.profile.outer().iter().map(|p| end + second.axes.x * p.x + second.axes.y * p.y - face.point);
@@ -322,15 +354,17 @@ fn end_plate(first: &Member, second: &Member, plate: &EndPlate, result: &mut Joi
         lo = lo.min(at);
         hi = hi.max(at);
     }
-    // the bolts: in the margin on both sides along u, spread across v within the profile
+    // the bolts: in the margin on both sides along u, spread across v within the profile (where
+    // it is clear)
     let half = plate.margin / 2.0;
-    if half - plate.hole / 2.0 <= crate::LINEAR_TOLERANCE || hi.y - lo.y <= plate.hole {
+    let (left, right) = clip(lo.y, hi.y);
+    if half - plate.hole / 2.0 <= crate::LINEAR_TOLERANCE || right - left <= plate.hole {
         return Err(Refusal::BoltsDoNotFit);
     }
     let across: Vec<f64> = if plate.rows == 1 {
-        vec![(lo.y + hi.y) / 2.0]
+        vec![(left + right) / 2.0]
     } else {
-        let (from, to) = (lo.y + plate.hole, hi.y - plate.hole);
+        let (from, to) = (left + plate.hole, right - plate.hole);
         if to - from < (plate.rows - 1) as f64 * plate.hole * 1.5 {
             return Err(Refusal::BoltsDoNotFit);
         }
@@ -338,7 +372,8 @@ fn end_plate(first: &Member, second: &Member, plate: &EndPlate, result: &mut Joi
     };
     let spots: Vec<DVec2> = [lo.x - half, hi.x + half].into_iter().flat_map(|a| across.iter().map(move |&b| DVec2::new(a, b))).collect();
     // the plate, its holes in it
-    let (plo, phi) = (lo - DVec2::splat(plate.margin), hi + DVec2::splat(plate.margin));
+    let (mut plo, mut phi) = (lo - DVec2::splat(plate.margin), hi + DVec2::splat(plate.margin));
+    (plo.y, phi.y) = clip(plo.y, phi.y);
     let outline = vec![plo, DVec2::new(phi.x, plo.y), phi, DVec2::new(plo.x, phi.y)];
     let holes: Vec<Vec<DVec2>> = spots.iter().map(|&c| ring(c, plate.hole)).collect();
     let axes = Axes::new(face.point, u, n)?;
@@ -757,6 +792,102 @@ fn butt_frame(primary: &Member, secondary: &Member) -> Result<(MemberEnd, DVec3,
     Ok((which, foot, n))
 }
 
+/// How far `outline` (a profile's outer outline) reaches in direction `n2` along the line across
+/// it at `s` along `e2` (both in the profile's plane, square to each other); `None` where the
+/// line misses it.
+fn outline_reach(outline: &[DVec2], n2: DVec2, e2: DVec2, s: f64) -> Option<f64> {
+    let mut best: Option<f64> = None;
+    for k in 0..outline.len() {
+        let (a, b) = (outline[k], outline[(k + 1) % outline.len()]);
+        let (ea, eb) = (a.dot(e2), b.dot(e2));
+        let hits: Vec<f64> = if (ea - eb).abs() < 1e-15 {
+            if (ea - s).abs() < 1e-12 { vec![a.dot(n2), b.dot(n2)] } else { Vec::new() }
+        } else if (s - ea) * (s - eb) <= 0.0 {
+            vec![(a + (b - a) * ((s - ea) / (eb - ea))).dot(n2)]
+        } else {
+            Vec::new()
+        };
+        for h in hits {
+            best = Some(best.map_or(h, |b: f64| b.max(h)));
+        }
+    }
+    best
+}
+
+/// The face of `primary` that a butt of `secondary` to its profile meets, seen along the primary:
+/// the secondary's end, the foot on the primary's axis, the direction from there towards the
+/// secondary and the one across, the primary's outline in its own plane with those two directions
+/// in that plane, and the strip (from `lo` to `hi` across) the secondary's section covers.
+struct ProfileFace<'a> {
+    which: MemberEnd,
+    foot: DVec3,
+    n: DVec3,
+    outline: &'a [DVec2],
+    n2: DVec2,
+    e2: DVec2,
+    lo: f64,
+    hi: f64,
+}
+
+impl<'a> ProfileFace<'a> {
+    fn of(primary: &'a Member, secondary: &Member) -> Result<Self, Refusal> {
+        let (which, foot, n) = butt_frame(primary, secondary)?;
+        let axes = &primary.axes;
+        // across: square to the primary and to n; in the primary's profile plane, n and across
+        let across = n.cross(axes.z);
+        let in_plane = |v: DVec3| DVec2::new(v.dot(axes.x), v.dot(axes.y));
+        let (end, _) = secondary.end_of(which);
+        let (lo, hi) = secondary
+            .profile
+            .outer()
+            .iter()
+            .map(|p| (end + secondary.axes.x * p.x + secondary.axes.y * p.y - foot).dot(across))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), s| (lo.min(s), hi.max(s)));
+        Ok(Self { which, foot, n, outline: primary.profile.outer(), n2: in_plane(n), e2: in_plane(across), lo, hi })
+    }
+
+    /// How far the outline reaches towards the secondary along the line across at `s`.
+    fn surface(&self, s: f64) -> Option<f64> {
+        outline_reach(self.outline, self.n2, self.e2, s)
+    }
+
+    /// The least and the greatest reach of the surface over the strip. It is straight between the
+    /// outline's corners: they lie at the strip's sides or just beside a corner.
+    fn depths(&self) -> (f64, f64) {
+        let step = 1e-9;
+        let mut at: Vec<f64> = vec![self.lo, self.hi];
+        for v in self.outline {
+            let s = v.dot(self.e2);
+            if s > self.lo && s < self.hi {
+                at.extend([s - step, s, s + step].into_iter().map(|s| s.clamp(self.lo, self.hi)));
+            }
+        }
+        let depths: Vec<f64> = at.into_iter().filter_map(|s| self.surface(s)).collect();
+        (depths.iter().copied().fold(f64::INFINITY, f64::min), depths.iter().copied().fold(f64::NEG_INFINITY, f64::max))
+    }
+
+    /// Where the face at `depth` is clear across, from the middle of the strip out: up to the
+    /// first corner of the outline past which the surface rises above it (a flange), each side;
+    /// `None` on a side where it runs on to the outline's end. `None` altogether when the middle
+    /// of the strip is not on that face (it meets a curve, or the tip of a flange).
+    fn clear(&self, depth: f64) -> Option<(Option<f64>, Option<f64>)> {
+        let step = 1e-9;
+        let mid = (self.lo + self.hi) / 2.0;
+        let flat = |s: f64| self.surface(s).map(|r| r <= depth + crate::LINEAR_TOLERANCE);
+        if flat(mid) != Some(true) {
+            return None;
+        }
+        let mut corners: Vec<f64> = self.outline.iter().map(|v| v.dot(self.e2)).collect();
+        corners.sort_by(f64::total_cmp);
+        // the first corner each way past which the surface does not lie on the face
+        let below = corners.iter().rev().copied().filter(|&s| s < mid).find(|&s| flat(s - step) != Some(true));
+        let above = corners.iter().copied().filter(|&s| s > mid).find(|&s| flat(s + step) != Some(true));
+        // where the outline ends there, nothing bounds the plate
+        let bound = |s: Option<f64>, beyond: f64| s.filter(|&s| self.surface(s + beyond).is_some());
+        Some((bound(below, -step), bound(above, step)))
+    }
+}
+
 /// A butt that follows `primary`'s profile ([`JoinKind::ButtToProfile`]): the end of
 /// `secondary` nearest it stops at the deepest face of the primary's outline within the strip
 /// the secondary's section covers across the primary (seen along the primary), square to the
@@ -764,66 +895,22 @@ fn butt_frame(primary: &Member, secondary: &Member) -> Result<(MemberEnd, DVec3,
 /// outline (its flanges, the curve of a round section) is the removal. No removal where the face
 /// is flat across the strip (a rectangle, a beam narrower than the gap between flanges).
 fn butt_to_profile(primary: &Member, secondary: &Member) -> Result<(MemberEnd, Plane, Option<Solid>), Refusal> {
-    let (which, foot, n) = butt_frame(primary, secondary)?;
-    let axes = &primary.axes;
-    // across: square to the primary and to n; in the primary's profile plane, n and across
-    let across = n.cross(axes.z);
-    let in_plane = |v: DVec3| DVec2::new(v.dot(axes.x), v.dot(axes.y));
-    let (n2, e2) = (in_plane(n), in_plane(across));
-    // the strip the secondary's section covers across the primary, from the primary's axis
-    let (end, _) = secondary.end_of(which);
-    let (lo, hi) = secondary
-        .profile
-        .outer()
-        .iter()
-        .map(|p| (end + secondary.axes.x * p.x + secondary.axes.y * p.y - foot).dot(across))
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), s| (lo.min(s), hi.max(s)));
-    // how far the outline reaches towards the secondary along the line across at `s`
-    let outline = primary.profile.outer();
-    let surface = |s: f64| -> Option<f64> {
-        let mut best: Option<f64> = None;
-        for k in 0..outline.len() {
-            let (a, b) = (outline[k], outline[(k + 1) % outline.len()]);
-            let (ea, eb) = (a.dot(e2), b.dot(e2));
-            let hits: Vec<f64> = if (ea - eb).abs() < 1e-15 {
-                if (ea - s).abs() < 1e-12 { vec![a.dot(n2), b.dot(n2)] } else { Vec::new() }
-            } else if (s - ea) * (s - eb) <= 0.0 {
-                vec![(a + (b - a) * ((s - ea) / (eb - ea))).dot(n2)]
-            } else {
-                Vec::new()
-            };
-            for h in hits {
-                best = Some(best.map_or(h, |b: f64| b.max(h)));
-            }
-        }
-        best
-    };
-    // the surface is straight between the outline's corners: its least and greatest lie at the
-    // strip's sides or just beside a corner
-    let step = 1e-9;
-    let mut at: Vec<f64> = vec![lo, hi];
-    for v in outline {
-        let s = v.dot(e2);
-        if s > lo && s < hi {
-            at.extend([s - step, s, s + step].into_iter().map(|s| s.clamp(lo, hi)));
-        }
-    }
-    let depths: Vec<f64> = at.into_iter().filter_map(surface).collect();
-    let deepest = depths.iter().copied().fold(f64::INFINITY, f64::min);
-    let farthest = depths.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let face = ProfileFace::of(primary, secondary)?;
+    let (deepest, farthest) = face.depths();
     if !deepest.is_finite() {
         return Err(Refusal::NotTouching);
     }
-    let plane = Plane { point: foot + n * deepest, normal: -n };
+    let plane = Plane { point: face.foot + face.n * deepest, normal: -face.n };
     if farthest - deepest <= crate::LINEAR_TOLERANCE {
-        return Ok((which, plane, None));
+        return Ok((face.which, plane, None));
     }
     // the primary's outline (without its holes), along it past the secondary on both sides
+    let axes = &primary.axes;
     let past = secondary.radius() + primary.radius() + JOIN_TOLERANCE;
-    let body = Profile::new(outline.to_vec(), Vec::new())?;
+    let body = Profile::new(face.outline.to_vec(), Vec::new())?;
     let along = Axes::new(primary.start() - axes.z * past, axes.x, axes.z)?;
     let cope = Solid::extrude(&body, &along, primary.length + 2.0 * past)?;
-    Ok((which, plane, Some(cope)))
+    Ok((face.which, plane, Some(cope)))
 }
 
 /// A mitre: the nearest ends of the two members meet (within [`JOIN_TOLERANCE`]); both are cut by
@@ -1007,6 +1094,49 @@ mod tests {
         let square = column(ProfileDef::Rectangle { width: 0.3, height: 0.3 });
         let r = cuts(JoinKind::ButtToProfile, &[square.clone(), beam(0.2)]).unwrap();
         assert_eq!(r, cuts(JoinKind::Butt, &[square, beam(0.2)]).unwrap());
+    }
+
+    #[test]
+    fn an_end_plate_following_the_profile_lies_against_an_i_columns_web_between_its_flanges() {
+        // the I-column 300 × 300 (web face x = 0.005, flanges 0.13 ≤ |y| ≤ 0.15 out to x = 0.15)
+        // and a beam 0.28 × 0.4 along x: the plate (15 mm) lies on the web, x from 0.005 to 0.02,
+        // and the beam ends against it at x = 0.02
+        let i = column(ProfileDef::ISection { height: 0.3, width: 0.3, web: 0.01, flange: 0.02 });
+        let plate = EndPlate { follows_profile: true, ..EndPlate::default() };
+        let (r, body) = butted(JoinKind::EndPlate(plate), &i, &beam(0.28));
+        assert!((r.trims[0].2.point.x - 0.02).abs() < 1e-12, "{}", r.trims[0].2.point);
+        // the plate: 0.4 + 2 × 0.08 = 0.56 high, and across only the 0.26 between the flanges
+        // (|y| ≤ 0.13), not 0.28 + 0.16; its four bolt holes out
+        let part = r.parts.iter().find(|p| p.class == "IfcPlate").unwrap();
+        let hole = Profile::circle(0.022).unwrap().area();
+        let expected = (0.56 * 0.26 - 4.0 * hole) * 0.015;
+        assert!((part.solid.volume() - expected).abs() < 1e-12, "{} vs {expected}", part.solid.volume());
+        let (lo, hi) = part.solid.bounds();
+        assert!((lo.x - 0.005).abs() < 1e-12 && (hi.x - 0.02).abs() < 1e-12 && (lo.y + 0.13).abs() < 1e-12 && (hi.y - 0.13).abs() < 1e-12, "{lo} {hi}");
+        // the bolts sit between the flanges too
+        assert!(r.parts.iter().filter(|p| p.class == "IfcMechanicalFastener").all(|b| b.solid.bounds().0.y > -0.13 && b.solid.bounds().1.y < 0.13));
+        // the beam, 4.98 long, coped round the flanges: 2 × 0.13 × 0.01 × 0.4 (x from 0.02 to
+        // 0.15, 0.13 ≤ |y| ≤ 0.14): 4.98 × 0.28 × 0.4 − 0.00104 = 0.55672
+        assert!((body.volume() - 0.55672).abs() < 1e-9, "{}", body.volume());
+        // without it, as before: the plate on the flange tips x = 0.15, 0.36 wide
+        let (r, _) = butted(JoinKind::EndPlate(EndPlate::default()), &i, &beam(0.28));
+        assert!((r.trims[0].2.point.x - 0.165).abs() < 1e-12);
+        let part = r.parts.iter().find(|p| p.class == "IfcPlate").unwrap();
+        assert!((part.solid.volume() - (0.56 * 0.44 - 4.0 * hole) * 0.015).abs() < 1e-12);
+        // against a round column the middle of the beam meets the curve, not a face: the plate
+        // stays square, as without it (x = 0.2 + 0.015)
+        let round = column(ProfileDef::Circle { diameter: 0.4 });
+        let (r, _) = butted(JoinKind::EndPlate(plate), &round, &beam(0.2));
+        assert_eq!(r, cuts(JoinKind::EndPlate(EndPlate::default()), &[round, beam(0.2)]).unwrap());
+        // against a rectangular column it is the plate as before, overhanging the face as wide
+        // as it is
+        let square = column(ProfileDef::Rectangle { width: 0.3, height: 0.3 });
+        assert_eq!(cuts(JoinKind::EndPlate(plate), &[square.clone(), beam(0.2)]).unwrap(), cuts(JoinKind::EndPlate(EndPlate::default()), &[square, beam(0.2)]).unwrap());
+        // an old end plate reads without it and writes as before
+        let old = r#"{"thickness":0.015,"margin":0.08,"bolt":0.02,"hole":0.022,"rows":2}"#;
+        let read: EndPlate = serde_json::from_str(old).unwrap();
+        assert_eq!(read, EndPlate::default());
+        assert_eq!(serde_json::to_string(&read).unwrap(), old);
     }
 
     #[test]

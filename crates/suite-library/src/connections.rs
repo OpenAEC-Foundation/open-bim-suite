@@ -43,7 +43,7 @@ pub fn kind(recipe: &Recipe) -> ConnectionKind {
         Recipe::Mitre => ConnectionKind::Mitre,
         Recipe::Cut => ConnectionKind::Cut,
         Recipe::ButtToProfile => ConnectionKind::ButtToProfile,
-        Recipe::EndPlate { thickness, margin, bolt, hole, rows } => ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows }),
+        Recipe::EndPlate { thickness, margin, bolt, hole, rows, follows_profile } => ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows, follows_profile }),
         Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows } => ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows }),
         // a line join: square is the butt (its first runs through), the others the mitre with their
         // finish set (see [`line`])
@@ -59,7 +59,7 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
         ConnectionKind::Mitre => Recipe::Mitre,
         ConnectionKind::Cut => Recipe::Cut,
         ConnectionKind::ButtToProfile => Recipe::ButtToProfile,
-        ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows }) => Recipe::EndPlate { thickness, margin, bolt, hole, rows },
+        ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows, follows_profile }) => Recipe::EndPlate { thickness, margin, bolt, hole, rows, follows_profile },
         ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows }) => Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows },
         ConnectionKind::Apart | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) => return None,
     })
@@ -168,7 +168,7 @@ fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
     let mm = |v: f64| bim_library::millimetres(v, Lang::En);
     match *recipe {
         Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile | Recipe::LineJoin { .. } => Vec::new(),
-        Recipe::EndPlate { thickness, margin, bolt, hole, rows } => vec![
+        Recipe::EndPlate { thickness, margin, bolt, hole, rows, .. } => vec![
             (Field::Thickness, l.text("Plaatdikte (mm)", "Plate thickness (mm)"), mm(thickness)),
             (Field::Margin, l.text("Plaat buiten het profiel (mm)", "Plate past the profile (mm)"), mm(margin)),
             (Field::Bolt, l.text("Bout (mm)", "Bolt (mm)"), mm(bolt)),
@@ -376,6 +376,10 @@ mod tests {
         assert_eq!(kind(&Recipe::ButtToProfile), ConnectionKind::ButtToProfile);
         // a plate of sizes no type has is of none; two elements kept apart are no connection
         assert!(type_of(&library, &ConnectionKind::FinPlate(FinPlate { thickness: 0.011, ..FinPlate::default() })).is_none());
+        // an end plate on the web keeps that both ways; the catalogue has none, so it is of none
+        let web = ConnectionKind::EndPlate(EndPlate { follows_profile: true, ..EndPlate::default() });
+        assert_eq!(recipe(&web).map(|r| kind(&r)), Some(web));
+        assert!(type_of(&library, &web).is_none());
         assert!(recipe(&ConnectionKind::Apart).is_none() && type_of(&library, &ConnectionKind::Apart).is_none());
         // a cut is no join of two members
         assert!(type_of(&library, &ConnectionKind::Cut).is_none() && for_members(&library).all(|t| t.recipe != Recipe::Cut));
