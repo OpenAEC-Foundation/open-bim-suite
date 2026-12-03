@@ -15,7 +15,8 @@ impl Studio {
         let c = look.color;
         // the ribbon's tabs are the product's
         let tabs: Vec<&str> = self.product().pages().iter().map(|p| p.label(l)).collect();
-        let mut left = vec![self.status_text()];
+        let (status_line, status_full) = self.status_line();
+        let mut left = vec![status_line];
         let selected = self.app.selection.len() + self.app.structural.selected.len();
         if selected > 0 {
             left.push(format!("{selected} {}", l.text("geselecteerd", "selected")));
@@ -24,7 +25,15 @@ impl Studio {
         let folded = compact && self.ribbon_folded;
         let ribbon: Element<'_, Msg> = if folded { Space::new().into() } else { self.ribbon(look) };
         // a phone has no room for the version, and the web app has no remote control
-        let status: Element<'_, Msg> = if compact { w::status_bar(look, vec![one_line(&left.join(" · "), self.width)], Vec::new()) } else { row![w::status_bar(look, left, vec![format!("{} {VERSION}", self.edition.name())]), self.snap_switches(look), self.mcp_lamp(look)].into() };
+        let status: Element<'_, Msg> = if compact { w::status_bar(look, vec![one_line(&left.join(" · "), self.width)], Vec::new()) } else { {
+            let bar = w::status_bar(look, left, vec![format!("{} {VERSION}", self.edition.name())]);
+            // a message cut to one line says all of it when the pointer rests on it
+            let bar = match status_full {
+                Some(full) => iced::widget::tooltip(bar, iced::widget::container(iced::widget::text(full).size(look.text.label).font(fonts::BODY).color(look.color.text)).padding([4, 8]).max_width(560).style(move |_| w::panel_style(look)), iced::widget::tooltip::Position::Top).gap(4).into(),
+                None => bar,
+            };
+            row![bar, self.snap_switches(look), self.mcp_lamp(look)].into()
+        } };
         let screen = column![
             self.title_bar(look),
             w::ribbon_tabs(look, l.text("Bestand", "File"), Some(Msg::Backstage(!self.backstage)), &tabs, if folded { usize::MAX } else { self.ribbon_tab.min(tabs.len() - 1) }, Msg::RibbonTab),
@@ -1085,6 +1094,23 @@ pub(super) fn hint_text(l: Language, featured: &[&str], others: usize) -> String
         Some((last, rest)) => format!("{} {or} {last}", rest.join(", ")),
     };
     format!("{}: {list}.", l.text("Open een bestand of sleep het hierheen", "Open a file or drop it here"))
+}
+
+impl Studio {
+    /// The status message on one line, and the whole of it when it was cut short: the bar has
+    /// the product and version at its right, and in the Modeller the snaps and the link lamp.
+    pub(super) fn status_line(&self) -> (String, Option<String>) {
+        let full = self.status_text();
+        if self.compact() {
+            return (full, None);
+        }
+        let right = (self.edition.name().chars().count() + 1 + VERSION.chars().count()) as f32 * 7.0;
+        let snaps = if self.product() == Product::Modeller { 640.0 } else { 0.0 };
+        let room = self.width - right - snaps - 150.0 - 32.0;
+        let line = one_line(&full, room + 20.0);
+        let cut = line != full;
+        (line, cut.then_some(full))
+    }
 }
 
 /// `text` cut to what fits on one line of the status bar `width` wide (logical pixels).

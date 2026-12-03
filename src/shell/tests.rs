@@ -1343,3 +1343,22 @@ fn a_level_row_with_peil_and_nap_keeps_its_buttons_whole() {
         assert!(underlay.y >= height.y + height.height - 1.0, "{language:?}: {underlay:?} {height:?}");
     }
 }
+
+/// A long status message is cut to the room the bar has beside the version and the snaps, and
+/// says all of it in a tooltip; a short one is left alone.
+#[test]
+fn a_long_status_message_is_one_line_with_the_whole_text_in_a_tooltip() {
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::Dutch;
+    studio.set_product(Product::Modeller);
+    studio.width = 1280.0;
+    studio.app.status = Status::Error(bim_core::options::OptionsRefusal::ViewOnly.reason().to_string());
+    let (line, full) = studio.status_line();
+    let full = full.expect("cut");
+    assert_eq!(full, studio.status_text());
+    assert!(line.ends_with('…') && line.chars().count() < full.chars().count(), "{line}");
+    // 11 px text, about 6.5 px a character, beside the version, the snaps and the lamp
+    assert!(line.chars().count() as f32 * 6.5 < 1280.0 - 640.0 - 150.0, "{line}");
+    studio.app.status = Status::Ready;
+    assert_eq!(studio.status_line(), ("Gereed".to_string(), None));
+}
