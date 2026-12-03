@@ -91,7 +91,7 @@ pub mod panel {
         // the other kinds of report, and what is no report
         assert!(app.collab_check_to(None, None, &dir.join("check.html"), None).is_ok());
         assert!(std::fs::read_to_string(dir.join("check.html")).unwrap().contains("<html"));
-        assert!(app.collab_check_to(None, None, &dir.join("check.txt"), None).is_err());
+        assert!(app.collab_check_to(None, None, &dir.join("check.doc"), None).is_err());
         assert!(app.collab_check_to(Some("no such set"), None, &dir.join("check.json"), None).unwrap_err().contains("Basic check"));
         let _ = std::fs::remove_dir_all(&dir);
     }
