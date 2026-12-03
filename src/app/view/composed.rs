@@ -300,6 +300,23 @@ pub impl App {
                 .push(row(l.text("Niveau", "Level"), level))
                 .push(field(l.text("Snijhoogte (m)", "Cut height (m)"), ViewField::Cut))
                 .push(field(l.text("Kijkdiepte (m)", "View depth (m)"), ViewField::Depth));
+            // its rooms or areas filled by a parameter, with a legend
+            let scheme = self.document.colour_scheme(&path);
+            let of = scheme.as_ref().map_or(crate::drawing::colour_fill::Of::Rooms, |s| s.of);
+            let keys = self.colour_scheme_keys(of);
+            if scheme.is_some() || !keys.is_empty() {
+                let mut by: Vec<Choice> = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];
+                by.extend(keys.iter().map(|k| Choice { key: k.clone(), label: k.clone() }));
+                let now = scheme.as_ref().and_then(|s| by.iter().find(|c| c.key == s.by).cloned().or_else(|| Some(Choice { key: s.by.clone(), label: s.by.clone() }))).or_else(|| by.first().cloned());
+                let picked = pick_list(by, now, |c: Choice| Message::ViewField(ViewField::ColourScheme, c.key)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                rows = rows.push(pick_row(p, l.text("Kleurschema", "Colour scheme"), picked.into()));
+            }
+            if scheme.is_some() {
+                let of_choices = vec![Choice { key: "rooms".into(), label: l.text("Ruimten", "Rooms").to_string() }, Choice { key: "areas".into(), label: l.text("Gebieden", "Areas").to_string() }];
+                let now = of_choices.iter().find(|c| (c.key == "areas") == (of == crate::drawing::colour_fill::Of::Areas)).cloned();
+                let picked = pick_list(of_choices, now, |c: Choice| Message::ViewField(ViewField::ColourSchemeOf, c.key)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                rows = rows.push(pick_row(p, l.text("Kleurschema van", "Colour scheme of"), picked.into()));
+            }
         } else if let Some(s) = self.document.section(&path) {
             let length = (s.to[0] - s.from[0]).hypot(s.to[1] - s.from[1]);
             rows = rows

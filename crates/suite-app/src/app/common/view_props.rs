@@ -20,6 +20,10 @@ pub enum ViewField {
     Cut,
     /// How far a floor plan looks below its level, a section or elevation beyond its line.
     Depth,
+    /// A floor plan's colour scheme: what is typed is the parameter picked (empty: none).
+    ColourScheme,
+    /// What the scheme colours: `areas` or anything else for the rooms.
+    ColourSchemeOf,
 }
 
 impl App {
@@ -42,6 +46,8 @@ impl App {
         match field {
             ViewField::Name => self.document.view_name(path).unwrap_or_default().to_string(),
             ViewField::Cut => self.document.plan(path).map_or(String::new(), |p| format!("{:.3}", p.cut)),
+            ViewField::ColourScheme => self.document.colour_scheme(path).map_or(String::new(), |s| s.by),
+            ViewField::ColourSchemeOf => if self.document.colour_scheme(path).is_some_and(|s| s.of == crate::drawing::colour_fill::Of::Areas) { "areas" } else { "rooms" }.to_string(),
             ViewField::Depth => {
                 let depth = self.document.plan(path).map(|p| p.depth).or_else(|| self.document.section(path).map(|s| s.depth));
                 depth.map_or(String::new(), |d| format!("{d:.3}"))
@@ -52,6 +58,12 @@ impl App {
     /// Takes what is typed in a field of the View section, and uses it when it is valid.
     pub fn type_view_field(&mut self, field: ViewField, typed: String) {
         let Some(path) = self.properties_view() else { return };
+        // picked from a list, not typed: used at once
+        match field {
+            ViewField::ColourScheme => return self.set_view_colour_by(&path, &typed),
+            ViewField::ColourSchemeOf => return self.set_view_colour_of(&path, typed == "areas"),
+            _ => {}
+        }
         let drawn_again = match field {
             ViewField::Name => {
                 self.document.set_view_name(&path, &typed);
@@ -61,6 +73,7 @@ impl App {
                 self.document.plan(&path).is_some_and(|p| p.cut != cut) && self.document.set_cut(&path, cut)
             }),
             ViewField::Depth => parse_elevation(&typed).is_some_and(|depth| self.document.set_view_depth(&path, depth)),
+            ViewField::ColourScheme | ViewField::ColourSchemeOf => false,
         };
         if drawn_again {
             self.view_changed(&path);

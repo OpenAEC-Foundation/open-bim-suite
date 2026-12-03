@@ -110,6 +110,78 @@ pub mod tests {
         assert_eq!(app.document.section(&section).unwrap().depth, 1.0);
     }
 
+    /// The room of the layers tests with three spaces (a hall and two kitchens, 2.6 m high) on a
+    /// layer of their own, and a spatial zone over all of it.
+    fn model_with_spaces() -> Arc<crate::model::Model> {
+        use crate::model::{Layer, Model};
+        let mut layers = crate::app::core_tests::layers::tests::room().layers.clone();
+        let boxes = |name: &str, class: &str, boxes: &[(u64, [f32; 3], [f32; 3], &str)]| {
+            let mut layer = Layer { name: name.into(), hidden: true, ..Layer::default() };
+            for &(id, [x0, y0, z0], [x1, y1, z1], label) in boxes {
+                let base = (layer.positions.len() / 3) as u32;
+                for z in [z0, z1] {
+                    for (x, y) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] {
+                        layer.positions.extend([x, y, z]);
+                    }
+                }
+                let first = layer.indices.len() as u32;
+                for t in [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]] {
+                    layer.indices.extend(t.map(|i| base + i));
+                }
+                layer.elements.push((id, first, 36));
+                layer.props.push((id, serde_json::json!({"IfcType": class, "Name": label, "Department": if label == "Hall" { "Common" } else { "Care" }}).to_string()));
+            }
+            layer
+        };
+        layers.push(boxes("Spaces: 00", "IfcSpace", &[(31, [0.0, 0.0, 0.0], [5.0, 5.0, 2.6], "Kitchen"), (32, [5.0, 0.0, 0.0], [8.0, 2.5, 2.6], "Hall"), (33, [5.0, 2.5, 0.0], [8.0, 5.0, 2.6], "Kitchen")]));
+        layers.push(boxes("Spaces: zones", "IfcSpatialZone", &[(41, [0.0, 0.0, 0.0], [8.0, 5.0, 2.6], "Gross")]));
+        let mut model = Model::new(std::path::PathBuf::from("rooms.ifc"), "IFC", layers);
+        model.project.levels = vec![("00".into(), 0.0), ("01".into(), 3.0)];
+        Arc::new(model)
+    }
+
+    #[test]
+    fn a_colour_scheme_picked_fills_the_rooms_of_the_plan_and_puts_its_legend_beside_it() {
+        let mut app = App::default();
+        app.set_model(model_with_spaces());
+        let level = Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        let plan = app.document.plans()[0].path.clone();
+        app.cut_view(&plan);
+        assert!(app.document.view_fills(&plan).next().is_none(), "no scheme, no fills");
+        // the right pane offers the parameters of the rooms
+        assert!(shows(&app, "Colour scheme"));
+        type_in(&mut app, ViewField::ColourScheme, "Name");
+        assert_eq!(app.view_field_text(&plan, ViewField::ColourScheme), "Name");
+        // three rooms and a swatch for each of the two names
+        assert_eq!(app.document.view_fills(&plan).count(), 3 + 2);
+        let tags: Vec<String> = app.document.view_tags(&plan).iter().map(|n| n.text.clone()).collect();
+        assert_eq!(tags.len(), 3, "{tags:?}");
+        assert_eq!(tags[0], "Name");
+        assert!(tags[1].starts_with("Hall") && tags[2].starts_with("Kitchen"), "{tags:?}");
+        // to the right of the drawing
+        let right = app.cuts[&plan].extent.map(|(_, hi)| f64::from(hi[0])).unwrap();
+        assert!(app.document.view_tags(&plan).iter().all(|n| n.at[0] > right), "the legend stands right of x = {right}");
+        // the scheme is kept in the file
+        assert!(serde_json::to_string(&app.document.ifcx_drawing_nodes()).unwrap().contains("colourScheme"));
+        assert!(shows(&app, "Colour scheme of"));
+        // by another parameter: other values; of the areas: the one zone
+        type_in(&mut app, ViewField::ColourScheme, "Department");
+        assert!(app.document.view_tags(&plan).iter().any(|n| n.text.starts_with("Common")));
+        type_in(&mut app, ViewField::ColourSchemeOf, "areas");
+        assert_eq!(app.document.view_fills(&plan).count(), 1 + 1);
+        // a cut above the rooms colours none, and the legend goes with them
+        type_in(&mut app, ViewField::ColourSchemeOf, "rooms");
+        type_in(&mut app, ViewField::Cut, "2.8");
+        assert!(app.document.view_fills(&plan).next().is_none() && app.document.view_tags(&plan).is_empty());
+        // taken away
+        type_in(&mut app, ViewField::Cut, "1.2");
+        assert_eq!(app.document.view_fills(&plan).count(), 3 + 2);
+        type_in(&mut app, ViewField::ColourScheme, "");
+        assert!(app.document.view_fills(&plan).next().is_none() && app.document.view_tags(&plan).is_empty());
+        assert!(!serde_json::to_string(&app.document.ifcx_drawing_nodes()).unwrap().contains("colourScheme"));
+    }
+
     #[test]
     fn the_view_section_has_fields_for_what_can_be_typed() {
         let (mut app, _) = app_with_plan();

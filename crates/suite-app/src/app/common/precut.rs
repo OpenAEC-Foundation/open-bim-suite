@@ -189,7 +189,8 @@ impl App {
         self.cutting.remove(&view);
         match cut {
             Some(cut) if epoch == self.cut_epoch => {
-                self.cuts.entry(view).or_insert(cut);
+                self.cuts.entry(view.clone()).or_insert(cut);
+                self.refresh_colour_scheme(&view);
             }
             // cut for what the views showed before: cut again
             Some(_) => self.cut_queue.push_back(view),

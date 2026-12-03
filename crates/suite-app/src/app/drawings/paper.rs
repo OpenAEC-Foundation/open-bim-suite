@@ -285,6 +285,7 @@ impl App {
         }
         if let Some(job) = self.cut_job(path) {
             self.cuts.insert(path.to_string(), Arc::new(job.run()));
+            self.refresh_colour_scheme(path);
         }
     }
 

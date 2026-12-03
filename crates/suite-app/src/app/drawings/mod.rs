@@ -10,6 +10,7 @@ pub mod drawn_edit;
 pub mod drawn_props;
 pub(crate) mod drawing_kinds;
 pub mod hatch;
+pub(crate) mod colour_scheme;
 pub(crate) mod underlays;
 pub mod views_in_3d;
 pub mod element_drawing;
