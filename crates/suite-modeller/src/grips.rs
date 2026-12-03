@@ -81,12 +81,14 @@ pub impl App {
             Some(standing) => points.extend(standing),
             None => points.push((points[0] + points[1]) / 2.0),
         }
+        // only the axis is drawn: the grips of the middle, the top and the foot stand on their own
+        let axis = vec![[points[0].as_vec3(), points[1].as_vec3()]];
         Some(EditOverlay {
             selected_sketch_line: None,
             picked: vec![false; points.len()],
             points: points.iter().map(|p| p.as_vec3()).collect(),
             closed: false,
-            lines: None,
+            lines: Some(axis),
             view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(),
             ink,
             fill,

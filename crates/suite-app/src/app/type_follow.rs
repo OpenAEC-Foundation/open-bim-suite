@@ -200,7 +200,9 @@ pub fn link_note<'a>(p: Palette, l: Language, library: &Library, id: &str) -> Op
     if link.is_some_and(|k| !k.broken) {
         lines = lines.push(text(l.text("Een gekoppeld type volgt de algemene bibliotheek. Verbreek de koppeling om het hier te wijzigen.", "A linked type follows the general library. Break the link to change it here.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
     }
-    let act = |label: &'static str, message: T| button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(message));
+    let act = |label: &'static str, message: T| {
+        openaec_ui::design::a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(message)), openaec_ui::design::a11y::Role::Button, label)
+    };
     let mut actions = row![].spacing(4);
     actions = match link {
         Some(k) if !k.broken => actions.push(act(l.text("Koppeling verbreken", "Break link"), T::BreakLink(id.to_string()))),

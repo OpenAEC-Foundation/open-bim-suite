@@ -201,9 +201,9 @@ pub impl App {
         Some(EditOverlay {
             selected_sketch_line: None,
             picked: (0..points.len()).map(|i| i == held).collect(),
+            lines: Some(vec![[points[0].as_vec3(), points[1].as_vec3()]]),
             points: points.iter().map(|p| p.as_vec3()).collect(),
             closed: false,
-            lines: None,
             view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(),
             ink,
             fill,

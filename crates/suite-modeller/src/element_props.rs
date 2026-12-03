@@ -1027,7 +1027,8 @@ pub impl App {
             let mut kinds = iced::widget::Row::new().spacing(4);
             for (of, name) in [(bim_core::SlabRole::Floor, l.text("Vloer", "Floor")), (bim_core::SlabRole::Roof, l.text("Dak", "Roof")), (bim_core::SlabRole::Ceiling, l.text("Plafond", "Ceiling"))] {
                 let on = *role == of;
-                kinds = kinds.push(button(text(name).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::SlabRole(of)));
+                let pick = button(text(name).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::SlabRole(of));
+                kinds = kinds.push(openaec_ui::design::a11y::named(pick, openaec_ui::design::a11y::Role::Button, name));
             }
             rows = rows.push(prop_row(p, l.text("Soort", "Kind").to_string(), String::new())).push(kinds);
         }

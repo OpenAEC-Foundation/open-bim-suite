@@ -934,18 +934,19 @@ pub fn selector<'a>(p: Palette, l: Language, c: &TypeChoices, open: Option<&str>
     }
     if let (true, Some(typed)) = (on, open) {
         let search = text_input(l.text("Zoek types…", "Search types…"), typed).size(12).padding([2, 6]).on_input(|t| Message::TypeSelect(TypeSelectMessage::Search(t)));
+        let search = a11y::named(search, a11y::Role::TextField, l.text("Zoek types", "Search types"));
         let wanted = typed.trim().to_lowercase();
         let mut list = Column::new().spacing(1);
         for choice in c.options.iter().filter(|o| wanted.is_empty() || o.name.to_lowercase().contains(&wanted)) {
             let picked = matches!(&c.current, Current::Type(t) if t.id == choice.id);
             let item = button(text(choice.name.clone()).size(12).wrapping(Wrapping::Word)).padding([2, 8]).width(Fill).style(move |_, s| p.ribbon_button(picked, s)).on_press(Message::TypeSelect(TypeSelectMessage::Pick(choice.id.clone())));
-            list = list.push(item);
+            list = list.push(a11y::named(item, a11y::Role::Button, choice.name.clone()));
         }
         rows = rows.push(search).push(container(scrollable(list)).max_height(220));
     }
     if c.can_make {
         let make = button(text(l.text("Maak type", "Make type")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(TypeSelectMessage::Make));
-        rows = rows.push(make);
+        rows = rows.push(a11y::named(make, a11y::Role::Button, l.text("Maak type", "Make type")));
     }
     // what the type is to the general library: linked, or the project's own
     if let Some(link) = link {
@@ -956,7 +957,7 @@ pub fn selector<'a>(p: Palette, l: Language, c: &TypeChoices, open: Option<&str>
         let label = text(field.label.clone()).size(11).color(p.text_muted).wrapping(Wrapping::Word);
         let key = field.key;
         let value: Widget<'a, Message> = if field.editable {
-            text_input("", &field.value).size(12).padding([2, 6]).on_input(move |t| Message::TypeSelect(TypeSelectMessage::Field(key.to_string(), t))).into()
+            a11y::named(text_input("", &field.value).size(12).padding([2, 6]).on_input(move |t| Message::TypeSelect(TypeSelectMessage::Field(key.to_string(), t))), a11y::Role::TextField, field.label.clone())
         } else {
             text(field.value.clone()).size(12).wrapping(Wrapping::Word).into()
         };
@@ -964,10 +965,10 @@ pub fn selector<'a>(p: Palette, l: Language, c: &TypeChoices, open: Option<&str>
     }
     if c.can_delete {
         let delete = button(text(l.text("Type verwijderen", "Delete type")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(TypeSelectMessage::Delete));
-        rows = rows.push(delete);
+        rows = rows.push(a11y::named(delete, a11y::Role::Button, l.text("Type verwijderen", "Delete type")));
     }
     if c.can_edit || c.can_duplicate {
-        let action = |label: &'static str, message: TypeSelectMessage| button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(message));
+        let action = |label: &'static str, message: TypeSelectMessage| a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(message)), a11y::Role::Button, label);
         let mut row = iced::widget::Row::new().spacing(4);
         if c.can_edit {
             row = row.push(action(l.text("Type bewerken", "Edit type"), TypeSelectMessage::Edit));
