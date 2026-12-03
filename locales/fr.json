@@ -2353,6 +2353,10 @@
     "Driving level (m)": "Niveau de battage (m)",
     "Driving level (m NAP)": "Niveau de battage (m NAP)",
     "Piles in zone": "Pieux dans la zone",
-    "Locked piles": "Pieux verrouillés"
+    "Locked piles": "Pieux verrouillés",
+    "Locked to zone": "Verrouillé à la zone",
+    "Locked to the zone: this value comes from the zone.": "Verrouillé à la zone : cette valeur vient de la zone.",
+    "Assign to zone": "Affecter à la zone",
+    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Affecte les pieux sélectionnés à la zone de battage sélectionnée. Ils gardent leurs propres valeurs tant qu'ils ne sont pas verrouillés à la zone."
   }
 }

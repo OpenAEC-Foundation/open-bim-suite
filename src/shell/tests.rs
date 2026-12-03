@@ -1388,7 +1388,7 @@ fn the_foundation_group_draws_a_driving_zone() {
     app.new_model("Ground");
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
-    assert_eq!(model_group_with(&studio, "model.zone"), ["model.zone"]);
+    assert_eq!(model_group_with(&studio, "model.zone"), ["model.zone", "model.assign-zone"]);
     let group = studio.ribbon_groups_of(RibbonPage::Model).into_iter().find(|g| g.1.iter().any(|p| matches!(p, RibbonPart::Large("model.zone")))).unwrap().0;
     assert_eq!(group, studio.l().text("Fundering", "Foundation"));
     assert!(studio.command("model.zone").enabled);
@@ -1402,4 +1402,50 @@ fn the_foundation_group_draws_a_driving_zone() {
     assert!(studio.command("model.zone").kind == openaec_ui::design::command::CommandKind::Mode(true));
     press(&mut studio);
     assert!(studio.app.modeller.sketch.is_none());
+}
+
+#[test]
+fn piles_and_one_zone_selected_are_assigned_to_the_zone_from_the_foundation_group() {
+    use bim_core::pile::{DrivingZone, PileData, ZoneLink};
+    use bim_core::{Element, LinearDef, ProfileDef, Shape};
+    use glam::{DVec2, DVec3};
+    let mut app = App::default();
+    app.new_model("Ground");
+    let pile = |app: &mut App, x: f64| {
+        let l = LinearDef { role: Default::default(), start: DVec3::new(x, 0.0, -18.93), end: DVec3::new(x, 0.0, -0.93), profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0 };
+        let mut e = Element::in_project(&app.modeller.model.grid, "Pile", None, Shape::Linear(l));
+        e.pile = Some(PileData::default());
+        app.modeller.model.add(e).unwrap()
+    };
+    let (p, q) = (pile(&mut app, 0.0), pile(&mut app, 2.0));
+    let outline = vec![DVec2::new(-1.0, -1.0), DVec2::new(6.0, -1.0), DVec2::new(6.0, 2.0), DVec2::new(-1.0, 2.0)];
+    let zone = DrivingZone { driving_level: Some(-0.5), tip_level: Some(-16.0), cone_resistance: None }.element(&app.modeller.model.grid, "Zone A", None, outline, 0.25);
+    let zone = app.modeller.model.add(zone).unwrap();
+    app.show_modelled();
+    app.settle_modelled();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    assert_eq!(model_group_with(&studio, "model.assign-zone"), ["model.zone", "model.assign-zone"]);
+    // (the buttons are made again after a change of the selection)
+    let fresh = |studio: &mut Studio| *studio.commands_kept.lock().unwrap() = None;
+    // piles alone, or a zone alone, have nothing to assign
+    studio.app.select_modelled_all(&[p, q]);
+    fresh(&mut studio);
+    assert!(!studio.command("model.assign-zone").enabled);
+    studio.app.select_modelled(zone);
+    fresh(&mut studio);
+    assert!(!studio.command("model.assign-zone").enabled);
+    // two piles and the zone: the button assigns the piles; they keep their values until locked
+    studio.app.select_modelled_all(&[p, q, zone]);
+    fresh(&mut studio);
+    assert!(studio.command("model.assign-zone").enabled);
+    let _ = studio.update(studio.command("model.assign-zone").message);
+    let m = &studio.app.modeller.model;
+    assert_eq!(m.pile_values(p).unwrap().zone, Some(ZoneLink { zone, locked: false }));
+    assert_eq!(m.pile_values(q).unwrap().zone, Some(ZoneLink { zone, locked: false }));
+    assert_eq!(m.pile_values(p).unwrap().levels.head, -0.93);
+    assert_eq!(m.piles_of_zone(zone).len(), 2);
+    // one step takes both back
+    let _ = studio.update(Msg::App(Message::Undo));
+    assert!(studio.app.modeller.model.piles_of_zone(zone).is_empty());
 }

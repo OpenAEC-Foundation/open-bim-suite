@@ -2353,6 +2353,10 @@
     "Driving level (m)": "Cota de cravação (m)",
     "Driving level (m NAP)": "Cota de cravação (m NAP)",
     "Piles in zone": "Estacas na zona",
-    "Locked piles": "Estacas bloqueadas"
+    "Locked piles": "Estacas bloqueadas",
+    "Locked to zone": "Bloqueada à zona",
+    "Locked to the zone: this value comes from the zone.": "Bloqueada à zona: este valor vem da zona.",
+    "Assign to zone": "Atribuir à zona",
+    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Atribui as estacas selecionadas à zona de cravação selecionada. Mantêm os seus próprios valores até serem bloqueadas à zona."
   }
 }

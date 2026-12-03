@@ -326,3 +326,98 @@ mod zones {
         assert_eq!(app.modeller.model.pile_values(p).unwrap().zone, None);
     }
 }
+
+mod assigning {
+    use super::pile;
+    use crate::app::ext::*;
+    use crate::app::{App, Message};
+    use bim_core::pile::{DrivingZone, ZoneLink};
+    use bim_core::ElementId;
+    use glam::DVec2;
+    use openaec_ui::Language;
+    use suite_modeller::element_props::{ElementField as F, LevelDatum::Zero};
+
+    /// Two driving zones giving their piles a head at -0.5 and a tip at -16, and one pile on
+    /// its own, selected.
+    fn piled() -> (App, ElementId, ElementId, ElementId) {
+        let mut app = App::default();
+        app.new_model("Ground");
+        let level = app.document.levels()[0].path.clone();
+        let outline = |x: f64| vec![DVec2::new(x, -1.0), DVec2::new(x + 6.0, -1.0), DVec2::new(x + 6.0, 2.0), DVec2::new(x, 2.0)];
+        let values = || DrivingZone { driving_level: Some(-0.5), tip_level: Some(-16.0), cone_resistance: Some("CPT-01".into()) };
+        let a = values().element(&app.modeller.model.grid, "Zone A", Some(level.clone()), outline(-1.0), 0.25);
+        let b = DrivingZone { driving_level: None, tip_level: Some(-14.0), cone_resistance: None }.element(&app.modeller.model.grid, "Zone B", Some(level.clone()), outline(10.0), 0.25);
+        let (a, b) = (app.modeller.model.add(a).unwrap(), app.modeller.model.add(b).unwrap());
+        let p = pile(&mut app, &level, 0.0);
+        app.show_modelled();
+        app.settle_modelled();
+        app.select_modelled(p);
+        (app, p, a, b)
+    }
+
+    fn shows(app: &App, label: &str, language: Language) -> bool {
+        let pane = app.element_properties(crate::theme::ThemeKind::Light.palette(), language).expect("the definition");
+        iced_test::simulator(pane).find(label).is_ok()
+    }
+
+    fn levels(app: &App, id: ElementId) -> (f64, f64) {
+        let l = app.modeller.model.pile_values(id).unwrap().levels;
+        (l.head, l.tip)
+    }
+
+    fn link(app: &App, id: ElementId) -> Option<ZoneLink> {
+        app.modeller.model.pile_values(id).unwrap().zone
+    }
+
+    #[test]
+    fn a_pile_is_given_a_zone_and_locked_to_it_and_a_locked_value_is_read_only() {
+        let (mut app, p, a, b) = piled();
+        for (label, language) in [("Driving zone", Language::English), ("Locked to zone", Language::English), ("Heizone", Language::Dutch), ("Vergrendeld aan zone", Language::Dutch)] {
+            assert!(shows(&app, label, language), "{label}");
+        }
+        // the choices are none and the model's zones, by name
+        assert_eq!(app.pile_zone_choices(Language::English), [(None, "None".to_string()), (Some(a), "Zone A".to_string()), (Some(b), "Zone B".to_string())]);
+
+        // a zone given keeps the pile's own values until it is locked
+        let _ = app.update(Message::PileZone(Some(a)));
+        assert_eq!(link(&app, p), Some(ZoneLink { zone: a, locked: false }));
+        assert_eq!(levels(&app, p), (-0.93, -18.93));
+        assert!(!shows(&app, "Locked to the zone: this value comes from the zone.", Language::English));
+        let _ = app.update(Message::PileLock(true));
+        assert_eq!(link(&app, p), Some(ZoneLink { zone: a, locked: true }));
+        assert_eq!(levels(&app, p), (-0.5, -16.0));
+        assert_eq!(app.modeller.model.pile_values(p).unwrap().cone_resistance.as_deref(), Some("CPT-01"));
+        // what the zone gives is shown, not typed, with the reason; the pile's type is its own
+        assert!(shows(&app, "Locked to the zone: this value comes from the zone.", Language::English));
+        assert!(shows(&app, "Vergrendeld aan de zone: deze waarde komt van de zone.", Language::Dutch));
+        let _ = app.update(Message::ElementField(F::PileHead(Zero), "-1".into()));
+        assert_eq!(levels(&app, p), (-0.5, -16.0));
+        let _ = app.update(Message::ElementField(F::PileKind, "steel-tube".into()));
+        assert_eq!(app.modeller.model.pile_values(p).unwrap().kind.as_deref(), Some("steel-tube"));
+        // one step takes the lock back, and the levels the pile took with it
+        let _ = app.update(Message::Undo);
+        let _ = app.update(Message::Undo);
+        assert_eq!(link(&app, p), Some(ZoneLink { zone: a, locked: false }));
+        assert_eq!(levels(&app, p), (-0.93, -18.93));
+        let _ = app.update(Message::Redo);
+        app.select_modelled(p);
+        assert_eq!(levels(&app, p), (-0.5, -16.0));
+
+        // another zone keeps the lock; zone B gives a tip only, so the head stays typable
+        let _ = app.update(Message::PileZone(Some(b)));
+        assert_eq!(link(&app, p), Some(ZoneLink { zone: b, locked: true }));
+        assert_eq!(levels(&app, p), (-0.5, -14.0));
+        let _ = app.update(Message::ElementField(F::PileHead(Zero), "-0,7".into()));
+        assert_eq!(levels(&app, p), (-0.7, -14.0));
+        // unlocked it is free again; leaving the zone keeps what it has
+        let _ = app.update(Message::PileLock(false));
+        let _ = app.update(Message::ElementField(F::PileTip(Zero), "-15".into()));
+        assert_eq!(levels(&app, p), (-0.7, -15.0));
+        let _ = app.update(Message::PileZone(None));
+        assert_eq!(link(&app, p), None);
+        assert_eq!(levels(&app, p), (-0.7, -15.0));
+        // a lock with no zone is nothing
+        let _ = app.update(Message::PileLock(true));
+        assert_eq!(link(&app, p), None);
+    }
+}

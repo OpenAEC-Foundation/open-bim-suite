@@ -309,6 +309,13 @@ impl Studio {
                 .enabled(loaded)
                 .detail(l.text("Tekent de omtrek van een heizone. De palen die erin geheid worden, krijgen de kop- en puntniveaus en de sondering van de zone.", "Draws the outline of a driving zone. The piles driven in it take the zone's head and tip level and its sounding.")),
         );
+        // the piles selected with a driving zone are driven in it
+        list.push(
+            Command::new("model.assign-zone", l.text("Aan zone toewijzen", "Assign to zone"), go(Message::AssignToZone))
+                .icon(small("pile.columns"), large("pile.columns"))
+                .enabled(loaded && app.can_assign_to_zone())
+                .detail(l.text("Wijst de geselecteerde palen toe aan de geselecteerde heizone. Ze houden hun eigen waarden totdat ze aan de zone vergrendeld worden.", "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.")),
+        );
         // the grid of curtain walls: a line added or taken away, a bay's panel
         list.extend(crate::app::modeller::curtain::CurtainTool::ALL.map(|tool| {
             Command::new(tool.id(), tool.label(l), go(Message::CurtainTool(tool))).icon(small(tool.icon()), large(tool.icon())).mode(app.modeller.curtain == Some(tool)).enabled(loaded)

@@ -2353,6 +2353,10 @@
     "Driving level (m)": "Rzędna wbijania (m)",
     "Driving level (m NAP)": "Rzędna wbijania (m NAP)",
     "Piles in zone": "Pale w strefie",
-    "Locked piles": "Zablokowane pale"
+    "Locked piles": "Zablokowane pale",
+    "Locked to zone": "Zablokowany w strefie",
+    "Locked to the zone: this value comes from the zone.": "Zablokowany w strefie: ta wartość pochodzi ze strefy.",
+    "Assign to zone": "Przypisz do strefy",
+    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Przypisuje zaznaczone pale do zaznaczonej strefy wbijania. Zachowują własne wartości, dopóki nie zostaną zablokowane w strefie."
   }
 }

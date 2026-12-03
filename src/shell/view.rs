@@ -328,7 +328,7 @@ impl Studio {
                 (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof")]),
                 (l.text("Lijnvormig", "Linear"), vec![large("model.column"), large("model.beam")]),
                 // piles are linear elements; the zone they are driven in sets their levels
-                (l.text("Fundering", "Foundation"), vec![large("model.zone")]),
+                (l.text("Fundering", "Foundation"), vec![large("model.zone"), large("model.assign-zone")]),
                 (l.text("Systeem", "System"), vec![large("model.system"), smalls(&["model.curtain-line", "model.curtain-panel"])]),
                 (l.text("Puntvormig", "Point"), vec![large("model.point")]),
                 // a door and a window are one button, the Frame; the stair is an object too

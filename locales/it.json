@@ -2353,6 +2353,10 @@
     "Driving level (m)": "Quota di infissione (m)",
     "Driving level (m NAP)": "Quota di infissione (m NAP)",
     "Piles in zone": "Pali nella zona",
-    "Locked piles": "Pali bloccati"
+    "Locked piles": "Pali bloccati",
+    "Locked to zone": "Bloccato alla zona",
+    "Locked to the zone: this value comes from the zone.": "Bloccato alla zona: questo valore viene dalla zona.",
+    "Assign to zone": "Assegna alla zona",
+    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Assegna i pali selezionati alla zona di infissione selezionata. Mantengono i propri valori finché non vengono bloccati alla zona."
   }
 }

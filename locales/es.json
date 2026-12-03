@@ -2353,6 +2353,10 @@
     "Driving level (m)": "Cota de hinca (m)",
     "Driving level (m NAP)": "Cota de hinca (m NAP)",
     "Piles in zone": "Pilotes en la zona",
-    "Locked piles": "Pilotes bloqueados"
+    "Locked piles": "Pilotes bloqueados",
+    "Locked to zone": "Bloqueado a la zona",
+    "Locked to the zone: this value comes from the zone.": "Bloqueado a la zona: este valor viene de la zona.",
+    "Assign to zone": "Asignar a la zona",
+    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Asigna los pilotes seleccionados a la zona de hinca seleccionada. Conservan sus propios valores hasta que se bloquean a la zona."
   }
 }

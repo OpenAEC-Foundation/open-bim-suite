@@ -2353,6 +2353,10 @@
     "Driving level (m)": "Slagningsnivå (m)",
     "Driving level (m NAP)": "Slagningsnivå (m NAP)",
     "Piles in zone": "Pålar i zonen",
-    "Locked piles": "Låsta pålar"
+    "Locked piles": "Låsta pålar",
+    "Locked to zone": "Låst till zonen",
+    "Locked to the zone: this value comes from the zone.": "Låst till zonen: värdet kommer från zonen.",
+    "Assign to zone": "Tilldela zon",
+    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Tilldelar de markerade pålarna till den markerade slagningszonen. De behåller sina egna värden tills de låses till zonen."
   }
 }

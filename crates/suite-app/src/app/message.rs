@@ -504,6 +504,12 @@ pub enum Message {
     RoofTool(&'static str),
     /// The Driving zone button: sketches the outline of a new driving zone, or stops the sketch.
     ZoneTool,
+    /// The zone picked for the selected pile in its properties: none, or a driving zone.
+    PileZone(Option<bim_core::ElementId>),
+    /// The selected pile is locked to its zone (it takes the zone's values and follows them), or not.
+    PileLock(bool),
+    /// The piles selected are assigned to the driving zone selected with them.
+    AssignToZone,
     /// The angle typed for the picked line of a roof's sketch.
     SketchSlope(String),
     /// The Stair tool's Sketch: opens the sketch of a new stair, or closes it.

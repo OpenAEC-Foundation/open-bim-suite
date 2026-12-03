@@ -2353,6 +2353,10 @@
     "Driving level (m)": "Çakma kotu (m)",
     "Driving level (m NAP)": "Çakma kotu (m NAP)",
     "Piles in zone": "Bölgedeki kazıklar",
-    "Locked piles": "Kilitli kazıklar"
+    "Locked piles": "Kilitli kazıklar",
+    "Locked to zone": "Bölgeye kilitli",
+    "Locked to the zone: this value comes from the zone.": "Bölgeye kilitli: bu değer bölgeden gelir.",
+    "Assign to zone": "Bölgeye ata",
+    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Seçili kazıkları seçili çakma bölgesine atar. Bölgeye kilitlenene kadar kendi değerlerini korurlar."
   }
 }
