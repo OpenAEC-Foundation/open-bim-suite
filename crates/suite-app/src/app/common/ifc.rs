@@ -215,13 +215,14 @@ impl App {
         let stem = model.path.file_stem().map_or_else(|| "model".to_string(), |s| s.to_string_lossy().into_owned());
         let file = format!("{stem}.ifcx");
         let bytes = crate::export::to_bytes(model, &self.document_now(), &file)?;
+        let paths = crate::export::ifcx::element_paths(model);
         let mut links = Vec::new();
         for (li, layer) in model.layers.iter().enumerate().filter(|(_, l)| !l.points) {
             if layer.elements.is_empty() {
-                links.push((crate::export::ifcx::element_path(&file, li, u64::MAX), Pickable::Layer(li)));
+                links.extend(paths.get(&(li, u64::MAX)).map(|p| (p.clone(), Pickable::Layer(li))));
             }
             for &(id, _, _) in &layer.elements {
-                links.push((crate::export::ifcx::element_path(&file, li, id), Pickable::Element(id)));
+                links.extend(paths.get(&(li, id)).map(|p| (p.clone(), Pickable::Element(id))));
             }
         }
         Ok((file, bytes, links))

@@ -77,10 +77,60 @@ pub const STANDARDS: &str = "openaec::drawing::standards";
 /// The key under which a file's house style comes back, as the reader read it.
 pub const HOUSE: &str = "openaec::housestyle::held";
 
-/// The path of the node of a layer's element (`u64::MAX`: the layer without elements) in the
-/// file named `file_name`.
-pub fn element_path(file_name: &str, layer: usize, id: u64) -> String {
-    uuid(&format!("{file_name}/element/{layer}/{id}"))
+/// The path of the node of every element written in a file of `model`, by (layer, element id; a
+/// layer without elements is `u64::MAX`). An element read from an IFCX file keeps the path of its
+/// node there (its `Id`, with its `Path`); any other gets one made from its number alone, not
+/// from the name of the file or the place of its layer: so that saving under another name, or
+/// with the layers in another order, leaves every path where it was, and what refers to an
+/// element (a view that hides it) still finds it. No two elements share a path.
+pub fn element_paths(model: &Model) -> HashMap<(usize, u64), String> {
+    let mut paths: HashMap<(usize, u64), String> = HashMap::new();
+    let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut nodes: Vec<(usize, u64)> = Vec::new();
+    for (li, layer) in model.layers.iter().enumerate().filter(|(_, l)| !l.points) {
+        if layer.elements.is_empty() {
+            nodes.push((li, u64::MAX));
+        }
+        let mut seen = std::collections::HashSet::new();
+        nodes.extend(layer.elements.iter().filter(|e| seen.insert(e.0)).map(|e| (li, e.0)));
+    }
+    // first the paths the file already gave
+    let mut kept: HashMap<u64, String> = HashMap::new();
+    for &(li, id) in nodes.iter().filter(|n| n.1 != u64::MAX) {
+        let given = model.props.get(&id).and_then(|json| serde_json::from_str::<Value>(json).ok()).and_then(|props| {
+            props.get("Path")?;
+            props.get("Id")?.as_str().filter(|p| !p.is_empty()).map(str::to_string)
+        });
+        let Some(given) = given else { continue };
+        // an element drawn on several layers has its first node there; the others derive from it
+        let path = if kept.contains_key(&id) { uuid(&format!("{given}/layer/{li}")) } else { given.clone() };
+        if taken.insert(path.clone()) {
+            kept.entry(id).or_insert(given);
+            paths.insert((li, id), path);
+        }
+    }
+    // then the new ones
+    let mut first: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    for &(li, id) in &nodes {
+        if paths.contains_key(&(li, id)) {
+            continue;
+        }
+        let seed = if id == u64::MAX {
+            format!("element/layer/{li}")
+        } else if first.insert(id) {
+            format!("element/{id}")
+        } else {
+            format!("element/{li}/{id}")
+        };
+        let mut path = uuid(&seed);
+        let mut n = 1;
+        while !taken.insert(path.clone()) {
+            n += 1;
+            path = uuid(&format!("{seed}/{n}"));
+        }
+        paths.insert((li, id), path);
+    }
+    paths
 }
 
 /// The mesh of the triangles `indices` of `layer`: their own vertices numbered from 0, the faces
@@ -119,13 +169,13 @@ pub fn stable_element_path(file_name: &str, id: u64) -> String {
     uuid(&format!("{file_name}/element/{id}"))
 }
 
-/// The path of the node of a layer's element: [`element_path`], or with `stable` for an element
-/// [`stable_element_path`].
-fn node_path(file_name: &str, layer: usize, id: u64, stable: bool) -> String {
+/// The path of the node of a layer's element: its one of `paths` ([`element_paths`]), or with
+/// `stable` for an element [`stable_element_path`].
+fn node_path(paths: &HashMap<(usize, u64), String>, file_name: &str, layer: usize, id: u64, stable: bool) -> String {
     if stable && id != u64::MAX {
         stable_element_path(file_name, id)
     } else {
-        element_path(file_name, layer, id)
+        paths.get(&(layer, id)).cloned().unwrap_or_else(|| uuid(&format!("element/{layer}/{id}")))
     }
 }
 
@@ -137,6 +187,7 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
     let stem = Path::new(file_name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let project = uuid(&format!("{file_name}/project"));
     let building = uuid(&format!("{file_name}/building"));
+    let paths = element_paths(model);
     let levels = document.levels();
     let mut data: Vec<Value> = Vec::new();
     // children of the building (elements without a storey) and of every storey
@@ -207,7 +258,7 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
             if rgba[3] < 0.999 {
                 attributes.insert("bsi::ifc::presentation::opacity".into(), json!(rgba[3]));
             }
-            let path = node_path(file_name, li, id, stable);
+            let path = node_path(&paths, file_name, li, id, stable);
             // a framed system is its prefab units: each an assembly of its own under it, with
             // the unit's part of the mesh; the system itself has none then
             let mut units = Map::new();
@@ -218,7 +269,7 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
                     continue;
                 }
                 let rgba = colour.unwrap_or(rgba);
-                let unit = if stable { uuid(&format!("{file_name}/element/{id}/assembly/{}", a.number)) } else { uuid(&format!("{file_name}/element/{li}/{id}/assembly/{}", a.number)) };
+                let unit = if stable { uuid(&format!("{file_name}/element/{id}/assembly/{}", a.number)) } else { uuid(&format!("{path}/assembly/{}", a.number)) };
                 data.push(json!({"path": unit, "attributes": {
                     "bsi::ifc::class": {"code": "IfcElementAssembly"},
                     "bsi::ifc::prop::Name": a.mark,
@@ -299,18 +350,19 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
 /// is drawn on. A layer without elements is one node, the rest of that layer; the rest of a
 /// layer of a combined model is not named, its layers not being told apart by model here.
 fn element_nodes(model: &Model, file_name: &str, stable: bool) -> Vec<(UnitKey, String)> {
+    let paths = element_paths(model);
     let one_file = model.origins.len() <= 1;
     let mut nodes = Vec::new();
     for (li, layer) in model.layers.iter().enumerate().filter(|(_, l)| !l.points) {
         if layer.elements.is_empty() {
             if one_file {
-                nodes.push((UnitKey::LayerRest { model: 0, layer: li as u32 }, element_path(file_name, li, u64::MAX)));
+                nodes.push((UnitKey::LayerRest { model: 0, layer: li as u32 }, node_path(&paths, file_name, li, u64::MAX, stable)));
             }
             continue;
         }
         let mut seen = std::collections::HashSet::new();
         for &(id, _, _) in layer.elements.iter().filter(|e| seen.insert(e.0)) {
-            nodes.push((UnitKey::Element(model.element_key(id)), node_path(file_name, li, id, stable)));
+            nodes.push((UnitKey::Element(model.element_key(id)), node_path(&paths, file_name, li, id, stable)));
         }
     }
     nodes
@@ -492,7 +544,7 @@ mod tests {
         write(&model, &document, "house.ifcx", &mut bytes).unwrap();
         let file: Value = serde_json::from_slice(&bytes).unwrap();
         let view = |path: &str| file["data"].as_array().unwrap().iter().find(|n| n["path"] == path).unwrap()["attributes"].clone();
-        assert_eq!(view(&plan)["o3v::view::plan"]["hidden"], json!([element_path("house.ifcx", 0, 10)]), "the node of the element in this file");
+        assert_eq!(view(&plan)["o3v::view::plan"]["hidden"], json!([element_paths(&model)[&(0, 10)]]), "the node of the element");
         assert!(view(&section)["o3v::view::section"].get("hidden").is_none());
         let back = reopen(bytes);
         let named = |name: &str| {
@@ -511,6 +563,94 @@ mod tests {
         assert_eq!(section_node["shown"], json!([]));
         let again = Document::from_model(&reopen(bytes));
         assert_eq!(again.view_hidden(&section).unwrap().len(), 2, "every element hidden");
+    }
+
+    /// The paths of the element nodes (those with a mesh) of an IFCX file, with their names.
+    fn element_nodes_of(bytes: &[u8]) -> std::collections::BTreeMap<String, String> {
+        let file: Value = serde_json::from_slice(bytes).unwrap();
+        file["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["attributes"].get("usd::usdgeom::mesh").is_some())
+            .map(|n| (n["attributes"]["bsi::ifc::prop::Name"].as_str().unwrap().to_string(), n["path"].as_str().unwrap().to_string()))
+            .collect()
+    }
+
+    fn saved(model: &Model, document: &Document, name: &str) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        write(model, document, name, &mut bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn a_new_element_has_a_path_that_does_not_depend_on_the_file_name() {
+        let model = house();
+        let document = Document::from_model(&model);
+        let a = element_nodes_of(&saved(&model, &document, "house.ifcx"));
+        let b = element_nodes_of(&saved(&model, &document, "copy of house.ifcx"));
+        assert_eq!(a.len(), 2);
+        assert_eq!(a, b, "saved as another name");
+        assert_ne!(a["Ground walls"], a["First walls"]);
+    }
+
+    #[test]
+    fn an_element_keeps_its_path_when_the_layers_come_in_another_order() {
+        let model = house();
+        let document = Document::from_model(&model);
+        let before = element_nodes_of(&saved(&model, &document, "house.ifcx"));
+        // the same elements, each on a layer of its own, the second one first
+        let walls = &model.layers[0];
+        let one = |name: &str, id: u64, range: std::ops::Range<usize>| Layer {
+            name: name.into(),
+            color: walls.color,
+            positions: walls.positions[range.start * 8 * 3..range.end * 8 * 3].to_vec(),
+            indices: walls.indices[range.start * 24..range.end * 24].iter().map(|i| i - range.start as u32 * 8).collect(),
+            elements: vec![(id, 0, 24)],
+            props: vec![model.props.get_key_value(&id).map(|(k, v)| (*k, v.clone())).unwrap()],
+            ..Layer::default()
+        };
+        let mut moved = Model::new(PathBuf::from("house.rvt"), "Revit", vec![one("Upper", 20, 1..2), one("Lower", 10, 0..1)]);
+        moved.project.levels = model.project.levels.clone();
+        let after = element_nodes_of(&saved(&moved, &Document::from_model(&moved), "house.ifcx"));
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn an_element_read_from_a_file_keeps_its_path_when_saved_as_another_file_and_views_still_find_it() {
+        let model = house();
+        let mut document = Document::from_model(&model);
+        let ground = document.levels()[0].path.clone();
+        let plan = document.add_plan(&ground).unwrap();
+        document.set_view_hidden(&plan, Arc::new(UnitKeySet::from_iter([UnitKey::Element(model.element_key(10))])));
+        let first = saved(&model, &document, "house.ifcx");
+        let nodes = element_nodes_of(&first);
+
+        // opened, edited nothing, saved as another name, opened again
+        let opened = reopen(first);
+        let document = Document::from_model(&opened);
+        let second = saved(&opened, &document, "elsewhere/new name.ifcx");
+        assert_eq!(element_nodes_of(&second), nodes, "the same nodes under another name");
+        let again = reopen(second);
+        let document = Document::from_model(&again);
+        let named = |name: &str| {
+            let id = *again.props.iter().find(|(_, p)| p.contains(&format!("\"Name\":\"{name}\""))).unwrap().0;
+            UnitKey::Element(again.element_key(id))
+        };
+        assert_eq!(document.view_hidden(&plan).unwrap().iter().collect::<Vec<_>>(), [&named("Ground walls")], "the hidden element still resolves");
+        // and a third time, from the file read the second time
+        assert_eq!(element_nodes_of(&saved(&again, &document, "third.ifcx")), nodes);
+    }
+
+    #[test]
+    fn two_elements_never_share_a_path() {
+        // a file's element takes the path a new element would be given
+        let mut model = house();
+        let taken = uuid("element/20");
+        model.props.insert(10, format!(r#"{{"Name":"Ground walls","Path":"x","Id":"{taken}"}}"#));
+        let paths = element_paths(&model);
+        assert_eq!(paths[&(0, 10)], taken);
+        assert_ne!(paths[&(0, 20)], taken);
     }
 
     #[test]
