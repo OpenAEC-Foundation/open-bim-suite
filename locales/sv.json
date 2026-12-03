@@ -2400,6 +2400,7 @@
     "Makes the element of the sketch; Enter and Tab do the same": "Skapar elementet av skissen; Enter och Tab gör detsamma",
     "Picks a line of the sketch; dragging moves a point": "Väljer en linje i skissen; att dra flyttar en punkt",
     "Takes a side of a wall, an edge of a floor, a beam or a grid line over as a line": "Tar över en väggsida, en golvkant, en balk eller en rasterlinje som linje",
-    "Takes away the stretch of a line that is clicked": "Tar bort den del av en linje som klickas"
+    "Takes away the stretch of a line that is clicked": "Tar bort den del av en linje som klickas",
+    "Series of grid lines": "Serie av rasterlinjer"
   }
 }

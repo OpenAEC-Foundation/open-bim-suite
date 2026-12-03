@@ -2400,6 +2400,7 @@
     "Makes the element of the sketch; Enter and Tab do the same": "Cria o elemento do esboço; Enter e Tab fazem o mesmo",
     "Picks a line of the sketch; dragging moves a point": "Escolhe uma linha do esboço; arrastar move um ponto",
     "Takes a side of a wall, an edge of a floor, a beam or a grid line over as a line": "Toma como linha o lado de uma parede, a borda de uma laje, uma viga ou uma linha de grelha",
-    "Takes away the stretch of a line that is clicked": "Remove o trecho de linha em que se clica"
+    "Takes away the stretch of a line that is clicked": "Remove o trecho de linha em que se clica",
+    "Series of grid lines": "Série de linhas de grelha"
   }
 }

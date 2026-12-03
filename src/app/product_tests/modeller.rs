@@ -1621,7 +1621,11 @@ pub mod grids {
         // a line up the plan is numbered: its series goes to the right
         app.add_grid_line(DVec2::new(0.0, 0.0), DVec2::new(0.0, 8.0)).unwrap();
         assert!(app.grid_series_overlay(crate::theme::ThemeKind::Light.palette(), openaec_ui::Language::English).is_some());
+        // the field for the series is in the right pane, not over the view: there only when asked for
+        let light = crate::theme::ThemeKind::Light.palette();
+        assert!(app.grid_series_options(light, openaec_ui::Language::English).is_none());
         let _ = app.update(Message::GridSeries(SeriesMessage::Toggle));
+        assert!(app.grid_series_options(light, openaec_ui::Language::English).is_some());
         let _ = app.update(Message::GridSeries(SeriesMessage::Typed("5000 2x3000".into())));
         let _ = app.update(Message::GridSeries(SeriesMessage::Create));
         let lines: Vec<(String, f64)> = app.modeller.model.grids().iter().map(|g| (g.name.clone(), g.start.x)).collect();
@@ -1661,7 +1665,10 @@ pub mod grids {
         assert_eq!(names(&app), ["1", "2"]);
         assert_eq!(app.modeller.model.grids()[1].start, DVec2::new(9.0, -1.0));
         // a turn takes it too: by the angle typed, about its own middle
+        let light = crate::theme::ThemeKind::Light.palette();
+        assert!(app.turn_options(light, openaec_ui::Language::English).is_none());
         let _ = app.update(Message::Transform(TransformKind::Rotate));
+        assert!(app.turn_options(light, openaec_ui::Language::English).is_some(), "the angle field is in the right pane");
         let _ = app.update(Message::TurnTyped("90".into()));
         let _ = app.update(Message::TurnApply);
         let turned = &app.modeller.model.grids()[1];
@@ -2252,8 +2259,34 @@ pub mod grips {
             assert_eq!(ends(&app, id.0), (DVec2::ZERO, DVec2::new(5.0, 0.0)), "one undo: {role:?}");
         }
     }
-    #[test]
 
+    #[test]
+    fn only_a_kind_that_may_carry_reinforcement_is_given_it() {
+        for role in [bim_core::LinearRole::Duct, bim_core::LinearRole::Pipe, bim_core::LinearRole::CableTray] {
+            let mut app = modelling();
+            let id = run(&mut app, role);
+            app.select_modelled(id);
+            let _ = app.update(Message::Reinforce(true));
+            assert!(app.modeller.model.get(id).unwrap().reinforcement.is_none(), "{role:?} takes no reinforcement");
+        }
+        // a reinforcing bar is no host for reinforcement either
+        let mut app = modelling();
+        let id = run(&mut app, bim_core::LinearRole::Member);
+        let mut bar = app.modeller.model.get(id).unwrap().clone();
+        bar.reinforcing_bar = true;
+        app.modeller.model.replace(bar).unwrap();
+        app.select_modelled(id);
+        let _ = app.update(Message::Reinforce(true));
+        assert!(app.modeller.model.get(id).unwrap().reinforcement.is_none());
+        // a member is
+        let mut app = modelling();
+        let id = run(&mut app, bim_core::LinearRole::Member);
+        app.select_modelled(id);
+        let _ = app.update(Message::Reinforce(true));
+        assert!(app.modeller.model.get(id).unwrap().reinforcement.is_some());
+    }
+
+    #[test]
     fn a_selected_wall_has_grips_and_dragging_an_end_moves_it_without_edit_mode() {
         let mut app = modelling();
         walls(&mut app, &[(0.0, 0.0), (5.0, 0.0)]);

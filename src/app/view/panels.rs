@@ -353,6 +353,13 @@ pub impl App {
         if let Some(rows) = self.sketch_options(p, l) {
             content = content.push(section(l.text("Schets", "Sketch"))).push(rows).push(rule::horizontal(1));
         }
+        // the angle of a turn under way, and the spacings of a series of grid lines
+        if let Some(rows) = self.turn_options(p, l) {
+            content = content.push(section(l.text("Draaien", "Rotate"))).push(rows).push(rule::horizontal(1));
+        }
+        if let Some(rows) = self.grid_series_options(p, l) {
+            content = content.push(section(l.text("Reeks stramienen", "Series of grid lines"))).push(rows).push(rule::horizontal(1));
+        }
         // a tool on: its type and sizes
         if let Some(rows) = self.placement_bar(p, l) {
             let name = self.modeller.tool.map_or("", |(t, _)| t.label(l));

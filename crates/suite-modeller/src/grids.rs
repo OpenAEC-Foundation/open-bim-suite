@@ -57,8 +57,6 @@ use openaec_ui::Language;
 /// The plus of a picked grid line: its size, and how far past the line's end it stands (pixels).
 const PLUS: f32 = 24.0;
 const PLUS_PAST: f32 = 56.0;
-/// How wide the series field's card is.
-const CARD: f32 = 240.0;
 
 /// A drag of grid lines is rounded to this (metres).
 const DRAG_ROUND: f64 = 0.01;
@@ -514,35 +512,34 @@ pub impl App {
         self.transform_picked(&t, &Map::Turn { about, angle: degrees.to_radians() });
     }
 
-    /// The angle field of Rotate, at the top of the view while a turn is under way.
-    fn turn_overlay(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
+    /// The angle field of Rotate, for the right pane, while a turn is under way.
+    fn turn_options(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
         use crate::app::Message;
         use iced::widget::{button, column, container, row, text, text_input};
-        use iced::Fill;
         let t = self.modeller.transform.as_ref().filter(|t| t.kind == crate::transform::TransformKind::Rotate)?;
         let typed = &self.modeller.turn_typed;
         let valid = typed.trim().trim_end_matches('°').replace(',', ".").parse::<f64>().is_ok_and(f64::is_finite);
         let field = text_input("90", typed).on_input(Message::TurnTyped).on_submit(Message::TurnApply).size(12).padding([3, 6]).width(90);
         let turn = button(text(l.text("Draaien", "Turn")).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(valid, s)).on_press_maybe(valid.then_some(Message::TurnApply));
         let about = if t.points.is_empty() { l.text("om het midden van de selectie", "about the middle of the selection") } else { l.text("om het geklikte draaipunt", "about the centre clicked") };
-        let card = container(
-            column![
-                text(l.text("Hoek in graden (tegen de klok in)", "Angle in degrees (anticlockwise)")).size(12).color(p.text_secondary),
-                row![field, turn].spacing(6),
-                text(about).size(11).color(p.text_muted),
-            ]
-            .spacing(6),
+        Some(
+            container(
+                column![
+                    text(l.text("Hoek in graden (tegen de klok in)", "Angle in degrees (anticlockwise)")).size(12).color(p.text_secondary),
+                    row![field, turn].spacing(6),
+                    text(about).size(11).color(p.text_muted),
+                ]
+                .spacing(6),
+            )
+            .padding([2, 8])
+            .into(),
         )
-        .padding(8)
-        .width(CARD)
-        .style(move |_| p.panel());
-        Some(container(card).padding(iced::Padding { top: 56.0, ..iced::Padding::ZERO }).center_x(Fill).into())
     }
 
-    /// The plus past the end of the picked grid line, and the series field it opens.
-    fn grid_series_overlay(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
+    /// The plus past the end of the picked grid line; the series field it opens is in the right pane.
+    fn grid_series_overlay(&self, p: crate::theme::Palette, _l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
         use crate::app::Message;
-        use iced::widget::{button, column, container, row, stack, text, text_input};
+        use iced::widget::{button, container, stack, text};
         use iced::{Center, Fill, Padding};
         let line = self.modelled_grid_lines().into_iter().nth(self.picked_modelled_grid()?)?;
         let (width, height) = (self.viewport_size.0.max(1.0), self.viewport_size.1.max(1.0));
@@ -563,32 +560,29 @@ pub impl App {
                 ..Default::default()
             })
             .on_press(Message::GridSeries(SeriesMessage::Toggle));
-        let mut layers = stack![container(plus).padding(at(PLUS, PLUS))].width(Fill).height(Fill);
-        if let Some(typed) = &self.modeller.grid_series {
-            let valid = spacings(typed).is_some();
-            let field = text_input("5000 3000 3x5400", typed)
-                .on_input(|t| Message::GridSeries(SeriesMessage::Typed(t)))
-                .on_submit(Message::GridSeries(SeriesMessage::Create))
-                .size(12)
-                .padding([3, 6]);
-            let create = button(text(l.text("Maken", "Create")).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(valid, s)).on_press_maybe(valid.then_some(Message::GridSeries(SeriesMessage::Create)));
-            let cancel = button(text(l.text("Annuleren", "Cancel")).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::GridSeries(SeriesMessage::Toggle));
-            let card = container(
-                column![
-                    text(l.text("Reeks stramienen: afstanden in mm", "Series of grid lines: spacings in mm")).size(12).color(p.text_secondary),
-                    field,
-                    row![create, cancel].spacing(6),
-                ]
-                .spacing(6),
-            )
-            .padding(8)
-            .width(CARD)
-            .style(move |_| p.panel());
-            let mut place = at(CARD, 96.0);
-            place.left = (x + PLUS).clamp(0.0, (width - CARD).max(0.0));
-            layers = layers.push(container(card).padding(place));
-        }
+        let layers = stack![container(plus).padding(at(PLUS, PLUS))].width(Fill).height(Fill);
         Some(layers.into())
+    }
+
+    /// The series field the plus opens, for the right pane: the spacings, and Create and Cancel.
+    fn grid_series_options(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
+        use crate::app::Message;
+        use iced::widget::{button, column, container, row, text, text_input};
+        self.picked_modelled_grid()?;
+        let typed = self.modeller.grid_series.as_ref()?;
+        let valid = spacings(typed).is_some();
+        let field = text_input("5000 3000 3x5400", typed)
+            .on_input(|t| Message::GridSeries(SeriesMessage::Typed(t)))
+            .on_submit(Message::GridSeries(SeriesMessage::Create))
+            .size(12)
+            .padding([3, 6]);
+        let create = button(text(l.text("Maken", "Create")).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(valid, s)).on_press_maybe(valid.then_some(Message::GridSeries(SeriesMessage::Create)));
+        let cancel = button(text(l.text("Annuleren", "Cancel")).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::GridSeries(SeriesMessage::Toggle));
+        Some(
+            container(column![text(l.text("Reeks stramienen: afstanden in mm", "Series of grid lines: spacings in mm")).size(12).color(p.text_secondary), field, row![create, cancel].spacing(6)].spacing(6))
+                .padding([2, 8])
+                .into(),
+        )
     }
 
     /// Switches the Grid tool on or off; a tool that places elements goes off.

@@ -2400,6 +2400,7 @@
     "Makes the element of the sketch; Enter and Tab do the same": "Eskizden öğeyi oluşturur; Enter ve Tab aynısını yapar",
     "Picks a line of the sketch; dragging moves a point": "Eskizin bir çizgisini seçer; sürüklemek bir noktayı taşır",
     "Takes a side of a wall, an edge of a floor, a beam or a grid line over as a line": "Bir duvar yüzünü, döşeme kenarını, kirişi veya ızgara çizgisini çizgi olarak alır",
-    "Takes away the stretch of a line that is clicked": "Bir çizginin tıklanan parçasını kaldırır"
+    "Takes away the stretch of a line that is clicked": "Bir çizginin tıklanan parçasını kaldırır",
+    "Series of grid lines": "Izgara çizgisi dizisi"
   }
 }

@@ -329,7 +329,6 @@ pub impl App {
             .push(editing)
             .push(temp_fields)
             .push(self.grid_series_overlay(p, l).filter(|_| overlay.is_none()))
-            .push(self.turn_overlay(p, l).filter(|_| overlay.is_none()))
             .push(boxed)
             .push(picking)
             .push(cube)
