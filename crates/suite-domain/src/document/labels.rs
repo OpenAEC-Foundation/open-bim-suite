@@ -133,6 +133,56 @@ pub struct Label {
     pub leader: Option<bool>,
     /// What it said when its element was last seen: what a label whose element is gone keeps saying.
     pub last: String,
+    /// The key of the rule of a drawing set that placed it; none: it was placed by hand.
+    pub rule: Option<String>,
+    /// How far the rules moved it off its element's place so that it reads well (model metres),
+    /// apart from `offset`, which is the user's own.
+    pub nudge: [f64; 2],
+}
+
+/// How a view follows a drawing set: which set, and when its rules are applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AnnotateMode {
+    /// Again after every change of the model.
+    Auto,
+    /// Only when the user asks.
+    #[default]
+    Manual,
+    /// At the next change, then by hand from then on.
+    Once,
+}
+
+impl AnnotateMode {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Manual => "manual",
+            Self::Once => "once",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        [Self::Auto, Self::Manual, Self::Once].into_iter().find(|m| m.key() == key)
+    }
+}
+
+/// The drawing set a view follows, and what the user took off by hand: a label the rules placed
+/// and the user deleted is not placed again.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ViewAnnotation {
+    /// The key of the drawing set of the library; none: the view follows none.
+    pub set: Option<String>,
+    pub mode: AnnotateMode,
+    /// The labels the user deleted: the element and the name of the label type.
+    pub dismissed: Vec<(u64, String)>,
+}
+
+impl Label {
+    /// Whether the user changed it by hand (moved, turned, or gave it a leader): what the rules
+    /// then leave as it is.
+    pub fn touched(&self) -> bool {
+        self.rule.is_none() || self.offset != [0.0, 0.0] || self.angle.is_some() || self.leader.is_some()
+    }
 }
 
 impl Label {
@@ -147,6 +197,12 @@ impl Label {
         if let Some(l) = self.leader {
             v["leader"] = l.into();
         }
+        if let Some(rule) = &self.rule {
+            v["rule"] = rule.clone().into();
+        }
+        if self.nudge != [0.0, 0.0] {
+            v["nudge"] = json!(self.nudge);
+        }
         v
     }
 
@@ -159,6 +215,8 @@ impl Label {
             angle: v.get("angle").and_then(Value::as_f64).filter(|a| a.is_finite()),
             leader: v.get("leader").and_then(Value::as_bool),
             last: v.get("last").and_then(Value::as_str).unwrap_or_default().to_string(),
+            rule: v.get("rule").and_then(Value::as_str).map(str::to_string),
+            nudge: pair(v.get("nudge")).unwrap_or([0.0, 0.0]),
         })
     }
 }
@@ -199,7 +257,52 @@ impl Document {
         if plan.labels.iter().any(|l| l.element == element && l.ty == ty) {
             return false;
         }
-        plan.labels.push(Label { element, ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, last: String::new() });
+        plan.labels.push(Label { element, ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, last: String::new(), rule: None, nudge: [0.0, 0.0] });
+        true
+    }
+
+    /// Labels `element` on floor plan `view` as rule `rule` of a drawing set says; false when
+    /// there is no such plan or type, the element has such a label there already, or the user
+    /// took that label off before.
+    pub fn add_rule_label(&mut self, view: &str, element: u64, ty: &str, rule: &str) -> bool {
+        if self.view_annotation(view).dismissed.iter().any(|(e, t)| *e == element && t == ty) || !self.add_label(view, element, ty) {
+            return false;
+        }
+        if let Some(label) = self.plans.iter_mut().find(|p| p.path == view).and_then(|p| p.labels.last_mut()) {
+            label.rule = Some(rule.to_string());
+        }
+        true
+    }
+
+    /// The drawing set a floor plan follows and what was taken off it; the default for a plan
+    /// that follows none.
+    pub fn view_annotation(&self, view: &str) -> ViewAnnotation {
+        let Some(p) = self.plan(view) else { return ViewAnnotation::default() };
+        let a = &p.presentation["annotation"];
+        ViewAnnotation {
+            set: a["set"].as_str().map(str::to_string),
+            mode: a["mode"].as_str().and_then(AnnotateMode::from_key).unwrap_or_default(),
+            dismissed: a["dismissed"].as_array().into_iter().flatten().filter_map(|d| Some((d.get(0)?.as_u64()?, d.get(1)?.as_str()?.to_string()))).collect(),
+        }
+    }
+
+    /// Sets the drawing set a floor plan follows; false when there is no such plan.
+    pub fn set_view_annotation(&mut self, view: &str, annotation: &ViewAnnotation) -> bool {
+        let Some(p) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
+        if annotation == &ViewAnnotation::default() {
+            if let Some(obj) = p.presentation.as_object_mut() {
+                obj.remove("annotation");
+            }
+            return true;
+        }
+        let mut a = json!({"mode": annotation.mode.key()});
+        if let Some(set) = &annotation.set {
+            a["set"] = set.clone().into();
+        }
+        if !annotation.dismissed.is_empty() {
+            a["dismissed"] = annotation.dismissed.iter().map(|(e, t)| json!([e, t])).collect();
+        }
+        p.presentation["annotation"] = a;
         true
     }
 
@@ -209,7 +312,13 @@ impl Document {
         if index >= plan.labels.len() {
             return false;
         }
-        plan.labels.remove(index);
+        let gone = plan.labels.remove(index);
+        // a label the rules placed stays off: the next application does not bring it back
+        if gone.rule.is_some() {
+            let mut annotation = self.view_annotation(view);
+            annotation.dismissed.push((gone.element, gone.ty));
+            self.set_view_annotation(view, &annotation);
+        }
         true
     }
 
@@ -246,6 +355,48 @@ mod tests {
         });
         assert_eq!(said, "<HEA 200 / S235>");
         assert_eq!(ty.text(|_| None), "", "nothing to say, nothing said");
+    }
+
+    #[test]
+    fn a_label_a_rule_placed_is_marked_and_taken_off_it_stays_off() {
+        let mut doc = Document::default();
+        doc.add_level("Level 1", 0.0).expect("a level");
+        let level = doc.levels()[0].path.clone();
+        let plan = doc.add_plan(&level).expect("a plan");
+        assert!(doc.add_rule_label(&plan, 7, "Profile", "beams"));
+        assert_eq!(doc.view_labels(&plan)[0].rule.as_deref(), Some("beams"));
+        assert!(!doc.view_labels(&plan)[0].touched(), "a rule's label as placed is nobody's work yet");
+        doc.view_labels_mut(&plan).unwrap()[0].offset = [0.5, 0.0];
+        assert!(doc.view_labels(&plan)[0].touched(), "moved by hand");
+        // deleted by hand: the rule does not bring it back
+        assert!(doc.remove_label(&plan, 0));
+        assert!(!doc.add_rule_label(&plan, 7, "Profile", "beams"));
+        assert_eq!(doc.view_annotation(&plan).dismissed, [(7, "Profile".to_string())]);
+        // a label made by hand is the user's
+        assert!(doc.add_label(&plan, 7, "Profile"));
+        assert!(doc.view_labels(&plan)[0].touched());
+    }
+
+    #[test]
+    fn the_drawing_set_a_view_follows_and_what_was_taken_off_come_back_from_the_file() {
+        let mut doc = Document::default();
+        doc.add_level("Level 1", 0.0).expect("a level");
+        let level = doc.levels()[0].path.clone();
+        let plan = doc.add_plan(&level).expect("a plan");
+        assert_eq!(doc.view_annotation(&plan), ViewAnnotation::default());
+        let follows = ViewAnnotation { set: Some("structural-plan-100".into()), mode: AnnotateMode::Once, dismissed: vec![(3, "Mark".into())] };
+        assert!(doc.set_view_annotation(&plan, &follows));
+        assert!(doc.add_rule_label(&plan, 8, "Profile", "beams"));
+        doc.view_labels_mut(&plan).unwrap()[0].nudge = [0.0, 0.25];
+        let nodes: Vec<(String, Value)> = doc.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+        let mut back = Document::default();
+        back.add_level("Level 1", 0.0).expect("a level");
+        back.adopt_ifcx(&nodes);
+        assert_eq!(back.view_annotation(&plan), follows);
+        assert_eq!(back.view_labels(&plan), doc.view_labels(&plan));
+        // following none leaves nothing in the file
+        assert!(doc.set_view_annotation(&plan, &ViewAnnotation::default()));
+        assert_eq!(doc.view_annotation(&plan), ViewAnnotation::default());
     }
 
     #[test]

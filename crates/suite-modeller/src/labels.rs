@@ -268,7 +268,7 @@ mod tests {
     }
 
     fn label() -> Label {
-        Label { element: 1, ty: "T".into(), offset: [0.0, 0.0], angle: None, leader: None, last: "B1".into() }
+        Label { element: 1, ty: "T".into(), offset: [0.0, 0.0], angle: None, leader: None, last: "B1".into(), rule: None, nudge: [0.0, 0.0] }
     }
 
     #[test]
