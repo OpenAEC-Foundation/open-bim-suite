@@ -1052,7 +1052,7 @@ fn leaving_the_modeller_ends_its_tool_in_every_project() {
     let _ = studio.update(Msg::App(Message::ModelTool(Some((ModelTool::Wall, "Wall")))));
     // a second project with a tool on, then back to the first
     let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
-    let _ = studio.update(Msg::App(Message::ModelTool(Some((ModelTool::Beam, "Beam")))));
+    let _ = studio.update(Msg::App(Message::ModelTool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")))));
     assert_eq!(studio.tabs.len(), 2);
     let _ = studio.update(Msg::SelectProject(0));
     assert!(studio.app.modeller.tool.is_some());

@@ -20,7 +20,7 @@
 //! A value is used as soon as it is valid; until then the field keeps what was typed. The preview
 //! follows the strip, so what shows is what a click places.
 
-use crate::ModelTool;
+use crate::{reference, LinearPreset, ModelTool, Reference};
 use crate::app::{App, Message};
 use crate::document::parse_elevation;
 use crate::theme::Palette;
@@ -65,23 +65,23 @@ pub impl App {
                 }
             }
             Shape::Linear(d) => {
-                // a run of a building service: its tool by its role and the shape of its profile
-                let kind = e.linear_kind();
-                if kind.is_some_and(bim_core::LinearKind::is_service) {
+                // one tool for every kind: the kind of the element and, for a run of a service, the
+                // shape of its profile
+                let kind = e.linear_kind().filter(|k| k.is_member() || k.is_service()).unwrap_or(bim_core::LinearKind::Beam);
+                let tool = ModelTool::Linear(kind);
+                if kind.is_service() {
                     use bim_library::ProfileShape as P;
-                    let (tool, width, depth) = match (kind, &d.profile) {
-                        (Some(bim_core::LinearKind::Pipe), bim_core::ProfileDef::Catalogue { shape: P::Chs { d, .. }, .. }) => (ModelTool::Pipe, *d, *d),
-                        (_, bim_core::ProfileDef::Catalogue { shape: P::Chs { d, .. }, .. }) => (ModelTool::RoundDuct, *d, *d),
-                        (Some(bim_core::LinearKind::CableTray), p) => {
+                    let (width, depth, round) = match &d.profile {
+                        bim_core::ProfileDef::Catalogue { shape: P::Chs { d, .. }, .. } => (*d, *d, true),
+                        p if kind == bim_core::LinearKind::CableTray => {
                             let (w, h) = p.profile().map_or((0.3, 0.06), |q| (2.0 * q.support(glam::DVec2::X), 2.0 * q.support(glam::DVec2::Y)));
-                            (ModelTool::CableTray, w, h)
+                            (w, h, false)
                         }
-                        (_, bim_core::ProfileDef::Catalogue { shape: P::Rhs { h, b, .. }, .. }) => (ModelTool::Duct, *b, *h),
-                        _ => (ModelTool::Duct, of(ModelTool::Duct).width, of(ModelTool::Duct).depth),
+                        bim_core::ProfileDef::Catalogue { shape: P::Rhs { h, b, .. }, .. } => (*b, *h, false),
+                        _ => (of(tool).width, of(tool).depth, false),
                     };
-                    (tool, Settings { width, depth, service: e.service.filter(|v| Some(v.role()) == tool.service()), ..of(tool) })
+                    (tool, Settings { width, depth, round: round && kind.has_section_choice(), service: e.service.filter(|v| Some(v.role()) == tool.service()), ..of(tool) })
                 } else {
-                let tool = if e.linear_kind() == Some(bim_core::LinearKind::Column) { ModelTool::Column } else { ModelTool::Beam };
                 let mut s = of(tool);
                 match &d.profile {
                     bim_core::ProfileDef::Rectangle { width, height } => (s.kind, s.width, s.depth) = (None, *width, *height),
@@ -132,6 +132,16 @@ pub struct Choice {
 impl std::fmt::Display for Choice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.name)
+    }
+}
+
+/// A kind of the linear tool in the strip, named in the interface language.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Soort(LinearPreset, &'static str);
+
+impl std::fmt::Display for Soort {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.1)
     }
 }
 
@@ -197,7 +207,7 @@ impl std::fmt::Display for Located {
 
 
 /// The fields `tool` shows, with their labels.
-pub fn fields(tool: ModelTool, l: Language) -> Vec<(PlaceField, &'static str)> {
+pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'static str)> {
     use PlaceField as F;
     let thickness = (F::Width, l.text("Dikte", "Thickness"));
     let (width, depth, height) = ((F::Width, l.text("Breedte", "Width")), (F::Depth, l.text("Diepte", "Depth")), (F::Height, l.text("Hoogte", "Height")));
@@ -206,18 +216,19 @@ pub fn fields(tool: ModelTool, l: Language) -> Vec<(PlaceField, &'static str)> {
         ModelTool::Wall => vec![thickness, height, base],
         ModelTool::Slab => vec![thickness, (F::Offset, l.text("Bovenkant", "Top height"))],
         ModelTool::Stair => vec![width, height, (F::Sill, l.text("Aantal optreden", "Risers")), (F::Depth, l.text("Aantrede", "Going")), base],
-        ModelTool::Column => vec![width, depth, height, base],
-        ModelTool::Beam => vec![width, (F::Depth, l.text("Profielhoogte", "Profile height")), (F::Height, l.text("Bovenkant", "Top height"))],
+        ModelTool::Linear(kind) => match reference(kind) {
+            Reference::Stands => vec![width, depth, height, base],
+            Reference::Top => vec![width, (F::Depth, l.text("Profielhoogte", "Profile height")), (F::Height, l.text("Bovenkant", "Top height"))],
+            Reference::Centre => {
+                // a round section has a diameter only; a kind that falls (a pipe) a fall as well
+                let mut rows = if kind.is_round(round) { vec![(F::Width, l.text("Diameter", "Diameter"))] } else { vec![width, (F::Depth, l.text("Hoogte", "Height"))] };
+                rows.extend([(F::Height, l.text("Hart boven niveau", "Centre above level")), (F::Offset, l.text("Stijging", "Rise"))]);
+                rows.extend(kind.takes_fall().then(|| (F::Sill, l.text("Afschot (1:n)", "Fall (1:n)"))));
+                rows
+            }
+        },
         ModelTool::System => vec![height, base],
         ModelTool::Point | ModelTool::Appliance => vec![width, depth, height, base],
-        ModelTool::Duct | ModelTool::CableTray => vec![width, (F::Depth, l.text("Hoogte", "Height")), (F::Height, l.text("Hart boven niveau", "Centre above level")), (F::Offset, l.text("Stijging", "Rise"))],
-        ModelTool::RoundDuct => vec![(F::Width, l.text("Diameter", "Diameter")), (F::Height, l.text("Hart boven niveau", "Centre above level")), (F::Offset, l.text("Stijging", "Rise"))],
-        // a pipe falls as it runs when a fall is typed: 50 for 1:50
-        ModelTool::Pipe => {
-            let mut rows = vec![(F::Width, l.text("Diameter", "Diameter")), (F::Height, l.text("Hart boven niveau", "Centre above level")), (F::Offset, l.text("Stijging", "Rise"))];
-            rows.extend(tool.linear_kind().filter(|k| k.takes_fall()).map(|_| (F::Sill, l.text("Afschot (1:n)", "Fall (1:n)"))));
-            rows
-        }
         ModelTool::Door => vec![width, height],
         ModelTool::Window => vec![width, height, (F::Sill, l.text("Borstwering", "Sill"))],
     }
@@ -275,7 +286,7 @@ pub fn with_typed(tool: ModelTool, s: &Settings, field: PlaceField, typed: &str)
         return Some(s);
     }
     if field == PlaceField::Height && typed.is_empty() {
-        let storey = matches!(tool, ModelTool::Wall | ModelTool::Column | ModelTool::Beam | ModelTool::System | ModelTool::Stair);
+        let storey = matches!(tool, ModelTool::Wall | ModelTool::System | ModelTool::Stair) || tool.linear_kind().is_some_and(|k| reference(k) != Reference::Centre);
         s.height = None;
         return storey.then_some(s);
     }
@@ -287,7 +298,7 @@ pub fn with_typed(tool: ModelTool, s: &Settings, field: PlaceField, typed: &str)
         PlaceField::Depth if v > 0.0 => s.depth = v,
         // a stair with no going runs from click to click
         PlaceField::Depth if v == 0.0 && tool == ModelTool::Stair => s.depth = 0.0,
-        PlaceField::Height if v > 0.0 || tool == ModelTool::Beam || tool.service().is_some() => s.height = Some(v),
+        PlaceField::Height if v > 0.0 || tool.linear_kind().is_some_and(|k| reference(k) != Reference::Stands) => s.height = Some(v),
         PlaceField::Offset => s.offset = v,
         PlaceField::Sill if v >= 0.0 => s.sill = v,
         _ => return None,
@@ -301,6 +312,34 @@ pub impl App {
     fn tool_settings(&self) -> Option<(ModelTool, Settings)> {
         let (tool, _) = self.modeller.tool?;
         Some((tool, self.modeller.placement.of(tool)))
+    }
+
+    /// Starts the linear tool as `kind` (a duct with the section `round`), or, with the linear tool
+    /// on, switches it to them without leaving it. `toggle`: the same kind pressed again stops
+    /// the tool, as every command of the ribbon does; the right pane does not.
+    fn linear_tool(&mut self, kind: bim_core::LinearKind, round: bool, toggle: bool) {
+        let tool = ModelTool::Linear(kind);
+        let label = LinearPreset::of_section(kind, round).label(crate::app::generated_language());
+        // the section of a duct is a parameter of its settings, not another tool
+        let settings = self.modeller.placement.of(tool);
+        let section = kind.has_section_choice() && settings.round != round;
+        let on = self.modeller.tool.map(|t| t.0);
+        if on == Some(tool) && !toggle && !section {
+            return;
+        }
+        if section {
+            self.modeller.placement.set(tool, settings.with_section(round));
+        }
+        if matches!(on, Some(ModelTool::Linear(_))) && (on != Some(tool) || section) {
+            // what was clicked belongs to the kind before
+            self.modeller.tool = Some((tool, label));
+            self.modeller.points.clear();
+            self.modeller.last_heading = None;
+            self.modeller.placement.typing = None;
+            self.modeller.refusal = None;
+        } else {
+            self.set_model_tool(Some((tool, label)));
+        }
     }
 
     /// Something the strip sends.
@@ -335,6 +374,7 @@ pub impl App {
             }
             PlaceMessage::Location(location) => s.location = location,
             PlaceMessage::Grade(grade) => s.grade = grade,
+            PlaceMessage::Linear(kind, round) => return self.linear_tool(kind, round, false),
             PlaceMessage::Service(service) => s.service = service,
             PlaceMessage::Appliance(role) => s = s.of_appliance(role),
             PlaceMessage::Railing(on) => s.railing = on,
@@ -375,7 +415,7 @@ pub impl App {
             PlaceMessage::Field(field, typed) => {
                 if let Some(typed_in) = with_typed(tool, &s, field, &typed) {
                     s = typed_in;
-                    if matches!(field, PlaceField::Width | PlaceField::Depth) && s.kind.as_deref().and_then(|id| self.library.service_type(id)).is_some_and(|series| !series.sizes.iter().any(|v| (v.width-s.width).abs() < 1e-6 && (tool == ModelTool::Pipe || tool == ModelTool::RoundDuct || (v.height-s.depth).abs() < 1e-6))) {
+                    if matches!(field, PlaceField::Width | PlaceField::Depth) && s.kind.as_deref().and_then(|id| self.library.service_type(id)).is_some_and(|series| !series.sizes.iter().any(|v| (v.width-s.width).abs() < 1e-6 && (tool.linear_kind().is_some_and(|k| k.is_round(s.round)) || (v.height-s.depth).abs() < 1e-6))) {
                         s.kind = None;
                     }
                 }
@@ -407,7 +447,7 @@ pub impl App {
         if s.location == LocationLine::Centre || d.length() <= 0.0 {
             return (a, b);
         }
-        let Shape::Linear(beam) = crate::tool_shape(ModelTool::Beam, a, b, 0.0, 0.0, s, &self.library) else { return (a, b) };
+        let Shape::Linear(beam) = crate::tool_shape(ModelTool::Linear(bim_core::LinearKind::Beam), a, b, 0.0, 0.0, s, &self.library) else { return (a, b) };
         let width = beam.profile.profile().map_or(s.width, |p| {
             let (lo, hi) = p.outer().iter().fold((f64::MAX, f64::MIN), |(lo, hi), q| (lo.min(q.x), hi.max(q.x)));
             hi - lo
@@ -460,6 +500,11 @@ pub impl App {
     fn tool_options(&self, l: Language) -> Vec<(&'static str, Vec<(String, String)>, String)> {
         let Some((tool, s)) = self.tool_settings() else { return Vec::new() };
         let mut lists = Vec::new();
+        if tool.linear_kind().is_some() {
+            let kinds = ModelTool::LINEAR.iter().map(|p| (p.en.to_string(), p.label(l).to_string())).collect();
+            let picked = LinearPreset::of_section(tool.linear_kind().unwrap_or(bim_core::LinearKind::Beam), s.round).en.to_string();
+            lists.push(("kind", kinds, picked));
+        }
         if tool == ModelTool::Appliance {
             let kinds = bim_core::PointRole::APPLIANCES.into_iter().map(|r| (appliance_label(r, Language::English).to_string(), appliance_label(r, l).to_string())).collect();
             lists.push(("kind", kinds, appliance_label(s.appliance, Language::English).to_string()));
@@ -490,6 +535,7 @@ pub impl App {
         }
         let message = match list {
             "material" => Some(PlaceMessage::Material(self.library.materials.iter().find(|m| is(m.name(bim_library::Lang::En), m.name(crate::app::kinds::library::explorer_tab::lang(l)))).map(|m| m.key.clone()))),
+            "kind" if self.modeller.tool.is_some_and(|t| t.0.linear_kind().is_some()) => ModelTool::LINEAR.iter().find(|p| is(p.en, p.label(l))).map(|p| PlaceMessage::Linear(p.kind, p.round)),
             "kind" => bim_core::PointRole::APPLIANCES.into_iter().find(|r| is(appliance_label(*r, Language::English), appliance_label(*r, l))).map(PlaceMessage::Appliance),
             _ => Some(PlaceMessage::Service(bim_core::Service::ALL.into_iter().find(|v| is(v.name(), service_label(*v, l))))),
         };
@@ -513,6 +559,13 @@ pub impl App {
             Row::new().spacing(8).align_y(Center).push(container(name).width(iced::Length::FillPortion(2))).push(container(value).width(iced::Length::FillPortion(3))).into()
         }
         let mut bar = iced::widget::Column::new().spacing(5);
+        // the linear tool: which kind it places, switched without leaving the tool
+        if let Some(kind) = tool.linear_kind() {
+            let options: Vec<Soort> = ModelTool::LINEAR.iter().map(|p| Soort(*p, p.label(l))).collect();
+            let picked = options.iter().find(|o| o.0.kind == kind && (!kind.has_section_choice() || o.0.round == s.round)).copied();
+            let pick = pick_list(options, picked, |o: Soort| Message::Place(PlaceMessage::Linear(o.0.kind, o.0.round))).text_size(12).padding([2, 6]).width(150);
+            bar = bar.push(pair(label(l.text("Soort", "Kind")), pick));
+        }
         if let Some(choices) = self.kinds(tool, l) {
             let picked = choices.iter().find(|c| c.id == s.kind).cloned();
             let pick = pick_list(choices, picked, |c: Choice| Message::Place(PlaceMessage::Kind(c.id))).text_size(12).padding([2, 6]);
@@ -533,15 +586,16 @@ pub impl App {
             bar = bar.push(pair(label(l.text("Materiaal", "Material")), pick));
         }
         let typing = self.modeller.placement.typing.clone();
-        let mut listed = fields(tool, l);
+        let mut listed = fields(tool, s.round, l);
         // a roof: the angle its eaves rise at (0: flat)
         if tool == ModelTool::Slab && s.role == bim_core::SlabRole::Roof {
             listed.push((PlaceField::Sill, l.text("Helling (°)", "Slope (°)")));
         }
         for (field, name) in listed {
             // a typed element's thickness is its type's
-            let fixed = field == PlaceField::Width && s.kind.is_some() && matches!(tool, ModelTool::Wall | ModelTool::Slab | ModelTool::Column | ModelTool::Beam) && one_layer.is_none();
-            let fixed = fixed || (field == PlaceField::Depth && s.kind.is_some() && matches!(tool, ModelTool::Column | ModelTool::Beam));
+            let members = tool.linear_kind().is_some_and(bim_core::LinearKind::is_member);
+            let fixed = field == PlaceField::Width && s.kind.is_some() && (matches!(tool, ModelTool::Wall | ModelTool::Slab) || members) && one_layer.is_none();
+            let fixed = fixed || (field == PlaceField::Depth && s.kind.is_some() && members);
             // a stair's steps not typed are counted from its height: the field is empty and says so
             let counted = tool == ModelTool::Stair && field == PlaceField::Sill && s.sill < 2.0;
             let value = match &typing {
@@ -589,7 +643,7 @@ pub impl App {
             let pick = pick_list(options, picked, |o: Served| Message::Place(PlaceMessage::Service(o.0))).text_size(12).padding([2, 6]).width(170);
             bar = bar.push(pair(label(l.text("Systeem", "System")), pick));
         }
-        if matches!(tool, ModelTool::Wall | ModelTool::Beam) {
+        if tool == ModelTool::Wall || tool.linear_kind().is_some_and(|k| reference(k) == Reference::Top) {
             let options: Vec<Located> = LocationLine::ALL.iter().map(|&k| Located(k, k.label(tool, l))).collect();
             let picked = options.iter().find(|o| o.0 == s.location).copied();
             let name = if tool == ModelTool::Wall { l.text("Locatielijn", "Location line") } else { l.text("Uitlijning", "Alignment") };
@@ -649,9 +703,9 @@ pub impl App {
                 };
                 choices.extend(self.library.names(role, lang).into_iter().map(|(id, name)| Choice { id: Some(id.to_string()), name }));
             }
-            ModelTool::Column | ModelTool::Beam => {
-                // the library's own columns or beams (a catalogue's among them), then the steel table
-                let role = if tool == ModelTool::Column { bim_library::LinearRole::Column } else { bim_library::LinearRole::Beam };
+            ModelTool::Linear(kind) if kind.is_member() => {
+                // the library's own types of the kind (a catalogue's among them), then the steel table
+                let role = kind.library_role()?;
                 let steel = |id: &str| self.library.linear_type(id).is_some_and(|t| t.designation.is_some());
                 choices.extend(self.library.linear_names(role, lang).into_iter().filter(|(id, _)| !steel(id)).map(|(id, name)| Choice { id: Some(id.to_string()), name }));
                 choices.extend(bim_library::profile::steel_profiles().iter().map(|p| Choice { id: Some(p.designation.clone()), name: p.designation.clone() }));
@@ -664,14 +718,14 @@ pub impl App {
                     }
                 }
             }
-            ModelTool::Duct | ModelTool::RoundDuct | ModelTool::Pipe | ModelTool::CableTray => {
+            ModelTool::Linear(kind) => {
                 use bim_library::service::{Carrier, Section};
-                let (carrier, section) = match tool {
-                    ModelTool::Duct => (Carrier::Duct, Section::Rectangular),
-                    ModelTool::RoundDuct => (Carrier::Duct, Section::Round),
-                    ModelTool::Pipe => (Carrier::Pipe, Section::Round),
-                    _ => (Carrier::CableTray, Section::Rectangular),
+                let carrier = match kind {
+                    bim_core::LinearKind::Pipe => Carrier::Pipe,
+                    bim_core::LinearKind::CableTray => Carrier::CableTray,
+                    _ => Carrier::Duct,
                 };
+                let section = if kind.is_round(self.modeller.placement.of(tool).round) { Section::Round } else { Section::Rectangular };
                 choices.extend(self.library.service_types_of(carrier).filter(|series| series.section == section)
                     .map(|series| Choice { id: Some(series.id.clone()), name: series.name(lang).to_string() }));
             }

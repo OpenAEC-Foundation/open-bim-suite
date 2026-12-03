@@ -173,6 +173,7 @@ pub impl App {
             }
             Message::Reinforcement(action) => self.rebar_action(action),
             Message::ModelTool(tool) => self.start_model_tool(tool),
+            Message::LinearTool(kind, round) => self.linear_tool(kind, round, true),
             Message::GridTool => self.toggle_grid_tool(),
             Message::RebarTool(tool) => self.toggle_rebar_tool(tool),
             Message::ExtraRemove(k) => self.remove_extra(k),

@@ -220,8 +220,6 @@ impl Modeller {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModelTool {
     Point,
-    Column,
-    Beam,
     Wall,
     Slab,
     System,
@@ -229,11 +227,11 @@ pub enum ModelTool {
     Door,
     /// A window in the wall clicked: an opening above a sill.
     Window,
-    /// Runs of building services: a rectangular and a round air duct, a pipe and a cable tray.
-    Duct,
-    RoundDuct,
-    Pipe,
-    CableTray,
+    /// The one linear tool: a column, a beam, a duct, a pipe or a cable tray, by its kind. What
+    /// differs between them is data (`reference`, `Settings::default_for`, the capabilities of the
+    /// kind); the ribbon starts it with the kind of each of its commands (`LINEAR`) and the
+    /// right pane switches the kind.
+    Linear(bim_core::LinearKind),
     /// A terminal or an appliance of a building service: a radiator, a boiler, a wash basin.
     Appliance,
     /// A stair: two clicks draw a straight one along the line between them; its sketch draws one
@@ -241,26 +239,82 @@ pub enum ModelTool {
     Stair,
 }
 
+/// How the height of a linear element placed with clicks is read, and with it how its clicks
+/// become its axis: the one piece of data in which the kinds differ when they are placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reference {
+    /// One click: it stands on its level (and base) up to its height, or to the next level.
+    Stands,
+    /// Two clicks: its top lies at the height typed (or at the top of the storey).
+    Top,
+    /// Two clicks: its centre lies at the height typed above the level, its end a rise higher.
+    Centre,
+}
+
+/// The reference of `kind` when it is placed.
+pub fn reference(kind: bim_core::LinearKind) -> Reference {
+    if kind.is_service() {
+        Reference::Centre
+    } else if kind == bim_core::LinearKind::Column {
+        Reference::Stands
+    } else {
+        Reference::Top
+    }
+}
+
+/// A command of the ribbon that starts the linear tool with a kind, and with the section of a
+/// duct, preset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinearPreset {
+    pub id: &'static str,
+    pub kind: bim_core::LinearKind,
+    /// A duct with a round section.
+    pub round: bool,
+    pub nl: &'static str,
+    pub en: &'static str,
+    pub icon: &'static str,
+}
+
+impl LinearPreset {
+    /// The preset of `kind` with its usual section (a beam for a kind with no command).
+    pub fn of(kind: bim_core::LinearKind) -> &'static LinearPreset {
+        ModelTool::LINEAR.iter().find(|p| p.kind == kind && !p.round).unwrap_or(&ModelTool::LINEAR[1])
+    }
+
+    /// The preset of `kind` with the section `round` (or `kind`'s only one).
+    pub fn of_section(kind: bim_core::LinearKind, round: bool) -> &'static LinearPreset {
+        ModelTool::LINEAR.iter().find(|p| p.kind == kind && p.round == round && kind.has_section_choice()).unwrap_or_else(|| Self::of(kind))
+    }
+
+    /// Its name on the ribbon, which is also the name of what it places.
+    pub fn label(&self, l: Language) -> &'static str {
+        l.text(self.nl, self.en)
+    }
+}
+
 impl ModelTool {
     /// The tools that place an element of their own.
-    pub const ALL: [ModelTool; 7] = [ModelTool::Wall, ModelTool::Slab, ModelTool::Column, ModelTool::Beam, ModelTool::System, ModelTool::Point, ModelTool::Stair];
+    pub const ALL: [ModelTool; 5] = [ModelTool::Wall, ModelTool::Slab, ModelTool::System, ModelTool::Point, ModelTool::Stair];
+    /// The commands that start the linear tool, each with the kind (and the section of a duct) it
+    /// is preset to.
+    pub const LINEAR: [LinearPreset; 6] = [
+        LinearPreset { id: "model.column", kind: bim_core::LinearKind::Column, round: false, nl: "Kolom", en: "Column", icon: "pile.columns" },
+        LinearPreset { id: "model.beam", kind: bim_core::LinearKind::Beam, round: false, nl: "Balk", en: "Beam", icon: "draw.line" },
+        LinearPreset { id: "mep.duct", kind: bim_core::LinearKind::Duct, round: false, nl: "Kanaal", en: "Duct", icon: "draw.l-shape" },
+        LinearPreset { id: "mep.round-duct", kind: bim_core::LinearKind::Duct, round: true, nl: "Rond kanaal", en: "Round duct", icon: "draw.line" },
+        LinearPreset { id: "mep.pipe", kind: bim_core::LinearKind::Pipe, round: false, nl: "Leiding", en: "Pipe", icon: "draw.line" },
+        LinearPreset { id: "mep.cable-tray", kind: bim_core::LinearKind::CableTray, round: false, nl: "Kabelgoot", en: "Cable tray", icon: "draw.l-shape" },
+    ];
     /// The tools that make an opening in a wall.
     pub const OPENINGS: [ModelTool; 2] = [ModelTool::Door, ModelTool::Window];
-    /// The tools that draw a run of a building service.
-    pub const SERVICES: [ModelTool; 4] = [ModelTool::Duct, ModelTool::RoundDuct, ModelTool::Pipe, ModelTool::CableTray];
     /// The tools that place what the runs of the services serve.
     pub const APPLIANCES: [ModelTool; 1] = [ModelTool::Appliance];
 
     /// The kind of linear element it places; none for a tool of another base element. The tools
     /// differ in how they are drawn, not in what they make: one linear element in another kind.
     pub fn linear_kind(self) -> Option<bim_core::LinearKind> {
-        use bim_core::LinearKind as K;
         match self {
-            ModelTool::Column => Some(K::Column),
-            ModelTool::Beam => Some(K::Beam),
-            ModelTool::Duct | ModelTool::RoundDuct => Some(K::Duct),
-            ModelTool::Pipe => Some(K::Pipe),
-            ModelTool::CableTray => Some(K::CableTray),
+            ModelTool::Linear(kind) => Some(kind),
             _ => None,
         }
     }
@@ -279,17 +333,12 @@ impl ModelTool {
     pub fn id(self) -> &'static str {
         match self {
             ModelTool::Point => "model.point",
-            ModelTool::Column => "model.column",
-            ModelTool::Beam => "model.beam",
+            ModelTool::Linear(kind) => LinearPreset::of(kind).id,
             ModelTool::Wall => "model.wall",
             ModelTool::Slab => "model.slab",
             ModelTool::System => "model.system",
             ModelTool::Door => "model.door",
             ModelTool::Window => "model.window",
-            ModelTool::Duct => "mep.duct",
-            ModelTool::RoundDuct => "mep.round-duct",
-            ModelTool::Pipe => "mep.pipe",
-            ModelTool::CableTray => "mep.cable-tray",
             ModelTool::Appliance => "mep.appliance",
             ModelTool::Stair => "model.stair",
         }
@@ -299,17 +348,12 @@ impl ModelTool {
     pub fn label(self, l: Language) -> &'static str {
         match self {
             ModelTool::Point => l.text("Object", "Object"),
-            ModelTool::Column => l.text("Kolom", "Column"),
-            ModelTool::Beam => l.text("Balk", "Beam"),
+            ModelTool::Linear(kind) => LinearPreset::of(kind).label(l),
             ModelTool::Wall => l.text("Wand", "Wall"),
             ModelTool::Slab => l.text("Vloer", "Slab"),
             ModelTool::System => l.text("Vliesgevel", "Curtain wall"),
             ModelTool::Door => l.text("Deur", "Door"),
             ModelTool::Window => l.text("Raam", "Window"),
-            ModelTool::Duct => l.text("Kanaal", "Duct"),
-            ModelTool::RoundDuct => l.text("Rond kanaal", "Round duct"),
-            ModelTool::Pipe => l.text("Leiding", "Pipe"),
-            ModelTool::CableTray => l.text("Kabelgoot", "Cable tray"),
             ModelTool::Appliance => l.text("Toestel", "Appliance"),
             ModelTool::Stair => l.text("Trap", "Stair"),
         }
@@ -319,16 +363,13 @@ impl ModelTool {
     pub fn icon(self) -> &'static str {
         match self {
             ModelTool::Point | ModelTool::Appliance => "draw.coordinate",
-            ModelTool::Column => "pile.columns",
-            ModelTool::Beam => "draw.line",
+            ModelTool::Linear(kind) => LinearPreset::of(kind).icon,
             ModelTool::Wall => "construction.types",
             ModelTool::Slab => "draw.filled-area",
             ModelTool::Stair => "draw.polyline",
             ModelTool::System => "curtain.new",
             ModelTool::Door => "frame.new-door",
             ModelTool::Window => "frame.new-turn-tilt",
-            ModelTool::Duct | ModelTool::CableTray => "draw.l-shape",
-            ModelTool::RoundDuct | ModelTool::Pipe => "draw.line",
         }
     }
 
@@ -337,7 +378,7 @@ impl ModelTool {
         use bim_core::BaseKind;
         match self {
             ModelTool::Point | ModelTool::Appliance => BaseKind::Point,
-            ModelTool::Column | ModelTool::Beam | ModelTool::Duct | ModelTool::RoundDuct | ModelTool::Pipe | ModelTool::CableTray => BaseKind::Linear,
+            ModelTool::Linear(_) => BaseKind::Linear,
             ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::Door | ModelTool::Window => BaseKind::Planar,
             ModelTool::System => BaseKind::System,
         }
@@ -346,14 +387,15 @@ impl ModelTool {
     /// The clicks it takes.
     pub fn clicks(self) -> usize {
         match self {
-            ModelTool::Point | ModelTool::Appliance | ModelTool::Column | ModelTool::Door | ModelTool::Window => 1,
-            ModelTool::Beam | ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::System | ModelTool::Duct | ModelTool::RoundDuct | ModelTool::Pipe | ModelTool::CableTray => 2,
+            ModelTool::Point | ModelTool::Appliance | ModelTool::Door | ModelTool::Window => 1,
+            ModelTool::Linear(kind) => if reference(kind) == Reference::Stands { 1 } else { 2 },
+            ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::System => 2,
         }
     }
 
     /// Whether the next element can start where the last one ended (the strip's Chain).
     pub fn chains(self) -> bool {
-        matches!(self, ModelTool::Wall | ModelTool::Beam | ModelTool::System) || self.service().is_some()
+        matches!(self, ModelTool::Wall | ModelTool::System) || matches!(self, ModelTool::Linear(kind) if reference(kind) != Reference::Stands)
     }
 
     /// What to click next, `placed` points in.
@@ -361,7 +403,7 @@ impl ModelTool {
         match (self, placed) {
             (ModelTool::Point, _) => l.text("Klik waar het object staat · Esc: stoppen", "Click where the object stands · Esc: stop"),
             (ModelTool::Appliance, _) => l.text("Klik waar het toestel staat · Esc: stoppen", "Click where the appliance stands · Esc: stop"),
-            (ModelTool::Column, _) => l.text("Klik waar de kolom staat · Esc: stoppen", "Click where the column stands · Esc: stop"),
+            (ModelTool::Linear(kind), _) if reference(kind) == Reference::Stands => l.text("Klik waar de kolom staat · Esc: stoppen", "Click where the column stands · Esc: stop"),
             (ModelTool::Door, _) => l.text("Klik op een wand waar de deur komt · Esc: stoppen", "Click a wall where the door goes · Esc: stop"),
             (ModelTool::Window, _) => l.text("Klik op een wand waar het raam komt · Esc: stoppen", "Click a wall where the window goes · Esc: stop"),
             (ModelTool::Stair, 0) => l.text("Klik de voet van de trap · Esc: stoppen", "Click the foot of the stair · Esc: stop"),
@@ -1206,6 +1248,9 @@ pub enum PlaceMessage {
     Location(LocationLine),
     /// A column's or beam's strength class (`None`: not given).
     Grade(Option<String>),
+    /// The kind the linear tool places, picked in the right pane (a duct with its section): the
+    /// tool stays on.
+    Linear(bim_core::LinearKind, bool),
     /// What the Slab tool makes; its type goes, as types are per role.
     Role(bim_core::SlabRole),
     /// The service a run is drawn in (`None`: not given).
@@ -1300,7 +1345,7 @@ impl LocationLine {
     /// Its name for `tool`: a wall has an exterior and an interior face, a beam a left and a
     /// right side.
     pub fn label(self, tool: ModelTool, l: Language) -> &'static str {
-        match (self, tool == ModelTool::Beam) {
+        match (self, tool.linear_kind().is_some()) {
             (LocationLine::Centre, _) => l.text("Hartlijn", "Centre line"),
             (LocationLine::Exterior, false) => l.text("Buitenzijde", "Exterior face"),
             (LocationLine::Interior, false) => l.text("Binnenzijde", "Interior face"),
@@ -1340,6 +1385,8 @@ pub struct Settings {
     pub width: f64,
     /// A column's or object's depth, a beam's profile height.
     pub depth: f64,
+    /// A duct has a round section: its width is its diameter.
+    pub round: bool,
     /// A wall's, column's, curtain wall's, object's, door's or window's height; a beam's top above
     /// its level. `None`: up to the next level.
     pub height: Option<f64>,
@@ -1364,6 +1411,13 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// These settings for a duct with the section `round`: that section's usual size, of no type.
+    pub fn with_section(self, round: bool) -> Self {
+        use crate::app::kinds::modeller::base::{DUCT, ROUND_DUCT};
+        let (width, depth) = if round { (ROUND_DUCT, ROUND_DUCT) } else { DUCT };
+        Settings { round, width, depth, kind: None, ..self }
+    }
+
     /// These settings for appliance `role`: its usual size and height above the level.
     pub fn of_appliance(self, role: bim_core::PointRole) -> Self {
         let (size, above) = role.usual();
@@ -1372,7 +1426,7 @@ impl Settings {
 
     /// What a tool places when nothing was typed.
     pub fn default_for(tool: ModelTool) -> Self {
-        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, railing: true, mirrored: false };
+        let plain = |width: f64, depth: f64, height: Option<f64>| Settings { kind: None, width, depth, round: false, height, offset: 0.0, sill: 0.0, location: LocationLine::Centre, grade: None, role: bim_core::SlabRole::Floor, service: None, appliance: bim_core::PointRole::Radiator, railing: true, mirrored: false };
         use crate::app::kinds::modeller::element_props::DOOR;
 use crate::app::kinds::modeller::element_props::WINDOW;
         use crate::app::kinds::modeller::base::BEAM;
@@ -1381,7 +1435,6 @@ use crate::app::kinds::modeller::base::COLUMN;
 use crate::app::kinds::modeller::base::DUCT;
 use crate::app::kinds::modeller::base::OBJECT;
 use crate::app::kinds::modeller::base::PIPE;
-use crate::app::kinds::modeller::base::ROUND_DUCT;
 use crate::app::kinds::modeller::base::SERVICE_HEIGHT;
 use crate::app::kinds::modeller::base::SLAB_THICKNESS;
 use crate::app::kinds::modeller::base::WALL_THICKNESS;
@@ -1390,14 +1443,15 @@ use crate::app::kinds::modeller::base::WALL_THICKNESS;
             ModelTool::Slab => plain(SLAB_THICKNESS, 0.0, None),
             // a stair 1 m wide with treads of 250 mm, up to the next level, its steps counted
             ModelTool::Stair => plain(1.0, 0.25, None),
-            ModelTool::Column => plain(COLUMN, COLUMN, None),
-            ModelTool::Beam => plain(BEAM.0, BEAM.1, None),
+            ModelTool::Linear(kind) => match kind {
+                bim_core::LinearKind::Column => plain(COLUMN, COLUMN, None),
+                bim_core::LinearKind::Duct => plain(DUCT.0, DUCT.1, Some(SERVICE_HEIGHT)),
+                bim_core::LinearKind::Pipe => plain(PIPE, PIPE, Some(SERVICE_HEIGHT)),
+                bim_core::LinearKind::CableTray => plain(CABLE_TRAY.0, CABLE_TRAY.1, Some(SERVICE_HEIGHT)),
+                _ => plain(BEAM.0, BEAM.1, None),
+            },
             ModelTool::System => plain(0.0, 0.0, None),
             ModelTool::Point => plain(OBJECT.x, OBJECT.y, Some(OBJECT.z)),
-            ModelTool::Duct => plain(DUCT.0, DUCT.1, Some(SERVICE_HEIGHT)),
-            ModelTool::RoundDuct => plain(ROUND_DUCT, ROUND_DUCT, Some(SERVICE_HEIGHT)),
-            ModelTool::Pipe => plain(PIPE, PIPE, Some(SERVICE_HEIGHT)),
-            ModelTool::CableTray => plain(CABLE_TRAY.0, CABLE_TRAY.1, Some(SERVICE_HEIGHT)),
             ModelTool::Appliance => Settings::default_for(ModelTool::Point).of_appliance(bim_core::PointRole::Radiator),
             ModelTool::Door => plain(DOOR.0, 0.0, Some(DOOR.1)),
             ModelTool::Window => Settings { sill: WINDOW.2, ..plain(WINDOW.0, 0.0, Some(WINDOW.1)) },

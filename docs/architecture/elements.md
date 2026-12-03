@@ -48,6 +48,16 @@ The Modeller builds everything from the base elements of `bim-core`:
   `LinearKind::has_risers` says which kinds get a vertical run of their own profile where a run
   starts above or below the end of another or over a connector (services); `vertical_run` makes
   it for any kind.
+- One tool places every linear kind: `ModelTool::Linear(kind)`. The ribbon keeps a command (id,
+  name, icon, alias) for each of column, beam, duct, round duct, pipe and cable tray
+  (`ModelTool::LINEAR`); each starts the one tool with its kind preset, and the right pane has a
+  Kind choice that switches the kind while the tool stays on. A round duct is a duct with a round
+  section (`Settings::round`), not a tool of its own. What differs between the kinds when they
+  are placed is data: `reference(kind)` says how the clicks become the axis (stands on its level
+  from one click, its top at a height, its centre at a height with a rise), the capabilities of
+  the kind say which rows show (`takes_fall`, `takes_grade`, `is_round`) and `Settings::default_for`
+  its usual size. `tool_shape` has one path for them. What still differs by kind is only
+  the profile family: a type or a steel profile for a member, a sheet profile for a service.
 - Equipment and terminals are point elements with a `PointRole`.
 - The class is a property that can be changed afterwards, without the element being made again:
   `Shape::with_slab_role` (floor, roof, ceiling; the Kind row of a selected slab).

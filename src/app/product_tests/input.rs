@@ -155,7 +155,7 @@ fn a_column_is_snapped_to_by_its_centre_and_the_switch_of_that_snap_puts_it_off(
     use suite_modeller::snaps::Snap;
     use suite_modeller::ModelTool;
     let mut app = modelling_from_above();
-    app.set_model_tool(Some((ModelTool::Column, "Column")));
+    app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Column), "Column")));
     click_at(&mut app, 6.0, 4.0);
     app.set_model_tool(Some((ModelTool::Wall, "Wall")));
     let cursor = DVec3::new(6.2, 4.1, 0.0);

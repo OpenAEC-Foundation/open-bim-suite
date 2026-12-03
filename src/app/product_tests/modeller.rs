@@ -151,12 +151,12 @@ pub mod cursor3d {
         assert_eq!(ends(&app, 1), (DVec2::new(2.0, 1.0), DVec2::new(6.0, 1.0)));
         // the tool taken again starts where the user clicks: the cursor is spent
         app.set_model_tool(None);
-        app.set_model_tool(Some((ModelTool::Beam, "Beam")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));
         assert!(app.modeller.points.is_empty());
         app.set_model_tool(None);
         // a column has one click: the cursor does not place it by itself
         place(&mut app, 7.0, 5.0);
-        app.set_model_tool(Some((ModelTool::Column, "Column")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Column), "Column")));
         assert!(app.modeller.points.is_empty() && app.modeller.cursor3d.fresh);
         // but a click near the cursor lands on it: 0.3 m off is 3 px
         click(&mut app, 7.3, 5.2);
@@ -854,7 +854,7 @@ pub mod edit {
     #[test]
     fn a_drag_snaps_to_the_point_of_another_element() {
         let mut app = modelling();
-        app.set_model_tool(Some((ModelTool::Column, "Column")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Column), "Column")));
         click(&mut app, 6.0, 4.0);
         app.set_model_tool(Some((ModelTool::Wall, "Wall")));
         click(&mut app, 0.0, 0.0);
@@ -1745,7 +1745,7 @@ pub mod grids {
         click(&mut app, 9.0, 3.0);
         assert_eq!(names(&app), ["1", "A"]);
         // a click of a modelling tool snaps to where they cross
-        app.set_model_tool(Some((ModelTool::Column, "Column")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Column), "Column")));
         click(&mut app, 2.2, 3.2);
         let column = app.modeller.model.iter().next().unwrap().shape_in_project(&app.modeller.model.grid);
         let Shape::Linear(l) = column else { panic!() };
@@ -2418,7 +2418,7 @@ pub mod key_actions {
         assert_eq!(studio.app.modeller.tool.map(|t| t.0), Some(ModelTool::Wall));
         press(&mut studio, "c");
         press(&mut studio, "l");
-        assert_eq!(studio.app.modeller.tool.map(|t| t.0), Some(ModelTool::Column));
+        assert_eq!(studio.app.modeller.tool.map(|t| t.0), Some(ModelTool::Linear(bim_core::LinearKind::Column)));
         // a letter that waits does what it does alone once its time is up
         press(&mut studio, "d");
         assert!(studio.keys.pending().is_some());
@@ -2954,8 +2954,8 @@ pub mod placement {
         assert_eq!((said("Type"), said("Layers")), (Some("kzst_100"), Some("sand-lime brick 100")));
         // and a concrete column of the catalogue
         app.set_model_tool(None);
-        app.set_model_tool(Some((ModelTool::Column, "Column")));
-        let kinds = app.kinds(ModelTool::Column, Language::Dutch).unwrap();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Column), "Column")));
+        let kinds = app.kinds(ModelTool::Linear(bim_core::LinearKind::Column), Language::Dutch).unwrap();
         let bk = kinds.iter().find(|k| k.id.as_deref() == Some("inb.column.bk-300x300")).expect("the INB concrete column");
         assert_eq!(bk.name, "BK 300x300");
         place(&mut app, PlaceMessage::Kind(bk.id.clone()));
@@ -3063,7 +3063,7 @@ pub mod placement {
     #[test]
     fn a_column_takes_a_steel_profile_and_a_window_its_sill() {
         let mut app = modelling();
-        app.set_model_tool(Some((ModelTool::Column, "Column")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Column), "Column")));
         place(&mut app, PlaceMessage::Kind(Some("HEA 200".into())));
         place(&mut app, PlaceMessage::Field(PlaceField::Height, "4".into()));
         click(&mut app, 2.0, 2.0);
@@ -3208,7 +3208,7 @@ pub mod placement {
     #[test]
     fn a_beam_lies_with_the_side_picked_on_the_line_drawn() {
         let mut app = modelling();
-        app.set_model_tool(Some((ModelTool::Beam, "Beam")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));
         place(&mut app, PlaceMessage::Chain(false));
         place(&mut app, PlaceMessage::Field(PlaceField::Width, "0.4".into()));
         // drawn along +x: its left is +y
@@ -3232,7 +3232,7 @@ pub mod placement {
     #[test]
     fn a_member_takes_the_grade_picked_and_create_similar_takes_it_back() {
         let mut app = modelling();
-        app.set_model_tool(Some((ModelTool::Beam, "Beam")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));
         place(&mut app, PlaceMessage::Kind(Some("IPE 200".into())));
         place(&mut app, PlaceMessage::Grade(Some("S355".into())));
         click(&mut app, 0.0, 0.0);
@@ -3249,14 +3249,14 @@ pub mod placement {
         app.set_model_tool(None);
         app.select_modelled(placed.id);
         app.create_similar(Language::English);
-        assert_eq!(app.tool_settings().map(|(tool, s)| (tool, s.grade)), Some((ModelTool::Beam, Some("S355".to_string()))));
+        assert_eq!(app.tool_settings().map(|(tool, s)| (tool, s.grade)), Some((ModelTool::Linear(bim_core::LinearKind::Beam), Some("S355".to_string()))));
     }
 
     /// A foundation beam: its top typed below the level it is drawn on.
     #[test]
     fn a_beams_top_may_lie_below_its_level() {
         let mut app = modelling();
-        app.set_model_tool(Some((ModelTool::Beam, "Beam")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));
         place(&mut app, PlaceMessage::Field(PlaceField::Depth, "0.5".into()));
         place(&mut app, PlaceMessage::Field(PlaceField::Height, "-0.43".into()));
         click(&mut app, 0.0, 0.0);
@@ -3265,7 +3265,7 @@ pub mod placement {
         let Shape::Linear(l) = beam.shape_in_project(&app.modeller.model.grid) else { panic!() };
         assert!((l.start.z - (-0.43 - 0.25)).abs() < 1e-9 && (l.end.z - l.start.z).abs() < 1e-9, "{l:?}");
         // a column keeps to heights above 0
-        assert!(with_typed(ModelTool::Column, &Settings::default_for(ModelTool::Column), PlaceField::Height, "-1").is_none());
+        assert!(with_typed(ModelTool::Linear(bim_core::LinearKind::Column), &Settings::default_for(ModelTool::Linear(bim_core::LinearKind::Column)), PlaceField::Height, "-1").is_none());
     }
 }
 
@@ -3351,7 +3351,7 @@ pub mod placing {
     #[test]
     fn a_column_shows_under_the_cursor_before_a_click_and_esc_takes_the_preview_away() {
         let mut app = modelling();
-        app.set_model_tool(Some((ModelTool::Column, "Column")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Column), "Column")));
         hover(&mut app, 2.0, 1.0);
         let (lo, hi) = bounds(&app.placing_overlay(Color::BLACK).unwrap());
         assert!((lo - Vec3::new(1.85, 0.85, 0.0)).length() < 1e-5 && (hi - Vec3::new(2.15, 1.15, 3.0)).length() < 1e-5, "{lo} {hi}");
@@ -3359,7 +3359,7 @@ pub mod placing {
         assert!(app.modeller.tool.is_none());
         assert!(app.placing_overlay(Color::BLACK).is_none());
         // off the viewport: no preview
-        app.set_model_tool(Some((ModelTool::Column, "Column")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Column), "Column")));
         hover(&mut app, 2.0, 1.0);
         let _ = app.update(Message::Navigate(Navigate::HoverOff));
         assert!(app.placing_overlay(Color::BLACK).is_none());
@@ -4730,13 +4730,13 @@ pub mod structure {
         app.new_model("Level 0");
         assert!(app.schedules.is_empty());
         // a round concrete column from 18.93 under the level, 18 long: a pile
-        app.set_model_tool(Some((ModelTool::Column, "Column")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Column), "Column")));
         for message in [PlaceMessage::Kind(Some("column.concrete-round-300".into())), PlaceMessage::Grade(Some("C35/45".into())), PlaceMessage::Field(PlaceField::Offset, "-18.93".into()), PlaceMessage::Field(PlaceField::Height, "18".into())] {
             let _ = app.update(Message::Place(message));
         }
         let level = app.document.levels()[0].path.clone();
         for (x, y) in [(2.0, 0.0), (0.0, 0.0)] {
-            app.model_point(ModelTool::Column, "Column", Some(level.clone()), DVec3::new(x, y, 0.0));
+            app.model_point(ModelTool::Linear(bim_core::LinearKind::Column), "Column", Some(level.clone()), DVec3::new(x, y, 0.0));
         }
         let [schedule] = &app.schedules[..] else { panic!("{:?}", app.schedules) };
         assert_eq!((schedule.name.as_str(), schedule.columns.len(), schedule.rows.len()), ("Pile schedule", 9, 2));
@@ -6242,12 +6242,12 @@ pub mod modeller_lib {
     #[test]
     fn ducts_drawn_one_after_another_get_a_bend_where_they_turn_and_a_branch_gets_a_tee() {
         let mut app = modelling();
-        app.set_model_tool(Some((ModelTool::Duct, "Duct")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
         click(&mut app, 0.0, 0.0);
         click(&mut app, 10.0, 0.0);
         // the chain goes on from the end of the first
         click(&mut app, 10.0, 8.0);
-        app.set_model_tool(Some((ModelTool::RoundDuct, "Round duct")));
+        let _ = app.update(Message::LinearTool(bim_core::LinearKind::Duct, true));
         click(&mut app, 5.0, 0.0);
         click(&mut app, 5.0, -6.0);
         app.set_model_tool(None);
@@ -6267,10 +6267,10 @@ pub mod modeller_lib {
             assert!(!app.modeller.model.evaluate(e.id).unwrap().is_empty(), "{}", e.name);
         }
         // a pipe and a cable tray are runs of their own kind, and get no fitting to a duct
-        app.set_model_tool(Some((ModelTool::Pipe, "Pipe")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
         click(&mut app, -20.0, 5.0);
         click(&mut app, -10.0, 5.0);
-        app.set_model_tool(Some((ModelTool::CableTray, "Cable tray")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::CableTray), "Cable tray")));
         click(&mut app, -20.0, 9.0);
         click(&mut app, -10.0, 9.0);
         app.set_model_tool(None);
@@ -6279,10 +6279,54 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn the_linear_tool_places_the_kind_the_pane_switched_it_to() {
+        use bim_core::LinearKind as K;
+        use suite_modeller::placement::PlaceMessage;
+        let mut app = modelling();
+        let last = |app: &App| {
+            let e = app.modeller.model.iter().filter(|e| e.base() == bim_core::BaseKind::Linear).last().unwrap().clone();
+            (e.linear_kind(), e.shape_in_project(&app.modeller.model.grid))
+        };
+        // two clicks as a beam make a beam
+        app.set_model_tool(Some((ModelTool::Linear(K::Beam), "Beam")));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        assert_eq!(last(&app).0, Some(K::Beam));
+        // the pane switches the kind: the tool stays on, and the same clicks make a duct
+        app.place_message(PlaceMessage::Linear(K::Duct, false));
+        assert_eq!(app.modeller.tool.map(|t| t.0), Some(ModelTool::Linear(K::Duct)));
+        click(&mut app, 0.0, 10.0);
+        click(&mut app, 4.0, 10.0);
+        let (kind, shape) = last(&app);
+        let Shape::Linear(duct) = shape else { panic!() };
+        assert_eq!((kind, duct.role, duct.start.z), (Some(K::Duct), bim_core::LinearRole::Duct, SERVICE_HEIGHT));
+        // a round section is a parameter of the same tool
+        app.place_message(PlaceMessage::Linear(K::Duct, true));
+        assert_eq!(app.modeller.tool.map(|t| t.0), Some(ModelTool::Linear(K::Duct)));
+        click(&mut app, 0.0, 20.0);
+        click(&mut app, 4.0, 20.0);
+        let Shape::Linear(round) = last(&app).1 else { panic!() };
+        assert!(matches!(round.profile, bim_core::ProfileDef::Catalogue { shape: bim_library::ProfileShape::Chs { .. }, .. }), "{:?}", round.profile);
+        // and back to a beam: the beam's own settings are there again
+        app.place_message(PlaceMessage::Linear(K::Beam, false));
+        click(&mut app, 0.0, 30.0);
+        click(&mut app, 4.0, 30.0);
+        let (kind, shape) = last(&app);
+        let Shape::Linear(beam) = shape else { panic!() };
+        assert_eq!((kind, beam.role), (Some(K::Beam), bim_core::LinearRole::Member));
+        // the ribbon commands keep their ids and start the tool as their kind
+        let _ = app.update(Message::LinearTool(K::Pipe, false));
+        assert_eq!(app.modeller.tool.map(|t| t.0), Some(ModelTool::Linear(K::Pipe)));
+        let _ = app.update(Message::LinearTool(K::Pipe, false));
+        assert!(app.modeller.tool.is_none(), "pressed again, it stops");
+        assert_eq!(ModelTool::LINEAR.map(|p| p.id), ["model.column", "model.beam", "mep.duct", "mep.round-duct", "mep.pipe", "mep.cable-tray"]);
+    }
+
+    #[test]
     fn a_duct_drawn_on_at_another_height_gets_a_riser_and_at_another_size_a_transition() {
         use suite_modeller::placement::{PlaceField, PlaceMessage};
         let mut app = modelling();
-        app.set_model_tool(Some((ModelTool::Duct, "Duct")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
         click(&mut app, 0.0, 0.0);
         click(&mut app, 10.0, 0.0);
         // the chain goes on 0.9 higher: a riser at the end of the first, a bend at its foot and top
@@ -6304,7 +6348,7 @@ pub mod modeller_lib {
         let kinds: Vec<_> = app.modeller.model.iter().filter_map(|e| match &e.shape { Shape::Connection(c) => Some(c.kind), _ => None }).collect();
         assert!(matches!(kinds.last(), Some(bim_core::ConnectionKind::Transition(_))), "{kinds:?}");
         // a pipe with a rise typed and both clicks on one point is a riser; the next starts at its top
-        app.set_model_tool(Some((ModelTool::Pipe, "Pipe")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
         app.place_message(PlaceMessage::Field(PlaceField::Height, "0.3".into()));
         app.place_message(PlaceMessage::Field(PlaceField::Offset, "2.5".into()));
         click(&mut app, 0.0, 20.0);
@@ -6388,7 +6432,7 @@ pub mod modeller_lib {
         let form = PlanarForm::Wall { start: DVec2::new(0.0, 0.0), end: DVec2::new(8.0, 0.0), base: 0.0, height: 3.0 };
         app.add_element("Wall", None, Shape::Planar(PlanarDef { form, thickness: 0.3, openings: Vec::new(), build_up: None })).unwrap();
         app.add_grid_line(DVec2::new(4.0, -3.0), DVec2::new(4.0, 5.0)).unwrap();
-        app.set_model_tool(Some((ModelTool::Column, "Column")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Column), "Column")));
         // a click a few centimetres off lands on the crossing with the inner side
         click(&mut app, 4.04, 0.19);
         let column = app.modeller.model.iter().last().unwrap().shape_in_project(&app.modeller.model.grid);
@@ -6477,12 +6521,12 @@ pub mod modeller_lib {
     #[test]
     fn clicks_near_an_end_snap_to_it_and_nearly_straight_lines_straighten() {
         let mut app = modelling();
-        app.set_model_tool(Some((ModelTool::Beam, "Beam")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));
         click(&mut app, 0.0, 0.0);
         click(&mut app, 6.0, 0.15);
         let Shape::Linear(l) = app.modeller.model.iter().next().unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
         assert_eq!((l.end - l.start).truncate(), DVec2::new(6.0, 0.0), "in line with the first point");
-        app.set_model_tool(Some((ModelTool::Column, "Column")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Column), "Column")));
         // 0.4 m off the beam's end is 4 px on screen: it snaps
         click(&mut app, 6.3, 0.2);
         let column = app.modeller.model.iter().find(|e| e.class() == "IfcColumn").expect("a column");
@@ -6499,7 +6543,7 @@ pub mod modeller_lib {
     #[test]
     fn every_tool_places_its_base_element() {
         let mut app = modelling();
-        for (i, tool) in ModelTool::ALL.into_iter().enumerate() {
+        for (i, tool) in ModelTool::ALL.into_iter().chain(ModelTool::LINEAR.map(|p| ModelTool::Linear(p.kind))).enumerate() {
             app.set_model_tool(Some((tool, "E")));
             let y = 10.0 * i as f64;
             click(&mut app, 0.0, y);
@@ -6516,7 +6560,7 @@ pub mod modeller_lib {
     #[test]
     fn two_selected_members_join_and_delete_takes_the_joint_along() {
         let mut app = modelling();
-        app.set_model_tool(Some((ModelTool::Beam, "Beam")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));
         click(&mut app, 0.0, 0.0);
         click(&mut app, 4.0, 0.0);
         click(&mut app, 4.0, 3.0);
@@ -6544,7 +6588,7 @@ pub mod modeller_lib {
         app.set_model_tool(Some((ModelTool::Wall, "Wall")));
         click(&mut app, 0.0, 0.0);
         click(&mut app, 6.0, 0.0);
-        app.set_model_tool(Some((ModelTool::Beam, "Beam")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));
         click(&mut app, 3.0, -2.0);
         click(&mut app, 3.0, 2.0);
         app.set_model_tool(None);
@@ -6564,7 +6608,7 @@ pub mod modeller_lib {
     #[test]
     fn beams_drawn_corner_to_corner_are_joined_and_picked_by_their_mark() {
         let mut app = modelling();
-        app.set_model_tool(Some((ModelTool::Beam, "Beam")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));
         click(&mut app, 0.0, 0.0);
         click(&mut app, 4.0, 0.0);
         click(&mut app, 4.0, 3.0);
@@ -6847,9 +6891,9 @@ pub mod services_more2 {
         click(&mut app, 2.0, 3.0);
         let radiator = app.modeller.model.iter().next().unwrap().id;
         // the supply pipe sees the supply connector only, and a click near it lands on it
-        app.set_model_tool(Some((ModelTool::Pipe, "Pipe")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
         app.place_message(PlaceMessage::Service(Some(Service::HeatingSupply)));
-        let open = app.open_connectors(ModelTool::Pipe);
+        let open = app.open_connectors(ModelTool::Linear(bim_core::LinearKind::Pipe));
         assert_eq!(open.len(), 1);
         assert!((open[0].at - DVec3::new(1.5, 3.0, 0.21)).length() < 1e-9, "{:?}", open[0].at);
         click(&mut app, 1.53, 3.04);
@@ -6863,13 +6907,13 @@ pub mod services_more2 {
         // the return pipe ends over its connector: a riser down, and the chain stops
         app.modeller.points.clear();
         app.place_message(PlaceMessage::Service(Some(Service::HeatingReturn)));
-        assert!(app.open_connectors(ModelTool::Pipe).iter().all(|c| c.service == Some(Service::HeatingReturn)));
+        assert!(app.open_connectors(ModelTool::Linear(bim_core::LinearKind::Pipe)).iter().all(|c| c.service == Some(Service::HeatingReturn)));
         click(&mut app, 6.0, 3.0);
         click(&mut app, 2.5, 3.0);
         assert!(app.modeller.points.is_empty());
         assert_eq!(lines(&app).len(), 4);
         assert!(app.modeller.model.connectors(radiator).iter().all(|(_, run)| run.is_some()));
-        assert!(app.open_connectors(ModelTool::Pipe).is_empty());
+        assert!(app.open_connectors(ModelTool::Linear(bim_core::LinearKind::Pipe)).is_empty());
         // the radiator's network is all of it, selected as one
         app.set_model_tool(None);
         app.select_modelled(radiator);
@@ -6882,7 +6926,7 @@ pub mod services_more2 {
     fn a_waste_pipe_falls_as_it_runs_and_the_next_goes_on_from_where_it_ended() {
         use suite_modeller::placement::PlaceField;
         let mut app = modelling();
-        app.set_model_tool(Some((ModelTool::Pipe, "Pipe")));
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Pipe), "Pipe")));
         app.place_message(PlaceMessage::Service(Some(Service::Waste)));
         app.place_message(PlaceMessage::Field(PlaceField::Height, "1".into()));
         // typed as 1:50 or as 50
@@ -8047,10 +8091,10 @@ pub mod placement_more3 {
     fn the_strip_shows_while_a_tool_is_on() {
         let mut app = modelling();
         assert!(app.placement_bar(crate::theme::ThemeKind::Light.palette(), Language::Dutch).is_none());
-        for tool in ModelTool::ALL.into_iter().chain(ModelTool::OPENINGS) {
+        for tool in ModelTool::ALL.into_iter().chain(ModelTool::OPENINGS).chain(ModelTool::LINEAR.map(|p| ModelTool::Linear(p.kind))) {
             app.set_model_tool(Some((tool, "E")));
             assert!(app.placement_bar(crate::theme::ThemeKind::Light.palette(), Language::Dutch).is_some(), "{tool:?}");
-            assert!(!fields(tool, Language::Dutch).is_empty());
+            assert!(!fields(tool, false, Language::Dutch).is_empty());
             app.set_model_tool(None);
         }
     }

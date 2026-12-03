@@ -113,7 +113,7 @@ pub use typed_length::TypedLengthExt;
 pub mod typed_move;
 pub use typed_move::TypedMoveExt;
 
-pub use crate::app::kinds::modeller::base::{DimensionReference, ModelTool};
+pub use crate::app::kinds::modeller::base::{reference, DimensionReference, LinearPreset, ModelTool, Reference};
 
 pub use crate::app::kinds::modeller::base::WALL_THICKNESS;
 pub use crate::app::kinds::modeller::base::SLAB_THICKNESS;
@@ -769,7 +769,7 @@ pub impl App {
         let rise = if let Shape::Linear(l) = &shape { l.end.z - l.start.z } else { 0.0 };
         let connector_level = level.clone();
         // with no height typed, what stands reaches the level above, when there is one
-        let storey = matches!(tool, ModelTool::Wall | ModelTool::Column | ModelTool::System) && self.modeller.placement.of(tool).height.is_none() && tops::has_top(&shape);
+        let storey = (matches!(tool, ModelTool::Wall | ModelTool::System) || tool.linear_kind().is_some_and(|k| reference(k) == Reference::Stands)) && self.modeller.placement.of(tool).height.is_none() && tops::has_top(&shape);
         let top = if storey { self.level_above(level.as_deref()).map(|level| bim_core::Top { level, offset: 0.0 }) } else { None };
         // a column or a beam takes the strip's strength class
         let grade = self.modeller.placement.of(tool).grade.filter(|_| tool.linear_kind().is_some_and(bim_core::LinearKind::takes_grade));
@@ -1180,14 +1180,16 @@ pub impl App {
 /// plane at height `z` with a storey of `storey` above it, with the type and sizes `s` (types
 /// from `library`). A wall's `a` and `b` are its axis ends, already on its location line.
 /// The profile of a run of a building service: a duct of 1 mm sheet `width` × `depth`, a round
-/// duct or a pipe of diameter `width` (a pipe's wall a twentieth of it, at least 1 mm), a cable
-/// tray `width` wide with sides `depth` high, of 2 mm sheet, open above.
-pub(crate) fn service_profile(tool: ModelTool, width: f64, depth: f64, wall: Option<f64>) -> ProfileDef {
+/// duct (`round`) or a pipe of diameter `width` (a pipe's wall a twentieth of it, at least 1 mm),
+/// a cable tray `width` wide with sides `depth` high, of 2 mm sheet, open above.
+pub(crate) fn service_profile(kind: bim_core::LinearKind, round: bool, width: f64, depth: f64, wall: Option<f64>) -> ProfileDef {
     let mm = |v: f64| format!("{}", (v * 1000.0).round());
-    match tool {
-        ModelTool::RoundDuct => ProfileDef::Catalogue { designation: format!("Ø{}", mm(width)), shape: bim_library::ProfileShape::Chs { d: width, t: wall.unwrap_or(0.001) } },
-        ModelTool::Pipe => ProfileDef::Catalogue { designation: format!("Ø{}", mm(width)), shape: bim_library::ProfileShape::Chs { d: width, t: wall.unwrap_or_else(|| (width / 20.0).max(0.001)) } },
-        ModelTool::CableTray => {
+    match kind {
+        bim_core::LinearKind::Pipe | bim_core::LinearKind::Duct if kind.is_round(round) => {
+            let t = wall.unwrap_or_else(|| if kind == bim_core::LinearKind::Pipe { (width / 20.0).max(0.001) } else { 0.001 });
+            ProfileDef::Catalogue { designation: format!("Ø{}", mm(width)), shape: bim_library::ProfileShape::Chs { d: width, t } }
+        }
+        bim_core::LinearKind::CableTray => {
             let (w, h, t) = (width / 2.0, depth, wall.unwrap_or(0.002));
             let outer = vec![DVec2::new(-w, -h / 2.0), DVec2::new(w, -h / 2.0), DVec2::new(w, h / 2.0), DVec2::new(w - t, h / 2.0), DVec2::new(w - t, -h / 2.0 + t), DVec2::new(-w + t, -h / 2.0 + t), DVec2::new(-w + t, h / 2.0), DVec2::new(-w, h / 2.0)];
             ProfileDef::Polygon { outer, holes: Vec::new() }
@@ -1240,24 +1242,36 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
         ModelTool::Point | ModelTool::Door | ModelTool::Window => {
             Shape::Point(PointDef { at: a + DVec3::Z * s.offset, rotation: 0.0, size: DVec3::new(s.width, s.depth.max(0.01), s.height.unwrap_or(OBJECT.z)), opening: None, mirrored: false, role: Default::default() })
         }
-        ModelTool::Column => {
-            let base = z + s.offset;
-            Shape::Linear(LinearDef { start: a.truncate().extend(base), end: a.truncate().extend(base + up_to(base)), profile: profile(), roll: 0.0, role: Default::default() })
-        }
-        // a beam's top lies at the top of the storey, or at the height typed above its level
-        ModelTool::Beam => {
-            let profile = profile();
-            let half = profile.profile().map_or(s.depth / 2.0, |p| p.outer().iter().map(|q| q.y).fold(0.0, f64::max));
-            let up = DVec3::Z * (z + s.height.unwrap_or(storey) - half - a.z);
-            Shape::Linear(LinearDef { start: a + up, end: b + up, profile, roll: 0.0, role: Default::default() })
-        }
-        ModelTool::Duct | ModelTool::RoundDuct | ModelTool::Pipe | ModelTool::CableTray => {
-            let up = DVec3::Z * (z + s.height.unwrap_or(SERVICE_HEIGHT) - a.z);
-            let role = tool.service().unwrap_or_default();
-            // its rise takes its end up (a slope; a riser when both clicks are one point)
-            // and a pipe with a fall drops as it runs: 1 in `sill`
-            let fall = if tool == ModelTool::Pipe && s.sill > 0.0 { a.truncate().distance(b.truncate()) / s.sill } else { 0.0 };
-            Shape::Linear(LinearDef { start: a + up, end: b + up + DVec3::Z * (s.offset - fall), profile: service_profile(tool, s.width, s.depth, s.kind.as_deref().and_then(|id| library.service_type(id)).and_then(|series| series.sizes.iter().find(|size| (size.width-s.width).abs() < 1e-6 && ((size.height-s.depth).abs() < 1e-6 || matches!(tool, ModelTool::Pipe | ModelTool::RoundDuct)))).map(|size| size.wall)), roll: 0.0, role })
+        // one linear element, whatever the kind: the kind says how the clicks become its axis
+        // (`reference`) and what profile it has; nothing else differs between placing a column,
+        // a beam and a run of a service
+        ModelTool::Linear(kind) => {
+            let profile = if kind.is_service() {
+                let wall = s.kind.as_deref().and_then(|id| library.service_type(id)).and_then(|series| series.sizes.iter().find(|size| (size.width - s.width).abs() < 1e-6 && ((size.height - s.depth).abs() < 1e-6 || kind.is_round(s.round)))).map(|size| size.wall);
+                service_profile(kind, s.round, s.width, s.depth, wall)
+            } else {
+                profile()
+            };
+            let (start, end) = match reference(kind) {
+                Reference::Stands => {
+                    let base = z + s.offset;
+                    (a.truncate().extend(base), a.truncate().extend(base + up_to(base)))
+                }
+                // its top lies at the top of the storey, or at the height typed above its level
+                Reference::Top => {
+                    let half = profile.profile().map_or(s.depth / 2.0, |p| p.outer().iter().map(|q| q.y).fold(0.0, f64::max));
+                    let up = DVec3::Z * (z + s.height.unwrap_or(storey) - half - a.z);
+                    (a + up, b + up)
+                }
+                // its rise takes its end up (a slope; a riser when both clicks are one point) and
+                // a kind that falls drops as it runs: 1 in `sill`
+                Reference::Centre => {
+                    let up = DVec3::Z * (z + s.height.unwrap_or(SERVICE_HEIGHT) - a.z);
+                    let fall = if kind.takes_fall() && s.sill > 0.0 { a.truncate().distance(b.truncate()) / s.sill } else { 0.0 };
+                    (a + up, b + up + DVec3::Z * (s.offset - fall))
+                }
+            };
+            Shape::Linear(LinearDef { start, end, profile, roll: 0.0, role: kind.service_role() })
         }
         ModelTool::Wall => {
             let base = z + s.offset;
@@ -1325,7 +1339,7 @@ pub impl App {
         let s = self.modeller.placement.of(tool);
         let (a, b) = match tool {
             ModelTool::Wall => self.wall_axis(a, b, &s),
-            ModelTool::Beam => self.beam_axis(a, b, &s),
+            ModelTool::Linear(kind) if reference(kind) == Reference::Top => self.beam_axis(a, b, &s),
             _ => (a, b),
         };
         tool_shape(tool, a, b, z, storey, &s, &self.library)

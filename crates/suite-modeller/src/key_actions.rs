@@ -15,8 +15,8 @@ pub impl ModelKey {
             ModelKey::Select => l.text("Selecteren", "Select"),
             ModelKey::Wall => ModelTool::Wall.label(l),
             ModelKey::Slab => ModelTool::Slab.label(l),
-            ModelKey::Column => ModelTool::Column.label(l),
-            ModelKey::Beam => ModelTool::Beam.label(l),
+            ModelKey::Column => ModelTool::Linear(bim_core::LinearKind::Column).label(l),
+            ModelKey::Beam => ModelTool::Linear(bim_core::LinearKind::Beam).label(l),
             ModelKey::System => ModelTool::System.label(l),
             ModelKey::Object => ModelTool::Point.label(l),
             ModelKey::Door => ModelTool::Door.label(l),
@@ -134,7 +134,7 @@ pub impl App {
     fn remember_command(&mut self, message: &Message) {
         let starts = match message {
             Message::ModelKey(key, _) => repeatable(*key),
-            Message::ModelTool(Some(_)) | Message::GridTool | Message::Transform(_) | Message::DrawTool(Some(_)) | Message::OffsetTool | Message::PairEdit(_) | Message::LabelTool(Some(_)) => true,
+            Message::ModelTool(Some(_)) | Message::LinearTool(..) | Message::GridTool | Message::Transform(_) | Message::DrawTool(Some(_)) | Message::OffsetTool | Message::PairEdit(_) | Message::LabelTool(Some(_)) => true,
             Message::DimensionTool(on) | Message::NoteTool(on) | Message::LevelTool(on) | Message::SectionTool(on) => *on,
             _ => false,
         };
@@ -205,8 +205,8 @@ pub impl App {
             ModelKey::Select => self.select_tool(),
             ModelKey::Wall => self.set_model_tool(tool(ModelTool::Wall)),
             ModelKey::Slab => self.start_model_tool(tool(ModelTool::Slab)),
-            ModelKey::Column => self.set_model_tool(tool(ModelTool::Column)),
-            ModelKey::Beam => self.set_model_tool(tool(ModelTool::Beam)),
+            ModelKey::Column => self.set_model_tool(tool(ModelTool::Linear(bim_core::LinearKind::Column))),
+            ModelKey::Beam => self.set_model_tool(tool(ModelTool::Linear(bim_core::LinearKind::Beam))),
             ModelKey::System => self.set_model_tool(tool(ModelTool::System)),
             ModelKey::Object => self.set_model_tool(tool(ModelTool::Point)),
             ModelKey::Door => self.set_model_tool(tool(ModelTool::Door)),

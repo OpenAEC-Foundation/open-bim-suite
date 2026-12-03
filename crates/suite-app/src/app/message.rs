@@ -444,6 +444,8 @@ pub enum Message {
     NewModel(&'static str),
     /// Switch a modelling tool on (what it places named so), or off (`None`).
     ModelTool(Option<(crate::app::kinds::modeller::base::ModelTool, &'static str)>),
+    /// Start the linear tool with a kind (and the section of a duct), or stop it when it is on so.
+    LinearTool(bim_core::LinearKind, bool),
     /// Join the two linear elements selected (the first is the primary), the joint named so.
     Connect(bim_core::ConnectionKind, &'static str),
     /// Move, copy, turn or mirror the selected modelled elements with the next clicks.

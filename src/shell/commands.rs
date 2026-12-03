@@ -486,9 +486,15 @@ impl Studio {
                 .toggle(app.section_tool && sections)
                 .enabled(sections),
         );
-        for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::SERVICES).chain(crate::app::modeller::ModelTool::APPLIANCES) {
+        for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::APPLIANCES) {
             let on = app.modeller.tool.is_some_and(|t| t.0 == tool);
             list.push(Command::new(tool.id(), tool.label(l), go(Message::ModelTool(Some((tool, tool.label(l)))))).icon(small(tool.icon()), large(tool.icon())).mode(on).enabled(loaded));
+        }
+        // the one linear tool, started as the kind of each command
+        for preset in crate::app::modeller::ModelTool::LINEAR {
+            let tool = crate::app::modeller::ModelTool::Linear(preset.kind);
+            let on = app.modeller.tool.is_some_and(|t| t.0 == tool) && (!preset.kind.has_section_choice() || app.modeller.placement.of(tool).round == preset.round);
+            list.push(Command::new(preset.id, preset.label(l), go(Message::LinearTool(preset.kind, preset.round))).icon(small(preset.icon), large(preset.icon)).mode(on).enabled(loaded));
         }
         // one button for the frame of a door or a window: it starts the one used last, and the
         // strip of the tool switches between them

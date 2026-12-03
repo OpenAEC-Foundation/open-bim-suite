@@ -359,6 +359,17 @@ impl LinearKind {
         matches!(self, LinearKind::Beam | LinearKind::Column | LinearKind::Member)
     }
 
+    /// Whether its section is round: a pipe's always, a duct's when the round section is chosen
+    /// (`chosen`), no other kind's.
+    pub fn is_round(self, chosen: bool) -> bool {
+        self == LinearKind::Pipe || (self == LinearKind::Duct && chosen)
+    }
+
+    /// Whether the section, round or rectangular, is a choice of the kind: a duct's.
+    pub fn has_section_choice(self) -> bool {
+        self == LinearKind::Duct
+    }
+
     /// Whether it has a strength class (a steel grade, a concrete class, a timber class).
     pub fn takes_grade(self) -> bool {
         self.is_member() || self == LinearKind::Pile
