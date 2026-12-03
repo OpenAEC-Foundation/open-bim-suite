@@ -262,3 +262,105 @@ fn a_service_run_goes_through_the_same_linear_selector_as_a_beam() {
     let _ = app.update(Message::Undo);
     assert_eq!(app.modeller.model.get(run).unwrap().service_type, None);
 }
+
+fn lang_of(app: &App) -> bim_library::Lang {
+    let _ = app;
+    crate::app::kinds::library::explorer_tab::lang(crate::app::generated_language())
+}
+
+#[test]
+fn duplicating_a_type_copies_it_under_a_new_name_and_retypes_in_one_step() {
+    let mut app = model();
+    let (a, _) = floor_types(&app);
+    let id = floor(&mut app, "Floor", 0.0, Some(&a));
+    app.keep_model_history();
+    app.select_modelled(id);
+    assert!(app.type_choices(Language::English).unwrap().can_duplicate);
+    let lang = lang_of(&app);
+    let name = app.library.name(&a, lang).unwrap();
+    let before = app.library.buildups.len();
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Duplicate));
+    let copy = held(&app, id).expect("it holds a type");
+    assert_ne!(copy, a, "the element holds the copy");
+    assert_eq!(app.library.buildups.len(), before + 1);
+    assert_eq!(app.library.buildup(&copy).unwrap().layers, app.library.buildup(&a).unwrap().layers);
+    assert_eq!(app.library.name(&copy, lang), Some(format!("{name} 2")));
+    assert!((thickness(&app, id) - app.library.buildup(&a).unwrap().layers.iter().map(|l| l.thickness).sum::<f64>()).abs() < 1e-9);
+    // duplicating again: the next free number
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Duplicate));
+    let second = held(&app, id).unwrap();
+    assert_eq!(app.library.name(&second, lang), Some(format!("{name} 2 2")), "a copy of \"{name} 2\"");
+    // one step back each
+    let _ = app.update(Message::Undo);
+    assert_eq!(held(&app, id).as_deref(), Some(copy.as_str()));
+    let _ = app.update(Message::Undo);
+    assert_eq!(held(&app, id).as_deref(), Some(a.as_str()));
+    assert_eq!(app.library.buildups.len(), before);
+}
+
+#[test]
+fn a_name_that_is_taken_gives_the_next_number() {
+    let mut app = model();
+    let (a, _) = floor_types(&app);
+    let (one, two) = (floor(&mut app, "One", 0.0, Some(&a)), floor(&mut app, "Two", 10.0, Some(&a)));
+    app.keep_model_history();
+    let lang = lang_of(&app);
+    let name = app.library.name(&a, lang).unwrap();
+    for id in [one, two] {
+        app.select_modelled(id);
+        let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some(a.clone()))));
+        let _ = app.update(Message::TypeSelect(TypeSelectMessage::Duplicate));
+    }
+    let names: Vec<String> = [one, two].iter().map(|id| app.library.name(&held(&app, *id).unwrap(), lang).unwrap()).collect();
+    assert_eq!(names, [format!("{name} 2"), format!("{name} 3")]);
+}
+
+#[test]
+fn an_object_type_and_a_dimension_style_are_duplicated_the_same_way() {
+    let mut app = model();
+    let id = door(&mut app, 0.0);
+    let door_type = app.library.object_types_of(bim_library::object::ObjectGroup::Door).next().unwrap().id.clone();
+    app.select_modelled(id);
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some(door_type.clone()))));
+    let lang = lang_of(&app);
+    let name = app.library.object_type(&door_type).unwrap().name(lang).to_string();
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Duplicate));
+    let copy = app.modeller.model.get(id).unwrap().object_type.clone().unwrap();
+    assert_ne!(copy, door_type);
+    let made = app.library.object_type(&copy).unwrap();
+    assert_eq!(made.name(lang), format!("{name} 2"));
+    assert_eq!(made.size, app.library.object_type(&door_type).unwrap().size);
+    // a dimension's style
+    let (mut app, plan) = plan_with_marks();
+    app.mark_pick = Some(crate::app::marks::MarkPick::Dimension(0));
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Duplicate));
+    let names: Vec<&str> = app.document.dimension_styles().iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Standard", "Detail", "Standard 2"]);
+    assert_eq!(dimension_style(&app, &plan), 2, "the dimension has the copy");
+}
+
+#[test]
+fn a_type_that_is_not_in_the_library_cannot_be_duplicated_or_edited() {
+    let mut app = model();
+    let id = floor(&mut app, "Loose", 0.0, None);
+    app.select_modelled(id);
+    let choices = app.type_choices(Language::English).unwrap();
+    assert!(!choices.can_duplicate && !choices.can_edit, "{choices:?}");
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Duplicate));
+    assert_eq!(held(&app, id), None);
+}
+
+#[test]
+fn editing_a_type_opens_it_in_the_library_product() {
+    use crate::shell::{Msg, Studio};
+    let mut studio = Studio::new(App::default());
+    studio.set_product(crate::product::Product::Modeller);
+    studio.app.new_model("Level 0");
+    let (a, _) = floor_types(&studio.app);
+    let id = floor(&mut studio.app, "Floor", 0.0, Some(&a));
+    studio.app.select_modelled(id);
+    assert!(studio.app.type_choices(Language::English).unwrap().can_edit);
+    let _ = studio.update(Msg::App(Message::TypeSelect(TypeSelectMessage::Edit)));
+    assert_eq!(studio.product(), crate::product::Product::Library);
+    assert_eq!(studio.app.buildup_view.picked.as_deref(), Some(a.as_str()), "its editor is open");
+}

@@ -21,6 +21,10 @@ impl Studio {
         if matches!(message, Msg::App(Message::Docs(crate::app::DocsMessage::Show(_)))) {
             self.set_product(Product::Docs);
         }
+        // the type of the selection opened for editing: its editors are the Library's
+        if matches!(message, Msg::App(Message::TypeSelect(crate::app::kinds::modeller::type_select::TypeSelectMessage::Edit))) && self.app.type_edit_opens() {
+            self.set_product(Product::Library);
+        }
         let task = self.handle(message);
         self.app.modeller.in_modeller = self.product() == Product::Modeller;
         let docs = self.docs_follow_product();

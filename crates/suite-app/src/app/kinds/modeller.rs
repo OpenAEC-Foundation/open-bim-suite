@@ -1834,6 +1834,10 @@ pub enum TypeSelectMessage {
     Pick(Option<String>),
     /// The loose values of the selection made a type of the library.
     Make,
+    /// The type of the selection copied under a new name, which the selection then holds.
+    Duplicate,
+    /// The type of the selection opened for editing.
+    Edit,
 }
 }
 

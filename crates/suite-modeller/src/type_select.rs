@@ -30,6 +30,7 @@ use crate::theme::Palette;
 use bim_core::element::PlanarForm;
 use bim_core::{BuildUpDef, Element, ElementId, LinearDef, PlanarDef, ProfileDef, Shape};
 use crate::app::drawings::marks::MarkPick;
+use crate::app::kinds::library::base::{Item, Shelf};
 use bim_library::object::ObjectGroup;
 use bim_library::service::{Carrier, Section};
 use bim_library::{Lang, Library, LinearRole, LinearType, ProfileShape, Role};
@@ -103,6 +104,34 @@ pub trait TypeProvider: Sync {
     fn make(&self, _library: &mut Library, _s: &Subject) -> Option<String> {
         None
     }
+    /// Whether type `id` can be copied under a name of its own.
+    fn duplicable(&self, _app: &App, _id: &str) -> bool {
+        false
+    }
+    /// Adds a copy of type `id`, named "<name> 2" (the next number a name is free for), and
+    /// returns its id.
+    fn duplicate(&self, _app: &mut App, _id: &str, _l: Language) -> Option<String> {
+        None
+    }
+    /// The messages that open type `id` for editing; none when it has no editor of its own.
+    fn edit(&self, _app: &App, _id: &str) -> Vec<Message> {
+        Vec::new()
+    }
+}
+
+/// "<name> 2", or with the next number when a name of `taken` is that.
+fn copy_name(name: &str, taken: &[String]) -> String {
+    (2..).map(|n| format!("{name} {n}")).find(|c| !taken.contains(c)).unwrap_or_default()
+}
+
+/// An id of the form "own.<kind>.<n>" that `exists` does not know.
+fn own_id(kind: &str, exists: impl Fn(&str) -> bool) -> String {
+    (1..).map(|n| format!("own.{kind}.{n}")).find(|id| !exists(id)).unwrap_or_default()
+}
+
+/// What a message of the Library says to open `item` of the project's library.
+fn look_at(item: crate::app::kinds::library::base::Item) -> Message {
+    Message::Libraries(crate::app::kinds::library::base::LibrariesMessage::Look(item))
 }
 
 /// The providers, in the order they are asked.
@@ -165,6 +194,24 @@ impl TypeProvider for BuildUps {
             library.add_buildup(own.clone()).ok()?;
         }
         Some(own.id)
+    }
+    fn duplicable(&self, app: &App, id: &str) -> bool {
+        app.library.buildup(id).is_some()
+    }
+    fn duplicate(&self, app: &mut App, id: &str, l: Language) -> Option<String> {
+        let mut copy = app.library.buildup(id)?.clone();
+        let names: Vec<String> = app.library.names(copy.role, lang(l)).into_iter().map(|(_, name)| name).collect();
+        copy.name = Some(copy_name(&app.library.name(id, lang(l))?, &names));
+        copy.id = own_id(&copy.role.name().to_lowercase(), |id| app.library.buildup(id).is_some());
+        let new = copy.id.clone();
+        app.library.add_buildup(copy).ok()?;
+        Some(new)
+    }
+    fn edit(&self, app: &App, id: &str) -> Vec<Message> {
+        if app.library.buildup(id).is_none() {
+            return Vec::new();
+        }
+        vec![look_at(Item::BuildUp(Shelf::Project, id.to_string())), Message::BuildUp(crate::app::kinds::library::buildups::BuildUpMessage::Pick(id.to_string()))]
     }
 }
 
@@ -288,6 +335,45 @@ impl TypeProvider for Linears {
         library.add_linear_type(wanted).ok()?;
         Some(id)
     }
+    fn duplicable(&self, app: &App, id: &str) -> bool {
+        app.library.linear_type(id).is_some() || app.library.service_type(id).is_some()
+    }
+    fn duplicate(&self, app: &mut App, id: &str, l: Language) -> Option<String> {
+        if let Some(mut copy) = app.library.service_type(id).cloned() {
+            let taken: Vec<String> = app.library.service_types_of(copy.carrier).map(|t| t.name(lang(l)).to_string()).collect();
+            let name = copy_name(copy.name(lang(l)), &taken);
+            let number = name.rsplit(' ').next().unwrap_or("2").to_string();
+            let suffix = |shown: &str| format!("{shown} {number}");
+            copy.names = bim_library::Names::new(&suffix(&copy.names.nl), &suffix(&copy.names.en), &suffix(&copy.names.de), &suffix(&copy.names.fr));
+            copy.id = own_id(&format!("service.{}", format!("{:?}", copy.carrier).to_lowercase()), |id| app.library.service_type(id).is_some());
+            let new = copy.id.clone();
+            app.library.add_service_type(copy).ok()?;
+            return Some(new);
+        }
+        let mut copy = app.library.linear_type(id)?.clone();
+        let mut taken: Vec<String> = app.library.linear_names(copy.role, lang(l)).into_iter().map(|(_, name)| name).collect();
+        // the library names an element's link by the English name: that one is free too
+        taken.extend(app.library.linear_names(copy.role, Lang::En).into_iter().map(|(_, name)| name));
+        copy.name = Some(copy_name(&app.library.linear_name(id, lang(l))?, &taken));
+        copy.id = own_id(&format!("{:?}", copy.role).to_lowercase(), |id| app.library.linear_type(id).is_some());
+        let new = copy.id.clone();
+        app.library.add_linear_type(copy).ok()?;
+        Some(new)
+    }
+    fn edit(&self, app: &App, id: &str) -> Vec<Message> {
+        use crate::app::kinds::library::{profiles::ProfileMessage, services::ServiceMessage};
+        if app.library.service_type(id).is_some() {
+            return vec![Message::Service(ServiceMessage::Pick(id.to_string()))];
+        }
+        if app.library.linear_type(id).is_some() {
+            return vec![look_at(Item::Linear(Shelf::Project, id.to_string())), Message::Profile(ProfileMessage::Pick(id.to_string()))];
+        }
+        // a profile of the steel table is looked at in the table
+        if bim_library::profile::steel(id).is_some() {
+            return vec![look_at(Item::Steel(id.to_string()))];
+        }
+        Vec::new()
+    }
 }
 
 /// The objects: doors, windows, stairs and everything else that stands, by the object types of
@@ -345,6 +431,27 @@ impl TypeProvider for Objects {
             _ => return None,
         };
         Some(Retyped::Element(Element { shape, object_type: Some(id.to_string()), ..e.clone() }))
+    }
+    fn duplicable(&self, app: &App, id: &str) -> bool {
+        app.library.object_type(id).is_some()
+    }
+    fn duplicate(&self, app: &mut App, id: &str, l: Language) -> Option<String> {
+        let mut copy = app.library.object_type(id)?.clone();
+        let taken: Vec<String> = app.library.object_types_of(copy.group).map(|o| o.name(lang(l)).to_string()).collect();
+        let name = copy_name(copy.name(lang(l)), &taken);
+        let number = name.rsplit(' ').next().unwrap_or("2").to_string();
+        let suffix = |shown: &str| format!("{shown} {number}");
+        copy.names = bim_library::Names::new(&suffix(&copy.names.nl), &suffix(&copy.names.en), &suffix(&copy.names.de), &suffix(&copy.names.fr));
+        copy.id = own_id(&format!("object.{:?}", copy.group).to_lowercase(), |id| app.library.object_type(id).is_some());
+        let new = copy.id.clone();
+        app.library.add_object_type(copy).ok()?;
+        Some(new)
+    }
+    fn edit(&self, app: &App, id: &str) -> Vec<Message> {
+        if app.library.object_type(id).is_none() {
+            return Vec::new();
+        }
+        vec![Message::Object(crate::app::kinds::library::objects::ObjectMessage::Pick(id.to_string()))]
     }
 }
 
@@ -407,6 +514,18 @@ impl TypeProvider for Dimensions {
             app.document.set_dimension_style_of(&view, k, style);
         })))
     }
+    fn duplicable(&self, app: &App, id: &str) -> bool {
+        app.document.dimension_styles().iter().any(|s| s.name == id)
+    }
+    fn duplicate(&self, app: &mut App, id: &str, _: Language) -> Option<String> {
+        let mut copy = app.document.dimension_styles().iter().find(|s| s.name == id)?.clone();
+        let taken: Vec<String> = app.document.dimension_styles().iter().map(|s| s.name.clone()).collect();
+        copy.name = copy_name(id, &taken);
+        let name = copy.name.clone();
+        app.document.set_dimension_style(copy);
+        Some(name)
+    }
+    // (a dimension style is edited where it is picked: the look of the dimension, under the selector)
 }
 
 /// The provider and category of `s`.
@@ -438,6 +557,10 @@ pub struct TypeChoices {
     pub can_make: bool,
     /// Whether picking sets the type the tool on places (not a selection's).
     pub tool: bool,
+    /// Whether the type held can be copied under a new name.
+    pub can_duplicate: bool,
+    /// Whether the type held has an editor to open.
+    pub can_edit: bool,
 }
 
 /// The name of what `s` is, for the words of the selector.
@@ -504,12 +627,12 @@ pub impl App {
         if let Some((tool, s)) = self.tool_settings() {
             let options = self.kinds(tool, l)?;
             let current = options.iter().find(|c| c.id == s.kind).cloned().map_or(Current::Own, Current::Type);
-            return Some(TypeChoices { current, options, off: None, category: tool.label(l).to_string(), can_make: false, tool: true });
+            return Some(TypeChoices { current, options, off: None, category: tool.label(l).to_string(), can_make: false, tool: true, can_duplicate: false, can_edit: false });
         }
         let subjects = self.subjects();
         let first = subjects.first()?;
         let category = name_of(self, first, l);
-        let off = |why: String, current: Current| Some(TypeChoices { current, options: Vec::new(), off: Some(why), category: category.clone(), can_make: false, tool: false });
+        let off = |why: String, current: Current| Some(TypeChoices { current, options: Vec::new(), off: Some(why), category: category.clone(), can_make: false, tool: false, can_duplicate: false, can_edit: false });
         let Some((provider, key)) = served(first) else {
             let why = format!("{} {}", l.text("Nog geen types voor:", "No types yet for:"), category.to_lowercase());
             return off(why, Current::Own);
@@ -526,7 +649,14 @@ pub impl App {
             None => Current::Own,
         };
         let can_make = held.iter().all(Option::is_none) && subjects.iter().all(|s| provider.can_make(s));
-        Some(TypeChoices { current, options, off: None, category, can_make, tool: false })
+        // the type all of them hold, to copy or to edit
+        let held_id = match (&current, held.first()) {
+            (Current::Type(_), Some(Some(id))) => Some(id.as_str()),
+            _ => None,
+        };
+        let can_duplicate = held_id.is_some_and(|id| provider.duplicable(self, id));
+        let can_edit = held_id.is_some_and(|id| !provider.edit(self, id).is_empty());
+        Some(TypeChoices { current, options, off: None, category, can_make, tool: false, can_duplicate, can_edit })
     }
 
     /// What is selected: the modelled elements, else the mark picked on the drawing shown, else
@@ -614,6 +744,38 @@ pub impl App {
         self.retype_selection(&id);
     }
 
+    /// The one type the selection holds, with the provider that serves it.
+    fn held_type(&self) -> Option<(&'static dyn TypeProvider, String)> {
+        let subjects = self.subjects();
+        let (provider, key) = served(subjects.first()?)?;
+        let mut held = subjects.iter().map(|s| provider.current(self, s));
+        let id = held.next()??;
+        let same = subjects.iter().all(|s| served(s).is_some_and(|(p, k)| std::ptr::addr_eq(p, provider) && k == key)) && held.all(|h| h.as_deref() == Some(id.as_str()));
+        same.then_some((provider, id))
+    }
+
+    /// The type the selection holds copied under a new name, which the selection then holds.
+    fn duplicate_type(&mut self) {
+        let Some((provider, id)) = self.held_type() else { return };
+        let Some(new) = provider.duplicate(self, &id, crate::app::generated_language()) else { return };
+        self.retype_selection(&new);
+    }
+
+    /// The type the selection holds opened for editing: in the Library product when the
+    /// type has an editor there (the shell shows it, see `type_edit_opens`).
+    fn open_type_editor(&mut self) {
+        let Some((provider, id)) = self.held_type() else { return };
+        for message in provider.edit(self, &id) {
+            let _ = self.update(message);
+        }
+    }
+
+    /// Whether editing the type of the selection opens an editor: what the shell asks to bring
+    /// the product with the editors forward.
+    fn type_edit_opens(&self) -> bool {
+        self.held_type().is_some_and(|(provider, id)| !provider.edit(self, &id).is_empty())
+    }
+
     /// Something the selector sends.
     fn type_select_message(&mut self, message: TypeSelectMessage) {
         match message {
@@ -628,6 +790,8 @@ pub impl App {
                 }
             }
             TypeSelectMessage::Make => self.make_type(),
+            TypeSelectMessage::Duplicate => self.duplicate_type(),
+            TypeSelectMessage::Edit => self.open_type_editor(),
         }
     }
 
@@ -686,6 +850,17 @@ pub fn selector<'a>(p: Palette, l: Language, c: &TypeChoices, open: Option<&str>
     if c.can_make {
         let make = button(text(l.text("Maak type", "Make type")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(TypeSelectMessage::Make));
         rows = rows.push(make);
+    }
+    if c.can_edit || c.can_duplicate {
+        let action = |label: &'static str, message: TypeSelectMessage| button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(message));
+        let mut row = iced::widget::Row::new().spacing(4);
+        if c.can_edit {
+            row = row.push(action(l.text("Type bewerken", "Edit type"), TypeSelectMessage::Edit));
+        }
+        if c.can_duplicate {
+            row = row.push(action(l.text("Type dupliceren", "Duplicate type"), TypeSelectMessage::Duplicate));
+        }
+        rows = rows.push(row.wrap());
     }
     container(rows).padding([2, 8]).into()
 }
