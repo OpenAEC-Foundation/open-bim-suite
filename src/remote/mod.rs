@@ -313,7 +313,7 @@ pub impl App {
     /// Runs a remote command. Most answer at once; `open_file` answers when the model is in and
     /// `screenshot` when the window is captured.
     fn remote(&mut self, call: RemoteCall) -> Task<Message> {
-        if !self.annotates && (matches!(call.cmd.as_str(), "save_file" | "place_model_point" | "drag_handle" | "tool_type" | "click_drawing" | "element_drawings") || call.cmd.starts_with("collab_")) {
+        if !self.annotates && (matches!(call.cmd.as_str(), "save_file" | "place_model_point" | "drag_handle" | "tool_type" | "click_drawing" | "element_drawings" | "modeller_options") || call.cmd.starts_with("collab_")) {
             call.answer(Err("The Viewer is read-only.".into()));
             return Task::none();
         }
@@ -410,6 +410,7 @@ pub impl App {
                 let _ = self.update(Message::Redo);
                 Ok(self.visibility_json())
             }
+            "modeller_options" => self.options_command(a),
             "place_model_point" => self.place_model_point(a.get("x").and_then(Value::as_f64).ok_or("x in metres required")?, a.get("y").and_then(Value::as_f64).ok_or("y in metres required")?, a.get("rotation").and_then(Value::as_f64), a.get("mirrored").and_then(Value::as_bool)),
             "sketch_line" => {
                 let index = a.get("index").and_then(Value::as_u64).ok_or("index: the line's place in the sketch, from 0")? as usize;
