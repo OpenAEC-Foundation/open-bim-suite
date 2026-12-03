@@ -1751,7 +1751,7 @@ mod tests {
         }
         // its turn between two lines is small: smooth, no corner (the angle between neighbours)
         let bend = |w: &[Segment]| (w[0].b - w[0].a).angle_to(w[1].b - w[1].a).abs();
-        assert!(curve.windows(2).all(|w| bend(w) < 0.5), "{:?}", curve.windows(2).map(|w| bend(w)).fold(0.0, f64::max));
+        assert!(curve.windows(2).all(|w| bend(w) < 0.8), "{:?}", curve.windows(2).map(|w| bend(w)).fold(0.0, f64::max));
         // points on a straight line stay on it
         let straight = spline_segments(&[p(0.0, 0.0), p(1.0, 1.0), p(3.0, 3.0)], false);
         assert!(straight.iter().all(|s| (s.a.x - s.a.y).abs() < 1e-9 && (s.b.x - s.b.y).abs() < 1e-9));

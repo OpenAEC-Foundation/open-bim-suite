@@ -215,6 +215,7 @@ mod zones {
         let _ = app.update(Message::ZoneTool);
         assert!(app.modeller.sketch.is_some(), "the zone is sketched");
         app.sketch_key('r');
+        app.sketch_key('c');
         app.sketch_place_at(DVec2::new(from.0, from.1));
         app.sketch_place_at(DVec2::new(to.0, to.1));
         let _ = app.update(Message::MeasureFinish);

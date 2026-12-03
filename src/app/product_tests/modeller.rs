@@ -781,7 +781,7 @@ pub mod edit {
         click(&mut app, 5.0, 0.0);
         app.set_model_tool(None);
         app.select_modelled(ElementId(1));
-        let _ = app.update(Message::EditMode);
+        app.open_edit_mode(ElementId(1));
         assert!(app.modeller.edit.is_some());
         app
     }
@@ -862,7 +862,7 @@ pub mod edit {
         app.set_model_tool(None);
         let wall = ElementId(2);
         app.select_modelled(wall);
-        let _ = app.update(Message::EditMode);
+        app.open_edit_mode(wall);
         // 0.3 m off the column is 3 px: the end lands on it
         drag(&mut app, 1, 6.2, 4.2, 0.0);
         let Shape::Planar(PlanarDef { form: PlanarForm::Wall { end, .. }, .. }) = app.modeller.model.get(wall).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
@@ -2368,9 +2368,13 @@ pub mod grips {
         let _ = app.update(Message::Escape);
         assert!(app.modeller.edit.is_none());
         assert_eq!(ends(&app, 1), (DVec2::ZERO, DVec2::new(5.0, 0.0)));
-        // Tab is still edit mode for the wall
+        // Tab on the wall opens its sketch now, and Esc leaves it again
         assert!(app.wants_tab());
         let _ = app.update(Message::EditMode);
+        assert!(app.modeller.edit.is_none() && app.modeller.sketch.is_some());
+        let _ = app.update(Message::SketchCancel);
+        // its points are edit mode's when that is opened
+        app.open_edit_mode(ElementId(1));
         assert!(app.modeller.edit.as_ref().is_some_and(|e| !e.grips));
         assert!(app.grip_overlay(Color::BLACK, Color::WHITE).is_none(), "edit mode shows its own points");
     }
@@ -2495,7 +2499,7 @@ pub mod key_actions {
         let form = bim_core::element::PlanarForm::Wall { start: glam::DVec2::ZERO, end: glam::DVec2::new(4.0, 0.0), base: 0.0, height: 3.0 };
         let wall = studio.app.add_element("Wall", None, bim_core::Shape::Planar(bim_core::PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
         studio.app.select_modelled(wall);
-        let _ = studio.update(Msg::App(crate::app::Message::EditMode));
+        studio.app.open_edit_mode(wall);
         assert!(studio.app.modeller.edit.is_some());
         press(&mut studio, "w");
         press(&mut studio, "a");
@@ -2517,7 +2521,7 @@ pub mod key_actions {
         assert!(studio.app.anim.is_some() || studio.app.camera.pitch != 0.3 || studio.app.camera.yaw != yaw, "the view turns");
         // a point grabbed in edit mode: digits type its distance
         studio.app.select_modelled(wall);
-        let _ = studio.update(Msg::App(crate::app::Message::EditMode));
+        studio.app.open_edit_mode(wall);
         let _ = studio.update(Msg::App(crate::app::Message::Edit(suite_modeller::edit::EditEvent::Press { index: 1, add: false })));
         let _ = studio.update(Msg::App(crate::app::Message::Edit(suite_modeller::edit::EditEvent::Release)));
         press(&mut studio, "g");
@@ -6512,7 +6516,7 @@ pub mod typed_move {
         // Tab opens edit mode; it stays open after a move is put down
         if app.modeller.edit.is_none() {
             app.select_modelled(id);
-            let _ = app.update(Message::EditMode);
+            app.open_edit_mode(id);
         }
         let _ = app.update(Message::Edit(EditEvent::Press { index, add: false }));
         let _ = app.update(Message::Edit(EditEvent::Release));

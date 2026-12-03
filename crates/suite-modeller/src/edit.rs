@@ -151,12 +151,18 @@ pub impl App {
             return;
         }
         if let Some(element) = self.editable() {
-            self.modeller.tool = None;
-            self.modeller.points.clear();
-            self.modeller.refusal = None;
-            self.measure.tool = None;
-            self.modeller.edit = Some(Edit { element, picked: Vec::new(), grab: None, grips: false });
+            self.open_edit_mode(element);
         }
+    }
+
+    /// Edit mode on `element`: its points can be picked, grabbed and moved. Tab opens it on every
+    /// element but a floor or a wall, which Tab opens as a sketch.
+    fn open_edit_mode(&mut self, element: ElementId) {
+        self.modeller.tool = None;
+        self.modeller.points.clear();
+        self.modeller.refusal = None;
+        self.measure.tool = None;
+        self.modeller.edit = Some(Edit { element, picked: Vec::new(), grab: None, grips: false });
     }
 
     /// The edited element and its definition in scene coordinates.
