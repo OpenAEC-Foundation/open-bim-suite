@@ -172,6 +172,11 @@ impl Studio {
                 self.ribbon_folded = self.compact() && !self.backstage && same && !self.ribbon_folded;
                 self.ribbon_tab = tab;
                 self.backstage = false;
+                // the BCF tab works on the issues: they are what the pane shows
+                #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+                if self.product() == Product::Validator && self.ribbon_page() == RibbonPage::Bcf {
+                    self.app.collab.tab = crate::app::kinds::validator::state::Tab::Issues;
+                }
             }
             Msg::Backstage(open) => self.backstage = open,
             Msg::OpenRecent(path) => return self.update(Msg::App(Message::Open(path))),

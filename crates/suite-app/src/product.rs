@@ -175,7 +175,7 @@ impl Product {
         match self {
             Product::Viewer => &[RibbonPage::Home],
             Product::Modeller => &[RibbonPage::Model, RibbonPage::Draw, RibbonPage::Project, RibbonPage::View, RibbonPage::Mep],
-            Product::Validator => &[RibbonPage::Collaborate, RibbonPage::View],
+            Product::Validator => &[RibbonPage::Collaborate, RibbonPage::Bcf, RibbonPage::View],
             Product::Pointcloud => &[RibbonPage::Cloud, RibbonPage::View],
             Product::Analysis => &[RibbonPage::Analysis, RibbonPage::View],
             Product::Docs => &[RibbonPage::Docs, RibbonPage::View],
@@ -309,8 +309,10 @@ pub enum RibbonPage {
     /// Display, camera, section and measure, without the file group: the Viewer's tools in the
     /// Modeller and the Validator.
     View,
-    /// The Validator's models, issues, checks and comments.
+    /// The Validator's models, checks, clashes and rule sets.
     Collaborate,
+    /// The Validator's BCF issues: taking them in, sending them out and managing them.
+    Bcf,
     /// The Modeller's IFCX worksheet: the whole project as its IFCX file has it, in place of the
     /// views.
     Ifcx,
@@ -348,6 +350,7 @@ impl RibbonPage {
             RibbonPage::Draw => l.text("Tekenen", "Draw"),
             RibbonPage::View => l.text("Beeld", "View"),
             RibbonPage::Collaborate => l.text("Samenwerken", "Collaborate"),
+            RibbonPage::Bcf => "BCF",
             RibbonPage::Ifcx => "IFCX",
             RibbonPage::Cloud => l.text("Puntenwolk", "Point cloud"),
             RibbonPage::Analysis => l.text("Rekenmodel", "Analysis"),
@@ -371,12 +374,21 @@ pub struct Planned {
     pub icon: &'static str,
 }
 
+/// The ids the BCF commands had on the Collaborate tab, and the ones they have on the BCF tab.
+const MOVED_TO_BCF: [(&str, &str); 3] = [("collaborate.issue", "bcf.issue"), ("collaborate.bcf-import", "bcf.open"), ("collaborate.bcf-export", "bcf.save")];
+
+/// The id a command has now: an id kept in a shortcut or a hidden ribbon group from before the
+/// command moved gives the new one; any other id gives itself.
+pub fn current_command_id(id: &str) -> &str {
+    MOVED_TO_BCF.iter().find(|(old, _)| *old == id).map_or(id, |(_, new)| new)
+}
+
 /// The Validator's commands, by ribbon group: issues (BCF), checks (IDS and the built-in
 /// ones), clashes and the rule set that holds them.
 pub const PLANNED: [Planned; 9] = [
-    Planned { id: "collaborate.issue", icon: "git.issue" },
-    Planned { id: "collaborate.bcf-import", icon: "bcf.import" },
-    Planned { id: "collaborate.bcf-export", icon: "bcf.export" },
+    Planned { id: "bcf.issue", icon: "git.issue" },
+    Planned { id: "bcf.open", icon: "bcf.import" },
+    Planned { id: "bcf.save", icon: "bcf.export" },
     Planned { id: "collaborate.check", icon: "validation.workspace" },
     Planned { id: "collaborate.ids", icon: "validation.select-specification" },
     Planned { id: "collaborate.report", icon: "export.ifc-report" },
@@ -388,9 +400,9 @@ pub const PLANNED: [Planned; 9] = [
 impl Planned {
     pub fn label(self, l: Language) -> &'static str {
         match self.id {
-            "collaborate.issue" => l.text("Nieuw issue", "New issue"),
-            "collaborate.bcf-import" => l.text("BCF openen", "Open BCF"),
-            "collaborate.bcf-export" => l.text("BCF opslaan", "Save BCF"),
+            "bcf.issue" => l.text("Nieuw issue", "New issue"),
+            "bcf.open" => l.text("BCF openen", "Open BCF"),
+            "bcf.save" => l.text("BCF opslaan", "Save BCF"),
             "collaborate.ids" => l.text("IDS laden", "Load IDS"),
             "collaborate.check" => l.text("Model controleren", "Check model"),
             "collaborate.report" => l.text("Rapport opslaan", "Save report"),
@@ -403,9 +415,9 @@ impl Planned {
     /// What it does, as its tooltip.
     pub fn detail(self, l: Language) -> &'static str {
         match self.id {
-            "collaborate.issue" => l.text("Een issue van de weergave zoals die nu is: camera, selectie, wat verborgen is en een afbeelding", "An issue of the view as it is: camera, selection, what is hidden and a picture"),
-            "collaborate.bcf-import" => l.text("Issues openen uit een BCF-bestand (2.0, 2.1 of 3.0)", "Open issues from a BCF file (2.0, 2.1 or 3.0)"),
-            "collaborate.bcf-export" => l.text("De issues opslaan als BCF 2.1", "Save the issues as BCF 2.1"),
+            "bcf.issue" => l.text("Een issue van de weergave zoals die nu is: camera, selectie, wat verborgen is en een afbeelding", "An issue of the view as it is: camera, selection, what is hidden and a picture"),
+            "bcf.open" => l.text("Issues openen uit een BCF-bestand (2.0, 2.1 of 3.0)", "Open issues from a BCF file (2.0, 2.1 or 3.0)"),
+            "bcf.save" => l.text("De issues opslaan als BCF 2.1", "Save the issues as BCF 2.1"),
             "collaborate.ids" => l.text("Een IDS toevoegen aan de regelset", "Add an IDS to the rule set"),
             "collaborate.check" => l.text("De IFC-modellen controleren op de regelset", "Check the IFC models on the rule set"),
             "collaborate.report" => l.text("Het resultaat van de controle opslaan als HTML-rapport", "Save what the check found as an HTML report"),
@@ -420,9 +432,9 @@ impl Planned {
     pub fn event(self) -> Option<crate::app::kinds::validator::events::Event> {
         use crate::app::kinds::validator::events::{Event, File, Report};
         Some(match self.id {
-            "collaborate.issue" => Event::NewIssue,
-            "collaborate.bcf-import" => Event::Open(File::Bcf),
-            "collaborate.bcf-export" => Event::SaveIssues,
+            "bcf.issue" => Event::NewIssue,
+            "bcf.open" => Event::Open(File::Bcf),
+            "bcf.save" => Event::SaveIssues,
             "collaborate.ids" => Event::Open(File::Ids),
             "collaborate.check" => Event::Check,
             "collaborate.report" => Event::Export(Report::Html),

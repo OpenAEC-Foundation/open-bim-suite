@@ -1043,6 +1043,67 @@ fn the_switch_at_the_top_right_shows_each_product_with_its_own_ribbon() {
     assert!(commands.iter().any(|c| c.id == Product::Validator.command() && c.kind == openaec_ui::design::command::CommandKind::Mode(true)));
 }
 
+/// The ids of the commands on a ribbon tab, in the order of its groups.
+fn ribbon_ids(studio: &Studio, page: RibbonPage) -> Vec<&'static str> {
+    studio
+        .ribbon_groups_of(page)
+        .into_iter()
+        .flat_map(|(_, parts)| parts)
+        .flat_map(|part| match part {
+            RibbonPart::Large(id) => vec![id],
+            RibbonPart::Smalls(ids) => ids,
+        })
+        .collect()
+}
+
+#[test]
+fn the_bcf_tab_holds_the_issue_commands_and_the_collaborate_tab_no_longer_offers_them() {
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Product(Product::Validator));
+    assert_eq!(Product::Validator.pages(), [RibbonPage::Collaborate, RibbonPage::Bcf, RibbonPage::View]);
+    // the tab is shown, named BCF, and choosing it shows the issues in the pane
+    assert!(accessibility(&studio).summary().contains(&"Tab: BCF".to_string()));
+    let _ = studio.update(Msg::RibbonTab(1));
+    assert_eq!(studio.ribbon_page(), RibbonPage::Bcf);
+    assert_eq!(studio.app.collab.tab, crate::app::kinds::validator::state::Tab::Issues);
+    let bcf = ribbon_ids(&studio, RibbonPage::Bcf);
+    for id in ["bcf.issue", "bcf.open", "bcf.save"] {
+        assert!(bcf.contains(&id), "{id} on the BCF tab: {bcf:?}");
+    }
+    // nothing about BCF is left on the Collaborate tab, and the other commands stay
+    let collaborate = ribbon_ids(&studio, RibbonPage::Collaborate);
+    assert!(collaborate.iter().all(|id| !id.starts_with("bcf.") && !matches!(*id, "collaborate.issue" | "collaborate.bcf-import" | "collaborate.bcf-export")), "{collaborate:?}");
+    for id in ["collaborate.check", "collaborate.ids", "collaborate.report", "collaborate.clash", "collaborate.rules-open", "collaborate.rules-save"] {
+        assert!(collaborate.contains(&id), "{id}: {collaborate:?}");
+    }
+    // every command on the tab exists, once, and the old ids are gone
+    let commands = studio.default_commands();
+    for id in &bcf {
+        assert_eq!(commands.iter().filter(|c| c.id == *id).count(), 1, "{id}");
+    }
+    assert!(!commands.iter().any(|c| matches!(c.id, "collaborate.issue" | "collaborate.bcf-import" | "collaborate.bcf-export")));
+}
+
+#[test]
+fn a_shortcut_or_hidden_group_kept_under_an_old_command_id_follows_the_command_to_the_bcf_tab() {
+    assert_eq!(crate::product::current_command_id("collaborate.bcf-import"), "bcf.open");
+    assert_eq!(crate::product::current_command_id("collaborate.bcf-export"), "bcf.save");
+    assert_eq!(crate::product::current_command_id("collaborate.issue"), "bcf.issue");
+    // the others keep theirs
+    assert_eq!(crate::product::current_command_id("collaborate.check"), "collaborate.check");
+    assert_eq!(crate::product::current_command_id("file.open"), "file.open");
+    let dir = std::env::temp_dir().join(format!("o3v-bcf-ids-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("shortcuts.json"), r#"{"collaborate.bcf-import": "ctrl+shift+b", "collaborate.check": null}"#).unwrap();
+    std::fs::write(dir.join("preferences.json"), r#"{"ribbon_hidden": ["collaborate.issue", "collaborate.check"]}"#).unwrap();
+    let studio = Studio::new(App::default()).with_settings_in(dir.clone());
+    assert!(studio.keymap.is_changed("bcf.open") && !studio.keymap.is_changed("collaborate.bcf-import"));
+    assert!(studio.keymap.is_changed("collaborate.check"));
+    assert_eq!(studio.prefs.ribbon_hidden, ["bcf.issue", "collaborate.check"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+
 #[test]
 fn leaving_the_modeller_ends_its_tool_in_every_project() {
     use crate::app::modeller::ModelTool;

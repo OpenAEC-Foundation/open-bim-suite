@@ -1,6 +1,18 @@
 use crate::app::ext::*;
 use super::*;
 
+/// The own shortcuts in `path`; one kept under the id a command had before it moved to another
+/// tab goes to its id now.
+fn read_keymap(path: &std::path::Path) -> Keymap {
+    let moved = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<std::collections::BTreeMap<String, Option<String>>>(&bytes).ok())
+        .map(|map| map.into_iter().map(|(id, shortcut)| (crate::product::current_command_id(&id).to_string(), shortcut)).collect::<std::collections::BTreeMap<_, _>>())
+        .and_then(|map| serde_json::to_string(&map).ok())
+        .and_then(|json| Keymap::from_json(&json).ok());
+    moved.unwrap_or_else(|| Keymap::load(path))
+}
+
 impl Studio {
     /// The product shown: the one chosen last, when this build offers it.
     pub fn product(&self) -> Product {
@@ -135,8 +147,13 @@ impl Studio {
         self.app.key_navigation = self.prefs.key_navigation;
         self.prefs_path = Some(prefs);
         let keymap = dir.join("shortcuts.json");
-        self.keymap = Keymap::load(&keymap);
+        self.keymap = read_keymap(&keymap);
         self.keymap_path = Some(keymap);
+        // groups switched off under the id of a command that has moved to another tab
+        for key in &mut self.prefs.ribbon_hidden {
+            *key = crate::product::current_command_id(key).to_string();
+        }
+        self.prefs.ribbon_hidden.dedup();
         self
     }
 

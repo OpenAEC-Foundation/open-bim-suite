@@ -440,14 +440,15 @@ impl Studio {
                 (l.text("Mesh", "Mesh"), vec![large("cloud.mesh-terrain"), large("cloud.mesh-surface"), large("cloud.mesh-closed"), large("cloud.faces"), smalls(&["cloud.cancel"])]),
                 (l.text("Exporteren", "Export"), vec![large("cloud.export-points"), large("cloud.export-mesh")]),
             ],
-            // the project's models together; issues, checks, comments and sharing to come
+            // the project's models together, the checks and the clashes; its issues are on the BCF tab
             RibbonPage::Collaborate => vec![
                 (l.text("Modellen", "Models"), vec![large("file.open"), smalls(&["file.open-folder", "file.add", "file.save-as"])]),
-                (l.text("Issues", "Issues"), vec![large("collaborate.issue"), smalls(&["collaborate.bcf-import", "collaborate.bcf-export"])]),
                 (l.text("Controle", "Check"), vec![large("collaborate.check"), smalls(&["collaborate.ids", "collaborate.report"])]),
                 (l.text("Clashes", "Clashes"), vec![large("collaborate.clash")]),
                 (l.text("Regelset", "Rule set"), vec![smalls(&["collaborate.rules-open", "collaborate.rules-save"])]),
             ],
+            // the project's BCF issues: what comes in, what goes out and the issues themselves
+            RibbonPage::Bcf => vec![(l.text("Issues", "Issues"), vec![large("bcf.issue"), smalls(&["bcf.open", "bcf.save"])])],
         };
         let mut groups = groups;
         // while a sketch is open its tools are the first group of the tabs it is drawn from
