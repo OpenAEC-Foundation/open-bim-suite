@@ -2389,6 +2389,17 @@
     "Next click without snaps": "Sonraki tıklama yakalamasız",
     "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Nesnelerin tüm yakalamalarını (uçlar, orta noktalar, ızgara, çizgiler, kesişimler) kapatır veya yeniden açar",
     "Snap to the centre of columns, piles and objects": "Kolonların, kazıkların ve nesnelerin merkezine yakalar",
-    "Join with a mitre": "Gönye ile birleştir"
+    "Join with a mitre": "Gönye ile birleştir",
+    "Cancel (Esc)": "İptal (Esc)",
+    "Closes the sketch without making or changing anything": "Eskizi hiçbir şey oluşturmadan veya değiştirmeden kapatır",
+    "Draws a circle from its centre and a point on it": "Merkezinden ve üzerindeki bir noktadan daire çizer",
+    "Draws a rectangle from two corners": "İki köşeden dikdörtgen çizer",
+    "Draws an arc from its start, its end and a point on it": "Başlangıcından, bitişinden ve üzerindeki bir noktadan yay çizer",
+    "Draws lines by clicking the points": "Noktalara tıklayarak çizgi çizer",
+    "Draws the line the stair climbs along, from its foot": "Merdivenin çıktığı çizgiyi alt ucundan başlayarak çizer",
+    "Makes the element of the sketch; Enter and Tab do the same": "Eskizden öğeyi oluşturur; Enter ve Tab aynısını yapar",
+    "Picks a line of the sketch; dragging moves a point": "Eskizin bir çizgisini seçer; sürüklemek bir noktayı taşır",
+    "Takes a side of a wall, an edge of a floor, a beam or a grid line over as a line": "Bir duvar yüzünü, döşeme kenarını, kirişi veya ızgara çizgisini çizgi olarak alır",
+    "Takes away the stretch of a line that is clicked": "Bir çizginin tıklanan parçasını kaldırır"
   }
 }

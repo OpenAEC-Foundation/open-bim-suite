@@ -2389,6 +2389,17 @@
     "Next click without snaps": "Prochain clic sans accrochage",
     "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Désactive tous les accrochages d'objets (extrémités, milieux, grille, lignes, croisements) ou les réactive",
     "Snap to the centre of columns, piles and objects": "S'accroche au centre des poteaux, des pieux et des objets",
-    "Join with a mitre": "Joindre en biseau"
+    "Join with a mitre": "Joindre en biseau",
+    "Cancel (Esc)": "Annuler (Échap)",
+    "Closes the sketch without making or changing anything": "Ferme l'esquisse sans rien créer ni modifier",
+    "Draws a circle from its centre and a point on it": "Dessine un cercle à partir de son centre et d'un point du cercle",
+    "Draws a rectangle from two corners": "Dessine un rectangle à partir de deux coins",
+    "Draws an arc from its start, its end and a point on it": "Dessine un arc à partir de son début, de sa fin et d'un point de l'arc",
+    "Draws lines by clicking the points": "Dessine des lignes en cliquant les points",
+    "Draws the line the stair climbs along, from its foot": "Dessine la ligne le long de laquelle l'escalier monte, depuis son pied",
+    "Makes the element of the sketch; Enter and Tab do the same": "Crée l'élément de l'esquisse ; Entrée et Tab font de même",
+    "Picks a line of the sketch; dragging moves a point": "Choisit une ligne de l'esquisse ; glisser déplace un point",
+    "Takes a side of a wall, an edge of a floor, a beam or a grid line over as a line": "Reprend comme ligne le côté d'un mur, le bord d'un plancher, une poutre ou une ligne de trame",
+    "Takes away the stretch of a line that is clicked": "Retire le tronçon de ligne sur lequel on clique"
   }
 }

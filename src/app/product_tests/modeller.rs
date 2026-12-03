@@ -3924,39 +3924,6 @@ pub mod sketch {
     }
 
     #[test]
-    fn the_sketchs_buttons_take_a_tool_finish_and_cancel() {
-        let (mut app, id) = floor();
-        let _ = app.update(Message::EditMode);
-        let p = app.theme.palette();
-        let said = |app: &App, label: &str| -> Vec<Message> {
-            let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), iced::Size::new(900.0, 200.0), app.sketch_bar(p, Language::English).expect("the bar"));
-            ui.click(label).unwrap_or_else(|_| panic!("no {label}"));
-            ui.into_messages().collect()
-        };
-        for m in said(&app, "Rectangle (R)") {
-            let _ = app.update(m);
-        }
-        assert_eq!(app.modeller.sketch.as_ref().map(|s| s.tool), Some(SketchTool::Rectangle));
-        click(&mut app, 1.0, 1.0);
-        click(&mut app, 2.0, 2.0);
-        for m in said(&app, "Finish (Tab)") {
-            let _ = app.update(m);
-        }
-        assert!(app.modeller.sketch.is_none());
-        assert_eq!(slab_of(&app, id).1.len(), 1, "the rectangle became an opening");
-        // Cancel leaves at once, with a tool on and a point clicked
-        app.select_modelled(id);
-        let _ = app.update(Message::EditMode);
-        let _ = app.update(Message::EditKey('l'));
-        click(&mut app, 3.0, 1.0);
-        for m in said(&app, "Cancel") {
-            let _ = app.update(m);
-        }
-        assert!(app.modeller.sketch.is_none());
-        assert_eq!(slab_of(&app, id).1.len(), 1, "unchanged");
-    }
-
-    #[test]
     fn a_point_dragged_takes_the_ends_that_met_there() {
         let (mut app, id) = floor();
         let _ = app.update(Message::EditMode);

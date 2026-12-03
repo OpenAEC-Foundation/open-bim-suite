@@ -2389,6 +2389,17 @@
     "Next click without snaps": "Siguiente clic sin snaps",
     "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Desactiva todos los snaps de objetos (extremos, puntos medios, rejilla, líneas, cruces) o los vuelve a activar",
     "Snap to the centre of columns, piles and objects": "Se ajusta al centro de pilares, pilotes y objetos",
-    "Join with a mitre": "Unir a inglete"
+    "Join with a mitre": "Unir a inglete",
+    "Cancel (Esc)": "Cancelar (Esc)",
+    "Closes the sketch without making or changing anything": "Cierra el boceto sin crear ni cambiar nada",
+    "Draws a circle from its centre and a point on it": "Dibuja un círculo con su centro y un punto de él",
+    "Draws a rectangle from two corners": "Dibuja un rectángulo con dos esquinas",
+    "Draws an arc from its start, its end and a point on it": "Dibuja un arco con su inicio, su final y un punto de él",
+    "Draws lines by clicking the points": "Dibuja líneas haciendo clic en los puntos",
+    "Draws the line the stair climbs along, from its foot": "Dibuja la línea a lo largo de la cual sube la escalera, desde su pie",
+    "Makes the element of the sketch; Enter and Tab do the same": "Crea el elemento del boceto; Intro y Tab hacen lo mismo",
+    "Picks a line of the sketch; dragging moves a point": "Elige una línea del boceto; arrastrar mueve un punto",
+    "Takes a side of a wall, an edge of a floor, a beam or a grid line over as a line": "Toma como línea el lado de un muro, el borde de un suelo, una viga o una línea de rejilla",
+    "Takes away the stretch of a line that is clicked": "Quita el tramo de una línea en el que se hace clic"
   }
 }

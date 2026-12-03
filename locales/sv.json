@@ -2389,6 +2389,17 @@
     "Next click without snaps": "Nästa klick utan fästpunkter",
     "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Slår av alla fästpunkter för objekt (ändpunkter, mittpunkter, raster, linjer, korsningar) eller slår på dem igen",
     "Snap to the centre of columns, piles and objects": "Fäster vid mitten av pelare, pålar och objekt",
-    "Join with a mitre": "Foga med gering"
+    "Join with a mitre": "Foga med gering",
+    "Cancel (Esc)": "Avbryt (Esc)",
+    "Closes the sketch without making or changing anything": "Stänger skissen utan att skapa eller ändra något",
+    "Draws a circle from its centre and a point on it": "Ritar en cirkel från dess medelpunkt och en punkt på den",
+    "Draws a rectangle from two corners": "Ritar en rektangel från två hörn",
+    "Draws an arc from its start, its end and a point on it": "Ritar en båge från dess början, dess slut och en punkt på den",
+    "Draws lines by clicking the points": "Ritar linjer genom att klicka på punkterna",
+    "Draws the line the stair climbs along, from its foot": "Ritar linjen som trappan stiger längs, från foten",
+    "Makes the element of the sketch; Enter and Tab do the same": "Skapar elementet av skissen; Enter och Tab gör detsamma",
+    "Picks a line of the sketch; dragging moves a point": "Väljer en linje i skissen; att dra flyttar en punkt",
+    "Takes a side of a wall, an edge of a floor, a beam or a grid line over as a line": "Tar över en väggsida, en golvkant, en balk eller en rasterlinje som linje",
+    "Takes away the stretch of a line that is clicked": "Tar bort den del av en linje som klickas"
   }
 }

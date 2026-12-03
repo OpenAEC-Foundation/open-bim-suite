@@ -1584,3 +1584,42 @@ fn h_hides_the_selection_and_shift_h_shows_all_again_in_the_modeller_while_shift
     let _ = studio.update(key("i", false));
     assert!(studio.app.modeller.grid_tool, "I alone is still the grid tool");
 }
+
+/// The sketch's tools, Finish and Cancel are a group of the ribbon while a sketch is open, not
+/// a bar over the view; they end up where Tab, Esc and the letter keys do.
+#[test]
+fn the_sketch_tools_are_a_ribbon_group_while_a_sketch_is_open() {
+    use suite_modeller::sketch::SketchTool;
+    use openaec_ui::design::command::CommandKind;
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let ids_of = |studio: &Studio| -> Vec<&'static str> {
+        studio.ribbon_groups_of(RibbonPage::Model).iter().filter(|g| g.0 == studio.l().text("Schets", "Sketch")).flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
+    };
+    // no sketch: no group, and the tools are off
+    assert!(ids_of(&studio).is_empty());
+    assert!(!studio.command("sketch.line").enabled && !studio.command("sketch.finish").enabled);
+    // the Roof button opens a sketch: the group is there, with every tool and the two ends
+    let _ = studio.update(studio.command("model.roof").message);
+    assert!(studio.app.modeller.sketch.is_some());
+    let ids = ids_of(&studio);
+    for id in ["sketch.pick", "sketch.line", "sketch.rectangle", "sketch.circle", "sketch.arc", "sketch.trace", "sketch.trim", "sketch.finish", "sketch.cancel"] {
+        assert!(ids.contains(&id) && studio.command(id).enabled, "{id}: {ids:?}");
+    }
+    // a stair's climb line is a tool of a stair's sketch alone
+    assert!(!ids.contains(&"sketch.path"));
+    // the tool that is on shows so; a press changes it
+    assert!(studio.command("sketch.line").kind == CommandKind::Mode(true));
+    let _ = studio.update(studio.command("sketch.rectangle").message);
+    assert_eq!(studio.app.modeller.sketch.as_ref().map(|s| s.tool), Some(SketchTool::Rectangle));
+    assert!(studio.command("sketch.rectangle").kind == CommandKind::Mode(true) && studio.command("sketch.line").kind == CommandKind::Mode(false));
+    // Finish asks the sketch to end as Tab does: an empty sketch says why it cannot
+    let _ = studio.update(studio.command("sketch.finish").message);
+    assert!(studio.app.modeller.sketch.as_ref().is_some_and(|s| s.error.is_some()));
+    // Cancel ends the sketch, the group goes with it
+    let _ = studio.update(studio.command("sketch.cancel").message);
+    assert!(studio.app.modeller.sketch.is_none());
+    assert!(ids_of(&studio).is_empty());
+}

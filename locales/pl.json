@@ -2389,6 +2389,17 @@
     "Next click without snaps": "Następne kliknięcie bez przyciągania",
     "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Wyłącza wszystkie przyciągania do obiektów (końce, środki, siatka, linie, przecięcia) lub włącza je z powrotem",
     "Snap to the centre of columns, piles and objects": "Przyciąga do środka słupów, pali i obiektów",
-    "Join with a mitre": "Połącz na ukos"
+    "Join with a mitre": "Połącz na ukos",
+    "Cancel (Esc)": "Anuluj (Esc)",
+    "Closes the sketch without making or changing anything": "Zamyka szkic bez tworzenia ani zmieniania czegokolwiek",
+    "Draws a circle from its centre and a point on it": "Rysuje okrąg ze środka i punktu na nim",
+    "Draws a rectangle from two corners": "Rysuje prostokąt z dwóch narożników",
+    "Draws an arc from its start, its end and a point on it": "Rysuje łuk z początku, końca i punktu na nim",
+    "Draws lines by clicking the points": "Rysuje linie przez klikanie punktów",
+    "Draws the line the stair climbs along, from its foot": "Rysuje linię, wzdłuż której wspinają się schody, od ich podstawy",
+    "Makes the element of the sketch; Enter and Tab do the same": "Tworzy element ze szkicu; Enter i Tab robią to samo",
+    "Picks a line of the sketch; dragging moves a point": "Wybiera linię szkicu; przeciągnięcie przesuwa punkt",
+    "Takes a side of a wall, an edge of a floor, a beam or a grid line over as a line": "Przejmuje jako linię bok ściany, krawędź stropu, belkę lub linię siatki",
+    "Takes away the stretch of a line that is clicked": "Usuwa kliknięty odcinek linii"
   }
 }

@@ -1081,30 +1081,11 @@ pub impl App {
         })
     }
 
-    /// The sketch's tools as buttons, over the view's top left: the tool that is on shows so, and
-    /// Finish and Cancel end the sketch as Tab and Esc do.
-    fn sketch_bar(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
-        use crate::app::Message;
-        use iced::widget::{button, container, text, Row};
-        let sketch = self.modeller.sketch.as_ref()?;
-        // each button under its name, so it is found by it (a screen reader, a remote click)
-        use openaec_ui::design::a11y::{node as named, Node, Role};
-        let tool = |label: &'static str, key: char, on: bool| named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(on, s)).on_press(Message::EditKey(key)), Node::new(Role::ToggleButton, label).checked(on));
-        let is = |t: SketchTool| sketch.tool == t;
-        let bar = Row::new()
-            .spacing(4)
-            .push(tool(l.text("Kiezen (S)", "Pick (S)"), 's', is(SketchTool::Pick)))
-            .push(tool(l.text("Lijn (L)", "Line (L)"), 'l', is(SketchTool::Line)))
-            .push(tool(l.text("Rechthoek (R)", "Rectangle (R)"), 'r', is(SketchTool::Rectangle)))
-            .push(tool(l.text("Cirkel (C)", "Circle (C)"), 'c', is(SketchTool::Circle)))
-            .push(tool(l.text("Boog (A)", "Arc (A)"), 'a', is(SketchTool::Arc)))
-            .push(tool(l.text("Overnemen (O)", "Pick lines (O)"), 'o', is(SketchTool::Trace)))
-            .push(tool(l.text("Trimmen (T)", "Trim (T)"), 't', is(SketchTool::Trim)))
-            .push(sketch.stair.then(|| tool(l.text("Looplijn (P)", "Climb line (P)"), 'p', is(SketchTool::Path))))
-            .push(self.sketch_slope_row(p, l))
-            .push(named(button(text(l.text("Klaar (Tab)", "Finish (Tab)")).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::EditMode), Node::new(Role::Button, l.text("Schets klaar", "Finish sketch"))))
-            .push(named(button(text(l.text("Annuleren", "Cancel")).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::SketchCancel), Node::new(Role::Button, l.text("Schets annuleren", "Cancel sketch"))));
-        Some(container(bar.wrap()).padding([2, 8]).into())
+    /// The options of the sketch's tool, for the right pane: the slope of the picked line of a
+    /// roof's outline. The tools themselves, Finish and Cancel are a group of the ribbon.
+    fn sketch_options(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
+        let row = self.sketch_slope_row(p, l)?;
+        Some(iced::widget::container(row).padding([2, 8]).into())
     }
 
     /// Whether the sketch open is a new roof's: the Slab tool makes a roof.

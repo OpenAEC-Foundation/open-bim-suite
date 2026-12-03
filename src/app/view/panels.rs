@@ -349,8 +349,8 @@ pub impl App {
         if let Some(rows) = self.ifc_properties(p, l) {
             content = content.push(section("IFCX")).push(rows).push(rule::horizontal(1));
         }
-        // the sketch of a floor: its tools, first, so Finish and Cancel are in sight
-        if let Some(rows) = self.sketch_bar(p, l) {
+        // the sketch of a floor: the options of its tool (its tools are on the ribbon)
+        if let Some(rows) = self.sketch_options(p, l) {
             content = content.push(section(l.text("Schets", "Sketch"))).push(rows).push(rule::horizontal(1));
         }
         // a tool on: its type and sizes

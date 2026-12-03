@@ -449,6 +449,16 @@ impl Studio {
                 (l.text("Regelset", "Rule set"), vec![smalls(&["collaborate.rules-open", "collaborate.rules-save"])]),
             ],
         };
+        let mut groups = groups;
+        // while a sketch is open its tools are the first group of the tabs it is drawn from
+        if matches!(page, RibbonPage::Model | RibbonPage::Mep) && self.app.modeller.sketch.is_some() {
+            let mut tools = vec!["sketch.pick", "sketch.line", "sketch.rectangle", "sketch.circle", "sketch.arc", "sketch.trace", "sketch.trim"];
+            if self.app.modeller.sketch.as_ref().is_some_and(|s| s.stair) {
+                tools.push("sketch.path");
+            }
+            let (first, more) = tools.split_at(4);
+            groups.insert(0, (l.text("Schets", "Sketch"), vec![smalls(first), smalls(more), large("sketch.finish"), large("sketch.cancel")]));
+        }
         groups
     }
 
