@@ -728,6 +728,21 @@ pub impl App {
         self.put_join(name, made);
     }
 
+    /// Lets the selected end plate follow the profile it is bolted to (against the web of an
+    /// I-section), or lie on its outermost face.
+    fn set_join_on_web(&mut self, on: bool) {
+        let Some(e) = self.defined().cloned() else { return };
+        let Shape::Connection(c) = &e.shape else { return };
+        let ConnectionKind::EndPlate(plate) = c.kind else { return };
+        if plate.follows_profile == on {
+            return;
+        }
+        let mut changed = e.clone();
+        changed.shape = Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(bim_core::join::EndPlate { follows_profile: on, ..plate }), ..c.clone() });
+        self.modeller.refusal = None;
+        self.change_element(changed);
+    }
+
     /// Lets member `id` of the selected join run through: it becomes its primary, the others
     /// keep their order.
     fn join_through(&mut self, id: bim_core::ElementId) {
@@ -1155,6 +1170,12 @@ pub impl App {
                     .push(field(l.text("Bout (m)", "Bolt (m)"), F::Bolt))
                     .push(field(l.text("Gat (m)", "Hole (m)"), F::Hole))
                     .push(field(l.text("Bouten per rij", "Bolts per row"), F::BoltRows));
+            }
+            // an end plate lies on the outermost face, or against the web of an I-section
+            if let ConnectionKind::EndPlate(plate) = c.kind {
+                let on = plate.follows_profile;
+                let label = l.text("Plaat tegen het lijf", "Plate against the web");
+                rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) }).on_press(Message::JoinOnWeb(!on)), a11y::Role::Button, label));
             }
         }
         // a system with a grid of its own: how its bays are divided along its line

@@ -261,6 +261,7 @@ pub impl App {
             Message::JoinWallsThrough(name) => self.join_walls(true, name),
             Message::JoinWallsMitre(name) => self.join_walls(false, name),
             Message::JoinThrough(id) => self.join_through(id),
+            Message::JoinOnWeb(on) => self.set_join_on_web(on),
             Message::PickJoin(id) => self.select_modelled(id),
             Message::SaveDialog => {
                 let Some(model) = &self.model else { return Task::none() };

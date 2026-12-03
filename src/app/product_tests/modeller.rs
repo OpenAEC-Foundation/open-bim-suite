@@ -8362,6 +8362,29 @@ pub mod join_finishes {
         assert!(app.modeller.refusal.is_some());
         assert_eq!(joins(&app).len(), 1);
     }
+
+    #[test]
+    fn an_end_plate_goes_against_the_web_of_an_i_section_when_asked() {
+        let (mut app, column, beam) = i_column_and_beam();
+        app.select_modelled_all(&[column, beam]);
+        let _ = app.update(Message::Connect(ConnectionKind::EndPlate(bim_core::join::EndPlate::default()), "End plate"));
+        let join = joins(&app)[0];
+        let follows = |app: &App| match line_of(app, join).0 {
+            ConnectionKind::EndPlate(p) => p.follows_profile,
+            _ => panic!("an end plate"),
+        };
+        assert!(!follows(&app));
+        app.select_modelled(join);
+        {
+            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+            assert!(ui.find("Plate against the web").is_ok());
+        }
+        app.keep_model_history();
+        let _ = app.update(Message::JoinOnWeb(true));
+        assert!(follows(&app));
+        let _ = app.update(Message::Undo);
+        assert!(!follows(&app));
+    }
 }
 
 pub mod options {

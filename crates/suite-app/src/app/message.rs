@@ -580,6 +580,8 @@ pub enum Message {
     JoinWallsMitre(&'static str),
     /// Let a member of the selected join run through.
     JoinThrough(bim_core::ElementId),
+    /// Let the selected end plate lie against the web of an I-section (`true`) or on the outermost face.
+    JoinOnWeb(bool),
     /// A click on a join's mark: it is selected.
     PickJoin(bim_core::ElementId),
     /// A finger (`true`) or a mouse button (`false`) went down.
