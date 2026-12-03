@@ -702,6 +702,15 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
     if let Some(rooms) = flat.values().find_map(|node| node.attributes.get(crate::export::ifcx::ROOMS)) {
         definitions.push(serde_json::json!({ crate::export::ifcx::ROOMS: (**rooms).clone() }));
     }
+    // its design options and variants, and whether the files composed are those of a variant or
+    // of a design option of such a project (by path, so the same file each time)
+    let mut paths: Vec<&String> = flat.keys().collect();
+    paths.sort();
+    for key in [crate::export::ifcx::OPTIONS, crate::export::ifcx::OPTION_LAYER, crate::export::ifcx::VARIANT] {
+        if let Some(value) = paths.iter().find_map(|path| flat[*path].attributes.get(key).filter(|v| !v.is_null())) {
+            definitions.push(serde_json::json!({ key: (**value).clone() }));
+        }
+    }
     let project = ProjectData { info, levels, level_paths, drawings, elements: definitions, ..ProjectData::default() };
     Ok(Loaded { structural: Vec::new(), origin: None, layers, views: Vec::new(), project })
 }

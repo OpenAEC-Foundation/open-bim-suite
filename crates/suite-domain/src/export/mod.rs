@@ -17,6 +17,7 @@ pub mod pdf;
 mod pdf_font;
 pub mod report;
 pub mod svg;
+pub mod variants;
 pub mod xlsx;
 
 pub use ifc::Schema as IfcSchema;

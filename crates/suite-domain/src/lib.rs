@@ -9,6 +9,8 @@ pub mod frame_log;
 pub mod loaders;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod managed;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod project_git;
 pub mod scene;
 pub mod structural;
 pub mod view3d;

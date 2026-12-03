@@ -51,6 +51,15 @@ pub const DEFINITION: &str = "OpenAEC_definition";
 pub const DERIVED: &str = "OpenAEC_derived";
 /// The attribute of the node that holds the names given to a modelled project's spaces.
 pub const ROOMS: &str = "openaec::rooms";
+/// The attribute of the node that holds a modelled project's design options and variants (see
+/// `bim_core::options`); the reader gives it back among the project's definitions, under this key.
+pub const OPTIONS: &str = "openaec::options";
+/// The attribute that marks the file of a design option of a project kept in Git (see
+/// [`super::variants`]): the project's base file, the option's id and its name.
+pub const OPTION_LAYER: &str = "openaec::option";
+/// The attribute that marks the file of a variant of a project kept in Git: the project's base
+/// file, the variant's name and its options.
+pub const VARIANT: &str = "openaec::variant";
 
 /// The attribute of a grid line's node that holds its definition: its name and its ends in plan
 /// (`start`, `end`: x, y in metres). The reader gives it back among the project's definitions,
@@ -100,6 +109,31 @@ fn mesh_of(layer: &crate::model::Layer, indices: &[u32]) -> (Vec<[f32; 3]>, Vec<
 
 /// Writes the model and its document as an IFCX file named `file_name`.
 pub fn write(model: &Model, document: &Document, file_name: &str, out: &mut impl Write) -> io::Result<()> {
+    serde_json::to_writer(&mut *out, &write_value(model, document, file_name, false)).map_err(io::Error::other)
+}
+
+/// The path of the node of element `id` of the project whose base file is named `file_name`, in
+/// whichever of its files the element is written: the same in its base file and in the file of a
+/// design option, whatever its layer (see [`write_value`]).
+pub fn stable_element_path(file_name: &str, id: u64) -> String {
+    uuid(&format!("{file_name}/element/{id}"))
+}
+
+/// The path of the node of a layer's element: [`element_path`], or with `stable` for an element
+/// [`stable_element_path`].
+fn node_path(file_name: &str, layer: usize, id: u64, stable: bool) -> String {
+    if stable && id != u64::MAX {
+        stable_element_path(file_name, id)
+    } else {
+        element_path(file_name, layer, id)
+    }
+}
+
+/// The IFCX file of the model and its document, named `file_name`, as JSON. With `stable`, the
+/// node of an element is named by its id alone ([`stable_element_path`]), not by its layer too:
+/// so it keeps its path when another file of the project (a design option) holds it, or when the
+/// layers come in another order.
+pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: bool) -> Value {
     let stem = Path::new(file_name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let project = uuid(&format!("{file_name}/project"));
     let building = uuid(&format!("{file_name}/building"));
@@ -173,7 +207,7 @@ pub fn write(model: &Model, document: &Document, file_name: &str, out: &mut impl
             if rgba[3] < 0.999 {
                 attributes.insert("bsi::ifc::presentation::opacity".into(), json!(rgba[3]));
             }
-            let path = element_path(file_name, li, id);
+            let path = node_path(file_name, li, id, stable);
             // a framed system is its prefab units: each an assembly of its own under it, with
             // the unit's part of the mesh; the system itself has none then
             let mut units = Map::new();
@@ -184,7 +218,7 @@ pub fn write(model: &Model, document: &Document, file_name: &str, out: &mut impl
                     continue;
                 }
                 let rgba = colour.unwrap_or(rgba);
-                let unit = uuid(&format!("{file_name}/element/{li}/{id}/assembly/{}", a.number));
+                let unit = if stable { uuid(&format!("{file_name}/element/{id}/assembly/{}", a.number)) } else { uuid(&format!("{file_name}/element/{li}/{id}/assembly/{}", a.number)) };
                 data.push(json!({"path": unit, "attributes": {
                     "bsi::ifc::class": {"code": "IfcElementAssembly"},
                     "bsi::ifc::prop::Name": a.mark,
@@ -245,9 +279,9 @@ pub fn write(model: &Model, document: &Document, file_name: &str, out: &mut impl
     // the library of a modelled project: its materials and types, as a library file holds them
     data.extend(model.project.types.iter().cloned());
     data.push(json!({"path": project, "children": project_children, "attributes": {"bsi::ifc::class": {"code": "IfcProject"}, "bsi::ifc::prop::Name": stem}}));
-    data.extend(document.ifcx_drawing_nodes_with(&|set| hidden_paths(model, file_name, set)));
+    data.extend(document.ifcx_drawing_nodes_with(&|set| hidden_paths(model, file_name, set, stable)));
 
-    let file = json!({
+    json!({
         "header": {
             "id": file_name,
             "ifcxVersion": "ifcx_alpha",
@@ -258,15 +292,13 @@ pub fn write(model: &Model, document: &Document, file_name: &str, out: &mut impl
         "imports": [],
         "schemas": {},
         "data": data,
-    });
-    serde_json::to_writer(&mut *out, &file).map_err(io::Error::other)?;
-    Ok(())
+    })
 }
 
 /// The element nodes written for a model's units: (unit, node path), a unit once per layer it
 /// is drawn on. A layer without elements is one node, the rest of that layer; the rest of a
 /// layer of a combined model is not named, its layers not being told apart by model here.
-fn element_nodes(model: &Model, file_name: &str) -> Vec<(UnitKey, String)> {
+fn element_nodes(model: &Model, file_name: &str, stable: bool) -> Vec<(UnitKey, String)> {
     let one_file = model.origins.len() <= 1;
     let mut nodes = Vec::new();
     for (li, layer) in model.layers.iter().enumerate().filter(|(_, l)| !l.points) {
@@ -278,7 +310,7 @@ fn element_nodes(model: &Model, file_name: &str) -> Vec<(UnitKey, String)> {
         }
         let mut seen = std::collections::HashSet::new();
         for &(id, _, _) in layer.elements.iter().filter(|e| seen.insert(e.0)) {
-            nodes.push((UnitKey::Element(model.element_key(id)), element_path(file_name, li, id)));
+            nodes.push((UnitKey::Element(model.element_key(id)), node_path(file_name, li, id, stable)));
         }
     }
     nodes
@@ -287,8 +319,8 @@ fn element_nodes(model: &Model, file_name: &str) -> Vec<(UnitKey, String)> {
 /// The attribute a view's node gets for the elements it hides: the paths of their nodes in the
 /// file named `file_name` (`hidden`), or, when it hides most of them (Isolate), the paths of
 /// those it shows (`shown`).
-fn hidden_paths(model: &Model, file_name: &str, hidden: &UnitKeySet) -> Option<(&'static str, Value)> {
-    let nodes = element_nodes(model, file_name);
+fn hidden_paths(model: &Model, file_name: &str, hidden: &UnitKeySet, stable: bool) -> Option<(&'static str, Value)> {
+    let nodes = element_nodes(model, file_name, stable);
     let (off, on): (Vec<_>, Vec<_>) = nodes.into_iter().partition(|(key, _)| hidden.contains(key));
     if off.is_empty() {
         return None;
