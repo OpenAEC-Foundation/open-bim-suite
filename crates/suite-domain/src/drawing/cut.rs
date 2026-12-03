@@ -89,6 +89,9 @@ pub struct Fill {
 
 /// Two faces meeting at a sharper angle than this (degrees) make a visible edge.
 const CREASE_DEGREES: f32 = 20.0;
+/// A face whose normal points less than this far along the viewing direction (as a share of its
+/// length) is seen edge on, and counts as neither facing the viewer nor facing away.
+const SIDE: f32 = 0.03;
 
 /// What of the model a drawing takes: the layers that are on (all of them where the list ends)
 /// and, on those, the triangles that are not hidden (by their layer and first vertex: the
@@ -416,8 +419,9 @@ fn feature_edges_apart(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f
     let crease = CREASE_DEGREES.to_radians().cos();
     let faint = shown.faint.filter(|_| apart);
     // per edge its ends and, among all faces, the faint ones and the others: the normal of its
-    // first face, how many faces, a crease seen
-    type Among = ([f32; 3], u32, bool);
+    // first face, how many faces, a crease seen, a silhouette seen (its two faces turned one
+    // towards the viewer and one away: the outline of a rounded body that has no crease)
+    type Among = ([f32; 3], u32, bool, bool);
     let mut edges: HashMap<([i64; 3], [i64; 3]), ([f32; 3], [f32; 3], [Among; 3]), std::hash::BuildHasherDefault<Mix>> = HashMap::default();
     for (i, layer) in model.layers.iter().enumerate().filter(|(i, l)| !l.points && shown.on(*i)) {
         let p = &layer.positions;
@@ -442,14 +446,21 @@ fn feature_edges_apart(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f
                 let (a, b) = (c[k], c[(k + 1) % 3]);
                 let (ka, kb) = (key(a), key(b));
                 let id = if ka <= kb { (ka, kb) } else { (kb, ka) };
-                let entry = edges.entry(id).or_insert((a, b, [([0.0; 3], 0, false); 3]));
+                let entry = edges.entry(id).or_insert((a, b, [([0.0; 3], 0, false, false); 3]));
                 for among in std::iter::once(0).chain(own) {
                     let state = &mut entry.2[among];
                     state.1 += 1;
                     if state.1 == 1 {
                         state.0 = n;
-                    } else if state.0[0] * n[0] + state.0[1] * n[1] + state.0[2] * n[2] < crease {
-                        state.2 = true;
+                    } else {
+                        if state.0[0] * n[0] + state.0[1] * n[1] + state.0[2] * n[2] < crease {
+                            state.2 = true;
+                        }
+                        // one face toward the viewer (its normal against the depth), the other
+                        // away; a face seen edge on (a vertical wall) is neither
+                        if state.0[2] * n[2] < -SIDE * SIDE {
+                            state.3 = true;
+                        }
                     }
                 }
             }
@@ -471,9 +482,10 @@ fn feature_edges_apart(model: &Model, shown: Shown, map: impl Fn([f32; 3]) -> [f
             continue;
         }
         let at = |t: f32| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
-        for (k, (_, faces, sharp)) in among.into_iter().enumerate() {
-            // an edge of one face, or of faces that meet in a crease
-            if faces == 1 || faces > 1 && sharp {
+        for (k, (_, faces, sharp, silhouette)) in among.into_iter().enumerate() {
+            // an edge of one face, of faces that meet in a crease, or where two faces turn from
+            // facing the viewer to facing away
+            if faces == 1 || faces > 1 && sharp || faces == 2 && silhouette {
                 out[k].push([at(t0), at(t1)]);
             }
         }
@@ -1310,6 +1322,51 @@ mod tests {
         let ceiling = ceiling_at(&model, Shown::all(), 1.5, 3.0);
         assert!(ceiling.below.iter().filter(inside).count() == 0, "{:?}", ceiling.below);
         assert!(!ceiling.below.is_empty());
+    }
+
+    /// A closed pillow, 0.8 x 0.5 m at `(x, y)`, its widest ring at height `z` and 0.1 m above and
+    /// under it its faces: the sides lean in 15 mm per 0.1 m, so the two faces that meet at the
+    /// widest ring turn only 17 degrees (under the crease angle) and the ring is the outline of
+    /// the body seen from above, though no crease.
+    fn pillow(x: f32, y: f32, z: f32) -> Layer {
+        let ring = |inset: f32, z: f32| [[x - 0.4 + inset, y - 0.25 + inset], [x + 0.4 - inset, y - 0.25 + inset], [x + 0.4 - inset, y + 0.25 - inset], [x - 0.4 + inset, y + 0.25 - inset]].map(|p| [p[0], p[1], z]);
+        // widest, top, bottom ring, then the centres of the top and bottom
+        let mut positions: Vec<f32> = [ring(0.0, z), ring(0.015, z + 0.1), ring(0.015, z - 0.1)].iter().flatten().flatten().copied().collect();
+        positions.extend([x, y, z + 0.1, x, y, z - 0.1]);
+        let mut indices = Vec::new();
+        for i in 0..4u32 {
+            let j = (i + 1) % 4;
+            let (a, t, b) = (i, 4 + i, 8 + i);
+            let (a2, t2, b2) = (j, 4 + j, 8 + j);
+            indices.extend([a, a2, t2, a, t2, t, a2, a, b, a2, b, b2, t, t2, 12, b2, b, 13]);
+        }
+        Layer { name: "Pillow".into(), positions, indices, ..Layer::default() }
+    }
+
+    /// The lines on the widest ring of a pillow at `(x, y)`: the long and the short sides.
+    fn ring_of(lines: &[Segment], x: f32, y: f32) -> usize {
+        let near = |v: f32, w: f32| (v - w).abs() < 1e-3;
+        lines.iter().filter(|[a, b]| (a[0] - x).abs() < 0.5 && (b[0] - x).abs() < 0.5).filter(|[a, b]| (near(a[0], x - 0.4) && near(b[0], x - 0.4)) || (near(a[0], x + 0.4) && near(b[0], x + 0.4)) || (near(a[1], y - 0.25) && near(b[1], y - 0.25)) || (near(a[1], y + 0.25) && near(b[1], y + 0.25))).count()
+    }
+
+    #[test]
+    fn a_plan_draws_the_outline_of_a_rounded_body() {
+        let model = Model::new(PathBuf::from("bed.obj"), "OBJ", vec![pillow(1.0, 1.0, 0.5)]);
+        let plan = plan_at(&model, Shown::all(), 0.0, 1.0);
+        // the four sides of its widest ring, where its faces turn from up to down
+        assert_eq!(ring_of(&plan.below, 1.0, 1.0), 4, "{:?}", plan.below);
+        let on_ring: f32 = plan.below.iter().filter(|[a, b]| ring_of(&[[*a, *b]], 1.0, 1.0) == 1).map(|[a, b]| (b[0] - a[0]).hypot(b[1] - a[1])).sum();
+        assert!((on_ring - 2.6).abs() < 1e-3, "{on_ring}");
+    }
+
+    #[test]
+    fn the_outline_of_a_rounded_body_is_hidden_where_something_nearer_covers_it() {
+        // one pillow beside a table top (0.75 m), one under it
+        let top = block("Top", [3.0, 0.0, 0.7], [5.0, 2.0, 0.75]);
+        let model = Model::new(PathBuf::from("room.obj"), "OBJ", vec![top, pillow(1.0, 1.0, 0.3), pillow(4.0, 1.0, 0.3)]);
+        let plan = plan_at(&model, Shown::all(), 0.0, 1.0);
+        assert_eq!(ring_of(&plan.below, 1.0, 1.0), 4, "the one beside the table shows its ring");
+        assert_eq!(ring_of(&plan.below, 4.0, 1.0), 0, "the one under the table top stays hidden");
     }
 
     #[test]
