@@ -443,6 +443,17 @@ impl Studio {
                     if press.modifiers.shift() && matches!(&press.key, Key::Character(c) if c.eq_ignore_ascii_case("c")) {
                         return self.update(Msg::App(Message::Cursor3dHome));
                     }
+                    // Shift+H shows everything again and Shift+I isolates the selection (H hides it);
+                    // plain I is the grid tool of the Modeller
+                    if press.modifiers.shift() {
+                        if let Key::Character(c) = &press.key {
+                            match c.to_ascii_lowercase().as_str() {
+                                "h" => return self.update(Msg::App(Message::ShowAllElements)),
+                                "i" => return self.update(Msg::App(Message::IsolateSelection)),
+                                _ => {}
+                            }
+                        }
+                    }
                     let steps: Option<Vec<Step>> = match &press.key {
                         Key::Character(c) => c.chars().next().filter(|c| c.is_ascii_alphabetic()).map(|c| self.keys.steps(c, Instant::now())),
                         Key::Named(Named::PageUp) => Some(vec![Step::Key(ModelKey::LevelUp)]),

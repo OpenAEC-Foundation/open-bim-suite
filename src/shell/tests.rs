@@ -1556,3 +1556,31 @@ fn two_letters_start_a_command_esc_ends_it_and_space_runs_it_again() {
     assert_eq!(studio.keys.pending(), None);
     assert_eq!(tool(&studio), Some(suite_modeller::ModelTool::Wall));
 }
+
+#[test]
+fn h_hides_the_selection_and_shift_h_shows_all_again_in_the_modeller_while_shift_i_isolates_it() {
+    use iced::keyboard::{Key, Modifiers};
+    let key = |c: &str, shift: bool| Msg::Key(KeyPress { key: Key::Character(c.into()), modifiers: if shift { Modifiers::SHIFT } else { Modifiers::empty() } });
+    let mut app = App::default();
+    app.add_demo_building();
+    app.select_modelled(bim_core::ElementId(2));
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    assert!(studio.app.hidden.is_empty());
+    // H: the selected wall goes
+    let _ = studio.update(key("h", false));
+    let _ = studio.update(Msg::KeyWindow);
+    assert!(!studio.app.hidden.is_empty(), "H hides the selection");
+    let hidden = studio.app.hidden.len();
+    // Shift+H: all of it back (it did not hide once more)
+    let _ = studio.update(key("H", true));
+    assert!(studio.app.hidden.is_empty(), "Shift+H shows all");
+    // I alone is the grid tool; Shift+I isolates: every unit but the selected one is hidden
+    studio.app.select_modelled(bim_core::ElementId(2));
+    let _ = studio.update(key("I", true));
+    assert!(studio.app.hidden.len() > hidden, "Shift+I hides all but the selection");
+    assert!(!studio.app.modeller.grid_tool, "and starts no grid tool");
+    let _ = studio.update(key("H", true));
+    let _ = studio.update(key("i", false));
+    assert!(studio.app.modeller.grid_tool, "I alone is still the grid tool");
+}
