@@ -1457,6 +1457,7 @@ pub struct State {
 }
 
 /// What a project that was opened brings of the rule set: put in the rule set in use by name.
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 #[derive(Debug, Default)]
 pub struct Adopting {
     pub classifications: Vec<crate::app::kinds::validator::rules::Classification>,
