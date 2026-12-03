@@ -32,7 +32,6 @@ use crate::theme::Palette;
 use bim_core::join::{BasePlate, Bend, EndPlate, FinPlate, Tee, Transition};
 use bim_core::ConnectionKind;
 use bim_library::connection::{Between, ConnectionType, EdgeFinish, Family, Recipe};
-use bim_library::profile::LinearRole;
 use bim_library::{Lang, Library, LibraryError};
 use iced::widget::text::Wrapping;
 use iced::widget::{button, column, container, pick_list, row, text, text_input, Column, Space};
@@ -51,33 +50,13 @@ pub fn kind(recipe: &Recipe) -> ConnectionKind {
         Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows } => ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows }),
         Recipe::Splice { thickness, margin, bolt, hole, rows } => ConnectionKind::Splice(EndPlate { thickness, margin, bolt, hole, rows, follows_profile: false }),
         Recipe::BasePlate { thickness, margin, grout, bolt, hole, length } => ConnectionKind::BasePlate(BasePlate { thickness, margin, grout, bolt, hole, length }),
-        Recipe::Bend { radius, role } => ConnectionKind::Bend(Bend { radius, role: run(role) }),
-        Recipe::Tee { length, role } => ConnectionKind::Tee(Tee { length, role: run(role) }),
-        Recipe::Transition { length, role } => ConnectionKind::Transition(Transition { length, role: run(role) }),
+        Recipe::Bend { radius, role } => ConnectionKind::Bend(Bend { radius, role: bim_core::LinearRole::of_library(role) }),
+        Recipe::Tee { length, role } => ConnectionKind::Tee(Tee { length, role: bim_core::LinearRole::of_library(role) }),
+        Recipe::Transition { length, role } => ConnectionKind::Transition(Transition { length, role: bim_core::LinearRole::of_library(role) }),
         // a line join: square is the butt (its first runs through), the others the mitre with their
         // finish set (see [`line`])
         Recipe::LineJoin { finish: EdgeFinish::Square, .. } => ConnectionKind::Butt,
         Recipe::LineJoin { .. } => ConnectionKind::Mitre,
-    }
-}
-
-/// The kernel's run of a service that the library's role names.
-fn run(role: LinearRole) -> bim_core::LinearRole {
-    match role {
-        LinearRole::Pipe => bim_core::LinearRole::Pipe,
-        LinearRole::CableTray => bim_core::LinearRole::CableTray,
-        LinearRole::Duct => bim_core::LinearRole::Duct,
-        _ => bim_core::LinearRole::Member,
-    }
-}
-
-/// The library's role of a run of a service; none for a member, which has no fittings.
-fn of_run(role: bim_core::LinearRole) -> Option<LinearRole> {
-    match role {
-        bim_core::LinearRole::Pipe => Some(LinearRole::Pipe),
-        bim_core::LinearRole::CableTray => Some(LinearRole::CableTray),
-        bim_core::LinearRole::Duct => Some(LinearRole::Duct),
-        bim_core::LinearRole::Member => None,
     }
 }
 
@@ -92,9 +71,9 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
         ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows }) => Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows },
         ConnectionKind::Splice(EndPlate { thickness, margin, bolt, hole, rows, .. }) => Recipe::Splice { thickness, margin, bolt, hole, rows },
         ConnectionKind::BasePlate(BasePlate { thickness, margin, grout, bolt, hole, length }) => Recipe::BasePlate { thickness, margin, grout, bolt, hole, length },
-        ConnectionKind::Bend(Bend { radius, role }) => Recipe::Bend { radius, role: of_run(role)? },
-        ConnectionKind::Tee(Tee { length, role }) => Recipe::Tee { length, role: of_run(role)? },
-        ConnectionKind::Transition(Transition { length, role }) => Recipe::Transition { length, role: of_run(role)? },
+        ConnectionKind::Bend(Bend { radius, role }) => Recipe::Bend { radius, role: role.library_role()? },
+        ConnectionKind::Tee(Tee { length, role }) => Recipe::Tee { length, role: role.library_role()? },
+        ConnectionKind::Transition(Transition { length, role }) => Recipe::Transition { length, role: role.library_role()? },
         ConnectionKind::Apart => return None,
     })
 }
