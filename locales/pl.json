@@ -2215,6 +2215,14 @@
     "Snaps off (F3)": "Przyciąganie wył. (F3)",
     "Snaps off": "Przyciąganie wył.",
     "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off": "Całe przyciąganie wyłączone na następne kliknięcie; Shift trzyma linię na kroku kąta, F8 włącza lub wyłącza Orto",
-    "Own angle step": "Własny krok kąta"
+    "Own angle step": "Własny krok kąta",
+    "Butt to profile": "Styk do profilu",
+    "Bevelled mitre": "Ścięcie ukośne ze ściętym narożem",
+    "Cut through": "Przecięta",
+    "Not joined": "Niepołączona",
+    "start": "początek",
+    "end": "koniec",
+    "crossing": "skrzyżowanie",
+    "the corner is too sharp to join; the end is left square": "Narożnik jest zbyt ostry, by go połączyć; koniec pozostaje prosty"
   }
 }

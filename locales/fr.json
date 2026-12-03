@@ -2215,6 +2215,14 @@
     "Snaps off (F3)": "Accroches off (F3)",
     "Snaps off": "Accroches off",
     "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off": "Toutes les accroches coupées pour le prochain clic ; Maj tient la ligne sur le pas d'angle, F8 active ou coupe Ortho",
-    "Own angle step": "Pas d'angle personnalisé"
+    "Own angle step": "Pas d'angle personnalisé",
+    "Butt to profile": "Aboutement au profil",
+    "Bevelled mitre": "Onglet biseauté",
+    "Cut through": "Coupé par l'autre",
+    "Not joined": "Non raccordé",
+    "start": "début",
+    "end": "fin",
+    "crossing": "croisement",
+    "the corner is too sharp to join; the end is left square": "L'angle est trop aigu pour être raccordé ; l'extrémité reste droite"
   }
 }

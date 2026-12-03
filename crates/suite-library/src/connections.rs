@@ -53,7 +53,7 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
         ConnectionKind::Cut => Recipe::Cut,
         ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows }) => Recipe::EndPlate { thickness, margin, bolt, hole, rows },
         ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows }) => Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows },
-        ConnectionKind::Apart | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) => return None,
+        ConnectionKind::ButtToProfile | ConnectionKind::Apart | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) => return None,
     })
 }
 

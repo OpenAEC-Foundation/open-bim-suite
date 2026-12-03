@@ -209,6 +209,9 @@ impl Studio {
             Command::new("model.butt", l.text("Stomp", "Butt"), go(Message::Connect(bim_core::ConnectionKind::Butt, l.text("Verbinding", "Connection"))))
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
                 .enabled(app.selected_joinable()),
+            Command::new("model.butt-profile", l.text("Stomp op profiel", "Butt to profile"), go(Message::Connect(bim_core::ConnectionKind::ButtToProfile, l.text("Verbinding", "Connection"))))
+                .icon(small("grid.end-couple"), large("grid.end-couple"))
+                .enabled(app.selected_linear() == 2),
             Command::new("model.apart", l.text("Los", "Apart"), go(Message::Connect(bim_core::ConnectionKind::Apart, l.text("Verbinding", "Connection"))))
                 .icon(small("edit.clear-all"), large("edit.clear-all"))
                 .enabled(app.selected_joinable()),

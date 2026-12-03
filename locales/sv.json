@@ -2215,6 +2215,14 @@
     "Snaps off (F3)": "Snap av (F3)",
     "Snaps off": "Snap av",
     "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off": "All snap av för nästa klick; Skift håller linjen på vinkelsteget, F8 slår Orto på eller av",
-    "Own angle step": "Eget vinkelsteg"
+    "Own angle step": "Eget vinkelsteg",
+    "Butt to profile": "Stumfog mot profil",
+    "Bevelled mitre": "Avfasad gering",
+    "Cut through": "Genomskuren",
+    "Not joined": "Inte ansluten",
+    "start": "början",
+    "end": "slut",
+    "crossing": "korsning",
+    "the corner is too sharp to join; the end is left square": "Hörnet är för spetsigt för att anslutas; änden lämnas rak"
   }
 }

@@ -7718,3 +7718,118 @@ pub mod angle_settings {
         assert!(near(at(&app, free + DVec3::new(0.0, 10.0, 0.0)), DVec3::new(5.0, 10.0, 0.0)));
     }
 }
+
+pub mod join_finishes {
+    #![allow(dead_code)]
+    use crate::app::{App, Message};
+    use bim_core::element::PlanarForm;
+    use bim_core::{ConnectionDef, ConnectionKind, LinearDef, PlanarDef, ProfileDef, Shape, WallFinish};
+    use glam::{DVec2, DVec3};
+    use openaec_ui::Language;
+    use suite_modeller::*;
+
+    fn wall(start: DVec2, end: DVec2) -> Shape {
+        Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None })
+    }
+
+    /// Two walls 2° apart at (5, 0): not even a bevel fits, so the corner stays unjoined.
+    fn sharp_corner() -> (App, bim_core::ElementId, bim_core::ElementId) {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let back = 2f64.to_radians();
+        let a = app.add_element("Wall", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0))).unwrap();
+        let b = app.add_element("Wall", None, wall(DVec2::new(5.0, 0.0), DVec2::new(5.0 - 5.0 * back.cos(), 5.0 * back.sin()))).unwrap();
+        (app, a, b)
+    }
+
+    fn i_column_and_beam() -> (App, bim_core::ElementId, bim_core::ElementId) {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let column = app
+            .add_element("Column", None, Shape::Linear(LinearDef { start: DVec3::ZERO, end: DVec3::new(0.0, 0.0, 4.0), profile: ProfileDef::ISection { height: 0.3, width: 0.3, web: 0.01, flange: 0.02 }, roll: 0.0, role: Default::default() }))
+            .unwrap();
+        let beam = app
+            .add_element("Beam", None, Shape::Linear(LinearDef { start: DVec3::new(0.0, 0.0, 2.5), end: DVec3::new(5.0, 0.0, 2.5), profile: ProfileDef::Rectangle { width: 0.2, height: 0.4 }, roll: 0.0, role: Default::default() }))
+            .unwrap();
+        (app, column, beam)
+    }
+
+    #[test]
+    fn a_butt_to_the_profile_is_made_from_the_selection_and_changed_back_to_the_square_butt() {
+        let (mut app, column, beam) = i_column_and_beam();
+        app.select_modelled(column);
+        app.select_modelled_all(&[column, beam]);
+        let volume = |app: &App| app.modeller.model.evaluate(beam).unwrap()[0].solid.volume();
+        let _ = app.update(Message::Connect(ConnectionKind::ButtToProfile, "Connection"));
+        let joint = app.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(_))).map(|e| e.id).expect("a join");
+        let kind = |app: &App| match &app.modeller.model.get(joint).unwrap().shape {
+            Shape::Connection(ConnectionDef { kind, .. }) => *kind,
+            _ => unreachable!(),
+        };
+        assert_eq!(kind(&app), ConnectionKind::ButtToProfile);
+        assert!((volume(&app) - 4.995 * 0.2 * 0.4).abs() < 1e-9, "the beam runs on to the web: {}", volume(&app));
+        // the join's properties offer it beside the square butt, which stays the default
+        app.select_modelled(joint);
+        {
+            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+        assert!(ui.find("Butt to profile").is_ok() && ui.find("Butt").is_ok());
+        }
+        let _ = app.update(Message::JoinKind(ConnectionKind::Butt));
+        assert_eq!(kind(&app), ConnectionKind::Butt);
+        assert!((volume(&app) - 4.85 * 0.2 * 0.4).abs() < 1e-9, "the square butt stops at the flange tips: {}", volume(&app));
+    }
+
+    #[test]
+    fn the_finish_of_a_selected_walls_joints_shows_in_its_properties() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let a = app.add_element("Wall", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0))).unwrap();
+        let b = app.add_element("Wall", None, wall(DVec2::new(5.0, 0.0), DVec2::new(5.0, 4.0))).unwrap();
+        let wall_a = app.modeller.model.get(a).unwrap().clone();
+        // a plain corner of walls of one thickness is a mitre, seen from either wall
+        assert_eq!(app.wall_joint_lines(&wall_a, Language::English), [("Wall 2 · end".to_string(), "Mitre".to_string())]);
+        let wall_b = app.modeller.model.get(b).unwrap().clone();
+        assert_eq!(app.wall_joint_lines(&wall_b, Language::Dutch), [("Wall 1 · begin".to_string(), "Verstek".to_string())]);
+        // and the pane lists it
+        app.select_modelled(a);
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+        assert!(ui.find("Joints").is_ok() && ui.find("Mitre").is_ok(), "the joints are listed");
+        // a lone wall has no joints to list
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let alone = app.add_element("Wall", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0))).unwrap();
+        app.select_modelled(alone);
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+        assert!(ui.find("Joints").is_err());
+    }
+
+    #[test]
+    fn a_corner_left_unjoined_is_marked_and_said_as_a_refusal_is() {
+        let (mut app, a, b) = sharp_corner();
+        // the kernel tells it, and the pane says so
+        assert_eq!(app.modeller.model.wall_joints(a)[0].finish, WallFinish::Unjoined);
+        let wall_a = app.modeller.model.get(a).unwrap().clone();
+        assert_eq!(app.wall_joint_lines(&wall_a, Language::English), [("Wall 2 · end".to_string(), "Not joined".to_string())]);
+        // one mark for the corner, where the two ends lie, though both walls tell it
+        let corners = app.unjoined_corners();
+        assert_eq!(corners.len(), 1);
+        assert!((corners[0] - glam::Vec3::new(5.0, 0.0, 0.0)).length() < 1e-3, "{}", corners[0]);
+        let marks = app.join_marks(iced::Color::BLACK, iced::Color::WHITE).expect("the mark is drawn");
+        assert_eq!(marks.unjoined.len(), 1);
+        // it stays while a tool is on, as a refusal does
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        assert_eq!(app.join_marks(iced::Color::BLACK, iced::Color::WHITE).map(|m| m.unjoined.len()), Some(1));
+        app.set_model_tool(None);
+        // and the hint names both walls while one is selected
+        assert!(app.unjoined_hint(Language::English).is_none());
+        app.select_modelled(b);
+        let hint = app.unjoined_hint(Language::English).unwrap();
+        assert!(hint.starts_with("Wall 2 / Wall 1") && hint.contains("too sharp"), "{hint}");
+        // a good corner has none of it
+        let mut ok = App::default();
+        ok.new_model("Level 0");
+        ok.add_element("Wall", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0))).unwrap();
+        ok.add_element("Wall", None, wall(DVec2::new(5.0, 0.0), DVec2::new(5.0, 4.0))).unwrap();
+        assert!(ok.unjoined_corners().is_empty() && ok.join_marks(iced::Color::BLACK, iced::Color::WHITE).is_none());
+    }
+}

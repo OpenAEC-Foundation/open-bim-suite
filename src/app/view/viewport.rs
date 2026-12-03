@@ -200,7 +200,7 @@ pub impl App {
         } else {
             self.measure.tool.map(|tool| {
                 format!("{}: {} · Esc: {}", tool.label(l), tool.hint(l, self.measure.picks.len()), l.text("stoppen", "stop"))
-            }).or_else(|| self.select_hint(l))
+            }).or_else(|| self.unjoined_hint(l)).or_else(|| self.select_hint(l))
         };
         // what a click would take, found in this view (not one the camera left)
         let view_proj = self.camera.view_proj(self.aspect());

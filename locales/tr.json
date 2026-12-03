@@ -2215,6 +2215,14 @@
     "Snaps off (F3)": "Yakalama kapalı (F3)",
     "Snaps off": "Yakalama kapalı",
     "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off": "Sonraki tıklama için tüm yakalamalar kapalı; Shift çizgiyi açı adımında tutar, F8 Orto'yu açar veya kapatır",
-    "Own angle step": "Özel açı adımı"
+    "Own angle step": "Özel açı adımı",
+    "Butt to profile": "Profile alın",
+    "Bevelled mitre": "Pah kırılmış gönye",
+    "Cut through": "Kesilmiş",
+    "Not joined": "Bağlanmadı",
+    "start": "başlangıç",
+    "end": "bitiş",
+    "crossing": "kesişim",
+    "the corner is too sharp to join; the end is left square": "Köşe birleştirmek için çok keskin; uç dik kalır"
   }
 }

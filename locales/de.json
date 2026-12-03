@@ -2215,6 +2215,14 @@
     "Snaps off (F3)": "Fang aus (F3)",
     "Snaps off": "Fang aus",
     "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off": "Alle Fänge aus für den nächsten Klick; Umschalt hält die Linie auf dem Winkelschritt, F8 schaltet Ortho ein oder aus",
-    "Own angle step": "Eigener Winkelschritt"
+    "Own angle step": "Eigener Winkelschritt",
+    "Butt to profile": "Stoß am Profil",
+    "Bevelled mitre": "Abgeschrägte Gehrung",
+    "Cut through": "Durchschnitten",
+    "Not joined": "Nicht angeschlossen",
+    "start": "Anfang",
+    "end": "Ende",
+    "crossing": "Kreuzung",
+    "the corner is too sharp to join; the end is left square": "Die Ecke ist zu spitz für einen Anschluss; das Ende bleibt rechtwinklig"
   }
 }

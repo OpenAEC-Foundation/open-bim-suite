@@ -2215,6 +2215,14 @@
     "Snaps off (F3)": "Snap off (F3)",
     "Snaps off": "Snap off",
     "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off": "Tutti gli snap spenti per il prossimo clic; Maiusc tiene la linea sul passo angolare, F8 attiva o disattiva Orto",
-    "Own angle step": "Passo angolare personalizzato"
+    "Own angle step": "Passo angolare personalizzato",
+    "Butt to profile": "Giunto a battuta sul profilo",
+    "Bevelled mitre": "Taglio a sbieco smussato",
+    "Cut through": "Tagliato dall'altro",
+    "Not joined": "Non collegato",
+    "start": "inizio",
+    "end": "fine",
+    "crossing": "incrocio",
+    "the corner is too sharp to join; the end is left square": "L'angolo è troppo acuto per essere collegato; l'estremità resta squadrata"
   }
 }

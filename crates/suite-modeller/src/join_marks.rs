@@ -4,12 +4,20 @@
 //! a transition) is a body of its own and is picked by it: it gets a mark only while selected,
 //! so a network of pipes is not hidden under its marks. Over a floor plan only the joins within
 //! the plan's range show: those of the other storeys are no part of it.
+//!
+//! The joints of walls are told as the kernel made them ([`bim_core::Model::wall_joints`]): the
+//! right pane lists those of a selected wall with their finish, and a corner that could not be
+//! joined (a wall end left square) is marked by a ring with a cross in the viewport, and said
+//! in the hint, as a refusal is.
 
 use crate::app::{App, Message};
-use bim_core::ElementId;
+use crate::theme::Palette;
+use bim_core::{Element, ElementId, PlanarDef, Shape, WallFinish, WallJointAt};
+use bim_core::element::PlanarForm;
 use glam::{Mat4, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
-use iced::{mouse, Color, Point, Rectangle, Size};
+use iced::{mouse, Color, Element as Widget, Point, Rectangle, Size};
+use openaec_ui::Language;
 
 /// Clicks within this of a mark (logical pixels) take it.
 const MARK_PIXELS: f32 = 8.0;
@@ -18,6 +26,8 @@ const MARK_PIXELS: f32 = 8.0;
 pub struct JoinMarks {
     /// Every join's id, where its members meet (scene coordinates) and whether it is selected.
     pub marks: Vec<(ElementId, Vec3, bool)>,
+    /// The corners of walls that could not be joined (scene coordinates).
+    pub unjoined: Vec<Vec3>,
     /// Model to clip space.
     pub view_proj: Mat4,
     pub ink: Color,
@@ -28,8 +38,11 @@ pub struct JoinMarks {
 pub impl App {
     /// The marks of the modelled joins; none while a tool or edit mode is on.
     fn join_marks(&self, ink: Color, fill: Color) -> Option<JoinMarks> {
+        let view_proj = self.camera.view_proj(self.aspect()) * self.model_matrix();
+        // a corner left unjoined shows while a tool is on too, as a refusal does
+        let unjoined = self.unjoined_corners();
         if self.modeller.tool.is_some() || self.modeller.edit.is_some() {
-            return None;
+            return (!unjoined.is_empty()).then(|| JoinMarks { marks: Vec::new(), unjoined, view_proj, ink, fill });
         }
         let picked = self.selected_modelled();
         // over a floor plan: the joins of what the plan shows, not those of every storey
@@ -43,7 +56,84 @@ pub impl App {
             .filter_map(|e| Some((e.id, self.modeller.model.join_node(e.id)?.as_vec3(), picked.contains(&e.id))))
             .filter(|(_, at, _)| within(*at))
             .collect();
-        (!marks.is_empty()).then(|| JoinMarks { marks, view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, fill })
+        (!marks.is_empty() || !unjoined.is_empty()).then(|| JoinMarks { marks, unjoined, view_proj, ink, fill })
+    }
+
+    /// The corners of walls that could not be joined, where their ends lie (scene coordinates):
+    /// the end that is left square as it is. Each corner once, whichever wall tells it.
+    fn unjoined_corners(&self) -> Vec<Vec3> {
+        let grid = self.modeller.model.grid;
+        let mut corners: Vec<Vec3> = Vec::new();
+        for e in self.modeller.model.iter() {
+            let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = e.shape_in_project(&grid) else { continue };
+            for joint in self.modeller.model.wall_joints(e.id).into_iter().filter(|j| j.finish == WallFinish::Unjoined) {
+                let at = match joint.at {
+                    WallJointAt::Start => start,
+                    WallJointAt::End => end,
+                    WallJointAt::Crossing => continue,
+                };
+                let corner = at.extend(base.max(joint.base)).as_vec3();
+                if !corners.iter().any(|c| c.distance(corner) < 1e-3) {
+                    corners.push(corner);
+                }
+            }
+        }
+        corners
+    }
+
+    /// What a finish is called.
+    fn finish_word(&self, finish: WallFinish, l: Language) -> &'static str {
+        match finish {
+            WallFinish::Mitre => l.text("Verstek", "Mitre"),
+            WallFinish::Bevel => l.text("Afgeschuind verstek", "Bevelled mitre"),
+            WallFinish::RunsThrough => l.text("Loopt door", "Runs through"),
+            WallFinish::Stops => l.text("Stopt ertegen", "Stops against it"),
+            WallFinish::Cut => l.text("Doorgesneden", "Cut through"),
+            WallFinish::Unjoined => l.text("Niet aangesloten", "Not joined"),
+        }
+    }
+
+    /// The joints of a wall in the properties: for each wall it meets, where (at its start, its
+    /// end or across it) and how it is finished. Nothing for what is no wall or meets none.
+    fn wall_joint_rows(&self, e: &Element, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+        let joints = self.wall_joint_lines(e, l);
+        if joints.is_empty() {
+            return None;
+        }
+        let mut rows = iced::widget::column![iced::widget::text(l.text("Aansluitingen", "Joints")).size(12).color(p.text_secondary)].spacing(5);
+        for (label, finish) in joints {
+            rows = rows.push(crate::app::prop_row(p, label, finish));
+        }
+        Some(rows.into())
+    }
+
+    /// The lines of [`App::wall_joint_rows`]: the other wall with where it meets this one, and the
+    /// finish. A joint that holds over several bands of height is told once.
+    fn wall_joint_lines(&self, e: &Element, l: Language) -> Vec<(String, String)> {
+        let mut lines: Vec<(String, String)> = Vec::new();
+        for joint in self.modeller.model.wall_joints(e.id) {
+            let at = match joint.at {
+                WallJointAt::Start => l.text("begin", "start"),
+                WallJointAt::End => l.text("eind", "end"),
+                WallJointAt::Crossing => l.text("kruising", "crossing"),
+            };
+            let other = self.modeller.model.get(joint.other).map_or_else(|| joint.other.0.to_string(), |o| o.name.clone());
+            let line = (format!("{other} · {at}"), self.finish_word(joint.finish, l).to_string());
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        lines
+    }
+
+    /// What the hint says while a wall with a corner that could not be joined is selected, as a
+    /// refusal is said: which two walls, and what becomes of the end.
+    fn unjoined_hint(&self, l: Language) -> Option<String> {
+        let name = |id: ElementId| self.modeller.model.get(id).map_or_else(|| id.0.to_string(), |e| e.name.clone());
+        self.selected_modelled().into_iter().find_map(|id| {
+            let joint = self.modeller.model.wall_joints(id).into_iter().find(|j| j.finish == WallFinish::Unjoined)?;
+            Some(format!("{} / {}: {}", name(id), name(joint.other), l.text("de hoek is te scherp om aan te sluiten; het eind blijft recht", "the corner is too sharp to join; the end is left square")))
+        })
     }
 }
 
@@ -106,6 +196,19 @@ impl canvas::Program<Message> for JoinMarks {
             });
             frame.fill(&diamond, if *picked { self.ink } else { self.fill });
             frame.stroke(&diamond, canvas::Stroke::default().with_color(self.ink).with_width(1.5));
+        }
+        // a corner that could not be joined: a ring with a cross, in the colour of a warning
+        let warning = Color::from_rgb8(220, 60, 40);
+        for p in &self.unjoined {
+            let Some(at) = project(&self.view_proj, bounds.size(), *p) else { continue };
+            frame.stroke(&Path::circle(at, 9.0), canvas::Stroke::default().with_color(warning).with_width(2.0));
+            let cross = Path::new(|path| {
+                path.move_to(Point::new(at.x - 5.0, at.y - 5.0));
+                path.line_to(Point::new(at.x + 5.0, at.y + 5.0));
+                path.move_to(Point::new(at.x - 5.0, at.y + 5.0));
+                path.line_to(Point::new(at.x + 5.0, at.y - 5.0));
+            });
+            frame.stroke(&cross, canvas::Stroke::default().with_color(warning).with_width(2.0));
         }
         vec![frame.into_geometry()]
     }

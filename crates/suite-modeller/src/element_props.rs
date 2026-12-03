@@ -906,6 +906,8 @@ pub impl App {
         }
         // between levels: the level it stands on and the one its top reaches
         rows = rows.push(self.top_rows(e, p, l));
+        // a wall: how it is joined to the walls it meets
+        rows = rows.push(self.wall_joint_rows(e, p, l));
         // a join: its kind to choose, and an end plate's sizes
         if let Shape::Connection(c) = &shape {
             if c.kind != ConnectionKind::Cut {
@@ -946,6 +948,8 @@ pub impl App {
                         ]
                         .spacing(6),
                     )
+                    // a butt that follows the first member's profile: to the web of an I-section
+                    .push(row![choice(l.text("Stomp op profiel", "Butt to profile"), ConnectionKind::ButtToProfile)].spacing(6))
                     // its type from the project's library: the recipe with its sizes
                     .push(self.join_type_picker(p, l, &c.kind))
                 };
