@@ -66,12 +66,13 @@ pub impl App {
             }
             Shape::Linear(d) => {
                 // a run of a building service: its tool by its role and the shape of its profile
-                if d.role.is_service() {
+                let kind = e.linear_kind();
+                if kind.is_some_and(bim_core::LinearKind::is_service) {
                     use bim_library::ProfileShape as P;
-                    let (tool, width, depth) = match (d.role, &d.profile) {
-                        (bim_core::LinearRole::Pipe, bim_core::ProfileDef::Catalogue { shape: P::Chs { d, .. }, .. }) => (ModelTool::Pipe, *d, *d),
+                    let (tool, width, depth) = match (kind, &d.profile) {
+                        (Some(bim_core::LinearKind::Pipe), bim_core::ProfileDef::Catalogue { shape: P::Chs { d, .. }, .. }) => (ModelTool::Pipe, *d, *d),
                         (_, bim_core::ProfileDef::Catalogue { shape: P::Chs { d, .. }, .. }) => (ModelTool::RoundDuct, *d, *d),
-                        (bim_core::LinearRole::CableTray, p) => {
+                        (Some(bim_core::LinearKind::CableTray), p) => {
                             let (w, h) = p.profile().map_or((0.3, 0.06), |q| (2.0 * q.support(glam::DVec2::X), 2.0 * q.support(glam::DVec2::Y)));
                             (ModelTool::CableTray, w, h)
                         }
@@ -80,7 +81,7 @@ pub impl App {
                     };
                     (tool, Settings { width, depth, service: e.service.filter(|v| Some(v.role()) == tool.service()), ..of(tool) })
                 } else {
-                let tool = if e.class() == "IfcColumn" { ModelTool::Column } else { ModelTool::Beam };
+                let tool = if e.linear_kind() == Some(bim_core::LinearKind::Column) { ModelTool::Column } else { ModelTool::Beam };
                 let mut s = of(tool);
                 match &d.profile {
                     bim_core::ProfileDef::Rectangle { width, height } => (s.kind, s.width, s.depth) = (None, *width, *height),
@@ -212,7 +213,11 @@ pub fn fields(tool: ModelTool, l: Language) -> Vec<(PlaceField, &'static str)> {
         ModelTool::Duct | ModelTool::CableTray => vec![width, (F::Depth, l.text("Hoogte", "Height")), (F::Height, l.text("Hart boven niveau", "Centre above level")), (F::Offset, l.text("Stijging", "Rise"))],
         ModelTool::RoundDuct => vec![(F::Width, l.text("Diameter", "Diameter")), (F::Height, l.text("Hart boven niveau", "Centre above level")), (F::Offset, l.text("Stijging", "Rise"))],
         // a pipe falls as it runs when a fall is typed: 50 for 1:50
-        ModelTool::Pipe => vec![(F::Width, l.text("Diameter", "Diameter")), (F::Height, l.text("Hart boven niveau", "Centre above level")), (F::Offset, l.text("Stijging", "Rise")), (F::Sill, l.text("Afschot (1:n)", "Fall (1:n)"))],
+        ModelTool::Pipe => {
+            let mut rows = vec![(F::Width, l.text("Diameter", "Diameter")), (F::Height, l.text("Hart boven niveau", "Centre above level")), (F::Offset, l.text("Stijging", "Rise"))];
+            rows.extend(tool.linear_kind().filter(|k| k.takes_fall()).map(|_| (F::Sill, l.text("Afschot (1:n)", "Fall (1:n)"))));
+            rows
+        }
         ModelTool::Door => vec![width, height],
         ModelTool::Window => vec![width, height, (F::Sill, l.text("Borstwering", "Sill"))],
     }
@@ -275,7 +280,7 @@ pub fn with_typed(tool: ModelTool, s: &Settings, field: PlaceField, typed: &str)
         return storey.then_some(s);
     }
     // a pipe's fall is typed as 50 or as 1:50
-    let typed = if tool == ModelTool::Pipe && field == PlaceField::Sill { typed.strip_prefix("1:").unwrap_or(typed).trim() } else { typed };
+    let typed = if tool.linear_kind().is_some_and(bim_core::LinearKind::takes_fall) && field == PlaceField::Sill { typed.strip_prefix("1:").unwrap_or(typed).trim() } else { typed };
     let v = parse_elevation(typed)?;
     match field {
         PlaceField::Width if v > 0.0 => s.width = v,
@@ -563,7 +568,7 @@ pub impl App {
                 bar = bar.push(button(text(name).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::Place(PlaceMessage::Role(role))));
             }
         }
-        if matches!(tool, ModelTool::Column | ModelTool::Beam) {
+        if tool.linear_kind().is_some_and(bim_core::LinearKind::takes_grade) {
             let none = Choice { id: None, name: "-".to_string() };
             let choices: Vec<Choice> = std::iter::once(none).chain(GRADES.iter().map(|g| Choice { id: Some(g.to_string()), name: g.to_string() })).collect();
             let picked = choices.iter().find(|c| c.id == s.grade).cloned();

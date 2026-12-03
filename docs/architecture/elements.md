@@ -7,7 +7,7 @@ The Modeller builds everything from the base elements of `bim-core`:
 | Base element | Definition | Forms and roles |
 | --- | --- | --- |
 | planar | `PlanarDef` | `Wall`, `Slab` (with `SlabRole`: floor, roof, ceiling), `Stair` |
-| linear | `LinearDef` | `LinearRole`: member (beam, column, brace), duct, pipe, cable tray |
+| linear | `LinearDef` | `LinearKind`: beam, column, member, duct, pipe, cable tray, pile, reinforcing bar |
 | point | `PointDef` | `PointRole`: object, equipment, terminals; doors and windows are points with an opening |
 | system | `SystemDef` | curtain wall, frame, timber frame, panelised floor |
 | connection | `ConnectionDef` | where elements meet: butt, mitre, cut, end plate, fittings |
@@ -18,9 +18,25 @@ The Modeller builds everything from the base elements of `bim-core`:
   in their IFC class (`IfcWall`, `IfcSlab`, `IfcRoof`, `IfcCovering`), which `Element::class`
   works out in one place from the shape; no code of a tool or a panel branches on the class where
   the planar element serves.
-- A beam, a column, a duct, a pipe and a cable tray are the same linear element in another role.
-  Placing, selecting, grips, edit mode, typed lengths and joins work on `Shape::Linear`, whatever
-  its role.
+- A beam, a column, a duct, a pipe, a cable tray, a pile and a reinforcing bar are the same
+  linear element in another kind. Placing, selecting, grips, edit mode, typed lengths and joins
+  work on `Shape::Linear`, whatever its kind.
+- `Element::linear_kind()` is the single place the kind is read from an element. It follows
+  the fields the file already has, in this order: a pile (a pile number or a pile type), a
+  reinforcing bar, a run of a service (the `role` of the `LinearDef`), and otherwise a column,
+  a beam or a member by the way the axis runs. What a kind has and may do is a method of
+  `LinearKind` (`takes_grade`, `takes_fall`, `may_carry_reinforcement`, `may_register_as_pile`,
+  `has_grips`, `is_service`, `ifc_class`, ...). A row of the properties pane, a field of the
+  placing strip or a command that only some linear elements have asks the kind, never the IFC
+  class and never `role`, `reinforcing_bar` or the pile fields themselves.
+- The IFC class of a linear element is the output vocabulary of its kind (`LinearKind::ifc_class`).
+  It is written to exports and matched by the rules of a user (validator, annotations,
+  templates, layers); it is not read to decide what an element may do.
+- The library names the type of a kind with its own role (`bim_library::LinearRole`: it also has
+  mullion and skirting, and no reinforcing bar). The two meet in `LinearKind::library_role`,
+  `From<bim_library::LinearRole> for LinearKind` and `LinearRole::of_library`; no caller maps
+  between them by hand. The names written in files stay as they were: the kernel's role in
+  snake_case, the library's in kebab-case (pinned by tests).
 - Equipment and terminals are point elements with a `PointRole`.
 - The class is a property that can be changed afterwards, without the element being made again:
   `Shape::with_slab_role` (floor, roof, ceiling; the Kind row of a selected slab).

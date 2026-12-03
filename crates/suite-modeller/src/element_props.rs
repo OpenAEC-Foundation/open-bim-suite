@@ -245,7 +245,7 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
 /// The fall of a pipe that does not stand upright, as the n of 1:n; 0 when it lies level.
 fn fall(l: &bim_core::LinearDef) -> Option<f64> {
     let run = (l.end - l.start).truncate().length();
-    if l.role != bim_core::LinearRole::Pipe || run < 1e-6 {
+    if !bim_core::LinearKind::of_service(l.role).is_some_and(bim_core::LinearKind::takes_fall) || run < 1e-6 {
         return None;
     }
     let drop = (l.end.z - l.start.z).abs();
@@ -491,6 +491,8 @@ pub impl App {
         self.modeller.refusal = None;
         let mut changed = e.clone();
         match &e.shape {
+            // only a kind that may carry reinforcement is given it (it can always be taken away)
+            Shape::Linear(_) if on && !e.linear_kind().is_some_and(bim_core::LinearKind::may_carry_reinforcement) => return,
             Shape::Linear(_) => changed.reinforcement = on.then(Default::default),
             Shape::Planar(_) => changed.nets = on.then(Default::default),
             _ => return,
@@ -957,7 +959,7 @@ pub impl App {
         if let Some(pile) = self.pile_rows(e, p, l).or_else(|| self.zone_rows(e, p, l)) {
             rows = rows.push(pile);
         }
-        if e.class() == "IfcColumn" && e.pile_number.is_none() {
+        if e.linear_kind().is_some_and(bim_core::LinearKind::may_register_as_pile) {
             rows = rows.push(button(text(l.text("Opnemen in paalstaat", "Register as pile")).size(12)).on_press(Message::DesignatePiles));
         }
         let has = |f: F| value(&shape, f).is_some();
@@ -1037,11 +1039,12 @@ pub impl App {
             rows = rows.push(prop_row(p, l.text("Soort", "Kind").to_string(), String::new())).push(kinds);
         }
         // a member: its strength class, its ends and its length
-        if matches!(shape, Shape::Linear(_)) {
+        let kind = e.linear_kind();
+        if kind.is_some_and(bim_core::LinearKind::takes_grade) {
             rows = rows.push(field(l.text("Sterkteklasse", "Grade"), F::Grade));
         }
         // a member's reinforcement: given and taken away, its sizes, and what it weighs
-        if matches!(&shape, Shape::Linear(_)) {
+        if kind.is_some_and(bim_core::LinearKind::may_carry_reinforcement) {
             let label = if e.reinforcement.is_some() { l.text("Wapening verwijderen", "Remove reinforcement") } else { l.text("Wapening", "Reinforcement") };
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::Reinforce(e.reinforcement.is_none())), a11y::Role::Button, label));
             if let (Some(r), Some(Ok(bars))) = (&e.reinforcement, bars_of(&self.modeller.model, e)) {
