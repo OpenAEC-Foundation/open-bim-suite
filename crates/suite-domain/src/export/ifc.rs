@@ -972,6 +972,17 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             f.add(format!("IFCRELFILLSELEMENT({},$,$,$,#{opening},#{filler})", text(&ids.get(&format!("fills/{}/{k}", v.host)))))?;
         }
     }
+    // the labels of the plans: an IfcAnnotation each, assigned to the element it labels
+    for (plan, label) in document.plans().iter().flat_map(|p| p.labels.iter().map(move |l| (p, l))) {
+        let Some(&(element, storey, _)) = written.get(&label.element) else { continue };
+        if label.last.trim().is_empty() {
+            continue;
+        }
+        let key = format!("label/{}/{}/{}", plan.path, label.element, label.ty);
+        let annotation = f.add(format!("IFCANNOTATION({},$,{},$,'Label',$,${})", text(&ids.get(&key)), text(&label.last), if x3 { ",.NOTDEFINED." } else { "" }))?;
+        f.add(format!("IFCRELASSIGNSTOPRODUCT({},$,$,$,(#{annotation}),$,#{element})", text(&ids.get(&format!("assigns/{key}")))))?;
+        contained[storey].push(annotation);
+    }
     // the grid lines, an IfcGrid of the lowest storey: one set of axes each way
     let numbered = |g: &crate::model::GridLine| (g.b[1] - g.a[1]).abs() > (g.b[0] - g.a[0]).abs();
     let (u_lines, v_lines): (Vec<&crate::model::GridLine>, Vec<&crate::model::GridLine>) = model.project.grids.iter().partition(|g| numbered(g));
@@ -1565,6 +1576,30 @@ mod tests {
         assert!(!beam.contains("0jkHcwGzv0G8EA3Z1pFnsL") && beam.ends_with(",'5726',.BEAM.);"), "{beam}");
         assert_eq!(s.matches("=IFCBUILDINGSTOREY(").count(), 2);
         assert_eq!(own_global_id(&[("IFC GlobalId".into(), "not a guid".into())]), None);
+    }
+
+    #[test]
+    fn a_label_of_a_plan_is_an_annotation_assigned_to_its_element() {
+        let model = tekla_model();
+        let mut document = Document::from_model(&model);
+        let level = document.levels()[0].path.clone();
+        let plan = document.add_plan(&level).unwrap();
+        assert!(document.add_label(&plan, 5726, "Profile"));
+        // a label of an element that is not in the file, and one that never said anything, are left out
+        assert!(document.add_label(&plan, 99, "Profile"));
+        assert!(document.add_label(&plan, 5701, "Profile"));
+        document.view_labels_mut(&plan).unwrap()[0].last = "IPE300 S355J2".into();
+        document.view_labels_mut(&plan).unwrap()[1].last = "gone".into();
+        let mut out = Vec::new();
+        write(&model, &document, "test.ifc", &mut out).unwrap();
+        let s = String::from_utf8(out).unwrap();
+        let annotations: Vec<&str> = s.lines().filter(|l| l.contains("=IFCANNOTATION(")).collect();
+        assert_eq!(annotations.len(), 1, "{annotations:?}");
+        assert!(annotations[0].contains(",$,'IPE300 S355J2',$,'Label',$,$"), "{}", annotations[0]);
+        let annotation = annotations[0].split('=').next().unwrap();
+        let beam = s.lines().find(|l| l.contains("=IFCBEAM(")).unwrap().split('=').next().unwrap();
+        let relation = s.lines().find(|l| l.contains("=IFCRELASSIGNSTOPRODUCT(")).expect("a relation");
+        assert!(relation.ends_with(&format!("({annotation}),$,{beam});")), "{relation}");
     }
 
     #[test]
