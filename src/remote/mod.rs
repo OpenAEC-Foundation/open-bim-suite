@@ -556,6 +556,13 @@ pub impl App {
                 let _ = self.update(Message::Navigate(crate::viewport::Navigate::Hover { x: vx, y: vy, width: w, height: h }));
                 Ok(json!({ "hovering": [x, y] }))
             }
+            "right_click" => {
+                let (x, y) = (num(a, "x").ok_or("x is required")?, num(a, "y").ok_or("y is required")?);
+                let (vx, vy) = self.to_viewport(x, y);
+                let (w, h) = self.viewport_size;
+                let _ = self.update(Message::Navigate(crate::viewport::Navigate::Context { x: vx, y: vy, width: w, height: h }));
+                Ok(json!({ "clicked": [x, y], "menu_open": self.context_menu.is_some() }))
+            }
             "set_view" => self.remote_set_view(a),
             "set_camera" => self.set_camera(a),
             "navigate" => self.navigate(a),

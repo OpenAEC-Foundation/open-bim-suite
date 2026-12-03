@@ -456,8 +456,10 @@ impl Studio {
             if self.app.modeller.sketch.as_ref().is_some_and(|s| s.stair) {
                 tools.push("sketch.path");
             }
-            let (first, more) = tools.split_at(4);
-            groups.insert(0, (l.text("Schets", "Sketch"), vec![smalls(first), smalls(more), large("sketch.finish"), large("sketch.cancel")]));
+            // three small buttons fit under each other, a fourth would push the caption out
+            let mut parts: Vec<RibbonPart> = tools.chunks(3).map(smalls).collect();
+            parts.extend([large("sketch.finish"), large("sketch.cancel")]);
+            groups.insert(0, (l.text("Schets", "Sketch"), parts));
         }
         groups
     }

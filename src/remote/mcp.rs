@@ -312,6 +312,8 @@ pub fn tools() -> Vec<Value> {
             json!({ "sheet": { "type": "string" }, "view": { "type": "string" } }), &["sheet", "view"], false),
         tool("hover", "Rest the pointer on a pixel of the last viewport screenshot, as moving the mouse there does: a tool's preview runs to it, and elements grabbed with G follow it.",
             json!({ "x": { "type": "number" }, "y": { "type": "number" } }), &["x", "y"], false),
+        tool("right_click", "Press the right button on a pixel of the last viewport screenshot, as the mouse does: in the Modeller it ends the command that runs (a tool, a chain of walls, a move or copy, a sketch's line) or makes the element of a sketch outline that closes; with nothing running it opens the menu. Tells whether the menu opened.",
+            json!({ "x": { "type": "number" }, "y": { "type": "number" } }), &["x", "y"], false),
         tool("drag", "The Modeller, with the Select tool on: drag with the left button from one pixel of the last viewport screenshot to another, as the mouse does. It draws a selection box (to the right: what lies in it whole; to the left: what it touches too) over elements and grid lines, or, when it starts on a picked grid line, moves the picked grid lines. Tells what is selected after it and whether grid lines moved.",
             json!({
                 "from": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },

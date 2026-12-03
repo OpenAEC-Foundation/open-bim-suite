@@ -1608,6 +1608,10 @@ fn the_sketch_tools_are_a_ribbon_group_while_a_sketch_is_open() {
     for id in ["sketch.pick", "sketch.line", "sketch.rectangle", "sketch.circle", "sketch.arc", "sketch.trace", "sketch.trim", "sketch.finish", "sketch.cancel"] {
         assert!(ids.contains(&id) && studio.command(id).enabled, "{id}: {ids:?}");
     }
+    // no column of small buttons is taller than the band: a fourth one pushes the caption out
+    for g in studio.ribbon_groups_of(RibbonPage::Model).iter().filter(|g| g.0 == studio.l().text("Schets", "Sketch")) {
+        assert!(g.1.iter().all(|p| match p { RibbonPart::Smalls(ids) => ids.len() <= 3, _ => true }));
+    }
     // a stair's climb line is a tool of a stair's sketch alone
     assert!(!ids.contains(&"sketch.path"));
     // the tool that is on shows so; a press changes it

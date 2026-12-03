@@ -160,6 +160,7 @@ pub(super) fn named_key(name: &str) -> Option<iced::keyboard::key::Named> {
         "enter" | "return" => Named::Enter,
         "escape" | "esc" => Named::Escape,
         "tab" => Named::Tab,
+        "space" | " " => Named::Space,
         "delete" | "del" => Named::Delete,
         "backspace" => Named::Backspace,
         "pageup" => Named::PageUp,
@@ -193,6 +194,8 @@ mod tests {
             assert_eq!(named_key(&format!("f{}", k + 1)), Some(named));
         }
         assert_eq!(named_key("PageDown"), Some(Named::PageDown));
+        // the space bar repeats the last command of the Modeller: it is a named key, not a character
+        assert_eq!((named_key("space"), named_key("Space"), named_key(" ")), (Some(Named::Space), Some(Named::Space), Some(Named::Space)));
         // a letter or a digit is a character, and F13 is none of the keys
         assert_eq!((named_key("w"), named_key("3"), named_key("F13")), (None, None, None));
     }
