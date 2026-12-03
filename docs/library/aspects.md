@@ -35,7 +35,7 @@ issue 314.
 | Physics | `openaec::aspect::physics` | Density, thermal conductivity, specific heat, vapour resistance factor, reaction to fire class (`bim_library::physics::Physics`) | Makers' declarations; design values of standards (to be computed or cited, not copied) | **Built** (the shape and an editor on a material; no values). Not yet: sound |
 | Planning | `openaec::aspect::planning` | Production rates: hours per unit, crew | An office's own norms; Open Planner Studio | Frame only |
 | Maintenance | `openaec::aspect::maintenance` | Life span, cycle of upkeep | An office's own data; standards for condition (to be cited) | Frame only |
-| Maker | `openaec::aspect::maker` | Article number, GTIN, a link | The maker | Frame only |
+| Maker | `openaec::aspect::maker` | Article number, GTIN, a link | The maker | **Built** (`bim_library::maker`: name, article number, GTIN with its check digit, link; an editor on a material; no values) |
 
 Costs and the strength classes are the first two, as the issue asks. The order of the others is
 open: it follows which source is found that may be passed on.
