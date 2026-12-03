@@ -30,7 +30,10 @@ use crate::theme::Palette;
 use bim_core::element::PlanarForm;
 use bim_core::{BuildUpDef, Element, ElementId, LinearDef, PlanarDef, ProfileDef, Shape};
 use crate::app::drawings::marks::MarkPick;
+use bim_library::object::ObjectGroup;
+use bim_library::service::{Carrier, Section};
 use bim_library::{Lang, Library, LinearRole, LinearType, ProfileShape, Role};
+use glam::DVec2;
 use iced::widget::text::Wrapping;
 use iced::widget::{button, column, container, scrollable, text, text_input, Column};
 use iced::{Element as Widget, Fill};
@@ -103,7 +106,7 @@ pub trait TypeProvider: Sync {
 }
 
 /// The providers, in the order they are asked.
-pub static PROVIDERS: [&dyn TypeProvider; 4] = [&BuildUps, &Linears, &Systems, &Dimensions];
+pub static PROVIDERS: [&dyn TypeProvider; 5] = [&BuildUps, &Linears, &Objects, &Systems, &Dimensions];
 
 /// `e` as another element with `shape`.
 fn reshaped(e: &Element, shape: Shape) -> Retyped {
@@ -165,26 +168,72 @@ impl TypeProvider for BuildUps {
     }
 }
 
-/// The members: columns, beams and the like, by their linear types and the steel table.
+/// The linear elements, whatever their kind: a member by its linear types and the steel table,
+/// a run of a service by its service types. The kind is data of the element
+/// ([`Element::linear_kind`]); this is the one provider of them all.
 struct Linears;
 
-fn linear_role(e: &Element) -> Option<LinearRole> {
-    match &e.shape {
-        Shape::Linear(_) => e.linear_kind().filter(|k| k.is_member())?.library_role(),
-        _ => None,
+/// The family of types a linear element takes.
+enum Family {
+    /// A member: the role of its linear types.
+    Member(LinearRole),
+    /// A run of a service: the carrier of its service types and the section they have.
+    Service(Carrier, Section),
+}
+
+impl Family {
+    const ROLES: [LinearRole; 6] = [LinearRole::Column, LinearRole::Beam, LinearRole::Member, LinearRole::Mullion, LinearRole::Skirting, LinearRole::Pile];
+
+    fn of(e: &Element) -> Option<Family> {
+        let Shape::Linear(l) = &e.shape else { return None };
+        let kind = e.linear_kind()?;
+        if let Some(carrier) = kind.carrier() {
+            let round = matches!(&l.profile, ProfileDef::Catalogue { shape: ProfileShape::Chs { .. }, .. });
+            return Some(Family::Service(carrier, if round { Section::Round } else { Section::Rectangular }));
+        }
+        kind.is_member().then(|| kind.library_role()).flatten().map(Family::Member)
     }
+
+    /// Its name, which is the category the selector keeps.
+    fn key(&self) -> String {
+        match self {
+            Family::Member(role) => format!("{role:?}"),
+            Family::Service(carrier, section) => format!("{carrier:?}/{section:?}"),
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Family> {
+        if let Some((carrier, section)) = key.split_once('/') {
+            let carrier = Carrier::ALL.into_iter().find(|c| format!("{c:?}") == carrier)?;
+            return Some(Family::Service(carrier, Section::ALL.into_iter().find(|x| format!("{x:?}") == section)?));
+        }
+        Self::ROLES.into_iter().find(|r| format!("{r:?}") == key).map(Family::Member)
+    }
+}
+
+/// The outside size of a profile: its width and its height.
+fn outside(profile: &ProfileDef) -> Option<DVec2> {
+    let profile = profile.profile().ok()?;
+    let (lo, hi) = profile.outer().iter().fold((DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    Some(hi - lo)
 }
 
 impl TypeProvider for Linears {
     fn category(&self, s: &Subject) -> Option<String> {
-        linear_role(s.element()?).map(|r| format!("{r:?}"))
+        Family::of(s.element()?).map(|f| f.key())
     }
     fn options(&self, app: &App, category: &str, l: Language) -> Vec<Choice> {
-        let all = [LinearRole::Column, LinearRole::Beam, LinearRole::Member, LinearRole::Mullion, LinearRole::Skirting, LinearRole::Pile];
-        all.into_iter().find(|r| format!("{r:?}") == category).map_or_else(Vec::new, |role| app.linear_choices(role, l))
+        match Family::from_key(category) {
+            Some(Family::Member(role)) => app.linear_choices(role, l),
+            Some(Family::Service(carrier, section)) => app.service_choices(carrier, section, l),
+            None => Vec::new(),
+        }
     }
     fn current(&self, app: &App, s: &Subject) -> Option<String> {
         let e = s.element()?;
+        if matches!(Family::of(e), Some(Family::Service(..))) {
+            return e.service_type.clone();
+        }
         let links = suite_app::app::type_follow::linear_links(&app.library);
         if let Some(link) = suite_app::app::type_follow::link_of(&links, e) {
             return Some(link.id.clone());
@@ -197,11 +246,23 @@ impl TypeProvider for Linears {
     fn retype(&self, app: &App, s: &Subject, id: &str) -> Option<Retyped> {
         let e = s.element()?;
         let Shape::Linear(l) = &e.shape else { return None };
+        if let Some(Family::Service(_, section)) = Family::of(e) {
+            // the size of the type nearest to the one the run has, as the strip of the tool picks it
+            let series = app.library.service_type(id)?;
+            let now = outside(&l.profile)?;
+            let size = series.sizes.iter().min_by(|a, b| {
+                let far = |size: &bim_library::service::Size| (size.width - now.x).abs() + (size.height - now.y).abs();
+                far(a).total_cmp(&far(b))
+            })?;
+            let profile = crate::service_profile(e.linear_kind()?, section == Section::Round, size.width, size.height, Some(size.wall));
+            let shape = Shape::Linear(LinearDef { profile, ..l.clone() });
+            return Some(Retyped::Element(Element { shape, service_type: Some(id.to_string()), ..e.clone() }));
+        }
         let profile = ProfileDef::steel(id).or_else(|| suite_app::app::type_follow::linear_profile(&app.library, id))?;
         Some(reshaped(e, Shape::Linear(LinearDef { profile, ..l.clone() })))
     }
     fn can_make(&self, s: &Subject) -> bool {
-        s.element().is_some_and(|e| matches!(&e.shape, Shape::Linear(l) if matches!(l.profile, ProfileDef::Rectangle { .. } | ProfileDef::Circle { .. })))
+        s.element().is_some_and(|e| matches!(Family::of(e), Some(Family::Member(_))) && matches!(&e.shape, Shape::Linear(l) if matches!(l.profile, ProfileDef::Rectangle { .. } | ProfileDef::Circle { .. })))
     }
     fn make(&self, library: &mut Library, s: &Subject) -> Option<String> {
         let e = s.element()?;
@@ -211,7 +272,7 @@ impl TypeProvider for Linears {
             ProfileDef::Circle { diameter } => ProfileShape::Circle { diameter: *diameter },
             _ => return None,
         };
-        let role = linear_role(e)?;
+        let Some(Family::Member(role)) = Family::of(e) else { return None };
         let material = library.materials.first()?.key.clone();
         let mm = |v: f64| format!("{:.0}", v * 1000.0);
         let size = match &shape {
@@ -226,6 +287,64 @@ impl TypeProvider for Linears {
         let id = wanted.id.clone();
         library.add_linear_type(wanted).ok()?;
         Some(id)
+    }
+}
+
+/// The objects: doors, windows, stairs and everything else that stands, by the object types of
+/// the library. The type gives the size.
+struct Objects;
+
+impl Objects {
+    /// The group of object types an element takes: a door's, a window's, a stair's; every other
+    /// point is an object of the groups that remain (`None`).
+    fn group(e: &Element) -> Option<Option<ObjectGroup>> {
+        match &e.shape {
+            Shape::Point(p) => Some(match p.opening {
+                Some(bim_core::OpeningKind::Door) => Some(ObjectGroup::Door),
+                Some(bim_core::OpeningKind::Window) => Some(ObjectGroup::Window),
+                None => None,
+            }),
+            Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => Some(Some(ObjectGroup::Stair)),
+            _ => None,
+        }
+    }
+}
+
+impl TypeProvider for Objects {
+    fn category(&self, s: &Subject) -> Option<String> {
+        Some(match Self::group(s.element()?)? {
+            Some(group) => format!("{group:?}"),
+            None => "Object".to_string(),
+        })
+    }
+    fn options(&self, app: &App, category: &str, l: Language) -> Vec<Choice> {
+        let group = ObjectGroup::ALL.into_iter().find(|g| format!("{g:?}") == category);
+        let fits = |g: ObjectGroup| match group {
+            Some(wanted) => g == wanted,
+            // an object: any group but the ones with a category of their own
+            None => !matches!(g, ObjectGroup::Door | ObjectGroup::Window | ObjectGroup::Stair),
+        };
+        choices(app.library.object_types.iter().filter(|o| fits(o.group)).map(|o| (o.id.clone(), o.name(lang(l)).to_string())))
+    }
+    fn current(&self, _: &App, s: &Subject) -> Option<String> {
+        s.element()?.object_type.clone()
+    }
+    fn retype(&self, app: &App, s: &Subject, id: &str) -> Option<Retyped> {
+        let e = s.element()?;
+        let ty = app.library.object_type(id)?;
+        let shape = match &e.shape {
+            Shape::Point(p) => Shape::Point(bim_core::PointDef { size: glam::DVec3::from_array(ty.size), ..p.clone() }),
+            Shape::Planar(p) => match &p.form {
+                // a stair in a run is as wide as the type; one in an outline is as its outline is
+                PlanarForm::Stair { base, height, risers, shape: bim_core::element::StairShape::Run { path, .. }, railing } => Shape::Planar(PlanarDef {
+                    form: PlanarForm::Stair { base: *base, height: *height, risers: *risers, shape: bim_core::element::StairShape::Run { path: path.clone(), width: ty.size[0] }, railing: *railing },
+                    ..p.clone()
+                }),
+                _ => e.shape.clone(),
+            },
+            _ => return None,
+        };
+        Some(Retyped::Element(Element { shape, object_type: Some(id.to_string()), ..e.clone() }))
     }
 }
 
@@ -361,6 +480,11 @@ pub impl App {
         let own = self.library.linear_names(role, lang(l)).into_iter().filter(|(id, _)| !steel(id)).map(|(id, name)| (id.to_string(), name));
         let table = bim_library::profile::steel_profiles().iter().map(|p| (p.designation.clone(), p.designation.clone()));
         choices(own.chain(table))
+    }
+
+    /// The service types of `carrier` that have `section`.
+    fn service_choices(&self, carrier: Carrier, section: Section, l: Language) -> Vec<Choice> {
+        choices(self.library.service_types_of(carrier).filter(|t| t.section == section).map(|t| (t.id.clone(), t.name(lang(l)).to_string())))
     }
 
     /// The system types: of the ones that lie (`Some(true)`), of the ones that stand, or all.
@@ -526,6 +650,8 @@ pub fn type_defined(e: &Element, field: crate::element_props::ElementField) -> b
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. } | PlanarForm::Slab { .. }, .. }), F::Thickness) => true,
         (Shape::System(_), F::Thickness | F::Width | F::Depth) => true,
         (Shape::Linear(_), F::Width | F::Depth | F::Diameter) => e.linear_kind().is_some_and(bim_core::LinearKind::is_member),
+        // what an object type gives: the size of the box
+        (Shape::Point(_), F::Width | F::Depth | F::Height) => e.object_type.is_some(),
         _ => false,
     }
 }

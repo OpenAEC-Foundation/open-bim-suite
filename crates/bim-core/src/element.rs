@@ -409,6 +409,17 @@ impl LinearKind {
         matches!(self, LinearKind::Pile | LinearKind::Column)
     }
 
+    /// The carrier of the service types a run of this kind takes; none for a member.
+    pub fn carrier(self) -> Option<bim_library::service::Carrier> {
+        use bim_library::service::Carrier;
+        match self {
+            LinearKind::Duct => Some(Carrier::Duct),
+            LinearKind::Pipe => Some(Carrier::Pipe),
+            LinearKind::CableTray => Some(Carrier::CableTray),
+            _ => None,
+        }
+    }
+
     /// The library's role of the type this kind takes; none for a reinforcing bar, which has no
     /// type of the library.
     pub fn library_role(self) -> Option<bim_library::LinearRole> {
@@ -1525,6 +1536,10 @@ pub struct Element {
     pub service: Option<Service>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_type: Option<String>,
+    /// The object type of the library (by its id) a door, a window, an object or a stair is of,
+    /// when it is of one: its size is then the type's. An earlier file has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object_type: Option<String>,
     pub shape: Shape,
 }
 
@@ -1535,12 +1550,12 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, reinforcement: None, nets: None, extras: Vec::new(), pile_number: None, pile_mark: None, pile: None, zone: None, reinforcing_bar: false, reinforcement_areas: Vec::new(), hairpin_leg: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, reinforcement: None, nets: None, extras: Vec::new(), pile_number: None, pile_mark: None, pile: None, zone: None, reinforcing_bar: false, reinforcement_areas: Vec::new(), hairpin_leg: None, shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, pile_number: self.pile_number, pile_mark: self.pile_mark.clone(), pile: self.pile.clone(), zone: self.zone.clone(), hairpin_leg: self.hairpin_leg, reinforcement_areas: self.reinforcement_areas.clone(), reinforcing_bar: self.reinforcing_bar, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, pile_number: self.pile_number, pile_mark: self.pile_mark.clone(), pile: self.pile.clone(), zone: self.zone.clone(), hairpin_leg: self.hairpin_leg, reinforcement_areas: self.reinforcement_areas.clone(), reinforcing_bar: self.reinforcing_bar, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// Its definition in project coordinates.
@@ -2134,6 +2149,32 @@ pub fn system_parts(s: &SystemDef) -> Result<Vec<PartSolid>, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A door as an earlier file wrote it: no object type in it.
+    const OLD_DOOR: &str = r#"{"id":7,"name":"Door","tile":{"x":0,"y":0},"shape":{"point":{"at":[1.0,0.0,0.0],"size":[0.93,0.1,2.315],"opening":"door"}}}"#;
+
+    #[test]
+    fn an_element_of_an_earlier_file_has_no_object_type_and_writes_none() {
+        let old: Element = serde_json::from_str(OLD_DOOR).unwrap();
+        assert_eq!(old.object_type, None);
+        // read and written again, it is as it was: no object type is written for none
+        let written = serde_json::to_string(&old).unwrap();
+        assert!(!written.contains("object_type"), "{written}");
+        assert_eq!(serde_json::from_str::<Element>(&written).unwrap(), old);
+        // set, it is written, and read back
+        let typed = Element { object_type: Some("object.door".into()), ..old };
+        let written = serde_json::to_string(&typed).unwrap();
+        assert!(written.contains(r#""object_type":"object.door""#), "{written}");
+        assert_eq!(serde_json::from_str::<Element>(&written).unwrap(), typed);
+    }
+
+    #[test]
+    fn a_reshaped_element_keeps_its_object_type() {
+        let mut door: Element = serde_json::from_str(OLD_DOOR).unwrap();
+        door.object_type = Some("object.door".into());
+        let shape = door.shape.clone();
+        assert_eq!(door.reshaped(&TileGrid::default(), shape).object_type.as_deref(), Some("object.door"));
+    }
 
     fn linear(start: DVec3, end: DVec3, role: LinearRole) -> Element {
         Element::in_project(&TileGrid::default(), "L", None, Shape::Linear(LinearDef { start, end, profile: ProfileDef::Circle { diameter: 0.2 }, roll: 0.0, role }))

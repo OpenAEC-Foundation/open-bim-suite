@@ -1638,6 +1638,7 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
     }
     // the service it is of, and the kind of system that is in IFC
     if let Some(key) = &e.service_type { put("Service type", key.clone()); }
+    if let Some(key) = &e.object_type { put("Object type", key.clone()); }
     if let Some(service) = e.service {
         put("Service", service.name().into());
         put("System type", service.ifc_system().into());

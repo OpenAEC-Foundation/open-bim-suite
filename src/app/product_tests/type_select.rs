@@ -172,3 +172,93 @@ fn a_picked_text_has_the_selector_too_with_the_reason_it_has_no_types_yet() {
     let choices = app.type_choices(Language::English).expect("every selection has the selector");
     assert!(choices.off.is_some() && choices.options.is_empty(), "{choices:?}");
 }
+
+fn door(app: &mut App, x: f64) -> ElementId {
+    let at = glam::DVec3::new(x, 0.0, 0.0);
+    app.add_element("Door", None, Shape::Point(bim_core::PointDef { at, rotation: 0.0, size: glam::DVec3::new(0.8, 0.1, 2.0), opening: Some(bim_core::OpeningKind::Door), mirrored: false, role: Default::default() })).unwrap()
+}
+
+fn point_size(app: &App, id: ElementId) -> glam::DVec3 {
+    let Shape::Point(p) = &app.modeller.model.get(id).unwrap().shape else { panic!("point") };
+    p.size
+}
+
+#[test]
+fn a_door_holds_an_object_type_of_the_library_that_gives_its_size() {
+    let mut app = model();
+    let id = door(&mut app, 0.0);
+    app.keep_model_history();
+    app.select_modelled(id);
+    let choices = app.type_choices(Language::English).expect("a selector for a door");
+    assert!(choices.off.is_none(), "{choices:?}");
+    assert_eq!(choices.current, Current::Own, "an element without a type reference holds none");
+    let doors: Vec<String> = app.library.object_types_of(bim_library::object::ObjectGroup::Door).map(|o| o.id.clone()).collect();
+    assert!(!doors.is_empty());
+    let listed: Vec<Option<String>> = choices.options.iter().map(|c| c.id.clone()).collect();
+    assert_eq!(listed, doors.iter().map(|d| Some(d.to_string())).collect::<Vec<_>>(), "the types of doors, and no other group's");
+    let wide = app.library.object_type(&doors[0]).unwrap().size;
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some(doors[0].to_string()))));
+    assert_eq!(app.modeller.model.get(id).unwrap().object_type.as_deref(), Some(doors[0].as_str()));
+    assert_eq!(point_size(&app, id), glam::DVec3::from_array(wide));
+    // its size is the type's now: shown, not typed in
+    let e = app.modeller.model.get(id).unwrap();
+    assert!(type_defined(e, ElementField::Width) && type_defined(e, ElementField::Depth));
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.modeller.model.get(id).unwrap().object_type, None, "one step back");
+    assert_eq!(point_size(&app, id), glam::DVec3::new(0.8, 0.1, 2.0));
+}
+
+#[test]
+fn a_stair_holds_an_object_type_and_takes_its_width() {
+    let mut app = model();
+    let path = vec![DVec2::new(0.0, 0.0), DVec2::new(3.6, 0.0)];
+    let form = PlanarForm::Stair { base: 0.0, height: 2.8, risers: 16, shape: bim_core::element::StairShape::Run { path, width: 0.8 }, railing: false };
+    let id = app.add_element("Stair", None, Shape::Planar(PlanarDef { form, thickness: 0.15, openings: Vec::new(), build_up: None })).unwrap();
+    app.select_modelled(id);
+    let choices = app.type_choices(Language::English).expect("a selector for a stair");
+    let stair = app.library.object_types_of(bim_library::object::ObjectGroup::Stair).next().unwrap().clone();
+    assert_eq!(choices.options.len(), app.library.object_types_of(bim_library::object::ObjectGroup::Stair).count());
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some(stair.id.clone()))));
+    let e = app.modeller.model.get(id).unwrap();
+    assert_eq!(e.object_type.as_deref(), Some(stair.id.as_str()));
+    let Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape: bim_core::element::StairShape::Run { width, .. }, .. }, .. }) = &e.shape else { panic!("a stair") };
+    assert!((width - stair.size[0]).abs() < 1e-9);
+}
+
+fn duct(app: &mut App, width: f64, height: f64) -> ElementId {
+    let profile = bim_core::ProfileDef::Catalogue { designation: "duct".into(), shape: bim_library::ProfileShape::Rhs { h: height, b: width, t: 0.001, r_out: 0.0, r_in: 0.0 } };
+    let shape = Shape::Linear(bim_core::LinearDef { start: glam::DVec3::new(0.0, 0.0, 2.5), end: glam::DVec3::new(4.0, 0.0, 2.5), profile, roll: 0.0, role: bim_core::LinearRole::Duct });
+    app.add_element("Duct", None, shape).unwrap()
+}
+
+#[test]
+fn a_service_run_goes_through_the_same_linear_selector_as_a_beam() {
+    let mut app = model();
+    let run = duct(&mut app, 0.31, 0.21);
+    let beam_shape = Shape::Linear(bim_core::LinearDef { start: glam::DVec3::new(0.0, 2.0, 3.0), end: glam::DVec3::new(4.0, 2.0, 3.0), profile: bim_core::ProfileDef::Rectangle { width: 0.2, height: 0.3 }, roll: 0.0, role: bim_core::LinearRole::Member });
+    let beam = app.add_element("Beam", None, beam_shape).unwrap();
+    app.keep_model_history();
+    app.select_modelled(run);
+    let choices = app.type_choices(Language::English).expect("a selector for a duct");
+    assert!(choices.off.is_none(), "{choices:?}");
+    assert_eq!(choices.current, Current::Own);
+    let ducts: Vec<String> = app.library.service_types_of(bim_library::service::Carrier::Duct).filter(|t| t.section == bim_library::service::Section::Rectangular).map(|t| t.id.clone()).collect();
+    assert!(!ducts.is_empty() && choices.options.iter().all(|c| c.id.as_ref().is_some_and(|id| ducts.contains(id))));
+    // a duct and a beam are different kinds of type: off, with the reason
+    app.select_modelled_all(&[run, beam]);
+    assert!(app.type_choices(Language::English).unwrap().off.is_some());
+    app.select_modelled(run);
+    let wanted = ducts[0].clone();
+    let series = app.library.service_type(&wanted).unwrap().clone();
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some(wanted.clone()))));
+    let e = app.modeller.model.get(run).unwrap();
+    assert_eq!(e.service_type.as_deref(), Some(wanted.as_str()));
+    let Shape::Linear(l) = &e.shape else { panic!("linear") };
+    let profile = l.profile.profile().unwrap();
+    let (lo, hi) = profile.outer().iter().fold((DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    let size = hi - lo;
+    assert!(series.sizes.iter().any(|s| (s.width - size.x).abs() < 1e-6 && (s.height - size.y).abs() < 1e-6), "a size of the type: {size:?}");
+    assert!(matches!(app.type_choices(Language::English).unwrap().current, Current::Type(c) if c.id.as_deref() == Some(wanted.as_str())));
+    let _ = app.update(Message::Undo);
+    assert_eq!(app.modeller.model.get(run).unwrap().service_type, None);
+}

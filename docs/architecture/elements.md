@@ -62,6 +62,28 @@ The Modeller builds everything from the base elements of `bim-core`:
 - The class is a property that can be changed afterwards, without the element being made again:
   `Shape::with_slab_role` (floor, roof, ceiling; the Kind row of a selected slab).
 
+## The type of an element
+
+One selector at the top of the right pane types whatever is selected (`type_select`): a
+modelled element, a mark of a drawing, a grid line. The types come from providers, one per kind
+of type; nothing in the view branches on the kind of element. An element holds its type as
+follows, and an optional reference is written only when it is set, so a file without it reads as
+it always did:
+
+| Element | Type | Held as |
+| --- | --- | --- |
+| wall, floor, roof, ceiling | build-up | `PlanarDef::build_up` (the id, with a copy of the layers) |
+| system | system type | `SystemDef::system_type` |
+| beam, column, member, pile | linear type or steel profile | the profile's designation |
+| duct, pipe, cable tray | service type | `Element::service_type` |
+| door, window, object, stair | object type | `Element::object_type` |
+| dimension | dimension style of the document | the style's place among the document's |
+
+The linear element is one element with a `LinearKind`: a member and a run of a service go through
+the same provider, which asks `Element::linear_kind` and `LinearKind::carrier` for the family of
+types it takes. What a type gives (a wall's thickness, a door's size) is a value of the element
+that is shown and not typed in (`type_defined`).
+
 ## A new kind of element is asked for
 
 1. First try a base element with a class and a type from the library: a role, a build-up, a

@@ -705,11 +705,7 @@ pub impl App {
             ModelTool::System => choices.extend(self.system_choices(None, l)),
             ModelTool::Linear(kind) => {
                 use bim_library::service::{Carrier, Section};
-                let carrier = match kind {
-                    bim_core::LinearKind::Pipe => Carrier::Pipe,
-                    bim_core::LinearKind::CableTray => Carrier::CableTray,
-                    _ => Carrier::Duct,
-                };
+                let carrier = kind.carrier().unwrap_or(Carrier::Duct);
                 let section = if kind.is_round(self.modeller.placement.of(tool).round) { Section::Round } else { Section::Rectangular };
                 choices.extend(self.library.service_types_of(carrier).filter(|series| series.section == section)
                     .map(|series| Choice { id: Some(series.id.clone()), name: series.name(lang).to_string() }));
