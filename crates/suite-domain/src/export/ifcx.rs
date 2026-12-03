@@ -42,9 +42,39 @@ impl Writer for IfcxWriter {
 const OWN_KEYS: [&str; 10] = ["Name", "name", "IfcType", "Class", "class", "Path", "Id", DEFINITION, DERIVED, super::ifc::NLSFB];
 
 /// The property of a modelled element that holds its definitions (a JSON array: the element's
-/// and its connections'); written as the node's `openaec::element` attribute, from which the
+/// and its connections'); written as the node's [`MODEL_ELEMENT`] attribute, from which the
 /// reader gives the elements back.
 pub const DEFINITION: &str = "OpenAEC_definition";
+/// The attribute that holds a modelled element's definitions (a JSON array: the element's and its
+/// connections'): what the suite needs to rebuild it. It replaces `openaec::element`, a name
+/// IFCX Explorer uses for a description of an element.
+pub const MODEL_ELEMENT: &str = "openaec::obs::modelElement";
+/// The name [`MODEL_ELEMENT`] replaces: still read, never written.
+pub const LEGACY_ELEMENT: &str = "openaec::element";
+
+/// Whether an attribute holds elements this suite modelled (one, or an array of the element and
+/// its connections). IFCX Explorer writes a description under the legacy name (its category,
+/// materials, storey): that node is drawn from its mesh as any other.
+pub fn modelled(definition: &Value) -> bool {
+    let element = |v: &Value| serde_json::from_value::<bim_core::Element>(v.clone()).is_ok();
+    match definition {
+        Value::Array(all) => !all.is_empty() && all.iter().all(element),
+        one => element(one),
+    }
+}
+
+/// What a node holds as its modelled element, whatever it holds: its [`MODEL_ELEMENT`], else its
+/// [`LEGACY_ELEMENT`] (for the files of a project kept in Git, where a layer's node is read as it
+/// stands; see [`super::variants`]).
+pub fn element_attribute<'a>(attribute: impl Fn(&str) -> Option<&'a Value>) -> Option<&'a Value> {
+    [MODEL_ELEMENT, LEGACY_ELEMENT].into_iter().find_map(attribute)
+}
+
+/// The definitions a node holds: its [`MODEL_ELEMENT`], else its [`LEGACY_ELEMENT`] where that
+/// holds modelled elements. `attribute` gives a node's attribute by name (none where absent or null).
+pub fn model_element<'a>(attribute: impl Fn(&str) -> Option<&'a Value>) -> Option<&'a Value> {
+    [MODEL_ELEMENT, LEGACY_ELEMENT].into_iter().filter_map(attribute).find(|d| modelled(d))
+}
 /// The property of an element the modelled project makes by itself from its other elements (a
 /// space, from its walls): written as the node's `openaec::derived` attribute, by which the
 /// reader leaves its mesh out, the project making it again.
@@ -258,7 +288,7 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
                 attributes.insert(bim_library::nlsfb::CLASS.into(), bim_library::nlsfb::class_value(code));
             }
             if let Some(definition) = prop(DEFINITION).and_then(|d| serde_json::from_str::<Value>(d).ok()) {
-                attributes.insert("openaec::element".into(), definition);
+                attributes.insert(MODEL_ELEMENT.into(), definition);
             }
             if let Some(derived) = prop(DERIVED) {
                 attributes.insert("openaec::derived".into(), derived.into());
@@ -798,5 +828,112 @@ mod tests {
         assert_eq!(reopened.triangle_count(), model.triangle_count());
         assert_eq!(reopened.project.levels, opened.project.levels);
         assert!(reopened.props.values().any(|p| p.contains("\"FireRating\":\"R60\"")));
+    }
+
+    /// The names of the attributes of a modelled element.
+    mod names {
+        use super::*;
+        use bim_core::element::PlanarForm;
+        use bim_core::{Element, ElementId, PlanarDef, Shape, TileGrid};
+        use glam::DVec2;
+
+        fn wall(id: u64, a: (f64, f64), b: (f64, f64), height: f64) -> Element {
+            let shape = Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(a.0, a.1), end: DVec2::new(b.0, b.1), base: 0.0, height }, thickness: 0.2, openings: Vec::new(), build_up: None });
+            let mut e = Element::in_project(&TileGrid::default(), format!("Wall {id}"), None, shape);
+            e.id = ElementId(id);
+            e
+        }
+
+        /// A model with one modelled wall, as the modeller makes one: its definitions among its
+        /// properties, a mesh of a single triangle.
+        fn modelled_model(walls: &[Element]) -> Model {
+            let definition = serde_json::to_string(walls).unwrap();
+            let props = json!({"Name": "Wall", "IfcType": "IfcWall", DEFINITION: definition}).to_string();
+            let layer = Layer {
+                name: "Walls".into(),
+                color: [0.8, 0.5, 0.3],
+                positions: vec![0.0, 0.0, 0.0, 5.0, 0.0, 0.0, 5.0, 0.0, 3.0],
+                indices: vec![0, 1, 2],
+                elements: vec![(walls[0].id.0, 0, 3)],
+                props: vec![(walls[0].id.0, props)],
+                ..Layer::default()
+            };
+            Model::new(PathBuf::from("huis.ifcx"), "IFCX", vec![layer])
+        }
+
+        fn saved(model: &Model) -> Value {
+            write_value(model, &Document::from_model(model), "huis.ifcx", false)
+        }
+
+        fn open(text: &str) -> Model {
+            reopen(text.as_bytes().to_vec())
+        }
+
+        fn elements(model: &Model) -> Vec<Element> {
+            model.project.elements.iter().filter(|d| d.get("id").is_some()).map(|d| serde_json::from_value(d.clone()).unwrap()).collect()
+        }
+
+        fn wall_node(file: &Value) -> &Value {
+            file["data"].as_array().unwrap().iter().find(|n| n["attributes"]["bsi::ifc::class"]["code"] == "IfcWall").expect("the wall's node")
+        }
+
+        /// A file as an earlier version wrote it: the definitions under `openaec::element`.
+        const OLD: &str = r#"{"header":{"id":"huis.ifcx","ifcxVersion":"ifcx_alpha","dataVersion":"1.0.0","author":"Open BIM Suite 2026.47.1","timestamp":"2026-11-30T09:00:00Z"},"imports":[],"schemas":{},"data":[
+            {"path":"w1","attributes":{"bsi::ifc::class":{"code":"IfcWall"},"bsi::ifc::prop::Name":"Wall 1","openaec::element":[{"id":1,"name":"Wall 1","tile":{"x":0,"y":0},"shape":{"planar":{"form":{"wall":{"start":[0.0,0.0],"end":[5.0,0.0],"base":0.0,"height":3.0}},"thickness":0.2}}}],"usd::usdgeom::mesh":{"points":[[0,0,0],[5,0,0],[5,0,3]],"faceVertexIndices":[0,1,2]}}},
+            {"path":"project","children":{"Wall 1 #1":"w1"},"attributes":{"bsi::ifc::class":{"code":"IfcProject"}}}
+        ]}"#;
+
+        #[test]
+        fn a_modelled_element_is_written_under_the_new_name_only() {
+            let wall = wall(1, (0.0, 0.0), (5.0, 0.0), 3.0);
+            let file = saved(&modelled_model(std::slice::from_ref(&wall)));
+            let attributes = &wall_node(&file)["attributes"];
+            assert_eq!(attributes[MODEL_ELEMENT], json!([wall]));
+            assert!(attributes.get(LEGACY_ELEMENT).is_none(), "the overloaded name is not written any more");
+        }
+
+        #[test]
+        fn the_round_trip_through_the_new_name_gives_the_elements_back_unchanged() {
+            let mut one = wall(1, (0.0, 0.0), (5.0, 0.0), 3.0);
+            if let Shape::Planar(p) = &mut one.shape {
+                p.openings.push(bim_core::element::Opening { along: 1.0, sill: 0.0, width: 0.9, height: 2.1, framing: None });
+            }
+            let join = wall(9, (5.0, 0.0), (5.0, 4.0), 3.0);
+            let file = saved(&modelled_model(&[one.clone(), join.clone()]));
+            assert_eq!(elements(&open(&file.to_string())), vec![one, join]);
+        }
+
+        #[test]
+        fn a_file_written_in_the_old_form_opens_as_it_did() {
+            let old = open(OLD);
+            let read = elements(&old);
+            assert_eq!(read.len(), 1);
+            assert_eq!((read[0].id, read[0].name.as_str()), (ElementId(1), "Wall 1"));
+            // its mesh is made again from the definition, not drawn from the file
+            assert_eq!(old.layers.iter().map(|l| l.indices.len()).sum::<usize>(), 0);
+            // the same file with the new name holds the same elements
+            assert_eq!(elements(&open(&OLD.replace(LEGACY_ELEMENT, MODEL_ELEMENT))), read);
+        }
+
+        #[test]
+        fn a_description_under_the_legacy_name_is_not_a_modelled_element() {
+            assert!(!modelled(&json!({"category": "Overige bouwdelen"})));
+            let attributes: HashMap<&str, Value> = [(LEGACY_ELEMENT, json!({"category": "Overige bouwdelen", "role": "component"}))].into();
+            assert!(model_element(|k| attributes.get(k)).is_none());
+        }
+
+        #[test]
+        fn an_old_base_with_a_new_layer_over_it_reads_the_layer() {
+            // the layer over the file: the same node, the wall now 4 m high, under the new name
+            let layer = r#"{"header":{"id":"options/ext.ifcx","ifcxVersion":"ifcx_alpha"},"imports":[{"uri":"../huis.ifcx"}],"schemas":{},"data":[
+                {"path":"w1","attributes":{"openaec::obs::modelElement":[{"id":1,"name":"Wall 1","tile":{"x":0,"y":0},"shape":{"planar":{"form":{"wall":{"start":[0.0,0.0],"end":[5.0,0.0],"base":0.0,"height":4.0}},"thickness":0.2}}}]}}
+            ]}"#;
+            let bytes = |name: &str, text: &str| Source::Bytes { name: name.into(), data: Arc::new(text.as_bytes().to_vec()) };
+            let stack = crate::loaders::load_stack(&[bytes("huis.ifcx", OLD), bytes("ext.ifcx", layer)], &Progress::default()).expect("an old base under a new layer");
+            let read = elements(&stack);
+            assert_eq!(read.len(), 1, "the element once, not once per name");
+            let Shape::Planar(p) = &read[0].shape else { panic!() };
+            assert!(matches!(p.form, PlanarForm::Wall { height, .. } if height == 4.0), "the layer's wall, not the base's");
+        }
     }
 }

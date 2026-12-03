@@ -347,7 +347,7 @@ pub struct ProjectData {
     /// `o3v::` nodes (path, attributes), in file order; the project document takes them over.
     pub drawings: Vec<(String, serde_json::Value)>,
     /// The definitions of elements this viewer modelled, as an IFCX file it wrote holds them
-    /// (`openaec::element`); the modeller takes them over.
+    /// (`openaec::obs::modelElement`); the modeller takes them over.
     pub elements: Vec<serde_json::Value>,
     /// The library of the modelled project as IFCX nodes (its materials and types): an IFCX file
     /// written from the model holds them, and the reader gives the library back.

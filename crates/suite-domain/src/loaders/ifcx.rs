@@ -77,16 +77,7 @@ fn head(path: &str) -> &str {
     path.split('/').next().unwrap_or(path)
 }
 
-/// Whether an `openaec::element` attribute holds elements this suite modelled (one, or an array
-/// of the element and its connections). IFCX Explorer writes a description under the same name
-/// (its category, materials, storey): that node is drawn from its mesh as any other.
-fn modelled(definition: &Value) -> bool {
-    let element = |v: &Value| serde_json::from_value::<bim_core::Element>(v.clone()).is_ok();
-    match definition {
-        Value::Array(all) => !all.is_empty() && all.iter().all(element),
-        one => element(one),
-    }
-}
+use crate::export::ifcx::modelled;
 
 /// An IFCX file as `ifcx-core` reads it: its header, imports and nodes (`data`).
 type File = ifcx_core::IfcxDocument;
@@ -421,7 +412,8 @@ struct Scene {
     levels: Vec<(String, f32)>,
     /// The path of each storey's node, by the storey's name.
     level_paths: Vec<(String, String)>,
-    /// The definitions of elements this viewer modelled (`openaec::element`).
+    /// The definitions of elements this viewer modelled (`openaec::obs::modelElement`, or the
+    /// legacy `openaec::element`).
     definitions: Vec<Value>,
     /// The reference height of the site (`IfcSite`): where the project's zero lies above NAP.
     site_elevation: Option<f64>,
@@ -435,7 +427,7 @@ impl Scene {
         }
         // a modelled element: its definitions (its own and its connections') come back, its mesh is
         // made from them again
-        if let Some(definition) = node.attribute("openaec::element").filter(|d| modelled(d)) {
+        if let Some(definition) = crate::export::ifcx::model_element(|name| node.attribute(name)) {
             match definition {
                 Value::Array(all) => self.definitions.extend(all.iter().cloned()),
                 one => self.definitions.push(one.clone()),

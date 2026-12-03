@@ -4969,7 +4969,7 @@ pub mod take_over {
         assert!(app.title().starts_with("house.ifcx"));
         let bytes = crate::export::to_bytes(&scene, &app.document_now(), "house.ifcx").unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("openaec::element"), "the wall's definition is saved");
+        assert!(text.contains("openaec::obs::modelElement"), "the wall's definition is saved");
         // opened again: the wall taken over is editable, the file's other wall a mesh, each once
         let source = crate::loaders::Source::Bytes { name: "house.ifcx".into(), data: Arc::new(bytes) };
         let loaded = crate::loaders::load_with(&source, &crate::loaders::Progress::default()).expect("read back");
@@ -7507,7 +7507,7 @@ pub mod lib_more3 {
         let nodes = file["data"].as_array().unwrap();
         let class = |n: &serde_json::Value| n["attributes"]["bsi::ifc::class"]["code"].as_str().unwrap_or_default().to_string();
         let frame = nodes.iter().find(|n| class(n) == "IfcCurtainWall").unwrap();
-        assert!(frame["attributes"].get("usd::usdgeom::mesh").is_none() && frame["attributes"].get("openaec::element").is_some());
+        assert!(frame["attributes"].get("usd::usdgeom::mesh").is_none() && frame["attributes"].get("openaec::obs::modelElement").is_some());
         let children: Vec<&str> = frame["children"].as_object().unwrap().values().filter_map(|v| v.as_str()).collect();
         let made: Vec<&serde_json::Value> = nodes.iter().filter(|n| class(n) == "IfcElementAssembly").collect();
         assert_eq!(made.len(), 3);
@@ -7546,7 +7546,7 @@ pub mod lib_more3 {
         let scene = app.model.clone().unwrap();
         let bytes = crate::export::to_bytes(&scene, &app.document, "house.ifcx").expect("IFCX");
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("openaec::element") && text.contains("IfcCurtainWall") && text.contains("IfcWall"));
+        assert!(text.contains("openaec::obs::modelElement") && text.contains("IfcCurtainWall") && text.contains("IfcWall"));
         assert!(!text.contains(crate::export::ifcx::DEFINITION), "the definition is an attribute, not a property");
         let source = crate::loaders::Source::Bytes { name: "house.ifcx".into(), data: Arc::new(bytes) };
         let loaded = crate::loaders::load_with(&source, &crate::loaders::Progress::default()).expect("read back");

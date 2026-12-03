@@ -96,14 +96,14 @@ pub fn option_layer(base_name: &str, id: &str, name: &str, full: &Value, base: &
     let joins: BTreeSet<u64> = joins.iter().copied().collect();
     let mut held: Vec<Value> = Vec::new();
     for node in full.iter().filter(|n| n["path"].as_str().is_some_and(|p| !own.contains(p))) {
-        if let Some(all) = node["attributes"]["openaec::element"].as_array() {
+        if let Some(all) = super::ifcx::element_attribute(|k| node["attributes"].get(k).filter(|v| !v.is_null())).and_then(Value::as_array) {
             held.extend(all.iter().filter(|d| d["id"].as_u64().is_some_and(|i| joins.contains(&i))).cloned());
         }
     }
     let mut attributes = Map::new();
     attributes.insert(OPTION_LAYER.into(), json!({ "project": base_name, "option": id, "name": name }));
     if !held.is_empty() {
-        attributes.insert("openaec::element".into(), Value::Array(held));
+        attributes.insert(super::ifcx::MODEL_ELEMENT.into(), Value::Array(held));
     }
     data.push(json!({ "path": uuid(&format!("{base_name}/option/{id}")), "attributes": attributes }));
     json!({
@@ -139,10 +139,10 @@ pub fn layer_of(file: &Value) -> Option<String> {
 pub fn definitions_of(file: &Value) -> Vec<Value> {
     let mut out = Vec::new();
     for node in file.get("data").and_then(Value::as_array).into_iter().flatten() {
-        match node["attributes"].get("openaec::element") {
+        match super::ifcx::element_attribute(|k| node["attributes"].get(k).filter(|v| !v.is_null())) {
             Some(Value::Array(all)) => out.extend(all.iter().cloned()),
-            Some(Value::Null) | None => {}
             Some(one) => out.push(one.clone()),
+            None => {}
         }
     }
     out
@@ -246,7 +246,11 @@ mod tests {
         assert_eq!(storey["children"], json!({ "Wall 7 #7": p(7), "Wall 8 #8": p(8), "Wall 3 #3": null }));
         // the join a base element held comes with the option, on the node that marks the file
         let mark = data.iter().find(|n| n["attributes"].get(OPTION_LAYER).is_some()).unwrap();
-        assert_eq!(mark["attributes"]["openaec::element"], json!([{ "id": 9, "name": "Join" }]));
+        assert_eq!(mark["attributes"][super::super::ifcx::MODEL_ELEMENT], json!([{ "id": 9, "name": "Join" }]));
+        assert!(mark["attributes"].get(super::super::ifcx::LEGACY_ELEMENT).is_none());
+        // either name gives its definitions back
+        let old = json!({ "data": [{ "path": "a", "attributes": { "openaec::element": [{ "id": 1 }] } }, { "path": "b", "attributes": { "openaec::obs::modelElement": [{ "id": 2 }] } }] });
+        assert_eq!(definitions_of(&old), [json!({ "id": 1 }), json!({ "id": 2 })]);
         assert_eq!(layer_of(&layer).as_deref(), Some("huis.ifcx"));
         let ids: Vec<u64> = definitions_of(&layer).iter().filter_map(|d| d["id"].as_u64()).collect();
         assert_eq!(ids, [7, 8, 9]);
