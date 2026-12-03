@@ -20,6 +20,7 @@
 //! A value is used as soon as it is valid; until then the field keeps what was typed. The preview
 //! follows the strip, so what shows is what a click places.
 
+use crate::type_select::TypeSelectExt;
 use crate::{reference, LinearPreset, ModelTool, Reference};
 use crate::app::{App, Message};
 use crate::document::parse_elevation;
@@ -566,14 +567,7 @@ pub impl App {
             let pick = pick_list(options, picked, |o: Soort| Message::Place(PlaceMessage::Linear(o.0.kind, o.0.round))).text_size(12).padding([2, 6]).width(150);
             bar = bar.push(pair(label(l.text("Soort", "Kind")), pick));
         }
-        if let Some(choices) = self.kinds(tool, l) {
-            let picked = choices.iter().find(|c| c.id == s.kind).cloned();
-            let pick = pick_list(choices, picked, |c: Choice| Message::Place(PlaceMessage::Kind(c.id))).text_size(12).padding([2, 6]);
-            // a system type's name ends with what tells it from the next (its centres, its
-            // bond), so its list is as wide as its longest name
-            let pick = if tool == ModelTool::System { pick } else { pick.width(150) };
-            bar = bar.push(pair(label(l.text("Type", "Type")), pick));
-        }
+        // (its type is picked in the selector at the top of the pane: see `type_select`)
         let one_layer = one_layer_of(&self.library, tool, &s);
         if matches!(tool, ModelTool::Wall | ModelTool::Slab) {
             // what it is made of: the type of that material alone, as thick as typed below, so
@@ -701,23 +695,14 @@ pub impl App {
                     (_, bim_core::SlabRole::Roof) => bim_library::Role::Roof,
                     (_, bim_core::SlabRole::Ceiling) => bim_library::Role::Ceiling,
                 };
-                choices.extend(self.library.names(role, lang).into_iter().map(|(id, name)| Choice { id: Some(id.to_string()), name }));
+                choices.extend(self.buildup_choices(role, l));
             }
             ModelTool::Linear(kind) if kind.is_member() => {
                 // the library's own types of the kind (a catalogue's among them), then the steel table
                 let role = kind.library_role()?;
-                let steel = |id: &str| self.library.linear_type(id).is_some_and(|t| t.designation.is_some());
-                choices.extend(self.library.linear_names(role, lang).into_iter().filter(|(id, _)| !steel(id)).map(|(id, name)| Choice { id: Some(id.to_string()), name }));
-                choices.extend(bim_library::profile::steel_profiles().iter().map(|p| Choice { id: Some(p.designation.clone()), name: p.designation.clone() }));
+                choices.extend(self.linear_choices(role, l));
             }
-            ModelTool::System => {
-                for group in bim_library::SystemGroup::ALL {
-                    for t in self.library.system_types_of(group) {
-                        let name = self.library.system_name(&t.id, lang).unwrap_or_else(|| t.id.clone());
-                        choices.push(Choice { id: Some(t.id.clone()), name });
-                    }
-                }
-            }
+            ModelTool::System => choices.extend(self.system_choices(None, l)),
             ModelTool::Linear(kind) => {
                 use bim_library::service::{Carrier, Section};
                 let carrier = match kind {

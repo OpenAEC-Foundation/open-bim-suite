@@ -419,6 +419,10 @@ pub impl App {
     fn type_element_field(&mut self, field: ElementField, typed: String) {
         let Some(e) = self.defined().cloned() else { return };
         self.modeller.refusal = None;
+        // what the type gives is not typed in
+        if crate::type_select::type_defined(&e, field) {
+            return;
+        }
         if field == ElementField::Name {
             let name = typed.trim();
             if !name.is_empty() && name != e.name {
@@ -978,21 +982,11 @@ pub impl App {
             (F::SpacingAlong, l.text("Raster langs (m)", "Spacing along (m)")),
             (F::SpacingUp, l.text("Raster omhoog (m)", "Spacing up (m)")),
         ];
-        let layered = match &shape {
-            Shape::Planar(PlanarDef { build_up: Some(b), .. }) => Some(b),
-            _ => None,
-        };
         let system_type = match &shape {
             Shape::System(bim_core::SystemDef { system_type: Some(t), .. }) => Some(t),
             _ => None,
         };
-        if let Some(b) = layered {
-            let name = self.library.name(&b.id, crate::app::kinds::library::explorer_tab::lang(l)).unwrap_or_else(|| b.id.clone());
-            rows = rows.push(prop_row(p, l.text("Type", "Type").to_string(), name));
-        }
         if let Some(t) = system_type {
-            let name = self.library.system_name(&t.id, crate::app::kinds::library::explorer_tab::lang(l)).unwrap_or_else(|| t.id.clone());
-            rows = rows.push(prop_row(p, l.text("Type", "Type").to_string(), name));
             // a frame made in prefab units: their lengths, its frame as long as its corners make it
             let asked = matches!(&e.shape, Shape::System(s) if !s.breaks.is_empty());
             if t.framing.is_some_and(|f| f.unit.is_some()) || asked {
@@ -1019,13 +1013,11 @@ pub impl App {
             }
         }
         for (f, label) in fields.into_iter().filter(|(f, _)| has(*f)) {
-            // what a type gives is shown, not typed
+            // what the type gives is shown, not typed (the selector at the top names the type)
             let fixed = match f {
-                F::Thickness => layered.is_some() || system_type.is_some(),
                 // a top that reaches a level gives the height
                 F::Height => e.top.is_some(),
-                F::Width | F::Depth => system_type.is_some(),
-                _ => false,
+                _ => crate::type_select::type_defined(e, f),
             };
             rows = if fixed { rows.push(prop_row(p, label.to_string(), self.element_field_text(e, f))) } else { rows.push(field(label, f)) };
         }

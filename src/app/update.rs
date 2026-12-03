@@ -248,6 +248,7 @@ pub impl App {
             Message::SpaceName(typed) => self.type_space_name(typed),
             Message::SpaceNameDone => self.modeller.space_typing = None,
             Message::Place(message) => self.place_message(message),
+            Message::TypeSelect(message) => self.type_select_message(message),
             Message::AddOpening(door) => self.add_opening(door),
             Message::PlacePileLegend(sheet, name) => self.place_pile_legend(&sheet, name),
             Message::NewPileSchedule(level, name) => self.new_pile_schedule_view(&level, name),

@@ -306,6 +306,10 @@ pub impl App {
         if let Some(field) = self.field_properties(p, l) {
             content = content.push(section(l.text("Veld", "Field"))).push(field).push(rule::horizontal(1));
         }
+        // the type of what is selected, or of what the tool on places: one selector for everything
+        if let Some(rows) = self.type_selector(p, l) {
+            content = content.push(section(l.text("Type", "Type"))).push(rows).push(rule::horizontal(1));
+        }
         if self.selected.is_none() && self.structural.selected.is_empty() && self.picked_grid.is_none() && drawn.is_none() {
             if let Some(view) = self.view_properties(p, l) {
                 content = content.push(section(l.text("Weergave", "View"))).push(view).push(rule::horizontal(1));

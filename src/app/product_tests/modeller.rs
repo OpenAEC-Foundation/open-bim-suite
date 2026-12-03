@@ -4329,7 +4329,7 @@ pub mod slab_handles {
     }
 
     pub fn parts(shape: &Shape) -> (Vec<DVec2>, f64, f64) {
-        let (outline, top, thickness, _) = slab(shape).unwrap();
+        let (outline, top, thickness) = slab(shape).unwrap();
         (outline, top, thickness)
     }
 
@@ -4404,24 +4404,21 @@ pub mod slab_handles {
         app.camera.set_preset(ViewPreset::Front);
         // from the front: the two sides the view cuts, the top and the underside
         let shown: Vec<SlabHandle> = app.slab_grips(id).iter().map(|(h, _)| *h).collect();
-        assert_eq!(shown, vec![SlabHandle::Edge(1), SlabHandle::Edge(3), SlabHandle::Top, SlabHandle::Under]);
+        assert_eq!(shown, vec![SlabHandle::Edge(1), SlabHandle::Edge(3), SlabHandle::Top]);
         drag(&mut app, id, SlabHandle::Edge(1), DVec3::new(5.0, 0.0, 2.9));
         assert!(close(&now(&app, id).0, &[(0.0, 0.0), (5.0, 0.0), (5.0, 3.0), (0.0, 3.0)]), "{:?}", now(&app, id).0);
-        // the top up 0.2 m: thicker, the underside where it was
+        // the top up 0.2 m: the whole floor goes up, as thick as it was (its thickness is its type's)
         app.select_modelled(id);
         drag(&mut app, id, SlabHandle::Top, DVec3::new(1.0, 0.0, 3.2));
         let (_, top, thickness) = now(&app, id);
-        assert!((top - 3.2).abs() < 1e-9 && (thickness - 0.45).abs() < 1e-9, "{top} {thickness}");
+        assert!((top - 3.2).abs() < 1e-9 && (thickness - 0.25).abs() < 1e-9, "{top} {thickness}");
     }
 
     #[test]
-    fn the_underside_dragged_above_the_top_is_refused() {
+    fn a_floor_has_no_grip_on_its_underside_and_an_edge_pushed_through_is_refused() {
         let (mut app, id) = floor_selected();
         app.camera.set_preset(ViewPreset::Front);
-        drag(&mut app, id, SlabHandle::Under, DVec3::new(2.5, 0.0, 3.4));
-        assert!(app.modeller.refusal.is_some());
-        let (_, top, thickness) = now(&app, id);
-        assert!((top - 3.0).abs() < 1e-9 && (thickness - 0.25).abs() < 1e-9);
+        assert_eq!(app.slab_grips(id).len(), 3, "two sides and the top");
         // an edge pushed through the far side: the outline would cross itself
         app.camera.set_preset(ViewPreset::Top);
         drag(&mut app, id, SlabHandle::Edge(1), DVec3::new(-2.0, 1.5, 0.0));
@@ -4480,7 +4477,7 @@ pub mod slab_handles {
         app.select_modelled(id);
         app.camera.set_preset(ViewPreset::Front);
         let shown: Vec<SlabHandle> = app.slab_grips(id).into_iter().map(|(h, _)| h).collect();
-        assert!(shown.contains(&SlabHandle::Top) && !shown.contains(&SlabHandle::Under), "{shown:?}");
+        assert!(shown.contains(&SlabHandle::Top) && shown.iter().all(|h| matches!(h, SlabHandle::Top | SlabHandle::Edge(_))), "{shown:?}");
         drag(&mut app, id, SlabHandle::Top, DVec3::new(1.8, 0.0, 3.5));
         let s = lying(&app, id);
         assert!((s.base - 3.5).abs() < 1e-9 && (s.height - 6.0).abs() < 1e-9, "{s:?}");

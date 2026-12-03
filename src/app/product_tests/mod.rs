@@ -9,5 +9,8 @@ pub mod library;
 pub mod modeller;
 pub mod modeller_showcase;
 pub mod piles;
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+pub mod pointcloud;
+pub mod type_select;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 pub mod validator;

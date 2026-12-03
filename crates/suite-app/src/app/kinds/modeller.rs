@@ -146,6 +146,9 @@ pub struct Modeller {
     pub file: Option<PathBuf>,
     /// A grip of a selected floor being dragged (see `slab_handles`).
     pub slab_drag: Option<crate::app::kinds::modeller::slab_handles::SlabDrag>,
+    /// The type selector of the right pane while its list is open: what is typed in its search
+    /// (see `type_select`).
+    pub type_select: Option<String>,
     /// The sketch of a floor outline, open (see `sketch`).
     pub sketch: Option<crate::app::kinds::modeller::sketch::Sketch>,
     /// An unfinished floor outline kept while its project is being inspected.
@@ -1816,7 +1819,21 @@ pub enum SlabHandle {
     /// The edge from corner `i` of the outline to the next.
     Edge(usize),
     Top,
-    Under,
+}
+}
+
+pub mod type_select {
+/// What the type selector of the right pane sends.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypeSelectMessage {
+    /// Its list opens or closes.
+    Toggle,
+    /// What is typed in its search.
+    Search(String),
+    /// The type picked (`None`: the generic one of a tool).
+    Pick(Option<String>),
+    /// The loose values of the selection made a type of the library.
+    Make,
 }
 }
 

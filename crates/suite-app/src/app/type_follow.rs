@@ -44,7 +44,7 @@ pub fn linear_links(library: &Library) -> Vec<LinearLink> {
 /// The tie element `e` holds to: by its profile's designation and by what it is. A column is of
 /// a column type and any other member of a beam type, as the tools place them; a type of
 /// another role has no tool of its own and takes either.
-pub(crate) fn link_of<'a>(links: &'a [LinearLink], e: &Element) -> Option<&'a LinearLink> {
+pub fn link_of<'a>(links: &'a [LinearLink], e: &Element) -> Option<&'a LinearLink> {
     let Shape::Linear(LinearDef { profile: ProfileDef::Catalogue { designation, .. }, .. }) = &e.shape else { return None };
     let role = if e.linear_kind() == Some(bim_core::LinearKind::Column) { LinearRole::Column } else { LinearRole::Beam };
     let named = || links.iter().filter(|link| link.name == *designation);

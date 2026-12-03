@@ -547,6 +547,8 @@ pub enum Message {
     /// The name typed for the space selected, and Enter in its field.
     SpaceName(String),
     SpaceNameDone,
+    /// Something the type selector at the top of the right pane sends.
+    TypeSelect(crate::app::kinds::modeller::type_select::TypeSelectMessage),
     /// Something the placement strip over the view sends.
     Place(crate::app::kinds::modeller::placement::PlaceMessage),
     /// Add a door (`true`) or a window to the selected wall.

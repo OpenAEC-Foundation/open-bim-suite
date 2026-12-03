@@ -1,14 +1,13 @@
-//! Shape handles of a floor: a selected slab has a grip on every edge of its outline, one on its
-//! top and one on its underside, without edit mode. A lying system (a floor of slabs, a ceiling of
+//! Shape handles of a floor: a selected slab has a grip on every edge of its outline and one on
+//! its top, without edit mode. A lying system (a floor of slabs, a ceiling of
 //! tiles) has the same grips on the four sides of its rectangle and on its top.
 //!
 //! - **An edge's grip** pushes that side in or out, along the edge's normal in plan. Its two
 //!   corners slide along the neighbouring edges, so those keep their direction; where a neighbour
 //!   runs parallel, the corner goes with the edge.
-//! - **The top's grip** moves the top and keeps the underside; **the underside's** moves the
-//!   underside and keeps the top. Either way the floor's thickness changes. A floor with a
-//!   build-up is as thick as its layers: its top's grip moves the whole floor and its underside
-//!   has none. A top that comes within [`LEVEL_SNAP`] of a level goes to it.
+//! - **The top's grip** moves the whole floor up or down, as thick as it was: a floor's
+//!   thickness is its type's, and no grip changes it (another type, or another thickness of the
+//!   type, does). A top that comes within [`LEVEL_SNAP`] of a level goes to it.
 //! - **A lying system** is as thick as its type makes it: its top's grip moves the whole system
 //!   and it has none on its underside. Its sides stay square to one another: the side on its line
 //!   takes the line along, the far side changes how far it reaches, the two ends make its line
@@ -52,12 +51,12 @@ pub fn lying_outline(s: &SystemDef) -> Option<Vec<DVec2>> {
     Some(vec![s.start, s.end, s.end + left, s.start + left])
 }
 
-/// The parts of a slab or of a lying system: its outline, its top, its thickness and whether
-/// that thickness is given (by a build-up, by a system's type). `None` for anything else.
-pub fn slab(shape: &Shape) -> Option<(Vec<DVec2>, f64, f64, bool)> {
+/// The parts of a slab or of a lying system: its outline, its top and its thickness. `None` for
+/// anything else.
+pub fn slab(shape: &Shape) -> Option<(Vec<DVec2>, f64, f64)> {
     match shape {
-        Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { outline, top, .. }, .. }) if outline.len() >= 3 => Some((outline.clone(), *top, p.total_thickness(), p.build_up.is_some())),
-        Shape::System(s) if s.lies() => Some((lying_outline(s)?, s.base, s.member.y.max(s.panel), true)),
+        Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { outline, top, .. }, .. }) if outline.len() >= 3 => Some((outline.clone(), *top, p.total_thickness())),
+        Shape::System(s) if s.lies() => Some((lying_outline(s)?, s.base, s.member.y.max(s.panel))),
         _ => None,
     }
 }
@@ -78,7 +77,7 @@ fn normal(outline: &[DVec2], i: usize) -> Option<DVec2> {
 /// The grips of a slab and the way each goes: every edge's middle (at half the floor's depth)
 /// with its normal, the top's and the underside's middle with the vertical.
 fn handles(shape: &Shape) -> Vec<(SlabHandle, DVec3, DVec3)> {
-    let Some((outline, top, thickness, built_up)) = slab(shape) else { return Vec::new() };
+    let Some((outline, top, thickness)) = slab(shape) else { return Vec::new() };
     let outline = &outline[..];
     let n = outline.len();
     let mut out: Vec<(SlabHandle, DVec3, DVec3)> = (0..n)
@@ -89,9 +88,6 @@ fn handles(shape: &Shape) -> Vec<(SlabHandle, DVec3, DVec3)> {
         .collect();
     let middle = outline.iter().sum::<DVec2>() / n as f64;
     out.push((SlabHandle::Top, middle.extend(top), DVec3::Z));
-    if !built_up {
-        out.push((SlabHandle::Under, middle.extend(top - thickness), DVec3::Z));
-    }
     out
 }
 
@@ -111,7 +107,7 @@ fn pushed_lying(s: &SystemDef, handle: SlabHandle, along: f64) -> Option<SystemD
         SlabHandle::Edge(2) => out.height += along,
         SlabHandle::Edge(3) => out.start -= dir * along,
         SlabHandle::Top => out.base += along,
-        SlabHandle::Edge(_) | SlabHandle::Under => return None,
+        SlabHandle::Edge(_) => return None,
     }
     ((out.end - out.start).dot(dir) > ROUND / 2.0 && out.height > ROUND / 2.0).then_some(out)
 }
@@ -142,13 +138,12 @@ pub fn pushed(shape: &Shape, handle: SlabHandle, along: f64) -> Option<Shape> {
                 out.outline[j] = crossing(outline[j], outline[after], a, b).unwrap_or(b);
             }
             SlabHandle::Top => out.base += along,
-            SlabHandle::Under => return None,
         }
         return Some(Shape::System(out));
     }
-    let (outline, _, _, built_up) = slab(shape)?;
+    let (outline, ..) = slab(shape)?;
     let mut out = shape.clone();
-    let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline: ring, top, .. }, thickness, .. }) = &mut out else { return None };
+    let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline: ring, top, .. }, .. }) = &mut out else { return None };
     match handle {
         SlabHandle::Edge(i) => {
             let n = outline.len();
@@ -162,13 +157,7 @@ pub fn pushed(shape: &Shape, handle: SlabHandle, along: f64) -> Option<Shape> {
             ring[i] = crossing(outline[before], outline[i], a, b).unwrap_or(a);
             ring[j] = crossing(outline[j], outline[after], a, b).unwrap_or(b);
         }
-        SlabHandle::Top => {
-            *top += along;
-            if !built_up {
-                *thickness += along;
-            }
-        }
-        SlabHandle::Under => *thickness -= along,
+        SlabHandle::Top => *top += along,
     }
     Some(out)
 }
@@ -215,7 +204,7 @@ pub impl App {
 
     /// How far the drag under way has gone, its top on a level when it comes near one.
     fn slab_along(&self, drag: &SlabDrag, shape: &Shape) -> f64 {
-        let Some((_, top, _, _)) = slab(shape).filter(|_| drag.handle == SlabHandle::Top) else { return drag.along };
+        let Some((_, top, _)) = slab(shape).filter(|_| drag.handle == SlabHandle::Top) else { return drag.along };
         let to = top + drag.along;
         let level = self.document.levels().iter().map(|l| l.elevation).filter(|e| (e - to).abs() <= LEVEL_SNAP).min_by(|a, b| (a - to).abs().total_cmp(&(b - to).abs()));
         level.map_or(drag.along, |e| e - top)
@@ -236,7 +225,7 @@ pub impl App {
             Some(_) => self.slab_dragged()?,
             None => self.modeller.model.get(self.slab_gripped()?)?.shape_in_project(&self.modeller.model.grid),
         };
-        let (outline, top, _, _) = slab(&shape)?;
+        let (outline, top, _) = slab(&shape)?;
         // the outline as the floor has it: its bowed edges as arcs
         let ring = match &shape {
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { bulges, .. }, .. }) => bim_core::element::bowed(&outline, bulges),
@@ -334,7 +323,7 @@ mod tests {
     }
 
     fn parts(shape: &Shape) -> (Vec<DVec2>, f64, f64) {
-        let (outline, top, thickness, _) = slab(shape).unwrap();
+        let (outline, top, thickness) = slab(shape).unwrap();
         (outline, top, thickness)
     }
 
@@ -365,12 +354,12 @@ mod tests {
     }
 
     #[test]
-    fn top_and_underside_change_the_thickness() {
+    fn the_top_moves_the_whole_slab_and_no_grip_changes_its_thickness() {
         let rect = slab_shape(&RECT, 3.0, 0.25);
         let (_, top, thickness) = parts(&pushed(&rect, SlabHandle::Top, 0.1).unwrap());
-        assert!((top - 3.1).abs() < 1e-9 && (thickness - 0.35).abs() < 1e-9, "the underside stays at 2.75");
-        let (_, top, thickness) = parts(&pushed(&rect, SlabHandle::Under, -0.1).unwrap());
-        assert!((top - 3.0).abs() < 1e-9 && (thickness - 0.35).abs() < 1e-9, "the top stays");
+        assert!((top - 3.1).abs() < 1e-9 && (thickness - 0.25).abs() < 1e-9, "the slab goes up as thick as it was");
+        // the grips are the edges and the top, none on the underside
+        assert_eq!(handles(&rect).len(), 5);
     }
 
 }
