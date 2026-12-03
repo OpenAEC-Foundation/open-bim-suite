@@ -2360,6 +2360,10 @@
     "Automatic": "Automatycznie",
     "By hand": "Ręcznie",
     "Automatic once": "Automatycznie raz",
-    "Apply now": "Zastosuj teraz"
+    "Apply now": "Zastosuj teraz",
+    "Intersection": "Przecięcie",
+    "Perpendicular": "Prostopadle",
+    "Snap to where two lines cross": "Przyciągaj do przecięcia dwóch linii",
+    "Snap to the foot of the perpendicular from the last point to a line": "Przyciągaj do rzutu prostopadłego ostatniego punktu na linię"
   }
 }

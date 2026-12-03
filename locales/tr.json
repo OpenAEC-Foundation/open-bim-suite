@@ -2360,6 +2360,10 @@
     "Automatic": "Otomatik",
     "By hand": "Elle",
     "Automatic once": "Bir kez otomatik",
-    "Apply now": "Şimdi uygula"
+    "Apply now": "Şimdi uygula",
+    "Intersection": "Kesişim",
+    "Perpendicular": "Dik",
+    "Snap to where two lines cross": "İki çizginin kesiştiği yere yakala",
+    "Snap to the foot of the perpendicular from the last point to a line": "Son noktadan bir çizgiye inen dikin ayağına yakala"
   }
 }

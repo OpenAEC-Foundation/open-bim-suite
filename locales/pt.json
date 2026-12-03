@@ -2360,6 +2360,10 @@
     "Automatic": "Automático",
     "By hand": "À mão",
     "Automatic once": "Automático uma vez",
-    "Apply now": "Aplicar agora"
+    "Apply now": "Aplicar agora",
+    "Intersection": "Interseção",
+    "Perpendicular": "Perpendicular",
+    "Snap to where two lines cross": "Ajustar ao cruzamento de duas linhas",
+    "Snap to the foot of the perpendicular from the last point to a line": "Ajustar ao pé da perpendicular do último ponto a uma linha"
   }
 }

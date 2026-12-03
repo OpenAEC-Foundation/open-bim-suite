@@ -6865,6 +6865,8 @@ pub mod snaps_more2 {
         assert_eq!(at(&app, DVec3::new(20.02, 0.03, 0.0)), DVec3::new(20.0, 0.0, 0.0));
         app.modeller.snaps.toggle(Snap::End);
         assert_eq!(at(&app, DVec3::new(20.02, 0.03, 0.0)), DVec3::new(20.02, 0.03, 0.0));
+        app.modeller.snaps.toggle(Snap::Intersection);
+        app.modeller.snaps.toggle(Snap::Perpendicular);
         assert!(Snap::ALL.iter().filter(|s| app.modeller.snaps.is(**s)).count() == 1);
         // the cursor's point carries the mark of its snap: the grid, with all snaps on again
         app.modeller.snaps = Snaps::default();
@@ -6880,6 +6882,40 @@ pub mod snaps_more2 {
         assert_eq!(hover(&mut app, DVec3::new(0.02, 0.03, 0.0)), (DVec3::new(0.0, 0.0, 0.0), Some(Snap::Middle)));
         assert_eq!(hover(&mut app, DVec3::new(-10.513, 0.04, 0.0)).1, Some(Snap::Line));
         assert_eq!(hover(&mut app, DVec3::new(-10.513, 7.0, 0.0)).1, None);
+    }
+
+    #[test]
+    fn a_click_lands_where_two_lines_cross_and_on_the_foot_of_a_perpendicular_from_the_last_point() {
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        click(&mut app, -20.0, 0.0);
+        click(&mut app, 20.0, 0.0);
+        app.set_model_tool(None);
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        click(&mut app, 3.0, -20.0);
+        click(&mut app, 3.0, 30.0);
+        app.set_model_tool(None);
+        let (w, h) = (800.0, 600.0);
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        let hover = |app: &mut App, p: DVec3| {
+            let (x, y) = app.on_screen(p, w, h).unwrap();
+            app.model_hover(x, y, w, h);
+            (app.modeller.cursor.unwrap(), app.modeller.snap_mark)
+        };
+        // the walls cross at (3, 0), away from their ends and their middles
+        assert_eq!(hover(&mut app, DVec3::new(3.02, 0.03, 0.0)), (DVec3::new(3.0, 0.0, 0.0), Some(Snap::Intersection)));
+        // switched off, it is a point on a line
+        app.modeller.snaps.toggle(Snap::Intersection);
+        assert_eq!(hover(&mut app, DVec3::new(3.02, 0.03, 0.0)).1, Some(Snap::Line));
+        app.modeller.snaps.toggle(Snap::Intersection);
+        // a first point at (8, 6): the foot of the perpendicular to the first wall is (8, 0)
+        click(&mut app, 8.0, 6.0);
+        assert_eq!(hover(&mut app, DVec3::new(8.03, 0.04, 0.0)), (DVec3::new(8.0, 0.0, 0.0), Some(Snap::Perpendicular)));
+        app.modeller.snaps.toggle(Snap::Perpendicular);
+        assert_eq!(hover(&mut app, DVec3::new(8.03, 0.04, 0.0)).1, Some(Snap::Line));
+        // both have a name and a tip for their switches
+        assert!(Snap::ALL.contains(&Snap::Intersection) && Snap::ALL.contains(&Snap::Perpendicular));
+        assert_eq!(Snap::Perpendicular.label(openaec_ui::Language::Dutch), "Haaks");
     }
 }
 

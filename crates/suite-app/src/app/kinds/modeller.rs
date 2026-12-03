@@ -87,7 +87,7 @@ pub struct Modeller {
     /// The kind of snap that took the cursor's point where it is, for its mark; and what that
     /// kind is called, in the interface language.
     pub snap_mark: Option<crate::app::kinds::modeller::snaps::Snap>,
-    pub snap_words: [&'static str; 8],
+    pub snap_words: [&'static str; 10],
     /// The series of grid lines being typed beside the picked one (see `grids`); `None`: closed.
     pub grid_series: Option<String>,
     /// New grid lines are locked as they are made (see `grids`); off to begin with.
@@ -868,10 +868,14 @@ pub enum Snap {
     /// Square only: whatever is drawn runs along x or along y from the last point, whichever is
     /// nearer, wherever the click is. Off: any angle.
     Square,
+    /// Where two lines cross.
+    Intersection,
+    /// The foot of the perpendicular from the last point to a line.
+    Perpendicular,
 }
 
 impl Snap {
-    pub const ALL: [Snap; 8] = [Snap::End, Snap::Middle, Snap::Grid, Snap::Line, Snap::Ortho, Snap::Polar, Snap::Round, Snap::Square];
+    pub const ALL: [Snap; 10] = [Snap::End, Snap::Middle, Snap::Grid, Snap::Line, Snap::Intersection, Snap::Perpendicular, Snap::Ortho, Snap::Polar, Snap::Round, Snap::Square];
 
     /// Its name on its switch.
     pub fn label(self, l: Language) -> &'static str {
@@ -886,6 +890,8 @@ impl Snap {
             Snap::Square => l.text("Alleen haaks", "Square only"),
         }
     }
+            Snap::Intersection => l.text("Snijpunt", "Intersection"),
+            Snap::Perpendicular => l.text("Haaks", "Perpendicular"),
 
     /// What it does, for its tooltip.
     pub fn tip(self, l: Language) -> &'static str {
@@ -900,6 +906,8 @@ impl Snap {
             Snap::Square => l.text("Teken alleen horizontaal en verticaal vanaf het vorige punt; uit: elke hoek", "Draw only level and upright from the last point; off: any angle"),
         }
     }
+            Snap::Intersection => l.text("Snap op het kruispunt van twee lijnen", "Snap to where two lines cross"),
+            Snap::Perpendicular => l.text("Snap op het haakse punt van het vorige punt op een lijn", "Snap to the foot of the perpendicular from the last point to a line"),
 }
 
 /// Which snaps are on. All of them, until switched off.
@@ -914,11 +922,13 @@ pub struct Snaps {
     pub round: bool,
     /// Square only (see [`Snap::Square`]); off until it is asked for.
     pub square: bool,
+    pub intersection: bool,
+    pub perpendicular: bool,
 }
 
 impl Default for Snaps {
     fn default() -> Self {
-        Self { end: true, middle: true, grid: true, line: true, ortho: true, round: true, square: false, polar: false }
+        Self { end: true, middle: true, grid: true, line: true, intersection: true, perpendicular: true, ortho: true, round: true, square: false, polar: false }
     }
 }
 
@@ -934,6 +944,8 @@ impl Snaps {
             Snap::Round => &mut self.round,
             Snap::Square => &mut self.square,
         }
+            Snap::Intersection => &mut self.intersection,
+            Snap::Perpendicular => &mut self.perpendicular,
     }
 
     pub fn is(mut self, snap: Snap) -> bool {

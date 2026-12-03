@@ -191,6 +191,33 @@ impl PlacingOverlay {
                     b.close();
                 }),
             ),
+            Snap::Intersection => (
+                Color::from_rgb8(170, 110, 240),
+                Path::new(|b| {
+                    b.move_to(Point::new(p.x - MARK, p.y - MARK));
+                    b.line_to(Point::new(p.x + MARK, p.y + MARK));
+                    b.move_to(Point::new(p.x - MARK, p.y + MARK));
+                    b.line_to(Point::new(p.x + MARK, p.y - MARK));
+                    // in a ring of lines: a cross in a frame
+                    b.move_to(Point::new(p.x - MARK, p.y - MARK));
+                    b.line_to(Point::new(p.x + MARK, p.y - MARK));
+                    b.line_to(Point::new(p.x + MARK, p.y + MARK));
+                    b.line_to(Point::new(p.x - MARK, p.y + MARK));
+                    b.close();
+                }),
+            ),
+            // the foot of a perpendicular: a right angle
+            Snap::Perpendicular => (
+                Color::from_rgb8(120, 200, 60),
+                Path::new(|b| {
+                    b.move_to(Point::new(p.x - MARK, p.y + MARK));
+                    b.line_to(Point::new(p.x - MARK, p.y - MARK));
+                    b.line_to(Point::new(p.x + MARK, p.y - MARK));
+                    b.move_to(Point::new(p.x - MARK, p.y));
+                    b.line_to(Point::new(p.x, p.y));
+                    b.line_to(Point::new(p.x, p.y - MARK));
+                }),
+            ),
             // held to an axis or rounded: the crosshair, no ring; rounding, as good as always on,
             // says nothing
             Snap::Ortho | Snap::Polar | Snap::Square => (Color::from_rgb8(240, 140, 0), crosshair(p)),

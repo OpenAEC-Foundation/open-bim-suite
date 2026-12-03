@@ -2360,6 +2360,10 @@
     "Automatic": "Automatiskt",
     "By hand": "För hand",
     "Automatic once": "Automatiskt en gång",
-    "Apply now": "Tillämpa nu"
+    "Apply now": "Tillämpa nu",
+    "Intersection": "Skärning",
+    "Perpendicular": "Vinkelrätt",
+    "Snap to where two lines cross": "Fäst vid skärningen mellan två linjer",
+    "Snap to the foot of the perpendicular from the last point to a line": "Fäst vid fotpunkten för vinkelrät från senaste punkten till en linje"
   }
 }

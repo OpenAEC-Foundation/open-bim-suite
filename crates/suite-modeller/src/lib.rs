@@ -132,6 +132,8 @@ pub const SYSTEM_PANEL: f64 = 0.02;
 const STOREY: f64 = 3.0;
 /// Clicks within this of a point of an element (logical pixels) take that point.
 pub(crate) const SNAP_PIXELS: f32 = 12.0;
+/// The most lines whose crossings are looked for as snaps.
+pub(crate) const MOST_CROSSING_LINES: usize = 300;
 /// A second point within this angle of the first point's horizontal or vertical is put on it.
 const ORTHO_DEGREES: f64 = 4.0;
 /// Clicks off every snap are rounded to this (metres).
@@ -409,6 +411,28 @@ pub impl App {
                 }
             }
         }
+        // where two lines cross (the axes of walls and members, the edges of floors, the grid
+        // lines): not for a model of so many lines that the pairs would be slow
+        if snaps.intersection {
+            let lines = self.snap_lines();
+            if lines.len() <= MOST_CROSSING_LINES {
+                let z = self.work_plane().0;
+                for (k, (a, b)) in lines.iter().enumerate() {
+                    for (c, d) in &lines[k + 1..] {
+                        let (u, v) = (*b - *a, *d - *c);
+                        let det = u.perp_dot(v);
+                        if det.abs() < 1e-9 * u.length() * v.length() {
+                            continue;
+                        }
+                        let (t, w) = ((*c - *a).perp_dot(v) / det, (*c - *a).perp_dot(u) / det);
+                        let inside = |x: f64| (-1e-9..=1.0 + 1e-9).contains(&x);
+                        if inside(t) && inside(w) {
+                            points.push(((*a + u * t).extend(z), Snap::Intersection));
+                        }
+                    }
+                }
+            }
+        }
         points
     }
 
@@ -538,6 +562,27 @@ pub impl App {
             return (DVec3::new(q.x, q.y, p.z), Some(kind));
         }
         let snaps = self.modeller.snaps;
+        // the foot of the perpendicular from the last point to a line, when the cursor is near it
+        if snaps.perpendicular {
+            if let Some(from) = self.modeller.points.last() {
+                let foot = self
+                    .snap_lines()
+                    .into_iter()
+                    .filter_map(|(a, b)| {
+                        let d = b - a;
+                        let t = (from.truncate() - a).dot(d) / d.length_squared();
+                        // the foot must lie on the line, and not be the point itself
+                        let c = a + d * t;
+                        let s = self.on_screen(c.extend(p.z), width, height)?;
+                        ((0.0..=1.0).contains(&t) && c.distance(from.truncate()) > 1e-6).then_some((c, (s.0 - x).hypot(s.1 - y)))
+                    })
+                    .filter(|(_, dist)| *dist <= SNAP_PIXELS)
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                if let Some((c, _)) = foot {
+                    return (c.extend(p.z), Some(snaps::Snap::Perpendicular));
+                }
+            }
+        }
         // the nearest point of a line under the cursor
         if snaps.line {
             let on_line = self

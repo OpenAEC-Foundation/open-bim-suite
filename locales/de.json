@@ -2360,6 +2360,10 @@
     "Automatic": "Automatisch",
     "By hand": "Von Hand",
     "Automatic once": "Einmal automatisch",
-    "Apply now": "Jetzt anwenden"
+    "Apply now": "Jetzt anwenden",
+    "Intersection": "Schnittpunkt",
+    "Perpendicular": "Rechtwinklig",
+    "Snap to where two lines cross": "Am Schnittpunkt zweier Linien einrasten",
+    "Snap to the foot of the perpendicular from the last point to a line": "Am Lotfußpunkt vom letzten Punkt auf eine Linie einrasten"
   }
 }
