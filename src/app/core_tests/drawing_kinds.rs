@@ -154,6 +154,24 @@ pub mod tests {
     }
 
     #[test]
+    fn the_view_section_picks_the_drawing_set_a_plan_follows_and_when_it_is_applied() {
+        use crate::document::AnnotateMode;
+        let (mut app, plan) = app_with_plan();
+        assert!(shows(&app, "Drawing set") && !shows(&app, "Apply now"), "no set followed: no mode to pick");
+        let _ = app.update(Message::ViewDrawingSet(Some("architectural-plan-100".into())));
+        let follows = app.document.view_annotation(&plan);
+        assert_eq!((follows.set.as_deref(), follows.mode), (Some("architectural-plan-100"), AnnotateMode::Manual));
+        assert!(shows(&app, "Apply now"), "the button shows once a set is followed");
+        assert!(shows(&app, "Annotation"), "and the row of the mode");
+        let _ = app.update(Message::ViewAnnotateMode(AnnotateMode::Auto));
+        assert_eq!(app.document.view_annotation(&plan).mode, AnnotateMode::Auto);
+        let _ = app.update(Message::ViewAnnotateNow);
+        let _ = app.update(Message::ViewDrawingSet(None));
+        assert_eq!(app.document.view_annotation(&plan).set, None);
+        assert!(!shows(&app, "Apply now"));
+    }
+
+    #[test]
     fn the_view_section_picks_the_kind_and_opens_its_fields() {
         let (mut app, plan) = app_with_plan();
         assert!(shows(&app, "Kind of drawing") && shows(&app, "Edit the kind") && shows(&app, "0.5 / 0.25 mm"));

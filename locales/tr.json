@@ -2356,6 +2356,10 @@
     "Locked to zone": "Bölgeye kilitli",
     "Locked to the zone: this value comes from the zone.": "Bölgeye kilitli: bu değer bölgeden gelir.",
     "Assign to zone": "Bölgeye ata",
-    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Seçili kazıkları seçili çakma bölgesine atar. Bölgeye kilitlenene kadar kendi değerlerini korurlar."
+    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Seçili kazıkları seçili çakma bölgesine atar. Bölgeye kilitlenene kadar kendi değerlerini korurlar.",
+    "Automatic": "Otomatik",
+    "By hand": "Elle",
+    "Automatic once": "Bir kez otomatik",
+    "Apply now": "Şimdi uygula"
   }
 }

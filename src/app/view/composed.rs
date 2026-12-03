@@ -326,6 +326,26 @@ pub impl App {
                 let picked = pick_list(of_choices, now, |c: Choice| Message::ViewField(ViewField::ColourSchemeOf, c.key)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
                 rows = rows.push(pick_row(p, l.text("Kleurschema van", "Colour scheme of"), picked.into()));
             }
+            // the drawing set whose rules annotate it, and when they are applied
+            let lang = crate::app::kinds::library::explorer_tab::lang(l);
+            let follows = self.document.view_annotation(&path);
+            let mut sets: Vec<Choice> = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];
+            sets.extend(self.library.drawing_sets.iter().filter(|s| s.kind != "section").map(|s| Choice { key: s.key.clone(), label: s.name(lang).to_string() }));
+            let now = sets.iter().find(|c| Some(&c.key) == follows.set.as_ref()).cloned().or_else(|| sets.first().cloned());
+            let picked = pick_list(sets, now, |c: Choice| Message::ViewDrawingSet(Some(c.key).filter(|k| !k.is_empty()))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(pick_row(p, l.text("Tekeningset", "Drawing set"), picked.into()));
+            if follows.set.is_some() {
+                use crate::document::AnnotateMode;
+                let modes = vec![
+                    Choice { key: "auto".into(), label: l.text("Automatisch", "Automatic").to_string() },
+                    Choice { key: "manual".into(), label: l.text("Met de hand", "By hand").to_string() },
+                    Choice { key: "once".into(), label: l.text("Eenmaal automatisch", "Automatic once").to_string() },
+                ];
+                let now = modes.iter().find(|c| c.key == follows.mode.key()).cloned();
+                let picked = pick_list(modes, now, |c: Choice| Message::ViewAnnotateMode(AnnotateMode::from_key(&c.key).unwrap_or_default())).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+                rows = rows.push(pick_row(p, l.text("Annotatie", "Annotation"), picked.into()));
+                rows = rows.push(button(text(l.text("Nu toepassen", "Apply now")).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::ViewAnnotateNow));
+            }
         } else if let Some(s) = self.document.section(&path) {
             let length = (s.to[0] - s.from[0]).hypot(s.to[1] - s.from[1]);
             rows = rows

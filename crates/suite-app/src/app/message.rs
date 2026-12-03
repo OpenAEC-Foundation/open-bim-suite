@@ -89,6 +89,11 @@ pub enum Message {
     /// The kind of drawing picked for the view the right pane shows: a key of the drawing
     /// standard.
     ViewKind(String),
+    /// The drawing set the plan the right pane shows follows (none: no set), when its rules are
+    /// applied, and an application now.
+    ViewDrawingSet(Option<String>),
+    ViewAnnotateMode(crate::document::AnnotateMode),
+    ViewAnnotateNow,
     /// The scale picked for that view in its own tab (1 : this).
     ViewScale(u32),
     /// Open the fields of that view's kind of drawing under its own, or close them.

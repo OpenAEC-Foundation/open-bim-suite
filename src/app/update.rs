@@ -507,6 +507,24 @@ pub impl App {
             }
             Message::ViewFieldDone => self.view_typing = None,
             Message::ViewKind(key) => self.set_view_kind(&key),
+            Message::ViewDrawingSet(set) => {
+                if let Some(path) = self.properties_view() {
+                    let mode = self.document.view_annotation(&path).mode;
+                    self.follow_drawing_set(&path, set.as_deref(), mode);
+                }
+            }
+            Message::ViewAnnotateMode(mode) => {
+                if let Some(path) = self.properties_view() {
+                    let set = self.document.view_annotation(&path).set;
+                    self.follow_drawing_set(&path, set.as_deref(), mode);
+                }
+            }
+            Message::ViewAnnotateNow => {
+                if let Some(path) = self.properties_view() {
+                    self.apply_drawing_set(&path);
+                    self.tag_plans();
+                }
+            }
             Message::ViewScale(scale) => self.set_view_scale(scale),
             Message::ViewKindEdit(open) => self.edit_view_kind(open),
             Message::Navigate(n) => {

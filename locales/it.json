@@ -2356,6 +2356,10 @@
     "Locked to zone": "Bloccato alla zona",
     "Locked to the zone: this value comes from the zone.": "Bloccato alla zona: questo valore viene dalla zona.",
     "Assign to zone": "Assegna alla zona",
-    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Assegna i pali selezionati alla zona di infissione selezionata. Mantengono i propri valori finché non vengono bloccati alla zona."
+    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Assegna i pali selezionati alla zona di infissione selezionata. Mantengono i propri valori finché non vengono bloccati alla zona.",
+    "Automatic": "Automatico",
+    "By hand": "A mano",
+    "Automatic once": "Automatico una volta",
+    "Apply now": "Applica ora"
   }
 }

@@ -2356,6 +2356,10 @@
     "Locked to zone": "Verrouillé à la zone",
     "Locked to the zone: this value comes from the zone.": "Verrouillé à la zone : cette valeur vient de la zone.",
     "Assign to zone": "Affecter à la zone",
-    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Affecte les pieux sélectionnés à la zone de battage sélectionnée. Ils gardent leurs propres valeurs tant qu'ils ne sont pas verrouillés à la zone."
+    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Affecte les pieux sélectionnés à la zone de battage sélectionnée. Ils gardent leurs propres valeurs tant qu'ils ne sont pas verrouillés à la zone.",
+    "Automatic": "Automatique",
+    "By hand": "À la main",
+    "Automatic once": "Automatique une fois",
+    "Apply now": "Appliquer maintenant"
   }
 }

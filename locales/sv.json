@@ -2356,6 +2356,10 @@
     "Locked to zone": "Låst till zonen",
     "Locked to the zone: this value comes from the zone.": "Låst till zonen: värdet kommer från zonen.",
     "Assign to zone": "Tilldela zon",
-    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Tilldelar de markerade pålarna till den markerade slagningszonen. De behåller sina egna värden tills de låses till zonen."
+    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Tilldelar de markerade pålarna till den markerade slagningszonen. De behåller sina egna värden tills de låses till zonen.",
+    "Automatic": "Automatiskt",
+    "By hand": "För hand",
+    "Automatic once": "Automatiskt en gång",
+    "Apply now": "Tillämpa nu"
   }
 }

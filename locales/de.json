@@ -2356,6 +2356,10 @@
     "Locked to zone": "An Zone gesperrt",
     "Locked to the zone: this value comes from the zone.": "An die Zone gesperrt: Dieser Wert kommt von der Zone.",
     "Assign to zone": "Zone zuweisen",
-    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Weist die gewählten Pfähle der gewählten Rammzone zu. Sie behalten ihre eigenen Werte, bis sie an die Zone gesperrt werden."
+    "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.": "Weist die gewählten Pfähle der gewählten Rammzone zu. Sie behalten ihre eigenen Werte, bis sie an die Zone gesperrt werden.",
+    "Automatic": "Automatisch",
+    "By hand": "Von Hand",
+    "Automatic once": "Einmal automatisch",
+    "Apply now": "Jetzt anwenden"
   }
 }
