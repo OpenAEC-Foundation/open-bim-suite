@@ -1,4 +1,5 @@
-//! Grips, as in Revit: a selected wall or curtain wall shows a square at each end of its axis and
+//! Grips, as in Revit: a selected wall, curtain wall or linear element (a beam, a column, a run
+//! of duct, pipe or cable tray: one element in every role) shows a square at each end of its axis and
 //! one in its middle, without edit mode. Dragging an end moves that end; dragging the middle moves
 //! the whole element. The move snaps and is rounded as in edit mode, X and Y hold it to an axis,
 //! and Esc drops it.
@@ -32,6 +33,12 @@ fn half_width(shape: &Shape) -> Option<f64> {
     }
 }
 
+/// Whether a shape has grips: a wall, a curtain wall that stands, or a linear element in any role
+/// (a beam, a column, a duct, a pipe, a cable tray); not a reinforcing bar, which has its own.
+fn has_grips(e: &bim_core::Element) -> bool {
+    half_width(&e.shape).is_some() || (matches!(e.shape, Shape::Linear(_)) && !e.reinforcing_bar)
+}
+
 /// Where the line through `a` and `b` meets the line through `c` and `d` (in plan), unless they
 /// run (nearly) parallel.
 pub fn crossing(a: DVec2, b: DVec2, c: DVec2, d: DVec2) -> Option<DVec2> {
@@ -51,7 +58,7 @@ pub impl App {
             return None;
         }
         let [id] = self.selected_modelled()[..] else { return None };
-        half_width(&self.modeller.model.get(id)?.shape).map(|_| id)
+        has_grips(self.modeller.model.get(id)?).then_some(id)
     }
 
     /// The grips of the selected element over the viewport: its ends, then its middle. A wall of
@@ -115,7 +122,12 @@ pub impl App {
         let Some((id, shape)) = edited.filter(|_| moved) else { return };
         let (before, _) = edit_points(&shape);
         let mut changes = vec![(id, with_points(&shape, &points))];
-        changes.extend(self.followers(id, &shape, [before[0], before[1]], [points[0], points[1]]));
+        // a linear element has no walls to bring along: its fittings and runs follow as they do
+        // after a typed change, by the joins
+        let linear = matches!(shape, Shape::Linear(_));
+        if !linear {
+            changes.extend(self.followers(id, &shape, [before[0], before[1]], [points[0], points[1]]));
+        }
         let kept = self.modeller.model.clone();
         let grid = self.modeller.model.grid;
         for (e, shape) in changes {
@@ -129,6 +141,9 @@ pub impl App {
             }
         }
         self.modeller.refusal = None;
+        if linear {
+            self.joins_follow(&[id]);
+        }
         self.show_modelled();
         self.select_modelled(id);
     }

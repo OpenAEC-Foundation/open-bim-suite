@@ -2217,7 +2217,43 @@ pub mod grips {
         (p[0].truncate(), p[1].truncate())
     }
 
+    /// A run of `role` from (0, 0) to (5, 0) at the foot of the level, 400 by 200.
+    fn run(app: &mut App, role: bim_core::LinearRole) -> ElementId {
+        let shape = bim_core::Shape::Linear(bim_core::LinearDef { start: DVec3::ZERO, end: DVec3::new(5.0, 0.0, 0.0), profile: bim_core::ProfileDef::Rectangle { width: 0.4, height: 0.2 }, roll: 0.0, role });
+        let id = app.add_element("Run", None, shape).expect("a run");
+        app.keep_model_history();
+        id
+    }
+
     #[test]
+    fn a_selected_duct_has_the_grips_of_a_beam_and_dragging_an_end_moves_it_in_one_step() {
+        let grips = |app: &App| app.grip_overlay(Color::BLACK, Color::WHITE).map(|o| o.points);
+        let mut beam = modelling();
+        let b = run(&mut beam, bim_core::LinearRole::Member);
+        beam.select_modelled(b);
+        let beam_grips = grips(&beam).expect("a beam has grips: its ends and its middle");
+        assert_eq!(beam_grips, vec![Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0), Vec3::new(2.5, 0.0, 0.0)]);
+        for role in [bim_core::LinearRole::Duct, bim_core::LinearRole::Pipe, bim_core::LinearRole::CableTray] {
+            let mut app = modelling();
+            let id = run(&mut app, role);
+            app.select_modelled(id);
+            assert_eq!(grips(&app), Some(beam_grips.clone()), "{role:?}");
+            // the end grip drags the end, without edit mode; one undo takes it back
+            let length = |app: &App| match &app.modeller.model.get(id).unwrap().shape {
+                bim_core::Shape::Linear(l) => (l.end - l.start).length(),
+                _ => unreachable!(),
+            };
+            assert!((length(&app) - 5.0).abs() < 1e-9);
+            drag(&mut app, 1, 7.0, 0.0);
+            assert_eq!(ends(&app, id.0), (DVec2::ZERO, DVec2::new(7.0, 0.0)), "{role:?}");
+            assert!((length(&app) - 7.0).abs() < 1e-9 && app.modeller.edit.is_none());
+            assert_eq!(app.selected_modelled(), vec![id], "it stays selected, its grips at its new ends");
+            let _ = app.update(Message::Undo);
+            assert_eq!(ends(&app, id.0), (DVec2::ZERO, DVec2::new(5.0, 0.0)), "one undo: {role:?}");
+        }
+    }
+    #[test]
+
     fn a_selected_wall_has_grips_and_dragging_an_end_moves_it_without_edit_mode() {
         let mut app = modelling();
         walls(&mut app, &[(0.0, 0.0), (5.0, 0.0)]);
