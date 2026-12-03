@@ -1032,6 +1032,26 @@ impl RuleSet {
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl RuleSet {
+    /// Takes in what a project brings: the classes as `adopt_classes`, and each selection set,
+    /// takeoff and view by its name (one of the same name is replaced, a new one added).
+    pub fn adopt_project(&mut self, adopting: crate::app::kinds::validator::classify::Adopting) {
+        fn by_name<T>(own: &mut Vec<T>, new: Vec<T>, name: impl Fn(&T) -> &str) {
+            for item in new {
+                match own.iter().position(|o| name(o) == name(&item)) {
+                    Some(at) => own[at] = item,
+                    None => own.push(item),
+                }
+            }
+        }
+        self.adopt_classes(adopting.classifications, adopting.matrix);
+        by_name(&mut self.selection_sets, adopting.selection_sets, |s| &s.name);
+        by_name(&mut self.takeoffs, adopting.takeoffs, |t| &t.name);
+        by_name(&mut self.views, adopting.views, |v| &v.name);
+    }
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Default for ClassPair {
     fn default() -> Self {
         ClassPair { classification: String::new(), a: String::new(), b: String::new(), tolerance_mm: 2.0, severity: Severity::Moderate, accept: false, on: true }
@@ -1433,7 +1453,17 @@ pub struct State {
     pub sorted: Mutex<HashMap<String, (u64, u64, usize, Sorted)>>,
     /// The classifications and class pairs of a project that was opened, until they are put in
     /// the rule set in use.
-    pub pending: Option<(Vec<crate::app::kinds::validator::rules::Classification>, Vec<crate::app::kinds::validator::rules::ClassPair>)>,
+    pub pending: Option<Adopting>,
+}
+
+/// What a project that was opened brings of the rule set: put in the rule set in use by name.
+#[derive(Debug, Default)]
+pub struct Adopting {
+    pub classifications: Vec<crate::app::kinds::validator::rules::Classification>,
+    pub matrix: Vec<crate::app::kinds::validator::rules::ClassPair>,
+    pub selection_sets: Vec<crate::app::kinds::validator::rules::SelectionSet>,
+    pub takeoffs: Vec<crate::app::kinds::validator::rules::Takeoff>,
+    pub views: Vec<crate::app::kinds::validator::rules::RuleView>,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]

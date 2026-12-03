@@ -2302,6 +2302,20 @@
     "Label type": "Typ etykiety",
     "Click the element to label. Esc stops.": "Kliknij element do opisania. Esc kończy.",
     "Click an element: every element of its kind in this floor plan gets a label. Esc stops.": "Kliknij element: wszystkie elementy tego rodzaju na tym rzucie dostaną etykietę. Esc kończy.",
-    "Label all of a kind": "Opisz wszystkie danego rodzaju"
+    "Label all of a kind": "Opisz wszystkie danego rodzaju",
+    "Cards": "Karty",
+    "aggregates": "składa się z",
+    "contains": "zawiera",
+    "voids": "otwór w",
+    "fills": "wypełnia",
+    "has part": "ma część",
+    "is typed by": "jest typu",
+    "has material": "ma materiał",
+    "Save as merged model": "Zapisz jako model połączony",
+    "Save as merged model…": "Zapisz jako model połączony…",
+    "Save as federated project": "Zapisz jako projekt federacyjny",
+    "Save as federated project…": "Zapisz jako projekt federacyjny…",
+    "Writes all models as one model; the source models stay known only by the SourceModel property of each element": "Zapisuje wszystkie modele jako jeden model; modele źródłowe są rozpoznawalne tylko po właściwości SourceModel każdego elementu",
+    "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing": "Trzyma każdy model źródłowy osobno: plik projektu wymienia pliki i zachowuje ich położenie, widoczność, dyscyplinę, reguły i karty, niczego nie kopiując"
   }
 }

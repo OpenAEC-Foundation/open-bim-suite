@@ -360,14 +360,18 @@ impl App {
     }
 
     /// Puts `model`, a new revision of model `i`'s file, in its place: shown or not, moved and
-    /// turned as the one it replaces.
+    /// turned as the one it replaces, by the same party, with what changed from it said.
     pub fn replace_model(&mut self, i: usize, model: Arc<Model>) {
         let Some(old) = self.models.get(i) else { return self.add_model(model) };
         let (mut placed, visible, was) = (old.placed.clone(), old.visible, old.model.file_name());
+        let (discipline, party) = (old.discipline.clone(), old.party.clone());
+        let changes = crate::scene::revision::compare(&old.model, &model);
         placed.map = origin::Map::None;
         let mut entry = ModelEntry::new(model, 0);
         entry.placed = placed;
         entry.visible = visible;
+        entry.discipline = discipline;
+        entry.party = party;
         let now = entry.model.file_name();
         self.models[i] = entry;
         // the layers of the models after it shift by what the new revision has more or less
@@ -378,6 +382,6 @@ impl App {
         }
         self.combine_models();
         self.picked_model = Some(i);
-        self.status = Status::Loaded(format!("{was} replaced by {now}: its place and turn kept"));
+        self.status = Status::Loaded(format!("{was} replaced by {now}: its place and turn kept; {} new, {} gone, {} changed, {} the same", changes.added.len(), changes.removed.len(), changes.changed.len(), changes.same));
     }
 }

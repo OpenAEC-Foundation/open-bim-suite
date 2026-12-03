@@ -1026,6 +1026,37 @@ pub mod classify {
     }
 
     #[test]
+    fn the_selection_sets_takeoffs_and_rule_views_of_a_project_are_kept_in_its_file_and_apply_when_it_opens() {
+        use crate::app::kinds::validator::rules::{RuleView, SelectionSet, Takeoff};
+        use crate::app::project_file::{Opening, Project};
+        let folder = std::env::temp_dir().join("o3v-project-sets");
+        let mut app = app();
+        let set = |name: &str, value: &str| SelectionSet { name: name.into(), property: "Name".into(), value: value.into(), keys: Vec::new() };
+        {
+            let rules = app.collab.rules_mut().unwrap();
+            rules.selection_sets.push(set("Fire walls", "fire*"));
+            rules.takeoffs.push(Takeoff { name: "Walls by level".into(), group_by: vec!["level".into()], ..Takeoff::default() });
+            rules.views.push(RuleView { name: "Structure only".into(), ..RuleView::default() });
+        }
+        let text = app.project_now(&folder).write();
+        let project = Project::read(&text).expect("a project");
+        assert_eq!((project.classes.selection_sets.len(), project.classes.takeoffs.len(), project.classes.views.len()), (1, 1, 1));
+        // opened where the rule set has none of them: they are there
+        let mut again = self::app();
+        again.project_opening = Some(Opening { project: project.clone(), folder: folder.clone(), missing: Vec::new() });
+        again.settle_project();
+        let rules = again.collab.rules().unwrap();
+        assert_eq!((rules.selection_sets.clone(), rules.takeoffs[0].name.as_str(), rules.views[0].name.as_str()), (vec![set("Fire walls", "fire*")], "Walls by level", "Structure only"));
+        // opened again over what is there: one of the same name is replaced, none is doubled
+        let mut changed = project;
+        changed.classes.selection_sets[0]["value"] = "fire-rated*".into();
+        again.project_opening = Some(Opening { project: changed, folder, missing: Vec::new() });
+        again.settle_project();
+        let rules = again.collab.rules().unwrap();
+        assert_eq!((rules.selection_sets.len(), rules.selection_sets[0].value.as_str(), rules.takeoffs.len(), rules.views.len()), (1, "fire-rated*", 1, 1));
+    }
+
+    #[test]
     fn colouring_by_a_classification_takes_its_class_colours_and_keeps_the_unclassified_apart() {
         let mut app = app();
         let mut c = ours();

@@ -47,20 +47,27 @@ pub struct Project {
     pub plane: Option<([f32; 3], f32)>,
 }
 
-/// The classifications of a project as the rule set holds them (each a JSON object of the
-/// Validator's classification, each pair of the matrix of classes one too), so a project file
-/// carries them without knowing their shape.
+/// What a project keeps of the rule set in use: the classifications of its elements and the
+/// matrix of classes, the selection sets, the takeoffs and the views made of rules. Each is a
+/// JSON object of the Validator's own, so a project file carries them without knowing their
+/// shape.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Classes {
     #[serde(default)]
     pub classifications: Vec<serde_json::Value>,
     #[serde(default)]
     pub matrix: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selection_sets: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takeoffs: Vec<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<serde_json::Value>,
 }
 
 impl Classes {
     pub fn is_empty(&self) -> bool {
-        self.classifications.is_empty() && self.matrix.is_empty()
+        self.classifications.is_empty() && self.matrix.is_empty() && self.selection_sets.is_empty() && self.takeoffs.is_empty() && self.views.is_empty()
     }
 }
 
@@ -267,6 +274,9 @@ impl App {
         Classes {
             classifications: values(&mut rules.classifications.iter().map(serde_json::to_value)),
             matrix: values(&mut rules.class_matrix.iter().map(serde_json::to_value)),
+            selection_sets: values(&mut rules.selection_sets.iter().map(serde_json::to_value)),
+            takeoffs: values(&mut rules.takeoffs.iter().map(serde_json::to_value)),
+            views: values(&mut rules.views.iter().map(serde_json::to_value)),
         }
     }
 
@@ -275,17 +285,24 @@ impl App {
         Classes::default()
     }
 
-    /// Puts the classifications of a project in the rule set in use: one of the same name is
-    /// replaced, a new one added, a pair of the matrix the same. Where the rule sets are not
+    /// Puts the classifications, selection sets, takeoffs and views of a project in the rule set
+    /// in use: one of the same name is replaced, a new one added, a pair of the matrix the same. Where the rule sets are not
     /// there yet (the Validator was not shown), they wait for the first time they are.
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub fn adopt_project_classes(&mut self, classes: &Classes) {
         if classes.is_empty() {
             return;
         }
-        let classifications = classes.classifications.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect();
-        let matrix = classes.matrix.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect();
-        self.collab.classify.pending = Some((classifications, matrix));
+        fn read<T: serde::de::DeserializeOwned>(values: &[serde_json::Value]) -> Vec<T> {
+            values.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect()
+        }
+        self.collab.classify.pending = Some(crate::app::kinds::validator::classify::Adopting {
+            classifications: read(&classes.classifications),
+            matrix: read(&classes.matrix),
+            selection_sets: read(&classes.selection_sets),
+            takeoffs: read(&classes.takeoffs),
+            views: read(&classes.views),
+        });
         if self.collab.rule_sets.get(self.collab.rule_set).is_some() {
             self.collab.apply_pending_classes();
         }
@@ -435,14 +452,14 @@ impl crate::app::kinds::validator::collab::State {
     /// Puts the classifications of an opened project in the rule set in use, when there is one;
     /// the elements are sorted again by them.
     pub fn apply_pending_classes(&mut self) {
-        let Some((classifications, matrix)) = self.classify.pending.take() else { return };
+        let Some(adopting) = self.classify.pending.take() else { return };
         match self.rule_sets.get_mut(self.rule_set) {
             Some(rules) => {
-                rules.adopt_classes(classifications, matrix);
+                rules.adopt_project(adopting);
                 self.classify.generation += 1;
                 self.inform.forget_keys();
             }
-            None => self.classify.pending = Some((classifications, matrix)),
+            None => self.classify.pending = Some(adopting),
         }
     }
 }
@@ -452,7 +469,7 @@ impl crate::app::kinds::validator::collab::State {
 pub fn save_dialog_task(app: &App) -> Task<Message> {
     let first = app.models.iter().map(|entry| entry.model.path.clone()).find(|p| p.is_absolute());
     let name = first.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "project".into());
-    let mut dialog = rfd::AsyncFileDialog::new().set_title("Save project").set_file_name(format!("{name}{SUFFIX}")).add_filter("Project (IFCX)", &["ifcx"]);
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("Save as federated project (every model stays a file of its own)").set_file_name(format!("{name}{SUFFIX}")).add_filter("Project (IFCX)", &["ifcx"]);
     if let Some(dir) = crate::ui::host_io::dialog_folder(first.as_ref().and_then(|p| p.parent()).map(PathBuf::from), crate::ui::host_io::work_folder()) {
         dialog = dialog.set_directory(dir);
     }
@@ -474,7 +491,7 @@ mod tests {
             version: 1,
             work_packages: Default::default(),
             fm: Default::default(),
-            classes: Classes { classifications: vec![serde_json::json!({ "name": "Ours", "classes": [] })], matrix: vec![serde_json::json!({ "a": "5*", "b": "2*" })] },
+            classes: Classes { classifications: vec![serde_json::json!({ "name": "Ours", "classes": [] })], matrix: vec![serde_json::json!({ "a": "5*", "b": "2*" })], selection_sets: vec![serde_json::json!({ "name": "Fire walls" })], takeoffs: vec![serde_json::json!({ "name": "Walls" })], views: vec![serde_json::json!({ "name": "Structure" })] },
             models: vec![
                 Source { path: "models/architect.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new() },
                 Source { path: "../structure/frame.rvt".into(), visible: false, moved: [12.5, -3.0, 0.25], zero: [1.0, 2.0, 3.0], turned: 12.5, discipline: "Structure".into(), party: "Engineer BV".into(), pattern: "frame*.rvt".into(), base: "site".into() },

@@ -2302,6 +2302,20 @@
     "Label type": "Beschriftungstyp",
     "Click the element to label. Esc stops.": "Klicken Sie das zu beschriftende Element an. Esc beendet.",
     "Click an element: every element of its kind in this floor plan gets a label. Esc stops.": "Klicken Sie ein Element an: Alle Elemente dieser Art in diesem Grundriss erhalten eine Beschriftung. Esc beendet.",
-    "Label all of a kind": "Alle einer Art beschriften"
+    "Label all of a kind": "Alle einer Art beschriften",
+    "Cards": "Karten",
+    "aggregates": "besteht aus",
+    "contains": "enthält",
+    "voids": "Öffnung in",
+    "fills": "füllt",
+    "has part": "hat Teil",
+    "is typed by": "ist typisiert durch",
+    "has material": "hat Material",
+    "Save as merged model": "Als zusammengeführtes Modell speichern",
+    "Save as merged model…": "Als zusammengeführtes Modell speichern…",
+    "Save as federated project": "Als föderiertes Projekt speichern",
+    "Save as federated project…": "Als föderiertes Projekt speichern…",
+    "Writes all models as one model; the source models stay known only by the SourceModel property of each element": "Schreibt alle Modelle als ein Modell; die Quellmodelle bleiben nur an der Eigenschaft SourceModel jedes Elements erkennbar",
+    "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing": "Hält jedes Quellmodell getrennt: Die Projektdatei nennt die Dateien und bewahrt Lage, Sichtbarkeit, Disziplin, Regeln und Karten und kopiert nichts"
   }
 }

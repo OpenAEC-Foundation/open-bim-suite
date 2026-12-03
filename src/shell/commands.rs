@@ -25,14 +25,16 @@ impl Studio {
                 .icon(small("file.save-as"), large("file.save-as"))
                 .shortcut(Shortcut::ctrl('s'))
                 .enabled(loaded),
-            Command::new("file.save-as", l.text("Opslaan als…", "Save as…"), go(Message::SaveDialog))
+            Command::new("file.save-as", if app.models.len() > 1 { l.text("Opslaan als samengevoegd model…", "Save as merged model…") } else { l.text("Opslaan als…", "Save as…") }, go(Message::SaveDialog))
                 .icon(small("file.save-as"), large("file.save-as"))
                 .shortcut(Shortcut::ctrl_shift('s'))
                 .enabled(loaded)
+                .detail(if app.models.len() > 1 { l.text("Schrijft alle modellen als één model; de bronmodellen blijven alleen herkenbaar aan de eigenschap SourceModel van elk element", "Writes all models as one model; the source models stay known only by the SourceModel property of each element") } else { "" })
                 .dialog(),
-            Command::new("file.save-project", l.text("Project opslaan…", "Save project…"), go(Message::SaveProjectDialog))
+            Command::new("file.save-project", if app.models.len() > 1 { l.text("Opslaan als federatief project…", "Save as federated project…") } else { l.text("Project opslaan…", "Save project…") }, go(Message::SaveProjectDialog))
                 .icon(small("file.save-as"), large("file.save-as"))
                 .enabled(loaded)
+                .detail(l.text("Houdt elk bronmodel apart: het projectbestand noemt de bestanden en bewaart plaats, zichtbaarheid, discipline, regels en kaarten, en kopieert niets", "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing"))
                 .dialog(),
             Command::new("file.render", l.text("Renderen…", "Render…"), go(Message::RenderDialog))
                 .icon(small("file.save-as"), large("file.save-as"))

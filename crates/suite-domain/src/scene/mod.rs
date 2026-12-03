@@ -12,3 +12,4 @@ pub mod align;
 pub mod drawn;
 pub mod pick;
 pub mod pattern;
+pub mod revision;

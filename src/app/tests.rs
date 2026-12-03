@@ -491,6 +491,34 @@ fn a_new_revision_takes_the_place_and_turn_of_the_model_it_replaces() {
 }
 
 #[test]
+fn a_new_revision_keeps_who_made_the_model_and_says_what_changed_from_the_old_one() {
+    use crate::model::Layer;
+    // a square per element, each with its GlobalId: the file numbers differ between the revisions
+    let revision = |name: &str, items: &[(u64, &str, f32)]| {
+        let mut layer = Layer { name: "Walls".into(), ..Layer::default() };
+        for (k, (id, guid, x)) in items.iter().enumerate() {
+            let base = (k * 4) as u32;
+            layer.positions.extend([*x, 0.0, 0.0, x + 1.0, 0.0, 0.0, x + 1.0, 1.0, 0.0, *x, 1.0, 0.0]);
+            layer.elements.push((*id, layer.indices.len() as u32, 6));
+            layer.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+            layer.props.push((*id, format!(r#"{{"GlobalId":"{guid}"}}"#)));
+        }
+        Arc::new(Model::new(PathBuf::from(format!("{name}.rvt")), "Revit", vec![layer]))
+    };
+    let mut app = App::default();
+    app.set_model(named_square("architect", 7, 0.0));
+    app.add_model(revision("structure", &[(1, "wall", 0.0), (2, "slab", 3.0), (3, "beam", 6.0)]));
+    app.models[1].discipline = "Structure".into();
+    app.models[1].party = "Engineer BV".into();
+    app.models[1].placed.pattern = "structure*.rvt".into();
+    app.replace_model(1, revision("structure_rev2", &[(11, "wall", 0.0), (12, "slab", 4.0), (14, "column", 9.0)]));
+    let entry = &app.models[1];
+    assert_eq!((entry.discipline.as_str(), entry.party.as_str(), entry.placed.pattern.as_str()), ("Structure", "Engineer BV", "structure*.rvt"), "who made it and which revisions fit stay");
+    let Status::Loaded(said) = &app.status else { panic!("{:?}", app.status) };
+    assert!(said.contains("1 new, 1 gone, 1 changed, 1 the same"), "{said}");
+}
+
+#[test]
 fn an_added_model_is_laid_on_the_first_by_the_grids_they_share() {
     use crate::model::GridLine;
     let with_grids = |name: &str, id: u64, x: f32, off: [f32; 2]| {

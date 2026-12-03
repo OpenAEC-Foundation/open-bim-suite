@@ -2302,6 +2302,20 @@
     "Label type": "Etiket türü",
     "Click the element to label. Esc stops.": "Etiketlenecek öğeye tıklayın. Esc durdurur.",
     "Click an element: every element of its kind in this floor plan gets a label. Esc stops.": "Bir öğeye tıklayın: bu planda aynı türdeki tüm öğeler etiket alır. Esc durdurur.",
-    "Label all of a kind": "Bir türün tümünü etiketle"
+    "Label all of a kind": "Bir türün tümünü etiketle",
+    "Cards": "Kartlar",
+    "aggregates": "şunlardan oluşur",
+    "contains": "içerir",
+    "voids": "içinde boşluk",
+    "fills": "doldurur",
+    "has part": "parçası var",
+    "is typed by": "tipi",
+    "has material": "malzemesi",
+    "Save as merged model": "Birleştirilmiş model olarak kaydet",
+    "Save as merged model…": "Birleştirilmiş model olarak kaydet…",
+    "Save as federated project": "Birleşik proje olarak kaydet",
+    "Save as federated project…": "Birleşik proje olarak kaydet…",
+    "Writes all models as one model; the source models stay known only by the SourceModel property of each element": "Tüm modelleri tek model olarak yazar; kaynak modeller yalnızca her öğenin SourceModel özelliğiyle tanınır",
+    "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing": "Her kaynak modeli ayrı tutar: proje dosyası dosyaları adlandırır ve konum, görünürlük, disiplin, kuralları ve kartları saklar, hiçbir şey kopyalamaz"
   }
 }

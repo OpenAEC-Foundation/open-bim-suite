@@ -2302,6 +2302,20 @@
     "Label type": "Etikettyp",
     "Click the element to label. Esc stops.": "Klicka på elementet som ska märkas. Esc avslutar.",
     "Click an element: every element of its kind in this floor plan gets a label. Esc stops.": "Klicka på ett element: alla element av samma slag i den här planen får en etikett. Esc avslutar.",
-    "Label all of a kind": "Märk alla av ett slag"
+    "Label all of a kind": "Märk alla av ett slag",
+    "Cards": "Kort",
+    "aggregates": "består av",
+    "contains": "innehåller",
+    "voids": "öppning i",
+    "fills": "fyller",
+    "has part": "har del",
+    "is typed by": "är typad av",
+    "has material": "har material",
+    "Save as merged model": "Spara som sammanfogad modell",
+    "Save as merged model…": "Spara som sammanfogad modell…",
+    "Save as federated project": "Spara som federerat projekt",
+    "Save as federated project…": "Spara som federerat projekt…",
+    "Writes all models as one model; the source models stay known only by the SourceModel property of each element": "Skriver alla modeller som en modell; källmodellerna känns bara igen på egenskapen SourceModel hos varje element",
+    "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing": "Håller varje källmodell för sig: projektfilen namnger filerna och sparar läge, synlighet, disciplin, regler och kort, utan att kopiera något"
   }
 }
