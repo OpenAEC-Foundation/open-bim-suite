@@ -9415,6 +9415,84 @@ pub mod labels {
         assert!(!app.edit_label_value(&plan, 0, LabelField::Height, "tall".into()), "not a number");
     }
 
+
+    fn plain_wall(from: (f64, f64), to: (f64, f64)) -> bim_core::Shape {
+        bim_core::Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { start: glam::DVec2::new(from.0, from.1), end: glam::DVec2::new(to.0, to.1), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None })
+    }
+
+    fn by_rule(app: &App, plan: &str) -> Vec<(u64, Option<String>)> {
+        app.document.view_labels(plan).iter().map(|l| (l.element, l.rule.clone())).collect()
+    }
+
+    #[test]
+    fn applying_a_drawing_set_labels_what_its_rules_speak_of_and_marks_it() {
+        use crate::document::AnnotateMode;
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        assert!(app.document.view_labels(&plan).is_empty());
+        assert!(!app.follow_drawing_set(&plan, Some("no-such-set"), AnnotateMode::Manual), "a set the library has");
+        assert!(app.follow_drawing_set(&plan, Some("architectural-plan-100"), AnnotateMode::Manual));
+        // both walls, by the rule of the wall codes
+        assert_eq!(by_rule(&app, &plan), [(1, Some("wall-codes".to_string())), (2, Some("wall-codes".to_string()))]);
+        // by hand from now on: a new wall gets nothing until it is asked for
+        app.add_element("Wall", None, plain_wall((0.0, 8.0), (6.0, 8.0))).unwrap();
+        app.tag_plans();
+        assert_eq!(app.document.view_labels(&plan).len(), 2);
+        let again = app.apply_drawing_set(&plan);
+        assert_eq!((again.added, again.removed), (1, 0), "applying again adds what is new and keeps the rest");
+        assert_eq!(app.document.view_labels(&plan).len(), 3);
+        // what the user deleted stays off, what was moved stays where it was put
+        assert!(app.document.remove_label(&plan, 0));
+        assert!(app.move_label(&plan, 0, [0.5, 0.0]));
+        let moved = app.document.view_labels(&plan)[0].clone();
+        let third = app.apply_drawing_set(&plan);
+        assert_eq!((third.added, third.removed), (0, 0));
+        assert_eq!(app.document.view_labels(&plan)[0], moved);
+        assert!(app.document.view_labels(&plan).iter().all(|l| l.element != 1));
+        // a wall that is gone takes its label of the rule with it, but a moved one stays
+        let id = bim_core::ElementId(3);
+        app.modeller.model.remove(id);
+        let after = app.apply_drawing_set(&plan);
+        assert_eq!(after.removed, 1, "{after:?}");
+    }
+
+    #[test]
+    fn labels_the_rules_place_do_not_lie_over_each_other() {
+        use crate::document::AnnotateMode;
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        // a third wall right over the first: its label would stand over the first one's
+        app.add_element("Wall", None, plain_wall((0.0, 0.0), (6.0, 0.0))).unwrap();
+        assert!(app.follow_drawing_set(&plan, Some("architectural-plan-100"), AnnotateMode::Manual));
+        let labels = app.document.view_labels(&plan).to_vec();
+        assert_eq!(labels.len(), 3);
+        let nudged: Vec<_> = labels.iter().filter(|l| l.nudge != [0.0, 0.0]).collect();
+        assert!(!nudged.is_empty() && nudged.iter().all(|l| l.offset == [0.0, 0.0]), "moved aside by the rules, not by the user: {labels:?}");
+        let notes: Vec<_> = app.document.view_tags(&plan).iter().filter(|n| !n.text.is_empty()).map(|n| n.at).collect();
+        for (k, a) in notes.iter().enumerate() {
+            for b in &notes[k + 1..] {
+                assert!(a != b, "two labels in one place: {notes:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_view_set_to_follow_automatically_is_annotated_again_after_a_change_and_once_is_by_hand_after() {
+        use crate::document::AnnotateMode;
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        assert!(app.follow_drawing_set(&plan, Some("architectural-plan-100"), AnnotateMode::Auto));
+        app.add_element("Wall", None, plain_wall((0.0, 8.0), (6.0, 8.0))).unwrap();
+        app.tag_plans();
+        assert_eq!(app.document.view_labels(&plan).len(), 3, "automatic: the new wall is labelled by itself");
+        assert_eq!(app.document.view_annotation(&plan).mode, AnnotateMode::Auto);
+        // once: applied now, by hand from then on
+        assert!(app.follow_drawing_set(&plan, Some("architectural-plan-100"), AnnotateMode::Once));
+        assert_eq!(app.document.view_annotation(&plan).mode, AnnotateMode::Manual);
+        app.add_element("Wall", None, plain_wall((0.0, 10.0), (6.0, 10.0))).unwrap();
+        app.tag_plans();
+        assert_eq!(app.document.view_labels(&plan).len(), 3);
+        // a view that follows none is left alone
+        assert!(app.follow_drawing_set(&plan, None, AnnotateMode::Manual));
+        assert_eq!(app.document.view_annotation(&plan).set, None);
+    }
     #[test]
     fn the_label_types_of_a_drawing_set_of_the_library_become_the_documents() {
         let (mut app, plan) = super::dim_refs::dimensioned();

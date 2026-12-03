@@ -68,6 +68,7 @@ pub mod curtain;
 pub use curtain::CurtainExt;
 pub mod dim_refs;
 pub use dim_refs::DimRefsExt;
+pub mod annotate;
 pub mod labels;
 pub use labels::LabelsExt;
 pub mod sections;

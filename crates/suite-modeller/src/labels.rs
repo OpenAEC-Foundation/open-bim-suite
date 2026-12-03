@@ -104,7 +104,7 @@ pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: O
         Some(a) => (place + a.perp() * (scale * (GAP + size)), a.y.atan2(a.x)),
         None => (place + DVec2::new(0.0, scale * (GAP + size * 2.0)), 0.0),
     };
-    at += DVec2::from(label.offset);
+    at += DVec2::from(label.offset) + DVec2::from(label.nudge);
     if let Some(a) = label.angle {
         angle = a;
     }
@@ -126,6 +126,47 @@ pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: O
         }
     }
     (Some(note), lines)
+}
+
+/// What the rules of a drawing set see of `element`: its class, name, the name of its type (the
+/// build-up of a wall or a floor, the profile of a member) and the properties its filters ask for.
+pub fn described(element: &Element, grid: &bim_core::TileGrid, levels: &[(String, String)], library: &bim_library::Library, lang: bim_library::Lang) -> bim_library::annotate::Described {
+    let shape = element.shape_in_project(grid);
+    let mut props: Vec<(String, String)> = Vec::new();
+    let (mut type_name, mut code) = (String::new(), String::new());
+    match &shape {
+        Shape::Linear(l) => {
+            type_name = l.profile.name();
+            props.push(("Profile".into(), type_name.clone()));
+            props.push(("Length".into(), format!("{:.3} m", (l.end - l.start).length())));
+        }
+        Shape::Planar(p) => {
+            if let Some(b) = p.build_up.as_ref().and_then(|b| library.buildup(&b.id)) {
+                type_name = library.name(&b.id, lang).unwrap_or_default();
+                code = b.code.clone().unwrap_or_default();
+            }
+            props.push(("Thickness".into(), format!("{:.3} m", p.total_thickness())));
+        }
+        _ => {}
+    }
+    if let Some(grade) = &element.grade {
+        props.push(("Grade".into(), grade.clone()));
+    }
+    if let Some(name) = element.level.as_ref().and_then(|l| levels.iter().find(|(path, _)| path == l)).map(|(_, name)| name) {
+        props.push(("Level".into(), name.clone()));
+    }
+    bim_library::annotate::Described { class: element.class().into(), name: element.name.clone(), type_name, code, props }
+}
+
+/// What applying a drawing set to a view did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Applied {
+    /// Labels placed that were not there.
+    pub added: usize,
+    /// Labels the rules placed before that no rule asks for now, and nobody had touched.
+    pub removed: usize,
+    /// Labels moved aside to read well.
+    pub nudged: usize,
 }
 
 #[easy_ext::ext(LabelsExt)]
@@ -227,6 +268,139 @@ pub impl App {
             self.label_kind(view, id, &ty)
         } else {
             usize::from(self.label_element(view, id, &ty))
+        }
+    }
+
+    /// Applies the drawing set a floor plan follows: each rule finds the elements it speaks of on
+    /// the plan's level and gives them the label it says (marked as the rule's). What the user
+    /// took off stays off, a label the user made or moved or turned stays as it is, and a label
+    /// of a rule that no longer takes its element goes. Then the labels the rules placed are
+    /// moved aside where they would lie over each other or over the line of an element.
+    fn apply_drawing_set(&mut self, view: &str) -> Applied {
+        let annotation = self.document.view_annotation(view);
+        let Some(key) = annotation.set else { return Applied::default() };
+        let Some(set) = self.library.drawing_set(&key).cloned() else { return Applied::default() };
+        let Some((level, scale)) = self.document.plan(view).map(|p| (p.level.clone(), p.scale)) else { return Applied::default() };
+        let lang = crate::app::kinds::library::explorer_tab::lang(crate::app::generated_language());
+        self.use_drawing_set_labels(&key, lang);
+        let (grid, levels): (_, Vec<(String, String)>) = (self.modeller.model.grid, self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect());
+        // what the rules ask for: element, label type of the document and the rule's key
+        let mut wanted: Vec<(u64, String, String)> = Vec::new();
+        for e in self.modeller.model.iter().filter(|e| e.level.as_deref().is_none_or(|l| l == level)) {
+            let d = described(e, &grid, &levels, &self.library, lang);
+            let Some((label, _)) = set.annotate(&d).label else { continue };
+            let Some(rule) = set.rules.iter().find(|r| !r.off && r.filter.takes(&d) && matches!(&r.gives, bim_library::annotate::Gives::Label { label: l } if *l == label)) else { continue };
+            if let Some(ty) = set.label(&label) {
+                wanted.push((e.id.0, ty.names.get(lang).to_string(), rule.key.clone()));
+            }
+        }
+        let mut done = Applied::default();
+        if let Some(labels) = self.document.view_labels_mut(view) {
+            let before = labels.len();
+            labels.retain(|l| l.touched() || wanted.iter().any(|(e, ty, _)| *e == l.element && *ty == l.ty));
+            done.removed = before - labels.len();
+        }
+        for (element, ty, rule) in &wanted {
+            // a label of the user's, or one the rules placed before, is there already
+            if self.document.add_rule_label(view, *element, ty, rule) {
+                done.added += 1;
+            }
+        }
+        done.nudged = self.nudge_rule_labels(view, scale, &level);
+        done
+    }
+
+    /// Moves the labels the rules placed on floor plan `view` (and nobody touched) clear of the
+    /// other labels and of the lines of the elements on `level`; how many moved.
+    fn nudge_rule_labels(&mut self, view: &str, scale: f64, level: &str) -> usize {
+        use crate::annotate::{nudge_clear, Boxed};
+        let grid = self.modeller.model.grid;
+        let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
+        let mut lines: Vec<(DVec2, DVec2)> = Vec::new();
+        for e in self.modeller.model.iter().filter(|e| e.level.as_deref().is_none_or(|l| l == level)) {
+            let shape = e.shape_in_project(&grid);
+            let (points, closed) = edit_points(&shape);
+            let flat: Vec<DVec2> = points.iter().map(|p| p.truncate()).collect();
+            lines.extend(flat.windows(2).map(|w| (w[0], w[1])));
+            if closed && flat.len() > 2 {
+                lines.push((flat[flat.len() - 1], flat[0]));
+            }
+        }
+        let types = self.document.label_types();
+        // each label as it would stand with no nudge: its box, and whether the rules may move it
+        let mut boxes: Vec<(Boxed, bool)> = Vec::new();
+        for label in self.document.view_labels(view) {
+            let Some(ty) = types.iter().find(|t| t.name == label.ty) else { boxes.push((Boxed { centre: DVec2::ZERO, half: DVec2::ZERO }, false)); continue };
+            let element = self.modeller.model.get(ElementId(label.element));
+            let text = element.map(|e| ty.text(|f| field_value(e, f, &levels, &grid)));
+            let anchor = element.and_then(|e| place_of(&e.shape_in_project(&grid)));
+            let mut bare = label.clone();
+            bare.nudge = [0.0, 0.0];
+            let (note, _) = draw_label(&bare, ty, text, anchor, scale, DVec2::ZERO);
+            let Some(note) = note else { boxes.push((Boxed { centre: DVec2::ZERO, half: DVec2::ZERO }, false)); continue };
+            boxes.push((Boxed::of_text(DVec2::from(note.at), note.text.chars().count(), note.size, scale, note.angle), !label.touched()));
+        }
+        // the user's own labels stand first, then the rules' in order
+        let mut taken: Vec<Boxed> = boxes.iter().filter(|(_, free)| !free).map(|(b, _)| *b).collect();
+        let mut moved = 0;
+        let nudges: Vec<DVec2> = boxes.iter().map(|(b, free)| {
+            if !*free {
+                return DVec2::ZERO;
+            }
+            let by = nudge_clear(*b, &taken, &lines);
+            taken.push(Boxed { centre: b.centre + by, half: b.half });
+            by
+        }).collect();
+        if let Some(labels) = self.document.view_labels_mut(view) {
+            for ((label, (_, free)), by) in labels.iter_mut().zip(&boxes).zip(nudges) {
+                if *free && label.nudge != by.to_array() {
+                    label.nudge = by.to_array();
+                    moved += usize::from(by != DVec2::ZERO);
+                }
+            }
+        }
+        moved
+    }
+
+    /// Makes floor plan `view` follow drawing set `set` (none: no set) and applies it at once;
+    /// `mode` says when it is applied again. False when there is no such plan or set.
+    fn follow_drawing_set(&mut self, view: &str, set: Option<&str>, mode: crate::document::AnnotateMode) -> bool {
+        if self.document.plan(view).is_none() || set.is_some_and(|key| self.library.drawing_set(key).is_none()) {
+            return false;
+        }
+        let mut annotation = self.document.view_annotation(view);
+        annotation.set = set.map(str::to_string);
+        annotation.mode = mode;
+        self.document.set_view_annotation(view, &annotation);
+        self.apply_drawing_set(view);
+        // once: it was applied now, and by hand from then on
+        if mode == crate::document::AnnotateMode::Once {
+            annotation.mode = crate::document::AnnotateMode::Manual;
+            self.document.set_view_annotation(view, &annotation);
+        }
+        self.tag_plans();
+        true
+    }
+
+    /// Applies, before the labels say what they say, the drawing set of every floor plan that is
+    /// set to follow one automatically (and once: that one is then by hand).
+    fn apply_followed_drawing_sets(&mut self) {
+        let followers: Vec<(String, crate::document::AnnotateMode)> = self
+            .document
+            .plans()
+            .iter()
+            .filter_map(|p| {
+                let a = self.document.view_annotation(&p.path);
+                a.set.is_some().then_some((p.path.clone(), a.mode)).filter(|(_, mode)| *mode != crate::document::AnnotateMode::Manual)
+            })
+            .collect();
+        for (view, mode) in followers {
+            self.apply_drawing_set(&view);
+            if mode == crate::document::AnnotateMode::Once {
+                let mut a = self.document.view_annotation(&view);
+                a.mode = crate::document::AnnotateMode::Manual;
+                self.document.set_view_annotation(&view, &a);
+            }
         }
     }
 

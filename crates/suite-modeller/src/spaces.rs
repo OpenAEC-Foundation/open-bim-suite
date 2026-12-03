@@ -542,6 +542,7 @@ pub impl App {
             (notes, lines)
         });
         // what the labels say, of the model as it is
+        self.apply_followed_drawing_sets();
         self.tag_plan_labels();
     }
 
