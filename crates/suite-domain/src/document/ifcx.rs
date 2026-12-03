@@ -84,6 +84,7 @@ impl Document {
             });
             let mut view = shaped(view, &p.shapes);
             if !p.presentation.is_null() { view["presentation"] = p.presentation.clone(); }
+            if !p.labels.is_empty() { view["labels"] = p.labels.iter().map(Label::to_ifcx).collect::<Vec<_>>().into(); }
             if p.pile_tag_marks { view["pile_tag_marks"] = true.into(); }
             if let Some(photo) = &p.orthophoto { photo.write(&mut view["presentation"]); }
             if p.pile_symbols { view["pile_symbols"] = true.into(); }
@@ -125,6 +126,9 @@ impl Document {
         }
         if !nodes.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || self.level_basis != bim_core::LevelBasis::Peil {
             let mut root = json!({"version": 1, "pile_high_water": self.pile_high_water, "project_fields": self.project_fields, "project_address": self.project_address, "dimension_styles": self.dimension_styles.0.iter().map(DimensionStyle::to_ifcx).collect::<Vec<_>>()});
+            if !self.label_types.is_empty() {
+                root["label_types"] = self.label_types.iter().map(LabelType::to_ifcx).collect::<Vec<_>>().into();
+            }
             if self.level_basis != bim_core::LevelBasis::Peil {
                 root["level_basis"] = self.level_basis.key().into();
             }
@@ -164,6 +168,9 @@ impl Document {
         // the styles first: the dimensions name them
         for style in nodes.iter().filter_map(|(_, a)| a.get("o3v::drawings")?.get("dimension_styles")?.as_array()).flatten().filter_map(DimensionStyle::from_ifcx) {
             self.set_dimension_style(style);
+        }
+        for ty in nodes.iter().filter_map(|(_, a)| a.get("o3v::drawings")?.get("label_types")?.as_array()).flatten().filter_map(LabelType::from_ifcx) {
+            self.set_label_type(ty);
         }
         let styles: Vec<String> = self.dimension_styles.0.iter().map(|s| s.name.clone()).collect();
         let style = |v: Option<&Value>| v.and_then(Value::as_str).and_then(|name| styles.iter().position(|s| s == name)).unwrap_or(0);
@@ -259,6 +266,7 @@ impl Document {
                     symbols: Vec::new(),
                     dimensions: dims(p.get("dimensions")),
                     notes: notes(p.get("notes")),
+                    labels: p.get("labels").and_then(Value::as_array).into_iter().flatten().filter_map(Label::from_ifcx).collect(),
                     lines: lines(p.get("lines")),
                     shapes: shapes(p),
                     fills: Fill::from_ifcx(p.get("fills")),

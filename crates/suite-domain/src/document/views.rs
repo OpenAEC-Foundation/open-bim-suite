@@ -147,6 +147,8 @@ pub struct PlanView {
     pub dimensions: Vec<Dimension>,
     /// Its texts, shown wherever it is placed.
     pub notes: Vec<Note>,
+    /// Its labels: each holds on to an element and says what its type asks of it.
+    pub labels: Vec<Label>,
     /// The lines drawn on it that are no model: the shapes and leaders of its tags (x, y, metres).
     pub lines: Vec<[[f64; 2]; 2]>,
     /// Which runs of those lines are one shape each (a rectangle, a circle).

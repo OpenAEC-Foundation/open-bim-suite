@@ -8,6 +8,7 @@
 mod dimensions;
 mod drawn;
 mod ifcx;
+mod labels;
 mod levels;
 mod notes;
 mod sheets;
@@ -22,6 +23,7 @@ mod views;
 pub use dimensions::*;
 pub use drawn::*;
 pub use ifcx::*;
+pub use labels::*;
 pub use levels::*;
 pub use notes::*;
 pub use sheets::*;
@@ -54,6 +56,8 @@ pub struct Document {
     pub project_address: String,
     /// How dimensions look; a dimension names one by its place here.
     dimension_styles: DimensionStyles,
+    /// The kinds of label the document has made (see [`LabelType::defaults`] for those it has anyway).
+    label_types: Vec<LabelType>,
     /// Levels and views made so far, for the paths of new ones.
     added: u64,
     /// Where the project's zero level (peil) lies above NAP, in metres; `None` while the project
