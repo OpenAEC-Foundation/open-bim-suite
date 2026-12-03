@@ -594,10 +594,15 @@ pub struct MaterialView {
     /// not taken yet.
     pub price: Option<([String; 11], bim_library::cost::Unit, bool)>,
     pub price_refused: Option<String>,
+    /// Its maker's data as they are being typed, and why they are not taken yet.
+    pub maker: Option<[String; 6]>,
+    pub maker_refused: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub enum MaterialMessage {
+    /// Typed as a part of its maker's data, or as where they are from.
+    MakerData(MakerProp, String),
     /// The level of detail the project's drawings show its materials at.
     Detail(bim_library::detail::Detail),
     /// Typed as a part of its price, or as where the price is from.
@@ -686,6 +691,25 @@ pub enum Prop {
     Fire,
     Source,
     Date,
+}
+
+/// A part of a material's maker data that is typed into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MakerProp {
+    Name,
+    Article,
+    Gtin,
+    Link,
+    Source,
+    Date,
+}
+
+impl MakerProp {
+    pub const ALL: [MakerProp; 6] = [MakerProp::Name, MakerProp::Article, MakerProp::Gtin, MakerProp::Link, MakerProp::Source, MakerProp::Date];
+
+    pub fn at(self) -> usize {
+        MakerProp::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    }
 }
 
 impl Prop {

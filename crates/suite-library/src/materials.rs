@@ -27,7 +27,22 @@ use iced::{Center, Color, Element, Fill, Length, Task};
 use openaec_ui::design::a11y::{self, Role as Aria};
 use openaec_ui::Language;
 
-pub use crate::app::kinds::library::materials::Prop;
+pub use crate::app::kinds::library::materials::{MakerProp, Prop};
+
+/// The maker's data of a material as its fields show them: each value as text, empty where open.
+pub fn maker_of(library: &Library, key: &str) -> [String; 6] {
+    match library.maker(&bim_library::ifcx::material_path(key)) {
+        Some((m, origin)) => [m.name.unwrap_or_default(), m.article.unwrap_or_default(), m.gtin.unwrap_or_default(), m.link.unwrap_or_default(), origin.source.clone(), origin.date.clone()],
+        None => Default::default(),
+    }
+}
+
+/// The maker's data the fields say, with where they are from.
+pub fn maker_read(typed: &[String; 6]) -> (bim_library::maker::Maker, bim_library::aspect::Origin) {
+    let part = |at: MakerProp| Some(typed[at.at()].trim().to_string()).filter(|text| !text.is_empty());
+    let maker = bim_library::maker::Maker { name: part(MakerProp::Name), article: part(MakerProp::Article), gtin: part(MakerProp::Gtin), link: part(MakerProp::Link) };
+    (maker, bim_library::aspect::Origin { source: typed[MakerProp::Source.at()].trim().to_string(), date: typed[MakerProp::Date.at()].trim().to_string(), region: None })
+}
 
 /// The physics of a material as its fields show them: each value as text, empty where open.
 pub fn props_of(library: &Library, key: &str) -> [String; 7] {
@@ -395,6 +410,20 @@ pub impl App {
                     self.follow_material(key);
                 }
             }
+            MaterialMessage::MakerData(prop, typed) => {
+                if let Some(key) = picked.as_deref() {
+                    let mut fields = self.material_view.maker.clone().unwrap_or_else(|| maker_of(&self.library, key));
+                    fields[prop.at()] = typed;
+                    // taken when the fields make data with a source and a date; else they stay as typed
+                    let (maker, origin) = maker_read(&fields);
+                    let taken = self.library.set_maker(&bim_library::ifcx::material_path(key), &maker, origin).map_err(|why| why.to_string());
+                    self.material_view.maker_refused = taken.err();
+                    self.material_view.maker = Some(fields);
+                    changed = self.material_view.maker_refused.is_none();
+                    // (the maker's data change no drawing)
+                    show = false;
+                }
+            }
             MaterialMessage::Property(prop, typed) => {
                 if let Some(key) = picked.as_deref() {
                     let mut fields = self.material_view.props.clone().unwrap_or_else(|| props_of(&self.library, key));
@@ -634,6 +663,23 @@ pub impl App {
             fields = fields.push(labelled(p, label, a11y::named(input, Aria::TextField, label)));
         }
         if let Some(why) = &view.props_refused {
+            fields = fields.push(text(format!("{} ({why})", l.text("Niet overgenomen.", "Not taken."))).size(11).color(p.accent).wrapping(Wrapping::Word));
+        }
+        // its maker's data, with where they are from: taken once they have a source and a date
+        let maker = view.maker.clone().unwrap_or_else(|| maker_of(library, &m.key));
+        fields = fields.push(caption(l.text("Fabrikant", "Maker")));
+        for (prop, label, hint) in [
+            (MakerProp::Name, l.text("Naam van de fabrikant", "Name of the maker"), ""),
+            (MakerProp::Article, l.text("Artikelnummer", "Article number"), ""),
+            (MakerProp::Gtin, "GTIN", "4006381333931"),
+            (MakerProp::Link, l.text("Link", "Link"), "https://"),
+            (MakerProp::Source, l.text("Bron van de gegevens", "Source of the data"), ""),
+            (MakerProp::Date, l.text("Datum van de gegevens", "Date of the data"), "2026-12-03"),
+        ] {
+            let input = text_input(hint, &maker[prop.at()]).on_input(move |typed| MaterialMessage::MakerData(prop, typed)).size(12).padding([2, 6]);
+            fields = fields.push(labelled(p, label, a11y::named(input, Aria::TextField, label)));
+        }
+        if let Some(why) = &view.maker_refused {
             fields = fields.push(text(format!("{} ({why})", l.text("Niet overgenomen.", "Not taken."))).size(11).color(p.accent).wrapping(Wrapping::Word));
         }
         // its price per unit, split into what it is made up of, with where it is from

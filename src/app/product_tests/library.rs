@@ -831,6 +831,33 @@ pub mod materials {
     }
 
     #[test]
+    fn the_makers_data_of_a_material_are_typed_and_taken_with_a_source_and_a_date() {
+        use crate::app::kinds::library::materials::MakerProp;
+        let mut app = App::default();
+        let _ = app.material_update(MaterialMessage::Pick("timber".into()));
+        let item = bim_library::ifcx::material_path("timber");
+        let maker = |app: &App| app.library.maker(&item).map(|(m, o)| (m.article, m.gtin, o.source.clone(), o.date.clone()));
+        // data alone are not taken: they need a source and a date, and the pane says so
+        let _ = app.material_update(MaterialMessage::MakerData(MakerProp::Article, "AB-12".into()));
+        assert_eq!((maker(&app), app.material_view.maker_refused.is_some()), (None, true));
+        {
+            let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2400.0), app.material_pane(app.theme.palette(), Language::English));
+            assert!(pane.find("Maker").is_ok() && pane.find("Article number").is_ok() && pane.find("GTIN").is_ok() && pane.find("Link").is_ok());
+        }
+        let _ = app.material_update(MaterialMessage::MakerData(MakerProp::Source, "a data sheet".into()));
+        let _ = app.material_update(MaterialMessage::MakerData(MakerProp::Date, "2026-12-03".into()));
+        assert_eq!((maker(&app), app.material_view.maker_refused.clone()), (Some((Some("AB-12".to_string()), None, "a data sheet".to_string(), "2026-12-03".to_string())), None));
+        // a GTIN with its check digit is taken, one without stays in its field and the data stay
+        let _ = app.material_update(MaterialMessage::MakerData(MakerProp::Gtin, "4006381333931".into()));
+        let _ = app.material_update(MaterialMessage::MakerData(MakerProp::Gtin, "4006381333932".into()));
+        assert_eq!(maker(&app).map(|m| m.1), Some(Some("4006381333931".to_string())));
+        assert_eq!((app.material_view.maker.as_ref().map(|f| f[MakerProp::Gtin.at()].as_str()), app.material_view.maker_refused.is_some()), (Some("4006381333932"), true));
+        // another material shows its own fields
+        let _ = app.material_update(MaterialMessage::Pick("steel".into()));
+        assert_eq!(app.material_view.maker, None);
+    }
+
+    #[test]
     fn the_price_of_a_material_is_typed_and_taken_with_a_source_and_a_date() {
         use bim_library::cost::Unit;
         let mut app = App::default();
