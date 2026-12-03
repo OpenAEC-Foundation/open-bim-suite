@@ -1260,6 +1260,13 @@ pub struct Element {
     pub pile_number: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pile_mark: Option<String>,
+    /// What a pile has besides its number: its type, its cone resistance profile and the driving
+    /// zone it belongs to (see [`crate::pile`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pile: Option<crate::pile::PileData>,
+    /// Set on a slab that is a driving zone: what it gives the piles locked to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<crate::pile::DrivingZone>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reinforcing_bar: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1291,12 +1298,12 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, reinforcement: None, nets: None, extras: Vec::new(), pile_number: None, pile_mark: None, reinforcing_bar: false, reinforcement_areas: Vec::new(), hairpin_leg: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, reinforcement: None, nets: None, extras: Vec::new(), pile_number: None, pile_mark: None, pile: None, zone: None, reinforcing_bar: false, reinforcement_areas: Vec::new(), hairpin_leg: None, shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, pile_number: self.pile_number, pile_mark: self.pile_mark.clone(), hairpin_leg: self.hairpin_leg, reinforcement_areas: self.reinforcement_areas.clone(), reinforcing_bar: self.reinforcing_bar, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, pile_number: self.pile_number, pile_mark: self.pile_mark.clone(), pile: self.pile.clone(), zone: self.zone.clone(), hairpin_leg: self.hairpin_leg, reinforcement_areas: self.reinforcement_areas.clone(), reinforcing_bar: self.reinforcing_bar, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// Its definition in project coordinates.
@@ -1317,7 +1324,8 @@ impl Element {
             Shape::Point(PointDef { opening: Some(OpeningKind::Door), .. }) => "IfcDoor",
             Shape::Point(PointDef { opening: Some(OpeningKind::Window), .. }) => "IfcWindow",
             Shape::Point(p) => p.role.class(),
-            Shape::Linear(_) if self.pile_number.is_some() => "IfcPile",
+            Shape::Linear(_) if self.is_pile() => "IfcPile",
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) if self.zone.is_some() => "IfcSpatialZone",
             Shape::Linear(_) if self.reinforcing_bar => "IfcReinforcingBar",
             Shape::Linear(l) => l.role.segment_class().unwrap_or_else(|| linear_class(l.end - l.start)),
             Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => "IfcWall",
