@@ -251,14 +251,23 @@ impl ModelTool {
     /// The tools that place what the runs of the services serve.
     pub const APPLIANCES: [ModelTool; 1] = [ModelTool::Appliance];
 
-    /// The role of the runs it draws; none for a tool of the building itself.
-    pub fn service(self) -> Option<bim_core::LinearRole> {
+    /// The kind of linear element it places; none for a tool of another base element. The tools
+    /// differ in how they are drawn, not in what they make: one linear element in another kind.
+    pub fn linear_kind(self) -> Option<bim_core::LinearKind> {
+        use bim_core::LinearKind as K;
         match self {
-            ModelTool::Duct | ModelTool::RoundDuct => Some(bim_core::LinearRole::Duct),
-            ModelTool::Pipe => Some(bim_core::LinearRole::Pipe),
-            ModelTool::CableTray => Some(bim_core::LinearRole::CableTray),
+            ModelTool::Column => Some(K::Column),
+            ModelTool::Beam => Some(K::Beam),
+            ModelTool::Duct | ModelTool::RoundDuct => Some(K::Duct),
+            ModelTool::Pipe => Some(K::Pipe),
+            ModelTool::CableTray => Some(K::CableTray),
             _ => None,
         }
+    }
+
+    /// The role of the runs it draws; none for a tool of the building itself.
+    pub fn service(self) -> Option<bim_core::LinearRole> {
+        self.linear_kind().filter(|k| k.is_service()).map(bim_core::LinearKind::service_role)
     }
 
     /// Whether it makes an opening in a wall rather than an element.

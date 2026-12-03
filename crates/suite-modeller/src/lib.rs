@@ -772,7 +772,7 @@ pub impl App {
         let storey = matches!(tool, ModelTool::Wall | ModelTool::Column | ModelTool::System) && self.modeller.placement.of(tool).height.is_none() && tops::has_top(&shape);
         let top = if storey { self.level_above(level.as_deref()).map(|level| bim_core::Top { level, offset: 0.0 }) } else { None };
         // a column or a beam takes the strip's strength class
-        let grade = self.modeller.placement.of(tool).grade.filter(|_| matches!(tool, ModelTool::Column | ModelTool::Beam));
+        let grade = self.modeller.placement.of(tool).grade.filter(|_| tool.linear_kind().is_some_and(bim_core::LinearKind::takes_grade));
         let added = self.add_element_served(name, level, top, service, shape);
         if let (Ok(id), Some(grade)) = (&added, grade) {
             if let Some(mut graded) = self.modeller.model.get(*id).cloned() {
@@ -809,7 +809,7 @@ pub impl App {
     /// service (and it starts on none), a vertical run of that one's profile from that end to the
     /// start. A rectangular riser keeps its width across the run it comes from.
     fn riser_to(&self, tool: ModelTool, service: Option<bim_core::Service>, shape: &Shape) -> Option<Shape> {
-        let role = tool.service()?;
+        let kind = tool.linear_kind().filter(|k| k.is_service())?;
         let Shape::Linear(run) = shape else { return None };
         // a run that is a riser itself needs none before it
         if (run.end - run.start).truncate().length() < 1e-6 {
@@ -819,7 +819,7 @@ pub impl App {
         let mut found: Option<(DVec3, DVec3, ProfileDef)> = None;
         for e in self.modeller.model.iter() {
             let Shape::Linear(l) = e.shape_in_project(&grid) else { continue };
-            if l.role != role || e.service != service {
+            if e.linear_kind() != Some(kind) || e.service != service {
                 continue;
             }
             // it starts on a run (a riser passing by, say): that is where it joins
@@ -844,7 +844,7 @@ pub impl App {
         // across the run it comes from: the riser's own x, by its roll (see `linear_axes`)
         let across = DVec2::new(-flat.y, flat.x);
         let roll = if run.start.z > from.z { across.y.atan2(across.x) } else { (-across.y).atan2(across.x) };
-        Some(Shape::Linear(LinearDef { start: from, end: run.start, profile, roll, role }))
+        Some(Shape::Linear(LinearDef { start: from, end: run.start, profile, roll, role: kind.service_role() }))
     }
 
     /// Adds an element defined in scene coordinates, named `name` and a number, and shows it.

@@ -48,7 +48,7 @@ fn members<'a>(model: &'a Model, level: &'a str) -> impl Iterator<Item = (&'a bi
 /// numbered row by row from the top of the drawing down, each row from left to right.
 pub fn piles(model: &Model, level: &str, elevation: f64) -> Vec<Pile> {
     let mut piles: Vec<Pile> = members(model, level)
-        .filter(|(e, l)| e.is_pile() || (e.class() == "IfcColumn" && l.start.z.max(l.end.z) <= elevation + 1e-6))
+        .filter(|(e, l)| e.linear_kind().is_some_and(|k| k == bim_core::LinearKind::Pile || (k.is_pile_candidate() && l.start.z.max(l.end.z) <= elevation + 1e-6)))
         .map(|(e, l)| Pile { id: e.id, number: e.pile_number.unwrap_or(0), at: l.start.truncate(), head: l.start.z.max(l.end.z), tip: l.start.z.min(l.end.z), profile: l.profile.name(), grade: e.grade.clone() })
         .collect();
     // rows by y, within a row by x
@@ -165,8 +165,8 @@ pub(crate) fn member_tags(model: &Model, library: &bim_library::Library, level: 
             Some(grade) => format!("{} {grade}", l.profile.name()),
             None => l.profile.name(),
         };
-        match e.class() {
-            "IfcBeam" => {
+        match e.linear_kind() {
+            Some(bim_core::LinearKind::Beam) => {
                 // read from the foot or from the right of the sheet: the text runs to the right, or up
                 let mut along = (l.end - l.start).truncate().normalize_or_zero();
                 if along.x < -1e-9 || (along.x.abs() <= 1e-9 && along.y < 0.0) {
@@ -176,7 +176,7 @@ pub(crate) fn member_tags(model: &Model, library: &bim_library::Library, level: 
                 let top = l.start.z.max(l.end.z) + up - elevation;
                 notes.push(note(middle + along.perp() * (side + gap), format!("{what} {top_word} {}", to_level(top)), Align::Center, along.y.atan2(along.x)));
             }
-            "IfcColumn" | "IfcPile" => {
+            Some(bim_core::LinearKind::Column | bim_core::LinearKind::Pile) => {
                 let at = l.start.truncate() + DVec2::splat(side + gap);
                 match piles.iter().find(|p| p.id == e.id) {
                     // to its lower right, clear of the label of a beam that lies over it
@@ -258,7 +258,7 @@ pub impl crate::app::App {
         let ids = self.selected_modelled();
         let model = &mut self.modeller.model;
         for id in ids {
-            if let Some(e) = model.get(id).filter(|e| matches!(e.shape, Shape::Linear(_)) && e.pile_number.is_none() && (reinforcement || e.class() == "IfcColumn")) {
+            if let Some(e) = model.get(id).filter(|e| e.pile_number.is_none() && e.linear_kind().is_some_and(|k| if reinforcement { k.may_become_reinforcing_bar() } else { k.may_register_as_pile() })) {
                 let mut e = e.clone();
                 if reinforcement { e.reinforcing_bar = true; } else { e.pile_number = Some(0); }
                 model.insert(e);
