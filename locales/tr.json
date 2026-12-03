@@ -2,6 +2,10 @@
   "locale": "tr",
   "name": "Türkçe",
   "messages": {
+    "Reinforcing bar": "Donatı çubuğu",
+    "Search…": "Ara…",
+    "No types available": "Kullanılabilir tür yok",
+    "No results for": "Şunun için sonuç yok",
     "All statuses": "Tüm durumlar",
     "Everyone": "Herkes",
     "Set up server": "Sunucuyu ayarla",

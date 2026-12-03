@@ -2,6 +2,10 @@
   "locale": "pt",
   "name": "Português",
   "messages": {
+    "Reinforcing bar": "Varão de armadura",
+    "Search…": "Pesquisar…",
+    "No types available": "Nenhum tipo disponível",
+    "No results for": "Sem resultados para",
     "All statuses": "Todos os estados",
     "Everyone": "Todos",
     "Set up server": "Configurar servidor",

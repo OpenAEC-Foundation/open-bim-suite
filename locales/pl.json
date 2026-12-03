@@ -2,6 +2,10 @@
   "locale": "pl",
   "name": "Polski",
   "messages": {
+    "Reinforcing bar": "Pręt zbrojeniowy",
+    "Search…": "Szukaj…",
+    "No types available": "Brak dostępnych typów",
+    "No results for": "Brak wyników dla",
     "All statuses": "Wszystkie statusy",
     "Everyone": "Wszyscy",
     "Set up server": "Skonfiguruj serwer",

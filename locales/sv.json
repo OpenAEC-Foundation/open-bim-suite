@@ -2,6 +2,10 @@
   "locale": "sv",
   "name": "Svenska",
   "messages": {
+    "Reinforcing bar": "Armeringsjärn",
+    "Search…": "Sök…",
+    "No types available": "Inga typer tillgängliga",
+    "No results for": "Inga resultat för",
     "All statuses": "Alla statusar",
     "Everyone": "Alla",
     "Set up server": "Ställ in server",

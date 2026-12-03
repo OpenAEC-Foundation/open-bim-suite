@@ -40,6 +40,7 @@ pub mod transform;
 pub use transform::TransformExt;
 pub mod type_follow;
 pub use type_follow::TypeFollowExt;
+pub mod type_glyph;
 pub mod type_marks;
 pub mod type_select;
 pub use type_select::TypeSelectExt;

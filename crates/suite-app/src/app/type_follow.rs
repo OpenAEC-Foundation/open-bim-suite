@@ -201,7 +201,12 @@ pub fn link_note<'a>(p: Palette, l: Language, library: &Library, id: &str) -> Op
         lines = lines.push(text(l.text("Een gekoppeld type volgt de algemene bibliotheek. Verbreek de koppeling om het hier te wijzigen.", "A linked type follows the general library. Break the link to change it here.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
     }
     let act = |label: &'static str, message: T| {
-        openaec_ui::design::a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(message)), openaec_ui::design::a11y::Role::Button, label)
+        // framed, as the selector's other actions
+        let framed = move |_: &iced::Theme, s: button::Status| {
+            let hover = matches!(s, button::Status::Hovered | button::Status::Pressed);
+            button::Style { background: Some(iced::Background::Color(if hover { p.hover } else { iced::Color::TRANSPARENT })), text_color: p.text_secondary, border: iced::border::rounded(3).color(p.border).width(1), ..button::Style::default() }
+        };
+        openaec_ui::design::a11y::named(button(text(label).size(11)).padding([3, 8]).style(framed).on_press(Message::TypeSelect(message)), openaec_ui::design::a11y::Role::Button, label)
     };
     let mut actions = row![].spacing(4);
     actions = match link {

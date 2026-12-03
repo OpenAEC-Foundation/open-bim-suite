@@ -2,6 +2,10 @@
   "locale": "it",
   "name": "Italiano",
   "messages": {
+    "Reinforcing bar": "Barra di armatura",
+    "Search…": "Cerca…",
+    "No types available": "Nessun tipo disponibile",
+    "No results for": "Nessun risultato per",
     "All statuses": "Tutti gli stati",
     "Everyone": "Tutti",
     "Set up server": "Imposta server",

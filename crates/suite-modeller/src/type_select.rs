@@ -37,7 +37,7 @@ use bim_library::{Lang, Library, LinearRole, LinearType, ProfileShape, Role};
 use glam::DVec2;
 use iced::widget::text::Wrapping;
 use iced::widget::{button, column, container, scrollable, text, text_input, Column};
-use iced::{Element as Widget, Fill};
+use iced::{Color, Element as Widget, Fill};
 use openaec_ui::design::a11y;
 use openaec_ui::Language;
 
@@ -616,6 +616,8 @@ pub struct TypeChoices {
     pub can_delete: bool,
     /// The id of the type the whole selection holds, when it holds one.
     pub held: Option<String>,
+    /// The category key its pictures are drawn for ("Wall", "Column", "text", ...).
+    pub key: String,
 }
 
 /// The name of what `s` is, for the words of the selector.
@@ -636,7 +638,24 @@ fn name_of(app: &App, s: &Subject, l: Language) -> String {
         Shape::Point(p) if p.opening == Some(bim_core::OpeningKind::Door) => l.text("Deur", "Door"),
         Shape::Point(p) if p.opening == Some(bim_core::OpeningKind::Window) => l.text("Raam", "Window"),
         Shape::Point(_) => l.text("Object", "Object"),
-        Shape::Linear(_) => l.text("Lijnvormig element", "Linear element"),
+        Shape::Linear(_) => match e.linear_kind() {
+            Some(bim_core::LinearKind::Beam) => l.text("Ligger", "Beam"),
+            Some(bim_core::LinearKind::Column) => l.text("Kolom", "Column"),
+            Some(bim_core::LinearKind::Member) => l.text("Staaf", "Member"),
+            Some(bim_core::LinearKind::Duct) => l.text("Kanaal", "Duct"),
+            Some(bim_core::LinearKind::Pipe) => l.text("Leiding", "Pipe"),
+            Some(bim_core::LinearKind::CableTray) => l.text("Kabelgoot", "Cable tray"),
+            Some(bim_core::LinearKind::Pile) => l.text("Paal", "Pile"),
+            Some(bim_core::LinearKind::ReinforcingBar) => l.text("Wapeningsstaaf", "Reinforcing bar"),
+            None => l.text("Lijnvormig element", "Linear element"),
+        },
+        Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => l.text("Wand", "Wall"),
+        Shape::Planar(PlanarDef { form: PlanarForm::Slab { role, .. }, .. }) => match role {
+            bim_core::SlabRole::Floor => l.text("Vloer", "Floor"),
+            bim_core::SlabRole::Roof => l.text("Dak", "Roof"),
+            bim_core::SlabRole::Ceiling => l.text("Plafond", "Ceiling"),
+        },
+        Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => l.text("Trap", "Stair"),
         Shape::Planar(_) => l.text("Vlakvormig element", "Planar element"),
         Shape::System(_) => l.text("Systeem", "System"),
         Shape::Connection(_) => l.text("Verbinding", "Join"),
@@ -682,12 +701,12 @@ pub impl App {
         if let Some((tool, s)) = self.tool_settings() {
             let options = self.kinds(tool, l)?;
             let current = options.iter().find(|c| c.id == s.kind).cloned().map_or(Current::Own, Current::Type);
-            return Some(TypeChoices { current, options, off: None, category: tool.label(l).to_string(), can_make: false, tool: true, can_duplicate: false, can_edit: false, fields: Vec::new(), can_delete: false, held: None });
+            return Some(TypeChoices { current, options, off: None, category: tool.label(l).to_string(), can_make: false, tool: true, can_duplicate: false, can_edit: false, fields: Vec::new(), can_delete: false, held: None, key: format!("{tool:?}") });
         }
         let subjects = self.subjects();
         let first = subjects.first()?;
         let category = name_of(self, first, l);
-        let off = |why: String, current: Current| Some(TypeChoices { current, options: Vec::new(), off: Some(why), category: category.clone(), can_make: false, tool: false, can_duplicate: false, can_edit: false, fields: Vec::new(), can_delete: false, held: None });
+        let off = |why: String, current: Current| Some(TypeChoices { current, options: Vec::new(), off: Some(why), category: category.clone(), can_make: false, tool: false, can_duplicate: false, can_edit: false, fields: Vec::new(), can_delete: false, held: None, key: String::new() });
         let Some((provider, key)) = served(first) else {
             let why = format!("{} {}", l.text("Nog geen types voor:", "No types yet for:"), category.to_lowercase());
             return off(why, Current::Own);
@@ -713,7 +732,7 @@ pub impl App {
         let can_edit = held_id.is_some_and(|id| !provider.edit(self, id).is_empty());
         let fields = held_id.map(|id| provider.fields(self, id, l)).unwrap_or_default();
         let can_delete = held_id.is_some_and(|id| provider.deletable(self, id));
-        Some(TypeChoices { current, options, off: None, category, can_make, tool: false, can_duplicate, can_edit, fields, can_delete, held: held_id.map(String::from) })
+        Some(TypeChoices { current, options, off: None, category, can_make, tool: false, can_duplicate, can_edit, fields, can_delete, held: held_id.map(String::from), key: key.clone() })
     }
 
     /// What is selected: the modelled elements, else the mark picked on the drawing shown, else
@@ -897,8 +916,29 @@ pub impl App {
         }
         let choices = self.type_choices(l)?;
         let link = choices.held.as_deref().and_then(|id| suite_app::app::type_follow::link_note(p, l, &self.library, id));
-        Some(selector(p, l, &choices, self.modeller.type_select.as_deref(), link))
+        let open = self.modeller.type_select.as_deref();
+        let glyph = |id: Option<&str>| crate::type_glyph::glyph(self, p, &choices.key, id);
+        let pictures = Pictures {
+            sign: crate::type_glyph::category_sign(p, &choices.key),
+            current: match &choices.current {
+                Current::Type(c) => Some(glyph(c.id.as_deref())),
+                // own values: the sign of what it is
+                Current::Own => Some(glyph(None)),
+                Current::Various => None,
+            },
+            // the list's tiles only while it is open
+            options: if open.is_some() { choices.options.iter().map(|c| glyph(c.id.as_deref())).collect() } else { Vec::new() },
+        };
+        Some(selector(p, l, &choices, open, link, pictures))
     }
+}
+
+/// The pictures of the selector: the sign of the category, the tile of the type held, and a tile
+/// per type of the list (in the order of the options; empty while the list is closed).
+pub struct Pictures {
+    pub sign: String,
+    pub current: Option<String>,
+    pub options: Vec<String>,
 }
 
 /// The type a dimension is a property of, for the properties that are not typed in: whether
@@ -916,67 +956,145 @@ pub fn type_defined(e: &Element, field: crate::element_props::ElementField) -> b
     }
 }
 
-/// The selector: the current type on a button that opens the list of the fitting types under it,
-/// with a search above them.
-pub fn selector<'a>(p: Palette, l: Language, c: &TypeChoices, open: Option<&str>, link: Option<Widget<'a, Message>>) -> Widget<'a, Message> {
+/// The selector, as the properties pane of a drawing program has it: the category with its
+/// sign; the type held on a framed button with its tile and a chevron, which opens the list of
+/// the fitting types under it (a tile, the name and a check at the one held; a search above when
+/// there are more than a few); then what the type holds, label beside value, and the actions on
+/// the type as small buttons with a sign.
+pub fn selector<'a>(p: Palette, l: Language, c: &TypeChoices, open: Option<&str>, link: Option<Widget<'a, Message>>, pictures: Pictures) -> Widget<'a, Message> {
+    use crate::type_glyph::{control, mark, tile};
+    use iced::widget::{row, Space};
+    use iced::{Background, Center, Shrink};
     let name = match &c.current {
         Current::Type(choice) => choice.name.clone(),
         Current::Own => l.text("Eigen (geen type)", "Own (no type)").to_string(),
         Current::Various => l.text("Verschillend", "Various").to_string(),
     };
     let on = c.off.is_none();
-    let shown = if on { format!("{name}  ▾") } else { name.clone() };
-    let head = button(text(shown).size(12).wrapping(Wrapping::None)).padding([3, 8]).width(Fill).style(move |_, s| p.row_button(s)).on_press_maybe(on.then_some(Message::TypeSelect(TypeSelectMessage::Toggle)));
+    let framed = move |hover: bool, open: bool| container::Style {
+        background: Some(Background::Color(if hover { p.hover } else { p.bg })),
+        border: iced::border::rounded(4).color(if open { p.accent } else { p.border }).width(1),
+        text_color: Some(p.text),
+        ..container::Style::default()
+    };
+
+    // the category, with its sign
+    let caption = row![mark(pictures.sign, 18.0), text(c.category.clone()).size(12).color(p.text_secondary).wrapping(Wrapping::None)].spacing(6).align_y(Center);
+
+    // the type held: its tile, its name and a chevron, on a framed button
+    let empty: Widget<'a, Message> = container(Space::new().width(36).height(36))
+        .padding(2)
+        .style(move |_| container::Style { border: iced::border::rounded(3).color(p.border).width(1), ..container::Style::default() })
+        .into();
+    let current_tile = pictures.current.map_or(empty, |source| tile(p, source, 36.0));
+    let mut face = row![current_tile, text(name.clone()).size(12).color(p.text).wrapping(Wrapping::Word).width(Fill)].spacing(8).align_y(Center);
+    if on {
+        face = face.push(mark(control("chevron", p.text_muted), 12.0));
+    }
+    let is_open = on && open.is_some();
+    let head = button(face)
+        .padding([4, 6])
+        .width(Fill)
+        .style(move |_, s| {
+            let hover = matches!(s, button::Status::Hovered | button::Status::Pressed);
+            let f = framed(hover, is_open);
+            button::Style { background: f.background, text_color: p.text, border: f.border, ..button::Style::default() }
+        })
+        .on_press_maybe(on.then_some(Message::TypeSelect(TypeSelectMessage::Toggle)));
     let head = a11y::named(head, a11y::Role::Button, l.text("Type", "Type"));
-    let mut rows: Column<'a, Message> = column![head].spacing(4);
+    let mut rows: Column<'a, Message> = column![caption, head].spacing(6);
     if let Some(why) = &c.off {
         rows = rows.push(text(why.clone()).size(11).color(p.text_muted).wrapping(Wrapping::Word));
     }
+
+    // the list, framed under the button
     if let (true, Some(typed)) = (on, open) {
-        let search = text_input(l.text("Zoek types…", "Search types…"), typed).size(12).padding([2, 6]).on_input(|t| Message::TypeSelect(TypeSelectMessage::Search(t)));
-        let search = a11y::named(search, a11y::Role::TextField, l.text("Zoek types", "Search types"));
         let wanted = typed.trim().to_lowercase();
         let mut list = Column::new().spacing(1);
-        for choice in c.options.iter().filter(|o| wanted.is_empty() || o.name.to_lowercase().contains(&wanted)) {
+        let mut shown = 0;
+        for (k, choice) in c.options.iter().enumerate() {
+            if !(wanted.is_empty() || choice.name.to_lowercase().contains(&wanted)) {
+                continue;
+            }
+            shown += 1;
             let picked = matches!(&c.current, Current::Type(t) if t.id == choice.id);
-            let item = button(text(choice.name.clone()).size(12).wrapping(Wrapping::Word)).padding([2, 8]).width(Fill).style(move |_, s| p.ribbon_button(picked, s)).on_press(Message::TypeSelect(TypeSelectMessage::Pick(choice.id.clone())));
+            let mut line = row![].spacing(8).align_y(Center);
+            if let Some(source) = pictures.options.get(k) {
+                line = line.push(tile(p, source.clone(), 26.0));
+            }
+            line = line.push(text(choice.name.clone()).size(12).wrapping(Wrapping::Word).width(Fill));
+            if picked {
+                line = line.push(mark(control("check", p.accent), 12.0));
+            }
+            let item = button(line).padding([3, 6]).width(Fill).style(move |_, s| p.ribbon_button(picked, s)).on_press(Message::TypeSelect(TypeSelectMessage::Pick(choice.id.clone())));
             list = list.push(a11y::named(item, a11y::Role::Button, choice.name.clone()));
         }
-        rows = rows.push(search).push(container(scrollable(list)).max_height(220));
+        if shown == 0 {
+            let none = if wanted.is_empty() { l.text("Geen types beschikbaar", "No types available").to_string() } else { format!("{} \"{}\"", l.text("Geen resultaten voor", "No results for"), typed.trim()) };
+            list = list.push(container(text(none).size(11).color(p.text_muted)).padding([6, 8]).width(Fill));
+        }
+        let mut panel = Column::new().spacing(4);
+        if c.options.len() > 5 {
+            let search = text_input(l.text("Zoeken…", "Search…"), typed).size(12).padding([3, 6]).on_input(|t| Message::TypeSelect(TypeSelectMessage::Search(t)));
+            let search = a11y::named(search, a11y::Role::TextField, l.text("Zoek types", "Search types"));
+            panel = panel.push(row![mark(control("search", p.text_muted), 12.0), search].spacing(6).align_y(Center));
+        }
+        panel = panel.push(scrollable(list).height(Shrink));
+        let panel = container(panel).padding(4).max_height(320).style(move |_| container::Style {
+            background: Some(Background::Color(p.surface)),
+            border: iced::border::rounded(4).color(p.border).width(1),
+            shadow: iced::Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.18), offset: iced::Vector::new(0.0, 2.0), blur_radius: 6.0 },
+            ..container::Style::default()
+        });
+        rows = rows.push(panel);
     }
+
+    // a small button with a sign
+    let action = move |sign: &'static str, label: &'static str, message: TypeSelectMessage| {
+        let face = row![mark(control(sign, p.text_secondary), 12.0), text(label).size(11).color(p.text_secondary)].spacing(5).align_y(Center);
+        let b = button(face).padding([3, 8]).style(move |_, s| {
+            let hover = matches!(s, button::Status::Hovered | button::Status::Pressed);
+            button::Style { background: Some(Background::Color(if hover { p.hover } else { Color::TRANSPARENT })), text_color: p.text, border: iced::border::rounded(3).color(p.border).width(1), ..button::Style::default() }
+        });
+        a11y::named(b.on_press(Message::TypeSelect(message)), a11y::Role::Button, label)
+    };
     if c.can_make {
-        let make = button(text(l.text("Maak type", "Make type")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(TypeSelectMessage::Make));
-        rows = rows.push(a11y::named(make, a11y::Role::Button, l.text("Maak type", "Make type")));
+        rows = rows.push(action("make", l.text("Maak type", "Make type"), TypeSelectMessage::Make));
     }
     // what the type is to the general library: linked, or the project's own
     if let Some(link) = link {
         rows = rows.push(link);
     }
-    // what the type holds: typed over where its fields are the document's, shown where they are not
-    for field in &c.fields {
-        let label = text(field.label.clone()).size(11).color(p.text_muted).wrapping(Wrapping::Word);
-        let key = field.key;
-        let value: Widget<'a, Message> = if field.editable {
-            a11y::named(text_input("", &field.value).size(12).padding([2, 6]).on_input(move |t| Message::TypeSelect(TypeSelectMessage::Field(key.to_string(), t))), a11y::Role::TextField, field.label.clone())
-        } else {
-            text(field.value.clone()).size(12).wrapping(Wrapping::Word).into()
-        };
-        rows = rows.push(column![label, value].spacing(1));
+    // what the type holds, label beside value: typed over where its fields are the document's
+    if !c.fields.is_empty() {
+        let mut table = Column::new().spacing(3);
+        for field in &c.fields {
+            let label = text(field.label.clone()).size(11).color(p.text_muted).wrapping(Wrapping::Word).width(iced::Length::FillPortion(2));
+            let key = field.key;
+            let value: Widget<'a, Message> = if field.editable {
+                a11y::named(text_input("", &field.value).size(12).padding([2, 6]).on_input(move |t| Message::TypeSelect(TypeSelectMessage::Field(key.to_string(), t))), a11y::Role::TextField, field.label.clone())
+            } else {
+                text(field.value.clone()).size(12).color(p.text).wrapping(Wrapping::Word).into()
+            };
+            table = table.push(row![label, container(value).width(iced::Length::FillPortion(3))].spacing(6).align_y(Center));
+        }
+        rows = rows.push(container(table).padding([6, 8]).width(Fill).style(move |_| container::Style {
+            border: iced::border::rounded(4).color(p.border).width(1),
+            ..container::Style::default()
+        }));
+    }
+    let mut actions = iced::widget::Row::new().spacing(4);
+    if c.can_edit {
+        actions = actions.push(action("edit", l.text("Bewerken", "Edit"), TypeSelectMessage::Edit));
+    }
+    if c.can_duplicate {
+        actions = actions.push(action("copy", l.text("Dupliceren", "Duplicate"), TypeSelectMessage::Duplicate));
     }
     if c.can_delete {
-        let delete = button(text(l.text("Type verwijderen", "Delete type")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(TypeSelectMessage::Delete));
-        rows = rows.push(a11y::named(delete, a11y::Role::Button, l.text("Type verwijderen", "Delete type")));
+        actions = actions.push(action("delete", l.text("Verwijderen", "Delete"), TypeSelectMessage::Delete));
     }
-    if c.can_edit || c.can_duplicate {
-        let action = |label: &'static str, message: TypeSelectMessage| a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(message)), a11y::Role::Button, label);
-        let mut row = iced::widget::Row::new().spacing(4);
-        if c.can_edit {
-            row = row.push(action(l.text("Type bewerken", "Edit type"), TypeSelectMessage::Edit));
-        }
-        if c.can_duplicate {
-            row = row.push(action(l.text("Type dupliceren", "Duplicate type"), TypeSelectMessage::Duplicate));
-        }
-        rows = rows.push(row.wrap());
+    if c.can_edit || c.can_duplicate || c.can_delete {
+        rows = rows.push(actions.wrap());
     }
-    container(rows).padding([2, 8]).into()
+    container(rows).padding([6, 8]).width(Fill).into()
 }

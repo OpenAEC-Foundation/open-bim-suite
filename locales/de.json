@@ -2,6 +2,10 @@
   "locale": "de",
   "name": "Deutsch",
   "messages": {
+    "Reinforcing bar": "Bewehrungsstab",
+    "Search…": "Suchen…",
+    "No types available": "Keine Typen verfügbar",
+    "No results for": "Keine Ergebnisse für",
     "All statuses": "Alle Status",
     "Everyone": "Alle",
     "Set up server": "Server einrichten",

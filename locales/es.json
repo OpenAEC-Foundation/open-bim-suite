@@ -2,6 +2,10 @@
   "locale": "es",
   "name": "Español",
   "messages": {
+    "Reinforcing bar": "Barra de armadura",
+    "Search…": "Buscar…",
+    "No types available": "No hay tipos disponibles",
+    "No results for": "Sin resultados para",
     "All statuses": "Todos los estados",
     "Everyone": "Todos",
     "Set up server": "Configurar servidor",

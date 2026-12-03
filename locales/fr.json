@@ -2,6 +2,10 @@
   "locale": "fr",
   "name": "Français",
   "messages": {
+    "Reinforcing bar": "Barre d’armature",
+    "Search…": "Rechercher…",
+    "No types available": "Aucun type disponible",
+    "No results for": "Aucun résultat pour",
     "All statuses": "Tous les statuts",
     "Everyone": "Tout le monde",
     "Set up server": "Configurer le serveur",
