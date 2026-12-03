@@ -2532,6 +2532,12 @@
     "After laying over: {rms} left, largest {max}, {n} pairs": "Après la superposition : reste {rms}, plus grand {max}, {n} paires",
     "Refine with ICP": "Affiner avec ICP",
     "Lay the cloud over by pairs first; refining then fits the surfaces of both clouds to each other. Ctrl+Z takes the last step back. The file is left as it is.": "Superposez d'abord le nuage par paires ; l'affinage ajuste ensuite les surfaces des deux nuages l'une sur l'autre. Ctrl+Z annule la dernière étape. Le fichier reste intact.",
-    "Last step: cloud laid over another. Ctrl+Z takes it back.": "Dernière étape : nuage superposé à un autre. Ctrl+Z l'annule."
+    "Last step: cloud laid over another. Ctrl+Z takes it back.": "Dernière étape : nuage superposé à un autre. Ctrl+Z l'annule.",
+    "Open a point cloud first": "Ouvrez d'abord un nuage de points",
+    "Fetching the 3D BAG buildings…": "Récupération des bâtiments du 3D BAG…",
+    "Buildings of the 3D BAG": "Bâtiments du 3D BAG",
+    "Fetches the buildings from the open 3D BAG service for the area of the cloud, or the section box when that is on, and shows them with it. The cloud must be in RD New; only the area goes over the network, no points. An area is at most 2 km long.": "Récupère les bâtiments du service ouvert 3D BAG pour la zone du nuage, ou la boîte de coupe si elle est active, et les affiche avec lui. Le nuage doit être en RD New ; seule la zone passe sur le réseau, aucun point. Une zone fait au plus 2 km de long.",
+    "Level of detail": "Niveau de détail",
+    "Fetch the buildings": "Récupérer les bâtiments"
   }
 }

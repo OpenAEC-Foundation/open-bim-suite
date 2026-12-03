@@ -20,7 +20,8 @@ glam = { version = "0.30", features = ["bytemuck"] }
 # File dialogs: native dialogs on the desktop (MIT)
 rfd = "0.17"
 # The library of Open Pointcloud Studio: reads a cloud from its file and meshes it (LGPL-3.0-or-later)
-pointcloud-core = { git = "https://github.com/OpenAEC-Foundation/open-pointcloud-studio", tag = "v2026.45.1", default-features = false }
+# with its bag3d part: the buildings of the 3D BAG service in a box (an HTTP and TLS stack; this crate is not built for the web)
+pointcloud-core = { git = "https://github.com/OpenAEC-Foundation/open-pointcloud-studio", tag = "v2026.45.1", default-features = false, features = ["bag3d"] }
 # decodes the zlib streams of scan project files (MIT OR Apache-2.0)
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # the extension traits of this product on `App`

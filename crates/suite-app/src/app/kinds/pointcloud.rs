@@ -39,6 +39,32 @@ pub struct State {
     pub ortho_pixel: String,
     /// Laying one open cloud over another.
     pub register: Register,
+    /// The level of detail asked of the 3D BAG service.
+    pub buildings: BagLod,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// The level of detail of the 3D BAG buildings, as the service names the three it offers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BagLod {
+    Lod12,
+    Lod13,
+    #[default]
+    Lod22,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+impl BagLod {
+    pub const ALL: [BagLod; 3] = [BagLod::Lod12, BagLod::Lod13, BagLod::Lod22];
+
+    /// How the service names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            BagLod::Lod12 => "1.2",
+            BagLod::Lod13 => "1.3",
+            BagLod::Lod22 => "2.2",
+        }
+    }
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -242,6 +268,10 @@ pub enum Event {
     RegisterApply,
     /// Refine the fit by the surfaces of the two clouds.
     RegisterRefine,
+    /// The level of detail of the buildings to fetch.
+    BuildingsLod(BagLod),
+    /// Fetch the 3D BAG buildings of the area of the cloud and show them with it.
+    Buildings,
 }
 
 
@@ -382,6 +412,8 @@ pub enum Done {
     Detailed(Detailed),
     /// The fine fit of one cloud to another: the move, and what it left.
     Refined(crate::cloud_register::Rigid, Fit),
+    /// The 3D BAG buildings were fetched: the file to show with the cloud, and what to say.
+    Buildings(PathBuf, String),
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]

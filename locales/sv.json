@@ -2532,6 +2532,12 @@
     "After laying over: {rms} left, largest {max}, {n} pairs": "Efter att ha lagt över: kvar {rms}, största {max}, {n} par",
     "Refine with ICP": "Förfina med ICP",
     "Lay the cloud over by pairs first; refining then fits the surfaces of both clouds to each other. Ctrl+Z takes the last step back. The file is left as it is.": "Lägg först molnet över med par; förfiningen passar sedan ytorna i båda molnen mot varandra. Ctrl+Z tar tillbaka sista steget. Filen lämnas orörd.",
-    "Last step: cloud laid over another. Ctrl+Z takes it back.": "Sista steget: moln lagt över ett annat. Ctrl+Z tar tillbaka det."
+    "Last step: cloud laid over another. Ctrl+Z takes it back.": "Sista steget: moln lagt över ett annat. Ctrl+Z tar tillbaka det.",
+    "Open a point cloud first": "Öppna först ett punktmoln",
+    "Fetching the 3D BAG buildings…": "Hämtar byggnaderna från 3D BAG…",
+    "Buildings of the 3D BAG": "Byggnader från 3D BAG",
+    "Fetches the buildings from the open 3D BAG service for the area of the cloud, or the section box when that is on, and shows them with it. The cloud must be in RD New; only the area goes over the network, no points. An area is at most 2 km long.": "Hämtar byggnaderna från den öppna tjänsten 3D BAG för molnets område, eller snittlådan när den är på, och visar dem med molnet. Molnet måste ligga i RD New; bara området går över nätet, inga punkter. Ett område är högst 2 km långt.",
+    "Level of detail": "Detaljnivå",
+    "Fetch the buildings": "Hämta byggnaderna"
   }
 }

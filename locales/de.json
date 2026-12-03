@@ -2532,6 +2532,12 @@
     "After laying over: {rms} left, largest {max}, {n} pairs": "Nach dem Auflegen: {rms} Rest, größter {max}, {n} Paare",
     "Refine with ICP": "Mit ICP verfeinern",
     "Lay the cloud over by pairs first; refining then fits the surfaces of both clouds to each other. Ctrl+Z takes the last step back. The file is left as it is.": "Lege die Wolke zuerst über Paare auf; das Verfeinern passt danach die Flächen beider Wolken aufeinander an. Strg+Z macht den letzten Schritt rückgängig. Die Datei bleibt unberührt.",
-    "Last step: cloud laid over another. Ctrl+Z takes it back.": "Letzter Schritt: Wolke über eine andere gelegt. Strg+Z macht ihn rückgängig."
+    "Last step: cloud laid over another. Ctrl+Z takes it back.": "Letzter Schritt: Wolke über eine andere gelegt. Strg+Z macht ihn rückgängig.",
+    "Open a point cloud first": "Öffne zuerst eine Punktwolke",
+    "Fetching the 3D BAG buildings…": "3D-BAG-Gebäude werden abgerufen…",
+    "Buildings of the 3D BAG": "Gebäude der 3D BAG",
+    "Fetches the buildings from the open 3D BAG service for the area of the cloud, or the section box when that is on, and shows them with it. The cloud must be in RD New; only the area goes over the network, no points. An area is at most 2 km long.": "Ruft die Gebäude vom offenen 3D-BAG-Dienst für das Gebiet der Wolke ab, oder für die Schnittbox, wenn sie an ist, und zeigt sie mit der Wolke. Die Wolke muss in RD New liegen; nur das Gebiet geht ins Netz, keine Punkte. Ein Gebiet ist höchstens 2 km lang.",
+    "Level of detail": "Detailgrad",
+    "Fetch the buildings": "Gebäude abrufen"
   }
 }

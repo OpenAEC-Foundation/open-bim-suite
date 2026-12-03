@@ -124,7 +124,7 @@ fn deleting_with_nothing_picked_does_nothing() {
 // ---- scanner stations --------------------------------------------------------------------
 
 use crate::app::pointcloud::{Found, PhotoRef};
-use crate::app::ext::pointcloud::PointcloudExt;
+use crate::app::ext::pointcloud::{BuildingsExt, PointcloudExt};
 use crate::scene::cloud_stations::{Station, MARK, PICKED_MARK};
 
 /// A cloud shown from a file that exists, drawn with the origin 1000, 2000, 50 taken off, with two
@@ -388,4 +388,54 @@ fn the_fine_fit_asks_for_the_two_clouds_first() {
     let _ = app.update(Message::Pointcloud(Event::RegisterRefine));
     assert!(matches!(&app.status, crate::app::Status::Error(_)), "{:?}", app.status);
     assert!(!app.meshing);
+}
+
+// ---- the buildings of the 3D BAG --------------------------------------------------------------
+
+/// A cloud of which the file's coordinates start at `origin` and that spans `size` metres along x and y.
+fn cloud_at(origin: &str, size: f32) -> App {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let file = std::env::temp_dir().join(format!("o3v-bag-{}-{}.las", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::write(&file, b"x").unwrap();
+    let layer = Layer { name: "Scan".into(), points: true, positions: vec![0.0, 0.0, 0.0, size, size, 12.0], colors: Some(vec![[1, 2, 3, 255]; 2]), ..Layer::default() };
+    let mut model = Model::new(file, "LAS", vec![layer]);
+    model.project.info.push(("world origin (source coordinates)".into(), origin.into()));
+    let mut app = App::default();
+    app.set_model(Arc::new(model));
+    app.viewport_size = SIZE;
+    app.fit();
+    app
+}
+
+#[test]
+fn the_buildings_are_asked_for_the_extent_of_the_cloud_in_the_coordinates_of_its_file() {
+    let app = cloud_at("155000, 463000, 0", 300.0);
+    let (cloud, bounds) = app.buildings_area().unwrap();
+    assert_eq!(cloud.origin, [155_000.0, 463_000.0, 0.0]);
+    assert_eq!((bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y), (155_000.0, 463_000.0, 155_300.0, 463_300.0));
+}
+
+#[test]
+fn a_cloud_outside_rd_new_or_longer_than_two_kilometres_is_refused_without_a_request() {
+    for (origin, size, said) in [("0, 0, 0", 50.0, "RD New"), ("155000, 463000, 0", 2500.0, "2 km")] {
+        let mut app = cloud_at(origin, size);
+        let _ = app.update(Message::Pointcloud(Event::Buildings));
+        assert!(matches!(&app.status, crate::app::Status::Error(e) if e.contains(said)), "{:?}", app.status);
+        // no job was started
+        assert!(!app.meshing);
+    }
+    // nothing open: nothing to ask for
+    let mut app = App::default();
+    let _ = app.update(Message::Pointcloud(Event::Buildings));
+    assert!(matches!(&app.status, crate::app::Status::Error(_)));
+    assert!(!app.meshing);
+}
+
+#[test]
+fn the_level_of_detail_of_the_buildings_is_chosen_in_the_pane() {
+    use crate::app::pointcloud::BagLod;
+    let mut app = cloud_at("155000, 463000, 0", 100.0);
+    assert_eq!(app.cloud.buildings, BagLod::Lod22);
+    let _ = app.update(Message::Pointcloud(Event::BuildingsLod(BagLod::Lod12)));
+    assert_eq!(app.cloud.buildings, BagLod::Lod12);
 }

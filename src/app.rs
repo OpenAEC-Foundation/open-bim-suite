@@ -130,7 +130,7 @@ pub mod ext {
         #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
         pub use crate::app::pointcloud::PointsExt;
         #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
-        pub use crate::app::pointcloud::{IndexExt, OrthoExt, PaneExt, RegisterExt, StationsExt};
+        pub use crate::app::pointcloud::{BuildingsExt, IndexExt, OrthoExt, PaneExt, RegisterExt, StationsExt};
     }
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
     pub mod validator {

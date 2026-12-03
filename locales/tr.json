@@ -2532,6 +2532,12 @@
     "After laying over: {rms} left, largest {max}, {n} pairs": "Üst üste getirdikten sonra: kalan {rms}, en büyük {max}, {n} çift",
     "Refine with ICP": "ICP ile hassaslaştır",
     "Lay the cloud over by pairs first; refining then fits the surfaces of both clouds to each other. Ctrl+Z takes the last step back. The file is left as it is.": "Önce bulutu çiftlerle üst üste getirin; hassaslaştırma sonra iki bulutun yüzeylerini birbirine uyumlar. Ctrl+Z son adımı geri alır. Dosyaya dokunulmaz.",
-    "Last step: cloud laid over another. Ctrl+Z takes it back.": "Son adım: bulut başka bir bulutun üzerine getirildi. Ctrl+Z geri alır."
+    "Last step: cloud laid over another. Ctrl+Z takes it back.": "Son adım: bulut başka bir bulutun üzerine getirildi. Ctrl+Z geri alır.",
+    "Open a point cloud first": "Önce bir nokta bulutu açın",
+    "Fetching the 3D BAG buildings…": "3D BAG binaları alınıyor…",
+    "Buildings of the 3D BAG": "3D BAG binaları",
+    "Fetches the buildings from the open 3D BAG service for the area of the cloud, or the section box when that is on, and shows them with it. The cloud must be in RD New; only the area goes over the network, no points. An area is at most 2 km long.": "Binaları açık 3D BAG hizmetinden bulutun alanı için, açıksa kesit kutusu için alır ve bulutla birlikte gösterir. Bulut RD New içinde olmalıdır; ağa yalnızca alan gider, nokta gitmez. Bir alan en çok 2 km uzunluğundadır.",
+    "Level of detail": "Ayrıntı düzeyi",
+    "Fetch the buildings": "Binaları al"
   }
 }

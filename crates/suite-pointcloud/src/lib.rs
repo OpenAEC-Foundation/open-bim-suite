@@ -24,6 +24,7 @@
 //!
 //! The section box, when on, limits the meshes, the export of the points and the drawing.
 
+pub mod bag;
 pub mod index;
 pub mod ortho;
 pub mod pane;
@@ -131,9 +132,13 @@ pub use crate::ortho::OrthoExt;
 
 pub use crate::register::RegisterExt;
 
+pub use crate::bag::BuildingsExt;
+
 pub use crate::cloud_register::Rigid;
 
 pub use crate::app::kinds::pointcloud::base::{Fit, Register};
+
+pub use crate::app::kinds::pointcloud::base::BagLod;
 
 pub use crate::pane::PaneExt;
 
@@ -318,6 +323,7 @@ pub impl App {
             Event::Cancel => self.cloud.stop.store(true, Ordering::Relaxed),
             Event::Picking | Event::Pick(_) | Event::Delete | Event::Type(..) | Event::Shift | Event::Scale => self.points_event(event),
             Event::Index | Event::Detail => return self.index_event(event),
+            Event::BuildingsLod(_) | Event::Buildings => return self.buildings_event(event),
             Event::RegisterRole(..) | Event::RegisterPicking | Event::RegisterDelete(_) | Event::RegisterClear | Event::RegisterApply | Event::RegisterRefine => return self.register_event(event),
             Event::StationPhoto(_) | Event::StationPhotoRead(..) | Event::StationPick(_) | Event::StationMarks | Event::StationsRead(..) => return self.stations_event(event),
             Event::Done(done) => {
@@ -332,6 +338,7 @@ pub impl App {
                     Ok(Done::Wrote(text)) => self.status = Status::Loaded(text),
                     Ok(done @ (Done::Indexed(_) | Done::Detailed(_))) => self.index_done(done),
                     Ok(Done::Refined(rigid, fit)) => self.register_done(rigid, fit),
+                    Ok(Done::Buildings(file, said)) => return self.buildings_done(file, said),
                     Err(e) => self.status = Status::Error(e),
                 }
             }
