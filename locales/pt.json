@@ -2346,6 +2346,13 @@
     "Head level (m NAP)": "Cota da cabeça (m NAP)",
     "Tip level (m NAP)": "Cota da ponta (m NAP)",
     "Pile length (m)": "Comprimento da estaca (m)",
-    "Cone resistance (sounding)": "Resistência de ponta (sondagem)"
+    "Cone resistance (sounding)": "Resistência de ponta (sondagem)",
+    "Driving zone": "Zona de cravação",
+    "Foundation": "Fundação",
+    "Draws the outline of a driving zone. The piles driven in it take the zone's head and tip level and its sounding.": "Desenha o contorno de uma zona de cravação. As estacas cravadas nela assumem a cota da cabeça, a cota da ponta e a sondagem da zona.",
+    "Driving level (m)": "Cota de cravação (m)",
+    "Driving level (m NAP)": "Cota de cravação (m NAP)",
+    "Piles in zone": "Estacas na zona",
+    "Locked piles": "Estacas bloqueadas"
   }
 }

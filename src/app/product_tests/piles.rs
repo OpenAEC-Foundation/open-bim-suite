@@ -199,3 +199,130 @@ mod properties {
         assert_eq!(text(&app, F::PileHead(Zero)), "-0.930");
     }
 }
+
+mod zones {
+    use super::pile;
+    use crate::app::ext::*;
+    use crate::app::{App, Message};
+    use bim_core::pile::DrivingZone;
+    use bim_core::{ElementId, LevelBasis, PlanarDef, Refusal, Shape};
+    use glam::DVec2;
+    use openaec_ui::Language;
+    use suite_modeller::element_props::{ElementField as F, LevelDatum::{Nap, Zero}};
+
+    /// A driving zone drawn as a rectangle from one corner to the other, as a slab's outline is.
+    fn draw(app: &mut App, from: (f64, f64), to: (f64, f64)) -> ElementId {
+        let _ = app.update(Message::ZoneTool);
+        assert!(app.modeller.sketch.is_some(), "the zone is sketched");
+        app.sketch_key('r');
+        app.sketch_place_at(DVec2::new(from.0, from.1));
+        app.sketch_place_at(DVec2::new(to.0, to.1));
+        let _ = app.update(Message::MeasureFinish);
+        assert!(app.modeller.sketch.is_none(), "{:?}", app.modeller.refusal);
+        app.selected_modelled()[0]
+    }
+
+    fn text(app: &App, field: F) -> String {
+        app.element_field_text(app.defined().unwrap(), field)
+    }
+
+    fn type_in(app: &mut App, field: F, typed: &str) {
+        let _ = app.update(Message::ElementField(field, typed.into()));
+    }
+
+    fn shows(app: &App, label: &str, language: Language) -> bool {
+        let pane = app.element_properties(crate::theme::ThemeKind::Light.palette(), language).expect("the definition");
+        iced_test::simulator(pane).find(label).is_ok()
+    }
+
+    fn levels(app: &App, id: ElementId) -> (f64, f64) {
+        let l = app.modeller.model.pile_values(id).unwrap().levels;
+        (l.head, l.tip)
+    }
+
+    #[test]
+    fn a_driving_zone_is_drawn_as_an_outline_and_named_in_turn() {
+        let mut app = App::default();
+        app.new_model("Ground");
+        let a = draw(&mut app, (-1.0, -1.0), (10.0, 4.0));
+        let zone = app.modeller.model.get(a).unwrap();
+        assert!(zone.is_zone() && zone.class() == "IfcSpatialZone", "{} {} {:?} {}", zone.name, zone.class(), zone.zone, app.modeller.model.iter().count());
+        assert_eq!(zone.name, "Zone A");
+        // it asks no thickness: the usual one of a slab
+        let Shape::Planar(PlanarDef { thickness, .. }) = zone.shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert_eq!(thickness, suite_modeller::SLAB_THICKNESS);
+        assert!(app.modeller.tool.is_none(), "no tool strip with a thickness is open");
+        let b = draw(&mut app, (12.0, -1.0), (20.0, 4.0));
+        assert_eq!(app.modeller.model.get(b).unwrap().name, "Zone B");
+        // pressed again while it is being drawn, the button stops it
+        let _ = app.update(Message::ZoneTool);
+        let _ = app.update(Message::ZoneTool);
+        assert!(app.modeller.sketch.is_none());
+        // a zone is one step to take back
+        assert!(app.modeller.model.get(b).is_some());
+        let _ = app.update(Message::Undo);
+        assert!(app.modeller.model.get(b).is_none() && app.modeller.model.get(a).is_some());
+    }
+
+    #[test]
+    fn a_zone_shows_its_values_and_its_piles_and_its_values_reach_the_locked_piles() {
+        let mut app = App::default();
+        app.new_model("Ground");
+        app.document.set_reference_height(Some(1.25)).unwrap();
+        let level = app.document.levels()[0].path.clone();
+        let (p, q) = (pile(&mut app, &level, 0.0), pile(&mut app, &level, 2.0));
+        let zone = draw(&mut app, (-1.0, -1.0), (6.0, 2.0));
+        app.modeller.model.assign_to_zone(p, zone, true).unwrap();
+        app.modeller.model.assign_to_zone(q, zone, false).unwrap();
+        app.show_modelled();
+        app.settle_modelled();
+        app.select_modelled(zone);
+
+        for label in ["Name", "Driving level (m)", "Tip level (m)", "Cone resistance (sounding)", "Piles in zone", "Locked piles"] {
+            assert!(shows(&app, label, Language::English), "{label}");
+        }
+        for label in ["Naam", "Kopniveau (m)", "Paalpuntniveau (m)", "Conusweerstand (sondering)", "Palen in zone", "Vergrendelde palen"] {
+            assert!(shows(&app, label, Language::Dutch), "{label}");
+        }
+        // the counts of its piles
+        {
+            let pane = app.element_properties(crate::theme::ThemeKind::Light.palette(), Language::English).unwrap();
+            let mut ui = iced_test::simulator(pane);
+            assert!(ui.find("2").is_ok() && ui.find("1").is_ok());
+        }
+
+        // what the zone gives, typed: the locked pile follows, the other keeps its own
+        type_in(&mut app, F::ZoneHead(Zero), "-0,5");
+        type_in(&mut app, F::ZoneTip(Zero), "-16");
+        type_in(&mut app, F::ZoneCone, "CPT-01");
+        assert_eq!(app.modeller.model.get(zone).unwrap().zone, Some(DrivingZone { driving_level: Some(-0.5), tip_level: Some(-16.0), cone_resistance: Some("CPT-01".into()) }));
+        assert_eq!(levels(&app, p), (-0.5, -16.0));
+        assert_eq!(app.modeller.model.pile_values(p).unwrap().cone_resistance.as_deref(), Some("CPT-01"));
+        assert_eq!(levels(&app, q), (-0.93, -18.93));
+        // a head under the tip is refused, and nothing moves
+        type_in(&mut app, F::ZoneHead(Zero), "-20");
+        assert_eq!(app.modeller.refusal, Some(Refusal::ZeroLength));
+        assert_eq!(levels(&app, p), (-0.5, -16.0));
+        let _ = app.update(Message::ElementFieldDone);
+        assert_eq!(text(&app, F::ZoneHead(Zero)), "-0.500");
+        // against NAP, the zero 1.25 m above it
+        let _ = app.update(Message::LevelBasis(LevelBasis::Nap));
+        assert_eq!((text(&app, F::ZoneHead(Nap)), text(&app, F::ZoneTip(Nap))), ("+0.750".into(), "-14.750".into()));
+        type_in(&mut app, F::ZoneHead(Nap), "1");
+        assert!((levels(&app, p).0 + 0.25).abs() < 1e-9);
+        // one step takes the zone's change and the pile that followed it back together
+        let _ = app.update(Message::Undo);
+        assert_eq!(levels(&app, p), (-0.5, -16.0));
+        assert_eq!(app.modeller.model.get(zone).unwrap().zone.as_ref().unwrap().driving_level, Some(-0.5));
+        // a value emptied is not given any more
+        app.select_modelled(zone);
+        type_in(&mut app, F::ZoneCone, "");
+        assert_eq!(app.modeller.model.get(zone).unwrap().zone.as_ref().unwrap().cone_resistance, None);
+        // what is shown of a zone and its piles follows them as they come and go
+        app.modeller.model.leave_zone(q).unwrap();
+        app.show_modelled();
+        app.modeller.model.remove(zone);
+        app.show_modelled();
+        assert_eq!(app.modeller.model.pile_values(p).unwrap().zone, None);
+    }
+}

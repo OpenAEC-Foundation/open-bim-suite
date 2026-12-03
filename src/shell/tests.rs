@@ -1381,3 +1381,25 @@ fn what_the_app_says_about_a_file_and_its_tab_is_in_the_language_of_the_window()
     studio.app.set_scene(std::sync::Arc::new(crate::model::Model::new(PathBuf::from("box.obj"), "OBJ", Vec::new())));
     assert!(studio.status_text().starts_with("Loaded box.obj in "));
 }
+
+#[test]
+fn the_foundation_group_draws_a_driving_zone() {
+    let mut app = App::default();
+    app.new_model("Ground");
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    assert_eq!(model_group_with(&studio, "model.zone"), ["model.zone"]);
+    let group = studio.ribbon_groups_of(RibbonPage::Model).into_iter().find(|g| g.1.iter().any(|p| matches!(p, RibbonPart::Large("model.zone")))).unwrap().0;
+    assert_eq!(group, studio.l().text("Fundering", "Foundation"));
+    assert!(studio.command("model.zone").enabled);
+    // the button opens the zone's sketch, with no tool strip; pressed again it closes it
+    let press = |studio: &mut Studio| {
+        let _ = studio.update(studio.command("model.zone").message);
+    };
+    press(&mut studio);
+    assert!(studio.app.modeller.sketch.as_ref().is_some_and(|s| s.zone));
+    assert!(studio.app.modeller.tool.is_none());
+    assert!(studio.command("model.zone").kind == openaec_ui::design::command::CommandKind::Mode(true));
+    press(&mut studio);
+    assert!(studio.app.modeller.sketch.is_none());
+}

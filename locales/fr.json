@@ -2346,6 +2346,13 @@
     "Head level (m NAP)": "Niveau de tête (m NAP)",
     "Tip level (m NAP)": "Niveau de pointe (m NAP)",
     "Pile length (m)": "Longueur du pieu (m)",
-    "Cone resistance (sounding)": "Résistance de pointe (sondage)"
+    "Cone resistance (sounding)": "Résistance de pointe (sondage)",
+    "Driving zone": "Zone de battage",
+    "Foundation": "Fondation",
+    "Draws the outline of a driving zone. The piles driven in it take the zone's head and tip level and its sounding.": "Dessine le contour d'une zone de battage. Les pieux battus dedans prennent le niveau de tête, le niveau de pointe et le sondage de la zone.",
+    "Driving level (m)": "Niveau de battage (m)",
+    "Driving level (m NAP)": "Niveau de battage (m NAP)",
+    "Piles in zone": "Pieux dans la zone",
+    "Locked piles": "Pieux verrouillés"
   }
 }

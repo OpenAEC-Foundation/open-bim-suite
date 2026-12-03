@@ -15,7 +15,7 @@ pub(crate) mod ext {
     pub(crate) use super::*;
     pub(crate) mod modeller {
         pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
-        pub(crate) use crate::{ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PilePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt};
+        pub(crate) use crate::{ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, SectionsExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt};
         pub(crate) use crate::ModellerExt2;
     }
 }
@@ -43,7 +43,7 @@ pub use type_follow::TypeFollowExt;
 pub mod element_props;
 pub use element_props::ElementPropsExt;
 pub(crate) mod pile_props;
-pub use pile_props::PilePropsExt;
+pub use pile_props::{PilePropsExt, ZonePropsExt};
 pub(crate) mod join_marks;
 pub use join_marks::JoinMarksExt;
 
@@ -1390,6 +1390,13 @@ fn viewer_layers_kept(model: &bim_core::Model, levels: &[(String, String)], libr
         Some(touched) => kept.shown.retain(|id, _| !touched.contains(id) && model.get(*id).is_some()),
         None => kept.shown.clear(),
     }
+    // a zone's properties count its piles and a pile's name its zone: what depends on a zone that
+    // changed or went, or on a pile that came or went, is made again with it
+    let zones: Vec<ElementId> = model.iter().filter(|e| e.is_zone()).map(|e| e.id).collect();
+    kept.shown.retain(|id, _| !zones.contains(id));
+    let gone: Vec<ElementId> = kept.model.as_ref().map(|before| before.iter().filter(|e| e.is_zone() && model.get(e.id).is_none()).map(|e| e.id).collect()).unwrap_or_default();
+    let redo: Vec<ElementId> = zones.iter().chain(&gone).filter(|z| gone.contains(z) || touched.as_ref().is_some_and(|t| t.contains(z))).flat_map(|z| model.piles_of_zone(*z)).map(|(pile, _)| pile).collect();
+    kept.shown.retain(|id, _| !redo.contains(id));
     if !same {
         kept.levels = levels.to_vec();
         kept.library = Some(library.clone());

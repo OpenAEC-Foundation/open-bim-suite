@@ -2346,6 +2346,13 @@
     "Head level (m NAP)": "Påltoppnivå (m NAP)",
     "Tip level (m NAP)": "Pålspetsnivå (m NAP)",
     "Pile length (m)": "Pållängd (m)",
-    "Cone resistance (sounding)": "Spetstryck (sondering)"
+    "Cone resistance (sounding)": "Spetstryck (sondering)",
+    "Driving zone": "Slagningszon",
+    "Foundation": "Grundläggning",
+    "Draws the outline of a driving zone. The piles driven in it take the zone's head and tip level and its sounding.": "Ritar ytterkanten av en slagningszon. Pålarna som slås ned i den får zonens toppnivå, spetsnivå och sondering.",
+    "Driving level (m)": "Slagningsnivå (m)",
+    "Driving level (m NAP)": "Slagningsnivå (m NAP)",
+    "Piles in zone": "Pålar i zonen",
+    "Locked piles": "Låsta pålar"
   }
 }

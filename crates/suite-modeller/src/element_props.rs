@@ -384,7 +384,7 @@ pub impl App {
         if field == ElementField::Name {
             return e.name.clone();
         }
-        if let Some(text) = self.pile_field_text(e, field) {
+        if let Some(text) = self.pile_field_text(e, field).or_else(|| self.zone_field_text(e, field)) {
             return text;
         }
         // a bevel not set is the thicker element's thickness
@@ -428,6 +428,8 @@ pub impl App {
             }
         } else if crate::pile_props::is_pile_field(field) {
             self.type_pile_field(&e, field, &typed);
+        } else if crate::pile_props::is_zone_field(field) {
+            self.type_zone_field(&e, field, &typed);
         } else if field == ElementField::PileMark && e.pile_number.is_some() {
             let mark = typed.trim();
             let value = (!mark.is_empty()).then(|| mark.to_string());
@@ -940,7 +942,7 @@ pub impl App {
             rows = rows.push(text(format!("{} {number:02}", l.text("Paalnummer", "Pile number"))).size(12))
                 .push(field(l.text("Paalmerk", "Pile mark"), F::PileMark));
         }
-        if let Some(pile) = self.pile_rows(e, p, l) {
+        if let Some(pile) = self.pile_rows(e, p, l).or_else(|| self.zone_rows(e, p, l)) {
             rows = rows.push(pile);
         }
         if e.class() == "IfcColumn" && e.pile_number.is_none() {

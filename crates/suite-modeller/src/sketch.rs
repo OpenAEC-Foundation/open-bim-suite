@@ -357,6 +357,18 @@ pub fn loops(segments: &[Segment]) -> Result<Vec<Loop>, SketchError> {
 }
 
 /// The corners and the bulges of a loop apart.
+/// The name of the driving zone that is number `n` (from 0): Zone A, Zone B, ... Zone Z, Zone AA.
+fn zone_name(n: usize) -> String {
+    let mut letters = Vec::new();
+    let mut rest = n + 1;
+    while rest > 0 {
+        rest -= 1;
+        letters.push((b'A' + (rest % 26) as u8) as char);
+        rest /= 26;
+    }
+    format!("Zone {}", letters.iter().rev().collect::<String>())
+}
+
 fn apart(ring: &Loop) -> (Vec<DVec2>, Vec<f64>) {
     ring.iter().copied().unzip()
 }
@@ -463,7 +475,7 @@ pub impl App {
         self.select_tool();
         self.modeller.refusal = None;
         self.measure.tool = None;
-        self.modeller.sketch = Some(Sketch { element: Some(element), new: None, stair: false, path: Vec::new(), slopes: Vec::new(), top, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, held: None, error: None, face });
+        self.modeller.sketch = Some(Sketch { element: Some(element), new: None, stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, held: None, error: None, face });
     }
 
     /// A tool of the Modeller is chosen (from the ribbon or by its keys): as
@@ -480,7 +492,7 @@ pub impl App {
     fn open_new_sketch(&mut self, name: &'static str) {
         let (z, _, level) = self.work_plane();
         let top = z + self.modeller.placement.of(super::ModelTool::Slab).offset;
-        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
+        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
     }
 
     /// The Stair tool's Sketch: opens an empty sketch for a new stair, with the Line tool on, or
@@ -494,7 +506,7 @@ pub impl App {
         let (z, _, level) = self.work_plane();
         let top = z + self.modeller.placement.of(super::ModelTool::Stair).offset;
         self.modeller.points.clear();
-        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: true, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
+        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: true, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
     }
 
     /// The sketch of a new floor or stair leaves, and its tool with it.
@@ -759,7 +771,7 @@ pub impl App {
                 return;
             }
         };
-        let (element, new, top) = (sketch.element, sketch.new.clone(), sketch.top);
+        let (element, new, top, zone) = (sketch.element, sketch.new.clone(), sketch.top, sketch.zone);
         let grid = self.modeller.model.grid;
         // the largest loop is the outline, the others are openings in it
         let size = |ring: &Loop| {
@@ -771,6 +783,9 @@ pub impl App {
         // a new floor: what the Slab tool makes over the outline's box, given the outline drawn
         let Some(id) = element else {
             let Some((name, level)) = new else { return };
+            if zone {
+                return self.finish_zone_sketch(bowed(&corners, &bows), name, level);
+            }
             let (lo, hi) = corners.iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), c| (lo.min(*c), hi.max(*c)));
             let _ = top;
             let (z, ..) = self.work_plane();
@@ -1163,6 +1178,49 @@ pub impl App {
             self.set_model_tool(None);
         }
         self.start_model_tool(Some((super::ModelTool::Slab, name)));
+    }
+
+    /// The Driving zone button: opens the sketch of a new driving zone, or closes it when it is
+    /// open. The zone is a slab of the usual thickness, so there is no strip to ask for one.
+    fn start_zone_tool(&mut self) {
+        if self.modeller.sketch.as_ref().is_some_and(|s| s.zone) {
+            return self.leave_sketch();
+        }
+        self.set_model_tool(None);
+        let (z, _, level) = self.work_plane();
+        self.modeller.points.clear();
+        self.modeller.refusal = None;
+        self.modeller.sketch = Some(Sketch { element: None, new: Some(("Zone", level)), stair: false, zone: true, path: Vec::new(), slopes: Vec::new(), top: z, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
+    }
+
+    /// The sketch of a new driving zone is finished over `outline`: the zone is made, named for
+    /// the next letter free (Zone A, Zone B, ...) and selected.
+    fn finish_zone_sketch(&mut self, outline: Vec<DVec2>, name: &str, level: Option<String>) {
+        let (z, ..) = self.work_plane();
+        let form = PlanarForm::Slab { outline, holes: Vec::new(), top: z, bulges: Vec::new(), role: Default::default(), slope: None };
+        let slab = PlanarDef { form, thickness: super::SLAB_THICKNESS, openings: Vec::new(), build_up: None };
+        let id = match self.add_element(name, level, Shape::Planar(slab)) {
+            Ok(id) => id,
+            Err(refusal) => {
+                self.modeller.refusal = Some(refusal);
+                return;
+            }
+        };
+        if let Some(mut zone) = self.modeller.model.get(id).cloned() {
+            zone.zone = Some(Default::default());
+            zone.name = self.next_zone_name();
+            let _ = self.modeller.model.replace(zone);
+        }
+        self.leave_sketch();
+        self.show_modelled();
+        self.select_modelled(id);
+    }
+
+    /// The name of the next driving zone: "Zone " and the first letter (then pair of letters, as
+    /// a spreadsheet counts its columns) no zone has.
+    fn next_zone_name(&self) -> String {
+        let taken: Vec<&str> = self.modeller.model.iter().filter(|e| e.is_zone()).map(|e| e.name.as_str()).collect();
+        (0..).map(zone_name).find(|name| !taken.contains(&name.as_str())).unwrap_or_default()
     }
 
     /// Cancel: the sketch leaves with the floor unchanged, whatever tool is on.

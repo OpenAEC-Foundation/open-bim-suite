@@ -1,9 +1,9 @@
-//! The pile rows of the Definition section: a pile's type, its head and tip level on the basis
+//! The pile and driving-zone rows of the Definition section: a pile's type, its head and tip level on the basis
 //! the project shows levels on, and the cone resistance profile it is designed on, typed in.
 //!
 //! A level is typed against the project zero or against NAP, as the field says; against NAP it
 //! goes through the kernel's own conversion. A value is used as soon as it is a number the
-//! kernel accepts; until then the field keeps what was typed and the view's banner says why.
+//! kernel accepts; a driving zone's values the same, and the piles locked to it follow; until then the field keeps what was typed and the view's banner says why.
 
 use crate::element_props::{field_row, number, ElementField, LevelDatum};
 use crate::ext::modeller::*;
@@ -17,6 +17,11 @@ use openaec_ui::Language;
 /// Whether `field` is one of a pile's.
 pub fn is_pile_field(field: ElementField) -> bool {
     matches!(field, ElementField::PileKind | ElementField::PileCone | ElementField::PileHead(_) | ElementField::PileTip(_))
+}
+
+/// Whether `field` is one of a driving zone's.
+pub fn is_zone_field(field: ElementField) -> bool {
+    matches!(field, ElementField::ZoneHead(_) | ElementField::ZoneTip(_) | ElementField::ZoneCone)
 }
 
 #[easy_ext::ext(PilePropsExt)]
@@ -57,6 +62,60 @@ pub impl App {
             ElementField::PileTip(datum) => self.level_text(values.levels.tip, datum),
             _ => return None,
         })
+    }
+
+    /// What a driving zone's field shows; none for another field.
+    fn zone_field_text(&self, e: &Element, field: ElementField) -> Option<String> {
+        if !is_zone_field(field) {
+            return None;
+        }
+        let zone = e.zone.as_ref()?;
+        Some(match field {
+            ElementField::ZoneHead(datum) => zone.driving_level.map(|v| self.level_text(v, datum)).unwrap_or_default(),
+            ElementField::ZoneTip(datum) => zone.tip_level.map(|v| self.level_text(v, datum)).unwrap_or_default(),
+            ElementField::ZoneCone => zone.cone_resistance.clone().unwrap_or_default(),
+            _ => return None,
+        })
+    }
+
+    /// Takes what is typed in a field of driving zone `e`: a number is the level, nothing is
+    /// no level (the zone gives none), a half-typed number waits. The piles locked to the zone
+    /// follow its values.
+    fn type_zone_field(&mut self, e: &Element, field: ElementField, typed: &str) {
+        let Some(mut values) = e.zone.clone() else { return };
+        let level = |datum: LevelDatum, typed: &str| -> Option<Option<f64>> {
+            if typed.trim().is_empty() {
+                return Some(None);
+            }
+            let v = number(typed)?;
+            Some(Some(match (datum, self.zero_above_nap()) {
+                (LevelDatum::Nap, Some(zero)) => nap::peil_height(v, zero),
+                _ => v,
+            }))
+        };
+        match field {
+            ElementField::ZoneHead(datum) => match level(datum, typed) {
+                Some(v) => values.driving_level = v,
+                None => return,
+            },
+            ElementField::ZoneTip(datum) => match level(datum, typed) {
+                Some(v) => values.tip_level = v,
+                None => return,
+            },
+            ElementField::ZoneCone => values.cone_resistance = Some(typed.trim().to_string()).filter(|t| !t.is_empty()),
+            _ => return,
+        }
+        if e.zone.as_ref() == Some(&values) {
+            return;
+        }
+        match self.modeller.model.set_zone_values(e.id, values) {
+            Ok(followed) => {
+                self.joins_follow(&followed.into_iter().chain([e.id]).collect::<Vec<_>>());
+                self.show_modelled();
+                self.select_modelled(e.id);
+            }
+            Err(refusal) => self.modeller.refusal = Some(refusal),
+        }
     }
 
     /// Takes what is typed in a field of pile `e`; false when `field` is not a pile's.
@@ -126,6 +185,34 @@ pub impl App {
         }
         rows = rows.push(prop_row(p, l.text("Paallengte (m)", "Pile length (m)").to_string(), format!("{:.3}", values.levels.length())));
         rows = rows.push(field(l.text("Conusweerstand (sondering)", "Cone resistance (sounding)"), F::PileCone));
+        Some(rows.into())
+    }
+}
+
+#[easy_ext::ext(ZonePropsExt)]
+pub impl App {
+    /// The rows of a driving zone: its driving level and tip level on the basis the project
+    /// shows, its cone resistance profile, and how many piles it has and how many of them are
+    /// locked to it. None for what is not a zone.
+    fn zone_rows(&self, e: &Element, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+        use ElementField as F;
+        if !e.is_zone() {
+            return None;
+        }
+        let field = |label: &str, f: F| field_row(p, label, self.element_field_text(e, f), f);
+        let mut rows = column![].spacing(5);
+        for datum in self.level_datums() {
+            let (head, tip) = match datum {
+                LevelDatum::Zero => (l.text("Kopniveau (m)", "Driving level (m)"), l.text("Paalpuntniveau (m)", "Tip level (m)")),
+                LevelDatum::Nap => (l.text("Kopniveau (m NAP)", "Driving level (m NAP)"), l.text("Paalpuntniveau (m NAP)", "Tip level (m NAP)")),
+            };
+            rows = rows.push(field(head, F::ZoneHead(datum))).push(field(tip, F::ZoneTip(datum)));
+        }
+        rows = rows.push(field(l.text("Conusweerstand (sondering)", "Cone resistance (sounding)"), F::ZoneCone));
+        let piles = self.modeller.model.piles_of_zone(e.id);
+        rows = rows
+            .push(prop_row(p, l.text("Palen in zone", "Piles in zone").to_string(), piles.len().to_string()))
+            .push(prop_row(p, l.text("Vergrendelde palen", "Locked piles").to_string(), piles.iter().filter(|(_, locked)| *locked).count().to_string()));
         Some(rows.into())
     }
 }

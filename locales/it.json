@@ -2346,6 +2346,13 @@
     "Head level (m NAP)": "Quota testa palo (m NAP)",
     "Tip level (m NAP)": "Quota punta (m NAP)",
     "Pile length (m)": "Lunghezza del palo (m)",
-    "Cone resistance (sounding)": "Resistenza di punta (sondaggio)"
+    "Cone resistance (sounding)": "Resistenza di punta (sondaggio)",
+    "Driving zone": "Zona di infissione",
+    "Foundation": "Fondazione",
+    "Draws the outline of a driving zone. The piles driven in it take the zone's head and tip level and its sounding.": "Disegna il contorno di una zona di infissione. I pali infissi al suo interno assumono la quota della testa, la quota della punta e il sondaggio della zona.",
+    "Driving level (m)": "Quota di infissione (m)",
+    "Driving level (m NAP)": "Quota di infissione (m NAP)",
+    "Piles in zone": "Pali nella zona",
+    "Locked piles": "Pali bloccati"
   }
 }

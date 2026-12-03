@@ -2346,6 +2346,13 @@
     "Head level (m NAP)": "Pfahlkopfhöhe (m NAP)",
     "Tip level (m NAP)": "Pfahlspitzenhöhe (m NAP)",
     "Pile length (m)": "Pfahllänge (m)",
-    "Cone resistance (sounding)": "Spitzendruck (Sondierung)"
+    "Cone resistance (sounding)": "Spitzendruck (Sondierung)",
+    "Driving zone": "Rammzone",
+    "Foundation": "Gründung",
+    "Draws the outline of a driving zone. The piles driven in it take the zone's head and tip level and its sounding.": "Zeichnet den Umriss einer Rammzone. Die darin gerammten Pfähle übernehmen Kopf- und Spitzenhöhe und die Sondierung der Zone.",
+    "Driving level (m)": "Rammhöhe (m)",
+    "Driving level (m NAP)": "Rammhöhe (m NAP)",
+    "Piles in zone": "Pfähle in der Zone",
+    "Locked piles": "Gesperrte Pfähle"
   }
 }

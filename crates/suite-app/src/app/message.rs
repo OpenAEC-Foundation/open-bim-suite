@@ -502,6 +502,8 @@ pub enum Message {
     SelectNetwork,
     /// The Roof tool, named as its roofs are: the Slab tool making a roof, its sketch open.
     RoofTool(&'static str),
+    /// The Driving zone button: sketches the outline of a new driving zone, or stops the sketch.
+    ZoneTool,
     /// The angle typed for the picked line of a roof's sketch.
     SketchSlope(String),
     /// The Stair tool's Sketch: opens the sketch of a new stair, or closes it.

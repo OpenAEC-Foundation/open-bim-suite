@@ -676,6 +676,11 @@ pub enum ElementField {
     /// A pile's head level and tip level, measured from the project zero or from NAP.
     PileHead(LevelDatum),
     PileTip(LevelDatum),
+    /// A driving zone's driving level and tip level (measured from the project zero or from
+    /// NAP) and the cone resistance profile it gives its piles.
+    ZoneHead(LevelDatum),
+    ZoneTip(LevelDatum),
+    ZoneCone,
     /// A member's strength class (S235, C30/37), as text; empty: not given.
     Grade,
     /// A wall's, curtain wall's or object's height.
@@ -1716,6 +1721,9 @@ pub struct Sketch {
     pub new: Option<(&'static str, Option<String>)>,
     /// The sketch is a stair's: what is drawn becomes a stair, not a floor.
     pub stair: bool,
+    /// The sketch is a driving zone's: what is drawn becomes a zone, a slab that carries values
+    /// for the piles driven in it.
+    pub zone: bool,
     /// A stair's line: where it climbs along, from its foot.
     pub path: Vec<DVec2>,
     /// The lines of a roof's outline with an angle of their own (degrees; 0: no slope, a gable),

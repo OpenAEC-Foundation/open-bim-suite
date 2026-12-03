@@ -215,6 +215,7 @@ pub impl App {
             Message::SelectNetwork => self.select_network(),
             Message::StairSketch => self.toggle_stair_sketch(),
             Message::RoofTool(name) => self.start_roof_tool(name),
+            Message::ZoneTool => self.start_zone_tool(),
             Message::SketchSlope(typed) => self.sketch_slope_typed(typed),
             Message::TurnTyped(typed) => self.modeller.turn_typed = typed,
             Message::TurnApply => self.turn_by_typed(),

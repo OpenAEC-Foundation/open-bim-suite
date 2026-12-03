@@ -2346,6 +2346,13 @@
     "Head level (m NAP)": "Kazık başı kotu (m NAP)",
     "Tip level (m NAP)": "Kazık ucu kotu (m NAP)",
     "Pile length (m)": "Kazık uzunluğu (m)",
-    "Cone resistance (sounding)": "Uç direnci (sondaj)"
+    "Cone resistance (sounding)": "Uç direnci (sondaj)",
+    "Driving zone": "Çakma bölgesi",
+    "Foundation": "Temel",
+    "Draws the outline of a driving zone. The piles driven in it take the zone's head and tip level and its sounding.": "Bir çakma bölgesinin dış hattını çizer. İçine çakılan kazıklar bölgenin baş kotunu, uç kotunu ve sondajını alır.",
+    "Driving level (m)": "Çakma kotu (m)",
+    "Driving level (m NAP)": "Çakma kotu (m NAP)",
+    "Piles in zone": "Bölgedeki kazıklar",
+    "Locked piles": "Kilitli kazıklar"
   }
 }

@@ -2346,6 +2346,13 @@
     "Head level (m NAP)": "Cota de cabeza (m NAP)",
     "Tip level (m NAP)": "Cota de punta (m NAP)",
     "Pile length (m)": "Longitud del pilote (m)",
-    "Cone resistance (sounding)": "Resistencia por punta (sondeo)"
+    "Cone resistance (sounding)": "Resistencia por punta (sondeo)",
+    "Driving zone": "Zona de hinca",
+    "Foundation": "Cimentación",
+    "Draws the outline of a driving zone. The piles driven in it take the zone's head and tip level and its sounding.": "Dibuja el contorno de una zona de hinca. Los pilotes hincados en ella toman la cota de cabeza, la cota de punta y el sondeo de la zona.",
+    "Driving level (m)": "Cota de hinca (m)",
+    "Driving level (m NAP)": "Cota de hinca (m NAP)",
+    "Piles in zone": "Pilotes en la zona",
+    "Locked piles": "Pilotes bloqueados"
   }
 }

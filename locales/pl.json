@@ -2346,6 +2346,13 @@
     "Head level (m NAP)": "Rzędna głowicy (m NAP)",
     "Tip level (m NAP)": "Rzędna podstawy (m NAP)",
     "Pile length (m)": "Długość pala (m)",
-    "Cone resistance (sounding)": "Opór stożka (sondowanie)"
+    "Cone resistance (sounding)": "Opór stożka (sondowanie)",
+    "Driving zone": "Strefa wbijania",
+    "Foundation": "Fundament",
+    "Draws the outline of a driving zone. The piles driven in it take the zone's head and tip level and its sounding.": "Rysuje obrys strefy wbijania. Pale wbijane w jej obrębie przejmują rzędną głowicy, rzędną podstawy i sondowanie strefy.",
+    "Driving level (m)": "Rzędna wbijania (m)",
+    "Driving level (m NAP)": "Rzędna wbijania (m NAP)",
+    "Piles in zone": "Pale w strefie",
+    "Locked piles": "Zablokowane pale"
   }
 }

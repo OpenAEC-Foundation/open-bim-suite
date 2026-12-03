@@ -300,6 +300,15 @@ impl Studio {
         // a roof by its footprint: the Slab tool making a roof, in its sketch
         let roofing = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Roof;
         list.push(Command::new("model.roof", l.text("Dak", "Roof"), go(Message::RoofTool(l.text("Dak", "Roof")))).icon(small("curtain.new"), large("curtain.new")).mode(roofing).enabled(loaded));
+        // a driving zone by its outline: the piles driven in it take its values
+        let zoning = app.modeller.sketch.as_ref().is_some_and(|s| s.zone);
+        list.push(
+            Command::new("model.zone", l.text("Heizone", "Driving zone"), go(Message::ZoneTool))
+                .icon(small("draw.filled-area"), large("draw.filled-area"))
+                .mode(zoning)
+                .enabled(loaded)
+                .detail(l.text("Tekent de omtrek van een heizone. De palen die erin geheid worden, krijgen de kop- en puntniveaus en de sondering van de zone.", "Draws the outline of a driving zone. The piles driven in it take the zone's head and tip level and its sounding.")),
+        );
         // the grid of curtain walls: a line added or taken away, a bay's panel
         list.extend(crate::app::modeller::curtain::CurtainTool::ALL.map(|tool| {
             Command::new(tool.id(), tool.label(l), go(Message::CurtainTool(tool))).icon(small(tool.icon()), large(tool.icon())).mode(app.modeller.curtain == Some(tool)).enabled(loaded)
