@@ -122,9 +122,11 @@ impl Model {
             for e in self.elements.values() {
                 match &e.shape {
                     Shape::Connection(c) => {
-                        index.joints.entry(c.primary).or_default().push(e.id);
-                        if c.secondary != c.primary {
-                            index.joints.entry(c.secondary).or_default().push(e.id);
+                        let mut members: Vec<ElementId> = c.members().collect();
+                        members.sort_unstable();
+                        members.dedup();
+                        for m in members {
+                            index.joints.entry(m).or_default().push(e.id);
                         }
                     }
                     Shape::Point(PointDef { opening: Some(_), .. }) => index.openings.push(e.id),
@@ -221,14 +223,15 @@ impl Model {
         Ok(())
     }
 
-    /// Removes an element and the connections that join it; returns what was removed.
+    /// Removes an element and the connections that join it (of any number of members); returns
+    /// what was removed.
     pub fn remove(&mut self, id: ElementId) -> Vec<Element> {
         let Some(element) = self.elements.remove(&id) else { return Vec::new() };
         self.index = Kept::default();
         let joined: Vec<ElementId> = self
             .elements
             .values()
-            .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.primary == id || c.secondary == id))
+            .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.joins(id)))
             .map(|e| e.id)
             .collect();
         std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.elements.remove(&j))).collect()
@@ -644,6 +647,10 @@ impl Model {
         if c.primary == c.secondary {
             return Err(Refusal::SameMember);
         }
+        // only walls are joined three or more at a time
+        if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || !crate::joins::both_walls(self, c)) {
+            return Err(Refusal::TwoMembers);
+        }
         if crate::line_join::applies(self, c) {
             return crate::line_join::connection(self, c);
         }
@@ -703,6 +710,9 @@ impl Model {
     fn join(&self, c: &ConnectionDef) -> Result<(Vec<ElementId>, JoinResult), Refusal> {
         if c.primary == c.secondary {
             return Err(Refusal::SameMember);
+        }
+        if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || !crate::joins::both_walls(self, c)) {
+            return Err(Refusal::TwoMembers);
         }
         if c.kind == ConnectionKind::Cut {
             return Ok((Vec::new(), JoinResult::default()));

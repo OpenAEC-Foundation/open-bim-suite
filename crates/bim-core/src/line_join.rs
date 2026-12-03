@@ -63,9 +63,9 @@ fn planar(model: &Model, id: ElementId) -> Option<bool> {
 }
 
 /// Whether connection `c` is a line join this module makes: between two planar elements, at
-/// least one a slab, and no cut (a cut says what becomes of them).
+/// least one a slab, and no cut (a cut says what becomes of them). It joins two only.
 pub(crate) fn applies(model: &Model, c: &ConnectionDef) -> bool {
-    c.kind != ConnectionKind::Cut && matches!((planar(model, c.primary), planar(model, c.secondary)), (Some(a), Some(b)) if !(a && b))
+    c.kind != ConnectionKind::Cut && c.others.is_empty() && matches!((planar(model, c.primary), planar(model, c.secondary)), (Some(a), Some(b)) if !(a && b))
 }
 
 /// The middle plane of planar element `p` (a point, its unit normal) and half its thickness, its

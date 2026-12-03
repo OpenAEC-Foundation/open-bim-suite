@@ -1146,15 +1146,23 @@ impl LineJoin {
     }
 }
 
-/// A connection between two elements: two linear ones joined (butt, mitre), any two with a body
-/// where one cuts the other, two planar elements where they meet along a line (two walls, a wall
-/// and a slab, two slabs: see [`LineJoin`]), or two framed building systems where they meet at
-/// an edge (a corner or a T junction): butt, the primary running through at a corner, or apart.
+/// A connection between elements: two linear ones joined (butt, mitre), any two with a body where
+/// one cuts the other, planar elements where they meet along a line (two walls, a wall and a
+/// slab, two slabs: see [`LineJoin`]), or two framed building systems where they meet at an edge
+/// (a corner or a T junction): butt, the primary running through at a corner, or apart.
+///
+/// Its members are its primary, its secondary and its further members (`others`): a connection
+/// of three or more walls meeting at one point names them all, the primary running through where
+/// its finish is square. Every other kind takes two members. A connection read from a file
+/// written before further members or line join properties existed reads with none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConnectionDef {
     pub kind: ConnectionKind,
     pub primary: ElementId,
     pub secondary: ElementId,
+    /// Its members after the primary and the secondary, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<ElementId>,
     /// How planar elements meeting along a line are finished there; plain for others.
     #[serde(default, skip_serializing_if = "LineJoin::is_plain")]
     pub line: LineJoin,
@@ -1163,7 +1171,24 @@ pub struct ConnectionDef {
 impl ConnectionDef {
     /// A connection of `kind` between `primary` and `secondary`, with plain properties.
     pub fn new(kind: ConnectionKind, primary: ElementId, secondary: ElementId) -> Self {
-        Self { kind, primary, secondary, line: LineJoin::default() }
+        Self { kind, primary, secondary, others: Vec::new(), line: LineJoin::default() }
+    }
+
+    /// A connection of `kind` between all of `members` (the first is the primary, the second
+    /// the secondary); `None` for fewer than two.
+    pub fn of(kind: ConnectionKind, members: &[ElementId]) -> Option<Self> {
+        let [primary, secondary, others @ ..] = members else { return None };
+        Some(Self { others: others.to_vec(), ..Self::new(kind, *primary, *secondary) })
+    }
+
+    /// Its members: the primary, the secondary and the others, in order.
+    pub fn members(&self) -> impl Iterator<Item = ElementId> + '_ {
+        [self.primary, self.secondary].into_iter().chain(self.others.iter().copied())
+    }
+
+    /// Whether element `id` is one of its members.
+    pub fn joins(&self, id: ElementId) -> bool {
+        self.members().any(|m| m == id)
     }
 
     /// How the edges of planar elements it joins are finished: as its properties say, else

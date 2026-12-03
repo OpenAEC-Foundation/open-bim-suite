@@ -81,7 +81,7 @@ impl Model {
                 touched.insert(e.id);
                 // a connection changed: its members are made again
                 if let Shape::Connection(c) = &e.shape {
-                    touched.extend([c.primary, c.secondary]);
+                    touched.extend(c.members());
                 }
                 boxes.extend(reach(model, e));
             }
@@ -94,12 +94,13 @@ impl Model {
                 }
             }
         }
-        // a connection with a member changed: the connection and its other member
+        // a connection with a member changed: the connection and its other members
         let changed_ids: BTreeSet<ElementId> = changed.iter().filter_map(|(now, was)| now.or(*was).map(|e| e.id)).collect();
         for e in self.iter() {
             if let Shape::Connection(c) = &e.shape {
-                if changed_ids.contains(&c.primary) || changed_ids.contains(&c.secondary) {
-                    touched.extend([e.id, c.primary, c.secondary]);
+                if c.members().any(|m| changed_ids.contains(&m)) {
+                    touched.insert(e.id);
+                    touched.extend(c.members());
                 }
             }
         }

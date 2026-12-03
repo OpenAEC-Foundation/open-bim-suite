@@ -27,8 +27,15 @@
 //!
 //! Every joint made is told with its finish ([`WallJoint`], [`Model::wall_joints`]), so a view
 //! can show it; a corner so sharp that not even the bevel fits on the walls is left as it is and
-//! told as [`WallFinish::Unjoined`]. Three or more walls at one point and walls at heights that
-//! do not overlap are left as they are.
+//! told as [`WallFinish::Unjoined`]. Walls at heights that do not overlap are left as they are.
+//!
+//! - **Three or more walls at one point.** Where the ends of three or more walls meet, either one
+//!   runs through and the others stop at its face, or all are mitred to the centre. A connection
+//!   with all of them among its members says which (square: its primary runs through; otherwise
+//!   the mitre); else a square connection between two of them makes its primary run through;
+//!   else, by default, a line of walls runs on (of the walls with another in line, the thickest,
+//!   then the lowest id, runs through) and with no two in line all are mitred to the centre. Each
+//!   wall is told with a joint per other wall there.
 //!
 //! A joint holds only over the height the two walls share. A wall is split in height bands where
 //! another wall it meets begins or ends; in each band its ends are cut as the walls standing in
@@ -217,44 +224,50 @@ fn shares(o: &Wall, base: f64, top: f64) -> bool {
     o.top.min(top) - o.base.max(base) > LINEAR_TOLERANCE
 }
 
-/// The connection (not a cut) that `model` has between walls `a` and `b`, either way round.
+/// The connection (not a cut) that `model` has with both walls `a` and `b` among its members.
+/// Of several, the one added first (the lowest id) holds.
 fn connection_between(model: &Model, a: ElementId, b: ElementId) -> Option<&ConnectionDef> {
     model.connections_of(a).find_map(|e| match &e.shape {
-        Shape::Connection(c) if c.kind != ConnectionKind::Cut && ((c.primary, c.secondary) == (a, b) || (c.primary, c.secondary) == (b, a)) => Some(c),
+        Shape::Connection(c) if c.kind != ConnectionKind::Cut && c.joins(a) && c.joins(b) => Some(c),
         _ => None,
     })
 }
 
-/// Whether walls `a` and `b` are kept out of each other's joints: a connection keeps them apart,
-/// or one cuts the other (the cut says what becomes of them).
+/// Whether walls `a` and `b` are kept out of each other's joints: a connection with both among
+/// its members keeps them apart, or one cuts the other (the cut says what becomes of them).
 fn apart(model: &Model, a: ElementId, b: ElementId) -> bool {
     model.connections_of(a).any(|e| match &e.shape {
-        Shape::Connection(c) => matches!(c.kind, ConnectionKind::Apart | ConnectionKind::Cut) && ((c.primary, c.secondary) == (a, b) || (c.primary, c.secondary) == (b, a)),
+        Shape::Connection(c) => matches!(c.kind, ConnectionKind::Apart | ConnectionKind::Cut) && c.joins(a) && c.joins(b),
         _ => false,
     })
 }
 
-/// Whether both elements of connection `c` are walls; such a connection is checked by
+/// Whether all members of connection `c` are walls; such a connection is checked by
 /// [`connection`].
 pub(crate) fn both_walls(model: &Model, c: &ConnectionDef) -> bool {
     let wall = |id| model.get(id).is_some_and(|e| matches!(e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })));
-    wall(c.primary) && wall(c.secondary)
+    c.members().all(wall)
 }
 
-/// Whether connection `c` between two walls can be made: joined butt (the primary runs through
-/// where they cross, or at their corner), mitre (the default) or apart (not joined), and meeting:
-/// their axes come within their half thicknesses of each other.
+/// Whether connection `c` between two or more walls can be made: joined butt (the primary runs
+/// through where they cross, or at their corner or the point where they all meet), mitre (the
+/// default) or apart (not joined), each wall named once and meeting the primary: their axes come
+/// within their half thicknesses of each other.
 pub(crate) fn connection(model: &Model, c: &ConnectionDef) -> Result<(), Refusal> {
-    if c.primary == c.secondary {
+    let members: Vec<ElementId> = c.members().collect();
+    if (1..members.len()).any(|i| members[..i].contains(&members[i])) {
         return Err(Refusal::SameMember);
     }
     if !matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre | ConnectionKind::Apart) {
         return Err(Refusal::WallJoin);
     }
     let wall = |id| model.get(id).ok_or(Refusal::Missing).and_then(|e| wall_of(model, e, TileKey::default()).ok_or(Refusal::NotLinear));
-    let (a, b) = (wall(c.primary)?, wall(c.secondary)?);
-    if axis_distance(&a, &b) > a.half + b.half + JOIN_TOLERANCE {
-        return Err(Refusal::NotTouching);
+    let primary = wall(c.primary)?;
+    for &id in &members[1..] {
+        let o = wall(id)?;
+        if axis_distance(&primary, &o) > primary.half + o.half + JOIN_TOLERANCE {
+            return Err(Refusal::NotTouching);
+        }
     }
     Ok(())
 }
@@ -291,13 +304,20 @@ fn crosses(me: &Wall, o: &Wall) -> bool {
 /// between them says which: its primary runs through. Without one, the thicker runs through, and
 /// of two equally thick the one with the lower id (the one drawn first).
 fn runs_through(model: &Model, me: &Wall, o: &Wall) -> bool {
-    if let Some(c) = connection_between(model, me.id, o.id).filter(|c| c.finish() == EdgeFinish::Square) {
-        return c.primary == me.id;
+    if let Some(through) = square_primary(model, me.id, o.id) {
+        return through == me.id;
     }
     if (me.half - o.half).abs() > LINEAR_TOLERANCE {
         return me.half > o.half;
     }
     me.id < o.id
+}
+
+/// Which of walls `a` and `b` runs through by a square-finished connection with both among its
+/// members: its primary, when that is one of the two (`None` when it is a third wall, or there is
+/// no such connection).
+fn square_primary(model: &Model, a: ElementId, b: ElementId) -> Option<ElementId> {
+    connection_between(model, a, b).filter(|c| c.finish() == EdgeFinish::Square && (c.primary == a || c.primary == b)).map(|c| c.primary)
 }
 
 /// The slot wall `o`, running through, takes out of `me` where they cross: its footprint between
@@ -360,10 +380,12 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
         for (k, c) in corners.iter().enumerate() {
             let Some(c) = c else { continue };
             let at = if k == 0 { WallJointAt::Start } else { WallJointAt::End };
-            let joint = WallJoint { other: c.other, at, finish: c.finish, base: *base, top: *top };
-            match joints.iter_mut().rev().find(|j| (j.other, j.at, j.finish) == (joint.other, joint.at, joint.finish) && (j.top - joint.base).abs() <= LINEAR_TOLERANCE) {
-                Some(below) => below.top = joint.top,
-                None => joints.push(joint),
+            for &other in &c.others {
+                let joint = WallJoint { other, at, finish: c.finish, base: *base, top: *top };
+                match joints.iter_mut().rev().find(|j| (j.other, j.at, j.finish) == (joint.other, joint.at, joint.finish) && (j.top - joint.base).abs() <= LINEAR_TOLERANCE) {
+                    Some(below) => below.top = joint.top,
+                    None => joints.push(joint),
+                }
             }
         }
     }
@@ -409,21 +431,23 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
 }
 
 /// How a wall's end is cut where another wall meets it: the corners of its footprint there, from
-/// its left face to its right (`None` when it is left as it is), the other wall, and the finish.
+/// its left face to its right (`None` when it is left as it is), the other walls met there, and
+/// the finish.
 #[derive(Debug, Clone)]
 struct EndCut {
     chain: Option<Vec<DVec2>>,
-    other: ElementId,
+    others: Vec<ElementId>,
     finish: WallFinish,
 }
 
-/// How `me`'s end (its end when `at_end`, else its start) is cut where one of `others` meets it.
+/// How `me`'s end (its end when `at_end`, else its start) is cut where `others` meet it: one
+/// wall at a corner or a T, two or more at one point ([`node`]).
 /// A connection between `me` and the other says how: square (a butt) makes its primary run
 /// through and the other stop at its face; a bevel cuts off even a corner that is not sharp.
 fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<EndCut> {
     let link = |o: ElementId| connection_between(model, me.id, o);
     // whether a square finish makes `me` run through (`Some(true)`) or stop at the other's face
-    let butt = |o: ElementId| link(o).filter(|c| c.finish() == EdgeFinish::Square).map(|c| c.primary == me.id);
+    let butt = |o: ElementId| square_primary(model, me.id, o).map(|p| p == me.id);
     let j = if at_end { me.end } else { me.start };
     let (my_left, my_right) = (me.face(1.0), me.face(-1.0));
     // outwards: from the wall's body past this end
@@ -447,7 +471,7 @@ fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<En
             }
         })
         .collect();
-    let (chain, other, finish) = match ends[..] {
+    let (chain, others, finish) = match ends[..] {
         // a corner: one end meets another's start (the faces on the same side meet), or two ends
         // or two starts meet (opposite sides meet)
         [(o, o_at_end)] => {
@@ -457,7 +481,7 @@ fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<En
             let (left, right) = (crossing(my_left, to_left)?, crossing(my_right, to_right)?);
             match butt(o.id) {
                 // it stops at the other's face, which runs through
-                Some(false) => (stop_at(o), o, WallFinish::Stops),
+                Some(false) => (stop_at(o), vec![o.id], WallFinish::Stops),
                 // it runs through: square, as far as the other's outer face reaches along its
                 // face on the other's side
                 Some(true) => {
@@ -466,7 +490,7 @@ fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<En
                     let reach = [o.face(1.0), o.face(-1.0)].into_iter().filter_map(|f| crossing(mine, f)).map(|p| (p - j).dot(out)).fold(f64::NEG_INFINITY, f64::max);
                     let at = j + out * reach;
                     let l = me.left() * me.half;
-                    (reach.is_finite().then(|| vec![at + l, at - l]), o, WallFinish::RunsThrough)
+                    (reach.is_finite().then(|| vec![at + l, at - l]), vec![o.id], WallFinish::RunsThrough)
                 }
                 None => {
                     let reach = REACH * 2.0 * (me.half + o.half);
@@ -475,9 +499,9 @@ fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<En
                     let asked = link(o.id).is_some_and(|c| c.finish() == EdgeFinish::Bevel);
                     let distance = bevel_distance(me, o);
                     if sharp || (asked && bevel_cuts(j, out, left, right, distance)) {
-                        (bevel(me, j, out, left, right, distance), o, WallFinish::Bevel)
+                        (bevel(me, j, out, left, right, distance), vec![o.id], WallFinish::Bevel)
                     } else {
-                        (Some(vec![left, right]), o, WallFinish::Mitre)
+                        (Some(vec![left, right]), vec![o.id], WallFinish::Mitre)
                     }
                 }
             }
@@ -491,16 +515,167 @@ fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<En
                     t > JOIN_TOLERANCE && t < o.length() - JOIN_TOLERANCE && (j - o.start).dot(o.left()).abs() <= o.half + JOIN_TOLERANCE
                 })
                 .min_by(|a, b| (j - a.start).dot(a.left()).abs().total_cmp(&(j - b.start).dot(b.left()).abs()))?;
-            (stop_at(o), o, WallFinish::Stops)
+            (stop_at(o), vec![o.id], WallFinish::Stops)
         }
         // three or more walls at one point
-        _ => return None,
+        _ => node(model, me, at_end, &ends),
     };
     // a cut that would reach past the wall's other end cannot be made: the end is left as it is
     let fits = |points: &Vec<DVec2>| points.iter().all(|&p| (p - body).dot(out) > MARGIN);
     match chain.filter(fits) {
-        Some(chain) => Some(EndCut { chain: Some(chain), other: other.id, finish }),
-        None => Some(EndCut { chain: None, other: other.id, finish: WallFinish::Unjoined }),
+        Some(chain) => Some(EndCut { chain: Some(chain), others, finish }),
+        None => Some(EndCut { chain: None, others, finish: WallFinish::Unjoined }),
+    }
+}
+
+/// The direction from a wall's end at a joint into its body: `w`'s end when `at_end`, else its
+/// start.
+fn inwards(w: &Wall, at_end: bool) -> DVec2 {
+    if at_end {
+        -w.dir()
+    } else {
+        w.dir()
+    }
+}
+
+/// How three or more walls whose ends meet at one point are joined.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Node {
+    /// This wall runs through: with a wall in line with it on the far side both end square at the
+    /// point; without one it runs on square as far as the others' faces reach. The others stop at
+    /// its face (of the two in line, the thicker one's).
+    Through(ElementId),
+    /// All are cut to the centre: each meets its neighbours on either side in a mitre.
+    Mitre,
+}
+
+/// The wall of `walls` in line with `w` on the far side of their point, if any: of several, the
+/// thickest, then the one with the lowest id.
+fn in_line(walls: &[(Wall, bool)], w: &(Wall, bool)) -> Option<(Wall, bool)> {
+    let u = inwards(&w.0, w.1);
+    walls
+        .iter()
+        .filter(|o| o.0.id != w.0.id)
+        .filter(|o| {
+            let v = inwards(&o.0, o.1);
+            u.dot(v) < 0.0 && u.perp_dot(v).abs() < 1e-6
+        })
+        .max_by(|a, b| a.0.half.total_cmp(&b.0.half).then(b.0.id.cmp(&a.0.id)))
+        .copied()
+}
+
+/// How the walls meeting at one point (each with whether its end, else its start, lies there) are
+/// joined, the same for every one of them:
+///
+/// 1. a connection (the first added) with all of them among its members says it: a square finish
+///    (a butt) makes its primary run through, any other finish mitres them to the centre;
+/// 2. else a square-finished connection (the first added) between two of them makes its primary
+///    run through;
+/// 3. else, the default: of the walls with another in line with them, the thickest (then the one
+///    with the lowest id) runs through, so a line of walls runs on past a wall ending against it;
+///    with no two walls in line they all mitre to the centre.
+fn node_join(model: &Model, walls: &[(Wall, bool)]) -> Node {
+    let ids: Vec<ElementId> = walls.iter().map(|w| w.0.id).collect();
+    let mut links: Vec<(ElementId, &ConnectionDef)> = ids
+        .iter()
+        .flat_map(|&id| model.connections_of(id))
+        .filter_map(|e| match &e.shape {
+            Shape::Connection(c) if !matches!(c.kind, ConnectionKind::Cut | ConnectionKind::Apart) => Some((e.id, c)),
+            _ => None,
+        })
+        .collect();
+    links.sort_by_key(|l| l.0);
+    links.dedup_by_key(|l| l.0);
+    let square = |c: &ConnectionDef| c.finish() == EdgeFinish::Square && ids.contains(&c.primary);
+    if let Some((_, c)) = links.iter().find(|(_, c)| ids.iter().all(|&id| c.joins(id))) {
+        return if square(c) { Node::Through(c.primary) } else { Node::Mitre };
+    }
+    if let Some((_, c)) = links.iter().find(|(_, c)| square(c) && c.members().filter(|m| ids.contains(m)).count() >= 2) {
+        return Node::Through(c.primary);
+    }
+    walls
+        .iter()
+        .filter(|w| in_line(walls, w).is_some())
+        .max_by(|a, b| a.0.half.total_cmp(&b.0.half).then(b.0.id.cmp(&a.0.id)))
+        .map_or(Node::Mitre, |w| Node::Through(w.0.id))
+}
+
+/// How `me`'s end at a point where two or more other walls end too (`ends`, each with whether its
+/// end, else its start, lies there) is cut, as [`node_join`] says for all of them: the corners of
+/// its footprint from its left face to its right, the walls met, and the finish.
+///
+/// - **Running through** ([`Node::Through`]): the wall running through, and the one in line with
+///   it, end square at the point; without one in line it runs on square to the farthest point
+///   where its faces cross the others' faces. Each other wall stops at the face, on its own side,
+///   of the thicker of the two in line (of the one running through when it is alone).
+/// - **Mitred to the centre** ([`Node::Mitre`]): its end is cut to a point at the joint; on either
+///   side its face meets the face of its neighbour there (the next wall round the point) in a
+///   mitre. Where the next wall lies half a turn or more round, it is square on that side.
+fn node(model: &Model, me: &Wall, at_end: bool, ends: &[(&Wall, bool)]) -> (Option<Vec<DVec2>>, Vec<ElementId>, WallFinish) {
+    let mut walls: Vec<(Wall, bool)> = vec![(*me, at_end)];
+    walls.extend(ends.iter().map(|&(o, e)| (*o, e)));
+    let others: Vec<ElementId> = ends.iter().map(|(o, _)| o.id).collect();
+    let j = if at_end { me.end } else { me.start };
+    let u = inwards(me, at_end);
+    let l = me.left() * me.half;
+    match node_join(model, &walls) {
+        Node::Through(p) => {
+            let Some(&through) = walls.iter().find(|w| w.0.id == p) else { return (None, others, WallFinish::Unjoined) };
+            let line = in_line(&walls, &through);
+            if p == me.id || line.is_some_and(|q| q.0.id == me.id) {
+                // in line with another: square at the point; alone: on to the others' far faces
+                let reach = if line.is_some() {
+                    0.0
+                } else {
+                    walls
+                        .iter()
+                        .filter(|w| w.0.id != me.id)
+                        .flat_map(|w| {
+                            let limit = REACH * 2.0 * (me.half + w.0.half);
+                            [w.0.face(1.0), w.0.face(-1.0)]
+                                .into_iter()
+                                .flat_map(move |f| [me.face(1.0), me.face(-1.0)].into_iter().filter_map(move |mine| crossing(mine, f)))
+                                .map(move |x| (x - j).dot(-u))
+                                .filter(move |r| r.abs() <= limit)
+                        })
+                        .fold(0.0, f64::max)
+                };
+                let at = j - u * reach;
+                (Some(vec![at + l, at - l]), others, WallFinish::RunsThrough)
+            } else {
+                let t = line.filter(|q| q.0.half > through.0.half).unwrap_or(through).0;
+                let body = if at_end { me.start } else { me.end };
+                let face = t.face(if (body - t.start).dot(t.left()) >= 0.0 { 1.0 } else { -1.0 });
+                let chain = crossing(me.face(1.0), face).zip(crossing(me.face(-1.0), face)).map(|(a, b)| vec![a, b]);
+                (chain, others, WallFinish::Stops)
+            }
+        }
+        Node::Mitre => {
+            let turn = |w: &(Wall, bool)| {
+                let v = inwards(&w.0, w.1);
+                (v.y.atan2(v.x) - u.y.atan2(u.x)).rem_euclid(std::f64::consts::TAU)
+            };
+            let round: Vec<(f64, Wall, bool)> = walls[1..].iter().map(|w| (turn(w), w.0, w.1)).filter(|w| w.0 > 1e-9).collect();
+            let ccw = round.iter().min_by(|a, b| a.0.total_cmp(&b.0));
+            let cw = round.iter().max_by(|a, b| a.0.total_cmp(&b.0));
+            let (Some(ccw), Some(cw)) = (ccw, cw) else { return (None, others, WallFinish::Unjoined) };
+            // the corner with neighbour `n`, `gap` round from it, on the side `side` of `u` (1 the
+            // side `u.perp()` points to, towards the next wall anticlockwise)
+            let corner = |gap: f64, n: &Wall, n_at_end: bool, side: f64| -> Option<DVec2> {
+                let foot = j + u.perp() * (me.half * side);
+                if gap >= std::f64::consts::PI - 1e-9 {
+                    return Some(foot);
+                }
+                let v = inwards(n, n_at_end);
+                let at = crossing((foot, u), (j - v.perp() * (n.half * side), v)).unwrap_or(foot);
+                (at.distance(j) <= REACH * 2.0 * (me.half + n.half)).then_some(at)
+            };
+            let left_of_u = corner(ccw.0, &ccw.1, ccw.2, 1.0);
+            let right_of_u = corner(std::f64::consts::TAU - cw.0, &cw.1, cw.2, -1.0);
+            // `u.perp()` is the wall's left at its start and its right at its end
+            let chain = left_of_u.zip(right_of_u).map(|(a, b)| if at_end { vec![b, j, a] } else { vec![a, j, b] });
+            (chain, others, WallFinish::Mitre)
+        }
     }
 }
 
@@ -928,12 +1103,109 @@ mod tests {
         assert_eq!(m.wall_joints(a)[0].finish, WallFinish::Mitre);
     }
 
+    /// Three walls 0.2 thick and 3 m high ending at j = (5, 0): `a` from (0, 0), `b` up to
+    /// (5, 4) and `c` on to (9, 0).
+    fn three_at_one_point(m: &mut Model) -> (ElementId, ElementId, ElementId) {
+        let a = add(m, wall((0.0, 0.0), (5.0, 0.0), 0.2));
+        let b = add(m, wall((5.0, 0.0), (5.0, 4.0), 0.2));
+        let c = add(m, wall((5.0, 0.0), (9.0, 0.0), 0.2));
+        (a, b, c)
+    }
+
+    /// The finish wall `id` is told with towards each other wall, by the other's id.
+    fn finishes(m: &Model, id: ElementId) -> Vec<(ElementId, crate::WallFinish)> {
+        let mut told: Vec<_> = m.wall_joints(id).iter().map(|j| (j.other, j.finish)).collect();
+        told.sort_by_key(|t| t.0);
+        told
+    }
+
     #[test]
-    fn three_walls_at_one_point_stay_as_they_are() {
+    fn three_walls_at_one_point_join_one_running_through_by_default() {
+        use crate::WallFinish::{RunsThrough, Stops};
+        // a and c run on in one line, as thick as each other: a (the lower id) and c run through
+        // and end square at j, a 5 × 0.6 = 3.0 and c 4 × 0.6 = 2.4; b stops at their face y = 0.1,
+        // 3.9 × 0.6 = 2.34. Together 7.74, the area of the T times 3 m: no volume in common
+        let mut m = Model::new(TileGrid::default());
+        let (a, b, c) = three_at_one_point(&mut m);
+        let v = [a, b, c].map(|id| volume(&m, id));
+        assert!(close(v[0], 3.0) && close(v[1], 2.34) && close(v[2], 2.4), "{v:?}");
+        assert!(common(&m, a, b) < 1e-9 && common(&m, b, c) < 1e-9 && common(&m, a, c) < 1e-9);
+        assert_eq!(finishes(&m, a), [(b, RunsThrough), (c, RunsThrough)]);
+        assert_eq!(finishes(&m, b), [(a, Stops), (c, Stops)]);
+        assert_eq!(finishes(&m, c), [(a, RunsThrough), (b, RunsThrough)]);
+        // a thicker wall across the line does not break it: with b 0.3 thick, a and c still run
+        // through and b stops at y = 0.1 (3.9 × 0.3 × 3 = 3.51)
         let mut m = Model::new(TileGrid::default());
         let a = add(&mut m, wall((0.0, 0.0), (5.0, 0.0), 0.2));
-        add(&mut m, wall((5.0, 0.0), (5.0, 4.0), 0.2));
-        add(&mut m, wall((5.0, 0.0), (9.0, 0.0), 0.2));
-        assert!(close(volume(&m, a), 5.0 * 0.2 * 3.0));
+        let b = add(&mut m, wall((5.0, 0.0), (5.0, 4.0), 0.3));
+        let c = add(&mut m, wall((5.0, 0.0), (9.0, 0.0), 0.2));
+        let v = [a, b, c].map(|id| volume(&m, id));
+        assert!(close(v[0], 3.0) && close(v[1], 3.51) && close(v[2], 2.4), "{v:?}");
+    }
+
+    #[test]
+    fn three_walls_at_one_point_with_no_two_in_line_mitre_to_the_centre() {
+        use crate::WallFinish::Mitre;
+        // three walls 0.2 thick, 4 m long and 3 m high at 120° from j = (0, 0): each end is cut to
+        // a point at j, its corners where its faces cross its neighbours', h / tan 60° = 0.1/√3
+        // back along it. Each loses two triangles h·(h/√3)/2: (0.8 − 0.01/√3) × 3 = 2.4 − 0.03/√3
+        let mut m = Model::new(TileGrid::default());
+        let (s, c) = (3f64.sqrt() / 2.0, 0.5);
+        let ids = [(4.0, 0.0), (-4.0 * c, 4.0 * s), (-4.0 * c, -4.0 * s)].map(|p| add(&mut m, wall((0.0, 0.0), p, 0.2)));
+        for &id in &ids {
+            assert!(close(volume(&m, id), 2.4 - 0.03 / 3f64.sqrt()), "{}", volume(&m, id));
+            assert!(finishes(&m, id).iter().all(|f| f.1 == Mitre) && finishes(&m, id).len() == 2);
+        }
+        assert!(common(&m, ids[0], ids[1]) < 1e-9 && common(&m, ids[1], ids[2]) < 1e-9 && common(&m, ids[0], ids[2]) < 1e-9);
+    }
+
+    #[test]
+    fn a_connection_of_three_walls_sets_which_runs_through_or_mitres_them_all() {
+        use crate::{ConnectionDef, ConnectionKind, WallFinish::*};
+        let grid = TileGrid::default();
+        // a butt of b, a and c: b, its primary, runs square to the others' far face y = −0.1
+        // (4.1 × 0.6 = 2.46); a and c stop at its faces x = 4.9 and 5.1 (2.94 and 2.34)
+        let mut m = Model::new(grid);
+        let (a, b, c) = three_at_one_point(&mut m);
+        m.add(Element::in_project(&grid, "j", None, Shape::Connection(ConnectionDef::of(ConnectionKind::Butt, &[b, a, c]).unwrap()))).unwrap();
+        let v = [a, b, c].map(|id| volume(&m, id));
+        assert!(close(v[0], 2.94) && close(v[1], 2.46) && close(v[2], 2.34), "{v:?}");
+        assert_eq!(finishes(&m, b), [(a, RunsThrough), (c, RunsThrough)]);
+        assert_eq!(finishes(&m, a), [(b, Stops), (c, Stops)]);
+        // a mitre of the three: all to the centre. a and c meet square at j and each loses a
+        // triangle 0.1 × 0.1 / 2 to b (× 3 m: 0.015); b loses two (0.03)
+        let mut m = Model::new(grid);
+        let (a, b, c) = three_at_one_point(&mut m);
+        m.add(Element::in_project(&grid, "j", None, Shape::Connection(ConnectionDef::of(ConnectionKind::Mitre, &[a, b, c]).unwrap()))).unwrap();
+        let v = [a, b, c].map(|id| volume(&m, id));
+        assert!(close(v[0], 2.985) && close(v[1], 2.37) && close(v[2], 2.385), "{v:?}");
+        assert_eq!(finishes(&m, b), [(a, Mitre), (c, Mitre)]);
+        assert!(common(&m, a, b) < 1e-9 && common(&m, b, c) < 1e-9 && common(&m, a, c) < 1e-9);
+        // a member that does not meet the others is refused; so is one named twice
+        let d = add(&mut m, wall((20.0, 0.0), (25.0, 0.0), 0.2));
+        let far = ConnectionDef::of(ConnectionKind::Butt, &[a, b, d]).unwrap();
+        assert_eq!(m.add(Element::in_project(&grid, "j", None, Shape::Connection(far))).err(), Some(crate::Refusal::NotTouching));
+        let twice = ConnectionDef::of(ConnectionKind::Butt, &[a, b, a]).unwrap();
+        assert_eq!(m.add(Element::in_project(&grid, "j", None, Shape::Connection(twice))).err(), Some(crate::Refusal::SameMember));
+        // only walls are joined three at a time: with a floor among them it takes two members
+        let outline = vec![DVec2::new(0.0, -1.0), DVec2::new(9.0, -1.0), DVec2::new(9.0, 4.0), DVec2::new(0.0, 4.0)];
+        let floor = add(&mut m, Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: 0.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.2, openings: Vec::new(), build_up: None }));
+        let mixed = ConnectionDef::of(ConnectionKind::Butt, &[floor, a, b]).unwrap();
+        assert_eq!(m.add(Element::in_project(&grid, "j", None, Shape::Connection(mixed))).err(), Some(crate::Refusal::TwoMembers));
+    }
+
+    #[test]
+    fn a_connection_written_before_it_had_more_members_reads_and_writes_the_same() {
+        use crate::{ConnectionDef, ConnectionKind, LineJoin};
+        let old = r#"{"kind":"butt","primary":1,"secondary":2}"#;
+        let c: ConnectionDef = serde_json::from_str(old).unwrap();
+        assert_eq!((c.kind, c.others.len(), c.line), (ConnectionKind::Butt, 0, LineJoin::default()));
+        assert_eq!(c.members().count(), 2);
+        assert_eq!(serde_json::to_string(&c).unwrap(), old);
+        // with a third member it writes it, and reads it back
+        let three = ConnectionDef::of(ConnectionKind::Mitre, &[c.primary, c.secondary, ElementId(3)]).unwrap();
+        let text = serde_json::to_string(&three).unwrap();
+        assert_eq!(text, r#"{"kind":"mitre","primary":1,"secondary":2,"others":[3]}"#);
+        assert_eq!(serde_json::from_str::<ConnectionDef>(&text).unwrap(), three);
     }
 }
