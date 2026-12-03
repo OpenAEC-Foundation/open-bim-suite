@@ -24,6 +24,7 @@ pub mod join;
 mod joins;
 pub mod mesh;
 pub mod model;
+pub mod options;
 pub mod predicates;
 pub mod profile;
 pub mod reinforcement;
