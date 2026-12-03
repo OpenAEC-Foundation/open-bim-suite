@@ -128,6 +128,54 @@ pub impl App {
         made
     }
 
+    /// Moves label `index` of floor plan `view` by `by` (model metres). False when there is no such label.
+    fn move_label(&mut self, view: &str, index: usize, by: [f64; 2]) -> bool {
+        self.change_label(view, index, |l| {
+            l.offset = [l.offset[0] + by[0], l.offset[1] + by[1]];
+        })
+    }
+
+    /// Turns label `index` to `angle` (radians, counter-clockwise).
+    fn turn_label(&mut self, view: &str, index: usize, angle: f64) -> bool {
+        angle.is_finite() && self.change_label(view, index, |l| l.angle = Some(angle))
+    }
+
+    /// Gives label `index` a leader (`Some(true)`), takes it off (`Some(false)`) or lets its type say
+    /// (`None`).
+    fn set_label_leader(&mut self, view: &str, index: usize, leader: Option<bool>) -> bool {
+        self.change_label(view, index, |l| l.leader = leader)
+    }
+
+    /// Changes a label of floor plan `view` and says every plan again.
+    fn change_label(&mut self, view: &str, index: usize, change: impl FnOnce(&mut Label)) -> bool {
+        let Some(label) = self.document.view_labels_mut(view).and_then(|labels| labels.get_mut(index)) else { return false };
+        change(label);
+        self.tag_plans();
+        true
+    }
+
+    /// A value typed in label `index` for its `field`: it changes the element where the element
+    /// has that value to give (its height, its name, its grade, a pile's mark). False where the
+    /// field is only worked out from the element, or what was typed cannot be it.
+    fn edit_label_value(&mut self, view: &str, index: usize, field: LabelField, typed: String) -> bool {
+        use crate::ext::modeller::*;
+        use crate::app::kinds::modeller::element_props::ElementField;
+        let Some(id) = self.document.view_labels(view).get(index).map(|l| ElementId(l.element)) else { return false };
+        let element = match field {
+            LabelField::Name => ElementField::Name,
+            LabelField::Height => ElementField::Height,
+            LabelField::Grade => ElementField::Grade,
+            LabelField::Mark => ElementField::PileMark,
+            _ => return false,
+        };
+        let (grid, levels) = (self.modeller.model.grid, Vec::new());
+        let said = |app: &App| app.modeller.model.get(id).and_then(|e| field_value(e, field, &levels, &grid));
+        let before = said(self);
+        self.select_modelled(id);
+        self.type_element_field(element, typed);
+        before != said(self)
+    }
+
     /// A click of the label tool at `q` of floor plan `view`: the element nearest there on the
     /// plan's level (within two millimetres of paper, or 50 mm) is labelled with the type the tool
     /// makes, or with `all` every element of its class on the level. How many were labelled.

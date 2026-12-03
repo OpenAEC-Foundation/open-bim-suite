@@ -9069,4 +9069,29 @@ pub mod labels {
         assert_eq!(app.label_tool, None);
     }
 
+    #[test]
+    fn a_label_is_moved_turned_and_given_a_leader_and_a_value_typed_in_it_changes_the_element() {
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        app.document.set_label_type(height_type());
+        assert!(app.label_element(&plan, ElementId(2), "Height"));
+        let first = said(&app, &plan)[0].1;
+        // moved half a metre along x and a quarter up: the text went with it, the frame too
+        assert!(app.move_label(&plan, 0, [0.5, 0.25]));
+        let moved = said(&app, &plan)[0].1;
+        assert!((moved[0] - first[0] - 0.5).abs() < 1e-9 && (moved[1] - first[1] - 0.25).abs() < 1e-9, "{first:?} {moved:?}");
+        // turned a quarter: the text says so
+        assert!(app.turn_label(&plan, 0, std::f64::consts::FRAC_PI_2));
+        assert!((app.document.view_tags(&plan)[0].angle - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+        // the leader of its type taken off: the frame's four lines stay
+        assert!(app.set_label_leader(&plan, 0, Some(false)));
+        assert_eq!(app.document.plan(&plan).unwrap().symbols.len(), 4);
+        assert!(!app.move_label(&plan, 3, [1.0, 0.0]), "no such label");
+        // the height typed in the label is the wall's height; what is only worked out (the level) is not changeable
+        assert!(app.edit_label_value(&plan, 0, LabelField::Height, "3.7".into()));
+        assert!((suite_modeller::shape_handles::stands(&app.modeller.model.get(ElementId(2)).unwrap().shape_in_project(&app.modeller.model.grid)).unwrap().1 - 3.7).abs() < 1e-9);
+        assert!(said(&app, &plan)[0].0.ends_with("h=3.70 m]"), "{:?}", said(&app, &plan));
+        assert!(!app.edit_label_value(&plan, 0, LabelField::Level, "Roof".into()));
+        assert!(!app.edit_label_value(&plan, 0, LabelField::Height, "tall".into()), "not a number");
+    }
+
 }
