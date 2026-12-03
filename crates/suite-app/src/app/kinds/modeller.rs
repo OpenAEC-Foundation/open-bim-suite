@@ -868,15 +868,15 @@ pub enum Snap {
     /// Straight on from the last point clicked, along the axes.
     Ortho,
     Polar,
+    /// Where two lines cross.
+    Intersection,
+    /// The foot of the perpendicular from the last point to a line.
+    Perpendicular,
     /// Whole centimetres.
     Round,
     /// Square only: whatever is drawn runs along x or along y from the last point, whichever is
     /// nearer, wherever the click is. Off: any angle.
     Square,
-    /// Where two lines cross.
-    Intersection,
-    /// The foot of the perpendicular from the last point to a line.
-    Perpendicular,
 }
 
 impl Snap {
@@ -890,13 +890,13 @@ impl Snap {
             Snap::Grid => l.text("Stramien", "Grid"),
             Snap::Line => l.text("Op lijn", "On line"),
             Snap::Ortho => l.text("Ortho", "Ortho"),
+            Snap::Intersection => l.text("Snijpunt", "Intersection"),
+            Snap::Perpendicular => l.text("Haaks", "Perpendicular"),
             Snap::Polar => l.text("Polair", "Polar"),
             Snap::Round => l.text("Hele cm", "Whole cm"),
             Snap::Square => l.text("Alleen haaks", "Square only"),
         }
     }
-            Snap::Intersection => l.text("Snijpunt", "Intersection"),
-            Snap::Perpendicular => l.text("Haaks", "Perpendicular"),
 
     /// What it does, for its tooltip.
     pub fn tip(self, l: Language) -> &'static str {
@@ -906,13 +906,13 @@ impl Snap {
             Snap::Grid => l.text("Snap op stramienlijnen: hun einden en kruisingen", "Snap to grid lines: their ends and crossings"),
             Snap::Line => l.text("Snap op het dichtstbijzijnde punt van een lijn", "Snap to the nearest point on a line"),
             Snap::Ortho => l.text("Trek recht door vanaf het vorige punt", "Go straight on from the last point"),
+            Snap::Intersection => l.text("Snap op het kruispunt van twee lijnen", "Snap to where two lines cross"),
+            Snap::Perpendicular => l.text("Snap op het haakse punt van het vorige punt op een lijn", "Snap to the foot of the perpendicular from the last point to a line"),
             Snap::Polar => l.text("Volg een richting om de 45 graden", "Track directions at 45 degree intervals"),
             Snap::Round => l.text("Rond af op hele centimeters", "Round to whole centimetres"),
             Snap::Square => l.text("Teken alleen horizontaal en verticaal vanaf het vorige punt; uit: elke hoek", "Draw only level and upright from the last point; off: any angle"),
         }
     }
-            Snap::Intersection => l.text("Snap op het kruispunt van twee lijnen", "Snap to where two lines cross"),
-            Snap::Perpendicular => l.text("Snap op het haakse punt van het vorige punt op een lijn", "Snap to the foot of the perpendicular from the last point to a line"),
 }
 
 /// Which snaps are on. All of them, until switched off.
@@ -922,13 +922,13 @@ pub struct Snaps {
     pub middle: bool,
     pub grid: bool,
     pub line: bool,
+    pub intersection: bool,
+    pub perpendicular: bool,
     pub ortho: bool,
     pub polar: bool,
     pub round: bool,
     /// Square only (see [`Snap::Square`]); off until it is asked for.
     pub square: bool,
-    pub intersection: bool,
-    pub perpendicular: bool,
 }
 
 impl Default for Snaps {
@@ -944,13 +944,13 @@ impl Snaps {
             Snap::Middle => &mut self.middle,
             Snap::Grid => &mut self.grid,
             Snap::Line => &mut self.line,
+            Snap::Intersection => &mut self.intersection,
+            Snap::Perpendicular => &mut self.perpendicular,
             Snap::Ortho => &mut self.ortho,
             Snap::Polar => &mut self.polar,
             Snap::Round => &mut self.round,
             Snap::Square => &mut self.square,
         }
-            Snap::Intersection => &mut self.intersection,
-            Snap::Perpendicular => &mut self.perpendicular,
     }
 
     pub fn is(mut self, snap: Snap) -> bool {
