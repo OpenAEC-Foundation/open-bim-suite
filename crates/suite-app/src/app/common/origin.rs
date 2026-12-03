@@ -435,6 +435,25 @@ pub struct ZeroPoints {
 /// The length of an axis on screen (logical pixels).
 const AXIS: f32 = 44.0;
 
+/// The height of a row of labels (logical pixels), and how near (logical pixels) two zero points
+/// are to share a spot.
+const LABEL_ROW: f32 = 13.0;
+const SAME_SPOT: f32 = 2.0;
+
+/// For each zero point on screen, how many rows down its label stands: points on one spot (the
+/// project's origin and the zero of a model placed at it) put their labels under each other,
+/// in the order given, instead of over each other.
+fn label_rows(centres: &[Option<Point>]) -> Vec<usize> {
+    centres
+        .iter()
+        .enumerate()
+        .map(|(k, centre)| match centre {
+            Some(c) => centres[..k].iter().flatten().filter(|o| (o.x - c.x).abs() < SAME_SPOT && (o.y - c.y).abs() < SAME_SPOT).count(),
+            None => 0,
+        })
+        .collect()
+}
+
 impl<M> canvas::Program<M> for ZeroPoints {
     type State = ();
 
@@ -448,8 +467,10 @@ impl<M> canvas::Program<M> for ZeroPoints {
                 Point::new((ndc.x + 1.0) * 0.5 * bounds.width, (1.0 - ndc.y) * 0.5 * bounds.height)
             })
         };
-        for (at, name, picked) in &self.marks {
-            let Some(centre) = project(*at) else { continue };
+        let centres: Vec<Option<Point>> = self.marks.iter().map(|(at, ..)| project(*at)).collect();
+        let stacked = label_rows(&centres);
+        for (k, (at, name, picked)) in self.marks.iter().enumerate() {
+            let Some(centre) = centres[k] else { continue };
             let axes = [(Vec3::X, Color::from_rgb(0.86, 0.20, 0.18), "X"), (Vec3::Y, Color::from_rgb(0.18, 0.62, 0.22), "Y"), (Vec3::Z, Color::from_rgb(0.16, 0.38, 0.86), "Z")];
             for (axis, color, letter) in axes {
                 // the direction the axis runs on screen, drawn a fixed length
@@ -478,7 +499,7 @@ impl<M> canvas::Program<M> for ZeroPoints {
             frame.fill(&Path::circle(centre, 1.5), self.ink);
             frame.fill_text(canvas::Text {
                 content: name.clone(),
-                position: Point::new(centre.x + 10.0, centre.y + 10.0),
+                position: Point::new(centre.x + 10.0, centre.y + 10.0 + LABEL_ROW * stacked[k] as f32),
                 size: iced::Pixels(11.0),
                 color: self.ink,
                 font: crate::app::FONT,
@@ -492,6 +513,17 @@ impl<M> canvas::Program<M> for ZeroPoints {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_labels_of_zero_points_on_one_spot_stand_under_each_other() {
+        let at = |x: f32, y: f32| Some(Point::new(x, y));
+        // a model's zero and the project's origin on one spot, another model's zero far off, and one behind the camera
+        let rows = label_rows(&[at(100.0, 80.0), at(500.0, 300.0), at(101.0, 79.5), None, at(100.5, 80.5)]);
+        assert_eq!(rows, [0, 0, 1, 0, 2]);
+        // two spots just apart do not share
+        assert_eq!(label_rows(&[at(10.0, 10.0), at(10.0, 14.0)]), [0, 0]);
+        assert!(label_rows(&[]).is_empty());
+    }
 
     #[test]
     fn two_pairs_of_points_turn_and_move_a_model_onto_them() {
