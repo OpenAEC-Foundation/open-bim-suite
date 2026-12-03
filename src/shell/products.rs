@@ -101,10 +101,40 @@ impl Studio {
         Task::none()
     }
 
+    /// The tabs of the ribbon: the product's, and while a sketch is open in the Modeller the
+    /// Sketch tab after them.
+    pub(super) fn ribbon_pages(&self) -> Vec<RibbonPage> {
+        let mut pages = self.product().pages().to_vec();
+        if self.product() == Product::Modeller && self.app.modeller.sketch.is_some() {
+            pages.push(RibbonPage::Sketch);
+        }
+        pages
+    }
+
     /// The ribbon tab shown.
     pub(super) fn ribbon_page(&self) -> RibbonPage {
-        let pages = self.product().pages();
+        let pages = self.ribbon_pages();
         pages[self.ribbon_tab.min(pages.len() - 1)]
+    }
+
+    /// The Sketch tab is selected when a sketch opens, and the tab that was shown comes back when
+    /// it closes (unless another tab was chosen meanwhile).
+    pub(super) fn follow_sketch_tab(&mut self) {
+        let pages = self.ribbon_pages();
+        let sketching = pages.last() == Some(&RibbonPage::Sketch);
+        match (sketching, self.ribbon_before_sketch) {
+            (true, None) => {
+                self.ribbon_before_sketch = Some(self.ribbon_tab);
+                self.ribbon_tab = pages.len() - 1;
+            }
+            (false, Some(before)) => {
+                self.ribbon_before_sketch = None;
+                if self.ribbon_tab >= pages.len() {
+                    self.ribbon_tab = before.min(pages.len() - 1);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// A build of `edition`: the Studio, or one product alone.

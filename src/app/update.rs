@@ -198,6 +198,7 @@ pub impl App {
             Message::EditKey(key) => self.edit_key(key),
             Message::Cursor3dHome => self.cursor3d_home(),
             Message::SketchCancel => self.cancel_sketch(),
+            Message::SketchTool(tool) => self.sketch_set_tool(tool),
             Message::SketchEdit => self.edit_sketch_of_selected(),
             Message::TempDim(message) => self.temp_dim_message(message),
             Message::ElementField(field, typed) => self.type_element_field(field, typed),
@@ -1268,7 +1269,7 @@ pub impl App {
             // Enter while a distance is typed in a move puts the move down
             Message::MeasureFinish if self.tool_enter() => {}
             Message::MeasureFinish if self.modeller.rebar_edit.is_some() => self.rebar_action(reinforcement::Action::Finish),
-            Message::MeasureFinish if self.modeller.sketch.is_some() => self.finish_sketch(),
+            Message::MeasureFinish if self.modeller.sketch.is_some() => self.sketch_enter(),
             Message::MeasureFinish if self.modeller.tool.is_some() => self.set_model_tool(None),
             // in Docs Enter opens the picked file
             Message::MeasureFinish if self.docs.shown => return self.docs_update(DocsMessage::Enter),

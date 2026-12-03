@@ -2567,6 +2567,25 @@
     "Buildings of the 3D BAG": "3D BAG binaları",
     "Fetches the buildings from the open 3D BAG service for the area of the cloud, or the section box when that is on, and shows them with it. The cloud must be in RD New; only the area goes over the network, no points. An area is at most 2 km long.": "Binaları açık 3D BAG hizmetinden bulutun alanı için, açıksa kesit kutusu için alır ve bulutla birlikte gösterir. Bulut RD New içinde olmalıdır; ağa yalnızca alan gider, nokta gitmez. Bir alan en çok 2 km uzunluğundadır.",
     "Level of detail": "Ayrıntı düzeyi",
-    "Fetch the buildings": "Binaları al"
+    "Fetch the buildings": "Binaları al",
+    "Line (LI)": "Çizgi (LI)",
+    "Rectangle (RC)": "Dikdörtgen (RC)",
+    "Circle (CI)": "Daire (CI)",
+    "Arc (AR)": "Yay (AR)",
+    "Ellipse (EL)": "Elips (EL)",
+    "Pick lines (PK)": "Çizgileri al (PK)",
+    "Trim (TR)": "Kırp (TR)",
+    "Climb line (LP)": "Çıkış hattı (LP)",
+    "Pick": "Seç",
+    "Copy (CO)": "Kopyala (CO)",
+    "Spline (SP)": "Spline (SP)",
+    "Spline": "Spline",
+    "Drag a point · click a line: pick, Del: remove · LI: line · RC: rectangle · CI: circle · EL: ellipse · AR: arc · SP: spline · PK: pick lines · TR: trim · Tab: done · Esc: cancel": "Bir noktayı sürükleyin · bir çizgiye tıklayın: seç, Del: kaldır · LI: çizgi · RC: dikdörtgen · CI: daire · EL: elips · AR: yay · SP: spline · PK: çizgileri al · TR: kırp · Tab: tamam · Esc: iptal",
+    "Trim (TR): click the stretch to take away · Esc: stop · Tab: done": "Kırp (TR): kaldırılacak parçaya tıklayın · Esc: dur · Tab: bitti",
+    "Pick lines (PK): click a side of a wall, an edge of a floor, a beam or a grid line · Esc: stop · Tab: done": "Çizgileri al (PK): bir duvar yüzüne, döşeme kenarına, kirişe veya aksa tıklayın · Esc: bitir · Tab: tamam",
+    "Spline: click the points, the curve runs smoothly through them · click the first point to close it · Enter or right button: end the spline · Esc: drop it": "Spline: noktalara tıklayın, eğri bunlardan düzgünce geçer · kapatmak için ilk noktaya tıklayın · Enter veya sağ tuş: spline'ı bitir · Esc: vazgeç",
+    "Draws a smooth curve through the points you click; Enter or the right button ends it, a click on the first point closes it": "Tıkladığınız noktalardan geçen düzgün bir eğri çizer; Enter veya sağ tuş bitirir, ilk noktaya tıklamak kapatır",
+    "Copies the picked line: pick the line, the base point and the destination point": "Seçilen çizgiyi kopyalar: çizgiyi, taban noktasını ve hedef noktasını seçin",
+    "Draw the line it climbs along (LP), from the foot of the stair to its head": "Çıkış hattını (LP) çizin: merdivenin başlangıcından sonuna"
   }
 }

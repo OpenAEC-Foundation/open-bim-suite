@@ -2567,6 +2567,25 @@
     "Buildings of the 3D BAG": "Byggnader från 3D BAG",
     "Fetches the buildings from the open 3D BAG service for the area of the cloud, or the section box when that is on, and shows them with it. The cloud must be in RD New; only the area goes over the network, no points. An area is at most 2 km long.": "Hämtar byggnaderna från den öppna tjänsten 3D BAG för molnets område, eller snittlådan när den är på, och visar dem med molnet. Molnet måste ligga i RD New; bara området går över nätet, inga punkter. Ett område är högst 2 km långt.",
     "Level of detail": "Detaljnivå",
-    "Fetch the buildings": "Hämta byggnaderna"
+    "Fetch the buildings": "Hämta byggnaderna",
+    "Line (LI)": "Linje (LI)",
+    "Rectangle (RC)": "Rektangel (RC)",
+    "Circle (CI)": "Cirkel (CI)",
+    "Arc (AR)": "Båge (AR)",
+    "Ellipse (EL)": "Ellips (EL)",
+    "Pick lines (PK)": "Ta över linjer (PK)",
+    "Trim (TR)": "Trimma (TR)",
+    "Climb line (LP)": "Gånglinje (LP)",
+    "Pick": "Välj",
+    "Copy (CO)": "Kopiera (CO)",
+    "Spline (SP)": "Spline (SP)",
+    "Spline": "Spline",
+    "Drag a point · click a line: pick, Del: remove · LI: line · RC: rectangle · CI: circle · EL: ellipse · AR: arc · SP: spline · PK: pick lines · TR: trim · Tab: done · Esc: cancel": "Dra en punkt · klicka en linje: välj, Del: ta bort · LI: linje · RC: rektangel · CI: cirkel · EL: ellips · AR: båge · SP: spline · PK: ta över linjer · TR: trimma · Tab: klar · Esc: avbryt",
+    "Trim (TR): click the stretch to take away · Esc: stop · Tab: done": "Trimma (TR): klicka på sträckan som ska bort · Esc: sluta · Tab: klar",
+    "Pick lines (PK): click a side of a wall, an edge of a floor, a beam or a grid line · Esc: stop · Tab: done": "Ta över linjer (PK): klicka en väggsida, en bjälklagskant, en balk eller en stomlinje · Esc: avsluta · Tab: klar",
+    "Spline: click the points, the curve runs smoothly through them · click the first point to close it · Enter or right button: end the spline · Esc: drop it": "Spline: klicka punkterna, kurvan går mjukt genom dem · klicka första punkten för att sluta den · Enter eller högerknapp: avsluta splinen · Esc: släng",
+    "Draws a smooth curve through the points you click; Enter or the right button ends it, a click on the first point closes it": "Ritar en mjuk kurva genom punkterna du klickar; Enter eller högerknappen avslutar den, ett klick på första punkten sluter den",
+    "Copies the picked line: pick the line, the base point and the destination point": "Kopierar den valda linjen: välj linjen, baspunkten och målpunkten",
+    "Draw the line it climbs along (LP), from the foot of the stair to its head": "Rita gånglinjen (LP), från trappans fot till dess topp"
   }
 }

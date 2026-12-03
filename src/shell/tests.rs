@@ -1281,7 +1281,9 @@ fn tab_on_a_modelled_element_opens_edit_mode_and_its_keys_are_its_own() {
     let mut app = App::default();
     app.add_demo_building();
     let mut studio = Studio::new(app);
-    studio.app.select_modelled(bim_core::ElementId(2));
+    // a column: Tab on a floor or a wall opens its sketch, on any other element its points
+    let column = studio.app.modeller.model.iter().find(|e| matches!(e.shape, bim_core::Shape::Linear(_))).map(|e| e.id).expect("the demo building has a column or a beam");
+    studio.app.select_modelled(column);
     let before = studio.app.modeller.model.clone();
     let _ = studio.update(Msg::Navigate(Navigation::Next));
     let _ = studio.update(Msg::App(Message::DeletePicked));
@@ -1293,7 +1295,7 @@ fn tab_on_a_modelled_element_opens_edit_mode_and_its_keys_are_its_own() {
     // nothing selected: Tab moves the focus, edit mode stays shut
     let _ = studio.update(Msg::Navigate(Navigation::Next));
     assert!(studio.app.modeller.edit.is_none());
-    studio.app.select_modelled(bim_core::ElementId(2));
+    studio.app.select_modelled(column);
     let _ = studio.update(Msg::Navigate(Navigation::Next));
     assert!(studio.app.modeller.edit.is_some(), "Tab opens edit mode");
     // G is edit mode's, not the grid's
@@ -1780,33 +1782,36 @@ fn h_hides_the_selection_and_shift_h_shows_all_again_in_the_modeller_while_shift
     assert!(studio.app.modeller.grid_tool, "I alone is still the grid tool");
 }
 
-/// The sketch's tools, Finish and Cancel are a group of the ribbon while a sketch is open, not
-/// a bar over the view; they end up where Tab, Esc and the letter keys do.
+/// The sketch's tools, Finish and Cancel are the buttons of a ribbon tab of their own while a
+/// sketch is open, not a bar over the view; they end up where Tab, Esc and the two-letter keys do.
 #[test]
-fn the_sketch_tools_are_a_ribbon_group_while_a_sketch_is_open() {
+fn the_sketch_tools_are_a_ribbon_tab_of_their_own_while_a_sketch_is_open() {
     use suite_modeller::sketch::SketchTool;
     use openaec_ui::design::command::CommandKind;
     let mut app = App::default();
     app.add_demo_building();
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
-    let ids_of = |studio: &Studio| -> Vec<&'static str> {
-        studio.ribbon_groups_of(RibbonPage::Model).iter().filter(|g| g.0 == studio.l().text("Schets", "Sketch")).flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
+    let ids_of = |studio: &Studio, page: RibbonPage| -> Vec<&'static str> {
+        studio.ribbon_groups_of(page).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
     };
-    // no sketch: no group, and the tools are off
-    assert!(ids_of(&studio).is_empty());
+    // no sketch: no tab, and the tools are off
+    assert!(!studio.ribbon_pages().contains(&RibbonPage::Sketch));
+    assert_eq!(studio.ribbon_page(), RibbonPage::Model);
     assert!(!studio.command("sketch.line").enabled && !studio.command("sketch.finish").enabled);
-    // the Roof button opens a sketch: the group is there, with every tool and the two ends
+    // the Roof button opens a sketch: the tab is there and shown, with every tool and the two
+    // ends, all of them large buttons
     let _ = studio.update(studio.command("model.roof").message);
     assert!(studio.app.modeller.sketch.is_some());
-    let ids = ids_of(&studio);
-    for id in ["sketch.pick", "sketch.line", "sketch.rectangle", "sketch.circle", "sketch.arc", "sketch.ellipse", "sketch.trace", "sketch.trim", "sketch.finish", "sketch.cancel"] {
+    assert_eq!(studio.ribbon_pages().last(), Some(&RibbonPage::Sketch));
+    assert_eq!(studio.ribbon_page(), RibbonPage::Sketch, "the tab is selected when the sketch opens");
+    let ids = ids_of(&studio, RibbonPage::Sketch);
+    for id in ["sketch.pick", "sketch.line", "sketch.arc", "sketch.circle", "sketch.ellipse", "sketch.spline", "sketch.rectangle", "sketch.trace", "sketch.trim", "sketch.copy", "sketch.finish", "sketch.cancel"] {
         assert!(ids.contains(&id) && studio.command(id).enabled, "{id}: {ids:?}");
     }
-    // no column of small buttons is taller than the band: a fourth one pushes the caption out
-    for g in studio.ribbon_groups_of(RibbonPage::Model).iter().filter(|g| g.0 == studio.l().text("Schets", "Sketch")) {
-        assert!(g.1.iter().all(|p| match p { RibbonPart::Smalls(ids) => ids.len() <= 3, _ => true }));
-    }
+    assert!(studio.ribbon_groups_of(RibbonPage::Sketch).iter().flat_map(|g| g.1.iter()).all(|p| matches!(p, RibbonPart::Large(_))));
+    // the tools are no longer a group of the Model tab
+    assert!(ids_of(&studio, RibbonPage::Model).iter().all(|id| !id.starts_with("sketch.")));
     // a stair's climb line is a tool of a stair's sketch alone
     assert!(!ids.contains(&"sketch.path"));
     // the tool that is on shows so; a press changes it
@@ -1814,13 +1819,30 @@ fn the_sketch_tools_are_a_ribbon_group_while_a_sketch_is_open() {
     let _ = studio.update(studio.command("sketch.rectangle").message);
     assert_eq!(studio.app.modeller.sketch.as_ref().map(|s| s.tool), Some(SketchTool::Rectangle));
     assert!(studio.command("sketch.rectangle").kind == CommandKind::Mode(true) && studio.command("sketch.line").kind == CommandKind::Mode(false));
+    let _ = studio.update(studio.command("sketch.spline").message);
+    assert_eq!(studio.app.modeller.sketch.as_ref().map(|s| s.tool), Some(SketchTool::Spline));
+    // another tab can be chosen meanwhile; the sketch stays, and so does the tab
+    let _ = studio.update(Msg::RibbonTab(1));
+    assert_eq!(studio.ribbon_page(), RibbonPage::Draw);
+    assert!(studio.ribbon_pages().contains(&RibbonPage::Sketch));
     // Finish asks the sketch to end as Tab does: an empty sketch says why it cannot
     let _ = studio.update(studio.command("sketch.finish").message);
     assert!(studio.app.modeller.sketch.as_ref().is_some_and(|s| s.error.is_some()));
-    // Cancel ends the sketch, the group goes with it
+    // Cancel ends the sketch, the tab goes with it, and the tab chosen last stays
     let _ = studio.update(studio.command("sketch.cancel").message);
     assert!(studio.app.modeller.sketch.is_none());
-    assert!(ids_of(&studio).is_empty());
+    assert!(!studio.ribbon_pages().contains(&RibbonPage::Sketch));
+    assert_eq!(studio.ribbon_page(), RibbonPage::Draw);
+    // opened and left on the Sketch tab, the tab that was shown before comes back
+    let _ = studio.update(Msg::RibbonTab(0));
+    let _ = studio.update(studio.command("model.roof").message);
+    assert_eq!(studio.ribbon_page(), RibbonPage::Sketch);
+    let _ = studio.update(studio.command("sketch.cancel").message);
+    assert_eq!(studio.ribbon_page(), RibbonPage::Model);
+    // a stair's sketch has the climb line too
+    studio.app.set_model_tool(Some((suite_modeller::ModelTool::Stair, "Stair")));
+    studio.app.toggle_stair_sketch();
+    assert!(ids_of(&studio, RibbonPage::Sketch).contains(&"sketch.path") && studio.command("sketch.path").enabled);
 }
 
 #[test]
@@ -1833,6 +1855,9 @@ fn a_selected_floor_has_an_edit_sketch_button_that_opens_its_outline_as_a_sketch
     let group_of = |studio: &Studio| -> Vec<&'static str> {
         studio.ribbon_groups_of(RibbonPage::Model).iter().filter(|g| g.0 == studio.l().text("Schets", "Sketch")).flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
     };
+    let tab_of = |studio: &Studio| -> Vec<&'static str> {
+        studio.ribbon_groups_of(RibbonPage::Sketch).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
+    };
     // nothing selected: no such button, and the command is off
     assert!(!group_of(&studio).contains(&"sketch.edit") && !studio.command("sketch.edit").enabled);
     // a floor selected: the group is there with the button, which is on
@@ -1840,13 +1865,53 @@ fn a_selected_floor_has_an_edit_sketch_button_that_opens_its_outline_as_a_sketch
     studio.app.select_modelled(floor);
     let _ = studio.update(Msg::RibbonFold(None));
     assert!(group_of(&studio).contains(&"sketch.edit") && studio.command("sketch.edit").enabled);
-    // a press opens the floor's outline as a sketch, and the group becomes the sketch's tools
+    // a press opens the floor's outline as a sketch: the button goes, and the Sketch tab has the tools
     let _ = studio.update(studio.command("sketch.edit").message);
     assert_eq!(studio.app.modeller.sketch.as_ref().map(|s| s.element), Some(Some(floor)));
-    let ids = group_of(&studio);
-    assert!(!ids.contains(&"sketch.edit") && ids.contains(&"sketch.ellipse") && ids.contains(&"sketch.finish"), "{ids:?}");
+    assert!(!group_of(&studio).contains(&"sketch.edit"));
+    let ids = tab_of(&studio);
+    assert!(ids.contains(&"sketch.ellipse") && ids.contains(&"sketch.finish"), "{ids:?}");
     // the Ellipse tool is one of them
     let _ = studio.update(studio.command("sketch.ellipse").message);
     assert_eq!(studio.app.modeller.sketch.as_ref().map(|s| s.tool), Some(suite_modeller::sketch::SketchTool::Ellipse));
     assert!(studio.command("sketch.ellipse").kind == CommandKind::Mode(true));
+}
+
+#[test]
+fn tab_on_a_floor_opens_the_sketch_tab_and_a_tool_is_two_letters_typed_in_it() {
+    use iced::keyboard::{Key, Modifiers};
+    use openaec_ui::keyboard::Navigation;
+    use suite_modeller::sketch::SketchTool;
+    let press = |c: &str| Msg::Key(KeyPress { key: Key::Character(c.into()), modifiers: Modifiers::empty() });
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let floor = studio.app.modeller.model.iter().find(|e| e.class() == "IfcSlab").map(|e| e.id).expect("the demo building has a floor");
+    studio.app.select_modelled(floor);
+    let _ = studio.update(Msg::Navigate(Navigation::Next));
+    assert!(studio.app.modeller.sketch.is_some());
+    assert_eq!(studio.ribbon_page(), RibbonPage::Sketch, "the Sketch tab opens with the sketch");
+    let state = |studio: &Studio| studio.app.modeller.sketch.as_ref().map(|s| (s.tool, s.pending));
+    // T alone waits; T and R together are Trim
+    let _ = studio.update(press("t"));
+    assert_eq!(state(&studio), Some((SketchTool::Pick, Some('t'))));
+    let _ = studio.update(press("r"));
+    assert_eq!(state(&studio), Some((SketchTool::Trim, None)));
+    // Esc lets a waiting letter go and leaves the sketch open
+    let _ = studio.update(press("l"));
+    assert_eq!(state(&studio), Some((SketchTool::Trim, Some('l'))));
+    let _ = studio.update(Msg::Key(KeyPress { key: Key::Named(iced::keyboard::key::Named::Escape), modifiers: Modifiers::empty() }));
+    assert_eq!(state(&studio), Some((SketchTool::Trim, None)));
+    // the two letters of the other tools, in capitals too
+    for (pair, tool) in [("li", SketchTool::Line), ("sp", SketchTool::Spline), ("PK", SketchTool::Trace)] {
+        for c in pair.chars() {
+            let _ = studio.update(press(&c.to_string()));
+        }
+        assert_eq!(state(&studio).map(|s| s.0), Some(tool), "{pair}");
+    }
+    // Tab finishes the sketch: the tab goes and the tab that was shown comes back
+    let _ = studio.update(Msg::Navigate(Navigation::Next));
+    assert!(studio.app.modeller.sketch.is_none());
+    assert_eq!(studio.ribbon_page(), RibbonPage::Model);
 }

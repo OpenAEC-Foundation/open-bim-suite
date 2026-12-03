@@ -477,6 +477,8 @@ pub enum Message {
     TempDim(crate::app::kinds::modeller::temp_dims::TempDimMessage),
     /// Cancel in a floor's sketch: it leaves with the floor unchanged.
     SketchCancel,
+    /// A tool of the open sketch, from the ribbon: the same tool its two letters take.
+    SketchTool(crate::app::kinds::modeller::sketch::SketchTool),
     /// The outline of the one element selected opens as a sketch (the same sketch Tab opens on a floor).
     SketchEdit,
     Reinforcement(crate::app::kinds::modeller::reinforcement::Action),

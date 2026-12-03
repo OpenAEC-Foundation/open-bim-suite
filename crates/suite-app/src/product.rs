@@ -338,6 +338,9 @@ pub enum RibbonPage {
     Planner,
     /// FM: the assets, the sensors and their readings.
     Fm,
+    /// The Modeller's open sketch: its tools, Finish and Cancel. No product lists it; the tab
+    /// shows while a sketch is open and goes with it.
+    Sketch,
 }
 
 impl RibbonPage {
@@ -363,6 +366,7 @@ impl RibbonPage {
             RibbonPage::Civil => l.text("Civiel", "Civil"),
             RibbonPage::Rail => "Rail",
             RibbonPage::Library => l.text("Bibliotheek", "Library"),
+            RibbonPage::Sketch => l.text("Schets", "Sketch"),
         }
     }
 }

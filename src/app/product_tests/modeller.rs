@@ -3743,6 +3743,13 @@ pub mod sketch {
         let _ = app.update(Message::Navigate(Navigate::Pick { x: sx, y: sy, width: 1000.0, height: 800.0, add: false }));
     }
 
+    /// The letters typed in the sketch, one after the other: a tool is two (LI, TR ...).
+    pub fn type_keys(app: &mut App, keys: &str) {
+        for c in keys.chars() {
+            let _ = app.update(Message::EditKey(c));
+        }
+    }
+
     /// The outline, the openings and the bulges of floor `id`.
     pub fn slab_of(app: &App, id: ElementId) -> (Vec<DVec2>, Vec<Vec<DVec2>>, Vec<f64>) {
         let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, bulges, .. }, .. }) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
@@ -3844,7 +3851,7 @@ pub mod sketch {
         assert_eq!(app.modeller.sketch.as_ref().map(|s| s.segments.len()), Some(4), "Tab opens the sketch");
         assert!(app.modeller.edit.is_none());
         // a rectangle over the east side: from (3, 1) to (6, 2)
-        let _ = app.update(Message::EditKey('r'));
+        type_keys(&mut app, "rc");
         click(&mut app, 3.0, 1.0);
         click(&mut app, 6.0, 2.0);
         assert_eq!(app.modeller.sketch.as_ref().unwrap().segments.len(), 8);
@@ -3853,7 +3860,7 @@ pub mod sketch {
         assert!(app.modeller.sketch.is_some() && app.modeller.refusal.is_some());
         // trim what lies inside: the rectangle's west side with its two stubs, and the floor's
         // east side between them
-        let _ = app.update(Message::EditKey('t'));
+        type_keys(&mut app, "tr");
         click(&mut app, 3.0, 1.5);
         click(&mut app, 3.5, 1.0);
         click(&mut app, 3.5, 2.0);
@@ -3873,7 +3880,7 @@ pub mod sketch {
     fn a_loop_inside_the_outline_is_an_opening_and_opens_again_as_lines() {
         let (mut app, id) = floor();
         let _ = app.update(Message::EditMode);
-        let _ = app.update(Message::EditKey('r'));
+        type_keys(&mut app, "rc");
         click(&mut app, 1.0, 1.0);
         click(&mut app, 2.0, 2.0);
         let _ = app.update(Message::EditMode);
@@ -3896,7 +3903,7 @@ pub mod sketch {
         // an opening outside the outline is refused
         app.select_modelled(id);
         let _ = app.update(Message::EditMode);
-        let _ = app.update(Message::EditKey('r'));
+        type_keys(&mut app, "rc");
         click(&mut app, 6.0, 1.0);
         click(&mut app, 7.0, 2.0);
         let _ = app.update(Message::EditMode);
@@ -3910,7 +3917,7 @@ pub mod sketch {
         // the east side goes, an arc from corner to corner through (5, 1.5) takes its place
         click(&mut app, 4.0, 1.5);
         let _ = app.update(Message::DeletePicked);
-        let _ = app.update(Message::EditKey('a'));
+        type_keys(&mut app, "ar");
         click(&mut app, 4.0, 0.0);
         click(&mut app, 4.0, 3.0);
         assert!(app.modeller.sketch.as_ref().is_some_and(|s| s.second.is_some()));
@@ -3944,12 +3951,12 @@ pub mod sketch {
         assert_eq!(app.modeller.sketch.as_ref().unwrap().error, Some(SketchError::Gap));
         assert!(app.sketch_hint(Language::English).unwrap().contains("not closed"));
         // a line drawn back in, from corner to corner (the clicks land on the points)
-        let _ = app.update(Message::EditKey('l'));
+        type_keys(&mut app, "li");
         click(&mut app, 0.05, 0.05);
         click(&mut app, 3.95, 0.05);
         assert_eq!(app.modeller.sketch.as_ref().unwrap().segments[3], seg((0.0, 0.0), (4.0, 0.0)));
         assert_eq!(app.modeller.sketch.as_ref().unwrap().tool, SketchTool::Pick);
-        let _ = app.update(Message::EditKey('l'));
+        type_keys(&mut app, "li");
         click(&mut app, 8.0, 8.0);
         // Esc: the line under way stops, then the tool goes, then the sketch leaves
         let _ = app.update(Message::Escape);
@@ -3967,12 +3974,12 @@ pub mod sketch {
         let _ = app.update(Message::EditMode);
         click(&mut app, 2.0, 0.0);
         let _ = app.update(Message::DeletePicked);
-        let _ = app.update(Message::EditKey('l'));
+        type_keys(&mut app, "li");
         click(&mut app, 0.0, 0.0);
         click(&mut app, 2.0, -1.0);
         let _ = app.update(Message::MeasureFinish);
         assert!(app.modeller.sketch.as_ref().unwrap().error.is_some());
-        let _ = app.update(Message::EditKey('a'));
+        type_keys(&mut app, "ar");
         click(&mut app, 4.0, 0.0);
         click(&mut app, 4.0, -3.0);
         let sketch = app.modeller.sketch.as_ref().unwrap();
@@ -4034,7 +4041,7 @@ pub mod sketch {
             click(&mut app, x, y);
         }
         assert!(app.modeller.sketch.as_ref().is_some_and(|s| s.tool == SketchTool::Line && s.first.is_some()));
-        app.sketch_key('c');
+        type_keys(&mut app, "cl");
         let sketch = app.modeller.sketch.as_ref().unwrap();
         assert_eq!((sketch.segments.len(), sketch.tool, sketch.first), (3, SketchTool::Pick, None), "closed: the tool lets go");
         assert!(loops(&sketch.segments).is_ok());
@@ -4044,7 +4051,7 @@ pub mod sketch {
         assert!((area2(&slab_of(&app, made[0]).0).abs() / 2.0 - 6.0).abs() < 1e-9);
         // with no line under way C is still the Circle tool
         let mut app = new_floor();
-        app.sketch_key('c');
+        type_keys(&mut app, "ci");
         assert_eq!(app.modeller.sketch.as_ref().map(|s| s.tool), Some(SketchTool::Circle));
         // the right button with an outline that is not closed stops the line under way, then the
         // tool, and neither opens the menu nor makes anything
@@ -4058,7 +4065,7 @@ pub mod sketch {
         assert!(app.modeller.sketch.as_ref().is_some_and(|s| s.tool == SketchTool::Pick) && slabs(&app).is_empty());
         // a closed outline: the right button makes the floor, as Enter does
         let mut app = new_floor();
-        app.sketch_key('r');
+        type_keys(&mut app, "rc");
         click(&mut app, 0.0, 0.0);
         click(&mut app, 5.0, 2.0);
         right(&mut app);
@@ -4069,7 +4076,7 @@ pub mod sketch {
     #[test]
     fn an_ellipse_drawn_in_the_sketch_is_a_round_of_arcs_through_points_of_the_ellipse() {
         let mut app = new_floor();
-        app.sketch_key('e');
+        type_keys(&mut app, "el");
         assert_eq!(app.modeller.sketch.as_ref().map(|s| s.tool), Some(SketchTool::Ellipse));
         // its centre, the end of one axis (3 m out along x), a point that gives the other half axis (1 m)
         click(&mut app, 5.0, 4.0);
@@ -4099,20 +4106,20 @@ pub mod sketch {
         let sketch = app.modeller.sketch.as_ref().unwrap();
         assert_eq!((sketch.element, sketch.segments.len()), (Some(id), 4));
         // a notch: a rectangle over the corner at (4, 0), trimmed to the corner's cut
-        app.sketch_key('r');
+        type_keys(&mut app, "rc");
         click(&mut app, 3.0, -1.0);
         click(&mut app, 5.0, 1.0);
-        app.sketch_key('t');
+        type_keys(&mut app, "tr");
         for (x, y) in [(3.5, 0.0), (4.0, 0.5), (3.0, -0.5), (4.0, -1.0), (5.0, 0.0), (4.5, 1.0)] {
             click(&mut app, x, y);
         }
         let sketch = app.modeller.sketch.as_ref().unwrap();
         assert!(loops(&sketch.segments).is_ok(), "{:?}", sketch.segments);
         // a round hole by the Circle tool, an oval one by the Ellipse tool
-        app.sketch_key('c');
+        type_keys(&mut app, "ci");
         click(&mut app, 1.0, 1.5);
         click(&mut app, 1.5, 1.5);
-        app.sketch_key('e');
+        type_keys(&mut app, "el");
         for (x, y) in [(2.3, 2.0), (2.8, 2.0), (2.3, 2.3)] {
             let _ = app.sketch_place_at(DVec2::new(x, y));
         }
@@ -4139,7 +4146,7 @@ pub mod sketch {
         // Escape leaves a sketch untouched
         app.select_modelled(id);
         let _ = app.update(Message::EditMode);
-        app.sketch_key('r');
+        type_keys(&mut app, "rc");
         click(&mut app, 1.0, 1.0);
         click(&mut app, 2.0, 2.0);
         let _ = app.update(Message::SketchCancel);
@@ -4155,12 +4162,12 @@ pub mod sketch {
         let id = app.add_element("Wall", None, Shape::Planar(PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
         app.keep_model_history();
         app.select_modelled(id);
-        assert!(!app.sketchable(id) && app.outlined(id), "Tab keeps the grips of a wall; Edit sketch opens its face");
+        assert!(!app.sketchable(id) && app.outlined(id), "Tab and Edit sketch open the face of a wall");
         let _ = app.update(Message::SketchEdit);
         let sketch = app.modeller.sketch.as_ref().unwrap();
         assert_eq!((sketch.element, sketch.segments.len(), sketch.face.is_some()), (Some(id), 4, true));
         // a window by the Rectangle tool: 1 m wide and 1.2 high, 1.5 m along and 0.9 up
-        app.sketch_key('r');
+        type_keys(&mut app, "rc");
         let p = DVec2::new;
         {
             let sketch = app.modeller.sketch.as_mut().unwrap();
@@ -4186,9 +4193,242 @@ pub mod sketch {
     }
 
     #[test]
+    fn a_tool_is_two_letters_a_single_one_waits_and_esc_lets_it_go() {
+        let (mut app, _) = floor();
+        let _ = app.update(Message::EditMode);
+        let state = |app: &App| {
+            let s = app.modeller.sketch.as_ref().unwrap();
+            (s.tool, s.pending)
+        };
+        // a letter alone does nothing but wait for its pair
+        type_keys(&mut app, "t");
+        assert_eq!(state(&app), (SketchTool::Pick, Some('t')));
+        type_keys(&mut app, "r");
+        assert_eq!(state(&app), (SketchTool::Trim, None), "T then R turns Trim on");
+        // the same pair again lets the tool go
+        type_keys(&mut app, "tr");
+        assert_eq!(state(&app), (SketchTool::Pick, None));
+        // a letter that starts no pair, or a second letter that makes none, is no command
+        type_keys(&mut app, "x");
+        assert_eq!(state(&app), (SketchTool::Pick, None));
+        type_keys(&mut app, "lx");
+        assert_eq!(state(&app), (SketchTool::Pick, None));
+        // the second letter of a failed pair may start a pair of its own
+        type_keys(&mut app, "ltr");
+        assert_eq!(state(&app), (SketchTool::Trim, None));
+        type_keys(&mut app, "tr");
+        // Esc lets a waiting letter go and nothing else: the sketch stays, and the next letter waits again
+        type_keys(&mut app, "t");
+        let _ = app.update(Message::Escape);
+        assert_eq!(state(&app), (SketchTool::Pick, None));
+        assert!(app.modeller.sketch.is_some());
+        type_keys(&mut app, "r");
+        assert_eq!(state(&app), (SketchTool::Pick, Some('r')), "R waits for C");
+        let _ = app.update(Message::Escape);
+        // every pair, in either case
+        for (pair, tool) in [("li", SketchTool::Line), ("RC", SketchTool::Rectangle), ("ci", SketchTool::Circle), ("ar", SketchTool::Arc), ("EL", SketchTool::Ellipse), ("sp", SketchTool::Spline), ("pk", SketchTool::Trace), ("tr", SketchTool::Trim)] {
+            type_keys(&mut app, pair);
+            assert_eq!(state(&app), (tool, None), "{pair}");
+        }
+        // the climb line is a stair's only
+        type_keys(&mut app, "tr");
+        type_keys(&mut app, "lp");
+        assert_eq!(state(&app), (SketchTool::Pick, None));
+        // CO takes the Copy tool and keeps the line picked
+        click(&mut app, 2.0, 0.0);
+        let picked = app.modeller.sketch.as_ref().unwrap().picked;
+        assert!(picked.is_some());
+        type_keys(&mut app, "co");
+        assert_eq!(state(&app), (SketchTool::Copy, None));
+        assert_eq!(app.modeller.sketch.as_ref().unwrap().picked, picked);
+        // a stair's sketch has the climb line
+        let _ = app.update(Message::Escape);
+        let _ = app.update(Message::SketchCancel);
+        let mut app = modelling();
+        let _ = app.update(Message::ModelTool(Some((suite_modeller::ModelTool::Stair, "Stair"))));
+        app.toggle_stair_sketch();
+        type_keys(&mut app, "lp");
+        assert_eq!(app.modeller.sketch.as_ref().map(|s| s.tool), Some(SketchTool::Path));
+    }
+
+    #[test]
+    fn cl_closes_the_chain_under_way_and_c_alone_waits() {
+        let mut app = new_floor();
+        for (x, y) in [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0)] {
+            click(&mut app, x, y);
+        }
+        type_keys(&mut app, "c");
+        assert_eq!(app.modeller.sketch.as_ref().map(|s| (s.segments.len(), s.pending)), Some((2, Some('c'))), "C alone closes nothing");
+        type_keys(&mut app, "l");
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        assert_eq!((sketch.segments.len(), sketch.tool, sketch.first, sketch.pending), (3, SketchTool::Pick, None, None));
+        assert!(loops(&sketch.segments).is_ok());
+    }
+
+    #[test]
+    fn a_spline_runs_smoothly_through_its_points_and_ends_with_the_right_button_or_enter() {
+        let mut app = new_floor();
+        type_keys(&mut app, "sp");
+        assert_eq!(app.modeller.sketch.as_ref().map(|s| s.tool), Some(SketchTool::Spline));
+        for (x, y) in [(0.0, 0.0), (2.0, 2.0), (4.0, 0.0)] {
+            click(&mut app, x, y);
+        }
+        // the points are held, and a curve to the cursor is the preview
+        let sketch = app.modeller.sketch.as_mut().unwrap();
+        assert_eq!((sketch.spline.len(), sketch.segments.len()), (3, 0));
+        sketch.cursor = Some(DVec2::new(6.0, 2.0));
+        let preview = sketch.preview();
+        assert!(preview.len() > 12 && preview.last().unwrap().b.distance(DVec2::new(6.0, 2.0)) < 1e-9, "{}", preview.len());
+        // the right button ends it: the curve joins the lines and goes through every point
+        assert!(app.sketch_right_click());
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        assert!(sketch.spline.is_empty() && sketch.tool == SketchTool::Spline && sketch.segments.len() > 12);
+        let curve = &sketch.segments;
+        assert!(curve.windows(2).all(|w| w[0].b.distance(w[1].a) < 1e-9), "one chain");
+        assert!(curve[0].a.distance(DVec2::ZERO) < 1e-9 && curve.last().unwrap().b.distance(DVec2::new(4.0, 0.0)) < 1e-9);
+        assert!(curve.iter().any(|s| s.a.distance(DVec2::new(2.0, 2.0)) < 1e-9), "through its middle point");
+        // smooth, not two straight lines: it bows out above the chord between its ends
+        assert!(curve.iter().map(|s| s.a.y).fold(0.0, f64::max) >= 2.0 - 1e-9 && curve.iter().filter(|s| s.a.y > 1.0).count() > 3);
+        // a further right button lets the tool go, as it does after lines
+        assert!(app.sketch_right_click());
+        assert_eq!(app.modeller.sketch.as_ref().map(|s| s.tool), Some(SketchTool::Pick));
+        // Enter ends a spline too; a second Enter finishes the sketch (and says it does not close)
+        type_keys(&mut app, "sp");
+        click(&mut app, 0.0, 5.0);
+        click(&mut app, 3.0, 6.0);
+        let before = app.modeller.sketch.as_ref().unwrap().segments.len();
+        let _ = app.update(Message::MeasureFinish);
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        assert!(sketch.spline.is_empty() && sketch.segments.len() > before && sketch.error.is_none());
+        let _ = app.update(Message::MeasureFinish);
+        assert!(app.modeller.sketch.as_ref().is_some_and(|s| s.error.is_some()));
+        // Esc drops a spline that is not done
+        click(&mut app, 8.0, 8.0);
+        click(&mut app, 9.0, 9.0);
+        let _ = app.update(Message::Escape);
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        assert!(sketch.spline.is_empty() && sketch.tool == SketchTool::Spline);
+    }
+
+    #[test]
+    fn a_click_on_the_first_point_closes_a_spline_into_a_floor_in_one_step() {
+        let mut app = new_floor();
+        app.keep_model_history();
+        type_keys(&mut app, "sp");
+        for (x, y) in [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)] {
+            click(&mut app, x, y);
+        }
+        assert_eq!(app.modeller.sketch.as_ref().map(|s| s.spline.len()), Some(4));
+        click(&mut app, 0.0, 0.0);
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        assert!(sketch.spline.is_empty());
+        assert_eq!(loops(&sketch.segments).map(|rings| rings.len()), Ok(1), "a closed curve is one loop");
+        let _ = app.update(Message::MeasureFinish);
+        assert!(app.modeller.sketch.is_none());
+        let made = slabs(&app);
+        assert_eq!(made.len(), 1);
+        let (outline, ..) = slab_of(&app, made[0]);
+        let area = area2(&outline).abs() / 2.0;
+        assert!(outline.len() > 20 && area > 10.0 && area < 18.0, "{} points, {area}", outline.len());
+        assert!(outline.iter().any(|p| p.distance(DVec2::new(4.0, 3.0)) < 1e-9));
+        // one step takes it back
+        let _ = app.update(Message::Undo);
+        assert!(slabs(&app).is_empty());
+    }
+
+    #[test]
+    fn a_spline_is_trimmed_where_a_line_crosses_it() {
+        let mut app = new_floor();
+        type_keys(&mut app, "sp");
+        for (x, y) in [(0.0, 0.0), (2.0, 2.0), (4.0, 0.0)] {
+            click(&mut app, x, y);
+        }
+        let _ = app.sketch_right_click();
+        let sketch = app.modeller.sketch.as_mut().unwrap();
+        let whole = sketch.segments.len();
+        // a line across the top of the curve cuts it in two places
+        sketch.segments.push(seg((0.0, 1.5), (4.0, 1.5)));
+        type_keys(&mut app, "tr");
+        click(&mut app, 2.0, 2.0);
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        assert!(sketch.segments.len() < whole + 1 && sketch.segments.len() > 4);
+        let curve: Vec<&Segment> = sketch.segments.iter().filter(|s| s.curve).collect();
+        assert!(curve.iter().all(|s| s.a.y <= 1.5 + 1e-6 && s.b.y <= 1.5 + 1e-6), "the whole top of the curve above the line is gone at one click");
+        assert!(curve.iter().any(|s| s.a.distance(DVec2::ZERO) < 1e-9) && curve.iter().any(|s| s.b.distance(DVec2::new(4.0, 0.0)) < 1e-9), "both feet stay");
+    }
+
+    #[test]
+    fn tab_on_a_plain_wall_opens_its_sketch_in_its_face_and_tab_makes_the_wall_of_it_in_one_step() {
+        use suite_modeller::sketch::SketchError;
+        let mut app = modelling();
+        let form = PlanarForm::Wall { start: DVec2::new(1.0, 1.0), end: DVec2::new(5.0, 1.0), base: 0.0, height: 3.0 };
+        let id = app.add_element("Wall", None, Shape::Planar(PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        app.keep_model_history();
+        app.select_modelled(id);
+        assert!(app.wants_tab());
+        let _ = app.update(Message::EditMode);
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        assert_eq!((sketch.element, sketch.segments.len(), sketch.face.is_some()), (Some(id), 4, true));
+        assert!(app.modeller.edit.is_none(), "Tab on a wall no longer opens its grips");
+        // the outline is made 5 m long and 2.5 m high; a window of 1 m by 1.2 m inside it
+        let p = DVec2::new;
+        {
+            let sketch = app.modeller.sketch.as_mut().unwrap();
+            sketch.segments = suite_modeller::sketch::rectangle(p(0.0, 0.0), p(5.0, 2.5)).to_vec();
+        }
+        type_keys(&mut app, "rc");
+        {
+            let sketch = app.modeller.sketch.as_mut().unwrap();
+            sketch.place(p(1.5, 0.9));
+            sketch.place(p(2.5, 2.1));
+        }
+        // a notch cut off a corner is no wall of the kernel: told, the sketch stays and the wall is as it was
+        let before = app.modeller.model.clone();
+        let saved = app.modeller.sketch.as_ref().unwrap().segments.clone();
+        app.modeller.sketch.as_mut().unwrap().segments[1..3].clone_from_slice(&[seg((5.0, 0.0), (5.0, 2.0)), seg((5.0, 2.0), (0.0, 2.5))]);
+        let _ = app.update(Message::EditMode);
+        assert_eq!(app.modeller.sketch.as_ref().and_then(|s| s.error), Some(SketchError::WallProfile));
+        assert_eq!(app.modeller.model, before);
+        app.modeller.sketch.as_mut().unwrap().segments = saved;
+        let _ = app.update(Message::EditMode);
+        assert!(app.modeller.sketch.is_none() && app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+        let Shape::Planar(PlanarDef { openings, form: PlanarForm::Wall { start, end, height, .. }, .. }) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert!(start.distance(p(1.0, 1.0)) < 1e-9 && end.distance(p(6.0, 1.0)) < 1e-9 && (height - 2.5).abs() < 1e-9);
+        assert_eq!(openings.len(), 1);
+        assert!((openings[0].along - 1.5).abs() < 1e-6 && (openings[0].sill - 0.9).abs() < 1e-6 && (openings[0].width - 1.0).abs() < 1e-6 && (openings[0].height - 1.2).abs() < 1e-6);
+        // one step takes it all back
+        let _ = app.update(Message::Undo);
+        let Shape::Planar(PlanarDef { openings, form: PlanarForm::Wall { end, height, .. }, .. }) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert!(openings.is_empty() && end.distance(p(5.0, 1.0)) < 1e-9 && height == 3.0);
+    }
+
+    #[test]
+    fn the_element_whose_sketch_is_open_is_left_out_of_the_view_so_its_lines_show() {
+        let (mut app, id) = floor();
+        let hidden = |app: &App| {
+            let index = app.explode_index.clone().expect("the model is shown");
+            let unit = index.element_unit(app.shown_modelled(id).expect("the floor is shown")).unwrap();
+            app.units[unit][3] as u8 & crate::units::UNIT_HIDDEN != 0
+        };
+        assert!(!hidden(&app));
+        let _ = app.update(Message::EditMode);
+        assert!(hidden(&app), "the floor is not drawn while its outline is a sketch");
+        // and the lines are there to be drawn
+        let overlay = app.sketch_overlay(Color::BLACK, Color::WHITE).unwrap();
+        assert!(overlay.lines.as_ref().is_some_and(|l| l.len() >= 4) && overlay.points.len() == 4);
+        let _ = app.update(Message::SketchCancel);
+        assert!(!hidden(&app), "Esc shows it again");
+        // finishing shows the floor made from the lines
+        let _ = app.update(Message::EditMode);
+        assert!(hidden(&app));
+        let _ = app.update(Message::EditMode);
+        assert!(app.modeller.sketch.is_none() && !hidden(&app));
+    }
+
+    #[test]
     fn a_circle_drawn_in_the_sketch_is_a_round_floor() {
         let mut app = new_floor();
-        app.sketch_key('c');
+        type_keys(&mut app, "ci");
         click(&mut app, 3.0, 3.0);
         click(&mut app, 5.0, 3.0);
         let sketch = app.modeller.sketch.as_ref().unwrap();
@@ -4216,7 +4456,7 @@ pub mod sketch {
             app.add_element("Wall", None, Shape::Planar(PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
         }
         let _ = app.update(Message::ModelTool(Some((suite_modeller::ModelTool::Slab, "Slab"))));
-        app.sketch_key('o');
+        type_keys(&mut app, "pk");
         // a click on the inner side of each wall
         for (x, y) in [(2.0, 0.1), (3.9, 1.5), (2.0, 2.9), (0.1, 1.5)] {
             click(&mut app, x, y);
@@ -4293,13 +4533,13 @@ pub mod sketch {
         stair_tool(&mut app);
         assert!(app.modeller.sketch.as_ref().is_some_and(|s| s.stair && s.new.is_some()));
         // an outline alone is told to want its line
-        app.sketch_key('r');
+        type_keys(&mut app, "rc");
         click(&mut app, 0.0, 0.0);
         click(&mut app, 8.0, 6.0);
         let _ = app.update(Message::EditMode);
         assert_eq!(app.modeller.sketch.as_ref().and_then(|s| s.error), Some(SketchError::NoPath));
         // with the line from its foot to its head: 17 steps, 16 treads across the outline
-        app.sketch_key('p');
+        type_keys(&mut app, "lp");
         click(&mut app, 0.0, 3.0);
         click(&mut app, 8.0, 3.0);
         let _ = app.update(Message::EditMode);
@@ -4311,7 +4551,7 @@ pub mod sketch {
         assert!(app.modeller.sketch.is_none() && app.modeller.tool.is_none());
         // a line alone with a corner: two flights and a landing, as wide as the strip says
         stair_tool(&mut app);
-        app.sketch_key('p');
+        type_keys(&mut app, "lp");
         for (x, y) in [(20.0, 0.0), (23.0, 0.0), (23.0, 3.0)] {
             click(&mut app, x, y);
         }
@@ -4354,7 +4594,7 @@ pub mod sketch {
             let _ = app.update(Message::RoofTool("Roof"));
             app.place_message(PlaceMessage::Field(PlaceField::Sill, "0".into()));
             app.place_message(PlaceMessage::Field(PlaceField::Offset, raised.into()));
-            app.sketch_key('r');
+            type_keys(app, "rc");
             click(app, 0.0, 0.0);
             click(app, 4.0, 4.0);
             let _ = app.update(Message::EditMode);
@@ -4382,7 +4622,7 @@ pub mod sketch {
         assert!(app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some()) && app.sketching_roof());
         assert_eq!(app.modeller.placement.of(suite_modeller::ModelTool::Slab).sill, ROOF_PITCH);
         // a rectangle of 10 by 6, every line an eave at 30 degrees: a hip roof of four planes
-        app.sketch_key('r');
+        type_keys(&mut app, "rc");
         click(&mut app, 0.0, 0.0);
         click(&mut app, 10.0, 6.0);
         let _ = app.update(Message::EditMode);
@@ -4397,10 +4637,10 @@ pub mod sketch {
         // the short sides without a slope (H on the picked line), the long ones at 45: a gable roof
         let _ = app.update(Message::RoofTool("Roof"));
         app.place_message(PlaceMessage::Field(PlaceField::Sill, "45".into()));
-        app.sketch_key('r');
+        type_keys(&mut app, "rc");
         click(&mut app, 0.0, 0.0);
         click(&mut app, 10.0, 6.0);
-        app.sketch_key('r');
+        type_keys(&mut app, "rc");
         for (x, y) in [(0.0, 3.0), (10.0, 3.0)] {
             click(&mut app, x, y);
             assert!(app.modeller.sketch.as_ref().unwrap().picked.is_some());
@@ -4412,7 +4652,7 @@ pub mod sketch {
         // every line without a slope, or the strip's angle at 0: one flat roof
         let _ = app.update(Message::RoofTool("Roof"));
         app.place_message(PlaceMessage::Field(PlaceField::Sill, "0".into()));
-        app.sketch_key('r');
+        type_keys(&mut app, "rc");
         click(&mut app, 20.0, 0.0);
         click(&mut app, 24.0, 4.0);
         let _ = app.update(Message::EditMode);
@@ -4421,10 +4661,10 @@ pub mod sketch {
         // a picked line gets an angle of its own: a single pitch of 10 degrees from that eave
         let _ = app.update(Message::RoofTool("Roof"));
         app.place_message(PlaceMessage::Field(PlaceField::Sill, "0".into()));
-        app.sketch_key('r');
+        type_keys(&mut app, "rc");
         click(&mut app, 30.0, 0.0);
         click(&mut app, 34.0, 4.0);
-        app.sketch_key('r');
+        type_keys(&mut app, "rc");
         click(&mut app, 32.0, 0.0);
         let _ = app.update(Message::SketchSlope("10".into()));
         let _ = app.update(Message::EditMode);

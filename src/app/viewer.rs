@@ -12,6 +12,7 @@ pub impl App {
             if let Some(mut sketch) = self.modeller.sketch.take() {
                 sketch.held = None;
                 self.modeller.parked_sketch = Some(sketch);
+                self.update_units();
             }
             self.modeller.offset = None;
             self.modeller.pair_edit = None;

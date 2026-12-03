@@ -10,12 +10,12 @@
 //!   given an angle of its own, and **H** takes its slope away or gives it back: a line without
 //!   a slope is a gable (or, with none sloping, the roof is flat). Finished, the roof is a roof
 //!   slab for every plane, each rising from its eave (see `bim_core::element::roof_planes`).
-//! - **A stair.** The Stair tool's Sketch opens the same sketch for a stair. **P** draws the line
+//! - **A stair.** The Stair tool's Sketch opens the same sketch for a stair. **LP** draws the line
 //!   it climbs along, from its foot: each click a point. With an outline drawn, the stair is the
 //!   outline cut into treads across that line, from its first point to its last. With no outline
 //!   the stair runs along the line itself, as wide as the tool's strip says, with a landing on
 //!   every corner of it.
-//! - **C** draws a circle with two clicks: its centre and a point on it. **O** takes a line over
+//! - **CI** draws a circle with two clicks: its centre and a point on it. **PK** takes a line over
 //!   from what is there: a click on a side of a wall, an edge of a floor, a beam or a grid line
 //!   adds that line to the sketch, and where it meets a line taken before the two are made to
 //!   end in their corner.
@@ -23,12 +23,22 @@
 //! - **The lines.** Each edge of the outline is a line of its own, straight or an arc; the edges
 //!   of the floor's openings too. While the sketch is open they need not close: lines are added,
 //!   cut and removed freely, and the floor stays as it was.
-//! - **L** draws lines, each click a point, one line running on from the last. **R** draws a
-//!   rectangle with two clicks. **A** draws an arc with three: its start, its end, and a point
-//!   it runs through. A click near an end of a line, or near a point of another element, lands on
-//!   it; else it is rounded as other moves are.
-//! - **T** trims: a click on a line takes the stretch under it away, between the two nearest
+//! - **LI** draws lines, each click a point, one line running on from the last; **CL** closes the
+//!   chain. **RC** draws a rectangle with two clicks. **AR** draws an arc with three: its start,
+//!   its end, and a point it runs through. **EL** draws an ellipse. A click near an end of a
+//!   line, or near a point of another element, lands on it; else it is rounded as other moves
+//!   are.
+//! - **SP** draws a spline: each click a point, and the curve runs smoothly through them (a
+//!   centripetal Catmull-Rom curve, kept as short straight lines, so trimming, loops and
+//!   finishing treat it as any lines). The right button or Enter ends it; a click on its first
+//!   point closes it. A further right button or Enter then finishes the sketch.
+//! - **TR** trims: a click on a line takes the stretch under it away, between the two nearest
 //!   places where other lines cross or touch it; a line nothing crosses goes whole.
+//! - **Two letters.** Every tool is two letters, as the Modeller has its other keys: the first
+//!   waits (in `Sketch::pending`) for the second, a single letter does nothing, and Esc lets a
+//!   waiting letter go. **CO** copies the picked line. **H**, alone, is the slope of a roof's
+//!   picked line. The ribbon tab "Sketch" (it shows while a sketch is open) has the same tools as
+//!   buttons.
 //! - **With no tool** a click picks a line (Delete removes it) and a drag moves a point, with the
 //!   ends of every line that met there.
 //! - **Tab finishes.** The lines must make closed loops: every point the end of two lines. A gap
@@ -37,6 +47,10 @@
 //!   It is one step to take back; what the kernel refuses (loops that cross, an opening outside
 //!   the outline) is told too.
 //! - **Esc** lets a tool go, then leaves the sketch with the floor unchanged.
+//! - **A wall.** Tab on a selected wall of the kernel opens its sketch too: a rectangle in its
+//!   face, its openings as rectangles inside it. Tab sets its length and height from the outline
+//!   and its openings from the rectangles; an outline that is no rectangle is told and the
+//!   sketch stays open.
 //! - **A framed wall.** Tab on a selected timber frame, steel frame or metal stud wall opens the
 //!   same sketch in the wall's own face, upright: its outline and its openings as lines. A
 //!   rectangle drawn inside it is an opening, framed as the wall's type frames openings; a
@@ -66,12 +80,35 @@ const ON_LINE: f32 = 4.0;
 /// A click is rounded to this (metres).
 const ROUND: f64 = 0.01;
 
+/// What a pair of letters typed in the sketch does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SketchKey {
+    Tool(SketchTool),
+    /// Closes the chain of lines under way.
+    Close,
+}
+
+/// The two letters of the sketch's commands, as the rest of the Modeller has its two-letter keys.
+pub const KEY_PAIRS: [(&str, SketchKey); 11] = [
+    ("li", SketchKey::Tool(SketchTool::Line)),
+    ("rc", SketchKey::Tool(SketchTool::Rectangle)),
+    ("ci", SketchKey::Tool(SketchTool::Circle)),
+    ("ar", SketchKey::Tool(SketchTool::Arc)),
+    ("el", SketchKey::Tool(SketchTool::Ellipse)),
+    ("sp", SketchKey::Tool(SketchTool::Spline)),
+    ("pk", SketchKey::Tool(SketchTool::Trace)),
+    ("tr", SketchKey::Tool(SketchTool::Trim)),
+    ("co", SketchKey::Tool(SketchTool::Copy)),
+    ("lp", SketchKey::Tool(SketchTool::Path)),
+    ("cl", SketchKey::Close),
+];
+
 pub use crate::app::kinds::modeller::sketch::Segment;
 
 #[easy_ext::ext(SegmentExt)]
 pub impl Segment {
     fn line(a: DVec2, b: DVec2) -> Self {
-        Self { a, b, bulge: 0.0 }
+        Self { a, b, bulge: 0.0, curve: false }
     }
 
     /// The arc from `a` to `b` through `p`; a straight line where the three lie on one.
@@ -82,7 +119,7 @@ pub impl Segment {
         }
         // the angle the chord is seen under from `p` gives how far the arc turns
         let seen = (a - p).angle_to(b - p).abs();
-        Self { a, b, bulge: ((PI - seen) / 2.0).tan() * -side.signum() }
+        Self { a, b, bulge: ((PI - seen) / 2.0).tan() * -side.signum(), curve: false }
     }
 
     fn length(&self) -> f64 {
@@ -121,7 +158,7 @@ pub impl Segment {
     /// The stretch of it from `from` to `to` of the way along.
     fn part(&self, from: f64, to: f64) -> Self {
         let bulge = arc_of(self.a, self.b, self.bulge).map_or(0.0, |(.., turn)| (turn * (to - from) / 4.0).tan());
-        Self { a: self.at(from), b: self.at(to), bulge }
+        Self { a: self.at(from), b: self.at(to), bulge, curve: self.curve }
     }
 
     /// Its points to draw it by: its ends for a straight line, chords along an arc.
@@ -193,7 +230,7 @@ pub impl Sketch {
     /// The points of the sketch, each once: the ends of its lines.
     fn points(&self) -> Vec<DVec2> {
         let mut points: Vec<DVec2> = Vec::new();
-        for p in self.segments.iter().flat_map(|s| [s.a, s.b]) {
+        for p in self.segments.iter().flat_map(|s| [s.a, s.b]).chain(self.spline.iter().copied()) {
             if !points.iter().any(|q| q.distance(p) <= MEET) {
                 points.push(p);
             }
@@ -204,7 +241,7 @@ pub impl Sketch {
     fn copy_at(&self, base: DVec2, target: DVec2) -> Option<Segment> {
         let s = self.segments.get(self.picked?)?;
         let delta = target - base;
-        Some(Segment { a: s.a + delta, b: s.b + delta, bulge: s.bulge })
+        Some(Segment { a: s.a + delta, b: s.b + delta, bulge: s.bulge, curve: s.curve })
     }
 
     /// The lines a click would add now: from the points clicked to the cursor.
@@ -216,13 +253,18 @@ pub impl Sketch {
             (SketchTool::Path, _, _, Some(b)) => self.path.last().map(|a| vec![Segment::line(*a, b)]).unwrap_or_default(),
             (SketchTool::Circle, Some(a), _, Some(b)) if a.distance(b) > MEET => circle(a, b).to_vec(),
             (SketchTool::Arc, Some(a), Some(b), Some(p)) => vec![Segment::through(a, b, p)],
+            (SketchTool::Spline, _, _, Some(b)) if !self.spline.is_empty() => {
+                let mut through = self.spline.clone();
+                through.push(b);
+                spline_segments(&through, false)
+            }
             (SketchTool::Ellipse, Some(a), Some(b), Some(p)) => ellipse(a, b, p),
             _ => Vec::new(),
         }
     }
 
-    /// C while the Line tool has a line under way: the line goes back to where the chain began, and
-    /// the outline closes. False when no chain runs, which leaves C to the Circle tool.
+    /// CL while the Line tool has a line under way: the line goes back to where the chain began, and
+    /// the outline closes. False when no chain runs.
     fn close_chain(&mut self) -> bool {
         let (SketchTool::Line, Some(from)) = (self.tool, self.first) else { return false };
         // the chain's start is the end of a line that no other line shares
@@ -252,6 +294,9 @@ pub impl Sketch {
                 self.path.push(p);
             }
             return;
+        }
+        if self.tool == SketchTool::Spline {
+            return self.place_spline(p);
         }
         match (self.tool, self.first, self.second) {
             (SketchTool::Copy, Some(a), _) if a.distance(p) > MEET => {
@@ -289,6 +334,28 @@ pub impl Sketch {
             (SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Ellipse, None, _) => self.first = Some(p),
             _ => {}
         }
+    }
+
+    /// A click of the Spline tool at `p`: one more point of the curve under way; a click on its
+    /// first point, with two others before it, closes it.
+    fn place_spline(&mut self, p: DVec2) {
+        match self.spline.first().copied() {
+            Some(first) if self.spline.len() >= 3 && first.distance(p) <= MEET => drop(self.end_spline(true)),
+            _ if self.spline.last().is_some_and(|last| last.distance(p) <= MEET) => {}
+            _ => self.spline.push(p),
+        }
+    }
+
+    /// The spline under way ends: its curve through the points clicked joins the lines (a closed
+    /// one runs round to its first point). False when none was under way.
+    fn end_spline(&mut self, closed: bool) -> bool {
+        let points = std::mem::take(&mut self.spline);
+        if points.is_empty() {
+            return false;
+        }
+        self.segments.extend(spline_segments(&points, closed && points.len() >= 3));
+        self.picked = None;
+        true
     }
 
     /// Takes straight line `line` over into the sketch (not twice). Where its carrier crosses
@@ -401,9 +468,14 @@ pub fn area2(ring: &[DVec2]) -> f64 {
 }
 
 /// The lines with the stretch of line `index` under point `at` taken away: between the two
-/// nearest places where other lines cross or touch it, or the whole line where none does.
+/// nearest places where other lines cross or touch it, or the whole line where none does. A line
+/// that is a piece of a curve (see [`Segment::curve`]) is trimmed with the pieces it joins: the
+/// stretch of the whole curve between two crossings goes.
 pub fn trimmed(segments: &[Segment], index: usize, at: DVec2) -> Vec<Segment> {
     let Some(&s) = segments.get(index) else { return segments.to_vec() };
+    if s.curve {
+        return trimmed_curve(segments, index, at);
+    }
     let t0 = s.along(at);
     let cuts: Vec<f64> = segments.iter().enumerate().filter(|(k, _)| *k != index).flat_map(|(_, o)| s.crossings(o)).collect();
     let from = cuts.iter().copied().filter(|t| *t <= t0).fold(0.0, f64::max);
@@ -420,13 +492,127 @@ pub fn trimmed(segments: &[Segment], index: usize, at: DVec2) -> Vec<Segment> {
     out
 }
 
+/// The pieces of the curve that piece `index` belongs to, in order along it and each the way it
+/// is walked (true: from its end to its start), and whether the curve runs round to where it
+/// began. Pieces join where two of them, and no other line, end in one point.
+fn curve_pieces(segments: &[Segment], index: usize) -> (Vec<(usize, bool)>, bool) {
+    // the piece that runs on from point `end` of the one walked last, not walked yet
+    let next = |end: DVec2, walked: &[(usize, bool)]| -> Option<(usize, bool)> {
+        let touching = segments.iter().flat_map(|s| [s.a, s.b]).filter(|p| p.distance(end) <= MEET).count();
+        if touching != 2 {
+            return None;
+        }
+        segments.iter().enumerate().filter(|(k, s)| s.curve && !walked.iter().any(|(w, _)| w == k)).find_map(|(k, s)| {
+            if s.a.distance(end) <= MEET {
+                Some((k, false))
+            } else if s.b.distance(end) <= MEET {
+                Some((k, true))
+            } else {
+                None
+            }
+        })
+    };
+    let walked_end = |&(k, reversed): &(usize, bool)| if reversed { segments[k].a } else { segments[k].b };
+    let walked_start = |&(k, reversed): &(usize, bool)| if reversed { segments[k].b } else { segments[k].a };
+    let mut chain = vec![(index, false)];
+    while let Some(piece) = next(walked_end(chain.last().unwrap()), &chain) {
+        chain.push(piece);
+    }
+    // round to where it began: the last piece ends in the first one's start
+    let closed = chain.len() > 1 && walked_end(chain.last().unwrap()).distance(walked_start(&chain[0])) <= MEET;
+    if !closed {
+        // walk the other way too, and put what is found before the piece
+        let mut before: Vec<(usize, bool)> = Vec::new();
+        let mut seen = chain.clone();
+        let mut at = walked_start(&chain[0]);
+        while let Some((k, reversed)) = next(at, &seen) {
+            // found by its end at `at`, so it is walked the other way round to come to it
+            let piece = (k, !reversed);
+            seen.push(piece);
+            before.push(piece);
+            at = walked_start(&piece);
+        }
+        before.reverse();
+        before.extend(chain);
+        chain = before;
+    }
+    (chain, closed)
+}
+
+/// [`trimmed`] for a piece of a curve: the stretch of the whole curve under `at`, between the
+/// nearest places where other lines cross or touch it, or its ends.
+fn trimmed_curve(segments: &[Segment], index: usize, at: DVec2) -> Vec<Segment> {
+    let (chain, closed) = curve_pieces(segments, index);
+    let n = chain.len();
+    let walked = |&(k, reversed): &(usize, bool)| {
+        let s = segments[k];
+        if reversed { Segment { a: s.b, b: s.a, bulge: -s.bulge, ..s } } else { s }
+    };
+    let others: Vec<Segment> = segments.iter().enumerate().filter(|(o, _)| chain.iter().all(|(c, _)| c != o)).map(|(_, s)| *s).collect();
+    // where along the curve (a piece is one long, from its start to its end) other lines meet it
+    let mut cuts: Vec<f64> = Vec::new();
+    for (j, piece) in chain.iter().enumerate() {
+        let walking = walked(piece);
+        cuts.extend(others.iter().flat_map(|o| walking.crossings(o)).map(|t| j as f64 + t));
+        // a line that ends where two pieces join
+        if (j > 0 || closed) && others.iter().any(|o| o.distance(walking.a) <= MEET) {
+            cuts.push(j as f64);
+        }
+    }
+    let first = chain.iter().position(|(k, _)| *k == index).unwrap_or(0);
+    let on = walked(&chain[first]);
+    let t = on.along(at);
+    let here = first as f64 + t;
+    let (from, to) = if closed {
+        let nearest_before = cuts.iter().copied().filter(|c| *c <= here).fold(f64::NEG_INFINITY, f64::max);
+        let nearest_after = cuts.iter().copied().filter(|c| *c >= here).fold(f64::INFINITY, f64::min);
+        let lowest = cuts.iter().copied().fold(f64::INFINITY, f64::min);
+        let highest = cuts.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        if cuts.is_empty() {
+            // nothing crosses it: the whole curve goes
+            (0.0, n as f64)
+        } else {
+            (if nearest_before.is_finite() { nearest_before } else { highest - n as f64 }, if nearest_after.is_finite() { nearest_after } else { lowest + n as f64 })
+        }
+    } else {
+        (cuts.iter().copied().filter(|c| *c <= here).fold(0.0, f64::max), cuts.iter().copied().filter(|c| *c >= here).fold(n as f64, f64::min))
+    };
+    // what is kept of the curve, from its start and to its end, or on the way round
+    let kept: Vec<(f64, f64)> = if closed { vec![(to, from + n as f64)] } else { vec![(0.0, from), (to, n as f64)] };
+    let wraps = if closed { 2 } else { 1 };
+    let mut pieces: Vec<(usize, Segment)> = Vec::new();
+    for (lo, hi) in kept {
+        for wrap in 0..wraps {
+            for (j, piece) in chain.iter().enumerate() {
+                let base = (j + wrap * n) as f64;
+                let (u, v) = ((lo - base).max(0.0), (hi - base).min(1.0));
+                let walking = walked(piece);
+                if v - u > 1e-9 && walking.length() * (v - u) > MEET {
+                    // as the piece was drawn: the part of it walked from u to v is, drawn the other way, from 1 - v to 1 - u
+                    let part = if piece.1 { segments[piece.0].part(1.0 - v, 1.0 - u) } else { segments[piece.0].part(u, v) };
+                    pieces.push((piece.0, part));
+                }
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(segments.len());
+    for (k, s) in segments.iter().enumerate() {
+        if chain.iter().any(|(c, _)| *c == k) {
+            out.extend(pieces.iter().filter(|(p, _)| *p == k).map(|(_, part)| *part));
+        } else {
+            out.push(*s);
+        }
+    }
+    out
+}
+
 /// The circle about `centre` through `on`, as four quarter arcs that run round anticlockwise.
 fn circle(centre: DVec2, on: DVec2) -> [Segment; 4] {
     let r = on - centre;
     let at = |k: usize| centre + DVec2::from_angle(k as f64 * PI / 2.0).rotate(r);
     // a quarter turn: the tangent of a quarter of it; it bows to the right of its way
     let bulge = (PI / 8.0).tan();
-    [0, 1, 2, 3].map(|k| Segment { a: at(k), b: at(k + 1), bulge })
+    [0, 1, 2, 3].map(|k| Segment { a: at(k), b: at(k + 1), bulge, curve: true })
 }
 
 /// The ellipse about `centre` with one half axis from there to `axis_end` and the other as far as `p`
@@ -445,7 +631,65 @@ fn ellipse(centre: DVec2, axis_end: DVec2, p: DVec2) -> Vec<Segment> {
         let t = k * TAU / ARCS as f64;
         centre + u * t.cos() + along.perp() * (minor * t.sin())
     };
-    (0..ARCS).map(|k| Segment::through(at(k as f64), at(k as f64 + 1.0), at(k as f64 + 0.5))).collect()
+    (0..ARCS).map(|k| Segment { curve: true, ..Segment::through(at(k as f64), at(k as f64 + 1.0), at(k as f64 + 0.5)) }).collect()
+}
+
+/// The point `t` (0 to 1) of the way from `p1` to `p2` of the centripetal Catmull-Rom curve
+/// through `p0`, `p1`, `p2` and `p3`: smooth, and without the loops and cusps the uniform one
+/// makes where points lie unevenly.
+fn catmull_rom(p0: DVec2, p1: DVec2, p2: DVec2, p3: DVec2, t: f64) -> DVec2 {
+    let knot = |a: DVec2, b: DVec2| a.distance(b).sqrt().max(1e-9);
+    let (t0, t1) = (0.0, knot(p0, p1));
+    let t2 = t1 + knot(p1, p2);
+    let t3 = t2 + knot(p2, p3);
+    let u = t1 + (t2 - t1) * t;
+    let mix = |a: DVec2, b: DVec2, ta: f64, tb: f64| a * ((tb - u) / (tb - ta)) + b * ((u - ta) / (tb - ta));
+    let (a1, a2, a3) = (mix(p0, p1, t0, t1), mix(p1, p2, t1, t2), mix(p2, p3, t2, t3));
+    let (b1, b2) = (mix(a1, a2, t0, t2), mix(a2, a3, t1, t3));
+    mix(b1, b2, t1, t2)
+}
+
+/// The curve through `points` as short straight lines, each point one of the ends: smooth through
+/// them, and running on to the first point again where `closed`. Two points are one line.
+pub fn spline_segments(points: &[DVec2], closed: bool) -> Vec<Segment> {
+    let mut through: Vec<DVec2> = Vec::with_capacity(points.len());
+    for p in points {
+        if through.last().is_none_or(|last| last.distance(*p) > MEET) {
+            through.push(*p);
+        }
+    }
+    let n = through.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    let closed = closed && n >= 3;
+    let spans = if closed { n } else { n - 1 };
+    let at = |k: isize| -> DVec2 {
+        match (closed, k) {
+            (true, k) => through[k.rem_euclid(n as isize) as usize],
+            // an open curve runs on past its ends as straight as it came
+            (false, k) if k < 0 => through[0] * 2.0 - through[1],
+            (false, k) if k >= n as isize => through[n - 1] * 2.0 - through[n - 2],
+            (false, k) => through[k as usize],
+        }
+    };
+    let mut curve = vec![through[0]];
+    for span in 0..spans as isize {
+        let (p0, p1, p2, p3) = (at(span - 1), at(span), at(span + 1), at(span + 2));
+        // a longer span gets more chords: about one to half a metre, between 8 and 24
+        let chords = ((p1.distance(p2) / 0.5).ceil() as usize).clamp(8, 24);
+        for k in 1..chords {
+            curve.push(catmull_rom(p0, p1, p2, p3, k as f64 / chords as f64));
+        }
+        curve.push(p2);
+    }
+    // a closed curve ends exactly where it began, so the lines make a loop
+    if closed {
+        if let Some(last) = curve.last_mut() {
+            *last = through[0];
+        }
+    }
+    curve.windows(2).map(|w| Segment { curve: true, ..Segment::line(w[0], w[1]) }).collect()
 }
 
 /// How far the end of a line taken over may lie from the corner it is made to end in (metres):
@@ -459,7 +703,7 @@ fn same_line(a: DVec2, b: DVec2, line: &Segment) -> bool {
 }
 
 /// The four sides of the rectangle between corners `a` and `b`.
-fn rectangle(a: DVec2, b: DVec2) -> [Segment; 4] {
+pub fn rectangle(a: DVec2, b: DVec2) -> [Segment; 4] {
     let (c, d) = (DVec2::new(b.x, a.y), DVec2::new(a.x, b.y));
     [Segment::line(a, c), Segment::line(c, b), Segment::line(b, d), Segment::line(d, a)]
 }
@@ -477,9 +721,9 @@ pub impl App {
         })
     }
 
-    /// Whether `id` has an outline in a plane that "Edit sketch" opens as a sketch: what Tab opens
-    /// (a floor, a roof, a zone, a system) and a wall, which has its sides and its openings in its
-    /// own face (Tab on a wall takes its grips).
+    /// Whether `id` has an outline in a plane that Tab and "Edit sketch" open as a sketch: a floor,
+    /// a roof, a zone, a system, and a wall, which has its outline and its openings in its own
+    /// face.
     fn outlined(&self, id: ElementId) -> bool {
         self.sketchable(id) || self.modeller.model.get(id).is_some_and(|e| matches!(e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })))
     }
@@ -536,14 +780,16 @@ pub impl App {
             _ => return,
         };
         let n = outline.len();
-        let mut segments: Vec<Segment> = (0..n).map(|i| Segment { a: outline[i], b: outline[(i + 1) % n], bulge: bulges.get(i).copied().unwrap_or(0.0) }).collect();
+        let mut segments: Vec<Segment> = (0..n).map(|i| Segment { a: outline[i], b: outline[(i + 1) % n], bulge: bulges.get(i).copied().unwrap_or(0.0), curve: false }).collect();
         for hole in &holes {
             segments.extend((0..hole.len()).map(|i| Segment::line(hole[i], hole[(i + 1) % hole.len()])));
         }
         self.select_tool();
         self.modeller.refusal = None;
         self.measure.tool = None;
-        self.modeller.sketch = Some(Sketch { element: Some(element), new: None, stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, held: None, error: None, face });
+        self.modeller.sketch = Some(Sketch { element: Some(element), new: None, stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, held: None, error: None, pending: None, spline: Vec::new(), face });
+        // the element is left out of the view while its lines are drawn
+        self.update_units();
     }
 
     /// A tool of the Modeller is chosen (from the ribbon or by its keys): as
@@ -560,7 +806,7 @@ pub impl App {
     fn open_new_sketch(&mut self, name: &'static str) {
         let (z, storey, level) = self.work_plane();
         let top = super::slab_top(z, storey, &self.modeller.placement.of(super::ModelTool::Slab));
-        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
+        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The Stair tool's Sketch: opens an empty sketch for a new stair, with the Line tool on, or
@@ -574,7 +820,7 @@ pub impl App {
         let (z, _, level) = self.work_plane();
         let top = z + self.modeller.placement.of(super::ModelTool::Stair).offset;
         self.modeller.points.clear();
-        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: true, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
+        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: true, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The sketch of a new floor or stair leaves, and its tool with it.
@@ -583,6 +829,8 @@ pub impl App {
             self.modeller.tool = None;
         }
         self.modeller.refusal = None;
+        // an element whose sketch it was shows again
+        self.update_units();
     }
 
     /// The straight line of the model under viewport point (x, y), to take over into the sketch:
@@ -698,7 +946,7 @@ pub impl App {
     /// its tool takes no points.
     fn sketch_place_at(&mut self, p: DVec2) -> Option<usize> {
         let sketch = self.modeller.sketch.as_mut()?;
-        if !matches!(sketch.tool, SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Ellipse | SketchTool::Path) {
+        if !matches!(sketch.tool, SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Ellipse | SketchTool::Spline | SketchTool::Path) {
             return None;
         }
         self.modeller.refusal = None;
@@ -715,7 +963,7 @@ pub impl App {
                 let under = self.sketch_line_under(x, y, width, height).map(|(index, _)| index);
                 self.modeller.sketch.as_mut().unwrap().picked = under;
             }
-            SketchTool::Copy | SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Ellipse | SketchTool::Path => {
+            SketchTool::Copy | SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Ellipse | SketchTool::Spline | SketchTool::Path => {
                 let p = self.sketch_point(x, y, width, height, None);
                 if let (Some(p), Some(sketch)) = (p, self.modeller.sketch.as_mut()) {
                     sketch.place(p);
@@ -764,55 +1012,84 @@ pub impl App {
         true
     }
 
-    /// A key in the sketch: L, R, A and T take a tool (the same key again lets it go), S lets
-    /// the tool go.
+    /// A key in the sketch. The tools take two letters, as elsewhere in the Modeller: LI line, RC
+    /// rectangle, CI circle, AR arc, EL ellipse, SP spline, PK pick lines, TR trim, CO copy and
+    /// LP a stair's climb line (the same pair again lets the tool go); CL closes a chain of lines
+    /// under way. The first letter waits in `Sketch::pending` for its pair, whatever the time;
+    /// Esc lets it go. H, alone, takes the slope of the picked line of a roof's outline away or
+    /// gives it back.
     fn sketch_key(&mut self, key: char) {
         let Some(sketch) = self.modeller.sketch.as_mut() else { return };
-        // C closes a chain of lines under way, as in a line command; else it is the Circle tool
-        if key.eq_ignore_ascii_case(&'c') && sketch.close_chain() {
+        let key = key.to_ascii_lowercase();
+        if key == 'h' {
+            sketch.pending = None;
+            if let Some(line) = sketch.picked.and_then(|k| sketch.segments.get(k)).copied() {
+                match sketch.slopes.iter().position(|(a, b, _)| same_line(*a, *b, &line)) {
+                    Some(k) if sketch.slopes[k].2 == 0.0 => drop(sketch.slopes.remove(k)),
+                    Some(k) => sketch.slopes[k].2 = 0.0,
+                    None => sketch.slopes.push((line.a, line.b, 0.0)),
+                }
+            }
             return;
         }
-        let tool = match key.to_ascii_lowercase() {
-            'l' => SketchTool::Line,
-            'r' => SketchTool::Rectangle,
-            'c' => SketchTool::Circle,
-            'a' => SketchTool::Arc,
-            'e' => SketchTool::Ellipse,
-            'o' => SketchTool::Trace,
-            'p' if sketch.stair => SketchTool::Path,
-            't' => SketchTool::Trim,
-            // H: the picked line of a roof's outline loses its slope, or gets it back
-            'h' => {
-                if let Some(line) = sketch.picked.and_then(|k| sketch.segments.get(k)).copied() {
-                    match sketch.slopes.iter().position(|(a, b, _)| same_line(*a, *b, &line)) {
-                        Some(k) if sketch.slopes[k].2 == 0.0 => drop(sketch.slopes.remove(k)),
-                        Some(k) => sketch.slopes[k].2 = 0.0,
-                        None => sketch.slopes.push((line.a, line.b, 0.0)),
-                    }
-                }
-                return;
-            }
-            's' => SketchTool::Pick,
-            _ => return,
+        let Some(first) = sketch.pending.take() else {
+            sketch.pending = KEY_PAIRS.iter().any(|(pair, _)| pair.starts_with(key)).then_some(key);
+            return;
         };
+        let pair: String = [first, key].iter().collect();
+        match KEY_PAIRS.iter().find(|(p, _)| *p == pair) {
+            Some((_, SketchKey::Close)) => {
+                sketch.close_chain();
+            }
+            Some((_, SketchKey::Tool(tool))) => self.sketch_set_tool(*tool),
+            // no such pair: the second letter may start one of its own
+            None => sketch.pending = KEY_PAIRS.iter().any(|(p, _)| p.starts_with(key)).then_some(key),
+        }
+    }
+
+    /// Takes `tool` (the same tool again lets it go): from its two letters or the ribbon. A line
+    /// or arc under way carries on into the other; the Copy tool keeps the line picked; the
+    /// climb line is a stair's only.
+    fn sketch_set_tool(&mut self, tool: SketchTool) {
+        let Some(sketch) = self.modeller.sketch.as_mut() else { return };
+        sketch.pending = None;
+        if tool == SketchTool::Path && !sketch.stair {
+            return;
+        }
+        // a spline under way is done with when another tool is taken
+        if tool != SketchTool::Spline {
+            sketch.end_spline(false);
+        }
+        sketch.held = None;
+        if tool == SketchTool::Copy {
+            sketch.tool = SketchTool::Copy;
+            (sketch.first, sketch.second) = (None, None);
+            return;
+        }
         let continues = matches!((sketch.tool, tool), (SketchTool::Line, SketchTool::Arc) | (SketchTool::Arc, SketchTool::Line));
         sketch.tool = if sketch.tool == tool { SketchTool::Pick } else { tool };
-        if !continues { sketch.first = None; }
+        if !continues {
+            sketch.first = None;
+        }
         sketch.second = None;
         sketch.picked = None;
     }
 
-    /// The right button in the sketch, which has no menu: an outline that closes becomes the
-    /// element, as Enter makes it; else the line under way stops, then the tool lets go, as Esc
-    /// does, but the sketch stays. False when no sketch is open.
+    /// The right button in the sketch, which has no menu: a spline under way ends; an outline that
+    /// closes becomes the element, as Enter makes it; else the line under way stops, then the tool
+    /// lets go, as Esc does, but the sketch stays. False when no sketch is open.
     fn sketch_right_click(&mut self) -> bool {
-        let Some(sketch) = self.modeller.sketch.as_ref() else { return false };
+        let Some(sketch) = self.modeller.sketch.as_mut() else { return false };
+        if sketch.end_spline(false) {
+            return true;
+        }
         let closes = !sketch.stair && loops(&sketch.segments).is_ok();
         if closes {
             self.finish_sketch();
             return true;
         }
         if let Some(sketch) = self.modeller.sketch.as_mut() {
+            sketch.pending = None;
             if sketch.first.is_some() {
                 (sketch.first, sketch.second) = (None, None);
             } else if sketch.tool != SketchTool::Pick {
@@ -820,6 +1097,14 @@ pub impl App {
             }
         }
         true
+    }
+
+    /// Enter in the sketch: a spline under way ends; else the sketch finishes, as Tab does.
+    fn sketch_enter(&mut self) {
+        if self.modeller.sketch.as_mut().is_some_and(|s| s.end_spline(false)) {
+            return;
+        }
+        self.finish_sketch();
     }
 
     /// Delete in the sketch: the picked line goes. False when no sketch is open.
@@ -832,11 +1117,15 @@ pub impl App {
         true
     }
 
-    /// Esc in the sketch: a line under way stops, then the tool goes, then the sketch leaves with
+    /// Esc in the sketch: a letter waiting for its pair goes, a spline under way is dropped, a line under way stops, then the tool goes, then the sketch leaves with
     /// the floor unchanged. False when no sketch is open.
     fn sketch_escape(&mut self) -> bool {
         let Some(sketch) = self.modeller.sketch.as_mut() else { return false };
-        if sketch.first.is_some() {
+        if sketch.pending.take().is_some() {
+            // a letter waiting for its pair goes, and nothing else
+        } else if !sketch.spline.is_empty() {
+            sketch.spline.clear();
+        } else if sketch.first.is_some() {
             (sketch.first, sketch.second) = (None, None);
         } else if sketch.tool == SketchTool::Path && !sketch.path.is_empty() {
             // the line as far as it is drawn stays; the tool lets go
@@ -853,6 +1142,10 @@ pub impl App {
     /// opening, if the lines close and the kernel can make the floor; else the sketch stays open
     /// and says why.
     fn finish_sketch(&mut self) {
+        // a spline under way is part of the sketch as far as it goes
+        if let Some(sketch) = self.modeller.sketch.as_mut() {
+            sketch.end_spline(false);
+        }
         if self.modeller.sketch.as_ref().is_some_and(|s| s.stair) {
             return self.finish_stair_sketch();
         }
@@ -956,6 +1249,7 @@ pub impl App {
         };
         let Some(old) = self.modeller.model.get(id).cloned() else {
             self.modeller.sketch = None;
+            self.update_units();
             return;
         };
         let mut shape = old.shape_in_project(&grid);
@@ -1173,7 +1467,7 @@ pub impl App {
                 let Some(&p) = sketch.points().get(index) else { return true };
                 match sketch.tool {
                     SketchTool::Pick => sketch.held = Some(p),
-                    SketchTool::Copy | SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Ellipse | SketchTool::Path => sketch.place(p),
+                    SketchTool::Copy | SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Ellipse | SketchTool::Spline | SketchTool::Path => sketch.place(p),
                     SketchTool::Trim | SketchTool::Trace => {}
                 }
             }
@@ -1309,7 +1603,7 @@ pub impl App {
         let (z, _, level) = self.work_plane();
         self.modeller.points.clear();
         self.modeller.refusal = None;
-        self.modeller.sketch = Some(Sketch { element: None, new: Some(("Zone", level)), stair: false, zone: true, path: Vec::new(), slopes: Vec::new(), top: z, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
+        self.modeller.sketch = Some(Sketch { element: None, new: Some(("Zone", level)), stair: false, zone: true, path: Vec::new(), slopes: Vec::new(), top: z, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The sketch of a new driving zone is finished over `outline`: the zone is made, named for
@@ -1352,8 +1646,8 @@ pub impl App {
         let sketch = self.modeller.sketch.as_ref()?;
         let hint = match sketch.tool {
             SketchTool::Pick => l.text(
-                "Sleep een punt · klik een lijn: kiezen, Del: weg · L: lijn · R: rechthoek · C: cirkel · E: ellips · A: boog · O: overnemen · T: trimmen · Tab: klaar · Esc: annuleren",
-                "Drag a point · click a line: pick, Del: remove · L: line · R: rectangle · C: circle · E: ellipse · A: arc · O: pick lines · T: trim · Tab: done · Esc: cancel",
+                "Sleep een punt · klik een lijn: kiezen, Del: weg · LI: lijn · RC: rechthoek · CI: cirkel · EL: ellips · AR: boog · SP: spline · PK: overnemen · TR: trimmen · Tab: klaar · Esc: annuleren",
+                "Drag a point · click a line: pick, Del: remove · LI: line · RC: rectangle · CI: circle · EL: ellipse · AR: arc · SP: spline · PK: pick lines · TR: trim · Tab: done · Esc: cancel",
             ),
             SketchTool::Copy if sketch.picked.is_none() => l.text("Kopiëren: kies een contourlijn", "Copy: select an outline segment"),
             SketchTool::Copy if sketch.first.is_none() => l.text("Kopiëren: kies het basispunt", "Copy: pick the base point"),
@@ -1366,8 +1660,8 @@ pub impl App {
             ),
             SketchTool::Circle => l.text("Cirkel: klik het middelpunt en een punt op de cirkel · Esc: stoppen · Tab: klaar", "Circle: click its centre and a point on it · Esc: stop · Tab: done"),
             SketchTool::Trace => l.text(
-                "Overnemen: klik een wandzijde, vloerrand, balk of stramien · Esc: stoppen · Tab: klaar",
-                "Pick lines: click a side of a wall, an edge of a floor, a beam or a grid line · Esc: stop · Tab: done",
+                "Overnemen (PK): klik een wandzijde, vloerrand, balk of stramien · Esc: stoppen · Tab: klaar",
+                "Pick lines (PK): click a side of a wall, an edge of a floor, a beam or a grid line · Esc: stop · Tab: done",
             ),
             SketchTool::Ellipse if sketch.second.is_some() => l.text("Klik een punt dat de andere halve as geeft", "Click a point that gives the other half axis"),
             SketchTool::Ellipse if sketch.first.is_some() => l.text("Klik het eind van een as", "Click the end of an axis"),
@@ -1378,7 +1672,11 @@ pub impl App {
                 "Boog: klik het begin, het eind en een punt op de boog · Esc: stoppen · Tab: klaar",
                 "Arc: click its start, its end and a point on it · Esc: stop · Tab: done",
             ),
-            SketchTool::Trim => l.text("Trimmen: klik het stuk dat weg moet · Esc: stoppen · Tab: klaar", "Trim: click the stretch to take away · Esc: stop · Tab: done"),
+            SketchTool::Spline => l.text(
+                "Spline: klik de punten, de kromme loopt er glad doorheen · klik het eerste punt om te sluiten · Enter of rechtermuisknop: klaar met de spline · Esc: weg",
+                "Spline: click the points, the curve runs smoothly through them · click the first point to close it · Enter or right button: end the spline · Esc: drop it",
+            ),
+            SketchTool::Trim => l.text("Trimmen (TR): klik het stuk dat weg moet · Esc: stoppen · Tab: klaar", "Trim (TR): click the stretch to take away · Esc: stop · Tab: done"),
         };
         let why = sketch.error.map(|e| e.reason(l)).or_else(|| self.modeller.refusal.map(|r| l.translate(r.reason())));
         let name = if sketch.stair { l.text("Trapschets", "Stair sketch") } else if sketch.face.is_some() { l.text("Wandschets", "Wall sketch") } else { l.text("Vloerschets", "Floor sketch") };
@@ -1441,6 +1739,58 @@ mod tests {
     }
 
     #[test]
+    fn a_spline_goes_through_its_points_as_one_chain_and_is_smooth() {
+        let p = DVec2::new;
+        let points = [p(0.0, 0.0), p(2.0, 2.0), p(4.0, 0.0), p(6.0, 2.0)];
+        let curve = spline_segments(&points, false);
+        // one chain from the first point to the last, through every point between
+        assert!(curve.windows(2).all(|w| w[0].b.distance(w[1].a) < 1e-12));
+        assert!(curve[0].a.distance(points[0]) < 1e-12 && curve.last().unwrap().b.distance(points[3]) < 1e-12);
+        for point in points {
+            assert!(curve.iter().any(|s| s.a.distance(point) < 1e-12 || s.b.distance(point) < 1e-12), "{point:?}");
+        }
+        // its turn between two lines is small: smooth, no corner (the angle between neighbours)
+        let bend = |w: &[Segment]| (w[0].b - w[0].a).angle_to(w[1].b - w[1].a).abs();
+        assert!(curve.windows(2).all(|w| bend(w) < 0.5), "{:?}", curve.windows(2).map(|w| bend(w)).fold(0.0, f64::max));
+        // points on a straight line stay on it
+        let straight = spline_segments(&[p(0.0, 0.0), p(1.0, 1.0), p(3.0, 3.0)], false);
+        assert!(straight.iter().all(|s| (s.a.x - s.a.y).abs() < 1e-9 && (s.b.x - s.b.y).abs() < 1e-9));
+        // two points are a line (in short stretches), and a point alone is nothing
+        assert!(spline_segments(&[p(0.0, 0.0), p(2.0, 0.0)], false).iter().all(|s| s.a.y == 0.0 && s.b.y == 0.0));
+        assert!(spline_segments(&[p(1.0, 1.0)], false).is_empty());
+        // points twice in a row count once
+        assert_eq!(spline_segments(&[p(0.0, 0.0), p(0.0, 0.0), p(2.0, 0.0)], false).len(), spline_segments(&[p(0.0, 0.0), p(2.0, 0.0)], false).len());
+    }
+
+    #[test]
+    fn a_closed_spline_is_one_loop_and_a_line_across_it_trims_it() {
+        let p = DVec2::new;
+        let curve = spline_segments(&[p(0.0, 0.0), p(4.0, 0.0), p(4.0, 3.0), p(0.0, 3.0)], true);
+        assert_eq!(loops(&curve).map(|r| r.len()), Ok(1));
+        assert!(curve[0].a.distance(curve.last().unwrap().b) < 1e-12);
+        // across it from side to side, the line stays; the curve is cut where the line meets it
+        let mut with = curve.clone();
+        with.push(seg((-1.0, 1.5), (5.0, 1.5)));
+        let cut = trimmed(&with, with.len() - 1, p(2.0, 1.5));
+        assert_eq!(cut.len(), curve.len() + 2, "the line is left in two pieces, outside the curve");
+        // the stretch of the curve between the line and a corner goes: fewer lines than before
+        let k = curve.iter().position(|s| s.a.distance(p(4.0, 0.0)) < 1e-12).unwrap();
+        let bottom_gone = trimmed(&with, k, p(4.0, 0.2));
+        let left: Vec<&Segment> = bottom_gone.iter().filter(|s| s.curve).collect();
+        assert!(!left.is_empty() && left.len() < curve.len());
+        assert!(left.iter().all(|s| s.a.y >= 1.5 - 1e-6 && s.b.y >= 1.5 - 1e-6), "the whole stretch under the line goes, not one piece");
+        // a curve nothing crosses goes whole
+        assert!(trimmed(&curve, k, p(4.0, 0.2)).is_empty());
+        // an open curve crossed once keeps the stretch it is not clicked on, up to the crossing
+        let arch = spline_segments(&[p(0.0, 0.0), p(2.0, 2.0), p(4.0, 0.0)], false);
+        let mut cut = arch.clone();
+        cut.push(seg((2.0, -1.0), (2.0, 3.0)));
+        let right_gone = trimmed(&cut, 0, p(0.0, 0.0));
+        assert!(right_gone.iter().filter(|s| s.curve).all(|s| s.a.x >= 2.0 - 1e-9 && s.b.x >= 2.0 - 1e-9));
+        assert!(right_gone.iter().filter(|s| s.curve).count() >= arch.len() / 2 - 1);
+    }
+
+    #[test]
     fn an_arc_runs_through_its_three_points_and_is_trimmed_where_a_line_crosses_it() {
         // from (0, 0) to (2, 0) through (1, -1): half a circle about (1, 0), counter-clockwise
         let arc = Segment::through(DVec2::ZERO, DVec2::new(2.0, 0.0), DVec2::new(1.0, -1.0));
@@ -1454,7 +1804,7 @@ mod tests {
         assert!(near(&trimmed(&both, 1, DVec2::new(1.0, -1.5)), &[arc, seg((1.0, -1.0), (1.0, 2.0))]));
         // the arc trimmed on its first half: its second half is left, a quarter circle
         let left = trimmed(&both, 0, DVec2::new(0.2, -0.6));
-        let quarter = Segment { a: DVec2::new(1.0, -1.0), b: DVec2::new(2.0, 0.0), bulge: (PI / 8.0).tan() };
+        let quarter = Segment { a: DVec2::new(1.0, -1.0), b: DVec2::new(2.0, 0.0), bulge: (PI / 8.0).tan(), curve: false };
         assert!(near(&left, &[quarter, both[1]]), "{left:?}");
     }
 

@@ -140,6 +140,14 @@ impl App {
         }
     }
 
+    /// The unit of the element whose sketch is open, if one is.
+    fn sketched_unit(&self, index: &crate::explode::ExplodeIndex) -> Option<usize> {
+        let id = self.modeller.sketch.as_ref()?.element?;
+        let scene = self.model.as_ref()?;
+        let entry = if self.models.len() == 1 { 0 } else { self.models.iter().position(|e| Some(e.model.id) == self.modeller.shown).unwrap_or(0) as u32 };
+        index.element_unit(scene.element_with_key(crate::model::ElementKey { model: entry, source: id.0 })?)
+    }
+
     /// The state the renderer gets per unit: the explode offsets and the selected flags.
     pub fn update_units(&mut self) {
         let Some(index) = self.explode_index.clone() else {
@@ -163,6 +171,10 @@ impl App {
                     *f |= UNIT_HIDDEN;
                 }
             }
+        }
+        // the element whose sketch is open is left out, so its lines are not hidden behind it
+        if let Some(flag) = self.sketched_unit(&index).and_then(|unit| flags.get_mut(unit)) {
+            *flag |= UNIT_HIDDEN;
         }
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         for &id in &self.collab.packages.hidden {

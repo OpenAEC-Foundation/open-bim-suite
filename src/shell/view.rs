@@ -15,7 +15,7 @@ impl Studio {
         let l = self.l();
         let c = look.color;
         // the ribbon's tabs are the product's
-        let tabs: Vec<&str> = self.product().pages().iter().map(|p| p.label(l)).collect();
+        let tabs: Vec<&str> = self.ribbon_pages().iter().map(|p| p.label(l)).collect();
         let (status_line, status_full) = self.status_line();
         let mut left = vec![status_line];
         let selected = self.app.selection.len() + self.app.structural.selected.len();
@@ -421,6 +421,19 @@ impl Studio {
             // the page itself is the program; the ribbon only loads it again or opens it outside
             RibbonPage::Planner => vec![("Planner", vec![large("planner.reload"), large("planner.browser")])],
             // FM: the models, the readings read in, and the model coloured by them
+            // the open sketch: the tools to draw with and trim with, and how it ends
+            RibbonPage::Sketch => {
+                let mut edit = vec![large("sketch.trace"), large("sketch.trim"), large("sketch.copy")];
+                if self.app.modeller.sketch.as_ref().is_some_and(|s| s.stair) {
+                    edit.push(large("sketch.path"));
+                }
+                vec![
+                    (l.text("Selecteren", "Select"), vec![large("sketch.pick")]),
+                    (l.text("Tekenen", "Draw"), ["sketch.line", "sketch.rectangle", "sketch.circle", "sketch.arc", "sketch.ellipse", "sketch.spline"].map(large).into()),
+                    (l.text("Wijzigen", "Modify"), edit),
+                    (l.text("Schets", "Sketch"), vec![large("sketch.finish"), large("sketch.cancel")]),
+                ]
+            }
             RibbonPage::Fm => vec![
                 (l.text("Bestand", "File"), vec![large("file.open"), smalls(&["file.add", "file.save-as"])]),
                 (l.text("Meetwaarden", "Readings"), vec![large("fm.import"), large("fm.colour")]),
@@ -461,17 +474,6 @@ impl Studio {
         // a floor, roof or zone selected: the way into its sketch, in the group its tools take
         if matches!(page, RibbonPage::Model | RibbonPage::Mep) && self.app.modeller.sketch.is_none() && matches!(self.app.selected_modelled()[..], [id] if self.app.outlined(id)) {
             groups.insert(0, (l.text("Schets", "Sketch"), vec![large("sketch.edit")]));
-        }
-        // while a sketch is open its tools are the first group of the tabs it is drawn from
-        if matches!(page, RibbonPage::Model | RibbonPage::Mep) && self.app.modeller.sketch.is_some() {
-            let mut tools = vec!["sketch.pick", "sketch.line", "sketch.rectangle", "sketch.circle", "sketch.arc", "sketch.ellipse", "sketch.trace", "sketch.trim"];
-            if self.app.modeller.sketch.as_ref().is_some_and(|s| s.stair) {
-                tools.push("sketch.path");
-            }
-            // three small buttons fit under each other, a fourth would push the caption out
-            let mut parts: Vec<RibbonPart> = tools.chunks(3).map(smalls).collect();
-            parts.extend([large("sketch.finish"), large("sketch.cancel")]);
-            groups.insert(0, (l.text("Schets", "Sketch"), parts));
         }
         groups
     }

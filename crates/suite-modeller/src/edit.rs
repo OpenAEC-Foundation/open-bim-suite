@@ -139,11 +139,11 @@ pub impl App {
     fn toggle_edit(&mut self) {
         if self.modeller.rebar_edit.is_some() { return self.rebar_action(crate::reinforcement::Action::Finish); }
         if let Some((wall,name)) = self.selected_rebar_key() { return self.rebar_action(crate::reinforcement::Action::Edit(wall,name)); }
-        // the sketch of a floor: Tab finishes it, and Tab on a floor opens it
+        // the sketch of a floor or a wall: Tab finishes it, and Tab on a floor or a wall opens it
         if self.modeller.sketch.is_some() {
             return self.finish_sketch();
         }
-        if let Some(floor) = self.editable().filter(|id| self.modeller.edit.is_none() && self.sketchable(*id)) {
+        if let Some(floor) = self.editable().filter(|id| self.modeller.edit.is_none() && self.outlined(*id)) {
             return self.open_sketch(floor);
         }
         if self.modeller.edit.is_some() {

@@ -1900,6 +1900,10 @@ pub struct Sketch {
     pub held: Option<DVec2>,
     /// Why Tab could not finish it.
     pub error: Option<SketchError>,
+    /// The first letter of a two-letter command, typed and waiting for its second (LI, TR ...).
+    pub pending: Option<char>,
+    /// The points clicked so far of a spline under way.
+    pub spline: Vec<DVec2>,
     /// The sketch of a wall: where its face stands. None for a floor's, which lies at `top`.
     pub face: Option<Face>,
 }
@@ -1921,6 +1925,9 @@ pub struct Segment {
     pub a: DVec2,
     pub b: DVec2,
     pub bulge: f64,
+    /// The line is a piece of a curve (a spline, an ellipse, a circle) that runs on in the pieces
+    /// it joins: Trim takes the whole stretch of the curve between two crossings, not one piece.
+    pub curve: bool,
 }
 
 /// What a click in the sketch does.
@@ -1939,6 +1946,8 @@ pub enum SketchTool {
     /// Takes over the line under the click: a wall's side, a floor's edge, a grid line.
     Trace,
     Trim,
+    /// A smooth curve through the points clicked, kept as short straight lines.
+    Spline,
     /// The line a stair climbs along, from its foot: each click a point of it.
     Path,
 }
@@ -1968,7 +1977,7 @@ impl SketchError {
             Self::Empty => l.text("De schets heeft geen lijnen", "The sketch has no lines"),
             Self::Gap => l.text("De omtrek is niet gesloten", "The outline is not closed"),
             Self::Branch => l.text("In een punt komen meer dan twee lijnen samen", "More than two lines meet in a point"),
-            Self::NoPath => l.text("Teken de looplijn (P) van de voet naar de kop van de trap", "Draw the line it climbs along (P), from the foot of the stair to its head"),
+            Self::NoPath => l.text("Teken de looplijn (LP) van de voet naar de kop van de trap", "Draw the line it climbs along (LP), from the foot of the stair to its head"),
             Self::OpeningNotAlong => l.text("Een opening in een systeemvloer is een rechthoek langs de legrichting", "An opening in a system floor is a rectangle along its laying direction"),
             Self::OpeningNotSquare => l.text("Een opening in een wand is een rechthoek, waterpas en te lood", "An opening in a wall is a rectangle, level and plumb"),
             Self::WallProfile => l.text("Een wand is een rechthoek met openingen: een schuine bovenkant of een trap in de onderkant kan niet", "A wall is a rectangle with openings: a sloped top or a stepped base is not possible"),

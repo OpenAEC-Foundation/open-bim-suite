@@ -305,25 +305,27 @@ impl Studio {
         // a roof by its footprint: the Slab tool making a roof, in its sketch
         let roofing = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Roof;
         list.push(Command::new("model.roof", l.text("Dak", "Roof"), go(Message::RoofTool(l.text("Dak", "Roof")))).icon(small("curtain.new"), large("curtain.new")).mode(roofing).enabled(loaded));
-        // the sketch that is open: its drawing tools, and how it ends (the letters, Tab and Esc
-        // do the same); on the ribbon while it lasts, not over the view
+        // the sketch that is open: its drawing tools, and how it ends (their two letters, Tab and
+        // Esc do the same); on the Sketch tab of the ribbon while it lasts, not over the view
         let sketch_tool = app.modeller.sketch.as_ref().map(|s| s.tool);
         let sketching = sketch_tool.is_some();
         let stair_sketch = app.modeller.sketch.as_ref().is_some_and(|s| s.stair);
         use suite_modeller::sketch::SketchTool;
-        let sketch_tools: [(&'static str, &str, &str, char, SketchTool, &'static str); 9] = [
-            ("sketch.pick", l.text("Kiezen (S)", "Pick (S)"), l.text("Kiest een lijn van de schets; slepen verplaatst een punt", "Picks a line of the sketch; dragging moves a point"), 's', SketchTool::Pick, "view.fit-selection"),
-            ("sketch.line", l.text("Lijn (L)", "Line (L)"), l.text("Tekent lijnen door de punten te klikken", "Draws lines by clicking the points"), 'l', SketchTool::Line, "draw.line"),
-            ("sketch.rectangle", l.text("Rechthoek (R)", "Rectangle (R)"), l.text("Tekent een rechthoek met twee hoeken", "Draws a rectangle from two corners"), 'r', SketchTool::Rectangle, "draw.rectangle"),
-            ("sketch.circle", l.text("Cirkel (C)", "Circle (C)"), l.text("Tekent een cirkel met middelpunt en een punt erop", "Draws a circle from its centre and a point on it"), 'c', SketchTool::Circle, "draw.circle"),
-            ("sketch.arc", l.text("Boog (A)", "Arc (A)"), l.text("Tekent een boog met begin, eind en een punt erop", "Draws an arc from its start, its end and a point on it"), 'a', SketchTool::Arc, "draw.arc"),
-            ("sketch.ellipse", l.text("Ellips (E)", "Ellipse (E)"), l.text("Tekent een ellips met middelpunt, het eind van een as en een punt dat de andere halve as geeft", "Draws an ellipse from its centre, the end of an axis and a point that gives the other half axis"), 'e', SketchTool::Ellipse, "draw.ellipse"),
-            ("sketch.trace", l.text("Overnemen (O)", "Pick lines (O)"), l.text("Neemt een wandzijde, vloerrand, balk of stramienlijn over als lijn", "Takes a side of a wall, an edge of a floor, a beam or a grid line over as a line"), 'o', SketchTool::Trace, "draw.polyline"),
-            ("sketch.trim", l.text("Trimmen (T)", "Trim (T)"), l.text("Haalt het aangeklikte stuk van een lijn weg", "Takes away the stretch of a line that is clicked"), 't', SketchTool::Trim, "transform.trim"),
-            ("sketch.path", l.text("Looplijn (P)", "Climb line (P)"), l.text("Tekent de lijn waarlangs de trap klimt, vanaf de voet", "Draws the line the stair climbs along, from its foot"), 'p', SketchTool::Path, "draw.polyline"),
+        let sketch_tools: [(&'static str, &str, &str, SketchTool, &'static str); 11] = [
+            ("sketch.pick", l.text("Kiezen", "Pick"), l.text("Kiest een lijn van de schets; slepen verplaatst een punt", "Picks a line of the sketch; dragging moves a point"), SketchTool::Pick, "view.fit-selection"),
+            ("sketch.line", l.text("Lijn (LI)", "Line (LI)"), l.text("Tekent lijnen door de punten te klikken", "Draws lines by clicking the points"), SketchTool::Line, "draw.line"),
+            ("sketch.rectangle", l.text("Rechthoek (RC)", "Rectangle (RC)"), l.text("Tekent een rechthoek met twee hoeken", "Draws a rectangle from two corners"), SketchTool::Rectangle, "draw.rectangle"),
+            ("sketch.circle", l.text("Cirkel (CI)", "Circle (CI)"), l.text("Tekent een cirkel met middelpunt en een punt erop", "Draws a circle from its centre and a point on it"), SketchTool::Circle, "draw.circle"),
+            ("sketch.arc", l.text("Boog (AR)", "Arc (AR)"), l.text("Tekent een boog met begin, eind en een punt erop", "Draws an arc from its start, its end and a point on it"), SketchTool::Arc, "draw.arc"),
+            ("sketch.ellipse", l.text("Ellips (EL)", "Ellipse (EL)"), l.text("Tekent een ellips met middelpunt, het eind van een as en een punt dat de andere halve as geeft", "Draws an ellipse from its centre, the end of an axis and a point that gives the other half axis"), SketchTool::Ellipse, "draw.ellipse"),
+            ("sketch.spline", l.text("Spline (SP)", "Spline (SP)"), l.text("Tekent een vloeiende kromme door de punten die je klikt; Enter of de rechtermuisknop eindigt hem, een klik op het eerste punt sluit hem", "Draws a smooth curve through the points you click; Enter or the right button ends it, a click on the first point closes it"), SketchTool::Spline, "sketch.spline"),
+            ("sketch.trace", l.text("Overnemen (PK)", "Pick lines (PK)"), l.text("Neemt een wandzijde, vloerrand, balk of stramienlijn over als lijn", "Takes a side of a wall, an edge of a floor, a beam or a grid line over as a line"), SketchTool::Trace, "draw.polyline"),
+            ("sketch.trim", l.text("Trimmen (TR)", "Trim (TR)"), l.text("Haalt het aangeklikte stuk van een lijn weg", "Takes away the stretch of a line that is clicked"), SketchTool::Trim, "transform.trim"),
+            ("sketch.copy", l.text("Kopiëren (CO)", "Copy (CO)"), l.text("Kopieert de gekozen lijn: kies de lijn, het basispunt en het doelpunt", "Copies the picked line: pick the line, the base point and the destination point"), SketchTool::Copy, "sketch.copy"),
+            ("sketch.path", l.text("Looplijn (LP)", "Climb line (LP)"), l.text("Tekent de lijn waarlangs de trap klimt, vanaf de voet", "Draws the line the stair climbs along, from its foot"), SketchTool::Path, "draw.polyline"),
         ];
-        list.extend(sketch_tools.into_iter().map(|(id, label, detail, key, tool, icon)| {
-            Command::new(id, label, go(Message::EditKey(key))).icon(small(icon), large(icon)).mode(sketch_tool == Some(tool)).enabled(sketching && (tool != SketchTool::Path || stair_sketch)).detail(detail)
+        list.extend(sketch_tools.into_iter().map(|(id, label, detail, tool, icon)| {
+            Command::new(id, label, go(Message::SketchTool(tool))).icon(small(icon), large(icon)).mode(sketch_tool == Some(tool)).enabled(sketching && (tool != SketchTool::Path || stair_sketch)).detail(detail)
         }));
         list.push(
             Command::new("sketch.finish", l.text("Klaar (Tab)", "Finish (Tab)"), go(Message::EditMode))

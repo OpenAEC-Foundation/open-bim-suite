@@ -29,6 +29,7 @@ impl Studio {
         self.app.modeller.in_modeller = self.product() == Product::Modeller;
         let docs = self.docs_follow_product();
         let ifcx = self.ifcx_follow_product();
+        self.follow_sketch_tab();
         self.keep_dev_session();
         Task::batch([task, docs, ifcx])
     }
@@ -400,22 +401,14 @@ impl Studio {
                         }
                     }
                 }
-                // and in the sketch of a floor L, R, A and T are its tools
+                // and in a sketch its tools are two letters (LI, TR ...): the first waits in the sketch
+                // for the second, and H alone is the slope of a roof's line
                 let sketching = self.app.modeller.sketch.is_some();
                 if self.dialog.is_none() && sketching && !press.modifiers.control() && !press.modifiers.alt() {
-                    if let Key::Character(c) = &press.key {
-                        if c.eq_ignore_ascii_case("c") || (self.keys.pending() == Some('c') && c.eq_ignore_ascii_case("o")) {
-                            use crate::app::modeller::keys::{ModelKey, Step};
-                            let steps = self.keys.steps(c.chars().next().unwrap(), Instant::now());
-                            if steps.contains(&Step::Key(ModelKey::Copy)) {
-                                return self.key_step(Step::Key(ModelKey::Copy));
-                            }
-                            return Task::none();
-                        }
-                    }
                     self.keys.clear();
                     if let Key::Character(c) = &press.key {
-                        if let Some(c) = c.chars().next().filter(|c| "lrcaotphLRCAOTPH".contains(*c)) {
+                        let waiting = self.app.modeller.sketch.as_ref().is_some_and(|s| s.pending.is_some());
+                        if let Some(c) = c.chars().next().filter(|c| c.is_ascii_alphabetic() && (waiting || suite_modeller::sketch::KEY_PAIRS.iter().any(|(p, _)| p.starts_with(c.to_ascii_lowercase())) || c.eq_ignore_ascii_case(&'h'))) {
                             return self.update(Msg::App(Message::EditKey(c)));
                         }
                     }

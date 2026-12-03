@@ -302,6 +302,8 @@ pub struct Studio {
     products: Vec<Product>,
     /// The ribbon's tab shown, of the product's [`Product::pages`].
     ribbon_tab: usize,
+    /// The tab that was shown when the sketch tab opened, to go back to when the sketch closes.
+    ribbon_before_sketch: Option<usize>,
     /// A dev build started by `scripts/dev.ps1`: the open projects kept for its next start.
     dev: Option<DevSession>,
 }
@@ -398,6 +400,7 @@ impl Studio {
             edition: Edition::Studio,
             products: Edition::Studio.products(),
             ribbon_tab: 0,
+            ribbon_before_sketch: None,
             dev: None,
         }
     }

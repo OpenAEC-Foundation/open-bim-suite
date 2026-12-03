@@ -2567,6 +2567,25 @@
     "Buildings of the 3D BAG": "Gebäude der 3D BAG",
     "Fetches the buildings from the open 3D BAG service for the area of the cloud, or the section box when that is on, and shows them with it. The cloud must be in RD New; only the area goes over the network, no points. An area is at most 2 km long.": "Ruft die Gebäude vom offenen 3D-BAG-Dienst für das Gebiet der Wolke ab, oder für die Schnittbox, wenn sie an ist, und zeigt sie mit der Wolke. Die Wolke muss in RD New liegen; nur das Gebiet geht ins Netz, keine Punkte. Ein Gebiet ist höchstens 2 km lang.",
     "Level of detail": "Detailgrad",
-    "Fetch the buildings": "Gebäude abrufen"
+    "Fetch the buildings": "Gebäude abrufen",
+    "Line (LI)": "Linie (LI)",
+    "Rectangle (RC)": "Rechteck (RC)",
+    "Circle (CI)": "Kreis (CI)",
+    "Arc (AR)": "Bogen (AR)",
+    "Ellipse (EL)": "Ellipse (EL)",
+    "Pick lines (PK)": "Linien übernehmen (PK)",
+    "Trim (TR)": "Stutzen (TR)",
+    "Climb line (LP)": "Lauflinie (LP)",
+    "Pick": "Wählen",
+    "Copy (CO)": "Kopieren (CO)",
+    "Spline (SP)": "Spline (SP)",
+    "Spline": "Spline",
+    "Drag a point · click a line: pick, Del: remove · LI: line · RC: rectangle · CI: circle · EL: ellipse · AR: arc · SP: spline · PK: pick lines · TR: trim · Tab: done · Esc: cancel": "Punkt ziehen · Linie klicken: wählen, Entf: löschen · LI: Linie · RC: Rechteck · CI: Kreis · EL: Ellipse · AR: Bogen · SP: spline · PK: Linien übernehmen · TR: stutzen · Tab: fertig · Esc: abbrechen",
+    "Trim (TR): click the stretch to take away · Esc: stop · Tab: done": "Stutzen (TR): das Stück anklicken, das weg soll · Esc: beenden · Tab: fertig",
+    "Pick lines (PK): click a side of a wall, an edge of a floor, a beam or a grid line · Esc: stop · Tab: done": "Linien übernehmen (PK): eine Wandseite, Deckenkante, einen Träger oder eine Achse klicken · Esc: beenden · Tab: fertig",
+    "Spline: click the points, the curve runs smoothly through them · click the first point to close it · Enter or right button: end the spline · Esc: drop it": "Spline: Punkte anklicken, die Kurve verläuft glatt durch sie · den ersten Punkt anklicken, um zu schließen · Enter oder rechte Maustaste: Spline beenden · Esc: verwerfen",
+    "Draws a smooth curve through the points you click; Enter or the right button ends it, a click on the first point closes it": "Zeichnet eine glatte Kurve durch die angeklickten Punkte; Enter oder die rechte Maustaste beendet sie, ein Klick auf den ersten Punkt schließt sie",
+    "Copies the picked line: pick the line, the base point and the destination point": "Kopiert die gewählte Linie: Linie, Basispunkt und Zielpunkt wählen",
+    "Draw the line it climbs along (LP), from the foot of the stair to its head": "Die Lauflinie (LP) zeichnen, vom Fuß der Treppe bis zum Kopf"
   }
 }
