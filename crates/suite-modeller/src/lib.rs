@@ -592,6 +592,20 @@ pub impl App {
             let lines = self.sketch_place_at(DVec2::new(x, y)).ok_or("The sketch tool that is on takes no points: press Line, Rectangle, Circle or Arc first")?;
             return Ok(serde_json::json!({"point": [x, y, self.work_plane().0], "snap": null, "created": [], "sketch_lines": lines}));
         }
+        // the Grid tool takes the points of a grid line: its start, then its end
+        if self.modeller.grid_tool {
+            let (z, _, _) = self.work_plane();
+            let (w, h) = self.viewport_size;
+            let target = DVec3::new(x, y, z);
+            let (px, py) = self.on_screen(target, w, h).filter(|(a, b)| (0.0..w).contains(a) && (0.0..h).contains(b)).ok_or("Point outside the current viewport")?;
+            let before = self.modeller.model.grids().len();
+            self.modeller.exact = Some(target);
+            self.grid_click(px, py, w, h);
+            self.modeller.exact = None;
+            if let Some(reason) = self.modeller.refusal { return Err(reason.reason().into()) }
+            let grids = self.modeller.model.grids();
+            return Ok(serde_json::json!({"point": [x, y, z], "snap": null, "created": [], "grid_line": (grids.len() > before).then(|| grids.len() - 1), "started": !self.modeller.points.is_empty()}));
+        }
         let (tool, _) = self.modeller.tool.ok_or("Choose a modelling tool in the ribbon first")?;
         if tool.opens() {
             // a door or a window with the way its width runs given: it stands there, its foot's

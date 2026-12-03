@@ -137,6 +137,7 @@ pub impl App {
                 }
                 self.settle_project();
                 self.remote_loaded();
+                self.open_window_drawing();
                 // the register of the project folder, so the elements say which documents are about them
                 let register = self.docs_register();
                 return Task::batch([drawings, self.compute_schedules(), self.shot_after_delay(), register]);

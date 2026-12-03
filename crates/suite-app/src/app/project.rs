@@ -227,6 +227,21 @@ impl App {
         self.fit();
     }
 
+    /// For `--window-screenshot --drawing NAME`: the drawing is opened once the model is in.
+    pub fn open_window_drawing(&mut self) {
+        let Some(name) = self.window_drawing.take() else { return };
+        let document = self.document_now();
+        let plan = document.plans().iter().find(|p| p.name == name).map(|p| p.path.clone());
+        let path = plan.or_else(|| document.sections().iter().find(|s| s.name == name).map(|s| s.path.clone()));
+        match path {
+            Some(path) => {
+                let _ = self.update(Message::OpenPlan(Arc::from(path.as_str())));
+                self.finish_animation();
+            }
+            None => eprintln!("error: no drawing {name} in the file"),
+        }
+    }
+
     /// For `--window-screenshot`: give the window time to render, then capture it.
     pub fn shot_after_delay(&self) -> Task<Message> {
         if self.window_shot.is_none() {

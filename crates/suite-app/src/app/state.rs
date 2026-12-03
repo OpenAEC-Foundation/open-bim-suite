@@ -118,6 +118,9 @@ pub struct App {
     pub initial_view: Option<ViewPreset>,
     /// `--window-screenshot`: capture the real window once the model is shown, then exit.
     pub window_shot: Option<PathBuf>,
+    /// `--window-screenshot` with `--drawing`: the drawing (a plan, section or elevation, by
+    /// name) to open when the model is in, before the window is captured.
+    pub window_drawing: Option<String>,
     /// A file to open once the window runs (command line; the OpenAEC runtime has no boot task).
     pub pending_open: Option<PathBuf>,
     /// The picked layer and, for BIM formats, the element in it.
@@ -490,6 +493,7 @@ impl Default for App {
             fingers: false,
             initial_view: None,
             window_shot: None,
+            window_drawing: None,
             pending_open: None,
             selected: None,
             selection: Vec::new(),

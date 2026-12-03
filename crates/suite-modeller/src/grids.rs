@@ -632,7 +632,13 @@ pub impl App {
     fn grid_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
         let (z, _, _) = self.work_plane();
         let Some(p) = self.plane_point(x, y, width, height, z) else { return };
-        let p = self.snapped(p, x, y, width, height);
+        let (p, snap) = self.snapped_as(p, x, y, width, height);
+        // a point given in metres (see `place_model_point`) is taken as given where no snap
+        // moved it: the way through the screen and back costs it its last digits
+        let p = match self.modeller.exact.take() {
+            Some(given) if snap.is_none() && p.distance(given) < 1e-4 => given,
+            _ => p,
+        };
         self.modeller.refusal = None;
         let Some(first) = self.modeller.points.first().copied() else {
             self.modeller.points.push(p);

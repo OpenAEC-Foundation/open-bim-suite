@@ -512,8 +512,10 @@ pub fn run(studio: Studio, icon: Option<iced::window::Icon>, antialiasing: bool)
     // the installer reports updates; the app only shows them, and not in managed mode
     #[cfg(not(target_arch = "wasm32"))]
     let studio = Studio { update: if crate::managed::managed() { None } else { upd::check_installed(studio.edition.app_id(), VERSION) }, ..studio };
-    let initial = std::sync::Mutex::new(Some(studio));
-    let builder = iced::application(move || (initial.lock().unwrap_or_else(|e| e.into_inner()).take().expect("the application boots once"), Task::none()), Studio::update_with_frame, Studio::view)
+    // a window to capture with no file to wait for: captured after a moment
+    let first = if studio.app.pending_open.is_none() { studio.app.shot_after_delay().map(Msg::App) } else { Task::none() };
+    let initial = std::sync::Mutex::new(Some((studio, first)));
+    let builder = iced::application(move || initial.lock().unwrap_or_else(|e| e.into_inner()).take().expect("the application boots once"), Studio::update_with_frame, Studio::view)
         .title(Studio::title)
         .subscription(Studio::subscription)
         .theme(|s: &Studio| s.prefs.theme().iced())

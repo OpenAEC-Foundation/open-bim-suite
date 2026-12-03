@@ -438,11 +438,7 @@ pub impl App {
             }
             "drag_handle" => self.remote_drag_handle(a),
             "drag" => {
-                let point = |key: &str| -> Result<(f32, f32), String> {
-                    let p = a.get(key).and_then(|v| v.as_array()).filter(|p| p.len() == 2).ok_or_else(|| format!("{key} is required: [x, y]"))?;
-                    Ok((p[0].as_f64().ok_or("a number")? as f32, p[1].as_f64().ok_or("a number")? as f32))
-                };
-                let ((x0, y0), (x1, y1)) = (point("from")?, point("to")?);
+                let ((x0, y0), (x1, y1)) = self.drag_ends(a)?;
                 if !self.drag_selects() {
                     return Err("a drag selects only in the Modeller with the Select tool on: switch the tool that is on off first".into());
                 }
@@ -669,6 +665,16 @@ pub impl App {
         let model = self.require_model()?;
         if matches!(self.status, Status::Loading { .. } | Status::Saving { .. }) {
             return Err("a file is still loading or saving".into());
+        }
+        // a variant's own file is looked at, as in the interface: Save is not what it takes, and
+        // the default path (beside the file, in the project's folder) is not a place for a copy
+        if let Some(viewed) = self.modeller.options_ui.viewed.clone() {
+            let asked = a.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty());
+            let same = asked.is_none_or(|p| confine(p).is_ok_and(|p| p == viewed || matches!((p.canonicalize(), viewed.canonicalize()), (Ok(x), Ok(y)) if x == y)));
+            if same {
+                let language = a.get("language").and_then(Value::as_str).and_then(openaec_ui::Language::from_code).unwrap_or(openaec_ui::Language::English);
+                return Err(suite_modeller::options::refusal_text(bim_core::options::OptionsRefusal::ViewOnly, language).to_string());
+            }
         }
         let default_ext = crate::export::registry()[0].extensions()[0];
         let mut path = match a.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) {
@@ -1362,6 +1368,17 @@ pub impl App {
         }
     }
 
+    /// The ends of a `drag`: its `from` and `to` are pixels of the last viewport screenshot, as
+    /// for `pick`, and come back as viewport logical pixels.
+    fn drag_ends(&self, a: &Value) -> Result<((f32, f32), (f32, f32)), String> {
+        let point = |key: &str| -> Result<(f32, f32), String> {
+            let p = a.get(key).and_then(|v| v.as_array()).filter(|p| p.len() == 2).ok_or_else(|| format!("{key} is required: [x, y]"))?;
+            let (x, y) = (p[0].as_f64().ok_or("a number")? as f32, p[1].as_f64().ok_or("a number")? as f32);
+            Ok(self.to_viewport(x, y))
+        };
+        Ok((point("from")?, point("to")?))
+    }
+
     fn screen_xy(v: &Value) -> Option<(f32, f32)> {
         let a = v.as_array().filter(|a| a.len() == 2)?;
         Some((a[0].as_f64()? as f32, a[1].as_f64()? as f32))
@@ -1441,6 +1458,17 @@ pub impl App {
         let (vx, vy) = self.to_viewport(x, y);
         let hit = self.hit_at(vx, vy);
         let (w, h) = self.viewport_size;
+        let selecting = flag(a, "select").unwrap_or(false);
+        let selected_before = self.selection_json();
+        // a drawing shown (a floor plan, a section, an elevation): a click takes a mark of it
+        // first (a dimension, a text, a section line), as the mouse does
+        if selecting && self.annotates && self.shown_drawing().is_some() {
+            let before = self.mark_pick;
+            let sent = self.click_marks(&[(vx, vy)]).unwrap_or_default();
+            if self.mark_pick.is_some() && self.mark_pick != before {
+                return Ok(json!({ "hit": true, "mark": format!("{:?}", self.mark_pick), "messages": sent, "note": "a mark of the drawing shown was picked" }));
+            }
+        }
         // a grid line drawn there (its bubble, or within 5 px of its line where it is seen), as a
         // click takes it first (unless it measures or places a plane)
         // a tool of the Modeller takes the click before a grid line does (see `App::pick`)
@@ -1481,7 +1509,16 @@ pub impl App {
                 out["snapped_corner"] = jv(self.snap(&h));
                 out
             }
-            None => json!({ "hit": false, "note": "nothing there (empty space, hidden layer or cut away)" }),
+            None => {
+                // a click picks more than a triangle of the 3D view: when it selected something
+                // the answer says so
+                let selected = self.selection_json();
+                if selecting && selected != selected_before && !selected.is_null() {
+                    json!({ "hit": true, "selected": selected, "note": "no triangle of the 3D view lies under the pixel, but the click selected this" })
+                } else {
+                    json!({ "hit": false, "note": "nothing there (empty space, hidden layer or cut away)" })
+                }
+            }
         })
     }
 
@@ -2047,6 +2084,36 @@ mod tests {
         assert_eq!(run(&mut app, "get_state", json!({})).unwrap()["hidden_count"], 0);
         run(&mut app, "redo", json!({})).expect("redo");
         assert_eq!(run(&mut app, "get_state", json!({})).unwrap()["hidden_count"], 2);
+    }
+
+    #[test]
+    fn a_drag_takes_pixels_of_the_screenshot_as_pick_does() {
+        let mut app = app();
+        app.viewport_size = (400.0, 300.0);
+        // no screenshot yet: the pixels are the viewport's
+        assert_eq!(app.drag_ends(&json!({ "from": [100, 200], "to": [300, 20] })), Ok(((100.0, 200.0), (300.0, 20.0))));
+        // a screenshot twice as large: its pixels are twice the viewport's
+        app.remote.shot_image = Some((800, 600));
+        let (from, to) = app.drag_ends(&json!({ "from": [100, 200], "to": [300, 20] })).unwrap();
+        assert!((from.0 - 50.0).abs() < 1e-3 && (from.1 - 100.0).abs() < 1e-3 && (to.0 - 150.0).abs() < 1e-3 && (to.1 - 10.0).abs() < 1e-3, "{from:?} {to:?}");
+        assert!(app.drag_ends(&json!({ "from": [1, 2] })).unwrap_err().contains("to is required"));
+    }
+
+    #[test]
+    fn a_variant_file_looked_at_is_not_saved_by_the_remote_either() {
+        let mut app = app();
+        let file = std::env::temp_dir().join(format!("o3v-variant-{}", std::process::id())).join("variants").join("comfort.ifcx");
+        app.modeller.options_ui.composed = true;
+        app.modeller.options_ui.viewed = Some(file.clone());
+        // by default the file would go beside the variant, into the project's folder: refused with the interface's words
+        let refused = app.save_target(&json!({})).unwrap_err();
+        assert_eq!(refused, suite_modeller::options::refusal_text(bim_core::options::OptionsRefusal::ViewOnly, openaec_ui::Language::English));
+        // and in the language asked
+        assert!(app.save_target(&json!({ "language": "nl" })).unwrap_err().starts_with("Dit bestand is een samengestelde variant"));
+        // over the file itself too; the answer comes at once, no save starts
+        assert_eq!(app.save_target(&json!({ "path": file.to_string_lossy(), "overwrite": true })).unwrap_err(), refused);
+        assert!(run(&mut app, "save_file", json!({})).unwrap_err().contains("for viewing only"));
+        assert!(!file.exists());
     }
 
     #[test]

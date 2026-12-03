@@ -30,7 +30,7 @@ use crate::app::ext::*;
 use crate::app::{self, App, Message};
 use crate::viewport::camera::ViewPreset;
 use crate::viewport::render::RenderMode;
-use crate::{bench, explode, export, gpu, loaders, managed, shell, INTER_REGULAR, INTER_SEMIBOLD};
+use crate::{bench, explode, export, gpu, loaders, managed, shell};
 use openaec_ui::design::ThemeId;
 use openaec_ui::Language;
 use std::path::PathBuf;
@@ -293,8 +293,6 @@ pub fn main_as(edition: crate::product::Edition) {
         check(&args, out)
     } else if let Some(out) = &args.screenshot {
         screenshot(&args, out)
-    } else if args.window_screenshot.is_some() {
-        run_app_standalone(args).map_err(|e| e.to_string())
     } else {
         run_app(args).map_err(|e| e.to_string())
     };
@@ -441,6 +439,10 @@ fn run_app(args: Args) -> iced::Result {
     let mut app = initial_state(&args);
     app.initial_view = args.view;
     app.background_cuts = true;
+    // `--window-screenshot`: the studio's own window, as `--language`, `--product`, `--page` and
+    // `--drawing` make it, captured once the model is shown
+    app.window_shot = args.window_screenshot.clone();
+    app.window_drawing = args.drawing.clone().filter(|n| n.as_str() != "all");
     // remote control for AI agents (open-3d-viewer-mcp); O3V_REMOTE=0 or --no-remote switch it off
     app.remote.enabled = !args.no_remote && std::env::var("O3V_REMOTE").as_deref() != Ok("0");
     // the work folder, as an absolute path before the app moves into it; with the HTTP endpoint
@@ -510,37 +512,6 @@ fn stop_on_sigterm() {
     if let Err(e) = std::thread::Builder::new().name("sigterm".into()).spawn(stop) {
         eprintln!("SIGTERM: {e}");
     }
-}
-
-/// The earlier stand-alone window (own ribbon and panels); kept for `--window-screenshot`.
-#[allow(dead_code)]
-fn run_app_standalone(args: Args) -> iced::Result {
-    let file = args.file.clone();
-    let boot = move || {
-        let mut app = initial_state(&args);
-        app.initial_view = args.view;
-        app.background_cuts = true;
-        app.window_shot = args.window_screenshot.clone();
-        let task = match &file {
-            Some(path) => iced::Task::done(Message::Open(path.clone())),
-            None => app.shot_after_delay(),
-        };
-        (app, task)
-    };
-    iced::application(boot, App::update, App::view)
-        .title(App::title)
-        .theme(App::theme)
-        .subscription(App::subscription)
-        .font(INTER_REGULAR)
-        .font(INTER_SEMIBOLD)
-        .default_font(app::FONT)
-        .antialiasing(true)
-        .window(iced::window::Settings {
-            size: iced::Size::new(1440.0, 900.0),
-            icon: window_icon(),
-            ..Default::default()
-        })
-        .run()
 }
 
 /// Renders one frame of the whole window headlessly (wgpu offscreen) and writes a PNG.

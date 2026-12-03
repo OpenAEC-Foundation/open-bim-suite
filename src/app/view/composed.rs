@@ -36,10 +36,14 @@ pub impl App {
     fn explorer_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let tab = |label: &'static str, t: ExplorerTab| {
             let active = self.explorer_tab == t;
-            button(text(label).size(12).font(if active { FONT_BOLD } else { FONT }))
-                .padding([4, 12])
-                .style(move |_, s| p.ribbon_button(active, s))
-                .on_press(Message::ExplorerTab(t))
+            // named, so a remote client (ui_controls, ui_press) finds the tabs
+            named(
+                button(text(label).size(12).font(if active { FONT_BOLD } else { FONT }))
+                    .padding([4, 12])
+                    .style(move |_, s| p.ribbon_button(active, s))
+                    .on_press(Message::ExplorerTab(t)),
+                Node::new(Role::ToggleButton, label).selected(active),
+            )
         };
         // the Modeller's project browser comes first; outside the Modeller it is not there
         let browser = self.has_project_browser();
@@ -110,10 +114,13 @@ pub impl App {
             // the height on its own line: with peil and NAP both it is too long to leave the
             // buttons beside it their width
             let elevation = text(format!("{} m", self.document.level_label(level.elevation))).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph);
-            let underlay = button(text(l.text("Onderlegger", "Underlay")).size(10).color(p.text_secondary))
-                .padding([2, 6])
-                .style(move |_, s| p.row_button(s))
-                .on_press(Message::AddUnderlay(Arc::from(level.path.as_str())));
+            let underlay = named(
+                button(text(l.text("Onderlegger", "Underlay")).size(10).color(p.text_secondary))
+                    .padding([2, 6])
+                    .style(move |_, s| p.row_button(s))
+                    .on_press(Message::AddUnderlay(Arc::from(level.path.as_str()))),
+                Node::new(Role::Button, format!("{} {}", l.text("Onderlegger", "Underlay"), level.name)),
+            );
             // in the Modeller: the level's form in place of its row while it is edited
             if let Some(form) = self.level_edit_form(&level.path, p, l) {
                 body = body.push(form);
@@ -153,10 +160,10 @@ pub impl App {
         );
         let basis = self.document.level_basis();
         let choice = |text_: &'static str, this: bim_core::LevelBasis| {
-            button(text(text_).size(11))
-                .padding([3, 10])
-                .style(move |_, s| p.ribbon_button(basis == this, s))
-                .on_press(Message::LevelBasis(this))
+            named(
+                button(text(text_).size(11)).padding([3, 10]).style(move |_, s| p.ribbon_button(basis == this, s)).on_press(Message::LevelBasis(this)),
+                Node::new(Role::ToggleButton, text_).selected(basis == this),
+            )
         };
         let bases = row![
             choice(l.text("Peil", "Zero level"), bim_core::LevelBasis::Peil),

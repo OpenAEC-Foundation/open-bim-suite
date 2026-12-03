@@ -5843,6 +5843,23 @@ pub mod typed_length {
     }
 
     #[test]
+    fn the_points_of_a_grid_line_are_placed_in_metres_as_the_remote_does() {
+        let mut app = modelling();
+        app.annotates = true;
+        app.modeller.in_modeller = true;
+        app.toggle_grid_tool();
+        // the first point starts the line, the second ends it and puts the tool away
+        let first = app.place_model_point(-5.0, -3.0, None, None).expect("the grid tool takes a point");
+        assert_eq!(first["started"], true, "{first}");
+        assert!(app.modeller.model.grids().is_empty());
+        let second = app.place_model_point(8.0, -3.0, None, None).expect("and the end");
+        assert_eq!(second["grid_line"], 0, "{second}");
+        let line = app.modeller.model.grids()[0].clone();
+        assert!((line.start - DVec2::new(-5.0, -3.0)).length() < 1e-9 && (line.end - DVec2::new(8.0, -3.0)).length() < 1e-9, "{line:?}");
+        assert!(!app.modeller.grid_tool);
+    }
+
+    #[test]
     fn the_preview_of_a_grid_line_and_a_wall_ends_at_the_length_typed() {
         let mut app = modelling();
         // a grid line from (0, -2): the cursor lies far north, 9000 typed, the preview ends there

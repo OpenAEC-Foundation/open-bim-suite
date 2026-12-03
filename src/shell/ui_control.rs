@@ -77,15 +77,7 @@ impl Studio {
                             }
                             "ui_key" => {
                                 let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("Enter");
-                                use iced::keyboard::key::Named;
-                                let named = match key.to_ascii_lowercase().as_str() {
-                                    "enter" | "return" => Some(Named::Enter),
-                                    "escape" | "esc" => Some(Named::Escape),
-                                    "tab" => Some(Named::Tab),
-                                    "delete" => Some(Named::Delete),
-                                    "backspace" => Some(Named::Backspace),
-                                    _ => None,
-                                };
+                                let named = named_key(key);
                                 let key = named.map_or_else(|| iced::keyboard::Key::Character(key.to_lowercase().into()), iced::keyboard::Key::Named);
                                 let _ = sim.simulate(iced_test::simulator::tap_key(key, None));
                             }
@@ -114,16 +106,7 @@ impl Studio {
                             let mut modifiers = Modifiers::empty();
                             modifiers.set(Modifiers::SHIFT, held("shift"));
                             modifiers.set(Modifiers::CTRL, held("ctrl"));
-                            let named = match key.to_ascii_lowercase().as_str() {
-                                "enter" | "return" => Some(Named::Enter),
-                                "escape" | "esc" => Some(Named::Escape),
-                                "tab" => Some(Named::Tab),
-                                "delete" => Some(Named::Delete),
-                                "backspace" => Some(Named::Backspace),
-                                "pageup" => Some(Named::PageUp),
-                                "pagedown" => Some(Named::PageDown),
-                                _ => None,
-                            };
+                            let named = named_key(key);
                             messages = match named {
                                 Some(Named::Tab) => vec![Msg::Navigate(openaec_ui::keyboard::Navigation::Next)],
                                 // Enter and Delete are also the app's own keys (its subscription), beside the
@@ -167,5 +150,50 @@ impl Studio {
         };
         call.answer(answer);
         Task::none()
+    }
+}
+
+/// A key typed by its name (`ui_key`): the keys that are no character, F1 to F12 among them.
+pub(super) fn named_key(name: &str) -> Option<iced::keyboard::key::Named> {
+    use iced::keyboard::key::Named;
+    Some(match name.to_ascii_lowercase().as_str() {
+        "enter" | "return" => Named::Enter,
+        "escape" | "esc" => Named::Escape,
+        "tab" => Named::Tab,
+        "delete" | "del" => Named::Delete,
+        "backspace" => Named::Backspace,
+        "pageup" => Named::PageUp,
+        "pagedown" => Named::PageDown,
+        "f1" => Named::F1,
+        "f2" => Named::F2,
+        "f3" => Named::F3,
+        "f4" => Named::F4,
+        "f5" => Named::F5,
+        "f6" => Named::F6,
+        "f7" => Named::F7,
+        "f8" => Named::F8,
+        "f9" => Named::F9,
+        "f10" => Named::F10,
+        "f11" => Named::F11,
+        "f12" => Named::F12,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named_key;
+    use iced::keyboard::key::Named;
+
+    #[test]
+    fn the_function_keys_are_named_keys_not_characters() {
+        let expected = [Named::F1, Named::F2, Named::F3, Named::F4, Named::F5, Named::F6, Named::F7, Named::F8, Named::F9, Named::F10, Named::F11, Named::F12];
+        for (k, named) in expected.into_iter().enumerate() {
+            assert_eq!(named_key(&format!("F{}", k + 1)), Some(named));
+            assert_eq!(named_key(&format!("f{}", k + 1)), Some(named));
+        }
+        assert_eq!(named_key("PageDown"), Some(Named::PageDown));
+        // a letter or a digit is a character, and F13 is none of the keys
+        assert_eq!((named_key("w"), named_key("3"), named_key("F13")), (None, None, None));
     }
 }
