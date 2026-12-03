@@ -1254,3 +1254,39 @@ fn f8_switches_ortho_f3_every_snap_for_one_click_and_x_holds_the_line_while_draw
     let _ = studio.update(Msg::Key(KeyPress { key: Key::Character("<".into()), modifiers: Modifiers::SHIFT }));
     assert_eq!(studio.app.modeller.length_typed, "3<");
 }
+
+/// Every command that is defined can be reached: from a ribbon group of some product, by a
+/// shortcut, or from a control the views name by its id (the backstage, panels, status bar).
+#[test]
+fn every_defined_command_is_reachable() {
+    let mut studio = Studio::new(App::default());
+    let mut on_ribbon: std::collections::HashSet<&'static str> = std::collections::HashSet::new();
+    for product in Product::ALL {
+        studio.set_product(product);
+        for page in product.pages() {
+            for (_, parts) in studio.ribbon_groups_of(*page) {
+                for part in parts {
+                    match part {
+                        RibbonPart::Large(id) => {
+                            on_ribbon.insert(id);
+                        }
+                        RibbonPart::Smalls(ids) => on_ribbon.extend(ids),
+                    }
+                }
+            }
+        }
+    }
+    // the shell's own views name commands too: a literal id in them is a control
+    let views = [include_str!("view.rs"), include_str!("mod.rs"), include_str!("products.rs"), include_str!("projects.rs"), include_str!("ui_control.rs"), include_str!("update.rs"), include_str!("feedback.rs")].concat();
+    let mut unreachable = Vec::new();
+    for command in studio.commands() {
+        let named = views.contains(&format!("\"{}\"", command.id));
+        // by design not on a ribbon: the backstage's own rows, the product tabs made from a
+        // list, and the door and window that the Frame button replaces
+        let elsewhere = ["file.save-project", "file.export-step", "file.export-ifc4x3", "model.door", "model.window"].contains(&command.id) || command.id.starts_with("product.");
+        if !on_ribbon.contains(command.id) && command.shortcut_label().is_none() && !named && !elsewhere {
+            unreachable.push(command.id);
+        }
+    }
+    assert!(unreachable.is_empty(), "commands on no ribbon group, shortcut or control: {unreachable:?}");
+}
