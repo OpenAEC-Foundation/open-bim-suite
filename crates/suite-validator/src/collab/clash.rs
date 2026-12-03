@@ -5,7 +5,7 @@
 //! clash. An element that lies wholly inside another clashes too. Two elements clash on
 //! **clearance** when they do not cross and come nearer than the clearance asked for.
 //!
-//! The work is in two steps: the boxes of the elements, swept along x, give the pairs that can
+//! The work is in two steps: the boxes of the elements, looked up in a grid of cells, give the pairs that can
 //! clash; for each pair the triangles in the part their boxes share are tested one against one.
 
 use glam::Vec3;
@@ -73,6 +73,125 @@ pub fn clashes_but(first: &[Solid], second: &[Solid], within: bool, test: Test, 
     out
 }
 
+/// The boxes of a set in a grid of cells: what lies near a box is found from the cells it
+/// reaches, so the work for one element does not grow with the size of the project. Boxes that
+/// reach many cells (a long wall, a slab) are kept apart and looked at for every question.
+struct BoxIndex {
+    origin: Vec3,
+    cell: f32,
+    dims: [usize; 3],
+    /// Per cell, from `starts[c]` to `starts[c + 1]`, the elements whose box reaches it.
+    starts: Vec<u32>,
+    members: Vec<u32>,
+    /// The boxes too large for the grid.
+    big: Vec<u32>,
+    /// Where each element comes in the order of where its box starts along x.
+    rank: Vec<u32>,
+}
+
+/// The most cells a box may reach to stay in the grid.
+const MOST_CELLS: usize = 64;
+/// The most cells of the grid.
+const GRID_CELLS: usize = 1 << 21;
+/// Room added around a question, so rounding never lets a pair slip between two cells.
+const SLACK: f32 = 1e-4;
+
+impl BoxIndex {
+    fn new(set: &[Solid]) -> BoxIndex {
+        let mut order: Vec<u32> = (0..set.len() as u32).collect();
+        order.sort_by(|&i, &j| set[i as usize].min.x.total_cmp(&set[j as usize].min.x));
+        let mut rank = vec![0u32; set.len()];
+        for (r, &j) in order.iter().enumerate() {
+            rank[j as usize] = r as u32;
+        }
+        let finite = |s: &Solid| s.min.is_finite() && s.max.is_finite();
+        let (lo, hi) = set.iter().filter(|s| finite(s)).fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), s| (lo.min(s.min), hi.max(s.max)));
+        // cells as large as the typical element: it reaches a few of them
+        let mut sizes: Vec<f32> = set.iter().filter(|s| finite(s)).map(|s| (s.max - s.min).max_element()).collect();
+        sizes.sort_by(f32::total_cmp);
+        let empty = sizes.is_empty();
+        let mut cell = sizes.get(sizes.len() / 2).copied().unwrap_or(1.0).max(0.05);
+        let span = if empty { Vec3::ZERO } else { hi - lo };
+        let dims_of = |cell: f32| [0, 1, 2].map(|k| ((span[k] / cell) as usize + 1).min(GRID_CELLS));
+        while dims_of(cell).iter().try_fold(1usize, |n, &d| n.checked_mul(d)).is_none_or(|n| n > GRID_CELLS) {
+            cell *= 1.5;
+        }
+        let mut index = BoxIndex { origin: if empty { Vec3::ZERO } else { lo }, cell, dims: dims_of(cell), starts: Vec::new(), members: Vec::new(), big: Vec::new(), rank };
+        let cells = index.dims.iter().product::<usize>();
+        // two passes: how many per cell, then where they go
+        let mut counts = vec![0u32; cells + 1];
+        let mut inside: Vec<(u32, [usize; 6])> = Vec::with_capacity(set.len());
+        for (j, s) in set.iter().enumerate() {
+            if !finite(s) {
+                continue;
+            }
+            let r = index.range(s.min, s.max);
+            if (r[3] - r[0] + 1) * (r[4] - r[1] + 1) * (r[5] - r[2] + 1) > MOST_CELLS {
+                index.big.push(j as u32);
+                continue;
+            }
+            index.cells(r, |c| counts[c + 1] += 1);
+            inside.push((j as u32, r));
+        }
+        for c in 0..cells {
+            counts[c + 1] += counts[c];
+        }
+        let mut fill = counts.clone();
+        index.members = vec![0; counts[cells] as usize];
+        for (j, r) in inside {
+            let mut put = Vec::new();
+            index.cells(r, |c| put.push(c));
+            for c in put {
+                index.members[fill[c] as usize] = j;
+                fill[c] += 1;
+            }
+        }
+        index.starts = counts;
+        index
+    }
+
+    /// The cells a box reaches: lowest and highest cell along each axis.
+    fn range(&self, lo: Vec3, hi: Vec3) -> [usize; 6] {
+        let at = |p: Vec3, k: usize| (((p[k] - self.origin[k]) / self.cell).floor().max(0.0) as usize).min(self.dims[k] - 1);
+        [at(lo, 0), at(lo, 1), at(lo, 2), at(hi, 0), at(hi, 1), at(hi, 2)]
+    }
+
+    fn cells(&self, r: [usize; 6], mut each: impl FnMut(usize)) {
+        for z in r[2]..=r[5] {
+            for y in r[1]..=r[4] {
+                for x in r[0]..=r[3] {
+                    each((z * self.dims[1] + y) * self.dims[0] + x);
+                }
+            }
+        }
+    }
+
+    /// The elements `j` >= `from` of `set` whose boxes lie within `reach` of the box of `a`,
+    /// in the order of where their boxes start along x.
+    fn near(&self, set: &[Solid], a: &Solid, reach: f32, from: usize) -> Vec<usize> {
+        let close = |b: &Solid| (a.min - b.max).max(b.min - a.max).max_element() <= reach;
+        let mut found: Vec<usize> = self.big.iter().map(|&j| j as usize).filter(|&j| j >= from && close(&set[j])).collect();
+        if a.min.is_finite() && a.max.is_finite() && !self.members.is_empty() {
+            let (lo, hi) = (a.min - Vec3::splat(reach + SLACK), a.max + Vec3::splat(reach + SLACK));
+            self.cells(self.range(lo, hi), |c| {
+                let here = [c % self.dims[0], (c / self.dims[0]) % self.dims[1], c / (self.dims[0] * self.dims[1])];
+                for &j in &self.members[self.starts[c] as usize..self.starts[c + 1] as usize] {
+                    let j = j as usize;
+                    let b = &set[j];
+                    // a pair meets in each cell both reach: it is taken in the one where the overlap of the boxes begins
+                    let corner = lo.max(b.min);
+                    let start = self.range(corner, corner);
+                    if j >= from && start[..3] == here && close(b) {
+                        found.push(j);
+                    }
+                }
+            });
+        }
+        found.sort_by_key(|&j| self.rank[j]);
+        found
+    }
+}
+
 /// How many elements of the first set each thread takes at a time.
 const BATCH: usize = 64;
 
@@ -85,23 +204,15 @@ pub fn clashes_in_batches(first: &[Solid], second: &[Solid], within: bool, test:
         Test::Hard { .. } => 0.0,
         Test::Clearance { distance } => distance.max(0.0),
     };
-    // the second set by where its boxes start along x
-    let mut order: Vec<usize> = (0..second.len()).collect();
-    order.sort_by(|&i, &j| second[i].min.x.total_cmp(&second[j].min.x));
-    let widest = second.iter().map(|s| s.max.x - s.min.x).fold(0.0f32, f32::max);
-    let order = &order;
+    let index = BoxIndex::new(second);
+    let index = &index;
     let of = move |i: usize| -> Vec<Clash> {
         let a = &first[i];
         let mut out = Vec::new();
-        // those that can start before `a` ends and end after it starts
-        let from = order.partition_point(|&j| second[j].min.x < a.min.x - reach - widest);
-        for &j in order[from..].iter().take_while(|&&j| second[j].min.x <= a.max.x + reach) {
-            if within && j <= i {
-                continue;
-            }
+        // those whose boxes come within `reach` of the box of `a`, in the order of their start along x
+        for j in index.near(second, a, reach, if within { i + 1 } else { 0 }) {
             let b = &second[j];
-            let apart = (a.min - b.max).max(b.min - a.max);
-            if apart.max_element() > reach || skip(i, j) {
+            if skip(i, j) {
                 continue;
             }
             let found = match test {
@@ -531,5 +642,96 @@ mod tests {
         let set = [block([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), block([0.5, 0.5, 0.5], [1.5, 1.5, 1.5]), block([5.0, 5.0, 5.0], [6.0, 6.0, 6.0])];
         let found = clashes(&set, &set, true, Test::Hard { tolerance: 0.002 }, &AtomicBool::new(false));
         assert_eq!(found.iter().map(|c| (c.a, c.b)).collect::<Vec<_>>(), [(0, 1)]);
+    }
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::tests::block;
+    use super::*;
+    use std::time::Instant;
+
+    /// A synthetic project of `n` elements in `disciplines` models, laid out like a building
+    /// site: mostly small elements spread over `extent` metres, now and then one long (a wall
+    /// or beam running the whole length). Repeatable: the same `n` gives the same set.
+    pub(crate) fn project(n: usize, extent: f32, disciplines: usize) -> (Vec<Solid>, Vec<usize>) {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f32 / (1u64 << 53) as f32
+        };
+        let (mut solids, mut model) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        for k in 0..n {
+            let (x, y, z) = (next() * extent, next() * extent, next() * 30.0);
+            let long = k % 500 == 0;
+            let size = if long { [extent * 0.6, 0.3, 0.4] } else { [0.2 + next() * 2.5, 0.2 + next() * 2.5, 0.2 + next() * 1.5] };
+            solids.push(block([x, y, z], [x + size[0], y + size[1], z + size[2]]));
+            model.push(k % disciplines);
+        }
+        (solids, model)
+    }
+
+    /// Every pair, one by one on one thread, with the same narrow phase.
+    fn reference(first: &[Solid], second: &[Solid], within: bool, test: Test, skip: &dyn Fn(usize, usize) -> bool) -> Vec<Clash> {
+        let reach = match test {
+            Test::Hard { .. } => 0.0,
+            Test::Clearance { distance } => distance.max(0.0),
+        };
+        let mut out = Vec::new();
+        for (i, a) in first.iter().enumerate() {
+            for (j, b) in second.iter().enumerate() {
+                if within && j <= i {
+                    continue;
+                }
+                if (a.min - b.max).max(b.min - a.max).max_element() > reach || skip(i, j) {
+                    continue;
+                }
+                let found = match test {
+                    Test::Hard { tolerance } => hard(a, b, tolerance.max(0.0)),
+                    Test::Clearance { distance } => near(a, b, distance),
+                };
+                out.extend(found.map(|(kind, at, distance, nearest)| Clash { a: i, b: j, kind, at, distance, nearest }));
+            }
+        }
+        out
+    }
+
+    fn sorted(mut v: Vec<Clash>) -> Vec<Clash> {
+        v.sort_by_key(|c| (c.a, c.b));
+        v
+    }
+
+    #[test]
+    fn a_mid_size_project_gives_the_clashes_of_testing_every_pair() {
+        let (solids, model) = project(1500, 60.0, 4);
+        let skip = |i: usize, j: usize| model[i] == model[j];
+        for test in [Test::Hard { tolerance: 0.002 }, Test::Clearance { distance: 0.05 }] {
+            let want = sorted(reference(&solids, &solids, true, test, &skip));
+            let got = sorted(clashes_but(&solids, &solids, true, test, &skip, &AtomicBool::new(false)));
+            assert!(!want.is_empty());
+            assert_eq!(got, want, "{test:?}");
+            // the order is that of the first set, the same at each run
+            let again = clashes_but(&solids, &solids, true, test, &skip, &AtomicBool::new(false));
+            assert!(again.windows(2).all(|w| w[0].a <= w[1].a));
+            assert_eq!(again, clashes_but(&solids, &solids, true, test, &skip, &AtomicBool::new(false)));
+        }
+    }
+
+    /// `cargo test -p suite-validator --release a_large_project_clashes_in_good_time -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement"]
+    fn a_large_project_clashes_in_good_time() {
+        for (n, extent) in [(5_000, 100.0), (20_000, 200.0), (50_000, 300.0), (100_000, 400.0)] {
+            let (solids, model) = project(n, extent, 6);
+            let skip = |i: usize, j: usize| model[i] == model[j];
+            let start = Instant::now();
+            let found = clashes_but(&solids, &solids, true, Test::Hard { tolerance: 0.002 }, &skip, &AtomicBool::new(false));
+            let hard = start.elapsed();
+            let start = Instant::now();
+            let near = clashes_but(&solids, &solids, true, Test::Clearance { distance: 0.05 }, &skip, &AtomicBool::new(false));
+            println!("{n:>7} elements: hard {:>8.2?} ({} clashes), clearance {:>8.2?} ({} clashes)", hard, found.len(), start.elapsed(), near.len());
+        }
     }
 }
