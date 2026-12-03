@@ -49,7 +49,7 @@ pub impl Selector {
 
     /// Whether it takes every element.
     fn is_all(&self) -> bool {
-        self.models.is_empty() && self.layers.is_empty() && self.classes.is_empty() && self.names.is_empty() && self.only.is_empty() && self.except.is_empty()
+        self.models.is_empty() && self.layers.is_empty() && self.classes.is_empty() && self.names.is_empty() && self.found_by.is_empty() && self.only.is_empty() && self.except.is_empty()
     }
 
     /// Whether it takes element `id` of this model, layer and class.
@@ -70,7 +70,10 @@ pub impl Selector {
 
     /// What it takes, in words: `IfcBeam, IfcColumn`, or `everything`.
     fn summary(&self, everything: &str) -> String {
-        let parts: Vec<&str> = self.models.iter().chain(&self.layers).chain(&self.classes).chain(&self.names).map(String::as_str).collect();
+        let mut parts: Vec<String> = self.models.iter().chain(&self.layers).chain(&self.classes).chain(&self.names).cloned().collect();
+        if !self.found_by.trim().is_empty() {
+            parts.push(format!("↳ {}", self.found_by.trim()));
+        }
         if parts.is_empty() { everything.to_string() } else { parts.join(", ") }
     }
 }

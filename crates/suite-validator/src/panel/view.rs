@@ -691,6 +691,13 @@ pub impl App {
                         ]
                         .spacing(4)
                         .align_y(Alignment::Center),
+                        row![
+                            w::secondary(look, l.text("Uitkomst van", "Found by")).width(96),
+                            container(w::text_field(look, l.text("eerste zijde: eerdere test", "first side: earlier test"), &rule.a.found_by, Some(move |t| go(Event::ClashFoundBy(k, true, t))), D::Compact, None)).width(Length::FillPortion(1)),
+                            container(w::text_field(look, l.text("tweede zijde: eerdere test", "second side: earlier test"), &rule.b.found_by, Some(move |t| go(Event::ClashFoundBy(k, false, t))), D::Compact, None)).width(Length::FillPortion(1)),
+                        ]
+                        .spacing(4)
+                        .align_y(Alignment::Center),
                         {
                             // a measure test: what is measured, and the bounds it keeps to
                             let measuring = matches!(rule.kind, ClashKind::Measure | ClashKind::Must);

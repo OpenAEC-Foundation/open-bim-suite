@@ -84,7 +84,9 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
                 s.takes_element(item.id, &models[item.model.min(models.len().saturating_sub(1))].0, &model.layers[item.layer].name, &item.class)
                     && (s.names.is_empty() || s.takes_name(model.props.get(&item.id).and_then(|p| field(p, "Name")).unwrap_or("")))
             };
-            (0..items.len()).filter(|&k| models.is_empty() || takes(&items[k])).collect()
+            // a side that takes what an earlier test found: the elements of its clashes
+            let found: Option<std::collections::HashSet<u64>> = (!s.found_by.trim().is_empty()).then(|| rows.iter().filter(|r| r.rule.trim().eq_ignore_ascii_case(s.found_by.trim())).flat_map(|r| [r.a, r.b]).collect());
+            (0..items.len()).filter(|&k| (models.is_empty() || takes(&items[k])) && found.as_ref().is_none_or(|f| f.contains(&items[k].id))).collect()
         };
         // the test's scope: its storeys and its property, on both sides
         let storey = |item: &Item| -> &str {

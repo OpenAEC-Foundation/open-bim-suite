@@ -684,12 +684,23 @@ pub impl App {
                     }
                 }
             }
+            Event::ClashFoundBy(k, first, typed) => {
+                if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
+                    let side = if first { &mut rule.a } else { &mut rule.b };
+                    side.found_by = typed;
+                    let everything = l.text("alles", "everything");
+                    if !rule.name.is_empty() {
+                        rule.name = format!("{} × {}", rule.a.summary(everything), rule.b.summary(everything));
+                    }
+                }
+            }
             Event::ClashSide(k, first, side) => {
                 if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
+                    // what an earlier test found stays the source of the side
                     if first {
-                        rule.a = side.selector;
+                        rule.a = Selector { found_by: std::mem::take(&mut rule.a.found_by), ..side.selector };
                     } else {
-                        rule.b = side.selector;
+                        rule.b = Selector { found_by: std::mem::take(&mut rule.b.found_by), ..side.selector };
                     }
                 }
                 // the test is named after what it takes

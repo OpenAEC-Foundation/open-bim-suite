@@ -528,6 +528,8 @@ pub enum Event {
     /// What a measure test measures, and its bounds (the upper one when true), as typed.
     ClashMeasure(usize, crate::app::kinds::validator::rules::Measure),
     ClashBound(usize, bool, String),
+    /// The earlier test whose clashes a side takes its elements from (the first side when true), as typed.
+    ClashFoundBy(usize, bool, String),
     /// The first (true) or second side of a clash test.
     ClashSide(usize, bool, Side),
     /// The selected elements against the rest of the model.
@@ -1102,6 +1104,10 @@ pub struct Selector {
     pub classes: Vec<String>,
     /// Elements whose name fits one of these (`*exit*`): a sign has no class of its own.
     pub names: Vec<String>,
+    /// The name of an earlier test of the rule set: the side takes only the elements that
+    /// test found clashing (either side of its clashes), whatever else it says. A test that
+    /// comes after the one it names, or a name that is none, takes nothing.
+    pub found_by: String,
     /// For a test of the moment, not kept in a file: only these elements, and all but these
     /// (both sorted, so a large class is looked through fast).
     #[serde(skip)]

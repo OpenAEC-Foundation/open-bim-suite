@@ -656,6 +656,73 @@ pub mod panel {
     }
 
     #[test]
+    fn a_test_takes_as_its_side_what_an_earlier_test_found() {
+        // a wall (1) with a pipe through it (2); a pipe over to the side of that one, nearer the wall than the other (5); two pipes far off, close to each other (3, 4)
+        let model = blocks(&[
+            (1u64, [0.0f32, 0.0, 0.0], [4.0f32, 0.2, 3.0]),
+            (2, [1.0, -1.0, 1.0], [1.3, 1.0, 1.3]),
+            (3, [10.0, 0.0, 0.0], [10.3, 1.0, 0.3]),
+            (4, [10.5, 0.0, 0.0], [10.8, 1.0, 0.3]),
+            (5, [1.1, -1.0, 2.0], [1.4, -0.5, 2.3]),
+        ]);
+        let models = vec![("house.ifc".to_string(), 0..1)];
+        let crossings = ClashRule { name: "crossings".into(), ..ClashRule::default() };
+        let near = |chained: bool| ClashRule {
+            name: "near".into(),
+            kind: crate::collab::rules::ClashKind::Clearance,
+            clearance_mm: 800.0,
+            a: Selector { found_by: if chained { "Crossings".into() } else { String::new() }, ..Selector::default() },
+            ..ClashRule::default()
+        };
+        let found = |rules: &[ClashRule]| {
+            let mut rows: Vec<(String, u64, u64)> = run_clashes(&model, &models, rules, &AtomicBool::new(false)).iter().map(|c| (c.rule.clone(), c.a.min(c.b), c.a.max(c.b))).collect();
+            rows.sort();
+            rows
+        };
+        let pair = |rule: &str, a, b| (rule.to_string(), a, b);
+        // without the chain the second test looks at every element, the two far pipes too
+        let free = found(&[crossings.clone(), near(false)]);
+        assert!(free.contains(&pair("near", 3, 4)), "{free:?}");
+        // chained: only the pairs with an element of the first test's clashes (the wall and the pipe through it)
+        let chained = found(&[crossings.clone(), near(true)]);
+        assert_eq!(chained, [pair("crossings", 1, 2), pair("near", 1, 5), pair("near", 2, 5)]);
+        // a test that comes before the one it names has nothing to take; so has a name that is none
+        assert!(found(&[near(true), crossings]).iter().all(|(rule, ..)| rule != "near"));
+    }
+
+    #[test]
+    fn a_side_is_taken_from_an_earlier_test_in_the_editor_and_the_run_and_the_tools_say_so() {
+        use crate::collab::rules::ClashKind;
+        let mut app = App::default();
+        app.set_model(Arc::new(blocks(&[(1u64, [0.0f32, 0.0, 0.0], [4.0f32, 0.2, 3.0]), (2, [1.0, -1.0, 1.0], [1.3, 1.0, 1.3]), (3, [10.0, 0.0, 0.0], [10.3, 1.0, 0.3]), (4, [10.5, 0.0, 0.0], [10.8, 1.0, 0.3])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::AddClashRule);
+        let rules = app.collab.rules_mut().unwrap();
+        assert_eq!(rules.clashes.len(), 2);
+        rules.clashes[0].name = "crossings".into();
+        rules.clashes[1].kind = ClashKind::Clearance;
+        rules.clashes[1].clearance_mm = 500.0;
+        // the second test looks only at what the first found
+        let _ = app.collab_update(Event::ClashFoundBy(1, true, "crossings".into()));
+        let second = app.collab.rules().unwrap().clashes[1].clone();
+        assert_eq!(second.a.found_by, "crossings");
+        assert!(second.name.contains("↳ crossings"), "{}", second.name);
+        // keeping the side when another is picked
+        let side = app.collab.sides[0].clone();
+        let _ = app.collab_update(Event::ClashSide(1, true, side));
+        assert_eq!(app.collab.rules().unwrap().clashes[1].a.found_by, "crossings");
+        // the pipes 3 and 4 are near each other, but not what the first test found
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 1, "{run}");
+        let tests = app.collab_command("collab_rules", &serde_json::json!({ "action": "list" })).unwrap();
+        assert_eq!(tests["rule_sets"][app.collab.rule_set]["clash_tests"][1]["a"]["found_by"], "crossings");
+        // set free, it finds them too
+        let _ = app.collab_update(Event::ClashFoundBy(1, true, String::new()));
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 2, "{run}");
+    }
+
+    #[test]
     fn what_is_measured_and_remarked_goes_with_an_issue_and_comes_back() {
         use crate::measure::{geometry::Distance, Measurement};
         let mut app = App::default();
