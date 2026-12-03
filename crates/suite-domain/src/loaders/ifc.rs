@@ -247,6 +247,7 @@ impl IfcLoader {
             ..ProjectData::default()
         };
         project.info.extend(located);
+        project.info.extend(placement_info(header, scale));
         // the anchor subtracted above: it places this model when models are combined
         let origin = Some(glam::DVec3::from_array(anchor));
         Ok(Loaded { structural: Vec::new(), origin, layers: layers.into_values().collect(), views: Vec::new(), project })
@@ -637,6 +638,58 @@ fn layer_set(decoder: &mut ifc_lite_core::EntityDecoder, material: u32) -> Optio
     set.get_list(0).is_some().then_some(set)
 }
 
+/// The key of the site's place among a model's project information.
+pub const SITE_PLACEMENT_KEY: &str = "IFC site placement (metres)";
+/// The key of the angle of true north among a model's project information.
+pub const TRUE_NORTH_KEY: &str = "IFC true north (degrees)";
+
+/// Where the file puts its site and which way its north points, as project information: the
+/// place of the site (`IfcSite`: the offsets of its placement and of the ones it is relative to
+/// added, in metres, in the file's own coordinates; turns in the chain are not applied) and the
+/// angle of true north (`IfcGeometricRepresentationContext`, degrees anticlockwise from the
+/// y axis). They tell which coordinate base a model is best placed by.
+fn placement_info(content: &[u8], scale: f64) -> Vec<(String, String)> {
+    use ifc_lite_core::{EntityDecoder, EntityScanner};
+    let mut scanner = EntityScanner::new(content);
+    let mut decoder = EntityDecoder::new(content);
+    let mut out = Vec::new();
+    let (mut site, mut north) = (false, false);
+    while let Some((_, keyword, start, end)) = scanner.next_entity() {
+        if keyword.eq_ignore_ascii_case("IFCSITE") && !site {
+            let Ok(entity) = decoder.decode_at(start, end) else { continue };
+            let Some(at) = entity.get_ref(5).and_then(|p| placement_offset(&mut decoder, p)) else { continue };
+            site = true;
+            out.push((SITE_PLACEMENT_KEY.into(), format!("{}, {}, {}", at[0] * scale, at[1] * scale, at[2] * scale)));
+        } else if keyword.eq_ignore_ascii_case("IFCGEOMETRICREPRESENTATIONCONTEXT") && !north {
+            let Ok(context) = decoder.decode_at(start, end) else { continue };
+            let Some(direction) = context.get_ref(5).and_then(|d| decoder.decode_by_id(d).ok()) else { continue };
+            let ratios: Vec<f64> = direction.get_list(0).map(|l| l.iter().filter_map(|v| v.as_float().or_else(|| v.as_int().map(|n| n as f64))).collect()).unwrap_or_default();
+            if let [x, y, ..] = ratios[..] {
+                north = true;
+                out.push((TRUE_NORTH_KEY.into(), format!("{:.4}", (-x).atan2(y).to_degrees())));
+            }
+        }
+    }
+    out
+}
+
+/// The offset of a local placement and of the placements it is relative to, added (file units).
+fn placement_offset(decoder: &mut ifc_lite_core::EntityDecoder, placement: u32) -> Option<[f64; 3]> {
+    let (mut at, mut next, mut hops) = ([0.0; 3], Some(placement), 0);
+    while let Some(id) = next.filter(|_| hops < 32) {
+        hops += 1;
+        let local = decoder.decode_by_id(id).ok()?;
+        let axes = decoder.decode_by_id(local.get_ref(1)?).ok()?;
+        let point = decoder.decode_by_id(axes.get_ref(0)?).ok()?;
+        let coordinates = point.get_list(0)?;
+        for (k, slot) in at.iter_mut().enumerate() {
+            *slot += coordinates.get(k).and_then(|v| v.as_float()).unwrap_or(0.0);
+        }
+        next = local.get_ref(0);
+    }
+    Some(at)
+}
+
 /// The Z of a local placement's own offset (`IfcLocalPlacement` → `IfcAxis2Placement3D` →
 /// `IfcCartesianPoint`), in file units.
 fn placement_z(decoder: &mut ifc_lite_core::EntityDecoder, placement: u32) -> Option<f64> {
@@ -658,6 +711,31 @@ mod tests {
         let layer = Layer { name: "Box".into(), color: [0.8, 0.2, 0.1], positions, indices, ..Layer::default() };
         let model = Model::new("box.skp".into(), "SketchUp", vec![layer]);
         crate::export::to_bytes(&model, &crate::document::Document::from_model(&model), "box.ifc").unwrap()
+    }
+
+    #[test]
+    fn the_site_placement_and_true_north_of_a_file_are_told() {
+        // the site stands 15.867 / 23.452 from its parent placement, which stands 1 m on in x;
+        // north lies 30 degrees west of the y axis
+        let step = b"ISO-10303-21;
+DATA;
+#1=IFCCARTESIANPOINT((1.,0.,0.));
+#2=IFCAXIS2PLACEMENT3D(#1,$,$);
+#3=IFCLOCALPLACEMENT($,#2);
+#4=IFCCARTESIANPOINT((15.867,23.452,0.));
+#5=IFCAXIS2PLACEMENT3D(#4,$,$);
+#6=IFCLOCALPLACEMENT(#3,#5);
+#7=IFCSITE('g',$,'Site',$,$,#6,$,$,.ELEMENT.,$,$,$,$,$);
+#8=IFCDIRECTION((-0.5,0.8660254));
+#9=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#2,#8);
+ENDSEC;
+END-ISO-10303-21;";
+        let info = placement_info(step, 1.0);
+        assert_eq!(info[0], (SITE_PLACEMENT_KEY.to_string(), "16.867, 23.452, 0".to_string()));
+        assert_eq!(info[1], (TRUE_NORTH_KEY.to_string(), "30.0000".to_string()));
+        // a file in millimetres: the offsets are told in metres
+        assert_eq!(placement_info(step, 0.001)[0].1, "0.016867, 0.023452, 0");
+        assert!(placement_info(b"ISO-10303-21;\nDATA;\nENDSEC;", 1.0).is_empty());
     }
 
     #[test]
