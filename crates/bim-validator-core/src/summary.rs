@@ -16,6 +16,9 @@ pub struct RuleChange {
     pub before: usize,
     /// Elements failing it now (0 when it passes or is gone).
     pub after: usize,
+    /// A rule of practice (a warning) rather than a normative one: counted as a warning in the
+    /// headline, and listed apart from the rules that failed.
+    pub warning: bool,
 }
 
 /// One model's summary.
@@ -73,7 +76,7 @@ pub fn summarize(before: &[(String, &ValidationReport)], now: &[(String, &Valida
         };
         if let Some((_, old)) = before.iter().find(|(name, _)| name == model) {
             m.compared = true;
-            let change = |s: &SpecificationResult, before: usize, after: usize| RuleChange { id: key(s), name: s.name.clone(), before, after };
+            let change = |s: &SpecificationResult, before: usize, after: usize| RuleChange { id: key(s), name: s.name.clone(), before, after, warning: s.severity == Severity::Warning };
             for s in specs.iter().filter(|s| failing(s)) {
                 match old.specifications.iter().find(|o| key(o) == key(s)).filter(|o| failing(o)) {
                     Some(o) => m.still.push(change(s, o.failed_count, s.failed_count)),
@@ -136,15 +139,23 @@ pub fn summary_text(summary: &Summary, date: &str, l: ReportLanguage) -> String 
                 format!("  {label} ({}): {}\n", changes.len(), list(changes, counts))
             }
         };
-        let started = line(t("Failing since the last run", "Nieuw afgekeurd sinds de vorige run"), &m.started, false);
-        let solved = line(t("Solved since the last run", "Opgelost sinds de vorige run"), &m.solved, false);
-        let still = line(t("Still failing", "Nog steeds afgekeurd"), &m.still, true);
-        if started.is_empty() && solved.is_empty() && still.is_empty() {
+        // failed rules and warnings are counted apart in the headline, so they are listed apart
+        let apart = |changes: &[RuleChange]| -> (Vec<RuleChange>, Vec<RuleChange>) { changes.iter().cloned().partition(|c| !c.warning) };
+        let ((started, started_warn), (solved, solved_warn), (still, still_warn)) = (apart(&m.started), apart(&m.solved), apart(&m.still));
+        let lines = [
+            line(t("Failing since the last run", "Nieuw afgekeurd sinds de vorige run"), &started, false),
+            line(t("Warnings since the last run", "Nieuwe waarschuwingen sinds de vorige run"), &started_warn, false),
+            line(t("Solved since the last run", "Opgelost sinds de vorige run"), &solved, false),
+            line(t("Warnings solved since the last run", "Waarschuwingen opgelost sinds de vorige run"), &solved_warn, false),
+            line(t("Still failing", "Nog steeds afgekeurd"), &still, true),
+            line(t("Warnings still there", "Waarschuwingen nog steeds aanwezig"), &still_warn, true),
+        ];
+        if lines.iter().all(String::is_empty) {
             out.push_str(&format!("  {}\n", t("Nothing failed, now or in the run before.", "Niets afgekeurd, nu en in de vorige run.")));
         }
-        out.push_str(&started);
-        out.push_str(&solved);
-        out.push_str(&still);
+        for text in lines {
+            out.push_str(&text);
+        }
     }
     for g in &summary.gone {
         out.push_str(&format!("\n{g}: {}\n", t("not in this run.", "niet in deze run.")));
@@ -211,6 +222,25 @@ mod tests {
     }
 
     #[test]
+    fn failed_rules_and_warnings_are_counted_and_listed_apart() {
+        // six rules fail, one as an error and five as warnings, in both runs: the headline says
+        // 1 failed and 5 warnings, and so do the lists
+        let mut specs = vec![spec("E1", "Units", S::Failed, Severity::Error, 2)];
+        specs.extend((1..=5).map(|k| spec(&format!("W{k}"), "Names", S::Failed, Severity::Warning, k)));
+        let (old, new) = (report(specs.clone()), report(specs));
+        let s = summarize(&[("a.ifc".into(), &old)], &[("a.ifc".into(), &new)]);
+        let m = &s.models[0];
+        assert_eq!((m.failed, m.warnings), (1, 5));
+        assert_eq!((m.still.iter().filter(|c| !c.warning).count(), m.still.iter().filter(|c| c.warning).count()), (1, 5));
+        let nl = summary_text(&s, "2026-12-03", ReportLanguage::Dutch);
+        assert!(nl.contains("1 afgekeurd, 5 waarschuwingen"), "{nl}");
+        assert!(nl.contains("Nog steeds afgekeurd (1): E1 Units
+"), "{nl}");
+        assert!(nl.contains("Waarschuwingen nog steeds aanwezig (5):"), "{nl}");
+        assert!(!nl.contains("afgekeurd (6)"), "{nl}");
+    }
+
+    #[test]
     fn the_summary_reads_in_both_languages() {
         let (old, new) = (yesterday(), today());
         let s = summarize(&[("house.ifc".into(), &old)], &[("house.ifc".into(), &new)]);
@@ -219,7 +249,12 @@ mod tests {
         assert!(en.contains("house.ifc: 5 rules, 1 passed, 2 failed, 1 warnings, 1 not checkable"), "{en}");
         assert!(en.contains("Failing since the last run (1): A3 Storeys"), "{en}");
         assert!(en.contains("Solved since the last run (1): A2 Units"), "{en}");
-        assert!(en.contains("Still failing (2): A1 GlobalIds (8 -> 5); A4 Names"), "{en}");
+        // the warning (Names) is not among the rules that failed: it is listed apart
+        assert!(en.contains("Still failing (1): A1 GlobalIds (8 -> 5)
+"), "{en}");
+        assert!(en.contains("Warnings still there (1): A4 Names
+"), "{en}");
+        assert!(!en.contains("Still failing (2)"), "{en}");
         let nl = summary_text(&s, "2026-12-03", ReportLanguage::Dutch);
         assert!(nl.contains("5 regels, 1 geslaagd, 2 afgekeurd") && nl.contains("Opgelost sinds de vorige run (1)"), "{nl}");
     }
