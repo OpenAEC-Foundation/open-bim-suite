@@ -1290,3 +1290,30 @@ fn every_defined_command_is_reachable() {
     }
     assert!(unreachable.is_empty(), "commands on no ribbon group, shortcut or control: {unreachable:?}");
 }
+
+/// The kinds of a clash rule are one pick list that fits the right pane, not a row of seven
+/// buttons that runs out of width.
+#[test]
+fn the_kind_of_a_clash_rule_is_a_pick_list_that_fits_the_pane() {
+    use suite_validator::panel::{Event, Tab};
+    use crate::app::ext::*;
+    for (language, name) in [(Language::Dutch, "Soort regel"), (Language::English, "Rule kind")] {
+        for width in [1280.0, 900.0] {
+            let mut app = App::default();
+            let _ = app.collab_update(Event::Tab(Tab::Clashes));
+            let _ = app.collab_update(Event::AddClashRule);
+            let mut studio = Studio::new(app);
+            studio.prefs.language = language;
+            studio.width = width;
+            studio.set_product(Product::Validator);
+            let found = accessibility(&studio);
+            let kinds: Vec<_> = found.nodes.iter().filter(|f| f.node.name.ends_with(name)).collect();
+            assert!(!kinds.is_empty(), "{language:?} {width}: {:?}", found.summary());
+            for kind in kinds {
+                let bounds = kind.bounds;
+                assert!(bounds.width >= 80.0 && bounds.x >= 0.0 && bounds.x + bounds.width <= width, "{language:?} {width}: {bounds:?}");
+            }
+            assert!(!found.summary().iter().any(|n| n.ends_with(" Moet") || n.ends_with(" Must")), "no row of kind buttons");
+        }
+    }
+}

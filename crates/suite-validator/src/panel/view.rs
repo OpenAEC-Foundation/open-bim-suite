@@ -627,9 +627,8 @@ pub impl App {
         list = list.push(named(button(fold).width(Length::Fill).padding([3, 0]).style(move |_, s| p.row_button(s)).on_press(go(Event::ShowTests(!open))), Node::new(Role::Button, l.text("Clashtests en disciplinematrix", "Clash tests and discipline matrix")).value(if open { "open" } else { "closed" })));
         if let Some(rules) = state.rules().filter(|_| open) {
             for (k, rule) in rules.clashes.iter().enumerate() {
-                let hard = rule.kind == ClashKind::Hard;
                 let amount = state.amounts.get(k).map(String::as_str).unwrap_or("");
-                let kind = |label: &'static str, active: bool, kind: ClashKind| named(button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(active, s)).on_press(go(Event::ClashKindOf(k, kind))), Node::new(Role::ToggleButton, format!("{} {}", rule.name, label)).selected(active));
+                let kind_choices: &'static [KindChoice] = if l.text("nl", "en") == "nl" { &KIND_CHOICES_NL } else { &KIND_CHOICES_EN };
                 list = list.push(
                     column![
                         row![
@@ -653,13 +652,10 @@ pub impl App {
                             row![side(true), w::secondary(look, "×"), side(false)].spacing(4).align_y(Alignment::Start)
                         },
                         row![
-                            kind(l.text("Doorsnijding", "Crossing"), hard, ClashKind::Hard),
-                            kind(l.text("Vrije ruimte", "Clearance"), rule.kind == ClashKind::Clearance, ClashKind::Clearance),
-                            kind(l.text("Zichtlijn", "Sight line"), rule.kind == ClashKind::Sight, ClashKind::Sight),
-                            kind(l.text("Kozijnstaal", "Frame steel"), rule.kind == ClashKind::Frame, ClashKind::Frame),
-                            kind(l.text("Erboven", "Above"), rule.kind == ClashKind::Above, ClashKind::Above),
-                            kind(l.text("Maat", "Measure"), rule.kind == ClashKind::Measure, ClashKind::Measure),
-                            kind(l.text("Moet", "Must"), rule.kind == ClashKind::Must, ClashKind::Must),
+                            named(
+                                container(w::select(look, kind_choices, kind_choices.iter().find(|c| c.kind == rule.kind).copied(), move |c: KindChoice| go(Event::ClashKindOf(k, c.kind)), D::Compact)).width(Length::FillPortion(1)),
+                                Node::new(Role::ComboBox, format!("{} {}", rule.name, l.text("Soort regel", "Rule kind"))).value(kind_choices.iter().find(|c| c.kind == rule.kind).map_or("", |c| c.label)),
+                            ),
                             Space::new().width(Length::Fill),
                             container(w::text_field(look, "", amount, Some(move |t| go(Event::ClashAmount(k, t))), D::Compact, None)).width(64),
                             w::secondary(look, if rule.kind == ClashKind::Sight { "m" } else { "mm" }),
@@ -1208,3 +1204,36 @@ pub impl App {
         list.into()
     }
 }
+
+/// A kind of clash rule as the pick list shows it.
+#[derive(Clone, Copy, PartialEq)]
+struct KindChoice {
+    kind: ClashKind,
+    label: &'static str,
+}
+
+impl std::fmt::Display for KindChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label)
+    }
+}
+
+const KIND_CHOICES_NL: [KindChoice; 7] = [
+    KindChoice { kind: ClashKind::Hard, label: "Doorsnijding" },
+    KindChoice { kind: ClashKind::Clearance, label: "Vrije ruimte" },
+    KindChoice { kind: ClashKind::Sight, label: "Zichtlijn" },
+    KindChoice { kind: ClashKind::Frame, label: "Kozijnstaal" },
+    KindChoice { kind: ClashKind::Above, label: "Erboven" },
+    KindChoice { kind: ClashKind::Measure, label: "Maat" },
+    KindChoice { kind: ClashKind::Must, label: "Moet" },
+];
+
+const KIND_CHOICES_EN: [KindChoice; 7] = [
+    KindChoice { kind: ClashKind::Hard, label: "Crossing" },
+    KindChoice { kind: ClashKind::Clearance, label: "Clearance" },
+    KindChoice { kind: ClashKind::Sight, label: "Sight line" },
+    KindChoice { kind: ClashKind::Frame, label: "Frame steel" },
+    KindChoice { kind: ClashKind::Above, label: "Above" },
+    KindChoice { kind: ClashKind::Measure, label: "Measure" },
+    KindChoice { kind: ClashKind::Must, label: "Must" },
+];
