@@ -256,6 +256,9 @@ pub struct State {
     pub sight_shares: Vec<String>,
     /// The tolerance of the matrix as typed, and the ways to group in the list to choose from.
     pub matrix_amount: String,
+    /// The column of the matrix picked (by its discipline), and its width as typed.
+    pub matrix_column: Option<usize>,
+    pub matrix_column_width: String,
     pub groupings: Vec<GroupChoice>,
     pub running: bool,
     /// What the list of issues is narrowed to, and whether closed ones show.
@@ -332,6 +335,8 @@ impl Default for State {
             show_tests: true,
             open_group: None,
             matrix_amount: String::new(),
+            matrix_column: None,
+            matrix_column_width: String::new(),
             inform: Default::default(),
             views: Default::default(),
             classify: Default::default(),
@@ -592,6 +597,12 @@ pub enum Event {
     RemoveDiscipline(usize),
     DisciplineName(usize, String),
     DisciplineSide(usize, Side),
+    /// The column of the matrix (by its discipline) picked to move or widen, or none.
+    MatrixColumnPick(Option<usize>),
+    /// The picked column one place to the left (-1) or right (1).
+    MatrixColumnMove(i32),
+    /// The width of the picked column, as typed.
+    MatrixColumnWidth(String),
     MatrixAmount(String),
     MatrixBetween(bool),
     Cancel,
@@ -716,6 +727,10 @@ pub struct RuleSet {
     /// matrix is only tested between models.
     pub matrix_tolerance_mm: f32,
     pub matrix_between_models: bool,
+    /// The columns of the matrix as the project has them: in this order, each with its width
+    /// (pixels). A discipline not named here follows the ones that are, in its own order, at the
+    /// usual width; a name that is no discipline is left out.
+    pub matrix_columns: Vec<MatrixColumn>,
     pub selection_sets: Vec<SelectionSet>,
     pub takeoffs: Vec<Takeoff>,
     /// Views made of rules: what to hide, colour and make see-through.
@@ -751,6 +766,7 @@ impl Default for RuleSet {
             matrix: Vec::new(),
             matrix_tolerance_mm: 2.0,
             matrix_between_models: true,
+            matrix_columns: Vec::new(),
             selection_sets: Vec::new(),
             takeoffs: Vec::new(),
             views: Vec::new(),
@@ -862,6 +878,15 @@ impl Default for ClashRule {
 pub struct Discipline {
     pub name: String,
     pub take: Selector,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// A column of the discipline matrix: whose it is, and how wide it is drawn.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MatrixColumn {
+    pub discipline: String,
+    pub width: f32,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]

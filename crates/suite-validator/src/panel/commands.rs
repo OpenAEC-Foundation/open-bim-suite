@@ -347,6 +347,7 @@ pub impl App {
                         "name": r.name, "description": r.description, "model_checks": r.model_checks, "ils": r.ils,
                         "ids": r.ids.iter().map(|p| crate::collab::rules::ids_name(p)).collect::<Vec<_>>(),
                         "clash_tests": r.clashes.iter().map(|c| json!({ "name": c.name, "on": c.on, "kind": format!("{:?}", c.kind), "tolerance_mm": c.tolerance_mm, "clearance_mm": c.clearance_mm, "between_models": c.between_models })).collect::<Vec<_>>(),
+                        "matrix_columns": r.matrix_layout().iter().map(|(k, width)| json!({ "discipline": r.disciplines[*k].name, "width": width })).collect::<Vec<_>>(),
                     })).collect::<Vec<_>>(),
                 })),
                 "select" => {

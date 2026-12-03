@@ -282,6 +282,62 @@ pub impl RuleSet {
         }
     }
 
+    /// The columns of the matrix as drawn, left to right: the discipline (by its place) and the
+    /// width of its column. The columns the project kept come first; the disciplines it does not
+    /// name follow in their own order at the usual width.
+    fn matrix_layout(&self) -> Vec<(usize, f32)> {
+        let mut out: Vec<(usize, f32)> = Vec::new();
+        for c in &self.matrix_columns {
+            if let Some(k) = self.disciplines.iter().position(|d| d.name == c.discipline).filter(|k| !out.iter().any(|(o, _)| o == k)) {
+                out.push((k, if c.width > 0.0 { c.width.clamp(MATRIX_MIN_WIDTH, MATRIX_MAX_WIDTH) } else { MATRIX_WIDTH }));
+            }
+        }
+        for k in 0..self.disciplines.len() {
+            if !out.iter().any(|(o, _)| *o == k) {
+                out.push((k, MATRIX_WIDTH));
+            }
+        }
+        out
+    }
+
+    /// Keeps the layout as it is drawn now, so a change to it is a change to something kept.
+    fn keep_matrix_layout(&mut self, layout: Vec<(usize, f32)>) {
+        self.matrix_columns = layout.into_iter().map(|(k, width)| crate::app::kinds::validator::rules::MatrixColumn { discipline: self.disciplines[k].name.clone(), width }).collect();
+    }
+
+    /// Moves the column of discipline `k` `by` places to the left (negative) or right; it stops at
+    /// the ends. Returns whether it moved.
+    fn move_matrix_column(&mut self, k: usize, by: i32) -> bool {
+        let mut layout = self.matrix_layout();
+        let Some(from) = layout.iter().position(|(o, _)| *o == k) else { return false };
+        let to = (from as i64 + i64::from(by)).clamp(0, layout.len() as i64 - 1) as usize;
+        if to == from {
+            return false;
+        }
+        let column = layout.remove(from);
+        layout.insert(to, column);
+        self.keep_matrix_layout(layout);
+        true
+    }
+
+    /// Gives the column of discipline `k` this width (pixels), kept between the least and the most.
+    fn set_matrix_width(&mut self, k: usize, width: f32) {
+        if !width.is_finite() || k >= self.disciplines.len() {
+            return;
+        }
+        let mut layout = self.matrix_layout();
+        if let Some(column) = layout.iter_mut().find(|(o, _)| *o == k) {
+            column.1 = width.clamp(MATRIX_MIN_WIDTH, MATRIX_MAX_WIDTH);
+        }
+        self.keep_matrix_layout(layout);
+    }
+
+    /// Whether the pair of the row of discipline `row` and the column of discipline `column` is
+    /// drawn there: a pair is drawn once, in the row of the discipline that comes later.
+    fn matrix_cell_shown(&self, row: usize, column: usize) -> bool {
+        column <= row
+    }
+
     /// The clash tests to run: those of the list that are on, then one for each pair of the
     /// matrix, in the order of the disciplines.
     fn clash_rules(&self) -> Vec<ClashRule> {
@@ -452,6 +508,11 @@ pub impl RuleSet {
 
 pub use crate::app::kinds::validator::rules::RoomRules;
 
+/// How wide a column of the matrix is by default, at the least and at the most (pixels).
+pub const MATRIX_WIDTH: f32 = 32.0;
+pub const MATRIX_MIN_WIDTH: f32 = 20.0;
+pub const MATRIX_MAX_WIDTH: f32 = 120.0;
+
 pub const STRUCTURE: [&str; 9] = ["IfcBeam", "IfcColumn", "IfcSlab", "IfcWall*", "IfcFooting", "IfcPile", "IfcMember", "IfcPlate", "IfcStair*"];
 pub const SERVICES: [&str; 12] = ["IfcDuct*", "IfcPipe*", "IfcCable*", "IfcFlow*", "IfcDistribution*", "IfcAirTerminal*", "IfcValve*", "IfcPump*", "IfcFan*", "IfcTank*", "IfcSanitaryTerminal*", "IfcEnergyConversionDevice*"];
 pub const ARCHITECTURE: [&str; 9] = ["IfcDoor", "IfcWindow", "IfcCovering", "IfcCurtainWall", "IfcRailing", "IfcRoof", "IfcRamp*", "IfcFurnishingElement", "IfcFurniture"];
@@ -577,6 +638,56 @@ mod tests {
         assert_eq!(ids.matches("<specification ").count(), 2, "{ids}");
         assert!(ids.contains("<simpleValue>IFCWALL</simpleValue>") && ids.contains("<propertySet><simpleValue>Pset_WallCommon</simpleValue></propertySet>") && ids.contains("<value><simpleValue>60</simpleValue></value>"), "{ids}");
         assert!(ids.contains("<xs:pattern value=\"D\\-.*\"/>") && ids.contains("<xs:pattern value=\".*\"/>"), "{ids}");
+    }
+
+    fn four() -> RuleSet {
+        let mut set = RuleSet::default();
+        set.disciplines = ["A", "B", "C", "D"].iter().map(|n| crate::app::kinds::validator::rules::Discipline { name: n.to_string(), take: Selector::default() }).collect();
+        set
+    }
+
+    #[test]
+    fn the_columns_of_the_matrix_move_and_widen_and_stay_in_the_project() {
+        let mut set = four();
+        let order = |s: &RuleSet| s.matrix_layout().iter().map(|(k, _)| *k).collect::<Vec<_>>();
+        // nothing kept: the disciplines' own order at the usual width
+        assert_eq!(set.matrix_layout(), [(0, 32.0), (1, 32.0), (2, 32.0), (3, 32.0)]);
+        // D three places to the left: it is first, the others after it as they were
+        assert!(set.move_matrix_column(3, -3));
+        assert_eq!(order(&set), [3, 0, 1, 2]);
+        // A to the right, one place: past B
+        assert!(set.move_matrix_column(0, 1));
+        assert_eq!(order(&set), [3, 1, 0, 2]);
+        // at the ends it stays
+        assert!(!set.move_matrix_column(3, -1) && !set.move_matrix_column(2, 1));
+        assert_eq!(order(&set), [3, 1, 0, 2]);
+        // widths are kept between 20 and 120, the rest at 32
+        set.set_matrix_width(1, 48.0);
+        set.set_matrix_width(2, 500.0);
+        set.set_matrix_width(0, 3.0);
+        assert_eq!(set.matrix_layout(), [(3, 32.0), (1, 48.0), (0, 20.0), (2, 120.0)]);
+        // kept with the rule set, in a file
+        let back: RuleSet = serde_json::from_str(&serde_json::to_string(&set).unwrap()).unwrap();
+        assert_eq!(back.matrix_layout(), set.matrix_layout());
+        // a rule set from before has none: the usual layout
+        let old: RuleSet = serde_json::from_str(r#"{"name":"old"}"#).unwrap();
+        assert!(old.matrix_columns.is_empty());
+    }
+
+    #[test]
+    fn a_discipline_added_or_gone_does_not_break_the_columns_and_a_pair_is_drawn_once() {
+        let mut set = four();
+        set.move_matrix_column(3, -3);
+        // a column that names a discipline that is gone is left out, one that is new follows
+        set.matrix_columns.push(crate::app::kinds::validator::rules::MatrixColumn { discipline: "Gone".into(), width: 60.0 });
+        set.disciplines.push(crate::app::kinds::validator::rules::Discipline { name: "E".into(), take: Selector::default() });
+        assert_eq!(set.matrix_layout().iter().map(|(k, _)| *k).collect::<Vec<_>>(), [3, 0, 1, 2, 4]);
+        // a column named twice counts once
+        set.matrix_columns.push(set.matrix_columns[0].clone());
+        assert_eq!(set.matrix_layout().len(), 5);
+        // the pair of B (1) and D (3) is drawn in the row of D under the column of B, nowhere else
+        let drawn: Vec<(usize, usize)> = (0..4).flat_map(|r| (0..4).map(move |c| (r, c))).filter(|&(r, c)| set.matrix_cell_shown(r, c) && [r, c].contains(&1) && [r, c].contains(&3)).collect();
+        assert_eq!(drawn, [(3, 1)]);
     }
 
     #[test]

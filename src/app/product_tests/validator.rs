@@ -436,6 +436,59 @@ pub mod panel {
     }
 
     #[test]
+    fn a_column_of_the_matrix_is_picked_moved_and_widened_and_follows_a_rename() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::RuleSet(3));
+        let names = |app: &App| {
+            let rules = app.collab.rules().unwrap();
+            rules.matrix_layout().iter().map(|(k, _)| rules.disciplines[*k].name.clone()).collect::<Vec<_>>()
+        };
+        let before = names(&app);
+        let n = before.len();
+        assert!(n >= 2, "{before:?}");
+        // the last column picked and moved to the front; moving past the end does nothing
+        let _ = app.collab_update(Event::MatrixColumnPick(Some(n - 1)));
+        assert_eq!(app.collab.matrix_column, Some(n - 1));
+        assert_eq!(app.collab.matrix_column_width, "32");
+        let _ = app.collab_update(Event::MatrixColumnMove(1));
+        assert_eq!(names(&app), before);
+        for _ in 0..n {
+            let _ = app.collab_update(Event::MatrixColumnMove(-1));
+        }
+        let moved = names(&app);
+        assert_eq!((moved[0].clone(), moved[1..].to_vec()), (before[n - 1].clone(), before[..n - 1].to_vec()));
+        // its width, typed with a comma, and too wide a one is held at the most
+        let _ = app.collab_update(Event::MatrixColumnWidth("48,5".into()));
+        assert_eq!(app.collab.rules().unwrap().matrix_layout()[0].1, 48.5);
+        let _ = app.collab_update(Event::MatrixColumnWidth("900".into()));
+        assert_eq!(app.collab.rules().unwrap().matrix_layout()[0].1, 120.0);
+        // the pairs ticked stay with their disciplines, whatever the columns do
+        let ticked = app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]);
+        let _ = app.collab_update(Event::MatrixCell(n - 1, 0));
+        assert_eq!(app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]), !ticked);
+        let _ = app.collab_update(Event::MatrixCell(n - 1, 0));
+        let ticked = app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]);
+        // a rename takes the column with it; removing the discipline takes it away
+        let _ = app.collab_update(Event::DisciplineName(n - 1, "Gevel".into()));
+        assert_eq!(names(&app)[0], "Gevel");
+        assert_eq!(app.collab.rules().unwrap().in_matrix("Gevel", &before[0]), ticked);
+        assert_eq!(app.collab.rules().unwrap().matrix_columns[0].discipline, "Gevel");
+        let _ = app.collab_update(Event::RemoveDiscipline(n - 1));
+        assert_eq!(names(&app), before[..n - 1].to_vec());
+        assert!(app.collab.matrix_column.is_none() && app.collab.rules().unwrap().matrix_columns.iter().all(|c| c.discipline != "Gevel"));
+        // the panel draws the matrix with the controls of the column picked, in the interface language
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::ShowTests(true));
+        let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+        let drawn = |app: &App, l: Language, wording: &str| crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.collab_body(look, l)).find(wording).is_ok();
+        assert!(!drawn(&app, Language::English, "Move left"), "nothing picked");
+        let _ = app.collab_update(Event::MatrixColumnPick(Some(0)));
+        assert!(drawn(&app, Language::English, "Move left") && drawn(&app, Language::English, "Width"));
+        assert!(drawn(&app, Language::Dutch, "Naar links") && drawn(&app, Language::Dutch, "Breedte"));
+    }
+
+    #[test]
     fn the_selection_clashes_against_the_rest_and_a_side_is_chosen_from_the_model() {
         let mut app = App::default();
         app.set_model(Arc::new(two_blocks()));

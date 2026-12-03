@@ -1024,22 +1024,30 @@ pub impl App {
                 .align_y(Alignment::Start),
             );
         }
-        // the pairs: each discipline against those before it and itself
+        // the pairs: each pair once, in the row of the discipline that comes later
         if !rules.disciplines.is_empty() {
-            // the rows by name and number, the columns by number: names would not fit above
-            let cell = 32.0;
+            // the rows by name and number, the columns by number: names would not fit above;
+            // a column is picked by its number to move it or change its width
+            let p = self.theme.palette();
+            let layout = rules.matrix_layout();
             let mut head = row![Space::new().width(Length::Fill)].spacing(2);
-            for k in 0..rules.disciplines.len() {
-                head = head.push(container(w::secondary(look, (k + 1).to_string())).width(cell).center_x(cell));
+            for &(k, width) in &layout {
+                let picked = state.matrix_column == Some(k);
+                let label = format!("{} {}", l.text("Kolom", "Column"), rules.disciplines[k].name);
+                head = head.push(named(
+                    button(container(text((k + 1).to_string()).size(12)).width(Length::Fill).center_x(Length::Fill)).width(width).padding([2, 0]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::MatrixColumnPick(if picked { None } else { Some(k) }))),
+                    Node::new(Role::ToggleButton, label).selected(picked),
+                ));
             }
             let mut grid = column![head].spacing(4);
             for (i, a) in rules.disciplines.iter().enumerate() {
                 let mut line = row![container(w::body(look, format!("{} {}", i + 1, a.name))).width(Length::Fill)].spacing(2).align_y(Alignment::Center);
-                for (j, b) in rules.disciplines.iter().enumerate() {
-                    if j > i {
+                for &(j, cell) in &layout {
+                    if !rules.matrix_cell_shown(i, j) {
                         line = line.push(Space::new().width(cell));
                         continue;
                     }
+                    let b = &rules.disciplines[j];
                     let on = rules.in_matrix(&a.name, &b.name);
                     line = line.push(named(
                         container(w::checkbox(look, "", on, Some(move |_| go(Event::MatrixCell(i, j))))).width(cell).center_x(cell),
@@ -1049,6 +1057,20 @@ pub impl App {
                 grid = grid.push(line);
             }
             out = out.push(grid);
+            if let Some(k) = state.matrix_column.filter(|&k| k < rules.disciplines.len()) {
+                out = out.push(
+                    row![
+                        w::secondary(look, format!("{} {}", l.text("Kolom", "Column"), rules.disciplines[k].name)),
+                        Space::new().width(Length::Fill),
+                        w::button(look, l.text("Naar links", "Move left"), K::Quiet, D::Compact, None, Some(go(Event::MatrixColumnMove(-1)))),
+                        w::button(look, l.text("Naar rechts", "Move right"), K::Quiet, D::Compact, None, Some(go(Event::MatrixColumnMove(1)))),
+                        w::secondary(look, l.text("Breedte", "Width")),
+                        container(w::text_field(look, "px", &state.matrix_column_width, Some(|t: String| go(Event::MatrixColumnWidth(t))), D::Compact, None)).width(64),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                );
+            }
         }
         out = out.push(
             row![

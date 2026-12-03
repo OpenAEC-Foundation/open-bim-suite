@@ -1083,9 +1083,11 @@ pub impl App {
                 }
             }
             Event::RemoveDiscipline(k) => {
+                self.collab.matrix_column = None;
                 if let Some(rules) = self.collab.rules_mut().filter(|r| k < r.disciplines.len()) {
                     let gone = rules.disciplines.remove(k).name;
                     rules.matrix.retain(|pair| !pair.contains(&gone));
+                    rules.matrix_columns.retain(|c| c.discipline != gone);
                 }
             }
             Event::DisciplineName(k, name) => {
@@ -1097,6 +1099,9 @@ pub impl App {
                             for side in pair.iter_mut().filter(|s| **s == old) {
                                 *side = name.clone();
                             }
+                        }
+                        for column in rules.matrix_columns.iter_mut().filter(|c| c.discipline == old) {
+                            column.discipline = name.clone();
                         }
                         rules.disciplines[k].name = name;
                     }
@@ -1111,6 +1116,26 @@ pub impl App {
                 if let (Some(rules), Ok(mm)) = (self.collab.rules_mut(), amount.trim().replace(',', ".").parse::<f32>()) {
                     if mm.is_finite() && (0.0..=10_000.0).contains(&mm) {
                         rules.matrix_tolerance_mm = mm;
+                    }
+                }
+            }
+            Event::MatrixColumnPick(k) => {
+                self.collab.matrix_column = k;
+                let width = k.and_then(|k| self.collab.rules().and_then(|r| r.matrix_layout().into_iter().find(|(o, _)| *o == k))).map_or(0.0, |(_, w)| w);
+                self.collab.matrix_column_width = if k.is_some() { width.to_string() } else { String::new() };
+            }
+            Event::MatrixColumnMove(by) => {
+                if let Some(k) = self.collab.matrix_column {
+                    if let Some(rules) = self.collab.rules_mut() {
+                        rules.move_matrix_column(k, by);
+                    }
+                }
+            }
+            Event::MatrixColumnWidth(typed) => {
+                self.collab.matrix_column_width = typed.clone();
+                if let (Some(k), Ok(width)) = (self.collab.matrix_column, typed.trim().replace(',', ".").parse::<f32>()) {
+                    if let Some(rules) = self.collab.rules_mut() {
+                        rules.set_matrix_width(k, width);
                     }
                 }
             }
