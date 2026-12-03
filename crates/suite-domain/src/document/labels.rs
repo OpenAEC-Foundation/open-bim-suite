@@ -1,7 +1,7 @@
 use super::*;
 
 /// What a label shows of its element.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LabelField {
     /// The element's name (its type name).
     Name,
@@ -19,25 +19,36 @@ pub enum LabelField {
     Length,
     /// Its height, in metres.
     Height,
+    /// Its thickness, in millimetres.
+    Thickness,
+    /// A fixed text ("d=").
+    Text(String),
 }
 
 impl LabelField {
-    pub const ALL: [LabelField; 8] = [Self::Name, Self::Class, Self::Profile, Self::Grade, Self::Mark, Self::Level, Self::Length, Self::Height];
+    /// The fields that read the element (a fixed text reads nothing).
+    pub const ALL: [LabelField; 9] = [Self::Name, Self::Class, Self::Profile, Self::Grade, Self::Mark, Self::Level, Self::Length, Self::Height, Self::Thickness];
 
-    pub fn key(self) -> &'static str {
+    /// How the file names it: its word, a fixed text as `text:` and the text.
+    pub fn key(&self) -> String {
         match self {
-            Self::Name => "name",
-            Self::Class => "class",
-            Self::Profile => "profile",
-            Self::Grade => "grade",
-            Self::Mark => "mark",
-            Self::Level => "level",
-            Self::Length => "length",
-            Self::Height => "height",
+            Self::Name => "name".into(),
+            Self::Class => "class".into(),
+            Self::Profile => "profile".into(),
+            Self::Grade => "grade".into(),
+            Self::Mark => "mark".into(),
+            Self::Level => "level".into(),
+            Self::Length => "length".into(),
+            Self::Height => "height".into(),
+            Self::Thickness => "thickness".into(),
+            Self::Text(text) => format!("text:{text}"),
         }
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
+        if let Some(text) = key.strip_prefix("text:") {
+            return Some(Self::Text(text.to_string()));
+        }
         Self::ALL.into_iter().find(|f| f.key() == key)
     }
 }
@@ -64,7 +75,7 @@ impl LabelType {
     /// What the label says when `value` gives the fields; a field without a value is left out,
     /// and a label with no value at all says nothing.
     pub fn text(&self, value: impl Fn(LabelField) -> Option<String>) -> String {
-        let parts: Vec<String> = self.fields.iter().filter_map(|f| value(*f)).filter(|v| !v.is_empty()).collect();
+        let parts: Vec<String> = self.fields.iter().filter_map(|f| value(f.clone())).filter(|v| !v.is_empty()).collect();
         if parts.is_empty() {
             return String::new();
         }
@@ -84,7 +95,7 @@ impl LabelType {
     }
 
     pub(super) fn to_ifcx(&self) -> Value {
-        json!({"name": self.name, "fields": self.fields.iter().map(|f| f.key()).collect::<Vec<_>>(), "separator": self.separator, "prefix": self.prefix, "suffix": self.suffix,
+        json!({"name": self.name, "fields": self.fields.iter().map(LabelField::key).collect::<Vec<_>>(), "separator": self.separator, "prefix": self.prefix, "suffix": self.suffix,
             "size": self.size, "frame": self.frame, "leader": self.leader, "along": self.along})
     }
 

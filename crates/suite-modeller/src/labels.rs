@@ -41,7 +41,32 @@ pub fn field_value(element: &Element, field: LabelField, levels: &[(String, Stri
             _ => edit_points(&shape).0.windows(2).next().map(|w| format!("{:.2}", (w[1] - w[0]).truncate().length())),
         },
         LabelField::Height => crate::shape_handles::stands(&shape).map(|(_, h)| format!("{h:.2}")),
+        LabelField::Thickness => match &shape {
+            Shape::Planar(p @ bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { .. }, .. }) => Some(format!("{:.0}", p.total_thickness() * 1000.0)),
+            _ => None,
+        },
+        LabelField::Text(text) => Some(text),
     }
+}
+
+/// The label type of a document that is what a drawing set of the library says: its fields as far as a
+/// label can read them (the code, the material, the area and a property are left out), a frame
+/// when it has one, a leader, and standing along its element when the set says so.
+pub fn from_drawing_set(label: &bim_library::annotate::LabelType, name: &str) -> LabelType {
+    use bim_library::annotate::{Frame, LabelField as Lib, Place};
+    let fields = label.fields.iter().filter_map(|f| match f {
+        Lib::Name | Lib::Type => Some(LabelField::Name),
+        Lib::Profile => Some(LabelField::Profile),
+        Lib::Length => Some(LabelField::Length),
+        Lib::Level => Some(LabelField::Level),
+        Lib::Grade => Some(LabelField::Grade),
+        Lib::Thickness => Some(LabelField::Thickness),
+        Lib::Text(text) => Some(LabelField::Text(text.clone())),
+        Lib::Code | Lib::Material | Lib::Area | Lib::Property(_) => None,
+    });
+    // the text style of the standard names the letter height in millimetres on paper ("2.5")
+    let size = label.text_style.parse::<f64>().ok().filter(|mm| *mm > 0.0).map_or(crate::document::NOTE_HEIGHT, |mm| mm / 1000.0);
+    LabelType { name: name.into(), fields: fields.collect(), separator: label.separator.clone(), prefix: String::new(), suffix: String::new(), size, frame: label.frame != Frame::None, leader: label.leader, along: label.place == Place::Along }
 }
 
 /// Where a label's element stands and which way it runs: the middle of its points, and the
@@ -105,6 +130,17 @@ pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: O
 
 #[easy_ext::ext(LabelsExt)]
 pub impl App {
+    /// Takes the label types of drawing set `set` of the library into the document, named by their
+    /// names in `lang`; those it has under that name are changed. How many were taken.
+    fn use_drawing_set_labels(&mut self, set: &str, lang: bim_library::Lang) -> usize {
+        let Some(set) = self.library.drawing_set(set).cloned() else { return 0 };
+        for label in &set.labels {
+            let ty = from_drawing_set(label, label.names.get(lang));
+            self.document.set_label_type(ty);
+        }
+        set.labels.len()
+    }
+
     /// Labels `element` on floor plan `view` with label type `ty`; false when it is no element,
     /// there is no such plan or type, or it has such a label there already.
     fn label_element(&mut self, view: &str, element: ElementId, ty: &str) -> bool {
@@ -169,7 +205,7 @@ pub impl App {
             _ => return false,
         };
         let (grid, levels) = (self.modeller.model.grid, Vec::new());
-        let said = |app: &App| app.modeller.model.get(id).and_then(|e| field_value(e, field, &levels, &grid));
+        let said = |app: &App| app.modeller.model.get(id).and_then(|e| field_value(e, field.clone(), &levels, &grid));
         let before = said(self);
         self.select_modelled(id);
         self.type_element_field(element, typed);

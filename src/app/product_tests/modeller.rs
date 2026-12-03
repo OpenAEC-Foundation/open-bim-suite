@@ -9094,4 +9094,22 @@ pub mod labels {
         assert!(!app.edit_label_value(&plan, 0, LabelField::Height, "tall".into()), "not a number");
     }
 
+    #[test]
+    fn the_label_types_of_a_drawing_set_of_the_library_become_the_documents() {
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        // the structural set of the library: its member label says name, profile and grade, along the member
+        let set = app.library.drawing_sets.iter().find(|s| s.labels.iter().any(|l| l.key == "member")).expect("a set with a member label").key.clone();
+        assert!(app.use_drawing_set_labels(&set, bim_library::Lang::En) > 0);
+        let ty = app.document.label_type("profile").expect("named after the set's own name for it");
+        assert_eq!(ty.fields, [LabelField::Name, LabelField::Profile, LabelField::Grade]);
+        assert!(ty.along && !ty.frame && !ty.leader);
+        assert!((ty.size - 0.0025).abs() < 1e-12);
+        // a wall's type and thickness with a fixed text read from the wall
+        let slab = app.library.drawing_sets.iter().flat_map(|s| &s.labels).find(|l| l.key == "slab").expect("a slab label").clone();
+        app.document.set_label_type(suite_modeller::labels::from_drawing_set(&slab, "Slab"));
+        assert!(app.label_element(&plan, ElementId(1), "Slab"));
+        let said = said(&app, &plan);
+        assert!(said[0].0.contains(" d= ") && said[0].0.chars().last().is_some_and(|c| c.is_ascii_digit()), "{said:?}");
+    }
+
 }
