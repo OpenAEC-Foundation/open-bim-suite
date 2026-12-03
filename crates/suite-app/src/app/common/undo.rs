@@ -148,7 +148,8 @@ impl App {
         self.modeller.touched = false;
         let base = &self.modeller.base;
         let model_same = self.modeller.model == *base.model;
-        if model_same && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
+        let options_same = self.modeller.options == *base.options;
+        if model_same && options_same && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
             return;
         }
         // (a step that left the elements as they were shares them with the step before)
@@ -182,6 +183,7 @@ impl App {
             standard: Some(Arc::new(self.standard.clone())),
             house: Some(Arc::new(self.house.clone())),
             drawn: if self.document.drawn_is(&self.modeller.base.drawn) { self.modeller.base.drawn.clone() } else { Arc::new(self.document.drawn()) },
+            options: if self.modeller.options == *self.modeller.base.options { self.modeller.base.options.clone() } else { Arc::new(self.modeller.options.clone()) },
         }
     }
 
@@ -290,6 +292,10 @@ impl App {
         }
         self.last_typing = None;
         self.modeller.model = (*step.model).clone();
+        // the options as they stood, with what that step left out of the model; a new element
+        // after it is one from its last id on
+        self.modeller.options = (*step.options).clone();
+        self.modeller.options_seen = self.modeller.options.all(&self.modeller.model).map(|e| e.id.0).max().unwrap_or(0);
         self.modeller.project_file = step.project_file.clone();
         // the levels as they stood: a level's move is taken back with what it moved
         if self.document.levels() != step.levels.as_slice() {

@@ -7,6 +7,8 @@ pub mod view3d;
 // The layers below the interface live in a crate of their own; their paths stay valid here.
 pub use suite_domain::{align, caps, cloud_color, document, drawing, drawing2d, element_class, element_drawing, export, fields, hatching, ifcx_structure, loaders, model, phasing, raster, section, sheet_layout, structural, typeface, underlay, views3d, scene, INTER_REGULAR, INTER_SEMIBOLD};
 pub use suite_domain::{explode, frame_log, history, selection, title_block, units};
+#[cfg(not(target_arch = "wasm32"))]
+pub use suite_domain::project_git;
 pub mod ui;
 pub use view3d::annotations;
 pub use ui::b2;

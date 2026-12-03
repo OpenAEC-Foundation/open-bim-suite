@@ -160,6 +160,14 @@ pub struct Modeller {
     /// The project as it was when it was last saved, opened or made new: what tells whether
     /// closing it loses work. None: it was never one of those.
     pub saved: Option<Step>,
+    /// The design options and variants of the project, and the elements the variant shown leaves
+    /// out (see `bim_core::options`).
+    pub options: bim_core::options::DesignOptions,
+    /// The highest element id the options have seen: a higher one is new, and goes into the
+    /// option being edited.
+    pub options_seen: u64,
+    /// What the panel of the design options holds: what is typed, what Git said.
+    pub options_ui: crate::app::kinds::modeller::options::OptionsUi,
 }
 
 impl Modeller {
@@ -365,6 +373,9 @@ pub struct Step {
     pub house: Option<Arc<bim_library::house::HouseStyle>>,
     /// What is drawn by hand on the views: a line drawn, moved or removed is a step too.
     pub drawn: Arc<crate::document::Drawn>,
+    /// The design options and variants, with the elements the variant shown leaves out: a
+    /// variant shown or an element put in an option is a step too.
+    pub options: Arc<bim_core::options::DesignOptions>,
 }
 
 /// What one element shows: its triangles (the indices from its own first vertex), its parts of
@@ -1335,6 +1346,92 @@ pub enum ExplorerMessage {
     View(Arc<str>),
     /// Open this sheet.
     Sheet(Arc<str>),
+    /// Of the design options and variants.
+    Options(crate::app::kinds::modeller::options::OptionsMessage),
+}
+}
+
+pub mod options {
+use std::path::PathBuf;
+
+/// A field of a design option that is typed in the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptionField {
+    Name,
+    Group,
+}
+
+/// What the design options and variants in the explorer and the right pane send.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OptionsMessage {
+    /// Show the design options and variants in the right pane, or no longer.
+    Show(bool),
+    /// The name typed for a new option, and its group.
+    NewOptionName(String),
+    NewOptionGroup(String),
+    /// Add the option typed.
+    AddOption,
+    /// The name typed for a new variant.
+    NewVariantName(String),
+    /// Add the variant typed (it builds the options shown now).
+    AddVariant,
+    /// A field of an option (its id) typed, and the typing done.
+    Typed(String, OptionField, String),
+    TypedDone,
+    /// Remove an option with its elements.
+    DeleteOption(String),
+    /// New elements go into this option (none: the base).
+    Edit(Option<String>),
+    /// Show this variant (none: the base alone).
+    Activate(Option<String>),
+    /// Build an option (its id) in a variant (its name), or no longer.
+    InVariant(String, String, bool),
+    /// Remove a variant.
+    DeleteVariant(String),
+    /// Put the selected elements in this option (none: back in the base).
+    AssignSelected(Option<String>),
+    /// The selected base elements are taken away by this option (its id), or no longer.
+    RemoveSelected(String, bool),
+    /// The option (its id) takes away no base element any more.
+    RestoreAll(String),
+    /// Keep the project in Git, or no longer.
+    Git(bool),
+    /// A save of a project kept in Git is done.
+    Saved(Result<DesignSaved, String>),
+}
+
+/// A save of a project kept in Git: its base file, how long it took, how many files were written
+/// (an unchanged one is not), and what came of the commit: its message, none when nothing changed,
+/// or why it could not be made.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignSaved {
+    pub path: PathBuf,
+    pub seconds: f32,
+    pub written: usize,
+    /// What the save changed, as the commit says it.
+    pub message: String,
+    pub commit: Result<Option<String>, String>,
+}
+
+/// What the panel of the design options holds besides the options themselves.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OptionsUi {
+    /// The panel is shown in the right pane.
+    pub shown: bool,
+    pub new_option: String,
+    pub new_group: String,
+    pub new_variant: String,
+    /// The field of an option being typed: the option, the field, the text.
+    pub typing: Option<(String, OptionField, String)>,
+    /// What Git said last (a problem, or the last commit).
+    pub git_note: Option<String>,
+    /// The project's versions in Git, newest first.
+    pub history: Vec<bim_docs::git::Commit>,
+    /// Why the last change of the options was refused.
+    pub refusal: Option<bim_core::options::OptionsRefusal>,
+    /// The project shown is a variant's or an option's file put together with what it imports: it
+    /// is looked at, not saved over.
+    pub composed: bool,
 }
 }
 
