@@ -288,6 +288,20 @@ pub fn properties(model: &Model, e: &Element) -> Vec<(&'static str, String)> {
     out
 }
 
+/// The properties of [`properties`] that are levels.
+const LEVELS: [&str; 3] = ["Head level", "Tip level", "Driving level"];
+
+/// The levels among `props` (as [`properties`] gives them, against the project zero) again as
+/// properties against NAP, named as the level with " NAP" after it. `zero` is where the project
+/// zero lies above NAP; what is not a level is left out.
+pub fn nap_properties(props: &[(String, String)], zero: f64) -> Vec<(String, String)> {
+    props
+        .iter()
+        .filter(|(key, _)| LEVELS.contains(&key.as_str()))
+        .filter_map(|(key, value)| Some((format!("{key} NAP"), nap::signed(nap::nap_height(value.parse::<f64>().ok()?, zero)))))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,5 +507,18 @@ mod tests {
         assert_eq!(v.zone, None);
         // it keeps what it had taken: 15.5 m
         assert!((v.levels.length() - 15.5).abs() < 1e-9);
+    }
+}
+
+#[cfg(test)]
+mod nap_tests {
+    use super::*;
+
+    #[test]
+    fn the_levels_among_properties_are_given_again_against_nap() {
+        let props: Vec<(String, String)> = [("Pile type", "steel-tube"), ("Head level", "-0.930"), ("Tip level", "-18.930"), ("Driving level", "+0.000"), ("Piles", "3")].map(|(k, v)| (k.to_string(), v.to_string())).into();
+        let nap = nap_properties(&props, 1.25);
+        let nap: Vec<(&str, &str)> = nap.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(nap, [("Head level NAP", "+0.320"), ("Tip level NAP", "-17.680"), ("Driving level NAP", "+1.250")]);
     }
 }

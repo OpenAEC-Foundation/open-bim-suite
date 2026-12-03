@@ -225,7 +225,12 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
         let ranges: &[(u64, u32, u32)] = if layer.elements.is_empty() { &whole } else { &layer.elements };
         for &(id, first, count) in ranges {
             let Some(indices) = layer.indices.get(first as usize..(first + count) as usize) else { continue };
-            let props = if id == u64::MAX { Vec::new() } else { model.element_props(id) };
+            let mut props = if id == u64::MAX { Vec::new() } else { model.element_props(id) };
+            // the levels of a pile or a zone against NAP too, where the project says its zero lies
+            if let Some(zero) = document.reference_height() {
+                let nap = bim_core::pile::nap_properties(&props, zero);
+                props.extend(nap);
+            }
             let prop = |key: &str| props.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty());
             let class = prop("IfcType").or(prop("Class")).or(prop("class")).filter(|c| c.starts_with("Ifc")).unwrap_or("IfcBuildingElementProxy").to_string();
             let name = prop("Name").or(prop("name")).map(str::to_string).unwrap_or_else(|| layer.name.clone());

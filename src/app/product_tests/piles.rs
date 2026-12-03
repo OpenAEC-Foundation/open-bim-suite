@@ -421,3 +421,47 @@ mod assigning {
         assert_eq!(link(&app, p), None);
     }
 }
+
+#[test]
+fn the_levels_of_piles_and_zones_are_written_against_nap_too_when_the_project_says_where_its_zero_lies() {
+    let mut app = App::default();
+    app.new_model("Ground");
+    let level = app.document.levels()[0].path.clone();
+    let outline = vec![DVec2::new(-1.0, -1.0), DVec2::new(6.0, -1.0), DVec2::new(6.0, 2.0), DVec2::new(-1.0, 2.0)];
+    let zone = DrivingZone { driving_level: Some(-0.5), tip_level: Some(-16.0), cone_resistance: None }.element(&app.modeller.model.grid, "Zone A", Some(level.clone()), outline, 0.1);
+    let zone = app.modeller.model.add(zone).unwrap();
+    let a = pile(&mut app, &level, 0.0);
+    app.modeller.model.assign_to_zone(a, zone, false).unwrap();
+    app.show_modelled();
+
+    let attributes = |app: &App, name: &str| -> serde_json::Value {
+        let encoded = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document_now(), "nap.ifcx").unwrap();
+        let file: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+        file["data"].as_array().unwrap().iter().find(|n| n["attributes"]["bsi::ifc::prop::Name"] == name).unwrap_or_else(|| panic!("{name}"))["attributes"].clone()
+    };
+    // no height of the zero given: the project zero is all that is known
+    assert_eq!(attributes(&app, "Pile")["bsi::ifc::prop::Head level"], "-0.930");
+    assert!(attributes(&app, "Pile")["bsi::ifc::prop::Head level NAP"].is_null());
+
+    // the zero lies 1.25 m above NAP: the same levels against it, beside the first
+    app.document.set_reference_height(Some(1.25)).unwrap();
+    let pile_attrs = attributes(&app, "Pile");
+    assert_eq!((pile_attrs["bsi::ifc::prop::Head level"].as_str(), pile_attrs["bsi::ifc::prop::Head level NAP"].as_str()), (Some("-0.930"), Some("+0.320")));
+    assert_eq!((pile_attrs["bsi::ifc::prop::Tip level"].as_str(), pile_attrs["bsi::ifc::prop::Tip level NAP"].as_str()), (Some("-18.930"), Some("-17.680")));
+    let zone_attrs = attributes(&app, "Zone A");
+    assert_eq!(zone_attrs["bsi::ifc::prop::Driving level"], "-0.500");
+    assert_eq!(zone_attrs["bsi::ifc::prop::Driving level NAP"], "+0.750");
+    assert_eq!(zone_attrs["bsi::ifc::prop::Tip level NAP"], "-14.750");
+    assert!(pile_attrs["bsi::ifc::prop::Zone locked"].is_string() && pile_attrs["bsi::ifc::prop::Piles"].is_null(), "only levels get a NAP twin");
+
+    // opened again, the zero and the piles are as they were and write the same
+    let encoded = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document_now(), "nap.ifcx").unwrap();
+    let source = Source::Bytes { name: "nap.ifcx".into(), data: Arc::new(encoded) };
+    let mut back = App::default();
+    back.set_model(Arc::new(load_with(&source, &Progress::default()).unwrap()));
+    assert_eq!(back.document.reference_height(), Some(1.25));
+    assert_eq!(back.modeller.model.pile_values(a), app.modeller.model.pile_values(a));
+    let again = attributes(&back, "Pile");
+    assert_eq!((again["bsi::ifc::prop::Head level NAP"].as_str(), again["bsi::ifc::prop::Tip level NAP"].as_str()), (Some("+0.320"), Some("-17.680")));
+    assert_eq!(attributes(&back, "Zone A")["bsi::ifc::prop::Driving level NAP"], "+0.750");
+}
