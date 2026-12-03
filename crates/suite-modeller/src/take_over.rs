@@ -345,7 +345,7 @@ pub fn boxed(id: u64, lo: [f32; 3], hi: [f32; 3]) -> crate::model::Layer {
 /// on its outer face (its mesh 0.3 thick to the left of the line), which the Modeller can take
 /// over; and 8, along y, which it cannot (no definition, as a curved wall has none).
 pub fn house() -> Arc<Model> {
-    let mut model = Model::new(std::path::PathBuf::from("C:/work/house.rvt"), "Revit", vec![boxed(7, [0.0, 0.0, 0.0], [6.0, 0.3, 3.0]), boxed(8, [0.0, 0.3, 0.0], [0.3, 4.0, 3.0])]);
+    let mut model = Model::new(std::path::PathBuf::from("C:/work/house.rvt"), "Source", vec![boxed(7, [0.0, 0.0, 0.0], [6.0, 0.3, 3.0]), boxed(8, [0.0, 0.3, 0.0], [0.3, 4.0, 3.0])]);
     model.project.levels = vec![("Level 0".into(), 0.0)];
     let door = bim_core::Opening { along: 1.0, sill: 0.0, width: 0.9, height: 2.1, framing: None };
     let wall = crate::model::SourceWall { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 0.0, height: 3.0, thickness: 0.3, openings: vec![door], level: Some("Level 0".into()), layers: Vec::new(), exterior_left: false };

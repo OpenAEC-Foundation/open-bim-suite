@@ -463,7 +463,7 @@ pub enum TransformKind {
     Rotate,
     Mirror,
     /// The line clicked first is where the point clicked next comes to lie: the elements move
-    /// square to that line, as Revit's Align does.
+    /// square to that line, as the align tool of the reference modeller does.
     Align,
 }
 

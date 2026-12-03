@@ -1,6 +1,6 @@
 //! The placement strip: while a modelling tool is on, a strip over the view holds the type and the
-//! sizes its next element gets, as Revit's Options Bar and Type Selector, Archicad's Info Box and
-//! Bonsai's header do (`docs/superpowers/specs/2026-11-10-modeller-ribbon-design.md`).
+//! sizes its next element gets, as the option bars and type selectors of other modellers do
+//! (`docs/superpowers/specs/2026-11-10-modeller-ribbon-design.md`).
 //!
 //! - **Type**: a wall's or slab's build-up and a curtain wall's system type from the project's
 //!   library, a column's or beam's steel profile from the catalogue; or none, sized in the strip.

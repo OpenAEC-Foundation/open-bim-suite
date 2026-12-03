@@ -1,4 +1,4 @@
-//! The 3D cursor of the Modeller, as in Blender and in the reference modeller: a point in the
+//! The 3D cursor of the Modeller, as in the reference modeller: a point in the
 //! model that tools start from and turn about.
 //!
 //! - **Placing it.** Shift and the right button put it under the pointer, and a drag with them

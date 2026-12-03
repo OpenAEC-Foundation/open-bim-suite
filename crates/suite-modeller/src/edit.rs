@@ -1,4 +1,4 @@
-//! Edit mode, as in Blender's and in Open BIM Studio's: Tab on a selected modelled element shows
+//! Edit mode, as in the reference modeller: Tab on a selected modelled element shows
 //! the points of its definition (a member's ends, a wall's or a curtain wall's axis ends, a slab's
 //! corners, an object's place).
 //!

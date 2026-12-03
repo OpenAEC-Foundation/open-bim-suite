@@ -1,5 +1,5 @@
 //! Move, Copy, Rotate and Mirror: the selected modelled elements follow a few clicks on the work
-//! plane, as Revit's Modify tools do. Move and Copy take a start and an end point; Rotate a
+//! plane, as the modify tools of the reference modeller do. Move and Copy take a start and an end point; Rotate a
 //! centre, a point to turn from and a point to turn to; Mirror two points of its axis, and leaves
 //! a mirrored copy. The clicks snap as a tool's do, the joins follow, and the whole is one step
 //! to take back. Joins themselves are not transformed: they are found again where members meet.

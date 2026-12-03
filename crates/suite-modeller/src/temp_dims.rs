@@ -1,4 +1,4 @@
-//! Temporary dimensions, as in Revit: a selected wall (or standing system) shows how far it stands
+//! Temporary dimensions, as in the reference modeller: a selected wall (or standing system) shows how far it stands
 //! from what runs beside it, and a value typed there moves the wall.
 //!
 //! - **What is measured.** From the wall's axis, square to it, to the nearest parallel line on

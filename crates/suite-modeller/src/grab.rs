@@ -1,4 +1,4 @@
-//! G, as in Blender: the selected elements are grabbed and follow the cursor at once.
+//! G, as in the reference modeller: the selected elements are grabbed and follow the cursor at once.
 //!
 //! - **G** with modelled elements selected (outside edit mode, where G grabs points) starts the
 //!   grab. Where the cursor is then is where the move starts from; the elements move as far as the

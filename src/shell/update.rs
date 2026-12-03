@@ -439,7 +439,7 @@ impl Studio {
                             return self.update(Msg::App(Message::ToolAxis(c.chars().next().unwrap())));
                         }
                     }
-                    // Shift+C takes the 3D cursor home, as in Blender
+                    // Shift+C takes the 3D cursor home
                     if press.modifiers.shift() && matches!(&press.key, Key::Character(c) if c.eq_ignore_ascii_case("c")) {
                         return self.update(Msg::App(Message::Cursor3dHome));
                     }
@@ -476,7 +476,7 @@ impl Studio {
                 self.keys.clear();
                 return self.update(Msg::App(Message::ToolTab));
             }
-            // Tab on a selected modelled element opens its edit mode, as in Blender; else it moves
+            // Tab on a selected modelled element opens its edit mode; else it moves
             // the focus
             Msg::Navigate(openaec_ui::keyboard::Navigation::Next) if self.dialog.is_none() && !self.backstage && self.app.wants_tab() => {
                 self.keys.clear();
