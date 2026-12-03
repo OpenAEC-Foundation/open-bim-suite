@@ -333,6 +333,18 @@ pub impl App {
                     clash.note = note;
                 }
             }
+            Event::GroupFor(g, person) => {
+                // picked again, the same person lets the whole group go
+                let same = self.collab.clashes.iter().filter(|c| c.group == g).all(|c| c.assigned == person.1);
+                for clash in self.collab.clashes.iter_mut().filter(|c| c.group == g) {
+                    clash.assigned = if same { String::new() } else { person.1.clone() };
+                }
+            }
+            Event::GroupNote(g, note) => {
+                for clash in self.collab.clashes.iter_mut().filter(|c| c.group == g) {
+                    clash.note = note.clone();
+                }
+            }
             Event::ShowAccepted(on) => self.collab.show_accepted = on,
             // a clash picked: the box around where it clashes, not around its two whole elements
             Event::SectionAround => match self.collab.clash.and_then(|k| self.collab.clashes.get(k).cloned()) {

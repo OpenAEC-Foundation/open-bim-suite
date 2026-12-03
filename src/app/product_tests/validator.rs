@@ -489,6 +489,42 @@ pub mod panel {
     }
 
     #[test]
+    fn a_group_of_clashes_is_given_to_someone_and_remarked_on_as_one_and_its_issue_carries_both() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        // two clashes that share element 1, and one apart
+        app.collab.clashes = vec![row("t", 1, 2, [0.0; 3]), row("t", 1, 3, [0.5, 0.0, 0.0]), row("t", 4, 5, [9.0, 0.0, 0.0])];
+        let _ = app.collab_update(Event::GroupBy(GroupChoice(Grouping::Element, String::new())));
+        let g = app.collab.clashes[0].group;
+        assert_eq!(app.collab.clashes[1].group, g);
+        assert_ne!(app.collab.clashes[2].group, g);
+        // the remark and the person go to every clash of the group, not to the other
+        let _ = app.collab_update(Event::GroupNote(g, "Move the duct 50 mm up".into()));
+        let _ = app.collab_update(Event::GroupFor(g, Choice(0, "Anna".into())));
+        let said = |app: &App| app.collab.clashes.iter().map(|c| (c.assigned.clone(), c.note.clone())).collect::<Vec<_>>();
+        assert_eq!(said(&app), [("Anna".into(), "Move the duct 50 mm up".into()), ("Anna".into(), "Move the duct 50 mm up".into()), (String::new(), String::new())]);
+        // one clash given to another: the group is no longer all for Anna, and picking her again gives it to her whole
+        let _ = app.collab_update(Event::ClashFor(1, Choice(1, "Bram".into())));
+        let _ = app.collab_update(Event::GroupFor(g, Choice(0, "Anna".into())));
+        assert_eq!(app.collab.clashes[1].assigned, "Anna");
+        // the issue of the group is for her and has the remark as a comment, once
+        let topics = app.collab.issues.topics.len();
+        let _ = app.collab_update(Event::IssueFromGroup(g));
+        let topic = &app.collab.issues.topics[topics];
+        assert_eq!(topic.assigned_to, "Anna");
+        assert_eq!(topic.comments.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["Move the duct 50 mm up"]);
+        // the open group shows the two fields
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::PickGroup(g));
+        assert_eq!(app.collab.open_group, Some(g));
+        let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+        for (l, wording) in [(Language::English, "Group for"), (Language::Dutch, "Groep voor")] {
+            assert!(crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.collab_body(look, l)).find(wording).is_ok(), "{wording}");
+        }
+    }
+
+    #[test]
     fn the_selection_clashes_against_the_rest_and_a_side_is_chosen_from_the_model() {
         let mut app = App::default();
         app.set_model(Arc::new(two_blocks()));

@@ -979,6 +979,21 @@ pub impl App {
                     )
                     .padding(iced::Padding { left: 16.0, ..iced::Padding::ZERO }),
                 );
+                // whom the group is for and what is said of it, for all its clashes at once; with
+                // differing answers within it the fields stay empty until one is given
+                let assigned: &str = rows.first().map(|r| r.assigned.as_str()).filter(|v| rows.iter().all(|r| r.assigned == *v)).unwrap_or("");
+                let note: &str = rows.first().map(|r| r.note.as_str()).filter(|v| rows.iter().all(|r| r.note == *v)).unwrap_or("");
+                let whom = state.team.iter().find(|c| !assigned.is_empty() && c.1 == assigned).cloned();
+                list = list.push(
+                    container(
+                        column![
+                            w::property_row(look, l.text("Groep voor", "Group for"), w::select(look, &state.team, whom, move |c: Choice| go(Event::GroupFor(g, c)), D::Compact)),
+                            w::text_field(look, l.text("Opmerking bij de groep", "Remark on the group"), note, Some(move |t: String| go(Event::GroupNote(g, t))), D::Compact, None),
+                        ]
+                        .spacing(4),
+                    )
+                    .padding(iced::Padding { left: 16.0, ..iced::Padding::ZERO }),
+                );
                 for &k in &visible {
                     list = list.push(clash_row(k, 16.0));
                     shown += 1;

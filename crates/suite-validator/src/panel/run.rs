@@ -578,12 +578,23 @@ pub impl App {
             .chain((rows.len() > 30).then(|| format!("+ {}", rows.len() - 30)))
             .collect::<Vec<_>>()
             .join("\n");
+        // whom the group was given to (when all its clashes are for one person) and what was said of it
+        if let Some(person) = rows.first().map(|r| r.assigned.as_str()).filter(|a| !a.is_empty() && rows.iter().all(|r| r.assigned == *a)) {
+            topic.assigned_to = person.to_string();
+        }
+        let mut remarks: Vec<&str> = rows.iter().map(|r| r.note.trim()).filter(|n| !n.is_empty()).collect();
+        remarks.dedup();
         let middle = rows.iter().map(|r| Vec3::from_array(r.at)).sum::<Vec3>() / rows.len() as f32;
         let reach = rows.iter().map(|r| Vec3::from_array(r.at).distance(middle)).fold(1.0f32, f32::max);
         let mut ids: Vec<u64> = rows.iter().flat_map(|r| [r.a, r.b]).collect();
         ids.sort_unstable();
         ids.dedup();
         topic.viewpoints.push(self.collab_viewpoint_at(middle, reach.min(30.0), &ids));
+        // each remark is a comment on the issue, at its view
+        let at = topic.viewpoints.first().map(|v| v.guid.clone());
+        for remark in remarks {
+            topic.comment(remark, &self.collab.author, at.clone());
+        }
         topic
     }
 }

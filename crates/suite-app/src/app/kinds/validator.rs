@@ -469,6 +469,9 @@ pub enum Event {
     /// Who a clash is for, and what is said of it.
     ClashFor(usize, Choice),
     ClashNote(usize, String),
+    /// Who all the clashes of a group (by its number) are for, and what is said of the group: each clash of it takes it.
+    GroupFor(usize, Choice),
+    GroupNote(usize, String),
     ShowAccepted(bool),
     /// A section box around what is selected.
     SectionAround,
