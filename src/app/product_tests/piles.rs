@@ -12,7 +12,7 @@ use std::sync::Arc;
 fn pile(app: &mut App, level: &str, x: f64) -> bim_core::ElementId {
     let l = LinearDef { role: Default::default(), start: DVec3::new(x, 0.0, -18.93), end: DVec3::new(x, 0.0, -0.93), profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0 };
     let mut e = Element::in_project(&app.modeller.model.grid, "Pile", Some(level.into()), Shape::Linear(l));
-    e.pile = Some(PileData { kind: Some("precast-concrete".into()), ..Default::default() });
+    *e.kind_data.pile_data_mut() = PileData { kind: Some("precast-concrete".into()), ..Default::default() };
     app.modeller.model.add(e).unwrap()
 }
 

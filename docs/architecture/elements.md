@@ -22,13 +22,13 @@ The Modeller builds everything from the base elements of `bim-core`:
   linear element in another kind. Placing, selecting, grips, edit mode, typed lengths and joins
   work on `Shape::Linear`, whatever its kind.
 - `Element::linear_kind()` is the single place the kind is read from an element. It follows
-  the fields the file already has, in this order: a pile (a pile number or a pile type), a
-  reinforcing bar, a run of a service (the `role` of the `LinearDef`), and otherwise a column,
-  a beam or a member by the way the axis runs. What a kind has and may do is a method of
+  the data the file already has, in this order: a pile or a reinforcing bar (the element's
+  `LinearData`, see below), a run of a service (the `role` of the `LinearDef`), and otherwise a
+  column, a beam or a member by the way the axis runs. What a kind has and may do is a method of
   `LinearKind` (`takes_grade`, `takes_fall`, `may_carry_reinforcement`, `may_register_as_pile`,
   `has_grips`, `is_service`, `ifc_class`, ...). A row of the properties pane, a field of the
   placing strip or a command that only some linear elements have asks the kind, never the IFC
-  class and never `role`, `reinforcing_bar` or the pile fields themselves.
+  class and never `role` or the data of a kind itself.
 - The IFC class of a linear element is the output vocabulary of its kind (`LinearKind::ifc_class`).
   It is written to exports and matched by the rules of a user (validator, annotations,
   templates, layers); it is not read to decide what an element may do.
@@ -78,6 +78,31 @@ The Modeller builds everything from the base elements of `bim-core`:
 - Equipment and terminals are point elements with a `PointRole`.
 - The class is a property that can be changed afterwards, without the element being made again:
   `Shape::with_slab_role` (floor, roof, ceiling; the Kind row of a selected slab).
+
+## The data of a kind
+
+What a kind has beside the line and the profile is one value of the element, `Element::kind_data`
+(`bim_core::LinearData`, in `kind_data.rs`): `None` for most kinds, `Pile(PileInfo)` (the issued
+number, the mark, and the type, cone resistance profile and driving zone with its lock) and
+`Bar(BarInfo)` (the leg of a hairpin). Code asks the element: `Element::pile()`,
+`pile_number()`, `pile_mark()`, `pile_data()`, `bar()`, `hairpin_leg()`, and changes it through
+`kind_data.pile_mut()` and `kind_data.pile_data_mut()`; it does not read optional fields beside the
+definition. The data says the kind (`LinearData::kind`), so there is no flag beside it that can
+disagree: a pile has no bar flag. Not part of it, because they belong to another element than the
+linear one: the driving zone's own values on a slab (`Element::zone`) and the bar areas of a wall
+or slab (`reinforcement_areas`); the reinforcement of a concrete member (`reinforcement`,
+`nets`, `extras`) is one for every kind that carries it.
+
+In files nothing changes: `LinearData` is flattened into the element and written as the loose
+fields earlier versions hold (`pile_number`, `pile_mark`, `pile`, `reinforcing_bar`,
+`hairpin_leg`), and read from them, under `openaec::obs::modelElement` and the legacy
+`openaec::element` alike (pinned by `crates/bim-core/tests/old_forms.rs` and a literal file in the
+export tests of `suite-domain`). A pile has a number or a `pile`, a bar `reinforcing_bar` or a
+`hairpin_leg`, a pile before a bar as the kind always followed them. Three forms that no version
+wrote and that never meant anything change on a read and write: a `pile_mark` with neither number
+nor type is dropped; the bar fields of a pile are dropped; `hairpin_leg` without
+`reinforcing_bar` reads as a bar. A pile with neither number nor type is written with an empty
+`pile`, so it stays a pile.
 
 ## The type of an element
 

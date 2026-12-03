@@ -1564,7 +1564,7 @@ fn the_foundation_group_draws_a_driving_zone() {
 
 #[test]
 fn piles_and_one_zone_selected_are_assigned_to_the_zone_from_the_foundation_group() {
-    use bim_core::pile::{DrivingZone, PileData, ZoneLink};
+    use bim_core::pile::{DrivingZone, ZoneLink};
     use bim_core::{Element, LinearDef, ProfileDef, Shape};
     use glam::{DVec2, DVec3};
     let mut app = App::default();
@@ -1572,7 +1572,7 @@ fn piles_and_one_zone_selected_are_assigned_to_the_zone_from_the_foundation_grou
     let pile = |app: &mut App, x: f64| {
         let l = LinearDef { role: Default::default(), start: DVec3::new(x, 0.0, -18.93), end: DVec3::new(x, 0.0, -0.93), profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0 };
         let mut e = Element::in_project(&app.modeller.model.grid, "Pile", None, Shape::Linear(l));
-        e.pile = Some(PileData::default());
+        e.kind_data.pile_data_mut();
         app.modeller.model.add(e).unwrap()
     };
     let (p, q) = (pile(&mut app, 0.0), pile(&mut app, 2.0));

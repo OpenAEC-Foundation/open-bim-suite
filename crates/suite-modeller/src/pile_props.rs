@@ -142,8 +142,8 @@ pub impl App {
         let text = Some(typed.trim().to_string()).filter(|t| !t.is_empty());
         let mut changed = e.clone();
         match field {
-            ElementField::PileKind => changed.pile.get_or_insert_with(Default::default).kind = text,
-            ElementField::PileCone => changed.pile.get_or_insert_with(Default::default).cone_resistance = text,
+            ElementField::PileKind => changed.kind_data.pile_data_mut().kind = text,
+            ElementField::PileCone => changed.kind_data.pile_data_mut().cone_resistance = text,
             _ => return self.type_pile_level(e, field, typed),
         }
         if changed != *e {

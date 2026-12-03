@@ -128,7 +128,7 @@ impl Model {
     pub fn pile_values(&self, id: ElementId) -> Option<PileValues> {
         let e = self.get(id)?;
         let levels = e.pile_levels(&self.grid)?;
-        let data = e.pile.clone().unwrap_or_default();
+        let data = e.pile_data().cloned().unwrap_or_default();
         let zone = data.zone.filter(|link| self.get(link.zone).is_some_and(Element::is_zone));
         Some(PileValues { kind: data.kind, levels, cone_resistance: data.cone_resistance, zone })
     }
@@ -170,7 +170,7 @@ impl Model {
             return Err(Refusal::NotZone);
         }
         let mut changed = pile.clone();
-        changed.pile.get_or_insert_with(PileData::default).zone = Some(ZoneLink { zone, locked });
+        changed.kind_data.pile_data_mut().zone = Some(ZoneLink { zone, locked });
         self.replace(changed)?;
         if locked {
             self.take_zone_values(id, zone)?;
@@ -182,9 +182,9 @@ impl Model {
     /// zone's values at once; switched off, it keeps what it has taken.
     pub fn lock_to_zone(&mut self, id: ElementId, locked: bool) -> Result<(), Refusal> {
         let pile = self.get(id).ok_or(Refusal::Missing)?;
-        let link = pile.pile.as_ref().and_then(|p| p.zone).ok_or(Refusal::NotZone)?;
+        let link = pile.pile_data().and_then(|p| p.zone).ok_or(Refusal::NotZone)?;
         let mut changed = pile.clone();
-        if let Some(link) = changed.pile.as_mut().and_then(|p| p.zone.as_mut()) {
+        if let Some(link) = changed.kind_data.existing_pile_data_mut().and_then(|p| p.zone.as_mut()) {
             link.locked = locked;
         }
         self.replace(changed)?;
@@ -198,7 +198,7 @@ impl Model {
     pub fn leave_zone(&mut self, id: ElementId) -> Result<(), Refusal> {
         let pile = self.get(id).ok_or(Refusal::Missing)?;
         let mut changed = pile.clone();
-        if let Some(data) = changed.pile.as_mut() {
+        if let Some(data) = changed.kind_data.existing_pile_data_mut() {
             data.zone = None;
         }
         self.replace(changed)
@@ -206,7 +206,7 @@ impl Model {
 
     /// The piles that belong to `zone`, each with whether it is locked, in id order.
     pub fn piles_of_zone(&self, zone: ElementId) -> Vec<(ElementId, bool)> {
-        self.iter().filter_map(|e| e.pile.as_ref()?.zone.filter(|l| l.zone == zone).map(|l| (e.id, l.locked))).collect()
+        self.iter().filter_map(|e| e.pile_data()?.zone.filter(|l| l.zone == zone).map(|l| (e.id, l.locked))).collect()
     }
 
     /// Changes the values driving zone `zone` gives; the piles locked to it follow. Returns the
@@ -245,7 +245,7 @@ impl Model {
         }
         if let Some(cone) = values.cone_resistance {
             let mut e = self.get(id).ok_or(Refusal::Missing)?.clone();
-            e.pile.get_or_insert_with(PileData::default).cone_resistance = Some(cone);
+            e.kind_data.pile_data_mut().cone_resistance = Some(cone);
             self.replace(e)?;
         }
         Ok(self.get(id) != Some(&before))
@@ -312,7 +312,7 @@ mod tests {
     fn pile(m: &mut Model, x: f64, head: f64, tip: f64) -> ElementId {
         let l = LinearDef { role: Default::default(), start: DVec3::new(x, 0.0, tip), end: DVec3::new(x, 0.0, head), profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0 };
         let mut e = Element::in_project(&m.grid, "Pile", None, Shape::Linear(l));
-        e.pile = Some(PileData { kind: Some("precast-concrete".into()), ..Default::default() });
+        *e.kind_data.pile_data_mut() = PileData { kind: Some("precast-concrete".into()), ..Default::default() };
         m.add(e).unwrap()
     }
 
@@ -457,8 +457,8 @@ mod tests {
         m.assign_to_zone(a, z, true).unwrap();
         m.assign_to_zone(b, z, false).unwrap();
         let mut e = m.get(a).unwrap().clone();
-        e.pile_number = Some(1);
-        e.pile_mark = Some("P1".into());
+        e.kind_data.pile_mut().number = Some(1);
+        e.kind_data.pile_mut().mark = Some("P1".into());
         m.replace(e).unwrap();
         // as a project file keeps them: each element's definition as JSON
         let written: Vec<Element> = [z, a, b].iter().map(|&id| m.get(id).unwrap().clone()).collect();
@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(back.get(a).unwrap().class(), "IfcPile");
         assert_eq!(back.piles_of_zone(z), vec![(a, true), (b, false)]);
         assert_eq!(back.pile_values(a), m.pile_values(a));
-        assert_eq!(back.get(a).unwrap().pile_mark.as_deref(), Some("P1"));
+        assert_eq!(back.get(a).unwrap().pile_mark(), Some("P1"));
         // what a pile without all of this writes is what it wrote before
         let plain = Element::in_project(&m.grid, "Plain", None, Shape::Linear(LinearDef { role: Default::default(), start: DVec3::ZERO, end: DVec3::Z, profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0 }));
         let json = serde_json::to_string(&plain).unwrap();

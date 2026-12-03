@@ -128,7 +128,7 @@ pub fn schedule_table(
 
     let mut groups: BTreeMap<Group, Row> = BTreeMap::new();
     let mut ids = Vec::new();
-    for e in model.iter().filter(|e| e.pile_number.is_some()) {
+    for e in model.iter().filter(|e| e.pile_number().is_some()) {
         let Shape::Linear(member) = e.shape_in_project(&model.grid) else {
             continue;
         };
@@ -175,8 +175,7 @@ pub fn schedule_table(
                 })
                 .max_by_key(|kind| kind.len())
                 .unwrap_or_else(|| {
-                    e.pile_mark
-                        .as_deref()
+                    e.pile_mark()
                         .and_then(|mark| e.name.split_once(format!(" {mark}").as_str()))
                         .map_or(name.as_str(), |(kind, _)| kind)
                 })
@@ -207,7 +206,7 @@ pub fn schedule_table(
         ids.push(e.id.0);
     }
     if office || legend["layout"] == "pile-renvooi" {
-        let numbers: Vec<_> = model.iter().filter_map(|e| e.pile_number).collect();
+        let numbers: Vec<_> = model.iter().filter_map(|e| e.pile_number()).collect();
         return office::draw(plan, groups, ids, &numbers, house);
     }
     let nap = legend["nap"].as_bool().unwrap_or(false);

@@ -215,7 +215,7 @@ impl LinearRole {
 /// which of them it is, and with it which parameters it has and what it may be joined to.
 ///
 /// [`Element::linear_kind`] is the only place the kind is read from the fields of an element
-/// (`role`, the pile fields, `reinforcing_bar` and the axis). Code that has to decide what a
+/// (`role`, its [`crate::LinearData`] and the axis). Code that has to decide what a
 /// linear element may do asks the kind (`takes_grade`, `takes_fall`, ...), never the IFC class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LinearKind {
@@ -1518,24 +1518,15 @@ pub struct Element {
     /// concrete class (C30/37), a timber class (C24).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grade: Option<String>,
-    /// Issued pile mark, retained through changes of shape or position.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pile_number: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pile_mark: Option<String>,
-    /// What a pile has besides its number: its type, its cone resistance profile and the driving
-    /// zone it belongs to (see [`crate::pile`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pile: Option<crate::pile::PileData>,
+    /// What a linear element has of its kind: a pile's number, mark, type and zone, a reinforcing
+    /// bar's leg (see [`LinearData`]). A file holds them as loose fields of the element.
+    #[serde(flatten)]
+    pub kind_data: crate::kind_data::LinearData,
     /// Set on a slab that is a driving zone: what it gives the piles locked to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<crate::pile::DrivingZone>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub reinforcing_bar: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reinforcement_areas: Vec<crate::reinforcement::Area>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hairpin_leg: Option<f64>,
     /// The reinforcement of a concrete member with a rectangular section, when it is given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reinforcement: Option<crate::reinforcement::Reinforcement>,
@@ -1565,12 +1556,12 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, reinforcement: None, nets: None, extras: Vec::new(), pile_number: None, pile_mark: None, pile: None, zone: None, reinforcing_bar: false, reinforcement_areas: Vec::new(), hairpin_leg: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, reinforcement_areas: Vec::new(), shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, pile_number: self.pile_number, pile_mark: self.pile_mark.clone(), pile: self.pile.clone(), zone: self.zone.clone(), hairpin_leg: self.hairpin_leg, reinforcement_areas: self.reinforcement_areas.clone(), reinforcing_bar: self.reinforcing_bar, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), reinforcement_areas: self.reinforcement_areas.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// Its definition in project coordinates.
@@ -1590,13 +1581,38 @@ impl Element {
     /// or a member by the way its axis runs. None for every other base element.
     pub fn linear_kind(&self) -> Option<LinearKind> {
         let Shape::Linear(l) = &self.shape else { return None };
-        Some(if self.pile_number.is_some() || self.pile.is_some() {
-            LinearKind::Pile
-        } else if self.reinforcing_bar {
-            LinearKind::ReinforcingBar
-        } else {
-            LinearKind::of_service(l.role).unwrap_or_else(|| LinearKind::of_axis(l.end - l.start))
-        })
+        Some(self.kind_data.kind().unwrap_or_else(|| LinearKind::of_service(l.role).unwrap_or_else(|| LinearKind::of_axis(l.end - l.start))))
+    }
+
+    /// A pile's own data: its number, mark, type, cone resistance profile and zone; none for what
+    /// is no pile.
+    pub fn pile(&self) -> Option<&crate::kind_data::PileInfo> {
+        self.kind_data.pile()
+    }
+
+    /// The issued pile number, when it has one (zero asks for the next on refresh).
+    pub fn pile_number(&self) -> Option<u64> {
+        self.pile()?.number
+    }
+
+    /// The pile mark, when it has one.
+    pub fn pile_mark(&self) -> Option<&str> {
+        self.pile()?.mark.as_deref()
+    }
+
+    /// What a pile has besides its number: its type, cone resistance profile and zone.
+    pub fn pile_data(&self) -> Option<&crate::pile::PileData> {
+        self.pile()?.data.as_ref()
+    }
+
+    /// A reinforcing bar's own data; none for what is no bar.
+    pub fn bar(&self) -> Option<&crate::kind_data::BarInfo> {
+        self.kind_data.bar()
+    }
+
+    /// The leg of a hairpin, when it is one.
+    pub fn hairpin_leg(&self) -> Option<f64> {
+        self.bar()?.hairpin_leg
     }
 
     /// Its IFC class (IFC4.3 names, ADR-0010).
@@ -2209,15 +2225,15 @@ mod tests {
         assert_eq!(kind(&linear(up.0, up.1, LinearRole::Duct)), Some(LinearKind::Duct));
         assert_eq!(kind(&linear(flat.0, flat.1, LinearRole::Pipe)), Some(LinearKind::Pipe));
         assert_eq!(kind(&linear(flat.0, flat.1, LinearRole::CableTray)), Some(LinearKind::CableTray));
-        // a bar before the role and the axis, a pile before a bar
+        // a bar before the role and the axis
         let mut bar = linear(up.0, up.1, LinearRole::Member);
-        bar.reinforcing_bar = true;
+        bar.kind_data = crate::kind_data::LinearData::Bar(Default::default());
         assert_eq!(kind(&bar), Some(LinearKind::ReinforcingBar));
         let mut pile = bar.clone();
-        pile.pile_number = Some(3);
+        pile.kind_data.pile_mut().number = Some(3);
         assert_eq!(kind(&pile), Some(LinearKind::Pile));
         let mut typed = linear(flat.0, flat.1, LinearRole::Pipe);
-        typed.pile = Some(crate::pile::PileData::default());
+        typed.kind_data.pile_data_mut();
         assert_eq!(kind(&typed), Some(LinearKind::Pile));
         // what is no linear element has none
         assert_eq!(kind(&Element::in_project(&TileGrid::default(), "W", None, Shape::Planar(wall(Vec::new())))), None);

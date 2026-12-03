@@ -34,7 +34,7 @@ pub fn field_value(element: &Element, field: LabelField, levels: &[(String, Stri
             _ => None,
         },
         LabelField::Grade => element.grade.clone(),
-        LabelField::Mark => element.pile_mark.clone().or_else(|| element.pile_number.map(|n| n.to_string())),
+        LabelField::Mark => element.pile_mark().map(str::to_string).or_else(|| element.pile_number().map(|n| n.to_string())),
         LabelField::Level => element.level.as_ref().and_then(|l| levels.iter().find(|(path, _)| path == l)).map(|(_, name)| name.clone()),
         LabelField::Length => match &shape {
             Shape::Linear(l) => Some(format!("{:.2}", (l.end - l.start).length())),

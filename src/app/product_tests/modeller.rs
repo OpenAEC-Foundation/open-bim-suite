@@ -2273,7 +2273,7 @@ pub mod grips {
         let mut app = modelling();
         let id = run(&mut app, bim_core::LinearRole::Member);
         let mut bar = app.modeller.model.get(id).unwrap().clone();
-        bar.reinforcing_bar = true;
+        bar.kind_data = bim_core::LinearData::bar_of(None);
         app.modeller.model.replace(bar).unwrap();
         app.select_modelled(id);
         let _ = app.update(Message::Reinforce(true));
@@ -4831,7 +4831,7 @@ pub mod structure {
             start: DVec3::new(0.0,0.0,-3.0), end: DVec3::new(0.0,0.0,1.0),
             profile: ProfileDef::Rectangle { width: 0.29,height: 0.29 }, roll: 0.0,
         }));
-        e.pile_number = Some(0);
+        e.kind_data.pile_mut().number = Some(0);
         app.modeller.model.add(e).unwrap();
         app.show_modelled();
         let path = app.add_pile_legend(&level,"Renvooi").unwrap();
@@ -8074,8 +8074,8 @@ pub mod structure_more3 {
         assert!(p.lines.is_empty());
         assert_eq!(p.notes.len(), 1);
         assert_eq!(p.notes[0].text, "Toelichting");
-        assert_eq!(app.modeller.model.get(b).unwrap().pile_number, Some(1));
-        assert_eq!(app.modeller.model.get(a).unwrap().pile_number, Some(2));
+        assert_eq!(app.modeller.model.get(b).unwrap().pile_number(), Some(1));
+        assert_eq!(app.modeller.model.get(a).unwrap().pile_number(), Some(2));
 
         let mut changed = app.modeller.model.get(a).unwrap().clone();
         let Shape::Linear(l) = &mut changed.shape else { unreachable!() };
@@ -8106,7 +8106,7 @@ pub mod structure_more3 {
         assert_eq!(restored.symbols, p.symbols);
         assert_eq!(restored.notes, p.notes);
         assert_eq!(back.document.sheet(&sheet).unwrap().views[0].plan, view);
-        assert_eq!(back.modeller.model.get(new).unwrap().pile_number, Some(3));
+        assert_eq!(back.modeller.model.get(new).unwrap().pile_number(), Some(3));
     }
 
     #[test]
@@ -8121,7 +8121,7 @@ pub mod structure_more3 {
                 start: DVec3::new(i as f64, 0.0, -length), end: DVec3::new(i as f64, 0.0, 0.0),
                 profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0,
             }));
-            pile.pile_number = Some(0);
+            pile.kind_data.pile_mut().number = Some(0);
             app.modeller.model.add(pile).unwrap();
         }
         app.show_modelled();

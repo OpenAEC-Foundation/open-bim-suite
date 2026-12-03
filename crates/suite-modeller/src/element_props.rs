@@ -395,7 +395,7 @@ pub impl App {
             });
             return format!("{:.3}", c.line.bevel.unwrap_or_else(|| thickest.fold(0.0, f64::max)));
         }
-        if field == ElementField::PileMark { return e.pile_mark.clone().unwrap_or_default(); }
+        if field == ElementField::PileMark { return e.pile_mark().unwrap_or_default().to_string(); }
         if field == ElementField::Grade {
             return e.grade.clone().unwrap_or_default();
         }
@@ -434,12 +434,12 @@ pub impl App {
             self.type_pile_field(&e, field, &typed);
         } else if crate::pile_props::is_zone_field(field) {
             self.type_zone_field(&e, field, &typed);
-        } else if field == ElementField::PileMark && e.pile_number.is_some() {
+        } else if field == ElementField::PileMark && e.pile_number().is_some() {
             let mark = typed.trim();
             let value = (!mark.is_empty()).then(|| mark.to_string());
-            if value != e.pile_mark {
+            if value.as_deref() != e.pile_mark() {
                 let mut changed = e.clone();
-                changed.pile_mark = value;
+                changed.kind_data.pile_mut().mark = value;
                 self.change_element(changed);
             }
         } else if field == ElementField::Grade {
@@ -956,7 +956,7 @@ pub impl App {
             let word = if e.reinforcement.is_some() || e.nets.is_some() { l.text("Wapeningstekening", "Reinforcement drawing") } else { l.text("Elementtekening", "Element drawing") };
             rows = rows.push(button(text(word).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawing(l)));
         }
-        if let Some(number) = e.pile_number {
+        if let Some(number) = e.pile_number() {
             rows = rows.push(text(format!("{} {number:02}", l.text("Paalnummer", "Pile number"))).size(12))
                 .push(field(l.text("Paalmerk", "Pile mark"), F::PileMark));
         }

@@ -193,8 +193,7 @@ impl Model {
         let id = ElementId(self.next.max(1));
         element.id = id;
         // A copy is a new pile. Zero requests the next issued number on refresh.
-        element.pile_number = element.pile_number.map(|_| 0);
-        element.pile_mark = None;
+        element.kind_data.issued_afresh();
         element.rehome(&self.grid);
         self.evaluate_element(&element)?;
         self.elements.insert(id, element);
@@ -601,7 +600,7 @@ impl Model {
             // a framed system meeting another at a corner ends there as the corner says
             Shape::System(s) => Ok(crate::system::joined_parts(self, element, s)?.into_iter().map(|p| Part { class: p.class, tile: element.tile, solid: p.solid, material: p.material }).collect()),
             Shape::Linear(l) => {
-                if let Some(leg) = element.hairpin_leg {
+                if let Some(leg) = element.hairpin_leg() {
                     return Ok(vec![part(crate::reinforcement::hairpin_solid(l, leg)?)]);
                 }
                 let joined = self.joined(element.id, element.tile);

@@ -517,11 +517,10 @@ pub impl App {
                 });
                 if let Some(e) = a.members.get(i).and_then(|id| next.get(*id)) {
                     let mut e = e.reshaped(&next.grid, shape);
-                    e.reinforcing_bar = true;
-                    e.hairpin_leg = match a.layout {
+                    e.kind_data = bim_core::LinearData::bar_of(match a.layout {
                         Layout::Hairpins { leg, .. } => Some(leg),
                         _ => None,
-                    };
+                    });
                     let id = e.id;
                     next.replace(e).map_err(|_| "Staafgeometrie ongeldig.")?;
                     ids.push(id);
@@ -532,11 +531,10 @@ pub impl App {
                         host.level.clone(),
                         shape,
                     );
-                    e.reinforcing_bar = true;
-                    e.hairpin_leg = match a.layout {
+                    e.kind_data = bim_core::LinearData::bar_of(match a.layout {
                         Layout::Hairpins { leg, .. } => Some(leg),
                         _ => None,
-                    };
+                    });
                     ids.push(next.add(e).map_err(|_| "Staafgeometrie ongeldig.")?);
                 }
             }

@@ -47,7 +47,7 @@ pub fn adopt_registered_symbols(
     let mut heads = Vec::new();
     for &id in ids {
         let element = model.get(id)?;
-        let number = element.pile_number?;
+        let number = element.pile_number()?;
         let Shape::Linear(member) = element.shape_in_project(&model.grid) else {
             return None;
         };
@@ -208,7 +208,7 @@ mod tests {
         };
         let mut e = Element::in_project(&model.grid, "Pile", None, Shape::Linear(l.clone()));
         e.id = ElementId(8);
-        e.pile_number = Some(7);
+        e.kind_data.pile_mut().number = Some(7);
         model.insert(e);
         let mut doc = Document::default();
         doc.add_level("A", 0.0).unwrap();

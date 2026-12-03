@@ -305,7 +305,6 @@ pub enum Message {
     /// Delete was pressed (not in a text field): remove what is picked, on a sheet or a view.
     DeletePicked,
     DesignatePiles,
-    DesignateReinforcement,
     PlacePileLegend(Arc<str>, &'static str),
     NewPileSchedule(Arc<str>, &'static str),
     /// Remove what is picked on the sheet shown.

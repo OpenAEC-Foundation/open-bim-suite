@@ -18,7 +18,7 @@ pub fn draw(
     let cut = elevation + plan.cut;
     plan.corner_labels = up && office_style;
     for e in model.iter() {
-        let Some(number) = e.pile_number else {
+        let Some(number) = e.pile_number() else {
             continue;
         };
         if plan.hidden.contains(&UnitKey::Element(ElementKey {
@@ -93,8 +93,7 @@ pub fn draw(
         let text = if !up {
             number.to_string()
         } else {
-            e.pile_mark
-                .as_ref()
+            e.pile_mark()
                 .filter(|s| !s.is_empty() && plan.pile_tag_marks)
                 .map_or_else(
                     || format!("{number:02}"),
@@ -231,8 +230,8 @@ mod tests {
             roll: 0.0,
         });
         let mut pile = Element::in_project(&grid, "Pile", Some(level.clone()), shape);
-        pile.pile_number = Some(7);
-        pile.pile_mark = Some("A".into());
+        pile.kind_data.pile_mut().number = Some(7);
+        pile.kind_data.pile_mut().mark = Some("A".into());
         let id = bim_core::ElementId(1);
         pile.id = id;
         model.insert(pile);

@@ -49,7 +49,7 @@ fn members<'a>(model: &'a Model, level: &'a str) -> impl Iterator<Item = (&'a bi
 pub fn piles(model: &Model, level: &str, elevation: f64) -> Vec<Pile> {
     let mut piles: Vec<Pile> = members(model, level)
         .filter(|(e, l)| e.linear_kind().is_some_and(|k| k == bim_core::LinearKind::Pile || (k.is_pile_candidate() && l.start.z.max(l.end.z) <= elevation + 1e-6)))
-        .map(|(e, l)| Pile { id: e.id, number: e.pile_number.unwrap_or(0), at: l.start.truncate(), head: l.start.z.max(l.end.z), tip: l.start.z.min(l.end.z), profile: l.profile.name(), grade: e.grade.clone() })
+        .map(|(e, l)| Pile { id: e.id, number: e.pile_number().unwrap_or(0), at: l.start.truncate(), head: l.start.z.max(l.end.z), tip: l.start.z.min(l.end.z), profile: l.profile.name(), grade: e.grade.clone() })
         .collect();
     // rows by y, within a row by x
     piles.sort_by(|a, b| b.at.y.total_cmp(&a.at.y));
@@ -221,7 +221,7 @@ pub impl crate::app::App {
     /// Issue numbers before rebuilding the native scene so the saved definitions contain them.
     fn issue_pile_numbers(&mut self) {
         let model = &mut self.modeller.model;
-        let highest_member = model.iter().filter_map(|e| e.pile_number).max().unwrap_or(0);
+        let highest_member = model.iter().filter_map(|e| e.pile_number()).max().unwrap_or(0);
         let levels: Vec<_> = self.document.levels().iter().map(|l| (l.path.clone(), l.elevation)).collect();
         let mut high = self.document.pile_high_water.max(highest_member);
         // Older drawings register the piles in issue order on their native legend.
@@ -229,10 +229,10 @@ pub impl crate::app::App {
         for plan in self.document.plans().iter().filter(|p| legend::registered(&p.presentation)) {
             for id in plan.presentation["legend"]["elementIds"].as_array().into_iter().flatten().filter_map(|v| v.as_u64()) {
                 let Some(e) = model.get(ElementId(id)).filter(|e| matches!(e.shape, Shape::Linear(_))) else { continue };
-                if e.pile_number.unwrap_or(0) > 0 { continue; }
+                if e.pile_number().unwrap_or(0) > 0 { continue; }
                 let Some(next) = high.checked_add(1) else { continue };
                 let mut e = e.clone();
-                e.pile_number = Some(next);
+                e.kind_data.pile_mut().number = Some(next);
                 model.insert(e);
                 high = next;
             }
@@ -243,10 +243,10 @@ pub impl crate::app::App {
         for (level, elevation) in levels {
             for pile in piles(model, &level, elevation) {
                 let Some(e) = model.get(pile.id) else { continue };
-                if e.pile_number.unwrap_or(0) > 0 { continue; }
+                if e.pile_number().unwrap_or(0) > 0 { continue; }
                 let Some(next) = high.checked_add(1) else { continue };
                 let mut e = e.clone();
-                e.pile_number = Some(next);
+                e.kind_data.pile_mut().number = Some(next);
                 model.insert(e);
                 high = next;
             }
@@ -254,13 +254,13 @@ pub impl crate::app::App {
         self.document.pile_high_water = high;
     }
 
-    fn designate_members(&mut self, reinforcement: bool) {
+    fn designate_piles(&mut self) {
         let ids = self.selected_modelled();
         let model = &mut self.modeller.model;
         for id in ids {
-            if let Some(e) = model.get(id).filter(|e| e.pile_number.is_none() && e.linear_kind().is_some_and(|k| if reinforcement { k.may_become_reinforcing_bar() } else { k.may_register_as_pile() })) {
+            if let Some(e) = model.get(id).filter(|e| e.pile_number().is_none() && e.linear_kind().is_some_and(bim_core::LinearKind::may_register_as_pile)) {
                 let mut e = e.clone();
-                if reinforcement { e.reinforcing_bar = true; } else { e.pile_number = Some(0); }
+                e.kind_data.pile_mut().number = Some(0);
                 model.insert(e);
             }
         }
@@ -446,7 +446,7 @@ mod tests {
         // two piles given a type and a zone, none a number: 18 m and 14.5 m, the second lower in the drawing
         for (x, y, head, tip) in [(0.0, 5.0, -0.93, -18.93), (6.0, 0.0, -0.5, -15.0)] {
             let mut e = Element::in_project(&grid, "Pile", Some("ground".into()), Shape::Linear(LinearDef { start: DVec3::new(x, y, tip), end: DVec3::new(x, y, head), profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0, role: Default::default() }));
-            e.pile = Some(bim_core::pile::PileData { kind: Some("precast-concrete".into()), ..Default::default() });
+            *e.kind_data.pile_data_mut() = bim_core::pile::PileData { kind: Some("precast-concrete".into()), ..Default::default() };
             model.add(e).unwrap();
         }
         let found = piles(&model, "ground", 0.0);
@@ -499,7 +499,7 @@ mod tests {
         };
         let mut app = open(source);
         let issued = |app: &App| -> std::collections::BTreeMap<u64, ElementId> {
-            app.modeller.model.iter().filter_map(|e| Some((e.pile_number?, e.id))).collect()
+            app.modeller.model.iter().filter_map(|e| Some((e.pile_number()?, e.id))).collect()
         };
         let before = issued(&app);
         let (&highest, _) = before.last_key_value().unwrap();

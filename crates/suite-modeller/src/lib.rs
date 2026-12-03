@@ -40,6 +40,7 @@ pub mod transform;
 pub use transform::TransformExt;
 pub mod type_follow;
 pub use type_follow::TypeFollowExt;
+pub mod type_marks;
 pub mod type_select;
 pub use type_select::TypeSelectExt;
 pub mod element_props;
@@ -206,6 +207,11 @@ pub impl App {
         self.show_modelled();
         // what a file gives is where its history starts
         self.settle_modelled();
+        // the types that follow a general library are made as that library has them now (a step
+        // of its own, when any changed)
+        if !composed {
+            self.sync_library_links();
+        }
         self.fit();
         if unread > 0 {
             self.status = crate::app::Status::Error(format!("{unread} parts of the file could not be read and are missing: do not save it over the original"));
@@ -1654,7 +1660,7 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
                 put("Grade", grade.clone());
             }
             let span = l.end.distance(l.start);
-            put("Length", m(e.hairpin_leg.map_or(span, |leg| 2.0 * leg + std::f64::consts::PI * span / 2.0)));
+            put("Length", m(e.hairpin_leg().map_or(span, |leg| 2.0 * leg + std::f64::consts::PI * span / 2.0)));
             if let Some(r) = &e.reinforcement {
                 put("Reinforcement", crate::element_props::bars_text(r));
             }
