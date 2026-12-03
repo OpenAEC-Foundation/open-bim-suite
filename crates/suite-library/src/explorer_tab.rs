@@ -28,6 +28,8 @@ pub use crate::app::kinds::library::explorer_tab::LibraryView;
 
 pub use crate::app::kinds::library::explorer_tab::LibraryMessage;
 
+pub use crate::app::kinds::library::explorer_tab::Part;
+
 pub use crate::app::kinds::library::explorer_tab::lang;
 
 pub use crate::app::kinds::library::explorer_tab::system_group_label;
@@ -84,7 +86,13 @@ pub impl App {
             }
             LibraryMessage::Imported(None) => {}
             LibraryMessage::Imported(Some((name, bytes))) => self.status = self.import_library(&name, &bytes),
-            LibraryMessage::Export => return export_task(&self.library),
+            LibraryMessage::Export => return export_task(&self.library, "library.ifcx"),
+            LibraryMessage::ExportPart(part) => {
+                let name = format!("{}.ifcx", part_key(&part));
+                if let Some(only) = part_library(&self.library, &part) {
+                    return export_task(&only, &name);
+                }
+            }
             LibraryMessage::Exported(None) => {}
             LibraryMessage::Exported(Some(Ok(name))) => self.status = Status::Loaded(format!("Library saved as {name}")),
             LibraryMessage::Exported(Some(Err(e))) => self.status = Status::Error(e),
@@ -937,13 +945,28 @@ pub fn library_bytes(library: &Library, name: &str) -> Vec<u8> {
     serde_json::to_vec(&file).unwrap_or_default()
 }
 
+/// The library of one item of `library` alone; none when it has no such item.
+pub fn part_library(library: &Library, part: &Part) -> Option<Library> {
+    match part {
+        Part::DrawingSet(key) => library.only_drawing_set(key),
+        Part::ViewTemplate(key) => library.only_view_template(key),
+    }
+}
+
+/// The key of the item a part is of.
+fn part_key(part: &Part) -> &str {
+    match part {
+        Part::DrawingSet(key) | Part::ViewTemplate(key) => key,
+    }
+}
+
 /// Asks where to save the library and writes it there.
 #[cfg(not(target_arch = "wasm32"))]
-fn export_task(library: &Library) -> Task<Message> {
-    let library = library.clone();
+fn export_task(library: &Library, file_name: &str) -> Task<Message> {
+    let (library, file_name) = (library.clone(), file_name.to_string());
     Task::perform(
         async move {
-            let path = rfd::AsyncFileDialog::new().set_title("Export library").set_file_name("library.ifcx").add_filter("IFCX", &["ifcx"]).save_file().await?.path().to_path_buf();
+            let path = rfd::AsyncFileDialog::new().set_title("Export library").set_file_name(&file_name).add_filter("IFCX", &["ifcx"]).save_file().await?.path().to_path_buf();
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let bytes = library_bytes(&library, &name);
             Some(std::fs::write(&path, bytes).map(|()| name.clone()).map_err(|e| format!("Cannot save {name}: {e}")))
@@ -954,14 +977,31 @@ fn export_task(library: &Library) -> Task<Message> {
 
 /// The browser has no save dialog: the library goes to the downloads.
 #[cfg(target_arch = "wasm32")]
-fn export_task(library: &Library) -> Task<Message> {
-    let bytes = library_bytes(library, "library.ifcx");
-    Task::done(Message::Library(LibraryMessage::Exported(Some(crate::ui::host_io::download("library.ifcx", &bytes, "application/json").map(|()| "library.ifcx".to_string())))))
+fn export_task(library: &Library, file_name: &str) -> Task<Message> {
+    let bytes = library_bytes(library, file_name);
+    Task::done(Message::Library(LibraryMessage::Exported(Some(crate::ui::host_io::download(file_name, &bytes, "application/json").map(|()| file_name.to_string())))))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_set_or_template_of_the_project_is_a_library_file_of_its_own() {
+        let mut app = App::default();
+        let key = app.library.drawing_sets[0].key.clone();
+        app.library.drawing_set_mut(&key).unwrap().scale = Some(20);
+        let only = part_library(&app.library, &Part::DrawingSet(key.clone())).expect("the set");
+        assert!(part_library(&app.library, &Part::DrawingSet("no-such".into())).is_none() && part_library(&app.library, &Part::ViewTemplate("no-such".into())).is_none());
+        // the file holds that set alone, as the project has it; another project reads it as a set it lacks
+        let bytes = library_bytes(&only, "set.ifcx");
+        let mut other = App::default();
+        other.library.remove_drawing_set(&key);
+        assert!(matches!(other.import_library("set.ifcx", &bytes), Status::Loaded(s) if s == "set.ifcx: 1 added to the library"));
+        assert_eq!(other.library.drawing_set(&key).map(|s| s.scale), Some(Some(20)));
+        let template = app.library.view_templates[0].key.clone();
+        assert_eq!(part_library(&app.library, &Part::ViewTemplate(template)).map(|l| l.view_templates.len()), Some(1));
+    }
 
     #[test]
     fn importing_a_library_file_adds_what_the_project_lacks() {

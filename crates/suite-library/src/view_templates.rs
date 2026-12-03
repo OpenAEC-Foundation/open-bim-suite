@@ -306,6 +306,8 @@ pub impl App {
         }
         if project {
             let remove = l.text("Verwijder het weergavesjabloon", "Remove the view template");
+            let give = l.text("Teruggeven aan een bibliotheek…", "Give back to a library…");
+            pane = pane.push(button(text(give).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::Library(crate::explorer_tab::LibraryMessage::ExportPart(crate::explorer_tab::Part::ViewTemplate(template.key.clone())))));
             pane = pane.push(button(text(remove).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message(ViewTemplateMessage::Remove)));
         }
         container(pane).padding(8).into()

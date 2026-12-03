@@ -338,8 +338,18 @@ pub enum LibraryMessage {
     /// The name and bytes of the library file picked.
     Imported(Option<(String, Vec<u8>)>),
     Export,
+    /// Save one drawing set or view template of the project as a library file of its own: what
+    /// an office gives back to the library it took it from.
+    ExportPart(Part),
     /// The file written, or why not; `None` when the dialog was cancelled.
     Exported(Option<Result<String, String>>),
+}
+
+/// One item of the project's library, by its key, that is given back alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    DrawingSet(String),
+    ViewTemplate(String),
 }
 
 /// A group of the Library tab.

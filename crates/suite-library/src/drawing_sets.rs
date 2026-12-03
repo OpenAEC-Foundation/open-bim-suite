@@ -372,6 +372,8 @@ pub impl App {
         }
         if project {
             let remove = l.text("Verwijder de tekeningset", "Remove the drawing set");
+            let give = l.text("Teruggeven aan een bibliotheek…", "Give back to a library…");
+            pane = pane.push(button(text(give).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::Library(crate::explorer_tab::LibraryMessage::ExportPart(crate::explorer_tab::Part::DrawingSet(set.key.clone())))));
             pane = pane.push(button(text(remove).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message(DrawingSetMessage::Remove)));
         }
         container(pane).padding(8).into()

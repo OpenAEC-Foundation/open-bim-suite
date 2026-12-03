@@ -417,6 +417,7 @@ pub mod drawing_sets {
         {
             let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1600.0), app.drawing_set_pane(p, l, &app.library));
             assert!(pane.find("+ Rule").is_ok() && pane.find("Remove the drawing set").is_ok() && pane.find("Scale (empty: every scale)").is_ok() && pane.find("Copy to the project").is_err());
+            assert!(pane.find("Give back to a library…").is_ok());
             assert!(pane.find("5. new rule (off)").is_ok());
         }
         // a set of another library is not changed there, and is taken as a copy
@@ -427,7 +428,7 @@ pub mod drawing_sets {
         assert_eq!(app.library.drawing_set("structural-plan-100"), general.drawing_set("structural-plan-100"));
         {
             let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 1600.0), app.drawing_set_pane(p, l, general));
-            assert!(pane.find("Copy to the project").is_ok() && pane.find("+ Rule").is_err());
+            assert!(pane.find("Copy to the project").is_ok() && pane.find("+ Rule").is_err() && pane.find("Give back to a library…").is_err());
         }
         app.drawing_set_update(DrawingSetMessage::Copy("structural-plan-100".into()));
         assert_eq!((app.libraries.source, app.drawing_set_view.picked.as_deref()), (Source::Project, Some("structural-plan-100-2")));
@@ -2361,6 +2362,7 @@ pub mod view_templates {
         let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 2400.0), app.view_template_pane(app.theme.palette(), l, &app.library));
         assert!(pane.find("+ Rule").is_ok() && pane.find("6. new rule").is_ok());
     }
+
 }
 
 pub mod library {
