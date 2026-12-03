@@ -55,3 +55,32 @@ fn the_letters_of_the_drawing_commands_start_them_on_a_floor_plan_and_do_nothing
     assert!(app.modeller.offset.is_some());
 }
 
+/// A new model in the Modeller.
+fn modelling() -> App {
+    let mut app = App::default();
+    app.new_model("Level 0");
+    app.modeller.in_modeller = true;
+    app.viewport_size = (1000.0, 800.0);
+    app
+}
+
+#[test]
+fn f3_puts_the_snaps_of_objects_off_and_back_as_they_were() {
+    use suite_modeller::snaps::Snap;
+    let mut app = modelling();
+    let before = app.modeller.snaps;
+    assert!(before.is(Snap::End) && before.is(Snap::Ortho));
+    // one switch of the status bar was off already: it stays off after the round trip
+    let _ = app.update(Message::SnapToggle(Snap::Middle));
+    let before = app.modeller.snaps;
+    let _ = app.update(Message::SnapsMaster);
+    for snap in [Snap::End, Snap::Middle, Snap::Grid, Snap::Line] {
+        assert!(!app.modeller.snaps.is(snap), "{snap:?}");
+    }
+    // Ortho and the rest are no snaps of objects
+    assert!(app.modeller.snaps.is(Snap::Ortho) && app.modeller.snaps.is(Snap::Round));
+    assert!(app.modeller.snaps_saved.is_some());
+    let _ = app.update(Message::SnapsMaster);
+    assert_eq!(app.modeller.snaps, before);
+    assert!(app.modeller.snaps_saved.is_none());
+}

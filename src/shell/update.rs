@@ -346,11 +346,13 @@ impl Studio {
                     }
                     return self.update(Msg::App(Message::Escape));
                 }
-                // in the Modeller F8 switches Ortho on and off, and F3 switches every snap off for one click
+                // in the Modeller F3 switches the snaps of objects on and off, F8 Ortho and F10 Polar
+                // tracking
                 if self.dialog.is_none() && !self.backstage && self.product() == Product::Modeller && !press.modifiers.control() && !press.modifiers.alt() {
                     match &press.key {
                         Key::Named(Named::F8) => return self.update(Msg::App(Message::SnapToggle(crate::app::modeller::snaps::Snap::Ortho))),
-                        Key::Named(Named::F3) => return self.update(Msg::App(Message::SnapsOffOnce)),
+                        Key::Named(Named::F10) => return self.update(Msg::App(Message::SnapToggle(crate::app::modeller::snaps::Snap::Polar))),
+                        Key::Named(Named::F3) => return self.update(Msg::App(Message::SnapsMaster)),
                         _ => {}
                     }
                 }

@@ -531,8 +531,11 @@ pub enum Message {
     AngleStepText(String),
     /// The steps count from the last segment, or from the x axis.
     AngleFromLast,
-    /// F3: every snap is off for the next click only.
+    /// A button of the status bar: every snap is off for the next click only.
     SnapsOffOnce,
+    /// F3: the snaps of objects (ends, middles, grid, lines, crossings, perpendiculars) all off, or
+    /// back on as they were.
+    SnapsMaster,
     /// X or Y typed while a tool draws: the line is held to that axis (again: released).
     ToolAxis(char),
     /// The name typed for the space selected, and Enter in its field.

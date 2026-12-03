@@ -1226,7 +1226,7 @@ fn old_preferences_still_load() {
 }
 
 #[test]
-fn f8_switches_ortho_f3_every_snap_for_one_click_and_x_holds_the_line_while_drawing() {
+fn f8_switches_ortho_f10_polar_f3_the_snaps_of_objects_and_x_holds_the_line_while_drawing() {
     use crate::app::modeller::snaps::{AxisHold, Snap};
     use iced::keyboard::{key::Named, Key, Modifiers};
     let named = |n: Named| Msg::Key(KeyPress { key: Key::Named(n), modifiers: Modifiers::empty() });
@@ -1239,8 +1239,15 @@ fn f8_switches_ortho_f3_every_snap_for_one_click_and_x_holds_the_line_while_draw
     assert!(!studio.app.modeller.snaps.ortho, "F8 switches Ortho off");
     let _ = studio.update(named(Named::F8));
     assert!(studio.app.modeller.snaps.ortho);
+    assert!(!studio.app.modeller.snaps.polar);
+    let _ = studio.update(named(Named::F10));
+    assert!(studio.app.modeller.snaps.polar, "F10 switches polar tracking on");
+    let _ = studio.update(named(Named::F10));
+    assert!(!studio.app.modeller.snaps.polar);
     let _ = studio.update(named(Named::F3));
-    assert!(studio.app.modeller.snaps_off_once, "F3 puts every snap off for one click");
+    assert!(!studio.app.modeller.snaps.end && !studio.app.modeller.snaps.grid, "F3 puts the snaps of objects off");
+    let _ = studio.update(named(Named::F3));
+    assert!(studio.app.modeller.snaps.end && studio.app.modeller.snaps.grid, "and back on");
     // X holds the line only while a tool draws
     let _ = studio.update(press("x"));
     assert!(studio.app.modeller.axis_hold.is_none());

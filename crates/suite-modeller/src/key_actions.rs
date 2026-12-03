@@ -123,6 +123,30 @@ pub fn key_list<'a, M: 'a>(look: openaec_ui::design::Look, l: Language) -> iced:
 
 #[easy_ext::ext(KeyActionsExt)]
 pub impl App {
+    /// F3: the snaps of objects (everything but Ortho, Polar, Round and Square only) all off, or
+    /// back as they were; those switched since stay as they were put.
+    fn toggle_snaps_master(&mut self) {
+        use crate::snaps::Snap;
+        let objects = |s: Snap| !matches!(s, Snap::Ortho | Snap::Polar | Snap::Round | Snap::Square);
+        match self.modeller.snaps_saved.take() {
+            None => {
+                self.modeller.snaps_saved = Some(self.modeller.snaps);
+                for snap in Snap::ALL.into_iter().filter(|s| objects(*s)) {
+                    if self.modeller.snaps.is(snap) {
+                        self.modeller.snaps.toggle(snap);
+                    }
+                }
+            }
+            Some(saved) => {
+                for snap in Snap::ALL.into_iter().filter(|s| objects(*s)) {
+                    if self.modeller.snaps.is(snap) != saved.is(snap) {
+                        self.modeller.snaps.toggle(snap);
+                    }
+                }
+            }
+        }
+    }
+
     /// Steps the level worked on to the next one up (or down); with a floor plan shown, that
     /// level's floor plan opens, made when it has none. At the highest (lowest) level nothing
     /// changes.

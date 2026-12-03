@@ -62,6 +62,21 @@ impl Studio {
         let c = look.color;
         let mut line = iced::widget::Row::new().spacing(2).align_y(iced::Alignment::Center);
         line = line.push(iced::widget::text("SNAP").size(10).font(fonts::MONO).color(c.statusbar_text));
+        // F3: the snaps of objects, all at once
+        {
+            let on = self.app.modeller.snaps_saved.is_none();
+            let label = iced::widget::text(l.text("Alle (F3)", "All (F3)")).size(11).color(if on { c.accent } else { c.statusbar_text });
+            let master = iced::widget::button(label)
+                .padding([1, 6])
+                .style(move |_, status| iced::widget::button::Style {
+                    background: matches!(status, iced::widget::button::Status::Hovered).then(|| c.frame.into()),
+                    border: iced::Border { radius: 3.0.into(), width: if on { 1.0 } else { 0.0 }, color: c.accent },
+                    ..Default::default()
+                })
+                .on_press(Msg::App(Message::SnapsMaster));
+            let master = openaec_ui::design::a11y::node(master, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, l.text("Alle snaps", "All snaps")).checked(on));
+            line = line.push(w::with_tooltip(look, master, l.text("Zet de snaps van objecten (einden, midden, stramien, lijnen, kruisingen) allemaal uit of weer aan", "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on"), Some("F3")));
+        }
         for snap in Snap::ALL {
             let on = self.app.modeller.snaps.is(snap);
             let label = iced::widget::text(snap.label(l)).size(11).color(if on { c.accent } else { c.statusbar_text });
@@ -74,7 +89,12 @@ impl Studio {
                 })
                 .on_press(Msg::App(Message::SnapToggle(snap)));
             let switch = openaec_ui::design::a11y::node(switch, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, snap.label(l)).checked(on));
-            line = line.push(w::with_tooltip(look, switch, snap.tip(l), None));
+            let key = match snap {
+                Snap::Ortho => Some("F8"),
+                Snap::Polar => Some("F10"),
+                _ => None,
+            };
+            line = line.push(w::with_tooltip(look, switch, snap.tip(l), key));
         }
         line = line.push(self.angle_controls(look));
         let cell = column![
@@ -128,9 +148,9 @@ impl Studio {
         let from = openaec_ui::design::a11y::node(from, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, from_label).checked(settings.from_last));
         line = line.push(w::with_tooltip(look, from, l.text("De hoeken tellen vanaf de x-as of vanaf het laatste lijnstuk", "Angles count from the x axis or from the last segment"), None));
         let off = self.app.modeller.snaps_off_once;
-        let once = chip(l.text("Snaps uit (F3)", "Snaps off (F3)").to_string(), off).on_press(Msg::App(Message::SnapsOffOnce));
-        let once = openaec_ui::design::a11y::node(once, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, l.text("Snaps uit", "Snaps off")).checked(off));
-        line = line.push(w::with_tooltip(look, once, l.text("Alle snaps uit voor de volgende klik; Shift houdt de lijn op de hoekstap, F8 zet Ortho aan of uit", "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off"), None));
+        let once = chip(l.text("Volgende klik vrij", "Next click free").to_string(), off).on_press(Msg::App(Message::SnapsOffOnce));
+        let once = openaec_ui::design::a11y::node(once, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, l.text("Volgende klik zonder snaps", "Next click without snaps")).checked(off));
+        line = line.push(w::with_tooltip(look, once, l.text("Alle snaps uit voor de volgende klik; Shift houdt de lijn op de hoekstap, F8 zet Ortho aan of uit, F10 de polaire volgrichting", "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off, F10 polar tracking"), None));
         line.into()
     }
 

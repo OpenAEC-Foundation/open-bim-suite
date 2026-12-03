@@ -235,6 +235,7 @@ pub impl App {
             }
             Message::AngleFromLast => self.modeller.angles.from_last = !self.modeller.angles.from_last,
             Message::SnapsOffOnce => self.modeller.snaps_off_once = !self.modeller.snaps_off_once,
+            Message::SnapsMaster => self.toggle_snaps_master(),
             Message::ToolAxis(c) => self.tool_axis(c),
             Message::SpaceName(typed) => self.type_space_name(typed),
             Message::SpaceNameDone => self.modeller.space_typing = None,
