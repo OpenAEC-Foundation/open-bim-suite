@@ -2267,6 +2267,16 @@
     "Heights relative to": "Höjder relativt",
     "Zero level": "Nollnivå",
     "NAP": "NAP",
-    "Both": "Båda"
+    "Both": "Båda",
+    "As clicked": "Där man klickade",
+    "Click the next point of the chain; Enter, Esc or the right button ends it.": "Klicka på nästa punkt i kedjan; Enter, Esc eller högerknappen avslutar den.",
+    "Click two points; they snap to the ends of the lines. Every click after that makes the dimension one link longer, a chain. Esc cancels.": "Klicka på två punkter; de fångas av linjernas ändar. Varje klick efter det förlänger måttet med en länk, en kedja. Esc avbryter.",
+    "Drag an end to move or turn the section; a double click opens it.": "Dra i en ände för att flytta eller vrida snittet; dubbelklick öppnar det.",
+    "Flip direction": "Vänd blickriktning",
+    "Measure to": "Mät till",
+    "Open section": "Öppna snitt",
+    "Remove section": "Ta bort snitt",
+    "Wall centre": "Väggens mittlinje",
+    "Wall faces": "Väggens ytor"
   }
 }

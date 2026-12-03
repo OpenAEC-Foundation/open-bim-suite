@@ -2267,6 +2267,16 @@
     "Heights relative to": "Höhen relativ zu",
     "Zero level": "Nullniveau",
     "NAP": "NAP",
-    "Both": "Beides"
+    "Both": "Beides",
+    "As clicked": "Wie geklickt",
+    "Click the next point of the chain; Enter, Esc or the right button ends it.": "Nächsten Punkt der Kette anklicken; Enter, Esc oder die rechte Maustaste beendet sie.",
+    "Click two points; they snap to the ends of the lines. Every click after that makes the dimension one link longer, a chain. Esc cancels.": "Zwei Punkte anklicken; sie rasten auf den Enden der Linien ein. Jeder weitere Klick verlängert die Maßlinie um ein Glied, eine Kette. Esc bricht ab.",
+    "Drag an end to move or turn the section; a double click opens it.": "Ein Ende ziehen, um den Schnitt zu verschieben oder zu drehen; ein Doppelklick öffnet ihn.",
+    "Flip direction": "Blickrichtung wechseln",
+    "Measure to": "Messen bis",
+    "Open section": "Schnitt öffnen",
+    "Remove section": "Schnitt entfernen",
+    "Wall centre": "Wandmitte",
+    "Wall faces": "Wandflächen"
   }
 }

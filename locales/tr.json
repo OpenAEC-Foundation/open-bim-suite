@@ -2267,6 +2267,16 @@
     "Heights relative to": "Kotlar şuna göre",
     "Zero level": "Sıfır kotu",
     "NAP": "NAP",
-    "Both": "Her ikisi"
+    "Both": "Her ikisi",
+    "As clicked": "Tıklanan yer",
+    "Click the next point of the chain; Enter, Esc or the right button ends it.": "Zincirin sonraki noktasına tıklayın; Enter, Esc veya sağ düğme bitirir.",
+    "Click two points; they snap to the ends of the lines. Every click after that makes the dimension one link longer, a chain. Esc cancels.": "İki noktaya tıklayın; çizgi uçlarına yapışırlar. Sonraki her tıklama ölçüyü bir halka uzatır, bir zincir. Esc iptal eder.",
+    "Drag an end to move or turn the section; a double click opens it.": "Kesiti taşımak veya döndürmek için bir ucunu sürükleyin; çift tıklama açar.",
+    "Flip direction": "Bakış yönünü çevir",
+    "Measure to": "Şuna kadar ölç",
+    "Open section": "Kesiti aç",
+    "Remove section": "Kesiti kaldır",
+    "Wall centre": "Duvar ekseni",
+    "Wall faces": "Duvar yüzleri"
   }
 }

@@ -2267,6 +2267,16 @@
     "Heights relative to": "Alturas relativas a",
     "Zero level": "Nivel cero",
     "NAP": "NAP",
-    "Both": "Ambos"
+    "Both": "Ambos",
+    "As clicked": "Donde se hizo clic",
+    "Click the next point of the chain; Enter, Esc or the right button ends it.": "Haz clic en el siguiente punto de la cadena; Intro, Esc o el botón derecho la termina.",
+    "Click two points; they snap to the ends of the lines. Every click after that makes the dimension one link longer, a chain. Esc cancels.": "Haz clic en dos puntos; se ajustan a los extremos de las líneas. Cada clic después alarga la cota un eslabón, una cadena. Esc cancela.",
+    "Drag an end to move or turn the section; a double click opens it.": "Arrastra un extremo para mover o girar la sección; un doble clic la abre.",
+    "Flip direction": "Cambiar dirección de vista",
+    "Measure to": "Medir hasta",
+    "Open section": "Abrir sección",
+    "Remove section": "Quitar sección",
+    "Wall centre": "Eje del muro",
+    "Wall faces": "Caras del muro"
   }
 }
