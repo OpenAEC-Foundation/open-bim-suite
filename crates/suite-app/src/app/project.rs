@@ -12,6 +12,13 @@ impl App {
         if path.extension().is_none() {
             path.set_extension(export::registry()[0].extensions()[0]);
         }
+        // a variant's own file is looked at: it is not saved over
+        if let Some(viewed) = self.modeller.options_ui.viewed.clone() {
+            let same = path == viewed || matches!((path.canonicalize(), viewed.canonicalize()), (Ok(a), Ok(b)) if a == b);
+            if same && self.refuse_view_only() {
+                return Task::none();
+            }
+        }
         // a modelled project kept in Git: its files and a commit
         if let Some(task) = self.save_design_options(&path) {
             return task;

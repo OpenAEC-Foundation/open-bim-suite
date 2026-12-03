@@ -61,12 +61,24 @@ pub fn quantities(model: &bim_core::Model) -> Quantities {
 }
 
 /// A refusal of the options, in the interface language.
-fn refusal_text(r: OptionsRefusal, l: Language) -> &'static str {
+pub fn refusal_text(r: OptionsRefusal, l: Language) -> &'static str {
     match r {
         OptionsRefusal::EmptyName => l.text("Een naam is nodig.", "A name is needed."),
         OptionsRefusal::NameTaken => l.text("Die naam bestaat al.", "That name is taken."),
         OptionsRefusal::NoOption => l.text("Die ontwerpoptie bestaat niet.", "There is no such design option."),
         OptionsRefusal::NoVariant => l.text("Die variant bestaat niet.", "There is no such variant."),
+        OptionsRefusal::ViewOnly => l.text("Dit bestand is een samengestelde variant van het project: alleen bekijken. Bewerk het project vanuit het basisbestand.", "This file is a variant put together from the project's files: it is for viewing only. Edit the project from its base file."),
+    }
+}
+
+/// What Git said (the fixed English texts of `project_git` and of the browser build), in the
+/// interface language; Git's own words for a refusal are left as they are.
+fn git_note_text(note: &str, l: Language) -> String {
+    match note {
+        "Git is not installed: the files are saved, not committed." => l.text("Git is niet geïnstalleerd: de bestanden zijn opgeslagen, niet vastgelegd.", "Git is not installed: the files are saved, not committed.").into(),
+        "Git has no user.name or user.email: set them (git config --global) to commit." => l.text("Git heeft geen user.name of user.email: stel ze in (git config --global) om vast te leggen.", "Git has no user.name or user.email: set them (git config --global) to commit.").into(),
+        "Git is not available in the browser." => l.text("Git is niet beschikbaar in de browser.", "Git is not available in the browser.").into(),
+        other => other.to_string(),
     }
 }
 
@@ -410,6 +422,7 @@ pub impl App {
         self.modeller.options_ui = Default::default();
         self.modeller.options_ui.composed = composed;
         if composed {
+            self.modeller.options_ui.viewed = Some(path.to_path_buf());
             // the joins of elements its options take away
             let gone: Vec<ElementId> = self
                 .modeller
@@ -499,10 +512,22 @@ pub impl App {
                 }
             }
             OptionsMessage::DeleteOption(id) => {
-                let r = self.modeller.options.delete_option(&id, &mut self.modeller.model).map(|_| ());
+                // an option with elements asks what becomes of them first
+                if self.modeller.options.option(&id).is_some_and(|o| !o.elements.is_empty()) {
+                    self.modeller.options_ui.deleting = Some(id);
+                } else {
+                    let r = self.modeller.options.delete_option(&id, &mut self.modeller.model).map(|_| ());
+                    done(self, r);
+                    self.options_follow();
+                }
+            }
+            OptionsMessage::ConfirmDelete(id, keep) => {
+                ui.deleting = None;
+                let r = if keep { self.modeller.options.dissolve_option(&id).map(|_| ()) } else { self.modeller.options.delete_option(&id, &mut self.modeller.model).map(|_| ()) };
                 done(self, r);
                 self.options_follow();
             }
+            OptionsMessage::CancelDelete => ui.deleting = None,
             OptionsMessage::Edit(id) => {
                 let r = self.modeller.options.edit(id.as_deref());
                 done(self, r);
@@ -567,7 +592,7 @@ pub impl App {
         let o = &self.modeller.options;
         let open = |key: &str| self.modeller.explorer_open.contains(key);
         let mark = |on: bool, word: &str| if on { word.to_string() } else { String::new() };
-        let editing = l.text("bewerkt", "editing");
+        let editing = l.text("in bewerking", "editing");
         rows.push(ExplorerRow { depth: 1, key: "options".into(), label: l.text("Ontwerpopties", "Design options").into(), beside: String::new(), count: Some(o.options.len()), open: Some(open("options")), picked: false, on_click: ExplorerMessage::Toggle("options".into()) });
         if open("options") {
             rows.push(ExplorerRow { depth: 2, key: String::new(), label: l.text("Basis", "Base").into(), beside: mark(o.editing.is_none(), editing), count: None, open: None, picked: o.editing.is_none(), on_click: ExplorerMessage::Options(OptionsMessage::Edit(None)) });
@@ -609,9 +634,9 @@ pub impl App {
             rows = rows.push(small(l.text("Dit bestand is een samengestelde variant: alleen bekijken.", "This file is a composed variant: for viewing only.").into()));
         }
         // Git
-        rows = rows.push(checkbox(o.git).label(l.text("Bijhouden in Git", "Keep in Git")).on_toggle(move |on| send(OptionsMessage::Git(on))).size(14).text_size(12));
+        rows = rows.push(checkbox(o.git).label(l.text("In Git bijhouden", "Keep in Git")).on_toggle(move |on| send(OptionsMessage::Git(on))).size(14).text_size(12));
         if let Some(note) = &ui.git_note {
-            rows = rows.push(small(note.clone()));
+            rows = rows.push(small(git_note_text(note, l)));
         }
         if o.git && self.modeller.file.is_none() {
             rows = rows.push(small(l.text("Sla het project op als IFCX om de eerste versie vast te leggen.", "Save the project as IFCX to commit its first version.").into()));
@@ -632,14 +657,24 @@ pub impl App {
             let (i1, i2) = (id.clone(), id.clone());
             let name = text_input("", &typed(&id, OptionField::Name, &option.name)).on_input(move |t| send(OptionsMessage::Typed(i1.clone(), OptionField::Name, t))).on_submit(send(OptionsMessage::TypedDone)).size(12).padding([2, 6]);
             let group = text_input(l.text("Groep", "Group"), &typed(&id, OptionField::Group, option.group.as_deref().unwrap_or(""))).on_input(move |t| send(OptionsMessage::Typed(i2.clone(), OptionField::Group, t))).on_submit(send(OptionsMessage::TypedDone)).size(12).padding([2, 6]).width(90);
-            let count = format!("{} · {} {}", option.elements.len(), option.removes.len(), l.text("weg", "taken away"));
+            let count = format!("{} {} · {} {}", option.elements.len(), l.text("elementen", "elements"), option.removes.len(), l.text("weggehaald", "taken away"));
             rows = rows.push(row![name, group].spacing(4).align_y(Center)).push(small(count));
             let edit = if editing { press(l.text("Stop bewerken", "Stop editing").into(), OptionsMessage::Edit(None)) } else { press(l.text("Bewerken", "Edit").into(), OptionsMessage::Edit(Some(id.clone()))) };
             let mut buttons = row![edit, press(l.text("Verwijderen", "Delete").into(), OptionsMessage::DeleteOption(id.clone()))].spacing(4);
             if !option.removes.is_empty() {
                 buttons = buttons.push(press(l.text("Niets weghalen", "Take nothing away").into(), OptionsMessage::RestoreAll(id.clone())));
             }
-            rows = rows.push(buttons);
+            rows = rows.push(buttons.wrap());
+            // the option to be removed has elements: what becomes of them
+            if ui.deleting.as_deref() == Some(id.as_str()) {
+                let question = l.text("Wat gebeurt er met de elementen van '{name}' ({n})?", "What becomes of the elements of '{name}' ({n})?").replace("{name}", &option.name).replace("{n}", &option.elements.len().to_string());
+                rows = rows.push(text(question).size(12).color(p.accent).wrapping(Wrapping::WordOrGlyph));
+                rows = rows.push(row![
+                    press(l.text("Naar de basis verplaatsen", "Move to the base").into(), OptionsMessage::ConfirmDelete(id.clone(), true)),
+                    press(l.text("Mee verwijderen", "Delete them").into(), OptionsMessage::ConfirmDelete(id.clone(), false)),
+                    press(l.text("Annuleren", "Cancel").into(), OptionsMessage::CancelDelete),
+                ].spacing(4).wrap());
+            }
         }
         let new_name = text_input(l.text("Nieuwe optie", "New option"), &ui.new_option).on_input(move |t| send(OptionsMessage::NewOptionName(t))).on_submit(send(OptionsMessage::AddOption)).size(12).padding([2, 6]);
         let new_group = text_input(l.text("Groep", "Group"), &ui.new_group).on_input(move |t| send(OptionsMessage::NewOptionGroup(t))).on_submit(send(OptionsMessage::AddOption)).size(12).padding([2, 6]).width(90);
@@ -666,7 +701,7 @@ pub impl App {
             rows = rows.push(built);
         }
         let new_variant = text_input(l.text("Nieuwe variant", "New variant"), &ui.new_variant).on_input(move |t| send(OptionsMessage::NewVariantName(t))).on_submit(send(OptionsMessage::AddVariant)).size(12).padding([2, 6]);
-        rows = rows.push(new_variant).push(press(l.text("Variant van wat getoond wordt", "Variant of what is shown").into(), OptionsMessage::AddVariant));
+        rows = rows.push(new_variant).push(press(l.text("Variant van het getoonde toevoegen", "Add variant of what is shown").into(), OptionsMessage::AddVariant));
         // what the variant shown holds
         let q = quantities(&self.modeller.model);
         rows = rows.push(prop_row(p, l.text("Elementen", "Elements").into(), q.elements.to_string()))
@@ -752,7 +787,20 @@ pub impl App {
                 self.options_message(OptionsMessage::Activate(s("variant")));
             }
             "git" => self.options_message(OptionsMessage::Git(a.get("on").and_then(Value::as_bool).unwrap_or(true))),
-            "delete_option" => self.options_message(OptionsMessage::DeleteOption(s("option").ok_or("option: the id of the option")?)),
+            "delete_option" => {
+                let id = s("option").ok_or("option: the id of the option")?;
+                // an option with elements: `elements` says what becomes of them, "base" or "delete"
+                if self.modeller.options.option(&id).is_some_and(|o| !o.elements.is_empty()) {
+                    let keep = match s("elements").as_deref() {
+                        Some("base") => true,
+                        Some("delete") => false,
+                        _ => return Err("the option has elements: elements is \"base\" (move them to the base) or \"delete\"".into()),
+                    };
+                    self.options_message(OptionsMessage::ConfirmDelete(id, keep));
+                } else {
+                    self.options_message(OptionsMessage::DeleteOption(id));
+                }
+            }
             "delete_variant" => self.options_message(OptionsMessage::DeleteVariant(s("variant").ok_or("variant: its name")?)),
             "housing_demo" => self.add_housing_demo(),
             "quantities" => {

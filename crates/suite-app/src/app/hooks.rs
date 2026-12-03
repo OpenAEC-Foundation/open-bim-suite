@@ -199,6 +199,10 @@ impl App {
 
     /// Switches a tool on (its elements named `name`), or off.
     pub fn set_model_tool(&mut self, tool: Option<(ModelTool, &'static str)>) {
+        // a variant's own file is looked at: no tool comes on
+        if tool.is_some() && self.refuse_view_only() {
+            return;
+        }
         (hooks().set_model_tool)(self, tool)
     }
 

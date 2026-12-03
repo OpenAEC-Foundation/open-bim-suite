@@ -2287,6 +2287,14 @@
     "Coordinate base": "Koordinat tabanı",
     "True north": "Gerçek kuzey",
     "The file holds:": "Dosya şunları içerir:",
-    "offset": "kayma"
+    "offset": "kayma",
+    "Add variant of what is shown": "Gösterilenin varyantını ekle",
+    "Delete them": "Onlarla birlikte sil",
+    "Git has no user.name or user.email: set them (git config --global) to commit.": "Git'te user.name veya user.email yok: işlem kaydetmek için bunları ayarlayın (git config --global).",
+    "Git is not available in the browser.": "Git tarayıcıda kullanılamaz.",
+    "Git is not installed: the files are saved, not committed.": "Git yüklü değil: dosyalar kaydedildi, işlenmedi.",
+    "Move to the base": "Tabana taşı",
+    "This file is a variant put together from the project's files: it is for viewing only. Edit the project from its base file.": "Bu dosya projenin dosyalarından oluşturulmuş bir varyanttır: yalnızca görüntülemek içindir. Projeyi temel dosyasından düzenleyin.",
+    "What becomes of the elements of '{name}' ({n})?": "'{name}' öğelerine ne olacak ({n})?"
   }
 }

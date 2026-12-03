@@ -658,6 +658,8 @@ impl Studio {
             Status::Loading { file, since, .. } => format!("{} {file}… {:.0} s", l.text("Laden", "Loading"), since.elapsed().as_secs_f32()),
             Status::Saving { file, since } => format!("{} {file}… {:.0} s", l.text("Opslaan", "Saving"), since.elapsed().as_secs_f32()),
             Status::Loaded(s) => s.clone(),
+            // a variant's own file is looked at: said in the chosen language
+            Status::Error(e) if *e == bim_core::options::OptionsRefusal::ViewOnly.reason() => format!("{}: {}", l.text("Fout", "Error"), suite_modeller::options::refusal_text(bim_core::options::OptionsRefusal::ViewOnly, l)),
             Status::Error(e) => match crate::loaders::desktop_only_error(e) {
                 // a format only the desktop app opens: the short message in the chosen language
                 // (the download link is in the dialog that opens with it)

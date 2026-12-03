@@ -80,6 +80,8 @@ pub enum OptionsRefusal {
     NoOption,
     /// No variant has that name.
     NoVariant,
+    /// The project shown is a variant's own file, which is looked at and not changed.
+    ViewOnly,
 }
 
 impl OptionsRefusal {
@@ -89,6 +91,7 @@ impl OptionsRefusal {
             OptionsRefusal::NameTaken => "That name is taken.",
             OptionsRefusal::NoOption => "There is no such design option.",
             OptionsRefusal::NoVariant => "There is no such variant.",
+            OptionsRefusal::ViewOnly => "This file is a variant put together from the project's files: it is for viewing only. Edit the project from its base file.",
         }
     }
 }
@@ -206,6 +209,21 @@ impl DesignOptions {
             self.editing = None;
         }
         Ok(removed)
+    }
+
+    /// Removes an option and keeps its elements: they go into the base, with the joins that join
+    /// them. What the option took away comes back to the base as well (the base is as it was before
+    /// the option). Gives the elements moved into the base, in id order.
+    pub fn dissolve_option(&mut self, id: &str) -> Result<Vec<ElementId>, OptionsRefusal> {
+        let at = self.options.iter().position(|o| o.id == id).ok_or(OptionsRefusal::NoOption)?;
+        let option = self.options.remove(at);
+        for v in &mut self.variants {
+            v.options.retain(|o| o != id);
+        }
+        if self.editing.as_deref() == Some(id) {
+            self.editing = None;
+        }
+        Ok(option.elements.into_iter().collect())
     }
 
     /// Puts elements `ids` in option `to`, or back in the base (none). An element of an option is
@@ -545,6 +563,40 @@ mod tests {
         assert!(o.variant("Ext").unwrap().options.is_empty());
         o.apply(&mut m);
         assert!(m.get(rear).is_some() && m.get(apart).is_some() && o.parked.is_empty());
+    }
+
+    #[test]
+    fn an_option_dissolved_gives_its_elements_to_the_base_and_gives_back_what_it_took_away() {
+        let (mut m, [front, right, _, rear]) = house();
+        let mut o = DesignOptions::default();
+        let ext = o.add_option("Extension", Some("rear")).unwrap();
+        let other = o.add_option("Garage", None).unwrap();
+        let (side, back) = (wall(&mut m, (5.0, 4.0), (5.0, 6.0)), wall(&mut m, (5.0, 6.0), (0.0, 6.0)));
+        o.assign(&[side, back], Some(&ext)).unwrap();
+        o.set_removed(&ext, &[rear], true).unwrap();
+        o.add_variant("Ext", &[&ext, &other]).unwrap();
+        o.edit(Some(&ext)).unwrap();
+        // the extension is shown: the rear wall is parked, the 4 + 2 walls are built
+        o.activate(Some("Ext")).unwrap();
+        o.apply(&mut m);
+        assert_eq!((m.len(), o.parked.len()), (5, 1));
+        // the base alone shows neither; the option's walls are parked while it is dissolved
+        o.activate(None).unwrap();
+        o.edit(None).unwrap();
+        o.apply(&mut m);
+        assert_eq!((m.len(), o.parked.len()), (4, 2));
+        let moved = o.dissolve_option(&ext).unwrap();
+        assert_eq!(moved, [side, back], "the walls of the option, in id order");
+        assert!(o.option(&ext).is_none() && o.option_of(side).is_none() && o.removed_by(rear).is_empty());
+        assert_eq!(o.variant("Ext").unwrap().options, [other.clone()], "the variants no longer build it");
+        assert_eq!(o.dissolve_option(&ext), Err(OptionsRefusal::NoOption));
+        // the elements are base elements now: shown with the rest, 4 + 2 walls
+        o.apply(&mut m);
+        let mut shown: Vec<ElementId> = m.iter().map(|e| e.id).collect();
+        shown.sort();
+        assert_eq!(shown.len(), 6);
+        assert!(shown.contains(&front) && shown.contains(&right) && shown.contains(&rear) && shown.contains(&side) && shown.contains(&back));
+        assert!(o.parked.is_empty());
     }
 
     #[test]

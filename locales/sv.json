@@ -2287,6 +2287,14 @@
     "Coordinate base": "Koordinatbas",
     "True north": "Sann norr",
     "The file holds:": "Filen innehåller:",
-    "offset": "förskjutning"
+    "offset": "förskjutning",
+    "Add variant of what is shown": "Lägg till variant av det som visas",
+    "Delete them": "Ta bort dem också",
+    "Git has no user.name or user.email: set them (git config --global) to commit.": "Git saknar user.name eller user.email: ange dem (git config --global) för att checka in.",
+    "Git is not available in the browser.": "Git är inte tillgängligt i webbläsaren.",
+    "Git is not installed: the files are saved, not committed.": "Git är inte installerat: filerna sparas, men checkas inte in.",
+    "Move to the base": "Flytta till basen",
+    "This file is a variant put together from the project's files: it is for viewing only. Edit the project from its base file.": "Den här filen är en variant som satts ihop av projektets filer: endast för visning. Redigera projektet från dess basfil.",
+    "What becomes of the elements of '{name}' ({n})?": "Vad händer med elementen i '{name}' ({n})?"
   }
 }

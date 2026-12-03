@@ -1367,6 +1367,8 @@ pub enum ExplorerMessage {
     View(Arc<str>),
     /// Open this sheet.
     Sheet(Arc<str>),
+    /// The project row: nothing is selected, and the project's panel shows in the right pane.
+    Project,
     /// Of the design options and variants.
     Options(crate::app::kinds::modeller::options::OptionsMessage),
 }
@@ -1399,8 +1401,13 @@ pub enum OptionsMessage {
     /// A field of an option (its id) typed, and the typing done.
     Typed(String, OptionField, String),
     TypedDone,
-    /// Remove an option with its elements.
+    /// Remove an option: one with elements asks first what becomes of them.
     DeleteOption(String),
+    /// The option asked about (its id) is removed: its elements go into the base (`true`) or are
+    /// removed with it.
+    ConfirmDelete(String, bool),
+    /// The question about the option's elements is dropped.
+    CancelDelete,
     /// New elements go into this option (none: the base).
     Edit(Option<String>),
     /// Show this variant (none: the base alone).
@@ -1453,6 +1460,10 @@ pub struct OptionsUi {
     /// The project shown is a variant's or an option's file put together with what it imports: it
     /// is looked at, not saved over.
     pub composed: bool,
+    /// The file that variant is (what its tab is named after, and what a save does not go over).
+    pub viewed: Option<PathBuf>,
+    /// The option whose removal waits for what becomes of its elements (its id).
+    pub deleting: Option<String>,
 }
 }
 

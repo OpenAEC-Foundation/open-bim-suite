@@ -132,7 +132,8 @@ pub impl App {
         let picked = self.explorer_picked();
         let elements: Vec<&Element> = self.modeller.model.iter().filter(|e| listed(e.class())).collect();
         let levels = self.document.levels();
-        let mut rows = vec![ExplorerRow { depth: 0, key: "project".into(), label: l.text("Project", "Project").into(), beside: String::new(), count: None, open: Some(true), picked: false, on_click: ExplorerMessage::Toggle("project".into()) }];
+        let project_picked = self.modeller.options_ui.shown && self.selected.is_none() && self.picked_grid.is_none();
+        let mut rows = vec![ExplorerRow { depth: 0, key: "project".into(), label: l.text("Project", "Project").into(), beside: String::new(), count: None, open: Some(true), picked: project_picked, on_click: ExplorerMessage::Project }];
 
         // the storeys, from the lowest, with what stands on them
         rows.push(branch(1, "storeys", l.text("Bouwlagen", "Storeys"), levels.len()));
@@ -238,6 +239,12 @@ pub impl App {
                 if !self.modeller.explorer_open.remove(&key) {
                     self.modeller.explorer_open.insert(key);
                 }
+            }
+            ExplorerMessage::Project => {
+                // the project itself: no element, no grid line; its panel shows in the right pane
+                self.sel.clear();
+                self.selection_changed();
+                self.modeller.options_ui.shown = true;
             }
             ExplorerMessage::Select(ids) => self.select_elements(&ids),
             ExplorerMessage::Level(path) => self.browser_message(BrowserMessage::Level(path)),

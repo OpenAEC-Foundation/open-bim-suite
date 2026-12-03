@@ -1057,7 +1057,8 @@ pub impl App {
         }
         // and its design options and variants
         built.project.types.extend(self.options_node_of_file());
-        if let Some(file) = &self.modeller.file {
+        // a variant's own file is what its tab is named after
+        if let Some(file) = self.modeller.file.as_ref().or(self.modeller.options_ui.viewed.as_ref()) {
             built.path = file.clone();
         }
         built

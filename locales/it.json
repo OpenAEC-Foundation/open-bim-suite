@@ -2287,6 +2287,14 @@
     "Coordinate base": "Base delle coordinate",
     "True north": "Nord vero",
     "The file holds:": "Il file contiene:",
-    "offset": "spostamento"
+    "offset": "spostamento",
+    "Add variant of what is shown": "Aggiungi variante di ciò che è mostrato",
+    "Delete them": "Eliminali con essa",
+    "Git has no user.name or user.email: set them (git config --global) to commit.": "Git non ha user.name né user.email: impostali (git config --global) per fare il commit.",
+    "Git is not available in the browser.": "Git non è disponibile nel browser.",
+    "Git is not installed: the files are saved, not committed.": "Git non è installato: i file sono salvati, non registrati.",
+    "Move to the base": "Sposta nella base",
+    "This file is a variant put together from the project's files: it is for viewing only. Edit the project from its base file.": "Questo file è una variante composta dai file del progetto: solo da visualizzare. Modifica il progetto dal suo file di base.",
+    "What becomes of the elements of '{name}' ({n})?": "Che ne è degli elementi di '{name}' ({n})?"
   }
 }

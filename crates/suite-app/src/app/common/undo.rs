@@ -133,6 +133,17 @@ impl App {
         if self.moving() {
             return;
         }
+        // a variant's own file is looked at: what changed in it is taken back
+        if self.modeller.options_ui.composed {
+            let base = &self.modeller.base;
+            if self.modeller.model != *base.model || self.document.levels() != base.levels.as_slice() {
+                let base = base.clone();
+                self.restore_modelled(base);
+                self.refuse_view_only();
+            }
+            self.modeller.touched = false;
+            return;
+        }
         let typing = self.step_typing.take();
         let setup_changed = self.setup_changed();
         // a line drawn on a view, moved or removed: a step as a change of the model is
@@ -208,6 +219,19 @@ impl App {
         self.modeller.history.clear();
         self.modeller.touched = false;
         self.modeller.saved = Some(self.modeller.base.clone());
+    }
+
+    /// The project shown is a variant's own file, put together from the files of its project: it
+    /// is looked at, so a change is refused, said in the status bar and in the right pane. Whether
+    /// that is so.
+    pub fn refuse_view_only(&mut self) -> bool {
+        if !self.modeller.options_ui.composed {
+            return false;
+        }
+        let refusal = bim_core::options::OptionsRefusal::ViewOnly;
+        self.modeller.options_ui.refusal = Some(refusal);
+        self.status = crate::app::Status::Error(refusal.reason().to_string());
+        true
     }
 
     /// A grid line drawn, as the Grid tool draws one: a change to save.
