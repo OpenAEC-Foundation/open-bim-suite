@@ -209,28 +209,9 @@ pub impl App {
     fn collab_issues<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab;
         let p = self.theme.palette();
-        let mut list = column![row![
-            w::button(look, l.text("Nieuw issue", "New issue"), K::Primary, D::Compact, None, Some(go(Event::NewIssue))),
-            w::button(look, l.text("BCF openen", "Open BCF"), K::Secondary, D::Compact, None, Some(go(Event::Open(File::Bcf)))),
-            w::button(look, l.text("BCF opslaan", "Save BCF"), K::Secondary, D::Compact, None, (!state.issues.topics.is_empty()).then(|| go(Event::SaveIssues))),
-            w::checkbox(look, "BCF 3.0", state.bcf3, Some(|on| go(Event::Bcf3(on)))),
-            w::button(look, l.text("Rapport", "Report"), K::Quiet, D::Compact, None, (!state.issues.topics.is_empty()).then(|| go(Event::ExportIssues))),
-            w::button(look, "PDF", K::Quiet, D::Compact, None, (!state.issues.topics.is_empty()).then(|| go(Event::Export(Report::IssuesPdf)))),
-        ]
-        .spacing(6)
-        .wrap()]
-        .spacing(6);
-        // BCF files to and from the other parties: take one in, send one, and what went before
-        list = list.push(
-            row![
-                container(w::text_field(look, l.text("Partij", "Party"), &state.party, Some(|t| go(Event::Party(t))), D::Compact, None)).width(Length::Fill),
-                w::button(look, l.text("BCF innemen", "Take in BCF"), K::Secondary, D::Compact, None, Some(go(Event::Open(File::Bcf)))),
-                w::button(look, l.text("BCF versturen", "Send BCF"), K::Secondary, D::Compact, None, (!state.issues.topics.is_empty()).then(|| go(Event::Send))),
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
-        );
-        list = list.push(w::checkbox(look, l.text("Alleen open issues versturen", "Send open issues only"), state.send_open, Some(|on| go(Event::SendOpen(on)))));
+        // the commands on issues are on the BCF tab of the ribbon; here the party a file goes to
+        // and what went between this project and the others
+        let mut list = column![container(w::text_field(look, l.text("Partij", "Party"), &state.party, Some(|t| go(Event::Party(t))), D::Compact, None)).width(Length::Fill)].spacing(6);
         for e in state.exchanges.iter().take(6) {
             let what = if e.incoming {
                 format!("↓ {} · {} {}, {} {}", e.file, e.added, l.text("nieuw", "new"), e.updated, l.text("bijgewerkt", "updated"))

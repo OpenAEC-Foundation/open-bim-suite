@@ -385,10 +385,17 @@ pub fn current_command_id(id: &str) -> &str {
 
 /// The Validator's commands, by ribbon group: issues (BCF), checks (IDS and the built-in
 /// ones), clashes and the rule set that holds them.
-pub const PLANNED: [Planned; 9] = [
+pub const PLANNED: [Planned; 16] = [
     Planned { id: "bcf.issue", icon: "git.issue" },
     Planned { id: "bcf.open", icon: "bcf.import" },
     Planned { id: "bcf.save", icon: "bcf.export" },
+    Planned { id: "bcf.save-selection", icon: "file.save-as" },
+    Planned { id: "bcf.v21", icon: "bcf.export" },
+    Planned { id: "bcf.v30", icon: "bcf.export" },
+    Planned { id: "bcf.send", icon: "team.add" },
+    Planned { id: "bcf.open-only", icon: "validation.highlight-failures" },
+    Planned { id: "bcf.report", icon: "export.ifc-report" },
+    Planned { id: "bcf.pdf", icon: "export.ifc-report" },
     Planned { id: "collaborate.check", icon: "validation.workspace" },
     Planned { id: "collaborate.ids", icon: "validation.select-specification" },
     Planned { id: "collaborate.report", icon: "export.ifc-report" },
@@ -403,6 +410,13 @@ impl Planned {
             "bcf.issue" => l.text("Nieuw issue", "New issue"),
             "bcf.open" => l.text("BCF openen", "Open BCF"),
             "bcf.save" => l.text("BCF opslaan", "Save BCF"),
+            "bcf.save-selection" => l.text("Selectie opslaan", "Save selection"),
+            "bcf.v21" => "BCF 2.1",
+            "bcf.v30" => "BCF 3.0",
+            "bcf.send" => l.text("Versturen", "Send"),
+            "bcf.open-only" => l.text("Alleen open", "Open only"),
+            "bcf.report" => l.text("Rapport", "Report"),
+            "bcf.pdf" => "PDF",
             "collaborate.ids" => l.text("IDS laden", "Load IDS"),
             "collaborate.check" => l.text("Model controleren", "Check model"),
             "collaborate.report" => l.text("Rapport opslaan", "Save report"),
@@ -416,8 +430,15 @@ impl Planned {
     pub fn detail(self, l: Language) -> &'static str {
         match self.id {
             "bcf.issue" => l.text("Een issue van de weergave zoals die nu is: camera, selectie, wat verborgen is en een afbeelding", "An issue of the view as it is: camera, selection, what is hidden and a picture"),
-            "bcf.open" => l.text("Issues openen uit een BCF-bestand (2.0, 2.1 of 3.0)", "Open issues from a BCF file (2.0, 2.1 or 3.0)"),
-            "bcf.save" => l.text("De issues opslaan als BCF 2.1", "Save the issues as BCF 2.1"),
+            "bcf.open" => l.text("Issues openen uit een BCF-bestand (2.0, 2.1 of 3.0); wat er al is, wordt ermee samengevoegd", "Open issues from a BCF file (2.0, 2.1 or 3.0); what is here already is merged with it"),
+            "bcf.save" => l.text("Alle issues opslaan als BCF-bestand, in de gekozen versie", "Save all the issues as a BCF file, in the version chosen"),
+            "bcf.save-selection" => l.text("Het issue dat in de lijst is gekozen opslaan als een BCF-bestand op zich", "Save the issue picked in the list as a BCF file of its own"),
+            "bcf.v21" => l.text("BCF-bestanden schrijven als versie 2.1", "Write BCF files as version 2.1"),
+            "bcf.v30" => l.text("BCF-bestanden schrijven als versie 3.0", "Write BCF files as version 3.0"),
+            "bcf.send" => l.text("De issues als BCF-bestand versturen aan de partij die in het paneel staat", "Send the issues as a BCF file to the party named in the pane"),
+            "bcf.open-only" => l.text("Alleen de open issues versturen: de gesloten blijven weg", "Send the open issues only: the closed ones stay out"),
+            "bcf.report" => l.text("De issues als pagina, met bij elk issue de afbeelding en de opmerkingen", "The issues as a page, each with its picture and its comments"),
+            "bcf.pdf" => l.text("De issues als PDF-rapport in de huisstijl", "The issues as a PDF report in the house style"),
             "collaborate.ids" => l.text("Een IDS toevoegen aan de regelset", "Add an IDS to the rule set"),
             "collaborate.check" => l.text("De IFC-modellen controleren op de regelset", "Check the IFC models on the rule set"),
             "collaborate.report" => l.text("Het resultaat van de controle opslaan als HTML-rapport", "Save what the check found as an HTML report"),
@@ -427,14 +448,21 @@ impl Planned {
         }
     }
 
-    /// What it sets off in the project.
+    /// What it sets off in the project, which has `state`.
     #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    pub fn event(self) -> Option<crate::app::kinds::validator::events::Event> {
+    pub fn event(self, state: &crate::app::kinds::validator::collab::State) -> Option<crate::app::kinds::validator::events::Event> {
         use crate::app::kinds::validator::events::{Event, File, Report};
         Some(match self.id {
             "bcf.issue" => Event::NewIssue,
             "bcf.open" => Event::Open(File::Bcf),
             "bcf.save" => Event::SaveIssues,
+            "bcf.save-selection" => Event::SaveSelection,
+            "bcf.v21" => Event::Bcf3(false),
+            "bcf.v30" => Event::Bcf3(true),
+            "bcf.send" => Event::Send,
+            "bcf.open-only" => Event::SendOpen(!state.send_open),
+            "bcf.report" => Event::ExportIssues,
+            "bcf.pdf" => Event::Export(Report::IssuesPdf),
             "collaborate.ids" => Event::Open(File::Ids),
             "collaborate.check" => Event::Check,
             "collaborate.report" => Event::Export(Report::Html),
@@ -443,6 +471,30 @@ impl Planned {
             "collaborate.rules-save" => Event::SaveRules,
             _ => return None,
         })
+    }
+
+    /// Whether the project, which has `state`, can do it now: what works on issues waits for the
+    /// first one, and saving one alone for one picked in the list.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub fn enabled(self, state: &crate::app::kinds::validator::collab::State) -> bool {
+        let issues = !state.issues.topics.is_empty();
+        match self.id {
+            "bcf.save" | "bcf.send" | "bcf.report" | "bcf.pdf" => issues,
+            "bcf.save-selection" => state.topic.as_ref().is_some_and(|guid| state.issues.topics.iter().any(|t| &t.guid == guid)),
+            _ => self.event(state).is_some(),
+        }
+    }
+
+    /// Whether it is a choice that is on now, for a command that switches something: the version
+    /// BCF files are written in, and sending the open issues only.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub fn mode(self, state: &crate::app::kinds::validator::collab::State) -> Option<bool> {
+        match self.id {
+            "bcf.v21" => Some(!state.bcf3),
+            "bcf.v30" => Some(state.bcf3),
+            "bcf.open-only" => Some(state.send_open),
+            _ => None,
+        }
     }
 }
 

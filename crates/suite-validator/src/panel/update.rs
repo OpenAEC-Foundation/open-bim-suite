@@ -45,11 +45,11 @@ pub impl App {
             self.collab.rule_sets = RuleSet::built_in(l == Language::Dutch);
         }
         // a file dialog answered: its notice goes
-        if matches!(event, Event::Opened(..) | Event::SaveIssuesTo(_) | Event::SendTo(_) | Event::SaveRulesTo(_) | Event::ExportTo(..)) && self.collab.dialog_open {
+        if matches!(event, Event::Opened(..) | Event::SaveIssuesTo(_) | Event::SaveSelectionTo(_) | Event::SendTo(_) | Event::SaveRulesTo(_) | Event::ExportTo(..)) && self.collab.dialog_open {
             self.collab.dialog_open = false;
             self.collab.notice = None;
         }
-        let asks = matches!(event, Event::Open(_) | Event::SaveIssues | Event::Send | Event::SaveRules | Event::Export(_));
+        let asks = matches!(event, Event::Open(_) | Event::SaveIssues | Event::SaveSelection | Event::Send | Event::SaveRules | Event::Export(_));
         let task = self.collab_dispatch(event);
         // a file dialog asked for: say it is coming until it answers
         if asks {
@@ -144,6 +144,24 @@ pub impl App {
                 };
                 return ask_file(make, true, |path| Message::Collab(Event::SaveIssuesTo(path)));
             }
+            // the issue picked, alone in a file: the project's own file stays as it was
+            Event::SaveSelection => {
+                let name = self.collab.topic.as_ref().and_then(|g| self.collab.issues.topics.iter().find(|t| &t.guid == g)).map(|t| t.title.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect::<String>()).unwrap_or_default();
+                let name = format!("issue-{name}.bcf");
+                return ask_file(move || rfd::AsyncFileDialog::new().add_filter("BCF", &["bcf", "bcfzip"]).set_file_name(name.clone()), true, |path| Message::Collab(Event::SaveSelectionTo(path)));
+            }
+            Event::SaveSelectionTo(Some(path)) => {
+                let picked = self.collab.topic.clone();
+                let out = self.collab.issues.only(|t| picked.as_deref() == Some(t.guid.as_str()));
+                if out.topics.is_empty() {
+                    self.collab_note(Tone::Error, l.text("Kies eerst een issue in de lijst.", "Pick an issue in the list first."));
+                } else {
+                    match out.write_as(self.collab.bcf3).and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string())) {
+                        Ok(()) => self.collab_note(Tone::Success, format!("{} {}", l.text("Opgeslagen:", "Saved:"), path.display())),
+                        Err(e) => self.collab_note(Tone::Error, e),
+                    }
+                }
+            }
             Event::Bcf3(on) => self.collab.bcf3 = on,
             Event::Party(name) => self.collab.party = name,
             Event::SendOpen(on) => self.collab.send_open = on,
@@ -185,7 +203,7 @@ pub impl App {
                     self.collab_note(Tone::Success, format!("{} {}", l.text("Opgeslagen:", "Saved:"), path.display()));
                 }
             }
-            Event::SaveIssuesTo(None) | Event::SendTo(None) | Event::SaveRulesTo(None) | Event::ExportTo(_, None) => {}
+            Event::SaveIssuesTo(None) | Event::SaveSelectionTo(None) | Event::SendTo(None) | Event::SaveRulesTo(None) | Event::ExportTo(_, None) => {}
             Event::Topic(guid) => {
                 self.collab.topic = guid.clone();
                 self.collab.labels_text = guid.as_ref().and_then(|g| self.collab.issues.topics.iter().find(|t| &t.guid == g)).map(|t| t.labels.join(", ")).unwrap_or_default();

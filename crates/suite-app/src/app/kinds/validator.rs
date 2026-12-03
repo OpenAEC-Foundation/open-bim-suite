@@ -449,6 +449,9 @@ pub enum Event {
     Opened(File, Option<PathBuf>),
     SaveIssues,
     SaveIssuesTo(Option<PathBuf>),
+    /// The issue picked in the list as a BCF file of its own: asks where, then writes.
+    SaveSelection,
+    SaveSelectionTo(Option<PathBuf>),
     SaveRules,
     SaveRulesTo(Option<PathBuf>),
     Topic(Option<String>),

@@ -1035,10 +1035,11 @@ fn the_switch_at_the_top_right_shows_each_product_with_its_own_ribbon() {
     let _ = studio.update(Msg::Product(Product::Validator));
     assert_eq!(studio.ribbon_page(), RibbonPage::Collaborate);
     assert_eq!(studio.left_panel(studio.look()).0, "Collaboration");
-    // the commands to come are there but do nothing yet; the switch marks the product shown
+    // every command of the Validator is there; those that work on issues wait for the first one
     let commands = studio.default_commands();
+    let needs_issues = ["bcf.save", "bcf.save-selection", "bcf.send", "bcf.report", "bcf.pdf"];
     for planned in PLANNED {
-        assert!(commands.iter().any(|c| c.id == planned.id && c.enabled), "{}", planned.id);
+        assert!(commands.iter().any(|c| c.id == planned.id && (c.enabled || needs_issues.contains(&planned.id))), "{}", planned.id);
     }
     assert!(commands.iter().any(|c| c.id == Product::Validator.command() && c.kind == openaec_ui::design::command::CommandKind::Mode(true)));
 }
@@ -1067,7 +1068,7 @@ fn the_bcf_tab_holds_the_issue_commands_and_the_collaborate_tab_no_longer_offers
     assert_eq!(studio.ribbon_page(), RibbonPage::Bcf);
     assert_eq!(studio.app.collab.tab, crate::app::kinds::validator::state::Tab::Issues);
     let bcf = ribbon_ids(&studio, RibbonPage::Bcf);
-    for id in ["bcf.issue", "bcf.open", "bcf.save"] {
+    for id in ["bcf.issue", "bcf.open", "bcf.save", "bcf.save-selection", "bcf.v21", "bcf.v30", "bcf.send", "bcf.open-only", "bcf.report", "bcf.pdf"] {
         assert!(bcf.contains(&id), "{id} on the BCF tab: {bcf:?}");
     }
     // nothing about BCF is left on the Collaborate tab, and the other commands stay

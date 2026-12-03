@@ -945,6 +945,54 @@ pub mod panel {
         let again = Issues::read(&app.collab.issues.write().unwrap()).unwrap();
         assert_eq!(again.topics[0].viewpoints, topic.viewpoints);
     }
+
+    #[test]
+    fn the_bcf_commands_follow_the_issues_and_the_version_and_the_picked_issue_goes_out_alone() {
+        use crate::product::PLANNED;
+        let planned = |id: &str| *PLANNED.iter().find(|p| p.id == id).unwrap_or_else(|| panic!("{id}"));
+        let mut app = App::default();
+        // no issues yet: taking BCF in and making an issue are possible, sending and saving are not
+        for id in ["bcf.save", "bcf.save-selection", "bcf.send", "bcf.report", "bcf.pdf"] {
+            assert!(!planned(id).enabled(&app.collab), "{id}");
+        }
+        for id in ["bcf.issue", "bcf.open", "bcf.v21", "bcf.v30", "bcf.open-only"] {
+            assert!(planned(id).enabled(&app.collab), "{id}");
+        }
+        let (duct, door) = (Topic::new("Duct", "an"), Topic::new("Door", "an"));
+        app.collab.issues.topics = vec![duct.clone(), door.clone()];
+        for id in ["bcf.save", "bcf.send", "bcf.report", "bcf.pdf"] {
+            assert!(planned(id).enabled(&app.collab), "{id}");
+        }
+        // sending part of them needs one picked in the list
+        assert!(!planned("bcf.save-selection").enabled(&app.collab));
+        let _ = app.collab_update(Event::Topic(Some(door.guid.clone())));
+        assert!(planned("bcf.save-selection").enabled(&app.collab));
+        // BCF 2.1 is written at first; a command per version, the one in use pressed in
+        assert_eq!((planned("bcf.v21").mode(&app.collab), planned("bcf.v30").mode(&app.collab)), (Some(true), Some(false)));
+        let _ = app.collab_update(planned("bcf.v30").event(&app.collab).unwrap());
+        assert!(app.collab.bcf3);
+        assert_eq!((planned("bcf.v21").mode(&app.collab), planned("bcf.v30").mode(&app.collab)), (Some(false), Some(true)));
+        // sending the open issues only is on at first, and the command switches it
+        assert_eq!(planned("bcf.open-only").mode(&app.collab), Some(true));
+        let _ = app.collab_update(planned("bcf.open-only").event(&app.collab).unwrap());
+        assert!(!app.collab.send_open);
+        assert_eq!(planned("bcf.open-only").mode(&app.collab), Some(false));
+        // the issue picked goes into a file of its own; what is here and where it was saved stay
+        let dir = std::env::temp_dir().join(format!("o3v-bcf-selection-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("one.bcf");
+        let _ = app.collab_update(Event::SaveSelectionTo(Some(file.clone())));
+        let back = Issues::read(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(back.topics.iter().map(|t| t.guid.clone()).collect::<Vec<_>>(), [door.guid.clone()]);
+        assert_eq!(app.collab.issues.topics.len(), 2);
+        assert!(app.collab.issues_path.is_none() && !app.collab.issues_changed);
+        // none picked, nothing to write
+        let _ = app.collab_update(Event::Topic(None));
+        let other = dir.join("none.bcf");
+        let _ = app.collab_update(Event::SaveSelectionTo(Some(other.clone())));
+        assert!(!other.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 pub mod classify {

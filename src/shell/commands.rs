@@ -639,10 +639,15 @@ impl Studio {
         }
         for planned in PLANNED {
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-            let message = planned.event().map(|e| go(Message::Collab(e)));
+            let (message, ready, mode) = (planned.event(&app.collab).map(|e| go(Message::Collab(e))), planned.enabled(&app.collab), planned.mode(&app.collab));
             #[cfg(not(all(feature = "validator", not(target_arch = "wasm32"))))]
-            let message: Option<Msg> = None;
-            list.push(Command::new(planned.id, planned.label(l), message.clone().unwrap_or(Msg::Dialog(None))).icon(small(planned.icon), large(planned.icon)).enabled(message.is_some()).detail(planned.detail(l)));
+            let (message, ready, mode): (Option<Msg>, bool, Option<bool>) = (None, false, None);
+            let mut command = Command::new(planned.id, planned.label(l), message.clone().unwrap_or(Msg::Dialog(None))).icon(small(planned.icon), large(planned.icon)).enabled(message.is_some() && ready).detail(planned.detail(l));
+            // a command that switches something shows whether it is on
+            if let Some(on) = mode {
+                command = command.mode(on);
+            }
+            list.push(command);
         }
         list
     }

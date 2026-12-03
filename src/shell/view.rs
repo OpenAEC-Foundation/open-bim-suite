@@ -448,7 +448,12 @@ impl Studio {
                 (l.text("Regelset", "Rule set"), vec![smalls(&["collaborate.rules-open", "collaborate.rules-save"])]),
             ],
             // the project's BCF issues: what comes in, what goes out and the issues themselves
-            RibbonPage::Bcf => vec![(l.text("Issues", "Issues"), vec![large("bcf.issue"), smalls(&["bcf.open", "bcf.save"])])],
+            RibbonPage::Bcf => vec![
+                (l.text("Issues", "Issues"), vec![large("bcf.issue"), smalls(&["bcf.open", "bcf.save", "bcf.save-selection"])]),
+                (l.text("Versie", "Version"), vec![smalls(&["bcf.v21", "bcf.v30"])]),
+                (l.text("Versturen", "Send"), vec![large("bcf.send"), smalls(&["bcf.open-only"])]),
+                (l.text("Rapport", "Report"), vec![smalls(&["bcf.report", "bcf.pdf"])]),
+            ],
         };
         let mut groups = groups;
         // while a sketch is open its tools are the first group of the tabs it is drawn from
