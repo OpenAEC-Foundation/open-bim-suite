@@ -259,13 +259,10 @@ impl App {
             .padding([0, 6])
             .style(move |_, st| p.row_button(st))
             .on_press(Message::CloseSchedule(index));
-        // every schedule of the file, a sheet each
-        let excel = button(text("Excel").size(12)).padding([3, 8]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::ExportSchedules);
         let bar = row![
             text(s.title.as_str()).size(12).font(FONT_BOLD).color(p.text),
             text(info).size(11).color(p.text_muted),
             Space::new().width(Fill),
-            excel,
             close,
         ]
         .spacing(10)
@@ -282,6 +279,18 @@ impl App {
             scrollable(rows.width(width)).id(TABLE).direction(both).on_scroll(Message::ScheduleScroll).width(Fill).height(Fill),
         ]
         .into()
+    }
+
+    /// Whether a schedule's table shows, so the right pane offers the export of the schedules.
+    pub fn schedule_export_shown(&self) -> bool {
+        self.active_schedule.is_some_and(|i| i < self.schedules.len())
+    }
+
+    /// The export of every schedule of the file to an Excel workbook, a sheet each: for the
+    /// right pane, so no button stands over the table.
+    pub fn schedule_export_control(&self, p: Palette) -> Element<'_, Message> {
+        let excel = button(text("Excel").size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::ExportSchedules);
+        container(excel).padding([2, 8]).into()
     }
 
     /// The rows scrolled: remembers which are in sight and moves the headings along.

@@ -59,4 +59,14 @@ pub mod tests {
         app.set_model(model);
         assert!(app.open_schedules.is_empty() && app.schedules.is_empty());
     }
+
+    #[test]
+    fn the_export_of_the_schedules_is_offered_in_the_pane_while_a_table_shows() {
+        let mut app = app_with_schedule();
+        assert!(!app.schedule_export_shown());
+        let _ = app.open_schedule(0);
+        assert!(app.schedule_export_shown());
+        let _ = app.close_schedule(0);
+        assert!(!app.schedule_export_shown());
+    }
 }
