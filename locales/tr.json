@@ -2364,6 +2364,20 @@
     "Intersection": "Kesişim",
     "Perpendicular": "Dik",
     "Snap to where two lines cross": "İki çizginin kesiştiği yere yakala",
-    "Snap to the foot of the perpendicular from the last point to a line": "Son noktadan bir çizgiye inen dikin ayağına yakala"
+    "Snap to the foot of the perpendicular from the last point to a line": "Son noktadan bir çizgiye inen dikin ayağına yakala",
+    "Anchor (mm)": "Ankraj (mm)",
+    "Anchor length (mm)": "Ankraj boyu (mm)",
+    "Article number": "Ürün numarası",
+    "Branch (mm)": "Dallanma (mm)",
+    "Date of the data": "Verilerin tarihi",
+    "Give back to a library…": "Bir kitaplığa geri ver…",
+    "Grout (mm)": "Dolgu harcı (mm)",
+    "Link": "Bağlantı",
+    "Name of the maker": "Üreticinin adı",
+    "Pen when cut": "Kesitte kalem",
+    "Pen when seen": "Görünüşte kalem",
+    "Radius (× profile)": "Yarıçap (× profil)",
+    "Source of the data": "Verilerin kaynağı",
+    "pen of the kind of drawing": "çizim türünün kalemi"
   }
 }

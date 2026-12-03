@@ -2364,6 +2364,20 @@
     "Intersection": "Przecięcie",
     "Perpendicular": "Prostopadle",
     "Snap to where two lines cross": "Przyciągaj do przecięcia dwóch linii",
-    "Snap to the foot of the perpendicular from the last point to a line": "Przyciągaj do rzutu prostopadłego ostatniego punktu na linię"
+    "Snap to the foot of the perpendicular from the last point to a line": "Przyciągaj do rzutu prostopadłego ostatniego punktu na linię",
+    "Anchor (mm)": "Kotwa (mm)",
+    "Anchor length (mm)": "Długość kotwy (mm)",
+    "Article number": "Numer artykułu",
+    "Branch (mm)": "Odgałęzienie (mm)",
+    "Date of the data": "Data danych",
+    "Give back to a library…": "Oddaj do biblioteki…",
+    "Grout (mm)": "Zaprawa podlewowa (mm)",
+    "Link": "Link",
+    "Name of the maker": "Nazwa producenta",
+    "Pen when cut": "Pióro w przekroju",
+    "Pen when seen": "Pióro w widoku",
+    "Radius (× profile)": "Promień (× profil)",
+    "Source of the data": "Źródło danych",
+    "pen of the kind of drawing": "pióro rodzaju rysunku"
   }
 }

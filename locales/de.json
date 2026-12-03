@@ -2364,6 +2364,20 @@
     "Intersection": "Schnittpunkt",
     "Perpendicular": "Rechtwinklig",
     "Snap to where two lines cross": "Am Schnittpunkt zweier Linien einrasten",
-    "Snap to the foot of the perpendicular from the last point to a line": "Am Lotfußpunkt vom letzten Punkt auf eine Linie einrasten"
+    "Snap to the foot of the perpendicular from the last point to a line": "Am Lotfußpunkt vom letzten Punkt auf eine Linie einrasten",
+    "Anchor (mm)": "Anker (mm)",
+    "Anchor length (mm)": "Ankerlänge (mm)",
+    "Article number": "Artikelnummer",
+    "Branch (mm)": "Abzweig (mm)",
+    "Date of the data": "Datum der Daten",
+    "Give back to a library…": "An eine Bibliothek zurückgeben…",
+    "Grout (mm)": "Vergussmörtel (mm)",
+    "Link": "Link",
+    "Name of the maker": "Name des Herstellers",
+    "Pen when cut": "Stift im Schnitt",
+    "Pen when seen": "Stift in der Ansicht",
+    "Radius (× profile)": "Radius (× Profil)",
+    "Source of the data": "Quelle der Daten",
+    "pen of the kind of drawing": "Stift der Zeichnungsart"
   }
 }

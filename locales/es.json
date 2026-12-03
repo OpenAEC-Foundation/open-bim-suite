@@ -2364,6 +2364,20 @@
     "Intersection": "Intersección",
     "Perpendicular": "Perpendicular",
     "Snap to where two lines cross": "Ajustar al cruce de dos líneas",
-    "Snap to the foot of the perpendicular from the last point to a line": "Ajustar al pie de la perpendicular desde el último punto a una línea"
+    "Snap to the foot of the perpendicular from the last point to a line": "Ajustar al pie de la perpendicular desde el último punto a una línea",
+    "Anchor (mm)": "Anclaje (mm)",
+    "Anchor length (mm)": "Longitud de anclaje (mm)",
+    "Article number": "Número de artículo",
+    "Branch (mm)": "Derivación (mm)",
+    "Date of the data": "Fecha de los datos",
+    "Give back to a library…": "Devolver a una biblioteca…",
+    "Grout (mm)": "Mortero de nivelación (mm)",
+    "Link": "Enlace",
+    "Name of the maker": "Nombre del fabricante",
+    "Pen when cut": "Pluma en corte",
+    "Pen when seen": "Pluma en vista",
+    "Radius (× profile)": "Radio (× perfil)",
+    "Source of the data": "Fuente de los datos",
+    "pen of the kind of drawing": "pluma del tipo de dibujo"
   }
 }

@@ -2364,6 +2364,20 @@
     "Intersection": "Skärning",
     "Perpendicular": "Vinkelrätt",
     "Snap to where two lines cross": "Fäst vid skärningen mellan två linjer",
-    "Snap to the foot of the perpendicular from the last point to a line": "Fäst vid fotpunkten för vinkelrät från senaste punkten till en linje"
+    "Snap to the foot of the perpendicular from the last point to a line": "Fäst vid fotpunkten för vinkelrät från senaste punkten till en linje",
+    "Anchor (mm)": "Förankring (mm)",
+    "Anchor length (mm)": "Förankringslängd (mm)",
+    "Article number": "Artikelnummer",
+    "Branch (mm)": "Avgrening (mm)",
+    "Date of the data": "Datum för uppgifterna",
+    "Give back to a library…": "Lämna tillbaka till ett bibliotek…",
+    "Grout (mm)": "Underjutning (mm)",
+    "Link": "Länk",
+    "Name of the maker": "Tillverkarens namn",
+    "Pen when cut": "Penna i snitt",
+    "Pen when seen": "Penna i vy",
+    "Radius (× profile)": "Radie (× profil)",
+    "Source of the data": "Källa till uppgifterna",
+    "pen of the kind of drawing": "penna för ritningstypen"
   }
 }
