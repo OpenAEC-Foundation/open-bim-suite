@@ -726,6 +726,7 @@ pub impl App {
             }
             Message::DimensionTool(on) => {
                 self.dimension_tool = on;
+                self.modeller.dimension_chain = None;
                 if on {
                     self.section_tool = false;
                     self.note_tool = false;
@@ -806,7 +807,7 @@ pub impl App {
             }
             Message::ArmDimensionReference(target) => self.reference_target = target,
             Message::InsertDimensionReference(view, index, at) => {
-                let anchor = self.document.plan(&view).and_then(|_| self.anchor_at(at));
+                let (at, anchor) = self.hold_reference(&view, at);
                 self.document.insert_dimension_reference(&view, index, at, anchor);
                 self.reference_target = None;
             }
@@ -952,8 +953,15 @@ pub impl App {
                 if self.document.add_dimension(&plan, from, to) {
                     // in the Modeller its ends hold on to the elements they were clicked on
                     self.anchor_last_dimension(&plan);
+                    // the tool goes on with its next clicks as more references of this dimension
+                    if self.dimension_tool && self.shown_view() == Some(&*plan) {
+                        let last = self.document.view_marks(&plan).map_or(0, |(d, _)| d.len()).saturating_sub(1);
+                        self.modeller.dimension_chain = Some((plan.clone(), last));
+                    }
                 }
             }
+            Message::DimensionReference(choice) => self.modeller.dimension_reference = choice,
+            Message::EndDimensionChain => self.modeller.dimension_chain = None,
             Message::DimensionValue(text) => self.modeller.dimension_value = Some(text),
             Message::DimensionValueApply => self.apply_dimension_value(),
             Message::SelectTab(i) => return self.select_tab(i),

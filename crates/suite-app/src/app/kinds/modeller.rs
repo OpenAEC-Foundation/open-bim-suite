@@ -10,6 +10,20 @@ use openaec_ui::Language;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// What an end of a dimension holds on to where it is clicked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DimensionReference {
+    /// The element it lies on, where it was clicked.
+    #[default]
+    AsClicked,
+    /// The centre line of a wall (or of a beam or a system).
+    Centre,
+    /// The nearer face of a wall: it follows the wall's thickness.
+    Faces,
+    /// The nearest grid line: the end goes on to it, and follows it.
+    Grids,
+}
+
 /// The modeller's state.
 #[derive(Debug, Clone, Default)]
 pub struct Modeller {
@@ -113,6 +127,11 @@ pub struct Modeller {
     pub grab: Option<crate::app::kinds::modeller::grab::ObjectGrab>,
     /// The length being typed for the picked dimension (see `dim_refs`).
     pub dimension_value: Option<String>,
+    /// What a click of the dimension tool on a wall or a grid line holds on to (see `dim_refs`).
+    pub dimension_reference: DimensionReference,
+    /// The dimension the tool is adding points to: its view and place. Every click while it is
+    /// open is one more reference of that dimension, a chain, until Enter, Esc or the right button.
+    pub dimension_chain: Option<(Arc<str>, usize)>,
     /// The 3D cursor (see `cursor3d`).
     pub cursor3d: crate::app::kinds::modeller::cursor3d::Cursor3d,
     /// The file the modelled project was opened from, when that file holds the project and

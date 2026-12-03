@@ -175,7 +175,7 @@ pub fn adopt_registered_symbols(
             let mut matching = heads.iter().filter(|(head, _, _)| head.distance(DVec2::from(*at)) < 1e-8);
             if let Some(&(_, element, point)) = matching.next() {
                 if matching.next().is_none() {
-                    *anchor = Some(crate::document::Anchor { element, point, offset: [0.0; 2], lost: false });
+                    *anchor = Some(crate::document::Anchor { element, point, offset: [0.0; 2], lost: false, side: 0, grid: false });
                 }
             }
         }

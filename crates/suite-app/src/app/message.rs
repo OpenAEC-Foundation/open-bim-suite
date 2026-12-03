@@ -438,6 +438,10 @@ pub enum Message {
     /// on to moves (see `modeller::dim_refs`).
     DimensionValue(String),
     DimensionValueApply,
+    /// What the dimension tool's clicks hold on to: the centre of a wall, its faces, a grid line.
+    DimensionReference(crate::app::kinds::modeller::base::DimensionReference),
+    /// Enter or the right button: the chain being made is done.
+    EndDimensionChain,
     /// A field of a temporary dimension in the Modeller.
     TempDim(crate::app::kinds::modeller::temp_dims::TempDimMessage),
     /// Cancel in a floor's sketch: it leaves with the floor unchanged.

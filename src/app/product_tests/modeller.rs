@@ -401,6 +401,214 @@ pub mod dim_refs {
         assert!(!app.set_dimension_length(&plan, 1, 5.0));
     }
 
+    /// The two walls with their floor plan open in its tab (no dimension yet): the plan's name.
+    fn plan_open() -> (App, Arc<str>) {
+        let (mut app, _) = dimensioned();
+        let level = app.document.levels()[0].path.clone();
+        let _ = app.update(Message::NewPlan(Arc::from(level.as_str())));
+        if let Some((_, to, _)) = app.anim.take() {
+            app.camera = to;
+        }
+        for plan in app.document.plans().iter().map(|p| p.path.clone()).collect::<Vec<_>>() {
+            while app.document.remove_dimension(&plan, 0) {}
+        }
+        let plan: Arc<str> = Arc::from(app.shown_view().expect("the plan shows"));
+        (app, plan)
+    }
+
+    /// Where drawing point `q` of the plan shown is on screen.
+    fn at_px(app: &App, q: [f64; 2]) -> (f32, f32) {
+        let marks = app.marks_layer(app.theme.palette(), openaec_ui::Language::English).expect("the tab shows");
+        let bounds = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(app.viewport_size.0, app.viewport_size.1));
+        let p = marks.px(&marks.screen(bounds), q).expect("in front of the camera");
+        (p.x, p.y)
+    }
+
+    fn thickness_of(app: &App, id: u64) -> f64 {
+        match app.modeller.model.get(ElementId(id)).unwrap().shape_in_project(&app.modeller.model.grid) {
+            Shape::Planar(p) => p.total_thickness(),
+            _ => panic!("no wall"),
+        }
+    }
+
+    #[test]
+    fn a_dimension_to_wall_faces_holds_on_to_the_faces_and_follows_the_thickness() {
+        let (mut app, plan) = plan_open();
+        let t = thickness_of(&app, 1);
+        app.modeller.dimension_reference = suite_modeller::DimensionReference::Faces;
+        // clicked 30 mm off each wall's axis, facing each other: the ends go on to the faces
+        let _ = app.update(Message::AddDimension(plan.clone(), [2.0, 0.03], [2.0, 2.97]));
+        let d = dimension(&app, &plan);
+        assert_eq!(d.anchors.map(|a| a.map(|a| a.side)), [Some(1), Some(-1)]);
+        assert!((d.from[1] - t / 2.0).abs() < 1e-9 && (d.to[1] - (3.0 - t / 2.0)).abs() < 1e-9, "{d:?}");
+        assert!((d.length() - (3.0 - t)).abs() < 1e-9);
+        // both walls 0.4 thick: the faces move with them
+        for id in [1, 2] {
+            let e = app.modeller.model.get(ElementId(id)).unwrap().clone();
+            let grid = app.modeller.model.grid;
+            let mut shape = e.shape_in_project(&grid);
+            if let Shape::Planar(p) = &mut shape {
+                p.build_up = None;
+                p.thickness = 0.4;
+            }
+            app.modeller.model.replace(e.reshaped(&grid, shape)).unwrap();
+        }
+        app.show_modelled();
+        let d = dimension(&app, &plan);
+        assert!((d.length() - 2.6).abs() < 1e-9, "3 m between the axes, 0.4 thick: 2.6 between the faces, {d:?}");
+    }
+
+    #[test]
+    fn a_dimension_to_the_centre_line_of_a_wall_goes_on_to_the_axis() {
+        let (mut app, plan) = plan_open();
+        app.modeller.dimension_reference = suite_modeller::DimensionReference::Centre;
+        let _ = app.update(Message::AddDimension(plan.clone(), [2.0, 0.04], [2.0, 2.96]));
+        let d = dimension(&app, &plan);
+        assert_eq!((d.from, d.to), ([2.0, 0.0], [2.0, 3.0]));
+        assert_eq!(d.anchors.map(|a| a.map(|a| a.side)), [Some(0), Some(0)]);
+        // clicked as it is: where it was clicked
+        app.modeller.dimension_reference = suite_modeller::DimensionReference::AsClicked;
+        let _ = app.update(Message::AddDimension(plan.clone(), [3.0, 0.04], [3.0, 2.96]));
+        assert_eq!(app.document.plan(&plan).unwrap().dimensions[1].from, [3.0, 0.04]);
+    }
+
+    #[test]
+    fn a_dimension_to_grid_lines_lies_on_them_and_follows_them() {
+        let (mut app, plan) = plan_open();
+        app.modeller.model.add_grid(DVec2::new(1.0, -1.0), DVec2::new(1.0, 4.0)).unwrap();
+        app.modeller.model.add_grid(DVec2::new(5.0, -1.0), DVec2::new(5.0, 4.0)).unwrap();
+        app.modeller.dimension_reference = suite_modeller::DimensionReference::Grids;
+        // clicked a little beside each line: the ends are on them
+        let _ = app.update(Message::AddDimension(plan.clone(), [1.1, 1.5], [4.9, 1.5]));
+        let d = dimension(&app, &plan);
+        assert_eq!((d.from, d.to), ([1.0, 1.5], [5.0, 1.5]));
+        assert_eq!(d.anchors.map(|a| a.map(|a| a.grid)), [Some(true), Some(true)]);
+        assert!((d.length() - 4.0).abs() < 1e-9);
+        // the second line moved a metre east: the dimension is a metre longer
+        let mut moved = app.modeller.model.grids()[1].clone();
+        moved.start.x = 6.0;
+        moved.end.x = 6.0;
+        app.modeller.model.set_grid(1, moved).unwrap();
+        app.show_modelled();
+        let d = dimension(&app, &plan);
+        assert_eq!((d.from, d.to), ([1.0, 1.5], [6.0, 1.5]));
+        // a line is no element: a length typed moves nothing
+        assert!(!app.set_dimension_length(&plan, 0, 7.0));
+    }
+
+    #[test]
+    fn the_dimension_tool_goes_on_with_a_chain_until_it_is_ended() {
+        let (mut app, plan) = plan_open();
+        let _ = app.update(Message::DimensionTool(true));
+        let points: Vec<(f32, f32)> = [[0.0, 1.0], [2.0, 1.0], [5.0, 1.0], [6.0, 1.0]].into_iter().map(|q| at_px(&app, q)).collect();
+        // two clicks make the dimension; each click after them adds a reference to it
+        app.click_marks(&points[..2]).expect("a drawing shows");
+        assert_eq!(app.document.plan(&plan).unwrap().dimensions.len(), 1);
+        assert_eq!(app.modeller.dimension_chain.as_ref().map(|(p, i)| (p.clone(), *i)), Some((plan.clone(), 0)));
+        app.click_marks(&points[2..]).expect("a drawing shows");
+        let made = app.document.plan(&plan).unwrap();
+        assert_eq!(made.dimensions.len(), 1, "one dimension line, not a new dimension");
+        let lengths: Vec<f64> = made.dimensions[0].intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round()).collect();
+        assert_eq!(lengths, [2000.0, 3000.0, 1000.0]);
+        // Enter ends the chain: the next two clicks make a dimension of their own
+        let _ = app.update(Message::EndDimensionChain);
+        assert!(app.modeller.dimension_chain.is_none());
+        let two = [at_px(&app, [0.0, 2.0]), at_px(&app, [3.0, 2.0])];
+        app.click_marks(&two).expect("a drawing shows");
+        assert_eq!(app.document.plan(&plan).unwrap().dimensions.len(), 2);
+        // a reference of the chain taken away, the others stay
+        assert!(app.document.remove_dimension_reference(&plan, 0, 1));
+        let lengths: Vec<f64> = app.document.plan(&plan).unwrap().dimensions[0].intervals().map(|(_, [a, b])| ((b[0] - a[0]).hypot(b[1] - a[1]) * 1000.0).round()).collect();
+        assert_eq!(lengths, [5000.0, 1000.0]);
+    }
+
+    #[test]
+    fn a_point_added_to_a_chain_holds_on_to_the_wall_it_is_on() {
+        let (mut app, plan) = plan_open();
+        let _ = app.update(Message::AddDimension(plan.clone(), [0.0, -1.0], [2.0, -1.0]));
+        let _ = app.update(Message::InsertDimensionReference(plan.clone(), 0, [3.0, 3.0]));
+        let d = dimension(&app, &plan);
+        let held: Vec<Option<u64>> = d.references().map(|(_, a)| a.map(|a| a.element)).collect();
+        assert_eq!(held, [None, None, Some(2)]);
+    }
+
+    /// A section along x = 2 from y = -1 to y = 5 (u = y + 1, v = up), with these dimensions.
+    fn sectioned(dimensions: &[([f64; 2], [f64; 2])]) -> (App, Arc<str>) {
+        let (mut app, _) = dimensioned();
+        let section: Arc<str> = Arc::from(app.document.add_section("Section A", [2.0, -1.0], [2.0, 5.0], 20.0).expect("a section").as_str());
+        for (from, to) in dimensions {
+            let _ = app.update(Message::AddDimension(section.clone(), *from, *to));
+        }
+        (app, section)
+    }
+
+    fn section_dimension(app: &App, section: &str, index: usize) -> crate::document::Dimension {
+        app.document.section(section).unwrap().dimensions[index].clone()
+    }
+
+    fn wall_height(app: &App, id: u64) -> f64 {
+        match app.modeller.model.get(ElementId(id)).unwrap().shape_in_project(&app.modeller.model.grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }) => height,
+            _ => panic!("no wall"),
+        }
+    }
+
+    #[test]
+    fn a_dimension_in_a_section_holds_on_to_the_walls_there_and_follows_them() {
+        // from the axis of the wall at y = 0 (u = 1) to that of the wall at y = 3 (u = 4), 1 m up
+        let (mut app, section) = sectioned(&[([1.0, 1.0], [4.0, 1.0])]);
+        let d = section_dimension(&app, &section, 0);
+        assert_eq!(d.anchors.map(|a| a.map(|a| a.element)), [Some(1), Some(2)]);
+        assert_eq!((d.from, d.to), ([1.0, 1.0], [4.0, 1.0]), "an end stays where it was clicked");
+        assert!((d.length() - 3.0).abs() < 1e-9);
+        // the second wall moved a metre north: the dimension is a metre longer
+        app.transform_elements(&[ElementId(2)], &Map::Shift(DVec3::new(0.0, 1.0, 0.0)), false);
+        let d = section_dimension(&app, &section, 0);
+        assert_eq!((d.from, d.to), ([1.0, 1.0], [5.0, 1.0]));
+        // the same wall moved a metre up: its end follows up
+        app.transform_elements(&[ElementId(2)], &Map::Shift(DVec3::new(0.0, 0.0, 1.0)), false);
+        let d = section_dimension(&app, &section, 0);
+        assert_eq!(d.to, [5.0, 2.0]);
+        // its wall gone: the end stays and is marked
+        app.select_modelled(ElementId(2));
+        let _ = app.update(Message::DeletePicked);
+        let d = section_dimension(&app, &section, 0);
+        assert_eq!(d.anchors.map(|a| a.map(|a| a.lost)), [Some(false), Some(true)]);
+        assert_eq!(d.to, [5.0, 2.0]);
+    }
+
+    #[test]
+    fn a_dimension_in_a_section_follows_a_walls_height() {
+        let h = {
+            let (app, _) = sectioned(&[]);
+            wall_height(&app, 1)
+        };
+        // from the foot of the wall at y = 0 to its head
+        let (mut app, section) = sectioned(&[([1.0, 0.0], [1.0, h])]);
+        let d = section_dimension(&app, &section, 0);
+        assert_eq!(d.anchors.map(|a| a.map(|a| a.element)), [Some(1), Some(1)]);
+        assert_ne!(d.anchors[0].unwrap().point, d.anchors[1].unwrap().point, "the head is a point of its own");
+        let e = app.modeller.model.get(ElementId(1)).unwrap().clone();
+        let grid = app.modeller.model.grid;
+        let mut shape = e.shape_in_project(&grid);
+        if let Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }) = &mut shape {
+            *height += 0.5;
+        }
+        app.modeller.model.replace(e.reshaped(&grid, shape)).unwrap();
+        app.show_modelled();
+        let d = section_dimension(&app, &section, 0);
+        assert!((d.length() - (h + 0.5)).abs() < 1e-9, "half a metre higher, {d:?}");
+    }
+
+    #[test]
+    fn a_length_typed_for_a_dimension_in_a_section_moves_the_wall_along_it() {
+        let (mut app, section) = sectioned(&[([1.0, 1.0], [4.0, 1.0])]);
+        assert!(app.set_dimension_length(&section, 0, 3.6));
+        let (p, _) = edit_points(&app.modeller.model.get(ElementId(2)).unwrap().shape_in_project(&app.modeller.model.grid));
+        assert!((p[0].y - 3.6).abs() < 1e-9 && (p[1].y - 3.6).abs() < 1e-9 && p[0].z.abs() < 1e-9, "{p:?}");
+        assert!((section_dimension(&app, &section, 0).length() - 3.6).abs() < 1e-9);
+    }
+
     #[test]
     fn a_dimension_keeps_what_it_holds_on_to_in_the_file() {
         let (app, plan) = dimensioned();

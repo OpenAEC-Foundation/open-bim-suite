@@ -446,7 +446,7 @@ fn dimension_chain_edits_keep_order_anchors_and_independent_totals_on_reopen() {
     let mut doc = Document::from_model(&model);
     let plan = doc.add_plan(&doc.levels()[0].path.clone()).unwrap();
     assert!(doc.add_dimension_chain(&plan, &[[0.,0.], [2.,0.], [6.,0.]]));
-    let anchor = Some(Anchor { element: 15, point: 0, offset: [0.,0.], lost: false });
+    let anchor = Some(Anchor { element: 15, point: 0, offset: [0.,0.], lost: false, side: 0, grid: false });
     assert!(doc.insert_dimension_reference(&plan, 0, [3.,1.], anchor));
     assert!(!doc.insert_dimension_reference(&plan, 0, [3.,2.], None));
     assert!(doc.remove_dimension_reference(&plan, 0, 1));
@@ -661,4 +661,17 @@ fn levels_are_ifcx_storey_nodes() {
     assert_eq!(attributes["bsi::ifc::prop::Name"], "01");
     assert_eq!(attributes["bsi::ifc::prop::Elevation"], 3.25);
     assert_eq!(attributes["usd::xformop"]["transform"][3], json!([0.0, 0.0, 3.25, 1.0]));
+}
+
+#[test]
+fn an_anchor_to_a_wall_face_or_a_grid_line_keeps_its_kind_in_the_file() {
+    let face = Anchor { element: 15, point: 1, offset: [0.5, 0.1], lost: false, side: -1, grid: false };
+    let grid = Anchor { element: 2, point: 0, offset: [1.0, 0.0], lost: false, side: 0, grid: true };
+    let plain = Anchor { element: 15, point: 0, offset: [0.0, 0.0], lost: false, side: 0, grid: false };
+    for anchor in [face, grid, plain] {
+        assert_eq!(Anchor::from_ifcx(&anchor.to_ifcx()), Some(anchor));
+    }
+    // an anchor of an older file has four numbers: neither a face nor a grid line
+    assert_eq!(Anchor::from_ifcx(&plain.to_ifcx()).map(|a| (a.side, a.grid)), Some((0, false)));
+    assert_eq!(plain.to_ifcx().as_array().map(Vec::len), Some(4));
 }

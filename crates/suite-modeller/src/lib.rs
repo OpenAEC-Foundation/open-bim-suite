@@ -106,7 +106,7 @@ pub use typed_length::TypedLengthExt;
 pub mod typed_move;
 pub use typed_move::TypedMoveExt;
 
-pub use crate::app::kinds::modeller::base::ModelTool;
+pub use crate::app::kinds::modeller::base::{DimensionReference, ModelTool};
 
 pub use crate::app::kinds::modeller::base::WALL_THICKNESS;
 pub use crate::app::kinds::modeller::base::SLAB_THICKNESS;

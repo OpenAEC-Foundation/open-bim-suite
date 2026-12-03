@@ -252,15 +252,28 @@ pub struct Anchor {
     pub offset: [f64; 2],
     /// The element is gone: the end stays where it was, and the dimension is marked.
     pub lost: bool,
+    /// Which face of a wall the end lies on: 1 its left one, -1 its right one (from its start to
+    /// its end), 0 where it was clicked. A face follows the wall's thickness.
+    pub side: i8,
+    /// `element` is the place of a grid line in the project's list, not an element: the end lies
+    /// on that line, `offset[0]` along it from its start and `offset[1]` square to it.
+    pub grid: bool,
 }
 
 impl Anchor {
     pub(super) fn to_ifcx(self) -> Value {
-        json!([self.element, self.point, self.offset[0], self.offset[1]])
+        let mut v = json!([self.element, self.point, self.offset[0], self.offset[1]]);
+        if self.side != 0 || self.grid {
+            let list = v.as_array_mut().expect("an array");
+            list.push(self.side.into());
+            list.push(u8::from(self.grid).into());
+        }
+        v
     }
 
     pub(super) fn from_ifcx(v: &Value) -> Option<Self> {
-        Some(Self { element: v.get(0)?.as_u64()?, point: v.get(1)?.as_u64()? as usize, offset: [v.get(2)?.as_f64()?, v.get(3)?.as_f64()?], lost: false })
+        Some(Self { element: v.get(0)?.as_u64()?, point: v.get(1)?.as_u64()? as usize, offset: [v.get(2)?.as_f64()?, v.get(3)?.as_f64()?], lost: false,
+            side: v.get(4).and_then(Value::as_i64).map_or(0, |s| s.signum() as i8), grid: v.get(5).and_then(Value::as_u64) == Some(1) })
     }
 }
 

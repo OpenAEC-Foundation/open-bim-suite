@@ -1,21 +1,29 @@
-//! Dimensions that hold on to elements: a dimension placed in a floor plan of the Modeller keeps,
-//! for each end, the element it was clicked on, so it follows that element and can move it.
+//! Dimensions that hold on to elements: a dimension placed in a view of the Modeller keeps, for
+//! each end, the element it was clicked on, so it follows that element and can move it.
 //!
 //! - **Holding on.** An end clicked on a modelled element (within 50 mm of a wall, a beam, a
-//!   slab's edge or an object) keeps that element, the nearest of its points (as edit mode has
-//!   them) and where the end lies from that point. An end clicked elsewhere holds on to nothing.
+//!   slab's edge or an object; in a section within 50 mm of what the element cuts or shows
+//!   there) keeps that element, the nearest of its points (as edit mode has them; in a section
+//!   also the top of a wall and the underside of a slab) and where the end lies from that point.
+//!   An end clicked elsewhere holds on to nothing.
+//! - **Which part.** What the tool's choice says (see [`DimensionReference`]): the end as
+//!   clicked, on the centre line of a wall (or of a beam), on the face of a wall nearer to the
+//!   click (it follows the wall's thickness), or on the nearest grid line (it follows the line).
 //! - **Following.** After every change of the model each such end is put where its element has
 //!   it now. An end whose element is gone stays where it was and the dimension shows red; when
 //!   the element comes back (undo), it holds on again.
 //! - **Driving.** A length typed for the picked dimension moves the element its last end holds
 //!   on to (the one picked last), along the dimension, until the dimension has that length; when
 //!   only its first end holds on to an element, that one moves. The other end stays.
-//! - Only floor plans: their dimensions are in the model's x and y. A section's are not followed.
+//! - **Plans and sections.** A floor plan's dimensions are in the model's x and y. A section's or
+//!   an elevation's are in its u (along its line from its start) and v (up): an end holds on to
+//!   an element by its place there, and a length typed moves the element along u or up.
 
 use crate::ext::modeller::*;
 use crate::edit::edit_points;
 use crate::transform::Map;
 use crate::app::{App, Message};
+use crate::app::kinds::modeller::base::DimensionReference;
 use crate::document::Anchor;
 use bim_core::element::PlanarForm;
 use bim_core::{ElementId, PlanarDef, Shape};
@@ -25,14 +33,56 @@ use iced::Element;
 
 /// An end holds on to an element within this of it (metres).
 const HOLD: f64 = 0.05;
+/// In the Grids choice, an end holds on to a grid line within this of it (metres).
+const GRID_REACH: f64 = 0.25;
 
-/// The points of a shape in plan, and the direction it runs in when it has one (a wall, a beam, a
-/// system: from its first point to its second).
-fn frame(shape: &Shape) -> (Vec<DVec2>, Option<DVec2>) {
-    let (points, closed) = edit_points(shape);
-    let plan: Vec<DVec2> = points.iter().map(|p| p.truncate()).collect();
-    let along = match (&plan[..], closed) {
-        ([a, b], false) => (*b - *a).try_normalize(),
+/// The drawing a dimension is in, as far as it matters here: how a model point lies in it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Plane {
+    /// A floor plan: x and y.
+    Plan,
+    /// A section or an elevation: u along its line from its start, v up.
+    Section { from: DVec2, along: DVec2 },
+}
+
+impl Plane {
+    /// Where model point `p` lies in the drawing.
+    fn project(self, p: DVec3) -> DVec2 {
+        match self {
+            Plane::Plan => p.truncate(),
+            Plane::Section { from, along } => DVec2::new((p.truncate() - from).dot(along), p.z),
+        }
+    }
+
+    /// The model step that is `step` in the drawing.
+    fn lift(self, step: DVec2) -> DVec3 {
+        match self {
+            Plane::Plan => step.extend(0.0),
+            Plane::Section { along, .. } => (along * step.x).extend(step.y),
+        }
+    }
+}
+
+/// The points an end can hold on to besides the edit points, in a section: the top of a wall
+/// (so a wall's height is followed), and the underside of a slab's first corner.
+fn section_extras(shape: &Shape) -> Vec<DVec3> {
+    match shape {
+        Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) => vec![start.extend(base + height), end.extend(base + height)],
+        Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { outline, top, .. }, .. }) => outline.first().map(|c| c.extend(top - p.total_thickness())).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The points of a shape in the drawing, and the direction it runs in when it has one (a wall, a
+/// beam, a system: from its first point to its second; in a floor plan only).
+fn frame(shape: &Shape, plane: Plane) -> (Vec<DVec2>, Option<DVec2>) {
+    let (mut points, closed) = edit_points(shape);
+    if matches!(plane, Plane::Section { .. }) {
+        points.extend(section_extras(shape));
+    }
+    let plan: Vec<DVec2> = points.iter().map(|p| plane.project(*p)).collect();
+    let along = match (&plan[..], closed, plane) {
+        ([a, b], false, Plane::Plan) => (*b - *a).try_normalize(),
         _ => None,
     };
     (plan, along)
@@ -48,7 +98,7 @@ fn off_segment(q: DVec2, a: DVec2, b: DVec2) -> f64 {
 /// How far `q` lies outside the plan of `shape` (0 inside its width); `None` for a shape a
 /// dimension cannot hold on to.
 fn off_shape(shape: &Shape, q: DVec2) -> Option<f64> {
-    let (points, _) = frame(shape);
+    let (points, _) = frame(shape, Plane::Plan);
     match shape {
         Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) => Some((off_segment(q, points[0], points[1]) - p.total_thickness() / 2.0).max(0.0)),
         Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => {
@@ -67,39 +117,163 @@ fn off_shape(shape: &Shape, q: DVec2) -> Option<f64> {
     }
 }
 
+/// The box a shape fills in the model, as its smallest and largest corner; `None` for one a
+/// dimension in a section cannot hold on to.
+fn bounds3(shape: &Shape) -> Option<(DVec3, DVec3)> {
+    let spread = |points: &[DVec3], by: DVec3| {
+        let lo = points.iter().fold(DVec3::splat(f64::MAX), |m, p| m.min(*p));
+        let hi = points.iter().fold(DVec3::splat(f64::MIN), |m, p| m.max(*p));
+        Some((lo - by, hi + by))
+    };
+    match shape {
+        Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) => {
+            let half = p.total_thickness() / 2.0;
+            spread(&[start.extend(*base), end.extend(base + height)], DVec3::new(half, half, 0.0))
+        }
+        Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { outline, top, .. }, .. }) => {
+            let corners: Vec<DVec3> = outline.iter().flat_map(|c| [c.extend(*top), c.extend(top - p.total_thickness())]).collect();
+            spread(&corners, DVec3::ZERO)
+        }
+        Shape::Linear(l) => {
+            let half = l.profile.profile().map_or(0.1, |p| p.outer().iter().map(|c| c.x.abs().max(c.y.abs())).fold(0.0, f64::max));
+            spread(&[l.start, l.end], DVec3::splat(half))
+        }
+        Shape::Point(p) => spread(&[p.at], p.size.abs() / 2.0),
+        _ => None,
+    }
+}
+
+/// How far `q` lies from what `shape` fills of a section (0 inside it), and how large that is: the
+/// box of the shape seen along the section.
+fn off_section(shape: &Shape, plane: Plane, q: DVec2) -> Option<(f64, f64)> {
+    let (lo, hi) = bounds3(shape)?;
+    let corners = (0..8).map(|k| DVec3::new(if k & 1 == 0 { lo.x } else { hi.x }, if k & 2 == 0 { lo.y } else { hi.y }, if k & 4 == 0 { lo.z } else { hi.z }));
+    let seen: Vec<DVec2> = corners.map(|c| plane.project(c)).collect();
+    let min = seen.iter().fold(DVec2::splat(f64::MAX), |m, p| m.min(*p));
+    let max = seen.iter().fold(DVec2::splat(f64::MIN), |m, p| m.max(*p));
+    let off = DVec2::new((min.x - q.x).max(q.x - max.x).max(0.0), (min.y - q.y).max(q.y - max.y).max(0.0)).length();
+    Some((off, (max.x - min.x) * (max.y - min.y)))
+}
+
+/// The thickness of a wall's shape: what its faces stand apart; `None` for any other.
+fn wall_thickness(shape: &Shape) -> Option<f64> {
+    match shape {
+        Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. }) => Some(p.total_thickness()),
+        _ => None,
+    }
+}
+
 #[easy_ext::ext(DimRefsExt)]
 pub impl App {
-    /// What a dimension's end at `q` (the model's x and y) would hold on to: the modelled element
-    /// it lies on, the nearest of that element's points, and where it lies from that point.
+    /// The drawing of `view` as far as dimensions go; `None` for a view that is neither a floor
+    /// plan nor a section.
+    fn dimension_plane(&self, view: &str) -> Option<Plane> {
+        if self.document.plan(view).is_some() {
+            return Some(Plane::Plan);
+        }
+        let s = self.document.section(view)?;
+        let (along, _) = s.axes();
+        Some(Plane::Section { from: DVec2::from_array(s.from), along: DVec2::from_array(along) })
+    }
+
+    /// What a dimension's end at `q` (the drawing's coordinates) would hold on to in `view`:
+    /// where the end then lies (on the centre line, the face or the grid line the tool's choice
+    /// says), and the anchor. The element it lies on, the nearest of its points, and where it lies
+    /// from that point; or the nearest grid line, in the Grids choice.
+    fn hold_at(&self, view: &str, q: [f64; 2]) -> Option<([f64; 2], Anchor)> {
+        self.hold_in(self.dimension_plane(view)?, self.modeller.dimension_reference, q)
+    }
+
+    /// What an end at `q` of the model's x and y would hold on to in a floor plan, as clicked.
     fn anchor_at(&self, q: [f64; 2]) -> Option<Anchor> {
+        self.hold_in(Plane::Plan, DimensionReference::AsClicked, q).map(|(_, anchor)| anchor)
+    }
+
+    /// [`hold_at`](Self::hold_at) in `plane` with `choice`.
+    fn hold_in(&self, plane: Plane, choice: DimensionReference, q: [f64; 2]) -> Option<([f64; 2], Anchor)> {
         let q = DVec2::from_array(q);
-        let grid = self.modeller.model.grid;
-        let (id, shape, _) = self
+        if choice == DimensionReference::Grids && plane == Plane::Plan {
+            return self.hold_on_grid(q);
+        }
+        let project = self.modeller.model.grid;
+        let (id, shape) = self
             .modeller
             .model
             .iter()
             .filter_map(|e| {
-                let shape = e.shape_in_project(&grid);
-                let off = off_shape(&shape, q)?;
-                (off <= HOLD).then_some((e.id, shape, off))
+                let shape = e.shape_in_project(&project);
+                let (off, size) = match plane {
+                    Plane::Plan => (off_shape(&shape, q)?, 0.0),
+                    section => off_section(&shape, section, q)?,
+                };
+                (off <= HOLD).then_some((e.id, shape, (off, size)))
             })
-            .min_by(|a, b| a.2.total_cmp(&b.2))?;
-        let (points, along) = frame(&shape);
+            .min_by(|a, b| a.2.0.total_cmp(&b.2.0).then(a.2.1.total_cmp(&b.2.1)))
+            .map(|(id, shape, _)| (id, shape))?;
+        let (points, along) = frame(&shape, plane);
         let point = (0..points.len()).min_by(|a, b| points[*a].distance(q).total_cmp(&points[*b].distance(q)))?;
         let from = q - points[point];
-        let offset = match along {
-            Some(u) => [from.dot(u), from.dot(u.perp())],
-            None => from.to_array(),
+        let (mut offset, mut side, mut at) = match along {
+            Some(u) => ([from.dot(u), from.dot(u.perp())], 0_i8, q),
+            None => (from.to_array(), 0_i8, q),
         };
-        Some(Anchor { element: id.0, point, offset, lost: false })
+        if let Some(u) = along {
+            match (choice, wall_thickness(&shape)) {
+                (DimensionReference::Centre, _) => offset[1] = 0.0,
+                (DimensionReference::Faces, Some(t)) => {
+                    side = if offset[1] >= 0.0 { 1 } else { -1 };
+                    offset[1] = f64::from(side) * t / 2.0;
+                }
+                _ => {}
+            }
+            at = points[point] + u * offset[0] + u.perp() * offset[1];
+        }
+        Some((at.to_array(), Anchor { element: id.0, point, offset, lost: false, side, grid: false }))
     }
 
-    /// Where an anchor's end lies now; `None` when its element is gone.
-    fn anchored(&self, anchor: &Anchor) -> Option<[f64; 2]> {
-        let e = self.modeller.model.get(ElementId(anchor.element))?;
-        let (points, along) = frame(&e.shape_in_project(&self.modeller.model.grid));
-        let at = *points.get(anchor.point)?;
+    /// The end on the grid line nearest to `q` within [`GRID_REACH`]: its foot there.
+    fn hold_on_grid(&self, q: DVec2) -> Option<([f64; 2], Anchor)> {
+        let (index, g, _) = self
+            .modeller
+            .model
+            .grids()
+            .iter()
+            .enumerate()
+            .map(|(i, g)| (i, g, off_segment(q, g.start, g.end)))
+            .filter(|(_, _, off)| *off <= GRID_REACH)
+            .min_by(|a, b| a.2.total_cmp(&b.2))?;
+        let along = (g.end - g.start).try_normalize()?;
+        let t = (q - g.start).dot(along).clamp(0.0, (g.end - g.start).length());
+        let at = g.start + along * t;
+        Some((at.to_array(), Anchor { element: index as u64, point: 0, offset: [t, 0.0], lost: false, side: 0, grid: true }))
+    }
+
+    /// What a dimension's end at `q` holds on to in `view`, for a point that is added to it: where
+    /// it lies after all, and its anchor. Nothing outside the Modeller.
+    fn hold_reference(&self, view: &str, q: [f64; 2]) -> ([f64; 2], Option<Anchor>) {
+        if !self.modeller.in_modeller {
+            return (q, None);
+        }
+        self.hold_at(view, q).map_or((q, None), |(at, anchor)| (at, Some(anchor)))
+    }
+
+    /// Where an anchor's end lies now; `None` when its element (or grid line) is gone.
+    fn anchored(&self, plane: Plane, anchor: &Anchor) -> Option<[f64; 2]> {
         let [a, b] = anchor.offset;
+        if anchor.grid {
+            let g = self.modeller.model.grids().get(usize::try_from(anchor.element).ok()?)?;
+            let along = (g.end - g.start).try_normalize()?;
+            return Some((g.start + along * a + along.perp() * b).to_array());
+        }
+        let e = self.modeller.model.get(ElementId(anchor.element))?;
+        let shape = e.shape_in_project(&self.modeller.model.grid);
+        let (points, along) = frame(&shape, plane);
+        let at = *points.get(anchor.point)?;
+        // a face keeps to the wall's face when its thickness changes
+        let b = match (anchor.side, wall_thickness(&shape)) {
+            (0, _) | (_, None) => b,
+            (side, Some(t)) => f64::from(side.signum()) * t / 2.0,
+        };
         Some(match along {
             Some(u) => at + u * a + u.perp() * b,
             None => at + DVec2::new(a, b),
@@ -107,55 +281,68 @@ pub impl App {
         .to_array())
     }
 
-    /// The dimension added last to floor plan `view`: its ends hold on to the modelled elements
-    /// they lie on. Nothing outside the Modeller, or in a view that is no floor plan.
+    /// The dimension added last to view `view`: its ends hold on to the modelled elements they
+    /// lie on (and lie on the part of them that the tool's choice says). Nothing outside the
+    /// Modeller, or in a view that is neither a floor plan nor a section.
     fn anchor_last_dimension_impl(&mut self, view: &str) {
-        if !self.modeller.in_modeller || self.modeller.model.is_empty() || self.document.plan(view).is_none() {
+        if !self.modeller.in_modeller || self.modeller.model.is_empty() || self.dimension_plane(view).is_none() {
             return;
         }
-        let Some(plan) = self.document.plan(view) else { return };
-        let Some((index, d)) = plan.dimensions.iter().enumerate().next_back() else { return };
-        let anchors: Vec<_> = d.references().map(|(q,_)| self.anchor_at(q)).collect();
+        let Some((dimensions, _)) = self.document.view_marks(view) else { return };
+        let Some((index, d)) = dimensions.iter().enumerate().next_back() else { return };
+        let held: Vec<_> = d.references().map(|(q, _)| self.hold_at(view, q)).collect();
         if let Some(d) = self.document.dimension_mut(view, index) {
-            for (i,a) in anchors.into_iter().enumerate() {
-                if let Some((_, anchor)) = d.reference_mut(i) { *anchor = a; }
-            }
-        }
-    }
-
-    /// After a change of the model: every end of a floor plan's dimension that holds on to an
-    /// element goes where the element has it now; one whose element is gone is marked.
-    fn follow_dimensions(&mut self) {
-        let mut moves = Vec::new();
-        for (k, d) in self.document.plans().iter().flat_map(|p| &p.dimensions).enumerate() {
-            for (i, (_,anchor)) in d.references().enumerate() {
-                if let Some(anchor) = anchor {
-                    moves.push((k, i, self.anchored(&anchor)));
+            for (i, held) in held.into_iter().enumerate() {
+                if let (Some((at, anchor)), Some((end, slot))) = (held, d.reference_mut(i)) {
+                    *end = at;
+                    *slot = Some(anchor);
                 }
             }
         }
-        if moves.is_empty() { return; }
-        let mut all: Vec<_> = self.document.plan_dimensions_mut().collect();
-        for (k, i, resolved) in moves {
-            let Some((at, Some(anchor))) = all[k].reference_mut(i) else { continue };
-            anchor.lost = resolved.is_none();
-            if let Some(q) = resolved { *at = q; }
-        }
-        for d in all { d.order_references(); }
     }
 
-    /// Gives dimension `index` of floor plan `view` the length `length` (metres): the element its
-    /// last end holds on to moves along the dimension (else the one its first end holds on to).
-    /// False when it holds on to nothing that is, or the length is not above zero.
+    /// After a change of the model: every end of a dimension, in a floor plan or a section, that
+    /// holds on to an element goes where the element has it now; one whose element is gone is
+    /// marked.
+    fn follow_dimensions(&mut self) {
+        let views: Vec<String> = self.document.plans().iter().map(|p| p.path.clone()).chain(self.document.sections().iter().map(|s| s.path.clone())).collect();
+        for view in views {
+            let Some(plane) = self.dimension_plane(&view) else { continue };
+            let Some((dimensions, _)) = self.document.view_marks(&view) else { continue };
+            let mut moves = Vec::new();
+            for (k, d) in dimensions.iter().enumerate() {
+                for (i, (_, anchor)) in d.references().enumerate() {
+                    if let Some(anchor) = anchor {
+                        moves.push((k, i, self.anchored(plane, &anchor)));
+                    }
+                }
+            }
+            let touched: std::collections::BTreeSet<usize> = moves.iter().map(|m| m.0).collect();
+            for (k, i, resolved) in moves {
+                let Some(d) = self.document.dimension_mut(&view, k) else { continue };
+                let Some((at, Some(anchor))) = d.reference_mut(i) else { continue };
+                anchor.lost = resolved.is_none();
+                if let Some(q) = resolved { *at = q; }
+            }
+            for k in touched {
+                if let Some(d) = self.document.dimension_mut(&view, k) { d.order_references(); }
+            }
+        }
+    }
+
+    /// Gives dimension `index` of view `view` the length `length` (metres): the element its last
+    /// end holds on to moves along the dimension (else the one its first end holds on to). False
+    /// when it holds on to nothing that is, or the length is not above zero.
     fn set_dimension_length(&mut self, view: &str, index: usize, length: f64) -> bool {
-        let Some(d) = self.document.plan(view).and_then(|p| p.dimensions.get(index)) else { return false };
+        let Some(plane) = self.dimension_plane(view) else { return false };
+        let Some(d) = self.document.view_marks(view).and_then(|(d, _)| d.get(index)) else { return false };
         if d.chain.is_some() || !(length.is_finite() && length > 0.0) {
             return false;
         }
         let (from, to) = (DVec2::from_array(d.from), DVec2::from_array(d.to));
         let Some(along) = (to - from).try_normalize() else { return false };
         let grow = length - d.length();
-        let held = |end: usize| d.anchors[end].filter(|a| !a.lost).map(|a| ElementId(a.element));
+        let held = |end: usize| d.anchors[end].filter(|a| !a.lost && !a.grid).map(|a| ElementId(a.element));
         // the last end moves away from the first; the first away from the last
         let (element, step) = match (held(1), held(0)) {
             (Some(e), other) if other != Some(e) => (e, along * grow),
@@ -163,7 +350,7 @@ pub impl App {
             _ => return false,
         };
         self.modeller.refusal = None;
-        self.transform_elements(&[element], &Map::Shift(DVec3::new(step.x, step.y, 0.0)), false);
+        self.transform_elements(&[element], &Map::Shift(plane.lift(step)), false);
         self.modeller.refusal.is_none()
     }
 
@@ -179,9 +366,9 @@ pub impl App {
     /// The field of the picked dimension in the view's bar: its length, to type another over.
     /// `None` when it holds on to no element, so no length can move anything.
     fn dimension_value_field_impl(&self, view: &str, index: usize) -> Option<Element<'_, Message>> {
-        let d = self.document.plan(view)?.dimensions.get(index)?;
+        let d = self.document.view_marks(view)?.0.get(index)?;
         if d.chain.is_some() { return None; }
-        d.anchors.iter().flatten().find(|a| !a.lost)?;
+        d.anchors.iter().flatten().find(|a| !a.lost && !a.grid)?;
         let value = self.modeller.dimension_value.clone().unwrap_or_else(|| format!("{:.3}", d.length()));
         Some(text_input("", &value).on_input(Message::DimensionValue).on_submit(Message::DimensionValueApply).size(12).padding([3, 6]).width(72).into())
     }

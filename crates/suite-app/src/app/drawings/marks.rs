@@ -336,6 +336,7 @@ impl App {
             cut: self.cuts.get(view).cloned(),
             crop,
             measuring: self.dimension_tool,
+            chain: self.modeller.dimension_chain.as_ref().filter(|(path, i)| path.as_ref() == view && self.dimension_tool && *i < dimensions.len()).map(|(_, i)| *i),
             reference_index: self.reference_target.as_ref().and_then(|(path, i)|
                 (path.as_ref() == view && self.mark_pick == Some(MarkPick::Dimension(*i))).then_some(*i)),
             noting: self.note_tool.then(|| self.note_to_place(l)),
@@ -378,7 +379,23 @@ impl App {
         let mut rows = iced::widget::Column::new().spacing(6);
         // a tool on: what it waits for, and the wording of a text to place
         if self.annotates && self.dimension_tool {
-            rows = rows.push(hint(l.text("Klik twee punten; ze springen naar de uiteinden van de lijnen. Esc breekt af.", "Click two points; they snap to the ends of the lines. Esc cancels.")));
+            let chaining = self.modeller.dimension_chain.as_ref().is_some_and(|(path, _)| path.as_ref() == view);
+            rows = rows.push(hint(if chaining {
+                l.text("Klik het volgende punt voor de ketting; Enter, Esc of de rechter muisknop sluit hem af.", "Click the next point of the chain; Enter, Esc or the right button ends it.")
+            } else {
+                l.text("Klik twee punten; ze springen naar de uiteinden van de lijnen. Daarna maakt elke klik de maat een schakel langer in een ketting. Esc breekt af.", "Click two points; they snap to the ends of the lines. Every click after that makes the dimension one link longer, a chain. Esc cancels.")
+            }));
+            if self.modeller.in_modeller && is_plan {
+                use crate::app::kinds::modeller::base::DimensionReference as R;
+                let mine = self.modeller.dimension_reference;
+                rows = rows.push(hint(l.text("Meet naar", "Measure to")));
+                rows = rows.push(choices(vec![
+                    tool(l.text("Waar geklikt", "As clicked"), mine == R::AsClicked, Message::DimensionReference(R::AsClicked)),
+                    tool(l.text("Hartlijn muur", "Wall centre"), mine == R::Centre, Message::DimensionReference(R::Centre)),
+                    tool(l.text("Muurvlakken", "Wall faces"), mine == R::Faces, Message::DimensionReference(R::Faces)),
+                    tool(l.text("Stramienen", "Grid lines"), mine == R::Grids, Message::DimensionReference(R::Grids)),
+                ]));
+            }
         } else if self.annotates && self.section_tool && is_plan {
             rows = rows.push(hint(l.text(
                 "Klik het begin en eind van de doorsnede op een plattegrond; hij kijkt naar links.",
@@ -789,6 +806,9 @@ pub struct ViewMarks {
     pub crop: Option<([f64; 2], [f64; 2])>,
     /// The dimension tool is on.
     pub measuring: bool,
+    /// The dimension the tool is adding points to (its place in the view): a click is one more
+    /// reference of it, until Enter, Esc or the right button.
+    pub chain: Option<usize>,
     pub reference_index: Option<usize>,
     /// The text tool is on, with the text a click places.
     pub noting: Option<String>,
@@ -1403,6 +1423,9 @@ impl canvas::Program<Message> for ViewMarks {
                     }
                     return Some(canvas::Action::publish(Message::AddShape(self.view.clone(), kind, kind.shape_lines(&points))).and_capture());
                 }
+                if let (true, Some(i)) = (self.measuring, self.chain) {
+                    return Some(canvas::Action::publish(Message::InsertDimensionReference(self.view.clone(), i, self.snap(&screen, p)?)).and_capture());
+                }
                 if self.two_clicks() {
                     let q = self.snap(&screen, p)?;
                     return match state.first.take() {
@@ -1436,11 +1459,14 @@ impl canvas::Program<Message> for ViewMarks {
                 }
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => state.drag.take().map(|_| canvas::Action::request_redraw()),
-            // the right button and Enter end the polyline being drawn
+            // the right button and Enter end the chain being made, or the polyline being drawn
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.chain.is_some() && pointer.is_some() => Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()),
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.chain.is_some() => Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()),
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.drawing == Some(DrawKind::Polyline) && !state.points.is_empty() && pointer.is_some() => self.end_polyline(state, false),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.drawing == Some(DrawKind::Polyline) && !state.points.is_empty() => self.end_polyline(state, false),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => {
                 if self.reference_index.is_some() { return Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()); }
+                if self.chain.is_some() { return Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()); }
                 // Esc keeps the polyline drawn so far, and lets go of any other shape begun
                 if self.drawing == Some(DrawKind::Polyline) && state.points.len() >= 2 {
                     return self.end_polyline(state, false);
@@ -1605,7 +1631,15 @@ impl canvas::Program<Message> for ViewMarks {
                         draw_dimension_px(&mut frame, a, c, length, p.accent, self.look(&screen, from, 0));
                     }
                 }
-                (None, None) => {}
+                // the chain: from its last reference
+                (None, None) => {
+                    if let Some(from) = self.chain.and_then(|i| self.dimensions.get(i)).map(|d| d.to) {
+                        if let Some(a) = self.px(&screen, from) {
+                            let length = Dimension { from, to: aim, style: 0, anchors: [None, None], chain: None }.length();
+                            draw_dimension_px(&mut frame, a, c, length, p.accent, self.look(&screen, from, 0));
+                        }
+                    }
+                }
             }
             if self.two_clicks() {
                 frame.stroke(&Path::circle(c, 4.0), Stroke::default().with_color(p.accent).with_width(1.5));
