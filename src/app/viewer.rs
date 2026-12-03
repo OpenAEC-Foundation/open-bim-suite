@@ -42,7 +42,7 @@ pub impl Message {
             AnalysisScaleDone | ToggleGridHeadsHidden | ToggleGridDims | ToggleLevels3d | ToggleFrontCut | ExportMenu(_) | ExportDrawing(_) | SheetExport(_) | SheetsExported(_) |
             Exported(_) | SelectTab(_) | CloseTab(_) | OpenSheet(_) | OpenDraft(_) | PickDraft(_) | ShowSheet(_) | CloseSheet(_) |
             SheetView(_) | OpenSchedule(_) | ShowSchedule(_) | CloseSchedule(_) | ExportSchedules | ScheduleRow(..) |
-            ScheduleScroll(_) | Schedules(..) | Drawings(..) | CutAhead(..) | CutFaces(..) | OpenIfc | CloseIfc | IfcView(_) |
+            ScheduleScroll(_) | Schedules(..) | Drawings(..) | CutAhead(..) | CutFaces(..) | OpenIfc | CloseIfc | IfcView(_) | IfcCards(_) |
             IfcScroll(..) | IfcPick(_) | IfcToggle(_) | IfcRelation(_) | IfcQuery(_) | IfcNext(_) | ToggleSection | ResetSection |
             SectionToSelection | ToggleSectionFill | Section(_) | SectionSlider(..) | SectionTurn(_) | TogglePlane | FlipPlane |
             PlaneMove(_) | PlaneSlider(_) | ToggleExplode | ExplodeMode(_) | Explode(..) | ResetExplode | Measure(_) |

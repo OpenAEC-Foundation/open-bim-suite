@@ -19,6 +19,7 @@ pub mod project_file;
 pub mod schedules;
 pub mod ifc;
 pub(crate) mod ifc_graph;
+pub mod ifc_cards;
 pub mod structural;
 pub(crate) mod analysis_props;
 pub mod own_buildups;

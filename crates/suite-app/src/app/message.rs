@@ -360,6 +360,8 @@ pub enum Message {
     OpenIfc,
     CloseIfc,
     IfcView(IfcView),
+    /// A card of the IFC tab's Cards view moved, folded, pinned, closed, opened or picked.
+    IfcCards(ifc_cards::CardEvent),
     IfcScroll(IfcView, scrollable::Viewport),
     /// Pick a node of the IFC tab (its index): its elements are selected.
     IfcPick(u32),

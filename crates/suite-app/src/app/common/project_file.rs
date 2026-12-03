@@ -45,6 +45,9 @@ pub struct Project {
     /// The section plane: its normal and its place along it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plane: Option<([f32; 3], f32)>,
+    /// The cards of the IFC tab's Cards view and where they lie.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cards: Vec<crate::app::common::ifc_cards::Saved>,
 }
 
 /// What a project keeps of the rule set in use: the classifications of its elements and the
@@ -263,6 +266,7 @@ impl App {
             models,
             camera: Some(View { target: c.target.to_array(), distance: c.distance, yaw: c.yaw, pitch: c.pitch, fov_y: c.fov_y, ortho: c.ortho }),
             plane: self.plane.map(|p| (p.normal.to_array(), p.offset)),
+            cards: self.ifc.board.saved(),
         }
     }
 
@@ -430,6 +434,12 @@ impl App {
             self.restore_model_visibility();
         }
         self.picked_model = None;
+        if !project.cards.is_empty() {
+            self.ifc.board.adopt(&project.cards);
+            if let Some(s) = self.ifc.structure.clone() {
+                self.ifc.board.bind(&s);
+            }
+        }
         if let Some(v) = project.camera {
             self.camera.target = Vec3::from_array(v.target);
             self.camera.distance = v.distance;
@@ -498,6 +508,7 @@ mod tests {
             ],
             camera: Some(View { target: [1.0, 2.0, 3.0], distance: 40.0, yaw: 0.5, pitch: 0.3, fov_y: 0.8, ortho: true }),
             plane: Some(([0.0, 0.0, 1.0], 2.5)),
+            cards: vec![crate::app::common::ifc_cards::Saved { path: "#4".into(), at: [10.0, -20.5], folded: true, pinned: false }],
         }
     }
 
@@ -546,7 +557,7 @@ mod tests {
         assert_eq!(newest_match(&folder, "services*.ifc"), None);
         // the project names a revision that is gone: the newest that fits opens, a source without a pattern stays missing
         let named = |path: &str, pattern: &str| Source { path: path.into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: pattern.into(), base: String::new() };
-        let project = Project { version: 1, work_packages: Default::default(), fm: Default::default(), classes: Default::default(), models: vec![named("structure_rev0.ifc", "structure*.ifc"), named("architect_rev0.ifc", ""), named("structure_rev1.ifc", "")], camera: None, plane: None };
+        let project = Project { version: 1, work_packages: Default::default(), fm: Default::default(), classes: Default::default(), models: vec![named("structure_rev0.ifc", "structure*.ifc"), named("architect_rev0.ifc", ""), named("structure_rev1.ifc", "")], camera: None, plane: None, cards: Vec::new() };
         let (_, there, missing) = App::files(&folder.join("p.project.ifcx"), &project);
         assert_eq!(there, vec![folder.join("structure_rev3.ifc"), folder.join("structure_rev1.ifc")]);
         assert_eq!(missing, vec![folder.join("architect_rev0.ifc").to_string_lossy().into_owned()]);

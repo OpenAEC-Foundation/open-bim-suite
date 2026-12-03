@@ -19,6 +19,7 @@ pub mod tests {
             ],
             camera: Some(View { target: [1.0, 2.0, 3.0], distance: 40.0, yaw: 0.5, pitch: 0.3, fov_y: 0.8, ortho: true }),
             plane: Some(([0.0, 0.0, 1.0], 2.5)),
+            cards: Vec::new(),
         }
     }
 

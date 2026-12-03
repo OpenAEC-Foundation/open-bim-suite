@@ -47,10 +47,13 @@ pub enum IfcView {
     Relations,
     /// Every node as a dot, hung from the node that holds it (see `ifc_graph`).
     Graph,
+    /// The nodes as cards with their attributes, joined by wires named after the relation (see
+    /// `ifc_cards`).
+    Cards,
 }
 
 impl IfcView {
-    pub const ALL: [IfcView; 5] = [IfcView::Graph, IfcView::Nodes, IfcView::Table, IfcView::Relations, IfcView::Text];
+    pub const ALL: [IfcView; 6] = [IfcView::Cards, IfcView::Graph, IfcView::Nodes, IfcView::Table, IfcView::Relations, IfcView::Text];
 
     /// The id of the command that shows it.
     pub fn command(self) -> &'static str {
@@ -60,6 +63,7 @@ impl IfcView {
             IfcView::Table => "ifcx.table",
             IfcView::Relations => "ifcx.relations",
             IfcView::Graph => "ifcx.graph",
+            IfcView::Cards => "ifcx.cards",
         }
     }
 
@@ -70,6 +74,7 @@ impl IfcView {
             IfcView::Table => l.text("Tabel", "Table"),
             IfcView::Relations => l.text("Relaties", "Relations"),
             IfcView::Graph => l.text("Graaf", "Graph"),
+            IfcView::Cards => l.text("Kaarten", "Cards"),
         }
     }
 
@@ -81,6 +86,7 @@ impl IfcView {
             IfcView::Table => "ifc-table",
             IfcView::Relations => "ifc-relations",
             IfcView::Graph => "ifc-graph",
+            IfcView::Cards => "ifc-cards",
         }
     }
 }
@@ -99,7 +105,9 @@ pub struct IfcTab {
     pub structure: Option<Arc<Structure>>,
     pub view: IfcView,
     /// Per view: scrolled offset and height (logical pixels).
-    pub scroll: [(f32, f32); 5],
+    pub scroll: [(f32, f32); 6],
+    /// The cards of the Cards view, where they lie (kept with the project).
+    pub board: crate::app::ifc_cards::Board,
     /// The model's elements of the nodes, and the node of each element.
     pub elements: HashMap<u32, Pickable>,
     pub node_of: HashMap<u64, u32>,
@@ -142,7 +150,7 @@ impl App {
         };
         let (s, links) = s;
         let previous = std::mem::take(&mut self.ifc);
-        self.ifc = IfcTab { open: true, view: previous.view, relation: previous.relation, full: previous.full, ..IfcTab::default() };
+        self.ifc = IfcTab { open: true, view: previous.view, relation: previous.relation, full: previous.full, board: previous.board, ..IfcTab::default() };
         self.ifc.graph = Some(Arc::new(crate::app::ifc_graph::GraphLayout::of(&s)));
         // the model's elements by node: the file's own paths (`Id`), or those Save as gives them
         for (path, item) in links {
@@ -160,6 +168,15 @@ impl App {
                 self.ifc.opened.insert(format!("{root}{}{name}", crate::ifcx_structure::KEY_SEP));
             }
             self.ifc.opened.insert(root);
+        }
+        // the cards that were on the board (a project's) are read from the file again; a board
+        // without any opens at what is selected
+        self.ifc.board.bind(&s);
+        if !self.ifc.board.cards.iter().any(|c| c.card.is_some()) {
+            let at = self.selected.and_then(|(_, id)| id).and_then(|id| self.ifc.node_of.get(&id).copied()).or_else(|| s.roots.first().copied());
+            if let Some(node) = at {
+                self.ifc.board.show_around(&s, node);
+            }
         }
         self.ifc.structure = Some(Arc::new(s));
         self.ifc_filter();
@@ -180,8 +197,8 @@ impl App {
 
     /// Closes the IFC tab.
     pub fn close_ifc(&mut self) {
-        let view = self.ifc.view;
-        self.ifc = IfcTab { view, ..IfcTab::default() };
+        let (view, board) = (self.ifc.view, std::mem::take(&mut self.ifc.board));
+        self.ifc = IfcTab { view, board, ..IfcTab::default() };
     }
 
     /// The IFCX the tab shows: the file the model was opened from (desktop), else what Save as
@@ -317,7 +334,21 @@ impl App {
     /// Shows another view of the file, scrolled to the picked node.
     pub fn ifc_show_view(&mut self, view: IfcView) -> Task<Message> {
         self.ifc.view = view;
+        // the cards open at the picked node when the board does not hold it
+        if let (IfcView::Cards, Some(s), Some(node)) = (view, self.ifc.structure.clone(), self.ifc.pick) {
+            if !self.ifc.board.has(node) {
+                self.ifc.board.show_around(&s, node);
+            }
+        }
         self.ifc_scroll_to_pick(true)
+    }
+
+    /// A card of the Cards view moved, folded, pinned, closed, opened or picked.
+    pub fn ifc_cards_event(&mut self, event: crate::app::ifc_cards::CardEvent) {
+        let Some(s) = self.ifc.structure.clone() else { return };
+        if let Some(node) = self.ifc.board.apply(&s, &event) {
+            self.ifc_pick(node);
+        }
     }
 
     /// Opens or closes a row of the tree.
@@ -370,6 +401,9 @@ impl App {
             return Task::none();
         }
         self.ifc.pick = Some(node);
+        if self.ifc.view == IfcView::Cards {
+            self.ifc.board.show_around(&s, node);
+        }
         let above = s.keys_above(node);
         if above.iter().any(|k| !self.ifc.opened.contains(k)) {
             self.ifc.opened.extend(above);
@@ -392,7 +426,7 @@ impl App {
             IfcView::Table => self.ifc.table.iter().position(|e| n.entries.contains(e)),
             IfcView::Relations => self.ifc.links.iter().position(|&k| s.links[k as usize].from == node || s.links[k as usize].to == Some(node)),
             // the graph does not scroll: its picked node carries a ring and its name
-            IfcView::Graph => None,
+            IfcView::Graph | IfcView::Cards => None,
         };
         let Some(at) = at else { return Task::none() };
         let (offset, height) = self.ifc.scroll(view);
@@ -429,6 +463,7 @@ impl App {
                     .into(),
                 None => Space::new().into(),
             },
+            IfcView::Cards => iced::widget::canvas(crate::app::ifc_cards::IfcCards { board: &self.ifc.board, pick: self.ifc.pick, palette: p, language: l }).width(Fill).height(Fill).into(),
         }
     }
 
@@ -470,7 +505,7 @@ impl App {
             let found = match self.ifc.view {
                 IfcView::Text if self.ifc.hits.is_empty() => l.text("niets gevonden", "nothing found").to_string(),
                 IfcView::Text => format!("{} / {}", self.ifc.hit + 1, self.ifc.hits.len()),
-                IfcView::Nodes | IfcView::Graph => self.ifc.matches.len().to_string(),
+                IfcView::Nodes | IfcView::Graph | IfcView::Cards => self.ifc.matches.len().to_string(),
                 IfcView::Table => self.ifc.table.len().to_string(),
                 IfcView::Relations => self.ifc.links.len().to_string(),
             };

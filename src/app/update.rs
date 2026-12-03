@@ -1031,6 +1031,7 @@ pub impl App {
             Message::IfcView(view) => return self.ifc_show_view(view),
             Message::IfcScroll(view, v) => return self.ifc_scrolled(view, v),
             Message::IfcPick(node) => self.ifc_pick(node),
+            Message::IfcCards(event) => self.ifc_cards_event(event),
             Message::IfcToggle(key) => self.ifc_toggle(key),
             Message::IfcRelation(relation) => return self.ifc_relation(relation),
             Message::IfcQuery(query) => return self.ifc_query(query),

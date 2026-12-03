@@ -167,4 +167,77 @@ pub mod tests {
         let _ = app.update(Message::IfcRelation(Some(Relation::Contains)));
         assert_eq!(app.ifc.links.len(), 2);
     }
+
+    #[test]
+    fn the_cards_view_opens_at_what_is_selected_with_its_neighbours_and_a_card_picked_selects_its_elements() {
+        use suite_app::app::common::ifc_cards::CardEvent;
+        let mut app = app();
+        let _ = app.update(Message::OpenIfc);
+        let s = structure(&app);
+        let at = |name: &str| s.nodes.iter().position(|n| n.name.as_deref() == Some(name)).unwrap() as u32;
+        // the Cards view shows at the node selected in the model, with the storey that holds it
+        app.sel.clear();
+        app.sel.extend([Pickable::Element(10)]);
+        app.selection_changed();
+        let _ = app.update(Message::IfcView(IfcView::Cards));
+        let north = at("North wall");
+        assert!(app.ifc.board.has(north), "the selected wall is on the board");
+        assert!(app.ifc.board.cards.len() >= 2, "with its neighbours");
+        for wording in ["Cards", "Graph", "Relations"] {
+            assert!(shows(&app, wording), "{wording}");
+        }
+        // a card picked selects its elements in the model, as the other views do
+        app.sel.clear();
+        app.selection_changed();
+        let _ = app.update(Message::IfcCards(CardEvent::Pick(north)));
+        assert_eq!((app.ifc.pick, app.selected.map(|s| s.1)), (Some(north), Some(Some(10))));
+        // moved, folded and pinned; a click on the end of a wire brings the next card in
+        let _ = app.update(Message::IfcCards(CardEvent::Move(north, [700.0, 40.0])));
+        let _ = app.update(Message::IfcCards(CardEvent::Fold(north)));
+        let _ = app.update(Message::IfcCards(CardEvent::Pin(north)));
+        let card = app.ifc.board.cards.iter().find(|c| c.card.as_ref().is_some_and(|c| c.node == north)).unwrap();
+        assert_eq!((card.at, card.folded, card.pinned), ([700.0, 40.0], true, true));
+        let storey = s.nodes.iter().position(|n| n.class.as_deref() == Some("IfcBuildingStorey")).unwrap() as u32;
+        let building = s.nodes.iter().position(|n| n.class.as_deref() == Some("IfcBuilding")).unwrap() as u32;
+        assert!(!app.ifc.board.has(building));
+        let _ = app.update(Message::IfcCards(CardEvent::Open { from: storey, to: building }));
+        assert!(app.ifc.board.has(building));
+        // selecting the other wall in the model moves the view on; the pinned card stays
+        app.sel.clear();
+        app.sel.extend([Pickable::Element(20)]);
+        app.selection_changed();
+        let _ = app.update(Message::Fit);
+        let south = at("South wall");
+        assert!(app.ifc.board.has(south) && app.ifc.board.has(north));
+        assert!(!app.ifc.board.has(building), "what was not pinned made room");
+    }
+
+    #[test]
+    fn the_cards_of_a_project_are_kept_in_its_file_and_come_back_when_the_tab_opens() {
+        use suite_app::app::common::ifc_cards::CardEvent;
+        use crate::app::project_file::{Opening, Project};
+        let folder = std::env::temp_dir().join("o3v-project-cards");
+        let mut app = app();
+        let _ = app.update(Message::OpenIfc);
+        let _ = app.update(Message::IfcView(IfcView::Cards));
+        let s = structure(&app);
+        let north = s.nodes.iter().position(|n| n.name.as_deref() == Some("North wall")).unwrap() as u32;
+        let _ = app.update(Message::IfcCards(CardEvent::Open { from: s.roots[0], to: north }));
+        let first = app.ifc.board.cards[0].path.clone();
+        let _ = app.update(Message::IfcCards(CardEvent::Move(s.index[&first], [123.0, 45.0])));
+        let text = app.project_now(&folder).write();
+        let project = Project::read(&text).expect("a project");
+        assert_eq!(project.cards.len(), app.ifc.board.cards.len());
+        assert!(project.cards.iter().any(|c| c.path == first && c.at == [123.0, 45.0]));
+        // a session that has not opened the tab: the cards wait, and are put where they were when it does
+        let mut again = self::app();
+        again.project_opening = Some(Opening { project, folder, missing: Vec::new() });
+        again.settle_project();
+        assert_eq!(again.ifc.board.cards.len(), app.ifc.board.cards.len());
+        assert!(again.ifc.board.cards.iter().all(|c| c.card.is_none()));
+        let _ = again.update(Message::OpenIfc);
+        let kept = again.ifc.board.cards.iter().find(|c| c.path == first).unwrap();
+        assert_eq!(kept.at, [123.0, 45.0]);
+        assert!(again.ifc.board.cards.iter().all(|c| c.card.is_some()), "read from the file again");
+    }
 }
