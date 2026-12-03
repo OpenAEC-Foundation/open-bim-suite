@@ -812,6 +812,10 @@ pub enum ClashKind {
     /// A rule on one element: what the first side's elements measure (volume, area, height)
     /// has to stay within the bounds. The second side is not used.
     Measure,
+    /// A rule that something has to be there: each element of the first side (a room) has to
+    /// hold, of the elements of the second side (a smoke detector), a count or a sum of their
+    /// measure within the bounds ("at least one per room").
+    Must,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -1780,7 +1784,7 @@ impl Reach {
     pub fn of(kind: Kind, depth: f32, a: (Vec3, Vec3), b: (Vec3, Vec3)) -> Reach {
         match kind {
             Kind::Near | Kind::Above => Reach::Near,
-            Kind::Hidden | Kind::Unframed | Kind::Measured(_) => Reach::Partly,
+            Kind::Hidden | Kind::Unframed | Kind::Measured(_) | Kind::Counted(_) => Reach::Partly,
             Kind::Inside => Reach::Through,
             Kind::Crossing => {
                 let size = |x: (Vec3, Vec3)| x.1 - x.0;
@@ -1977,5 +1981,8 @@ pub enum Kind {
     /// An element outside the bounds of a measure test: the element is both `a` and `b`, and
     /// the distance is the value measured (m³, m² or m).
     Measured(crate::app::kinds::validator::rules::Measure),
+    /// An element (a room) that holds too few or too many (a must-rule): it is both `a` and
+    /// `b`, and the distance is the count or sum it holds.
+    Counted(crate::app::kinds::validator::rules::Measure),
 }
 }

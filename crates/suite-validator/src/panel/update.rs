@@ -639,6 +639,17 @@ pub impl App {
             Event::ClashKindOf(k, kind) => {
                 if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
                     rule.kind = kind;
+                    // a must-rule counts, at least one; a measure test measures
+                    match kind {
+                        ClashKind::Must if rule.measure != Measure::Count => {
+                            rule.measure = Measure::Count;
+                            if rule.bound_min == 0.0 && rule.bound_max == 0.0 {
+                                rule.bound_min = 1.0;
+                            }
+                        }
+                        ClashKind::Measure if rule.measure == Measure::Count => rule.measure = Measure::Volume,
+                        _ => {}
+                    }
                 }
             }
             Event::ClashAmount(k, amount) => {
@@ -649,7 +660,7 @@ pub impl App {
                             ClashKind::Clearance | ClashKind::Above => rule.clearance_mm = mm,
                             ClashKind::Sight => rule.sight_m = mm,
                             ClashKind::Frame => rule.frame_reach_mm = mm,
-                            ClashKind::Measure => {}
+                            ClashKind::Measure | ClashKind::Must => {}
                         }
                     }
                 }

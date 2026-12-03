@@ -80,7 +80,7 @@ pub fn clashes_but(first: &[Solid], second: &[Solid], within: bool, test: Test, 
 /// The boxes of a set in a grid of cells: what lies near a box is found from the cells it
 /// reaches, so the work for one element does not grow with the size of the project. Boxes that
 /// reach many cells (a long wall, a slab) are kept apart and looked at for every question.
-struct BoxIndex {
+pub(crate) struct BoxIndex {
     origin: Vec3,
     cell: f32,
     dims: [usize; 3],
@@ -101,7 +101,7 @@ const GRID_CELLS: usize = 1 << 21;
 const SLACK: f32 = 1e-4;
 
 impl BoxIndex {
-    fn new(set: &[Solid]) -> BoxIndex {
+    pub(crate) fn new(set: &[Solid]) -> BoxIndex {
         let mut order: Vec<u32> = (0..set.len() as u32).collect();
         order.sort_by(|&i, &j| set[i as usize].min.x.total_cmp(&set[j as usize].min.x));
         let mut rank = vec![0u32; set.len()];
@@ -172,7 +172,7 @@ impl BoxIndex {
 
     /// The elements `j` >= `from` of `set` whose boxes lie within `reach` of the box of `a`,
     /// in the order of where their boxes start along x.
-    fn near(&self, set: &[Solid], a: &Solid, reach: f32, from: usize) -> Vec<usize> {
+    pub(crate) fn near(&self, set: &[Solid], a: &Solid, reach: f32, from: usize) -> Vec<usize> {
         let close = |b: &Solid| (a.min - b.max).max(b.min - a.max).max_element() <= reach;
         let mut found: Vec<usize> = self.big.iter().map(|&j| j as usize).filter(|&j| j >= from && close(&set[j])).collect();
         if a.min.is_finite() && a.max.is_finite() && !self.members.is_empty() {
@@ -326,7 +326,7 @@ fn crossing(s: &Triangle, t: &Triangle) -> Option<(Vec3, f32, f32)> {
 
 /// Whether a point lies inside a closed mesh: a ray from it crosses the mesh an odd number of
 /// times. The ray's direction is skew, so it seldom runs along an edge.
-fn inside(p: Vec3, solid: &Solid) -> bool {
+pub(crate) fn inside(p: Vec3, solid: &Solid) -> bool {
     if p.cmplt(solid.min).any() || p.cmpgt(solid.max).any() {
         return false;
     }

@@ -614,6 +614,48 @@ pub mod panel {
     }
 
     #[test]
+    fn a_must_rule_asks_each_room_for_so_many_detectors_in_the_editor_the_run_and_the_tools() {
+        use crate::collab::rules::{ClashKind, Measure};
+        let mut app = App::default();
+        // a room of 4 × 4 × 3 m (element 1, a wall as far as the file says), two pipes inside it and one outside
+        app.set_model(Arc::new(blocks(&[(1u64, [0.0f32, 0.0, 0.0], [4.0f32, 4.0, 3.0]), (2, [1.0, 1.0, 1.0], [1.2, 1.2, 1.2]), (3, [2.0, 2.0, 1.0], [2.2, 2.2, 1.2]), (4, [9.0, 9.0, 1.0], [9.2, 9.2, 1.2])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::ClashKindOf(0, ClashKind::Must));
+        {
+            let rule = &mut app.collab.rules_mut().unwrap().clashes[0];
+            rule.a = Selector::classes(&["IfcWall"]);
+            rule.b = Selector::classes(&["IfcPipe*"]);
+            // switching to a must-rule counts and asks for one at least
+            assert_eq!((rule.measure, rule.bound_min, rule.bound_max), (Measure::Count, 1.0, 0.0));
+        }
+        let run = |app: &mut App| app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap()["clashes"].as_u64().unwrap();
+        assert_eq!(run(&mut app), 0, "two inside, one asked");
+        // three at least: the room holds 2
+        let _ = app.collab_update(Event::ClashBound(0, false, "3".into()));
+        assert_eq!(run(&mut app), 1);
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        let first = &list["clashes"][0];
+        assert_eq!((first["a"].as_u64(), first["b"].as_u64(), first["kind"].as_str(), first["value"].as_str()), (Some(1), Some(1), Some("Counted(Count)"), Some("count 2")), "{first}");
+        // between 1 and 2: right; at most 1: too many
+        let _ = app.collab_update(Event::ClashBound(0, false, "1".into()));
+        let _ = app.collab_update(Event::ClashBound(0, true, "2".into()));
+        assert_eq!(run(&mut app), 0);
+        let _ = app.collab_update(Event::ClashBound(0, true, "1".into()));
+        assert_eq!(run(&mut app), 1);
+        // the sum of what is inside: 2 pipes of 0.2 × 0.2 × 0.2 m = 0.016 m³ (of at least 0.02)
+        let _ = app.collab_update(Event::ClashMeasure(0, Measure::Volume));
+        let _ = app.collab_update(Event::ClashBound(0, true, String::new()));
+        let _ = app.collab_update(Event::ClashBound(0, false, "0,02".into()));
+        assert_eq!(run(&mut app), 1);
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        assert_eq!(list["clashes"][0]["value"].as_str(), Some("volume 0.016 m³"), "{list}");
+        let tests = app.collab_command("collab_rules", &serde_json::json!({ "action": "list" })).unwrap();
+        let test = &tests["rule_sets"][app.collab.rule_set]["clash_tests"][0];
+        assert_eq!((test["kind"].as_str(), test["measure"].as_str()), (Some("Must"), Some("volume")), "{test}");
+        assert!((test["bound_min"].as_f64().unwrap() - 0.02).abs() < 1e-6, "{test}");
+    }
+
+    #[test]
     fn what_is_measured_and_remarked_goes_with_an_issue_and_comes_back() {
         use crate::measure::{geometry::Distance, Measurement};
         let mut app = App::default();

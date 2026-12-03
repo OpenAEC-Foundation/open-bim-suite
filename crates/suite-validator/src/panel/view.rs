@@ -659,6 +659,7 @@ pub impl App {
                             kind(l.text("Kozijnstaal", "Frame steel"), rule.kind == ClashKind::Frame, ClashKind::Frame),
                             kind(l.text("Erboven", "Above"), rule.kind == ClashKind::Above, ClashKind::Above),
                             kind(l.text("Maat", "Measure"), rule.kind == ClashKind::Measure, ClashKind::Measure),
+                            kind(l.text("Moet", "Must"), rule.kind == ClashKind::Must, ClashKind::Must),
                             Space::new().width(Length::Fill),
                             container(w::text_field(look, "", amount, Some(move |t| go(Event::ClashAmount(k, t))), D::Compact, None)).width(64),
                             w::secondary(look, if rule.kind == ClashKind::Sight { "m" } else { "mm" }),
@@ -692,7 +693,8 @@ pub impl App {
                         .align_y(Alignment::Center),
                         {
                             // a measure test: what is measured, and the bounds it keeps to
-                            let measuring = matches!(rule.kind, ClashKind::Measure);
+                            let measuring = matches!(rule.kind, ClashKind::Measure | ClashKind::Must);
+                            let counting = rule.kind == ClashKind::Must;
                             let measure = |label: &'static str, which: Measure| {
                                 let active = rule.measure == which;
                                 named(button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(active, s)).on_press_maybe(measuring.then(|| go(Event::ClashMeasure(k, which)))), Node::new(Role::ToggleButton, format!("{} {}", rule.name, label)).selected(active))
@@ -704,6 +706,7 @@ pub impl App {
                                     measure(l.text("Inhoud", "Volume"), Measure::Volume),
                                     measure(l.text("Oppervlak", "Area"), Measure::Area),
                                     measure(l.text("Hoogte", "Height"), Measure::Height),
+                                    named(button(text(l.text("Aantal", "Count")).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(rule.measure == Measure::Count, s)).on_press_maybe(counting.then(|| go(Event::ClashMeasure(k, Measure::Count)))), Node::new(Role::ToggleButton, format!("{} {}", rule.name, l.text("Aantal", "Count"))).selected(rule.measure == Measure::Count)),
                                 ]
                                 .spacing(4)
                                 .align_y(Alignment::Center),
@@ -888,6 +891,7 @@ pub impl App {
                 Kind::Near => (format!("{mm} mm {}", l.text("ertussen", "apart")), Tone::Warning),
                 Kind::Above => (format!("{mm} mm {}", l.text("erboven", "above")), Tone::Warning),
                 Kind::Measured(m) => (format!("{} {}", crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, clash.distance)), Tone::Error),
+                Kind::Counted(m) => (format!("{} {}", crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, clash.distance)), Tone::Error),
                 Kind::Hidden => (format!("{:.0}% {}", clash.distance * 100.0, l.text("niet te zien", "out of sight")), Tone::Error),
                 Kind::Unframed => (format!("{}: {}", l.text("geen", "no"), crate::collab::frame::words(clash.distance as u8, l == Language::Dutch)), Tone::Error),
             };

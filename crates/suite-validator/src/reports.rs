@@ -55,6 +55,7 @@ fn kind(c: &ClashRow, l: Language) -> String {
         Kind::Near => format!("{mm} mm {}", l.text("ertussen", "apart")),
         Kind::Above => format!("{mm} mm {}", l.text("erboven", "above")),
         Kind::Measured(m) => format!("{} {}", crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, c.distance)),
+        Kind::Counted(m) => format!("{} {}", crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, c.distance)),
         Kind::Hidden => format!("{:.0}% {}", c.distance * 100.0, l.text("niet te zien", "out of sight")),
         Kind::Unframed => format!("{}: {}", l.text("geen", "no"), crate::collab::frame::words(c.distance as u8, l == Language::Dutch)),
     }

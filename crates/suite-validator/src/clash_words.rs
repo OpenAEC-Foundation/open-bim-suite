@@ -76,7 +76,7 @@ fn of_any(class: &str, classes: &[&str]) -> bool {
 /// The words for a clash of an element of class `a` with one of `b`: what goes through or into
 /// what. The service comes first (the duct goes through the beam, not the other way round).
 fn words(a: &str, b: &str, kind: Kind, reach: Reach, copy: bool, l: Language) -> Option<String> {
-    if let Kind::Measured(_) = kind {
+    if let Kind::Measured(_) | Kind::Counted(_) = kind {
         return None;
     }
     // (what lies above comes first, whatever it is)

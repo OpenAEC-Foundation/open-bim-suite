@@ -120,6 +120,8 @@ pub impl ClashRule {
             ClashKind::Above => super::clash::Test::Above { distance: self.clearance_mm.max(0.0) / 1000.0 },
             // a rule on one element does not look at pairs
             ClashKind::Measure => super::clash::Test::Hard { tolerance: 0.0 },
+            // a must-rule counts what is inside, it does not look at pairs
+            ClashKind::Must => super::clash::Test::Hard { tolerance: 0.0 },
         }
     }
 

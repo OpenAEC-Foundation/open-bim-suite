@@ -2,7 +2,7 @@
 //! test of this kind takes the elements of its first side and keeps those outside the bounds
 //! it names.
 
-use super::clash::Solid;
+use super::clash::{inside, BoxIndex, Solid};
 
 pub use crate::app::kinds::validator::rules::Measure;
 
@@ -42,6 +42,25 @@ pub fn volume(solid: &Solid) -> f32 {
 pub fn area(solid: &Solid) -> f32 {
     let sum: f64 = solid.triangles.iter().map(|t| f64::from((t[1] - t[0]).cross(t[2] - t[0]).length())).sum();
     (sum / 2.0) as f32
+}
+
+/// What each element of `first` holds of the elements of `second`: how many have their middle
+/// (the middle of their box) inside it, or the sum of their volume, area or height. `apart`
+/// names the pairs that do not count (an element is not inside itself).
+pub fn held(first: &[Solid], second: &[Solid], measure: Measure, apart: &dyn Fn(usize, usize) -> bool) -> Vec<f32> {
+    let index = BoxIndex::new(second);
+    first
+        .iter()
+        .enumerate()
+        .map(|(i, room)| {
+            index
+                .near(second, room, 0.0, 0)
+                .into_iter()
+                .filter(|&j| !apart(i, j) && inside((second[j].min + second[j].max) / 2.0, room))
+                .map(|j| if measure == Measure::Count { 1.0 } else { measure.of(&second[j]) })
+                .sum()
+        })
+        .collect()
 }
 
 /// Whether a value lies outside the bounds: under `min` when that is asked (above 0), over
@@ -99,6 +118,21 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn a_room_holds_the_detectors_with_their_middle_in_it() {
+        let room = |x: f32| block([x, 0.0, 0.0], [4.0, 4.0, 3.0]);
+        // two rooms side by side; three detectors in the first, one in the second, one outside both, and one on the wall between
+        let rooms = [room(0.0), room(4.0)];
+        let detector = |x: f32, y: f32, z: f32| block([x - 0.05, y - 0.05, z - 0.05], [0.1, 0.1, 0.1]);
+        let detectors = [detector(1.0, 1.0, 2.9), detector(2.0, 3.0, 2.9), detector(3.9, 0.5, 2.9), detector(6.0, 2.0, 2.9), detector(9.0, 2.0, 2.9), detector(1.0, 1.0, 3.6)];
+        assert_eq!(held(&rooms, &detectors, Measure::Count, &|_, _| false), [3.0, 1.0]);
+        // their volume: 0.1 m each
+        let sum = held(&rooms, &detectors, Measure::Volume, &|_, _| false);
+        assert!((sum[0] - 0.003).abs() < 1e-6 && (sum[1] - 0.001).abs() < 1e-6, "{sum:?}");
+        // one that is left out does not count
+        assert_eq!(held(&rooms, &detectors, Measure::Count, &|i, j| i == 0 && j == 0), [2.0, 1.0]);
+    }
     #[test]
     fn the_volume_does_not_depend_on_the_way_the_triangles_face() {
         let mut inside_out = block([0.0, 0.0, 0.0], [1.0, 2.0, 3.0]);
