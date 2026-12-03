@@ -5,9 +5,10 @@
 //! concrete, masonry, planar elements, finishes, services), what it stands **between**, and its
 //! **recipe**: what the kernel does where the elements meet, in the kernel's own terms, with
 //! its sizes. The recipes are the ones the kernel makes today (`bim_core::ConnectionKind`): a
-//! butt, a mitre, a cut-out, a steel end plate, a steel fin plate, and the line join of two
-//! planar elements with its edge finish. The families the kernel has no recipe for yet are
-//! named, and empty.
+//! butt, a mitre, a cut-out, a steel end plate, fin plate, splice and base plate, the fittings of
+//! services (a bend, a tee, a transition), and the line join of two planar elements with its
+//! edge finish. The families the kernel has no recipe for yet (timber joints, masonry, precast)
+//! are named, and empty.
 //!
 //! A type is named by rule from its recipe ("Fin plate 10 mm, 3 × M20"), in Dutch, English,
 //! German and French, unless it has names of its own.
@@ -21,6 +22,7 @@
 
 use crate::lod::Lod;
 use crate::material::Names;
+use crate::profile::LinearRole;
 use crate::{millimetres, uuid, Lang, LibraryError};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -147,6 +149,20 @@ pub enum Recipe {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bevel: Option<f64>,
     },
+    /// Two members in one line, end to end: each stops a plate's thickness short and the two
+    /// plates are bolted to each other. Sizes as an end plate's (the kernel's splice is one).
+    Splice { thickness: f64, margin: f64, bolt: f64, hole: f64, rows: u32 },
+    /// A column stands on what is under it: a plate under its end, on a bed of `grout`, held by
+    /// four anchors of `bolt` that reach `length` into what it stands on. `margin`: how far the
+    /// plate reaches past the profile.
+    BasePlate { thickness: f64, margin: f64, grout: f64, bolt: f64, hole: f64, length: f64 },
+    /// A fitting that turns one run of a service into another at a corner. `radius`: of its
+    /// centre line, as a multiple of the profile's size (at 0.5 the inner side is sharp).
+    Bend { radius: f64, role: LinearRole },
+    /// A fitting on the face of one run that takes the end of another: `length` is its branch.
+    Tee { length: f64, role: LinearRole },
+    /// A fitting between two runs in one line with different profiles, `length` long.
+    Transition { length: f64, role: LinearRole },
 }
 
 /// How the edges of planar elements are finished where they meet along a line: the kernel's own
@@ -179,10 +195,46 @@ impl EdgeFinish {
     }
 }
 
+/// What a run is called in a fitting's name.
+fn role_word(role: LinearRole, lang: Lang) -> &'static str {
+    let [nl, en, de, fr] = match role {
+        LinearRole::Pipe => ["leiding", "pipe", "rohr", "tuyau"],
+        LinearRole::CableTray => ["kabelgoot", "cable tray", "kabelrinne", "chemin de câbles"],
+        _ => ["kanaal", "duct", "kanal", "gaine"],
+    };
+    match lang {
+        Lang::Nl => nl,
+        Lang::En => en,
+        Lang::De => de,
+        Lang::Fr => fr,
+    }
+}
+
+/// `word` with a capital.
+fn capital(word: &str) -> String {
+    let mut chars = word.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
+/// A factor with one decimal, with a decimal comma in the languages that have one.
+fn times(value: f64, lang: Lang) -> String {
+    let text = format!("{value:.1}");
+    if lang.decimal_comma() || lang == Lang::Nl {
+        text.replace('.', ",")
+    } else {
+        text
+    }
+}
+
 impl Recipe {
     /// Whether it has parts of its own (a plate, bolts).
     pub fn has_parts(&self) -> bool {
-        matches!(self, Recipe::EndPlate { .. } | Recipe::FinPlate { .. })
+        matches!(self, Recipe::EndPlate { .. } | Recipe::FinPlate { .. } | Recipe::Splice { .. } | Recipe::BasePlate { .. })
+    }
+
+    /// Whether it is a fitting between runs of a service: a bend, a tee or a transition.
+    pub fn is_fitting(&self) -> bool {
+        matches!(self, Recipe::Bend { .. } | Recipe::Tee { .. } | Recipe::Transition { .. })
     }
 
     /// Its sizes as lines to show: what each is, and its value in millimetres or as a count.
@@ -209,6 +261,23 @@ impl Recipe {
                 }
                 sizes
             }
+            Recipe::Splice { thickness, margin, bolt, hole, rows } => vec![
+                (say("Plaatdikte", "Plate thickness"), mm(thickness)),
+                (say("Plaat buiten het profiel", "Plate past the profile"), mm(margin)),
+                (say("Bouten", "Bolts"), format!("2 × {rows} M{}", millimetres(bolt, lang))),
+                (say("Gaten", "Holes"), mm(hole)),
+            ],
+            Recipe::BasePlate { thickness, margin, grout, bolt, hole, length } => vec![
+                (say("Plaatdikte", "Plate thickness"), mm(thickness)),
+                (say("Plaat buiten het profiel", "Plate past the profile"), mm(margin)),
+                (say("Mortellaag", "Grout"), mm(grout)),
+                (say("Ankers", "Anchors"), format!("4 × M{}", millimetres(bolt, lang))),
+                (say("Gaten", "Holes"), mm(hole)),
+                (say("Ankerlengte", "Anchor length"), mm(length)),
+            ],
+            Recipe::Bend { radius, .. } => vec![(say("Straal", "Radius"), format!("{} × {}", times(radius, lang), say("profiel", "profile")))],
+            Recipe::Tee { length, .. } => vec![(say("Aftak", "Branch"), mm(length))],
+            Recipe::Transition { length, .. } => vec![(say("Lengte", "Length"), mm(length))],
             Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows } => vec![
                 (say("Plaatdikte", "Plate thickness"), mm(thickness)),
                 (say("Ruimte tot het vlak", "Gap to the face"), mm(gap)),
@@ -238,6 +307,25 @@ impl Recipe {
                 format!("{} {} mm, 2 × {rows} M{}{web}", pick("Kopplaat", "End plate", "Stirnplatte", "Platine d'about"), mm(thickness), mm(bolt))
             }
             Recipe::FinPlate { thickness, bolt, rows, .. } => format!("{} {} mm, {rows} × M{}", pick("Lipplaat", "Fin plate", "Fahnenblech", "Gousset"), mm(thickness), mm(bolt)),
+            Recipe::Splice { thickness, bolt, rows, .. } => format!("{} {} mm, 2 × {rows} M{}", pick("Lasplaat", "Splice", "Laschenstoß", "Éclissage"), mm(thickness), mm(bolt)),
+            Recipe::BasePlate { thickness, bolt, .. } => format!("{} {} mm, 4 × M{}", pick("Voetplaat", "Base plate", "Fußplatte", "Platine de pied"), mm(thickness), mm(bolt)),
+            Recipe::Bend { radius, role } => format!(
+                "{}, R {} × {}",
+                pick(&format!("Bocht {}", role_word(role, Lang::Nl)), &format!("{} bend", capital(role_word(role, Lang::En))), &format!("{}-Bogen", capital(role_word(role, Lang::De))), &format!("Coude {}", role_word(role, Lang::Fr))),
+                times(radius, lang),
+                pick("profiel", "profile", "Profil", "profil")
+            ),
+            Recipe::Tee { length, role } => format!(
+                "{}, {} {} mm",
+                pick(&format!("T-stuk {}", role_word(role, Lang::Nl)), &format!("{} tee", capital(role_word(role, Lang::En))), &format!("{}-Abzweig", capital(role_word(role, Lang::De))), &format!("Té {}", role_word(role, Lang::Fr))),
+                pick("aftak", "branch", "Abgang", "piquage"),
+                mm(length)
+            ),
+            Recipe::Transition { length, role } => format!(
+                "{}, {} mm",
+                pick(&format!("Overgang {}", role_word(role, Lang::Nl)), &format!("{} transition", capital(role_word(role, Lang::En))), &format!("{}-Übergang", capital(role_word(role, Lang::De))), &format!("Réduction {}", role_word(role, Lang::Fr))),
+                mm(length)
+            ),
             Recipe::LineJoin { finish, bevel } => {
                 let at = bevel.map_or(String::new(), |b| format!(" {} mm", mm(b)));
                 format!("{}, {}{at}", pick("Lijnaansluiting", "Line join", "Linienanschluss", "Jonction linéaire"), finish.name(lang))
@@ -262,8 +350,47 @@ impl Recipe {
                 Ok(())
             }
         };
+        let service = |role: LinearRole| matches!(role, LinearRole::Pipe | LinearRole::Duct | LinearRole::CableTray);
         match *self {
             Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile | Recipe::LineJoin { bevel: None, .. } => Ok(()),
+            Recipe::Splice { thickness, margin, bolt, hole, rows } => {
+                plate(thickness, bolt, hole, rows)?;
+                if !(margin.is_finite() && margin >= hole && margin <= 0.5) {
+                    return Err("a margin that holds a bolt hole, up to 500 mm");
+                }
+                Ok(())
+            }
+            Recipe::BasePlate { thickness, margin, grout, bolt, hole, length } => {
+                plate(thickness, bolt, hole, 1)?;
+                if !(margin.is_finite() && margin >= hole && margin <= 0.5) {
+                    return Err("a margin that holds an anchor hole, up to 500 mm");
+                }
+                if !(grout.is_finite() && (0.001..=0.1).contains(&grout)) {
+                    return Err("a bed of grout between 1 and 100 mm");
+                }
+                if !(length.is_finite() && (0.05..=2.0).contains(&length)) {
+                    return Err("anchors between 50 mm and 2 m long");
+                }
+                Ok(())
+            }
+            Recipe::Bend { radius, role } => {
+                if !service(role) {
+                    Err("a fitting of a pipe, a duct or a cable tray")
+                } else if !(radius.is_finite() && (0.5..=10.0).contains(&radius)) {
+                    Err("a bend radius of 0.5 to 10 times the profile")
+                } else {
+                    Ok(())
+                }
+            }
+            Recipe::Tee { length, role } | Recipe::Transition { length, role } => {
+                if !service(role) {
+                    Err("a fitting of a pipe, a duct or a cable tray")
+                } else if !(length.is_finite() && (0.01..=2.0).contains(&length)) {
+                    Err("a fitting between 10 mm and 2 m long")
+                } else {
+                    Ok(())
+                }
+            }
             Recipe::LineJoin { bevel: Some(b), .. } => {
                 if b.is_finite() && b > 0.0 && b <= 1.0 {
                     Ok(())
@@ -430,6 +557,13 @@ pub fn starter() -> Vec<ConnectionType> {
     }
     // end plates: two rows of bolts (the kernel's own default is 15 mm with 2 × 2 M20)
     types.extend([end(16, 2, 0.012, 0.07), end(20, 2, 0.015, 0.08), end(20, 3, 0.015, 0.08), end(20, 4, 0.02, 0.08), end(24, 2, 0.02, 0.09), end(24, 3, 0.02, 0.09), end(24, 4, 0.025, 0.09)]);
+    // splices: two end plates bolted to each other, as the end plates above
+    for (bolt, rows, thickness, margin) in [(20_u32, 2_u32, 0.015, 0.08), (20, 3, 0.015, 0.08), (24, 3, 0.02, 0.09)] {
+        let d = f64::from(bolt) / 1000.0;
+        types.push(steel(&format!("splice.m{bolt}-2x{rows}"), Recipe::Splice { thickness, margin, bolt: d, hole: f64::from(bolt + 2) / 1000.0, rows }));
+    }
+    // the kernel's own base plate: 20 mm on 30 mm of grout, four M24 anchors
+    types.push(steel("base-plate.m24", Recipe::BasePlate { thickness: 0.02, margin: 0.08, grout: 0.03, bolt: 0.024, hole: 0.03, length: 0.4 }));
     let of = |id: &str, family: Family, between: Between, recipe: Recipe| ConnectionType::new(id, family, between, recipe);
     types.extend([
         of("timber.butt", Family::Timber, Between::Members, Recipe::Butt),
@@ -439,6 +573,12 @@ pub fn starter() -> Vec<ConnectionType> {
     ]);
     let cut = &mut types.last_mut().expect("the penetration").names;
     *cut = Some(Names::new("Doorvoer", "Penetration", "Durchführung", "Traversée"));
+    // the fittings of services, as the kernel makes them with its own defaults
+    for (key, role) in [("duct", LinearRole::Duct), ("pipe", LinearRole::Pipe), ("cable-tray", LinearRole::CableTray)] {
+        for (kind, recipe) in [("bend", Recipe::Bend { radius: 1.0, role }), ("tee", Recipe::Tee { length: 0.1, role }), ("transition", Recipe::Transition { length: 0.3, role })] {
+            types.push(of(&format!("services.{kind}.{key}"), Family::Services, Between::Members, recipe));
+        }
+    }
     types
 }
 
@@ -450,7 +590,7 @@ mod tests {
     #[test]
     fn the_starter_types_hold_together_under_stable_keys() {
         let types = starter();
-        assert_eq!(types.len(), 26);
+        assert_eq!(types.len(), 39);
         let keys: HashSet<&str> = types.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(keys.len(), types.len(), "every key once");
         for t in &types {
@@ -507,7 +647,7 @@ mod tests {
         assert_eq!(read.connection_types, library.connection_types);
         assert_eq!(read.connection_type("steel.fin-plate.m20-3"), library.connection_type("steel.fin-plate.m20-3"));
         assert_eq!(read.connection_type("office.fin-plate.m20-3-12"), Some(&own));
-        assert_eq!(read.connection_types_of(Family::Steel).count(), 23);
+        assert_eq!(read.connection_types_of(Family::Steel).count(), 27);
         assert!(read.connection_types_of(Family::Masonry).next().is_none() && read.connection_type("steel.fin-plate").is_none());
         // the code's types count it; a library that has a key does not take it again
         assert_eq!(read.coded("28.1", false), ["office.fin-plate.m20-3-12"]);
@@ -515,6 +655,48 @@ mod tests {
         let before = other.connection_types.len();
         other.merge(&read);
         assert_eq!(other.connection_types.len(), before + 1);
+    }
+
+    #[test]
+    fn a_splice_a_base_plate_and_the_fittings_of_services_are_recipes_too() {
+        let types = starter();
+        let by = |key: &str| types.iter().find(|t| t.id == key).unwrap_or_else(|| panic!("{key}"));
+        // the kernel's own defaults are types of the catalogue, by their keys
+        assert_eq!(by("steel.splice.m20-2x2").recipe, Recipe::Splice { thickness: 0.015, margin: 0.08, bolt: 0.02, hole: 0.022, rows: 2 });
+        assert_eq!(by("steel.base-plate.m24").recipe, Recipe::BasePlate { thickness: 0.02, margin: 0.08, grout: 0.03, bolt: 0.024, hole: 0.03, length: 0.4 });
+        assert_eq!(by("services.bend.duct").recipe, Recipe::Bend { radius: 1.0, role: crate::profile::LinearRole::Duct });
+        assert_eq!(by("services.tee.pipe").recipe, Recipe::Tee { length: 0.1, role: crate::profile::LinearRole::Pipe });
+        assert_eq!(by("services.transition.cable-tray").recipe, Recipe::Transition { length: 0.3, role: crate::profile::LinearRole::CableTray });
+        // named by rule in four languages; a steel one has parts, a fitting has none of steel
+        let splice = by("steel.splice.m20-2x2");
+        assert_eq!((splice.name(Lang::Nl), splice.name(Lang::En)), ("Lasplaat 15 mm, 2 × 2 M20".into(), "Splice 15 mm, 2 × 2 M20".into()));
+        assert_eq!(by("steel.base-plate.m24").name(Lang::En), "Base plate 20 mm, 4 × M24");
+        assert_eq!((by("services.bend.duct").name(Lang::Nl), by("services.bend.duct").name(Lang::En)), ("Bocht kanaal, R 1,0 × profiel".into(), "Duct bend, R 1.0 × profile".into()));
+        assert_eq!(by("services.tee.pipe").name(Lang::En), "Pipe tee, branch 100 mm");
+        assert_eq!(by("services.transition.duct").name(Lang::De), "Kanal-Übergang, 300 mm");
+        for t in [splice, by("steel.base-plate.m24"), by("services.bend.pipe"), by("services.tee.duct"), by("services.transition.pipe")] {
+            assert!(t.check().is_ok(), "{}", t.id);
+            for lang in Lang::ALL {
+                assert!(!t.name(lang).trim().is_empty(), "{} {lang:?}", t.id);
+            }
+        }
+        assert_eq!((splice.family, splice.between, splice.material.as_deref()), (Family::Steel, Between::Members, Some("steel")));
+        assert_eq!((by("services.bend.duct").family, by("services.bend.duct").material.clone()), (Family::Services, None));
+        assert!(splice.recipe.has_parts() && by("steel.base-plate.m24").recipe.has_parts() && !by("services.bend.duct").recipe.has_parts());
+        // what is no fitting or plate is refused
+        assert!(Recipe::Bend { radius: 0.4, role: crate::profile::LinearRole::Pipe }.check().is_err(), "a bend sharper than a sharp corner");
+        assert!(Recipe::Bend { radius: 1.0, role: crate::profile::LinearRole::Beam }.check().is_err(), "a fitting of a member");
+        assert!(Recipe::Tee { length: 0.0, role: crate::profile::LinearRole::Duct }.check().is_err());
+        assert!(Recipe::Transition { length: f64::NAN, role: crate::profile::LinearRole::Duct }.check().is_err());
+        assert!(Recipe::BasePlate { thickness: 0.02, margin: 0.08, grout: 0.0, bolt: 0.024, hole: 0.03, length: 0.4 }.check().is_err(), "no grout");
+        assert!(Recipe::BasePlate { thickness: 0.02, margin: 0.08, grout: 0.03, bolt: 0.024, hole: 0.03, length: 0.0 }.check().is_err(), "anchors that reach nowhere");
+        // in a file as its kind, and read back the same
+        let value = serde_json::to_value(by("services.tee.pipe").recipe).unwrap();
+        assert_eq!(value, json!({"kind": "tee", "length": 0.1, "role": "pipe"}));
+        assert_eq!(serde_json::from_value::<Recipe>(value).unwrap(), by("services.tee.pipe").recipe);
+        let library = crate::Library::starter();
+        let file = crate::ifcx::file(&library, "test", "test", "2026-12-03T00:00:00Z");
+        assert_eq!(crate::ifcx::read(&file).unwrap().connection_types, library.connection_types);
     }
 
     #[test]

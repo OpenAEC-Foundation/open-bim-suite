@@ -855,6 +855,10 @@ pub enum Field {
     Bolt,
     Hole,
     Rows,
+    /// A base plate's bed of grout.
+    Grout,
+    /// A base plate's anchors, a tee's branch or a transition's length.
+    Length,
 }
 }
 

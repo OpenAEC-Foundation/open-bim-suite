@@ -19,16 +19,20 @@
 //! The picker lists the favourites first, then the types last given to a join, and leaves only
 //! what typed words find; a favourite and a last used type is also a button to give with a click.
 //!
-//! Not yet: previews in the picker, only the types that fit the meeting, a key, applying a type
-//! to all like meetings at once, and the families the kernel has no recipe for (a splice, a base plate, a bend, a tee, a transition).
+//! A join of service runs lists the fittings ([`for_join`]) and every other join of members the rest.
+//!
+//! Not yet: previews in the picker, a key, applying a type to all like meetings at once, only
+//! the types that fit the members' own kinds (the picker knows the join's kind, not the members),
+//! and the families the kernel has no recipe for (timber joints, masonry, precast, finishes).
 
 use crate::{Category, Shelf};
 use crate::ext::library::*;
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
-use bim_core::join::{EndPlate, FinPlate};
+use bim_core::join::{BasePlate, Bend, EndPlate, FinPlate, Tee, Transition};
 use bim_core::ConnectionKind;
 use bim_library::connection::{Between, ConnectionType, EdgeFinish, Family, Recipe};
+use bim_library::profile::LinearRole;
 use bim_library::{Lang, Library, LibraryError};
 use iced::widget::text::Wrapping;
 use iced::widget::{button, column, container, pick_list, row, text, text_input, Column, Space};
@@ -45,10 +49,35 @@ pub fn kind(recipe: &Recipe) -> ConnectionKind {
         Recipe::ButtToProfile => ConnectionKind::ButtToProfile,
         Recipe::EndPlate { thickness, margin, bolt, hole, rows, follows_profile } => ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows, follows_profile }),
         Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows } => ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows }),
+        Recipe::Splice { thickness, margin, bolt, hole, rows } => ConnectionKind::Splice(EndPlate { thickness, margin, bolt, hole, rows, follows_profile: false }),
+        Recipe::BasePlate { thickness, margin, grout, bolt, hole, length } => ConnectionKind::BasePlate(BasePlate { thickness, margin, grout, bolt, hole, length }),
+        Recipe::Bend { radius, role } => ConnectionKind::Bend(Bend { radius, role: run(role) }),
+        Recipe::Tee { length, role } => ConnectionKind::Tee(Tee { length, role: run(role) }),
+        Recipe::Transition { length, role } => ConnectionKind::Transition(Transition { length, role: run(role) }),
         // a line join: square is the butt (its first runs through), the others the mitre with their
         // finish set (see [`line`])
         Recipe::LineJoin { finish: EdgeFinish::Square, .. } => ConnectionKind::Butt,
         Recipe::LineJoin { .. } => ConnectionKind::Mitre,
+    }
+}
+
+/// The kernel's run of a service that the library's role names.
+fn run(role: LinearRole) -> bim_core::LinearRole {
+    match role {
+        LinearRole::Pipe => bim_core::LinearRole::Pipe,
+        LinearRole::CableTray => bim_core::LinearRole::CableTray,
+        LinearRole::Duct => bim_core::LinearRole::Duct,
+        _ => bim_core::LinearRole::Member,
+    }
+}
+
+/// The library's role of a run of a service; none for a member, which has no fittings.
+fn of_run(role: bim_core::LinearRole) -> Option<LinearRole> {
+    match role {
+        bim_core::LinearRole::Pipe => Some(LinearRole::Pipe),
+        bim_core::LinearRole::CableTray => Some(LinearRole::CableTray),
+        bim_core::LinearRole::Duct => Some(LinearRole::Duct),
+        bim_core::LinearRole::Member => None,
     }
 }
 
@@ -61,7 +90,12 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
         ConnectionKind::ButtToProfile => Recipe::ButtToProfile,
         ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows, follows_profile }) => Recipe::EndPlate { thickness, margin, bolt, hole, rows, follows_profile },
         ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows }) => Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows },
-        ConnectionKind::Apart | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) => return None,
+        ConnectionKind::Splice(EndPlate { thickness, margin, bolt, hole, rows, .. }) => Recipe::Splice { thickness, margin, bolt, hole, rows },
+        ConnectionKind::BasePlate(BasePlate { thickness, margin, grout, bolt, hole, length }) => Recipe::BasePlate { thickness, margin, grout, bolt, hole, length },
+        ConnectionKind::Bend(Bend { radius, role }) => Recipe::Bend { radius, role: of_run(role)? },
+        ConnectionKind::Tee(Tee { length, role }) => Recipe::Tee { length, role: of_run(role)? },
+        ConnectionKind::Transition(Transition { length, role }) => Recipe::Transition { length, role: of_run(role)? },
+        ConnectionKind::Apart => return None,
     })
 }
 
@@ -102,6 +136,14 @@ pub fn for_planars(library: &Library) -> impl Iterator<Item = &ConnectionType> {
 /// The types of `library` that stand between two members: what a join of two members can be.
 pub fn for_members(library: &Library) -> impl Iterator<Item = &ConnectionType> {
     library.connection_types.iter().filter(|t| t.between == Between::Members)
+}
+
+/// The types of `library` a join that does `now` can be of: the fittings for a join that is one
+/// (a bend, a tee or a transition between service runs), the others for every other join of
+/// two members.
+pub fn for_join<'a>(library: &'a Library, now: &ConnectionKind) -> impl Iterator<Item = &'a ConnectionType> {
+    let fitting = now.is_fitting();
+    for_members(library).filter(move |t| t.recipe.is_fitting() == fitting)
 }
 
 /// The type of `library` a join that does `kind` is of: the first between two members with
@@ -145,13 +187,16 @@ fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
     let metres = typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()).map(|mm| mm / 1000.0);
     let count = typed.trim().parse::<u32>().ok();
     let (size, rows): (Option<&mut f64>, Option<&mut u32>) = match (recipe, field) {
-        (Recipe::EndPlate { thickness, .. } | Recipe::FinPlate { thickness, .. }, Field::Thickness) => (Some(thickness), None),
-        (Recipe::EndPlate { margin, .. }, Field::Margin) => (Some(margin), None),
+        (Recipe::EndPlate { thickness, .. } | Recipe::FinPlate { thickness, .. } | Recipe::Splice { thickness, .. } | Recipe::BasePlate { thickness, .. }, Field::Thickness) => (Some(thickness), None),
+        (Recipe::EndPlate { margin, .. } | Recipe::Splice { margin, .. } | Recipe::BasePlate { margin, .. }, Field::Margin) => (Some(margin), None),
         (Recipe::FinPlate { edge, .. }, Field::Margin) => (Some(edge), None),
         (Recipe::FinPlate { gap, .. }, Field::Gap) => (Some(gap), None),
-        (Recipe::EndPlate { bolt, .. } | Recipe::FinPlate { bolt, .. }, Field::Bolt) => (Some(bolt), None),
-        (Recipe::EndPlate { hole, .. } | Recipe::FinPlate { hole, .. }, Field::Hole) => (Some(hole), None),
-        (Recipe::EndPlate { rows, .. } | Recipe::FinPlate { rows, .. }, Field::Rows) => (None, Some(rows)),
+        (Recipe::BasePlate { grout, .. }, Field::Grout) => (Some(grout), None),
+        (Recipe::BasePlate { length, .. }, Field::Length) => (Some(length), None),
+        (Recipe::Tee { length, .. } | Recipe::Transition { length, .. }, Field::Length) => (Some(length), None),
+        (Recipe::EndPlate { bolt, .. } | Recipe::FinPlate { bolt, .. } | Recipe::Splice { bolt, .. } | Recipe::BasePlate { bolt, .. }, Field::Bolt) => (Some(bolt), None),
+        (Recipe::EndPlate { hole, .. } | Recipe::FinPlate { hole, .. } | Recipe::Splice { hole, .. } | Recipe::BasePlate { hole, .. }, Field::Hole) => (Some(hole), None),
+        (Recipe::EndPlate { rows, .. } | Recipe::FinPlate { rows, .. } | Recipe::Splice { rows, .. }, Field::Rows) => (None, Some(rows)),
         _ => return false,
     };
     match (size, metres, rows, count) {
@@ -167,6 +212,24 @@ fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
     let mm = |v: f64| bim_library::millimetres(v, Lang::En);
     match *recipe {
         Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile | Recipe::LineJoin { .. } => Vec::new(),
+        Recipe::Splice { thickness, margin, bolt, hole, rows } => vec![
+            (Field::Thickness, l.text("Plaatdikte (mm)", "Plate thickness (mm)"), mm(thickness)),
+            (Field::Margin, l.text("Plaat buiten het profiel (mm)", "Plate past the profile (mm)"), mm(margin)),
+            (Field::Bolt, l.text("Bout (mm)", "Bolt (mm)"), mm(bolt)),
+            (Field::Hole, l.text("Gat (mm)", "Hole (mm)"), mm(hole)),
+            (Field::Rows, l.text("Bouten per rij", "Bolts per row"), rows.to_string()),
+        ],
+        Recipe::BasePlate { thickness, margin, grout, bolt, hole, length } => vec![
+            (Field::Thickness, l.text("Plaatdikte (mm)", "Plate thickness (mm)"), mm(thickness)),
+            (Field::Margin, l.text("Plaat buiten het profiel (mm)", "Plate past the profile (mm)"), mm(margin)),
+            (Field::Grout, l.text("Mortellaag (mm)", "Grout (mm)"), mm(grout)),
+            (Field::Bolt, l.text("Anker (mm)", "Anchor (mm)"), mm(bolt)),
+            (Field::Hole, l.text("Gat (mm)", "Hole (mm)"), mm(hole)),
+            (Field::Length, l.text("Ankerlengte (mm)", "Anchor length (mm)"), mm(length)),
+        ],
+        Recipe::Tee { length, .. } => vec![(Field::Length, l.text("Aftak (mm)", "Branch (mm)"), mm(length))],
+        Recipe::Transition { length, .. } => vec![(Field::Length, l.text("Lengte (mm)", "Length (mm)"), mm(length))],
+        Recipe::Bend { .. } => Vec::new(),
         Recipe::EndPlate { thickness, margin, bolt, hole, rows, .. } => vec![
             (Field::Thickness, l.text("Plaatdikte (mm)", "Plate thickness (mm)"), mm(thickness)),
             (Field::Margin, l.text("Plaat buiten het profiel (mm)", "Plate past the profile (mm)"), mm(margin)),
@@ -335,7 +398,7 @@ pub impl App {
         let lang = crate::explorer_tab::lang(l);
         let view = &self.connection_view;
         // the favourites first, then the last used, then the others; only those the typed words find
-        let listed: Vec<&ConnectionType> = bim_library::connection::pick_order(for_members(&self.library), &view.recent).into_iter().filter(|t| bim_library::connection::found(t, &view.find, lang)).collect();
+        let listed: Vec<&ConnectionType> = bim_library::connection::pick_order(for_join(&self.library, now), &view.recent).into_iter().filter(|t| bim_library::connection::found(t, &view.find, lang)).collect();
         let mark = |t: &ConnectionType| if t.favourite { "★ " } else if view.recent.contains(&t.id) { "↺ " } else { "" };
         let choices: Vec<Choice> = listed.iter().map(|t| Choice { id: t.id.clone(), name: format!("{}{} · {}", mark(t), t.family.name(lang), t.name(lang)) }).collect();
         let of = type_of(&self.library, now).map(|t| t.id.clone());
@@ -382,6 +445,28 @@ mod tests {
         assert!(recipe(&ConnectionKind::Apart).is_none() && type_of(&library, &ConnectionKind::Apart).is_none());
         // a cut is no join of two members
         assert!(type_of(&library, &ConnectionKind::Cut).is_none() && for_members(&library).all(|t| t.recipe != Recipe::Cut));
+    }
+
+    #[test]
+    fn a_splice_a_base_plate_and_the_fittings_of_services_are_the_kernels_too() {
+        use bim_core::join::{BasePlate, Bend, Tee, Transition};
+        use bim_core::LinearRole as Run;
+        let library = Library::starter();
+        let id = |k: &ConnectionKind| type_of(&library, k).map(|t| t.id.clone());
+        assert_eq!(id(&ConnectionKind::Splice(EndPlate::default())).as_deref(), Some("steel.splice.m20-2x2"));
+        assert_eq!(id(&ConnectionKind::BasePlate(BasePlate::default())).as_deref(), Some("steel.base-plate.m24"));
+        assert_eq!(id(&ConnectionKind::Bend(Bend::of(Run::Duct))).as_deref(), Some("services.bend.duct"));
+        assert_eq!(id(&ConnectionKind::Tee(Tee::of(Run::Pipe))).as_deref(), Some("services.tee.pipe"));
+        assert_eq!(id(&ConnectionKind::Transition(Transition::of(Run::CableTray))).as_deref(), Some("services.transition.cable-tray"));
+        // a splice that follows no profile, whatever its plate's flag: the kernel's splice has no use for it
+        assert_eq!(recipe(&ConnectionKind::Splice(EndPlate::default())).map(|r| kind(&r)), Some(ConnectionKind::Splice(EndPlate::default())));
+        // a join of service runs lists the fittings; a join of members lists none
+        let of = |now: &ConnectionKind| for_join(&library, now).map(|t| t.id.clone()).collect::<Vec<_>>();
+        let fittings = of(&ConnectionKind::Tee(Tee::of(Run::Duct)));
+        assert_eq!(fittings.len(), 9);
+        assert!(fittings.iter().all(|k| k.starts_with("services.")));
+        let members = of(&ConnectionKind::Butt);
+        assert!(members.iter().any(|k| k == "steel.splice.m20-2x2") && members.iter().all(|k| !k.starts_with("services.")));
     }
 
     #[test]

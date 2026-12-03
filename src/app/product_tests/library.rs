@@ -223,7 +223,7 @@ pub mod connections {
         let p = app.theme.palette();
         let l = Language::English;
         let per: Vec<usize> = Family::ALL.iter().map(|family| app.connection_tiles(p, l, &app.library, *family).len()).collect();
-        assert_eq!(per, [22, 2, 0, 1, 0, 0, 0, 1]);
+        assert_eq!(per, [26, 2, 0, 1, 0, 0, 0, 10]);
         app.connection_update(ConnectionMessage::Pick("steel.fin-plate.m20-3".into()));
         // of another library: its sizes, and the way to take it
         let other = Library::starter();
