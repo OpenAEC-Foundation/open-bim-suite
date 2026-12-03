@@ -162,6 +162,7 @@ pub fn change_message(plan: &DesignPlan, old: &dyn Fn(&str) -> Option<Vec<u8>>, 
 
 /// The files of the project's options and variants in `folder` that `plan` no longer has: those
 /// whose marker says they belong to its base file.
+#[cfg(not(target_arch = "wasm32"))]
 fn stale_files(folder: &Path, plan: &DesignPlan) -> Vec<(String, Value)> {
     let mut out = Vec::new();
     for sub in ["options", "variants"] {
