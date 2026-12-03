@@ -548,6 +548,31 @@ pub mod panel {
     }
 
     #[test]
+    fn an_above_test_is_set_in_the_editor_and_finds_the_pipe_over_the_wall_in_the_run_and_the_tools() {
+        let mut app = App::default();
+        // a wall 3 m high, and a pipe 0.2 m over its top
+        app.set_model(Arc::new(blocks(&[(1u64, [0.0f32, 0.0, 0.0], [4.0f32, 0.2, 3.0]), (2, [1.0, 0.0, 3.2], [1.3, 0.2, 3.4])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::ClashKindOf(0, crate::collab::rules::ClashKind::Above));
+        let _ = app.collab_update(Event::ClashAmount(0, "300".into()));
+        let rule = app.collab.rules().unwrap().clashes[0].clone();
+        assert_eq!((rule.kind, rule.clearance_mm), (crate::collab::rules::ClashKind::Above, 300.0));
+        // the run and the tools say the same: the pipe lies 200 mm above the wall
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 1, "{run}");
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        let first = &list["clashes"][0];
+        assert_eq!((first["kind"].as_str(), first["a"].as_u64(), first["b"].as_u64(), first["distance_mm"].as_f64()), (Some("Above"), Some(2), Some(1), Some(200.0)), "{first}");
+        let tests = app.collab_command("collab_rules", &serde_json::json!({ "action": "list" })).unwrap();
+        let test = &tests["rule_sets"][app.collab.rule_set]["clash_tests"][0];
+        assert_eq!((test["kind"].as_str(), test["clearance_mm"].as_f64()), (Some("Above"), Some(300.0)), "{test}");
+        // 150 mm is not far enough
+        let _ = app.collab_update(Event::ClashAmount(0, "150".into()));
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 0, "{run}");
+    }
+
+    #[test]
     fn what_is_measured_and_remarked_goes_with_an_issue_and_comes_back() {
         use crate::measure::{geometry::Distance, Measurement};
         let mut app = App::default();

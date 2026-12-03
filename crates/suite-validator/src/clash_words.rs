@@ -76,7 +76,8 @@ fn of_any(class: &str, classes: &[&str]) -> bool {
 /// The words for a clash of an element of class `a` with one of `b`: what goes through or into
 /// what. The service comes first (the duct goes through the beam, not the other way round).
 fn words(a: &str, b: &str, kind: Kind, reach: Reach, copy: bool, l: Language) -> Option<String> {
-    let (a, b) = if of_any(a, &SERVICES) || !of_any(b, &SERVICES) && of_any(b, &STRUCTURE) { (a, b) } else { (b, a) };
+    // (what lies above comes first, whatever it is)
+    let (a, b) = if kind == Kind::Above || of_any(a, &SERVICES) || !of_any(b, &SERVICES) && of_any(b, &STRUCTURE) { (a, b) } else { (b, a) };
     let (first, second) = (class_word(a, l)?, class_word(b, l)?);
     let capital = |s: &str| s.chars().next().map(|c| c.to_uppercase().collect::<String>() + &s[c.len_utf8()..]).unwrap_or_default();
     Some(if copy {
@@ -85,6 +86,7 @@ fn words(a: &str, b: &str, kind: Kind, reach: Reach, copy: bool, l: Language) ->
         let how = match (kind, reach) {
             (Kind::Near, _) => l.text("te dicht bij", "too near"),
             (Kind::Hidden, _) => l.text("niet te zien achter", "out of sight behind"),
+            (Kind::Above, _) => l.text("boven", "above"),
             (Kind::Inside, _) => l.text("in", "inside"),
             (Kind::Unframed, _) => l.text("zonder staal in", "without steel in"),
             (_, Reach::Through) => l.text("door", "through"),

@@ -657,6 +657,7 @@ pub impl App {
                             kind(l.text("Vrije ruimte", "Clearance"), rule.kind == ClashKind::Clearance, ClashKind::Clearance),
                             kind(l.text("Zichtlijn", "Sight line"), rule.kind == ClashKind::Sight, ClashKind::Sight),
                             kind(l.text("Kozijnstaal", "Frame steel"), rule.kind == ClashKind::Frame, ClashKind::Frame),
+                            kind(l.text("Erboven", "Above"), rule.kind == ClashKind::Above, ClashKind::Above),
                             Space::new().width(Length::Fill),
                             container(w::text_field(look, "", amount, Some(move |t| go(Event::ClashAmount(k, t))), D::Compact, None)).width(64),
                             w::secondary(look, if rule.kind == ClashKind::Sight { "m" } else { "mm" }),
@@ -856,6 +857,7 @@ pub impl App {
                 },
                 Kind::Inside => (l.text("ligt erin", "lies inside").to_string(), Tone::Error),
                 Kind::Near => (format!("{mm} mm {}", l.text("ertussen", "apart")), Tone::Warning),
+                Kind::Above => (format!("{mm} mm {}", l.text("erboven", "above")), Tone::Warning),
                 Kind::Hidden => (format!("{:.0}% {}", clash.distance * 100.0, l.text("niet te zien", "out of sight")), Tone::Error),
                 Kind::Unframed => (format!("{}: {}", l.text("geen", "no"), crate::collab::frame::words(clash.distance as u8, l == Language::Dutch)), Tone::Error),
             };

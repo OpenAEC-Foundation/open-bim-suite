@@ -37,6 +37,10 @@ pub enum Test {
     Hard { tolerance: f32 },
     /// Elements nearer than `distance` (metres) that do not cross.
     Clearance { distance: f32 },
+    /// The first element lies above the second, its underside less than `distance` (metres)
+    /// over the second's top, the two overlapping in plan (by their boxes). Within one set
+    /// either may be the upper.
+    Above { distance: f32 },
 }
 
 pub use crate::app::kinds::validator::clash::Kind;
@@ -202,7 +206,7 @@ const BATCH: usize = 64;
 pub fn clashes_in_batches(first: &[Solid], second: &[Solid], within: bool, test: Test, skip: &(dyn Fn(usize, usize) -> bool + Sync), cancel: &AtomicBool, take: &mut dyn FnMut(Vec<Clash>) -> bool) {
     let reach = match test {
         Test::Hard { .. } => 0.0,
-        Test::Clearance { distance } => distance.max(0.0),
+        Test::Clearance { distance } | Test::Above { distance } => distance.max(0.0),
     };
     let index = BoxIndex::new(second);
     let index = &index;
@@ -215,11 +219,7 @@ pub fn clashes_in_batches(first: &[Solid], second: &[Solid], within: bool, test:
             if skip(i, j) {
                 continue;
             }
-            let found = match test {
-                Test::Hard { tolerance } => hard(a, b, tolerance.max(0.0)),
-                Test::Clearance { distance } => near(a, b, distance),
-            };
-            out.extend(found.map(|(kind, at, distance, nearest)| Clash { a: i, b: j, kind, at, distance, nearest }));
+            out.extend(test_pair(test, a, b, within).map(|(swap, kind, at, distance, nearest)| if swap { Clash { a: j, b: i, kind, at, distance, nearest } } else { Clash { a: i, b: j, kind, at, distance, nearest } }));
         }
         out
     };
@@ -393,6 +393,37 @@ fn hard(a: &Solid, b: &Solid, tolerance: f32) -> Option<(Kind, Vec3, f32, Option
         }
     }
     None
+}
+
+/// What a test finds of two elements: whether the clash lies the other way round (the second
+/// element of the pair is the first of the clash), and how they clash.
+fn test_pair(test: Test, a: &Solid, b: &Solid, within: bool) -> Option<(bool, Kind, Vec3, f32, Option<[Vec3; 2]>)> {
+    let plain = |found: Option<(Kind, Vec3, f32, Option<[Vec3; 2]>)>| found.map(|(kind, at, d, n)| (false, kind, at, d, n));
+    match test {
+        Test::Hard { tolerance } => plain(hard(a, b, tolerance.max(0.0))),
+        Test::Clearance { distance } => plain(near(a, b, distance)),
+        // the upper one comes first: within one set it may be either
+        Test::Above { distance } => plain(above(a, b, distance)).or_else(|| if within { above(b, a, distance).map(|(kind, at, d, n)| (true, kind, at, d, n)) } else { None }),
+    }
+}
+
+/// Whether `a` lies above `b` within `distance`: their boxes overlap in plan and the underside
+/// of `a` is no more than `distance` over the top of `b` (no less than none: an element that
+/// goes into the other is a crossing). Where: halfway the gap, in the middle of the overlap;
+/// how far: the gap.
+fn above(a: &Solid, b: &Solid, distance: f32) -> Option<(Kind, Vec3, f32, Option<[Vec3; 2]>)> {
+    let (lo, hi) = (a.min.max(b.min), a.max.min(b.max));
+    if hi.x - lo.x <= 1e-4 || hi.y - lo.y <= 1e-4 {
+        return None;
+    }
+    let gap = a.min.z - b.max.z;
+    if gap < -1e-4 || gap >= distance {
+        return None;
+    }
+    let gap = gap.max(0.0);
+    let (x, y) = ((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0);
+    let (p, q) = (Vec3::new(x, y, a.min.z), Vec3::new(x, y, b.max.z));
+    Some((Kind::Above, (p + q) / 2.0, gap, Some([p, q])))
 }
 
 /// The nearest points of a point and a triangle.
@@ -618,6 +649,35 @@ mod tests {
     }
 
     #[test]
+    fn a_pipe_over_a_cabinet_is_found_within_the_distance_asked() {
+        // a cabinet of 1 × 0.6 m, 2 m high; a pipe over it 0.3 m up, then 0.5 m, then one beside it
+        let cabinet = || block([0.0, 0.0, 0.0], [1.0, 0.6, 2.0]);
+        let pipe = |z: f32| block([0.2, -1.0, z], [0.35, 2.0, z + 0.15]);
+        let test = Test::Above { distance: 0.4 };
+        let found = run(pipe(2.3), cabinet(), test);
+        assert_eq!((found.len(), found[0].kind), (1, Kind::Above), "{found:?}");
+        // the gap is 0.3 m: from the top of the cabinet to the underside of the pipe
+        assert!((found[0].distance - 0.3).abs() < 1e-5 && (found[0].at.z - 2.15).abs() < 1e-5, "{:?}", found[0]);
+        let [p, q] = found[0].nearest.expect("points");
+        assert!((p.z - 2.3).abs() < 1e-5 && (q.z - 2.0).abs() < 1e-5 && (p.x - q.x).abs() < 1e-5 && (p.y - q.y).abs() < 1e-5, "{p:?} {q:?}");
+        // too far up, beside the cabinet, and under it (the first side has to be the upper one)
+        assert!(run(pipe(2.5), cabinet(), test).is_empty(), "0.5 m is too far");
+        assert!(run(block([1.2, -1.0, 2.3], [1.35, 2.0, 2.45]), cabinet(), test).is_empty(), "beside");
+        assert!(run(cabinet(), pipe(2.3), test).is_empty(), "under");
+        // resting on it counts; one that goes into it does not (that is a crossing)
+        assert_eq!(run(pipe(2.0), cabinet(), test).len(), 1);
+        assert!(run(pipe(1.9), cabinet(), test).is_empty());
+    }
+
+    #[test]
+    fn within_one_set_either_one_may_be_the_upper() {
+        let set = [block([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), block([0.2, 0.2, 1.2], [0.8, 0.8, 1.5])];
+        let found = clashes(&set, &set, true, Test::Above { distance: 0.5 }, &AtomicBool::new(false));
+        assert_eq!(found.iter().map(|c| (c.a, c.b, c.kind)).collect::<Vec<_>>(), [(1, 0, Kind::Above)]);
+        assert!((found[0].distance - 0.2).abs() < 1e-5);
+    }
+
+    #[test]
     fn a_wall_between_an_eye_and_a_sign_stands_in_the_line_of_sight() {
         let wall = block([2.0, -2.0, 0.0], [2.2, 2.0, 3.0]);
         assert!(segment_hits(&wall, Vec3::new(0.0, 0.0, 1.6), Vec3::new(5.0, 0.0, 2.4)));
@@ -677,7 +737,7 @@ mod scale_tests {
     fn reference(first: &[Solid], second: &[Solid], within: bool, test: Test, skip: &dyn Fn(usize, usize) -> bool) -> Vec<Clash> {
         let reach = match test {
             Test::Hard { .. } => 0.0,
-            Test::Clearance { distance } => distance.max(0.0),
+            Test::Clearance { distance } | Test::Above { distance } => distance.max(0.0),
         };
         let mut out = Vec::new();
         for (i, a) in first.iter().enumerate() {
@@ -688,11 +748,7 @@ mod scale_tests {
                 if (a.min - b.max).max(b.min - a.max).max_element() > reach || skip(i, j) {
                     continue;
                 }
-                let found = match test {
-                    Test::Hard { tolerance } => hard(a, b, tolerance.max(0.0)),
-                    Test::Clearance { distance } => near(a, b, distance),
-                };
-                out.extend(found.map(|(kind, at, distance, nearest)| Clash { a: i, b: j, kind, at, distance, nearest }));
+                out.extend(test_pair(test, a, b, within).map(|(swap, kind, at, distance, nearest)| if swap { Clash { a: j, b: i, kind, at, distance, nearest } } else { Clash { a: i, b: j, kind, at, distance, nearest } }));
             }
         }
         out
@@ -707,7 +763,7 @@ mod scale_tests {
     fn a_mid_size_project_gives_the_clashes_of_testing_every_pair() {
         let (solids, model) = project(1500, 60.0, 4);
         let skip = |i: usize, j: usize| model[i] == model[j];
-        for test in [Test::Hard { tolerance: 0.002 }, Test::Clearance { distance: 0.05 }] {
+        for test in [Test::Hard { tolerance: 0.002 }, Test::Clearance { distance: 0.05 }, Test::Above { distance: 0.8 }] {
             let want = sorted(reference(&solids, &solids, true, test, &skip));
             let got = sorted(clashes_but(&solids, &solids, true, test, &skip, &AtomicBool::new(false)));
             assert!(!want.is_empty());

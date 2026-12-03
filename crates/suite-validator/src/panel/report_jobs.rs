@@ -352,6 +352,7 @@ pub impl App {
                         Kind::Crossing => "crossing",
                         Kind::Inside => "inside",
                         Kind::Near => "clearance",
+                        Kind::Above => "above",
                         Kind::Hidden => "out of sight",
                         Kind::Unframed => "steel missing",
                     };

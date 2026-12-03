@@ -114,6 +114,8 @@ pub impl ClashRule {
             ClashKind::Sight => super::clash::Test::Hard { tolerance: 0.0 },
             // a frame test looks for what is missing, not at crossings
             ClashKind::Frame => super::clash::Test::Hard { tolerance: 0.0 },
+            // how far over, in the same field as the clearance
+            ClashKind::Above => super::clash::Test::Above { distance: self.clearance_mm.max(0.0) / 1000.0 },
         }
     }
 

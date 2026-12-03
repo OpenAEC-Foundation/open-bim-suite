@@ -646,7 +646,7 @@ pub impl App {
                     if mm.is_finite() && (0.0..=10_000.0).contains(&mm) {
                         match rule.kind {
                             ClashKind::Hard => rule.tolerance_mm = mm,
-                            ClashKind::Clearance => rule.clearance_mm = mm,
+                            ClashKind::Clearance | ClashKind::Above => rule.clearance_mm = mm,
                             ClashKind::Sight => rule.sight_m = mm,
                             ClashKind::Frame => rule.frame_reach_mm = mm,
                         }

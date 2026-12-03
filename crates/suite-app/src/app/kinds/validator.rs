@@ -800,6 +800,9 @@ pub enum ClashKind {
     /// Openings (the first side) that lack steel (the second side) around them: a post at each
     /// side, a lintel above and, a window, a sill member below.
     Frame,
+    /// The first side lies above the second, within the clearance distance asked: a pipe over a
+    /// switch cabinet. (Below: the sides the other way round.)
+    Above,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -1746,7 +1749,7 @@ impl Reach {
     /// those of the two elements (min, max).
     pub fn of(kind: Kind, depth: f32, a: (Vec3, Vec3), b: (Vec3, Vec3)) -> Reach {
         match kind {
-            Kind::Near => Reach::Near,
+            Kind::Near | Kind::Above => Reach::Near,
             Kind::Hidden | Kind::Unframed => Reach::Partly,
             Kind::Inside => Reach::Through,
             Kind::Crossing => {
@@ -1938,5 +1941,8 @@ pub enum Kind {
     /// The opening `a` lacks steel around it (a frame test): which sides, as the bits of
     /// [`frame`], is in the clash's distance.
     Unframed,
+    /// The first lies above the second within the distance asked (an above test): its distance
+    /// is the gap.
+    Above,
 }
 }
