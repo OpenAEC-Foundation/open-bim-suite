@@ -72,6 +72,33 @@ The Modeller builds everything from the base elements of `bim-core`:
 3. Every tool, panel, schedule and export reads the base element and its class; none keeps a list
    of its own per class.
 
+## The IFCX attributes of a modelled element
+
+A modelled element is a node with its `bsi::ifc::class`, its mesh and these attributes:
+
+| Attribute | Holds |
+| --- | --- |
+| `openaec::obs::modelElement` | The suite's own definitions: the element's and those of the connections it is the primary member of. The suite rebuilds the element from this alone. |
+| `openaec::wallDefinition` | A straight wall's axis (`start`, `end`, in the plan), `base`, `height` and `thickness`, in metres (`unit`), in the project's frame (`frame`). |
+| `openaec::materialLayerSetUsage` | How a wall or slab with a build-up uses its layer set: `layerSet` (the path of its node), `reference` (`axis` for a wall, `top` for a slab), `direction` (`right-to-left` along the axis, exterior on the right; `downward`), `offset` and `thickness`. |
+| `openaec::materialLayers` | On a node of its own: an ordered set of layers (`material`, `thickness`, `cavity`). Elements of the same build-up and layers share one node. |
+
+`openaec::element` is the name `openaec::obs::modelElement` replaces. It is still read (the new
+name wins where a layer holds both, so a file of an earlier version and a layer over it compose),
+and never written. IFCX Explorer uses the same name for a description of an element; a value that
+is not a modelled element is ignored by the suite and the node is drawn from its mesh. The file's
+`schemas` stays empty: the suite writes no schema entries for these attributes.
+
+Other attributes the suite writes, kept under their names until the owner names them:
+`openaec::derived`, `openaec::grid`, `openaec::rooms`, `openaec::options`, `openaec::option`,
+`openaec::variant`, the library's (`openaec::material`, `openaec::buildup`,
+`openaec::lineartype`, `openaec::profile`, `openaec::systemtype`, `openaec::classification`,
+`openaec::drawingset`, `openaec::viewtemplate`, `openaec::detail`), the drawing standard's
+(`openaec::drawing::*`), `openaec::housestyle`, the document register's `openaec::document::*`
+and the drawings' `o3v::*`. `openaec::buildup` is a reusable layer set as `openaec::materialLayers`
+is; whether it becomes that name is for the owner to say. Piles, driving zones and reinforcement
+travel inside `openaec::obs::modelElement` and as `bsi::ifc::prop::*` properties.
+
 ## Left open
 
 - The library's build-up role `Roof` is exported as an `IfcSlab` with the predefined type `ROOF`,
