@@ -454,6 +454,7 @@ impl Studio {
                 (l.text("Versie", "Version"), vec![smalls(&["bcf.v21", "bcf.v30"])]),
                 (l.text("Versturen", "Send"), vec![large("bcf.send"), smalls(&["bcf.open-only"])]),
                 (l.text("Rapport", "Report"), vec![smalls(&["bcf.report", "bcf.pdf"])]),
+                (l.text("Server", "Server"), vec![large("bcf.server-sync"), smalls(&["bcf.server-setup", "bcf.server-connect", "bcf.server-off"])]),
             ],
         };
         let mut groups = groups;

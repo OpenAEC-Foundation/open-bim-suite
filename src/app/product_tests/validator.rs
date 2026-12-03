@@ -1065,6 +1065,38 @@ pub mod panel {
         assert!(app.collab.overview.is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn the_server_commands_follow_the_connection_and_the_setup_shows_the_fields_of_the_pane() {
+        use crate::product::PLANNED;
+        let planned = |id: &str| *PLANNED.iter().find(|p| p.id == id).unwrap_or_else(|| panic!("{id}"));
+        let mut app = App::default();
+        // not the server of the person who runs the test
+        app.collab.server = Default::default();
+        let ids = ["bcf.server-setup", "bcf.server-connect", "bcf.server-sync", "bcf.server-off"];
+        let enabled = |app: &App| ids.map(|id| planned(id).enabled(&app.collab));
+        assert_eq!(enabled(&app), [true, false, false, false]);
+        // an address typed: connecting is possible, and letting go
+        let _ = app.collab_update(Event::Server(0, "https://bcf.example".into()));
+        assert_eq!(enabled(&app), [true, true, false, true]);
+        // a project chosen: syncing too
+        app.collab.server.project = "p1".into();
+        assert_eq!(enabled(&app), [true, true, true, true]);
+        // while something runs, nothing starts a second call
+        app.collab.running = true;
+        assert_eq!(enabled(&app), [true, false, false, true]);
+        // each sets off the event of the pane's own button before
+        assert!(matches!(planned("bcf.server-connect").event(&app.collab), Some(Event::ServerConnect)));
+        assert!(matches!(planned("bcf.server-sync").event(&app.collab), Some(Event::ServerSync)));
+        assert!(matches!(planned("bcf.server-off").event(&app.collab), Some(Event::ServerOff)));
+        // the setup shows the address and the token in the pane, and the command is pressed in
+        assert_eq!(planned("bcf.server-setup").mode(&app.collab), Some(false));
+        let _ = app.collab_update(planned("bcf.server-setup").event(&app.collab).unwrap());
+        assert!(app.collab.setup_open);
+        assert_eq!(planned("bcf.server-setup").mode(&app.collab), Some(true));
+        let _ = app.collab_update(planned("bcf.server-setup").event(&app.collab).unwrap());
+        assert!(!app.collab.setup_open);
+    }
 }
 
 pub mod classify {

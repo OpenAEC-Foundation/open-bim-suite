@@ -2,6 +2,13 @@
   "locale": "sv",
   "name": "Svenska",
   "messages": {
+    "Set up server": "Ställ in server",
+    "Disconnect": "Koppla från",
+    "Fill in the address and the token of a BCF server in the pane": "Fyll i adressen och token för en BCF-server i panelen",
+    "Connect to the BCF server and fetch its projects": "Anslut till BCF-servern och hämta dess projekt",
+    "Bring the issues and the project on the server in line": "Jämför ärendena med projektet på servern",
+    "Let go of the connection to the server": "Släpp anslutningen till servern",
+    "Or share issues through a BCF server: its address and your token; connecting and syncing are on the BCF tab.": "Eller dela ärenden via en BCF-server: dess adress och din token; anslutning och synkning finns på fliken BCF.",
     "Gone": "Borta",
     "Untitled": "Utan titel",
     "Nothing changed.": "Inget har ändrats.",

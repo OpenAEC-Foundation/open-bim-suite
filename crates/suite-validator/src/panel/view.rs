@@ -254,19 +254,16 @@ pub impl App {
             Element::from(
                 row![
                     w::secondary(look, format!("{}: {name} (BCF {})", l.text("Server", "Server"), state.server.version)).width(Length::Fill),
-                    w::button(look, l.text("Synchroniseren", "Sync"), K::Secondary, D::Compact, None, (!state.running).then(|| go(Event::ServerSync))),
-                    w::button(look, l.text("Stoppen", "Stop"), K::Quiet, D::Compact, None, Some(go(Event::ServerOff))),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),
             )
         } else {
             let mut server = column![
-                w::secondary(look, l.text("Of deel issues via een BCF-server: het adres en je token.", "Or share issues through a BCF server: its address and your token.")),
+                w::secondary(look, l.text("Of deel issues via een BCF-server: het adres en je token; verbinden en synchroniseren staan op het tabblad BCF.", "Or share issues through a BCF server: its address and your token; connecting and syncing are on the BCF tab.")),
                 row![
                     container(w::text_field(look, "https://…", &state.server.base, Some(|t| go(Event::Server(0, t))), D::Compact, None)).width(Length::FillPortion(3)),
                     container(w::text_field(look, l.text("Token", "Token"), &state.server.token, Some(|t| go(Event::Server(1, t))), D::Compact, None)).width(Length::FillPortion(2)),
-                    w::button(look, l.text("Verbinden", "Connect"), K::Secondary, D::Compact, None, (!state.running && !state.server.base.trim().is_empty()).then(|| go(Event::ServerConnect))),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),

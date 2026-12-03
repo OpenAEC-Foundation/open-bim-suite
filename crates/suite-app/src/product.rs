@@ -385,7 +385,7 @@ pub fn current_command_id(id: &str) -> &str {
 
 /// The Validator's commands, by ribbon group: issues (BCF), checks (IDS and the built-in
 /// ones), clashes and the rule set that holds them.
-pub const PLANNED: [Planned; 16] = [
+pub const PLANNED: [Planned; 20] = [
     Planned { id: "bcf.issue", icon: "git.issue" },
     Planned { id: "bcf.open", icon: "bcf.import" },
     Planned { id: "bcf.save", icon: "bcf.export" },
@@ -396,6 +396,10 @@ pub const PLANNED: [Planned; 16] = [
     Planned { id: "bcf.open-only", icon: "validation.highlight-failures" },
     Planned { id: "bcf.report", icon: "export.ifc-report" },
     Planned { id: "bcf.pdf", icon: "export.ifc-report" },
+    Planned { id: "bcf.server-setup", icon: "team.add" },
+    Planned { id: "bcf.server-connect", icon: "bcf.import" },
+    Planned { id: "bcf.server-sync", icon: "bcf.import" },
+    Planned { id: "bcf.server-off", icon: "file.save-as" },
     Planned { id: "collaborate.check", icon: "validation.workspace" },
     Planned { id: "collaborate.ids", icon: "validation.select-specification" },
     Planned { id: "collaborate.report", icon: "export.ifc-report" },
@@ -417,6 +421,10 @@ impl Planned {
             "bcf.open-only" => l.text("Alleen open", "Open only"),
             "bcf.report" => l.text("Rapport", "Report"),
             "bcf.pdf" => "PDF",
+            "bcf.server-setup" => l.text("Server instellen", "Set up server"),
+            "bcf.server-connect" => l.text("Verbinden", "Connect"),
+            "bcf.server-sync" => l.text("Synchroniseren", "Sync"),
+            "bcf.server-off" => l.text("Loskoppelen", "Disconnect"),
             "collaborate.ids" => l.text("IDS laden", "Load IDS"),
             "collaborate.check" => l.text("Model controleren", "Check model"),
             "collaborate.report" => l.text("Rapport opslaan", "Save report"),
@@ -439,6 +447,10 @@ impl Planned {
             "bcf.open-only" => l.text("Alleen de open issues versturen: de gesloten blijven weg", "Send the open issues only: the closed ones stay out"),
             "bcf.report" => l.text("De issues als pagina, met bij elk issue de afbeelding en de opmerkingen", "The issues as a page, each with its picture and its comments"),
             "bcf.pdf" => l.text("De issues als PDF-rapport in de huisstijl", "The issues as a PDF report in the house style"),
+            "bcf.server-setup" => l.text("Het adres en het token van een BCF-server invullen in het paneel", "Fill in the address and the token of a BCF server in the pane"),
+            "bcf.server-connect" => l.text("Verbinden met de BCF-server en de projecten ophalen", "Connect to the BCF server and fetch its projects"),
+            "bcf.server-sync" => l.text("De issues met het project op de server gelijktrekken", "Bring the issues and the project on the server in line"),
+            "bcf.server-off" => l.text("De verbinding met de server loslaten", "Let go of the connection to the server"),
             "collaborate.ids" => l.text("Een IDS toevoegen aan de regelset", "Add an IDS to the rule set"),
             "collaborate.check" => l.text("De IFC-modellen controleren op de regelset", "Check the IFC models on the rule set"),
             "collaborate.report" => l.text("Het resultaat van de controle opslaan als HTML-rapport", "Save what the check found as an HTML report"),
@@ -463,6 +475,10 @@ impl Planned {
             "bcf.open-only" => Event::SendOpen(!state.send_open),
             "bcf.report" => Event::ExportIssues,
             "bcf.pdf" => Event::Export(Report::IssuesPdf),
+            "bcf.server-setup" => Event::Setup(!state.setup_open),
+            "bcf.server-connect" => Event::ServerConnect,
+            "bcf.server-sync" => Event::ServerSync,
+            "bcf.server-off" => Event::ServerOff,
             "collaborate.ids" => Event::Open(File::Ids),
             "collaborate.check" => Event::Check,
             "collaborate.report" => Event::Export(Report::Html),
@@ -481,6 +497,9 @@ impl Planned {
         match self.id {
             "bcf.save" | "bcf.send" | "bcf.report" | "bcf.pdf" => issues,
             "bcf.save-selection" => state.topic.as_ref().is_some_and(|guid| state.issues.topics.iter().any(|t| &t.guid == guid)),
+            "bcf.server-connect" => !state.running && !state.server.base.trim().is_empty(),
+            "bcf.server-sync" => !state.running && state.server.ready(),
+            "bcf.server-off" => !state.server.base.trim().is_empty(),
             _ => self.event(state).is_some(),
         }
     }
@@ -493,6 +512,7 @@ impl Planned {
             "bcf.v21" => Some(!state.bcf3),
             "bcf.v30" => Some(state.bcf3),
             "bcf.open-only" => Some(state.send_open),
+            "bcf.server-setup" => Some(state.setup_open),
             _ => None,
         }
     }

@@ -2,6 +2,13 @@
   "locale": "it",
   "name": "Italiano",
   "messages": {
+    "Set up server": "Imposta server",
+    "Disconnect": "Disconnetti",
+    "Fill in the address and the token of a BCF server in the pane": "Inserisci nel pannello l'indirizzo e il token di un server BCF",
+    "Connect to the BCF server and fetch its projects": "Collegati al server BCF e recupera i suoi progetti",
+    "Bring the issues and the project on the server in line": "Allinea le segnalazioni al progetto sul server",
+    "Let go of the connection to the server": "Rilascia la connessione al server",
+    "Or share issues through a BCF server: its address and your token; connecting and syncing are on the BCF tab.": "Oppure condividi le segnalazioni tramite un server BCF: il suo indirizzo e il tuo token; collegamento e sincronizzazione sono nella scheda BCF.",
     "Gone": "Scomparse",
     "Untitled": "Senza titolo",
     "Nothing changed.": "Non è cambiato nulla.",

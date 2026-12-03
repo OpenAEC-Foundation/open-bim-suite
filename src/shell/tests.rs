@@ -1037,7 +1037,7 @@ fn the_switch_at_the_top_right_shows_each_product_with_its_own_ribbon() {
     assert_eq!(studio.left_panel(studio.look()).0, "Collaboration");
     // every command of the Validator is there; those that work on issues wait for the first one
     let commands = studio.default_commands();
-    let needs_issues = ["bcf.save", "bcf.save-selection", "bcf.send", "bcf.report", "bcf.pdf"];
+    let needs_issues = ["bcf.save", "bcf.save-selection", "bcf.send", "bcf.report", "bcf.pdf", "bcf.server-connect", "bcf.server-sync", "bcf.server-off"];
     for planned in PLANNED {
         assert!(commands.iter().any(|c| c.id == planned.id && (c.enabled || needs_issues.contains(&planned.id))), "{}", planned.id);
     }
@@ -1136,6 +1136,28 @@ fn the_pane_of_the_bcf_tab_tells_what_changed_and_an_issue_of_it_can_be_picked()
     // choosing one of them picks the issue in the list
     let _ = studio.update(Msg::App(Message::Collab(crate::app::kinds::validator::events::Event::Topic(Some(fresh.guid.clone())))));
     assert_eq!(studio.app.collab.topic.as_deref(), Some(fresh.guid.as_str()));
+}
+
+#[test]
+fn the_pane_leaves_connecting_and_syncing_to_the_bcf_tab_and_keeps_the_fields() {
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Product(Product::Validator));
+    let _ = studio.update(Msg::RibbonTab(1));
+    studio.app.collab.server = Default::default();
+    studio.app.collab.setup_open = true;
+    let summary = accessibility(&studio).summary();
+    // the sharing through a folder is still set up in the pane
+    assert!(summary.contains(&"Button: Choose folder".to_string()), "{summary:?}");
+    // connecting and syncing are in the ribbon once; the pane no longer holds them
+    let count = |what: &str| summary.iter().filter(|s| s.as_str() == what).count();
+    assert_eq!(count("Button: Connect"), 1, "{summary:?}");
+    assert_eq!(count("Button: Sync"), 1, "{summary:?}");
+    assert_eq!(count("Button: Stop"), 0, "{summary:?}");
+    // the commands are on the tab
+    let bcf = ribbon_ids(&studio, RibbonPage::Bcf);
+    for id in ["bcf.server-setup", "bcf.server-connect", "bcf.server-sync", "bcf.server-off"] {
+        assert!(bcf.contains(&id), "{id}: {bcf:?}");
+    }
 }
 
 #[test]

@@ -2,6 +2,13 @@
   "locale": "fr",
   "name": "Français",
   "messages": {
+    "Set up server": "Configurer le serveur",
+    "Disconnect": "Déconnecter",
+    "Fill in the address and the token of a BCF server in the pane": "Saisir dans le panneau l'adresse et le jeton d'un serveur BCF",
+    "Connect to the BCF server and fetch its projects": "Se connecter au serveur BCF et récupérer ses projets",
+    "Bring the issues and the project on the server in line": "Aligner les points sur le projet du serveur",
+    "Let go of the connection to the server": "Abandonner la connexion au serveur",
+    "Or share issues through a BCF server: its address and your token; connecting and syncing are on the BCF tab.": "Ou partagez les points via un serveur BCF : son adresse et votre jeton ; la connexion et la synchronisation sont dans l'onglet BCF.",
     "Gone": "Disparus",
     "Untitled": "Sans titre",
     "Nothing changed.": "Rien n'a changé.",

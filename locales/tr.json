@@ -2,6 +2,13 @@
   "locale": "tr",
   "name": "Türkçe",
   "messages": {
+    "Set up server": "Sunucuyu ayarla",
+    "Disconnect": "Bağlantıyı kes",
+    "Fill in the address and the token of a BCF server in the pane": "Panelde bir BCF sunucusunun adresini ve belirtecini gir",
+    "Connect to the BCF server and fetch its projects": "BCF sunucusuna bağlan ve projelerini getir",
+    "Bring the issues and the project on the server in line": "Konuları sunucudaki projeyle eşitle",
+    "Let go of the connection to the server": "Sunucu bağlantısını bırak",
+    "Or share issues through a BCF server: its address and your token; connecting and syncing are on the BCF tab.": "Ya da konuları bir BCF sunucusu üzerinden paylaş: adresi ve belirtecin; bağlanma ve eşitleme BCF sekmesinde.",
     "Gone": "Kayboldu",
     "Untitled": "Başlıksız",
     "Nothing changed.": "Hiçbir şey değişmedi.",
