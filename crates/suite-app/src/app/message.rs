@@ -573,6 +573,13 @@ pub enum Message {
     JoinFinish(bim_core::EdgeFinish),
     /// Join the wall and the slab, or the two slabs, selected, the join named so.
     JoinPlanes(&'static str),
+    /// Join the three or more walls selected where they meet: the first picked runs through, the
+    /// join named so.
+    JoinWallsThrough(&'static str),
+    /// Join the three or more walls selected, all mitred to the centre.
+    JoinWallsMitre(&'static str),
+    /// Let a member of the selected join run through.
+    JoinThrough(bim_core::ElementId),
     /// A click on a join's mark: it is selected.
     PickJoin(bim_core::ElementId),
     /// A finger (`true`) or a mouse button (`false`) went down.

@@ -257,6 +257,13 @@ impl Studio {
             Command::new("model.join-planes", l.text("Vlakken", "Planes"), go(Message::JoinPlanes(l.text("Verbinding", "Connection"))))
                 .icon(small("draw.l-shape"), large("draw.l-shape"))
                 .enabled(app.selected_planars()),
+            // three or more walls meeting at one point: one runs through, or all are mitred
+            Command::new("model.walls-through", l.text("Eén loopt door", "One runs through"), go(Message::JoinWallsThrough(l.text("Verbinding", "Connection"))))
+                .icon(small("grid.end-couple"), large("grid.end-couple"))
+                .enabled(app.selected_wall_node()),
+            Command::new("model.walls-mitre", l.text("Alles verstek", "All mitred"), go(Message::JoinWallsMitre(l.text("Verbinding", "Connection"))))
+                .icon(small("draw.l-shape"), large("draw.l-shape"))
+                .enabled(app.selected_wall_node()),
             Command::new("model.edit", l.text("Bewerken", "Edit"), go(Message::EditMode))
                 .icon(small("object.edit"), large("object.edit"))
                 .toggle(app.modeller.edit.is_some() || app.modeller.sketch.is_some())

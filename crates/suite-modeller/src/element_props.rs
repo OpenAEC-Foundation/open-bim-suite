@@ -707,6 +707,43 @@ pub impl App {
         self.put_join(name, made);
     }
 
+    /// Whether three or more walls are selected, which can be joined where they meet.
+    fn selected_wall_node(&self) -> bool {
+        let wall = |id: bim_core::ElementId| self.modeller.model.get(id).is_some_and(|e| matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })));
+        let picked = self.selected_bodies_in_order();
+        picked.len() >= 3 && picked.into_iter().all(wall)
+    }
+
+    /// Joins the three or more walls selected in one connection: the one picked first runs
+    /// through and the others stop at its face, or (`through` false) all are mitred to the
+    /// centre. Walls that do not meet at one point are refused.
+    fn join_walls(&mut self, through: bool, name: &str) {
+        self.modeller.refusal = None;
+        if !self.selected_wall_node() {
+            self.modeller.refusal = Some(bim_core::Refusal::WallJoin);
+            return;
+        }
+        let kind = if through { ConnectionKind::Butt } else { ConnectionKind::Mitre };
+        let Some(made) = ConnectionDef::of(kind, &self.selected_bodies_in_order()) else { return };
+        self.put_join(name, made);
+    }
+
+    /// Lets member `id` of the selected join run through: it becomes its primary, the others
+    /// keep their order.
+    fn join_through(&mut self, id: bim_core::ElementId) {
+        let Some(e) = self.defined().cloned() else { return };
+        let Shape::Connection(c) = &e.shape else { return };
+        if c.primary == id || !c.joins(id) {
+            return;
+        }
+        let members: Vec<_> = std::iter::once(id).chain(c.members().filter(|m| *m != id)).collect();
+        let Some(turned) = ConnectionDef::of(c.kind, &members) else { return };
+        let mut changed = e.clone();
+        changed.shape = Shape::Connection(ConnectionDef { line: c.line, ..turned });
+        self.modeller.refusal = None;
+        self.change_element(changed);
+    }
+
     /// Makes connection `made`, or gives the connection that joins the same members already its
     /// definition.
     fn put_join(&mut self, name: &str, made: ConnectionDef) {
@@ -1008,7 +1045,22 @@ pub impl App {
                 let name = |id: bim_core::ElementId| self.modeller.model.get(id).map_or_else(String::new, |e| e.name.clone());
                 let systems = [c.primary, c.secondary].iter().any(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::System));
                 let planars = c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.base() == bim_core::BaseKind::Planar));
-                rows = if planars {
+                rows = if planars && !c.others.is_empty() {
+                    // three or more walls at one point: one runs through, or all are mitred
+                    let rows = rows.push(row![choice(l.text("Eén loopt door", "One runs through"), ConnectionKind::Butt), choice(l.text("Alles verstek", "All mitred"), ConnectionKind::Mitre)].spacing(6));
+                    if c.kind == ConnectionKind::Butt {
+                        c.members().fold(rows, |rows, id| {
+                            if id == c.primary {
+                                rows.push(prop_row(p, l.text("Loopt door", "Runs through").to_string(), name(id)))
+                            } else {
+                                let go = a11y::named(button(text(l.text("Laten doorlopen", "Let it run through")).size(11)).padding([2, 8]).style(move |_, s| p.row_button(s)).on_press(Message::JoinThrough(id)), a11y::Role::Button, l.text("Laten doorlopen", "Let it run through"));
+                                rows.push(row![text(name(id)).size(12).width(Length::Fill), go].align_y(Center))
+                            }
+                        })
+                    } else {
+                        rows
+                    }
+                } else if planars {
                     // planar elements meeting along a line: how their edges are finished
                     let finish = |label: &str, f: bim_core::EdgeFinish| {
                         let on = c.kind != ConnectionKind::Apart && c.finish() == f;

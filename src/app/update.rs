@@ -258,6 +258,9 @@ pub impl App {
             Message::SwapJoin => self.swap_join(),
             Message::JoinFinish(finish) => self.set_join_finish(finish),
             Message::JoinPlanes(name) => self.join_planes(name),
+            Message::JoinWallsThrough(name) => self.join_walls(true, name),
+            Message::JoinWallsMitre(name) => self.join_walls(false, name),
+            Message::JoinThrough(id) => self.join_through(id),
             Message::PickJoin(id) => self.select_modelled(id),
             Message::SaveDialog => {
                 let Some(model) = &self.model else { return Task::none() };

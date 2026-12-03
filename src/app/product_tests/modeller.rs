@@ -8304,6 +8304,64 @@ pub mod join_finishes {
         app.select_modelled_all(&[column, beam]);
         assert!(!app.selected_planars());
     }
+
+    #[test]
+    fn three_walls_meeting_at_one_point_are_one_join() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let east = app.add_element("East", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0))).unwrap();
+        let north = app.add_element("North", None, wall(DVec2::ZERO, DVec2::new(0.0, 4.0))).unwrap();
+        let west = app.add_element("West", None, wall(DVec2::ZERO, DVec2::new(-3.0, 0.0))).unwrap();
+        app.keep_model_history();
+        app.select_modelled_all(&[north, east, west]);
+        assert!(app.selected_wall_node() && !app.selected_planars());
+        let _ = app.update(Message::JoinWallsThrough("Connection"));
+        assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+        let made = joins(&app);
+        assert_eq!(made.len(), 1, "one connection of all three");
+        let members = |app: &App| match &app.modeller.model.get(made[0]).unwrap().shape {
+            Shape::Connection(c) => (c.kind, c.members().collect::<Vec<_>>()),
+            _ => unreachable!(),
+        };
+        // the one picked first runs through, the others stop at its face
+        assert_eq!(members(&app), (ConnectionKind::Butt, vec![north, east, west]));
+        let finishes = |app: &App, id| app.modeller.model.wall_joints(id).into_iter().map(|j| j.finish).collect::<Vec<_>>();
+        assert!(finishes(&app, east).contains(&WallFinish::Stops), "{:?}", finishes(&app, east));
+        // the wall's own list shows how the node is finished
+        app.select_modelled(east);
+        {
+            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+            assert!(ui.find("Joints").is_ok() && ui.find("Stops against it").is_ok());
+        }
+        // another wall runs through: picked in the join's properties
+        app.select_modelled(made[0]);
+        {
+            let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+            assert!(ui.find("One runs through").is_ok() && ui.find("All mitred").is_ok());
+        }
+        let _ = app.update(Message::JoinThrough(west));
+        assert_eq!(members(&app).1[0], west);
+        assert_eq!(members(&app).1.len(), 3);
+        // or all are mitred to the centre
+        let _ = app.update(Message::JoinKind(ConnectionKind::Mitre));
+        assert_eq!(members(&app).0, ConnectionKind::Mitre);
+        assert!(finishes(&app, east).iter().all(|f| *f == WallFinish::Mitre), "{:?}", finishes(&app, east));
+        // asked for again with all mitred: the same join changes, no second is made
+        app.select_modelled_all(&[north, east, west]);
+        let _ = app.update(Message::JoinWallsThrough("Connection"));
+        assert_eq!(joins(&app).len(), 1);
+        assert_eq!(members(&app).0, ConnectionKind::Butt);
+        app.select_modelled_all(&[north, east, west]);
+        let _ = app.update(Message::JoinWallsMitre("Connection"));
+        assert_eq!(joins(&app).len(), 1);
+        assert_eq!(members(&app).0, ConnectionKind::Mitre);
+        // walls that do not meet there are refused
+        let apart = app.add_element("Apart", None, wall(DVec2::new(30.0, 0.0), DVec2::new(35.0, 0.0))).unwrap();
+        app.select_modelled_all(&[north, east, apart]);
+        let _ = app.update(Message::JoinWallsThrough("Connection"));
+        assert!(app.modeller.refusal.is_some());
+        assert_eq!(joins(&app).len(), 1);
+    }
 }
 
 pub mod options {
