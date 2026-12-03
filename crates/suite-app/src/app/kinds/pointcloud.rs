@@ -29,6 +29,11 @@ pub struct State {
     pub points: Points,
     /// The scanner stations of the clouds open, and the photo shown of one.
     pub stations: Stations,
+    /// The index on disk of a cloud, when it was made or found.
+    pub index: Option<Indexed>,
+    /// The cloud was read again from its index in the detail of a view: of which file, how many
+    /// points it now draws, and how many the file holds.
+    pub detail: Option<(PathBuf, usize, u64)>,
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -105,6 +110,37 @@ impl Default for Stations {
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// What an index on disk holds: the points, the boxes of the octree, the leaves among them and
+/// how deep it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IndexInfo {
+    pub points: u64,
+    pub nodes: u64,
+    pub leaves: u64,
+    pub depth: u8,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// The index on disk of a cloud's file, open: what it holds and the tree to read from.
+#[derive(Debug, Clone)]
+pub struct Indexed {
+    pub file: PathBuf,
+    pub info: IndexInfo,
+    pub tree: Arc<pointcloud_core::OctreeIndex>,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// A cloud read from its index in the detail a view needs: the layers to draw (in the
+/// coordinates the view draws), how many points they hold, and how many the file holds.
+#[derive(Debug, Clone)]
+pub struct Detailed {
+    pub file: PathBuf,
+    pub layers: Vec<crate::model::Layer>,
+    pub points: usize,
+    pub total: u64,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 /// A field of the editing of points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Typed {
@@ -152,6 +188,10 @@ pub enum Event {
     StationPick(usize),
     /// The marks of the stations in the 3D view: on or off.
     StationMarks,
+    /// Make the index of the cloud on disk, or find the one made before.
+    Index,
+    /// Read the cloud again from its index in the detail the view needs.
+    Detail,
 }
 
 
@@ -282,6 +322,10 @@ pub enum Done {
     Meshed(Meshed),
     /// A file was written: what to say about it.
     Wrote(String),
+    /// An index was made or found.
+    Indexed(Indexed),
+    /// The points of a view were read from the index.
+    Detailed(Detailed),
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]

@@ -233,3 +233,35 @@ fn a_cloud_without_stations_has_no_marks() {
     assert!(app.views_3d_labels.is_empty());
     let _ = std::fs::remove_file(file);
 }
+
+// ---- the cloud read again from its index ---------------------------------------------------
+
+#[test]
+fn points_read_again_from_the_index_take_the_place_of_the_points_shown_and_the_steps_are_let_go() {
+    let mut app = cloud();
+    let file = app.model.as_ref().unwrap().path.clone();
+    let _ = app.update(Message::Pointcloud(Event::Pick(Pick::Class("Building".into()))));
+    let _ = app.update(Message::Pointcloud(Event::Delete));
+    assert!(app.can_undo());
+    let fresh = |n: usize| Layer { name: "Scan".into(), points: true, positions: (0..n).flat_map(|i| [i as f32, 1.0, 2.0]).collect(), colors: Some(vec![[1, 2, 3, 255]; n]), ..Layer::default() };
+    assert!(app.replace_cloud_layers(&file, vec![fresh(7)]));
+    assert_eq!(counts(&app), vec![7]);
+    assert_eq!(app.cloud.points.edits.applied(), 0);
+    assert!(app.cloud.points.picked.is_empty());
+    // the bounds follow the new points
+    assert_eq!(app.model.as_ref().unwrap().bounds.max[0], 6.0);
+    // another file is not this cloud
+    assert!(!app.replace_cloud_layers(std::path::Path::new("other.las"), vec![fresh(1)]));
+    assert_eq!(counts(&app), vec![7]);
+}
+
+#[test]
+fn the_detail_of_a_view_without_an_index_asks_for_the_index_first() {
+    let (mut app, file) = scanned();
+    let before = app.model.as_ref().unwrap().layers.len();
+    let _ = app.update(Message::Pointcloud(Event::Detail));
+    assert!(matches!(&app.status, crate::app::Status::Error(e) if e.contains("index")), "{:?}", app.status);
+    assert!(!app.meshing);
+    assert_eq!(app.model.as_ref().unwrap().layers.len(), before);
+    let _ = std::fs::remove_file(file);
+}

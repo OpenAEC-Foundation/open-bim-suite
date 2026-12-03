@@ -2486,6 +2486,16 @@
     "Previous photo": "Föregående foto",
     "Next photo": "Nästa foto",
     "This station has no photo.": "Den här positionen har inget foto.",
-    "Camera at {name}": "Kameran vid {name}"
+    "Camera at {name}": "Kameran vid {name}",
+    "Making the index of {name}…": "Index för {name} skapas…",
+    "Make the index first": "Skapa indexet först",
+    "Reading the detail of the view…": "Detaljer för vyn läses…",
+    "Index ready: {nodes} boxes, {leaves} leaves": "Index klart: {nodes} lådor, {leaves} löv",
+    "{n} of {total} points in view, read for the view": "{n} av {total} punkter i vyn, lästa för vyn",
+    "Index on disk": "Index på disk",
+    "Reads the whole file once into an index of boxes kept on disk, and finds it there the next time. A large cloud can then be read again in the detail the view needs.": "Läser hela filen en gång till ett index av lådor som sparas på disk och hittar det där nästa gång. Ett stort moln kan sedan läsas om med den detalj som vyn behöver.",
+    "Make the index": "Skapa indexet",
+    "{nodes} boxes, {leaves} leaves, {depth} levels deep, for {points} points": "{nodes} lådor, {leaves} löv, {depth} nivåer djupt, för {points} punkter",
+    "Load the detail of the view": "Läs in detaljer för vyn"
   }
 }

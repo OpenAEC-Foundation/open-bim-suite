@@ -2486,6 +2486,16 @@
     "Previous photo": "Foto anterior",
     "Next photo": "Foto siguiente",
     "This station has no photo.": "Esta posición no tiene foto.",
-    "Camera at {name}": "Cámara en {name}"
+    "Camera at {name}": "Cámara en {name}",
+    "Making the index of {name}…": "Creando el índice de {name}…",
+    "Make the index first": "Cree primero el índice",
+    "Reading the detail of the view…": "Leyendo el detalle de la vista…",
+    "Index ready: {nodes} boxes, {leaves} leaves": "Índice listo: {nodes} cajas, {leaves} hojas",
+    "{n} of {total} points in view, read for the view": "{n} de {total} puntos en la vista, leídos para la vista",
+    "Index on disk": "Índice en disco",
+    "Reads the whole file once into an index of boxes kept on disk, and finds it there the next time. A large cloud can then be read again in the detail the view needs.": "Lee todo el archivo una vez en un índice de cajas guardado en disco y lo encuentra allí la próxima vez. Una nube grande se puede volver a leer entonces con el detalle que necesita la vista.",
+    "Make the index": "Crear el índice",
+    "{nodes} boxes, {leaves} leaves, {depth} levels deep, for {points} points": "{nodes} cajas, {leaves} hojas, {depth} niveles de profundidad, para {points} puntos",
+    "Load the detail of the view": "Cargar el detalle de la vista"
   }
 }

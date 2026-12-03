@@ -16,12 +16,15 @@
 //!   LAZ, E57, PLY, XYZ, PTS or CSV.
 //! - **Export of the mesh** made last: OBJ, PLY, STL, DXF, DWG or IFC.
 //! - **Section drawing**: the points in a slab at a face of the section box, as DXF or DWG.
+//! - **Index on disk**: an octree of a large cloud, made once and found again; the cloud is then read
+//!   again in the detail the view needs.
 //! - **Details**: what the file holds (points, extent, attributes, scanner stations).
 //! - **Scanner stations**: where the scanner stood (E57 files), shown in the 3D view and in a list in
 //!   the right pane; picking one puts the camera there and shows its photo when the file has one.
 //!
 //! The section box, when on, limits the meshes, the export of the points and the drawing.
 
+pub mod index;
 pub mod pane;
 pub mod points;
 pub mod scan_project;
@@ -118,7 +121,9 @@ pub use crate::app::common::cloud_points::PICKED;
 
 pub use crate::points::PointsExt;
 
-pub use crate::app::kinds::pointcloud::base::{Found, Photo, PhotoRef, Stations};
+pub use crate::app::kinds::pointcloud::base::{Detailed, Found, IndexInfo, Indexed, Photo, PhotoRef, Stations};
+
+pub use crate::index::IndexExt;
 
 pub use crate::pane::PaneExt;
 
@@ -287,6 +292,7 @@ pub impl App {
             }
             Event::Cancel => self.cloud.stop.store(true, Ordering::Relaxed),
             Event::Picking | Event::Pick(_) | Event::Delete | Event::Type(..) | Event::Shift | Event::Scale => self.points_event(event),
+            Event::Index | Event::Detail => return self.index_event(event),
             Event::StationPhoto(_) | Event::StationPhotoRead(..) | Event::StationPick(_) | Event::StationMarks | Event::StationsRead(..) => return self.stations_event(event),
             Event::Done(done) => {
                 self.meshing = false;
@@ -298,6 +304,7 @@ pub impl App {
                         return self.open(loaders::Source::File(file), true);
                     }
                     Ok(Done::Wrote(text)) => self.status = Status::Loaded(text),
+                    Ok(done @ (Done::Indexed(_) | Done::Detailed(_))) => self.index_done(done),
                     Err(e) => self.status = Status::Error(e),
                 }
             }

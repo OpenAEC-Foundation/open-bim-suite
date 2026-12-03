@@ -57,6 +57,26 @@ impl App {
         Some(result)
     }
 
+    /// Puts `layers`, points read again from the cloud's index, in the place of the layers of the
+    /// model of `file`: its place and turn stay. The steps taken on the old points are let go (they
+    /// could not be taken back on these). `false` when no model has that file.
+    pub fn replace_cloud_layers(&mut self, file: &std::path::Path, layers: Vec<Layer>) -> bool {
+        let Some(i) = self.models.iter().position(|e| e.model.path == file) else { return false };
+        let mut model = (*self.models[i].model).clone();
+        model.layers = layers;
+        model.id = crate::model::fresh_id();
+        let mut bounds = Bounds::empty();
+        for p in model.layers.iter().flat_map(|l| l.positions.chunks_exact(3)) {
+            bounds.extend([p[0], p[1], p[2]]);
+        }
+        if bounds.is_valid() {
+            model.bounds = bounds;
+        }
+        self.replace_model(i, Arc::new(model));
+        self.cloud.points = Points::default();
+        true
+    }
+
     /// Shows the points as they stood after `steps` steps: what the view's undo went back or
     /// forward to. What was picked is let go.
     pub fn cloud_goto(&mut self, steps: usize) {
