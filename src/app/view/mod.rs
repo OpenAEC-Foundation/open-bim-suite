@@ -6,6 +6,8 @@ mod ribbon;
 pub use ribbon::RibbonExt;
 mod status;
 pub use status::StatusExt;
+mod refusal;
+use refusal::refusal_text;
 mod viewport;
 pub use viewport::ViewportExt;
 

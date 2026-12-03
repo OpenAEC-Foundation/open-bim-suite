@@ -164,7 +164,7 @@ pub impl App {
                 edit::Axis::Z => " · Z",
             });
             Some(match self.modeller.refusal {
-                Some(refusal) => format!("{}: {} · {}", element.name, l.translate(refusal.reason()), hint),
+                Some(refusal) => format!("{}: {} · {}", element.name, refusal_text(refusal, l), hint),
                 None => {
                     // the distance typed for the move, where one is
                     let typed = self.typed_distance().map_or_else(String::new, |t| format!(" · {t} m"));
@@ -176,7 +176,7 @@ pub impl App {
         } else if let Some(t) = &self.modeller.transform {
             let hint = t.kind.hint(l, t.points.len());
             Some(match self.modeller.refusal {
-                Some(refusal) => format!("{}: {} · {}", t.kind.label(l), l.translate(refusal.reason()), hint),
+                Some(refusal) => format!("{}: {} · {}", t.kind.label(l), refusal_text(refusal, l), hint),
                 None => format!("{}: {}{}", t.kind.label(l), hint, self.copy_grids_hint(l)),
             })
         } else if let Some(hint) = self.offset_hint(l).or_else(|| self.pair_hint(l)) {
@@ -186,17 +186,17 @@ pub impl App {
         } else if let Some(tool) = self.modeller.rebar_tool {
             let (word, hint) = (tool.label(l), tool.hint(l, self.modeller.rebar_on.is_some()));
             Some(match self.modeller.refusal {
-                Some(refusal) => format!("{word}: {} · {hint}", l.translate(refusal.reason())),
+                Some(refusal) => format!("{word}: {} · {hint}", refusal_text(refusal, l)),
                 None => format!("{word}: {hint}"),
             })
         } else if let Some((tool, _)) = self.modeller.tool {
             let hint = tool.hint(l, self.modeller.points.len());
             Some(match self.modeller.refusal {
-                Some(refusal) => format!("{}: {} · {}", tool.label(l), l.translate(refusal.reason()), hint),
+                Some(refusal) => format!("{}: {} · {}", tool.label(l), refusal_text(refusal, l), hint),
                 None => format!("{}: {}", tool.label(l), hint),
             })
         } else if let Some(refusal) = self.modeller.refusal {
-            Some(l.translate(refusal.reason()).to_string())
+            Some(refusal_text(refusal, l).to_string())
         } else {
             self.measure.tool.map(|tool| {
                 format!("{}: {} · Esc: {}", tool.label(l), tool.hint(l, self.measure.picks.len()), l.text("stoppen", "stop"))
