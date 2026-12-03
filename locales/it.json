@@ -2339,6 +2339,13 @@
     "Plate against the web": "Piastra contro l'anima",
     "Saved project {file} with {files} files": "Progetto {file} salvato con {files} file",
     "Saved project {file} with {files} files; {left_out} without a file of their own are not in it": "Progetto {file} salvato con {files} file; {left_out} senza file proprio non sono inclusi",
-    "Square": "A squadra"
+    "Square": "A squadra",
+    "Pile type": "Tipo di palo",
+    "Head level (m)": "Quota testa palo (m)",
+    "Tip level (m)": "Quota punta (m)",
+    "Head level (m NAP)": "Quota testa palo (m NAP)",
+    "Tip level (m NAP)": "Quota punta (m NAP)",
+    "Pile length (m)": "Lunghezza del palo (m)",
+    "Cone resistance (sounding)": "Resistenza di punta (sondaggio)"
   }
 }

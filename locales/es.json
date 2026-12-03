@@ -2339,6 +2339,13 @@
     "Plate against the web": "Placa contra el alma",
     "Saved project {file} with {files} files": "Proyecto {file} guardado con {files} archivos",
     "Saved project {file} with {files} files; {left_out} without a file of their own are not in it": "Proyecto {file} guardado con {files} archivos; {left_out} sin archivo propio no están incluidos",
-    "Square": "A escuadra"
+    "Square": "A escuadra",
+    "Pile type": "Tipo de pilote",
+    "Head level (m)": "Cota de cabeza (m)",
+    "Tip level (m)": "Cota de punta (m)",
+    "Head level (m NAP)": "Cota de cabeza (m NAP)",
+    "Tip level (m NAP)": "Cota de punta (m NAP)",
+    "Pile length (m)": "Longitud del pilote (m)",
+    "Cone resistance (sounding)": "Resistencia por punta (sondeo)"
   }
 }

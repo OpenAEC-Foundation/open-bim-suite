@@ -2339,6 +2339,13 @@
     "Plate against the web": "Platte am Steg",
     "Saved project {file} with {files} files": "Projekt {file} mit {files} Dateien gespeichert",
     "Saved project {file} with {files} files; {left_out} without a file of their own are not in it": "Projekt {file} mit {files} Dateien gespeichert; {left_out} ohne eigene Datei sind nicht enthalten",
-    "Square": "Rechtwinklig"
+    "Square": "Rechtwinklig",
+    "Pile type": "Pfahltyp",
+    "Head level (m)": "Pfahlkopfhöhe (m)",
+    "Tip level (m)": "Pfahlspitzenhöhe (m)",
+    "Head level (m NAP)": "Pfahlkopfhöhe (m NAP)",
+    "Tip level (m NAP)": "Pfahlspitzenhöhe (m NAP)",
+    "Pile length (m)": "Pfahllänge (m)",
+    "Cone resistance (sounding)": "Spitzendruck (Sondierung)"
   }
 }

@@ -2339,6 +2339,13 @@
     "Plate against the web": "Chapa contra a alma",
     "Saved project {file} with {files} files": "Projeto {file} guardado com {files} ficheiros",
     "Saved project {file} with {files} files; {left_out} without a file of their own are not in it": "Projeto {file} guardado com {files} ficheiros; {left_out} sem ficheiro próprio não estão incluídos",
-    "Square": "Em esquadria reta"
+    "Square": "Em esquadria reta",
+    "Pile type": "Tipo de estaca",
+    "Head level (m)": "Cota da cabeça (m)",
+    "Tip level (m)": "Cota da ponta (m)",
+    "Head level (m NAP)": "Cota da cabeça (m NAP)",
+    "Tip level (m NAP)": "Cota da ponta (m NAP)",
+    "Pile length (m)": "Comprimento da estaca (m)",
+    "Cone resistance (sounding)": "Resistência de ponta (sondagem)"
   }
 }

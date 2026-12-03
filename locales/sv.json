@@ -2339,6 +2339,13 @@
     "Plate against the web": "Plåt mot liv",
     "Saved project {file} with {files} files": "Projekt {file} sparat med {files} filer",
     "Saved project {file} with {files} files; {left_out} without a file of their own are not in it": "Projekt {file} sparat med {files} filer; {left_out} utan egen fil ingår inte",
-    "Square": "Vinkelrätt"
+    "Square": "Vinkelrätt",
+    "Pile type": "Påltyp",
+    "Head level (m)": "Påltoppnivå (m)",
+    "Tip level (m)": "Pålspetsnivå (m)",
+    "Head level (m NAP)": "Påltoppnivå (m NAP)",
+    "Tip level (m NAP)": "Pålspetsnivå (m NAP)",
+    "Pile length (m)": "Pållängd (m)",
+    "Cone resistance (sounding)": "Spetstryck (sondering)"
   }
 }

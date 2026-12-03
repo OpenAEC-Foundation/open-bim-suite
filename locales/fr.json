@@ -2339,6 +2339,13 @@
     "Plate against the web": "Platine contre l'âme",
     "Saved project {file} with {files} files": "Projet {file} enregistré avec {files} fichiers",
     "Saved project {file} with {files} files; {left_out} without a file of their own are not in it": "Projet {file} enregistré avec {files} fichiers ; {left_out} sans fichier propre n'y figurent pas",
-    "Square": "À angle droit"
+    "Square": "À angle droit",
+    "Pile type": "Type de pieu",
+    "Head level (m)": "Niveau de tête (m)",
+    "Tip level (m)": "Niveau de pointe (m)",
+    "Head level (m NAP)": "Niveau de tête (m NAP)",
+    "Tip level (m NAP)": "Niveau de pointe (m NAP)",
+    "Pile length (m)": "Longueur du pieu (m)",
+    "Cone resistance (sounding)": "Résistance de pointe (sondage)"
   }
 }

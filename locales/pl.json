@@ -2339,6 +2339,13 @@
     "Plate against the web": "Blacha przy środniku",
     "Saved project {file} with {files} files": "Projekt {file} zapisany z {files} plikami",
     "Saved project {file} with {files} files; {left_out} without a file of their own are not in it": "Projekt {file} zapisany z {files} plikami; {left_out} bez własnego pliku nie jest w nim",
-    "Square": "Prostokątnie"
+    "Square": "Prostokątnie",
+    "Pile type": "Typ pala",
+    "Head level (m)": "Rzędna głowicy (m)",
+    "Tip level (m)": "Rzędna podstawy (m)",
+    "Head level (m NAP)": "Rzędna głowicy (m NAP)",
+    "Tip level (m NAP)": "Rzędna podstawy (m NAP)",
+    "Pile length (m)": "Długość pala (m)",
+    "Cone resistance (sounding)": "Opór stożka (sondowanie)"
   }
 }

@@ -19,14 +19,14 @@ use iced::{Center, Element as Widget, Length};
 use openaec_ui::design::a11y;
 use openaec_ui::Language;
 
-pub use crate::app::kinds::modeller::element_props::ElementField;
+pub use crate::app::kinds::modeller::element_props::{ElementField, LevelDatum};
 pub use crate::app::common::bars::{bars_of, bars_text, nets_text};
 
 pub use crate::app::kinds::modeller::element_props::DOOR;
 pub use crate::app::kinds::modeller::element_props::WINDOW;
 
 /// A number typed: metres (a comma or a point, `m` after it allowed), or degrees (`°` allowed).
-fn number(typed: &str) -> Option<f64> {
+pub(crate) fn number(typed: &str) -> Option<f64> {
     parse_elevation(typed.trim().trim_end_matches('°'))
 }
 
@@ -384,6 +384,9 @@ pub impl App {
         if field == ElementField::Name {
             return e.name.clone();
         }
+        if let Some(text) = self.pile_field_text(e, field) {
+            return text;
+        }
         // a bevel not set is the thicker element's thickness
         if let (ElementField::Bevel, Shape::Connection(c)) = (field, &e.shape) {
             let thickest = c.members().filter_map(|id| match &self.modeller.model.get(id)?.shape {
@@ -423,6 +426,8 @@ pub impl App {
                 renamed.name = name.to_string();
                 self.change_element(renamed);
             }
+        } else if crate::pile_props::is_pile_field(field) {
+            self.type_pile_field(&e, field, &typed);
         } else if field == ElementField::PileMark && e.pile_number.is_some() {
             let mark = typed.trim();
             let value = (!mark.is_empty()).then(|| mark.to_string());
@@ -935,6 +940,9 @@ pub impl App {
             rows = rows.push(text(format!("{} {number:02}", l.text("Paalnummer", "Pile number"))).size(12))
                 .push(field(l.text("Paalmerk", "Pile mark"), F::PileMark));
         }
+        if let Some(pile) = self.pile_rows(e, p, l) {
+            rows = rows.push(pile);
+        }
         if e.class() == "IfcColumn" && e.pile_number.is_none() {
             rows = rows.push(button(text(l.text("Opnemen in paalstaat", "Register as pile")).size(12)).on_press(Message::DesignatePiles));
         }
@@ -1294,7 +1302,7 @@ pub impl App {
 }
 
 /// A value to type in: its label, and a field that sends what is typed.
-fn field_row(p: Palette, label: &str, value: String, field: ElementField) -> Widget<'static, Message> {
+pub(crate) fn field_row(p: Palette, label: &str, value: String, field: ElementField) -> Widget<'static, Message> {
     row![
         text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
         container(a11y::node(

@@ -655,11 +655,27 @@ pub struct Editor {
 
 pub mod element_props {
 
+/// What a level typed in the right pane is measured from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LevelDatum {
+    /// The project zero.
+    Zero,
+    /// NAP.
+    Nap,
+}
+
 /// A value of a modelled element typed in the right pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementField {
     Name,
     PileMark,
+    /// A pile's type (the key of a pile type), and the cone resistance profile (a sounding's
+    /// name) it is designed on, as text.
+    PileKind,
+    PileCone,
+    /// A pile's head level and tip level, measured from the project zero or from NAP.
+    PileHead(LevelDatum),
+    PileTip(LevelDatum),
     /// A member's strength class (S235, C30/37), as text; empty: not given.
     Grade,
     /// A wall's, curtain wall's or object's height.

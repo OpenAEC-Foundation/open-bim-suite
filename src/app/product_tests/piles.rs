@@ -88,3 +88,114 @@ fn a_pile_and_a_zone_are_written_as_ifc_classes() {
     let pile = x3.lines().find(|l| l.contains("=IFCPILE(")).unwrap();
     assert!(pile.ends_with(",.NOTDEFINED.);"), "{pile}");
 }
+
+mod properties {
+    use super::pile;
+    use crate::app::ext::*;
+    use crate::app::{App, Message};
+    use bim_core::{ElementId, LevelBasis, Refusal};
+    use openaec_ui::Language;
+    use suite_modeller::element_props::{ElementField as F, LevelDatum::{Nap, Zero}};
+
+    /// A model whose zero lies 1.25 m above NAP, with one pile selected: head -0.930, tip
+    /// -18.930 against the zero.
+    fn piled() -> (App, ElementId) {
+        let mut app = App::default();
+        app.new_model("Ground");
+        app.document.set_reference_height(Some(1.25)).unwrap();
+        let level = app.document.levels()[0].path.clone();
+        let id = pile(&mut app, &level, 0.0);
+        app.show_modelled();
+        // what was set up is where the history starts
+        app.settle_modelled();
+        app.select_modelled(id);
+        (app, id)
+    }
+
+    fn type_in(app: &mut App, field: F, typed: &str) {
+        let _ = app.update(Message::ElementField(field, typed.into()));
+    }
+
+    fn text(app: &App, field: F) -> String {
+        app.element_field_text(app.defined().unwrap(), field)
+    }
+
+    fn shows(app: &App, label: &str, language: Language) -> bool {
+        let pane = app.element_properties(crate::theme::ThemeKind::Light.palette(), language).expect("the definition");
+        iced_test::simulator(pane).find(label).is_ok()
+    }
+
+    fn levels(app: &App, id: ElementId) -> (f64, f64) {
+        let l = app.modeller.model.pile_values(id).unwrap().levels;
+        (l.head, l.tip)
+    }
+
+    #[test]
+    fn a_pile_shows_its_type_levels_and_profile_and_takes_them_typed_one_step_each() {
+        let (mut app, id) = piled();
+        // the pane says what a pile has, in both languages
+        for label in ["Pile type", "Head level (m)", "Tip level (m)", "Cone resistance (sounding)"] {
+            assert!(shows(&app, label, Language::English), "{label}");
+        }
+        for label in ["Paaltype", "Paalkopniveau (m)", "Paalpuntniveau (m)", "Conusweerstand (sondering)"] {
+            assert!(shows(&app, label, Language::Dutch), "{label}");
+        }
+        assert_eq!(text(&app, F::PileKind), "precast-concrete");
+        assert_eq!((text(&app, F::PileHead(Zero)), text(&app, F::PileTip(Zero))), ("-0.930".into(), "-18.930".into()));
+
+        // the type and the profile are text
+        type_in(&mut app, F::PileKind, " steel-tube ");
+        type_in(&mut app, F::PileCone, "CPT-02");
+        let values = app.modeller.model.pile_values(id).unwrap();
+        assert_eq!((values.kind.as_deref(), values.cone_resistance.as_deref()), (Some("steel-tube"), Some("CPT-02")));
+        assert!(app.can_undo());
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.pile_values(id).unwrap().cone_resistance, None, "one step took the profile back");
+        assert_eq!(app.modeller.model.pile_values(id).unwrap().kind.as_deref(), Some("steel-tube"));
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.pile_values(id).unwrap().kind.as_deref(), Some("precast-concrete"));
+
+        // a level typed against the zero moves that end only
+        app.select_modelled(id);
+        type_in(&mut app, F::PileTip(Zero), "-20,5");
+        assert_eq!(levels(&app, id), (-0.93, -20.5));
+        let _ = app.update(Message::Undo);
+        assert_eq!(levels(&app, id), (-0.93, -18.93));
+    }
+
+    #[test]
+    fn levels_are_shown_and_typed_on_the_basis_the_project_shows() {
+        let (mut app, id) = piled();
+        // the zero is the basis until it is told otherwise: no NAP fields
+        assert!(!shows(&app, "Head level (m NAP)", Language::English));
+        let _ = app.update(Message::LevelBasis(LevelBasis::Nap));
+        assert!(shows(&app, "Head level (m NAP)", Language::English) && !shows(&app, "Head level (m)", Language::English));
+        assert!(shows(&app, "Paalkopniveau (m NAP)", Language::Dutch) && shows(&app, "Paalpuntniveau (m NAP)", Language::Dutch));
+        assert_eq!((text(&app, F::PileHead(Nap)), text(&app, F::PileTip(Nap))), ("+0.320".into(), "-17.680".into()));
+        // typed against NAP: the head at NAP +0.50 lies 0.75 m under the zero
+        type_in(&mut app, F::PileHead(Nap), "0,5");
+        let (head, tip) = levels(&app, id);
+        assert!((head + 0.75).abs() < 1e-9 && (tip + 18.93).abs() < 1e-9, "{head} {tip}");
+        // both bases: both fields, one pile
+        let _ = app.update(Message::LevelBasis(LevelBasis::Both));
+        assert!(shows(&app, "Head level (m)", Language::English) && shows(&app, "Head level (m NAP)", Language::English));
+        type_in(&mut app, F::PileTip(Zero), "-19");
+        assert_eq!(text(&app, F::PileTip(Nap)), "-17.750");
+        let (_, tip) = levels(&app, id);
+        assert!((tip + 19.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_head_under_the_tip_is_refused_and_a_half_typed_number_waits() {
+        let (mut app, id) = piled();
+        type_in(&mut app, F::PileHead(Zero), "-");
+        assert_eq!(levels(&app, id), (-0.93, -18.93));
+        assert_eq!(app.modeller.refusal, None);
+        type_in(&mut app, F::PileHead(Zero), "-30");
+        assert_eq!(app.modeller.refusal, Some(Refusal::ZeroLength));
+        assert_eq!(levels(&app, id), (-0.93, -18.93), "the pile stays as it was");
+        assert_eq!(text(&app, F::PileHead(Zero)), "-30", "what was typed stays in the field");
+        let _ = app.update(Message::ElementFieldDone);
+        assert_eq!(text(&app, F::PileHead(Zero)), "-0.930");
+    }
+}

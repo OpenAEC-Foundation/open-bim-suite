@@ -2339,6 +2339,13 @@
     "Plate against the web": "Gövdeye levha",
     "Saved project {file} with {files} files": "{file} projesi {files} dosyayla kaydedildi",
     "Saved project {file} with {files} files; {left_out} without a file of their own are not in it": "{file} projesi {files} dosyayla kaydedildi; kendi dosyası olmayan {left_out} içinde değil",
-    "Square": "Dik"
+    "Square": "Dik",
+    "Pile type": "Kazık tipi",
+    "Head level (m)": "Kazık başı kotu (m)",
+    "Tip level (m)": "Kazık ucu kotu (m)",
+    "Head level (m NAP)": "Kazık başı kotu (m NAP)",
+    "Tip level (m NAP)": "Kazık ucu kotu (m NAP)",
+    "Pile length (m)": "Kazık uzunluğu (m)",
+    "Cone resistance (sounding)": "Uç direnci (sondaj)"
   }
 }
