@@ -577,15 +577,6 @@ impl Studio {
             add("cloud.export-mesh", l.text("Mesh exporteren…", "Export mesh…"), "bcf.export", mesh, last && idle, l.text("Schrijft de laatst gemaakte mesh als OBJ, PLY, STL, DXF, DWG of IFC, op de coördinaten van de puntenwolk.", "Writes the mesh made last as OBJ, PLY, STL, DXF, DWG or IFC, at the coordinates of the point cloud."));
             add("cloud.drawing", l.text("Doorsnedetekening…", "Section drawing…"), "drawing.section", drawing, cloud && idle && boxed, l.text("Tekent de punten in een plak bij een vlak van de doorsnedebox als DXF of DWG: de plattegrond bij het bovenvlak, of een aanzicht.", "Draws the points in a slab at a face of the section box as DXF or DWG: the plan at the top face, or an elevation."));
             add("cloud.cancel", l.text("Stoppen", "Stop"), "edit.clear-all", cancel, running, l.text("Stopt de mesh, de export of de tekening die wordt gemaakt.", "Stops the mesh, the export or the drawing that is being made."));
-            list.push(
-                Command::new("cloud.details", l.text("Gegevens", "Details"), Msg::Dialog(Some(Dialog::Cloud)))
-                    .icon(small("status.info"), large("status.info"))
-                    .enabled(cfg!(all(feature = "pointcloud", not(target_arch = "wasm32"))))
-                    .detail(l.text("Wat het bestand van de puntenwolk bevat, en hoe de meshes, de export en de tekening worden gemaakt.", "What the file of the point cloud holds, and how the meshes, the export and the drawing are made."))
-                    .dialog(),
-            );
-        }
-        list.push(Command::new("cloud.depth", l.text("Diepte", "Depth"), go(Message::ToggleCloudDepth)).icon(small("view.isometric"), large("view.isometric")).toggle(app.cloud_depth).enabled(loaded).detail(l.text("Maakt punten donkerder waar ze achter hun buren liggen, zodat de vorm van een wolk te zien is.", "Darkens points where they lie behind their neighbours, so the shape of a cloud shows.")));
             // picking, deleting, moving and scaling points (the move and scale fields are in the right pane)
             #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
             {
@@ -600,6 +591,15 @@ impl Studio {
             for id in ["cloud.pick", "cloud.pick-all", "cloud.pick-none", "cloud.delete"] {
                 list.push(Command::new(id, id, go(Message::ToggleCloudDepth)).enabled(false));
             }
+            list.push(
+                Command::new("cloud.details", l.text("Gegevens", "Details"), Msg::Dialog(Some(Dialog::Cloud)))
+                    .icon(small("status.info"), large("status.info"))
+                    .enabled(cfg!(all(feature = "pointcloud", not(target_arch = "wasm32"))))
+                    .detail(l.text("Wat het bestand van de puntenwolk bevat, en hoe de meshes, de export en de tekening worden gemaakt.", "What the file of the point cloud holds, and how the meshes, the export and the drawing are made."))
+                    .dialog(),
+            );
+        }
+        list.push(Command::new("cloud.depth", l.text("Diepte", "Depth"), go(Message::ToggleCloudDepth)).icon(small("view.isometric"), large("view.isometric")).toggle(app.cloud_depth).enabled(loaded).detail(l.text("Maakt punten donkerder waar ze achter hun buren liggen, zodat de vorm van een wolk te zien is.", "Darkens points where they lie behind their neighbours, so the shape of a cloud shows.")));
         // Structural Analysis: the internal forces, the deformed shape, reactions and loads
         {
             use crate::structural::diagrams::{Change, Force};

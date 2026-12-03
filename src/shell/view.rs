@@ -832,10 +832,6 @@ impl Studio {
         if self.product() == Product::Library {
             return Self::pane(app.library_side(p, l));
         }
-        if self.product() != Product::Modeller || (app.active_doc_sheet.is_some() && app.sheet_pick.is_some()) {
-            return Self::pane(app.properties_body_for(p, l, geo));
-        }
-        column![
         // Pointcloud: editing the points and the scanner stations above the properties
         #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
         if self.product() == Product::Pointcloud && app.cloud_file().is_some() {
@@ -846,6 +842,10 @@ impl Studio {
             ]
             .into();
         }
+        if self.product() != Product::Modeller || (app.active_doc_sheet.is_some() && app.sheet_pick.is_some()) {
+            return Self::pane(app.properties_body_for(p, l, geo));
+        }
+        column![
             container(w::mono_label(look, l.text("Modelverkenner", "Model explorer"))).padding([4, 8]),
             container(app.model_explorer(p, l).map(Msg::App)).padding([0, 4]).width(Length::Fill).height(Length::FillPortion(2)),
             iced::widget::rule::horizontal(1),

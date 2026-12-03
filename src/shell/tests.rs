@@ -1104,7 +1104,6 @@ fn a_shortcut_or_hidden_group_kept_under_an_old_command_id_follows_the_command_t
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-
 #[test]
 fn the_pane_of_the_bcf_tab_tells_what_changed_and_an_issue_of_it_can_be_picked() {
     use crate::app::kinds::validator::events::Overview;
