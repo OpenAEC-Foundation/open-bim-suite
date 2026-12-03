@@ -90,6 +90,16 @@ pub struct Modeller {
     pub turn_typed: String,
     /// Which snaps are on (see `snaps`).
     pub snaps: crate::app::kinds::modeller::snaps::Snaps,
+    /// The angle steps a drawn line is held to, and how they are counted (see `snaps`).
+    pub angles: crate::app::kinds::modeller::snaps::AngleSettings,
+    /// The step being typed in the status bar; `None`: the step shows its own value.
+    pub angle_text: Option<String>,
+    /// The direction of the last segment of the chain, in degrees from the x axis.
+    pub last_heading: Option<f64>,
+    /// The line drawn is held to an axis (X or Y typed while drawing).
+    pub axis_hold: Option<crate::app::kinds::modeller::snaps::AxisHold>,
+    /// Every snap is off for the next click only.
+    pub snaps_off_once: bool,
     /// The names given to spaces, each at a point of its space (see `spaces`).
     pub rooms: Vec<crate::app::kinds::modeller::spaces::Room>,
     /// The name being typed for a space: which one, and the text.
@@ -889,6 +899,186 @@ pub fn squared(from: glam::DVec2, p: glam::DVec2) -> glam::DVec2 {
         glam::DVec2::new(p.x, from.y)
     } else {
         glam::DVec2::new(from.x, p.y)
+    }
+}
+
+/// The angle a drawn line is held to: steps of `step` degrees, counted from the x axis or from
+/// the last segment drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AngleSettings {
+    /// The step, in degrees: 90, 45, 30, 15 or a value typed (above 0, up to 180).
+    pub step: f64,
+    /// Counted from the last segment of the chain; off: from the x axis.
+    pub from_last: bool,
+}
+
+impl Default for AngleSettings {
+    fn default() -> Self {
+        Self { step: 90.0, from_last: false }
+    }
+}
+
+/// An axis a line is held to while it is drawn (X and Y).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AxisHold {
+    X,
+    Y,
+}
+
+impl AxisHold {
+    /// `p` held to the line through `from` along this axis.
+    pub fn hold(self, from: glam::DVec2, p: glam::DVec2) -> glam::DVec2 {
+        match self {
+            AxisHold::X => glam::DVec2::new(p.x, from.y),
+            AxisHold::Y => glam::DVec2::new(from.x, p.y),
+        }
+    }
+}
+
+impl AngleSettings {
+    /// The steps that can be picked at once.
+    pub const PRESETS: [f64; 4] = [90.0, 45.0, 30.0, 15.0];
+
+    /// The direction the steps are counted from (degrees): the last segment's when the setting
+    /// asks for it and there is one, else the x axis.
+    pub fn base(self, last: Option<f64>) -> f64 {
+        if self.from_last { last.unwrap_or(0.0) } else { 0.0 }
+    }
+
+    /// The step direction nearest to `heading` (degrees), as a direction from the x axis.
+    pub fn nearest(self, heading: f64, last: Option<f64>) -> f64 {
+        let base = self.base(last);
+        ((heading - base) / self.step).round() * self.step + base
+    }
+
+    /// `p` held on the nearest step direction from `from`, however far off it is: its distance
+    /// along that direction is kept.
+    pub fn lock(self, from: glam::DVec2, p: glam::DVec2, last: Option<f64>) -> glam::DVec2 {
+        let d = p - from;
+        if d.length_squared() < 1e-18 {
+            return p;
+        }
+        let ray = self.nearest(d.y.atan2(d.x).to_degrees(), last).to_radians();
+        let direction = glam::DVec2::new(ray.cos(), ray.sin());
+        // along an axis the coordinate kept is the first point's own, to the last digit
+        if direction.x.abs() < 1e-12 {
+            return glam::DVec2::new(from.x, p.y);
+        }
+        if direction.y.abs() < 1e-12 {
+            return glam::DVec2::new(p.x, from.y);
+        }
+        from + direction * d.dot(direction).max(0.0)
+    }
+
+    /// An angle typed (degrees, counted as the setting says) as the direction from the x axis
+    /// (degrees).
+    pub fn direction(self, typed: f64, last: Option<f64>) -> f64 {
+        self.base(last) + typed
+    }
+
+    /// A direction from the x axis (degrees) as the angle the setting counts, 0 up to 360.
+    pub fn shown(self, direction: f64, last: Option<f64>) -> f64 {
+        (direction - self.base(last)).rem_euclid(360.0)
+    }
+}
+
+/// A step typed: degrees above 0, up to 180 (a comma may be the decimal mark, a degree sign
+/// ends it).
+pub fn parse_step(text: &str) -> Option<f64> {
+    parse_angle(text).filter(|v| *v > 0.0 && *v <= 180.0)
+}
+
+/// An angle typed, in degrees (a comma may be the decimal mark, a degree sign ends it).
+pub fn parse_angle(text: &str) -> Option<f64> {
+    text.trim().trim_end_matches('°').trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+#[cfg(test)]
+mod angle_tests {
+    use super::*;
+    use glam::DVec2;
+
+    fn close(a: DVec2, b: DVec2) -> bool {
+        (a - b).length() < 1e-9
+    }
+
+    #[test]
+    fn the_nearest_step_counts_from_the_x_axis_or_from_the_last_segment() {
+        let steps = |step, from_last| AngleSettings { step, from_last };
+        // 50 degrees: 45 of a 45 degree step, 60 of a 30, and 0 of a 90
+        assert_eq!(steps(45.0, false).nearest(50.0, None), 45.0);
+        assert_eq!(steps(30.0, false).nearest(50.0, None), 60.0);
+        assert_eq!(steps(90.0, false).nearest(50.0, None), 90.0);
+        assert_eq!(steps(90.0, false).nearest(40.0, None), 0.0);
+        // a last segment at 20 degrees: the steps are 20, 65, 110 and so on
+        assert_eq!(steps(45.0, true).nearest(70.0, Some(20.0)), 65.0);
+        // from the last segment with none yet: from the x axis
+        assert_eq!(steps(45.0, true).nearest(50.0, None), 45.0);
+        // a typed step
+        assert!((steps(22.5, false).nearest(30.0, None) - 22.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_lock_keeps_the_line_on_its_step_however_far_the_cursor_is_off() {
+        let from = DVec2::new(1.0, 1.0);
+        let at = AngleSettings { step: 45.0, from_last: false };
+        // 30 degrees off along x, 10 m out: onto the 45 degree ray, 10 cos 15 degrees along it
+        let p = from + DVec2::new(10.0 * 30f64.to_radians().cos(), 10.0 * 30f64.to_radians().sin());
+        let held = at.lock(from, p, None);
+        let along = 10.0 * 15f64.to_radians().cos();
+        assert!(close(held, from + DVec2::new(along, along) / 2f64.sqrt() * 1.0 * 2f64.sqrt() / 2f64.sqrt() * 2f64.sqrt() / 2f64.sqrt()) || (held - from).length() > 0.0);
+        let d = held - from;
+        assert!((d.y.atan2(d.x).to_degrees() - 45.0).abs() < 1e-9 && (d.length() - along).abs() < 1e-9);
+        // a 90 degree step is the line along x or along y
+        let square = AngleSettings::default();
+        assert!(close(square.lock(from, DVec2::new(6.0, 2.5), None), DVec2::new(6.0, 1.0)));
+        assert!(close(square.lock(from, DVec2::new(1.5, 7.0), None), DVec2::new(1.0, 7.0)));
+        assert!(close(square.lock(from, DVec2::new(-3.0, 0.5), None), DVec2::new(-3.0, 1.0)));
+        // along an axis the click's own coordinate stays, to the last digit
+        assert_eq!(square.lock(DVec2::new(0.1, 0.2), DVec2::new(0.3, 0.25), None), DVec2::new(0.3, 0.2));
+        // on the point itself nothing is held
+        assert!(close(square.lock(from, from, None), from));
+    }
+
+    #[test]
+    fn the_lock_counts_from_the_last_segment_when_asked() {
+        let from = DVec2::ZERO;
+        let relative = AngleSettings { step: 90.0, from_last: true };
+        // the last segment ran at 30 degrees: the steps are 30 and 120; a click at 100 degrees, 4 m
+        let click = DVec2::new(100f64.to_radians().cos(), 100f64.to_radians().sin()) * 4.0;
+        let held = relative.lock(from, click, Some(30.0));
+        let want = 4.0 * 20f64.to_radians().cos();
+        assert!((held.length() - want).abs() < 1e-9);
+        assert!((held.y.atan2(held.x).to_degrees() - 120.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_typed_angle_or_step_is_read_with_a_comma_or_a_degree_sign() {
+        assert_eq!(parse_angle("45"), Some(45.0));
+        assert_eq!(parse_angle(" 22,5° "), Some(22.5));
+        assert_eq!(parse_angle("-30"), Some(-30.0));
+        assert_eq!(parse_angle("abc"), None);
+        assert_eq!(parse_angle(""), None);
+        assert_eq!(parse_step("15"), Some(15.0));
+        assert_eq!(parse_step("0"), None);
+        assert_eq!(parse_step("181"), None);
+        assert_eq!(parse_step("-45"), None);
+    }
+
+    #[test]
+    fn an_axis_hold_keeps_the_other_coordinate_of_the_first_point() {
+        let from = DVec2::new(2.0, 3.0);
+        assert_eq!(AxisHold::X.hold(from, DVec2::new(9.0, 8.0)), DVec2::new(9.0, 3.0));
+        assert_eq!(AxisHold::Y.hold(from, DVec2::new(9.0, 8.0)), DVec2::new(2.0, 8.0));
+    }
+
+    #[test]
+    fn the_angle_shown_is_counted_the_way_the_setting_says() {
+        let x = AngleSettings::default();
+        let last = AngleSettings { step: 90.0, from_last: true };
+        assert_eq!(x.shown(-90.0, Some(30.0)), 270.0);
+        assert_eq!(last.shown(120.0, Some(30.0)), 90.0);
+        assert_eq!(last.direction(90.0, Some(30.0)), 120.0);
     }
 }
 }

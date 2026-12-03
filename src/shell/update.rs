@@ -345,6 +345,14 @@ impl Studio {
                     }
                     return self.update(Msg::App(Message::Escape));
                 }
+                // in the Modeller F8 switches Ortho on and off, and F3 switches every snap off for one click
+                if self.dialog.is_none() && !self.backstage && self.product() == Product::Modeller && !press.modifiers.control() && !press.modifiers.alt() {
+                    match &press.key {
+                        Key::Named(Named::F8) => return self.update(Msg::App(Message::SnapToggle(crate::app::modeller::snaps::Snap::Ortho))),
+                        Key::Named(Named::F3) => return self.update(Msg::App(Message::SnapsOffOnce)),
+                        _ => {}
+                    }
+                }
                 // W, A, S and D walk through the model in the 3D view, Q and E go down and up,
                 // running with Shift (`app::walk`): outside the Modeller whenever the 3D view
                 // shows, and in the Modeller, whose letters are its tools, while the right button
@@ -413,9 +421,15 @@ impl Studio {
                     // while a tool draws, digits type the length of what it draws
                     if let Key::Character(c) = &press.key {
                         if let Some(c) = c.chars().next().filter(|c| !c.is_ascii_alphabetic() && self.app.tool_drawing()) {
-                            if !press.modifiers.shift() || c == '*' {
+                            if !press.modifiers.shift() || c == '*' || c == '<' {
                                 return self.update(Msg::App(Message::ToolDigit(c)));
                             }
+                        }
+                    }
+                    // X and Y hold the line being drawn to an axis, as in the grab
+                    if let Key::Character(c) = &press.key {
+                        if !press.modifiers.shift() && (c.eq_ignore_ascii_case("x") || c.eq_ignore_ascii_case("y")) && self.app.tool_drawing() {
+                            return self.update(Msg::App(Message::ToolAxis(c.chars().next().unwrap())));
                         }
                     }
                     // Shift+C takes the 3D cursor home, as in Blender

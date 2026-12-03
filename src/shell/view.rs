@@ -66,6 +66,7 @@ impl Studio {
             let switch = openaec_ui::design::a11y::node(switch, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, snap.label(l)).checked(on));
             line = line.push(w::with_tooltip(look, switch, snap.tip(l), None));
         }
+        line = line.push(self.angle_controls(look));
         let cell = column![
             w::divider(look),
             container(line.spacing(6))
@@ -76,6 +77,51 @@ impl Studio {
         ]
         .width(Length::Shrink);
         cell.into()
+    }
+
+    /// The angle settings of drawing, after the snaps: the steps a line is held to (90, 45, 30,
+    /// 15 or a typed one), whether they count from the x axis or from the last segment, and the
+    /// switch that puts every snap off for the next click (F3).
+    fn angle_controls(&self, look: Look) -> Element<'_, Msg> {
+        use iced::widget::{button, text, text_input};
+        let l = self.l();
+        let c = look.color;
+        let settings = self.app.modeller.angles;
+        let chip = move |label: String, on: bool| {
+            button(text(label).size(11).color(if on { c.accent } else { c.statusbar_text }))
+                .padding([1, 6])
+                .style(move |_, status| button::Style {
+                    background: matches!(status, button::Status::Hovered).then(|| c.frame.into()),
+                    border: iced::Border { radius: 3.0.into(), width: if on { 1.0 } else { 0.0 }, color: c.accent },
+                    ..Default::default()
+                })
+        };
+        let mut line = iced::widget::Row::new().spacing(2).align_y(iced::Alignment::Center);
+        line = line.push(text(l.text("HOEK", "ANGLE")).size(10).font(fonts::MONO).color(c.statusbar_text));
+        for step in crate::app::modeller::snaps::AngleSettings::PRESETS {
+            let on = settings.step == step && self.app.modeller.angle_text.is_none();
+            let label = format!("{step}°");
+            let button = chip(label.clone(), on).on_press(Msg::App(Message::AngleStep(step)));
+            let button = openaec_ui::design::a11y::node(button, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, label).checked(on));
+            line = line.push(w::with_tooltip(look, button, l.text("Hoekstap voor Ortho en Shift: de lijn blijft op veelvouden hiervan", "Angle step for Ortho and Shift: the line stays on multiples of it"), None));
+        }
+        let shown = self.app.modeller.angle_text.clone().unwrap_or_else(|| if crate::app::modeller::snaps::AngleSettings::PRESETS.contains(&settings.step) { String::new() } else { format!("{}", settings.step) });
+        let field = text_input("°", &shown)
+            .size(11)
+            .padding([1, 4])
+            .width(44)
+            .on_input(|t| Msg::App(Message::AngleStepText(t)));
+        let field = openaec_ui::design::a11y::node(field, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::TextField, l.text("Eigen hoekstap", "Own angle step")).value(shown.clone()));
+        line = line.push(w::with_tooltip(look, field, l.text("Een eigen hoekstap in graden", "A step of your own, in degrees"), None));
+        let from = chip(if settings.from_last { l.text("t.o.v. laatste", "from last").to_string() } else { l.text("t.o.v. x-as", "from x axis").to_string() }, settings.from_last).on_press(Msg::App(Message::AngleFromLast));
+        let from_label = if settings.from_last { l.text("t.o.v. laatste", "from last") } else { l.text("t.o.v. x-as", "from x axis") };
+        let from = openaec_ui::design::a11y::node(from, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, from_label).checked(settings.from_last));
+        line = line.push(w::with_tooltip(look, from, l.text("De hoeken tellen vanaf de x-as of vanaf het laatste lijnstuk", "Angles count from the x axis or from the last segment"), None));
+        let off = self.app.modeller.snaps_off_once;
+        let once = chip(l.text("Snaps uit (F3)", "Snaps off (F3)").to_string(), off).on_press(Msg::App(Message::SnapsOffOnce));
+        let once = openaec_ui::design::a11y::node(once, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::CheckBox, l.text("Snaps uit", "Snaps off")).checked(off));
+        line = line.push(w::with_tooltip(look, once, l.text("Alle snaps uit voor de volgende klik; Shift houdt de lijn op de hoekstap, F8 zet Ortho aan of uit", "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off"), None));
+        line.into()
     }
 
     /// The lamp at the right of the status bar: grey when remote control is off, amber when the

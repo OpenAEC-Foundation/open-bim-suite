@@ -216,6 +216,19 @@ pub impl App {
             Message::TurnTyped(typed) => self.modeller.turn_typed = typed,
             Message::TurnApply => self.turn_by_typed(),
             Message::SnapToggle(snap) => self.modeller.snaps.toggle(snap),
+            Message::AngleStep(step) => {
+                self.modeller.angles.step = step;
+                self.modeller.angle_text = None;
+            }
+            Message::AngleStepText(text) => {
+                if let Some(step) = crate::app::modeller::snaps::parse_step(&text) {
+                    self.modeller.angles.step = step;
+                }
+                self.modeller.angle_text = Some(text);
+            }
+            Message::AngleFromLast => self.modeller.angles.from_last = !self.modeller.angles.from_last,
+            Message::SnapsOffOnce => self.modeller.snaps_off_once = !self.modeller.snaps_off_once,
+            Message::ToolAxis(c) => self.tool_axis(c),
             Message::SpaceName(typed) => self.type_space_name(typed),
             Message::SpaceNameDone => self.modeller.space_typing = None,
             Message::Place(message) => self.place_message(message),

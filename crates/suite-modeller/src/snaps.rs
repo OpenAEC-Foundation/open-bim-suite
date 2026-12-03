@@ -10,7 +10,7 @@ use glam::DVec2;
 
 pub use crate::app::kinds::modeller::snaps::Snap;
 
-pub use crate::app::kinds::modeller::snaps::squared;
+pub use crate::app::kinds::modeller::snaps::{parse_angle, parse_step, squared, AngleSettings, AxisHold};
 
 pub use crate::app::kinds::modeller::snaps::Snaps;
 

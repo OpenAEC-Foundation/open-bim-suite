@@ -227,6 +227,8 @@ pub impl App {
         self.modeller.rebar_tool = None;
         self.modeller.rebar_on = None;
         self.modeller.rebar_at = None;
+        self.modeller.last_heading = None;
+        self.modeller.axis_hold = None;
         self.modeller.points.clear();
         self.modeller.cursor = None;
         self.modeller.aim = None;
@@ -255,6 +257,8 @@ pub impl App {
             self.modeller.cursor = None;
             self.modeller.aim = None;
         } else {
+            self.modeller.last_heading = None;
+            self.modeller.axis_hold = None;
             self.modeller.points.clear();
             self.modeller.placement.last_wall = None;
         }
@@ -453,14 +457,29 @@ pub impl App {
     /// The point of [`App::snapped`], and the kind of snap that took it there (none for a click
     /// that is where it is, rounded).
     fn snapped_as(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> (DVec3, Option<snaps::Snap>) {
+        // every snap off for this one click (F3): the point as it is
+        if self.modeller.snaps_off_once {
+            return (p, None);
+        }
         let (q, kind) = self.snapped_free(p, x, y, width, height);
-        // Ortho (unless Polar allows the diagonals too) and Square only hold the point along x or
-        // y from the last one, whatever it landed on: an end or a line it snapped to is taken
-        // across onto that axis, so a wall drawn with Ortho on runs straight every time
+        // What holds the point to a direction from the last one, whatever it landed on (an end or
+        // a line it snapped to is taken across onto it): X or Y typed (that axis), Shift held or
+        // Ortho on (the angle steps, strictly, however far off the cursor is; Polar on lets its
+        // own soft tracking do instead of Ortho), and Square only (along x or y). Not for what is
+        // laid in the rectangle between two clicks.
         let snaps = self.modeller.snaps;
-        let held = (snaps.square || (snaps.ortho && !snaps.polar)) && !self.draws_a_rectangle();
-        match self.modeller.points.last().filter(|_| held) {
-            Some(from) => (snaps::squared(from.truncate(), q.truncate()).extend(q.z), kind.or(Some(snaps::Snap::Square))),
+        let Some(from) = self.modeller.points.last().map(|f| f.truncate()).filter(|_| !self.draws_a_rectangle()) else { return (q, kind) };
+        let held = if let Some(axis) = self.modeller.axis_hold {
+            Some((axis.hold(from, q.truncate()), snaps::Snap::Ortho))
+        } else if self.modifiers.shift() || (snaps.ortho && !snaps.polar) {
+            Some((self.modeller.angles.lock(from, q.truncate(), self.modeller.last_heading), snaps::Snap::Ortho))
+        } else if snaps.square {
+            Some((snaps::squared(from, q.truncate()), snaps::Snap::Square))
+        } else {
+            None
+        };
+        match held {
+            Some((at, mark)) => (at.extend(q.z), kind.or(Some(mark))),
             None => (q, kind),
         }
     }
@@ -591,6 +610,8 @@ pub impl App {
         let (z, _, level) = self.work_plane();
         let p = self.plane_point(x, y, width, height, z)?;
         let (p, snap) = self.snapped_as(p, x, y, width, height);
+        // F3 switched every snap off for this click only
+        self.modeller.snaps_off_once = false;
         // a point given in metres (see `place_model_point`) is taken as given where no snap
         // moved it: the way through the screen and back costs it its last digits
         let p = match self.modeller.exact.take() {
@@ -625,6 +646,11 @@ pub impl App {
 
     /// The next point of `tool`, already snapped: with its last point the element is placed.
     fn model_point(&mut self, tool: ModelTool, name: &'static str, level: Option<String>, p: DVec3) {
+        // the first point of a new run has no last segment to count the angles from
+        if self.modeller.points.is_empty() {
+            self.modeller.last_heading = None;
+        }
+        self.modeller.axis_hold = None;
         self.modeller.length_typed.clear();
         self.modeller.points.push(p);
         self.modeller.refusal = None;
@@ -632,6 +658,7 @@ pub impl App {
             return;
         }
         let (a, b) = (self.modeller.points[0], *self.modeller.points.last().unwrap());
+        let heading = (b - a).truncate().try_normalize().map(|d| d.y.atan2(d.x).to_degrees());
         let shape = self.shape_for(tool, a, b);
         // a wall on a face, chained: the last one's end goes to where the axes cross
         let joined = match (&shape, self.modeller.placement.last_wall.filter(|_| tool == ModelTool::Wall && self.modeller.points.len() > 1)) {
@@ -675,10 +702,12 @@ pub impl App {
                 }
                 if self.modeller.placement.chain && !ended {
                     self.modeller.points = vec![b];
+                    self.modeller.last_heading = heading.or(self.modeller.last_heading);
                 }
             }
             Ok(id) if tool.chains() && self.modeller.placement.chain => {
                 self.modeller.points = vec![b];
+                self.modeller.last_heading = heading.or(self.modeller.last_heading);
                 self.modeller.placement.last_wall = (tool == ModelTool::Wall).then_some(id);
             }
             Ok(_) => self.modeller.placement.last_wall = None,

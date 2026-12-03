@@ -2201,6 +2201,16 @@
     "Save…": "Zapisz…",
     "There are changes that are not saved yet:": "Są zmiany, które nie zostały jeszcze zapisane:",
     " · or type distances in mm, for example 5400, 5400 or 3*5400, and press Enter": " · lub wpisz odległości w mm, na przykład 5400, 5400 lub 3*5400, i naciśnij Enter",
-    "not valid distances": "nieprawidłowe odległości"
+    "not valid distances": "nieprawidłowe odległości",
+    "ANGLE": "KĄT",
+    "Angle step for Ortho and Shift: the line stays on multiples of it": "Krok kąta dla Orto i Shift: linia zostaje na jego wielokrotnościach",
+    "A step of your own, in degrees": "Własny krok, w stopniach",
+    "from last": "od ostatniego",
+    "from x axis": "od osi x",
+    "Angles count from the x axis or from the last segment": "Kąty liczy się od osi x lub od ostatniego odcinka",
+    "Snaps off (F3)": "Przyciąganie wył. (F3)",
+    "Snaps off": "Przyciąganie wył.",
+    "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off": "Całe przyciąganie wyłączone na następne kliknięcie; Shift trzyma linię na kroku kąta, F8 włącza lub wyłącza Orto",
+    "Own angle step": "Własny krok kąta"
   }
 }

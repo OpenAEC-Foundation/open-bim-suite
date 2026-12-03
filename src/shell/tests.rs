@@ -1224,3 +1224,33 @@ fn old_preferences_still_load() {
     let prefs: Prefs = serde_json::from_str(old).unwrap();
     assert_eq!((prefs.theme(), prefs.language, prefs.scale()), (ThemeId::Light, Language::Dutch, 1.25));
 }
+
+#[test]
+fn f8_switches_ortho_f3_every_snap_for_one_click_and_x_holds_the_line_while_drawing() {
+    use crate::app::modeller::snaps::{AxisHold, Snap};
+    use iced::keyboard::{key::Named, Key, Modifiers};
+    let named = |n: Named| Msg::Key(KeyPress { key: Key::Named(n), modifiers: Modifiers::empty() });
+    let press = |c: &str| Msg::Key(KeyPress { key: Key::Character(c.into()), modifiers: Modifiers::empty() });
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    studio.app.new_model("Level 0");
+    assert!(studio.app.modeller.snaps.ortho);
+    let _ = studio.update(named(Named::F8));
+    assert!(!studio.app.modeller.snaps.ortho, "F8 switches Ortho off");
+    let _ = studio.update(named(Named::F8));
+    assert!(studio.app.modeller.snaps.ortho);
+    let _ = studio.update(named(Named::F3));
+    assert!(studio.app.modeller.snaps_off_once, "F3 puts every snap off for one click");
+    // X holds the line only while a tool draws
+    let _ = studio.update(press("x"));
+    assert!(studio.app.modeller.axis_hold.is_none());
+    studio.app.set_model_tool(Some((suite_modeller::ModelTool::Wall, "Wall")));
+    studio.app.modeller.points.push(glam::DVec3::ZERO);
+    let _ = studio.update(press("x"));
+    assert_eq!(studio.app.modeller.axis_hold, Some(AxisHold::X));
+    assert!(studio.app.modeller.snaps.is(Snap::Ortho));
+    // < starts the angle after a length
+    let _ = studio.update(press("3"));
+    let _ = studio.update(Msg::Key(KeyPress { key: Key::Character("<".into()), modifiers: Modifiers::SHIFT }));
+    assert_eq!(studio.app.modeller.length_typed, "3<");
+}

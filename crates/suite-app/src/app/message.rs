@@ -484,6 +484,15 @@ pub enum Message {
     TurnApply,
     /// A snap switched on or off at the right of the status bar.
     SnapToggle(crate::app::kinds::modeller::snaps::Snap),
+    /// An angle step picked at the right of the status bar, and the text typed for one.
+    AngleStep(f64),
+    AngleStepText(String),
+    /// The steps count from the last segment, or from the x axis.
+    AngleFromLast,
+    /// F3: every snap is off for the next click only.
+    SnapsOffOnce,
+    /// X or Y typed while a tool draws: the line is held to that axis (again: released).
+    ToolAxis(char),
     /// The name typed for the space selected, and Enter in its field.
     SpaceName(String),
     SpaceNameDone,

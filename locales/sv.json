@@ -2201,6 +2201,16 @@
     "Save…": "Spara…",
     "There are changes that are not saved yet:": "Det finns ändringar som inte har sparats än:",
     " · or type distances in mm, for example 5400, 5400 or 3*5400, and press Enter": " · eller skriv avstånd i mm, till exempel 5400, 5400 eller 3*5400, och tryck på Enter",
-    "not valid distances": "ogiltiga avstånd"
+    "not valid distances": "ogiltiga avstånd",
+    "ANGLE": "VINKEL",
+    "Angle step for Ortho and Shift: the line stays on multiples of it": "Vinkelsteg för Orto och Skift: linjen stannar på multiplar av det",
+    "A step of your own, in degrees": "Ett eget steg, i grader",
+    "from last": "från senaste",
+    "from x axis": "från x-axeln",
+    "Angles count from the x axis or from the last segment": "Vinklar räknas från x-axeln eller från sista segmentet",
+    "Snaps off (F3)": "Snap av (F3)",
+    "Snaps off": "Snap av",
+    "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off": "All snap av för nästa klick; Skift håller linjen på vinkelsteget, F8 slår Orto på eller av",
+    "Own angle step": "Eget vinkelsteg"
   }
 }

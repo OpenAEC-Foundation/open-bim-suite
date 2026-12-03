@@ -2201,6 +2201,16 @@
     "Save…": "Kaydet…",
     "There are changes that are not saved yet:": "Henüz kaydedilmemiş değişiklikler var:",
     " · or type distances in mm, for example 5400, 5400 or 3*5400, and press Enter": " · veya mm cinsinden mesafeleri yazın, örneğin 5400, 5400 veya 3*5400, ve Enter'a basın",
-    "not valid distances": "geçersiz mesafeler"
+    "not valid distances": "geçersiz mesafeler",
+    "ANGLE": "AÇI",
+    "Angle step for Ortho and Shift: the line stays on multiples of it": "Orto ve Shift için açı adımı: çizgi katlarında kalır",
+    "A step of your own, in degrees": "Kendi adımınız, derece olarak",
+    "from last": "sonuncudan",
+    "from x axis": "x ekseninden",
+    "Angles count from the x axis or from the last segment": "Açılar x ekseninden veya son parçadan sayılır",
+    "Snaps off (F3)": "Yakalama kapalı (F3)",
+    "Snaps off": "Yakalama kapalı",
+    "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off": "Sonraki tıklama için tüm yakalamalar kapalı; Shift çizgiyi açı adımında tutar, F8 Orto'yu açar veya kapatır",
+    "Own angle step": "Özel açı adımı"
   }
 }

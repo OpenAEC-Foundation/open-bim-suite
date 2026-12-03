@@ -2201,6 +2201,16 @@
     "Save…": "Speichern…",
     "There are changes that are not saved yet:": "Es gibt Änderungen, die noch nicht gespeichert sind:",
     " · or type distances in mm, for example 5400, 5400 or 3*5400, and press Enter": " · oder Abstände in mm eingeben, zum Beispiel 5400, 5400 oder 3*5400, und Enter drücken",
-    "not valid distances": "keine gültigen Abstände"
+    "not valid distances": "keine gültigen Abstände",
+    "ANGLE": "WINKEL",
+    "Angle step for Ortho and Shift: the line stays on multiples of it": "Winkelschritt für Ortho und Umschalt: die Linie bleibt auf Vielfachen davon",
+    "A step of your own, in degrees": "Ein eigener Schritt in Grad",
+    "from last": "vom Letzten",
+    "from x axis": "von x-Achse",
+    "Angles count from the x axis or from the last segment": "Winkel zählen von der x-Achse oder vom letzten Segment",
+    "Snaps off (F3)": "Fang aus (F3)",
+    "Snaps off": "Fang aus",
+    "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off": "Alle Fänge aus für den nächsten Klick; Umschalt hält die Linie auf dem Winkelschritt, F8 schaltet Ortho ein oder aus",
+    "Own angle step": "Eigener Winkelschritt"
   }
 }

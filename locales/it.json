@@ -2201,6 +2201,16 @@
     "Save…": "Salva…",
     "There are changes that are not saved yet:": "Ci sono modifiche non ancora salvate:",
     " · or type distances in mm, for example 5400, 5400 or 3*5400, and press Enter": " · oppure digita le distanze in mm, per esempio 5400, 5400 o 3*5400, e premi Invio",
-    "not valid distances": "distanze non valide"
+    "not valid distances": "distanze non valide",
+    "ANGLE": "ANGOLO",
+    "Angle step for Ortho and Shift: the line stays on multiples of it": "Passo angolare per Orto e Maiusc: la linea resta sui suoi multipli",
+    "A step of your own, in degrees": "Un passo personalizzato, in gradi",
+    "from last": "dall'ultimo",
+    "from x axis": "dall'asse x",
+    "Angles count from the x axis or from the last segment": "Gli angoli si contano dall'asse x o dall'ultimo segmento",
+    "Snaps off (F3)": "Snap off (F3)",
+    "Snaps off": "Snap off",
+    "Every snap off for the next click; Shift holds the line on the angle step, F8 switches Ortho on or off": "Tutti gli snap spenti per il prossimo clic; Maiusc tiene la linea sul passo angolare, F8 attiva o disattiva Orto",
+    "Own angle step": "Passo angolare personalizzato"
   }
 }
