@@ -5,8 +5,9 @@
 //! concrete, masonry, planar elements, finishes, services), what it stands **between**, and its
 //! **recipe**: what the kernel does where the elements meet, in the kernel's own terms, with
 //! its sizes. The recipes are the ones the kernel makes today (`bim_core::ConnectionKind`): a
-//! butt, a mitre, a cut-out, a steel end plate and a steel fin plate. The families the kernel
-//! has no recipe for yet are named, and empty.
+//! butt, a mitre, a cut-out, a steel end plate, a steel fin plate, and the line join of two
+//! planar elements with its edge finish. The families the kernel has no recipe for yet are
+//! named, and empty.
 //!
 //! A type is named by rule from its recipe ("Fin plate 10 mm, 3 × M20"), in Dutch, English,
 //! German and French, unless it has names of its own.
@@ -127,6 +128,39 @@ pub enum Recipe {
     /// end to the face; `edge`: from a bolt to the plate's edge (bolts are twice that apart);
     /// `rows`: how many bolts.
     FinPlate { thickness: f64, gap: f64, edge: f64, bolt: f64, hole: f64, rows: u32 },
+    /// Two planar elements meeting along a line (two walls, a wall and a floor, two slabs), with
+    /// how their edges are finished there: square (the first runs through), mitred or bevelled.
+    LineJoin { finish: EdgeFinish },
+}
+
+/// How the edges of planar elements are finished where they meet along a line: the kernel's own
+/// (`bim_core::EdgeFinish`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeFinish {
+    /// The first runs through; the other stops square at its face.
+    Square,
+    /// Both are cut along the plane through their inner and outer corners.
+    Mitre,
+    /// The mitre with its outer corner cut off.
+    Bevel,
+}
+
+impl EdgeFinish {
+    /// Its name in Dutch, English, German and French.
+    fn name(self, lang: Lang) -> &'static str {
+        let [nl, en, de, fr] = match self {
+            EdgeFinish::Square => ["stomp", "square", "stumpf", "droite"],
+            EdgeFinish::Mitre => ["verstek", "mitred", "gehrt", "à onglet"],
+            EdgeFinish::Bevel => ["afgeschuind", "bevelled", "gefast", "chanfreinée"],
+        };
+        match lang {
+            Lang::Nl => nl,
+            Lang::En => en,
+            Lang::De => de,
+            Lang::Fr => fr,
+        }
+    }
 }
 
 impl Recipe {
@@ -142,6 +176,7 @@ impl Recipe {
         let say = |dutch: &'static str, english: &'static str| if nl { dutch } else { english };
         match *self {
             Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile => Vec::new(),
+            Recipe::LineJoin { finish } => vec![(say("Afwerking", "Finish"), finish.name(lang).to_string())],
             Recipe::EndPlate { thickness, margin, bolt, hole, rows } => vec![
                 (say("Plaatdikte", "Plate thickness"), mm(thickness)),
                 (say("Plaat buiten het profiel", "Plate past the profile"), mm(margin)),
@@ -174,6 +209,7 @@ impl Recipe {
             Recipe::ButtToProfile => pick("Stomp op profiel", "Butt to profile", "Stumpfer Anschluss am Profil", "Assemblage bout à bout sur profilé"),
             Recipe::EndPlate { thickness, bolt, rows, .. } => format!("{} {} mm, 2 × {rows} M{}", pick("Kopplaat", "End plate", "Stirnplatte", "Platine d'about"), mm(thickness), mm(bolt)),
             Recipe::FinPlate { thickness, bolt, rows, .. } => format!("{} {} mm, {rows} × M{}", pick("Lipplaat", "Fin plate", "Fahnenblech", "Gousset"), mm(thickness), mm(bolt)),
+            Recipe::LineJoin { finish } => format!("{}, {}", pick("Lijnaansluiting", "Line join", "Linienanschluss", "Jonction linéaire"), finish.name(lang)),
         }
     }
 
@@ -195,7 +231,7 @@ impl Recipe {
             }
         };
         match *self {
-            Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile => Ok(()),
+            Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile | Recipe::LineJoin { .. } => Ok(()),
             Recipe::EndPlate { thickness, margin, bolt, hole, rows } => {
                 plate(thickness, bolt, hole, rows)?;
                 if !(margin.is_finite() && margin >= hole && margin <= 0.5) {
@@ -485,4 +521,16 @@ mod tests {
         assert!(!found(fin, "end plate", Lang::En) && !found(fin, "timber", Lang::En));
     }
 
+    #[test]
+    fn a_line_join_of_planar_elements_is_named_by_its_finish_and_kept_as_it_is() {
+        let mitre = ConnectionType::new("planar.mitre", Family::Planar, Between::Planars, Recipe::LineJoin { finish: EdgeFinish::Mitre });
+        assert!(mitre.check().is_ok());
+        assert_eq!((mitre.name(Lang::Nl), mitre.name(Lang::En), mitre.name(Lang::De), mitre.name(Lang::Fr)), ("Lijnaansluiting, verstek".into(), "Line join, mitred".into(), "Linienanschluss, gehrt".into(), "Jonction linéaire, à onglet".into()));
+        assert_eq!(mitre.recipe.sizes(Lang::En), [("Finish", "mitred".to_string())]);
+        assert!(!mitre.recipe.has_parts() && mitre.lod() == Lod::L300);
+        // in a file as its kind and its finish, and read back the same
+        let value = serde_json::to_value(mitre.recipe).unwrap();
+        assert_eq!(value, json!({"kind": "line_join", "finish": "mitre"}));
+        assert_eq!(serde_json::from_value::<Recipe>(value).unwrap(), mitre.recipe);
+    }
 }

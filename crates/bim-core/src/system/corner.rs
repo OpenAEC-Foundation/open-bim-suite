@@ -584,7 +584,7 @@ pub(super) mod tests {
         use crate::element::{ConnectionDef, ConnectionKind};
         let (mut m, x, y) = corner();
         let grid = m.grid;
-        let joined = |kind, primary, secondary| Element::in_project(&grid, "c", None, Shape::Connection(ConnectionDef { kind, primary, secondary }));
+        let joined = |kind, primary, secondary| Element::in_project(&grid, "c", None, Shape::Connection(ConnectionDef::new(kind, primary, secondary)));
         // butt, the shorter one first: it runs through, and the frames end as that corner says
         let c = m.add(joined(ConnectionKind::Butt, y, x)).unwrap();
         assert_eq!(corners(&m, m.get(x).unwrap()), [None, Some(Meeting { with: y, through: false })]);
@@ -599,7 +599,7 @@ pub(super) mod tests {
         assert!(m.update_joins("Joint", None).1.is_empty());
         // apart: no corner, each frame as it is alone
         let mut apart = m.get(c).unwrap().clone();
-        apart.shape = Shape::Connection(ConnectionDef { kind: ConnectionKind::Apart, primary: y, secondary: x });
+        apart.shape = Shape::Connection(ConnectionDef::new(ConnectionKind::Apart, y, x));
         m.replace(apart).unwrap();
         assert!(plain(&m, x) && plain(&m, y));
         // without the connection the longer runs through again

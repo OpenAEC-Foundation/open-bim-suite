@@ -999,7 +999,7 @@ pub mod element_props {
         let beam = app
             .add_element("Beam", None, Shape::Linear(LinearDef { start: DVec3::new(0.0, 0.0, 2.5), end: DVec3::new(5.0, 0.0, 2.5), profile: ProfileDef::Rectangle { width: 0.2, height: 0.4 }, roll: 0.0, role: Default::default() }))
             .unwrap();
-        let joint = app.add_element("Joint", None, Shape::Connection(ConnectionDef { kind: ConnectionKind::Butt, primary: column, secondary: beam })).unwrap();
+        let joint = app.add_element("Joint", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Butt, column, beam))).unwrap();
         let kind = |app: &App| match &app.modeller.model.get(joint).unwrap().shape {
             Shape::Connection(c) => c.kind,
             _ => unreachable!(),
@@ -8640,8 +8640,8 @@ pub mod options_loose_ends {
         send(&mut app, OptionsMessage::Edit(Some(id)));
         let b = wall(&mut app, DVec2::new(2.5, -2.0), DVec2::new(2.5, 2.0));
         let c = wall(&mut app, DVec2::new(4.5, 2.5), DVec2::new(4.5, 3.5));
-        let join = app.add_element("Cut", level.clone(), Shape::Connection(ConnectionDef { kind: ConnectionKind::Cut, primary: a, secondary: b })).unwrap();
-        let join2 = app.add_element("Cut", level, Shape::Connection(ConnectionDef { kind: ConnectionKind::Cut, primary: c, secondary: d })).unwrap();
+        let join = app.add_element("Cut", level.clone(), Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, a, b))).unwrap();
+        let join2 = app.add_element("Cut", level, Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, c, d))).unwrap();
         send(&mut app, OptionsMessage::Edit(None));
         app.modeller.options.add_variant("With annex", &["annex"]).unwrap();
         send(&mut app, OptionsMessage::Activate(Some("With annex".into())));
@@ -8702,9 +8702,9 @@ pub mod options_loose_ends {
         let look = open(&dir.path().join("variants").join("with-annex.ifcx"));
         assert_eq!(all(&look), BTreeSet::from([a, b, c, d, join, join2]), "the joins of base walls with the option's walls come along");
         let joined = look.modeller.model.get(join).map(|e| e.shape.clone());
-        assert_eq!(joined, Some(Shape::Connection(ConnectionDef { kind: ConnectionKind::Cut, primary: a, secondary: b })), "a base wall cuts the option's wall");
+        assert_eq!(joined, Some(Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, a, b))), "a base wall cuts the option's wall");
         let joined = look.modeller.model.get(join2).map(|e| e.shape.clone());
-        assert_eq!(joined, Some(Shape::Connection(ConnectionDef { kind: ConnectionKind::Cut, primary: c, secondary: d })), "the option's wall cuts a base wall");
+        assert_eq!(joined, Some(Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, c, d))), "the option's wall cuts a base wall");
         // the base alone has no join
         let base = open(&dir.path().join("huis.ifcx"));
         assert_eq!(all(&base), BTreeSet::from([a, d]));

@@ -542,7 +542,7 @@ mod tests {
         o.set_removed(&ext, &[rear], true).unwrap();
         // joins as a file gives them back (only which elements they join counts here)
         let mut join = |id: u64, primary: ElementId, secondary: ElementId| {
-            let mut e = Element::in_project(&m.grid, "Join", None, Shape::Connection(ConnectionDef { kind: ConnectionKind::Apart, primary, secondary }));
+            let mut e = Element::in_project(&m.grid, "Join", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Apart, primary, secondary)));
             e.id = ElementId(id);
             m.insert(e);
             ElementId(id)

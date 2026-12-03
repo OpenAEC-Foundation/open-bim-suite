@@ -670,7 +670,7 @@ pub impl App {
         let Some(e) = self.defined().cloned() else { return };
         let Shape::Connection(c) = &e.shape else { return };
         let mut changed = e.clone();
-        changed.shape = Shape::Connection(ConnectionDef { kind: c.kind, primary: c.secondary, secondary: c.primary });
+        changed.shape = Shape::Connection(ConnectionDef { primary: c.secondary, secondary: c.primary, ..c.clone() });
         self.modeller.refusal = None;
         self.change_element(changed);
     }

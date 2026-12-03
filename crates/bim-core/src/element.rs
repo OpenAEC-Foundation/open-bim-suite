@@ -1115,14 +1115,62 @@ impl ConnectionKind {
     }
 }
 
+/// How a planar element's edge is finished where it meets another along a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeFinish {
+    /// The connection's primary runs through; the other stops square at its face.
+    Square,
+    /// Both are cut along the plane through their inner and their outer corner (for two of one
+    /// thickness, the plane that halves the angle between them).
+    Mitre,
+    /// The mitre with its outer corner cut off square to it, at the bevel distance from the
+    /// joint: for walls, the thicker wall's thickness.
+    Bevel,
+}
+
+/// The properties of a join where planar elements meet along a line (two walls, a wall and a
+/// slab, two slabs), beside its kind. All are optional: a plain line join follows its kind.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct LineJoin {
+    /// How the edges are finished. None: by the kind, square for a butt (its primary runs
+    /// through), a mitre for every other (bevelled where the corner is too sharp for one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<EdgeFinish>,
+}
+
+impl LineJoin {
+    /// Whether it says nothing beyond the kind (and so is not written).
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// A connection between two elements: two linear ones joined (butt, mitre), any two with a body
-/// where one cuts the other, or two framed building systems where they meet at an edge (a corner
-/// or a T junction): butt, the primary running through at a corner, or apart.
+/// where one cuts the other, two planar elements where they meet along a line (two walls, a wall
+/// and a slab, two slabs: see [`LineJoin`]), or two framed building systems where they meet at
+/// an edge (a corner or a T junction): butt, the primary running through at a corner, or apart.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConnectionDef {
     pub kind: ConnectionKind,
     pub primary: ElementId,
     pub secondary: ElementId,
+    /// How planar elements meeting along a line are finished there; plain for others.
+    #[serde(default, skip_serializing_if = "LineJoin::is_plain")]
+    pub line: LineJoin,
+}
+
+impl ConnectionDef {
+    /// A connection of `kind` between `primary` and `secondary`, with plain properties.
+    pub fn new(kind: ConnectionKind, primary: ElementId, secondary: ElementId) -> Self {
+        Self { kind, primary, secondary, line: LineJoin::default() }
+    }
+
+    /// How the edges of planar elements it joins are finished: as its properties say, else
+    /// square for a butt and a mitre for every other kind.
+    pub fn finish(&self) -> EdgeFinish {
+        self.line.finish.unwrap_or(if self.kind == ConnectionKind::Butt { EdgeFinish::Square } else { EdgeFinish::Mitre })
+    }
 }
 
 /// An element's definition, by base element.

@@ -22,6 +22,7 @@ pub mod element;
 pub mod exact;
 pub mod join;
 mod joins;
+mod line_join;
 pub mod mesh;
 pub mod model;
 pub mod nap;
@@ -35,7 +36,7 @@ pub mod tile;
 
 pub use boolean::{boolean, BooleanOp};
 pub use datum::GridDef;
-pub use element::{Connector, Fixity, BaseKind, BayPanel, LinearRole, OwnGrid, PointRole, Service, StairShape, OpeningKind, SlabRole, Slope, Top, BuildUpDef, ConnectionDef, ConnectionKind, Element, ElementId, LayerDef, LinearDef, Opening, OpeningFraming, PlanarDef, PointDef, Shape, SystemDef, Division};
+pub use element::{Connector, Fixity, BaseKind, BayPanel, LinearRole, OwnGrid, PointRole, Service, StairShape, OpeningKind, SlabRole, Slope, Top, BuildUpDef, ConnectionDef, ConnectionKind, EdgeFinish, LineJoin, Element, ElementId, LayerDef, LinearDef, Opening, OpeningFraming, PlanarDef, PointDef, Shape, SystemDef, Division};
 pub use joins::{WallFinish, WallJoint, WallJointAt};
 pub use mesh::Mesh;
 pub use model::{Model, Part};

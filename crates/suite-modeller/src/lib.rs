@@ -910,7 +910,7 @@ pub impl App {
         let pair = |c: &ConnectionDef| c.kind != ConnectionKind::Cut && ((c.primary, c.secondary) == (primary, secondary) || (c.primary, c.secondary) == (secondary, primary));
         let existing = self.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if pair(c))).cloned();
         if let Some(mut joined) = existing.filter(|_| kind != ConnectionKind::Cut) {
-            joined.shape = Shape::Connection(ConnectionDef { kind, primary, secondary });
+            joined.shape = Shape::Connection(ConnectionDef::new(kind, primary, secondary));
             match self.modeller.model.replace(joined) {
                 Ok(()) => self.show_modelled(),
                 Err(refusal) => self.modeller.refusal = Some(refusal),
@@ -918,7 +918,7 @@ pub impl App {
             return;
         }
         let level = self.modeller.model.get(primary).and_then(|e| e.level.clone());
-        if let Err(refusal) = self.add_element(name, level, Shape::Connection(ConnectionDef { kind, primary, secondary })) {
+        if let Err(refusal) = self.add_element(name, level, Shape::Connection(ConnectionDef::new(kind, primary, secondary))) {
             self.modeller.refusal = Some(refusal);
         }
     }
@@ -1098,14 +1098,14 @@ pub impl App {
         add(self, "Beam", beam(p(17.0, 0.0), p(17.0, 6.0)));
         let butt = self.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if c.primary == c1 && c.secondary == b3)).cloned();
         if let Some(mut joint) = butt {
-            joint.shape = Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(bim_core::join::EndPlate::default()), primary: c1, secondary: b3 });
+            joint.shape = Shape::Connection(ConnectionDef::new(ConnectionKind::EndPlate(bim_core::join::EndPlate::default()), c1, b3));
             self.modeller.model.replace(joint).expect("the demo's end plate");
             self.show_modelled();
         }
         add(self, "Object", Shape::Point(PointDef { at: DVec3::new(7.0, 3.0, 0.0), rotation: 0.4, size: OBJECT, opening: None, mirrored: false, role: Default::default() }));
         // a beam through the side wall, cutting its way
         let through = add(self, "Beam", beam(p(8.5, 3.0), p(13.0, 3.0)));
-        add(self, "Cut-out", Shape::Connection(ConnectionDef { kind: ConnectionKind::Cut, primary: through, secondary: side }));
+        add(self, "Cut-out", Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, through, side)));
         let _ = self.update(crate::app::Message::Fit);
     }
 

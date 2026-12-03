@@ -56,7 +56,7 @@ fn connect(app: &mut App, log: &mut Log, name: &str, kind: ConnectionKind, prima
     let (Some(primary), Some(secondary)) = (primary, secondary) else { return };
     // a join that came by itself between the two is replaced, not doubled
     let own = app.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if (c.primary == primary && c.secondary == secondary) || (c.primary == secondary && c.secondary == primary))).cloned();
-    let shape = Shape::Connection(ConnectionDef { kind, primary, secondary });
+    let shape = Shape::Connection(ConnectionDef::new(kind, primary, secondary));
     match own {
         Some(mut joint) => {
             joint.shape = shape;

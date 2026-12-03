@@ -381,7 +381,7 @@ impl Model {
                 };
                 let number = self.elements.values().filter(|e| e.base() == crate::element::BaseKind::Connection).count() + 1;
                 let level = self.elements.get(id).and_then(|e| e.level.clone());
-                let mut joint = Element::in_project(&self.grid, format!("{name} {number}"), level, Shape::Connection(ConnectionDef { kind, primary, secondary }));
+                let mut joint = Element::in_project(&self.grid, format!("{name} {number}"), level, Shape::Connection(ConnectionDef::new(kind, primary, secondary)));
                 // a fitting is of the service of its runs
                 joint.service = mine.or(theirs).filter(|_| kind.is_fitting());
                 if let Ok(joint) = self.add(joint) {
@@ -470,6 +470,17 @@ impl Model {
                 }
             }
         }
+        // the line joins with other planar elements (a wall and a floor, two slabs); one that
+        // cannot be made leaves it as it is
+        for e in self.connections_of(element.id) {
+            if let Shape::Connection(c) = &e.shape {
+                if crate::line_join::applies(self, c) {
+                    if let Ok(rest) = crate::line_join::removals(self, c, element).and_then(|tools| take_out(&parts, &tools)) {
+                        parts = rest;
+                    }
+                }
+            }
+        }
         // its reinforcement: the bars and stirrups in its concrete, as its definition gives them
         // (not cut or trimmed with it); one that cannot be made is left out of the body
         if let (Some(r), Shape::Linear(l)) = (&element.reinforcement, &element.shape) {
@@ -534,7 +545,7 @@ impl Model {
     /// cutter cuts with this body, so cuts never depend on each other. A wall or a system is made
     /// with the openings of the doors and windows standing in it; when it cannot be made with
     /// them (one too near its end, or overlapping another), it is made without.
-    fn body(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
+    pub(crate) fn body(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         let standing = self.standing_openings(element);
         if !standing.is_empty() {
             let mut with = element.clone();
@@ -595,37 +606,46 @@ impl Model {
         let tool = self.elements.get(&cutter).ok_or(Refusal::Missing)?;
         let offset = self.grid.offset(tool.tile, target.tile);
         let tools: Vec<Solid> = self.body(tool)?.iter().map(|p| p.solid.translated(offset)).collect();
-        let overlaps = |a: &Solid, b: &Solid| {
-            let ((alo, ahi), (blo, bhi)) = (a.bounds(), b.bounds());
-            alo.cmplt(bhi).all() && blo.cmplt(ahi).all()
-        };
         if !tools.iter().any(|t| parts.iter().any(|p| overlaps(t, &p.solid))) {
             return Err(Refusal::NotTouching);
         }
-        let mut out = Vec::with_capacity(parts.len());
-        for part in parts {
-            let mut solid = Some(part.solid.clone());
-            for t in tools.iter().filter(|t| overlaps(t, &part.solid)) {
-                solid = match solid.map(|s| boolean(&s, t, BooleanOp::Difference)) {
-                    Some(Ok(rest)) => Some(rest),
-                    Some(Err(Refusal::Empty)) | None => None,
-                    Some(Err(other)) => return Err(other),
-                };
-            }
-            if let Some(solid) = solid {
-                out.push(Part { solid, ..part.clone() });
-            }
-        }
-        if out.is_empty() {
-            return Err(Refusal::Empty);
-        }
-        Ok(out)
+        take_out(parts, &tools)
+    }
+
+    /// The line join two planar elements (walls or slabs) are given unless told otherwise: the
+    /// order they are joined in (the primary runs through) and the kind. Two walls: a mitre, the
+    /// thicker one first (of two equally thick, the one with the lower id), as where they cross.
+    /// A wall and a slab: square, the slab running through (a floor runs over a wall, a roof over
+    /// a wall's head). Two slabs: square, the thicker one running through (of two equally thick,
+    /// the one with the lower id). Refused when either is no wall or slab, or they do not meet.
+    pub fn line_join_default(&self, a: ElementId, b: ElementId) -> Result<ConnectionDef, Refusal> {
+        let planar = |id: ElementId| match self.elements.get(&id).map(|e| &e.shape) {
+            Some(Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { .. }, .. })) => Ok((true, p.total_thickness())),
+            Some(Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { .. }, .. })) => Ok((false, p.total_thickness())),
+            Some(_) => Err(Refusal::WallJoin),
+            None => Err(Refusal::Missing),
+        };
+        let ((wall_a, ta), (wall_b, tb)) = (planar(a)?, planar(b)?);
+        let a_first = match (wall_a, wall_b) {
+            (true, false) => false,
+            (false, true) => true,
+            _ if (ta - tb).abs() > crate::LINEAR_TOLERANCE => ta > tb,
+            _ => a < b,
+        };
+        let (primary, secondary) = if a_first { (a, b) } else { (b, a) };
+        let kind = if wall_a && wall_b { ConnectionKind::Mitre } else { ConnectionKind::Butt };
+        let c = ConnectionDef::new(kind, primary, secondary);
+        self.check_connection(&c)?;
+        Ok(c)
     }
 
     /// Whether a connection can be made.
     fn check_connection(&self, c: &ConnectionDef) -> Result<(), Refusal> {
         if c.primary == c.secondary {
             return Err(Refusal::SameMember);
+        }
+        if crate::line_join::applies(self, c) {
+            return crate::line_join::connection(self, c);
         }
         match c.kind {
             ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Apart => self.join(c).map(|_| ()),
@@ -690,6 +710,11 @@ impl Model {
         // two walls: the connection says how their joint is made (see `crate::joins`)
         if crate::joins::both_walls(self, c) {
             crate::joins::connection(self, c)?;
+            return Ok((Vec::new(), JoinResult::default()));
+        }
+        // a wall and a slab, or two slabs: their evaluation takes the join (see `crate::line_join`)
+        if crate::line_join::applies(self, c) {
+            crate::line_join::connection(self, c)?;
             return Ok((Vec::new(), JoinResult::default()));
         }
         // two building systems: they end at each other as their corner or T junction says
@@ -757,6 +782,35 @@ struct Joined {
     removals: Vec<Solid>,
 }
 
+/// Whether the boxes round two solids overlap.
+fn overlaps(a: &Solid, b: &Solid) -> bool {
+    let ((alo, ahi), (blo, bhi)) = (a.bounds(), b.bounds());
+    alo.cmplt(bhi).all() && blo.cmplt(ahi).all()
+}
+
+/// `parts` with `tools` taken out of them. A part a tool takes wholly goes; when nothing is left,
+/// it is refused.
+fn take_out(parts: &[Part], tools: &[Solid]) -> Result<Vec<Part>, Refusal> {
+    let mut out = Vec::with_capacity(parts.len());
+    for part in parts {
+        let mut solid = Some(part.solid.clone());
+        for t in tools.iter().filter(|t| overlaps(t, &part.solid)) {
+            solid = match solid.map(|s| boolean(&s, t, BooleanOp::Difference)) {
+                Some(Ok(rest)) => Some(rest),
+                Some(Err(Refusal::Empty)) | None => None,
+                Some(Err(other)) => return Err(other),
+            };
+        }
+        if let Some(solid) = solid {
+            out.push(Part { solid, ..part.clone() });
+        }
+    }
+    if out.is_empty() {
+        return Err(Refusal::Empty);
+    }
+    Ok(out)
+}
+
 /// A wall's layers reaching past its ends, cut back to its footprint at its corners, with the
 /// walls that run through it taken out.
 fn joined_parts(p: &crate::element::PlanarDef, join: &crate::joins::WallJoin) -> Result<Vec<(Option<String>, Solid)>, Refusal> {
@@ -821,7 +875,7 @@ mod tests {
             Shape::Linear(LinearDef { start: DVec3::ZERO, end: DVec3::new(0.0, 0.0, 3.0), profile: ProfileDef::Rectangle { width: 0.4, height: 0.4 }, roll: 0.0, role: Default::default() }),
         );
         let b = add(&mut m, beam(DVec3::new(0.0, 0.0, 2.5), DVec3::new(5.0, 0.0, 2.5)));
-        add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::Butt, primary: column, secondary: b }));
+        add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Butt, column, b)));
         let (lo, hi) = m.evaluate(b).unwrap()[0].solid.bounds();
         assert!((lo.x - 0.2).abs() < 1e-12 && (hi.x - 5.0).abs() < 1e-12, "{lo} {hi}");
         let (lo, _) = m.evaluate(column).unwrap()[0].solid.bounds();
@@ -833,7 +887,7 @@ mod tests {
         let mut m = Model::new(TileGrid::default());
         let a = add(&mut m, beam(DVec3::new(0.0, 0.0, 0.0), DVec3::new(4.0, 0.0, 0.0)));
         let b = add(&mut m, beam(DVec3::new(4.0, 0.0, 0.0), DVec3::new(4.0, 3.0, 0.0)));
-        add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::Mitre, primary: a, secondary: b }));
+        add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Mitre, a, b)));
         let va = m.evaluate(a).unwrap()[0].solid.volume();
         let vb = m.evaluate(b).unwrap()[0].solid.volume();
         // a mitre on the bisector takes off as much on the inside as it adds on the outside
@@ -854,7 +908,7 @@ mod tests {
             Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::Y, base: 0.0, height: 1.0 }, thickness: 0.1, openings: Vec::new(), build_up: None }),
         );
         let grid = m.grid;
-        let try_join = |m: &mut Model, kind, primary, secondary| m.add(Element::in_project(&grid, "c", None, Shape::Connection(ConnectionDef { kind, primary, secondary })));
+        let try_join = |m: &mut Model, kind, primary, secondary| m.add(Element::in_project(&grid, "c", None, Shape::Connection(ConnectionDef::new(kind, primary, secondary))));
         assert_eq!(try_join(&mut m, ConnectionKind::Butt, a, parallel), Err(Refusal::Parallel));
         assert_eq!(try_join(&mut m, ConnectionKind::Butt, a, far), Err(Refusal::NotTouching));
         assert_eq!(try_join(&mut m, ConnectionKind::Mitre, a, far), Err(Refusal::NotTouching));
@@ -868,7 +922,7 @@ mod tests {
         let mut m = Model::new(TileGrid::default());
         let a = add(&mut m, beam(DVec3::ZERO, DVec3::new(4.0, 0.0, 0.0)));
         let b = add(&mut m, beam(DVec3::new(4.0, 0.0, 0.0), DVec3::new(4.0, 3.0, 0.0)));
-        add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::Mitre, primary: a, secondary: b }));
+        add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Mitre, a, b)));
         assert_eq!(m.remove(b).len(), 2);
         assert_eq!(m.len(), 1);
         assert!((m.evaluate(a).unwrap()[0].solid.volume() - 4.0 * 0.08).abs() < 1e-12, "square again");
@@ -922,7 +976,7 @@ mod tests {
         );
         let b = add(&mut m, beam(DVec3::new(6.0, 0.0, 2.5), DVec3::new(12.0, 0.0, 2.5)));
         assert_ne!(m.get(column).unwrap().tile, m.get(b).unwrap().tile);
-        add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::Butt, primary: column, secondary: b }));
+        add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Butt, column, b)));
         let part = &m.evaluate(b).unwrap()[0];
         let (_, hi) = part.solid.bounds();
         // the beam's tile is (0, 0): its end stops at x = 11.8 in that frame
@@ -957,7 +1011,7 @@ mod tests {
         let wall = add(&mut m, wall_along_x());
         let b = add(&mut m, beam(DVec3::new(3.0, -2.0, 2.5), DVec3::new(3.0, 2.0, 2.5)));
         let before = m.evaluate(wall).unwrap()[0].solid.volume();
-        add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::Cut, primary: b, secondary: wall }));
+        add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, b, wall)));
         let after = m.evaluate(wall).unwrap()[0].solid.volume();
         assert!((before - after - 0.2 * 0.4 * 0.2).abs() < 1e-9, "{before} - {after}");
         assert!((m.evaluate(b).unwrap()[0].solid.volume() - 4.0 * 0.08).abs() < 1e-9, "the cutter keeps its body");
@@ -973,7 +1027,7 @@ mod tests {
         let far = add(&mut m, beam(DVec3::new(3.0, 5.0, 2.5), DVec3::new(3.0, 9.0, 2.5)));
         let block = add(&mut m, Shape::Point(PointDef { at: DVec3::new(3.0, 0.0, -1.0), rotation: 0.0, size: DVec3::new(8.0, 2.0, 6.0), opening: None, mirrored: false, role: Default::default() }));
         let grid = m.grid;
-        let try_cut = |m: &mut Model, primary, secondary| m.add(Element::in_project(&grid, "c", None, Shape::Connection(ConnectionDef { kind: ConnectionKind::Cut, primary, secondary })));
+        let try_cut = |m: &mut Model, primary, secondary| m.add(Element::in_project(&grid, "c", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, primary, secondary))));
         assert_eq!(try_cut(&mut m, far, wall), Err(Refusal::NotTouching));
         assert_eq!(try_cut(&mut m, block, wall), Err(Refusal::Empty), "it would take the whole wall");
         assert_eq!(try_cut(&mut m, wall, wall), Err(Refusal::SameMember));
@@ -986,8 +1040,8 @@ mod tests {
         let mut m = Model::new(TileGrid::default());
         let a = add(&mut m, wall_along_x());
         let b = add(&mut m, Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(3.0, -2.0), end: DVec2::new(3.0, 2.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None }));
-        add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::Cut, primary: a, secondary: b }));
-        add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::Cut, primary: b, secondary: a }));
+        add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, a, b)));
+        add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, b, a)));
         // each is cut by the other's whole body: the crossing goes from both
         let (va, vb) = (m.evaluate(a).unwrap()[0].solid.volume(), m.evaluate(b).unwrap()[0].solid.volume());
         assert!((va - (6.0 - 0.2) * 0.2 * 3.0).abs() < 1e-9 && (vb - (4.0 - 0.2) * 0.2 * 3.0).abs() < 1e-9, "{va} {vb}");
@@ -1002,7 +1056,7 @@ mod tests {
         );
         let parts = m.evaluate(s).unwrap().len();
         let b = add(&mut m, beam(DVec3::new(0.75, -1.0, 2.0), DVec3::new(0.75, 1.0, 2.0)));
-        add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::Cut, primary: b, secondary: s }));
+        add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Cut, b, s)));
         let cut = m.evaluate(s).unwrap();
         assert_eq!(cut.len(), parts, "the beam cuts a hole in one panel, no part goes");
         let glass: f64 = cut.iter().filter(|p| p.class == "IfcPlate").map(|p| p.solid.volume()).sum();
@@ -1018,11 +1072,11 @@ mod tests {
         );
         let b = add(&mut m, beam(DVec3::new(0.0, 0.0, 2.5), DVec3::new(5.0, 0.0, 2.5)));
         // the square butt stops at the flange tips (x = 0.15), 0.2 × 0.4 over 4.85 m
-        let square = add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::Butt, primary: column, secondary: b }));
+        let square = add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Butt, column, b)));
         assert!((m.evaluate(b).unwrap()[0].solid.volume() - 4.85 * 0.2 * 0.4).abs() < 1e-9);
         // the join that follows the profile is chosen in its place: the beam runs to the web (x = 0.005)
         m.remove(square);
-        let joint = add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::ButtToProfile, primary: column, secondary: b }));
+        let joint = add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::ButtToProfile, column, b)));
         assert!((m.evaluate(b).unwrap()[0].solid.volume() - 4.995 * 0.2 * 0.4).abs() < 1e-9);
         // it is a join like a butt: no body of its own, no fixity, and it reads back from JSON
         assert!(m.evaluate(joint).unwrap().is_empty());
@@ -1042,7 +1096,7 @@ mod tests {
         let b = add(&mut m, beam(DVec3::new(0.0, 0.0, 2.5), DVec3::new(5.0, 0.0, 2.5)));
         let (column_before, beam_before) = (m.evaluate(column).unwrap()[0].solid.volume(), m.evaluate(b).unwrap()[0].solid.volume());
         let plate = crate::join::EndPlate::default();
-        let joint = add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(plate), primary: column, secondary: b }));
+        let joint = add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::EndPlate(plate), column, b)));
         assert_eq!(m.get(joint).unwrap().class(), "IfcElementAssembly");
         let parts = m.evaluate(joint).unwrap();
         assert_eq!(parts.len(), 5, "a plate and four bolts");
@@ -1069,7 +1123,7 @@ mod tests {
         let plate = crate::join::FinPlate::default();
         let kind = ConnectionKind::FinPlate(plate);
         assert_eq!((kind.fixity(), ConnectionKind::EndPlate(Default::default()).fixity(), ConnectionKind::Butt.fixity()), (Some(crate::Fixity::Pinned), Some(crate::Fixity::Rigid), None));
-        let joint = add(&mut m, Shape::Connection(ConnectionDef { kind, primary: column, secondary: b }));
+        let joint = add(&mut m, Shape::Connection(ConnectionDef::new(kind, column, b)));
         assert_eq!(m.get(joint).unwrap().class(), "IfcElementAssembly");
         let parts = m.evaluate(joint).unwrap();
         assert_eq!(parts.iter().map(|p| p.class).collect::<Vec<_>>(), ["IfcPlate", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcMechanicalFastener"]);
@@ -1085,7 +1139,7 @@ mod tests {
         // a plate too high for the profile is refused
         let high = ConnectionKind::FinPlate(crate::join::FinPlate { rows: 5, ..plate });
         let mut changed = m.get(joint).unwrap().clone();
-        changed.shape = Shape::Connection(ConnectionDef { kind: high, primary: column, secondary: b });
+        changed.shape = Shape::Connection(ConnectionDef::new(high, column, b));
         assert_eq!(m.replace(changed), Err(Refusal::BoltsDoNotFit));
         let json = serde_json::to_string(m.get(joint).unwrap()).unwrap();
         assert!(json.contains("fin_plate"), "{json}");
@@ -1103,7 +1157,7 @@ mod tests {
         let before = m.evaluate(a).unwrap()[0].solid.volume();
         let kind = ConnectionKind::Splice(crate::join::EndPlate::default());
         assert_eq!(kind.fixity(), Some(crate::Fixity::Rigid));
-        let splice = add(&mut m, Shape::Connection(ConnectionDef { kind, primary: a, secondary: b }));
+        let splice = add(&mut m, Shape::Connection(ConnectionDef::new(kind, a, b)));
         assert_eq!(m.get(splice).unwrap().class(), "IfcElementAssembly");
         assert_eq!(m.evaluate(splice).unwrap().len(), 6, "two plates and four bolts");
         assert!(m.evaluate(a).unwrap()[0].solid.volume() < before, "the beam makes room for its plate");
@@ -1112,7 +1166,7 @@ mod tests {
         let column = add(&mut m, steel(DVec3::new(20.0, 0.0, 0.0), DVec3::new(20.0, 0.0, 3.0), "HEA 200"));
         let kind = ConnectionKind::BasePlate(crate::join::BasePlate::default());
         assert_eq!(kind.fixity(), Some(crate::Fixity::Pinned));
-        let base = add(&mut m, Shape::Connection(ConnectionDef { kind, primary: pile, secondary: column }));
+        let base = add(&mut m, Shape::Connection(ConnectionDef::new(kind, pile, column)));
         let parts = m.evaluate(base).unwrap();
         assert_eq!(parts.iter().filter(|p| p.class == "IfcMechanicalFastener").count(), 4);
         assert!(parts.iter().any(|p| p.material.as_deref() == Some("grout")));
@@ -1125,7 +1179,7 @@ mod tests {
         let c = add(&mut m, steel(DVec3::new(30.0, 0.0, 3.0), DVec3::new(34.0, 0.0, 3.0), "IPE 300"));
         let d = add(&mut m, steel(DVec3::new(34.0, 0.0, 3.0), DVec3::new(34.0, 4.0, 3.0), "HEA 200"));
         let grid = m.grid;
-        let bent = Element::in_project(&grid, "c", None, Shape::Connection(ConnectionDef { kind: ConnectionKind::Splice(Default::default()), primary: c, secondary: d }));
+        let bent = Element::in_project(&grid, "c", None, Shape::Connection(ConnectionDef::new(ConnectionKind::Splice(Default::default()), c, d)));
         assert_eq!(m.add(bent).map(|_| ()), Err(Refusal::NotInLine));
     }
 
@@ -1249,7 +1303,7 @@ mod tests {
         let mut m = Model::new(TileGrid::default());
         let a = add(&mut m, beam(DVec3::new(1000.5, 2.0, 0.0), DVec3::new(1004.5, 2.0, 0.0)));
         let b = add(&mut m, beam(DVec3::new(1004.5, 2.0, 0.0), DVec3::new(1004.5, 5.0, 0.0)));
-        add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::Mitre, primary: a, secondary: b }));
+        add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Mitre, a, b)));
         let json = serde_json::to_string(&m).unwrap();
         let back: Model = serde_json::from_str(&json).unwrap();
         assert_eq!(back, m);

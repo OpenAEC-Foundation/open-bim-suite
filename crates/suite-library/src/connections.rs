@@ -12,7 +12,9 @@
 //! own (`bim_core::ConnectionKind`): [`kind`] and [`recipe`] turn one into the other, and
 //! [`type_of`] finds the type a join is of by what it does. The properties of a selected join
 //! list the types of the project's library that stand between two members; picking one gives
-//! the join that type's recipe.
+//! the join that type's recipe. A line join of two planar elements also has properties beside its
+//! kind (its edge finish): [`line_join`] makes the whole connection of such a recipe, and
+//! [`line_recipe`] reads it back.
 //!
 //! The picker lists the favourites first, then the types last given to a join, and leaves only
 //! what typed words find; a favourite and a last used type is also a button to give with a click.
@@ -26,7 +28,7 @@ use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
 use bim_core::join::{EndPlate, FinPlate};
 use bim_core::ConnectionKind;
-use bim_library::connection::{Between, ConnectionType, Family, Recipe};
+use bim_library::connection::{Between, ConnectionType, EdgeFinish, Family, Recipe};
 use bim_library::{Lang, Library, LibraryError};
 use iced::widget::text::Wrapping;
 use iced::widget::{button, column, container, pick_list, row, text, text_input, Column, Space};
@@ -43,6 +45,10 @@ pub fn kind(recipe: &Recipe) -> ConnectionKind {
         Recipe::ButtToProfile => ConnectionKind::ButtToProfile,
         Recipe::EndPlate { thickness, margin, bolt, hole, rows } => ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows }),
         Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows } => ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows }),
+        // a line join: square is the butt (its first runs through), the others the mitre with their
+        // finish set (see [`line`])
+        Recipe::LineJoin { finish: EdgeFinish::Square } => ConnectionKind::Butt,
+        Recipe::LineJoin { .. } => ConnectionKind::Mitre,
     }
 }
 
@@ -57,6 +63,41 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
         ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows }) => Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows },
         ConnectionKind::Apart | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) => return None,
     })
+}
+
+/// The line join properties of a recipe: its edge finish, for a line join of planar elements;
+/// plain for every other.
+pub fn line(recipe: &Recipe) -> bim_core::LineJoin {
+    let finish = match *recipe {
+        Recipe::LineJoin { finish } => Some(match finish {
+            EdgeFinish::Square => bim_core::EdgeFinish::Square,
+            EdgeFinish::Mitre => bim_core::EdgeFinish::Mitre,
+            EdgeFinish::Bevel => bim_core::EdgeFinish::Bevel,
+        }),
+        _ => None,
+    };
+    bim_core::LineJoin { finish }
+}
+
+/// The recipe of a join of two planar elements: a line join with the finish it is made with.
+pub fn line_recipe(c: &bim_core::ConnectionDef) -> Recipe {
+    let finish = match c.finish() {
+        bim_core::EdgeFinish::Square => EdgeFinish::Square,
+        bim_core::EdgeFinish::Mitre => EdgeFinish::Mitre,
+        bim_core::EdgeFinish::Bevel => EdgeFinish::Bevel,
+    };
+    Recipe::LineJoin { finish }
+}
+
+/// The connection a join of two planar elements gets from `recipe`: its kind and its line join
+/// properties, between `primary` (which runs through where it is square) and `secondary`.
+pub fn line_join(recipe: &Recipe, primary: bim_core::ElementId, secondary: bim_core::ElementId) -> bim_core::ConnectionDef {
+    bim_core::ConnectionDef { line: line(recipe), ..bim_core::ConnectionDef::new(kind(recipe), primary, secondary) }
+}
+
+/// The types of `library` that stand between two planar elements: what a line join can be.
+pub fn for_planars(library: &Library) -> impl Iterator<Item = &ConnectionType> {
+    library.connection_types.iter().filter(|t| t.between == Between::Planars)
 }
 
 /// The types of `library` that stand between two members: what a join of two members can be.
@@ -126,7 +167,7 @@ fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
 fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
     let mm = |v: f64| bim_library::millimetres(v, Lang::En);
     match *recipe {
-        Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile => Vec::new(),
+        Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile | Recipe::LineJoin { .. } => Vec::new(),
         Recipe::EndPlate { thickness, margin, bolt, hole, rows } => vec![
             (Field::Thickness, l.text("Plaatdikte (mm)", "Plate thickness (mm)"), mm(thickness)),
             (Field::Margin, l.text("Plaat buiten het profiel (mm)", "Plate past the profile (mm)"), mm(margin)),
@@ -340,4 +381,22 @@ mod tests {
         assert!(type_of(&library, &ConnectionKind::Cut).is_none() && for_members(&library).all(|t| t.recipe != Recipe::Cut));
     }
 
+    #[test]
+    fn a_line_join_recipe_makes_the_connection_with_its_finish_and_back() {
+        let (a, b) = (bim_core::ElementId(1), bim_core::ElementId(2));
+        for finish in [EdgeFinish::Square, EdgeFinish::Mitre, EdgeFinish::Bevel] {
+            let recipe = Recipe::LineJoin { finish };
+            let c = line_join(&recipe, a, b);
+            assert_eq!((c.primary, c.secondary), (a, b));
+            assert_eq!(line_recipe(&c), recipe, "{finish:?}");
+        }
+        // square is the butt, its first running through; the others are mitres with the finish set
+        assert_eq!(line_join(&Recipe::LineJoin { finish: EdgeFinish::Square }, a, b).kind, ConnectionKind::Butt);
+        let bevel = line_join(&Recipe::LineJoin { finish: EdgeFinish::Bevel }, a, b);
+        assert_eq!((bevel.kind, bevel.finish()), (ConnectionKind::Mitre, bim_core::EdgeFinish::Bevel));
+        // a plain butt or mitre between two walls reads as the line join it makes
+        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Butt, a, b)), Recipe::LineJoin { finish: EdgeFinish::Square });
+        assert_eq!(line_recipe(&bim_core::ConnectionDef::new(ConnectionKind::Mitre, a, b)), Recipe::LineJoin { finish: EdgeFinish::Mitre });
+        assert!(line(&Recipe::Butt).is_plain());
+    }
 }

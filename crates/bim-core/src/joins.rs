@@ -15,7 +15,10 @@
 //!
 //! A connection element between two walls sets how they are joined: butt (its primary runs
 //! through), mitre (the default) or apart (not joined at all). Two walls one of which cuts the
-//! other (a cut connection) are not joined either: the cut says what becomes of them.
+//! other (a cut connection) are not joined either: the cut says what becomes of them. Its line
+//! join properties ([`crate::LineJoin`]) may set the edge finish apart from the kind: square (the
+//! primary runs through, as a butt), mitre, or bevel (a corner cut off at the bevel distance even
+//! where it is not sharp; where the bevel lies past the outer corner it is a plain mitre).
 //!
 //! - **A sharp corner.** A corner whose mitre would reach farther than eight wall thicknesses
 //!   (`REACH`) from the joint is bevelled: the mitre is cut off square at the thicker wall's
@@ -37,7 +40,7 @@
 //! layer by layer.
 
 use crate::boolean::{boolean, BooleanOp};
-use crate::element::{ConnectionDef, ConnectionKind, Element, ElementId, PlanarDef, PlanarForm, Shape};
+use crate::element::{ConnectionDef, ConnectionKind, EdgeFinish, Element, ElementId, PlanarDef, PlanarForm, Shape};
 use crate::model::{Model, JOIN_TOLERANCE};
 use crate::profile::Profile;
 use crate::solid::{Axes, Solid};
@@ -288,7 +291,7 @@ fn crosses(me: &Wall, o: &Wall) -> bool {
 /// between them says which: its primary runs through. Without one, the thicker runs through, and
 /// of two equally thick the one with the lower id (the one drawn first).
 fn runs_through(model: &Model, me: &Wall, o: &Wall) -> bool {
-    if let Some(c) = connection_between(model, me.id, o.id).filter(|c| c.kind == ConnectionKind::Butt) {
+    if let Some(c) = connection_between(model, me.id, o.id).filter(|c| c.finish() == EdgeFinish::Square) {
         return c.primary == me.id;
     }
     if (me.half - o.half).abs() > LINEAR_TOLERANCE {
@@ -337,8 +340,6 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
     }
     // the walls that cross it and run through: each takes a slot out of it
     let slots: Vec<Slot> = others.iter().filter(|o| crosses(&me, o) && runs_through(model, o, &me)).filter_map(|o| slot(&me, o)).collect();
-    // how a butt connection with another wall orders them: `Some(true)` when this wall runs through
-    let butt = |o: ElementId| connection_between(model, me.id, o).filter(|c| c.kind == ConnectionKind::Butt).map(|c| c.primary == me.id);
     // the bands: split where another wall begins or ends within its height
     let mut heights = vec![me.base, me.top];
     heights.extend(others.iter().flat_map(|o| [o.base, o.top]).filter(|&z| z > me.base + LINEAR_TOLERANCE && z < me.top - LINEAR_TOLERANCE));
@@ -349,7 +350,7 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
         .windows(2)
         .map(|z| {
             let here: Vec<Wall> = others.iter().copied().filter(|o| shares(o, z[0], z[1])).collect();
-            let corners = [false, true].map(|at_end| end_cut(&me, at_end, &here, &butt));
+            let corners = [false, true].map(|at_end| end_cut(model, &me, at_end, &here));
             (z[0], z[1], corners)
         })
         .collect();
@@ -417,9 +418,12 @@ struct EndCut {
 }
 
 /// How `me`'s end (its end when `at_end`, else its start) is cut where one of `others` meets it.
-/// `butt` says, for another wall, whether a butt connection makes `me` run through (`Some(true)`)
-/// or stop at its face (`Some(false)`).
-fn end_cut(me: &Wall, at_end: bool, others: &[Wall], butt: &dyn Fn(ElementId) -> Option<bool>) -> Option<EndCut> {
+/// A connection between `me` and the other says how: square (a butt) makes its primary run
+/// through and the other stop at its face; a bevel cuts off even a corner that is not sharp.
+fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<EndCut> {
+    let link = |o: ElementId| connection_between(model, me.id, o);
+    // whether a square finish makes `me` run through (`Some(true)`) or stop at the other's face
+    let butt = |o: ElementId| link(o).filter(|c| c.finish() == EdgeFinish::Square).map(|c| c.primary == me.id);
     let j = if at_end { me.end } else { me.start };
     let (my_left, my_right) = (me.face(1.0), me.face(-1.0));
     // outwards: from the wall's body past this end
@@ -466,10 +470,14 @@ fn end_cut(me: &Wall, at_end: bool, others: &[Wall], butt: &dyn Fn(ElementId) ->
                 }
                 None => {
                     let reach = REACH * 2.0 * (me.half + o.half);
-                    if left.distance(j) <= reach && right.distance(j) <= reach {
-                        (Some(vec![left, right]), o, WallFinish::Mitre)
+                    let sharp = left.distance(j) > reach || right.distance(j) > reach;
+                    // a bevel asked for cuts the corner off where it reaches past the bevel
+                    let asked = link(o.id).is_some_and(|c| c.finish() == EdgeFinish::Bevel);
+                    let distance = bevel_distance(me, o);
+                    if sharp || (asked && bevel_cuts(j, out, left, right, distance)) {
+                        (bevel(me, j, out, left, right, distance), o, WallFinish::Bevel)
                     } else {
-                        (bevel(me, o, j, out, left, right), o, WallFinish::Bevel)
+                        (Some(vec![left, right]), o, WallFinish::Mitre)
                     }
                 }
             }
@@ -496,16 +504,32 @@ fn end_cut(me: &Wall, at_end: bool, others: &[Wall], butt: &dyn Fn(ElementId) ->
     }
 }
 
+/// The inner and the outer corner of a mitre through `left` and `right` at joint `j` (the outer
+/// one reaches farther `out`), and whether the outer one is `left`.
+fn corners(j: DVec2, out: DVec2, left: DVec2, right: DVec2) -> (DVec2, DVec2, bool) {
+    if (left - j).dot(out) > (right - j).dot(out) {
+        (right, left, true)
+    } else {
+        (left, right, false)
+    }
+}
+
+/// Whether a bevel `distance` from joint `j` cuts anything off the mitre through `left` and
+/// `right`: it lies short of the outer corner.
+fn bevel_cuts(j: DVec2, out: DVec2, left: DVec2, right: DVec2, distance: f64) -> bool {
+    let (inner, outer, _) = corners(j, out, left, right);
+    let Some(m) = (outer - inner).try_normalize() else { return false };
+    (j - inner).dot(m) + distance < outer.distance(inner) - LINEAR_TOLERANCE
+}
+
 /// A bevelled corner: the mitre through the corners `left` and `right` of `me`'s end at `j`, cut
-/// off square at [`bevel_distance`] from the joint, measured along the mitre from the foot of `j`
-/// on it towards its outer corner. The end's corners from its left face to its right: the inner
-/// corner, where the mitre meets the bevel, and where the bevel meets the outer face.
-fn bevel(me: &Wall, o: &Wall, j: DVec2, out: DVec2, left: DVec2, right: DVec2) -> Option<Vec<DVec2>> {
-    // the outer corner is the one reaching farther out
-    let left_outer = (left - j).dot(out) > (right - j).dot(out);
-    let (inner, outer) = if left_outer { (right, left) } else { (left, right) };
+/// off square at `distance` ([`bevel_distance`]) from the joint, measured along the mitre from the
+/// foot of `j` on it towards its outer corner. The end's corners from its left face to its right:
+/// the inner corner, where the mitre meets the bevel, and where the bevel meets the outer face.
+fn bevel(me: &Wall, j: DVec2, out: DVec2, left: DVec2, right: DVec2, distance: f64) -> Option<Vec<DVec2>> {
+    let (inner, outer, left_outer) = corners(j, out, left, right);
     let m = (outer - inner).try_normalize()?;
-    let at = inner + m * ((j - inner).dot(m) + bevel_distance(me, o));
+    let at = inner + m * ((j - inner).dot(m) + distance);
     let outer_face = if left_outer { me.face(1.0) } else { me.face(-1.0) };
     let cut = crossing(outer_face, (at, m.perp()))?;
     Some(if left_outer { vec![cut, at, inner] } else { vec![inner, at, cut] })
@@ -575,7 +599,7 @@ mod tests {
     /// A connection of `kind` between walls `primary` and `secondary`.
     fn connect(m: &mut Model, kind: crate::ConnectionKind, primary: ElementId, secondary: ElementId) -> Result<ElementId, crate::Refusal> {
         let grid = m.grid;
-        m.add(Element::in_project(&grid, "j", None, Shape::Connection(crate::ConnectionDef { kind, primary, secondary })))
+        m.add(Element::in_project(&grid, "j", None, Shape::Connection(crate::ConnectionDef::new(kind, primary, secondary))))
     }
 
     /// The volume two elements have in common.
@@ -877,6 +901,31 @@ mod tests {
         // the walls' other ends; that is told
         let told = m.wall_joints(a);
         assert_eq!(told.iter().map(|j| (j.other, j.finish)).collect::<Vec<_>>(), [(b, crate::WallFinish::Unjoined)]);
+    }
+
+    #[test]
+    fn a_square_finish_set_on_a_wall_join_makes_its_primary_run_through() {
+        use crate::{ConnectionDef, ConnectionKind, EdgeFinish, LineJoin, WallFinish};
+        // a right-angled corner of 0.2 walls, 3 m high, joined as a mitre whose finish is set to
+        // square: a (the primary) runs to b's outer face x = 5.1 (5.1 × 0.2 × 3 = 3.06), b stops
+        // at a's face y = 0.1 (3.9 × 0.2 × 3 = 2.34)
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, wall((0.0, 0.0), (5.0, 0.0), 0.2));
+        let b = add(&mut m, wall((5.0, 0.0), (5.0, 4.0), 0.2));
+        let grid = m.grid;
+        let c = ConnectionDef { line: LineJoin { finish: Some(EdgeFinish::Square) }, ..ConnectionDef::new(ConnectionKind::Mitre, a, b) };
+        m.add(Element::in_project(&grid, "j", None, Shape::Connection(c))).unwrap();
+        assert!(close(volume(&m, a), 3.06) && close(volume(&m, b), 2.34), "{} {}", volume(&m, a), volume(&m, b));
+        assert_eq!(m.wall_joints(b)[0].finish, WallFinish::Stops);
+        // a bevel at the thicker wall's thickness, 0.2 from the joint, lies past the right
+        // angle's outer corner (0.1·√2 from it): the plain mitre, told as one (3.0 and 2.4)
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, wall((0.0, 0.0), (5.0, 0.0), 0.2));
+        let b = add(&mut m, wall((5.0, 0.0), (5.0, 4.0), 0.2));
+        let c = ConnectionDef { line: LineJoin { finish: Some(EdgeFinish::Bevel) }, ..ConnectionDef::new(ConnectionKind::Mitre, a, b) };
+        m.add(Element::in_project(&grid, "j", None, Shape::Connection(c))).unwrap();
+        assert!(close(volume(&m, a), 3.0) && close(volume(&m, b), 2.4), "{} {}", volume(&m, a), volume(&m, b));
+        assert_eq!(m.wall_joints(a)[0].finish, WallFinish::Mitre);
     }
 
     #[test]
