@@ -62,6 +62,9 @@ impl Document {
                 if let Some(font) = n.face.to_json() {
                     note["font"] = font;
                 }
+                if let Some(ty) = &n.ty {
+                    note["type"] = ty.clone().into();
+                }
                 note
             };
             n.iter().map(note).collect::<Vec<_>>()
@@ -83,6 +86,7 @@ impl Document {
                 "name": p.name, "kind": p.kind.key(), "level": level, "cut": p.cut, "depth": p.depth, "scale": p.scale, "crop": rect(p.crop), "dimension_format": 2, "dimensions": dims(&p.dimensions), "notes": notes(&p.notes), "lines": p.lines, "fills": fills(&p.fills), "layers": p.layers,
             });
             let mut view = shaped(view, &p.shapes);
+            if p.line_types.iter().any(Option::is_some) { view["line_types"] = json!(p.line_types); }
             if !p.presentation.is_null() { view["presentation"] = p.presentation.clone(); }
             if !p.labels.is_empty() { view["labels"] = p.labels.iter().map(Label::to_ifcx).collect::<Vec<_>>().into(); }
             if p.pile_tag_marks { view["pile_tag_marks"] = true.into(); }
@@ -98,6 +102,8 @@ impl Document {
                 "name": s.name, "kind": s.kind.key(), "from": s.from, "to": s.to, "depth": s.depth, "scale": s.scale, "crop": rect(s.crop), "dimensions": dims(&s.dimensions), "notes": notes(&s.notes), "lines": s.lines, "fills": fills(&s.fills), "layers": s.layers,
             });
             let mut view = shaped(view, &s.shapes);
+            if s.line_types.iter().any(Option::is_some) { view["line_types"] = json!(s.line_types); }
+            if let Some(ty) = &s.ty { view["type"] = ty.clone().into(); }
             if !s.presentation.is_null() { view["presentation"] = s.presentation.clone(); }
             nodes.push(json!({"path": s.path, "attributes": {"o3v::view::section": with_hidden(with_drawing(view, &s.drawing), &s.hidden)}}));
         }
@@ -124,10 +130,13 @@ impl Document {
             if let Some(presentation) = &s.presentation { sheet["presentation"] = presentation.as_ref().clone(); }
             nodes.push(json!({"path": s.path, "attributes": {"o3v::sheet": sheet}}));
         }
-        if !nodes.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || self.level_basis != bim_core::LevelBasis::Peil {
+        if !nodes.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || !self.annotation_types.is_plain() || self.level_basis != bim_core::LevelBasis::Peil {
             let mut root = json!({"version": 1, "pile_high_water": self.pile_high_water, "project_fields": self.project_fields, "project_address": self.project_address, "dimension_styles": self.dimension_styles.0.iter().map(DimensionStyle::to_ifcx).collect::<Vec<_>>()});
             if !self.label_types.is_empty() {
                 root["label_types"] = self.label_types.iter().map(LabelType::to_ifcx).collect::<Vec<_>>().into();
+            }
+            if !self.annotation_types.is_plain() {
+                root["annotation_types"] = self.annotation_types.to_ifcx();
             }
             if self.level_basis != bim_core::LevelBasis::Peil {
                 root["level_basis"] = self.level_basis.key().into();
@@ -172,6 +181,9 @@ impl Document {
         for ty in nodes.iter().filter_map(|(_, a)| a.get("o3v::drawings")?.get("label_types")?.as_array()).flatten().filter_map(LabelType::from_ifcx) {
             self.set_label_type(ty);
         }
+        for types in nodes.iter().filter_map(|(_, a)| a.get("o3v::drawings")?.get("annotation_types")) {
+            self.annotation_types.adopt(types);
+        }
         let styles: Vec<String> = self.dimension_styles.0.iter().map(|s| s.name.clone()).collect();
         let style = |v: Option<&Value>| v.and_then(Value::as_str).and_then(|name| styles.iter().position(|s| s == name)).unwrap_or(0);
         let pair = |v: &Value| -> Option<[f64; 2]> { Some([v.get(0)?.as_f64()?, v.get(1)?.as_f64()?]) };
@@ -200,11 +212,17 @@ impl Document {
         };
         let notes = |v: Option<&Value>| -> Vec<Note> {
             let all = v.and_then(Value::as_array).into_iter().flatten();
-            all.filter_map(|n| Some(Note { at: pair(n.get("at")?)?, text: n.get("text")?.as_str()?.to_string(), size: n.get("size").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(NOTE_HEIGHT), align: n.get("align").and_then(Value::as_str).and_then(Align::from_key).unwrap_or_default(), angle: n.get("angle").and_then(Value::as_f64).filter(|a| a.is_finite()).unwrap_or(0.0), face: crate::typeface::Face::from_json(n.get("font")), level: n.get("level").and_then(Value::as_bool).unwrap_or(false) })).filter(|n| !n.text.trim().is_empty()).collect()
+            all.filter_map(|n| Some(Note { at: pair(n.get("at")?)?, text: n.get("text")?.as_str()?.to_string(), size: n.get("size").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(NOTE_HEIGHT), align: n.get("align").and_then(Value::as_str).and_then(Align::from_key).unwrap_or_default(), angle: n.get("angle").and_then(Value::as_f64).filter(|a| a.is_finite()).unwrap_or(0.0), face: crate::typeface::Face::from_json(n.get("font")), level: n.get("level").and_then(Value::as_bool).unwrap_or(false), ty: n.get("type").and_then(Value::as_str).map(String::from) })).filter(|n| !n.text.trim().is_empty()).collect()
         };
         let lines = |v: Option<&Value>| -> Vec<[[f64; 2]; 2]> {
             let all = v.and_then(Value::as_array).into_iter().flatten();
             all.filter_map(|l| Some([pair(l.get(0)?)?, pair(l.get(1)?)?])).filter(|l| l.iter().flatten().all(|x| x.is_finite())).collect()
+        };
+        // the line type of each of a view's lines; none where a line of the file was left out
+        let line_types = |view: &Value| -> Vec<Option<String>> {
+            let written = view.get("lines").and_then(Value::as_array).map_or(0, Vec::len);
+            let read: Vec<Option<String>> = view.get("line_types").and_then(Value::as_array).into_iter().flatten().map(|t| t.as_str().map(String::from)).collect();
+            if lines(view.get("lines")).len() != written || read.len() > written { Vec::new() } else { read }
         };
         // the shapes of a view's lines: runs within them, one after the other; none where a line
         // of the file was left out, since the runs then count other lines
@@ -268,6 +286,7 @@ impl Document {
                     notes: notes(p.get("notes")),
                     labels: p.get("labels").and_then(Value::as_array).into_iter().flatten().filter_map(Label::from_ifcx).collect(),
                     lines: lines(p.get("lines")),
+                    line_types: line_types(p),
                     shapes: shapes(p),
                     fills: Fill::from_ifcx(p.get("fills")),
                     crop: rect(p.get("crop")),
@@ -298,6 +317,8 @@ impl Document {
                     dimensions: dims(s.get("dimensions")),
                     notes: notes(s.get("notes")),
                     lines: lines(s.get("lines")),
+                    line_types: line_types(s),
+                    ty: s.get("type").and_then(Value::as_str).map(String::from),
                     shapes: shapes(s),
                     fills: Fill::from_ifcx(s.get("fills")),
                     crop: rect(s.get("crop")),

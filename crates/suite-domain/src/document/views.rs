@@ -151,6 +151,9 @@ pub struct PlanView {
     pub labels: Vec<Label>,
     /// The lines drawn on it that are no model: the shapes and leaders of its tags (x, y, metres).
     pub lines: Vec<[[f64; 2]; 2]>,
+    /// The line type each of those lines holds, by its place; a line past the end holds the
+    /// standard type.
+    pub line_types: Vec<Option<String>>,
     /// Which runs of those lines are one shape each (a rectangle, a circle).
     pub shapes: Vec<Shape>,
     /// What the modelled project says on it by itself, made again after every change of the
@@ -263,6 +266,10 @@ pub struct SectionView {
     pub notes: Vec<Note>,
     /// The lines drawn on it that are no model: the shapes and leaders of its tags (u, v).
     pub lines: Vec<[[f64; 2]; 2]>,
+    /// The line type each of those lines holds (see [`PlanView::line_types`]).
+    pub line_types: Vec<Option<String>>,
+    /// The section type it holds, by name; none: it is of the type whose values it has, if any.
+    pub ty: Option<String>,
     /// Which runs of those lines are one shape each (a rectangle, a circle).
     pub shapes: Vec<Shape>,
     /// The regions drawn on it in one colour that are no model, under its lines.

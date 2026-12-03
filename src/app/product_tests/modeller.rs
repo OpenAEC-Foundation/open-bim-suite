@@ -8061,7 +8061,7 @@ pub mod structure_more3 {
             for (i, text) in ["Legenda", "Type", "Symbool", "Schacht [mm]", "Aantal", "Lengte [m]", "Punt [m NAP]", "Kop [m NAP]",
                 "T1", "300 × 300", "2", "4,00", "+0,50", "+4,50", "Paalnummers 01 t/m 02. Toelichting"].into_iter().enumerate() {
                 p.notes.push(Note { at: [1000.0, 1000.0-i as f64*0.4], text: text.into(), size: NOTE_HEIGHT, angle: 0.0,
-                    align: Align::Left, level: false, face: Default::default() });
+                    align: Align::Left, level: false, face: Default::default(), ty: None });
             }
             (vec![], vec![])
         });

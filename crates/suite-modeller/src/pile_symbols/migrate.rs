@@ -242,6 +242,7 @@ mod tests {
                 align: crate::document::Align::Left,
                 angle: 0.0,
                 level: false,
+                ty: None,
                 face: Default::default(),
             });
             let id = ElementId(8);

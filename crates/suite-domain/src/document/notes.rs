@@ -17,6 +17,9 @@ pub struct Note {
     /// A level mark of a section or an elevation: its text is the height it stands at
     /// ([`level_text`]), kept so when it moves, and it is drawn with a triangle on that height.
     pub level: bool,
+    /// The text type it holds, by name; none: it is of the type whose values it has, if any (see
+    /// [`Document::text_type_of`]).
+    pub ty: Option<String>,
 }
 
 impl Note {
@@ -54,7 +57,7 @@ impl Document {
         self.plan(path).map_or(&[], |p| &p.symbols[..])
     }
 
-    fn notes_mut(&mut self, path: &str) -> Option<&mut Vec<Note>> {
+    pub(super) fn notes_mut(&mut self, path: &str) -> Option<&mut Vec<Note>> {
         if let Some(p) = self.plans.iter_mut().find(|p| p.path == path) {
             return Some(&mut p.notes);
         }
@@ -69,7 +72,7 @@ impl Document {
             return false;
         }
         let Some(notes) = self.notes_mut(view) else { return false };
-        notes.push(Note { at, text: text.to_string(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false });
+        notes.push(Note { at, text: text.to_string(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None });
         true
     }
 
@@ -81,7 +84,7 @@ impl Document {
         }
         let text = self.level_label(at[1]);
         let Some(section) = self.sections.iter_mut().find(|s| s.path == view) else { return false };
-        section.notes.push(Note { at, text, size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: true });
+        section.notes.push(Note { at, text, size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: true, ty: None });
         true
     }
 

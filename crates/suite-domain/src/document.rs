@@ -5,6 +5,7 @@
 //!
 //! Headless: no GUI or GPU, so the MCP server and a later BIM kernel crate can use it as it is.
 
+mod annotation_types;
 mod dimensions;
 mod drawn;
 mod ifcx;
@@ -20,6 +21,7 @@ mod tests;
 mod view_ops;
 mod views;
 
+pub use annotation_types::*;
 pub use dimensions::*;
 pub use drawn::*;
 pub use ifcx::*;
@@ -58,6 +60,8 @@ pub struct Document {
     dimension_styles: DimensionStyles,
     /// The kinds of label the document has made (see [`LabelType::defaults`] for those it has anyway).
     label_types: Vec<LabelType>,
+    /// The types of the texts, lines, sections and grid lines of the drawings (see [`AnnotationTypes`]).
+    annotation_types: AnnotationTypes,
     /// Levels and views made so far, for the paths of new ones.
     added: u64,
     /// Where the project's zero level (peil) lies above NAP, in metres; `None` while the project

@@ -151,7 +151,7 @@ pub fn tags(model: &Model, library: &bim_library::Library, level: &str, elevatio
 pub(crate) fn member_tags(model: &Model, library: &bim_library::Library, level: &str, elevation: f64, scale: f64, top_word: &str, include_piles: bool, visible: impl Fn(&bim_core::Element) -> bool) -> Vec<Note> {
     // a millimetre on paper between a label and what it labels
     let gap = scale * 0.001;
-    let note = |at: DVec2, text: String, align: Align, angle: f64| Note { at: at.to_array(), text, size: NOTE_HEIGHT, align, angle, level: false, face: crate::typeface::Face::default() };
+    let note = |at: DVec2, text: String, align: Align, angle: f64| Note { at: at.to_array(), text, size: NOTE_HEIGHT, align, angle, level: false, face: crate::typeface::Face::default(), ty: None };
     let piles = piles(model, level, elevation);
     let mut notes = Vec::new();
     // a precast floor's planks: each its mark and its length, along the way it spans

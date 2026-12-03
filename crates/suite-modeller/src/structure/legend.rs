@@ -97,6 +97,7 @@ fn adopt_legend(plan: &mut PlanView) -> bool {
         }
     }
     plan.lines.clear();
+    plan.line_types.clear();
     plan.shapes.clear();
     plan.fills.clear();
     true
@@ -227,6 +228,7 @@ pub fn schedule_table(
         align: Align::Left,
         angle: 0.0,
         level: false,
+        ty: None,
         face: face.clone(),
     };
     let headers = [

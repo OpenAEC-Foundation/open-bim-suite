@@ -108,7 +108,7 @@ pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: O
     if let Some(a) = label.angle {
         angle = a;
     }
-    let note = Note { at: at.to_array(), text: said.clone(), size, align: Align::Center, angle, face: Default::default(), level: false };
+    let note = Note { at: at.to_array(), text: said.clone(), size, align: Align::Center, angle, face: Default::default(), level: false, ty: None };
     let mut lines = Vec::new();
     let (turn, up) = (DVec2::from_angle(angle), DVec2::from_angle(angle).perp());
     let (half_w, half_h) = (said.chars().count() as f64 * size * scale * 0.3 + scale * size * 0.3, scale * size * 0.8);
