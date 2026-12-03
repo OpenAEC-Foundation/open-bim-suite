@@ -508,11 +508,16 @@ impl Drawing2d {
         self.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at, height, text: text.into(), align, angle });
     }
 
-    fn view_details(&mut self, doc: &Document, view: &str, to: &dyn Fn([f64; 2]) -> [f64; 2]) {
+    /// The regions of a view filled in one colour that are no model: drawn first, so the cut faces'
+    /// colours and every line of the view lie over them.
+    fn view_fills(&mut self, doc: &Document, view: &str, to: &dyn Fn([f64; 2]) -> [f64; 2]) {
         for mut polygon in view_polygons(doc, view) {
             polygon.points.iter_mut().for_each(|q| *q = to(*q));
             self.polygons.push(polygon);
         }
+    }
+
+    fn view_details(&mut self, doc: &Document, view: &str, to: &dyn Fn([f64; 2]) -> [f64; 2]) {
         let crop = doc.view_marks(view).and_then(|(_, crop)| crop);
         let pens = doc.detail_pens(view);
         let lines = doc.view_lines(view).iter().chain(doc.view_symbols(view));
@@ -732,6 +737,7 @@ pub fn view_drawing(doc: &Document, path: &str, cut: &Cut, rules: &Rules) -> Opt
     let (dimensions, notes, crop) = marks(doc, path);
     let mut d = Drawing2d { polygons: Vec::new(), images: Vec::new(), name, space: Space::Model { scale }, paper: None, lines: Vec::new(), texts: Vec::new(), dimensions: Vec::new() };
     if let Some(photo) = doc.plan(path).and_then(|p| p.orthophoto.as_ref()) { d.images.extend(photo.image.placed(crop, |q| q)); }
+    d.view_fills(doc, path, &|q| q);
     d.view(Some(cut), crop, (dimensions, &notes), doc, &|q| q, scale, scale, rules);
     d.view_details(doc, path, &|q| q);
     Some(d)
@@ -774,6 +780,7 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
         };
         let drawn = c.as_ref().is_some_and(|c| crate::drawing::drawn(c).next().is_some());
         let rules = rules(&v.plan, v.scale);
+        d.view_fills(doc, &v.plan, &to);
         d.view(c.as_deref().filter(|_| drawn), crop, (dimensions, &notes), doc, &to, 1.0, v.scale, &rules);
         // the lines drawn on the view that are no model, and those the model draws by itself
         d.view_details(doc, &v.plan, &to);
@@ -842,6 +849,7 @@ pub fn model_sheet_drawing(doc: &Document, sheet: &crate::model::Sheet, cut: &dy
             [at[0] + (dx * cx + dy * cy) * ratio, at[1] + (dy * cx - dx * cy) * ratio]
         };
         let per_metre = if ratio > 0.0 { 1.0 / ratio } else { SHEET_SCALE };
+        d.view_fills(doc, path, &to);
         d.view(c.as_deref(), crop, (dimensions, &notes), doc, &to, 1.0, per_metre, &Rules::default());
         d.view_details(doc, path, &to);
         // its title, where the sheet has it
@@ -952,6 +960,25 @@ mod tests {
         assert!((area - (0.16 - 0.04)).abs() < 1e-6, "the duct through it stays open: {area}");
         // a drawing that hatches nothing fills nothing
         assert!(view_drawing(&doc, &plan, &cut, &Rules { hatched: false, ..Rules::default() }).unwrap().polygons.is_empty());
+    }
+
+    #[test]
+    fn the_fills_of_a_view_lie_under_every_line_and_the_cut_colours_in_every_export() {
+        let (mut doc, plan) = plan();
+        // a room of the colour scheme reaching to the middle of a wall, over the wall's grey
+        let square = |x: f32, y: f32, side: f32| vec![[x, y], [x + side, y], [x + side, y + side], [x, y + side]];
+        let wall = crate::drawing::Fill { loops: vec![square(3.0, 1.0, 0.4)], look: Some(([192; 3], [0; 3])), ..Default::default() };
+        let cut = Cut { fills: vec![wall], ..room() };
+        let room_loop = vec![vec![[0.0, 0.0], [8.0, 0.0], [8.0, 5.0], [0.0, 5.0]]];
+        doc.set_scheme_result(&plan, vec![crate::document::Fill { loops: room_loop, color: [18, 52, 86] }], Vec::new());
+        let d = view_drawing(&doc, &plan, &cut, &Rules { hatched: true, ..Rules::default() }).unwrap();
+        let first_of = |rgb: [u8; 3]| d.polygons.iter().position(|p| p.color == rgb).expect("drawn");
+        let last_of = |rgb: [u8; 3]| d.polygons.iter().rposition(|p| p.color == rgb).expect("drawn");
+        assert!(last_of([18, 52, 86]) < first_of([192; 3]), "the scheme's fill is drawn first, under the cut faces' colour");
+        // an SVG paints in the order of the drawing: the fills, then the lines
+        let svg = crate::export::svg::svg(&d);
+        let (fill, grey, lines) = (svg.find("#123456").unwrap(), svg.find("#c0c0c0").unwrap(), svg.find("<path").unwrap());
+        assert!(fill < grey && grey < lines, "fill {fill}, wall {grey}, lines {lines}");
     }
 
     #[test]

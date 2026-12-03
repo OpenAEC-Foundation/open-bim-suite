@@ -934,6 +934,8 @@ pub(crate) struct CutUnder {
     pub scale: f64,
     pub crop: Option<([f64; 2], [f64; 2])>,
     pub cut: Option<Arc<Cut>>,
+    /// The regions filled in one colour that are no model: the bottom of this layer.
+    pub fills: Vec<crate::document::Fill>,
     pub on_paper: bool,
     pub ink: Color,
 }
@@ -967,7 +969,7 @@ impl crate::kept_canvas::Drawing for CutUnder {
         });
         crate::kept_canvas::key(
             &[self.scale as f32, self.ink.r, self.ink.g, self.ink.b],
-            &format!("{:?}{:?}{:?}{:?}{}{:?}", turn, self.frame, self.crop, self.cut.as_ref().map(Arc::as_ptr), self.on_paper, (!self.camera.ortho).then_some(self.camera)),
+            &format!("{:?}{:?}{:?}{:?}{}{:?}{:?}", turn, self.frame, self.crop, self.cut.as_ref().map(Arc::as_ptr), self.on_paper, (!self.camera.ortho).then_some(self.camera), self.fills),
         )
     }
 
@@ -977,15 +979,39 @@ impl crate::kept_canvas::Drawing for CutUnder {
     }
 
     fn draw(&self, frame: &mut Frame, size: iced::Size) {
-        let Some(cut) = &self.cut else { return };
         let (screen, ink) = (self.screen(size), self.ink);
+        // the regions filled in one colour, under the model's lines and hatch: black is the ink of the drawing
+        for fill in &self.fills {
+            let outline = Path::new(|path| {
+                for points in &fill.loops {
+                    // within the view's crop, as on a sheet
+                    let points = &match self.crop {
+                        Some((lo, hi)) => crate::app::sheets::clip_outline(points, lo, hi),
+                        None => points.clone(),
+                    };
+                    let on: Vec<Point> = points.iter().filter_map(|p| self.px(&screen, *p)).collect();
+                    if on.len() < 3 || on.len() != points.len() {
+                        continue;
+                    }
+                    path.move_to(on[0]);
+                    for q in &on[1..] {
+                        path.line_to(*q);
+                    }
+                    path.close();
+                }
+            });
+            let color = if fill.color == [0, 0, 0] { ink } else { Color::from_rgb8(fill.color[0], fill.color[1], fill.color[2]) };
+            frame.fill(&outline, canvas::Fill { style: canvas::Style::Solid(color), rule: canvas::fill::Rule::EvenOdd });
+        }
+        let Some(cut) = &self.cut else { return };
         // the cut faces in their hatch, over the model's own cut fill
         let per_metre = cut.extent.map_or(0.0, |(lo, _)| match (self.px(&screen, lo.map(f64::from)), self.px(&screen, [f64::from(lo[0]) + 1.0, f64::from(lo[1])])) {
             (Some(a), Some(b)) => a.distance(b),
             _ => 0.0,
         });
         crate::app::hatch::draw_fills(frame, cut, self.crop, &|q| self.px(&screen, q), per_metre, if self.on_paper { None } else { Some(ink) });
-        if !self.on_paper {
+        // off paper the 3D view draws the lines, but not over fills laid on it
+        if !self.on_paper && self.fills.is_empty() {
             return;
         }
         // its lines within its crop: what is seen beyond the cut thin and grey, the cut itself in
@@ -1025,7 +1051,7 @@ impl ViewMarks {
         let paper_color = if dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE };
         // the cut in its hatch and its lines: a layer of its own under the marks, kept while the
         // view only moves or zooms
-        let under = CutUnder { frame: self.frame, camera: self.camera, scale: self.scale, crop: self.crop, cut: self.cut.clone(), on_paper: self.on_paper, ink: self.palette.text };
+        let under = CutUnder { frame: self.frame, camera: self.camera, scale: self.scale, crop: self.crop, cut: self.cut.clone(), fills: self.fills.clone(), on_paper: self.on_paper, ink: self.palette.text };
         let Some(image) = self.image.clone() else {
             let paper = self.on_paper.then_some(paper_color);
             return crate::clip::clip(iced::widget::stack![crate::kept_canvas::moved(under, paper), canvas(self).width(Fill).height(Fill)]);
@@ -1659,29 +1685,6 @@ impl canvas::Program<Message> for ViewMarks {
                 look.offset = look.paper * d.paper_offset() as f32;
                 draw_interval_px(&mut frame, a, b, [first, last], i == 0, d.interval_value(from,to,look.style), color, look);
             }
-        }
-        // the regions filled in one colour, under the lines: black is the ink of the drawing
-        for fill in &self.fills {
-            let outline = Path::new(|path| {
-                for points in &fill.loops {
-                    // within the view's crop, as on a sheet
-                    let points = &match self.crop {
-                        Some((lo, hi)) => crate::app::sheets::clip_outline(points, lo, hi),
-                        None => points.clone(),
-                    };
-                    let on: Vec<Point> = points.iter().filter_map(|p| self.px(&screen, *p)).collect();
-                    if on.len() < 3 || on.len() != points.len() {
-                        continue;
-                    }
-                    path.move_to(on[0]);
-                    for q in &on[1..] {
-                        path.line_to(*q);
-                    }
-                    path.close();
-                }
-            });
-            let color = if fill.color == [0, 0, 0] { ink } else { Color::from_rgb8(fill.color[0], fill.color[1], fill.color[2]) };
-            frame.fill(&outline, canvas::Fill { style: canvas::Style::Solid(color), rule: canvas::fill::Rule::EvenOdd });
         }
         // what is selected: the whole of each cut face of it, filled and outlined
         if let Some(cut) = self.cut.as_ref().filter(|_| !self.selected.is_empty()) {
