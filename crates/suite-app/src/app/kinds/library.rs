@@ -1066,10 +1066,23 @@ pub struct ViewTemplateView {
     pub typing: Option<(Field, String)>,
     /// The classes of a rule (its key) as they are being typed (a comma at the end stays).
     pub classes: Option<(String, String)>,
+    /// The colour of a rule (its key) as it is being typed.
+    pub colour: Option<(String, String)>,
+}
+
+/// Which pen of a look: the one of what is cut, or of what is seen beyond.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PenSlot {
+    Cut,
+    Beyond,
 }
 
 #[derive(Debug, Clone)]
 pub enum ViewTemplateMessage {
+    /// The pen (a key of the drawing standard, or none) of a rule (its key) for what is cut or seen.
+    Pen(String, PenSlot, Option<String>),
+    /// Typed as the colour of a rule (its key): "#b9b9b9"; empty for none.
+    Colour(String, String),
     /// Show this view template of the source shown.
     Pick(String),
     /// Take this template of the library shown into the project as a copy, and show it there.

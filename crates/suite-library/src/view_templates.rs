@@ -32,6 +32,8 @@ pub use crate::app::kinds::library::view_templates::Field;
 
 pub use crate::app::kinds::library::view_templates::Flag;
 
+pub use crate::app::kinds::library::view_templates::PenSlot;
+
 /// A choice in a list, with the text it shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choice<T> {
@@ -190,6 +192,26 @@ pub impl App {
                     self.view_template_view.classes = None;
                 }
             }
+            ViewTemplateMessage::Pen(rule, slot, pen) => {
+                // (a pen the drawing standard does not have is not named)
+                let has = pen.as_deref().is_none_or(|key| self.standard.pens.iter().any(|p| p.key == key));
+                if let Some(of) = own_of(self, picked).filter(|_| has).and_then(|template| template.rules.iter_mut().find(|r| r.key == rule)) {
+                    match slot {
+                        PenSlot::Cut => of.look.cut = pen,
+                        PenSlot::Beyond => of.look.beyond = pen,
+                    }
+                }
+            }
+            ViewTemplateMessage::Colour(rule, typed) => {
+                // taken once it is a colour (or empty: none); until then it stays as typed
+                let colour = if typed.trim().is_empty() { Some(None) } else { crate::materials::colour_of(&typed).map(Some) };
+                if let Some(of) = own_of(self, picked).and_then(|template| template.rules.iter_mut().find(|r| r.key == rule)) {
+                    if let Some(colour) = colour {
+                        of.look.colour = colour;
+                    }
+                    self.view_template_view.colour = Some((rule, typed));
+                }
+            }
             ViewTemplateMessage::Classes(rule, typed) => {
                 if let Some(of) = own_of(self, picked).and_then(|template| template.rules.iter_mut().find(|r| r.key == rule)) {
                     of.filter.classes = bim_library::annotate::list(&typed);
@@ -285,6 +307,18 @@ pub impl App {
                 let typed = self.view_template_view.classes.as_ref().filter(|(of, _)| *of == key).map_or_else(|| rule.filter.classes.join(", "), |(_, typed)| typed.clone());
                 let classes_key = key.clone();
                 pane = pane.push(text_input("IfcWall, IfcSlab", &typed).on_input(move |typed| Message::ViewTemplate(ViewTemplateMessage::Classes(classes_key.clone(), typed))).size(12).padding([2, 6]));
+                // the pens of the drawing standard for what is cut and what is seen, and a colour of its own
+                let pens = |slot: PenSlot, now: &Option<String>, label: &'static str| {
+                    let choices: Vec<Choice<Option<String>>> = std::iter::once(Choice { value: None, label: l.text("pen van de tekeningsoort", "pen of the kind of drawing").to_string() }).chain(self.standard.pens.iter().map(|pen| Choice { value: Some(pen.key.clone()), label: format!("{} · {} mm", pen.names.get(lang), pen.width) })).collect();
+                    let at = choices.iter().find(|c| c.value == *now).cloned();
+                    let rule_key = key.clone();
+                    let pick = pick_list(choices, at, move |c: Choice<Option<String>>| Message::ViewTemplate(ViewTemplateMessage::Pen(rule_key.clone(), slot, c.value))).text_size(11).padding([2, 6]).width(Fill);
+                    column![caption(label), pick].spacing(2)
+                };
+                pane = pane.push(pens(PenSlot::Cut, &rule.look.cut, l.text("Pen gesneden", "Pen when cut"))).push(pens(PenSlot::Beyond, &rule.look.beyond, l.text("Pen aanzicht", "Pen when seen")));
+                let colour = self.view_template_view.colour.as_ref().filter(|(of, _)| *of == key).map_or_else(|| rule.look.colour.map(crate::materials::hex).unwrap_or_default(), |(_, typed)| typed.clone());
+                let colour_key = key.clone();
+                pane = pane.push(caption(l.text("Kleur", "Colour"))).push(text_input("#b9b9b9", &colour).on_input(move |typed| Message::ViewTemplate(ViewTemplateMessage::Colour(colour_key.clone(), typed))).size(12).padding([2, 6]));
                 pane = pane.push(row![tick(l.text("toon", "show"), !rule.look.hidden, Flag::Shown(key.clone())), tick(l.text("grijs", "faint"), rule.look.faint, Flag::Faint(key.clone()))].spacing(12));
                 pane = pane.push(row![detail, small_button("↑", ViewTemplateMessage::Move(key.clone(), true)), small_button("↓", ViewTemplateMessage::Move(key.clone(), false)), small_button("×", ViewTemplateMessage::RuleRemove(key))].spacing(2).align_y(Center));
             }

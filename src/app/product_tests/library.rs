@@ -2363,6 +2363,42 @@ pub mod view_templates {
         assert!(pane.find("+ Rule").is_ok() && pane.find("6. new rule").is_ok());
     }
 
+    #[test]
+    fn a_rule_has_pens_for_what_is_cut_and_what_is_seen_and_a_colour() {
+        use suite_library::{LibrariesMessage, Source};
+        let mut app = App::default();
+        let _ = app.libraries_update(LibrariesMessage::Source(Source::Project));
+        let key = "floor-plan-do-100".to_string();
+        app.view_template_update(ViewTemplateMessage::Pick(key.clone()));
+        let of = |app: &App| app.library.view_template(&key).cloned().unwrap();
+        let (heavy, light) = (app.standard.pens[0].key.clone(), app.standard.pens[1].key.clone());
+        let look = |app: &App| of(app).rules[3].look.clone();
+        let rule = of(&app).rules[3].key.clone();
+        // a pen of the drawing standard for what is cut, one for what is seen
+        app.view_template_update(ViewTemplateMessage::Pen(rule.clone(), PenSlot::Cut, Some(heavy.clone())));
+        app.view_template_update(ViewTemplateMessage::Pen(rule.clone(), PenSlot::Beyond, Some(light.clone())));
+        assert_eq!((look(&app).cut, look(&app).beyond), (Some(heavy.clone()), Some(light)));
+        // a pen the standard does not have is not taken; none gives the choice back to the kind of drawing
+        app.view_template_update(ViewTemplateMessage::Pen(rule.clone(), PenSlot::Cut, Some("no-such-pen".into())));
+        assert_eq!(look(&app).cut, Some(heavy));
+        app.view_template_update(ViewTemplateMessage::Pen(rule.clone(), PenSlot::Cut, None));
+        assert_eq!(look(&app).cut, None);
+        // a colour typed as six hexadecimal digits: taken once it is one, and kept as typed until then; empty takes it away
+        app.view_template_update(ViewTemplateMessage::Colour(rule.clone(), "#b9".into()));
+        assert_eq!((look(&app).colour, app.view_template_view.colour.clone()), (None, Some((rule.clone(), "#b9".to_string()))));
+        app.view_template_update(ViewTemplateMessage::Colour(rule.clone(), "#b9b9b9".into()));
+        assert_eq!(look(&app).colour, Some([0xb9, 0xb9, 0xb9]));
+        app.view_template_update(ViewTemplateMessage::Colour(rule.clone(), "".into()));
+        assert_eq!(look(&app).colour, None);
+        app.view_template_update(ViewTemplateMessage::Colour(rule.clone(), "#336699".into()));
+        // what the template draws follows, and the pane says so
+        let class = of(&app).rules[3].filter.classes[0].clone();
+        let drawn = of(&app).look(&Described { class, ..Described::default() });
+        assert_eq!(drawn.colour, Some([0x33, 0x66, 0x99]));
+        assert!(of(&app).check().is_ok());
+        let mut pane = crate::app::test_ui_of(iced::Size::new(340.0, 3000.0), app.view_template_pane(app.theme.palette(), Language::English, &app.library));
+        assert!(pane.find("Pen when cut").is_ok() && pane.find("Pen when seen").is_ok() && pane.find("Colour").is_ok());
+    }
 }
 
 pub mod library {
