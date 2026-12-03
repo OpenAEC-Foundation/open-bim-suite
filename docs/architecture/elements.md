@@ -133,6 +133,44 @@ the same provider, which asks `Element::linear_kind` and `LinearKind::carrier` f
 types it takes. What a type gives (a wall's thickness, a door's size) is a value of the element
 that is shown and not typed in (`type_defined`).
 
+### Types of annotations
+
+A text, a drawn line, a section mark and a grid line each have named types in the document,
+kept like the dimension styles (`document/annotation_types.rs`), not in the library. The first
+type of each kind is the standard type ("Standard"); it cannot be removed or renamed. A mark
+holds the type's name and also the type's values, so the drawing code is unchanged. A mark
+without a type name (a file of an earlier version) takes the type whose values it has, and is
+"Own" when none matches, so an old document reads and looks as before.
+
+| Mark | Type holds | Provider |
+| --- | --- | --- |
+| text (a level mark is a text with a flag) | size, typeface, alignment | `type_marks::Texts` |
+| drawn line | a line style of the drawing standard | `type_marks::Lines` |
+| section mark | kind, depth looked, scale | `type_marks::Sections` |
+| grid line | bubble radius, extension past the ends | `type_marks::Grids` |
+
+"Own" marks get Make type (a type named "Own N") and every type can be duplicated, edited
+(its fields are in the selector's block), renamed and deleted. Each of these is one step of the
+normal undo history together with the marks that followed (`Step::annotations`).
+
+### A project type follows the general library
+
+A type taken from the general library keeps a link (`bim-library/src/link.rs`): the source
+library, the id in it and the state taken (a fingerprint of the type without its id). It is kept
+in `Library::links` and written as `openaec::links`; a file without the attribute reads as before
+and its types stay as they are (the selector offers "Link to library type" where a library type
+is exactly the same).
+
+- While a link is in sync a change in the general library reaches the project type and the
+  elements follow through type-follow, as one undo step.
+- The change arrives when a project is opened and on "Update from library". The general library
+  is read-only inside the app, so there is no live case and no server.
+- A linked type is not edited silently: an edit that changes a linked type is refused with a
+  message, until the explicit "Break link". Then the type is "Project-specific". "Restore link"
+  takes the library's version again.
+- Doors, windows, objects, stairs and service types follow like build-ups do. A door or window
+  re-typed takes the difference of the sill height of the two types.
+
 ## A new kind of element is asked for
 
 1. First try a base element with a class and a type from the library: a role, a build-up, a

@@ -111,7 +111,7 @@ pub fn users(model: &Model, library: &Library, of: TypeRef) -> Use {
 }
 
 /// Makes each of `shapes` the shape of its element, as far as the kernel can make it.
-pub(crate) fn replace_all(model: &mut Model, shapes: Vec<(ElementId, Shape)>) -> Followed {
+pub fn replace_all(model: &mut Model, shapes: Vec<(ElementId, Shape)>) -> Followed {
     let mut done = Followed::default();
     for (id, shape) in shapes {
         let Some(mut element) = model.get(id).cloned() else { continue };
@@ -171,4 +171,44 @@ pub fn use_note<'a, M: Clone + 'a>(p: Palette, l: Language, used: &Use, refused:
     }
     lines.into()
 }
-
+
+/// The name of the general library of `key`, in words.
+fn source_name(key: &str, l: Language) -> &'static str {
+    match key {
+        bim_library::link::NETHERLANDS => l.text("Nederlandse bibliotheek", "Dutch library"),
+        _ => l.text("algemene bibliotheek", "general library"),
+    }
+}
+
+/// What a type of the project's library is to the general library, in the selector's block and
+/// in an editor's pane: linked and in sync (it follows the general library, and is changed
+/// there, not here), or project-specific (no link, or the link is broken); with the action that
+/// fits: break the link, restore it, or link the type to the general type it is just as. `None`
+/// for an id the library has no type of.
+pub fn link_note<'a>(p: Palette, l: Language, library: &Library, id: &str) -> Option<Widget<'a, crate::app::Message>> {
+    use crate::app::kinds::modeller::type_select::TypeSelectMessage as T;
+    use crate::app::Message;
+    library.link_kind(id)?;
+    let link = library.link_of(id);
+    let mut lines = Column::new().spacing(4);
+    let about = match link {
+        Some(link) if !link.broken => format!("{}: {}", l.text("Gekoppeld aan", "Linked to"), source_name(&link.source, l)),
+        Some(_) => format!("{} ({})", l.text("Projectspecifiek", "Project-specific"), l.text("koppeling verbroken", "link broken")),
+        None => l.text("Projectspecifiek", "Project-specific").to_string(),
+    };
+    lines = lines.push(text(about).size(11).color(p.text_muted).wrapping(Wrapping::Word));
+    if link.is_some_and(|k| !k.broken) {
+        lines = lines.push(text(l.text("Een gekoppeld type volgt de algemene bibliotheek. Verbreek de koppeling om het hier te wijzigen.", "A linked type follows the general library. Break the link to change it here.")).size(11).color(p.text_muted).wrapping(Wrapping::Word));
+    }
+    let act = |label: &'static str, message: T| button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(message));
+    let mut actions = row![].spacing(4);
+    actions = match link {
+        Some(k) if !k.broken => actions.push(act(l.text("Koppeling verbreken", "Break link"), T::BreakLink(id.to_string()))),
+        Some(_) => actions.push(act(l.text("Koppeling herstellen", "Restore link"), T::RestoreLink(id.to_string()))),
+        None => actions.push(act(l.text("Koppelen aan bibliotheektype", "Link to library type"), T::LinkIdentical(id.to_string()))),
+    };
+    if library.links.iter().any(|k| !k.broken) {
+        actions = actions.push(act(l.text("Bijwerken vanuit bibliotheek", "Update from library"), T::RefreshLinks));
+    }
+    Some(lines.push(actions.wrap()).into())
+}

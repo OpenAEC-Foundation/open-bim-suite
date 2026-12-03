@@ -949,11 +949,14 @@ pub mod element_props {
     fn a_thickness_typed_changes_nothing_its_type_gives_it_and_a_height_typed_changes_the_wall() {
         let mut app = wall_selected();
         assert_eq!(app.element_field_text(app.defined().unwrap(), ElementField::Thickness), "0.200");
+        // the thickness is what the type gives: typing in it changes nothing
         type_in(&mut app, ElementField::Thickness, "0,3");
-        assert_eq!(wall(&app).thickness, 0.3);
+        assert_eq!(wall(&app).thickness, 0.2);
+        // the height is the wall's own
+        type_in(&mut app, ElementField::Height, "2,5");
         assert!(app.defined().is_some(), "still selected");
         let volume = app.modeller.model.evaluate(ElementId(1)).unwrap()[0].solid.volume();
-        assert!((volume - 5.0 * 3.0 * 0.3).abs() < 1e-9);
+        assert!((volume - 5.0 * 2.5 * 0.2).abs() < 1e-9);
     }
 
     #[test]
@@ -3613,9 +3616,6 @@ pub mod shape_handles {
     }
 
     #[test]
-    fn the_top_grip_shows_where_it_stands_apart_and_drags_the_height() {
-        let (mut app, id) = wall_selected();
-    #[test]
     fn the_foot_grip_moves_the_base_and_leaves_the_top_where_it_is() {
         use suite_modeller::shape_handles::BASE_GRIP;
         let (mut app, id) = wall_selected();
@@ -3636,18 +3636,21 @@ pub mod shape_handles {
         assert_eq!(stands_now(&app), (0.0, 3.0));
     }
 
+    #[test]
+    fn the_top_grip_shows_where_it_stands_apart_and_drags_the_height() {
+        let (mut app, id) = wall_selected();
         // from straight above the top lies on the middle: three grips
         assert_eq!(app.grip_overlay(Color::BLACK, Color::WHITE).unwrap().points.len(), 3);
-        // from the front: a fourth, at the middle of the top
+        // from the front: the middle at half the height, one at the middle of the top, one at the foot
         app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
         let grips = app.grip_overlay(Color::BLACK, Color::WHITE).unwrap();
         assert_eq!(grips.points.len(), 5);
         assert_eq!(grips.points[2], Vec3::new(2.0, 0.0, 1.5));
         assert_eq!(grips.points[TOP_GRIP], Vec3::new(2.0, 0.0, 3.0));
+        assert_eq!(grips.points[suite_modeller::shape_handles::BASE_GRIP], Vec3::new(2.0, 0.0, 0.0));
         // dragged up to 3.5 m: the wall is that high, its base and its ends as they were
         drag_top(&mut app, 3.5);
         assert!((height_of(&app, id) - 3.5).abs() < 1e-9, "{}", height_of(&app, id));
-        assert_eq!(grips.points[suite_modeller::shape_handles::BASE_GRIP], Vec3::new(2.0, 0.0, 0.0));
         let (ends, _) = edit_points(&app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid));
         assert_eq!((ends[0], ends[1]), (DVec3::ZERO, DVec3::new(4.0, 0.0, 0.0)));
         assert!(app.modeller.edit.is_none());
@@ -9701,6 +9704,7 @@ pub mod labels {
     fn a_label_whose_element_is_gone_says_so_and_is_whole_again_when_it_comes_back() {
         let (mut app, plan) = super::dim_refs::dimensioned();
         assert!(app.label_element(&plan, ElementId(2), "Name and level"));
+        app.keep_model_history();
         let name = format!("{} {}", wall_name(&app, 2), app.document.levels()[0].name);
         assert_eq!(said(&app, &plan)[0].0, name);
         app.select_modelled(ElementId(2));

@@ -111,6 +111,9 @@ impl App {
         if base.house.is_none() {
             base.house = Some(Arc::new(self.house.clone()));
         }
+        if base.annotations.is_none() {
+            base.annotations = Some(Arc::new(self.document.annotations()));
+        }
     }
 
     /// Whether the project's library or its drawing standard is no longer as the history last
@@ -118,7 +121,13 @@ impl App {
     pub(crate) fn setup_changed(&mut self) -> bool {
         self.look_at_setup();
         let base = &self.modeller.base;
-        base.library.as_deref() != Some(&self.library) || base.standard.as_deref() != Some(&self.standard) || base.house.as_deref() != Some(&self.house)
+        base.library.as_deref() != Some(&self.library) || base.standard.as_deref() != Some(&self.standard) || base.house.as_deref() != Some(&self.house) || !base.annotations.as_deref().is_some_and(|a| self.document.annotations_are(a))
+    }
+
+    /// The id of a type that follows the general library but is not as the general library has it
+    /// (it was edited here), when there is one.
+    pub fn edited_linked_type(&self) -> Option<String> {
+        self.library.links.iter().filter(|k| !k.broken).find(|k| self.library.fingerprint(k.kind, &k.id).is_some_and(|now| now != k.state)).map(|k| k.id.clone())
     }
 
     /// A move being made in edit mode or with a grip: the model changes at every move of the
@@ -146,6 +155,14 @@ impl App {
         }
         let typing = self.step_typing.take();
         let setup_changed = self.setup_changed();
+        // a type that follows the general library is changed there, not here: a step that changed
+        // one is taken back at once, with the elements that followed it, and the status says why
+        if setup_changed && self.edited_linked_type().is_some() {
+            let base = self.modeller.base.clone();
+            self.restore_modelled(base);
+            self.status = crate::app::Status::Error(crate::app::generated_language().text("Dit type is gekoppeld aan de algemene bibliotheek en volgt die: verbreek de koppeling om het te wijzigen.", "This type is linked to the general library and follows it: break the link to change it.").to_string());
+            return;
+        }
         // a line drawn on a view, moved or removed: a step as a change of the model is
         let drawn_changed = !self.document.drawn_is(&self.modeller.base.drawn);
         if !self.modeller.touched && !setup_changed && !drawn_changed {
@@ -193,6 +210,10 @@ impl App {
             library: Some(Arc::new(self.library.clone())),
             standard: Some(Arc::new(self.standard.clone())),
             house: Some(Arc::new(self.house.clone())),
+            annotations: Some(match &self.modeller.base.annotations {
+                Some(kept) if self.document.annotations_are(kept) => kept.clone(),
+                _ => Arc::new(self.document.annotations()),
+            }),
             drawn: if self.document.drawn_is(&self.modeller.base.drawn) { self.modeller.base.drawn.clone() } else { Arc::new(self.document.drawn()) },
             options: if self.modeller.options == *self.modeller.base.options { self.modeller.base.options.clone() } else { Arc::new(self.modeller.options.clone()) },
         }
@@ -330,6 +351,10 @@ impl App {
             self.document.set_drawn(&step.drawn);
             self.mark_pick = None;
             self.more_marks.clear();
+        }
+        // the marks and types as they stood: a type is taken back with the marks that followed it
+        if let Some(then) = step.annotations.as_ref().filter(|then| !self.document.annotations_are(then)) {
+            self.document.set_annotations(then);
         }
         self.show_files_without(step.taken.clone());
         self.modeller.base = step;

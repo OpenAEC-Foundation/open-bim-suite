@@ -453,6 +453,10 @@ pub struct Step {
     pub house: Option<Arc<bim_library::house::HouseStyle>>,
     /// What is drawn by hand on the views: a line drawn, moved or removed is a step too.
     pub drawn: Arc<crate::document::Drawn>,
+    /// The marks of the drawings (dimensions, texts, labels, lines' types) and the types of the
+    /// document that type them: re-typing a text, a section or a grid line, or a change of a
+    /// dimension style, is a step too. `None` until the history has looked at them.
+    pub annotations: Option<Arc<crate::document::Annotations>>,
     /// The design options and variants, with the elements the variant shown leaves out: a
     /// variant shown or an element put in an option is a step too.
     pub options: Arc<bim_core::options::DesignOptions>,
@@ -1838,6 +1842,20 @@ pub enum TypeSelectMessage {
     Duplicate,
     /// The type of the selection opened for editing.
     Edit,
+    /// A field of the type of the selection typed over (its key and the value typed): a type of
+    /// the document's marks is edited in the selector's block.
+    Field(String, String),
+    /// The type of the selection removed, where it can be.
+    Delete,
+    /// The link of a type of the project to the general library broken: the type is the
+    /// project's own (its id).
+    BreakLink(String),
+    /// The link of a type restored: it takes the general library's version again (its id).
+    RestoreLink(String),
+    /// A type without a link linked to the type of a general library that is just as it (its id).
+    LinkIdentical(String),
+    /// The types that follow a general library made as the library has them now.
+    RefreshLinks,
 }
 }
 
@@ -2018,6 +2036,10 @@ pub enum TypeRef<'a> {
     BuildUp(&'a str),
     System(&'a str),
     Linear(&'a str),
+    /// An object type: a door, a window, a stair, an object; it gives the size.
+    Object(&'a str),
+    /// A service type: a run of a duct, a pipe or a cable tray; it gives the size.
+    Service(&'a str),
 }
 
 /// How the elements of a model stand to a type: those made of it, and those of them that are

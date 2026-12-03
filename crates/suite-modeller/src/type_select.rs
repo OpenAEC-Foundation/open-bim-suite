@@ -117,10 +117,43 @@ pub trait TypeProvider: Sync {
     fn edit(&self, _app: &App, _id: &str) -> Vec<Message> {
         Vec::new()
     }
+    /// What type `id` holds, as fields to show in the selector's block (and to type over when
+    /// the type is edited there); none when its editor is the Library's.
+    fn fields(&self, _app: &App, _id: &str, _l: Language) -> Vec<TypeField> {
+        Vec::new()
+    }
+    /// Types `value` into field `key` of type `id`; the id the type has after it (a name
+    /// typed changes it), or `None` when the value is refused.
+    fn set_field(&self, _app: &mut App, _id: &str, _key: &str, _value: &str) -> Option<String> {
+        None
+    }
+    /// Whether type `id` can be removed.
+    fn deletable(&self, _app: &App, _id: &str) -> bool {
+        false
+    }
+    /// Removes type `id`; the marks that held it are as its removal leaves them.
+    fn delete(&self, _app: &mut App, _id: &str) -> bool {
+        false
+    }
+    /// What makes of the loose values of `s` a type of the document (not of the library), and
+    /// gives its id; run on the app.
+    fn make_document(&self, _app: &App, _s: &Subject) -> Option<Box<dyn FnOnce(&mut App) -> Option<String>>> {
+        None
+    }
+}
+
+/// A field of a type, as the selector shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeField {
+    pub key: &'static str,
+    pub label: String,
+    pub value: String,
+    /// Whether it is typed over here; else it is shown only.
+    pub editable: bool,
 }
 
 /// "<name> 2", or with the next number when a name of `taken` is that.
-fn copy_name(name: &str, taken: &[String]) -> String {
+pub(crate) fn copy_name(name: &str, taken: &[String]) -> String {
     (2..).map(|n| format!("{name} {n}")).find(|c| !taken.contains(c)).unwrap_or_default()
 }
 
@@ -135,7 +168,7 @@ fn look_at(item: crate::app::kinds::library::base::Item) -> Message {
 }
 
 /// The providers, in the order they are asked.
-pub static PROVIDERS: [&dyn TypeProvider; 5] = [&BuildUps, &Linears, &Objects, &Systems, &Dimensions];
+pub static PROVIDERS: [&dyn TypeProvider; 9] = [&BuildUps, &Linears, &Objects, &Systems, &Dimensions, &crate::type_marks::Texts, &crate::type_marks::Lines, &crate::type_marks::Sections, &crate::type_marks::Grids];
 
 /// `e` as another element with `shape`.
 fn reshaped(e: &Element, shape: Shape) -> Retyped {
@@ -146,7 +179,7 @@ fn lang(l: Language) -> Lang {
     crate::app::kinds::library::explorer_tab::lang(l)
 }
 
-fn choices(list: impl IntoIterator<Item = (String, String)>) -> Vec<Choice> {
+pub(crate) fn choices(list: impl IntoIterator<Item = (String, String)>) -> Vec<Choice> {
     list.into_iter().map(|(id, name)| Choice { id: Some(id), name }).collect()
 }
 
@@ -293,17 +326,8 @@ impl TypeProvider for Linears {
     fn retype(&self, app: &App, s: &Subject, id: &str) -> Option<Retyped> {
         let e = s.element()?;
         let Shape::Linear(l) = &e.shape else { return None };
-        if let Some(Family::Service(_, section)) = Family::of(e) {
-            // the size of the type nearest to the one the run has, as the strip of the tool picks it
-            let series = app.library.service_type(id)?;
-            let now = outside(&l.profile)?;
-            let size = series.sizes.iter().min_by(|a, b| {
-                let far = |size: &bim_library::service::Size| (size.width - now.x).abs() + (size.height - now.y).abs();
-                far(a).total_cmp(&far(b))
-            })?;
-            let profile = crate::service_profile(e.linear_kind()?, section == Section::Round, size.width, size.height, Some(size.wall));
-            let shape = Shape::Linear(LinearDef { profile, ..l.clone() });
-            return Some(Retyped::Element(Element { shape, service_type: Some(id.to_string()), ..e.clone() }));
+        if matches!(Family::of(e), Some(Family::Service(..))) {
+            return service_retyped(&app.library, e, id).map(Retyped::Element);
         }
         let profile = ProfileDef::steel(id).or_else(|| suite_app::app::type_follow::linear_profile(&app.library, id))?;
         Some(reshaped(e, Shape::Linear(LinearDef { profile, ..l.clone() })))
@@ -376,6 +400,45 @@ impl TypeProvider for Linears {
     }
 }
 
+/// Service run `e` made as service type `id` has it: the size of the type nearest to the one the
+/// run has, as the strip of the tool picks it. None for what is no run of a service.
+pub(crate) fn service_retyped(library: &Library, e: &Element, id: &str) -> Option<Element> {
+    let Shape::Linear(l) = &e.shape else { return None };
+    let Some(Family::Service(_, section)) = Family::of(e) else { return None };
+    let series = library.service_type(id)?;
+    let now = outside(&l.profile)?;
+    let size = series.sizes.iter().min_by(|a, b| {
+        let far = |size: &bim_library::service::Size| (size.width - now.x).abs() + (size.height - now.y).abs();
+        far(a).total_cmp(&far(b))
+    })?;
+    let profile = crate::service_profile(e.linear_kind()?, section == Section::Round, size.width, size.height, Some(size.wall));
+    Some(Element { shape: Shape::Linear(LinearDef { profile, ..l.clone() }), service_type: Some(id.to_string()), ..e.clone() })
+}
+
+/// Element `e` made as object type `id` has it: its box the type's size (a stair in a run as wide
+/// as the type); with `sill`, a door or a window also moved to the sill height the type has
+/// (from the one its type had). None for what is no object.
+pub(crate) fn object_retyped(library: &Library, e: &Element, id: &str, sill: bool) -> Option<Element> {
+    let ty = library.object_type(id)?;
+    let shape = match &e.shape {
+        Shape::Point(p) => {
+            let was = e.object_type.as_deref().and_then(|old| library.object_type(old)).map_or(0.0, |old| old.base);
+            let lift = if sill && p.opening.is_some() { ty.base - was } else { 0.0 };
+            Shape::Point(bim_core::PointDef { size: glam::DVec3::from_array(ty.size), at: p.at + glam::DVec3::new(0.0, 0.0, lift), ..p.clone() })
+        }
+        Shape::Planar(p) => match &p.form {
+            // a stair in a run is as wide as the type; one in an outline is as its outline is
+            PlanarForm::Stair { base, height, risers, shape: bim_core::element::StairShape::Run { path, .. }, railing } => Shape::Planar(PlanarDef {
+                form: PlanarForm::Stair { base: *base, height: *height, risers: *risers, shape: bim_core::element::StairShape::Run { path: path.clone(), width: ty.size[0] }, railing: *railing },
+                ..p.clone()
+            }),
+            _ => e.shape.clone(),
+        },
+        _ => return None,
+    };
+    Some(Element { shape, object_type: Some(id.to_string()), ..e.clone() })
+}
+
 /// The objects: doors, windows, stairs and everything else that stands, by the object types of
 /// the library. The type gives the size.
 struct Objects;
@@ -416,21 +479,7 @@ impl TypeProvider for Objects {
         s.element()?.object_type.clone()
     }
     fn retype(&self, app: &App, s: &Subject, id: &str) -> Option<Retyped> {
-        let e = s.element()?;
-        let ty = app.library.object_type(id)?;
-        let shape = match &e.shape {
-            Shape::Point(p) => Shape::Point(bim_core::PointDef { size: glam::DVec3::from_array(ty.size), ..p.clone() }),
-            Shape::Planar(p) => match &p.form {
-                // a stair in a run is as wide as the type; one in an outline is as its outline is
-                PlanarForm::Stair { base, height, risers, shape: bim_core::element::StairShape::Run { path, .. }, railing } => Shape::Planar(PlanarDef {
-                    form: PlanarForm::Stair { base: *base, height: *height, risers: *risers, shape: bim_core::element::StairShape::Run { path: path.clone(), width: ty.size[0] }, railing: *railing },
-                    ..p.clone()
-                }),
-                _ => e.shape.clone(),
-            },
-            _ => return None,
-        };
-        Some(Retyped::Element(Element { shape, object_type: Some(id.to_string()), ..e.clone() }))
+        object_retyped(&app.library, s.element()?, id, true).map(Retyped::Element)
     }
     fn duplicable(&self, app: &App, id: &str) -> bool {
         app.library.object_type(id).is_some()
@@ -561,6 +610,12 @@ pub struct TypeChoices {
     pub can_duplicate: bool,
     /// Whether the type held has an editor to open.
     pub can_edit: bool,
+    /// What the type held holds, to show in the block (typed over where a field is editable).
+    pub fields: Vec<TypeField>,
+    /// Whether the type held can be removed.
+    pub can_delete: bool,
+    /// The id of the type the whole selection holds, when it holds one.
+    pub held: Option<String>,
 }
 
 /// The name of what `s` is, for the words of the selector.
@@ -627,12 +682,12 @@ pub impl App {
         if let Some((tool, s)) = self.tool_settings() {
             let options = self.kinds(tool, l)?;
             let current = options.iter().find(|c| c.id == s.kind).cloned().map_or(Current::Own, Current::Type);
-            return Some(TypeChoices { current, options, off: None, category: tool.label(l).to_string(), can_make: false, tool: true, can_duplicate: false, can_edit: false });
+            return Some(TypeChoices { current, options, off: None, category: tool.label(l).to_string(), can_make: false, tool: true, can_duplicate: false, can_edit: false, fields: Vec::new(), can_delete: false, held: None });
         }
         let subjects = self.subjects();
         let first = subjects.first()?;
         let category = name_of(self, first, l);
-        let off = |why: String, current: Current| Some(TypeChoices { current, options: Vec::new(), off: Some(why), category: category.clone(), can_make: false, tool: false, can_duplicate: false, can_edit: false });
+        let off = |why: String, current: Current| Some(TypeChoices { current, options: Vec::new(), off: Some(why), category: category.clone(), can_make: false, tool: false, can_duplicate: false, can_edit: false, fields: Vec::new(), can_delete: false, held: None });
         let Some((provider, key)) = served(first) else {
             let why = format!("{} {}", l.text("Nog geen types voor:", "No types yet for:"), category.to_lowercase());
             return off(why, Current::Own);
@@ -656,7 +711,9 @@ pub impl App {
         };
         let can_duplicate = held_id.is_some_and(|id| provider.duplicable(self, id));
         let can_edit = held_id.is_some_and(|id| !provider.edit(self, id).is_empty());
-        Some(TypeChoices { current, options, off: None, category, can_make, tool: false, can_duplicate, can_edit })
+        let fields = held_id.map(|id| provider.fields(self, id, l)).unwrap_or_default();
+        let can_delete = held_id.is_some_and(|id| provider.deletable(self, id));
+        Some(TypeChoices { current, options, off: None, category, can_make, tool: false, can_duplicate, can_edit, fields, can_delete, held: held_id.map(String::from) })
     }
 
     /// What is selected: the modelled elements, else the mark picked on the drawing shown, else
@@ -732,15 +789,29 @@ pub impl App {
     /// The loose values of the selected elements made a type of the project's library, which
     /// they then hold.
     fn make_type(&mut self) {
-        let Some(id) = ({
+        enum Made {
+            Library(String, Library),
+            Document(Box<dyn FnOnce(&mut App) -> Option<String>>),
+        }
+        let Some(made) = ({
             let subjects = self.subjects();
             let Some((first, (provider, _))) = subjects.first().and_then(|s| Some((s, served(s)?))) else { return };
             let mut library = self.library.clone();
-            let made = provider.make(&mut library, first);
-            made.map(|id| (id, library))
+            match provider.make(&mut library, first) {
+                Some(id) => Some(Made::Library(id, library)),
+                None => provider.make_document(self, first).map(Made::Document),
+            }
         }) else { return };
-        let (id, library) = id;
-        self.library = library;
+        let id = match made {
+            Made::Library(id, library) => {
+                self.library = library;
+                id
+            }
+            Made::Document(make) => match make(self) {
+                Some(id) => id,
+                None => return,
+            },
+        };
         self.retype_selection(&id);
     }
 
@@ -776,6 +847,20 @@ pub impl App {
         self.held_type().is_some_and(|(provider, id)| !provider.edit(self, &id).is_empty())
     }
 
+    /// A field of the type the selection holds typed over; the marks that hold the type follow it.
+    fn type_field_typed(&mut self, key: &str, value: &str) {
+        let Some((provider, id)) = self.held_type() else { return };
+        let _ = provider.set_field(self, &id, key, value);
+    }
+
+    /// The type the selection holds removed: what held it is as its removal leaves it.
+    fn delete_type(&mut self) {
+        let Some((provider, id)) = self.held_type() else { return };
+        if provider.deletable(self, &id) {
+            provider.delete(self, &id);
+        }
+    }
+
     /// Something the selector sends.
     fn type_select_message(&mut self, message: TypeSelectMessage) {
         match message {
@@ -792,6 +877,16 @@ pub impl App {
             TypeSelectMessage::Make => self.make_type(),
             TypeSelectMessage::Duplicate => self.duplicate_type(),
             TypeSelectMessage::Edit => self.open_type_editor(),
+            TypeSelectMessage::Field(key, value) => self.type_field_typed(&key, &value),
+            TypeSelectMessage::Delete => self.delete_type(),
+            TypeSelectMessage::BreakLink(id) => {
+                self.library.break_link(&id);
+            }
+            TypeSelectMessage::RestoreLink(id) => self.restore_type_link(&id),
+            TypeSelectMessage::LinkIdentical(id) => self.link_type_to_library(&id),
+            TypeSelectMessage::RefreshLinks => {
+                self.sync_library_links();
+            }
         }
     }
 
@@ -801,7 +896,8 @@ pub impl App {
             return None;
         }
         let choices = self.type_choices(l)?;
-        Some(selector(p, l, &choices, self.modeller.type_select.as_deref()))
+        let link = choices.held.as_deref().and_then(|id| suite_app::app::type_follow::link_note(p, l, &self.library, id));
+        Some(selector(p, l, &choices, self.modeller.type_select.as_deref(), link))
     }
 }
 
@@ -822,7 +918,7 @@ pub fn type_defined(e: &Element, field: crate::element_props::ElementField) -> b
 
 /// The selector: the current type on a button that opens the list of the fitting types under it,
 /// with a search above them.
-pub fn selector<'a>(p: Palette, l: Language, c: &TypeChoices, open: Option<&str>) -> Widget<'a, Message> {
+pub fn selector<'a>(p: Palette, l: Language, c: &TypeChoices, open: Option<&str>, link: Option<Widget<'a, Message>>) -> Widget<'a, Message> {
     let name = match &c.current {
         Current::Type(choice) => choice.name.clone(),
         Current::Own => l.text("Eigen (geen type)", "Own (no type)").to_string(),
@@ -850,6 +946,25 @@ pub fn selector<'a>(p: Palette, l: Language, c: &TypeChoices, open: Option<&str>
     if c.can_make {
         let make = button(text(l.text("Maak type", "Make type")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(TypeSelectMessage::Make));
         rows = rows.push(make);
+    }
+    // what the type is to the general library: linked, or the project's own
+    if let Some(link) = link {
+        rows = rows.push(link);
+    }
+    // what the type holds: typed over where its fields are the document's, shown where they are not
+    for field in &c.fields {
+        let label = text(field.label.clone()).size(11).color(p.text_muted).wrapping(Wrapping::Word);
+        let key = field.key;
+        let value: Widget<'a, Message> = if field.editable {
+            text_input("", &field.value).size(12).padding([2, 6]).on_input(move |t| Message::TypeSelect(TypeSelectMessage::Field(key.to_string(), t))).into()
+        } else {
+            text(field.value.clone()).size(12).wrapping(Wrapping::Word).into()
+        };
+        rows = rows.push(column![label, value].spacing(1));
+    }
+    if c.can_delete {
+        let delete = button(text(l.text("Type verwijderen", "Delete type")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(TypeSelectMessage::Delete));
+        rows = rows.push(delete);
     }
     if c.can_edit || c.can_duplicate {
         let action = |label: &'static str, message: TypeSelectMessage| button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::TypeSelect(message));

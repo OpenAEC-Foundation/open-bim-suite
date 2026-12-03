@@ -209,7 +209,7 @@ impl App {
     /// After a step of the history put the library or the drawing standard back as it was: what
     /// was being typed in an editor is forgotten (its fields show what is there now), and an
     /// editor lets go of what is no longer there.
-    pub(crate) fn settle_library_editors(&mut self) {
+    pub fn settle_library_editors(&mut self) {
         (hooks().settle_library_editors)(self)
     }
 
