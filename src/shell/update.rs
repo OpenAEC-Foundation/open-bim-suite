@@ -8,6 +8,7 @@ impl Studio {
         // the Viewer only looks at a view: its bar has no tools to dimension, write or cut
         self.app.set_viewer_mode(self.product() == Product::Viewer);
         self.app.fm.lang = self.l();
+        crate::app::set_ui_language(self.l());
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         {
             self.app.collab.language = self.l();

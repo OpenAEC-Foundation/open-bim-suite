@@ -295,7 +295,34 @@ pub fn panel_header<'a>(p: Palette, title: &'static str, badge: Option<String>) 
 /// The language of the stand-alone layout (`--screenshot`): English, or the language of
 /// `O3V_LANG` (`nl`, `de`, `fr`).
 pub fn standalone_language() -> Language {
-    std::env::var("O3V_LANG").ok().and_then(|code| Language::from_code(&code)).unwrap_or(Language::English)
+    ui_language().unwrap_or_else(|| std::env::var("O3V_LANG").ok().and_then(|code| Language::from_code(&code)).unwrap_or(Language::English))
+}
+
+thread_local! {
+    /// The language the window shows, as the shell last said (per thread: the interface runs on one).
+    static UI_LANGUAGE: std::cell::Cell<Option<Language>> = const { std::cell::Cell::new(None) };
+}
+
+/// The shell says the language the window shows, for what the app makes by itself: the names
+/// and the messages it generates at that moment.
+pub fn set_ui_language(language: Language) {
+    UI_LANGUAGE.with(|l| l.set(Some(language)));
+}
+
+/// The language the window shows, when the shell has said (not in a bare `App`).
+pub fn ui_language() -> Option<Language> {
+    UI_LANGUAGE.with(std::cell::Cell::get)
+}
+
+/// The language for what the app generates: the window's, else English.
+pub fn generated_language() -> Language {
+    ui_language().unwrap_or(Language::English)
+}
+
+/// A duration in seconds to two decimals, with the decimal sign of the window's language.
+pub fn seconds_text(secs: f32) -> String {
+    let text = format!("{secs:.2}");
+    if generated_language().decimal_comma() { text.replace('.', ",") } else { text }
 }
 
 /// A side panel of the stand-alone layout, as wide as the shell's pane (explorer 220, properties

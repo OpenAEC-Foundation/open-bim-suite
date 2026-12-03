@@ -350,6 +350,24 @@ pub mod panel {
     }
 
     #[test]
+    fn the_remote_list_gives_the_real_gap_and_both_nearest_points_of_a_clearance_clash() {
+        // a wall and a pipe 50 mm off its face: not touching, so not 0
+        let mut app = App::default();
+        app.set_model(Arc::new(blocks(&[(1, [0.0, 0.0, 0.0], [4.0, 0.2, 3.0]), (2, [1.0, 0.25, 1.0], [1.3, 0.6, 1.3])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::ClashKindOf(0, crate::collab::rules::ClashKind::Clearance));
+        let _ = app.collab_update(Event::ClashAmount(0, "100".into()));
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 1, "{run}");
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        let first = &list["clashes"][0];
+        assert_eq!((first["kind"].as_str(), first["distance_mm"].as_f64()), (Some("Near"), Some(50.0)), "{first}");
+        let nearest = first["nearest"].as_array().expect("both points");
+        assert_eq!(nearest.len(), 2, "{first}");
+        assert_ne!(nearest[0], nearest[1], "a real gap has two different points: {first}");
+    }
+
+    #[test]
     fn a_clearance_clash_shows_its_shortest_distance_in_the_view_and_the_issue() {
         use crate::app::kinds::validator::rules::ClashKind;
         // a wall and a pipe 50 mm off its face

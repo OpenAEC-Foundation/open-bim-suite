@@ -171,11 +171,10 @@ impl App {
         self.parked_histories.clear();
         self.context_menu = None;
         self.visible = model.layers.iter().map(|l| !l.hidden).collect();
-        self.status = Status::Loaded(format!(
-            "Loaded {} in {:.2} s",
-            model.file_name(),
-            model.load_time.as_secs_f32()
-        ));
+        let (file, secs) = (model.file_name(), seconds_text(model.load_time.as_secs_f32()));
+        self.status = Status::Loaded(
+            generated_language().text("{file} geladen in {secs} s", "Loaded {file} in {secs} s").replace("{file}", &file).replace("{secs}", &secs),
+        );
         self.document.recognise(&model);
         self.model = Some(model);
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]

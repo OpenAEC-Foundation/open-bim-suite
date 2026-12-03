@@ -8234,6 +8234,27 @@ pub mod options {
         app
     }
 
+    #[test]
+    fn the_housing_demo_names_its_levels_walls_and_options_in_the_language_of_the_window() {
+        let names = |language: openaec_ui::Language| {
+            crate::app::set_ui_language(language);
+            let mut app = App::default();
+            app.modeller.in_modeller = true;
+            app.add_housing_demo();
+            let mut names: Vec<String> = app.document.levels().iter().map(|l| l.name.clone()).collect();
+            names.extend(app.modeller.options.options.iter().map(|o| o.name.clone()));
+            names
+        };
+        let dutch = names(openaec_ui::Language::Dutch);
+        for expected in ["Begane grond", "Eerste verdieping", "Dakkapel", "Uitbouw 1,2 m", "Uitbouw 2,4 m", "Garage"] {
+            assert!(dutch.iter().any(|n| n == expected), "{expected} in {dutch:?}");
+        }
+        let english = names(openaec_ui::Language::English);
+        for expected in ["Ground floor", "First floor", "Dormer", "Extension 1.2 m", "Extension 2.4 m"] {
+            assert!(english.iter().any(|n| n == expected), "{expected} in {english:?}");
+        }
+    }
+
     fn same(a: Quantities, b: Quantities, what: &str) {
         assert_eq!(a.elements, b.elements, "{what}: elements");
         assert!((a.walls - b.walls).abs() < 1e-6, "{what}: walls {} m3, not {}", a.walls, b.walls);

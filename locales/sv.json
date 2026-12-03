@@ -2316,6 +2316,18 @@
     "Save as federated project": "Spara som federerat projekt",
     "Save as federated project…": "Spara som federerat projekt…",
     "Writes all models as one model; the source models stay known only by the SourceModel property of each element": "Skriver alla modeller som en modell; källmodellerna känns bara igen på egenskapen SourceModel hos varje element",
-    "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing": "Håller varje källmodell för sig: projektfilen namnger filerna och sparar läge, synlighet, disciplin, regler och kort, utan att kopiera något"
+    "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing": "Håller varje källmodell för sig: projektfilen namnger filerna och sparar läge, synlighet, disciplin, regler och kort, utan att kopiera något",
+    "Dormer": "Takkupa",
+    "Extension 1.2 m": "Tillbyggnad 1,2 m",
+    "Extension 2.4 m": "Tillbyggnad 2,4 m",
+    "First floor": "Övervåning",
+    "Ground floor": "Bottenvåning",
+    "Garage": "Garage",
+    "extension": "tillbyggnad",
+    "Rule kind": "Typ av regel",
+    "Loaded {file} in {secs} s": "{file} laddad på {secs} s",
+    "Saved {file} in {secs} s": "{file} sparad på {secs} s",
+    "Exported {file} in {secs} s": "{file} exporterad på {secs} s",
+    "Exported {count} sheets to {folder} in {secs} s": "{count} blad exporterade till {folder} på {secs} s"
   }
 }

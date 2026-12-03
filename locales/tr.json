@@ -2316,6 +2316,18 @@
     "Save as federated project": "Birleşik proje olarak kaydet",
     "Save as federated project…": "Birleşik proje olarak kaydet…",
     "Writes all models as one model; the source models stay known only by the SourceModel property of each element": "Tüm modelleri tek model olarak yazar; kaynak modeller yalnızca her öğenin SourceModel özelliğiyle tanınır",
-    "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing": "Her kaynak modeli ayrı tutar: proje dosyası dosyaları adlandırır ve konum, görünürlük, disiplin, kuralları ve kartları saklar, hiçbir şey kopyalamaz"
+    "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing": "Her kaynak modeli ayrı tutar: proje dosyası dosyaları adlandırır ve konum, görünürlük, disiplin, kuralları ve kartları saklar, hiçbir şey kopyalamaz",
+    "Dormer": "Çatı penceresi",
+    "Extension 1.2 m": "Ek bina 1,2 m",
+    "Extension 2.4 m": "Ek bina 2,4 m",
+    "First floor": "Birinci kat",
+    "Ground floor": "Zemin kat",
+    "Garage": "Garaj",
+    "extension": "ek bina",
+    "Rule kind": "Kural türü",
+    "Loaded {file} in {secs} s": "{file} {secs} sn'de yüklendi",
+    "Saved {file} in {secs} s": "{file} {secs} sn'de kaydedildi",
+    "Exported {file} in {secs} s": "{file} {secs} sn'de dışa aktarıldı",
+    "Exported {count} sheets to {folder} in {secs} s": "{count} sayfa {folder} klasörüne {secs} sn'de aktarıldı"
   }
 }

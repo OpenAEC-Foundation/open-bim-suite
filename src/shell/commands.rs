@@ -359,7 +359,7 @@ impl Studio {
                 .enabled(sheets),
         );
         list.push(
-            Command::new("sheets.export", l.text("Sheets exporteren…", "Export sheets…"), Msg::Dialog(Some(Dialog::SheetsExport)))
+            Command::new("sheets.export", l.text("Bladen exporteren…", "Export sheets…"), Msg::Dialog(Some(Dialog::SheetsExport)))
                 .icon(small("file.save-as"), large("file.save-as"))
                 .detail(l.text("Meerdere sheets tegelijk: als één PDF om te printen, of een PDF, DWG, DXF of SVG per sheet.", "Several sheets at once: as one PDF to print, or a PDF, DWG, DXF or SVG per sheet."))
                 .dialog()

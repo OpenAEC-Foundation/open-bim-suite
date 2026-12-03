@@ -351,7 +351,7 @@ pub impl App {
                 self.status = match result {
                     Ok((path, secs)) => {
                         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        Status::Loaded(format!("Saved {file} in {secs:.2} s"))
+                        Status::Loaded(crate::app::generated_language().text("{file} opgeslagen in {secs} s", "Saved {file} in {secs} s").replace("{file}", &file).replace("{secs}", &crate::app::seconds_text(secs)))
                     }
                     Err(e) => Status::Error(e),
                 };
@@ -714,7 +714,7 @@ pub impl App {
             Message::SheetsExported(None) => {}
             Message::SheetsExported(Some(result)) => {
                 self.status = match result {
-                    Ok((folder, count, secs)) => Status::Loaded(format!("Exported {count} sheets to {} in {secs:.2} s", folder.display())),
+                    Ok((folder, count, secs)) => Status::Loaded(crate::app::generated_language().text("{count} bladen geëxporteerd naar {folder} in {secs} s", "Exported {count} sheets to {folder} in {secs} s").replace("{count}", &count.to_string()).replace("{folder}", &folder.display().to_string()).replace("{secs}", &crate::app::seconds_text(secs))),
                     Err(e) => Status::Error(e),
                 };
             }
@@ -907,7 +907,7 @@ pub impl App {
                 self.status = match result {
                     Ok((path, secs)) => {
                         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        Status::Loaded(format!("Exported {file} in {secs:.2} s"))
+                        Status::Loaded(crate::app::generated_language().text("{file} geëxporteerd in {secs} s", "Exported {file} in {secs} s").replace("{file}", &file).replace("{secs}", &crate::app::seconds_text(secs)))
                     }
                     Err(e) => Status::Error(e),
                 };

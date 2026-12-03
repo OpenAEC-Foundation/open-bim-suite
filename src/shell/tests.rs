@@ -1362,3 +1362,22 @@ fn a_long_status_message_is_one_line_with_the_whole_text_in_a_tooltip() {
     studio.app.status = Status::Ready;
     assert_eq!(studio.status_line(), ("Gereed".to_string(), None));
 }
+
+#[test]
+fn what_the_app_says_about_a_file_and_its_tab_is_in_the_language_of_the_window() {
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::Dutch;
+    // the shell tells the app the language, as every update and view does
+    crate::app::set_ui_language(studio.prefs.language);
+    studio.app.set_scene(std::sync::Arc::new(crate::model::Model::new(PathBuf::from("box.obj"), "OBJ", Vec::new())));
+    let said = studio.status_text();
+    assert!(said.starts_with("box.obj geladen in "), "{said}");
+    assert!(said.ends_with(" s") && said.contains(','), "a decimal comma: {said}");
+    assert_eq!(Studio::shown_model_name("3 models", Language::Dutch), "3 modellen");
+    assert_eq!(Studio::shown_model_name("3 models", Language::English), "3 models");
+    assert_eq!(Studio::shown_model_name("huis.ifc", Language::Dutch), "huis.ifc");
+    studio.prefs.language = Language::English;
+    crate::app::set_ui_language(Language::English);
+    studio.app.set_scene(std::sync::Arc::new(crate::model::Model::new(PathBuf::from("box.obj"), "OBJ", Vec::new())));
+    assert!(studio.status_text().starts_with("Loaded box.obj in "));
+}

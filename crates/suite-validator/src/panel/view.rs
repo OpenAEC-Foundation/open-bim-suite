@@ -575,9 +575,10 @@ pub impl App {
                 }
                 any = true;
                 let open = state.open_spec == Some((c, s));
+                let name = spec_name(spec.identifier.as_deref(), &spec.name, l);
                 let title = match &spec.identifier {
-                    Some(code) if !code.is_empty() && !spec.name.starts_with(code.as_str()) => format!("{code} · {}", spec.name),
-                    _ => spec.name.clone(),
+                    Some(code) if !code.is_empty() && !spec.name.starts_with(code.as_str()) => format!("{code} · {name}"),
+                    _ => name.to_string(),
                 };
                 // the name over its count and how it came out: a panel is narrow
                 let line = column![
@@ -628,7 +629,7 @@ pub impl App {
         if let Some(rules) = state.rules().filter(|_| open) {
             for (k, rule) in rules.clashes.iter().enumerate() {
                 let amount = state.amounts.get(k).map(String::as_str).unwrap_or("");
-                let kind_choices: &'static [KindChoice] = if l.text("nl", "en") == "nl" { &KIND_CHOICES_NL } else { &KIND_CHOICES_EN };
+                let kind_choices: &'static [KindChoice] = if l == Language::Dutch { &KIND_CHOICES_NL } else { &KIND_CHOICES_EN };
                 list = list.push(
                     column![
                         row![
@@ -1237,3 +1238,55 @@ const KIND_CHOICES_EN: [KindChoice; 7] = [
     KindChoice { kind: ClashKind::Measure, label: "Measure" },
     KindChoice { kind: ClashKind::Must, label: "Must" },
 ];
+
+/// The name of a built-in rule in the language of the window: Dutch by the rule's code, the name
+/// as the rule gives it (English) otherwise and for rules of a file the user brought.
+fn spec_name<'a>(code: Option<&str>, name: &'a str, l: Language) -> std::borrow::Cow<'a, str> {
+    let dutch = match code.unwrap_or("") {
+        "PJS101" => "Project aanwezig",
+        "SPS001" => "Basis van de ruimtelijke structuur voor gebouwen",
+        "SPS002" => "Juiste ruimtelijke indeling",
+        "SPS007" => "Ruimtelijke insluiting",
+        "OBV-UNIT01" => "Lengte-eenheid van het project",
+        "OBV-UNIT02" => "Eenheden van oppervlakte, volume en hoek van het project",
+        "OBV-MATERIAL" => "Elementen met materiaal",
+        "OBV-TYPE" => "Elementen met type",
+        "OBV-PROXY" => "Proxy-elementen",
+        "OJT001" => "Voorgedefinieerd type van het object",
+        "IfcRoot.UR1" => "Unieke GlobalId",
+        "GRP001" => "Groepen zonder kringverwijzing",
+        "GEO-LOOSE" => "Elementen die geen ander element raken",
+        "GEO-STRAY" => "Elementen ver van het model",
+        "ILS-FILE" => "Bestandsnaam",
+        "ILS-MATERIAL" => "Materiaal",
+        "ILS-NLSFB" => "NL-SfB-classificatie",
+        "RMT-COMPARTMENT" => "Verdieping van een brandcompartiment",
+        "RMT-DOOR" => "Breedte en hoogte van deuren",
+        "RMT-DOORSPACE" => "Vrije ruimte bij deuren",
+        "RMT-ESCAPE" => "Loopafstand naar een uitgang",
+        "RMT-FIREDOOR" => "Deuren in brandwerende wanden",
+        "RMT-FIREOPENING" => "Openingen in brandwerende wanden en vloeren",
+        "RMT-HEIGHT" => "Hoogte van ruimten",
+        "RMT-NUMBER" => "Nummers van ruimten",
+        "RMT-RAMP" => "Helling van hellingbanen",
+        "RMT-ROOMS" => "Ruimten op elke verdieping",
+        "RMT-THRESHOLD" => "Drempels van deuren",
+        "RMT-TURN" => "Draaicirkel in ruimten",
+        _ => return std::borrow::Cow::Borrowed(name),
+    };
+    std::borrow::Cow::Borrowed(if l == Language::Dutch { dutch } else { name })
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn a_built_in_rule_has_a_dutch_name_by_its_code_and_a_rule_of_a_file_keeps_its_own() {
+        let name = spec_name(Some("OBV-MATERIAL"), "Elements with material", Language::Dutch);
+        assert_eq!(name, "Elementen met materiaal");
+        assert_eq!(spec_name(Some("OBV-MATERIAL"), "Elements with material", Language::English), "Elements with material");
+        assert_eq!(spec_name(Some("MIJN-1"), "Mijn eigen regel", Language::Dutch), "Mijn eigen regel");
+        assert_eq!(spec_name(None, "Walls have a fire rating", Language::Dutch), "Walls have a fire rating");
+    }
+}

@@ -322,9 +322,9 @@ pub impl App {
                         "name" => l.text("Projectnaam", "Project name"),
                         "client" => l.text("Opdrachtgever", "Client"),
                         "status" => l.text("Status", "Status"),
-                        other => other,
+                        other => info_label(other, l),
                     };
-                    content = content.push(prop(label, v.clone()));
+                    content = content.push(prop(label, info_value(v, l)));
                 }
                 content = content.push(rule::horizontal(1));
             }
@@ -686,3 +686,40 @@ const PROP_ORDER: [(&str, &str, &str); 7] = [
     ("id", "Element-id", "Element id"),
     ("class", "Klasse", "Class"),
 ];
+
+/// The name of a line of a model's information as the loader gives it (English), in Dutch where
+/// the window is Dutch.
+pub(crate) fn info_label(key: &str, l: Language) -> &str {
+    if l != Language::Dutch {
+        return key;
+    }
+    match key {
+        "IFC schema" => "IFC-schema",
+        "IFC world origin (metres)" => "IFC-wereldnulpunt (meter)",
+        "IFC space/zone elements" => "IFC-ruimten en zones",
+        "IFC hidden space/zone elements" => "IFC-ruimten en zones, verborgen",
+        "IFC space visibility" => "Zichtbaarheid van ruimten",
+        "IFC opening/virtual elements" => "IFC-openingen en virtuele elementen",
+        "IFC hidden opening/virtual elements" => "IFC-openingen en virtuele elementen, verborgen",
+        "IFC site placement (metres)" => "Plaatsing van het terrein (meter)",
+        "IFC true north (degrees)" => "Ware noorden (graden)",
+        "Georeference coordinate system" => "Georeferentie: coördinatenstelsel",
+        "Georeference eastings, northings (m)" => "Georeferentie: oost, noord (m)",
+        "Georeference height (m)" => "Georeferentie: hoogte (m)",
+        "Georeference rotation (degrees)" => "Georeferentie: rotatie (graden)",
+        "Georeference latitude, longitude" => "Georeferentie: breedte, lengte",
+        other => other,
+    }
+}
+
+/// The value of such a line: the sentences the loader writes, in Dutch where the window is Dutch.
+pub(crate) fn info_value(value: &str, l: Language) -> String {
+    if l == Language::Dutch {
+        match value {
+            "Spaces and spatial zones start hidden; enable their layers to inspect them." => return "Ruimten en zones staan standaard verborgen; zet hun lagen aan om ze te bekijken.".into(),
+            "Only spatial volumes found; their layers start visible." => return "Alleen ruimtevolumes gevonden; hun lagen staan zichtbaar.".into(),
+            _ => {}
+        }
+    }
+    value.to_string()
+}

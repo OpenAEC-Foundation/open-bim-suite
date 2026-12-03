@@ -832,23 +832,28 @@ pub impl App {
     /// floor away) and a garage; the variants Basis, Comfort (dormer and the extension of 1.2 m)
     /// and Maximaal (dormer, the extension of 2.4 m and the garage). Basis is shown.
     fn add_housing_demo(&mut self) {
-        self.new_model("Ground floor");
-        if let Ok(index) = self.document.add_level("First floor", 3.0) {
+        // what the demo names follows the language of the window, as it is when it is made
+        let l = crate::app::generated_language();
+        let (ground_name, first_name) = (l.text("Begane grond", "Ground floor"), l.text("Eerste verdieping", "First floor"));
+        let (wall_name, slab_name) = (l.text("Wand", "Wall"), l.text("Vloer", "Slab"));
+        let group = l.text("uitbouw", "extension");
+        self.new_model(ground_name);
+        if let Ok(index) = self.document.add_level(first_name, 3.0) {
             if let Some(path) = self.document.levels().get(index).map(|l| l.path.clone()) {
                 self.level_added(&path);
             }
         }
         let level = |app: &App, name: &str| app.document.levels().iter().find(|l| l.name == name).map(|l| l.path.clone());
-        let (ground, first) = (level(self, "Ground floor"), level(self, "First floor"));
+        let (ground, first) = (level(self, ground_name), level(self, first_name));
         let p = DVec2::new;
-        let wall = |app: &mut App, on: &Option<String>, a: DVec2, b: DVec2, base: f64, height: f64| {
+        let wall = move |app: &mut App, on: &Option<String>, a: DVec2, b: DVec2, base: f64, height: f64| {
             let shape = Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: a, end: b, base, height }, thickness: crate::WALL_THICKNESS, openings: Vec::new(), build_up: None });
-            app.add_element("Wall", on.clone(), shape).expect("the demo evaluates")
+            app.add_element(wall_name, on.clone(), shape).expect("the demo evaluates")
         };
-        let slab = |app: &mut App, on: &Option<String>, lo: DVec2, hi: DVec2, top: f64| {
+        let slab = move |app: &mut App, on: &Option<String>, lo: DVec2, hi: DVec2, top: f64| {
             let outline = vec![lo, p(hi.x, lo.y), hi, p(lo.x, hi.y)];
             let form = PlanarForm::Slab { outline, holes: Vec::new(), top, bulges: Vec::new(), role: Default::default(), slope: None };
-            app.add_element("Slab", on.clone(), Shape::Planar(PlanarDef { form, thickness: crate::SLAB_THICKNESS, openings: Vec::new(), build_up: None })).expect("the demo evaluates")
+            app.add_element(slab_name, on.clone(), Shape::Planar(PlanarDef { form, thickness: crate::SLAB_THICKNESS, openings: Vec::new(), build_up: None })).expect("the demo evaluates")
         };
         let ring = |app: &mut App, on: &Option<String>, corners: &[DVec2], base: f64, height: f64| {
             for (k, a) in corners.iter().enumerate() {
@@ -872,12 +877,12 @@ pub impl App {
             id
         };
         // a dormer on the roof
-        let dormer = option(self, "Dormer", None);
+        let dormer = option(self, l.text("Dakkapel", "Dormer"), None);
         ring(self, &first, &[p(1.2, 3.0), p(4.2, 3.0), p(4.2, 5.0), p(1.2, 5.0)], 6.25, 2.5);
         slab(self, &first, p(1.1, 2.9), p(4.3, 5.1), 9.0);
         // the extensions at the rear, one or the other, each in the place of the rear wall
         let extension = |app: &mut App, name: &str, depth: f64| -> String {
-            let id = option(app, name, Some("extension"));
+            let id = option(app, name, Some(group));
             let back = d + depth;
             wall(app, &ground, p(w, d), p(w, back), 0.0, 3.0);
             wall(app, &ground, p(w, back), p(0.0, back), 0.0, 3.0);
@@ -887,10 +892,10 @@ pub impl App {
             let _ = app.modeller.options.set_removed(&id, &[rear], true);
             id
         };
-        let short = extension(self, "Extension 1.2 m", 1.2);
-        let long = extension(self, "Extension 2.4 m", 2.4);
+        let short = extension(self, l.text("Uitbouw 1,2 m", "Extension 1.2 m"), 1.2);
+        let long = extension(self, l.text("Uitbouw 2,4 m", "Extension 2.4 m"), 2.4);
         // a garage apart, behind the garden
-        let garage = option(self, "Garage", None);
+        let garage = option(self, l.text("Garage", "Garage"), None);
         ring(self, &ground, &[p(0.0, 14.0), p(3.0, 14.0), p(3.0, 20.0), p(0.0, 20.0)], 0.0, 2.7);
         slab(self, &ground, p(-0.1, 13.9), p(3.1, 20.1), 0.0);
         slab(self, &ground, p(-0.1, 13.9), p(3.1, 20.1), 2.95);

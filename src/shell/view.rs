@@ -10,6 +10,7 @@ impl Studio {
     fn view_now(&self) -> Element<'_, Msg> {
         // what the commands were for the view before says nothing of this one
         *self.commands_kept.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        crate::app::set_ui_language(self.l());
         let look = self.look();
         let l = self.l();
         let c = look.color;
@@ -309,7 +310,7 @@ impl Studio {
                 }
                 // a model with sheets (a Revit model's): the series exported or printed at once
                 if !self.app.exportable_sheets().is_empty() {
-                    groups.push((l.text("Sheets", "Sheets"), vec![large("sheets.export")]));
+                    groups.push((l.text("Bladen", "Sheets"), vec![large("sheets.export")]));
                 }
                 groups.extend(view_groups());
                 groups.push((l.text("Visualisatie", "Visualisation"), vec![smalls(&["file.render", "file.build-film"])]));
@@ -680,7 +681,7 @@ impl Studio {
         };
         // document tabs once a view, schedule or sheet is open: the model (the 3D view, pinned),
         // the floor plans, the schedules and the sheets
-        let model_name = app.model.as_ref().and_then(|m| m.path.file_name()).and_then(|n| n.to_str()).unwrap_or("3D");
+        let model_name = Self::shown_model_name(app.model.as_ref().and_then(|m| m.path.file_name()).and_then(|n| n.to_str()).unwrap_or("3D"), l);
         let mut middle = column![].width(Length::Fill);
         // the open projects, as soon as one holds a model: its tab says which file this is
         if self.shows_project_tabs() {
@@ -983,7 +984,7 @@ impl Studio {
                 let can = !self.app.picked_sheets().is_empty() && !self.app.sheets_not_ready();
                 w::dialog(
                     look,
-                    l.text("Sheets exporteren", "Export sheets"),
+                    l.text("Bladen exporteren", "Export sheets"),
                     close_icon,
                     Some(Msg::Dialog(None)),
                     self.app.sheet_export_card(look, l).map(Msg::App),

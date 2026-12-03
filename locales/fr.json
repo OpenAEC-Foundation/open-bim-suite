@@ -2316,6 +2316,18 @@
     "Save as federated project": "Enregistrer comme projet fédéré",
     "Save as federated project…": "Enregistrer comme projet fédéré…",
     "Writes all models as one model; the source models stay known only by the SourceModel property of each element": "Écrit tous les modèles en un seul modèle ; les modèles sources ne restent reconnaissables que par la propriété SourceModel de chaque élément",
-    "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing": "Garde chaque modèle source à part : le fichier de projet nomme les fichiers et conserve leur position, visibilité, discipline, règles et cartes, sans rien copier"
+    "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing": "Garde chaque modèle source à part : le fichier de projet nomme les fichiers et conserve leur position, visibilité, discipline, règles et cartes, sans rien copier",
+    "Dormer": "Lucarne",
+    "Extension 1.2 m": "Extension 1,2 m",
+    "Extension 2.4 m": "Extension 2,4 m",
+    "First floor": "Premier étage",
+    "Ground floor": "Rez-de-chaussée",
+    "Garage": "Garage",
+    "extension": "extension",
+    "Rule kind": "Type de règle",
+    "Loaded {file} in {secs} s": "{file} chargé en {secs} s",
+    "Saved {file} in {secs} s": "{file} enregistré en {secs} s",
+    "Exported {file} in {secs} s": "{file} exporté en {secs} s",
+    "Exported {count} sheets to {folder} in {secs} s": "{count} feuilles exportées vers {folder} en {secs} s"
   }
 }
