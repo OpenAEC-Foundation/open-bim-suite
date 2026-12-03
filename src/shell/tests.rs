@@ -1449,3 +1449,55 @@ fn piles_and_one_zone_selected_are_assigned_to_the_zone_from_the_foundation_grou
     let _ = studio.update(Msg::App(Message::Undo));
     assert!(studio.app.modeller.model.piles_of_zone(zone).is_empty());
 }
+
+/// The wall tool with its first point set: digits typed on the keyboard make the preview that long
+/// at once, Enter places exactly that wall, and one undo takes it away.
+#[test]
+fn a_length_typed_with_the_wall_tool_shows_in_the_preview_and_enter_places_it_in_one_step() {
+    use crate::app::modeller::ModelTool;
+    use iced::keyboard::{Key, Modifiers};
+    let key = |k: Key| Msg::Key(KeyPress { key: k, modifiers: Modifiers::empty() });
+    let mut app = App::default();
+    app.new_model("Level 0");
+    app.viewport_size = (1000.0, 800.0);
+    app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+    app.camera.ortho = true;
+    app.camera.target = glam::Vec3::ZERO;
+    app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
+    app.modeller.in_modeller = true;
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    studio.app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    let (sx, sy) = studio.app.on_screen(glam::DVec3::new(1.0, 1.0, 0.0), 1000.0, 800.0).unwrap();
+    let _ = studio.update(Msg::App(Message::Navigate(crate::viewport::Navigate::Pick { x: sx, y: sy, width: 1000.0, height: 800.0, add: false })));
+    // the cursor lies in +x, a metre from the first point
+    studio.app.modeller.cursor = Some(glam::DVec3::new(2.0, 1.0, 0.0));
+    let width = |app: &App| {
+        let o = app.placing_overlay(iced::Color::BLACK).unwrap();
+        let all: Vec<glam::Vec3> = o.faces.iter().flatten().flatten().copied().collect();
+        all.iter().map(|p| p.x).fold(f32::MIN, f32::max) - all.iter().map(|p| p.x).fold(f32::MAX, f32::min)
+    };
+    assert!((width(&studio.app) - 1.0).abs() < 1e-4);
+    for c in "3500".chars() {
+        let _ = studio.update(key(Key::Character(c.to_string().into())));
+    }
+    assert!((width(&studio.app) - 3.5).abs() < 1e-4, "the preview is as long as what was typed: {}", width(&studio.app));
+    // a digit taken back with Backspace
+    let _ = studio.update(Msg::App(Message::DeletePicked));
+    assert!((width(&studio.app) - 0.35).abs() < 1e-4, "{}", width(&studio.app));
+    let _ = studio.update(key(Key::Character("0".into())));
+    let before = studio.app.modeller.model.iter().count();
+    let _ = studio.update(Msg::App(Message::MeasureFinish));
+    assert_eq!(studio.app.modeller.model.iter().count(), before + 1);
+    let wall = studio.app.modeller.model.iter().last().unwrap().shape_in_project(&studio.app.modeller.model.grid);
+    match wall {
+        bim_core::Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { start, end, .. }, .. }) => {
+            assert!(((end - start).length() - 3.5).abs() < 1e-9 && (end - start).y.abs() < 1e-9, "{start} {end}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // the chain goes on clean, and one undo takes the wall away
+    assert!(studio.app.modeller.length_typed.is_empty());
+    let _ = studio.update(Msg::App(Message::Undo));
+    assert_eq!(studio.app.modeller.model.iter().count(), before);
+}
