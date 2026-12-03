@@ -123,8 +123,12 @@ impl Document {
             if let Some(presentation) = &s.presentation { sheet["presentation"] = presentation.as_ref().clone(); }
             nodes.push(json!({"path": s.path, "attributes": {"o3v::sheet": sheet}}));
         }
-        if !nodes.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() {
-            nodes.push(json!({"path": uuid("o3v/drawings"), "children": children, "attributes": {"o3v::drawings": {"version": 1, "pile_high_water": self.pile_high_water, "project_fields": self.project_fields, "project_address": self.project_address, "dimension_styles": self.dimension_styles.0.iter().map(DimensionStyle::to_ifcx).collect::<Vec<_>>()}}}));
+        if !nodes.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || self.level_basis != bim_core::LevelBasis::Peil {
+            let mut root = json!({"version": 1, "pile_high_water": self.pile_high_water, "project_fields": self.project_fields, "project_address": self.project_address, "dimension_styles": self.dimension_styles.0.iter().map(DimensionStyle::to_ifcx).collect::<Vec<_>>()});
+            if self.level_basis != bim_core::LevelBasis::Peil {
+                root["level_basis"] = self.level_basis.key().into();
+            }
+            nodes.push(json!({"path": uuid("o3v/drawings"), "children": children, "attributes": {"o3v::drawings": root}}));
         }
         nodes
     }
@@ -141,6 +145,9 @@ impl Document {
         let hidden = |v: &Value| Arc::new(hidden(v));
         for high in nodes.iter().filter_map(|(_, a)| a.get("o3v::drawings")?.get("pile_high_water")?.as_u64()) {
             self.pile_high_water = self.pile_high_water.max(high);
+        }
+        if let Some(basis) = nodes.iter().find_map(|(_, a)| bim_core::LevelBasis::from_key(a.get("o3v::drawings")?.get("level_basis")?.as_str()?)) {
+            self.level_basis = basis;
         }
         if self.project_address.is_empty() {
             if let Some(address) = nodes.iter().find_map(|(_, a)| a.get("o3v::drawings")?.get("project_address")?.as_str()) {

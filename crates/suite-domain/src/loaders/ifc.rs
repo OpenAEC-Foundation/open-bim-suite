@@ -298,7 +298,7 @@ fn georeference(content: &[u8], scale: f64) -> Vec<(String, String)> {
     let mut scanner = EntityScanner::new(content);
     let mut decoder = EntityDecoder::new(content);
     let mut out = Vec::new();
-    let (mut conversion, mut site) = (false, false);
+    let (mut conversion, mut site, mut reference) = (false, false, false);
     while let Some((_, keyword, start, end)) = scanner.next_entity() {
         if keyword.eq_ignore_ascii_case("IFCMAPCONVERSION") && !conversion {
             let Ok(map) = decoder.decode_at(start, end) else { continue };
@@ -327,6 +327,11 @@ fn georeference(content: &[u8], scale: f64) -> Vec<(String, String)> {
                 let parts: Vec<f64> = entity.get_list(i)?.iter().filter_map(|v| v.as_float().or_else(|| v.as_int().map(|n| n as f64))).collect();
                 (parts.len() >= 3).then(|| parts[0] + parts[1] / 60.0 + parts[2] / 3600.0 + parts.get(3).copied().unwrap_or(0.0) / 3.6e9)
             };
+            // where the zero lies against NAP: the site's reference height, in the file's unit
+            if let Some(height) = entity.get_float(11).filter(|h| h.is_finite() && !reference) {
+                reference = true;
+                out.push((crate::document::SITE_REFERENCE_KEY.into(), format!("{:.3}", height * scale)));
+            }
             let (Some(lat), Some(lon)) = (angle(9), angle(10)) else { continue };
             // a site left at zero, zero is not placed
             if lat == 0.0 && lon == 0.0 {

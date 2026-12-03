@@ -56,6 +56,11 @@ pub struct Document {
     dimension_styles: DimensionStyles,
     /// Levels and views made so far, for the paths of new ones.
     added: u64,
+    /// Where the project's zero level (peil) lies above NAP, in metres; `None` while the project
+    /// does not say.
+    reference_height: Option<f64>,
+    /// How a level and a level mark show their height.
+    level_basis: bim_core::LevelBasis,
 }
 
 impl Document {
@@ -96,7 +101,13 @@ impl Document {
         self.levels = levels;
         self.sort();
         self.drop_orphan_plans();
+        // where the zero lies against NAP, as the file's site says
+        let site = model.project.info.iter().find(|(key, _)| key == SITE_REFERENCE_KEY).and_then(|(_, v)| v.trim().parse::<f64>().ok());
+        if let Some(height) = site.filter(|h| h.is_finite()) {
+            self.reference_height = Some(micrometres(height));
+        }
         self.adopt_ifcx_with(&model.project.drawings, &|view| crate::export::ifcx::hidden_in(model, view));
+        self.retext_level_marks();
     }
 
     fn sort(&mut self) {

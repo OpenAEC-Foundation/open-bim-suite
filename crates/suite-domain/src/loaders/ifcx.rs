@@ -423,6 +423,8 @@ struct Scene {
     level_paths: Vec<(String, String)>,
     /// The definitions of elements this viewer modelled (`openaec::element`).
     definitions: Vec<Value>,
+    /// The reference height of the site (`IfcSite`): where the project's zero lies above NAP.
+    site_elevation: Option<f64>,
 }
 
 impl Scene {
@@ -460,6 +462,10 @@ impl Scene {
                         self.level_paths.push((level.0.clone(), path.clone()));
                     }
                     self.levels.push(level);
+                }
+                if class.eq_ignore_ascii_case("IfcSite") && self.site_elevation.is_none() {
+                    let height = node.attribute(crate::export::ifcx::SITE_ELEVATION).and_then(|v| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()));
+                    self.site_elevation = height.filter(|h| h.is_finite());
                 }
                 self.next_id += 1;
                 self.elements += 1;
@@ -623,7 +629,7 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
         return Err("IFCX: every node is held by another (a cycle); nothing to draw".into());
     }
     let mut composer = Composer { flat: &flat, deep, memo: HashMap::new(), busy: HashSet::new() };
-    let mut scene = Scene { layers: BTreeMap::new(), clouds: BTreeMap::new(), written: HashSet::new(), next_id: 0, elements: 0, levels: Vec::new(), level_paths: Vec::new(), definitions: Vec::new() };
+    let mut scene = Scene { layers: BTreeMap::new(), clouds: BTreeMap::new(), written: HashSet::new(), next_id: 0, elements: 0, levels: Vec::new(), level_paths: Vec::new(), definitions: Vec::new(), site_elevation: None };
     for root in roots {
         let node = composer.compose(root);
         scene.walk(&node, root, root, DMat4::IDENTITY, None, None, 0);
@@ -658,6 +664,9 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
     let remote: usize = files.iter().flat_map(|r| &r.file.imports).filter(|i| i.uri.contains("://")).count();
     if remote > 0 {
         info.push(("IFCX imports not read (web)".into(), remote.to_string()));
+    }
+    if let Some(height) = scene.site_elevation {
+        info.push((crate::document::SITE_REFERENCE_KEY.into(), format!("{height:.3}")));
     }
     if layers.is_empty() && definitions.is_empty() {
         return Err("IFCX: no meshes found".into());

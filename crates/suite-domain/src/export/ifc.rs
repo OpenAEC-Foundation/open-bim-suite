@@ -657,7 +657,9 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     property_set(&mut f, &ids, "project", "Project information", &project_props, project)?;
 
     let site_placement = f.add(format!("IFCLOCALPLACEMENT($,#{world})"))?;
-    let site = f.add(format!("IFCSITE({},$,'Site',$,$,#{site_placement},$,$,.ELEMENT.,$,$,$,$,$)", text(&ids.get("site"))))?;
+    // the site's reference height: where the project's zero lies above NAP
+    let site_elevation = document.reference_height().map_or_else(|| "$".to_string(), |h| fixed(units.quantise(h), units.decimals));
+    let site = f.add(format!("IFCSITE({},$,'Site',$,$,#{site_placement},$,$,.ELEMENT.,$,$,{site_elevation},$,$)", text(&ids.get("site"))))?;
     let building_placement = f.add(format!("IFCLOCALPLACEMENT(#{site_placement},#{world})"))?;
     let building = f.add(format!(
         "IFCBUILDING({},$,'Building',$,$,#{building_placement},$,$,.ELEMENT.,$,$,$)",
@@ -1580,6 +1582,29 @@ mod tests {
             let written = line.rsplit(".ELEMENT.,").next().and_then(|v| v.strip_suffix(");")).and_then(|v| v.parse::<f64>().ok());
             assert!(line.contains(&format!(",'{name}',")) && written == Some(elevation), "{line}");
         }
+    }
+
+    #[test]
+    fn the_site_holds_the_reference_height_against_nap_and_it_is_read_back() {
+        let model = revit_model();
+        let mut document = Document::from_model(&model);
+        let site = |document: &Document| {
+            let mut out = Vec::new();
+            write(&model, document, "test.ifc", &mut out).unwrap();
+            let s = String::from_utf8(out).unwrap();
+            (s.lines().find(|l| l.contains("=IFCSITE(")).unwrap().to_string(), s)
+        };
+        assert!(site(&document).0.ends_with(".ELEMENT.,$,$,$,$,$);"), "no reference height: none written");
+        // peil 0 lies 1.25 m above NAP
+        document.set_reference_height(Some(1.25)).unwrap();
+        let (line, text) = site(&document);
+        assert!(line.ends_with(".ELEMENT.,$,$,1.25,$,$);"), "{line}");
+        let opened = crate::loaders::load_with(&crate::loaders::Source::Bytes { name: "test.ifc".into(), data: std::sync::Arc::new(text.into_bytes()) }, &crate::loaders::Progress::default()).expect("IFC");
+        assert_eq!(opened.project.info.iter().find(|(k, _)| k == crate::document::SITE_REFERENCE_KEY).map(|(_, v)| v.as_str()), Some("1.250"));
+        assert_eq!(Document::from_model(&opened).reference_height(), Some(1.25));
+        // below NAP
+        document.set_reference_height(Some(-0.4)).unwrap();
+        assert!(site(&document).0.ends_with(".ELEMENT.,$,$,-0.4,$,$);"), "{}", site(&document).0);
     }
 
     #[test]

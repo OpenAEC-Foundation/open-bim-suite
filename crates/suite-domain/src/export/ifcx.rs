@@ -61,6 +61,10 @@ pub const OPTION_LAYER: &str = "openaec::option";
 /// file, the variant's name and its options.
 pub const VARIANT: &str = "openaec::variant";
 
+/// The attribute of the site's node that holds its reference height: the height of the project's
+/// zero level above NAP, in metres.
+pub const SITE_ELEVATION: &str = "bsi::ifc::prop::RefElevation";
+
 /// The attribute of a grid line's node that holds its definition: its name and its ends in plan
 /// (`start`, `end`: x, y in metres). The reader gives it back among the project's definitions,
 /// under this key.
@@ -313,7 +317,18 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
     // the grid lines, under the project: each its name and its ends in plan (`openaec::grid`),
     // from which the reader gives them back to the modelled project
     let mut project_children = Map::new();
-    project_children.insert("Building".into(), building.clone().into());
+    // where the project's zero lies against NAP: the site's reference height, the site then
+    // holding the building
+    match document.reference_height() {
+        Some(height) => {
+            let site = uuid(&format!("{file_name}/site"));
+            data.push(json!({"path": site, "children": {"Building": building.clone()}, "attributes": {"bsi::ifc::class": {"code": "IfcSite"}, "bsi::ifc::prop::Name": "Site", SITE_ELEVATION: height}}));
+            project_children.insert("Site".into(), site.into());
+        }
+        None => {
+            project_children.insert("Building".into(), building.clone().into());
+        }
+    }
     for (i, grid) in model.project.grids.iter().enumerate() {
         let path = uuid(&format!("{file_name}/grid/{i}"));
         // to a tenth of a millimetre: the scene keeps them in single precision
@@ -651,6 +666,65 @@ mod tests {
         let paths = element_paths(&model);
         assert_eq!(paths[&(0, 10)], taken);
         assert_ne!(paths[&(0, 20)], taken);
+    }
+
+    #[test]
+    fn a_level_mark_says_its_height_against_peil_nap_or_both() {
+        use bim_core::LevelBasis;
+        let model = house();
+        let mut document = Document::from_model(&model);
+        let section = document.add_section("A", [-1.0, 2.5], [9.0, 2.5], 20.0).unwrap();
+        assert!(document.add_level_mark(&section, [1.0, 2.7]));
+        let says = |document: &Document| document.view_notes(&section).unwrap()[0].text.clone();
+        assert_eq!(says(&document), "+2.700", "no reference height: relative to the project zero");
+        // the zero lies 1.25 m above NAP: a mark at +2.700 stands at NAP +3.950
+        document.set_reference_height(Some(1.25)).unwrap();
+        assert_eq!((document.reference_height(), says(&document)), (Some(1.25), "+2.700".to_string()), "peil is the basis until another is chosen");
+        document.set_level_basis(LevelBasis::Both);
+        assert_eq!(says(&document), "+2.700 = NAP +3.950");
+        document.set_level_basis(LevelBasis::Nap);
+        assert_eq!(says(&document), "NAP +3.950");
+        // moved, it says the height it stands at now
+        assert!(document.move_note(&section, 0, [1.0, -0.0001]));
+        assert_eq!(says(&document), "NAP +1.250");
+        document.set_level_basis(LevelBasis::Both);
+        assert_eq!(says(&document), "+0.000 = NAP +1.250");
+        assert_eq!(document.level_label(-1.5), "-1.500 = NAP -0.250");
+        // a height that is no number is refused; none takes the NAP height away
+        assert!(document.set_reference_height(Some(f64::NAN)).is_err());
+        assert_eq!(document.reference_height(), Some(1.25));
+        document.set_reference_height(None).unwrap();
+        assert_eq!(says(&document), "+0.000");
+    }
+
+    #[test]
+    fn the_reference_height_and_the_basis_survive_a_save() {
+        use bim_core::LevelBasis;
+        let model = house();
+        let mut document = Document::from_model(&model);
+        let section = document.add_section("A", [-1.0, 2.5], [9.0, 2.5], 20.0).unwrap();
+        assert!(document.add_level_mark(&section, [1.0, 2.7]));
+        // without a reference height the file has no site
+        let plain: Value = serde_json::from_slice(&saved(&model, &document, "house.ifcx")).unwrap();
+        assert!(plain["data"].as_array().unwrap().iter().all(|n| n["attributes"]["bsi::ifc::class"]["code"] != "IfcSite"));
+
+        document.set_reference_height(Some(1.25)).unwrap();
+        document.set_level_basis(LevelBasis::Both);
+        let bytes = saved(&model, &document, "house.ifcx");
+        let file: Value = serde_json::from_slice(&bytes).unwrap();
+        let site = file["data"].as_array().unwrap().iter().find(|n| n["attributes"]["bsi::ifc::class"]["code"] == "IfcSite").expect("the site node");
+        assert_eq!(site["attributes"][SITE_ELEVATION], 1.25, "the site's reference height");
+        let project = file["data"].as_array().unwrap().iter().find(|n| n["attributes"]["bsi::ifc::class"]["code"] == "IfcProject").unwrap();
+        assert_eq!(project["children"]["Site"], site["path"], "the site under the project");
+
+        let back = reopen(bytes);
+        let again = Document::from_model(&back);
+        assert_eq!((again.reference_height(), again.level_basis()), (Some(1.25), LevelBasis::Both));
+        assert_eq!(again.view_notes(&section).unwrap()[0].text, "+2.700 = NAP +3.950");
+        assert_eq!(back.project.levels.iter().map(|(n, z)| (n.as_str(), *z)).collect::<Vec<_>>(), [("00", 0.0), ("01", 3.0)], "the storeys under the building under the site");
+        // and again, under another name
+        let third = Document::from_model(&reopen(saved(&back, &again, "elsewhere.ifcx")));
+        assert_eq!((third.reference_height(), third.level_basis()), (Some(1.25), LevelBasis::Both));
     }
 
     #[test]

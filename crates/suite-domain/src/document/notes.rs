@@ -30,8 +30,7 @@ impl Note {
 
 /// What a level mark says of height `z` (metres): "+2.700", and "+0.000" at zero.
 pub fn level_text(z: f64) -> String {
-    let z = if z.abs() < 0.0005 { 0.0 } else { z };
-    format!("{z:+.3}")
+    bim_core::nap::signed(z)
 }
 
 /// The height of the letters of a new text on paper (metres).
@@ -80,8 +79,9 @@ impl Document {
         if !at.iter().all(|v| v.is_finite()) {
             return false;
         }
+        let text = self.level_label(at[1]);
         let Some(section) = self.sections.iter_mut().find(|s| s.path == view) else { return false };
-        section.notes.push(Note { at, text: level_text(at[1]), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: true });
+        section.notes.push(Note { at, text, size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: true });
         true
     }
 
@@ -104,11 +104,12 @@ impl Document {
         if !at.iter().all(|v| v.is_finite()) {
             return false;
         }
+        let text = self.level_label(at[1]);
         let Some(note) = self.notes_mut(view).and_then(|n| n.get_mut(index)) else { return false };
         note.at = at;
         // a level mark says the height it stands at now
         if note.level {
-            note.text = level_text(at[1]);
+            note.text = text;
         }
         true
     }
