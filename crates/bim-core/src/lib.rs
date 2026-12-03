@@ -24,6 +24,7 @@ pub mod join;
 mod joins;
 pub mod mesh;
 pub mod model;
+pub mod nap;
 pub mod options;
 pub mod predicates;
 pub mod profile;
@@ -38,6 +39,7 @@ pub use element::{Connector, Fixity, BaseKind, BayPanel, LinearRole, OwnGrid, Po
 pub use joins::{WallFinish, WallJoint, WallJointAt};
 pub use mesh::Mesh;
 pub use model::{Model, Part};
+pub use nap::LevelBasis;
 pub use profile::{Profile, ProfileDef};
 pub use solid::{Axes, Plane, Solid};
 pub use system::SystemTypeDef;
