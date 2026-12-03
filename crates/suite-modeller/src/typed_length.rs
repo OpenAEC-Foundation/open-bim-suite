@@ -77,20 +77,8 @@ pub impl App {
         if self.grid_copying() {
             return self.copy_grids_typed();
         }
-        let (length, angle) = self.typed_parts();
         let first = *self.modeller.points.last().unwrap();
-        let toward = self.modeller.cursor.map(|c| (c - first).truncate());
-        // a typed angle gives the way, else the cursor does (along x when it is on the point)
-        let way = match angle {
-            Some(a) => {
-                let radians = self.modeller.angles.direction(a, self.modeller.last_heading).to_radians();
-                glam::DVec2::new(radians.cos(), radians.sin())
-            }
-            None => toward.filter(|d| d.length() > 1e-9).map_or(glam::DVec2::X, |d| d.normalize()),
-        };
-        // with only an angle typed the line is as long as the cursor is far
-        let Some(length) = length.or_else(|| toward.map(|d| d.length()).filter(|l| *l > 1e-9 && angle.is_some())) else { return true };
-        let end = first + (way * length).extend(0.0);
+        let Some(end) = self.typed_end() else { return true };
         self.modeller.length_typed.clear();
         if self.modeller.grid_tool {
             self.modeller.points.clear();
@@ -106,6 +94,29 @@ pub impl App {
             self.model_point(tool, name, level, end);
         }
         true
+    }
+
+    /// Where the end of what is drawn lies when a length or an angle is typed: that far from the
+    /// last point, the way the typed angle or else the cursor points (along x when the cursor is
+    /// on the point). `None` when nothing usable is typed. The preview and Enter both use it.
+    fn typed_end(&self) -> Option<DVec3> {
+        if self.modeller.length_typed.is_empty() || !self.tool_drawing() || self.grid_copying() {
+            return None;
+        }
+        let (length, angle) = self.typed_parts();
+        let first = *self.modeller.points.last()?;
+        let toward = self.modeller.cursor.map(|c| (c - first).truncate());
+        // a typed angle gives the way, else the cursor does
+        let way = match angle {
+            Some(a) => {
+                let radians = self.modeller.angles.direction(a, self.modeller.last_heading).to_radians();
+                glam::DVec2::new(radians.cos(), radians.sin())
+            }
+            None => toward.filter(|d| d.length() > 1e-9).map_or(glam::DVec2::X, |d| d.normalize()),
+        };
+        // with only an angle typed the line is as long as the cursor is far
+        let length = length.or_else(|| toward.map(|d| d.length()).filter(|l| *l > 1e-9 && angle.is_some()))?;
+        Some(first + (way * length).extend(0.0))
     }
 
     /// What shows beside the cursor while a tool draws: what is typed, else how long and at what

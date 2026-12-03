@@ -81,7 +81,8 @@ pub impl App {
             return None;
         }
         let first = self.modeller.points.first().copied().unwrap_or(cursor);
-        Some(self.shape_for(tool, first, cursor))
+        // a length typed gives the end, not the cursor
+        Some(self.shape_for(tool, first, self.typed_end().unwrap_or(cursor)))
     }
 
     /// The preview over the viewport: the faces of the element [`App::placing`] gives, the points

@@ -5841,6 +5841,46 @@ pub mod typed_length {
         let line = app.modeller.model.grids()[0].clone();
         assert!((line.end - DVec2::new(0.0, 7.0)).length() < 1e-9 && !app.modeller.grid_tool, "{line:?}");
     }
+
+    #[test]
+    fn the_preview_of_a_grid_line_and_a_wall_ends_at_the_length_typed() {
+        let mut app = modelling();
+        // a grid line from (0, -2): the cursor lies far north, 9000 typed, the preview ends there
+        app.toggle_grid_tool();
+        app.modeller.points.push(DVec3::new(0.0, -2.0, 0.0));
+        app.modeller.cursor = Some(DVec3::new(0.0, 5.0, 0.0));
+        let end = |app: &crate::app::App| app.placing_overlay(iced::Color::BLACK).unwrap().faces[0][0][1];
+        assert_eq!(end(&app).y, 5.0, "without a length the line goes to the cursor");
+        for c in "9000".chars() {
+            assert!(app.tool_digit(c));
+        }
+        assert!((end(&app) - glam::Vec3::new(0.0, 7.0, 0.0)).length() < 1e-5, "{}", end(&app));
+        // an angle typed turns it: 3000 at 90 degrees from the point
+        app.modeller.length_typed = "3000<0".into();
+        let turned = end(&app);
+        assert!((turned - glam::Vec3::new(3.0, -2.0, 0.0)).length() < 1e-4, "{turned}");
+        // what Enter places is what was shown
+        app.modeller.length_typed = "9000".into();
+        let shown = end(&app);
+        let _ = app.update(Message::MeasureFinish);
+        let line = app.modeller.model.grids()[0].clone();
+        assert!((line.end.as_vec2() - shown.truncate()).length() < 1e-5, "{line:?} {shown}");
+        // a wall's body follows the typed length too
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        click(&mut app, 1.0, 1.0);
+        app.modeller.cursor = Some(DVec3::new(2.0, 1.0, 0.0));
+        let width = |app: &crate::app::App| {
+            let o = app.placing_overlay(iced::Color::BLACK).unwrap();
+            let all: Vec<glam::Vec3> = o.faces.iter().flatten().flatten().copied().collect();
+            all.iter().map(|p| p.x).fold(f32::MIN, f32::max) - all.iter().map(|p| p.x).fold(f32::MAX, f32::min)
+        };
+        assert!((width(&app) - 1.0).abs() < 1e-4);
+        for c in "4000".chars() {
+            assert!(app.tool_digit(c));
+        }
+        assert!((width(&app) - 4.0).abs() < 1e-4, "{}", width(&app));
+    }
 }
 
 pub mod typed_move {
