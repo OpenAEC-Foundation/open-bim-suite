@@ -40,6 +40,7 @@ pub mod ils;
 pub mod inb;
 pub mod kind;
 pub mod library;
+pub mod link;
 pub mod lod;
 pub mod maker;
 pub mod meeting;

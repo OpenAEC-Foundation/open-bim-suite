@@ -365,6 +365,20 @@ pub impl App {
         self.follow_refused.clear();
     }
 
+    /// Notes that type `id` of the project's library was taken from the type `source_id` of a
+    /// shelf: it follows that library from now on (see `bim_library::link`). A type taken from
+    /// the project's own shelf has no link.
+    fn note_taken(&mut self, shelf: Shelf, source_id: &str, id: &str) {
+        let key = match shelf {
+            Shelf::General => bim_library::link::GENERAL,
+            Shelf::Netherlands => bim_library::link::NETHERLANDS,
+            Shelf::Project => return,
+        };
+        if let Some(from) = bim_library::link::source(key) {
+            self.library.link_taken(key, from, source_id, id);
+        }
+    }
+
     /// The library of a shelf.
     fn shelf(&self, shelf: Shelf) -> &Library {
         match shelf {

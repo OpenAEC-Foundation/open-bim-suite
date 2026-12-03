@@ -190,7 +190,9 @@ pub impl App {
             ServiceMessage::Take(shelf, id) => {
                 let from = self.shelf(shelf).clone();
                 match take(&mut self.library, &from, &id) {
-                    Ok(id) => {
+                    Ok(new) => {
+                        self.note_taken(shelf, &id, &new);
+                        let id = new;
                         let carrier = self.library.service_type(&id).map(|s| s.carrier);
                         self.service_view = ServiceView { picked: Some(id), ..ServiceView::default() };
                         if let Some(carrier) = carrier {
@@ -203,7 +205,9 @@ pub impl App {
             ServiceMessage::TakeCover(shelf, id) => {
                 let from = self.shelf(shelf).clone();
                 match take_cover(&mut self.library, &from, &id) {
-                    Ok(id) => {
+                    Ok(new) => {
+                        self.note_taken(shelf, &id, &new);
+                        let id = new;
                         self.service_view = ServiceView { cover: Some(id), ..ServiceView::default() };
                         self.show_in_project(Category::Covers);
                     }

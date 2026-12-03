@@ -252,7 +252,9 @@ pub impl App {
             ConnectionMessage::Take(shelf, id) => {
                 let from = self.shelf(shelf).clone();
                 match take(&mut self.library, &from, &id) {
-                    Ok(id) => {
+                    Ok(new) => {
+                        self.note_taken(shelf, &id, &new);
+                        let id = new;
                         let family = self.library.connection_type(&id).map(|c| c.family);
                         self.connection_view = ConnectionView { picked: Some(id), ..ConnectionView::default() };
                         if let Some(family) = family {

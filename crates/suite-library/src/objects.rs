@@ -194,7 +194,9 @@ pub impl App {
             ObjectMessage::Take(shelf, id) => {
                 let from = self.shelf(shelf).clone();
                 match take(&mut self.library, &from, &id) {
-                    Ok(id) => {
+                    Ok(new) => {
+                        self.note_taken(shelf, &id, &new);
+                        let id = new;
                         let group = self.library.object_type(&id).map(|o| o.group);
                         self.object_view = ObjectView { picked: Some(id), ..ObjectView::default() };
                         if let Some(group) = group {

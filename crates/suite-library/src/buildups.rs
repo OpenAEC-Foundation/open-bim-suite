@@ -181,7 +181,11 @@ pub impl App {
             BuildUpMessage::Follow => Some(Ok(())),
             BuildUpMessage::Copy(shelf, id) => {
                 let from = self.shelf(shelf).clone();
-                Some(copy(&mut self.library, &from, &id).map(|new| {
+                let copied = copy(&mut self.library, &from, &id);
+                if let Ok(new) = &copied {
+                    self.note_taken(shelf, &id, new);
+                }
+                Some(copied.map(|new| {
                     let role = self.library.buildup(&new).map(|b| b.role);
                     self.buildup_view = BuildUpView { role, picked: Some(new), ..BuildUpView::default() };
                     self.show_in_project(Category::Planar(self.buildup_view.shown()));
