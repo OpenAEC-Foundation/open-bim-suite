@@ -30,7 +30,10 @@
 //!
 //! The exposure classes of concrete are in [`crate::exposure`].
 //!
-//! Not yet: masonry units and masonry itself, welds, cross laminated timber; steel thicker than
+//! A structural steel also has the correlation factor βw of a fillet weld made of it (EN 1993-1-8,
+//! table 4.1); a weld has no class of its own.
+//!
+//! Not yet: masonry units and masonry itself, cross laminated timber; steel thicker than
 //! 80 mm; aluminium other than five alloys as extruded profiles; the values a national annex
 //! changes.
 
@@ -281,10 +284,13 @@ fn concrete(fck: f64, cube: f64) -> StrengthClass {
     }
 }
 
-/// Structural steel: yield and tensile strength up to 40 mm, and from 40 to 80 mm.
-const STEEL: [(&str, [f64; 4]); 5] = [("S235", [235.0, 360.0, 215.0, 360.0]), ("S275", [275.0, 430.0, 255.0, 410.0]), ("S355", [355.0, 490.0, 335.0, 470.0]), ("S420", [420.0, 520.0, 390.0, 520.0]), ("S460", [460.0, 540.0, 430.0, 540.0])];
+/// Structural steel: yield and tensile strength up to 40 mm, and from 40 to 80 mm (EN 1993-1-1,
+/// table 3.1, for the plain, normalised and thermomechanical qualities), and the correlation
+/// factor βw of a fillet weld (EN 1993-1-8, table 4.1: 0.8 for S235, 0.85 for S275, 0.9 for S355,
+/// 1.0 for S420 and S460).
+const STEEL: [(&str, [f64; 4], f64); 5] = [("S235", [235.0, 360.0, 215.0, 360.0], 0.8), ("S275", [275.0, 430.0, 255.0, 410.0], 0.85), ("S355", [355.0, 490.0, 335.0, 470.0], 0.9), ("S420", [420.0, 520.0, 390.0, 520.0], 1.0), ("S460", [460.0, 540.0, 430.0, 540.0], 1.0)];
 
-fn steel(name: &str, [fy, fu, fy_thick, fu_thick]: [f64; 4]) -> StrengthClass {
+fn steel(name: &str, [fy, fu, fy_thick, fu_thick]: [f64; 4], beta_w: f64) -> StrengthClass {
     StrengthClass {
         name: name.into(),
         family: Family::Steel,
@@ -298,8 +304,8 @@ fn steel(name: &str, [fy, fu, fy_thick, fu_thick]: [f64; 4]) -> StrengthClass {
             Value { symbol: "ρ", value: 7850.0, unit: Unit::Density },
             Value { symbol: "ν", value: 0.3, unit: Unit::None },
         ],
-        factors: vec![factor("γM0", 1.0), factor("γM1", 1.0), factor("γM2", 1.25)],
-        source: Source { standard: "EN 1993-1-1", year: Some(2005), place: "table 3.1 and 3.2.6", factors: "EN 1993-1-1, 6.1, recommended" },
+        factors: vec![factor("γM0", 1.0), factor("γM1", 1.0), factor("γM2", 1.25), factor("βw", beta_w)],
+        source: Source { standard: "EN 1993-1-1", year: Some(2005), place: "table 3.1 and 3.2.6", factors: "EN 1993-1-1, 6.1, recommended; βw: EN 1993-1-8:2005, table 4.1" },
     }
 }
 
@@ -411,7 +417,7 @@ pub fn classes() -> &'static [StrengthClass] {
     static CLASSES: OnceLock<Vec<StrengthClass>> = OnceLock::new();
     CLASSES.get_or_init(|| {
         let mut all: Vec<StrengthClass> = CONCRETE.iter().map(|(fck, cube)| concrete(*fck, *cube)).collect();
-        all.extend(STEEL.iter().map(|(name, values)| steel(name, *values)));
+        all.extend(STEEL.iter().map(|(name, values, beta_w)| steel(name, *values, *beta_w)));
         all.extend(REINFORCEMENT.iter().map(|(name, ductility)| reinforcement(name, *ductility)));
         all.extend(PRESTRESSING.iter().map(|(name, strand)| prestressing(name, *strand)));
         all.extend(BOLTS.iter().map(|(tensile, ratio)| bolt(*tensile, *ratio)));
@@ -488,6 +494,9 @@ mod tests {
         assert_eq!((s355.get("fy"), s355.get("fu"), s355.get("fy,40-80"), s355.get("fu,40-80")), (Some(355.0), Some(490.0), Some(335.0), Some(470.0)));
         assert_eq!((s355.e(), s355.g(), s355.density(), s355.factor("γM2")), (Some(210.0e9), Some(81.0e9), Some(7850.0), Some(1.25)));
         // a grade with its quality is the class it starts with
+        // the correlation factor of a fillet weld (EN 1993-1-8, table 4.1) is with the steel: 0.8, 0.85, 0.9, then 1.0
+        assert_eq!(of(Family::Steel).map(|c| c.factor("βw")).collect::<Vec<_>>(), [Some(0.8), Some(0.85), Some(0.9), Some(1.0), Some(1.0)]);
+        assert!(s355.source.factors.contains("EN 1993-1-8:2005, table 4.1"));
         assert_eq!((class("S235JR").map(|c| c.name.as_str()), class("S355J2+N").map(|c| c.name.as_str()), class("S235JR2").map(|c| c.name.as_str())), (Some("S235"), Some("S355"), Some("S235")));
         assert!(class("S3550").is_none() && class("S500").is_none());
         for c in of(Family::Steel) {
