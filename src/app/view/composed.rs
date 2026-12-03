@@ -107,7 +107,9 @@ pub impl App {
             let name = column![text(level.name.clone()).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph)]
                 .push(level.added.then(|| text(l.text("toegevoegd", "added")).size(10).color(p.accent)))
                 .width(Fill);
-            let elevation = text(format!("{} m", self.document.level_label(level.elevation))).size(11).color(p.text_secondary);
+            // the height on its own line: with peil and NAP both it is too long to leave the
+            // buttons beside it their width
+            let elevation = text(format!("{} m", self.document.level_label(level.elevation))).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph);
             let underlay = button(text(l.text("Onderlegger", "Underlay")).size(10).color(p.text_secondary))
                 .padding([2, 6])
                 .style(move |_, s| p.row_button(s))
@@ -119,7 +121,7 @@ pub impl App {
             }
             // the name on a line of its own: beside the height and the buttons a long one
             // ("03 derde verdieping") was left a few pixels and broke letter by letter
-            let mut item = row![elevation, iced::widget::space::horizontal(), underlay].spacing(6).align_y(Center);
+            let mut item = row![underlay].spacing(6).align_y(Center);
             item = item.push(self.level_edit_button(&level.path, p, l));
             if level.added {
                 let close = svg(svg::Handle::from_memory(openaec_ui::icons::Icon::Close.bytes()))
@@ -130,7 +132,7 @@ pub impl App {
                     button(close).padding(3).style(move |_, s| p.row_button(s)).on_press(Message::RemoveLevel(Arc::from(level.path.as_str()))),
                 );
             }
-            body = body.push(container(column![name, item].spacing(2)).padding([4, 8]).width(Fill));
+            body = body.push(container(column![name, elevation, item].spacing(2)).padding([4, 8]).width(Fill));
             if let Some(rows) = self.underlay_rows(&level.path, p, l) {
                 body = body.push(rows);
             }

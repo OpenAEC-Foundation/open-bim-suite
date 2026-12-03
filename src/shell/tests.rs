@@ -1317,3 +1317,29 @@ fn the_kind_of_a_clash_rule_is_a_pick_list_that_fits_the_pane() {
         }
     }
 }
+
+/// With peil and NAP both shown, a level row keeps its buttons their width: the height has a
+/// line of its own.
+#[test]
+fn a_level_row_with_peil_and_nap_keeps_its_buttons_whole() {
+    use crate::app::ExplorerTab;
+    for language in [Language::Dutch, Language::English] {
+        let mut app = App::default();
+        app.add_demo_building();
+        app.document.set_reference_height(Some(1.5)).unwrap();
+        app.document.set_level_basis(bim_core::LevelBasis::Both);
+        app.explorer_tab = ExplorerTab::Levels;
+        let mut studio = Studio::new(app);
+        studio.prefs.language = language;
+        studio.prefs.left = true;
+        studio.set_product(Product::Modeller);
+        let mut ui = iced_test::simulator(studio.view());
+        let underlay = ui.find(language.text("Onderlegger", "Underlay")).expect("the underlay button").visible_bounds().unwrap_or_default();
+        // the list runs from the highest level down: the first button is the highest level's
+        let top = studio.app.document.levels().last().unwrap().elevation;
+        let height = ui.find(format!("{} m", studio.app.document.level_label(top)).as_str()).expect("the height of the highest level").visible_bounds().unwrap_or_default();
+        assert!(underlay.width > 0.0 && height.width > 0.0, "{language:?}: {underlay:?} {height:?}");
+        // below it and not beside it, where the two ran out of width
+        assert!(underlay.y >= height.y + height.height - 1.0, "{language:?}: {underlay:?} {height:?}");
+    }
+}

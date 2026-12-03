@@ -1672,7 +1672,9 @@ impl canvas::Program<Message> for ViewMarks {
             let (da, db) = if d.level.is_none() { crate::annotations::extended_2d(d.a, d.b) } else { (d.a, d.b) };
             if let (Some(a), Some(b)) = (self.px(&screen, da), self.px(&screen, db)) {
                 let mark = GridMark { picked: d.level.is_none() && self.picked_grids.contains(&d.name), locked: d.level.is_none() && self.locked_grids.contains(&d.name) };
-                draw_datum(&mut frame, a, b, &d.name, d.level.is_some(), self.paper(&screen, d.a) / 1000.0, &self.grid, ink, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE }, mark);
+                // a level says its name and its height, on the basis the document shows heights on
+                let label = datum_label(&d.name, d.level, self.heights);
+                draw_datum(&mut frame, a, b, &label, d.level.is_some(), self.paper(&screen, d.a) / 1000.0, &self.grid, ink, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE }, mark);
             }
         }
         for (k, d) in self.dimensions.iter().enumerate() {
@@ -1921,6 +1923,15 @@ pub(crate) fn draw_detail_lines(frame: &mut Frame, lines: &[[[f64; 2]; 2]], pens
 /// it (its width, its dashes, its colour where it has one, else `ink`); a grid line with its
 /// name in a bubble past both ends, a level with its name past its end.
 #[allow(clippy::too_many_arguments)]
+/// What a datum line says: a grid line its name; a level its name and its height as the
+/// document shows heights (peil, NAP or both), `Begane grond  +0.000 = NAP +1.500`.
+pub(crate) fn datum_label(name: &str, level: Option<f64>, heights: (Option<f64>, bim_core::LevelBasis)) -> String {
+    match level {
+        Some(z) => format!("{name}  {}", bim_core::nap::level_label(z, heights.0, heights.1)),
+        None => name.to_string(),
+    }
+}
+
 pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, level: bool, px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
     let length = a.distance(b);
     if length < 1.0 || !px_per_mm.is_finite() || px_per_mm <= 0.0 {
@@ -2043,6 +2054,17 @@ pub(crate) fn draw_note_in(frame: &mut Frame, at: Point, wording: &str, size: f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_level_line_says_its_height_on_the_basis_chosen() {
+        use bim_core::LevelBasis::{Both, Nap, Peil};
+        assert_eq!(datum_label("Begane grond", Some(0.0), (Some(1.5), Both)), "Begane grond  +0.000 = NAP +1.500");
+        assert_eq!(datum_label("Begane grond", Some(0.0), (Some(1.5), Nap)), "Begane grond  NAP +1.500");
+        assert_eq!(datum_label("Eerste", Some(2.7), (Some(1.5), Peil)), "Eerste  +2.700");
+        // no reference height: the peil whatever the basis; a grid line only its name
+        assert_eq!(datum_label("Eerste", Some(2.7), (None, Both)), "Eerste  +2.700");
+        assert_eq!(datum_label("A", None, (Some(1.5), Both)), "A");
+    }
     
     
 
