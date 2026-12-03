@@ -2456,6 +2456,21 @@ pub mod library {
     }
 
     #[test]
+    fn a_material_tile_names_its_kind_of_material_not_its_key() {
+        let general = Library::starter();
+        let cladding = general.material("timber-cladding").expect("the cladding");
+        let kind = general.material("timber").expect("the timber");
+        assert_eq!(cladding.hatch, bim_library::HatchKind::Timber);
+        for (language, lang) in [(Language::Dutch, bim_library::Lang::Nl), (Language::English, bim_library::Lang::En)] {
+            let app = App::default();
+            let mut page = crate::app::test_ui_of(iced::Size::new(1400.0, 12000.0), app.libraries_page(app.theme.palette(), language));
+            assert!(page.find(cladding.name(lang)).is_ok(), "the tile of the cladding");
+            assert!(page.find("timber-cladding").is_err(), "the key of a material is no text for the tile");
+            assert!(page.find(kind.name(lang)).is_ok(), "the kind of material, in the language of the window");
+        }
+    }
+
+    #[test]
     fn the_ifcx_tab_shows_the_node_of_every_thing_of_the_category() {
         let mut app = App::default();
         let l = Language::English;

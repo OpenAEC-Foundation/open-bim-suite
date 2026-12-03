@@ -51,7 +51,7 @@ impl App {
         self.cut_view(&view);
         let rules = self.view_rules(&view);
         let mut drawing = view_drawing(&self.document, &view, self.cuts.get(&view)?, &rules)?;
-        drawing.datums(&self.view_datums(&view), &rules.grid);
+        drawing.datums(&self.view_datums(&view), &rules.grid, &|z| self.document.level_label(z));
         Some(drawing)
     }
 

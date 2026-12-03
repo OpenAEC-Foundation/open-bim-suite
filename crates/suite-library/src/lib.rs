@@ -761,7 +761,10 @@ pub impl App {
                     .map(|m| {
                         let item = Item::Material(shelf, m.key.clone());
                         let (on, press) = if project { (self.material_view.picked.as_deref() == Some(m.key.as_str()), Some(Message::Material(MaterialMessage::Pick(m.key.clone())))) } else { (looked(&item), look(item)) };
-                        tile(p, material_look(p, m), m.name(lang).to_string(), m.key.clone(), on, press)
+                        // under its name, the kind of material it is drawn as (the general library's
+                        // material of its hatch kind); nothing when that is the material itself
+                        let kind = self.shelf(Shelf::General).material(materials::hatch_material(m.hatch)).map(|kind| kind.name(lang)).filter(|kind| *kind != m.name(lang)).unwrap_or_default();
+                        tile(p, material_look(p, m), m.name(lang).to_string(), kind.to_string(), on, press)
                     })
                     .collect();
                 if project {

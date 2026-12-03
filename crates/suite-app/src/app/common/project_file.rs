@@ -328,9 +328,16 @@ impl App {
         if written.is_ok() {
             self.save_target = Some(crate::app::SaveTarget::Project(path.clone()));
         }
+        let l = crate::app::generated_language();
+        let files = project.models.len().to_string();
         self.status = match written {
-            Ok(()) if left_out > 0 => Status::Loaded(format!("Saved project {file} with {} files; {left_out} without a file of their own are not in it", project.models.len())),
-            Ok(()) => Status::Loaded(format!("Saved project {file} with {} files", project.models.len())),
+            Ok(()) if left_out > 0 => Status::Loaded(
+                l.text("Project {file} opgeslagen met {files} bestanden; {left_out} zonder eigen bestand zitten er niet in", "Saved project {file} with {files} files; {left_out} without a file of their own are not in it")
+                    .replace("{file}", &file)
+                    .replace("{files}", &files)
+                    .replace("{left_out}", &left_out.to_string()),
+            ),
+            Ok(()) => Status::Loaded(l.text("Project {file} opgeslagen met {files} bestanden", "Saved project {file} with {files} files").replace("{file}", &file).replace("{files}", &files)),
             Err(e) => Status::Error(format!("{file}: {e}")),
         };
     }

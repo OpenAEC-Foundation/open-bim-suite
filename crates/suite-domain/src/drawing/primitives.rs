@@ -322,7 +322,8 @@ impl Drawing2d {
     /// Draws grid lines and levels as the view's tab shows them: a grid with a bubble and its name
     /// past both ends, a level with its name and height past both ends.
     /// The lines as `grid` draws them: its width, its dashes on paper at every scale, its colour.
-    pub fn datums(&mut self, datums: &[Datum2], grid: &Drawn) {
+    /// A level says its height as `label` gives it (the document's: peil, NAP or both).
+    pub fn datums(&mut self, datums: &[Datum2], grid: &Drawn, label: &dyn Fn(f64) -> String) {
         let unit = 1.0 / self.paper_per_unit();
         let (r, h) = (BUBBLE * unit, TEXT * unit);
         for d in datums {
@@ -348,7 +349,7 @@ impl Drawing2d {
                     }
                 }
                 Some(z) => {
-                    let label = format!("{} {z:+.3}", d.name);
+                    let label = format!("{} {}", d.name, label(z));
                     let gap = h * 0.6;
                     let (right, left) = (add(d.b, u, gap), add(d.a, [-u[0], -u[1]], gap));
                     self.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Grids, at: [right[0], right[1] - h / 2.0], height: h, text: label.clone(), align: Align::Left, angle: 0.0 });
@@ -786,7 +787,7 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
         d.view_details(doc, &v.plan, &to);
         // its grid lines and levels, as its own tab shows them
         let placed: Vec<Datum2> = datums(&v.plan).into_iter().map(|m| Datum2 { a: to(m.a), b: to(m.b), ..m }).collect();
-        d.datums(&placed, &rules.grid);
+        d.datums(&placed, &rules.grid, &|z| doc.level_label(z));
         if doc.view_has_sheet_caption(&v.plan) && (!drawn || crop.is_some()) {
             d.rectangle(Pen::Frame, lo, hi);
         }
@@ -1161,6 +1162,25 @@ mod tests {
     }
 
     #[test]
+    fn the_level_of_an_exported_view_says_its_height_on_the_basis_the_document_shows() {
+        let (mut doc, plan) = plan();
+        let sheet = doc.add_sheet("Plattegronden");
+        doc.place_plan(&sheet, &plan).unwrap();
+        let level = |doc: &Document| {
+            let datum = || vec![Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [1.0, 3.0], level: Some(3.0) }];
+            let d = sheet_drawing(doc, &sheet, &|_| None, &|_| datum(), &|_, _| Rules::default()).unwrap();
+            d.texts.iter().filter(|t| t.text.starts_with("01 ")).map(|t| t.text.clone()).collect::<Vec<_>>()
+        };
+        // the peil until the document knows where NAP lies
+        assert_eq!(level(&doc), ["01 +3.000", "01 +3.000"]);
+        doc.set_reference_height(Some(1.25)).unwrap();
+        doc.set_level_basis(bim_core::LevelBasis::Both);
+        assert_eq!(level(&doc), ["01 +3.000 = NAP +4.250", "01 +3.000 = NAP +4.250"]);
+        doc.set_level_basis(bim_core::LevelBasis::Nap);
+        assert_eq!(level(&doc), ["01 NAP +4.250", "01 NAP +4.250"]);
+    }
+
+    #[test]
     fn lines_are_drawn_as_their_line_style_says() {
         let (doc, plan) = plan();
         // a cut of two cut lines round a corner, one edge beyond and one hidden
@@ -1196,12 +1216,12 @@ mod tests {
         // grid lines in their own style: the width and colour of the bubbles too, and no dashes
         // for a continuous one
         let mut with = d.clone();
-        with.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0) }], &line(0.35, &[], Some([0, 150, 0])));
+        with.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0) }], &line(0.35, &[], Some([0, 150, 0])), &|z| format!("{z:+.3}"));
         let grids: Vec<&Line2d> = with.lines.iter().filter(|l| l.pen == Pen::Grids).collect();
         assert!(grids.len() == 1 && grids[0].width == 0.35 && grids[0].color == Some([0, 150, 0]) && grids[0].b == [0.0, 6.0], "{grids:?}");
         // a pattern that cannot be drawn (no length at all) draws the line whole
         let mut odd = d.clone();
-        odd.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0) }], &line(0.35, &[0.0, 0.0], None));
+        odd.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0) }], &line(0.35, &[0.0, 0.0], None), &|z| format!("{z:+.3}"));
         assert_eq!(odd.lines.iter().filter(|l| l.pen == Pen::Grids).count(), 1);
     }
 
@@ -1218,7 +1238,7 @@ mod tests {
         d.datums(&[
             Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: None },
             Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [9.0, 3.0], level: Some(3.0) },
-        ], &Rules::default().grid);
+        ], &Rules::default().grid, &|z| format!("{z:+.3}"));
         let grid_lines = d.lines.iter().filter(|l| l.pen == Pen::Grids).count();
         // the two lines, and a round bubble at both ends of the grid
         assert!(grid_lines >= 2 + 2 * 16, "{grid_lines}");

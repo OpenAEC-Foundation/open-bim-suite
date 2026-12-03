@@ -112,4 +112,24 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    #[test]
+    fn saving_a_project_says_so_in_the_language_of_the_window() {
+        let folder = std::env::temp_dir().join(format!("o3v-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let said = |language: openaec_ui::Language| {
+            crate::app::set_ui_language(language);
+            let mut app = App::default();
+            app.save_project(folder.join("huis.ifcx"));
+            match app.status {
+                crate::app::Status::Loaded(text) => text,
+                _ => panic!("saved"),
+            }
+        };
+        let dutch = said(openaec_ui::Language::Dutch);
+        let english = said(openaec_ui::Language::English);
+        crate::app::set_ui_language(openaec_ui::Language::English);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(dutch.starts_with("Project huis.ifcx opgeslagen") && !dutch.contains("Saved"), "{dutch}");
+        assert!(english.starts_with("Saved project huis.ifcx"), "{english}");
+    }
 }
