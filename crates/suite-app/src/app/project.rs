@@ -12,6 +12,10 @@ impl App {
         if path.extension().is_none() {
             path.set_extension(export::registry()[0].extensions()[0]);
         }
+        // a modelled project kept in Git: its files and a commit
+        if let Some(task) = self.save_design_options(&path) {
+            return task;
+        }
         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         self.status = Status::Saving { file, since: Instant::now() };
         let schema = std::mem::take(&mut self.save_schema);

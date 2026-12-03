@@ -30,6 +30,7 @@ pub(crate) fn hooks() -> Hooks {
         follow_material: App::follow_material_impl,
         type_use: App::type_use_impl,
         set_join_recipe: App::set_join_recipe_impl,
+        save_design_options: App::save_design_options_impl,
         // ---- The Library
         settle_library_editors: App::settle_library_editors_impl,
         adopt_standard: App::adopt_standard_impl,

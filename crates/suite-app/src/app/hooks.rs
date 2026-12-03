@@ -59,6 +59,8 @@ pub struct Hooks {
     pub type_use: fn(&App, TypeRef) -> Use,
     /// Provided by the Modeller; see [`App::set_join_recipe`].
     pub set_join_recipe: fn(&mut App, ConnectionKind),
+    /// Provided by the Modeller; see [`App::save_design_options`].
+    pub save_design_options: fn(&mut App, &std::path::Path) -> Option<Task<Message>>,
 
     // ---- Provided by the Library (`suite-library`).
     /// Provided by the Library; see [`App::settle_library_editors`].
@@ -238,6 +240,13 @@ impl App {
     /// Handles a message: the update loop of the application, which the core calls into.
     pub fn update(&mut self, message: Message) -> Task<Message> {
         (hooks().update)(self, message)
+    }
+
+    /// A save to `path` of a modelled project kept in Git: its base file, its options' and
+    /// variants' files, and a commit of them. `None` when the save is an ordinary one (the
+    /// project is not kept in Git, the file is no IFCX, or in the browser).
+    pub(crate) fn save_design_options(&mut self, path: &std::path::Path) -> Option<Task<Message>> {
+        (hooks().save_design_options)(self, path)
     }
 
     /// Takes over the elements an IFCX file this viewer wrote defines (`model` was just loaded),

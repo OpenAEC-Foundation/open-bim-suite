@@ -179,6 +179,8 @@ pub impl App {
             Message::ModelKey(key, l) => self.model_key(key, l),
             Message::LevelEdit(message) => self.level_edit_message(message),
             Message::Browser(message) => self.browser_message(message),
+            // a save of a project kept in Git came back: it ends as any save does
+            Message::Explorer(crate::app::kinds::modeller::explorer::ExplorerMessage::Options(crate::app::kinds::modeller::options::OptionsMessage::Saved(result))) => return self.design_saved(result),
             Message::Explorer(message) => self.explorer_message(message),
             Message::Top(message) => self.top_message(message),
             Message::Connect(kind, name) => self.connect_selected(kind, name),
