@@ -25,6 +25,11 @@ impl App {
         self.cloud.points.picking && self.model.as_ref().is_some_and(|m| m.layers.iter().any(|l| l.points))
     }
 
+    /// Whether a click on the 3D view picks a point of a pair for laying one cloud over another.
+    pub fn cloud_registering(&self) -> bool {
+        self.cloud.register.picking && self.models.iter().filter(|e| e.model.layers.iter().any(|l| l.points)).count() > 1
+    }
+
     /// Runs `edit` on the layers of the scene and draws them again; the camera, the section and
     /// what is hidden stay. The points are made again with a new id, so the graphics card takes
     /// them up. `None` when there is no scene.
@@ -98,6 +103,10 @@ impl App {
     }
 
     pub fn cloud_picking(&self) -> bool {
+        false
+    }
+
+    pub fn cloud_registering(&self) -> bool {
         false
     }
 

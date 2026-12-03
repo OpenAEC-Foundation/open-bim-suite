@@ -265,3 +265,127 @@ fn the_detail_of_a_view_without_an_index_asks_for_the_index_first() {
     assert_eq!(app.model.as_ref().unwrap().layers.len(), before);
     let _ = std::fs::remove_file(file);
 }
+
+// ---- one cloud laid over another ------------------------------------------------------------
+
+/// The corner points of a room, and the same points as a second scan saw them: turned a quarter
+/// about z and shifted, far enough along x that the two clouds do not overlap on screen.
+fn two_clouds() -> (App, std::path::PathBuf, std::path::PathBuf, Vec<[f32; 3]>) {
+    let room: Vec<[f32; 3]> = vec![[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 4.0, 0.0], [2.0, 2.0, 3.0], [4.0, 4.0, 1.0]];
+    let layer = |points: &[[f32; 3]]| Layer { name: "Scan".into(), points: true, positions: points.iter().flatten().copied().collect(), colors: Some(vec![[9, 9, 9, 255]; points.len()]), ..Layer::default() };
+    let seen: Vec<[f32; 3]> = room.iter().map(|p| [-p[1] + 20.0, p[0] + 5.0, p[2] + 1.0]).collect();
+    let mut app = App::default();
+    app.add_model(Arc::new(Model::new("fixed.las".into(), "LAS", vec![layer(&room)])));
+    app.add_model(Arc::new(Model::new("moving.las".into(), "LAS", vec![layer(&seen)])));
+    app.viewport_size = SIZE;
+    app.camera.set_preset(ViewPreset::Top);
+    app.fit();
+    (app, "fixed.las".into(), "moving.las".into(), room)
+}
+
+fn cloud_points(app: &App, file: &std::path::Path) -> Vec<[f32; 3]> {
+    let range = app.models.iter().find(|e| e.model.path == file).unwrap().layers.clone();
+    app.model.as_ref().unwrap().layers[range].iter().flat_map(|l| l.positions.chunks_exact(3).map(|p| [p[0], p[1], p[2]])).collect()
+}
+
+fn click(app: &mut App, at: [f32; 3]) {
+    let view_proj = app.camera.view_proj(SIZE.0 / SIZE.1) * app.model_matrix();
+    let [x, y] = on_screen(view_proj, SIZE, at).unwrap();
+    let _ = app.update(Message::Navigate(Navigate::Pick { x, y, width: SIZE.0, height: SIZE.1, add: false }));
+}
+
+/// Both roles chosen and pairs picked, a moving point then its fixed partner, for each of `which`.
+fn picked_pairs(app: &mut App, which: &[usize]) {
+    let _ = app.update(Message::Pointcloud(Event::RegisterRole("moving.las".into(), true)));
+    let _ = app.update(Message::Pointcloud(Event::RegisterRole("fixed.las".into(), false)));
+    let _ = app.update(Message::Pointcloud(Event::RegisterPicking));
+    let (fixed, moving) = (cloud_points(app, "fixed.las".as_ref()), cloud_points(app, "moving.las".as_ref()));
+    for &i in which {
+        click(app, moving[i]);
+        click(app, fixed[i]);
+    }
+}
+
+#[test]
+fn picked_pairs_are_listed_and_a_pair_can_be_taken_out() {
+    let (mut app, ..) = two_clouds();
+    // without the two roles, clicks pick nothing and say why
+    let _ = app.update(Message::Pointcloud(Event::RegisterPicking));
+    assert!(!app.cloud_registering());
+    picked_pairs(&mut app, &[0, 1, 2, 3]);
+    assert!(app.cloud_registering());
+    assert_eq!(app.cloud.register.pairs.len(), 4);
+    assert!(app.cloud.register.pending.is_none());
+    // each pair is a point of the moving cloud and its partner on the fixed one
+    let (fixed, moving) = (cloud_points(&app, "fixed.las".as_ref()), cloud_points(&app, "moving.las".as_ref()));
+    assert_eq!(app.cloud.register.pairs[1], (moving[1], fixed[1]));
+    // the marks are drawn: three arms for each of the eight points
+    assert_eq!(app.cloud.register.drawn.len(), 3 * 8);
+    let _ = app.update(Message::Pointcloud(Event::RegisterDelete(1)));
+    assert_eq!(app.cloud.register.pairs.len(), 3);
+    assert_eq!(app.cloud.register.pairs[1], (moving[2], fixed[2]));
+    assert_eq!(app.cloud.register.drawn.len(), 3 * 6);
+    // a click on the moving cloud waits for its partner
+    click(&mut app, moving[4]);
+    assert_eq!(app.cloud.register.pending, Some(moving[4]));
+    let _ = app.update(Message::Pointcloud(Event::RegisterClear));
+    assert!(app.cloud.register.pairs.is_empty() && app.cloud.register.pending.is_none() && app.cloud.register.drawn.is_empty());
+}
+
+#[test]
+fn two_pairs_are_not_enough_and_three_lay_the_cloud_over_in_one_step_that_undo_takes_back() {
+    let (mut app, ..) = two_clouds();
+    picked_pairs(&mut app, &[0, 1]);
+    let before = cloud_points(&app, "moving.las".as_ref());
+    let _ = app.update(Message::Pointcloud(Event::RegisterApply));
+    assert!(matches!(&app.status, crate::app::Status::Error(_)), "{:?}", app.status);
+    assert_eq!(cloud_points(&app, "moving.las".as_ref()), before);
+    assert_eq!(app.cloud_steps(), 0);
+
+    click(&mut app, before[2]);
+    let partner = cloud_points(&app, "fixed.las".as_ref())[2];
+    click(&mut app, partner);
+    assert_eq!(app.cloud.register.pairs.len(), 3);
+    let _ = app.update(Message::Pointcloud(Event::RegisterApply));
+    // the moving cloud now lies on the fixed one, the fixed one has not moved
+    let (fixed, moved) = (cloud_points(&app, "fixed.las".as_ref()), cloud_points(&app, "moving.las".as_ref()));
+    for (a, b) in fixed.iter().zip(&moved) {
+        assert!((0..3).all(|k| (a[k] - b[k]).abs() < 1e-3), "{a:?} {b:?}");
+    }
+    // and says how far apart the pairs were left
+    let fit = app.cloud.register.last.expect("the fit is kept");
+    assert!(fit.rms < 1e-3 && fit.count == 3 && !fit.refined, "{fit:?}");
+    assert_eq!(app.cloud_steps(), 1);
+    // one undo takes the whole move back
+    let _ = app.update(Message::Undo);
+    assert_eq!(cloud_points(&app, "moving.las".as_ref()), before);
+    assert_eq!(cloud_points(&app, "fixed.las".as_ref()), fixed);
+    let _ = app.update(Message::Redo);
+    assert_eq!(cloud_points(&app, "moving.las".as_ref()), moved);
+}
+
+#[test]
+fn the_fine_fit_that_comes_back_is_one_more_step() {
+    let (mut app, ..) = two_clouds();
+    picked_pairs(&mut app, &[0, 1, 2]);
+    let _ = app.update(Message::Pointcloud(Event::RegisterApply));
+    assert_eq!(app.cloud_steps(), 1);
+    let on = cloud_points(&app, "moving.las".as_ref());
+    // a small shift the surfaces still ask for
+    let rigid = crate::app::pointcloud::Rigid { translation: [0.0, 0.0, 0.02], ..crate::app::pointcloud::Rigid::IDENTITY };
+    let fit = crate::app::pointcloud::Fit { rms: 0.001, largest: 0.002, count: 900, refined: true };
+    let _ = app.update(Message::Pointcloud(Event::Done(Ok(crate::app::pointcloud::Done::Refined(rigid, fit)))));
+    assert_eq!(app.cloud_steps(), 2);
+    assert_eq!(app.cloud.register.last, Some(fit));
+    assert!((cloud_points(&app, "moving.las".as_ref())[0][2] - on[0][2] - 0.02).abs() < 1e-5);
+    let _ = app.update(Message::Undo);
+    assert_eq!(cloud_points(&app, "moving.las".as_ref()), on);
+}
+
+#[test]
+fn the_fine_fit_asks_for_the_two_clouds_first() {
+    let (mut app, ..) = two_clouds();
+    let _ = app.update(Message::Pointcloud(Event::RegisterRefine));
+    assert!(matches!(&app.status, crate::app::Status::Error(_)), "{:?}", app.status);
+    assert!(!app.meshing);
+}

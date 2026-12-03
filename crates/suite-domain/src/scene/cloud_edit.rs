@@ -49,6 +49,18 @@ impl Selection {
         Self::of_layers(layers, |_| true)
     }
 
+    /// Every point of the layers of points whose place in `layers` lies in `range`: the cloud of one
+    /// model of a scene of several.
+    pub fn of_range(layers: &[Layer], range: std::ops::Range<usize>) -> Self {
+        let layers = layers
+            .iter()
+            .enumerate()
+            .filter(|(l, layer)| range.contains(l) && layer.points && !layer.positions.is_empty())
+            .map(|(l, layer)| (l, (0..layer.vertex_count() as u32).collect()))
+            .collect();
+        Self { layers }
+    }
+
     fn of_layers(layers: &[Layer], wanted: impl Fn(&Layer) -> bool) -> Self {
         let layers = layers
             .iter()
@@ -190,6 +202,8 @@ pub enum Kind {
     Delete,
     Move,
     Scale,
+    /// A turn and a shift that laid the cloud over another.
+    Align,
 }
 
 /// Points taken out of a layer, to be put back at their places.
@@ -374,6 +388,11 @@ impl Edits {
     /// Scales the selected points by `factor` about `about`. Returns how many moved.
     pub fn scale(&mut self, layers: &mut [Layer], selection: &Selection, about: [f32; 3], factor: f32) -> usize {
         self.change(Kind::Scale, layers, selection, |p| [0, 1, 2].map(|k| about[k] + (p[k] - about[k]) * factor))
+    }
+
+    /// Turns and shifts the selected points by `by`, as one step. Returns how many moved.
+    pub fn transform(&mut self, layers: &mut [Layer], selection: &Selection, by: &super::cloud_register::Rigid) -> usize {
+        self.change(Kind::Align, layers, selection, |p| by.apply_f32(p))
     }
 
     pub fn can_undo(&self) -> bool {
@@ -568,5 +587,35 @@ mod tests {
         painted.restore(&mut layers);
         assert_eq!(layers[0].colors, before[0].colors);
         assert_eq!(layers[1].colors, None);
+    }
+}
+
+#[cfg(test)]
+mod align_tests {
+    use super::*;
+    use crate::scene::cloud_register::Rigid;
+
+    fn layer(points: &[[f32; 3]]) -> Layer {
+        Layer { name: "Scan".into(), points: true, positions: points.iter().flatten().copied().collect(), ..Layer::default() }
+    }
+
+    #[test]
+    fn a_cloud_is_laid_over_another_in_one_step_that_one_undo_takes_back() {
+        let mut layers = vec![layer(&[[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]), layer(&[[5.0, 5.0, 5.0]])];
+        let before: Vec<Vec<f32>> = layers.iter().map(|l| l.positions.clone()).collect();
+        // a quarter turn about z, then a shift along x
+        let by = Rigid { rotation: [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]], translation: [10.0, 0.0, 0.0] };
+        let mut edits = Edits::default();
+        let moving = Selection::of_range(&layers, 0..1);
+        assert_eq!(moving.len(), 2);
+        assert_eq!(edits.transform(&mut layers, &moving, &by), 2);
+        assert_eq!(layers[0].positions, vec![10.0, 1.0, 0.0, 10.0, 2.0, 0.0]);
+        // the other cloud stays
+        assert_eq!(layers[1].positions, before[1]);
+        assert_eq!((edits.applied(), edits.last()), (1, Some(Kind::Align)));
+        assert!(edits.undo(&mut layers));
+        assert_eq!(layers.iter().map(|l| l.positions.clone()).collect::<Vec<_>>(), before);
+        assert!(edits.redo(&mut layers));
+        assert_eq!(layers[0].positions, vec![10.0, 1.0, 0.0, 10.0, 2.0, 0.0]);
     }
 }

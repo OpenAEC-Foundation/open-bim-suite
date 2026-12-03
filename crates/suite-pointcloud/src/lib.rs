@@ -28,6 +28,7 @@ pub mod index;
 pub mod ortho;
 pub mod pane;
 pub mod points;
+pub mod register;
 pub mod scan_project;
 pub mod stations;
 
@@ -127,6 +128,12 @@ pub use crate::app::kinds::pointcloud::base::{Detailed, Found, IndexInfo, Indexe
 pub use crate::index::IndexExt;
 
 pub use crate::ortho::OrthoExt;
+
+pub use crate::register::RegisterExt;
+
+pub use crate::cloud_register::Rigid;
+
+pub use crate::app::kinds::pointcloud::base::{Fit, Register};
 
 pub use crate::pane::PaneExt;
 
@@ -311,6 +318,7 @@ pub impl App {
             Event::Cancel => self.cloud.stop.store(true, Ordering::Relaxed),
             Event::Picking | Event::Pick(_) | Event::Delete | Event::Type(..) | Event::Shift | Event::Scale => self.points_event(event),
             Event::Index | Event::Detail => return self.index_event(event),
+            Event::RegisterRole(..) | Event::RegisterPicking | Event::RegisterDelete(_) | Event::RegisterClear | Event::RegisterApply | Event::RegisterRefine => return self.register_event(event),
             Event::StationPhoto(_) | Event::StationPhotoRead(..) | Event::StationPick(_) | Event::StationMarks | Event::StationsRead(..) => return self.stations_event(event),
             Event::Done(done) => {
                 self.meshing = false;
@@ -323,6 +331,7 @@ pub impl App {
                     }
                     Ok(Done::Wrote(text)) => self.status = Status::Loaded(text),
                     Ok(done @ (Done::Indexed(_) | Done::Detailed(_))) => self.index_done(done),
+                    Ok(Done::Refined(rigid, fit)) => self.register_done(rigid, fit),
                     Err(e) => self.status = Status::Error(e),
                 }
             }

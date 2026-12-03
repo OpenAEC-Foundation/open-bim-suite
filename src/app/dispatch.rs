@@ -11,6 +11,10 @@ pub impl App {
         if self.put_grab_down() {
             return;
         }
+        #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+        if self.cloud_registering() {
+            return self.register_click(x, y, width, height);
+        }
         if self.rebar_point_click(x,y,width,height) { return; }
         if self.sketch_click(x, y, width, height) {
             return;

@@ -244,6 +244,7 @@ pub impl App {
             Some(Kind::Delete) => l.text("Laatste stap: punten verwijderd. Ctrl+Z maakt hem ongedaan.", "Last step: points deleted. Ctrl+Z takes it back."),
             Some(Kind::Move) => l.text("Laatste stap: punten verplaatst. Ctrl+Z maakt hem ongedaan.", "Last step: points moved. Ctrl+Z takes it back."),
             Some(Kind::Scale) => l.text("Laatste stap: punten geschaald. Ctrl+Z maakt hem ongedaan.", "Last step: points scaled. Ctrl+Z takes it back."),
+            Some(Kind::Align) => l.text("Laatste stap: wolk over een andere gelegd. Ctrl+Z maakt hem ongedaan.", "Last step: cloud laid over another. Ctrl+Z takes it back."),
             None => l.text("Ctrl+Z maakt de laatste acht stappen ongedaan. Het bestand blijft ongemoeid.", "Ctrl+Z takes back the last eight steps. The file is left as it is."),
         };
         card.push(w::secondary(look, note)).width(Length::Fill).into()

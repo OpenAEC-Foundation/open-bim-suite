@@ -37,6 +37,39 @@ pub struct State {
     /// The size of a pixel of the picture of the cloud from above, as typed (metres); empty is a size
     /// that makes the longer side about 4096 pixels.
     pub ortho_pixel: String,
+    /// Laying one open cloud over another.
+    pub register: Register,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// How well a cloud was laid over another: the distances left between the pairs (or, after the
+/// fine fit, between the surfaces), in metres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fit {
+    pub rms: f64,
+    pub largest: f64,
+    /// How many pairs, or how many points matched in the fine fit.
+    pub count: usize,
+    pub refined: bool,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// Which cloud moves and which stays, the pairs of points picked, and the last fit.
+#[derive(Debug, Clone, Default)]
+pub struct Register {
+    /// The files of the cloud that moves and of the one that stays.
+    pub moving: Option<PathBuf>,
+    pub fixed: Option<PathBuf>,
+    /// A click on the 3D view picks the point of a pair.
+    pub picking: bool,
+    /// The point picked on the moving cloud, waiting for its partner on the fixed one.
+    pub pending: Option<[f32; 3]>,
+    /// The pairs, as (moving, fixed) in the scene.
+    pub pairs: Vec<([f32; 3], [f32; 3])>,
+    pub last: Option<Fit>,
+    /// The marks of the pairs as the view draws them, and their numbers.
+    pub drawn: Vec<crate::views3d::Colored>,
+    pub names: Vec<(String, [f32; 3])>,
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -197,6 +230,18 @@ pub enum Event {
     Index,
     /// Read the cloud again from its index in the detail the view needs.
     Detail,
+    /// The cloud that moves (true) or the one that stays (false), by its file.
+    RegisterRole(PathBuf, bool),
+    /// Clicks on the 3D view pick the points of pairs: on or off.
+    RegisterPicking,
+    /// Take a pair out of the list.
+    RegisterDelete(usize),
+    /// Forget the pairs.
+    RegisterClear,
+    /// Fit the moving cloud to the pairs and lay it over the fixed one.
+    RegisterApply,
+    /// Refine the fit by the surfaces of the two clouds.
+    RegisterRefine,
 }
 
 
@@ -335,6 +380,8 @@ pub enum Done {
     Indexed(Indexed),
     /// The points of a view were read from the index.
     Detailed(Detailed),
+    /// The fine fit of one cloud to another: the move, and what it left.
+    Refined(crate::cloud_register::Rigid, Fit),
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]

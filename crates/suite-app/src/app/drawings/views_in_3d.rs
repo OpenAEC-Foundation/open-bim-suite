@@ -106,6 +106,12 @@ impl App {
                 self.views_3d_labels.extend(names.iter().cloned());
             }
         }
+        // the pairs of points picked for laying one cloud over another
+        #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+        if self.cloud.register.picking || !self.cloud.register.pairs.is_empty() {
+            lines.extend(self.cloud.register.drawn.iter().copied());
+            self.views_3d_labels.extend(self.cloud.register.names.iter().cloned());
+        }
         let mut faces = Vec::new();
         // the loads and results of a structural analysis model
         if let Some(model) = self.model.as_ref().filter(|m| !m.structural.is_empty() && self.analysis.anything()) {

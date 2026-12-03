@@ -203,6 +203,7 @@ impl App {
             || m.edit.is_some()
             || self.measure.tool.is_some()
             || self.plane_picking
+            || self.cloud_registering()
             || self.drawing_view_shown()
             || self.shown_view().is_some()
     }
