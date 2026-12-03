@@ -577,6 +577,20 @@ impl Studio {
             );
         }
         list.push(Command::new("cloud.depth", l.text("Diepte", "Depth"), go(Message::ToggleCloudDepth)).icon(small("view.isometric"), large("view.isometric")).toggle(app.cloud_depth).enabled(loaded).detail(l.text("Maakt punten donkerder waar ze achter hun buren liggen, zodat de vorm van een wolk te zien is.", "Darkens points where they lie behind their neighbours, so the shape of a cloud shows.")));
+            // picking, deleting, moving and scaling points (the move and scale fields are in the right pane)
+            #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+            {
+                use crate::app::pointcloud::Pick;
+                let (picking, picked) = (app.cloud.points.picking, !app.cloud.points.picked.is_empty());
+                list.push(Command::new("cloud.pick", l.text("Kader slepen", "Drag a box"), go(Message::Pointcloud(Cloud::Picking))).icon(small("draw.rectangle"), large("draw.rectangle")).mode(picking).enabled(cloud).detail(l.text("Kiest de punten in een kader dat je over de 3D-weergave sleept. Shift voegt toe aan wat gekozen is.", "Picks the points in a box you drag over the 3D view. Shift adds to what is picked.")));
+                list.push(Command::new("cloud.pick-all", l.text("Alles kiezen", "Pick all"), go(Message::Pointcloud(Cloud::Pick(Pick::All)))).icon(small("object.show"), large("object.show")).enabled(cloud).detail(l.text("Kiest alle punten van de wolk.", "Picks all the points of the cloud.")));
+                list.push(Command::new("cloud.pick-none", l.text("Niets kiezen", "Pick none"), go(Message::Pointcloud(Cloud::Pick(Pick::None)))).icon(small("edit.clear-all"), large("edit.clear-all")).enabled(picked).detail(l.text("Laat de gekozen punten los.", "Lets go of the picked points.")));
+                list.push(Command::new("cloud.delete", l.text("Punten verwijderen", "Delete points"), go(Message::Pointcloud(Cloud::Delete))).icon(small("edit.delete"), large("edit.delete")).enabled(picked).detail(l.text("Haalt de gekozen punten uit de wolk. Ctrl+Z maakt het ongedaan; het bestand blijft ongemoeid.", "Takes the picked points out of the cloud. Ctrl+Z takes it back; the file is left as it is.")));
+            }
+            #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
+            for id in ["cloud.pick", "cloud.pick-all", "cloud.pick-none", "cloud.delete"] {
+                list.push(Command::new(id, id, go(Message::ToggleCloudDepth)).enabled(false));
+            }
         // Structural Analysis: the internal forces, the deformed shape, reactions and loads
         {
             use crate::structural::diagrams::{Change, Force};

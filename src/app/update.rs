@@ -590,6 +590,9 @@ pub impl App {
                 // a drag that starts on a picked grid line moves the picked grid lines
                 Navigate::Box { x0, y0, x1, y1, width, height, done, .. } if self.drag_grids((x0, y0), (x1, y1), width, height, done) => {}
                 Navigate::Box { x0, y0, x1, y1, width, height, done, add } => {
+                // with the cloud's Drag a box tool on, a drag picks the points in it
+                #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+                Navigate::Box { x0, y0, x1, y1, width, height, done, add } if self.cloud_picking() => self.pick_points_box(Vec2::new(x0, y0), Vec2::new(x1, y1), (width, height), done, add),
                     let rect = (Vec2::new(x0, y0), Vec2::new(x1, y1));
                     self.box_select = (!done).then_some(rect);
                     if done {
@@ -1447,6 +1450,11 @@ pub impl App {
 /// The messages that change what is shown, and so go into the undo history when they do.
 fn changes_visibility(message: &Message) -> bool {
     matches!(
+    // a step on the points of a cloud is one to take back with the rest
+    #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+    if matches!(message, Message::Pointcloud(crate::app::pointcloud::Event::Delete | crate::app::pointcloud::Event::Shift | crate::app::pointcloud::Event::Scale)) {
+        return true;
+    }
         message,
         Message::Layer(..)
             | Message::AllLayers(_)

@@ -705,10 +705,13 @@ impl App {
 }
 
 /// What is shown, as undo keeps it: the elements hidden with Hide or Isolate, every layer's
-/// switch, and per model its switch and its own layer switches.
+/// switch, and per model its switch and its own layer switches, and the steps on the points of a
+/// cloud.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewState {
     pub hidden: Arc<UnitKeySet>,
     pub layers: Vec<bool>,
     pub models: Vec<(bool, Vec<bool>)>,
+    /// How many steps on the points of a cloud were taken (deleting, moving, scaling).
+    pub cloud: usize,
 }

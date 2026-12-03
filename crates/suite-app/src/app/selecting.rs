@@ -345,12 +345,14 @@ impl App {
             hidden: self.hidden.clone(),
             layers: self.visible.clone(),
             models: self.models.iter().map(|e| (e.visible, e.layer_visibility.clone())).collect(),
+            cloud: self.cloud_steps(),
         }
     }
 
     /// Shows what `s` says. A state from before an Add has fewer layers and models: those it has
     /// are restored, the newer ones stay as they are.
     pub(in crate::app) fn restore_view_state(&mut self, s: ViewState) {
+        self.cloud_goto(s.cloud);
         self.hidden = s.hidden;
         for (shown, value) in self.visible.iter_mut().zip(s.layers) {
             *shown = value;

@@ -437,10 +437,14 @@ pub impl App {
                 Ok(json!({ "clicks": points.len(), "messages": sent }))
             }
             "drag_handle" => self.remote_drag_handle(a),
+            "edit_points" => self.edit_points_command(a),
             "drag" => {
                 let ((x0, y0), (x1, y1)) = self.drag_ends(a)?;
+                if self.cloud_picking() {
+                    return self.edit_points_command(&json!({ "action": "pick_box", "from": a["from"], "to": a["to"], "add": a["add"] }));
+                }
                 if !self.drag_selects() {
-                    return Err("a drag selects only in the Modeller with the Select tool on: switch the tool that is on off first".into());
+                    return Err("a drag selects only in the Modeller with the Select tool on, or over a point cloud with Drag a box on: switch the tool that is on off first".into());
                 }
                 let add = a.get("add").and_then(|v| v.as_bool()).unwrap_or(false);
                 let (width, height) = self.viewport_size;
@@ -1384,6 +1388,70 @@ pub impl App {
             Ok(self.to_viewport(x, y))
         };
         Ok((point("from")?, point("to")?))
+    }
+
+    /// `edit_points`: picking, deleting, moving and scaling the points of a cloud, as the right
+    /// pane and the Pointcloud ribbon do.
+    #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+    fn edit_points_command(&mut self, a: &Value) -> Answer {
+        use crate::app::pointcloud::{Event, Pick, Typed};
+        let action = a.get("action").and_then(Value::as_str).ok_or("action is required: picking, pick_box, pick_class, pick_all, pick_none, delete, move or scale")?;
+        if !self.model.as_ref().is_some_and(|m| m.layers.iter().any(|l| l.points)) {
+            return Err("no point cloud is open: call open_file first".into());
+        }
+        let mut send = |app: &mut Self, event: Event| {
+            let _ = app.update(Message::Pointcloud(event));
+        };
+        match action {
+            "picking" => {
+                let on = a.get("on").and_then(Value::as_bool).unwrap_or(!self.cloud.points.picking);
+                if on != self.cloud.points.picking {
+                    send(self, Event::Picking);
+                }
+            }
+            "pick_box" => {
+                if !self.cloud_picking() {
+                    return Err("switch the picking on first: action \"picking\"".into());
+                }
+                let ((x0, y0), (x1, y1)) = self.drag_ends(a)?;
+                let add = a.get("add").and_then(Value::as_bool).unwrap_or(false);
+                let (width, height) = self.viewport_size;
+                for done in [false, true] {
+                    let _ = self.update(Message::Navigate(crate::viewport::Navigate::Box { x0, y0, x1, y1, width, height, done, add }));
+                }
+            }
+            "pick_class" => {
+                let class = a.get("class").and_then(Value::as_str).ok_or("class is required: the name of a class or scan, as list_layers shows it without its part")?;
+                send(self, Event::Pick(Pick::Class(class.to_string())));
+            }
+            "pick_all" => send(self, Event::Pick(Pick::All)),
+            "pick_none" => send(self, Event::Pick(Pick::None)),
+            "delete" => send(self, Event::Delete),
+            "move" => {
+                let by = a.get("by").and_then(Value::as_array).filter(|b| b.len() == 3).ok_or("by is required: [x, y, z] in metres")?;
+                for (axis, v) in by.iter().enumerate() {
+                    send(self, Event::Type(Typed::Shift(axis), v.as_f64().ok_or("by holds numbers")?.to_string()));
+                }
+                send(self, Event::Shift);
+            }
+            "scale" => {
+                let factor = a.get("factor").and_then(Value::as_f64).ok_or("factor is required: a number above 0")?;
+                send(self, Event::Type(Typed::Factor, factor.to_string()));
+                send(self, Event::Scale);
+            }
+            other => return Err(format!("unknown action '{other}'")),
+        }
+        let total: usize = self.model.as_ref().map_or(0, |m| m.layers.iter().filter(|l| l.points).map(|l| l.vertex_count()).sum());
+        let status = match &self.status {
+            Status::Loaded(text) | Status::Error(text) => text.clone(),
+            _ => String::new(),
+        };
+        Ok(json!({ "picking": self.cloud.points.picking, "picked": self.cloud.points.picked.len(), "points": total, "steps": self.cloud_steps(), "status": status }))
+    }
+
+    #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
+    fn edit_points_command(&mut self, _a: &Value) -> Answer {
+        Err("this build has no point cloud product".into())
     }
 
     fn screen_xy(v: &Value) -> Option<(f32, f32)> {

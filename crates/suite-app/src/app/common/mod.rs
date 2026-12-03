@@ -13,6 +13,7 @@ pub(crate) mod origin_map;
 pub mod grids;
 pub mod caps;
 pub mod fields;
+pub mod cloud_points;
 pub(crate) mod later;
 pub(crate) mod precut;
 pub mod project_file;

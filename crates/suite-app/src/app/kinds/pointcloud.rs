@@ -25,6 +25,34 @@ pub struct State {
     pub last: Option<Meshed>,
     pub details: Option<(PathBuf, Result<Details, String>)>,
     pub stop: Arc<AtomicBool>,
+    /// Picking, deleting, moving and scaling the points drawn.
+    pub points: Points,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// What the product keeps of editing the points of the cloud shown.
+#[derive(Debug, Clone, Default)]
+pub struct Points {
+    /// The steps taken, to take back and make again.
+    pub edits: crate::cloud_edit::Edits,
+    /// The points picked, shown in colour.
+    pub picked: crate::cloud_edit::Selection,
+    /// What the picked points looked like before they were coloured.
+    pub painted: crate::cloud_edit::Painted,
+    /// A drag over the 3D view picks points.
+    pub picking: bool,
+    /// What is typed for a move (metres along x, y and z) and for a scale (a factor).
+    pub shift: [String; 3],
+    pub factor: String,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// A field of the editing of points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typed {
+    /// A move along x, y or z.
+    Shift(usize),
+    Factor,
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -44,6 +72,28 @@ pub enum Event {
     Done(Result<Done, String>),
     /// Stop the running job.
     Cancel,
+    /// A drag over the 3D view picks points: on or off.
+    Picking,
+    /// Pick the points of a class or scan, or all of them, or none (`Pick::Add` keeps what is picked).
+    Pick(Pick),
+    /// Take the picked points out.
+    Delete,
+    /// Type in a field of a move or a scale.
+    Type(Typed, String),
+    /// Move the picked points (all points when none is picked) by what is typed.
+    Shift,
+    /// Scale the picked points (all points when none is picked) by the factor typed, about their centre.
+    Scale,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// What to pick besides a drag.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pick {
+    /// The points of a class or scan, by its name.
+    Class(String),
+    All,
+    None,
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]

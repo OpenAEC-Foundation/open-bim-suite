@@ -20,6 +20,7 @@
 //!
 //! The section box, when on, limits the meshes, the export of the points and the drawing.
 
+pub mod points;
 pub mod scan_project;
 
 // the core of the application, under the paths the code of the product has always used
@@ -106,6 +107,12 @@ pub use crate::app::kinds::pointcloud::base::Done;
 pub use crate::app::kinds::pointcloud::base::State;
 
 pub use crate::app::kinds::pointcloud::base::Event;
+
+pub use crate::app::kinds::pointcloud::base::{Pick, Points, Typed};
+
+pub use crate::app::common::cloud_points::PICKED;
+
+pub use crate::points::PointsExt;
 
 /// The cloud a job works on: its file, and where the view draws the origin of that file
 /// (the loader moves a cloud with survey coordinates to a local origin).
@@ -261,6 +268,7 @@ pub impl App {
                 }
             }
             Event::Cancel => self.cloud.stop.store(true, Ordering::Relaxed),
+            Event::Picking | Event::Pick(_) | Event::Delete | Event::Type(..) | Event::Shift | Event::Scale => self.points_event(event),
             Event::Done(done) => {
                 self.meshing = false;
                 match done {

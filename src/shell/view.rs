@@ -437,6 +437,7 @@ impl Studio {
                 (l.text("Punten", "Points"), vec![smalls(&["cloud.points-smaller", "cloud.points-larger", "cloud.depth"])]),
                 (l.text("Kleur", "Colour"), vec![smalls(&["cloud.color-stored", "cloud.color-elevation"]), smalls(&["cloud.color-intensity", "cloud.color-class"])]),
                 (l.text("Doorsnede", "Section"), vec![large("section.box"), large("cloud.drawing")]),
+                (l.text("Punten kiezen", "Pick points"), vec![large("cloud.pick"), smalls(&["cloud.pick-all", "cloud.pick-none", "cloud.delete"])]),
                 (l.text("Mesh", "Mesh"), vec![large("cloud.mesh-terrain"), large("cloud.mesh-surface"), large("cloud.mesh-closed"), large("cloud.faces"), smalls(&["cloud.cancel"])]),
                 (l.text("Exporteren", "Export"), vec![large("cloud.export-points"), large("cloud.export-mesh")]),
             ],
@@ -830,6 +831,16 @@ impl Studio {
             return Self::pane(app.properties_body_for(p, l, geo));
         }
         column![
+        // Pointcloud: picking, deleting, moving and scaling points above the properties
+        #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+        if self.product() == Product::Pointcloud && app.cloud_file().is_some() {
+            return column![
+                container(iced::widget::scrollable(Self::pane(app.points_card(look, l)))).height(Length::FillPortion(3)),
+                iced::widget::rule::horizontal(1),
+                container(Self::pane(app.properties_body_for(p, l, geo))).height(Length::FillPortion(2)),
+            ]
+            .into();
+        }
             container(w::mono_label(look, l.text("Modelverkenner", "Model explorer"))).padding([4, 8]),
             container(app.model_explorer(p, l).map(Msg::App)).padding([0, 4]).width(Length::Fill).height(Length::FillPortion(2)),
             iced::widget::rule::horizontal(1),

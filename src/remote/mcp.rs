@@ -325,6 +325,17 @@ pub fn tools() -> Vec<Value> {
                 "from": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
                 "to": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
             }), &[], false),
+        tool("edit_points", "The Pointcloud product: pick, delete, move and scale the points of the open point cloud, as its right pane does, every step to take back with undo (the last eight). The points are those the 3D view draws; the file is left as it is. 'picking' switches the Drag a box tool on or off; with it on, 'pick_box' picks the points in a rectangle between two pixels of the last viewport screenshot (as 'drag' does), 'pick_class' the points of a class or scan, 'pick_all' and 'pick_none' all or none; 'delete' takes the picked points out; 'move' and 'scale' change the picked points, or all points when none is picked. Returns how many points are picked and how many there are.",
+            json!({
+                "action": { "type": "string", "enum": ["picking", "pick_box", "pick_class", "pick_all", "pick_none", "delete", "move", "scale"] },
+                "on": { "type": "boolean", "description": "picking: switch on (true) or off (false); default: toggle" },
+                "from": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "pick_box: one corner, in pixels of the last viewport screenshot" },
+                "to": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "pick_box: the opposite corner" },
+                "add": { "type": "boolean", "description": "pick_box: add to what is picked (Shift)" },
+                "class": { "type": "string", "description": "pick_class: the name of a class or scan, such as Ground or Building" },
+                "by": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "move: metres along x, y and z" },
+                "factor": { "type": "number", "description": "scale: the factor, above 0, about the centre of the picked points" }
+            }), &["action"], false),
         // the window itself, as a person drives it
         tool("ui_controls", "The controls the window shows now (buttons, tabs, fields, checkboxes, lists), each with its index, role, accessible name, value, state (disabled, checked, selected) and bounds in window pixels. Use the names or indices with ui_press and ui_type to drive the window as a person would.",
             json!({

@@ -58,7 +58,7 @@ pub impl App {
             explode: self.explode_index.as_ref(),
             offsets: &self.units,
             looks: &self.unit_looks,
-            drag_selects: self.drag_selects(),
+            drag_selects: self.drag_selects() || self.cloud_picking(),
             cursor3d: self.has_cursor3d(),
             buttons: self.mouse_buttons,
             hover: (self.measure.tool.is_some() || self.structural_hover_on() || self.edit_follows_cursor() || self.modeller.sketch.is_some() || self.modeller.grab.is_some() || self.modeller.tool.is_some() || self.modeller.grid_tool || self.copying() || self.modeller.rebar_edit.is_some() || self.modeller.rebar_on.is_some()) && !self.plane_picking,
