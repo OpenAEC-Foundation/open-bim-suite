@@ -132,6 +132,8 @@ pub struct Modeller {
     /// The dimension the tool is adding points to: its view and place. Every click while it is
     /// open is one more reference of that dimension, a chain, until Enter, Esc or the right button.
     pub dimension_chain: Option<(Arc<str>, usize)>,
+    /// The view depth being typed for the picked section (see `sections`).
+    pub section_depth: Option<String>,
     /// The 3D cursor (see `cursor3d`).
     pub cursor3d: crate::app::kinds::modeller::cursor3d::Cursor3d,
     /// The file the modelled project was opened from, when that file holds the project and

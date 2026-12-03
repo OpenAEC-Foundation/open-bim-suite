@@ -962,6 +962,11 @@ pub impl App {
             }
             Message::DimensionReference(choice) => self.modeller.dimension_reference = choice,
             Message::EndDimensionChain => self.modeller.dimension_chain = None,
+            Message::SetSectionLine(index, from, to) => self.set_section_line_at(index, from, to),
+            Message::SectionDepth(text) => self.modeller.section_depth = Some(text),
+            Message::SectionDepthApply => self.apply_section_depth(),
+            Message::FlipSection(index) => self.flip_section_at(index),
+            Message::OpenSection(index) => self.open_section_at(index),
             Message::DimensionValue(text) => self.modeller.dimension_value = Some(text),
             Message::DimensionValueApply => self.apply_dimension_value(),
             Message::SelectTab(i) => return self.select_tab(i),

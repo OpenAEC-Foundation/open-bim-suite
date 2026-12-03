@@ -42,6 +42,8 @@ pub enum MarkPick {
     Note(usize),
     /// A line drawn on the view (its index).
     Line(usize),
+    /// The mark of a section or an elevation on a floor plan (its place among the document's).
+    Section(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -341,8 +343,11 @@ impl App {
                 (path.as_ref() == view && self.mark_pick == Some(MarkPick::Dimension(*i))).then_some(*i)),
             noting: self.note_tool.then(|| self.note_to_place(l)),
             levelling: self.note_tool && self.level_tool && !is_plan,
+            heights: (self.document.reference_height(), self.document.level_basis()),
             cutting: self.section_tool && is_plan,
             sections: crate::drawing2d::plan_sections(&self.document, view),
+            section_marks: crate::drawing2d::plan_section_marks(&self.document, view).into_iter().map(|(k, ..)| k).collect(),
+            open_sections: self.document.sections().iter().enumerate().filter(|(_, s)| self.open_plans.iter().any(|p| p.path == s.path)).map(|(k, _)| k).collect(),
             grid: self.view_rules(view).grid,
             word: l.text("Doorsnede", "Section"),
             pick: self.mark_pick,
@@ -454,6 +459,23 @@ impl App {
                 );
                 rows = rows.push(self.dimension_value_field(view, k)).push(self.reference_controls(view, k, l));
                 rows = rows.push(choices(vec![tool(l.text("Andere kant", "Other side"), false, Message::FlipDimension), tool(l.text("Maat verwijderen", "Remove dimension"), false, Message::RemoveMark)]));
+            }
+            Some(MarkPick::Section(k)) => {
+                if let Some(section) = self.document.sections().get(k) {
+                    let depth = self.modeller.section_depth.clone().unwrap_or_else(|| format!("{:.2}", section.depth));
+                    rows = rows.push(text(section.name.clone()).size(12));
+                    rows = rows.push(hint(l.text("Kijkdiepte (m)", "View depth (m)")));
+                    rows = rows.push(text_input("", &depth).on_input(Message::SectionDepth).on_submit(Message::SectionDepthApply).size(12).padding([3, 6]));
+                    rows = rows.push(choices(vec![
+                        tool(l.text("Andere kijkrichting", "Flip direction"), false, Message::FlipSection(k)),
+                        tool(l.text("Doorsnede openen", "Open section"), false, Message::OpenSection(k)),
+                        tool(l.text("Doorsnede verwijderen", "Remove section"), false, Message::RemoveSection(Arc::from(section.path.as_str()))),
+                    ]));
+                    rows = rows.push(hint(l.text(
+                        "Sleep een eind om de doorsnede te verplaatsen of te draaien; dubbelklik opent hem.",
+                        "Drag an end to move or turn the section; a double click opens it.",
+                    )));
+                }
             }
             Some(MarkPick::Line(k)) => {
                 // a line of a shape is picked with all of it, and says what it is
@@ -615,6 +637,8 @@ impl App {
             Some(MarkPick::Line(k)) => {
                 self.document.remove_view_line(&view, k);
             }
+            // a section is removed with its own button, not with Delete over its mark
+            Some(pick @ MarkPick::Section(_)) => self.mark_pick = Some(pick),
             None => {}
         }
     }
@@ -814,10 +838,16 @@ pub struct ViewMarks {
     pub noting: Option<String>,
     /// The text tool places level marks: a click marks the height there.
     pub levelling: bool,
+    /// Where the project zero lies above NAP, and how heights are shown: what a level mark says.
+    pub heights: (Option<f64>, bim_core::LevelBasis),
     /// The section tool is on (a floor plan): two clicks draw a section.
     pub cutting: bool,
     /// The sections, drawn on a floor plan: name, line (plan).
     pub sections: Vec<(String, [f64; 2], [f64; 2])>,
+    /// The place of each of those sections among the document's.
+    pub section_marks: Vec<usize>,
+    /// The sections that have a tab open: their marks show highlighted.
+    pub open_sections: Vec<usize>,
     /// What a new section is called before its letter.
     pub word: &'static str,
     pub pick: Option<MarkPick>,
@@ -857,6 +887,10 @@ pub struct MarksState {
     pub first: Option<[f64; 2]>,
     pub aim: Option<[f64; 2]>,
     pub drag: Option<(usize, [f64; 2])>,
+    /// A section's mark being dragged: its place, which part of it and where the pointer was last.
+    pub section_drag: Option<(usize, SectionGrip, [f64; 2])>,
+    /// The mark picked by the last click and when: a second click on it soon after is a double click.
+    pub last_click: Option<(std::time::Instant, MarkPick)>,
     pub hover: bool,
     /// The points clicked of the shape a drawing tool is making, and the tool they are of.
     pub points: Vec<[f64; 2]>,
@@ -864,6 +898,20 @@ pub struct MarksState {
     /// The object snap the aim of a drawing tool is on.
     pub osnap: Option<Osnap>,
 }
+
+/// Which part of a section's mark a drag has hold of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SectionGrip {
+    /// Its start, or its end: that end follows the pointer.
+    Start,
+    End,
+    /// The line itself: it moves with the pointer.
+    Line,
+}
+
+/// How near the pointer must come to an end of a picked section's mark to take hold of that end
+/// (logical pixels).
+const GRIP: f32 = 10.0;
 
 /// The cut of a view as its tab shows it under its marks: the cut faces in their hatch and, on
 /// paper, the lines of the cut and of what is seen beyond it.
@@ -1075,6 +1123,27 @@ impl ViewMarks {
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(k, _)| MarkPick::Line(k))
         })
+        .or_else(|| self.section_at(screen, pointer).map(|(k, _)| MarkPick::Section(k)))
+    }
+
+    /// The section whose mark is under the pointer, and where it is on the screen: its start and
+    /// its end.
+    pub(crate) fn section_at(&self, screen: &Screen, pointer: Point) -> Option<(usize, [Point; 2])> {
+        self.sections.iter().zip(&self.section_marks)
+            .filter_map(|((_, from, to), k)| {
+                let (a, b) = (self.px(screen, *from)?, self.px(screen, *to)?);
+                Some((*k, [a, b], near(a, b, pointer)))
+            })
+            .filter(|(_, _, d)| *d <= PICK)
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(k, ends, _)| (k, ends))
+    }
+
+    /// The line of the section at place `k` of the document's, as this layer has it.
+    pub(crate) fn section_line(&self, k: usize) -> Option<([f64; 2], [f64; 2])> {
+        let i = self.section_marks.iter().position(|m| *m == k)?;
+        let (_, from, to) = self.sections.get(i)?;
+        Some((*from, *to))
     }
 
     pub fn busy(&self) -> bool {
@@ -1377,6 +1446,20 @@ impl canvas::Program<Message> for ViewMarks {
         let pointer = cursor.position_in(bounds);
         match event {
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                if let (Some((k, grip, last)), Some(p)) = (state.section_drag, pointer) {
+                    let (from, to) = self.section_line(k)?;
+                    let q = if grip == SectionGrip::Line { self.at(&screen, p)? } else { self.snap(&screen, p)? };
+                    let (from, to) = match grip {
+                        SectionGrip::Start => (q, to),
+                        SectionGrip::End => (from, q),
+                        SectionGrip::Line => {
+                            let step = [q[0] - last[0], q[1] - last[1]];
+                            ([from[0] + step[0], from[1] + step[1]], [to[0] + step[0], to[1] + step[1]])
+                        }
+                    };
+                    state.section_drag = Some((k, grip, q));
+                    return Some(canvas::Action::publish(Message::SetSectionLine(k, from, to)).and_capture());
+                }
                 if let (Some((k, grip)), Some(p)) = (state.drag, pointer) {
                     let q = self.at(&screen, p)?;
                     return Some(canvas::Action::publish(Message::MoveNote(self.view.clone(), k, [q[0] + grip[0], q[1] + grip[1]])).and_capture());
@@ -1447,6 +1530,21 @@ impl canvas::Program<Message> for ViewMarks {
                     return Some(canvas::Action::publish(Message::AddNote(self.view.clone(), q, wording.clone())).and_capture());
                 }
                 match self.mark_at(&screen, p) {
+                    Some(MarkPick::Section(k)) => {
+                        let again = state.last_click.is_some_and(|(when, last)| last == MarkPick::Section(k) && when.elapsed() < std::time::Duration::from_millis(500));
+                        state.last_click = Some((std::time::Instant::now(), MarkPick::Section(k)));
+                        // a double click goes to the section; one click picks its mark, and a drag
+                        // from there takes an end of it (when it was picked) or all of it along
+                        if again {
+                            return Some(canvas::Action::publish(Message::OpenSection(k)).and_capture());
+                        }
+                        if let (Some(q), Some((_, [a, b]))) = (self.at(&screen, p), self.section_at(&screen, p)) {
+                            let picked = self.pick == Some(MarkPick::Section(k));
+                            let grip = if picked && a.distance(p) <= GRIP { SectionGrip::Start } else if picked && b.distance(p) <= GRIP { SectionGrip::End } else { SectionGrip::Line };
+                            state.section_drag = Some((k, grip, q));
+                        }
+                        Some(canvas::Action::publish(Message::PickMark(Some(MarkPick::Section(k)))).and_capture())
+                    }
                     Some(pick) => {
                         if let (MarkPick::Note(k), Some(q)) = (pick, self.at(&screen, p)) {
                             let at = self.notes[k].at;
@@ -1458,7 +1556,10 @@ impl canvas::Program<Message> for ViewMarks {
                     None => self.pick.is_some().then(|| canvas::Action::publish(Message::PickMark(None))),
                 }
             }
-            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => state.drag.take().map(|_| canvas::Action::request_redraw()),
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                let dragged = state.section_drag.take().is_some();
+                state.drag.take().map(|_| canvas::Action::request_redraw()).or_else(|| dragged.then(canvas::Action::request_redraw))
+            }
             // the right button and Enter end the chain being made, or the polyline being drawn
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.chain.is_some() && pointer.is_some() => Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.chain.is_some() => Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()),
@@ -1501,9 +1602,23 @@ impl canvas::Program<Message> for ViewMarks {
         let mut frame = Frame::new(renderer, bounds.size());
         // the sections drawn on the plan: with the section tool, or over the model (as on a sheet
         // the view shows the marks it has itself)
-        for (name, from, to) in self.sections.iter().filter(|_| self.cutting || !self.on_paper) {
+        for ((name, from, to), k) in self.sections.iter().zip(&self.section_marks) {
             let letter = name.rsplit(' ').next().unwrap_or(name).to_string();
-            self.draw_section(&mut frame, &screen, *from, *to, letter, ink);
+            // the picked section, and those open in a tab, show in the accent colour
+            let picked = self.pick == Some(MarkPick::Section(*k));
+            let lit = picked || self.open_sections.contains(k);
+            // on paper the view draws its marks by itself: only what is lit is drawn here
+            if self.on_paper && !self.cutting && !lit {
+                continue;
+            }
+            self.draw_section(&mut frame, &screen, *from, *to, letter, if lit { p.accent } else { ink });
+            if picked {
+                for end in [*from, *to] {
+                    if let Some(at) = self.px(&screen, end) {
+                        frame.fill_rectangle(Point::new(at.x - 3.5, at.y - 3.5), Size::new(7.0, 7.0), p.accent);
+                    }
+                }
+            }
         }
         // the grid lines and levels of the view, as its drawing has them
         for d in &self.datums {
@@ -1621,7 +1736,7 @@ impl canvas::Program<Message> for ViewMarks {
                 (Some(_), _) if self.levelling => {
                     let (size, ink) = (self.note_size(&screen, aim, NOTE_SIZE), Color { a: 0.6, ..p.accent });
                     let at = draw_level_mark(&mut frame, c, size, ink);
-                    draw_note(&mut frame, at, &crate::document::level_text(aim[1]), size, ink, Align::Left, 0.0);
+                    draw_note(&mut frame, at, &bim_core::nap::level_label(aim[1], self.heights.0, self.heights.1), size, ink, Align::Left, 0.0);
                 }
                 (Some(wording), _) => draw_note(&mut frame, c, wording, self.note_size(&screen, aim, NOTE_SIZE), Color { a: 0.6, ..p.accent }, Align::Left, 0.0),
                 (None, Some(from)) if self.cutting => self.draw_section(&mut frame, &screen, from, aim, String::new(), p.accent),

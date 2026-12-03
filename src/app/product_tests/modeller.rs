@@ -609,6 +609,109 @@ pub mod dim_refs {
         assert!((section_dimension(&app, &section, 0).length() - 3.6).abs() < 1e-9);
     }
 
+    /// The two walls with a section along x = 2 from y = -1 to y = 5 (looking west), made as the
+    /// section tool makes it, and the floor plan open again: the plan's and the section's names.
+    fn plan_with_section() -> (App, Arc<str>, Arc<str>) {
+        let (mut app, plan) = plan_open();
+        let _ = app.update(Message::NewSection([2.0, -1.0], [2.0, 5.0], "Section"));
+        let section: Arc<str> = Arc::from(app.document.sections()[0].path.as_str());
+        assert_eq!(app.shown_view(), Some(&*section), "the new section opens");
+        app.open_plan(&plan);
+        if let Some((_, to, _)) = app.anim.take() {
+            app.camera = to;
+        }
+        assert_eq!(app.shown_view(), Some(&*plan));
+        (app, plan, section)
+    }
+
+    #[test]
+    fn a_click_on_a_sections_mark_picks_it_and_a_double_click_goes_to_it() {
+        use crate::app::drawings::marks::MarkPick;
+        let (mut app, _, section) = plan_with_section();
+        let on_line = at_px(&app, [2.0, 4.2]);
+        let sent = app.click_marks(&[on_line]).expect("a drawing shows");
+        assert_eq!(app.mark_pick, Some(MarkPick::Section(0)), "{sent:?}");
+        // the mark of a section that is open shows in the accent colour
+        assert_eq!(app.marks_layer(app.theme.palette(), openaec_ui::Language::English).unwrap().open_sections, [0]);
+        // two clicks one after the other: the section opens
+        let _ = app.update(Message::PickMark(None));
+        app.click_marks(&[on_line, on_line]).expect("a drawing shows");
+        assert_eq!(app.shown_view(), Some(&*section));
+    }
+
+    #[test]
+    fn a_section_marks_depth_and_direction_are_changed_in_the_pane_and_it_is_cut_anew() {
+        use crate::app::drawings::marks::MarkPick;
+        let (mut app, _, section) = plan_with_section();
+        let _ = app.update(Message::PickMark(Some(MarkPick::Section(0))));
+        app.cuts.insert(section.to_string(), Arc::default());
+        let _ = app.update(Message::SectionDepth("7.5".to_string()));
+        let _ = app.update(Message::SectionDepthApply);
+        assert_eq!(app.document.section(&section).unwrap().depth, 7.5);
+        assert!(!app.cuts.contains_key(&*section), "cut anew");
+        // a text that is no length changes nothing
+        let _ = app.update(Message::SectionDepth("far".to_string()));
+        let _ = app.update(Message::SectionDepthApply);
+        assert_eq!(app.document.section(&section).unwrap().depth, 7.5);
+        // a dimension in it between the two walls, then the section looks the other way: the line
+        // runs from y = 5 to y = -1, u = 5 - y, the dimension stays on its walls
+        let _ = app.update(Message::AddDimension(section.clone(), [1.0, 1.0], [4.0, 1.0]));
+        let _ = app.update(Message::FlipSection(0));
+        let s = app.document.section(&section).unwrap();
+        assert_eq!((s.from, s.to), ([2.0, 5.0], [2.0, -1.0]));
+        let d = &s.dimensions[0];
+        assert_eq!(d.anchors.map(|a| a.map(|a| a.element)), [Some(2), Some(1)], "the walls changed places");
+        assert_eq!((d.from, d.to), ([2.0, 1.0], [5.0, 1.0]));
+    }
+
+    #[test]
+    fn dragging_an_end_of_a_picked_section_mark_turns_it_and_a_drag_of_the_line_moves_it() {
+        use crate::app::drawings::marks::{MarkPick, MarksState};
+        use iced::widget::canvas::Program;
+        let (mut app, _, section) = plan_with_section();
+        // a line that lies in the picture
+        let _ = app.update(Message::SetSectionLine(0, [2.0, -0.5], [2.0, 3.5]));
+        let _ = app.update(Message::PickMark(Some(MarkPick::Section(0))));
+        let bounds = iced::Rectangle::new(iced::Point::ORIGIN, iced::Size::new(app.viewport_size.0, app.viewport_size.1));
+        let message = |action: Option<iced::widget::canvas::Action<Message>>| action.and_then(|a| a.into_inner().0);
+        let press = iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left));
+        let moved = iced::Event::Mouse(iced::mouse::Event::CursorMoved { position: iced::Point::ORIGIN });
+        let at = |app: &App, q: [f64; 2]| {
+            let (x, y) = at_px(app, q);
+            iced::mouse::Cursor::Available(iced::Point::new(x, y))
+        };
+        // the end at y = 3.5 taken and brought to (4, 3.8): the section turns
+        let marks = app.marks_layer(app.theme.palette(), openaec_ui::Language::English).unwrap();
+        let mut state = MarksState::default();
+        let _ = marks.update(&mut state, &press, bounds, at(&app, [2.0, 3.5]));
+        let sent = message(marks.update(&mut state, &moved, bounds, at(&app, [4.0, 3.8]))).expect("the line moves");
+        let Message::SetSectionLine(0, from, to) = sent else { panic!("{sent:?}") };
+        assert_eq!(from, [2.0, -0.5], "the other end stays");
+        assert!((to[0] - 4.0).abs() < 0.05 && (to[1] - 3.8).abs() < 0.05, "{to:?}");
+        let _ = app.update(Message::SetSectionLine(0, from, to));
+        assert_eq!(app.document.section(&section).unwrap().to, to);
+        // the line dragged by its middle: it moves as the pointer does
+        let marks = app.marks_layer(app.theme.palette(), openaec_ui::Language::English).unwrap();
+        let mut state = MarksState::default();
+        let (a, b) = (app.document.section(&section).unwrap().from, app.document.section(&section).unwrap().to);
+        let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let _ = marks.update(&mut state, &press, bounds, at(&app, middle));
+        let sent = message(marks.update(&mut state, &moved, bounds, at(&app, [middle[0] + 1.0, middle[1]]))).expect("the line moves");
+        let Message::SetSectionLine(0, from, to2) = sent else { panic!("{sent:?}") };
+        assert!((from[0] - (a[0] + 1.0)).abs() < 1e-3 && (to2[0] - (b[0] + 1.0)).abs() < 1e-3 && (from[1] - a[1]).abs() < 1e-3, "{from:?} {to2:?}");
+    }
+
+    #[test]
+    fn a_dimension_in_a_section_follows_the_line_when_it_is_moved() {
+        let (mut app, _, section) = plan_with_section();
+        let _ = app.update(Message::AddDimension(section.clone(), [1.0, 1.0], [4.0, 1.0]));
+        // the line starts a metre further south: u = y + 2, so the walls are at u = 2 and u = 5
+        let _ = app.update(Message::SetSectionLine(0, [2.0, -2.0], [2.0, 5.0]));
+        let d = section_dimension(&app, &section, 0);
+        assert_eq!((d.from, d.to), ([2.0, 1.0], [5.0, 1.0]));
+        assert!((d.length() - 3.0).abs() < 1e-9, "the walls did not move");
+    }
+
     #[test]
     fn a_dimension_keeps_what_it_holds_on_to_in_the_file() {
         let (app, plan) = dimensioned();

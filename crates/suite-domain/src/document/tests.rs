@@ -675,3 +675,42 @@ fn an_anchor_to_a_wall_face_or_a_grid_line_keeps_its_kind_in_the_file() {
     assert_eq!(Anchor::from_ifcx(&plain.to_ifcx()).map(|a| (a.side, a.grid)), Some((0, false)));
     assert_eq!(plain.to_ifcx().as_array().map(Vec::len), Some(4));
 }
+
+#[test]
+fn a_sections_line_depth_and_direction_can_be_changed() {
+    let mut doc = Document::from_model(&model_with(&[("00", 0.0)]));
+    let s = doc.add_section("Section A", [0., 0.], [4., 0.], 10.).unwrap();
+    assert!(doc.set_section_depth(&s, 6.0));
+    assert_eq!(doc.section(&s).unwrap().depth, 6.0);
+    assert!(!doc.set_section_depth(&s, 0.0) && !doc.set_section_depth(&s, f64::NAN) && !doc.set_section_depth("none", 3.0));
+    // turned to run north from (1, 1): its u now runs up the plan
+    assert!(doc.set_section_line(&s, [1., 1.], [1., 5.]));
+    assert_eq!(doc.section(&s).unwrap().axes().0, [0., 1.]);
+    assert!(!doc.set_section_line(&s, [1., 1.], [1., 1.05]), "a line under 10 cm is refused");
+    assert_eq!((doc.section(&s).unwrap().from, doc.section(&s).unwrap().depth), ([1., 1.], 6.0));
+}
+
+#[test]
+fn a_section_that_looks_the_other_way_keeps_what_is_drawn_on_it_in_place() {
+    let mut doc = Document::from_model(&model_with(&[("00", 0.0)]));
+    // a line 4 m long: u runs 0 to 4
+    let s = doc.add_section("Section A", [1., 1.], [1., 5.], 10.).unwrap();
+    assert!(doc.add_dimension(&s, [0.5, 1.0], [3.0, 2.0]));
+    assert!(doc.add_note(&s, [1.0, 2.0], "A"));
+    assert!(doc.flip_section(&s));
+    let section = doc.section(&s).unwrap();
+    // it runs the other way now, so it looks the other way
+    assert_eq!((section.from, section.to), ([1., 5.], [1., 1.]));
+    assert_eq!(section.axes().1, [1., 0.], "it looks east now, it looked west");
+    // u counts from the other end: 0.5 is 3.5, 3 is 1, and the dimension stays the same length
+    let d = &section.dimensions[0];
+    assert_eq!((d.from, d.to), ([1.0, 2.0], [3.5, 1.0]));
+    assert!((d.length() - 2.5_f64.hypot(1.0)).abs() < 1e-9);
+    assert_eq!(section.notes[0].at, [3.0, 2.0]);
+    // flipped again, everything is where it was
+    assert!(doc.flip_section(&s));
+    let d = &doc.section(&s).unwrap().dimensions[0];
+    assert_eq!((d.from, d.to), ([0.5, 1.0], [3.0, 2.0]));
+    assert_eq!(doc.section(&s).unwrap().notes[0].at, [1.0, 2.0]);
+    assert!(!doc.flip_section("none"));
+}

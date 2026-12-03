@@ -438,6 +438,16 @@ pub enum Message {
     /// on to moves (see `modeller::dim_refs`).
     DimensionValue(String),
     DimensionValueApply,
+    /// A section's mark dragged on a floor plan: its place among the document's sections and its
+    /// new line.
+    SetSectionLine(usize, [f64; 2], [f64; 2]),
+    /// The view depth being typed for the picked section, and Enter there.
+    SectionDepth(String),
+    SectionDepthApply,
+    /// The section at this place looks the other way.
+    FlipSection(usize),
+    /// Goes to the section at this place: its tab opens.
+    OpenSection(usize),
     /// What the dimension tool's clicks hold on to: the centre of a wall, its faces, a grid line.
     DimensionReference(crate::app::kinds::modeller::base::DimensionReference),
     /// Enter or the right button: the chain being made is done.

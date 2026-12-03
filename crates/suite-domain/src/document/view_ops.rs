@@ -89,6 +89,55 @@ impl Document {
         Some(path)
     }
 
+    /// Gives section or elevation `path` the line `from` → `to` (at least 10 cm long), keeping how
+    /// far it looks and what is drawn on it. False for a line too short or not finite, or a path
+    /// that is no section.
+    pub fn set_section_line(&mut self, path: &str, from: [f64; 2], to: [f64; 2]) -> bool {
+        if !from.iter().chain(&to).all(|v| v.is_finite()) || (to[0] - from[0]).hypot(to[1] - from[1]) < 0.1 {
+            return false;
+        }
+        let Some(s) = self.sections.iter_mut().find(|s| s.path == path) else { return false };
+        (s.from, s.to) = (from, to);
+        true
+    }
+
+    /// Gives section or elevation `path` the depth it looks beyond its line (metres, above zero).
+    pub fn set_section_depth(&mut self, path: &str, depth: f64) -> bool {
+        if !(depth.is_finite() && depth > 0.0) {
+            return false;
+        }
+        let Some(s) = self.sections.iter_mut().find(|s| s.path == path) else { return false };
+        s.depth = depth;
+        true
+    }
+
+    /// Makes section or elevation `path` look the other way: its line runs the other way, so it
+    /// looks to the other side. What is drawn on it (dimensions, texts, lines, fills, its crop)
+    /// is mirrored with it, as the drawing is, so it stays where it was on what it is about.
+    pub fn flip_section(&mut self, path: &str) -> bool {
+        let Some(s) = self.sections.iter_mut().find(|s| s.path == path) else { return false };
+        let length = (s.to[0] - s.from[0]).hypot(s.to[1] - s.from[1]);
+        std::mem::swap(&mut s.from, &mut s.to);
+        let m = |q: [f64; 2]| [length - q[0], q[1]];
+        for d in &mut s.dimensions {
+            d.mirror_u(length);
+        }
+        for n in &mut s.notes {
+            n.at = m(n.at);
+        }
+        for l in &mut s.lines {
+            *l = [m(l[0]), m(l[1])];
+        }
+        for f in &mut s.fills {
+            f.loops.iter_mut().flatten().for_each(|q| *q = m(*q));
+        }
+        s.crop = s.crop.map(|(lo, hi)| {
+            let (a, b) = (m(lo), m(hi));
+            ([a[0].min(b[0]), a[1].min(b[1])], [a[0].max(b[0]), a[1].max(b[1])])
+        });
+        true
+    }
+
     /// The next free section name: `<word> A`, `<word> B`, ..
     pub fn next_section_name(&self, word: &str) -> String {
         let taken = |name: &str| self.sections.iter().any(|s| same_name(&s.name, name));

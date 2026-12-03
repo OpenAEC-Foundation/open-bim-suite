@@ -358,6 +358,20 @@ impl Dimension {
         self.chain = (refs.len() > 2 || offset != 0.006 || off_axis || baseline.is_some()).then(|| DimensionChain { axis, offset, baseline, inner: refs[1..refs.len() - 1].to_vec() });
     }
 
+    /// The dimension of a section as it is when the section looks the other way: its points
+    /// mirrored in u about the middle of a line `length` long. The result is the mirror image of
+    /// what it was, line and all.
+    pub fn mirror_u(&mut self, length: f64) {
+        let m = |q: [f64; 2]| [length - q[0], q[1]];
+        let mut refs: Vec<_> = self.references().map(|(q, a)| (m(q), a)).collect();
+        refs.reverse();
+        let axis = self.axis();
+        if let Some(c) = &mut self.chain {
+            c.baseline = c.baseline.map(m);
+        }
+        self.set_references(&refs, [axis[0], -axis[1]]);
+    }
+
     /// Its length (metres).
     pub fn length(&self) -> f64 {
         if self.chain.is_some() { self.station(self.to).abs() }
