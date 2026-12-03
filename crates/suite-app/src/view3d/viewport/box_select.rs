@@ -55,6 +55,27 @@ pub struct BoxOverlay {
     pub to: Vec2,
 }
 
+impl BoxOverlay {
+    /// Dragged to the left: a crossing, which takes what it touches; to the right a window.
+    pub fn crossing(&self) -> bool {
+        self.to.x < self.from.x
+    }
+
+    /// The light tint inside: blue for a window, green for a crossing.
+    pub fn fill(&self) -> Color {
+        if self.crossing() {
+            Color::from_rgba8(0, 180, 0, 0.15)
+        } else {
+            Color::from_rgba8(0, 120, 215, 0.15)
+        }
+    }
+
+    /// The dashes of the outline: none (solid) for a window, dashed for a crossing.
+    pub fn dash(&self) -> Option<&'static [f32]> {
+        self.crossing().then_some(&[5.0, 4.0])
+    }
+}
+
 impl<Message> canvas::Program<Message> for BoxOverlay {
     type State = ();
 
@@ -64,10 +85,11 @@ impl<Message> canvas::Program<Message> for BoxOverlay {
         let (lo, hi) = (self.from.min(self.to), self.from.max(self.to));
         let outline = Path::rectangle(Point::new(lo.x, lo.y), Size::new(hi.x - lo.x, hi.y - lo.y));
         let mut stroke = Stroke::default().with_color(AMBER).with_width(1.0);
-        if self.to.x < self.from.x {
+        if let Some(segments) = self.dash() {
             // a crossing: dashed
-            stroke.line_dash = canvas::LineDash { segments: &[5.0, 4.0], offset: 0 };
+            stroke.line_dash = canvas::LineDash { segments, offset: 0 };
         }
+        frame.fill(&outline, self.fill());
         frame.stroke(&outline, stroke);
         vec![frame.into_geometry()]
     }
@@ -122,6 +144,17 @@ mod tests {
         let (index, vp) = row();
         let units = units_in_box(&index, &[], vp, (900.0, 100.0), (Vec2::new(350.0, 50.0), Vec2::new(50.0, 60.0)), &|_| false);
         assert_eq!(ids(&index, &units), vec![10, 20]);
+    }
+
+    #[test]
+    fn a_window_is_drawn_solid_and_blue_and_a_crossing_dashed_and_green() {
+        let window = BoxOverlay { from: Vec2::new(10.0, 10.0), to: Vec2::new(80.0, 60.0) };
+        let crossing = BoxOverlay { from: Vec2::new(80.0, 10.0), to: Vec2::new(10.0, 60.0) };
+        assert!(!window.crossing() && crossing.crossing());
+        assert!(window.fill().b > window.fill().g && crossing.fill().g > crossing.fill().b, "tinted differently");
+        assert!(window.fill().a > 0.0 && window.fill().a < 0.3, "a light tint");
+        assert_eq!(window.dash(), None);
+        assert_eq!(crossing.dash(), Some(&[5.0, 4.0][..]));
     }
 
     #[test]
