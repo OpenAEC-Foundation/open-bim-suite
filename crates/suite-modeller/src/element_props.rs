@@ -899,6 +899,18 @@ pub impl App {
 
     /// Puts `changed` in the place of the element with its id, if the kernel can make it; else
     /// keeps the element and shows why.
+    /// The selected slab takes `role` (floor, roof or ceiling): the same planar element with
+    /// another IFC class, as one step.
+    fn set_slab_role(&mut self, role: bim_core::SlabRole) {
+        let Some(e) = self.defined().cloned() else { return };
+        let grid = self.modeller.model.grid;
+        let shape = e.shape_in_project(&grid);
+        match shape.with_slab_role(role) {
+            Some(changed) if changed != shape => self.change_element(e.reshaped(&grid, changed)),
+            _ => {}
+        }
+    }
+
     fn change_element(&mut self, changed: Element) {
         let id = changed.id;
         match self.modeller.model.replace(changed) {
@@ -1014,6 +1026,15 @@ pub impl App {
                 _ => false,
             };
             rows = if fixed { rows.push(prop_row(p, label.to_string(), self.element_field_text(e, f))) } else { rows.push(field(label, f)) };
+        }
+        // a slab is a floor, a roof or a ceiling: the same element, to change into another
+        if let Shape::Planar(PlanarDef { form: PlanarForm::Slab { role, .. }, .. }) = &shape {
+            let mut kinds = iced::widget::Row::new().spacing(4);
+            for (of, name) in [(bim_core::SlabRole::Floor, l.text("Vloer", "Floor")), (bim_core::SlabRole::Roof, l.text("Dak", "Roof")), (bim_core::SlabRole::Ceiling, l.text("Plafond", "Ceiling"))] {
+                let on = *role == of;
+                kinds = kinds.push(button(text(name).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::SlabRole(of)));
+            }
+            rows = rows.push(prop_row(p, l.text("Soort", "Kind").to_string(), String::new())).push(kinds);
         }
         // a member: its strength class, its ends and its length
         if matches!(shape, Shape::Linear(_)) {

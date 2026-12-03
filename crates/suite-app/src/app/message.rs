@@ -92,6 +92,8 @@ pub enum Message {
     /// The drawing set the plan the right pane shows follows (none: no set), when its rules are
     /// applied, and an application now.
     ViewDrawingSet(Option<String>),
+    /// The selected slab becomes a floor, a roof or a ceiling: the same element, another class.
+    SlabRole(bim_core::SlabRole),
     ViewAnnotateMode(crate::document::AnnotateMode),
     ViewAnnotateNow,
     /// The scale picked for that view in its own tab (1 : this).

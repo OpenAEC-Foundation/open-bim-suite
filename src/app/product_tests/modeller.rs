@@ -9425,6 +9425,26 @@ pub mod labels {
     }
 
     #[test]
+    fn a_floor_is_made_a_roof_from_the_pane_as_the_same_element_in_one_step() {
+        let (mut app, _) = super::dim_refs::dimensioned();
+        let form = bim_core::element::PlanarForm::Slab { outline: vec![glam::DVec2::ZERO, glam::DVec2::new(4.0, 0.0), glam::DVec2::new(4.0, 3.0), glam::DVec2::new(0.0, 3.0)], holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: bim_core::SlabRole::Floor, slope: None };
+        let id = app.add_element("Slab", None, bim_core::Shape::Planar(bim_core::PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        app.keep_model_history();
+        app.select_modelled(id);
+        let class = |app: &App| app.modeller.model.get(id).unwrap().class();
+        assert_eq!(class(&app), "IfcSlab");
+        let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
+        assert!(ui.find("Roof").is_ok() && ui.find("Ceiling").is_ok(), "the kinds are offered in the pane");
+        drop(ui);
+        let count = app.modeller.model.iter().count();
+        let _ = app.update(crate::app::Message::SlabRole(bim_core::SlabRole::Roof));
+        assert_eq!((class(&app), app.modeller.model.iter().count()), ("IfcRoof", count), "the same element, not made again");
+        assert_eq!(app.selected_modelled(), vec![id]);
+        let _ = app.update(crate::app::Message::Undo);
+        assert_eq!(class(&app), "IfcSlab", "one step");
+    }
+
+    #[test]
     fn applying_a_drawing_set_labels_what_its_rules_speak_of_and_marks_it() {
         use crate::document::AnnotateMode;
         let (mut app, plan) = super::dim_refs::dimensioned();
