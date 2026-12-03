@@ -674,6 +674,64 @@ pub impl App {
         self.change_element(changed);
     }
 
+    /// The selected elements with a body (not connections), in the order they were picked.
+    fn selected_bodies_in_order(&self) -> Vec<bim_core::ElementId> {
+        self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() != bim_core::BaseKind::Connection)).collect()
+    }
+
+    /// Whether exactly two walls or slabs are selected, which a line join can join.
+    fn selected_planars(&self) -> bool {
+        let planar = |id: bim_core::ElementId| self.modeller.model.get(id).is_some_and(|e| matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. } | PlanarForm::Slab { .. }, .. })));
+        let picked = self.selected_bodies_in_order();
+        picked.len() == 2 && picked.into_iter().all(planar)
+    }
+
+    /// Joins the wall and the slab, or the two slabs (or walls), selected, as the model joins
+    /// them unless told otherwise (a slab runs through over a wall, the thicker one of two slabs
+    /// does). Two joined already take the join again. What cannot be joined (not touching) is
+    /// refused.
+    fn join_planes(&mut self, name: &str) {
+        self.modeller.refusal = None;
+        if !self.selected_planars() {
+            self.modeller.refusal = Some(bim_core::Refusal::WallJoin);
+            return;
+        }
+        let picked = self.selected_bodies_in_order();
+        let made = match self.modeller.model.line_join_default(picked[0], picked[1]) {
+            Ok(made) => made,
+            Err(refusal) => {
+                self.modeller.refusal = Some(refusal);
+                return;
+            }
+        };
+        self.put_join(name, made);
+    }
+
+    /// Makes connection `made`, or gives the connection that joins the same members already its
+    /// definition.
+    fn put_join(&mut self, name: &str, made: ConnectionDef) {
+        let same = |c: &ConnectionDef| {
+            let mut a: Vec<_> = c.members().collect();
+            let mut b: Vec<_> = made.members().collect();
+            a.sort();
+            b.sort();
+            c.kind != ConnectionKind::Cut && a == b
+        };
+        let existing = self.modeller.model.iter().find(|e| matches!(&e.shape, Shape::Connection(c) if same(c))).cloned();
+        if let Some(mut joined) = existing {
+            joined.shape = Shape::Connection(made);
+            match self.modeller.model.replace(joined) {
+                Ok(()) => self.show_modelled(),
+                Err(refusal) => self.modeller.refusal = Some(refusal),
+            }
+            return;
+        }
+        let level = self.modeller.model.get(made.primary).and_then(|e| e.level.clone());
+        if let Err(refusal) = self.add_element(name, level, Shape::Connection(made)) {
+            self.modeller.refusal = Some(refusal);
+        }
+    }
+
     /// Gives the selected join of planar elements another edge finish: square (the primary runs
     /// through), mitre or bevel. A join of parts left apart is made again for it.
     fn set_join_finish(&mut self, finish: bim_core::EdgeFinish) {

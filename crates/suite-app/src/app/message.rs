@@ -571,6 +571,8 @@ pub enum Message {
     SwapJoin,
     /// Give the selected join of planar elements (walls, slabs) another edge finish.
     JoinFinish(bim_core::EdgeFinish),
+    /// Join the wall and the slab, or the two slabs, selected, the join named so.
+    JoinPlanes(&'static str),
     /// A click on a join's mark: it is selected.
     PickJoin(bim_core::ElementId),
     /// A finger (`true`) or a mouse button (`false`) went down.

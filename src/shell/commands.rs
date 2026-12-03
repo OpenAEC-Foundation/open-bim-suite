@@ -253,6 +253,10 @@ impl Studio {
             Command::new("model.mitre", l.text("Verstek", "Mitre"), go(Message::Connect(bim_core::ConnectionKind::Mitre, l.text("Verbinding", "Connection"))))
                 .icon(small("draw.l-shape"), large("draw.l-shape"))
                 .enabled(app.selected_linear() == 2),
+            // a wall and a slab, or two slabs, joined along the line they meet at
+            Command::new("model.join-planes", l.text("Vlakken", "Planes"), go(Message::JoinPlanes(l.text("Verbinding", "Connection"))))
+                .icon(small("draw.l-shape"), large("draw.l-shape"))
+                .enabled(app.selected_planars()),
             Command::new("model.edit", l.text("Bewerken", "Edit"), go(Message::EditMode))
                 .icon(small("object.edit"), large("object.edit"))
                 .toggle(app.modeller.edit.is_some() || app.modeller.sketch.is_some())

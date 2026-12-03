@@ -8202,6 +8202,11 @@ pub mod join_finishes {
         assert!(ok.unjoined_corners().is_empty() && ok.join_marks(iced::Color::BLACK, iced::Color::WHITE).is_none());
     }
 
+    fn slab(outline: [(f64, f64); 4], top: f64) -> Shape {
+        let outline = outline.iter().map(|(x, y)| DVec2::new(*x, *y)).collect();
+        Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.2, openings: Vec::new(), build_up: None })
+    }
+
     fn line_of(app: &App, join: bim_core::ElementId) -> (ConnectionKind, bim_core::LineJoin) {
         match &app.modeller.model.get(join).unwrap().shape {
             Shape::Connection(c) => (c.kind, c.line),
@@ -8250,6 +8255,54 @@ pub mod join_finishes {
         // nothing at or below zero
         let _ = app.update(Message::ElementField(ElementField::Bevel, "0".into()));
         assert_eq!(line_of(&app, join).1.bevel, Some(0.05));
+    }
+
+    #[test]
+    fn a_wall_and_a_slab_or_two_slabs_are_joined_from_the_selection() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let w = app.add_element("Wall", None, wall(DVec2::ZERO, DVec2::new(5.0, 0.0))).unwrap();
+        let floor = app.add_element("Slab", None, slab([(-1.0, -1.0), (6.0, -1.0), (6.0, 1.0), (-1.0, 1.0)], 0.1)).unwrap();
+        let far = app.add_element("Slab", None, slab([(20.0, 20.0), (26.0, 20.0), (26.0, 24.0), (20.0, 24.0)], 0.1)).unwrap();
+        app.keep_model_history();
+        // a wall and a slab: one join, the slab running through
+        app.select_modelled_all(&[w, floor]);
+        assert!(app.selected_planars());
+        let _ = app.update(Message::JoinPlanes("Connection"));
+        assert!(app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+        let made = joins(&app);
+        assert_eq!(made.len(), 1);
+        let primary = |app: &App| match &app.modeller.model.get(made[0]).unwrap().shape {
+            Shape::Connection(c) => c.primary,
+            _ => unreachable!(),
+        };
+        assert_eq!(primary(&app), floor);
+        // pressed again, it is the same join, not another
+        app.select_modelled_all(&[w, floor]);
+        let _ = app.update(Message::JoinPlanes("Connection"));
+        assert_eq!(joins(&app).len(), 1);
+        // its properties swap who runs through
+        app.select_modelled(made[0]);
+        let _ = app.update(Message::SwapJoin);
+        assert_eq!(primary(&app), w);
+        // not touching: refused as other refusals are, and nothing is made
+        app.select_modelled_all(&[floor, far]);
+        let _ = app.update(Message::JoinPlanes("Connection"));
+        assert_eq!(app.modeller.refusal, Some(bim_core::Refusal::NotTouching));
+        assert_eq!(joins(&app).len(), 1);
+        // two slabs that lie over each other run parallel: square, but no mitre
+        let upper = app.add_element("Slab", None, slab([(0.0, -1.0), (7.0, -1.0), (7.0, 1.0), (0.0, 1.0)], 0.2)).unwrap();
+        app.select_modelled_all(&[floor, upper]);
+        let _ = app.update(Message::JoinPlanes("Connection"));
+        let second = *joins(&app).iter().find(|j| **j != made[0]).expect("a join of two slabs");
+        app.select_modelled(second);
+        let _ = app.update(Message::JoinFinish(bim_core::EdgeFinish::Mitre));
+        assert_eq!(app.modeller.refusal, Some(bim_core::Refusal::Parallel));
+        assert_eq!(line_of(&app, second).1.finish, None);
+        // a column is no planar element
+        let (mut app, column, beam) = i_column_and_beam();
+        app.select_modelled_all(&[column, beam]);
+        assert!(!app.selected_planars());
     }
 }
 
