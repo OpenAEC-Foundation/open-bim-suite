@@ -306,6 +306,10 @@ pub impl App {
             if let Some(view) = self.view_properties(p, l) {
                 content = content.push(section(l.text("Weergave", "View"))).push(view).push(rule::horizontal(1));
             }
+            // the design options and variants of the modelled project
+            if let Some(rows) = self.options_panel(p, l) {
+                content = content.push(section(l.text("Ontwerpopties", "Design options"))).push(rows).push(rule::horizontal(1));
+            }
             if picked && !pd.info.is_empty() {
                 content = content.push(section(l.text("Project", "Project")));
                 for (k, v) in &pd.info {
@@ -368,6 +372,10 @@ pub impl App {
         // a modelled element's definition, typed in
         if let Some(rows) = self.element_properties(p, l) {
             content = content.push(section(l.text("Definitie", "Definition"))).push(rows).push(rule::horizontal(1));
+        }
+        // the design option the selected elements belong to
+        if let Some(rows) = self.option_of_selection(p, l) {
+            content = content.push(section(l.text("Ontwerpoptie", "Design option"))).push(rows).push(rule::horizontal(1));
         }
 
         if let Some(rows) = self.space_properties(p, l) {

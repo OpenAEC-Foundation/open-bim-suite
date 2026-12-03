@@ -15,7 +15,7 @@ pub(crate) mod ext {
     pub(crate) use super::*;
     pub(crate) mod modeller {
         pub(crate) use crate::sketch::{SegmentExt, SketchOfExt};
-        pub(crate) use crate::{ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, Cursor3dExt, CurtainExt, DimRefsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt};
+        pub(crate) use crate::{ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, DesignOptionsExt, Cursor3dExt, CurtainExt, DimRefsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt};
         pub(crate) use crate::ModellerExt2;
     }
 }
@@ -68,6 +68,8 @@ pub mod dim_refs;
 pub use dim_refs::DimRefsExt;
 pub mod exchange;
 pub use exchange::ExchangeExt;
+pub mod options;
+pub use options::DesignOptionsExt;
 pub mod explorer;
 pub use explorer::ExplorerExt;
 pub mod grab;
@@ -142,6 +144,10 @@ pub impl App {
         }
         // what could not be read: saved again, the file would lose it
         let mut unread = 0usize;
+        // a variant's or an option's file put together with the files it imports: its elements
+        // are looked at, the definitions of the options are not its own
+        let composed = model.project.elements.iter().any(|d| d.get(crate::export::ifcx::VARIANT).is_some() || d.get(crate::export::ifcx::OPTION_LAYER).is_some());
+        let mut options = None;
         for definition in &model.project.elements {
             // a grid line comes under its own key, an element as it is
             if let Some(library) = definition.get(crate::export::ifcx::LIBRARY) {
@@ -158,6 +164,9 @@ pub impl App {
                     Ok(rooms) => self.modeller.rooms = rooms,
                     Err(_) => unread += 1,
                 }
+            } else if let Some(o) = definition.get(crate::export::ifcx::OPTIONS) {
+                options = Some(o);
+            } else if definition.get(crate::export::ifcx::VARIANT).is_some() || definition.get(crate::export::ifcx::OPTION_LAYER).is_some() {
             } else if let Some(grid) = definition.get(crate::export::ifcx::GRID) {
                 match serde_json::from_value::<bim_core::GridDef>(grid.clone()) {
                     Ok(grid) => {
@@ -173,11 +182,15 @@ pub impl App {
                 unread += 1;
             }
         }
+        // its design options: the elements a variant leaves out are parked
+        self.adopt_options(options, &model.path, composed);
         // a file of the project alone (no meshes of its own) is the modelled project: the model
         // shown takes its place and its name, not a second model beside it
         if model.layers.iter().all(|l| l.indices.is_empty()) {
             self.modeller.shown = Some(model.id);
-            self.modeller.file = Some(model.path.clone());
+            if !composed {
+                self.modeller.file = Some(model.path.clone());
+            }
         }
         self.show_modelled();
         // what a file gives is where its history starts
@@ -185,6 +198,10 @@ pub impl App {
         self.fit();
         if unread > 0 {
             self.status = crate::app::Status::Error(format!("{unread} parts of the file could not be read and are missing: do not save it over the original"));
+        } else if composed {
+            self.status = crate::app::Status::Loaded("This file is a variant put together from the project's files: it is shown to look at; save the project from its base file".to_string());
+        } else if self.modeller.options.git {
+            self.refresh_history();
         }
     }
 
@@ -922,44 +939,20 @@ pub impl App {
     /// Shows the modelled elements again after a change: their viewer model takes the place of
     /// the one shown before, and the scene is put together again without moving the camera.
     fn show_modelled_impl(&mut self) {
+        // an element added while an option is edited goes into it
+        self.options_take_new();
         self.modeller.touched = true;
         self.issue_pile_numbers();
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
-        let (mut layers, parts, assemblies, bars, symbolised) = viewer_layers_kept(&self.modeller.model, &levels, &self.library, &mut self.modeller.kept);
+        let made = viewer_layers_kept(&self.modeller.model, &levels, &self.library, &mut self.modeller.kept);
         // what is kept of the unchanged elements is what making them all again gives
         if suite_app::testing::active() {
+            let (layers, parts, assemblies, bars, symbolised) = &made;
             let whole = viewer_layers(&self.modeller.model, &levels, &self.library);
             let same = |a: &Layer, b: &Layer| a.name == b.name && a.hidden == b.hidden && a.positions == b.positions && a.normals == b.normals && a.colors == b.colors && a.indices == b.indices && a.elements == b.elements && a.props == b.props;
-            assert!(whole.0.len() == layers.len() && whole.0.iter().zip(&layers).all(|(a, b)| same(a, b)) && whole.1 == parts && whole.2 == assemblies && whole.3 == bars && whole.4 == symbolised, "the model shown after a change is not the model made anew");
+            assert!(whole.0.len() == layers.len() && whole.0.iter().zip(layers).all(|(a, b)| same(a, b)) && whole.1 == *parts && whole.2 == *assemblies && whole.3 == *bars && whole.4 == *symbolised, "the model shown after a change is not the model made anew");
         }
-        // the spaces its walls close in stand beside its elements, on a layer of their own
-        layers.extend(spaces::space_layer(&self.spaces(), &levels));
-        let mut built = Model::new(PathBuf::from("model.ifcx"), "IFCX", layers);
-        built.project.grids = self.modelled_grid_lines();
-        // the project's library goes into its file: materials and types, those taken from a file too;
-        // a material with a hatch of its own in the hatch catalogue is cut with it. Made again
-        // when the library changed, not with every change of the model
-        let (types, cut_patterns, part_materials) = self.modeller.kept.of_library.get_or_insert_with(|| (bim_library::ifcx::nodes(&self.library), crate::hatching::library_patterns(&self.library), crate::hatching::part_materials(&self.library))).clone();
-        built.project.types = types;
-        built.project.cut_patterns = cut_patterns;
-        // an element of several materials is cut a face per part, each hatched as its material
-        built.project.parts = parts;
-        // a framed system is an assembly per prefab unit
-        built.project.assemblies = assemblies;
-        built.project.bars = bars;
-        built.project.symbolised = symbolised;
-        built.project.part_materials = part_materials;
-        // and its drawing standard: the kinds of drawing and their settings, a node each
-        built.project.types.extend(bim_library::drawing::nodes(&self.standard));
-        // and the house style it follows
-        built.project.types.push(bim_library::house::node(&self.house));
-        // and the names given to its spaces
-        if !self.modeller.rooms.is_empty() {
-            built.project.types.push(serde_json::json!({ "path": "openaec-rooms", "attributes": { crate::export::ifcx::ROOMS: self.modeller.rooms } }));
-        }
-        if let Some(file) = &self.modeller.file {
-            built.path = file.clone();
-        }
+        let built = self.built_project(made, &levels);
         let built = Arc::new(built);
         let before = self.modeller.shown.replace(built.id);
         if self.models.is_empty() {
@@ -1028,6 +1021,44 @@ pub impl App {
         if let Some(b) = self.world_bounds() {
             self.camera.scene_radius = self.camera.scene_radius.max(b.radius());
         }
+    }
+
+    /// The viewer model of the modelled project, its elements' layers being `made`: with its
+    /// spaces, grid lines, library, drawing standard, house style, names of spaces and design
+    /// options, as its file holds them.
+    fn built_project(&mut self, made: ViewerLayers, levels: &[(String, String)]) -> Model {
+        let (mut layers, parts, assemblies, bars, symbolised) = made;
+        // the spaces its walls close in stand beside its elements, on a layer of their own
+        layers.extend(spaces::space_layer(&self.spaces(), levels));
+        let mut built = Model::new(PathBuf::from("model.ifcx"), "IFCX", layers);
+        built.project.grids = self.modelled_grid_lines();
+        // the project's library goes into its file: materials and types, those taken from a file too;
+        // a material with a hatch of its own in the hatch catalogue is cut with it. Made again
+        // when the library changed, not with every change of the model
+        let (types, cut_patterns, part_materials) = self.modeller.kept.of_library.get_or_insert_with(|| (bim_library::ifcx::nodes(&self.library), crate::hatching::library_patterns(&self.library), crate::hatching::part_materials(&self.library))).clone();
+        built.project.types = types;
+        built.project.cut_patterns = cut_patterns;
+        // an element of several materials is cut a face per part, each hatched as its material
+        built.project.parts = parts;
+        // a framed system is an assembly per prefab unit
+        built.project.assemblies = assemblies;
+        built.project.bars = bars;
+        built.project.symbolised = symbolised;
+        built.project.part_materials = part_materials;
+        // and its drawing standard: the kinds of drawing and their settings, a node each
+        built.project.types.extend(bim_library::drawing::nodes(&self.standard));
+        // and the house style it follows
+        built.project.types.push(bim_library::house::node(&self.house));
+        // and the names given to its spaces
+        if !self.modeller.rooms.is_empty() {
+            built.project.types.push(serde_json::json!({ "path": "openaec-rooms", "attributes": { crate::export::ifcx::ROOMS: self.modeller.rooms } }));
+        }
+        // and its design options and variants
+        built.project.types.extend(self.options_node_of_file());
+        if let Some(file) = &self.modeller.file {
+            built.path = file.clone();
+        }
+        built
     }
 }
 
@@ -1316,7 +1347,11 @@ pub fn viewer_model(model: &bim_core::Model, levels: &[(String, String)], librar
 /// a system are drawn assembly by assembly. And the runs of reinforcing bars (see
 /// `ProjectData::bars`).
 #[allow(clippy::type_complexity)]
-fn viewer_layers(model: &bim_core::Model, levels: &[(String, String)], library: &bim_library::Library) -> (Vec<Layer>, Vec<(usize, u32, u32, u32)>, Vec<crate::model::Assembly>, Vec<(usize, u32, u32)>, Vec<(usize, u32, u32)>) {
+/// The layers of a modelled project as the view shows them, with the parts, assemblies, bars and
+/// symbols that go with them.
+pub type ViewerLayers = (Vec<Layer>, Vec<(usize, u32, u32, u32)>, Vec<crate::model::Assembly>, Vec<(usize, u32, u32)>, Vec<(usize, u32, u32)>);
+
+fn viewer_layers(model: &bim_core::Model, levels: &[(String, String)], library: &bim_library::Library) -> ViewerLayers {
     viewer_layers_kept(model, levels, library, &mut Kept::default())
 }
 

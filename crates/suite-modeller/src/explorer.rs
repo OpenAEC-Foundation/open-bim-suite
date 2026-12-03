@@ -8,6 +8,8 @@
 //!   - **No level**: the elements that have none, by kind, only when there are such.
 //!   - **Grid lines**, each with its length; a click picks it.
 //!   - **Types**: each type the elements use, with how many use it; a click selects them.
+//!   - **Design options**, the base first, and **Variants**, the base alone first: a click edits
+//!     an option or shows a variant (see `options`).
 //!   - **Views and sheets**; a click opens one.
 //!
 //! A branch shows what it holds while it is open, at most [`MOST`] rows, then a row "More" with how
@@ -207,6 +209,8 @@ pub impl App {
                 rows.push(ExplorerRow { depth: 2, key: String::new(), label: name, beside: String::new(), count: Some(ids.len()), open: None, picked: false, on_click: ExplorerMessage::Select(ids) });
             }
         }
+        // the design options and the variants
+        self.options_rows(&mut rows, l);
         // the views and the sheets
         let d = &self.document;
         let views: Vec<(String, ExplorerMessage)> = d
@@ -244,6 +248,7 @@ pub impl App {
             ExplorerMessage::Sheet(path) => {
                 let _ = self.update(Message::OpenDocSheet(path));
             }
+            ExplorerMessage::Options(message) => self.options_message(message),
         }
     }
 
