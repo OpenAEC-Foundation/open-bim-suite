@@ -25,6 +25,24 @@ pub impl App {
         self.section_tool = false;
     }
 
+    /// The right button: a command running (a tool, a chain of walls, the grid tool, a move or
+    /// copy, the offset, a trim) ends and Select is back, and no menu opens. False when no such
+    /// command runs, which leaves the right button to the menu.
+    fn right_click_ends_command(&mut self) -> bool {
+        let runs = |app: &App| app.modeller.tool.is_some() || app.modeller.grid_tool || app.modeller.transform.is_some() || app.modeller.offset.is_some() || app.modeller.pair_edit.is_some();
+        if !self.modeller.in_modeller || !runs(self) {
+            return false;
+        }
+        // Esc steps back one stage at a time (the points of a chain, then the tool)
+        for _ in 0..8 {
+            if !runs(self) {
+                break;
+            }
+            let _ = self.update(crate::app::Message::Escape);
+        }
+        true
+    }
+
     /// Whether the Select tool is on: no other tool is.
     fn selecting(&self) -> bool {
         self.modeller.tool.is_none()

@@ -246,3 +246,36 @@ fn a_typed_distance_may_be_a_sum_and_tab_moves_on_to_the_angle() {
     assert!(!app.tool_digit('*') && !app.tool_digit('/') && !app.tool_digit(')'));
     assert!(app.tool_digit('2') && app.tool_digit('+') && !app.tool_digit('*'));
 }
+
+#[test]
+fn the_right_button_ends_the_command_running_and_returns_to_select() {
+    use crate::viewport::Navigate;
+    use suite_modeller::ModelTool;
+    let right = |app: &mut App| {
+        let _ = app.update(Message::Navigate(Navigate::Context { x: 500.0, y: 400.0, width: 1000.0, height: 800.0 }));
+    };
+    // a wall chain: one click ends it for good, the menu stays shut
+    let mut app = modelling_from_above();
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    click_at(&mut app, 1.0, 1.0);
+    click_at(&mut app, 4.0, 1.0);
+    assert!(!app.modeller.points.is_empty(), "the chain goes on from the last end");
+    right(&mut app);
+    assert!(app.modeller.tool.is_none() && app.modeller.points.is_empty() && app.context_menu.is_none());
+    assert_eq!(wall_ends(&app).len(), 1);
+    // the grid line tool, the offset and a copy end the same way
+    app.toggle_grid_tool();
+    right(&mut app);
+    assert!(!app.modeller.grid_tool && app.context_menu.is_none());
+    let wall = app.modeller.model.iter().next().unwrap().id;
+    app.select_modelled(wall);
+    let _ = app.update(Message::ModelKey(ModelKey::Copy, Language::English));
+    assert!(app.modeller.transform.is_some());
+    right(&mut app);
+    assert!(app.modeller.transform.is_none() && app.context_menu.is_none());
+    // the selection stays: the menu is for what no command is running
+    assert!(!app.selected_modelled().is_empty());
+    // with nothing running the right button opens the menu as before
+    right(&mut app);
+    assert!(app.context_menu.is_some());
+}
