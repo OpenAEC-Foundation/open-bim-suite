@@ -490,8 +490,8 @@ pub impl App {
     /// Opens an empty sketch for a new floor named `name`, with the Line tool on. The Slab tool
     /// stays on beside it: its strip gives the floor's type, thickness and height.
     fn open_new_sketch(&mut self, name: &'static str) {
-        let (z, _, level) = self.work_plane();
-        let top = z + self.modeller.placement.of(super::ModelTool::Slab).offset;
+        let (z, storey, level) = self.work_plane();
+        let top = super::slab_top(z, storey, &self.modeller.placement.of(super::ModelTool::Slab));
         self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
     }
 
@@ -684,8 +684,8 @@ pub impl App {
             return false;
         }
         // a new floor lies where the strip of the Slab tool says now
-        let z = self.work_plane().0;
-        let (floor, stair) = (z + self.modeller.placement.of(super::ModelTool::Slab).offset, z + self.modeller.placement.of(super::ModelTool::Stair).offset);
+        let (z, storey, _) = self.work_plane();
+        let (floor, stair) = (super::slab_top(z, storey, &self.modeller.placement.of(super::ModelTool::Slab)), z + self.modeller.placement.of(super::ModelTool::Stair).offset);
         if let Some(sketch) = self.modeller.sketch.as_mut().filter(|s| s.new.is_some()) {
             sketch.top = if sketch.stair { stair } else { floor };
         }

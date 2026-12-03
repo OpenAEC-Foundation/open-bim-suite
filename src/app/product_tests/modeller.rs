@@ -3710,8 +3710,10 @@ pub mod sketch {
         (app, id)
     }
 
+    /// A click on the point of the sketch's plane (the ground when no sketch is open) under (x, y).
     pub fn click(app: &mut App, x: f64, y: f64) {
-        let (sx, sy) = app.on_screen(DVec3::new(x, y, 0.0), 1000.0, 800.0).unwrap();
+        let z = app.modeller.sketch.as_ref().filter(|s| s.face.is_none()).map_or(0.0, |s| s.top);
+        let (sx, sy) = app.on_screen(DVec3::new(x, y, z), 1000.0, 800.0).unwrap();
         let _ = app.update(Message::Navigate(Navigate::Pick { x: sx, y: sy, width: 1000.0, height: 800.0, add: false }));
     }
 
@@ -4153,29 +4155,16 @@ pub mod sketch {
     }
 
     #[test]
-    fn zz_debug_roof() {
-        let mut app = modelling();
-        let _ = app.update(Message::RoofTool("Roof"));
-        app.sketch_key('r');
-        click(&mut app, 0.0, 0.0);
-        click(&mut app, 10.0, 6.0);
-        let _ = app.update(Message::EditMode);
-        let grid = app.modeller.model.grid;
-        for e in app.modeller.model.iter() {
-            eprintln!("ROOF {:?} {:?}", e.shape_in_project(&grid), e.name);
-        }
-    }
-
-    #[test]
     fn a_roof_lies_on_top_of_the_storey_it_is_drawn_on_and_the_height_typed_adds_to_it() {
         use suite_modeller::placement::{PlaceField, PlaceMessage};
         let mut app = modelling();
         let ground = app.document.levels()[0].path.clone();
         let _ = app.document.add_level("Level 1", 3.4);
         let first = app.document.levels()[1].path.clone();
-        let draw = |app: &mut App| {
+        let draw = |app: &mut App, raised: &str| {
             let _ = app.update(Message::RoofTool("Roof"));
             app.place_message(PlaceMessage::Field(PlaceField::Sill, "0".into()));
+            app.place_message(PlaceMessage::Field(PlaceField::Offset, raised.into()));
             app.sketch_key('r');
             click(app, 0.0, 0.0);
             click(app, 4.0, 4.0);
@@ -4183,17 +4172,16 @@ pub mod sketch {
         };
         // on the ground level, with a level 3.4 m above it: the roof's top is that level's
         app.modeller.level = Some(ground);
-        draw(&mut app);
+        draw(&mut app, "0");
         assert_eq!(roof_tops(&app), [3.4], "{:?}", app.modeller.refusal);
         // on the top level, which has no level above it: the storey walls are given there (3 m)
         let _ = app.update(Message::Undo);
         app.modeller.level = Some(first);
-        draw(&mut app);
+        draw(&mut app, "0");
         assert_eq!(roof_tops(&app), [6.4]);
         // a height typed in the strip is added to the top of the walls
         let _ = app.update(Message::Undo);
-        app.place_message(PlaceMessage::Field(PlaceField::Offset, "0,5".into()));
-        draw(&mut app);
+        draw(&mut app, "0,5");
         assert_eq!(roof_tops(&app), [6.9]);
     }
 

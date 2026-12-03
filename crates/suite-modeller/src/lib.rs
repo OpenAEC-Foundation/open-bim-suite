@@ -1199,6 +1199,13 @@ pub(crate) fn service_profile(tool: ModelTool, width: f64, depth: f64, wall: Opt
     }
 }
 
+/// Where the top of a slab the Slab tool makes lies, on a work plane at height `z` with a storey of
+/// `storey` above it: a floor lies at the level, a roof on top of the storey (the walls' top, up to
+/// the next level), each raised by the height typed in the strip.
+pub(crate) fn slab_top(z: f64, storey: f64, s: &Settings) -> f64 {
+    z + s.offset + if s.role == bim_core::SlabRole::Roof { storey } else { 0.0 }
+}
+
 pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f64, s: &Settings, library: &bim_library::Library) -> Shape {
     // up to the next level, unless a height was typed
     let up_to = |base: f64| s.height.unwrap_or(z + storey - base);
@@ -1270,7 +1277,7 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
         ModelTool::Slab => {
             let (lo, hi) = (a.truncate().min(b.truncate()), a.truncate().max(b.truncate()));
             let outline = vec![lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)];
-            let slab = PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: z + s.offset, bulges: Vec::new(), role: s.role, slope: None }, thickness: s.width, openings: Vec::new(), build_up: None };
+            let slab = PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: slab_top(z, storey, s), bulges: Vec::new(), role: s.role, slope: None }, thickness: s.width, openings: Vec::new(), build_up: None };
             Shape::Planar(slab.with_build_up(build_up(&s.kind, crate::placement::slab_role(s.role))))
         }
         ModelTool::System => {
