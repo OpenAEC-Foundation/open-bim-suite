@@ -14,6 +14,7 @@
 //!   between the ends of two walls closes the gap between them. A room open on one side is none.
 
 use crate::app::App;
+use crate::labels::LabelsExt;
 use bim_core::element::PlanarForm;
 use bim_core::{PlanarDef, Shape};
 use glam::{DVec2, Mat4, Vec3};
@@ -540,6 +541,8 @@ pub impl App {
             }
             (notes, lines)
         });
+        // what the labels say, of the model as it is
+        self.tag_plan_labels();
     }
 
     /// The labels of the spaces over the viewport: each in the middle of its space. Not over a

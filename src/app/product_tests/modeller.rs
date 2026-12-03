@@ -8974,3 +8974,71 @@ pub mod section_edit {
     }
 
 }
+
+pub mod labels {
+    //! Labels on a floor plan: an object of its own that reads its element and follows it.
+    use suite_modeller::*;
+    use suite_modeller::transform::Map;
+    use crate::app::{App, Message};
+    use crate::document::{LabelField, LabelType};
+    use bim_core::ElementId;
+    use glam::DVec3;
+
+    fn said(app: &App, plan: &str) -> Vec<(String, [f64; 2])> {
+        app.document.view_tags(plan).iter().map(|n| (n.text.clone(), n.at)).collect()
+    }
+
+    fn wall_name(app: &App, id: u64) -> String {
+        app.modeller.model.get(ElementId(id)).unwrap().name.clone()
+    }
+
+    fn height_type() -> LabelType {
+        LabelType { name: "Height".into(), fields: vec![LabelField::Name, LabelField::Height], separator: " h=".into(), prefix: "[".into(), suffix: " m]".into(), size: 0.0025, frame: true, leader: true, along: false }
+    }
+
+    #[test]
+    fn a_label_says_what_its_element_says_and_follows_it() {
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        app.document.set_label_type(height_type());
+        assert!(app.label_element(&plan, ElementId(2), "Height"));
+        let name = wall_name(&app, 2);
+        let before = said(&app, &plan);
+        let [(text, at)] = before.as_slice() else { panic!("{before:?}") };
+        assert_eq!(text, &format!("[{name} h=3.00 m]"));
+        // the wall's middle is (3, 3): the text stands above it, and the frame and the leader are drawn
+        assert!((at[0] - 3.0).abs() < 1e-9 && at[1] > 3.0, "{at:?}");
+        assert_eq!(app.document.plan(&plan).unwrap().symbols.len(), 5);
+        // the wall moved a metre north: the label went with it
+        app.select_modelled(ElementId(2));
+        app.transform_elements(&[ElementId(2)], &Map::Shift(DVec3::new(0.0, 1.0, 0.0)), false);
+        let after = said(&app, &plan);
+        assert!((after[0].1[1] - at[1] - 1.0).abs() < 1e-9 && (after[0].1[0] - at[0]).abs() < 1e-9, "{after:?}");
+        // the wall made higher: the text says so
+        app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::Height, "3.4".into());
+        assert_eq!(said(&app, &plan)[0].0, format!("[{name} h=3.40 m]"));
+    }
+
+    #[test]
+    fn a_label_whose_element_is_gone_says_so_and_is_whole_again_when_it_comes_back() {
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        assert!(app.label_element(&plan, ElementId(2), "Name and level"));
+        let name = format!("{} {}", wall_name(&app, 2), app.document.levels()[0].name);
+        assert_eq!(said(&app, &plan)[0].0, name);
+        app.select_modelled(ElementId(2));
+        let _ = app.update(Message::DeletePicked);
+        assert_eq!(said(&app, &plan)[0].0, format!("{}{name}", suite_modeller::labels::GONE));
+        let _ = app.update(Message::Undo);
+        assert_eq!(said(&app, &plan)[0].0, name);
+    }
+
+    #[test]
+    fn all_the_elements_of_a_kind_in_the_view_are_labelled_at_once_and_only_once() {
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        assert_eq!(app.label_kind(&plan, ElementId(1), "Name and level"), 2, "both walls");
+        assert_eq!(said(&app, &plan).len(), 2);
+        assert_eq!(app.label_kind(&plan, ElementId(1), "Name and level"), 0, "they have one already");
+        // and the labels are in the file
+        let nodes: Vec<(String, serde_json::Value)> = app.document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+        assert!(nodes.iter().any(|(_, a)| a["o3v::view::plan"]["labels"].as_array().is_some_and(|l| l.len() == 2)));
+    }
+}

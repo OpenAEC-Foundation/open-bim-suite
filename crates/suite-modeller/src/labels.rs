@@ -1,0 +1,211 @@
+//! Labels: an object of its own on a floor plan that reads its element. The label holds on to one
+//! element and says what its label type asks of it (its name, profile, grade, mark, level, length
+//! or height), so it follows the element when that moves or changes.
+//!
+//! - **Standing.** A label type that stands along a linear element puts the text above its line,
+//!   turned along it; another stands beside the element's place (a wall's middle, a slab's
+//!   middle, an object's point). A label that was moved or turned keeps that.
+//! - **Drawing.** What a label says becomes a text of its floor plan, with the frame and the
+//!   leader its type or the label asks for as lines; they go wherever the plan goes (sheets, PDF,
+//!   DXF, DWG).
+//! - **Gone.** A label whose element is gone keeps saying what it said last, marked with a cross
+//!   before it.
+
+use crate::edit::edit_points;
+use crate::app::App;
+use crate::document::{Align, Label, LabelField, LabelType, Note, PlanView};
+use bim_core::{Element, ElementId, Shape};
+use glam::DVec2;
+
+/// What stands before the text of a label whose element is gone.
+pub const GONE: &str = "\u{d7} ";
+
+/// A millimetre on paper between a label and what it labels.
+const GAP: f64 = 0.001;
+
+/// What `field` says of `element` (level names from `levels`: path and name).
+pub fn field_value(element: &Element, field: LabelField, levels: &[(String, String)], grid: &bim_core::TileGrid) -> Option<String> {
+    let shape = element.shape_in_project(grid);
+    match field {
+        LabelField::Name => Some(element.name.clone()),
+        LabelField::Class => Some(element.class().to_string()),
+        LabelField::Profile => match &shape {
+            Shape::Linear(l) => Some(l.profile.name()),
+            _ => None,
+        },
+        LabelField::Grade => element.grade.clone(),
+        LabelField::Mark => element.pile_mark.clone().or_else(|| element.pile_number.map(|n| n.to_string())),
+        LabelField::Level => element.level.as_ref().and_then(|l| levels.iter().find(|(path, _)| path == l)).map(|(_, name)| name.clone()),
+        LabelField::Length => match &shape {
+            Shape::Linear(l) => Some(format!("{:.2}", (l.end - l.start).length())),
+            _ => edit_points(&shape).0.windows(2).next().map(|w| format!("{:.2}", (w[1] - w[0]).truncate().length())),
+        },
+        LabelField::Height => crate::shape_handles::stands(&shape).map(|(_, h)| format!("{h:.2}")),
+    }
+}
+
+/// Where a label's element stands and which way it runs: the middle of its points, and the
+/// direction of its line when it is a bar-like or a wall.
+fn place_of(shape: &Shape) -> Option<(DVec2, Option<DVec2>)> {
+    let points = edit_points(shape).0;
+    if points.is_empty() {
+        return None;
+    }
+    let middle = points.iter().map(|p| p.truncate()).sum::<DVec2>() / points.len() as f64;
+    let along = match shape {
+        Shape::Linear(l) => (l.end - l.start).truncate().try_normalize(),
+        Shape::Planar(_) | Shape::System(_) if points.len() == 2 => (points[1] - points[0]).truncate().try_normalize(),
+        _ => None,
+    };
+    Some((middle, along))
+}
+
+/// What one label says and draws on a plan of scale `scale`: its text, then the lines of its
+/// frame and leader. `text` is what the element says now (`None` when it is gone).
+pub fn draw_label(label: &Label, ty: &LabelType, text: Option<String>, anchor: Option<(DVec2, Option<DVec2>)>, scale: f64, fallback: DVec2) -> (Option<Note>, Vec<[[f64; 2]; 2]>) {
+    let (said, gone) = match &text {
+        Some(t) => (t.clone(), false),
+        None if label.last.trim().is_empty() => return (None, Vec::new()),
+        None => (format!("{GONE}{}", label.last), true),
+    };
+    if said.trim().is_empty() {
+        return (None, Vec::new());
+    }
+    let size = ty.size;
+    let (place, along) = anchor.unwrap_or((fallback, None));
+    // read from the foot or from the right of the sheet
+    let along = along.map(|a| if a.x < -1e-9 || (a.x.abs() <= 1e-9 && a.y < 0.0) { -a } else { a });
+    let (mut at, mut angle) = match along.filter(|_| ty.along) {
+        Some(a) => (place + a.perp() * (scale * (GAP + size)), a.y.atan2(a.x)),
+        None => (place + DVec2::new(0.0, scale * (GAP + size * 2.0)), 0.0),
+    };
+    at += DVec2::from(label.offset);
+    if let Some(a) = label.angle {
+        angle = a;
+    }
+    let note = Note { at: at.to_array(), text: said.clone(), size, align: Align::Center, angle, face: Default::default(), level: false };
+    let mut lines = Vec::new();
+    let (turn, up) = (DVec2::from_angle(angle), DVec2::from_angle(angle).perp());
+    let (half_w, half_h) = (said.chars().count() as f64 * size * scale * 0.3 + scale * size * 0.3, scale * size * 0.8);
+    if ty.frame {
+        let corner = |x: f64, y: f64| (at + turn * x + up * y).to_array();
+        let (a, b, c, d) = (corner(-half_w, -half_h), corner(half_w, -half_h), corner(half_w, half_h), corner(-half_w, half_h));
+        lines.extend([[a, b], [b, c], [c, d], [d, a]]);
+    }
+    if label.leader.unwrap_or(ty.leader) && !gone {
+        // from the near edge of the text to the element's place
+        let toward = (place - at).try_normalize().unwrap_or(DVec2::NEG_Y);
+        if (place - at).length() > half_h {
+            let start = at + toward * half_h.min((place - at).length());
+            lines.push([start.to_array(), place.to_array()]);
+        }
+    }
+    (Some(note), lines)
+}
+
+#[easy_ext::ext(LabelsExt)]
+pub impl App {
+    /// Labels `element` on floor plan `view` with label type `ty`; false when it is no element,
+    /// there is no such plan or type, or it has such a label there already.
+    fn label_element(&mut self, view: &str, element: ElementId, ty: &str) -> bool {
+        if self.modeller.model.get(element).is_none() || !self.document.add_label(view, element.0, ty) {
+            return false;
+        }
+        self.tag_plans();
+        true
+    }
+
+    /// Labels with `ty` every element of the class of `element` that stands on the level of floor
+    /// plan `view` and has no label of that type there yet; how many were labelled.
+    fn label_kind(&mut self, view: &str, element: ElementId, ty: &str) -> usize {
+        let Some(level) = self.document.plan(view).map(|p| p.level.clone()) else { return 0 };
+        let Some(class) = self.modeller.model.get(element).map(|e| e.class()) else { return 0 };
+        let ids: Vec<ElementId> = self.modeller.model.iter().filter(|e| e.class() == class && e.level.as_deref().is_none_or(|l| l == level)).map(|e| e.id).collect();
+        let made = ids.into_iter().filter(|id| self.document.add_label(view, id.0, ty)).count();
+        if made > 0 {
+            self.tag_plans();
+        }
+        made
+    }
+
+    /// Says again what every label of every floor plan says and draws, from the model as it is:
+    /// added to what the plans tag by themselves. A label keeps what it said last, for when its
+    /// element is gone.
+    fn tag_plan_labels(&mut self) {
+        let model = &self.modeller.model;
+        let grid = model.grid;
+        let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
+        let types = self.document.label_types();
+        self.document.add_plan_label_tags(|plan: &mut PlanView| {
+            let scale = plan.scale;
+            let (mut notes, mut lines) = (Vec::new(), Vec::new());
+            for label in &mut plan.labels {
+                let Some(ty) = types.iter().find(|t| t.name == label.ty) else { continue };
+                let element = model.get(ElementId(label.element));
+                let text = element.map(|e| ty.text(|f| field_value(e, f, &levels, &grid)));
+                if let Some(t) = text.as_ref().filter(|t| !t.is_empty()) {
+                    label.last.clone_from(t);
+                }
+                let anchor = element.and_then(|e| place_of(&e.shape_in_project(&grid)));
+                let (note, mut drawn) = draw_label(label, ty, text, anchor, scale, DVec2::ZERO);
+                notes.extend(note);
+                lines.append(&mut drawn);
+            }
+            (notes, lines)
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::NOTE_HEIGHT;
+
+    fn ty(frame: bool, leader: bool, along: bool) -> LabelType {
+        LabelType { name: "T".into(), fields: vec![LabelField::Name], separator: " ".into(), prefix: String::new(), suffix: String::new(), size: NOTE_HEIGHT, frame, leader, along }
+    }
+
+    fn label() -> Label {
+        Label { element: 1, ty: "T".into(), offset: [0.0, 0.0], angle: None, leader: None, last: "B1".into() }
+    }
+
+    #[test]
+    fn a_label_along_a_beam_stands_above_its_line_turned_with_it() {
+        // a beam along x through (3, 2): 1:100, so a millimetre is 0.1 m and the letters 2.5 mm
+        // = 0.25 m high; the text stands a millimetre and a letter height above the line
+        let (note, lines) = draw_label(&label(), &ty(false, false, true), Some("HEA 200".into()), Some((DVec2::new(3.0, 2.0), Some(DVec2::X))), 100.0, DVec2::ZERO);
+        let note = note.expect("a text");
+        assert_eq!(note.text, "HEA 200");
+        assert!((note.at[0] - 3.0).abs() < 1e-9 && (note.at[1] - (2.0 + 100.0 * (GAP + NOTE_HEIGHT))).abs() < 1e-9, "{:?}", note.at);
+        assert!(note.angle.abs() < 1e-9);
+        assert!(lines.is_empty());
+        // a beam running the other way is read from its foot: the same text, the same turn
+        let (back, _) = draw_label(&label(), &ty(false, false, true), Some("HEA 200".into()), Some((DVec2::new(3.0, 2.0), Some(-DVec2::X))), 100.0, DVec2::ZERO);
+        assert!(back.unwrap().angle.abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_moved_label_keeps_its_offset_a_framed_one_has_four_lines_and_a_leader_runs_to_the_element() {
+        let mut moved = label();
+        moved.offset = [1.0, 0.5];
+        moved.leader = Some(true);
+        let (note, lines) = draw_label(&moved, &ty(true, false, false), Some("D1".into()), Some((DVec2::new(0.0, 0.0), None)), 100.0, DVec2::ZERO);
+        let at = note.unwrap().at;
+        assert!((at[0] - 1.0).abs() < 1e-9 && (at[1] - (0.5 + 100.0 * (GAP + 2.0 * NOTE_HEIGHT))).abs() < 1e-9, "{at:?}");
+        assert_eq!(lines.len(), 5, "four sides of the frame and the leader");
+        assert_eq!(lines[4][1], [0.0, 0.0], "the leader ends on the element");
+    }
+
+    #[test]
+    fn a_label_whose_element_is_gone_says_what_it_said_with_a_cross_before_it_and_has_no_leader() {
+        let mut gone = label();
+        gone.leader = Some(true);
+        let (note, lines) = draw_label(&gone, &ty(false, true, false), None, None, 100.0, DVec2::new(5.0, 5.0));
+        assert_eq!(note.unwrap().text, format!("{GONE}B1"));
+        assert!(lines.is_empty());
+        // nothing was ever said: nothing is drawn
+        let mut never = label();
+        never.last.clear();
+        assert!(draw_label(&never, &ty(false, false, false), None, None, 100.0, DVec2::ZERO).0.is_none());
+    }
+}

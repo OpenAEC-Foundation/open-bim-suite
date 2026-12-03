@@ -202,6 +202,19 @@ impl Document {
         true
     }
 
+    /// Adds to what every floor plan says and draws by itself (after [`Self::set_plan_tags`]) what
+    /// its labels say and draw: `of` makes that for a plan, and may change its labels.
+    pub fn add_plan_label_tags(&mut self, mut of: impl FnMut(&mut PlanView) -> (Vec<Note>, Vec<[[f64; 2]; 2]>)) {
+        for p in &mut self.plans {
+            if p.labels.is_empty() {
+                continue;
+            }
+            let (notes, lines) = of(p);
+            p.tags.extend(notes);
+            p.symbols.extend(lines);
+        }
+    }
+
     /// The labels of a floor plan, to change.
     pub fn view_labels_mut(&mut self, view: &str) -> Option<&mut Vec<Label>> {
         self.plans.iter_mut().find(|p| p.path == view).map(|p| &mut p.labels)
