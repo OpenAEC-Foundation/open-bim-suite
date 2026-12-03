@@ -749,6 +749,34 @@ pub mod panel {
         assert_eq!(tests["rule_sets"][app.collab.rule_set]["clash_tests"][0]["except"], "class:IfcPipe*");
     }
 
+    #[test]
+    fn clashes_are_grouped_by_a_property_from_the_panel_and_the_tools() {
+        use crate::collab::rules::Selector;
+        let mut app = App::default();
+        // a wall (E1) and two pipes (E2, E3) through it
+        app.set_model(Arc::new(blocks(&[(1u64, [0.0f32, 0.0, 0.0], [6.0f32, 0.2, 3.0]), (2, [1.0, -1.0, 1.0], [1.3, 1.0, 1.3]), (3, [3.0, -1.0, 1.0], [3.3, 1.0, 1.3])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        {
+            let rule = &mut app.collab.rules_mut().unwrap().clashes[0];
+            rule.a = Selector::classes(&["IfcPipe*"]);
+            rule.b = Selector::classes(&["IfcWall*"]);
+        }
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        // by element, the wall they share: one group
+        assert_eq!((run["clashes"].as_u64(), run["groups"].as_u64()), (Some(2), Some(1)), "{run}");
+        // by the Name of the first element: two
+        let grouped = app.collab_command("collab_clashes", &serde_json::json!({ "action": "group", "by": "property", "property": "Name" })).unwrap();
+        assert_eq!((grouped["clashes"].as_u64(), grouped["groups"].as_u64()), (Some(2), Some(2)), "{grouped}");
+        assert_eq!(app.collab.grouping, crate::app::kinds::validator::state::Grouping::Property);
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        let values: Vec<_> = list["clashes"].as_array().unwrap().iter().map(|c| (c["a"].as_u64().unwrap(), c["group"].as_u64().unwrap(), c["group_value"].as_str().unwrap().to_string())).collect();
+        assert_eq!(values, [(2, 0, "E2".to_string()), (3, 1, "E3".to_string())], "{list}");
+        // by something both share: one group again, typed in the panel
+        let _ = app.collab_update(Event::GroupProperty("IfcType".into()));
+        assert_eq!(app.collab.clashes.iter().map(|c| c.group).collect::<Vec<_>>(), [0, 0]);
+        // the panel offers the way to group
+        assert!(app.collab.groupings.iter().any(|g| g.0 == crate::app::kinds::validator::state::Grouping::Property));
+    }
 
     #[test]
     fn what_is_measured_and_remarked_goes_with_an_issue_and_comes_back() {

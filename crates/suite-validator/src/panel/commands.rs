@@ -124,7 +124,10 @@ pub impl App {
                 self.collab.clash = None;
                 self.collab.open_group = None;
                 self.collab.clashes = rows;
-                group_clashes(&mut self.collab.clashes, self.collab.grouping);
+                let by = self.collab.grouping;
+                let mut regrouped = std::mem::take(&mut self.collab.clashes);
+                self.group_rows(&mut regrouped, by);
+                self.collab.clashes = regrouped;
                 self.collab.show_tests = self.collab.clashes.is_empty();
                 eprintln!("{} clashes in {:.2} s", self.collab.clashes.len(), started.elapsed().as_secs_f32());
                 self.collab.tab = Tab::Clashes;
@@ -416,6 +419,7 @@ pub impl App {
                     Ok(json!({ "total": self.collab.clashes.len(), "clashes": self.collab.clashes.iter().enumerate().skip(offset).take(limit).map(|(k, c)| json!({
                         "index": k, "rule": c.rule, "a": c.a, "b": c.b, "a_name": c.a_name, "b_name": c.b_name,
                         "kind": format!("{:?}", c.kind), "distance_mm": (c.distance * 1000.0).round(), "nearest": c.nearest, "decision": c.decision.key(),
+                        "group_value": (self.collab.grouping == Grouping::Property).then(|| self.clash_group_value(c.a)),
                         "group": c.group, "double": c.copy, "new": c.fresh, "reach": c.reach.key(),
                         "missing": (c.kind == Kind::Unframed).then(|| crate::collab::frame::words(c.distance as u8, false)),
                         "value": match c.kind { Kind::Measured(m) | Kind::Counted(m) => Some(format!("{} {}", crate::collab::measure::measure_name(m, false), crate::collab::measure::value_text(m, c.distance))), _ => None },
@@ -426,8 +430,12 @@ pub impl App {
                         "off" | "none" => Grouping::Off,
                         "element" => Grouping::Element,
                         "place" => Grouping::Place,
-                        other => return Err(format!("group by off, element or place, not {other}")),
+                        "property" => Grouping::Property,
+                        other => return Err(format!("group by off, element, place or property, not {other}")),
                     };
+                    if let Some(property) = text("property") {
+                        let _ = self.collab_handle(Event::GroupProperty(property));
+                    }
                     let _ = self.collab_handle(Event::GroupBy(GroupChoice(by, String::new())));
                     Ok(json!({ "groups": self.collab.clashes.last().map_or(0, |c| c.group + 1), "clashes": self.collab.clashes.len() }))
                 }

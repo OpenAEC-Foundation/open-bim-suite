@@ -364,7 +364,7 @@ pub fn tools() -> Vec<Value> {
             }), &["action"], false),
         tool("collab_bcf", "BCF files to and from the other parties. open takes in a .bcfzip / .bcf (BCF 2.0, 2.1 or 3.0): with no issues yet it is the project's issues, else its issues are merged in (new ones added; of one both have the later change stands, with the comments of both) and the answer says how many were new and updated. save writes all issues as BCF 2.1 (or 3.0 with version). send writes the issues for a party (open ones only unless open_only is false) and notes it in the list of exchanges.",
             json!({ "action": { "type": "string", "enum": ["open", "save", "send"] }, "path": { "type": "string" }, "version": { "type": "string", "enum": ["2.1", "3.0"] }, "party": { "type": "string", "description": "send: whom it goes to; open: whom it comes from" }, "open_only": { "type": "boolean" } }), &["action", "path"], false),
-        tool("collab_rules", "Rule sets: list them (checks and clash tests), select one (NL BIM Basis ILS, RVB BIM-norm 1.1, basic check, coordination of structure and services, or one opened), open or save a rule set file (.rules.json), load an IDS into it, or set the built-in model checks, the BIM basis ILS profile and who you are.",
+        tool("collab_rules", "Rule sets: list them (checks and clash tests, each with all its fields: kind hard, clearance, sight, frame, above, measure or must; measure with bound_min and bound_max; except; a side taking what an earlier test found with a.found_by), select one (NL BIM Basis ILS, RVB BIM-norm 1.1, basic check, coordination of structure and services, or one opened), open or save a rule set file (.rules.json), load an IDS into it, or set the built-in model checks, the BIM basis ILS profile and who you are.",
             json!({
                 "action": { "type": "string", "enum": ["list", "select", "open", "save", "load_ids", "set"] },
                 "rule_set": { "type": ["integer", "string"], "description": "select: index or name" },
@@ -408,11 +408,12 @@ pub fn tools() -> Vec<Value> {
                 "property": { "type": "string" }, "value": { "type": "string" },
                 "group_by": { "type": "array", "items": { "type": "string" } }
             }), &[], false),
-        tool("collab_clashes", "Clash tests: run those of the rule set (its list and its discipline matrix) on the open models and wait for them, list the clashes found (a clearance clash with its two nearest points, nearest: [[x,y,z],[x,y,z]], and its distance_mm), group them (by the element they share or by place), open a group, pick one (select both elements and frame where they clash), cut a section box around one (section), decide on one (accepted, rejected, open), make an issue of one or of all (one per group), each with a picture of its clashes.",
+        tool("collab_clashes", "Clash tests: run those of the rule set (its list and its discipline matrix) on the open models and wait for them, list the clashes found (a clearance clash with its two nearest points, nearest: [[x,y,z],[x,y,z]], and its distance_mm), group them (by the element they share, by place or by a property of the first element), open a group, pick one (select both elements and frame where they clash), cut a section box around one (section), decide on one (accepted, rejected, open), make an issue of one or of all (one per group), each with a picture of its clashes.",
             json!({
                 "action": { "type": "string", "enum": ["run", "list", "group", "open_group", "pick", "section", "decide", "issue", "issues"] },
                 "index": { "type": "integer" },
-                "by": { "type": "string", "enum": ["off", "element", "place"], "description": "group: how the clashes are grouped" },
+                "by": { "type": "string", "enum": ["off", "element", "place", "property"], "description": "group: how the clashes are grouped; by property, with property: the name of the property of the first element of a clash" },
+                "property": { "type": "string", "description": "group by property: the property to group by; list then gives each clash its group_value" },
                 "group": { "type": "integer", "description": "open_group: the group's number, as list gives it" },
                 "decision": { "type": "string", "enum": ["open", "accepted", "rejected"] },
                 "selection": { "type": "boolean", "description": "run: the selected elements against the rest" },

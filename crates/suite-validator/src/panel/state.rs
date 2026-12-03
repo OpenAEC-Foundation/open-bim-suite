@@ -94,6 +94,7 @@ pub(crate) fn groupings(l: Language) -> Vec<GroupChoice> {
         GroupChoice(Grouping::Off, l.text("Niet groeperen", "No groups").to_string()),
         GroupChoice(Grouping::Element, l.text("Per element", "By element").to_string()),
         GroupChoice(Grouping::Place, l.text("Per plek", "By place").to_string()),
+        GroupChoice(Grouping::Property, l.text("Per eigenschap", "By property").to_string()),
     ]
 }
 
@@ -106,6 +107,14 @@ const PLACE: f32 = 3.0;
 /// clashes is one group, not a chain of everything that touches; by place, with the clashes of
 /// its test in the same cell of a few metres.
 pub fn group_clashes(rows: &mut Vec<ClashRow>, by: Grouping) {
+    group_clashes_with(rows, by, &|_| String::new());
+}
+
+/// As [`group_clashes`], with `property` giving the value a clash is grouped by when that is by
+/// property (that of its first element): the clashes of a test with one value are a group, the
+/// groups in the order of their first clash.
+pub fn group_clashes_with(rows: &mut Vec<ClashRow>, by: Grouping, property: &dyn Fn(&ClashRow) -> String) {
+    let mut values: HashMap<(usize, String), i64> = HashMap::new();
     let mut count: HashMap<(&str, u64), usize> = HashMap::new();
     for r in rows.iter() {
         for id in [r.a, r.b] {
@@ -123,6 +132,11 @@ pub fn group_clashes(rows: &mut Vec<ClashRow>, by: Grouping) {
                 (rule_order[r.rule.as_str()], [if cb > ca { r.b } else { r.a } as i64, 0, 0])
             }
             Grouping::Place => (rule_order[r.rule.as_str()], r.at.map(|v| (v / PLACE).floor() as i64)),
+            Grouping::Property => {
+                let rule = rule_order[r.rule.as_str()];
+                let next = values.len() as i64;
+                (rule, [*values.entry((rule, property(r))).or_insert(next), 0, 0])
+            }
         })
         .collect();
     // the groups in the order their first clash comes

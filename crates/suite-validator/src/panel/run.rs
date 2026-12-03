@@ -436,6 +436,18 @@ pub fn quality_score<'a>(specs: impl Iterator<Item = &'a SpecificationResult>) -
 
 #[easy_ext::ext(RunExt)]
 pub impl App {
+    /// The value of a property of an element of the open model, by the name the groups are
+    /// made by: nothing when it has none.
+    fn clash_group_value(&self, id: u64) -> String {
+        let name = self.collab.group_property.trim();
+        self.model.as_ref().and_then(|m| m.props.get(&id)).and_then(|p| field(p, name)).unwrap_or("").to_string()
+    }
+
+    /// Puts the clashes in groups the way the panel asks: also by the property chosen.
+    fn group_rows(&self, rows: &mut Vec<ClashRow>, by: Grouping) {
+        group_clashes_with(rows, by, &|r| self.clash_group_value(r.a));
+    }
+
     /// The topic of a clash: what clashes, and a viewpoint on it.
     fn collab_clash_topic(&self, row: &ClashRow, l: Language) -> Topic {
         let mut topic = Topic::new(&format!("{}: {} × {}", row.rule, row.a_name, row.b_name), &self.collab.author);

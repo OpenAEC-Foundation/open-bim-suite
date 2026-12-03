@@ -886,6 +886,9 @@ pub impl App {
         let grouped = state.groupings.iter().find(|c| c.0 == state.grouping).cloned();
         let accepted = state.clashes.iter().filter(|c| c.decision == Decision::Accepted).count();
         let mut options = row![container(w::select(look, &state.groupings, grouped, |c| go(Event::GroupBy(c)), D::Compact)).width(150)].spacing(8).align_y(Alignment::Center);
+        if state.grouping == Grouping::Property {
+            options = options.push(container(w::text_field(look, l.text("eigenschap, bijv. Systeem", "property, e.g. System"), &state.group_property, Some(|t| go(Event::GroupProperty(t))), D::Compact, None)).width(150));
+        }
         if accepted > 0 {
             options = options.push(w::checkbox(look, l.text("Geaccepteerde tonen", "Show accepted"), state.show_accepted, Some(|on| go(Event::ShowAccepted(on)))));
         }

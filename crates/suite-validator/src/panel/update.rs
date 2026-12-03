@@ -792,7 +792,7 @@ pub impl App {
                         self.collab_note(Tone::Warning, format!("{} {MOST_CLASHES} {}", l.text("Alleen de eerste", "Only the first"), l.text("clashes zijn bewaard: maak de test strenger.", "clashes are kept: make the test narrower.")));
                     }
                     self.collab_take_clashes(&mut rows);
-                    group_clashes(&mut rows, self.collab.grouping);
+                    self.group_rows(&mut rows, self.collab.grouping);
                     self.collab.show_tests = rows.is_empty();
                     self.collab.clashes = rows;
                     self.collab.open_group = None;
@@ -1086,9 +1086,21 @@ pub impl App {
                 (None, Some(g)) => return self.collab_handle(Event::IssueFromGroup(g)),
                 _ => {}
             },
+            Event::GroupProperty(typed) => {
+                self.collab.group_property = typed;
+                if self.collab.grouping == Grouping::Property {
+                    let mut rows = std::mem::take(&mut self.collab.clashes);
+                    self.group_rows(&mut rows, Grouping::Property);
+                    self.collab.clashes = rows;
+                    self.collab.clash = None;
+                    self.collab.open_group = None;
+                }
+            }
             Event::GroupBy(choice) => {
                 self.collab.grouping = choice.0;
-                group_clashes(&mut self.collab.clashes, choice.0);
+                let mut rows = std::mem::take(&mut self.collab.clashes);
+                self.group_rows(&mut rows, choice.0);
+                self.collab.clashes = rows;
                 self.collab.clash = None;
                 self.collab.open_group = None;
                 self.refresh_overlay();

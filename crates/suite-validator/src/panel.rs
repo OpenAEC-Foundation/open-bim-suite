@@ -304,6 +304,26 @@ mod tests {
         assert_eq!(rows.iter().map(|r| (r.a, r.group)).collect::<Vec<_>>(), [(1, 0), (7, 1), (2, 2), (3, 3), (1, 4)]);
     }
 
+
+    #[test]
+    fn clashes_group_by_a_property_of_their_first_element() {
+        // the first elements of four clashes of one test, two on heating and two on water, and one of another test
+        let found = vec![row("S×I", 1, 9, [0.0; 3]), row("S×I", 7, 2, [40.0, 0.0, 0.0]), row("other", 1, 9, [0.0; 3]), row("S×I", 2, 9, [1.0, 0.0, 0.0]), row("S×I", 3, 9, [2.0, 0.0, 0.0])];
+        let system = |r: &ClashRow| match r.a {
+            1 | 2 => "Heating".to_string(),
+            7 | 3 => "Water".to_string(),
+            _ => String::new(),
+        };
+        let mut rows = found.clone();
+        group_clashes_with(&mut rows, Grouping::Property, &system);
+        let seen: Vec<(&str, u64, u64, usize)> = rows.iter().map(|r| (r.rule.as_str(), r.a, r.b, r.group)).collect();
+        // the groups in the order their first clash comes; a test never shares a group with another
+        assert_eq!(seen, [("S×I", 1, 9, 0), ("S×I", 2, 9, 0), ("S×I", 7, 2, 1), ("S×I", 3, 9, 1), ("other", 1, 9, 2)]);
+        // an element without the property is a group of its own kind (no value), not lost
+        let mut rows = vec![row("S×I", 1, 9, [0.0; 3]), row("S×I", 5, 9, [0.0; 3]), row("S×I", 6, 9, [0.0; 3])];
+        group_clashes_with(&mut rows, Grouping::Property, &system);
+        assert_eq!(rows.iter().map(|r| (r.a, r.group)).collect::<Vec<_>>(), [(1, 0), (5, 1), (6, 1)]);
+    }
     #[test]
     fn a_sign_behind_a_wall_is_out_of_sight() {
         // a room of 8 × 6 m; a wall across it at x = 4; a sign at x = 7 on the far side wall

@@ -189,6 +189,9 @@ pub struct State {
     pub clash: Option<usize>,
     /// How the clashes are grouped, and the group opened in the list.
     pub grouping: Grouping,
+    /// The property of the first element of a clash that clashes are grouped by, when `grouping`
+    /// is by property.
+    pub group_property: String,
     /// Whether the clash tests and the matrix show above the clashes.
     pub show_tests: bool,
     pub open_group: Option<usize>,
@@ -334,6 +337,7 @@ impl Default for State {
             clashes: Vec::new(),
             clash: None,
             grouping: Grouping::default(),
+            group_property: String::new(),
             show_tests: true,
             open_group: None,
             matrix_amount: String::new(),
@@ -530,12 +534,12 @@ pub enum Event {
     ClashBound(usize, bool, String),
     /// The earlier test whose clashes a side takes its elements from (the first side when true), as typed.
     ClashFoundBy(usize, bool, String),
+    /// The exceptions of a test, as typed.
+    ClashExcept(usize, String),
     /// The first (true) or second side of a clash test.
     ClashSide(usize, bool, Side),
     /// The selected elements against the rest of the model.
     ClashSelection,
-    /// The exceptions of a test, as typed.
-    ClashExcept(usize, String),
     AddClashRule,
     RemoveClashRule(usize),
     Clash,
@@ -552,6 +556,8 @@ pub enum Event {
     IssueFromClash(usize),
     IssuesFromClashes,
     GroupBy(GroupChoice),
+    /// The property the clashes are grouped by (when grouping by property), as typed.
+    GroupProperty(String),
     ShowResolved(bool),
     /// The rule set's own rules: one more, one less, switched, a field of one typed (0 its
     /// name, 1 its class, 2 its property set, 3 its property, 4 its value).
@@ -886,16 +892,16 @@ pub struct ClashRule {
     pub measure: Measure,
     pub bound_min: f32,
     pub bound_max: f32,
+    /// Elements both sides leave out, as an expression of terms (`class:IfcWall* & !name:*buiten*;
+    /// layer:Temp*`: `;` between alternatives (or), `&` between terms (and), `!` for not); see
+    /// `collab::except`. Empty: none.
+    pub except: String,
     /// How much its clashes weigh, and whether they are agreed to as they are found.
     pub severity: Severity,
     pub accept: bool,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-    /// Elements both sides leave out, as an expression of terms (`class:IfcWall* & !name:*buiten*;
-    /// layer:Temp*`: `;` between alternatives (or), `&` between terms (and), `!` for not); see
-    /// `collab::except`. Empty: none.
-    pub except: String,
 /// What a test measures of an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -1689,6 +1695,9 @@ pub enum Grouping {
     Element,
     /// By where they are: the clashes within a few metres of each other.
     Place,
+    /// By the value of a property of the first element (a discipline, a system, a phase): the
+    /// clashes of a test with the same value are one group.
+    Property,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
