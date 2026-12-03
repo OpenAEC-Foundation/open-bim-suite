@@ -7,6 +7,7 @@ pub mod drawing;
 pub mod export;
 pub mod frame_log;
 pub mod loaders;
+pub mod memory;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod managed;
 #[cfg(not(target_arch = "wasm32"))]
