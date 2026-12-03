@@ -2,6 +2,8 @@
   "locale": "sv",
   "name": "Svenska",
   "messages": {
+    "Hairpin area": "Hårnålsområde",
+    "Draws a hairpin area on the face of the selected wall": "Ritar ett hårnålsområde på ytan av den valda väggen",
     "Search types": "Sök typer",
     "Reinforcing bar": "Armeringsjärn",
     "Search…": "Sök…",

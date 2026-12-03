@@ -2,6 +2,8 @@
   "locale": "pt",
   "name": "Português",
   "messages": {
+    "Hairpin area": "Zona de ganchos",
+    "Draws a hairpin area on the face of the selected wall": "Desenha uma zona de ganchos na face da parede selecionada",
     "Search types": "Pesquisar tipos",
     "Reinforcing bar": "Varão de armadura",
     "Search…": "Pesquisar…",

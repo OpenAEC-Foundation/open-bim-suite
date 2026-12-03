@@ -2,6 +2,8 @@
   "locale": "fr",
   "name": "Français",
   "messages": {
+    "Hairpin area": "Zone d’épingles",
+    "Draws a hairpin area on the face of the selected wall": "Dessine une zone d’épingles sur la face du mur sélectionné",
     "Search types": "Rechercher des types",
     "Reinforcing bar": "Barre d’armature",
     "Search…": "Rechercher…",

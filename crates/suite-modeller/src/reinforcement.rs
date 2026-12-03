@@ -627,52 +627,15 @@ pub impl App {
                 .into(),
             );
         }
-        let selected = self.selected_modelled();
-        let active = self.selected_rebar_key();
-        let wall = active.as_ref().map(|k| k.0).or_else(|| {
-            if let [id] = selected.as_slice() {
-                Some(*id)
-            } else {
-                None
-            }
-        })?;
-        frame(&self.modeller.model, wall)?;
-        let host = self.modeller.model.get(wall)?;
-        let mark = host.name.split_whitespace().next()?;
-        let mut names: Vec<_> = host
-            .reinforcement_areas
-            .iter()
-            .map(|a| a.name.clone())
-            .collect();
-        for face in ["dijk", "kas"] {
-            if !names.iter().any(|n| n == face)
-                && self
-                    .modeller
-                    .model
-                    .iter()
-                    .any(|e| legacy(e).is_some_and(|(h, s, _)| h == mark && s == face))
-            {
-                names.push(face.into());
-            }
-        }
-        col = col.push(text(l.text("Wandwapening", "Wall reinforcement")));
-        for name in names {
-            col = col.push(btn(name.clone(), Action::Select(wall, name)))
-        }
-        if let Some((_, name)) = active {
-            col = col.push(btn(
-                format!("{} {} (Tab)", l.text("Bewerk", "Edit"), name),
-                Action::Edit(wall, name),
-            ))
-        }
-        Some(
-            col.push(btn(
-                l.text("Haarspeldgebied tekenen", "Draw hairpin area")
-                    .into(),
-                Action::Hairpins(wall),
-            ))
-            .into(),
-        )
+        // the wall's areas are picked in the view, edited with Tab and drawn from the ribbon:
+        // nothing of them in the pane while no area is edited
+        None
+    }
+
+    /// The one wall selected that hairpin areas can be drawn on: a straight wall alone.
+    fn hairpin_wall(&self) -> Option<ElementId> {
+        let [wall] = self.selected_modelled()[..] else { return None };
+        frame(&self.modeller.model, wall).map(|_| wall)
     }
 }
 

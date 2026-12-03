@@ -2,6 +2,8 @@
   "locale": "de",
   "name": "Deutsch",
   "messages": {
+    "Hairpin area": "Haarnadelbereich",
+    "Draws a hairpin area on the face of the selected wall": "Zeichnet einen Haarnadelbereich auf die Fläche der ausgewählten Wand",
     "Search types": "Typen suchen",
     "Reinforcing bar": "Bewehrungsstab",
     "Search…": "Suchen…",

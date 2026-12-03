@@ -247,6 +247,11 @@ impl Studio {
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
                 .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Hairpins))
                 .enabled(app.modeller.shown.is_some()),
+            // a hairpin area drawn on the face of the wall selected (its areas are picked in the view)
+            Command::new("model.rebar-hairpin-area", l.text("Haarspeldgebied", "Hairpin area"), go(Message::Reinforcement(crate::app::modeller::reinforcement::Action::Hairpins(app.hairpin_wall().unwrap_or(bim_core::ElementId(0))))))
+                .icon(small("draw.filled-area"), large("draw.filled-area"))
+                .enabled(app.hairpin_wall().is_some())
+                .detail(l.text("Tekent een haarspeldgebied op het vlak van de geselecteerde wand", "Draws a hairpin area on the face of the selected wall")),
             Command::new("model.cut", l.text("Uitsparen", "Cut"), go(Message::Connect(bim_core::ConnectionKind::Cut, l.text("Uitsparing", "Cut-out"))))
                 .icon(small("edit.cut"), large("edit.cut"))
                 .enabled(app.selected_bodies() == 2),

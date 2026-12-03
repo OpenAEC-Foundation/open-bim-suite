@@ -2,6 +2,8 @@
   "locale": "pl",
   "name": "Polski",
   "messages": {
+    "Hairpin area": "Obszar strzemion szpilkowych",
+    "Draws a hairpin area on the face of the selected wall": "Rysuje obszar strzemion szpilkowych na licu zaznaczonej ściany",
     "Search types": "Szukaj typów",
     "Reinforcing bar": "Pręt zbrojeniowy",
     "Search…": "Szukaj…",

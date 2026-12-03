@@ -2,6 +2,8 @@
   "locale": "tr",
   "name": "Türkçe",
   "messages": {
+    "Hairpin area": "Firkete alanı",
+    "Draws a hairpin area on the face of the selected wall": "Seçili duvarın yüzüne bir firkete alanı çizer",
     "Search types": "Tür ara",
     "Reinforcing bar": "Donatı çubuğu",
     "Search…": "Ara…",
