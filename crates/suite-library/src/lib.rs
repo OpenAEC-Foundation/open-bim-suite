@@ -645,46 +645,51 @@ pub impl App {
     fn library_side(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let view = &self.libraries;
         let hint = |hint: &'static str| -> Element<'_, Message> { container(text(hint).size(12).color(p.text_muted).wrapping(Wrapping::Word)).padding(8).into() };
+        // a pane taller than the window scrolls: a column that is given less room than it needs
+        // squeezes what comes last together at the bottom
+        fn scrolled(pane: Element<'_, Message>) -> Element<'_, Message> {
+            scrollable(pane).height(Fill).into()
+        }
         if self.category().of_standard() && view.query.trim().chars().count() < 2 {
-            return self.standard_pane(p, l);
+            return scrolled(self.standard_pane(p, l));
         }
         if self.category() == Category::Online && view.query.trim().chars().count() < 2 {
-            return self.online_pane(p, l);
+            return scrolled(self.online_pane(p, l));
         }
         if matches!(self.category(), Category::Objects(_)) && view.query.trim().chars().count() < 2 {
             if let Some(shelf) = self.shown_shelf() {
-                return self.object_pane(p, l, self.shelf(shelf), shelf);
+                return scrolled(self.object_pane(p, l, self.shelf(shelf), shelf));
             }
         }
         if let (Category::Connections(_), true, Some(shelf)) = (self.category(), view.query.trim().chars().count() < 2, self.shown_shelf()) {
-            return self.connection_pane(p, l, self.shelf(shelf), shelf);
+            return scrolled(self.connection_pane(p, l, self.shelf(shelf), shelf));
         }
         if let (Category::Services(_), true, Some(shelf)) = (self.category(), view.query.trim().chars().count() < 2, self.shown_shelf()) {
-            return self.service_pane(p, l, self.shelf(shelf), shelf);
+            return scrolled(self.service_pane(p, l, self.shelf(shelf), shelf));
         }
         if let (Category::Covers, true, Some(shelf)) = (self.category(), view.query.trim().chars().count() < 2, self.shown_shelf()) {
-            return self.cover_pane(p, l, self.shelf(shelf), shelf);
+            return scrolled(self.cover_pane(p, l, self.shelf(shelf), shelf));
         }
         if self.category() == Category::ViewTemplates && view.query.trim().chars().count() < 2 {
             if let Some(library) = self.shown_shelf().map(|shelf| self.shelf(shelf)) {
-                return self.view_template_pane(p, l, library);
+                return scrolled(self.view_template_pane(p, l, library));
             }
         }
         if self.category() == Category::DrawingSets && view.query.trim().chars().count() < 2 {
             if let Some(library) = self.shown_shelf().map(|shelf| self.shelf(shelf)) {
-                return self.drawing_set_pane(p, l, library);
+                return scrolled(self.drawing_set_pane(p, l, library));
             }
         }
         if view.source == Source::Company && view.query.trim().chars().count() < 2 {
-            return self.house_pane(p, l);
+            return scrolled(self.house_pane(p, l));
         }
         if view.source == Source::Project {
             return match () {
-                _ if self.material_view.picked.is_some() => self.material_pane(p, l),
-                _ if self.profile_view.picked.is_some() => self.profile_pane(p, l),
-                _ if self.buildup_view.picked.is_some() => self.buildup_pane(p, l),
+                _ if self.material_view.picked.is_some() => scrolled(self.material_pane(p, l)),
+                _ if self.profile_view.picked.is_some() => scrolled(self.profile_pane(p, l)),
+                _ if self.buildup_view.picked.is_some() => scrolled(self.buildup_pane(p, l)),
                 _ if self.system_view.picked.is_some() => self.system_pane(p, l),
-                _ if self.code_view.picked.is_some() => self.code_pane(p, l),
+                _ if self.code_view.picked.is_some() => scrolled(self.code_pane(p, l)),
                 _ => hint(l.text("Klik een tegel om hem te bewerken. De laatste tegel maakt een nieuwe.", "Click a tile to edit it. The last tile makes a new one.")),
             };
         }
