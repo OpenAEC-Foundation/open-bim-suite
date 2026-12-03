@@ -34,7 +34,7 @@ use view::*;
 use crate::ext::validator::*;
 use crate::app::{App, Message};
 use crate::collab::clash::{self, Kind, Solid};
-use crate::collab::rules::{ClashKind, ClashRule, RuleSet, Selector};
+use crate::collab::rules::{ClashKind, ClashRule, Measure, RuleSet, Selector};
 use crate::model::Model;
 use crate::section::SectionPlane;
 use crate::selection::Pickable;
@@ -132,7 +132,7 @@ pub impl State {
         if names != self.rule_names {
             self.rule_names = names;
         }
-        let amounts: Vec<f32> = self.rules().map(|r| r.clashes.iter().map(|c| match c.kind { ClashKind::Hard => c.tolerance_mm, ClashKind::Clearance | ClashKind::Above => c.clearance_mm, ClashKind::Sight => c.sight_m, ClashKind::Frame => c.frame_reach_mm }).collect()).unwrap_or_default();
+        let amounts: Vec<f32> = self.rules().map(|r| r.clashes.iter().map(|c| match c.kind { ClashKind::Hard => c.tolerance_mm, ClashKind::Clearance | ClashKind::Above => c.clearance_mm, ClashKind::Sight => c.sight_m, ClashKind::Frame => c.frame_reach_mm, ClashKind::Measure => 0.0 }).collect()).unwrap_or_default();
         // what is typed stays as typed while it says the same amount
         let same = |typed: &String, amount: f32| typed.trim().replace(',', ".").parse::<f32>().ok() == Some(amount);
         if amounts.len() != self.amounts.len() || !self.amounts.iter().zip(&amounts).all(|(t, a)| same(t, *a) || t.trim().is_empty() || t.ends_with(['.', ','])) {
@@ -141,6 +141,12 @@ pub impl State {
         let shares: Vec<f32> = self.rules().map(|r| r.clashes.iter().map(|c| c.sight_blocked_pct).collect()).unwrap_or_default();
         if shares.len() != self.sight_shares.len() || !self.sight_shares.iter().zip(&shares).all(|(t, v)| same(t, *v) || t.trim().is_empty() || t.ends_with(['.', ','])) {
             self.sight_shares = shares.iter().map(|v| v.to_string()).collect();
+        }
+        // the bounds of the measure tests: nothing typed when none is asked
+        let bounds: Vec<[f32; 2]> = self.rules().map(|r| r.clashes.iter().map(|c| [c.bound_min, c.bound_max]).collect()).unwrap_or_default();
+        let kept = |typed: &[String; 2], v: [f32; 2]| (0..2).all(|i| same(&typed[i], v[i]) || typed[i].trim().is_empty() || typed[i].ends_with(['.', ',']));
+        if bounds.len() != self.bounds.len() || !self.bounds.iter().zip(&bounds).all(|(t, v)| kept(t, *v)) {
+            self.bounds = bounds.iter().map(|v| v.map(|x| if x == 0.0 { String::new() } else { x.to_string() })).collect();
         }
         if let Some(r) = self.rules().map(|r| r.rooms.clone()) {
             let values = [r.room_height, r.door_width, r.door_height, r.escape_distance, r.threshold, r.ramp_run, r.turning_circle, r.door_space, r.compartment_area];

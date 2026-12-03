@@ -254,6 +254,8 @@ pub struct State {
     pub room_amounts: Vec<String>,
     /// Per clash test, the share of places that may be without sight, as typed.
     pub sight_shares: Vec<String>,
+    /// Per clash test, the lower and upper bound of a measure or a count, as typed.
+    pub bounds: Vec<[String; 2]>,
     /// The tolerance of the matrix as typed, and the ways to group in the list to choose from.
     pub matrix_amount: String,
     /// The column of the matrix picked (by its discipline), and its width as typed.
@@ -376,6 +378,7 @@ impl Default for State {
             boxes: None,
             room_amounts: Vec::new(),
             sight_shares: Vec::new(),
+            bounds: Vec::new(),
             groupings: Vec::new(),
             running: false,
             search: String::new(),
@@ -522,6 +525,9 @@ pub enum Event {
     ClashSightShare(usize, String),
     ClashKindOf(usize, ClashKind),
     ClashAmount(usize, String),
+    /// What a measure test measures, and its bounds (the upper one when true), as typed.
+    ClashMeasure(usize, crate::app::kinds::validator::rules::Measure),
+    ClashBound(usize, bool, String),
     /// The first (true) or second side of a clash test.
     ClashSide(usize, bool, Side),
     /// The selected elements against the rest of the model.
@@ -803,6 +809,9 @@ pub enum ClashKind {
     /// The first side lies above the second, within the clearance distance asked: a pipe over a
     /// switch cabinet. (Below: the sides the other way round.)
     Above,
+    /// A rule on one element: what the first side's elements measure (volume, area, height)
+    /// has to stay within the bounds. The second side is not used.
+    Measure,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -864,15 +873,36 @@ pub struct ClashRule {
     /// the walls whose openings are tested, by their type or name (`*sandwich*`; empty: all).
     pub frame_reach_mm: f32,
     pub frame_walls: String,
+    /// A measure test: what is measured of each element of the first side, and the bounds it
+    /// has to stay within (0: not asked): metres cubed, squared or plain, as the measure says.
+    pub measure: Measure,
+    pub bound_min: f32,
+    pub bound_max: f32,
     /// How much its clashes weigh, and whether they are agreed to as they are found.
     pub severity: Severity,
     pub accept: bool,
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What a test measures of an element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Measure {
+    /// The volume its mesh holds.
+    #[default]
+    Volume,
+    /// The area of all its faces.
+    Area,
+    /// The height of its box.
+    Height,
+    /// How many elements (of the second side, inside each of the first side's).
+    Count,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Default for ClashRule {
     fn default() -> Self {
-        ClashRule { name: String::new(), a: Selector::default(), b: Selector::default(), kind: ClashKind::Hard, tolerance_mm: 2.0, clearance_mm: 50.0, on: true, between_models: false, storeys: String::new(), property: String::new(), value: String::new(), pair_tolerances: String::new(), sight_m: 20.0, sight_blocked_pct: 50.0, sight_names: String::new(), frame_reach_mm: 250.0, frame_walls: String::new(), severity: Severity::Moderate, accept: false }
+        ClashRule { name: String::new(), a: Selector::default(), b: Selector::default(), kind: ClashKind::Hard, tolerance_mm: 2.0, clearance_mm: 50.0, on: true, between_models: false, storeys: String::new(), property: String::new(), value: String::new(), pair_tolerances: String::new(), sight_m: 20.0, sight_blocked_pct: 50.0, sight_names: String::new(), frame_reach_mm: 250.0, frame_walls: String::new(), measure: Measure::Volume, bound_min: 0.0, bound_max: 0.0, severity: Severity::Moderate, accept: false }
     }
 }
 
@@ -1750,7 +1780,7 @@ impl Reach {
     pub fn of(kind: Kind, depth: f32, a: (Vec3, Vec3), b: (Vec3, Vec3)) -> Reach {
         match kind {
             Kind::Near | Kind::Above => Reach::Near,
-            Kind::Hidden | Kind::Unframed => Reach::Partly,
+            Kind::Hidden | Kind::Unframed | Kind::Measured(_) => Reach::Partly,
             Kind::Inside => Reach::Through,
             Kind::Crossing => {
                 let size = |x: (Vec3, Vec3)| x.1 - x.0;
@@ -1944,5 +1974,8 @@ pub enum Kind {
     /// The first lies above the second within the distance asked (an above test): its distance
     /// is the gap.
     Above,
+    /// An element outside the bounds of a measure test: the element is both `a` and `b`, and
+    /// the distance is the value measured (m³, m² or m).
+    Measured(crate::app::kinds::validator::rules::Measure),
 }
 }

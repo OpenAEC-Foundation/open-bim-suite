@@ -99,6 +99,37 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
         };
         let (a, b): (Vec<usize>, Vec<usize>) = (side(&rule.a).into_iter().filter(in_scope).collect(), side(&rule.b).into_iter().filter(in_scope).collect());
         let solids = |side: &[usize]| side.iter().map(|&k| items[k].solid.clone()).collect::<Vec<_>>();
+        if rule.kind == ClashKind::Measure {
+            // each element of the first side that measures less or more than the bounds say
+            for &k in &a {
+                if cancel.load(Ordering::Relaxed) || rows.len() >= MOST_CLASHES {
+                    break;
+                }
+                let item = &items[k];
+                let value = rule.measure.of(&item.solid);
+                if !crate::collab::measure::outside(value, rule.bound_min, rule.bound_max) {
+                    continue;
+                }
+                rows.push(ClashRow {
+                    rule: rule.name.clone(),
+                    severity: rule.severity,
+                    a: item.id,
+                    b: item.id,
+                    a_name: element_name(model, item.id),
+                    b_name: element_name(model, item.id),
+                    kind: Kind::Measured(rule.measure),
+                    at: ((item.solid.min + item.solid.max) / 2.0).to_array(),
+                    distance: value,
+                    decision: if rule.accept { Decision::Accepted } else { Decision::Open },
+                    group: rows.len(),
+                    copy: false,
+                    key: String::new(), assigned: String::new(), note: String::new(),
+                    fresh: false,
+                    reach: Reach::Partly, nearest: None,
+                });
+            }
+            continue;
+        }
         if rule.kind == ClashKind::Frame {
             // each opening of the first side in a wall the test takes: the sides no steel of the
             // second side frames; a pane within another opening is that opening's
@@ -372,6 +403,7 @@ pub impl App {
             Kind::Inside => l.text("Het ene element ligt binnen het andere", "One element lies inside the other").to_string(),
             Kind::Near => format!("{} {mm} mm", l.text("De elementen liggen op", "The elements are apart by")),
             Kind::Above => format!("{} {mm} mm {}", l.text("Het eerste element ligt", "The first element lies"), l.text("boven het tweede", "above the second")),
+            Kind::Measured(m) => format!("{} {}: {}", l.text("Het element valt buiten de grenzen van zijn", "The element is outside the bounds of its"), crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, row.distance)),
             Kind::Hidden => format!("{} {:.0}% {}", l.text("Het eerste element is vanaf", "The first element is out of sight from"), row.distance * 100.0, l.text("van de plekken in zijn ruimte niet te zien: het tweede staat ervoor", "of the places in its room: the second stands before it")),
             Kind::Unframed => format!("{} {}", l.text("Om het kozijn ontbreekt staal:", "Steel is missing around the frame:"), crate::collab::frame::words(row.distance as u8, l == Language::Dutch)),
         };

@@ -97,6 +97,8 @@ const STEEL: [&str; 6] = ["*Structural framing", "*Columns", "*Structural column
 
 pub use crate::app::kinds::validator::rules::ClashKind;
 
+pub use crate::app::kinds::validator::rules::Measure;
+
 pub use crate::app::kinds::validator::rules::Severity;
 
 pub use crate::app::kinds::validator::rules::ClassPair;
@@ -116,6 +118,8 @@ pub impl ClashRule {
             ClashKind::Frame => super::clash::Test::Hard { tolerance: 0.0 },
             // how far over, in the same field as the clearance
             ClashKind::Above => super::clash::Test::Above { distance: self.clearance_mm.max(0.0) / 1000.0 },
+            // a rule on one element does not look at pairs
+            ClashKind::Measure => super::clash::Test::Hard { tolerance: 0.0 },
         }
     }
 

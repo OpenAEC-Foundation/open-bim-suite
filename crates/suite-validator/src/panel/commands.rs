@@ -418,6 +418,7 @@ pub impl App {
                         "kind": format!("{:?}", c.kind), "distance_mm": (c.distance * 1000.0).round(), "nearest": c.nearest, "decision": c.decision.key(),
                         "group": c.group, "double": c.copy, "new": c.fresh, "reach": c.reach.key(),
                         "missing": (c.kind == Kind::Unframed).then(|| crate::collab::frame::words(c.distance as u8, false)),
+                        "value": match c.kind { Kind::Measured(m) => Some(format!("{} {}", crate::collab::measure::measure_name(m, false), crate::collab::measure::value_text(m, c.distance))), _ => None },
                     })).collect::<Vec<_>>() }))
                 }
                 "group" => {

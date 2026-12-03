@@ -353,13 +353,14 @@ pub impl App {
                         Kind::Inside => "inside",
                         Kind::Near => "clearance",
                         Kind::Above => "above",
+                        Kind::Measured(_) => "measure",
                         Kind::Hidden => "out of sight",
                         Kind::Unframed => "steel missing",
                     };
                     let at = self.collab_to_world(Vec3::from_array(c.at));
                     let guid = |id| self.collab_guid_of(id).unwrap_or_default();
                     out.push_str(&format!("{},{},{kind},{:.0},{},{},{},{},{},{:.3},{:.3},{:.3}
-", quote(&c.rule), c.group + 1, if c.kind == Kind::Unframed { 0.0 } else { c.distance * 1000.0 }, c.decision.key(), quote(&c.a_name), quote(&c.b_name), guid(c.a), guid(c.b), at[0], at[1], at[2]));
+", quote(&c.rule), c.group + 1, match c.kind { Kind::Unframed => 0.0, Kind::Measured(_) => c.distance, _ => c.distance * 1000.0 }, c.decision.key(), quote(&c.a_name), quote(&c.b_name), guid(c.a), guid(c.b), at[0], at[1], at[2]));
                 }
                 out
             }

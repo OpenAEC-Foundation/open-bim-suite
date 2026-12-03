@@ -573,6 +573,47 @@ pub mod panel {
     }
 
     #[test]
+    fn a_measure_test_is_set_in_the_editor_and_finds_the_elements_outside_its_bounds_in_the_run_and_the_tools() {
+        use crate::collab::rules::{ClashKind, Measure};
+        let mut app = App::default();
+        // a wall of 4 × 0.2 × 3 m (2.4 m³), and a pipe of 0.3 × 0.2 × 0.2 m (0.012 m³)
+        app.set_model(Arc::new(blocks(&[(1u64, [0.0f32, 0.0, 0.0], [4.0f32, 0.2, 3.0]), (2, [1.0, 0.0, 3.2], [1.3, 0.2, 3.4])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::ClashKindOf(0, ClashKind::Measure));
+        let _ = app.collab_update(Event::ClashMeasure(0, Measure::Volume));
+        let _ = app.collab_update(Event::ClashBound(0, false, "0,05".into()));
+        let rule = app.collab.rules().unwrap().clashes[0].clone();
+        assert_eq!((rule.kind, rule.measure, rule.bound_min, rule.bound_max), (ClashKind::Measure, Measure::Volume, 0.05, 0.0));
+        // what is typed stays as typed
+        app.collab.refresh();
+        assert_eq!(app.collab.bounds[0], ["0,05".to_string(), String::new()]);
+        // under 0.05 m³: the pipe, once, as the element on both sides
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 1, "{run}");
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        let first = &list["clashes"][0];
+        assert_eq!((first["a"].as_u64(), first["b"].as_u64(), first["kind"].as_str(), first["value"].as_str()), (Some(2), Some(2), Some("Measured(Volume)"), Some("volume 0.012 m³")), "{first}");
+        // no more than 2 m³: the wall; the height of 1 m at the most: the wall again, by its 3 m
+        let _ = app.collab_update(Event::ClashBound(0, false, String::new()));
+        let _ = app.collab_update(Event::ClashBound(0, true, "2".into()));
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 1);
+        let _ = app.collab_update(Event::ClashMeasure(0, Measure::Height));
+        let _ = app.collab_update(Event::ClashBound(0, true, "3,5".into()));
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 0, "nothing over 3.5 m: {run}");
+        let _ = app.collab_update(Event::ClashBound(0, true, "1".into()));
+        let _ = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        // the wall (3 m) and the pipe's 0.2 m is within; so only the wall
+        assert_eq!(list["clashes"].as_array().unwrap().iter().map(|c| c["a"].as_u64()).collect::<Vec<_>>(), [Some(1)], "{list}");
+        assert_eq!(list["clashes"][0]["value"].as_str(), Some("height 3.00 m"));
+        let tests = app.collab_command("collab_rules", &serde_json::json!({ "action": "list" })).unwrap();
+        let test = &tests["rule_sets"][app.collab.rule_set]["clash_tests"][0];
+        assert_eq!((test["kind"].as_str(), test["measure"].as_str(), test["bound_max"].as_f64()), (Some("Measure"), Some("height"), Some(1.0)), "{test}");
+    }
+
+    #[test]
     fn what_is_measured_and_remarked_goes_with_an_issue_and_comes_back() {
         use crate::measure::{geometry::Distance, Measurement};
         let mut app = App::default();

@@ -31,6 +31,7 @@ pub use shape_checks::ShapeChecksExt;
 pub(crate) mod ext {
     pub(crate) mod validator {
         pub(crate) use crate::collab::rules::{ClashRuleExt, ClassificationExt, RuleSetExt, SelectorExt};
+        pub(crate) use crate::collab::measure::MeasureExt;
         pub(crate) use crate::panel::StateExt;
         pub(crate) use crate::panel::{CommandsExt, PackagesExt, PackagesExt2, PackagesExt3, ReportJobsExt, RunExt, ValidatorUpdateExt, ValidatorViewExt, ViewpointsExt};
         pub(crate) use crate::{ClashWordsExt, ClassifyExt, CloudExt, InformExt, ReportsExt, RoomChecksExt, RuleViewsExt, ShapeChecksExt};

@@ -658,6 +658,7 @@ pub impl App {
                             kind(l.text("Zichtlijn", "Sight line"), rule.kind == ClashKind::Sight, ClashKind::Sight),
                             kind(l.text("Kozijnstaal", "Frame steel"), rule.kind == ClashKind::Frame, ClashKind::Frame),
                             kind(l.text("Erboven", "Above"), rule.kind == ClashKind::Above, ClashKind::Above),
+                            kind(l.text("Maat", "Measure"), rule.kind == ClashKind::Measure, ClashKind::Measure),
                             Space::new().width(Length::Fill),
                             container(w::text_field(look, "", amount, Some(move |t| go(Event::ClashAmount(k, t))), D::Compact, None)).width(64),
                             w::secondary(look, if rule.kind == ClashKind::Sight { "m" } else { "mm" }),
@@ -689,6 +690,34 @@ pub impl App {
                         ]
                         .spacing(4)
                         .align_y(Alignment::Center),
+                        {
+                            // a measure test: what is measured, and the bounds it keeps to
+                            let measuring = matches!(rule.kind, ClashKind::Measure);
+                            let measure = |label: &'static str, which: Measure| {
+                                let active = rule.measure == which;
+                                named(button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(active, s)).on_press_maybe(measuring.then(|| go(Event::ClashMeasure(k, which)))), Node::new(Role::ToggleButton, format!("{} {}", rule.name, label)).selected(active))
+                            };
+                            let bound = |max: bool| state.bounds.get(k).map(|b| b[max as usize].as_str()).unwrap_or("");
+                            column![
+                                row![
+                                    w::secondary(look, l.text("Maat", "Measure")).width(96),
+                                    measure(l.text("Inhoud", "Volume"), Measure::Volume),
+                                    measure(l.text("Oppervlak", "Area"), Measure::Area),
+                                    measure(l.text("Hoogte", "Height"), Measure::Height),
+                                ]
+                                .spacing(4)
+                                .align_y(Alignment::Center),
+                                row![
+                                    w::secondary(look, l.text("Grenzen", "Bounds")).width(96),
+                                    container(w::text_field(look, l.text("minstens", "at least"), bound(false), measuring.then_some(move |t| go(Event::ClashBound(k, false, t))), D::Compact, None)).width(Length::FillPortion(1)),
+                                    container(w::text_field(look, l.text("hooguit", "at most"), bound(true), measuring.then_some(move |t| go(Event::ClashBound(k, true, t))), D::Compact, None)).width(Length::FillPortion(1)),
+                                    w::secondary(look, rule.measure.unit()),
+                                ]
+                                .spacing(4)
+                                .align_y(Alignment::Center),
+                            ]
+                            .spacing(2)
+                        },
                         row![
                             w::secondary(look, l.text("In wanden", "In walls")).width(96),
                             container(w::text_field(look, l.text("alle; bijv. *sandwich*", "all; e.g. *sandwich*"), &rule.frame_walls, (rule.kind == ClashKind::Frame).then_some(move |t| go(Event::ClashFrameWalls(k, t))), D::Compact, None)).width(Length::Fill),
@@ -858,6 +887,7 @@ pub impl App {
                 Kind::Inside => (l.text("ligt erin", "lies inside").to_string(), Tone::Error),
                 Kind::Near => (format!("{mm} mm {}", l.text("ertussen", "apart")), Tone::Warning),
                 Kind::Above => (format!("{mm} mm {}", l.text("erboven", "above")), Tone::Warning),
+                Kind::Measured(m) => (format!("{} {}", crate::collab::measure::measure_name(m, l == Language::Dutch), crate::collab::measure::value_text(m, clash.distance)), Tone::Error),
                 Kind::Hidden => (format!("{:.0}% {}", clash.distance * 100.0, l.text("niet te zien", "out of sight")), Tone::Error),
                 Kind::Unframed => (format!("{}: {}", l.text("geen", "no"), crate::collab::frame::words(clash.distance as u8, l == Language::Dutch)), Tone::Error),
             };

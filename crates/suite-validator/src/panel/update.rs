@@ -649,7 +649,27 @@ pub impl App {
                             ClashKind::Clearance | ClashKind::Above => rule.clearance_mm = mm,
                             ClashKind::Sight => rule.sight_m = mm,
                             ClashKind::Frame => rule.frame_reach_mm = mm,
+                            ClashKind::Measure => {}
                         }
+                    }
+                }
+            }
+            Event::ClashMeasure(k, measure) => {
+                if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
+                    rule.measure = measure;
+                }
+            }
+            Event::ClashBound(k, max, typed) => {
+                // kept as typed; an amount that reads, and is not negative, is the bound
+                if let Some(kept) = self.collab.bounds.get_mut(k) {
+                    kept[max as usize] = typed.clone();
+                }
+                let amount = if typed.trim().is_empty() { Some(0.0) } else { typed.trim().replace(',', ".").parse::<f32>().ok() };
+                if let (Some(rule), Some(amount)) = (self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)), amount.filter(|a| a.is_finite() && *a >= 0.0)) {
+                    if max {
+                        rule.bound_max = amount;
+                    } else {
+                        rule.bound_min = amount;
                     }
                 }
             }
