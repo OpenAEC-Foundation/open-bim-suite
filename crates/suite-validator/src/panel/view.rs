@@ -692,6 +692,12 @@ pub impl App {
                         .spacing(4)
                         .align_y(Alignment::Center),
                         row![
+                            w::secondary(look, l.text("Behalve", "Except")).width(96),
+                            container(w::text_field(look, "class:IfcWall* & !name:*buiten*; layer:Temp*", &rule.except, Some(move |t| go(Event::ClashExcept(k, t))), D::Compact, None)).width(Length::Fill),
+                        ]
+                        .spacing(4)
+                        .align_y(Alignment::Center),
+                        row![
                             w::secondary(look, l.text("Uitkomst van", "Found by")).width(96),
                             container(w::text_field(look, l.text("eerste zijde: eerdere test", "first side: earlier test"), &rule.a.found_by, Some(move |t| go(Event::ClashFoundBy(k, true, t))), D::Compact, None)).width(Length::FillPortion(1)),
                             container(w::text_field(look, l.text("tweede zijde: eerdere test", "second side: earlier test"), &rule.b.found_by, Some(move |t| go(Event::ClashFoundBy(k, false, t))), D::Compact, None)).width(Length::FillPortion(1)),

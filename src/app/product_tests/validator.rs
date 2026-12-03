@@ -723,6 +723,34 @@ pub mod panel {
     }
 
     #[test]
+    fn exceptions_leave_elements_out_of_a_test_with_and_or_and_not_in_the_editor_the_run_and_the_tools() {
+        let mut app = App::default();
+        // a wall (E1) with a pipe through it (E2)
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let run = |app: &mut App, except: &str| {
+            let _ = app.collab_update(Event::ClashExcept(0, except.into()));
+            app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap()["clashes"].as_u64().unwrap()
+        };
+        assert_eq!(run(&mut app, ""), 1);
+        // the pipes are left out
+        assert_eq!(run(&mut app, "class:IfcPipe*"), 0);
+        // the pipes except one called E2: that one stays in
+        assert_eq!(run(&mut app, "class:IfcPipe* & !name:E2"), 1);
+        // or: the walls, or what is called E2
+        assert_eq!(run(&mut app, "class:IfcSlab; name:E2"), 0);
+        assert_eq!(run(&mut app, "class:IfcSlab; name:E3"), 1);
+        // by a property
+        assert_eq!(run(&mut app, "property:GlobalId=guid-2"), 0);
+        // what cannot be read leaves nothing out
+        assert_eq!(run(&mut app, "colour:red"), 1);
+        let _ = app.collab_update(Event::ClashExcept(0, "class:IfcPipe*".into()));
+        let tests = app.collab_command("collab_rules", &serde_json::json!({ "action": "list" })).unwrap();
+        assert_eq!(tests["rule_sets"][app.collab.rule_set]["clash_tests"][0]["except"], "class:IfcPipe*");
+    }
+
+
+    #[test]
     fn what_is_measured_and_remarked_goes_with_an_issue_and_comes_back() {
         use crate::measure::{geometry::Distance, Measurement};
         let mut app = App::default();

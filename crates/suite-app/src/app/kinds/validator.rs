@@ -534,6 +534,8 @@ pub enum Event {
     ClashSide(usize, bool, Side),
     /// The selected elements against the rest of the model.
     ClashSelection,
+    /// The exceptions of a test, as typed.
+    ClashExcept(usize, String),
     AddClashRule,
     RemoveClashRule(usize),
     Clash,
@@ -890,6 +892,10 @@ pub struct ClashRule {
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    /// Elements both sides leave out, as an expression of terms (`class:IfcWall* & !name:*buiten*;
+    /// layer:Temp*`: `;` between alternatives (or), `&` between terms (and), `!` for not); see
+    /// `collab::except`. Empty: none.
+    pub except: String,
 /// What a test measures of an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -908,7 +914,7 @@ pub enum Measure {
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 impl Default for ClashRule {
     fn default() -> Self {
-        ClashRule { name: String::new(), a: Selector::default(), b: Selector::default(), kind: ClashKind::Hard, tolerance_mm: 2.0, clearance_mm: 50.0, on: true, between_models: false, storeys: String::new(), property: String::new(), value: String::new(), pair_tolerances: String::new(), sight_m: 20.0, sight_blocked_pct: 50.0, sight_names: String::new(), frame_reach_mm: 250.0, frame_walls: String::new(), measure: Measure::Volume, bound_min: 0.0, bound_max: 0.0, severity: Severity::Moderate, accept: false }
+        ClashRule { name: String::new(), a: Selector::default(), b: Selector::default(), kind: ClashKind::Hard, tolerance_mm: 2.0, clearance_mm: 50.0, on: true, between_models: false, storeys: String::new(), property: String::new(), value: String::new(), pair_tolerances: String::new(), sight_m: 20.0, sight_blocked_pct: 50.0, sight_names: String::new(), frame_reach_mm: 250.0, frame_walls: String::new(), measure: Measure::Volume, bound_min: 0.0, bound_max: 0.0, except: String::new(), severity: Severity::Moderate, accept: false }
     }
 }
 

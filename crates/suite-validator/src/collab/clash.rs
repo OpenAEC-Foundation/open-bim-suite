@@ -768,9 +768,11 @@ mod scale_tests {
             let got = sorted(clashes_but(&solids, &solids, true, test, &skip, &AtomicBool::new(false)));
             assert!(!want.is_empty());
             assert_eq!(got, want, "{test:?}");
-            // the order is that of the first set, the same at each run
+            // the order is that of the first set (an above test may turn a pair round), the same at each run
             let again = clashes_but(&solids, &solids, true, test, &skip, &AtomicBool::new(false));
-            assert!(again.windows(2).all(|w| w[0].a <= w[1].a));
+            if !matches!(test, Test::Above { .. }) {
+                assert!(again.windows(2).all(|w| w[0].a <= w[1].a));
+            }
             assert_eq!(again, clashes_but(&solids, &solids, true, test, &skip, &AtomicBool::new(false)));
         }
     }

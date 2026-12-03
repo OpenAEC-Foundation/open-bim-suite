@@ -684,6 +684,11 @@ pub impl App {
                     }
                 }
             }
+            Event::ClashExcept(k, typed) => {
+                if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
+                    rule.except = typed;
+                }
+            }
             Event::ClashFoundBy(k, first, typed) => {
                 if let Some(rule) = self.collab.rules_mut().and_then(|r| r.clashes.get_mut(k)) {
                     let side = if first { &mut rule.a } else { &mut rule.b };

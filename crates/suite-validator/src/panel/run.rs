@@ -94,9 +94,26 @@ pub fn run_clashes(model: &Model, models: &[(String, std::ops::Range<usize>)], r
             let under = levels.iter().filter(|l| l.1 <= foot).max_by(|x, y| x.1.total_cmp(&y.1));
             under.or_else(|| levels.iter().min_by(|x, y| x.1.total_cmp(&y.1))).map_or("", |l| l.0.as_str())
         };
+        // what the test leaves out: elements its exceptions say so of, on both sides
+        let except = crate::collab::except::Exceptions::parse(&rule.except);
+        let excepted = |item: &Item| {
+            if except.is_empty() {
+                return false;
+            }
+            let props = model.props.get(&item.id);
+            let property = |name: &str| props.and_then(|p| field(p, name)).map(str::to_string);
+            let facts = crate::collab::except::Facts {
+                class: &item.class,
+                name: props.and_then(|p| field(p, "Name")).unwrap_or(""),
+                layer: &model.layers[item.layer].name,
+                model: models.get(item.model.min(models.len().saturating_sub(1))).map_or("", |m| m.0.as_str()),
+                property: &property,
+            };
+            except.leaves_out(&facts)
+        };
         let in_scope = |k: &usize| {
             let item = &items[*k];
-            (rule.storeys.trim().is_empty() || rule.takes_storey(storey(item)))
+            !excepted(item) && (rule.storeys.trim().is_empty() || rule.takes_storey(storey(item)))
                 && (rule.property.is_empty() || model.props.get(&item.id).and_then(|p| field(p, &rule.property)).is_some_and(|v| crate::collab::rules::matches(&rule.value, v)))
         };
         let (a, b): (Vec<usize>, Vec<usize>) = (side(&rule.a).into_iter().filter(in_scope).collect(), side(&rule.b).into_iter().filter(in_scope).collect());
