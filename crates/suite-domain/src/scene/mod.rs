@@ -8,6 +8,7 @@ pub mod element_class;
 pub mod phasing;
 pub mod fields;
 pub mod cloud_color;
+pub mod cloud_edit;
 pub mod align;
 pub mod drawn;
 pub mod pick;

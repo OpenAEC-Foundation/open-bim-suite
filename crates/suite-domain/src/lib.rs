@@ -20,7 +20,7 @@ pub mod view3d;
 pub use drawing::{element_drawing, hatching, primitives as drawing2d, raster, sheet_layout, title_block, typeface, underlay};
 pub use export::ifcx_structure;
 pub use export::ifcx_cards;
-pub use scene::{align, cloud_color, element_class, fields, history, model, phasing, selection, units};
+pub use scene::{align, cloud_color, cloud_edit, element_class, fields, history, model, phasing, selection, units};
 pub use view3d::{camera, caps, explode, section, views3d};
 
 pub const INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
