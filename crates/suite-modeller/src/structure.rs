@@ -48,7 +48,7 @@ fn members<'a>(model: &'a Model, level: &'a str) -> impl Iterator<Item = (&'a bi
 /// numbered row by row from the top of the drawing down, each row from left to right.
 pub fn piles(model: &Model, level: &str, elevation: f64) -> Vec<Pile> {
     let mut piles: Vec<Pile> = members(model, level)
-        .filter(|(e, l)| e.pile_number.is_some() || (e.class() == "IfcColumn" && l.start.z.max(l.end.z) <= elevation + 1e-6))
+        .filter(|(e, l)| e.is_pile() || (e.class() == "IfcColumn" && l.start.z.max(l.end.z) <= elevation + 1e-6))
         .map(|(e, l)| Pile { id: e.id, number: e.pile_number.unwrap_or(0), at: l.start.truncate(), head: l.start.z.max(l.end.z), tip: l.start.z.min(l.end.z), profile: l.profile.name(), grade: e.grade.clone() })
         .collect();
     // rows by y, within a row by x
@@ -437,6 +437,20 @@ mod tests {
         assert_eq!((piles[0].head, piles[0].tip, piles[0].profile.as_str(), piles[0].grade.as_deref()), (-0.93, -18.93, "Ø300", Some("C35/45")));
         // of another level: none
         assert!(super::piles(&model(), "first", 3.0).is_empty());
+    }
+
+    #[test]
+    fn a_pile_with_a_type_is_a_pile_before_it_has_a_number() {
+        let grid = TileGrid::default();
+        let mut model = Model::new(grid);
+        // two piles given a type and a zone, none a number: 18 m and 14.5 m, the second lower in the drawing
+        for (x, y, head, tip) in [(0.0, 5.0, -0.93, -18.93), (6.0, 0.0, -0.5, -15.0)] {
+            let mut e = Element::in_project(&grid, "Pile", Some("ground".into()), Shape::Linear(LinearDef { start: DVec3::new(x, y, tip), end: DVec3::new(x, y, head), profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0, role: Default::default() }));
+            e.pile = Some(bim_core::pile::PileData { kind: Some("precast-concrete".into()), ..Default::default() });
+            model.add(e).unwrap();
+        }
+        let found = piles(&model, "ground", 0.0);
+        assert_eq!(found.iter().map(|p| (p.at.x, p.at.y, p.head, p.tip)).collect::<Vec<_>>(), [(0.0, 5.0, -0.93, -18.93), (6.0, 0.0, -0.5, -15.0)]);
     }
 
     #[test]

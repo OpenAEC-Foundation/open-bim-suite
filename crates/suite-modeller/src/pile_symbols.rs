@@ -111,6 +111,41 @@ pub fn draw(
             face: if plan.corner_labels { crate::typeface::Face::of("Swis721 Cn BT") } else { Default::default() },
         });
     }
+    draw_zones(model, plan, source, notes, lines);
+}
+
+/// The driving zones of the model as outlines with their names: a closed line along the edges
+/// of the outline, and the name where its corners average. A zone the plan hides, the layer of
+/// its class switches off or the crop leaves out is not drawn.
+fn draw_zones(model: &Model, plan: &PlanView, source: u32, notes: &mut Vec<Note>, lines: &mut Vec<[[f64; 2]; 2]>) {
+    if plan.layers.get("IfcSpatialZone") == Some(&false) {
+        return;
+    }
+    for e in model.iter().filter(|e| e.is_zone()) {
+        if e.level.as_deref().is_some_and(|l| l != plan.level) || plan.hidden.contains(&UnitKey::Element(ElementKey { model: source, source: e.id.0 })) {
+            continue;
+        }
+        let Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Slab { outline, .. }, .. }) = e.shape_in_project(&model.grid) else { continue };
+        if outline.len() < 3 {
+            continue;
+        }
+        let (lo, hi) = outline.iter().fold((DVec2::MAX, DVec2::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        if plan.crop.is_some_and(|(c_lo, c_hi)| hi.x < c_lo[0] || hi.y < c_lo[1] || lo.x > c_hi[0] || lo.y > c_hi[1]) {
+            continue;
+        }
+        for (&a, &b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+            lines.push([a.to_array(), b.to_array()]);
+        }
+        notes.push(Note {
+            at: (outline.iter().sum::<DVec2>() / outline.len() as f64).to_array(),
+            text: e.name.clone(),
+            size: NOTE_HEIGHT,
+            align: Align::Center,
+            angle: 0.0,
+            level: false,
+            face: Default::default(),
+        });
+    }
 }
 
 /// Projected profile rings relative to the head, shared by the plan and its legend.
@@ -202,6 +237,12 @@ mod tests {
         let plan = doc
             .add_plan_of(&level, PlanKind::StructuralUp, "Piles")
             .unwrap();
+        // a driving zone of 11 m by 5 m is drawn as its outline with its name
+        let outline = vec![DVec2::new(-1.0, -1.0), DVec2::new(10.0, -1.0), DVec2::new(10.0, 4.0), DVec2::new(-1.0, 4.0)];
+        let mut zone = bim_core::pile::DrivingZone { driving_level: Some(-0.5), tip_level: Some(-12.0), cone_resistance: None }
+            .element(&grid, "Zone A", Some(level.clone()), outline, 0.1);
+        zone.id = bim_core::ElementId(2);
+        model.insert(zone);
         let regenerate = |doc: &mut Document| {
             doc.set_plan_tags(|p| {
                 p.pile_tag_marks = true;
@@ -212,11 +253,18 @@ mod tests {
         };
         regenerate(&mut doc);
         assert_eq!(doc.view_tags(&plan)[0].text, "07 A");
+        // the zone: its name where its corners average (4.5, 1.5), its four edges as lines
+        let tags = doc.view_tags(&plan);
+        assert_eq!(tags.len(), 2);
+        assert_eq!((tags[1].text.as_str(), tags[1].at), ("Zone A", [4.5, 1.5]));
+        let edges = doc.view_symbols(&plan);
+        assert_eq!(edges.len(), 6 + 4); // the profile, its cross, the zone
+        assert!(edges.contains(&[[-1.0, -1.0], [10.0, -1.0]]) && edges.contains(&[[-1.0, 4.0], [-1.0, -1.0]]));
         assert!(doc.move_pile_tag(&plan, 0, [4.0, 5.0]));
         regenerate(&mut doc);
         assert_eq!(doc.view_tags(&plan)[0].at, [4.0, 5.0]);
         assert_eq!(doc.plan(&plan).unwrap().pile_offsets[&id.0], [3.0, 3.0]);
-        assert_eq!(doc.view_symbols(&plan).len(), 7); // profile, cross and leader
+        assert_eq!(doc.view_symbols(&plan).len(), 7 + 4); // profile, cross and leader, and the zone
         let office = |doc: &mut Document| doc.set_plan_tags(|p| {
             let (mut notes, mut lines) = (Vec::new(), Vec::new());
             draw(&model, p, 0.0, 0, true, &mut notes, &mut lines);
@@ -228,11 +276,11 @@ mod tests {
         assert_eq!(tag.align, Align::Left);
         assert!((tag.size * 72.0 / 0.0254 - 7.0).abs() < 1e-10);
         let lines = doc.view_symbols(&plan);
-        assert_eq!(lines.len(), 6); // four shaft edges and two centre lines
+        assert_eq!(lines.len(), 6 + 4); // four shaft edges and two centre lines, and the zone
         assert_eq!(doc.view_fills(&plan).count(), 1);
         assert!(doc.move_pile_tag(&plan, 0, [4.0, 5.0]));
         office(&mut doc);
-        assert_eq!(doc.view_symbols(&plan).len(), 6);
+        assert_eq!(doc.view_symbols(&plan).len(), 6 + 4);
         assert_eq!(doc.view_tags(&plan)[0].at, [4.0, 5.0]);
 
     }
