@@ -964,7 +964,8 @@ pub impl App {
             rows = rows.push(pile);
         }
         if e.linear_kind().is_some_and(bim_core::LinearKind::may_register_as_pile) {
-            rows = rows.push(button(text(l.text("Opnemen in paalstaat", "Register as pile")).size(12)).on_press(Message::DesignatePiles));
+            let label = l.text("Opnemen in paalstaat", "Register as pile");
+            rows = rows.push(a11y::named(button(text(label).size(12)).on_press(Message::DesignatePiles), a11y::Role::Button, label));
         }
         let has = |f: F| value(&shape, f).is_some();
         let fields: [(F, &str); 13] = [

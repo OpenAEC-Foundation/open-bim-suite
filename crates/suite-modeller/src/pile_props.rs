@@ -13,6 +13,7 @@ use bim_core::{nap, Element, ElementId, LevelBasis};
 use iced::widget::{checkbox, column, pick_list, row, text};
 use iced::Element as Widget;
 use iced::{Center, Length};
+use openaec_ui::design::a11y;
 use openaec_ui::Language;
 
 /// A zone to choose for a pile: none, or a driving zone by its name.
@@ -286,8 +287,10 @@ pub impl App {
             .spacing(8)
             .align_y(Center),
         );
-        let lock = checkbox(values.zone.is_some_and(|link| link.locked)).label(l.text("Vergrendeld aan zone", "Locked to zone")).size(14).text_size(12);
-        rows = rows.push(if values.zone.is_some() { lock.on_toggle(Message::PileLock) } else { lock });
+        let (locked, label) = (values.zone.is_some_and(|link| link.locked), l.text("Vergrendeld aan zone", "Locked to zone"));
+        let lock = checkbox(locked).label(label).size(14).text_size(12);
+        let lock = if values.zone.is_some() { lock.on_toggle(Message::PileLock) } else { lock };
+        rows = rows.push(a11y::node(lock, a11y::Node::new(a11y::Role::CheckBox, label).checked(locked)));
         // what the zone gives a locked pile is shown, not typed
         let (head_given, tip_given, cone_given) = self.zone_gives(e.id);
         let value = |label: &str, f: F, given: bool| if given { prop_row(p, label.to_string(), self.element_field_text(e, f)) } else { field(label, f) };

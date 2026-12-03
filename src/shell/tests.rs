@@ -1608,6 +1608,51 @@ fn piles_and_one_zone_selected_are_assigned_to_the_zone_from_the_foundation_grou
     assert!(studio.app.modeller.model.piles_of_zone(zone).is_empty());
 }
 
+/// The button that registers a column as a pile and the checkbox that locks a pile to its zone are
+/// controls like the others: a screen reader gets a name for each.
+#[test]
+fn the_pile_controls_of_the_properties_have_a_name() {
+    use bim_core::pile::DrivingZone;
+    use bim_core::{Element, LinearDef, ProfileDef, Shape};
+    use glam::{DVec2, DVec3};
+    let mut app = App::default();
+    app.new_model("Ground");
+    // (a column that ends below the level is taken for a pile, so the column stands above it)
+    let linear = |app: &mut App, x: f64, z: f64| {
+        let l = LinearDef { role: Default::default(), start: DVec3::new(x, 0.0, z), end: DVec3::new(x, 0.0, z + 3.0), profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0 };
+        Element::in_project(&app.modeller.model.grid, "Member", None, Shape::Linear(l))
+    };
+    let column = {
+        let e = linear(&mut app, 4.0, 1.0);
+        app.modeller.model.add(e).unwrap()
+    };
+    let pile = {
+        let mut e = linear(&mut app, 0.0, -3.0);
+        e.kind_data.pile_data_mut();
+        app.modeller.model.add(e).unwrap()
+    };
+    let outline = vec![DVec2::new(-1.0, -1.0), DVec2::new(2.0, -1.0), DVec2::new(2.0, 2.0), DVec2::new(-1.0, 2.0)];
+    let zone = DrivingZone { driving_level: Some(-0.5), tip_level: Some(-16.0), cone_resistance: None }.element(&app.modeller.model.grid, "Zone A", None, outline, 0.25);
+    let zone = app.modeller.model.add(zone).unwrap();
+    app.modeller.model.assign_to_zone(pile, zone, false).unwrap();
+    app.show_modelled();
+    app.settle_modelled();
+    let mut studio = Studio::new(app);
+    studio.prefs.language = Language::English;
+    studio.set_product(Product::Modeller);
+    studio.prefs.right = true;
+    studio.app.select_modelled(column);
+    let names = accessibility(&studio).summary();
+    assert!(names.contains(&"Button: Register as pile".to_string()), "{names:?}");
+    studio.app.select_modelled(pile);
+    let names = accessibility(&studio).summary();
+    assert!(names.contains(&"CheckBox: Locked to zone".to_string()), "{names:?}");
+    // in Dutch they are named in Dutch
+    studio.prefs.language = Language::Dutch;
+    studio.app.select_modelled(column);
+    assert!(accessibility(&studio).summary().contains(&"Button: Opnemen in paalstaat".to_string()));
+}
+
 /// The wall tool with its first point set: digits typed on the keyboard make the preview that long
 /// at once, Enter places exactly that wall, and one undo takes it away.
 #[test]
