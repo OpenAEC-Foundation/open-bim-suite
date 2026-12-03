@@ -272,6 +272,18 @@ impl App {
         crate::annotations::grid_at(&view_proj, (width, height), &datums, Point::new(x, y), self.not_behind(triangle))
     }
 
+    /// The level (its path) whose line a click on viewport point (x, y) takes in a section: the
+    /// level lines of a section are the document's own, so what is picked is the level to change.
+    /// `None` outside a section of the Modeller, or where a triangle lies clearly in front.
+    pub fn level_under(&self, x: f32, y: f32, width: f32, height: f32, triangle: Option<Vec3>) -> Option<String> {
+        if !self.modeller.in_modeller || !self.shown_view().is_some_and(|v| self.document.section(v).is_some()) {
+            return None;
+        }
+        let view_proj = self.camera.view_proj(width / height);
+        let elevation = crate::annotations::level_at(&view_proj, (width, height), &self.datums(), Point::new(x, y), self.not_behind(triangle))?;
+        self.document.levels().iter().find(|l| (l.elevation - elevation).abs() < 1e-6).map(|l| l.path.clone())
+    }
+
     /// Picks grid `g` (`None`: no grid) instead of the elements selected.
     pub fn pick_grid(&mut self, g: Option<usize>) {
         self.sel.clear();

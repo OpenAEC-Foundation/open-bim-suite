@@ -95,6 +95,13 @@ pub impl App {
             }
             return self.pick_grid(Some(g));
         }
+        // a level line of a section opens the level's form: its height is changed there
+        if let Some(path) = self.level_under(x, y, width, height, triangle).filter(|_| !reinforcing && !add) {
+            self.sel.clear();
+            self.selection_changed();
+            let _ = self.update(crate::app::Message::LevelEdit(crate::app::kinds::modeller::levels::LevelEditMessage::Open(path.into())));
+            return;
+        }
         if let Some(h) = self.pick_structural(x, y, width, height, triangle).filter(|_| !reinforcing) {
             self.click_structural(h.element, add);
             return;

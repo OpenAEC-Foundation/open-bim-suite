@@ -8938,4 +8938,39 @@ pub mod section_edit {
         app.type_element_field(ElementField::Sill(0), "1.1".into());
         assert!((sill(&app) - 1.1).abs() < 1e-9, "{} was {first}", sill(&app));
     }
+    #[test]
+    fn a_level_line_of_the_section_is_picked_and_changed_and_the_section_follows() {
+        let (mut app, _, _) = in_section();
+        let _ = app.document.add_level("Level 1", 3.0);
+        app.modeller.in_modeller = true;
+        let first = app.document.levels().iter().find(|l| l.name == "Level 1").unwrap().path.clone();
+        let level_line = |app: &App| app.datums().into_iter().find_map(|d| match d.kind {
+            crate::annotations::DatumKind::Level(e) if d.line.name == "Level 1" => Some(e),
+            _ => None,
+        });
+        assert_eq!(level_line(&app), Some(3.0));
+        // a click on the line between the two walls (nothing else lies there)
+        pick(&mut app, DVec3::new(2.0, 1.5, 3.0), false);
+        assert_eq!(app.modeller.level_edit.as_ref().map(|f| f.level.as_str()), Some(first.as_str()));
+        assert!(app.selected_modelled().is_empty());
+        // another height typed in the form: the line in the section moves
+        let _ = app.update(Message::LevelEdit(suite_modeller::levels::LevelEditMessage::Elevation("3,4".into())));
+        let _ = app.update(Message::LevelEdit(suite_modeller::levels::LevelEditMessage::Apply));
+        assert_eq!(app.document.level(&first).map(|l| l.elevation), Some(3.4));
+        assert_eq!(level_line(&app), Some(3.4));
+    }
+
+    #[test]
+    fn a_wall_changed_in_the_plan_shows_in_the_section_when_it_is_opened_again() {
+        let (mut app, plan, section) = in_section();
+        assert!((top_shown(&app) - 3.0).abs() < 1e-3);
+        // back in the plan: the second wall made 3.6 m high
+        app.open_plan(&plan);
+        app.select_modelled(ElementId(2));
+        app.type_element_field(ElementField::Height, "3.6".into());
+        assert!((height_of(&app, 2) - 3.6).abs() < 1e-9);
+        app.open_plan(&section);
+        assert!((top_shown(&app) - 3.6).abs() < 1e-3, "{}", top_shown(&app));
+    }
+
 }

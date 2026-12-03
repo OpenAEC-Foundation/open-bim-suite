@@ -117,6 +117,24 @@ pub(crate) fn draw_padlock(frame: &mut Frame, at: Point, ink: Color, fill: Color
     frame.stroke(&body, canvas::Stroke::default().with_color(fill).with_width(0.5 * scale.max(0.6)));
 }
 
+/// How far (pixels) screen point `cursor` is from the line from `a` to `b` (on screen, with
+/// clip depths `za` and `zb`; `wa` and `wb` in the world), when within [`PICK`] and `seen` keeps the
+/// world point of the line there.
+#[allow(clippy::too_many_arguments)]
+fn near_line(a: Point, za: f32, b: Point, zb: f32, wa: Vec3, wb: Vec3, cursor: Point, seen: &impl Fn(Vec3) -> bool) -> Option<f32> {
+    // the nearest point of the line on screen, and that point on the line in the world (1/w goes
+    // linearly over the screen)
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let length2 = dx * dx + dy * dy;
+    if length2 < 1.0 {
+        return None;
+    }
+    let s = (((cursor.x - a.x) * dx + (cursor.y - a.y) * dy) / length2).clamp(0.0, 1.0);
+    let d = Point::new(a.x + s * dx, a.y + s * dy).distance(cursor);
+    let t = (s / zb) / ((1.0 - s) / za + s / zb);
+    (d <= PICK && seen(wa.lerp(wb, t))).then_some(d)
+}
+
 /// The grid (of the model) under screen point `cursor` among the datum lines drawn: inside one of
 /// its bubbles (always seen: they are drawn on top), or within `PICK` pixels of its line where
 /// `seen` keeps the world point of the line there (something in front of it hides it). A bubble
@@ -131,20 +149,10 @@ pub fn grid_at(view_proj: &Mat4, size: (f32, f32), datums: &[Datum], cursor: Poi
         let rank = match bubble {
             Some(d) => (0, d),
             None => {
-                // the nearest point of the line on screen, and that point on the line in the
-                // world (1/w goes linearly over the screen)
-                let (dx, dy) = (b.x - a.x, b.y - a.y);
-                let length2 = dx * dx + dy * dy;
-                if length2 < 1.0 {
-                    continue;
+                match near_line(a, za, b, zb, wa, wb, cursor, &seen) {
+                    Some(d) => (1, d),
+                    None => continue,
                 }
-                let s = (((cursor.x - a.x) * dx + (cursor.y - a.y) * dy) / length2).clamp(0.0, 1.0);
-                let d = Point::new(a.x + s * dx, a.y + s * dy).distance(cursor);
-                let t = (s / zb) / ((1.0 - s) / za + s / zb);
-                if d > PICK || !seen(wa.lerp(wb, t)) {
-                    continue;
-                }
-                (1, d)
             }
         };
         if best.is_none_or(|(r, _)| rank < r) {
@@ -152,6 +160,23 @@ pub fn grid_at(view_proj: &Mat4, size: (f32, f32), datums: &[Datum], cursor: Poi
         }
     }
     best.map(|(_, i)| i)
+}
+
+/// The level (its elevation, metres) whose line in a section or elevation lies within `PICK`
+/// pixels of screen point `cursor`, the nearest; `seen` as for [`grid_at`].
+pub fn level_at(view_proj: &Mat4, size: (f32, f32), datums: &[Datum], cursor: Point, seen: impl Fn(Vec3) -> bool) -> Option<f64> {
+    let mut best: Option<(f32, f64)> = None;
+    for datum in datums {
+        let DatumKind::Level(elevation) = datum.kind else { continue };
+        let (wa, wb) = (Vec3::from_array(datum.line.a), Vec3::from_array(datum.line.b));
+        let (Some((a, za)), Some((b, zb))) = (project_w(view_proj, size, wa), project_w(view_proj, size, wb)) else { continue };
+        if let Some(d) = near_line(a, za, b, zb, wa, wb, cursor, &seen) {
+            if best.is_none_or(|(r, _)| d < r) {
+                best = Some((d, elevation));
+            }
+        }
+    }
+    best.map(|(_, e)| e)
 }
 
 #[cfg(test)]
@@ -456,6 +481,29 @@ mod tests {
     fn a_level_too_close_below_a_named_one_is_not_named() {
         assert_eq!(named_levels(&[200.0, 110.0, 100.0, 160.0, 150.0], LEVEL_GAP), [true, false, true, false, true]);
         assert_eq!(named_levels(&[100.0, 100.0 + LEVEL_GAP], LEVEL_GAP), [true, true]);
+    }
+
+    /// A level of a section is taken near its line, the nearest of two, and not where something
+    /// lies in front of it; a grid line is not a level.
+    #[test]
+    fn a_level_is_taken_near_its_line() {
+        let mut cam = crate::viewport::camera::Camera::default();
+        cam.set_preset(crate::viewport::camera::ViewPreset::Top);
+        cam.target = Vec3::ZERO;
+        cam.distance = 50.0;
+        let vp = cam.view_proj(1.0);
+        let size = (800.0, 800.0);
+        let level = |name: &str, y: f32, e: f64| Datum { line: GridLine { name: name.into(), a: [-10.0, y, 0.0], b: [10.0, y, 0.0] }, kind: DatumKind::Level(e) };
+        let datums = [level("0", 0.0, 0.0), level("1", 6.0, 3.0), Datum { line: GridLine { name: "A".into(), a: [0.0, -10.0, 0.0], b: [0.0, 10.0, 0.0] }, kind: DatumKind::Grid(0) }];
+        let at = |x: f32, y: f32| project(&vp, size, Vec3::new(x, y, 0.0)).unwrap();
+        let all = |_: Vec3| true;
+        assert_eq!(level_at(&vp, size, &datums, at(-5.0, 6.0), all), Some(3.0));
+        let beside = at(-5.0, 0.0);
+        assert_eq!(level_at(&vp, size, &datums, Point::new(beside.x, beside.y + PICK - 1.0), all), Some(0.0));
+        assert_eq!(level_at(&vp, size, &datums, Point::new(beside.x, beside.y + PICK + 3.0), all), None);
+        // a grid line is not a level
+        assert_eq!(level_at(&vp, size, &datums, at(0.0, -5.0), all), None);
+        assert_eq!(level_at(&vp, size, &datums, at(-5.0, 6.0), |_| false), None);
     }
 
     /// A click picks a grid in one of its bubbles (always: they are drawn on top) or near its
