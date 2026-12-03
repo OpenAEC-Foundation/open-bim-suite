@@ -104,6 +104,13 @@ nor type is dropped; the bar fields of a pile are dropped; `hairpin_leg` without
 `reinforcing_bar` reads as a bar. A pile with neither number nor type is written with an empty
 `pile`, so it stays a pile.
 
+What still branches by kind, and why: the structural plan draws a beam, a column and a pile each
+in its own way (`structure.rs`: how they look is the kind's, not data of the element); a column
+that ends below its level counts as a pile there (`LinearKind::is_pile_candidate`); the commands
+and rows only some kinds have ask a capability of the kind (`may_register_as_pile`,
+`may_carry_reinforcement`, `takes_grade`), as the rule says. The registration of a pile has one path
+(`Message::DesignatePiles`); the one for reinforcing bars, which no control sent, is gone.
+
 ## The type of an element
 
 One selector at the top of the right pane types whatever is selected (`type_select`): a
