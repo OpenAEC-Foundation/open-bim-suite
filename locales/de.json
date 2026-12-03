@@ -2,6 +2,11 @@
   "locale": "de",
   "name": "Deutsch",
   "messages": {
+    "Gone": "Verschwunden",
+    "Untitled": "Ohne Titel",
+    "Nothing changed.": "Es hat sich nichts geändert.",
+    "Close the overview": "Übersicht schließen",
+    "Changes since the last exchange": "Änderungen seit dem letzten Austausch",
     "Open only": "Nur offene",
     "Open issues from a BCF file (2.0, 2.1 or 3.0); what is here already is merged with it": "Themen aus einer BCF-Datei öffnen (2.0, 2.1 oder 3.0); was schon da ist, wird damit zusammengeführt",
     "Save all the issues as a BCF file, in the version chosen": "Alle Themen als BCF-Datei speichern, in der gewählten Version",

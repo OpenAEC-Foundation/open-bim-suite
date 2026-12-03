@@ -2,6 +2,11 @@
   "locale": "sv",
   "name": "Svenska",
   "messages": {
+    "Gone": "Borta",
+    "Untitled": "Utan titel",
+    "Nothing changed.": "Inget har ändrats.",
+    "Close the overview": "Stäng översikten",
+    "Changes since the last exchange": "Ändringar sedan senaste utbytet",
     "Open only": "Endast öppna",
     "Open issues from a BCF file (2.0, 2.1 or 3.0); what is here already is merged with it": "Öppna ärenden från en BCF-fil (2.0, 2.1 eller 3.0); det som redan finns slås ihop med dem",
     "Save all the issues as a BCF file, in the version chosen": "Spara alla ärenden som BCF-fil, i den valda versionen",

@@ -2,6 +2,11 @@
   "locale": "tr",
   "name": "Türkçe",
   "messages": {
+    "Gone": "Kayboldu",
+    "Untitled": "Başlıksız",
+    "Nothing changed.": "Hiçbir şey değişmedi.",
+    "Close the overview": "Özeti kapat",
+    "Changes since the last exchange": "Son alışverişten bu yana değişenler",
     "Open only": "Yalnızca açık",
     "Open issues from a BCF file (2.0, 2.1 or 3.0); what is here already is merged with it": "Bir BCF dosyasından konuları aç (2.0, 2.1 veya 3.0); zaten var olanlar onlarla birleştirilir",
     "Save all the issues as a BCF file, in the version chosen": "Tüm konuları seçilen sürümde bir BCF dosyası olarak kaydet",

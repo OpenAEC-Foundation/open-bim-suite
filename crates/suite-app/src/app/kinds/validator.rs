@@ -122,6 +122,8 @@ use crate::app::kinds::validator::events::ReportJob;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::events::Exchange;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use crate::app::kinds::validator::events::Overview;
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::events::ShotBack;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 use crate::app::kinds::validator::state::GroupChoice;
@@ -232,6 +234,8 @@ pub struct State {
     pub bcf3: bool,
     /// The BCF files taken in and sent out, the last first; and who the next one goes to.
     pub exchanges: Vec<Exchange>,
+    /// What the last BCF file taken in or sync with a server changed in the issues.
+    pub overview: Option<Overview>,
     pub party: String,
     /// Whether a file sent holds the open issues only.
     pub send_open: bool,
@@ -368,6 +372,7 @@ impl Default for State {
             route_shown: None,
             bcf3: false,
             exchanges: Vec::new(),
+            overview: None,
             party: String::new(),
             send_open: true,
             resolved: Vec::new(),
@@ -449,6 +454,8 @@ pub enum Event {
     Opened(File, Option<PathBuf>),
     SaveIssues,
     SaveIssuesTo(Option<PathBuf>),
+    /// Put away the overview of what the last exchange of issues changed.
+    ChangesClose,
     /// The issue picked in the list as a BCF file of its own: asks where, then writes.
     SaveSelection,
     SaveSelectionTo(Option<PathBuf>),
@@ -706,6 +713,42 @@ pub struct Exchange {
     pub issues: usize,
     pub added: usize,
     pub updated: usize,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+/// What the last exchange of issues (a BCF file taken in, a sync with a server) changed here:
+/// the issues new, changed, closed by it and gone, each as its id and its title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Overview {
+    /// Where it came from: the file's name, or the server's project.
+    pub from: String,
+    pub date: String,
+    pub new: Vec<(String, String)>,
+    pub changed: Vec<(String, String)>,
+    pub closed: Vec<(String, String)>,
+    pub gone: Vec<(String, String)>,
+}
+
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl Overview {
+    /// What `now` differs from `before` by.
+    pub fn of(from: &str, before: &Issues, now: &Issues) -> Overview {
+        let changes = now.changes_since(before);
+        let titled = |issues: &Issues, ids: &[String]| -> Vec<(String, String)> { ids.iter().map(|id| (id.clone(), issues.topics.iter().find(|t| &t.guid == id).map(|t| t.title.clone()).unwrap_or_default())).collect() };
+        Overview {
+            from: from.to_string(),
+            date: bim_bcf::issues::now(),
+            new: titled(now, &changes.new),
+            changed: titled(now, &changes.changed),
+            closed: titled(now, &changes.closed),
+            gone: titled(before, &changes.removed),
+        }
+    }
+
+    /// How many issues it names.
+    pub fn total(&self) -> usize {
+        self.new.len() + self.changed.len() + self.closed.len() + self.gone.len()
+    }
 }
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]

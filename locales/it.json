@@ -2,6 +2,11 @@
   "locale": "it",
   "name": "Italiano",
   "messages": {
+    "Gone": "Scomparse",
+    "Untitled": "Senza titolo",
+    "Nothing changed.": "Non è cambiato nulla.",
+    "Close the overview": "Chiudi il riepilogo",
+    "Changes since the last exchange": "Modifiche dall'ultimo scambio",
     "Open only": "Solo aperte",
     "Open issues from a BCF file (2.0, 2.1 or 3.0); what is here already is merged with it": "Apri le segnalazioni da un file BCF (2.0, 2.1 o 3.0); quelle già presenti vengono unite",
     "Save all the issues as a BCF file, in the version chosen": "Salva tutte le segnalazioni come file BCF, nella versione scelta",

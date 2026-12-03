@@ -614,6 +614,7 @@ pub impl App {
         let Some(folder) = self.collab.share_folder.clone() else { return };
         let l = self.collab.language;
         let removed = std::mem::take(&mut self.collab.share_removed);
+        let before = self.collab.issues.clone();
         let mut done = match crate::collab::share::sync_issues(&folder, &mut self.collab.issues, &removed) {
             Ok(done) => done,
             Err(e) => {
@@ -640,6 +641,12 @@ pub impl App {
             self.collab.topic = None;
         }
         self.collab.share_seen = self.collab_share_mark();
+        // what the others changed in the issues, unless there is nothing new to tell
+        let from = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.display().to_string());
+        let overview = Overview::of(&from, &before, &self.collab.issues);
+        if overview.total() > 0 {
+            self.collab.overview = Some(overview);
+        }
         if say || done.pulled + done.removed + done.decisions_pulled > 0 {
             let got = done.pulled + done.removed + done.decisions_pulled;
             let sent = done.pushed + done.decisions_pushed;

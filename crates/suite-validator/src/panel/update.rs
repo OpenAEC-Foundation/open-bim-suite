@@ -86,6 +86,7 @@ pub impl App {
             Event::Opened(File::Bcf, Some(path)) => match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| Issues::read(&bytes)) {
                 Ok(issues) => {
                     self.collab_clear_markup();
+                    let before = self.collab.issues.clone();
                     let count = issues.topics.len();
                     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     // who it comes from: the name typed, else who wrote most of it
@@ -111,6 +112,7 @@ pub impl App {
                         );
                         done
                     };
+                    self.collab.overview = Some(Overview::of(&file, &before, &self.collab.issues));
                     self.collab.exchanges.insert(0, Exchange { incoming: true, file, party, date: bim_bcf::issues::now(), issues: count, added: done.added, updated: done.updated });
                     self.collab.tab = Tab::Issues;
                 }
@@ -162,6 +164,7 @@ pub impl App {
                     }
                 }
             }
+            Event::ChangesClose => self.collab.overview = None,
             Event::Bcf3(on) => self.collab.bcf3 = on,
             Event::Party(name) => self.collab.party = name,
             Event::SendOpen(on) => self.collab.send_open = on,
@@ -1049,7 +1052,9 @@ pub impl App {
                                 _ => {}
                             }
                         }
-                        self.collab.issues = issues;
+                        let before = std::mem::replace(&mut self.collab.issues, issues);
+                        let from = if self.collab.server.project_name.is_empty() { self.collab.server.base.clone() } else { self.collab.server.project_name.clone() };
+                        self.collab.overview = Some(Overview::of(&from, &before, &self.collab.issues));
                         if self.collab.topic.as_ref().is_some_and(|g| !self.collab.issues.topics.iter().any(|t| &t.guid == g)) {
                             self.collab.topic = None;
                         }

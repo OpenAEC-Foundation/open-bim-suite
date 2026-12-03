@@ -6,6 +6,8 @@ pub(crate) fn go(event: Event) -> Message {
 
 pub use crate::app::kinds::validator::events::Exchange;
 
+pub use crate::app::kinds::validator::events::Overview;
+
 /// The name most of `names` are (the first of those most named); empty without names.
 pub(crate) fn most<'a>(names: impl Iterator<Item = &'a str>) -> String {
     let mut count: Vec<(&str, usize)> = Vec::new();

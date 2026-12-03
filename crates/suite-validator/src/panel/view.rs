@@ -221,6 +221,10 @@ pub impl App {
             let whom = if e.party.is_empty() { e.date.chars().take(10).collect::<String>() } else { format!("{} · {}", e.party, e.date.chars().take(10).collect::<String>()) };
             list = list.push(named(column![text(what).size(12), w::secondary(look, whom)].spacing(1), Node::new(Role::Row, format!("{} {}", if e.incoming { "BCF in" } else { "BCF out" }, e.file))));
         }
+        // what the last file taken in or sync changed in the issues
+        if let Some(seen) = &state.overview {
+            list = list.push(self.collab_overview(look, l, seen));
+        }
         list = list.push(
             button(row![text(if state.setup_open { "▾" } else { "▸" }).size(12).color(p.text_secondary), w::secondary(look, l.text("Delen en huisstijl", "Sharing and house style"))].spacing(6).align_y(Alignment::Center))
                 .padding([2, 0])
@@ -359,6 +363,51 @@ pub impl App {
             }
         }
         list.into()
+    }
+
+    /// What the last exchange of issues changed here: the issues new, changed, closed by it and
+    /// gone, those still here to pick from the list.
+    fn collab_overview<'a>(&'a self, look: Look, l: Language, seen: &'a Overview) -> Element<'a, Message> {
+        let state = &self.collab;
+        let p = self.theme.palette();
+        let title = format!("{}: {}", l.text("Veranderd sinds de vorige uitwisseling", "Changes since the last exchange"), seen.from);
+        let close = named(button(text("×").size(14)).padding([0, 6]).style(move |_, s| p.ribbon_button(false, s)).on_press(go(Event::ChangesClose)), Node::new(Role::Button, l.text("Overzicht sluiten", "Close the overview")));
+        let mut body = column![row![w::heading(look, title.clone(), 12.0).width(Length::Fill), close].align_y(Alignment::Center)].spacing(3);
+        if seen.total() == 0 {
+            body = body.push(w::secondary(look, l.text("Er is niets veranderd.", "Nothing changed.")));
+        }
+        let kinds = [
+            (l.text("Nieuw", "New"), &seen.new, true),
+            (l.text("Gewijzigd", "Changed"), &seen.changed, true),
+            (l.text("Gesloten", "Closed"), &seen.closed, true),
+            (l.text("Verdwenen", "Gone"), &seen.gone, false),
+        ];
+        for (label, issues, here) in kinds {
+            if issues.is_empty() {
+                continue;
+            }
+            body = body.push(w::secondary(look, format!("{label} · {}", issues.len())));
+            for (guid, name) in issues.iter().take(8) {
+                let name = if name.is_empty() { l.text("Zonder titel", "Untitled") } else { name.as_str() };
+                // one that is not in the list any more cannot be picked
+                let here = here && state.issues.topics.iter().any(|t| &t.guid == guid);
+                let node = Node::new(if here { Role::Button } else { Role::Row }, format!("{label}: {name}"));
+                body = body.push(if here {
+                    let picked = state.topic.as_deref() == Some(guid.as_str());
+                    named(button(text(name).size(12)).width(Length::Fill).padding([2, 6]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::Topic((!picked).then(|| guid.clone())))), node)
+                } else {
+                    named(container(w::secondary(look, name)).padding([2, 6]).width(Length::Fill), node)
+                });
+            }
+            if issues.len() > 8 {
+                body = body.push(w::secondary(look, format!("+{}", issues.len() - 8)));
+            }
+        }
+        let (edge, fill) = (Tone::Info.color(look), Tone::Info.tint(look));
+        named(
+            container(body).padding([6, 8]).width(Length::Fill).style(move |_| container::Style { background: Some(iced::Background::Color(fill)), border: iced::Border { color: edge, width: 1.0, radius: 4.0.into() }, ..Default::default() }),
+            Node::new(Role::Group, title),
+        )
     }
 
     /// An issue in full: what it says, how it stands, its viewpoints and its comments.

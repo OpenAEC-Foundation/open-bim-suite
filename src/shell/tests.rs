@@ -1106,6 +1106,39 @@ fn a_shortcut_or_hidden_group_kept_under_an_old_command_id_follows_the_command_t
 
 
 #[test]
+fn the_pane_of_the_bcf_tab_tells_what_changed_and_an_issue_of_it_can_be_picked() {
+    use crate::app::kinds::validator::events::Overview;
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Product(Product::Validator));
+    let _ = studio.update(Msg::RibbonTab(1));
+    let fresh = bim_bcf::issues::Topic::new("Fresh duct", "bo");
+    let shut = bim_bcf::issues::Topic::new("Sprinkler", "bo");
+    studio.app.collab.issues.topics = vec![fresh.clone(), shut.clone()];
+    // nothing taken in yet: no overview
+    assert!(!accessibility(&studio).summary().iter().any(|n| n.contains("Fresh duct") && n.contains("New")));
+    studio.app.collab.overview = Some(Overview {
+        from: "from-bo.bcf".into(),
+        date: "2026-12-03T09:00:00Z".into(),
+        new: vec![(fresh.guid.clone(), "Fresh duct".into())],
+        changed: Vec::new(),
+        closed: vec![(shut.guid.clone(), "Sprinkler".into())],
+        gone: vec![("g".into(), "Shaft".into())],
+    });
+    let summary = accessibility(&studio).summary();
+    for line in ["Group: Changes since the last exchange: from-bo.bcf", "Button: New: Fresh duct", "Button: Closed: Sprinkler", "Row: Gone: Shaft", "Button: Close the overview"] {
+        assert!(summary.contains(&line.to_string()), "{line} in {summary:?}");
+    }
+    assert!(!summary.iter().any(|n| n.starts_with("Button: Changed")), "{summary:?}");
+    // in Dutch
+    studio.prefs.language = Language::Dutch;
+    let summary = accessibility(&studio).summary();
+    assert!(summary.contains(&"Group: Veranderd sinds de vorige uitwisseling: from-bo.bcf".to_string()) && summary.contains(&"Row: Verdwenen: Shaft".to_string()), "{summary:?}");
+    // choosing one of them picks the issue in the list
+    let _ = studio.update(Msg::App(Message::Collab(crate::app::kinds::validator::events::Event::Topic(Some(fresh.guid.clone())))));
+    assert_eq!(studio.app.collab.topic.as_deref(), Some(fresh.guid.as_str()));
+}
+
+#[test]
 fn leaving_the_modeller_ends_its_tool_in_every_project() {
     use crate::app::modeller::ModelTool;
     let mut studio = Studio::new(App::default());

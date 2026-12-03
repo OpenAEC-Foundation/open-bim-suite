@@ -993,6 +993,78 @@ pub mod panel {
         assert!(!other.exists());
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn what_changed_since_the_last_exchange_is_told_after_a_file_is_taken_in_and_after_a_sync() {
+        use crate::app::kinds::validator::share::Synced;
+        let mut app = App::default();
+        let mut kept = Topic::new("Duct", "an");
+        kept.modified_date = "2026-11-01T09:00:00Z".into();
+        let mut edited = Topic::new("Door", "an");
+        edited.modified_date = "2026-11-02T09:00:00Z".into();
+        let mut finished = Topic::new("Sprinkler", "an");
+        finished.status = "Open".into();
+        finished.modified_date = "2026-11-02T09:00:00Z".into();
+        let mut gone = Topic::new("Shaft", "an");
+        for topic in [&mut kept, &mut edited, &mut finished, &mut gone] {
+            topic.creation_date = "2026-11-01T09:00:00Z".into();
+        }
+        app.collab.issues.topics = vec![kept.clone(), edited.clone(), finished.clone(), gone.clone()];
+        assert!(app.collab.overview.is_none());
+        // a file brings one new issue, an answer to one and the closing of one
+        let mut edited_now = edited.clone();
+        edited_now.status = "Resolved".into();
+        edited_now.modified_date = "2026-11-09T09:00:00Z".into();
+        let mut finished_now = finished.clone();
+        finished_now.status = "Closed".into();
+        finished_now.modified_date = "2026-11-10T09:00:00Z".into();
+        let fresh = Topic::new("Fresh", "bo");
+        let mut theirs = Issues::new();
+        theirs.topics = vec![kept.clone(), edited_now, finished_now, fresh.clone()];
+        let dir = std::env::temp_dir().join(format!("o3v-bcf-overview-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("from-bo.bcf");
+        std::fs::write(&file, theirs.write().unwrap()).unwrap();
+        let _ = app.collab_update(Event::Opened(File::Bcf, Some(file)));
+        let seen = app.collab.overview.clone().expect("what the file changed is told");
+        let titles = |list: &[(String, String)]| list.iter().map(|(_, title)| title.clone()).collect::<Vec<_>>();
+        assert_eq!(seen.from, "from-bo.bcf");
+        assert_eq!((titles(&seen.new), titles(&seen.changed), titles(&seen.closed), titles(&seen.gone)), (vec!["Fresh".to_string()], vec!["Door".to_string()], vec!["Sprinkler".to_string()], Vec::new()));
+        assert_eq!(seen.new[0].0, fresh.guid);
+        assert_eq!(seen.total(), 3);
+        // the same file again changes nothing
+        let _ = app.collab_update(Event::Opened(File::Bcf, Some(dir.join("from-bo.bcf"))));
+        assert!(app.collab.overview.as_ref().is_some_and(|o| o.total() == 0));
+        // a sync brings the server's state: one more issue there, and one closed there
+        let mut server = app.collab.issues.clone();
+        let extra = Topic::new("Extra", "cy");
+        server.topics.push(extra.clone());
+        let shut = server.topics.iter_mut().find(|t| t.guid == kept.guid).unwrap();
+        shut.status = "Closed".into();
+        shut.modified_date = "2026-12-01T09:00:00Z".into();
+        app.collab.server.project_name = "Tower".into();
+        app.collab.running = true;
+        let _ = app.collab_update(Event::ServerSynced(Box::new(Ok((server, Synced { pulled: 2, ..Default::default() }, Default::default())))));
+        let seen = app.collab.overview.clone().expect("what the sync changed is told");
+        assert_eq!(seen.from, "Tower");
+        assert_eq!((titles(&seen.new), titles(&seen.changed), titles(&seen.closed), titles(&seen.gone)), (vec!["Extra".to_string()], Vec::new(), vec!["Duct".to_string()], Vec::new()));
+        // a sync with the shared folder takes away what another removed there: it is told as gone
+        let share = dir.join("share");
+        std::fs::create_dir_all(share.join("issues")).unwrap();
+        std::fs::write(share.join("issues").join(format!("{}.deleted", gone.guid)), b"").unwrap();
+        app.collab.share_folder = Some(share);
+        let _ = app.collab_update(Event::Sync);
+        let seen = app.collab.overview.clone().expect("what the folder changed is told");
+        assert_eq!(seen.from, "share");
+        assert_eq!((titles(&seen.new), titles(&seen.gone)), (Vec::new(), vec!["Shaft".to_string()]));
+        assert_eq!(seen.gone[0].0, gone.guid);
+        // the overview is put away by hand, and an issue of it is picked from it
+        let _ = app.collab_update(Event::Topic(Some(extra.guid.clone())));
+        assert_eq!(app.collab.topic.as_deref(), Some(extra.guid.as_str()));
+        let _ = app.collab_update(Event::ChangesClose);
+        assert!(app.collab.overview.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 pub mod classify {
