@@ -907,13 +907,8 @@ pub impl App {
         for id in added {
             let Some(mut e) = self.modeller.model.get(id).cloned() else { continue };
             let Shape::Connection(c) = &e.shape else { continue };
-            let (own, plain) = match c.kind {
-                ConnectionKind::Bend(_) => (0, "Bend"),
-                ConnectionKind::Tee(_) => (1, "Tee"),
-                ConnectionKind::Transition(_) => (2, "Transition"),
-                _ => continue,
-            };
-            let word = Some(self.modeller.fitting_words[own]).filter(|w| !w.is_empty()).unwrap_or(plain);
+            let Some((own, meeting)) = c.kind.meeting().and_then(|m| bim_library::meeting::Meeting::FITTINGS.iter().position(|f| *f == m).map(|i| (i, m))) else { continue };
+            let word = Some(self.modeller.fitting_words[own]).filter(|w| !w.is_empty()).unwrap_or(meeting.english());
             let number = self.modeller.model.iter().filter(|o| matches!(&o.shape, Shape::Connection(k) if std::mem::discriminant(&k.kind) == std::mem::discriminant(&c.kind))).count();
             e.name = format!("{word} {number}");
             let _ = self.modeller.model.replace(e);
@@ -1711,20 +1706,16 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
             }
         }
         Shape::Connection(c) => {
-            let kind = match c.kind {
-                ConnectionKind::Butt => "Butt",
-                ConnectionKind::ButtToProfile => "Butt to profile",
-                ConnectionKind::Mitre => "Mitre",
+            // how it joins its members has one vocabulary (a butt, a mitre, a fitting); the plates
+            // and the rest are named here
+            let kind = c.kind.meeting().map(|m| m.english()).unwrap_or(match c.kind {
                 ConnectionKind::Cut => "Cut",
                 ConnectionKind::EndPlate(_) => "End plate",
                 ConnectionKind::FinPlate(_) => "Fin plate",
                 ConnectionKind::Splice(_) => "Splice",
-                ConnectionKind::Bend(_) => "Bend",
-                ConnectionKind::Tee(_) => "Tee",
-                ConnectionKind::Transition(_) => "Transition",
                 ConnectionKind::BasePlate(_) => "Base plate",
-                ConnectionKind::Apart => "Apart",
-            };
+                _ => "Apart",
+            });
             put("Kind", kind.into());
             match c.kind.fixity() {
                 Some(bim_core::Fixity::Pinned) => put("Fixity", "Pinned".into()),

@@ -21,6 +21,7 @@
 //! its connection types ([`crate::Library::connection_types`]).
 
 use crate::lod::Lod;
+use crate::meeting::Meeting;
 use crate::material::Names;
 use crate::profile::LinearRole;
 use crate::{millimetres, uuid, Lang, LibraryError};
@@ -210,12 +211,6 @@ fn role_word(role: LinearRole, lang: Lang) -> &'static str {
     }
 }
 
-/// `word` with a capital.
-fn capital(word: &str) -> String {
-    let mut chars = word.chars();
-    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
-}
-
 /// A factor with one decimal, with a decimal comma in the languages that have one.
 fn times(value: f64, lang: Lang) -> String {
     let text = format!("{value:.1}");
@@ -234,7 +229,20 @@ impl Recipe {
 
     /// Whether it is a fitting between runs of a service: a bend, a tee or a transition.
     pub fn is_fitting(&self) -> bool {
-        matches!(self, Recipe::Bend { .. } | Recipe::Tee { .. } | Recipe::Transition { .. })
+        self.meeting().is_some_and(Meeting::is_fitting)
+    }
+
+    /// How its elements meet, where that is a butt, a mitre or a fitting; none for the others.
+    pub fn meeting(&self) -> Option<Meeting> {
+        match self {
+            Recipe::Butt => Some(Meeting::Butt),
+            Recipe::Mitre => Some(Meeting::Mitre),
+            Recipe::ButtToProfile => Some(Meeting::ButtToProfile),
+            Recipe::Bend { .. } => Some(Meeting::Bend),
+            Recipe::Tee { .. } => Some(Meeting::Tee),
+            Recipe::Transition { .. } => Some(Meeting::Transition),
+            _ => None,
+        }
     }
 
     /// Its sizes as lines to show: what each is, and its value in millimetres or as a count.
@@ -298,10 +306,10 @@ impl Recipe {
         };
         let mm = |v: f64| millimetres(v, lang);
         match *self {
-            Recipe::Butt => pick("Stompe aansluiting", "Butt joint", "Stumpfer Anschluss", "Assemblage bout à bout"),
-            Recipe::Mitre => pick("Verstek", "Mitre", "Gehrung", "Assemblage à onglet"),
+            Recipe::Butt => Meeting::Butt.name(lang),
+            Recipe::Mitre => Meeting::Mitre.name(lang),
             Recipe::Cut => pick("Sparing", "Cut-out", "Aussparung", "Réservation"),
-            Recipe::ButtToProfile => pick("Stomp op profiel", "Butt to profile", "Stumpfer Anschluss am Profil", "Assemblage bout à bout sur profilé"),
+            Recipe::ButtToProfile => Meeting::ButtToProfile.name(lang),
             Recipe::EndPlate { thickness, bolt, rows, follows_profile, .. } => {
                 let web = if follows_profile { format!(", {}", pick("op het lijf", "to the web", "am Steg", "sur l'âme")) } else { String::new() };
                 format!("{} {} mm, 2 × {rows} M{}{web}", pick("Kopplaat", "End plate", "Stirnplatte", "Platine d'about"), mm(thickness), mm(bolt))
@@ -311,19 +319,19 @@ impl Recipe {
             Recipe::BasePlate { thickness, bolt, .. } => format!("{} {} mm, 4 × M{}", pick("Voetplaat", "Base plate", "Fußplatte", "Platine de pied"), mm(thickness), mm(bolt)),
             Recipe::Bend { radius, role } => format!(
                 "{}, R {} × {}",
-                pick(&format!("Bocht {}", role_word(role, Lang::Nl)), &format!("{} bend", capital(role_word(role, Lang::En))), &format!("{}-Bogen", capital(role_word(role, Lang::De))), &format!("Coude {}", role_word(role, Lang::Fr))),
+                Meeting::Bend.named_for(lang, role_word(role, lang)),
                 times(radius, lang),
                 pick("profiel", "profile", "Profil", "profil")
             ),
             Recipe::Tee { length, role } => format!(
                 "{}, {} {} mm",
-                pick(&format!("T-stuk {}", role_word(role, Lang::Nl)), &format!("{} tee", capital(role_word(role, Lang::En))), &format!("{}-Abzweig", capital(role_word(role, Lang::De))), &format!("Té {}", role_word(role, Lang::Fr))),
+                Meeting::Tee.named_for(lang, role_word(role, lang)),
                 pick("aftak", "branch", "Abgang", "piquage"),
                 mm(length)
             ),
             Recipe::Transition { length, role } => format!(
                 "{}, {} mm",
-                pick(&format!("Overgang {}", role_word(role, Lang::Nl)), &format!("{} transition", capital(role_word(role, Lang::En))), &format!("{}-Übergang", capital(role_word(role, Lang::De))), &format!("Réduction {}", role_word(role, Lang::Fr))),
+                Meeting::Transition.named_for(lang, role_word(role, lang)),
                 mm(length)
             ),
             Recipe::LineJoin { finish, bevel } => {
@@ -543,7 +551,7 @@ pub fn starter() -> Vec<ConnectionType> {
         let d = f64::from(bolt) / 1000.0;
         steel(&format!("end-plate.m{bolt}-2x{rows}"), Recipe::EndPlate { thickness, margin, bolt: d, hole: f64::from(bolt + 2) / 1000.0, rows, follows_profile: false })
     };
-    let mut types = vec![steel("butt", Recipe::Butt), steel("mitre", Recipe::Mitre), steel("butt-to-profile", Recipe::ButtToProfile)];
+    let mut types = [Recipe::Butt, Recipe::Mitre, Recipe::ButtToProfile].map(|r| steel(r.meeting().expect("a meeting").id(), r)).to_vec();
     // fin plates: M16 on an 8 mm plate, M20 on 10 mm (the kernel's own default is M20 × 3),
     // M24 on 12 mm
     for rows in 2..=4 {
@@ -566,17 +574,18 @@ pub fn starter() -> Vec<ConnectionType> {
     types.push(steel("base-plate.m24", Recipe::BasePlate { thickness: 0.02, margin: 0.08, grout: 0.03, bolt: 0.024, hole: 0.03, length: 0.4 }));
     let of = |id: &str, family: Family, between: Between, recipe: Recipe| ConnectionType::new(id, family, between, recipe);
     types.extend([
-        of("timber.butt", Family::Timber, Between::Members, Recipe::Butt),
-        of("timber.mitre", Family::Timber, Between::Members, Recipe::Mitre),
-        of("concrete.butt", Family::Concrete, Between::Members, Recipe::Butt),
+        of(&format!("timber.{}", Meeting::Butt.id()), Family::Timber, Between::Members, Recipe::Butt),
+        of(&format!("timber.{}", Meeting::Mitre.id()), Family::Timber, Between::Members, Recipe::Mitre),
+        of(&format!("concrete.{}", Meeting::Butt.id()), Family::Concrete, Between::Members, Recipe::Butt),
         of("services.penetration", Family::Services, Between::Any, Recipe::Cut),
     ]);
     let cut = &mut types.last_mut().expect("the penetration").names;
     *cut = Some(Names::new("Doorvoer", "Penetration", "Durchführung", "Traversée"));
     // the fittings of services, as the kernel makes them with its own defaults
     for (key, role) in [("duct", LinearRole::Duct), ("pipe", LinearRole::Pipe), ("cable-tray", LinearRole::CableTray)] {
-        for (kind, recipe) in [("bend", Recipe::Bend { radius: 1.0, role }), ("tee", Recipe::Tee { length: 0.1, role }), ("transition", Recipe::Transition { length: 0.3, role })] {
-            types.push(of(&format!("services.{kind}.{key}"), Family::Services, Between::Members, recipe));
+        for recipe in [Recipe::Bend { radius: 1.0, role }, Recipe::Tee { length: 0.1, role }, Recipe::Transition { length: 0.3, role }] {
+            let meeting = recipe.meeting().expect("a fitting");
+            types.push(of(&format!("services.{}.{key}", meeting.id()), Family::Services, Between::Members, recipe));
         }
     }
     types

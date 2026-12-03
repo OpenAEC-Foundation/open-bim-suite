@@ -428,6 +428,20 @@ mod tests {
         assert!(recipe(&ConnectionKind::Apart).is_none() && type_of(&library, &ConnectionKind::Apart).is_none());
         // a cut is no join of two members
         assert!(type_of(&library, &ConnectionKind::Cut).is_none() && for_members(&library).all(|t| t.recipe != Recipe::Cut));
+        // the recipe, the connection and the join of one type say the same meeting
+        for t in &library.connection_types {
+            assert_eq!(t.recipe.meeting(), kind(&t.recipe).meeting(), "{}", t.id);
+            let join = match kind(&t.recipe) {
+                ConnectionKind::Butt => Some(bim_core::join::JoinKind::Butt),
+                ConnectionKind::Mitre => Some(bim_core::join::JoinKind::Mitre),
+                ConnectionKind::ButtToProfile => Some(bim_core::join::JoinKind::ButtToProfile),
+                ConnectionKind::Bend(b) => Some(bim_core::join::JoinKind::Bend(b)),
+                ConnectionKind::Tee(t) => Some(bim_core::join::JoinKind::Tee(t)),
+                ConnectionKind::Transition(t) => Some(bim_core::join::JoinKind::Transition(t)),
+                _ => None,
+            };
+            assert_eq!(join.and_then(|j| j.meeting()), t.recipe.meeting().filter(|_| join.is_some()), "{}", t.id);
+        }
     }
 
     #[test]

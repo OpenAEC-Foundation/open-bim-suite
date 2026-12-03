@@ -23,7 +23,7 @@ use crate::ext::library::*;
 use crate::{Category, Shelf};
 use crate::app::{App, Message, FONT_BOLD};
 use crate::theme::Palette;
-use bim_library::service::{Bend, Carrier, Joint, Section, ServiceType, Size, Tee, Transition};
+use bim_library::service::{BendStyle, Carrier, Joint, Section, ServiceType, Size, TeeStyle, TransitionStyle};
 use bim_library::{Lang, Library, LibraryError};
 use iced::widget::text::Wrapping;
 use iced::widget::{button, column, container, pick_list, row, text, text_input, Column, Space};
@@ -382,15 +382,15 @@ pub impl App {
         let (bend, radius, tee, transition, joint) = (l.text("Bocht", "Bend"), l.text("Bochtstraal (× de maat)", "Bend radius (× the size)"), l.text("Aftakking", "Branch"), l.text("Verloop", "Transition"), l.text("Verbinding", "Joint"));
         if own {
             let picker = |name: &'static str, control: Element<'a, ServiceMessage>| -> Element<'a, ServiceMessage> { row![label(name.to_string()), container(control).width(Length::FillPortion(3))].spacing(8).align_y(Center).into() };
-            let bends: Vec<Choice<Bend>> = Bend::ALL.iter().map(|of| Choice { of: *of, name: of.name(lang) }).collect();
-            let tees: Vec<Choice<Tee>> = Tee::ALL.iter().map(|of| Choice { of: *of, name: of.name(lang) }).collect();
-            let transitions: Vec<Choice<Transition>> = Transition::ALL.iter().map(|of| Choice { of: *of, name: of.name(lang) }).collect();
+            let bends: Vec<Choice<BendStyle>> = BendStyle::ALL.iter().map(|of| Choice { of: *of, name: of.name(lang) }).collect();
+            let tees: Vec<Choice<TeeStyle>> = TeeStyle::ALL.iter().map(|of| Choice { of: *of, name: of.name(lang) }).collect();
+            let transitions: Vec<Choice<TransitionStyle>> = TransitionStyle::ALL.iter().map(|of| Choice { of: *of, name: of.name(lang) }).collect();
             let joints: Vec<Choice<Joint>> = Joint::ALL.iter().map(|of| Choice { of: *of, name: of.name(lang) }).collect();
             let now = |name: &'static str| name;
-            pane = pane.push(picker(bend, a11y::named(pick_list(bends, Some(Choice { of: fittings.bend, name: now(fittings.bend.name(lang)) }), |c: Choice<Bend>| ServiceMessage::Bend(c.of)).text_size(12).padding([2, 6]).width(Fill), Aria::ComboBox, bend).into()));
+            pane = pane.push(picker(bend, a11y::named(pick_list(bends, Some(Choice { of: fittings.bend, name: now(fittings.bend.name(lang)) }), |c: Choice<BendStyle>| ServiceMessage::Bend(c.of)).text_size(12).padding([2, 6]).width(Fill), Aria::ComboBox, bend).into()));
             pane = pane.push(picker(radius, input(Field::Radius, radius)));
-            pane = pane.push(picker(tee, a11y::named(pick_list(tees, Some(Choice { of: fittings.tee, name: now(fittings.tee.name(lang)) }), |c: Choice<Tee>| ServiceMessage::Tee(c.of)).text_size(12).padding([2, 6]).width(Fill), Aria::ComboBox, tee).into()));
-            pane = pane.push(picker(transition, a11y::named(pick_list(transitions, Some(Choice { of: fittings.transition, name: now(fittings.transition.name(lang)) }), |c: Choice<Transition>| ServiceMessage::Transition(c.of)).text_size(12).padding([2, 6]).width(Fill), Aria::ComboBox, transition).into()));
+            pane = pane.push(picker(tee, a11y::named(pick_list(tees, Some(Choice { of: fittings.tee, name: now(fittings.tee.name(lang)) }), |c: Choice<TeeStyle>| ServiceMessage::Tee(c.of)).text_size(12).padding([2, 6]).width(Fill), Aria::ComboBox, tee).into()));
+            pane = pane.push(picker(transition, a11y::named(pick_list(transitions, Some(Choice { of: fittings.transition, name: now(fittings.transition.name(lang)) }), |c: Choice<TransitionStyle>| ServiceMessage::Transition(c.of)).text_size(12).padding([2, 6]).width(Fill), Aria::ComboBox, transition).into()));
             pane = pane.push(picker(joint, a11y::named(pick_list(joints, Some(Choice { of: fittings.joint, name: now(fittings.joint.name(lang)) }), |c: Choice<Joint>| ServiceMessage::Joint(c.of)).text_size(12).padding([2, 6]).width(Fill), Aria::ComboBox, joint).into()));
         } else {
             let turns = if fittings.radius > 0.0 { format!("{}, {} {} × {}", fittings.bend.name(lang), l.text("straal", "radius"), fittings.radius, l.text("de maat", "the size")) } else { fittings.bend.name(lang).to_string() };

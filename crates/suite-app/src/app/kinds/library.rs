@@ -900,7 +900,7 @@ pub enum Field {
 
 pub mod services {
 use crate::app::kinds::library::base::Shelf;
-use bim_library::service::{Bend, Joint, Tee, Transition};
+use bim_library::service::{BendStyle, Joint, TeeStyle, TransitionStyle};
 use bim_library::Lang;
 
 /// Which service type and which cover type the right pane shows, why the last change was
@@ -932,9 +932,9 @@ pub enum ServiceMessage {
     /// One more size after the last of the picked type.
     AddSize,
     RemoveSize(usize),
-    Bend(Bend),
-    Tee(Tee),
-    Transition(Transition),
+    Bend(BendStyle),
+    Tee(TeeStyle),
+    Transition(TransitionStyle),
     Joint(Joint),
     /// The size with this nominal size of a type of this shelf, into the project as a linear
     /// type, named in this language.

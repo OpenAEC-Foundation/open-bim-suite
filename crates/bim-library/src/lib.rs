@@ -42,6 +42,7 @@ pub mod kind;
 pub mod library;
 pub mod lod;
 pub mod maker;
+pub mod meeting;
 pub mod material;
 pub mod nlsfb;
 pub mod object;

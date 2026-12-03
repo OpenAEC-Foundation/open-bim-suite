@@ -14,6 +14,7 @@ use crate::model::JOIN_TOLERANCE;
 use crate::profile::Profile;
 use crate::solid::{Axes, Face, Plane, Solid};
 use crate::Refusal;
+use bim_library::meeting::Meeting;
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
 
@@ -108,6 +109,21 @@ pub enum JoinKind {
     /// The second member (a column) stands on the first: it stops short of it, and a plate under
     /// its end is held by anchors in the first, on a bed of grout.
     BasePlate(BasePlate),
+}
+
+impl JoinKind {
+    /// How it joins its members where that is a butt, a mitre or a fitting; none for the plates.
+    pub fn meeting(&self) -> Option<Meeting> {
+        match self {
+            JoinKind::Butt => Some(Meeting::Butt),
+            JoinKind::Mitre => Some(Meeting::Mitre),
+            JoinKind::ButtToProfile => Some(Meeting::ButtToProfile),
+            JoinKind::Bend(_) => Some(Meeting::Bend),
+            JoinKind::Tee(_) => Some(Meeting::Tee),
+            JoinKind::Transition(_) => Some(Meeting::Transition),
+            _ => None,
+        }
+    }
 }
 
 /// A base plate's sizes (metres). Editable geometric defaults, not a checked structural design.

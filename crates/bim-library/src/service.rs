@@ -166,10 +166,11 @@ impl Size {
     }
 }
 
-/// The bend a run takes where it turns.
+/// The style of a [`Meeting::Bend`](crate::meeting::Meeting::Bend): the bend a run takes where it
+/// turns. The notion of a bend is the meeting's; this says which make a type takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Bend {
+pub enum BendStyle {
     /// A fitting with a smooth bend.
     Elbow,
     /// A bend made of straight segments.
@@ -180,23 +181,24 @@ pub enum Bend {
     Bent,
 }
 
-impl Bend {
-    pub const ALL: [Bend; 4] = [Bend::Elbow, Bend::Segmented, Bend::Mitre, Bend::Bent];
+impl BendStyle {
+    pub const ALL: [BendStyle; 4] = [BendStyle::Elbow, BendStyle::Segmented, BendStyle::Mitre, BendStyle::Bent];
 
     pub fn name(self, lang: Lang) -> &'static str {
         match self {
-            Bend::Elbow => pick(lang, "bochtstuk", "elbow"),
-            Bend::Segmented => pick(lang, "segmentbocht", "segmented bend"),
-            Bend::Mitre => pick(lang, "verstek", "mitre"),
-            Bend::Bent => pick(lang, "gebogen, zonder hulpstuk", "bent, without a fitting"),
+            BendStyle::Elbow => pick(lang, "bochtstuk", "elbow"),
+            BendStyle::Segmented => pick(lang, "segmentbocht", "segmented bend"),
+            BendStyle::Mitre => pick(lang, "verstek", "mitre"),
+            BendStyle::Bent => pick(lang, "gebogen, zonder hulpstuk", "bent, without a fitting"),
         }
     }
 }
 
-/// The fitting where a branch leaves a run.
+/// The style of a [`Meeting::Tee`](crate::meeting::Meeting::Tee): the fitting where a branch
+/// leaves a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Tee {
+pub enum TeeStyle {
     Tee,
     /// A branch set on the run.
     Saddle,
@@ -204,35 +206,36 @@ pub enum Tee {
     Wye,
 }
 
-impl Tee {
-    pub const ALL: [Tee; 3] = [Tee::Tee, Tee::Saddle, Tee::Wye];
+impl TeeStyle {
+    pub const ALL: [TeeStyle; 3] = [TeeStyle::Tee, TeeStyle::Saddle, TeeStyle::Wye];
 
     pub fn name(self, lang: Lang) -> &'static str {
         match self {
-            Tee::Tee => pick(lang, "T-stuk", "tee"),
-            Tee::Saddle => pick(lang, "zadelstuk", "saddle"),
-            Tee::Wye => pick(lang, "Y-stuk 45°", "wye 45°"),
+            TeeStyle::Tee => pick(lang, "T-stuk", "tee"),
+            TeeStyle::Saddle => pick(lang, "zadelstuk", "saddle"),
+            TeeStyle::Wye => pick(lang, "Y-stuk 45°", "wye 45°"),
         }
     }
 }
 
-/// The fitting where a run changes size.
+/// The style of a [`Meeting::Transition`](crate::meeting::Meeting::Transition): the fitting where
+/// a run changes size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Transition {
+pub enum TransitionStyle {
     /// Both sizes on one centre line.
     Concentric,
     /// One side runs straight on (the top of a duct, the bottom of a drain).
     Eccentric,
 }
 
-impl Transition {
-    pub const ALL: [Transition; 2] = [Transition::Concentric, Transition::Eccentric];
+impl TransitionStyle {
+    pub const ALL: [TransitionStyle; 2] = [TransitionStyle::Concentric, TransitionStyle::Eccentric];
 
     pub fn name(self, lang: Lang) -> &'static str {
         match self {
-            Transition::Concentric => pick(lang, "concentrisch verloop", "concentric reducer"),
-            Transition::Eccentric => pick(lang, "excentrisch verloop", "eccentric reducer"),
+            TransitionStyle::Concentric => pick(lang, "concentrisch verloop", "concentric reducer"),
+            TransitionStyle::Eccentric => pick(lang, "excentrisch verloop", "eccentric reducer"),
         }
     }
 }
@@ -273,17 +276,17 @@ impl Joint {
 /// The fittings a run of a type takes: its routing preferences.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Fittings {
-    pub bend: Bend,
+    pub bend: BendStyle,
     /// The radius of a bend's centre line, as a multiple of the size it turns in (1.5 for a
     /// long radius elbow; 0 for a mitre).
     pub radius: f64,
-    pub tee: Tee,
-    pub transition: Transition,
+    pub tee: TeeStyle,
+    pub transition: TransitionStyle,
     pub joint: Joint,
 }
 
 impl Fittings {
-    pub fn new(bend: Bend, radius: f64, tee: Tee, transition: Transition, joint: Joint) -> Self {
+    pub fn new(bend: BendStyle, radius: f64, tee: TeeStyle, transition: TransitionStyle, joint: Joint) -> Self {
         Self { bend, radius, tee, transition, joint }
     }
 }
@@ -563,7 +566,7 @@ pub fn starter() -> Vec<ServiceType> {
             "EN 1506",
             None,
             [63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0, 500.0, 630.0, 800.0, 1000.0, 1250.0].iter().map(|&d: &f64| Size::round(&format!("{d}"), d, if d <= 315.0 { 0.5 } else if d < 1000.0 { 0.8 } else { 1.0 })).collect(),
-            f(Bend::Elbow, 1.0, Tee::Tee, Transition::Concentric, Joint::Slip),
+            f(BendStyle::Elbow, 1.0, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Slip),
         ),
         // rectangular ducts: sides of the series of EN 1505
         of(
@@ -575,7 +578,7 @@ pub fn starter() -> Vec<ServiceType> {
             "EN 1505",
             None,
             boxes(&[(200.0, 100.0), (300.0, 100.0), (300.0, 150.0), (300.0, 200.0), (400.0, 200.0), (400.0, 300.0), (500.0, 250.0), (500.0, 300.0), (600.0, 300.0), (600.0, 400.0), (800.0, 400.0), (1000.0, 400.0), (1000.0, 500.0), (1200.0, 600.0)], 0.8),
-            f(Bend::Elbow, 1.0, Tee::Tee, Transition::Eccentric, Joint::Flange),
+            f(BendStyle::Elbow, 1.0, TeeStyle::Tee, TransitionStyle::Eccentric, Joint::Flange),
         ),
         // copper tube for water and heating: outside diameter by wall, EN 1057
         of(
@@ -587,7 +590,7 @@ pub fn starter() -> Vec<ServiceType> {
             "EN 1057",
             Some("53"),
             rounds(&[(12.0, 1.0), (15.0, 1.0), (18.0, 1.0), (22.0, 1.0), (28.0, 1.0), (35.0, 1.2), (42.0, 1.2), (54.0, 1.5)]),
-            f(Bend::Elbow, 1.0, Tee::Tee, Transition::Concentric, Joint::Press),
+            f(BendStyle::Elbow, 1.0, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Press),
         ),
         // threaded steel tube, medium series: nominal size, outside diameter, wall, EN 10255
         of(
@@ -599,7 +602,7 @@ pub fn starter() -> Vec<ServiceType> {
             "EN 10255",
             Some("56"),
             [(15, 21.3, 2.6), (20, 26.9, 2.6), (25, 33.7, 3.2), (32, 42.4, 3.2), (40, 48.3, 3.2), (50, 60.3, 3.6), (65, 76.1, 3.6), (80, 88.9, 4.0), (100, 114.3, 4.5), (125, 139.7, 5.0), (150, 165.1, 5.0)].iter().map(|&(dn, d, t): &(u32, f64, f64)| Size::round(&format!("DN {dn}"), d, t)).collect(),
-            f(Bend::Elbow, 1.5, Tee::Tee, Transition::Concentric, Joint::Thread),
+            f(BendStyle::Elbow, 1.5, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Thread),
         ),
         // PVC soil and waste pipe inside a building, EN 1329
         of(
@@ -611,7 +614,7 @@ pub fn starter() -> Vec<ServiceType> {
             "EN 1329",
             None,
             rounds(&[(32.0, 3.0), (40.0, 3.0), (50.0, 3.0), (75.0, 3.0), (90.0, 3.0), (110.0, 3.2), (125.0, 3.2), (160.0, 4.0)]),
-            f(Bend::Elbow, 1.0, Tee::Wye, Transition::Eccentric, Joint::Glue),
+            f(BendStyle::Elbow, 1.0, TeeStyle::Wye, TransitionStyle::Eccentric, Joint::Glue),
         ),
         // PE pressure pipe for water, SDR 11, EN 12201
         of(
@@ -623,7 +626,7 @@ pub fn starter() -> Vec<ServiceType> {
             "EN 12201",
             Some("53"),
             rounds(&[(20.0, 2.0), (25.0, 2.3), (32.0, 3.0), (40.0, 3.7), (50.0, 4.6), (63.0, 5.8), (75.0, 6.8), (90.0, 8.2), (110.0, 10.0)]),
-            f(Bend::Bent, 5.0, Tee::Tee, Transition::Concentric, Joint::Weld),
+            f(BendStyle::Bent, 5.0, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Weld),
         ),
         // multilayer pipe (PE-RT, aluminium, PE-RT), EN ISO 21003: the walls differ by maker
         of(
@@ -635,7 +638,7 @@ pub fn starter() -> Vec<ServiceType> {
             "EN ISO 21003",
             Some("53"),
             rounds(&[(16.0, 2.0), (20.0, 2.25), (26.0, 3.0), (32.0, 3.0), (40.0, 3.5), (50.0, 4.0), (63.0, 4.5)]),
-            f(Bend::Bent, 5.0, Tee::Tee, Transition::Concentric, Joint::Press),
+            f(BendStyle::Bent, 5.0, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Press),
         ),
         // cable tray and cable ladder of sheet steel, EN 61537
         of(
@@ -647,7 +650,7 @@ pub fn starter() -> Vec<ServiceType> {
             "EN 61537",
             None,
             boxes(&[(60.0, 60.0), (100.0, 60.0), (150.0, 60.0), (200.0, 60.0), (300.0, 60.0), (400.0, 60.0), (500.0, 60.0), (600.0, 60.0)], 1.0),
-            f(Bend::Elbow, 1.0, Tee::Tee, Transition::Concentric, Joint::Coupler),
+            f(BendStyle::Elbow, 1.0, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Coupler),
         ),
         of(
             "tray.cable-ladder-100",
@@ -658,7 +661,7 @@ pub fn starter() -> Vec<ServiceType> {
             "EN 61537",
             None,
             boxes(&[(200.0, 100.0), (300.0, 100.0), (400.0, 100.0), (500.0, 100.0), (600.0, 100.0)], 1.5),
-            f(Bend::Elbow, 1.0, Tee::Tee, Transition::Concentric, Joint::Coupler),
+            f(BendStyle::Elbow, 1.0, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Coupler),
         ),
         // rigid PVC conduit, EN 61386: the Dutch 16 and 19 mm, and 25
         of(
@@ -670,7 +673,7 @@ pub fn starter() -> Vec<ServiceType> {
             "EN 61386",
             None,
             rounds(&[(16.0, 1.5), (19.0, 1.5), (25.0, 1.8)]),
-            f(Bend::Bent, 4.0, Tee::Tee, Transition::Concentric, Joint::Slip),
+            f(BendStyle::Bent, 4.0, TeeStyle::Tee, TransitionStyle::Concentric, Joint::Slip),
         ),
     ]
 }
@@ -718,9 +721,9 @@ mod tests {
         assert_eq!((steel.nlsfb().as_str(), of("pipe.copper").nlsfb().as_str(), of("pipe.pvc-drain").nlsfb().as_str()), ("56", "53", "52"));
         // its fittings: a drain branches under 45 degrees and is glued; a ladder is coupled
         let drain = of("pipe.pvc-drain").fittings;
-        assert_eq!((drain.tee, drain.joint, drain.transition), (Tee::Wye, Joint::Glue, Transition::Eccentric));
+        assert_eq!((drain.tee, drain.joint, drain.transition), (TeeStyle::Wye, Joint::Glue, TransitionStyle::Eccentric));
         assert_eq!((of("tray.cable-ladder-100").fittings.joint, of("tray.cable-ladder-100").carrier.ifc().1), (Joint::Coupler, "CABLELADDERSEGMENT"));
-        assert_eq!((Bend::Segmented.name(Lang::Nl), Tee::Saddle.name(Lang::En), Joint::Press.name(Lang::Nl), Section::Oval.name(Lang::Nl)), ("segmentbocht", "saddle", "persfitting", "ovaal"));
+        assert_eq!((BendStyle::Segmented.name(Lang::Nl), TeeStyle::Saddle.name(Lang::En), Joint::Press.name(Lang::Nl), Section::Oval.name(Lang::Nl)), ("segmentbocht", "saddle", "persfitting", "ovaal"));
     }
 
     #[test]
@@ -790,7 +793,7 @@ mod tests {
         own.id = "office.pipe.steel".into();
         own.code = Some("55".into());
         own.sizes.truncate(3);
-        own.fittings = Fittings::new(Bend::Segmented, 1.5, Tee::Saddle, Transition::Eccentric, Joint::Weld);
+        own.fittings = Fittings::new(BendStyle::Segmented, 1.5, TeeStyle::Saddle, TransitionStyle::Eccentric, Joint::Weld);
         library.add_service_type(own.clone()).unwrap();
         library.add_cover_type(CoverType { names: Some(Names::same("Armaflex 19")), ..CoverType::new("office.cover.19", Place::Insulation, "elastomeric-foam", 19.0) }).unwrap();
         let file = crate::ifcx::file(&library, "test", "test", "2026-11-20T00:00:00Z");

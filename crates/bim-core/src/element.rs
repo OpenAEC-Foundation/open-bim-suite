@@ -14,6 +14,7 @@
 use crate::profile::{Profile, ProfileDef};
 use crate::solid::{Axes, Plane, Solid};
 use crate::tile::{TileGrid, TileKey};
+use bim_library::meeting::Meeting;
 use crate::{positive, Refusal, LINEAR_TOLERANCE};
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -1348,7 +1349,21 @@ impl ConnectionKind {
     /// Whether it is a fitting between service runs (a bend, a tee, a transition): a body of its
     /// own in the run, where a butt or a mitre is only the way two members are cut.
     pub fn is_fitting(&self) -> bool {
-        matches!(self, ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_))
+        self.meeting().is_some_and(Meeting::is_fitting)
+    }
+
+    /// How it joins its members where that is a butt, a mitre or a fitting; none for the others
+    /// (the plates, a cut, members kept apart).
+    pub fn meeting(&self) -> Option<Meeting> {
+        match self {
+            ConnectionKind::Butt => Some(Meeting::Butt),
+            ConnectionKind::Mitre => Some(Meeting::Mitre),
+            ConnectionKind::ButtToProfile => Some(Meeting::ButtToProfile),
+            ConnectionKind::Bend(_) => Some(Meeting::Bend),
+            ConnectionKind::Tee(_) => Some(Meeting::Tee),
+            ConnectionKind::Transition(_) => Some(Meeting::Transition),
+            _ => None,
+        }
     }
 
     /// What a steel connection is to the analysis model: a fin plate is a hinge, an end plate

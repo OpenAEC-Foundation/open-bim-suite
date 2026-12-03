@@ -4,7 +4,7 @@
 
 use bim_library::connection::{starter, Recipe};
 use bim_library::profile::LinearRole;
-use bim_library::service::{Bend, Tee, Transition};
+use bim_library::service::{BendStyle, TeeStyle, TransitionStyle};
 use bim_library::Lang;
 use serde_json::json;
 
@@ -61,11 +61,11 @@ fn a_recipe_is_named_in_every_language_as_before() {
 
 #[test]
 fn the_fitting_styles_of_a_service_type_are_written_as_before() {
-    assert_eq!(Bend::ALL.map(|b| written(&b)), [json!("elbow"), json!("segmented"), json!("mitre"), json!("bent")]);
-    assert_eq!(Tee::ALL.map(|t| written(&t)), [json!("tee"), json!("saddle"), json!("wye")]);
-    assert_eq!(Transition::ALL.map(|t| written(&t)), [json!("concentric"), json!("eccentric")]);
-    assert_eq!(Bend::ALL.map(|b| b.name(Lang::En)), ["elbow", "segmented bend", "mitre", "bent, without a fitting"]);
-    assert_eq!(Bend::ALL.map(|b| b.name(Lang::Nl)), ["bochtstuk", "segmentbocht", "verstek", "gebogen, zonder hulpstuk"]);
-    assert_eq!(Tee::ALL.map(|t| t.name(Lang::Nl)), ["T-stuk", "zadelstuk", "Y-stuk 45°"]);
-    assert_eq!(Transition::ALL.map(|t| t.name(Lang::En)), ["concentric reducer", "eccentric reducer"]);
+    assert_eq!(BendStyle::ALL.map(|b| written(&b)), [json!("elbow"), json!("segmented"), json!("mitre"), json!("bent")]);
+    assert_eq!(TeeStyle::ALL.map(|t| written(&t)), [json!("tee"), json!("saddle"), json!("wye")]);
+    assert_eq!(TransitionStyle::ALL.map(|t| written(&t)), [json!("concentric"), json!("eccentric")]);
+    assert_eq!(BendStyle::ALL.map(|b| b.name(Lang::En)), ["elbow", "segmented bend", "mitre", "bent, without a fitting"]);
+    assert_eq!(BendStyle::ALL.map(|b| b.name(Lang::Nl)), ["bochtstuk", "segmentbocht", "verstek", "gebogen, zonder hulpstuk"]);
+    assert_eq!(TeeStyle::ALL.map(|t| t.name(Lang::Nl)), ["T-stuk", "zadelstuk", "Y-stuk 45°"]);
+    assert_eq!(TransitionStyle::ALL.map(|t| t.name(Lang::En)), ["concentric reducer", "eccentric reducer"]);
 }

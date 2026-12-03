@@ -48,6 +48,23 @@ The Modeller builds everything from the base elements of `bim-core`:
   `LinearKind::has_risers` says which kinds get a vertical run of their own profile where a run
   starts above or below the end of another or over a connector (services); `vertical_run` makes
   it for any kind.
+- How elements meet has one vocabulary: `bim_library::meeting::Meeting` (butt, mitre, butt to
+  profile, bend, tee, transition), in the lowest crate that needs it. Its key word
+  (`Meeting::id`: the type keys `steel.butt-to-profile`, `services.bend.duct`), its English
+  name as data (`Meeting::english`: the exported "Kind" property) and its names in the four
+  languages (`Meeting::name`, `Meeting::named_for` for a fitting of a run: "Bocht kanaal") are
+  written there and nowhere else. What carries the payload of a meeting stays what it is: the
+  library's `Recipe`, the kernel's `ConnectionKind` and `join::JoinKind` (a plate's sizes, a
+  fitting's radius and run); each answers `meeting()` with what it is, and `is_fitting` follows
+  from that. The style a service type takes for its fittings (`BendStyle`, `TeeStyle`,
+  `TransitionStyle`: elbow, saddle, concentric, ...) is another thing and is named so. The
+  words files hold (the serde forms of `ConnectionKind`, `JoinKind`, `Recipe`, the type keys,
+  the fittings of a service type) are pinned by `crates/bim-core/tests/stored_names.rs` and
+  `crates/bim-library/tests/stored_names.rs`; the conversions between recipe and connection
+  stay in `suite-library`'s `connections.rs`, where the library meets the file.
+  What still spells a meeting out: interface labels of the choices in the properties pane and the
+  commands (`Stomp`, `Verstek`: a short Dutch word where `Meeting::name` is the full rule name),
+  and the interface word of a fitting made automatically (`Bocht`, `T-stuk`, `Verloop`).
 - One tool places every linear kind: `ModelTool::Linear(kind)`. The ribbon keeps a command (id,
   name, icon, alias) for each of column, beam, duct, round duct, pipe and cable tray
   (`ModelTool::LINEAR`); each starts the one tool with its kind preset, and the right pane has a

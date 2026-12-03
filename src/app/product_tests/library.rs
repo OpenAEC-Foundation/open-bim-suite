@@ -1525,7 +1525,7 @@ pub mod services {
     use crate::app::ext::*;
     use suite_library::{Category, Shelf};
     use crate::app::{App, Message};
-    use bim_library::service::{Bend, Carrier, Joint, Size, Tee};
+    use bim_library::service::{BendStyle, Carrier, Joint, Size, TeeStyle};
     use bim_library::{Lang, Library};
     use openaec_ui::Language;
 
@@ -1588,12 +1588,12 @@ pub mod services {
         app.service_update(ServiceMessage::Typed(Field::Wall(3), "1,2".into()));
         app.service_update(ServiceMessage::Typed(Field::Width(7), "66.7".into()));
         app.service_update(ServiceMessage::Typed(Field::Nominal(7), "66.7".into()));
-        app.service_update(ServiceMessage::Bend(Bend::Bent));
+        app.service_update(ServiceMessage::Bend(BendStyle::Bent));
         app.service_update(ServiceMessage::Joint(Joint::Solder));
         app.service_update(ServiceMessage::Typed(Field::Radius, "3".into()));
         let made = of(&app, &key);
         assert_eq!((made.name(Lang::En), made.sizes[3].wall, made.sizes[7].clone()), ("Copper tube, hard", 0.0012, Size::round("66.7", 66.7, 1.5)));
-        assert_eq!((made.fittings.bend, made.fittings.joint, made.fittings.radius, made.fittings.tee), (Bend::Bent, Joint::Solder, 3.0, Tee::Tee));
+        assert_eq!((made.fittings.bend, made.fittings.joint, made.fittings.radius, made.fittings.tee), (BendStyle::Bent, Joint::Solder, 3.0, TeeStyle::Tee));
         assert!(app.service_view.draft.is_none() && app.service_view.refused.is_none());
         // a height typed on a round type is not taken; a space at an end stays in the field
         app.service_update(ServiceMessage::Typed(Field::Height(0), "20".into()));
