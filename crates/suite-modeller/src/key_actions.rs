@@ -42,8 +42,61 @@ pub impl ModelKey {
             ModelKey::LevelUp => l.text("Niveau hoger", "Level up"),
             ModelKey::LevelDown => l.text("Niveau lager", "Level down"),
             ModelKey::ZoomAll => l.text("Alles in beeld", "Zoom all"),
+            ModelKey::LevelMark => l.text("Peilmaat", "Level mark"),
+            ModelKey::Label => l.text("Label", "Label"),
+            ModelKey::Trim => crate::app::drawn_edit::PairKind::Trim.label(l),
+            ModelKey::Extend => crate::app::drawn_edit::PairKind::Extend.label(l),
+            ModelKey::Offset => l.text("Offset", "Offset"),
         }
     }
+}
+
+/// The id of the command on the ribbon the key `key` stands for; none for a key that is no
+/// command of the ribbon (grab, the levels).
+pub fn command_id(key: ModelKey) -> Option<&'static str> {
+    Some(match key {
+        ModelKey::Select => "model.select",
+        ModelKey::Wall => "model.wall",
+        ModelKey::Slab => "model.slab",
+        ModelKey::Column => "model.column",
+        ModelKey::Beam => "model.beam",
+        ModelKey::System => "model.system",
+        ModelKey::Object => "model.point",
+        ModelKey::Door => "model.door",
+        ModelKey::Window => "model.window",
+        ModelKey::Grid => "project.grid",
+        ModelKey::Section => "annotate.section",
+        ModelKey::Dimension => "annotate.dimension",
+        ModelKey::Text => "annotate.text",
+        ModelKey::DrawLine => "draw.line",
+        ModelKey::DrawRectangle => "draw.rectangle",
+        ModelKey::DrawCircle => "draw.circle",
+        ModelKey::DrawPolyline => "draw.polyline",
+        ModelKey::DrawArc => "draw.arc",
+        ModelKey::DrawEllipse => "draw.ellipse",
+        ModelKey::Move => "model.move",
+        ModelKey::Copy => "model.copy",
+        ModelKey::Rotate => "model.rotate",
+        ModelKey::Mirror => "model.mirror",
+        ModelKey::Align => "model.align",
+        ModelKey::Delete => "model.delete",
+        ModelKey::ZoomAll => "camera.fit",
+        ModelKey::LevelMark => "annotate.level",
+        ModelKey::Label => "annotate.label",
+        ModelKey::Trim => "edit.trim",
+        ModelKey::Extend => "edit.extend",
+        ModelKey::Offset => "edit.offset",
+        ModelKey::CreateSimilar | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown => return None,
+    })
+}
+
+/// The letters that give the ribbon command `id`, for its tooltip: its pairs, then its letter
+/// alone ("WA, W"). None when no key gives it.
+pub fn aliases_of(id: &str) -> Option<String> {
+    let pairs = super::keys::PAIRS.iter().filter(|(_, k)| command_id(*k) == Some(id)).map(|(p, _)| p.to_ascii_uppercase());
+    let singles = super::keys::SINGLE.iter().filter(|(_, k)| command_id(*k) == Some(id)).map(|(c, _)| c.to_ascii_uppercase().to_string());
+    let all: Vec<String> = pairs.chain(singles).collect();
+    (!all.is_empty()).then(|| all.join(", "))
 }
 
 /// The Modeller's keys for the shortcuts page: each letter, pair and page key with what it does.
@@ -157,6 +210,20 @@ pub impl App {
             ModelKey::ZoomAll => {
                 let _ = self.update(Message::Fit);
             }
+            // the tools of the drawing shown: they work on a plan or a sheet, and do nothing else
+            ModelKey::LevelMark => {
+                if self.annotatable().0 {
+                    let _ = self.update(Message::LevelTool(!(self.note_tool && self.level_tool)));
+                }
+            }
+            ModelKey::Label => {
+                if self.shown_drawing().is_some_and(|v| self.document.plan(&v).is_some()) {
+                    let _ = self.update(Message::LabelTool(Some(false)));
+                }
+            }
+            ModelKey::Trim => self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Trim),
+            ModelKey::Extend => self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Extend),
+            ModelKey::Offset => self.toggle_offset(),
         }
     }
 }

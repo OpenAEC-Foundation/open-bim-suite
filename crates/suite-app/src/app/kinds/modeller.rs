@@ -1633,6 +1633,15 @@ pub enum ModelKey {
     LevelDown,
     /// ZA: the whole model in view (Zoom All).
     ZoomAll,
+    /// LV: a level mark (a peilmaat) on the drawing shown.
+    LevelMark,
+    /// LB: a label of the element clicked on the drawing shown.
+    Label,
+    /// TR and EX: the Edit tools of two lines.
+    Trim,
+    Extend,
+    /// OF: a copy of the line or shape picked, a typed distance aside.
+    Offset,
 }
 }
 

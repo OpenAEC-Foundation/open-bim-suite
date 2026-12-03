@@ -1501,3 +1501,22 @@ fn a_length_typed_with_the_wall_tool_shows_in_the_preview_and_enter_places_it_in
     let _ = studio.update(Msg::App(Message::Undo));
     assert_eq!(studio.app.modeller.model.iter().count(), before);
 }
+
+/// The tooltip of a command of the Modeller names the letters that give it: its pairs, then its
+/// letter alone. Elsewhere those letters mean nothing, so nothing is said.
+#[test]
+fn the_tooltips_of_the_modeller_name_the_letters_of_their_commands() {
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    let description = |studio: &Studio, id: &str| studio.command(id).description();
+    assert!(description(&studio, "model.wall").ends_with("(WA, W)"), "{}", description(&studio, "model.wall"));
+    assert!(description(&studio, "model.copy").ends_with("(CO)"), "{}", description(&studio, "model.copy"));
+    assert!(description(&studio, "annotate.level").ends_with("(LV)"));
+    assert!(description(&studio, "edit.offset").ends_with("(OF)"));
+    assert!(description(&studio, "camera.fit").ends_with("(ZA)"));
+    // a command without letters keeps its own text
+    assert_eq!(description(&studio, "file.new"), studio.command("file.new").label);
+    let mut viewer = Studio::new(App::default());
+    viewer.set_product(Product::Viewer);
+    assert!(!description(&viewer, "model.wall").contains("(WA"));
+}

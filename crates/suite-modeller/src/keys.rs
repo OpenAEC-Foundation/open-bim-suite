@@ -56,6 +56,13 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("cw", ModelKey::System),
     ("ob", ModelKey::Object),
     ("za", ModelKey::ZoomAll),
+    ("lv", ModelKey::LevelMark),
+    // BE is the beam as well as BM (the letters of the drawing commands elsewhere)
+    ("be", ModelKey::Beam),
+    ("lb", ModelKey::Label),
+    ("tr", ModelKey::Trim),
+    ("ex", ModelKey::Extend),
+    ("of", ModelKey::Offset),
 ];
 
 /// The letters that start a pair and still run at once: their command alone does no harm before
@@ -213,6 +220,26 @@ mod tests {
         assert_eq!(k.pending(), None);
         // upper case is the same key
         assert_eq!(k.press('I', t), vec![ModelKey::Grid]);
+    }
+
+    #[test]
+    fn the_two_letter_aliases_of_the_drawing_commands_are_pairs() {
+        let t = Instant::now();
+        let mut k = KeySequence::default();
+        for (a, b, key) in [
+            ('l', 'v', ModelKey::LevelMark),
+            ('b', 'e', ModelKey::Beam),
+            ('l', 'b', ModelKey::Label),
+            ('t', 'r', ModelKey::Trim),
+            ('e', 'x', ModelKey::Extend),
+            ('o', 'f', ModelKey::Offset),
+        ] {
+            assert!(k.press(a, t).is_empty(), "{a} waits for its pair");
+            assert_eq!(k.press(b, t + Duration::from_millis(300)), vec![key], "{a}{b}");
+        }
+        // O alone is still the window, once its time is up
+        assert!(k.press('o', t).is_empty());
+        assert_eq!(k.expire(t + Duration::from_millis(760)), Some(ModelKey::Window));
     }
 
     #[test]

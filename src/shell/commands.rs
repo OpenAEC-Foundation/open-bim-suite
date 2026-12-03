@@ -620,6 +620,19 @@ impl Studio {
                 }
             }
         }
+        // in the Modeller the tooltip of a command names the letters that give it (WA, MV, ...)
+        if self.product() == Product::Modeller {
+            commands = commands
+                .into_iter()
+                .map(|c| match crate::app::modeller::key_actions::aliases_of(c.id) {
+                    Some(letters) => {
+                        let text = format!("{} ({letters})", c.description());
+                        c.detail(&text)
+                    }
+                    None => c,
+                })
+                .collect();
+        }
         self.keymap.apply(&mut commands);
         commands
     }

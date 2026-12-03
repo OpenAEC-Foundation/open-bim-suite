@@ -2,6 +2,7 @@
 //! so they run here.
 
 pub mod fm;
+pub mod input;
 pub mod site;
 pub mod docs;
 pub mod library;
