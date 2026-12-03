@@ -1056,6 +1056,29 @@ mod tests {
             assert!(model_element(|k| attributes.get(k)).is_none());
         }
 
+        /// A pile and a reinforcing bar as files of earlier versions hold them: loose fields on the
+        /// element beside its linear definition, under both names of the attribute.
+        const OLD_LINEAR: &str = r#"{"header":{"id":"huis.ifcx","ifcxVersion":"ifcx_alpha","dataVersion":"1.0.0","author":"Open BIM Suite 2026.47.1","timestamp":"2026-11-30T09:00:00Z"},"imports":[],"schemas":{},"data":[
+            {"path":"p1","attributes":{"bsi::ifc::class":{"code":"IfcPile"},"openaec::element":[{"id":1,"name":"Pile 1","tile":{"x":0,"y":0},"pile_number":3,"pile_mark":"P3","pile":{"kind":"precast-concrete","cone_resistance":"CPT-1","zone":{"zone":9,"locked":true}},"shape":{"linear":{"start":[1.0,2.0,0.0],"end":[1.0,2.0,-12.0],"profile":{"kind":"rectangle","width":0.25,"height":0.25},"roll":0.0}}}],"usd::usdgeom::mesh":{"points":[[0,0,0],[5,0,0],[5,0,3]],"faceVertexIndices":[0,1,2]}}},
+            {"path":"b1","attributes":{"bsi::ifc::class":{"code":"IfcReinforcingBar"},"openaec::obs::modelElement":[{"id":2,"name":"Bar 2","tile":{"x":0,"y":0},"reinforcing_bar":true,"hairpin_leg":0.4,"shape":{"linear":{"start":[0.0,0.0,1.0],"end":[0.3,0.0,1.0],"profile":{"kind":"circle","diameter":0.012},"roll":0.0}}}],"usd::usdgeom::mesh":{"points":[[0,0,0],[5,0,0],[5,0,3]],"faceVertexIndices":[0,1,2]}}},
+            {"path":"project","children":{"Pile 1 #1":"p1","Bar 2 #2":"b1"},"attributes":{"bsi::ifc::class":{"code":"IfcProject"}}}
+        ]}"#;
+
+        #[test]
+        fn a_pile_and_a_bar_of_an_earlier_file_read_and_are_written_as_they_were() {
+            let mut read = elements(&open(OLD_LINEAR));
+            read.sort_by_key(|e| e.id);
+            assert_eq!(read.iter().map(|e| e.linear_kind()).collect::<Vec<_>>(), [Some(bim_core::LinearKind::Pile), Some(bim_core::LinearKind::ReinforcingBar)]);
+            let file: Value = serde_json::from_str(OLD_LINEAR).unwrap();
+            let held = |path: &str, name: &str| file["data"].as_array().unwrap().iter().find(|n| n["path"] == path).unwrap()["attributes"][name][0].clone();
+            assert_eq!(serde_json::to_value(&read[0]).unwrap(), held("p1", LEGACY_ELEMENT));
+            assert_eq!(serde_json::to_value(&read[1]).unwrap(), held("b1", MODEL_ELEMENT));
+            // saved again, they are written under the new name with the same fields
+            let file_out = saved(&modelled_model(&read));
+            let node = file_out["data"].as_array().unwrap().iter().find(|n| n["attributes"].get(MODEL_ELEMENT).is_some()).expect("a node of modelled elements");
+            assert_eq!(node["attributes"][MODEL_ELEMENT], json!([held("p1", LEGACY_ELEMENT), held("b1", MODEL_ELEMENT)]));
+        }
+
         #[test]
         fn an_old_base_with_a_new_layer_over_it_reads_the_layer() {
             // the layer over the file: the same node, the wall now 4 m high, under the new name
