@@ -77,8 +77,6 @@ fn head(path: &str) -> &str {
     path.split('/').next().unwrap_or(path)
 }
 
-use crate::export::ifcx::modelled;
-
 /// An IFCX file as `ifcx-core` reads it: its header, imports and nodes (`data`).
 type File = ifcx_core::IfcxDocument;
 
@@ -719,6 +717,7 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::export::ifcx::modelled;
     use std::sync::Arc;
 
     /// A building with a brick wall (a box 4 x 0.2 x 3 m moved 2 m along x, its material
