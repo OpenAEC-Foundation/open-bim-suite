@@ -21,7 +21,7 @@ that is several products, each with its own build and its own interface:
   `pointcloud` on the desktop; the interface of that app is not taken over. Every job reads the
   cloud's own file, not the thinned points of the view, and works in the coordinates of that
   file; a mesh is added to the project as a model over the cloud, in a copy moved to where the
-  view draws the cloud. The code is `src/app/pointcloud.rs`.
+  view draws the cloud. The code is `src/app/pointcloud/`.
 
 Not three repositories, not three apps glued together: one `App`, one window, one project. The
 switch at the top right of the window moves between the three; each shows its own ribbon, panels
@@ -39,22 +39,22 @@ other products should not offer). Until then the product decides only what its i
 | Module | Viewer | Modeller | Validator | Proposal |
 | --- | :-: | :-: | :-: | --- |
 | `vendor/openaec-ui`: window, tokens, widgets, icons, languages | ✓ | ✓ | ✓ | shared |
-| `src/shell.rs`: title bar, product switch, project tabs, Bestand, settings | ✓ | ✓ | ✓ | shared; the ribbon and panels per product |
-| `src/loaders/`, `src/model.rs`: every format to one mesh model | ✓ | ✓ | ✓ | shared |
-| `src/viewport/`, `view_cube`, `selection`, `section`, `measure/`, `history` | ✓ | ✓ | ✓ | shared |
-| `src/app/layers.rs`, properties, explorer (Model, Levels, Views) | ✓ | ✓ | ✓ | shared |
-| `src/document.rs`: levels, plans, sections, sheets, dimensions, texts (IfcX shape) | read | edit | read, annotate | shared document; editing belongs to the Modeller (question 3) |
-| `src/app/{views,paper,sheets}.rs`, `sheet_layout`, `drawing`, `drawing2d`, `export/{cad,pdf,svg}` | ✓ | ✓ | – | question 3: drawing production in the Viewer, the Modeller or both |
-| `src/export/{ifc,ifcx}.rs`, `ifcx_structure`, `src/app/ifc.rs` (IFC tab) | ✓ | ✓ | ✓ | shared |
-| `src/app/schedules.rs`, `grids.rs`, `marks.rs`, `annotations` | ✓ | ✓ | ✓ | shared |
-| `crates/bim-structural`, `src/structural/`, `src/app/structural.rs` | show | show, later edit | show | shared |
-| `crates/bim-core`, `src/app/modeller.rs`: the kernel and the modelling tools | – | ✓ | – | **Modeller**; first module behind `modeller` |
+| `src/shell/`: title bar, product switch, project tabs, Bestand, settings | ✓ | ✓ | ✓ | shared; the ribbon and panels per product |
+| `crates/suite-domain/src/loaders/`, `crates/suite-domain/src/scene/model.rs`: every format to one mesh model | ✓ | ✓ | ✓ | shared |
+| `src/view3d/viewport/`, `view_cube`, `selection`, `section`, `measure/`, `history` | ✓ | ✓ | ✓ | shared |
+| `src/app/common/layers.rs`, properties, explorer (Model, Levels, Views) | ✓ | ✓ | ✓ | shared |
+| `crates/suite-domain/src/document.rs`: levels, plans, sections, sheets, dimensions, texts (IfcX shape) | read | edit | read, annotate | shared document; editing belongs to the Modeller (question 3) |
+| `src/app/common/views.rs`, `src/app/drawings/{paper,sheets}.rs`, `crates/suite-domain/src/drawing/{sheet_layout,cut,primitives}`, `export/{cad,pdf,svg}` | ✓ | ✓ | – | question 3: drawing production in the Viewer, the Modeller or both |
+| `crates/suite-domain/src/export/{ifc,ifcx,ifcx_structure}.rs`, `src/app/common/ifc.rs` (IFC tab) | ✓ | ✓ | ✓ | shared |
+| `src/app/common/{schedules,grids}.rs`, `src/app/drawings/marks.rs`, `src/view3d/annotations.rs` | ✓ | ✓ | ✓ | shared |
+| `crates/bim-structural`, `crates/suite-domain/src/structural/`, `src/app/common/structural.rs` | show | show, later edit | show | shared |
+| `crates/bim-core`, `src/app/modeller/`: the kernel and the modelling tools | – | ✓ | – | **Modeller**; first module behind `modeller` |
 | validator and BCF crates of the draft validator branch | – | – | ✓ | **Validator**, behind `validator` |
-| `src/explode.rs`: exploded view | ✓ | – | ✓ | shared |
-| `src/app/libraries.rs`: Library, the libraries a project draws on (general, country, company, project) | – | – | – | **Library**, a product of its own on the switch in every build (alpha): a first setup that shows what each source holds in 2D and 3D |
-| `crates/bim-docs`, `src/app/docs.rs`: Docs, the documents of the project folder (desktop) | link | link | link | **Docs**, a product of its own on the switch in every desktop build; the other products only list the documents of a selected element, and a click on one goes to Docs |
-| `src/remote.rs`, `src/mcp.rs`, `open-3d-viewer-mcp` | ✓ | ✓ | ✓ | shared; tools per product later |
-| `src/desktop.rs`, `src/web.rs`, `gpu`, `managed`, `bench` | ✓ | ✓ | ✓ | shared platform code |
+| `crates/suite-domain/src/view3d/explode.rs`: exploded view | ✓ | – | ✓ | shared |
+| `src/app/library/mod.rs`: Library, the libraries a project draws on (general, country, company, project) | – | – | – | **Library**, a product of its own on the switch in every build (alpha): a first setup that shows what each source holds in 2D and 3D |
+| `crates/bim-docs`, `src/app/docs/mod.rs`: Docs, the documents of the project folder (desktop) | link | link | link | **Docs**, a product of its own on the switch in every desktop build; the other products only list the documents of a selected element, and a click on one goes to Docs |
+| `src/remote/mod.rs`, `src/remote/mcp.rs`, `open-3d-viewer-mcp` | ✓ | ✓ | ✓ | shared; tools per product later |
+| `src/platform/{desktop,web,gpu,managed,bench}.rs`, `crates/suite-domain/src/managed.rs` | ✓ | ✓ | ✓ | shared platform code |
 
 ## Builds
 
