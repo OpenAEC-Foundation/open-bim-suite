@@ -1363,6 +1363,17 @@ impl Element {
 }
 
 impl Shape {
+    /// A slab with another role (floor, roof, ceiling): the same planar element with another IFC
+    /// class, nothing made again. `None` for anything but a slab.
+    pub fn with_slab_role(&self, role: SlabRole) -> Option<Shape> {
+        let Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) = self else { return None };
+        let mut shape = self.clone();
+        if let Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: has, .. }, .. }) = &mut shape {
+            *has = role;
+        }
+        Some(shape)
+    }
+
     /// Its base element.
     pub fn base(&self) -> BaseKind {
         match self {
@@ -1883,6 +1894,20 @@ pub fn system_parts(s: &SystemDef) -> Result<Vec<PartSolid>, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_floor_made_a_roof_is_the_same_planar_element_with_another_class() {
+        let floor = Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline: vec![DVec2::ZERO, DVec2::new(4.0, 0.0), DVec2::new(4.0, 3.0), DVec2::new(0.0, 3.0)], holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: SlabRole::Floor, slope: None }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let class = |s: &Shape| Element::in_project(&TileGrid::default(), "Slab", None, s.clone()).class();
+        assert_eq!(class(&floor), "IfcSlab");
+        let roof = floor.with_slab_role(SlabRole::Roof).expect("a slab");
+        let ceiling = floor.with_slab_role(SlabRole::Ceiling).expect("a slab");
+        assert_eq!((class(&roof), class(&ceiling)), ("IfcRoof", "IfcCovering"));
+        // nothing else of it changed: it is not made again
+        assert_eq!(roof.with_slab_role(SlabRole::Floor), Some(floor.clone()));
+        // a wall is no slab
+        assert_eq!(Shape::Planar(wall(Vec::new())).with_slab_role(SlabRole::Roof), None);
+    }
 
     fn wall(openings: Vec<Opening>) -> PlanarDef {
         PlanarDef { form: PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::new(5.0, 0.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings, build_up: None }
