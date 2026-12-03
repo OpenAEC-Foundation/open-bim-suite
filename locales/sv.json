@@ -2328,6 +2328,17 @@
     "Loaded {file} in {secs} s": "{file} laddad på {secs} s",
     "Saved {file} in {secs} s": "{file} sparad på {secs} s",
     "Exported {file} in {secs} s": "{file} exporterad på {secs} s",
-    "Exported {count} sheets to {folder} in {secs} s": "{count} blad exporterade till {folder} på {secs} s"
+    "Exported {count} sheets to {folder} in {secs} s": "{count} blad exporterade till {folder} på {secs} s",
+    "All mitred": "Alla på gering",
+    "Bevel": "Fas",
+    "Bevel distance (m)": "Fasavstånd (m)",
+    "Edge finish": "Kantavslut",
+    "Let it run through": "Låt gå igenom",
+    "One runs through": "En går igenom",
+    "Planes": "Ytor",
+    "Plate against the web": "Plåt mot liv",
+    "Saved project {file} with {files} files": "Projekt {file} sparat med {files} filer",
+    "Saved project {file} with {files} files; {left_out} without a file of their own are not in it": "Projekt {file} sparat med {files} filer; {left_out} utan egen fil ingår inte",
+    "Square": "Vinkelrätt"
   }
 }

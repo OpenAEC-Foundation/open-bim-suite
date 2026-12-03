@@ -2328,6 +2328,17 @@
     "Loaded {file} in {secs} s": "{file} {secs} sn'de yüklendi",
     "Saved {file} in {secs} s": "{file} {secs} sn'de kaydedildi",
     "Exported {file} in {secs} s": "{file} {secs} sn'de dışa aktarıldı",
-    "Exported {count} sheets to {folder} in {secs} s": "{count} sayfa {folder} klasörüne {secs} sn'de aktarıldı"
+    "Exported {count} sheets to {folder} in {secs} s": "{count} sayfa {folder} klasörüne {secs} sn'de aktarıldı",
+    "All mitred": "Hepsi gönye",
+    "Bevel": "Pah",
+    "Bevel distance (m)": "Pah mesafesi (m)",
+    "Edge finish": "Kenar bitişi",
+    "Let it run through": "Geçmesine izin ver",
+    "One runs through": "Biri geçer",
+    "Planes": "Yüzeyler",
+    "Plate against the web": "Gövdeye levha",
+    "Saved project {file} with {files} files": "{file} projesi {files} dosyayla kaydedildi",
+    "Saved project {file} with {files} files; {left_out} without a file of their own are not in it": "{file} projesi {files} dosyayla kaydedildi; kendi dosyası olmayan {left_out} içinde değil",
+    "Square": "Dik"
   }
 }

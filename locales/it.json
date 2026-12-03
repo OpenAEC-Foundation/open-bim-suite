@@ -2328,6 +2328,17 @@
     "Loaded {file} in {secs} s": "{file} caricato in {secs} s",
     "Saved {file} in {secs} s": "{file} salvato in {secs} s",
     "Exported {file} in {secs} s": "{file} esportato in {secs} s",
-    "Exported {count} sheets to {folder} in {secs} s": "{count} fogli esportati in {folder} in {secs} s"
+    "Exported {count} sheets to {folder} in {secs} s": "{count} fogli esportati in {folder} in {secs} s",
+    "All mitred": "Tutto a sguincio",
+    "Bevel": "Smusso",
+    "Bevel distance (m)": "Distanza dello smusso (m)",
+    "Edge finish": "Finitura del bordo",
+    "Let it run through": "Fai passare",
+    "One runs through": "Una passa",
+    "Planes": "Superfici",
+    "Plate against the web": "Piastra contro l'anima",
+    "Saved project {file} with {files} files": "Progetto {file} salvato con {files} file",
+    "Saved project {file} with {files} files; {left_out} without a file of their own are not in it": "Progetto {file} salvato con {files} file; {left_out} senza file proprio non sono inclusi",
+    "Square": "A squadra"
   }
 }

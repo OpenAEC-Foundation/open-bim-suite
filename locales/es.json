@@ -2328,6 +2328,17 @@
     "Loaded {file} in {secs} s": "{file} cargado en {secs} s",
     "Saved {file} in {secs} s": "{file} guardado en {secs} s",
     "Exported {file} in {secs} s": "{file} exportado en {secs} s",
-    "Exported {count} sheets to {folder} in {secs} s": "{count} hojas exportadas a {folder} en {secs} s"
+    "Exported {count} sheets to {folder} in {secs} s": "{count} hojas exportadas a {folder} en {secs} s",
+    "All mitred": "Todo a inglete",
+    "Bevel": "Chaflán",
+    "Bevel distance (m)": "Distancia del chaflán (m)",
+    "Edge finish": "Acabado del borde",
+    "Let it run through": "Hacer pasar",
+    "One runs through": "Una pasa",
+    "Planes": "Superficies",
+    "Plate against the web": "Placa contra el alma",
+    "Saved project {file} with {files} files": "Proyecto {file} guardado con {files} archivos",
+    "Saved project {file} with {files} files; {left_out} without a file of their own are not in it": "Proyecto {file} guardado con {files} archivos; {left_out} sin archivo propio no están incluidos",
+    "Square": "A escuadra"
   }
 }

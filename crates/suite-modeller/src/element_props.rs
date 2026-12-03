@@ -1140,8 +1140,6 @@ pub impl App {
                     )
                     // a butt that follows the first member's profile: to the web of an I-section
                     .push(row![choice(l.text("Stomp op profiel", "Butt to profile"), ConnectionKind::ButtToProfile)].spacing(6))
-                    // its type from the project's library: the recipe with its sizes
-                    .push(self.join_type_picker(p, l, &c.kind))
                 };
             }
             // what it is to the analysis model

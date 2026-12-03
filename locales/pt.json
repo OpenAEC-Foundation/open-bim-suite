@@ -2328,6 +2328,17 @@
     "Loaded {file} in {secs} s": "{file} carregado em {secs} s",
     "Saved {file} in {secs} s": "{file} guardado em {secs} s",
     "Exported {file} in {secs} s": "{file} exportado em {secs} s",
-    "Exported {count} sheets to {folder} in {secs} s": "{count} folhas exportadas para {folder} em {secs} s"
+    "Exported {count} sheets to {folder} in {secs} s": "{count} folhas exportadas para {folder} em {secs} s",
+    "All mitred": "Tudo em meia-esquadria",
+    "Bevel": "Chanfro",
+    "Bevel distance (m)": "Distância do chanfro (m)",
+    "Edge finish": "Acabamento da borda",
+    "Let it run through": "Fazer passar",
+    "One runs through": "Uma passa",
+    "Planes": "Superfícies",
+    "Plate against the web": "Chapa contra a alma",
+    "Saved project {file} with {files} files": "Projeto {file} guardado com {files} ficheiros",
+    "Saved project {file} with {files} files; {left_out} without a file of their own are not in it": "Projeto {file} guardado com {files} ficheiros; {left_out} sem ficheiro próprio não estão incluídos",
+    "Square": "Em esquadria reta"
   }
 }

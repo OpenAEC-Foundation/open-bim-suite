@@ -2328,6 +2328,17 @@
     "Loaded {file} in {secs} s": "{file} geladen in {secs} s",
     "Saved {file} in {secs} s": "{file} gespeichert in {secs} s",
     "Exported {file} in {secs} s": "{file} exportiert in {secs} s",
-    "Exported {count} sheets to {folder} in {secs} s": "{count} Blätter nach {folder} exportiert in {secs} s"
+    "Exported {count} sheets to {folder} in {secs} s": "{count} Blätter nach {folder} exportiert in {secs} s",
+    "All mitred": "Alle auf Gehrung",
+    "Bevel": "Fase",
+    "Bevel distance (m)": "Fasenabstand (m)",
+    "Edge finish": "Kantenausbildung",
+    "Let it run through": "Durchlaufen lassen",
+    "One runs through": "Eine läuft durch",
+    "Planes": "Flächen",
+    "Plate against the web": "Platte am Steg",
+    "Saved project {file} with {files} files": "Projekt {file} mit {files} Dateien gespeichert",
+    "Saved project {file} with {files} files; {left_out} without a file of their own are not in it": "Projekt {file} mit {files} Dateien gespeichert; {left_out} ohne eigene Datei sind nicht enthalten",
+    "Square": "Rechtwinklig"
   }
 }
