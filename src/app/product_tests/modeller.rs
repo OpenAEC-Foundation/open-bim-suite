@@ -6867,6 +6867,7 @@ pub mod snaps_more2 {
         assert_eq!(at(&app, DVec3::new(20.02, 0.03, 0.0)), DVec3::new(20.02, 0.03, 0.0));
         app.modeller.snaps.toggle(Snap::Intersection);
         app.modeller.snaps.toggle(Snap::Perpendicular);
+        app.modeller.snaps.toggle(Snap::Center);
         assert!(Snap::ALL.iter().filter(|s| app.modeller.snaps.is(**s)).count() == 1);
         // the cursor's point carries the mark of its snap: the grid, with all snaps on again
         app.modeller.snaps = Snaps::default();

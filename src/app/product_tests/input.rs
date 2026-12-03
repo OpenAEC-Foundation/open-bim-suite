@@ -133,3 +133,51 @@ fn f3_puts_the_snaps_of_objects_off_and_back_as_they_were() {
     assert_eq!(app.modeller.snaps, before);
     assert!(app.modeller.snaps_saved.is_none());
 }
+
+/// A new model seen from above, 10 px per metre, the origin in the middle of 1000 x 800.
+fn modelling_from_above() -> App {
+    let mut app = modelling();
+    app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+    app.camera.ortho = true;
+    app.camera.target = glam::Vec3::ZERO;
+    app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
+    app
+}
+
+fn click_at(app: &mut App, x: f64, y: f64) {
+    let (sx, sy) = app.on_screen(glam::DVec3::new(x, y, 0.0), 1000.0, 800.0).unwrap();
+    let _ = app.update(Message::Navigate(crate::viewport::Navigate::Pick { x: sx, y: sy, width: 1000.0, height: 800.0, add: false }));
+}
+
+#[test]
+fn a_column_is_snapped_to_by_its_centre_and_the_switch_of_that_snap_puts_it_off() {
+    use glam::DVec3;
+    use suite_modeller::snaps::Snap;
+    use suite_modeller::ModelTool;
+    let mut app = modelling_from_above();
+    app.set_model_tool(Some((ModelTool::Column, "Column")));
+    click_at(&mut app, 6.0, 4.0);
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    let cursor = DVec3::new(6.2, 4.1, 0.0);
+    let (x, y) = app.on_screen(cursor, 1000.0, 800.0).unwrap();
+    let (p, kind) = app.snapped_as(cursor, x, y, 1000.0, 800.0);
+    assert_eq!(kind, Some(Snap::Center));
+    assert!((p - DVec3::new(6.0, 4.0, 0.0)).length() < 1e-6, "{p:?}");
+    // the switch of the snap at the right of the status bar
+    let _ = app.update(Message::SnapToggle(Snap::Center));
+    let (p, kind) = app.snapped_as(cursor, x, y, 1000.0, 800.0);
+    assert_ne!(kind, Some(Snap::Center));
+    assert!((p - DVec3::new(6.0, 4.0, 0.0)).length() > 0.05, "{p:?}");
+}
+
+#[test]
+fn each_snap_has_its_own_name_and_mark() {
+    use suite_modeller::snaps::Snap;
+    let dutch: Vec<_> = Snap::ALL.iter().map(|s| s.label(Language::Dutch)).collect();
+    let english: Vec<_> = Snap::ALL.iter().map(|s| s.label(Language::English)).collect();
+    for names in [&dutch, &english] {
+        let unique: std::collections::HashSet<_> = names.iter().collect();
+        assert_eq!(unique.len(), names.len(), "{names:?}");
+    }
+    assert!(dutch.contains(&"Middelpunt") && english.contains(&"Centre") && english.contains(&"Nearest"));
+}

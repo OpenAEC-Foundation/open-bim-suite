@@ -360,14 +360,16 @@ pub impl App {
                 points.push(((a + b) / 2.0, Snap::Middle));
             }
         };
-        let (mut corners, mut middles) = (Vec::new(), Vec::new());
+        let (mut corners, mut middles, mut centres) = (Vec::new(), Vec::new(), Vec::new());
         // a run of a building service lands on the open connectors of its kind and service
         if let Some((tool, _)) = self.modeller.tool {
             corners.extend(self.open_connectors(tool).into_iter().map(|c| c.at));
         }
         for e in self.modeller.model.iter().filter(|e| e.id != except) {
             match e.shape_in_project(&grid) {
-                Shape::Point(p) => corners.push(p.at),
+                Shape::Point(p) => centres.push(p.at),
+                // a column or a pile stands upright: in plan its ends are its centre
+                Shape::Linear(l) if (l.end - l.start).truncate().length() < 1e-9 => centres.extend([l.start, l.end]),
                 Shape::Linear(l) => line(l.start, l.end),
                 Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) => line(start.extend(base), end.extend(base)),
                 // a stair: the ends of its line, or the corners of its outline
@@ -389,6 +391,9 @@ pub impl App {
         }
         if snaps.middle {
             points.extend(middles.into_iter().map(|p| (p, Snap::Middle)));
+        }
+        if snaps.center {
+            points.extend(centres.into_iter().map(|p| (p, Snap::Center)));
         }
         if snaps.grid {
             // the project's origin, where a first grid line or wall usually starts
@@ -552,12 +557,13 @@ pub impl App {
 
     /// The point of [`App::snapped_as`] before Square only holds it to an axis.
     fn snapped_free(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> (DVec3, Option<snaps::Snap>) {
-        let near = self
-            .snap_marks_except(ElementId(0))
-            .into_iter()
-            .filter_map(|(q, kind)| self.on_screen(q, width, height).map(|s| (q, kind, (s.0 - x).hypot(s.1 - y))))
-            .filter(|(_, _, d)| *d <= SNAP_PIXELS)
-            .min_by(|a, b| a.2.total_cmp(&b.2));
+        // the nearest point within reach; of those about as near, the kind that goes first
+        let near = snaps::best_snap(
+            self.snap_marks_except(ElementId(0))
+                .into_iter()
+                .filter_map(|(q, kind)| self.on_screen(q, width, height).map(|s| (q, kind, (s.0 - x).hypot(s.1 - y))))
+                .filter(|(_, _, d)| *d <= SNAP_PIXELS),
+        );
         if let Some((q, kind, _)) = near {
             return (DVec3::new(q.x, q.y, p.z), Some(kind));
         }

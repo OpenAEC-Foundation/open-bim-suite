@@ -172,13 +172,16 @@ impl PlacingOverlay {
                     b.close();
                 }),
             ),
+            // a circle: the centre of a column, a pile or an object
+            Snap::Center => (Color::from_rgb8(230, 0, 230), Path::circle(p, MARK)),
+            // a plus: the grid and the origin
             Snap::Grid => (
-                Color::from_rgb8(230, 180, 0),
+                Color::from_rgb8(120, 120, 255),
                 Path::new(|b| {
-                    b.move_to(Point::new(p.x - MARK, p.y - MARK));
-                    b.line_to(Point::new(p.x + MARK, p.y + MARK));
-                    b.move_to(Point::new(p.x - MARK, p.y + MARK));
-                    b.line_to(Point::new(p.x + MARK, p.y - MARK));
+                    b.move_to(Point::new(p.x - MARK, p.y));
+                    b.line_to(Point::new(p.x + MARK, p.y));
+                    b.move_to(Point::new(p.x, p.y - MARK));
+                    b.line_to(Point::new(p.x, p.y + MARK));
                 }),
             ),
             Snap::Line => (
@@ -191,24 +194,19 @@ impl PlacingOverlay {
                     b.close();
                 }),
             ),
+            // where two lines cross: a cross
             Snap::Intersection => (
-                Color::from_rgb8(170, 110, 240),
+                Color::from_rgb8(235, 205, 0),
                 Path::new(|b| {
                     b.move_to(Point::new(p.x - MARK, p.y - MARK));
                     b.line_to(Point::new(p.x + MARK, p.y + MARK));
                     b.move_to(Point::new(p.x - MARK, p.y + MARK));
                     b.line_to(Point::new(p.x + MARK, p.y - MARK));
-                    // in a ring of lines: a cross in a frame
-                    b.move_to(Point::new(p.x - MARK, p.y - MARK));
-                    b.line_to(Point::new(p.x + MARK, p.y - MARK));
-                    b.line_to(Point::new(p.x + MARK, p.y + MARK));
-                    b.line_to(Point::new(p.x - MARK, p.y + MARK));
-                    b.close();
                 }),
             ),
             // the foot of a perpendicular: a right angle
             Snap::Perpendicular => (
-                Color::from_rgb8(120, 200, 60),
+                Color::from_rgb8(255, 136, 0),
                 Path::new(|b| {
                     b.move_to(Point::new(p.x - MARK, p.y + MARK));
                     b.line_to(Point::new(p.x - MARK, p.y - MARK));

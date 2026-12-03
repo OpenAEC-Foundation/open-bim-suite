@@ -87,7 +87,7 @@ pub struct Modeller {
     /// The kind of snap that took the cursor's point where it is, for its mark; and what that
     /// kind is called, in the interface language.
     pub snap_mark: Option<crate::app::kinds::modeller::snaps::Snap>,
-    pub snap_words: [&'static str; 10],
+    pub snap_words: [&'static str; 11],
     /// The series of grid lines being typed beside the picked one (see `grids`); `None`: closed.
     pub grid_series: Option<String>,
     /// New grid lines are locked as they are made (see `grids`); off to begin with.
@@ -861,6 +861,8 @@ pub enum Snap {
     End,
     /// The middle of a wall's or member's line and of a slab's edge.
     Middle,
+    /// The centre of a column, a pile or an object: where it stands.
+    Center,
     /// The ends of the grid lines and where they cross.
     Grid,
     /// The nearest point on a wall's or member's line, a slab's edge or a grid line.
@@ -880,15 +882,32 @@ pub enum Snap {
 }
 
 impl Snap {
-    pub const ALL: [Snap; 10] = [Snap::End, Snap::Middle, Snap::Grid, Snap::Line, Snap::Intersection, Snap::Perpendicular, Snap::Ortho, Snap::Polar, Snap::Round, Snap::Square];
+    pub const ALL: [Snap; 11] = [Snap::End, Snap::Middle, Snap::Center, Snap::Grid, Snap::Line, Snap::Intersection, Snap::Perpendicular, Snap::Ortho, Snap::Polar, Snap::Round, Snap::Square];
+
+    /// Which of two snaps within reach of the cursor at about the same distance wins: the lower
+    /// number. The ends go before the middles, those before centres, crossings, perpendiculars
+    /// and the nearest point of a line, and the grid goes last.
+    pub fn priority(self) -> u8 {
+        match self {
+            Snap::End => 1,
+            Snap::Middle => 2,
+            Snap::Center => 3,
+            Snap::Intersection => 4,
+            Snap::Perpendicular => 5,
+            Snap::Line => 8,
+            Snap::Grid => 10,
+            Snap::Ortho | Snap::Polar | Snap::Square | Snap::Round => 20,
+        }
+    }
 
     /// Its name on its switch.
     pub fn label(self, l: Language) -> &'static str {
         match self {
             Snap::End => l.text("Eindpunt", "Endpoint"),
             Snap::Middle => l.text("Midden", "Midpoint"),
+            Snap::Center => l.text("Middelpunt", "Centre"),
             Snap::Grid => l.text("Stramien", "Grid"),
-            Snap::Line => l.text("Op lijn", "On line"),
+            Snap::Line => l.text("Dichtstbij", "Nearest"),
             Snap::Ortho => l.text("Ortho", "Ortho"),
             Snap::Intersection => l.text("Snijpunt", "Intersection"),
             Snap::Perpendicular => l.text("Haaks", "Perpendicular"),
@@ -903,6 +922,7 @@ impl Snap {
         match self {
             Snap::End => l.text("Snap op eindpunten en hoeken van elementen", "Snap to the ends and corners of elements"),
             Snap::Middle => l.text("Snap op het midden van wanden, balken en vloerranden", "Snap to the middle of walls, beams and slab edges"),
+            Snap::Center => l.text("Snap op het middelpunt van kolommen, palen en objecten", "Snap to the centre of columns, piles and objects"),
             Snap::Grid => l.text("Snap op stramienlijnen: hun einden en kruisingen", "Snap to grid lines: their ends and crossings"),
             Snap::Line => l.text("Snap op het dichtstbijzijnde punt van een lijn", "Snap to the nearest point on a line"),
             Snap::Ortho => l.text("Trek recht door vanaf het vorige punt", "Go straight on from the last point"),
@@ -920,6 +940,7 @@ impl Snap {
 pub struct Snaps {
     pub end: bool,
     pub middle: bool,
+    pub center: bool,
     pub grid: bool,
     pub line: bool,
     pub intersection: bool,
@@ -933,7 +954,7 @@ pub struct Snaps {
 
 impl Default for Snaps {
     fn default() -> Self {
-        Self { end: true, middle: true, grid: true, line: true, intersection: true, perpendicular: true, ortho: true, round: true, square: false, polar: false }
+        Self { end: true, middle: true, center: true, grid: true, line: true, intersection: true, perpendicular: true, ortho: true, round: true, square: false, polar: false }
     }
 }
 
@@ -942,6 +963,7 @@ impl Snaps {
         match snap {
             Snap::End => &mut self.end,
             Snap::Middle => &mut self.middle,
+            Snap::Center => &mut self.center,
             Snap::Grid => &mut self.grid,
             Snap::Line => &mut self.line,
             Snap::Intersection => &mut self.intersection,
