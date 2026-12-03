@@ -203,7 +203,7 @@ pub impl App {
         } else {
             Vec::new()
         };
-        self.modeller.transform = Some(Transform { kind, elements, grids, line: None, points: Vec::new(), drawn, copy_faces });
+        self.modeller.transform = Some(Transform { kind, elements, grids, line: None, plane: None, points: Vec::new(), drawn, copy_faces });
         // a fresh 3D cursor is the base point of a move; copying takes an explicit base point
         self.transform_from_cursor3d();
     }
@@ -329,19 +329,112 @@ pub impl App {
         self.map_grids(&done.grids, map, done.kind.copies());
     }
 
-    /// A click of Align: first the line to align to (the grid line, wall line or edge under the
-    /// cursor; a click on none is not taken), then the point that comes onto it. The selected
-    /// elements move square to the line; with none selected, the element the point lies on does.
+    /// The faces Align can pick of `ids` (all modelled elements when `None`), project coordinates.
+    fn align_faces_of(&self, ids: Option<&[ElementId]>) -> Vec<crate::align_faces::Face> {
+        let grid = self.modeller.model.grid;
+        self.modeller
+            .model
+            .iter()
+            .filter(|e| ids.is_none_or(|ids| ids.contains(&e.id)))
+            .flat_map(|e| crate::align_faces::faces(e.id, &e.shape_in_project(&grid)))
+            .collect()
+    }
+
+    /// The face of `faces` under viewport point (x, y), and where the ray meets it.
+    fn align_face_under(&self, faces: Vec<crate::align_faces::Face>, x: f32, y: f32, width: f32, height: f32) -> Option<(crate::align_faces::Face, DVec3)> {
+        let (o, d) = self.ray_under(x, y, width, height);
+        crate::align_faces::nearest(faces, o, d)
+    }
+
+    /// An end of a wall or a linear element of `faces` whose face runs as `normal` and lies within
+    /// a snap of the cursor in plan: the end Align lengthens or shortens when it is clicked on a
+    /// floor plan, where the ray meets the top first. With where it is.
+    fn align_end_near(&self, faces: &[crate::align_faces::Face], normal: DVec3, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> Option<(crate::align_faces::Face, DVec3)> {
+        use crate::align_faces::Side;
+        faces
+            .iter()
+            .filter(|f| matches!(f.side, Side::WallStart | Side::WallEnd | Side::LinearStart | Side::LinearEnd) && f.normal.dot(normal).abs() > 1.0 - 1e-6)
+            .filter_map(|f| {
+                let (lo, hi) = f.corners.iter().fold((DVec2::splat(f64::MAX), DVec2::splat(f64::MIN)), |(lo, hi), c| (lo.min(c.truncate()), hi.max(c.truncate())));
+                let q = p.truncate().clamp(lo, hi).extend(p.z);
+                let s = self.on_screen(q, width, height)?;
+                let off = (s.0 - x).hypot(s.1 - y);
+                (off <= crate::SNAP_PIXELS).then(|| (off, f.clone(), f.corners[0].truncate().extend(p.z)))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, f, at)| (f, at))
+    }
+
+    /// The face clicked of an Align brought onto its reference plane (`on`, `normal`): through
+    /// the face's shape handle when it has one that runs as the reference (only that element
+    /// changes), else by a move of the elements square to the reference: the selected ones, or the
+    /// face's own when none are. One step of the history; the kernel may refuse it.
+    fn align_face_onto(&mut self, face: &crate::align_faces::Face, at: DVec3, on: DVec3, normal: DVec3, selected: &[ElementId]) {
+        use crate::align_faces::Side;
+        let grid = self.modeller.model.grid;
+        let Some(e) = self.modeller.model.get(face.element).cloned() else { return };
+        let handle = face.side != Side::Moves && face.normal.dot(normal).abs() > 1.0 - 1e-6;
+        self.modeller.transform = None;
+        if !handle {
+            let by = normal * (on - at).dot(normal);
+            let elements = if selected.contains(&face.element) { selected.to_vec() } else { vec![face.element] };
+            self.transform_elements(&elements, &Map::Shift(by), false);
+            return;
+        }
+        let Some(shape) = crate::align_faces::aligned(&e.shape_in_project(&grid), face, at, on, normal) else { return };
+        let mut changed = e.reshaped(&grid, shape);
+        changed.id = e.id;
+        match self.modeller.model.replace(changed) {
+            Ok(()) => {
+                self.modeller.refusal = None;
+                self.joins_follow(&[e.id]);
+                self.show_modelled();
+                self.select_modelled_all(&[e.id]);
+            }
+            Err(refusal) => self.modeller.refusal = Some(refusal),
+        }
+    }
+
+    /// A click of Align. First the reference: the line under the cursor (a grid line, a wall's
+    /// face in plan, an edge), else the face of an element under it (a floor's top, a wall's
+    /// side or top, in any view). A click on neither is not taken. Then the face that comes onto
+    /// it (see [`crate::align_faces`]): a face with a shape handle, run as the reference (a wall's
+    /// top onto a floor's underside, its end onto a grid line), goes there as the handle would be
+    /// dragged; any other moves the selected elements (with none selected, the face's element)
+    /// square to the reference. On a line, a click beside every face brings the point clicked
+    /// onto it, as the elements the point lies on move.
     fn align_click(&mut self, p: DVec3, x: f32, y: f32, width: f32, height: f32) {
         let Some(t) = self.modeller.transform.as_ref() else { return };
-        let Some((on, along)) = t.line else {
+        let Some((plane_on, normal)) = t.plane else {
             let line = self.line_under(p, x, y, width, height);
-            if let Some(t) = self.modeller.transform.as_mut().filter(|_| line.is_some()) {
+            let plane = match line {
+                Some((on, along)) => Some((on.extend(p.z), along.perp().extend(0.0))),
+                None => self.align_face_under(self.align_faces_of(None), x, y, width, height).map(|(f, at)| (at, f.normal)),
+            };
+            if let Some(t) = self.modeller.transform.as_mut().filter(|_| plane.is_some()) {
                 t.line = line;
+                t.plane = plane;
                 t.points.push(p);
             }
             return;
         };
+        let selected = t.elements.clone();
+        let candidates = self.align_faces_of((!selected.is_empty()).then_some(selected.as_slice()));
+        // the end of a wall or a member clicked in plan, then the face under the cursor
+        let picked = self.align_end_near(&candidates, normal, p, x, y, width, height).or_else(|| self.align_face_under(candidates, x, y, width, height));
+        let Some((on, along)) = t.line else {
+            // a face as the reference: the face clicked comes onto its plane
+            if let Some((face, at)) = picked {
+                self.align_face_onto(&face, at, plane_on, normal, &selected);
+            }
+            return;
+        };
+        // a line as the reference: a face with a handle that runs as the line goes onto it
+        if let Some((face, at)) = picked.filter(|(f, _)| f.side != crate::align_faces::Side::Moves && f.normal.dot(normal).abs() > 1.0 - 1e-6) {
+            self.align_face_onto(&face, at, plane_on, normal, &selected);
+            return;
+        }
+        let Some(t) = self.modeller.transform.as_ref() else { return };
         let elements = if t.elements.is_empty() { self.anchor_at(p.truncate().to_array()).map(|a| vec![ElementId(a.element)]).unwrap_or_default() } else { t.elements.clone() };
         // a click on a line that runs as the first does (a wall's face) brings that line onto it
         let p = match self.line_under(p, x, y, width, height) {

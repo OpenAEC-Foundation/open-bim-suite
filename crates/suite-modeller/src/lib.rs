@@ -20,6 +20,7 @@ pub(crate) mod ext {
     }
 }
 
+pub mod align_faces;
 pub mod edit;
 pub use edit::EditExt;
 pub(crate) mod grips;

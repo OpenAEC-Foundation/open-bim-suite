@@ -2,6 +2,7 @@
   "locale": "tr",
   "name": "Türkçe",
   "messages": {
+    "Search types": "Tür ara",
     "Reinforcing bar": "Donatı çubuğu",
     "Search…": "Ara…",
     "No types available": "Kullanılabilir tür yok",
@@ -830,8 +831,8 @@
     "Click where that point turns to · Esc: start again": "O noktanın döneceği yere tıklayın · Esc: baştan başla",
     "Click a point of the mirror axis · Esc: stop": "Aynalama ekseninin bir noktasına tıklayın · Esc: bitir",
     "Click a second point of the mirror axis · Esc: start again": "Aynalama ekseninin ikinci noktasına tıklayın · Esc: baştan başla",
-    "Click the line to align to (grid, wall, edge) · Esc: stop": "Hizalanacak çizgiye tıklayın (aks, duvar, kenar) · Esc: durdur",
-    "Click the point that comes onto that line · Esc: start again": "O çizgiye gelecek noktaya tıklayın · Esc: yeniden başla",
+    "Click the line or face to align to (grid, wall, edge, floor) · Esc: stop": "Hizalanacak çizgiye veya yüzeye tıklayın (aks, duvar, kenar, döşeme) · Esc: durdur",
+    "Click the face that comes onto it: an end or top stretches, a side moves · Esc: start again": "Üzerine gelecek yüzeye tıklayın: bir uç veya üst uzar, bir yan kayar · Esc: yeniden başla",
     "Metal stud walls": "Metal dikmeli duvarlar",
     "Steel frames": "Çelik çerçeveler",
     "Hidden line": "Gizli çizgi",

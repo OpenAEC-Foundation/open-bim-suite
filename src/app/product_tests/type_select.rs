@@ -2,7 +2,6 @@
 //! in one step, and a dimension that is the type's (a floor's thickness) that no field and no
 //! grip changes.
 
-use crate::app::ext::*;
 use crate::app::kinds::modeller::type_follow::TypeRef;
 use crate::app::{App, Message};
 use bim_core::element::PlanarForm;

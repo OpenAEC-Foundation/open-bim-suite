@@ -2,6 +2,7 @@
   "locale": "de",
   "name": "Deutsch",
   "messages": {
+    "Search types": "Typen suchen",
     "Reinforcing bar": "Bewehrungsstab",
     "Search…": "Suchen…",
     "No types available": "Keine Typen verfügbar",
@@ -830,8 +831,8 @@
     "Click where that point turns to · Esc: start again": "Klicken Sie, wohin dieser Punkt gedreht wird · Esc: neu beginnen",
     "Click a point of the mirror axis · Esc: stop": "Klicken Sie auf einen Punkt der Spiegelachse · Esc: beenden",
     "Click a second point of the mirror axis · Esc: start again": "Klicken Sie auf einen zweiten Punkt der Spiegelachse · Esc: neu beginnen",
-    "Click the line to align to (grid, wall, edge) · Esc: stop": "Klicken Sie auf die Linie, an der ausgerichtet wird (Raster, Wand, Kante) · Esc: beenden",
-    "Click the point that comes onto that line · Esc: start again": "Klicken Sie auf den Punkt, der auf diese Linie kommt · Esc: neu beginnen",
+    "Click the line or face to align to (grid, wall, edge, floor) · Esc: stop": "Klicken Sie auf die Linie oder Fläche, an der ausgerichtet wird (Raster, Wand, Kante, Boden) · Esc: beenden",
+    "Click the face that comes onto it: an end or top stretches, a side moves · Esc: start again": "Klicken Sie auf die Fläche, die darauf kommt: ein Ende oder eine Oberseite dehnt sich, eine Seite verschiebt sich · Esc: neu beginnen",
     "Metal stud walls": "Metallständerwände",
     "Steel frames": "Stahlleichtbau",
     "Hidden line": "Verdeckte Linien",

@@ -2,6 +2,7 @@
   "locale": "pl",
   "name": "Polski",
   "messages": {
+    "Search types": "Szukaj typów",
     "Reinforcing bar": "Pręt zbrojeniowy",
     "Search…": "Szukaj…",
     "No types available": "Brak dostępnych typów",
@@ -830,8 +831,8 @@
     "Click where that point turns to · Esc: start again": "Kliknij miejsce, do którego ten punkt ma się obrócić · Esc: zacznij od nowa",
     "Click a point of the mirror axis · Esc: stop": "Kliknij punkt osi lustra · Esc: zakończ",
     "Click a second point of the mirror axis · Esc: start again": "Kliknij drugi punkt osi lustra · Esc: zacznij od nowa",
-    "Click the line to align to (grid, wall, edge) · Esc: stop": "Kliknij linię, do której wyrównać (siatka, ściana, krawędź) · Esc: zatrzymaj",
-    "Click the point that comes onto that line · Esc: start again": "Kliknij punkt, który trafi na tę linię · Esc: zacznij od nowa",
+    "Click the line or face to align to (grid, wall, edge, floor) · Esc: stop": "Kliknij linię lub ścianę, do której wyrównać (siatka, ściana, krawędź, strop) · Esc: zakończ",
+    "Click the face that comes onto it: an end or top stretches, a side moves · Esc: start again": "Kliknij ścianę, która ma na nią trafić: koniec lub góra się rozciąga, bok się przesuwa · Esc: od nowa",
     "Metal stud walls": "Ściany na profilach stalowych",
     "Steel frames": "Szkielety stalowe",
     "Hidden line": "Linie ukryte",

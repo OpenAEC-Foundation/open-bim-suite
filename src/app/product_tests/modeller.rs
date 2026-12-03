@@ -5779,6 +5779,51 @@ pub mod transform {
     }
 
     #[test]
+    fn align_brings_a_wall_end_onto_a_line_across_it_as_its_shape_handle_would_in_one_step() {
+        let (mut app, id) = a_wall();
+        // a wall across at x = 6, its face toward ours at 6 - half
+        let shape = app.shape_for(ModelTool::Wall, DVec3::new(6.0, -3.0, 0.0), DVec3::new(6.0, 3.0, 0.0));
+        app.add_element("Wall", None, shape).unwrap();
+        app.show_modelled();
+        app.keep_model_history();
+        app.select_modelled(id);
+        let half = match app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) {
+            Shape::Planar(w) => w.total_thickness() / 2.0,
+            other => panic!("{other:?}"),
+        };
+        let _ = app.update(Message::Transform(TransformKind::Align));
+        click(&mut app, 6.0 - half, 2.0);
+        // the end of the wall: it runs on to the face, its start stays
+        click(&mut app, 4.0, 0.0);
+        let (a, b) = ends(&app, id);
+        assert!(near(a, [0.0, 0.0]) && near(b, [6.0 - half, 0.0]), "the end onto the face: {a} {b}");
+        let _ = app.update(Message::Undo);
+        let (a, b) = ends(&app, id);
+        assert!(near(a, [0.0, 0.0]) && near(b, [4.0, 0.0]), "one step back: {a} {b}");
+    }
+
+    #[test]
+    fn align_to_the_top_of_a_floor_brings_a_wall_top_onto_it_and_moves_nothing_else() {
+        let (mut app, id) = a_wall();
+        let outline = vec![DVec2::new(10.0, 0.0), DVec2::new(14.0, 0.0), DVec2::new(14.0, 4.0), DVec2::new(10.0, 4.0)];
+        let slab = Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: 3.5, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        app.add_element("Floor", None, slab).unwrap();
+        app.show_modelled();
+        app.keep_model_history();
+        app.sel.clear();
+        let _ = app.update(Message::Transform(TransformKind::Align));
+        // the floor's top, clicked inside it away from its edges: a face, not a line
+        click(&mut app, 12.0, 2.0);
+        assert!(app.modeller.transform.as_ref().is_some_and(|t| t.line.is_none() && t.plane.is_some_and(|(on, n)| (on.z - 3.5).abs() < 1e-9 && n == DVec3::Z)), "the floor's top is the reference");
+        // the wall's top, seen from above: its height runs up to the floor's top, its foot stays
+        click(&mut app, 2.0, 0.0);
+        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, height, start, end }, .. }) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert_eq!((base, height), (0.0, 3.5));
+        assert!(near(start, [0.0, 0.0]) && near(end, [4.0, 0.0]), "it does not move: {start} {end}");
+        assert!(app.modeller.transform.is_none());
+    }
+
+    #[test]
     fn esc_drops_the_points_then_the_transform_and_nothing_selected_waits_for_a_click() {
         let (mut app, id) = a_wall();
         let _ = app.update(Message::Transform(TransformKind::Move));

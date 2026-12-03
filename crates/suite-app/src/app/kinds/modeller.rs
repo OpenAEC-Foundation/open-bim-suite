@@ -579,8 +579,8 @@ impl TransformKind {
             (TransformKind::Rotate, _) => l.text("Klik waar dat punt heen draait · Esc: opnieuw", "Click where that point turns to · Esc: start again"),
             (TransformKind::Mirror, 0) => l.text("Klik een punt van de spiegelas · Esc: stoppen", "Click a point of the mirror axis · Esc: stop"),
             (TransformKind::Mirror, _) => l.text("Klik een tweede punt van de spiegelas · Esc: opnieuw", "Click a second point of the mirror axis · Esc: start again"),
-            (TransformKind::Align, 0) => l.text("Klik de lijn om op uit te lijnen (stramien, wand, rand) · Esc: stoppen", "Click the line to align to (grid, wall, edge) · Esc: stop"),
-            (TransformKind::Align, _) => l.text("Klik het punt dat op die lijn komt · Esc: opnieuw", "Click the point that comes onto that line · Esc: start again"),
+            (TransformKind::Align, 0) => l.text("Klik de lijn of het vlak om op uit te lijnen (stramien, wand, rand, vloer) · Esc: stoppen", "Click the line or face to align to (grid, wall, edge, floor) · Esc: stop"),
+            (TransformKind::Align, _) => l.text("Klik het vlak dat erop komt: een einde of bovenkant rekt, een zijkant schuift · Esc: opnieuw", "Click the face that comes onto it: an end or top stretches, a side moves · Esc: start again"),
             (_, 0) => l.text("Klik het beginpunt · Esc: stoppen", "Click the start point · Esc: stop"),
             (_, _) => l.text("Klik het eindpunt · Esc: opnieuw", "Click the end point · Esc: start again"),
         }
@@ -596,6 +596,9 @@ pub struct Transform {
     pub grids: Vec<usize>,
     /// The line to align to: a point on it and the way it runs.
     pub line: Option<(DVec2, DVec2)>,
+    /// The plane to align to: a point of it and its unit normal (a line's is the upright plane
+    /// through it; a face's is the face's own).
+    pub plane: Option<(DVec3, DVec3)>,
     pub points: Vec<DVec3>,
     pub copy_faces: crate::app::kinds::modeller::placing::Faces,
     /// What is drawn on a floor plan that it takes in place of elements: the plan, and the run of

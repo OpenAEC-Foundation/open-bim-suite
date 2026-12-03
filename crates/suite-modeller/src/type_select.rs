@@ -656,7 +656,6 @@ fn name_of(app: &App, s: &Subject, l: Language) -> String {
             bim_core::SlabRole::Ceiling => l.text("Plafond", "Ceiling"),
         },
         Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => l.text("Trap", "Stair"),
-        Shape::Planar(_) => l.text("Vlakvormig element", "Planar element"),
         Shape::System(_) => l.text("Systeem", "System"),
         Shape::Connection(_) => l.text("Verbinding", "Join"),
     };
