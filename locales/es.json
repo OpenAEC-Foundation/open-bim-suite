@@ -2448,7 +2448,6 @@
     "{n} points scaled": "{n} puntos escalados",
     "Ellipse (E)": "Elipse (E)",
     "Draws an ellipse from its centre, the end of an axis and a point that gives the other half axis": "Dibuja una elipse desde su centro, el extremo de un eje y un punto que da el otro semieje",
-    "Edit sketch (Tab)": "Editar croquis (Tab)",
     "Opens the outline of the selected element as a sketch: pick, draw and trim lines, add a hole or an ellipse. Finish rebuilds the element.": "Abre el contorno del elemento seleccionado como croquis: elegir, dibujar y recortar líneas, añadir un hueco o una elipse. Terminar reconstruye el elemento.",
     "Edit sketch": "Editar croquis",
     "A wall is a rectangle with openings: a sloped top or a stepped base is not possible": "Un muro es un rectángulo con huecos: no es posible una parte superior inclinada ni una base escalonada",

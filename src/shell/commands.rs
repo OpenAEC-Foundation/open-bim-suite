@@ -306,12 +306,13 @@ impl Studio {
         let sketching = sketch_tool.is_some();
         let stair_sketch = app.modeller.sketch.as_ref().is_some_and(|s| s.stair);
         use suite_modeller::sketch::SketchTool;
-        let sketch_tools: [(&'static str, &str, &str, char, SketchTool, &'static str); 8] = [
+        let sketch_tools: [(&'static str, &str, &str, char, SketchTool, &'static str); 9] = [
             ("sketch.pick", l.text("Kiezen (S)", "Pick (S)"), l.text("Kiest een lijn van de schets; slepen verplaatst een punt", "Picks a line of the sketch; dragging moves a point"), 's', SketchTool::Pick, "view.fit-selection"),
             ("sketch.line", l.text("Lijn (L)", "Line (L)"), l.text("Tekent lijnen door de punten te klikken", "Draws lines by clicking the points"), 'l', SketchTool::Line, "draw.line"),
             ("sketch.rectangle", l.text("Rechthoek (R)", "Rectangle (R)"), l.text("Tekent een rechthoek met twee hoeken", "Draws a rectangle from two corners"), 'r', SketchTool::Rectangle, "draw.rectangle"),
             ("sketch.circle", l.text("Cirkel (C)", "Circle (C)"), l.text("Tekent een cirkel met middelpunt en een punt erop", "Draws a circle from its centre and a point on it"), 'c', SketchTool::Circle, "draw.circle"),
             ("sketch.arc", l.text("Boog (A)", "Arc (A)"), l.text("Tekent een boog met begin, eind en een punt erop", "Draws an arc from its start, its end and a point on it"), 'a', SketchTool::Arc, "draw.arc"),
+            ("sketch.ellipse", l.text("Ellips (E)", "Ellipse (E)"), l.text("Tekent een ellips met middelpunt, het eind van een as en een punt dat de andere halve as geeft", "Draws an ellipse from its centre, the end of an axis and a point that gives the other half axis"), 'e', SketchTool::Ellipse, "draw.ellipse"),
             ("sketch.trace", l.text("Overnemen (O)", "Pick lines (O)"), l.text("Neemt een wandzijde, vloerrand, balk of stramienlijn over als lijn", "Takes a side of a wall, an edge of a floor, a beam or a grid line over as a line"), 'o', SketchTool::Trace, "draw.polyline"),
             ("sketch.trim", l.text("Trimmen (T)", "Trim (T)"), l.text("Haalt het aangeklikte stuk van een lijn weg", "Takes away the stretch of a line that is clicked"), 't', SketchTool::Trim, "transform.trim"),
             ("sketch.path", l.text("Looplijn (P)", "Climb line (P)"), l.text("Tekent de lijn waarlangs de trap klimt, vanaf de voet", "Draws the line the stair climbs along, from its foot"), 'p', SketchTool::Path, "draw.polyline"),
@@ -330,6 +331,14 @@ impl Studio {
                 .icon(small("window.close"), large("window.close"))
                 .enabled(sketching)
                 .detail(l.text("Sluit de schets zonder iets te maken of te veranderen", "Closes the sketch without making or changing anything")),
+        );
+        // the floor, roof or zone selected: its outline opens as a sketch, as Tab opens it
+        let sketchable = !sketching && matches!(app.selected_modelled()[..], [id] if app.outlined(id));
+        list.push(
+            Command::new("sketch.edit", l.text("Schets bewerken", "Edit sketch"), go(Message::SketchEdit))
+                .icon(small("object.edit"), large("object.edit"))
+                .enabled(sketchable)
+                .detail(l.text("Opent de omtrek van het geselecteerde element als schets: lijnen kiezen, tekenen, trimmen, een gat of ellips toevoegen. Klaar maakt het element opnieuw.", "Opens the outline of the selected element as a sketch: pick, draw and trim lines, add a hole or an ellipse. Finish rebuilds the element.")),
         );
         // a driving zone by its outline: the piles driven in it take its values
         let zoning = app.modeller.sketch.as_ref().is_some_and(|s| s.zone);

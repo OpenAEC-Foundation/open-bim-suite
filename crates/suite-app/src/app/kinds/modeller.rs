@@ -1909,6 +1909,8 @@ pub enum SketchTool {
     Rectangle,
     Circle,
     Arc,
+    /// An ellipse from its centre, the end of one axis and a point that gives the other half axis.
+    Ellipse,
     /// Takes over the line under the click: a wall's side, a floor's edge, a grid line.
     Trace,
     Trim,
@@ -1931,6 +1933,8 @@ pub enum SketchError {
     OpeningNotSquare,
     /// A loop inside a system floor's outline is not a rectangle along its laying direction.
     OpeningNotAlong,
+    /// The outline of a wall is not a rectangle: the kernel's wall is a straight prism with openings.
+    WallProfile,
 }
 
 impl SketchError {
@@ -1942,6 +1946,7 @@ impl SketchError {
             Self::NoPath => l.text("Teken de looplijn (P) van de voet naar de kop van de trap", "Draw the line it climbs along (P), from the foot of the stair to its head"),
             Self::OpeningNotAlong => l.text("Een opening in een systeemvloer is een rechthoek langs de legrichting", "An opening in a system floor is a rectangle along its laying direction"),
             Self::OpeningNotSquare => l.text("Een opening in een wand is een rechthoek, waterpas en te lood", "An opening in a wall is a rectangle, level and plumb"),
+            Self::WallProfile => l.text("Een wand is een rechthoek met openingen: een schuine bovenkant of een trap in de onderkant kan niet", "A wall is a rectangle with openings: a sloped top or a stepped base is not possible"),
         }
     }
 }

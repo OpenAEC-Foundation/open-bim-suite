@@ -4064,6 +4064,125 @@ pub mod sketch {
     }
 
     #[test]
+    fn an_ellipse_drawn_in_the_sketch_is_a_round_of_arcs_through_points_of_the_ellipse() {
+        let mut app = new_floor();
+        app.sketch_key('e');
+        assert_eq!(app.modeller.sketch.as_ref().map(|s| s.tool), Some(SketchTool::Ellipse));
+        // its centre, the end of one axis (3 m out along x), a point that gives the other half axis (1 m)
+        click(&mut app, 5.0, 4.0);
+        click(&mut app, 8.0, 4.0);
+        click(&mut app, 5.0, 5.0);
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        assert!(sketch.segments.len() >= 8 && sketch.segments.iter().all(|s| s.bulge != 0.0), "arcs: {:?}", sketch.segments.len());
+        assert!(loops(&sketch.segments).is_ok());
+        // every arc's middle lies on the ellipse, and its area is that of the ellipse
+        let on = |p: DVec2| (((p.x - 5.0) / 3.0).powi(2) + ((p.y - 4.0) / 1.0).powi(2) - 1.0).abs();
+        assert!(sketch.segments.iter().all(|s| on(s.at(0.5)) < 2e-3), "{:?}", sketch.segments.iter().map(|s| on(s.at(0.5))).fold(0.0, f64::max));
+        let ring = bowed(&sketch.segments.iter().map(|s| s.a).collect::<Vec<_>>(), &sketch.segments.iter().map(|s| s.bulge).collect::<Vec<_>>());
+        assert!((area2(&ring).abs() / 2.0 - PI * 3.0).abs() < 0.03 * PI * 3.0, "{}", area2(&ring) / 2.0);
+        // finished it is a floor that holds as much
+        let _ = app.update(Message::EditMode);
+        assert_eq!(slabs(&app).len(), 1, "{:?}", app.modeller.refusal);
+    }
+
+    #[test]
+    fn edit_sketch_on_a_floor_takes_a_notch_a_hole_and_an_ellipse_in_one_step_and_keeps_the_floor() {
+        use suite_modeller::sketch::SketchError;
+        let (mut app, id) = floor();
+        let before = slab_of(&app, id);
+        assert!(app.sketchable(id));
+        // the sketch opens on the floor's four sides
+        let _ = app.update(Message::EditMode);
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        assert_eq!((sketch.element, sketch.segments.len()), (Some(id), 4));
+        // a notch: a rectangle over the corner at (4, 0), trimmed to the corner's cut
+        app.sketch_key('r');
+        click(&mut app, 3.0, -1.0);
+        click(&mut app, 5.0, 1.0);
+        app.sketch_key('t');
+        for (x, y) in [(3.5, 0.0), (4.0, 0.5), (3.0, -0.5), (4.0, -1.0), (5.0, 0.0), (4.5, 1.0)] {
+            click(&mut app, x, y);
+        }
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        assert!(loops(&sketch.segments).is_ok(), "{:?}", sketch.segments);
+        // a round hole by the Circle tool, an oval one by the Ellipse tool
+        app.sketch_key('c');
+        click(&mut app, 1.0, 1.5);
+        click(&mut app, 1.5, 1.5);
+        app.sketch_key('e');
+        for (x, y) in [(2.3, 2.0), (2.8, 2.0), (2.3, 2.3)] {
+            let _ = app.sketch_place_at(DVec2::new(x, y));
+        }
+        // with a line gone the outline does not close: told, and the sketch stays open
+        let lines = app.modeller.sketch.as_ref().unwrap().segments.len();
+        app.modeller.sketch.as_mut().unwrap().picked = Some(0);
+        assert!(app.sketch_delete());
+        let _ = app.update(Message::EditMode);
+        assert_eq!(app.modeller.sketch.as_ref().and_then(|s| s.error), Some(SketchError::Gap));
+        assert_eq!(app.modeller.sketch.as_ref().unwrap().segments.len(), lines - 1);
+        // the line back (the floor's bottom side up to the notch), and Enter makes it all in one step
+        app.modeller.sketch.as_mut().unwrap().segments.push(seg((0.0, 0.0), (3.0, 0.0)));
+        let _ = app.update(Message::EditMode);
+        assert!(app.modeller.sketch.is_none() && app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+        let (outline, holes, bulges) = slab_of(&app, id);
+        assert_eq!(outline.len(), 6, "{outline:?}");
+        assert_eq!(holes.len(), 2);
+        assert!(bulges.is_empty() || bulges.iter().all(|b| *b == 0.0));
+        assert_eq!(app.modeller.model.get(id).unwrap().id, id);
+        // one step takes it all back
+        let _ = app.update(Message::Undo);
+        let back = slab_of(&app, id);
+        assert_eq!((back.0.len(), back.1.len()), (before.0.len(), before.1.len()), "one Undo takes it all back");
+        // Escape leaves a sketch untouched
+        app.select_modelled(id);
+        let _ = app.update(Message::EditMode);
+        app.sketch_key('r');
+        click(&mut app, 1.0, 1.0);
+        click(&mut app, 2.0, 2.0);
+        let _ = app.update(Message::SketchCancel);
+        assert!(app.modeller.sketch.is_none());
+        assert_eq!(slab_of(&app, id).1.len(), 0);
+    }
+
+    #[test]
+    fn edit_sketch_on_a_plain_wall_is_the_same_sketch_in_its_face_with_its_openings_as_lines() {
+        use suite_modeller::sketch::SketchError;
+        let mut app = modelling();
+        let form = PlanarForm::Wall { start: DVec2::new(1.0, 1.0), end: DVec2::new(5.0, 1.0), base: 0.0, height: 3.0 };
+        let id = app.add_element("Wall", None, Shape::Planar(PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        app.keep_model_history();
+        app.select_modelled(id);
+        assert!(!app.sketchable(id) && app.outlined(id), "Tab keeps the grips of a wall; Edit sketch opens its face");
+        let _ = app.update(Message::SketchEdit);
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        assert_eq!((sketch.element, sketch.segments.len(), sketch.face.is_some()), (Some(id), 4, true));
+        // a window by the Rectangle tool: 1 m wide and 1.2 high, 1.5 m along and 0.9 up
+        app.sketch_key('r');
+        let p = DVec2::new;
+        {
+            let sketch = app.modeller.sketch.as_mut().unwrap();
+            sketch.place(p(1.5, 0.9));
+            sketch.place(p(2.5, 2.1));
+        }
+        // a sloped top is a profile the wall of the kernel has not: told, the sketch stays
+        app.modeller.sketch.as_mut().unwrap().segments[1..3].clone_from_slice(&[seg((4.0, 0.0), (4.0, 2.0)), seg((4.0, 2.0), (0.0, 3.0))]);
+        let _ = app.update(Message::EditMode);
+        assert_eq!(app.modeller.sketch.as_ref().and_then(|s| s.error), Some(SketchError::WallProfile));
+        app.modeller.sketch.as_mut().unwrap().segments[1..3].clone_from_slice(&[seg((4.0, 0.0), (4.0, 3.0)), seg((4.0, 3.0), (0.0, 3.0))]);
+        let _ = app.update(Message::EditMode);
+        assert!(app.modeller.sketch.is_none() && app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
+        let Shape::Planar(PlanarDef { openings, form: PlanarForm::Wall { height, .. }, .. }) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert_eq!(height, 3.0);
+        assert_eq!(openings.len(), 1);
+        let o = openings[0];
+        assert!((o.along - 1.5).abs() < 1e-6 && (o.sill - 0.9).abs() < 1e-6 && (o.width - 1.0).abs() < 1e-6 && (o.height - 1.2).abs() < 1e-6, "{o:?}");
+        // one step takes it back
+        let _ = app.update(Message::Undo);
+        let Shape::Planar(PlanarDef { openings, .. }) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert!(openings.is_empty());
+    }
+
+    #[test]
     fn a_circle_drawn_in_the_sketch_is_a_round_floor() {
         let mut app = new_floor();
         app.sketch_key('c');

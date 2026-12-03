@@ -478,6 +478,8 @@ pub enum Message {
     TempDim(crate::app::kinds::modeller::temp_dims::TempDimMessage),
     /// Cancel in a floor's sketch: it leaves with the floor unchanged.
     SketchCancel,
+    /// The outline of the one element selected opens as a sketch (the same sketch Tab opens on a floor).
+    SketchEdit,
     Reinforcement(crate::app::kinds::modeller::reinforcement::Action),
     /// Shift+C in the Modeller: the 3D cursor goes home.
     Cursor3dHome,

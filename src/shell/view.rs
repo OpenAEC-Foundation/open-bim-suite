@@ -457,9 +457,13 @@ impl Studio {
             ],
         };
         let mut groups = groups;
+        // a floor, roof or zone selected: the way into its sketch, in the group its tools take
+        if matches!(page, RibbonPage::Model | RibbonPage::Mep) && self.app.modeller.sketch.is_none() && matches!(self.app.selected_modelled()[..], [id] if self.app.outlined(id)) {
+            groups.insert(0, (l.text("Schets", "Sketch"), vec![large("sketch.edit")]));
+        }
         // while a sketch is open its tools are the first group of the tabs it is drawn from
         if matches!(page, RibbonPage::Model | RibbonPage::Mep) && self.app.modeller.sketch.is_some() {
-            let mut tools = vec!["sketch.pick", "sketch.line", "sketch.rectangle", "sketch.circle", "sketch.arc", "sketch.trace", "sketch.trim"];
+            let mut tools = vec!["sketch.pick", "sketch.line", "sketch.rectangle", "sketch.circle", "sketch.arc", "sketch.ellipse", "sketch.trace", "sketch.trim"];
             if self.app.modeller.sketch.as_ref().is_some_and(|s| s.stair) {
                 tools.push("sketch.path");
             }

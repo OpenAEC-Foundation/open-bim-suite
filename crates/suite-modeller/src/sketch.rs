@@ -211,11 +211,12 @@ pub impl Sketch {
     fn preview(&self) -> Vec<Segment> {
         match (self.tool, self.first, self.second, self.cursor) {
             (SketchTool::Copy, Some(a), _, Some(b)) => self.copy_at(a, b).into_iter().collect(),
-            (SketchTool::Line, Some(a), _, Some(b)) | (SketchTool::Arc, Some(a), None, Some(b)) => vec![Segment::line(a, b)],
+            (SketchTool::Line, Some(a), _, Some(b)) | (SketchTool::Arc | SketchTool::Ellipse, Some(a), None, Some(b)) => vec![Segment::line(a, b)],
             (SketchTool::Rectangle, Some(a), _, Some(b)) => rectangle(a, b).to_vec(),
             (SketchTool::Path, _, _, Some(b)) => self.path.last().map(|a| vec![Segment::line(*a, b)]).unwrap_or_default(),
             (SketchTool::Circle, Some(a), _, Some(b)) if a.distance(b) > MEET => circle(a, b).to_vec(),
             (SketchTool::Arc, Some(a), Some(b), Some(p)) => vec![Segment::through(a, b, p)],
+            (SketchTool::Ellipse, Some(a), Some(b), Some(p)) => ellipse(a, b, p),
             _ => Vec::new(),
         }
     }
@@ -273,11 +274,19 @@ pub impl Sketch {
                 self.segments.extend(circle(a, p));
                 self.first = None;
             }
-            (SketchTool::Arc, Some(a), None) if a.distance(p) > MEET => self.second = Some(p),
+            (SketchTool::Arc | SketchTool::Ellipse, Some(a), None) if a.distance(p) > MEET => self.second = Some(p),
+            (SketchTool::Ellipse, Some(a), Some(b)) => {
+                let made = ellipse(a, b, p);
+                if !made.is_empty() {
+                    self.segments.extend(made);
+                    self.first = None;
+                    self.second = None;
+                }
+            }
             (SketchTool::Arc, Some(a), Some(b)) => {
                 self.append_contour_edge(Segment::through(a, b, p));
             }
-            (SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc, None, _) => self.first = Some(p),
+            (SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Ellipse, None, _) => self.first = Some(p),
             _ => {}
         }
     }
@@ -420,6 +429,25 @@ fn circle(centre: DVec2, on: DVec2) -> [Segment; 4] {
     [0, 1, 2, 3].map(|k| Segment { a: at(k), b: at(k + 1), bulge })
 }
 
+/// The ellipse about `centre` with one half axis from there to `axis_end` and the other as far as `p`
+/// lies from that axis, as arcs that run round anticlockwise. The kernel knows lines and circular
+/// arcs only, so an ellipse is the sixteen arcs through points of it (each through three), which
+/// lie within a thousandth of it. Nothing when an axis has no length.
+fn ellipse(centre: DVec2, axis_end: DVec2, p: DVec2) -> Vec<Segment> {
+    let u = axis_end - centre;
+    let Some(along) = u.try_normalize() else { return Vec::new() };
+    let minor = (p - centre).dot(along.perp()).abs();
+    if u.length() <= MEET || minor <= MEET {
+        return Vec::new();
+    }
+    const ARCS: usize = 16;
+    let at = |k: f64| {
+        let t = k * TAU / ARCS as f64;
+        centre + u * t.cos() + along.perp() * (minor * t.sin())
+    };
+    (0..ARCS).map(|k| Segment::through(at(k as f64), at(k as f64 + 1.0), at(k as f64 + 0.5))).collect()
+}
+
 /// How far the end of a line taken over may lie from the corner it is made to end in (metres):
 /// the sides of two walls that meet end short of their corner or run past it by a wall's
 /// thickness.
@@ -438,7 +466,7 @@ fn rectangle(a: DVec2, b: DVec2) -> [Segment; 4] {
 
 #[easy_ext::ext(SketchExt)]
 pub impl App {
-    /// Whether `id` is a floor whose outline Tab opens as a sketch.
+    /// Whether `id` is a floor, roof, zone or system whose outline Tab opens as a sketch.
     fn sketchable(&self, id: ElementId) -> bool {
         self.modeller.model.get(id).is_some_and(|e| match &e.shape {
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) => true,
@@ -447,6 +475,25 @@ pub impl App {
             Shape::System(s) => s.system_type.is_some(),
             _ => false,
         })
+    }
+
+    /// Whether `id` has an outline in a plane that "Edit sketch" opens as a sketch: what Tab opens
+    /// (a floor, a roof, a zone, a system) and a wall, which has its sides and its openings in its
+    /// own face (Tab on a wall takes its grips).
+    fn outlined(&self, id: ElementId) -> bool {
+        self.sketchable(id) || self.modeller.model.get(id).is_some_and(|e| matches!(e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })))
+    }
+
+    /// Edit sketch: the one element selected opens as a sketch, when it has an outline.
+    fn edit_sketch_of_selected(&mut self) {
+        if self.modeller.sketch.is_some() || self.modeller.edit.is_some() {
+            return;
+        }
+        if let [id] = self.selected_modelled()[..] {
+            if self.outlined(id) {
+                self.open_sketch(id);
+            }
+        }
     }
 
     /// Opens the sketch of floor `element`: its outline and its openings as lines.
@@ -464,6 +511,15 @@ pub impl App {
                 let holes = s.openings.iter().map(|o| vec![p(o.along, o.sill), p(o.along + o.width, o.sill), p(o.along + o.width, o.sill + o.height), p(o.along, o.sill + o.height)]).collect();
                 face = Some(Face { origin: s.start.extend(s.base), along: dir.extend(0.0) });
                 (outline, holes, s.base, Vec::new())
+            }
+            // a wall of the kernel: a rectangle in its face, its openings as rectangles
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height }, openings, .. }) => {
+                let Some(dir) = (end - start).try_normalize() else { return };
+                let p = DVec2::new;
+                let length = (end - start).length();
+                let holes = openings.iter().map(|o| vec![p(o.along, o.sill), p(o.along + o.width, o.sill), p(o.along + o.width, o.sill + o.height), p(o.along, o.sill + o.height)]).collect();
+                face = Some(Face { origin: start.extend(base), along: dir.extend(0.0) });
+                (vec![p(0.0, 0.0), p(length, 0.0), p(length, height), p(0.0, height)], holes, base, Vec::new())
             }
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, top, bulges, .. }, .. }) => (outline, holes, top, bulges),
             // a floor made as a system: its outline, and its openings (but the drilled ones) as
@@ -642,7 +698,7 @@ pub impl App {
     /// its tool takes no points.
     fn sketch_place_at(&mut self, p: DVec2) -> Option<usize> {
         let sketch = self.modeller.sketch.as_mut()?;
-        if !matches!(sketch.tool, SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Path) {
+        if !matches!(sketch.tool, SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Ellipse | SketchTool::Path) {
             return None;
         }
         self.modeller.refusal = None;
@@ -659,7 +715,7 @@ pub impl App {
                 let under = self.sketch_line_under(x, y, width, height).map(|(index, _)| index);
                 self.modeller.sketch.as_mut().unwrap().picked = under;
             }
-            SketchTool::Copy | SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Path => {
+            SketchTool::Copy | SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Ellipse | SketchTool::Path => {
                 let p = self.sketch_point(x, y, width, height, None);
                 if let (Some(p), Some(sketch)) = (p, self.modeller.sketch.as_mut()) {
                     sketch.place(p);
@@ -721,6 +777,7 @@ pub impl App {
             'r' => SketchTool::Rectangle,
             'c' => SketchTool::Circle,
             'a' => SketchTool::Arc,
+            'e' => SketchTool::Ellipse,
             'o' => SketchTool::Trace,
             'p' if sketch.stair => SketchTool::Path,
             't' => SketchTool::Trim,
@@ -902,6 +959,51 @@ pub impl App {
             return;
         };
         let mut shape = old.shape_in_project(&grid);
+        // a wall of the kernel: a straight prism, so the outline must stay a rectangle (as long and
+        // as high as it reaches); every other loop an opening
+        if let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height }, openings, .. }) = &mut shape {
+            let ring = bowed(&corners, &bows);
+            let (lo, hi) = ring.iter().fold((DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+            let corner = |p: &DVec2| ((p.x - lo.x).abs() < MEET || (p.x - hi.x).abs() < MEET) && ((p.y - lo.y).abs() < MEET || (p.y - hi.y).abs() < MEET);
+            let mut made = Vec::with_capacity(rings.len());
+            let mut told = None;
+            if ring.len() != 4 || !bows.iter().all(|b| *b == 0.0) || !ring.iter().all(corner) {
+                told = Some(SketchError::WallProfile);
+            }
+            for hole in &rings {
+                let (hole, bows) = apart(hole);
+                let (a, b) = hole.iter().fold((DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)), |(a, b), p| (a.min(*p), b.max(*p)));
+                let square = bows.iter().all(|b| *b == 0.0) && hole.iter().all(|p| ((p.x - a.x).abs() < MEET || (p.x - b.x).abs() < MEET) && ((p.y - a.y).abs() < MEET || (p.y - b.y).abs() < MEET)) && (area2(&hole).abs() / 2.0 - (b.x - a.x) * (b.y - a.y)).abs() < MEET;
+                if !square {
+                    told = Some(SketchError::OpeningNotSquare);
+                    break;
+                }
+                made.push(bim_core::Opening { along: a.x - lo.x, sill: a.y - lo.y, width: b.x - a.x, height: b.y - a.y, framing: None });
+            }
+            if let Some(error) = told {
+                if let Some(sketch) = self.modeller.sketch.as_mut() {
+                    sketch.error = Some(error);
+                }
+                return;
+            }
+            made.sort_by(|a, b| a.along.total_cmp(&b.along));
+            let Some(dir) = (*end - *start).try_normalize() else { return };
+            let origin = *start;
+            (*start, *end) = (origin + dir * lo.x, origin + dir * hi.x);
+            *base += lo.y;
+            *height = hi.y - lo.y;
+            *openings = made;
+            match self.modeller.model.replace(old.reshaped(&grid, shape)) {
+                Ok(()) => {
+                    self.modeller.sketch = None;
+                    self.modeller.refusal = None;
+                    self.show_modelled();
+                    self.select_modelled(id);
+                }
+                Err(refusal) => self.modeller.refusal = Some(refusal),
+            }
+            return;
+        }
         // a framed wall: as long and as high as the outline reaches, cut to it where it is not
         // that rectangle; every other loop an opening, framed as the wall's type frames them
         if let Shape::System(s) = &mut shape {
@@ -1071,7 +1173,7 @@ pub impl App {
                 let Some(&p) = sketch.points().get(index) else { return true };
                 match sketch.tool {
                     SketchTool::Pick => sketch.held = Some(p),
-                    SketchTool::Copy | SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Path => sketch.place(p),
+                    SketchTool::Copy | SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Ellipse | SketchTool::Path => sketch.place(p),
                     SketchTool::Trim | SketchTool::Trace => {}
                 }
             }
@@ -1267,6 +1369,9 @@ pub impl App {
                 "Overnemen: klik een wandzijde, vloerrand, balk of stramien · Esc: stoppen · Tab: klaar",
                 "Pick lines: click a side of a wall, an edge of a floor, a beam or a grid line · Esc: stop · Tab: done",
             ),
+            SketchTool::Ellipse if sketch.second.is_some() => l.text("Klik een punt dat de andere halve as geeft", "Click a point that gives the other half axis"),
+            SketchTool::Ellipse if sketch.first.is_some() => l.text("Klik het eind van een as", "Click the end of an axis"),
+            SketchTool::Ellipse => l.text("Ellips: klik het middelpunt, het eind van een as en een punt voor de andere halve as · Esc: stoppen · Tab: klaar", "Ellipse: click its centre, the end of an axis and a point for the other half axis · Esc: stop · Tab: done"),
             SketchTool::Arc if sketch.second.is_some() => l.text("Klik een punt op de boog", "Click a point on the arc"),
             SketchTool::Arc if sketch.first.is_some() => l.text("Klik het eindpunt van de boog", "Click the end of the arc"),
             SketchTool::Arc => l.text(

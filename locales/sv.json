@@ -2448,7 +2448,6 @@
     "{n} points scaled": "{n} punkter skalade",
     "Ellipse (E)": "Ellips (E)",
     "Draws an ellipse from its centre, the end of an axis and a point that gives the other half axis": "Ritar en ellips från dess mittpunkt, änden av en axel och en punkt som ger den andra halvaxeln",
-    "Edit sketch (Tab)": "Redigera skiss (Tab)",
     "Opens the outline of the selected element as a sketch: pick, draw and trim lines, add a hole or an ellipse. Finish rebuilds the element.": "Öppnar det markerade elementets kontur som skiss: välj, rita och trimma linjer, lägg till ett hål eller en ellips. Klar bygger om elementet.",
     "Edit sketch": "Redigera skiss",
     "A wall is a rectangle with openings: a sloped top or a stepped base is not possible": "En vägg är en rektangel med öppningar: en sluttande överkant eller en trappad bas är inte möjlig",

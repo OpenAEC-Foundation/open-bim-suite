@@ -2448,7 +2448,6 @@
     "{n} points scaled": "{n} points mis à l'échelle",
     "Ellipse (E)": "Ellipse (E)",
     "Draws an ellipse from its centre, the end of an axis and a point that gives the other half axis": "Dessine une ellipse à partir de son centre, de l'extrémité d'un axe et d'un point qui donne l'autre demi-axe",
-    "Edit sketch (Tab)": "Modifier l'esquisse (Tab)",
     "Opens the outline of the selected element as a sketch: pick, draw and trim lines, add a hole or an ellipse. Finish rebuilds the element.": "Ouvre le contour de l'élément sélectionné comme esquisse : choisir, dessiner et ajuster des lignes, ajouter un trou ou une ellipse. Terminer reconstruit l'élément.",
     "Edit sketch": "Modifier l'esquisse",
     "A wall is a rectangle with openings: a sloped top or a stepped base is not possible": "Un mur est un rectangle avec des ouvertures : un dessus incliné ou un pied en gradins n'est pas possible",

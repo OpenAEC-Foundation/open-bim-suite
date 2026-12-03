@@ -410,6 +410,17 @@ pub impl App {
                 let count = format!("{} {}", self.sel.len(), l.text("elementen geselecteerd", "elements selected"));
                 content = content.push(container(text(count).size(12).color(p.text_secondary)).padding([2, 8]));
             }
+            // a floor, roof or zone: its outline opens as a sketch (Tab does the same)
+            if let (Some(id), true) = (element, self.modeller.sketch.is_none() && self.sel.len() <= 1) {
+                if self.outlined(bim_core::ElementId(id)) {
+                    let label = l.text("Schets bewerken", "Edit sketch");
+                    let edit = openaec_ui::design::a11y::node(
+                        button(text(label).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::SketchEdit),
+                        openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::Button, label),
+                    );
+                    content = content.push(container(edit).padding([2, 8]));
+                }
+            }
             // a modelled element's definition is kept for the file, not shown
             props.retain(|(k, _)| k != crate::export::ifcx::DEFINITION && k != crate::export::ifcx::DERIVED);
             if props.is_empty() {

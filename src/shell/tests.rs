@@ -1700,7 +1700,7 @@ fn the_sketch_tools_are_a_ribbon_group_while_a_sketch_is_open() {
     let _ = studio.update(studio.command("model.roof").message);
     assert!(studio.app.modeller.sketch.is_some());
     let ids = ids_of(&studio);
-    for id in ["sketch.pick", "sketch.line", "sketch.rectangle", "sketch.circle", "sketch.arc", "sketch.trace", "sketch.trim", "sketch.finish", "sketch.cancel"] {
+    for id in ["sketch.pick", "sketch.line", "sketch.rectangle", "sketch.circle", "sketch.arc", "sketch.ellipse", "sketch.trace", "sketch.trim", "sketch.finish", "sketch.cancel"] {
         assert!(ids.contains(&id) && studio.command(id).enabled, "{id}: {ids:?}");
     }
     // no column of small buttons is taller than the band: a fourth one pushes the caption out
@@ -1721,4 +1721,32 @@ fn the_sketch_tools_are_a_ribbon_group_while_a_sketch_is_open() {
     let _ = studio.update(studio.command("sketch.cancel").message);
     assert!(studio.app.modeller.sketch.is_none());
     assert!(ids_of(&studio).is_empty());
+}
+
+#[test]
+fn a_selected_floor_has_an_edit_sketch_button_that_opens_its_outline_as_a_sketch() {
+    use openaec_ui::design::command::CommandKind;
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let group_of = |studio: &Studio| -> Vec<&'static str> {
+        studio.ribbon_groups_of(RibbonPage::Model).iter().filter(|g| g.0 == studio.l().text("Schets", "Sketch")).flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
+    };
+    // nothing selected: no such button, and the command is off
+    assert!(!group_of(&studio).contains(&"sketch.edit") && !studio.command("sketch.edit").enabled);
+    // a floor selected: the group is there with the button, which is on
+    let floor = studio.app.modeller.model.iter().find(|e| e.class() == "IfcSlab").map(|e| e.id).expect("the demo building has a floor");
+    studio.app.select_modelled(floor);
+    let _ = studio.update(Msg::RibbonFold(None));
+    assert!(group_of(&studio).contains(&"sketch.edit") && studio.command("sketch.edit").enabled);
+    // a press opens the floor's outline as a sketch, and the group becomes the sketch's tools
+    let _ = studio.update(studio.command("sketch.edit").message);
+    assert_eq!(studio.app.modeller.sketch.as_ref().map(|s| s.element), Some(Some(floor)));
+    let ids = group_of(&studio);
+    assert!(!ids.contains(&"sketch.edit") && ids.contains(&"sketch.ellipse") && ids.contains(&"sketch.finish"), "{ids:?}");
+    // the Ellipse tool is one of them
+    let _ = studio.update(studio.command("sketch.ellipse").message);
+    assert_eq!(studio.app.modeller.sketch.as_ref().map(|s| s.tool), Some(suite_modeller::sketch::SketchTool::Ellipse));
+    assert!(studio.command("sketch.ellipse").kind == CommandKind::Mode(true));
 }
