@@ -2496,6 +2496,17 @@
     "Reads the whole file once into an index of boxes kept on disk, and finds it there the next time. A large cloud can then be read again in the detail the view needs.": "Czyta cały plik raz do indeksu pól zapisanego na dysku i następnym razem znajduje go tam. Dużą chmurę można potem odczytać ponownie ze szczegółowością potrzebną dla widoku.",
     "Make the index": "Utwórz indeks",
     "{nodes} boxes, {leaves} leaves, {depth} levels deep, for {points} points": "{nodes} pól, {leaves} liści, głębokość {depth} poziomów, dla {points} punktów",
-    "Load the detail of the view": "Wczytaj szczegóły widoku"
+    "Load the detail of the view": "Wczytaj szczegóły widoku",
+    "No points in the section box": "Brak punktów w polu przekroju",
+    "Wrote {name} with {world}: {w} × {h} pixels of {pixel} m, {filled} with a point, in {s} s": "Zapisano {name} z {world}: {w} × {h} pikseli po {pixel} m, {filled} z punktem, w {s} s",
+    "The mesh has no colours to write as a texture": "Siatka nie ma kolorów do zapisania jako tekstura",
+    "Wrote {name} with texture: {n} triangles on {pages} pages, in {s} s": "Zapisano {name} z teksturą: {n} trójkątów na {pages} stronach, w {s} s",
+    "Pictures": "Obrazy",
+    "The cloud seen from above as a PNG with a world file (pgw), so a map or CAD program puts it in place. Every pixel shows the highest point in its own colour; the section box limits the picture.": "Chmura widziana z góry jako PNG z plikiem georeferencji (pgw), aby program mapowy lub CAD umieścił ją na właściwym miejscu. Każdy piksel pokazuje najwyższy punkt w jego własnym kolorze; pole przekroju ogranicza obraz.",
+    "Pixel size (m), empty is automatic": "Rozmiar piksela (m), puste to automatycznie",
+    "Export top view…": "Eksportuj widok z góry…",
+    "Export mesh with texture…": "Eksportuj siatkę z teksturą…",
+    "Export top view": "Eksportuj widok z góry",
+    "Export mesh with texture": "Eksportuj siatkę z teksturą"
   }
 }

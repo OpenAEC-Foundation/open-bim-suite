@@ -2496,6 +2496,17 @@
     "Reads the whole file once into an index of boxes kept on disk, and finds it there the next time. A large cloud can then be read again in the detail the view needs.": "Lit tout le fichier une fois dans un index de boîtes gardé sur le disque et l'y retrouve la fois suivante. Un grand nuage peut alors être relu avec le détail dont la vue a besoin.",
     "Make the index": "Créer l'index",
     "{nodes} boxes, {leaves} leaves, {depth} levels deep, for {points} points": "{nodes} boîtes, {leaves} feuilles, {depth} niveaux de profondeur, pour {points} points",
-    "Load the detail of the view": "Charger le détail de la vue"
+    "Load the detail of the view": "Charger le détail de la vue",
+    "No points in the section box": "Aucun point dans la boîte de coupe",
+    "Wrote {name} with {world}: {w} × {h} pixels of {pixel} m, {filled} with a point, in {s} s": "{name} écrit avec {world} : {w} × {h} pixels de {pixel} m, {filled} avec un point, en {s} s",
+    "The mesh has no colours to write as a texture": "Le maillage n'a pas de couleurs à écrire comme texture",
+    "Wrote {name} with texture: {n} triangles on {pages} pages, in {s} s": "{name} écrit avec texture : {n} triangles sur {pages} pages, en {s} s",
+    "Pictures": "Images",
+    "The cloud seen from above as a PNG with a world file (pgw), so a map or CAD program puts it in place. Every pixel shows the highest point in its own colour; the section box limits the picture.": "Le nuage vu de dessus en PNG avec un fichier de calage (pgw), pour qu'un logiciel de cartographie ou de CAO le place au bon endroit. Chaque pixel montre le point le plus haut dans sa propre couleur ; la boîte de coupe limite l'image.",
+    "Pixel size (m), empty is automatic": "Taille du pixel (m), vide pour automatique",
+    "Export top view…": "Exporter la vue de dessus…",
+    "Export mesh with texture…": "Exporter le maillage avec texture…",
+    "Export top view": "Exporter la vue de dessus",
+    "Export mesh with texture": "Exporter le maillage avec texture"
   }
 }

@@ -2496,6 +2496,17 @@
     "Reads the whole file once into an index of boxes kept on disk, and finds it there the next time. A large cloud can then be read again in the detail the view needs.": "Liest die ganze Datei einmal in einen Index aus Boxen auf der Festplatte und findet ihn dort beim nächsten Mal. Eine große Wolke lässt sich dann in dem Detail neu lesen, das die Ansicht braucht.",
     "Make the index": "Index erstellen",
     "{nodes} boxes, {leaves} leaves, {depth} levels deep, for {points} points": "{nodes} Boxen, {leaves} Blätter, {depth} Ebenen tief, für {points} Punkte",
-    "Load the detail of the view": "Detail der Ansicht laden"
+    "Load the detail of the view": "Detail der Ansicht laden",
+    "No points in the section box": "Keine Punkte in der Schnittbox",
+    "Wrote {name} with {world}: {w} × {h} pixels of {pixel} m, {filled} with a point, in {s} s": "{name} mit {world} geschrieben: {w} × {h} Pixel zu je {pixel} m, {filled} mit einem Punkt, in {s} s",
+    "The mesh has no colours to write as a texture": "Das Netz hat keine Farben, die als Textur geschrieben werden könnten",
+    "Wrote {name} with texture: {n} triangles on {pages} pages, in {s} s": "{name} mit Textur geschrieben: {n} Dreiecke auf {pages} Seiten, in {s} s",
+    "Pictures": "Bilder",
+    "The cloud seen from above as a PNG with a world file (pgw), so a map or CAD program puts it in place. Every pixel shows the highest point in its own colour; the section box limits the picture.": "Die Wolke von oben gesehen als PNG mit einer Weltdatei (pgw), damit ein Karten- oder CAD-Programm sie an die richtige Stelle setzt. Jedes Pixel zeigt den höchsten Punkt in seiner eigenen Farbe; die Schnittbox begrenzt das Bild.",
+    "Pixel size (m), empty is automatic": "Pixelgröße (m), leer ist automatisch",
+    "Export top view…": "Draufsicht exportieren…",
+    "Export mesh with texture…": "Netz mit Textur exportieren…",
+    "Export top view": "Draufsicht exportieren",
+    "Export mesh with texture": "Netz mit Textur exportieren"
   }
 }

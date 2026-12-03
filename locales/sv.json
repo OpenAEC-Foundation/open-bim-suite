@@ -2496,6 +2496,17 @@
     "Reads the whole file once into an index of boxes kept on disk, and finds it there the next time. A large cloud can then be read again in the detail the view needs.": "Läser hela filen en gång till ett index av lådor som sparas på disk och hittar det där nästa gång. Ett stort moln kan sedan läsas om med den detalj som vyn behöver.",
     "Make the index": "Skapa indexet",
     "{nodes} boxes, {leaves} leaves, {depth} levels deep, for {points} points": "{nodes} lådor, {leaves} löv, {depth} nivåer djupt, för {points} punkter",
-    "Load the detail of the view": "Läs in detaljer för vyn"
+    "Load the detail of the view": "Läs in detaljer för vyn",
+    "No points in the section box": "Inga punkter i snittlådan",
+    "Wrote {name} with {world}: {w} × {h} pixels of {pixel} m, {filled} with a point, in {s} s": "{name} skrevs med {world}: {w} × {h} pixlar på {pixel} m, {filled} med en punkt, på {s} s",
+    "The mesh has no colours to write as a texture": "Nätet har inga färger att skriva som textur",
+    "Wrote {name} with texture: {n} triangles on {pages} pages, in {s} s": "{name} skrevs med textur: {n} trianglar på {pages} sidor, på {s} s",
+    "Pictures": "Bilder",
+    "The cloud seen from above as a PNG with a world file (pgw), so a map or CAD program puts it in place. Every pixel shows the highest point in its own colour; the section box limits the picture.": "Molnet sett uppifrån som PNG med en världsfil (pgw), så att ett kart- eller CAD-program lägger det på rätt plats. Varje pixel visar den högsta punkten i sin egen färg; snittlådan begränsar bilden.",
+    "Pixel size (m), empty is automatic": "Pixelstorlek (m), tomt är automatiskt",
+    "Export top view…": "Exportera vy uppifrån…",
+    "Export mesh with texture…": "Exportera nät med textur…",
+    "Export top view": "Exportera vy uppifrån",
+    "Export mesh with texture": "Exportera nät med textur"
   }
 }

@@ -34,6 +34,9 @@ pub struct State {
     /// The cloud was read again from its index in the detail of a view: of which file, how many
     /// points it now draws, and how many the file holds.
     pub detail: Option<(PathBuf, usize, u64)>,
+    /// The size of a pixel of the picture of the cloud from above, as typed (metres); empty is a size
+    /// that makes the longer side about 4096 pixels.
+    pub ortho_pixel: String,
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -147,6 +150,8 @@ pub enum Typed {
     /// A move along x, y or z.
     Shift(usize),
     Factor,
+    /// The size of a pixel of the picture from above.
+    Pixel,
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -313,6 +318,10 @@ pub enum Export {
     Points,
     Mesh,
     Drawing,
+    /// The cloud seen from above as a PNG with a world file.
+    Ortho,
+    /// The mesh made last as an OBJ with a texture.
+    Texture,
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]

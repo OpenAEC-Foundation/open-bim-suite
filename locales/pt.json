@@ -2496,6 +2496,17 @@
     "Reads the whole file once into an index of boxes kept on disk, and finds it there the next time. A large cloud can then be read again in the detail the view needs.": "Lê todo o ficheiro uma vez para um índice de caixas guardado no disco e encontra-o aí da próxima vez. Uma nuvem grande pode então ser lida de novo com o detalhe de que a vista precisa.",
     "Make the index": "Criar o índice",
     "{nodes} boxes, {leaves} leaves, {depth} levels deep, for {points} points": "{nodes} caixas, {leaves} folhas, {depth} níveis de profundidade, para {points} pontos",
-    "Load the detail of the view": "Carregar o detalhe da vista"
+    "Load the detail of the view": "Carregar o detalhe da vista",
+    "No points in the section box": "Nenhum ponto na caixa de corte",
+    "Wrote {name} with {world}: {w} × {h} pixels of {pixel} m, {filled} with a point, in {s} s": "{name} escrito com {world}: {w} × {h} píxeis de {pixel} m, {filled} com um ponto, em {s} s",
+    "The mesh has no colours to write as a texture": "A malha não tem cores para escrever como textura",
+    "Wrote {name} with texture: {n} triangles on {pages} pages, in {s} s": "{name} escrito com textura: {n} triângulos em {pages} páginas, em {s} s",
+    "Pictures": "Imagens",
+    "The cloud seen from above as a PNG with a world file (pgw), so a map or CAD program puts it in place. Every pixel shows the highest point in its own colour; the section box limits the picture.": "A nuvem vista de cima como PNG com um ficheiro de georreferenciação (pgw), para que um programa de mapas ou CAD a ponha no sítio certo. Cada píxel mostra o ponto mais alto na sua própria cor; a caixa de corte limita a imagem.",
+    "Pixel size (m), empty is automatic": "Tamanho do píxel (m), vazio é automático",
+    "Export top view…": "Exportar vista de cima…",
+    "Export mesh with texture…": "Exportar malha com textura…",
+    "Export top view": "Exportar vista de cima",
+    "Export mesh with texture": "Exportar malha com textura"
   }
 }

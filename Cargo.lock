@@ -6554,6 +6554,7 @@ dependencies = [
  "flate2",
  "glam 0.30.10",
  "iced",
+ "image",
  "openaec-ui",
  "pointcloud-core",
  "rfd",

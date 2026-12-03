@@ -10,6 +10,7 @@ pub mod fields;
 pub mod cloud_color;
 pub mod cloud_edit;
 pub mod cloud_detail;
+pub mod cloud_ortho;
 pub mod cloud_stations;
 pub mod align;
 pub mod drawn;

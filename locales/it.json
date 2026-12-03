@@ -2496,6 +2496,17 @@
     "Reads the whole file once into an index of boxes kept on disk, and finds it there the next time. A large cloud can then be read again in the detail the view needs.": "Legge tutto il file una volta in un indice di riquadri conservato su disco e lo ritrova lì la volta successiva. Una nuvola grande si può poi rileggere con il dettaglio che serve alla vista.",
     "Make the index": "Crea l'indice",
     "{nodes} boxes, {leaves} leaves, {depth} levels deep, for {points} points": "{nodes} riquadri, {leaves} foglie, {depth} livelli di profondità, per {points} punti",
-    "Load the detail of the view": "Carica il dettaglio della vista"
+    "Load the detail of the view": "Carica il dettaglio della vista",
+    "No points in the section box": "Nessun punto nel riquadro di sezione",
+    "Wrote {name} with {world}: {w} × {h} pixels of {pixel} m, {filled} with a point, in {s} s": "{name} scritto con {world}: {w} × {h} pixel da {pixel} m, {filled} con un punto, in {s} s",
+    "The mesh has no colours to write as a texture": "La mesh non ha colori da scrivere come texture",
+    "Wrote {name} with texture: {n} triangles on {pages} pages, in {s} s": "{name} scritto con texture: {n} triangoli su {pages} pagine, in {s} s",
+    "Pictures": "Immagini",
+    "The cloud seen from above as a PNG with a world file (pgw), so a map or CAD program puts it in place. Every pixel shows the highest point in its own colour; the section box limits the picture.": "La nuvola vista dall'alto come PNG con un file di georeferenziazione (pgw), così che un programma di mappe o CAD la metta al suo posto. Ogni pixel mostra il punto più alto nel suo colore; il riquadro di sezione limita l'immagine.",
+    "Pixel size (m), empty is automatic": "Dimensione del pixel (m), vuoto è automatico",
+    "Export top view…": "Esporta vista dall'alto…",
+    "Export mesh with texture…": "Esporta mesh con texture…",
+    "Export top view": "Esporta vista dall'alto",
+    "Export mesh with texture": "Esporta mesh con texture"
   }
 }

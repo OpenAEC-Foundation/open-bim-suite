@@ -140,6 +140,7 @@ pub impl App {
             Event::Type(field, value) => match field {
                 Typed::Shift(axis) => self.cloud.points.shift[axis.min(2)] = value,
                 Typed::Factor => self.cloud.points.factor = value,
+                Typed::Pixel => self.cloud.ortho_pixel = value,
             },
             Event::Shift => {
                 let by = [0, 1, 2].map(|k| number(&self.cloud.points.shift[k]).unwrap_or(0.0));

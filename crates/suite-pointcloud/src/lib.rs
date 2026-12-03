@@ -25,6 +25,7 @@
 //! The section box, when on, limits the meshes, the export of the points and the drawing.
 
 pub mod index;
+pub mod ortho;
 pub mod pane;
 pub mod points;
 pub mod scan_project;
@@ -124,6 +125,8 @@ pub use crate::points::PointsExt;
 pub use crate::app::kinds::pointcloud::base::{Detailed, Found, IndexInfo, Indexed, Photo, PhotoRef, Stations};
 
 pub use crate::index::IndexExt;
+
+pub use crate::ortho::OrthoExt;
 
 pub use crate::pane::PaneExt;
 
@@ -252,11 +255,17 @@ pub impl App {
             }
             Event::Export(what) => {
                 let Some(cloud) = self.cloud().filter(|_| !self.meshing) else { return Task::none() };
+                let l = crate::app::widgets::generated_language();
                 let stem = cloud.file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "cloud".to_string());
                 let (title, name, filters): (&str, String, &[(&str, &[&str])]) = match what {
                     Export::Points => ("Export points", format!("{stem}.laz"), &[("LAZ", &["laz"]), ("LAS", &["las"]), ("E57", &["e57"]), ("PLY", &["ply"]), ("XYZ", &["xyz"]), ("PTS", &["pts"]), ("CSV", &["csv"])]),
                     Export::Mesh => match &self.cloud.last {
                         Some(mesh) => ("Export mesh", file_name(&mesh.file), &[("OBJ", &["obj"]), ("PLY", &["ply"]), ("STL", &["stl"]), ("DXF", &["dxf"]), ("DWG", &["dwg"]), ("IFC", &["ifc"])]),
+                        None => return Task::none(),
+                    },
+                    Export::Ortho => (l.text("Bovenaanzicht exporteren", "Export top view"), format!("{stem}-top.png"), &[("PNG", &["png"])]),
+                    Export::Texture => match &self.cloud.last {
+                        Some(mesh) => (l.text("Mesh met textuur exporteren", "Export mesh with texture"), format!("{}.obj", mesh.file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| stem.clone())), &[("OBJ", &["obj"])]),
                         None => return Task::none(),
                     },
                     Export::Drawing if self.active_section().is_some() => ("Export section drawing", format!("{stem}-section.dxf"), &[("DXF", &["dxf"]), ("DWG", &["dwg"])]),
@@ -281,6 +290,15 @@ pub impl App {
                     Export::Mesh => {
                         if let Some(mesh) = self.cloud.last.clone() {
                             return self.cloud_job(saying, move |_| export_mesh(&mesh.source, &to).map(Done::Wrote));
+                        }
+                    }
+                    Export::Ortho => {
+                        let pixel = ortho::pixel_of(&self.cloud.ortho_pixel);
+                        return self.cloud_job(saying, move |stop| ortho::export_top(&cloud.file, &to, pixel, section, stop).map(Done::Wrote));
+                    }
+                    Export::Texture => {
+                        if let Some(mesh) = self.cloud.last.clone() {
+                            return self.cloud_job(saying, move |stop| ortho::export_texture(&mesh.source, &to, stop).map(Done::Wrote));
                         }
                     }
                     Export::Drawing => {

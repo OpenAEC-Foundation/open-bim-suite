@@ -2496,6 +2496,17 @@
     "Reads the whole file once into an index of boxes kept on disk, and finds it there the next time. A large cloud can then be read again in the detail the view needs.": "Dosyanın tamamını bir kez diskte tutulan bir kutu dizinine okur ve bir sonraki sefer onu orada bulur. Büyük bir bulut daha sonra görünümün ihtiyaç duyduğu ayrıntıyla yeniden okunabilir.",
     "Make the index": "Dizini oluştur",
     "{nodes} boxes, {leaves} leaves, {depth} levels deep, for {points} points": "{nodes} kutu, {leaves} yaprak, {depth} düzey derinlik, {points} nokta için",
-    "Load the detail of the view": "Görünümün ayrıntısını yükle"
+    "Load the detail of the view": "Görünümün ayrıntısını yükle",
+    "No points in the section box": "Kesit kutusunda nokta yok",
+    "Wrote {name} with {world}: {w} × {h} pixels of {pixel} m, {filled} with a point, in {s} s": "{name} {world} ile yazıldı: {pixel} m'lik {w} × {h} piksel, {filled} tanesinde nokta var, {s} sn",
+    "The mesh has no colours to write as a texture": "Ağın doku olarak yazılacak rengi yok",
+    "Wrote {name} with texture: {n} triangles on {pages} pages, in {s} s": "{name} dokuyla yazıldı: {pages} sayfada {n} üçgen, {s} sn",
+    "Pictures": "Görüntüler",
+    "The cloud seen from above as a PNG with a world file (pgw), so a map or CAD program puts it in place. Every pixel shows the highest point in its own colour; the section box limits the picture.": "Bulutun yukarıdan görünüşü, bir harita veya CAD programının onu yerine koyabilmesi için dünya dosyalı (pgw) bir PNG olarak. Her piksel en yüksek noktayı kendi renginde gösterir; kesit kutusu görüntüyü sınırlar.",
+    "Pixel size (m), empty is automatic": "Piksel boyutu (m), boş otomatiktir",
+    "Export top view…": "Üstten görünümü dışa aktar…",
+    "Export mesh with texture…": "Ağı dokuyla dışa aktar…",
+    "Export top view": "Üstten görünümü dışa aktar",
+    "Export mesh with texture": "Ağı dokuyla dışa aktar"
   }
 }
