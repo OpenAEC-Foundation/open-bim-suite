@@ -1352,8 +1352,8 @@ pub impl App {
         let sketch = self.modeller.sketch.as_ref()?;
         let hint = match sketch.tool {
             SketchTool::Pick => l.text(
-                "Sleep een punt · klik een lijn: kiezen, Del: weg · L: lijn · R: rechthoek · C: cirkel · A: boog · O: overnemen · T: trimmen · Tab: klaar · Esc: annuleren",
-                "Drag a point · click a line: pick, Del: remove · L: line · R: rectangle · C: circle · A: arc · O: pick lines · T: trim · Tab: done · Esc: cancel",
+                "Sleep een punt · klik een lijn: kiezen, Del: weg · L: lijn · R: rechthoek · C: cirkel · E: ellips · A: boog · O: overnemen · T: trimmen · Tab: klaar · Esc: annuleren",
+                "Drag a point · click a line: pick, Del: remove · L: line · R: rectangle · C: circle · E: ellipse · A: arc · O: pick lines · T: trim · Tab: done · Esc: cancel",
             ),
             SketchTool::Copy if sketch.picked.is_none() => l.text("Kopiëren: kies een contourlijn", "Copy: select an outline segment"),
             SketchTool::Copy if sketch.first.is_none() => l.text("Kopiëren: kies het basispunt", "Copy: pick the base point"),
