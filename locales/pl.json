@@ -2262,6 +2262,11 @@
     "start": "początek",
     "end": "koniec",
     "crossing": "skrzyżowanie",
-    "the corner is too sharp to join; the end is left square": "Narożnik jest zbyt ostry, by go połączyć; koniec pozostaje prosty"
+    "the corner is too sharp to join; the end is left square": "Narożnik jest zbyt ostry, by go połączyć; koniec pozostaje prosty",
+    "Zero level above NAP (m)": "Poziom zero nad NAP (m)",
+    "Heights relative to": "Wysokości względem",
+    "Zero level": "Poziom zero",
+    "NAP": "NAP",
+    "Both": "Oba"
   }
 }

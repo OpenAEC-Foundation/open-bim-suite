@@ -1,6 +1,7 @@
 use crate::app::common::levels::level_form;
 use crate::app::common::view_props::{field_row, pick_row, Choice};
 use crate::app::App;
+use openaec_ui::design::a11y::{node as named, Node, Role};
 use crate::app::Message;
 use crate::app::FONT;
 use crate::app::FONT_BOLD;
@@ -82,6 +83,7 @@ pub impl App {
             .padding([4, 6])
             .style(move |_| p.panel_header()),
         );
+        body = body.push(self.reference_height_section(p, l));
         match &self.level_form {
             Some(form) => body = body.push(level_form(p, l, form)),
             None => {
@@ -105,7 +107,7 @@ pub impl App {
             let name = column![text(level.name.clone()).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph)]
                 .push(level.added.then(|| text(l.text("toegevoegd", "added")).size(10).color(p.accent)))
                 .width(Fill);
-            let elevation = text(format!("{:+.3} m", level.elevation)).size(11).color(p.text_secondary);
+            let elevation = text(format!("{} m", self.document.level_label(level.elevation))).size(11).color(p.text_secondary);
             let underlay = button(text(l.text("Onderlegger", "Underlay")).size(10).color(p.text_secondary))
                 .padding([2, 6])
                 .style(move |_, s| p.row_button(s))
@@ -134,6 +136,38 @@ pub impl App {
             }
         }
         scrollable(body.padding(Padding { top: 0.0, right: 4.0, bottom: 8.0, left: 0.0 })).height(Fill).spacing(4).into()
+    }
+
+    /// Where the project's zero level lies above NAP, and what the levels are shown against.
+    fn reference_height_section(&self, p: Palette, l: Language) -> Element<'_, Message> {
+        let label = |s: &'static str| text(s).size(11).color(p.text_secondary);
+        let typed = match &self.reference_draft {
+            Some(draft) => draft.clone(),
+            None => self.document.reference_height().map_or_else(String::new, |h| format!("{h:.3}")),
+        };
+        let height = named(
+            text_input("0.000", &typed).on_input(Message::ReferenceHeight).size(12).padding([5, 8]),
+            Node::new(Role::TextField, l.text("Peil boven NAP (m)", "Zero level above NAP (m)")),
+        );
+        let basis = self.document.level_basis();
+        let choice = |text_: &'static str, this: bim_core::LevelBasis| {
+            button(text(text_).size(11))
+                .padding([3, 10])
+                .style(move |_, s| p.ribbon_button(basis == this, s))
+                .on_press(Message::LevelBasis(this))
+        };
+        let bases = row![
+            choice(l.text("Peil", "Zero level"), bim_core::LevelBasis::Peil),
+            choice(l.text("NAP", "NAP"), bim_core::LevelBasis::Nap),
+            choice(l.text("Beide", "Both"), bim_core::LevelBasis::Both),
+        ]
+        .spacing(4);
+        container(
+            column![label(l.text("Peil boven NAP (m)", "Zero level above NAP (m)")), height, label(l.text("Hoogten t.o.v.", "Heights relative to")), bases].spacing(4),
+        )
+        .padding([6, 8])
+        .width(Fill)
+        .into()
     }
 
     /// The right pane: its tabs, then the tab shown.

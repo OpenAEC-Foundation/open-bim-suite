@@ -171,6 +171,8 @@ pub struct App {
     pub document: Document,
     /// The form of a new level, while it is open.
     pub level_form: Option<LevelForm>,
+    /// The height of the project zero above NAP as it is being typed, while it is.
+    pub reference_draft: Option<String>,
     /// The floor plan whose tab shows (its path); `None`: the 3D view.
     pub active_plan: Option<String>,
     /// Floor plans open in a document tab, in tab order, each with its own camera and section.
@@ -509,6 +511,7 @@ impl Default for App {
             collab: crate::app::kinds::validator::collab::State::default(),
             document: Document::default(),
             level_form: None,
+            reference_draft: None,
             active_plan: None,
             open_plans: Vec::new(),
             views_picker: None,

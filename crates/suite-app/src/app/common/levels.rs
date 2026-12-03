@@ -40,6 +40,7 @@ impl App {
     pub(crate) fn new_document(&mut self) {
         self.document = Document::default();
         self.level_form = None;
+        self.reference_draft = None;
         self.cuts.clear();
         self.cut_epoch += 1;
         self.underlays.clear();
@@ -51,6 +52,21 @@ impl App {
     pub fn new_level(&mut self, word: &str) {
         let (name, elevation) = self.document.next_level(word);
         self.level_form = Some(LevelForm { name, elevation: format!("{elevation:.3}"), error: None });
+    }
+
+    /// The project zero's height above NAP typed as `text`: empty says it is not known, a number
+    /// sets it; anything else is left as typed until it is a number.
+    pub fn set_reference_text(&mut self, text: String) {
+        match parse_elevation(&text) {
+            Some(height) => {
+                let _ = self.document.set_reference_height(Some(height));
+            }
+            None if text.trim().is_empty() => {
+                let _ = self.document.set_reference_height(None);
+            }
+            None => {}
+        }
+        self.reference_draft = Some(text);
     }
 
     /// Adds the level of the form; a refusal stays in the form.

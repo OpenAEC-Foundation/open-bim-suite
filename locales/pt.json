@@ -2262,6 +2262,11 @@
     "start": "início",
     "end": "fim",
     "crossing": "cruzamento",
-    "the corner is too sharp to join; the end is left square": "O canto é demasiado agudo para ligar; a extremidade fica reta"
+    "the corner is too sharp to join; the end is left square": "O canto é demasiado agudo para ligar; a extremidade fica reta",
+    "Zero level above NAP (m)": "Nível zero acima do NAP (m)",
+    "Heights relative to": "Alturas relativas a",
+    "Zero level": "Nível zero",
+    "NAP": "NAP",
+    "Both": "Ambos"
   }
 }

@@ -2262,6 +2262,11 @@
     "start": "början",
     "end": "slut",
     "crossing": "korsning",
-    "the corner is too sharp to join; the end is left square": "Hörnet är för spetsigt för att anslutas; änden lämnas rak"
+    "the corner is too sharp to join; the end is left square": "Hörnet är för spetsigt för att anslutas; änden lämnas rak",
+    "Zero level above NAP (m)": "Nollnivå över NAP (m)",
+    "Heights relative to": "Höjder relativt",
+    "Zero level": "Nollnivå",
+    "NAP": "NAP",
+    "Both": "Båda"
   }
 }

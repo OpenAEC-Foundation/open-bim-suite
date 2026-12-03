@@ -2262,6 +2262,11 @@
     "start": "inizio",
     "end": "fine",
     "crossing": "incrocio",
-    "the corner is too sharp to join; the end is left square": "L'angolo è troppo acuto per essere collegato; l'estremità resta squadrata"
+    "the corner is too sharp to join; the end is left square": "L'angolo è troppo acuto per essere collegato; l'estremità resta squadrata",
+    "Zero level above NAP (m)": "Livello zero sopra NAP (m)",
+    "Heights relative to": "Quote relative a",
+    "Zero level": "Livello zero",
+    "NAP": "NAP",
+    "Both": "Entrambi"
   }
 }

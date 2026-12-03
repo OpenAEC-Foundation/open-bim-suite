@@ -2262,6 +2262,11 @@
     "start": "başlangıç",
     "end": "bitiş",
     "crossing": "kesişim",
-    "the corner is too sharp to join; the end is left square": "Köşe birleştirmek için çok keskin; uç dik kalır"
+    "the corner is too sharp to join; the end is left square": "Köşe birleştirmek için çok keskin; uç dik kalır",
+    "Zero level above NAP (m)": "NAP üzerindeki sıfır kotu (m)",
+    "Heights relative to": "Kotlar şuna göre",
+    "Zero level": "Sıfır kotu",
+    "NAP": "NAP",
+    "Both": "Her ikisi"
   }
 }

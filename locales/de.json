@@ -2262,6 +2262,11 @@
     "start": "Anfang",
     "end": "Ende",
     "crossing": "Kreuzung",
-    "the corner is too sharp to join; the end is left square": "Die Ecke ist zu spitz für einen Anschluss; das Ende bleibt rechtwinklig"
+    "the corner is too sharp to join; the end is left square": "Die Ecke ist zu spitz für einen Anschluss; das Ende bleibt rechtwinklig",
+    "Zero level above NAP (m)": "Nullniveau über NAP (m)",
+    "Heights relative to": "Höhen relativ zu",
+    "Zero level": "Nullniveau",
+    "NAP": "NAP",
+    "Both": "Beides"
   }
 }

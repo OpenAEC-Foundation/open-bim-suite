@@ -665,6 +665,8 @@ pub impl App {
                     form.elevation = elevation;
                 }
             }
+            Message::ReferenceHeight(text) => self.set_reference_text(text),
+            Message::LevelBasis(basis) => self.document.set_level_basis(basis),
             Message::AddLevel => self.add_level(),
             Message::CancelLevel => self.level_form = None,
             Message::RemoveLevel(path) => {

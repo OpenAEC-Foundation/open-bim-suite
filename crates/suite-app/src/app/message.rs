@@ -139,6 +139,10 @@ pub enum Message {
     NewLevel(&'static str),
     LevelName(String),
     LevelElevation(String),
+    /// The height of the project's zero level above NAP, as typed (empty: not known).
+    ReferenceHeight(String),
+    /// Show levels relative to the project zero, to NAP or both.
+    LevelBasis(bim_core::LevelBasis),
     /// Add the level of the form.
     AddLevel,
     CancelLevel,
