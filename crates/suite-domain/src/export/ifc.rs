@@ -521,6 +521,9 @@ fn identity(format: &str, key: &Key, layer: &str, props: &[(String, String)]) ->
             "IfcDoor" => ("IFCDOOR", "DOOR"),
             "IfcWindow" => ("IFCWINDOW", "WINDOW"),
             "IfcSpace" => ("IFCSPACE", "SPACE"),
+            "IfcPile" => ("IFCPILE", "NOTDEFINED"),
+            // a driving zone says so in its object type
+            "IfcSpatialZone" => ("IFCSPATIALZONE", "USERDEFINED"),
             _ => ("IFCBUILDINGELEMENTPROXY", "NOTDEFINED"),
         },
     };
@@ -536,6 +539,7 @@ fn identity(format: &str, key: &Key, layer: &str, props: &[(String, String)]) ->
     };
     let rhino = format == "Rhino";
     let object_type = if rhino { get("Type") } else { ["type", "Profile", "Definition", "Mesh"].iter().find_map(|k| get(k)) }.map(str::to_string);
+    let object_type = if class == "IFCSPATIALZONE" { get("Zone type").map(str::to_string).or(object_type) } else { object_type };
     let tag = if rhino { get("Id") } else { ["id", "Tekla id"].iter().find_map(|k| get(k)) }.map(str::to_string);
     Identity { name, object_type, tag, class, predefined }
 }
@@ -890,6 +894,8 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             "IFCMECHANICALFASTENER" => format!("{head},$,$,.{}.)", who.predefined),
             // the tag is the long name; an element of its storey, not a composite
             "IFCSPACE" => format!("{head},.ELEMENT.,.{}.,$)", who.predefined),
+            // IFC 4 gives a pile a construction type after its predefined type; 4x3 does not
+            "IFCPILE" => format!("{head},.{}.{})", who.predefined, if x3 { "" } else { ",$" }),
             // made in the workshop
             "IFCELEMENTASSEMBLY" => format!("{head},.FACTORY.,.{}.)", who.predefined),
             _ => format!("{head},.{}.)", who.predefined),

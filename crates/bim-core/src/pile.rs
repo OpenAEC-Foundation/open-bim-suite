@@ -252,6 +252,42 @@ impl Model {
     }
 }
 
+/// The properties a pile or a zone has in a file that other programs read: names and values as
+/// text, levels in metres relative to the project zero.
+pub fn properties(model: &Model, e: &Element) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    if let Some(v) = model.pile_values(e.id).filter(|_| e.is_pile()) {
+        if let Some(kind) = v.kind {
+            out.push(("Pile type", kind));
+        }
+        out.push(("Head level", nap::signed(v.levels.head)));
+        out.push(("Tip level", nap::signed(v.levels.tip)));
+        if let Some(cone) = v.cone_resistance {
+            out.push(("Cone resistance", cone));
+        }
+        if let Some(link) = v.zone {
+            out.push(("Driving zone", model.get(link.zone).map(|z| z.name.clone()).unwrap_or_default()));
+            out.push(("Zone locked", link.locked.to_string()));
+        }
+    }
+    if let Some(z) = e.zone.as_ref().filter(|_| e.is_zone()) {
+        out.push(("Zone type", "Driving zone".into()));
+        if let Some(level) = z.driving_level {
+            out.push(("Driving level", nap::signed(level)));
+        }
+        if let Some(level) = z.tip_level {
+            out.push(("Tip level", nap::signed(level)));
+        }
+        if let Some(cone) = &z.cone_resistance {
+            out.push(("Cone resistance", cone.clone()));
+        }
+        let piles = model.piles_of_zone(e.id);
+        out.push(("Piles", piles.len().to_string()));
+        out.push(("Piles locked", piles.iter().filter(|(_, locked)| *locked).count().to_string()));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -428,6 +464,22 @@ mod tests {
         let plain = Element::in_project(&m.grid, "Plain", None, Shape::Linear(LinearDef { role: Default::default(), start: DVec3::ZERO, end: DVec3::Z, profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0 }));
         let json = serde_json::to_string(&plain).unwrap();
         assert!(!json.contains("\"pile\"") && !json.contains("\"zone\""));
+    }
+
+    #[test]
+    fn a_pile_and_a_zone_tell_what_they_are_to_other_programs() {
+        let mut m = Model::new(TileGrid::default());
+        let z = zone(&mut m, DrivingZone { driving_level: Some(-0.5), tip_level: Some(-16.0), cone_resistance: Some("CPT-01".into()) });
+        let (a, b) = (pile(&mut m, 0.0, -0.93, -18.93), pile(&mut m, 2.0, -0.93, -18.93));
+        m.assign_to_zone(a, z, true).unwrap();
+        m.assign_to_zone(b, z, false).unwrap();
+        let of = |id| properties(&m, m.get(id).unwrap());
+        assert_eq!(of(a), vec![("Pile type", "precast-concrete".to_string()), ("Head level", "-0.500".into()), ("Tip level", "-16.000".into()),
+            ("Cone resistance", "CPT-01".into()), ("Driving zone", "Zone A".into()), ("Zone locked", "true".into())]);
+        assert_eq!(of(b).last().unwrap(), &("Zone locked", "false".to_string()));
+        let zone_props = of(z);
+        assert!(zone_props.contains(&("Piles", "2".to_string())) && zone_props.contains(&("Piles locked", "1".to_string())));
+        assert!(zone_props.contains(&("Zone type", "Driving zone".to_string())));
     }
 
     #[test]

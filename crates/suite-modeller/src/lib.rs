@@ -1559,6 +1559,7 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
     let joints = model.connections_of(e.id).filter(|c| matches!(&c.shape, Shape::Connection(j) if j.primary == e.id));
     let definitions: Vec<&Element> = std::iter::once(e).chain(joints).collect();
     put(crate::export::ifcx::DEFINITION, serde_json::to_string(&definitions).unwrap_or_default());
+    for (key, value) in bim_core::pile::properties(model, e) { put(key, value); }
     match e.shape_in_project(&grid) {
         Shape::Point(p) => {
             put("Size", format!("{} × {} × {}", m(p.size.x), m(p.size.y), m(p.size.z)));
