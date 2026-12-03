@@ -166,6 +166,11 @@ pub struct PlanView {
     pub corner_labels: bool,
     pub office_symbol_lines: usize,
     pub symbol_fills: Vec<Fill>,
+    /// What its colour scheme (kept in its presentation) fills and says, made again from the model
+    /// whenever the view is cut: a fill per room or area, and the notes of the legend; the notes
+    /// also stand at the end of `tags`.
+    pub scheme_fills: Vec<Fill>,
+    pub scheme_notes: Vec<Note>,
     /// And the lines it draws by itself: the swings of its doors.
     pub symbols: Vec<[[f64; 2]; 2]>,
     /// The regions drawn on it in one colour that are no model, under its lines.

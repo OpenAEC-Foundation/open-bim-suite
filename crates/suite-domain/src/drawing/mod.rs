@@ -9,6 +9,7 @@ pub mod element_drawing;
 pub mod underlay;
 pub mod raster;
 pub mod typeface;
+pub mod colour_fill;
 
 pub mod cut;
 pub use cut::*;

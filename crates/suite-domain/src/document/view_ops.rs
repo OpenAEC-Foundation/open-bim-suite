@@ -32,7 +32,7 @@ impl Document {
         }
         self.added += 1;
         let path = uuid(&format!("plan/{}/{level}", self.added));
-        self.plans.push(PlanView { orthophoto: None, path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, layers: LayerSwitches::new(), hidden: Arc::default() });
+        self.plans.push(PlanView { orthophoto: None, path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, layers: LayerSwitches::new(), hidden: Arc::default() });
         Some(path)
     }
 
@@ -360,6 +360,9 @@ impl Document {
             p.corner_labels = false;
             p.office_symbol_lines = 0;
             (p.tags, p.symbols) = of(p);
+            // what its colour scheme says stays
+            let legend = p.scheme_notes.clone();
+            p.tags.extend(legend);
             p.append_sounding_marks();
         }
     }
@@ -368,7 +371,33 @@ impl Document {
     pub fn view_fills(&self, path: &str) -> impl Iterator<Item = &Fill> {
         let plan = self.plan(path);
         let authored = plan.map(|p| p.fills.as_slice()).or_else(|| self.section(path).map(|s| s.fills.as_slice())).unwrap_or_default();
-        authored.iter().chain(plan.into_iter().flat_map(|p| &p.symbol_fills))
+        authored.iter().chain(plan.into_iter().flat_map(|p| p.scheme_fills.iter().chain(&p.symbol_fills)))
+    }
+
+    /// The colour scheme of a floor plan: what its rooms or areas are filled by.
+    pub fn colour_scheme(&self, path: &str) -> Option<crate::drawing::colour_fill::Scheme> {
+        crate::drawing::colour_fill::Scheme::read(&self.plan(path)?.presentation)
+    }
+
+    /// Gives a floor plan a colour scheme, or takes it away (`None`); false when it is no plan or
+    /// has that scheme already. Until the plan is cut again it keeps what the one before made.
+    pub fn set_colour_scheme(&mut self, path: &str, scheme: Option<crate::drawing::colour_fill::Scheme>) -> bool {
+        if self.colour_scheme(path) == scheme {
+            return false;
+        }
+        let Some(plan) = self.plans.iter_mut().find(|p| p.path == path) else { return false };
+        crate::drawing::colour_fill::Scheme::write(scheme.as_ref(), &mut plan.presentation);
+        true
+    }
+
+    /// Sets what a plan's colour scheme fills and says (see `PlanView::scheme_fills`).
+    pub fn set_scheme_result(&mut self, path: &str, fills: Vec<Fill>, notes: Vec<Note>) {
+        let Some(plan) = self.plans.iter_mut().find(|p| p.path == path) else { return };
+        let old = std::mem::take(&mut plan.scheme_notes);
+        plan.tags.retain(|n| !old.contains(n));
+        plan.tags.extend(notes.iter().cloned());
+        plan.scheme_fills = fills;
+        plan.scheme_notes = notes;
     }
 
     pub fn view_presentation(&self, path: &str) -> &Value {
