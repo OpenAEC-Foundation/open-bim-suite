@@ -416,6 +416,62 @@ fn the_remote_lists_places_and_aligns_the_models() {
     assert!(app.place_model_command(&json!({ "action": "set", "model": 5 })).is_err());
 }
 
+/// A square of a file whose world origin and information (site placement, map conversion) are given.
+fn square_in_the_world(name: &str, id: u64, anchor: glam::DVec3, info: &[(&str, &str)]) -> Arc<Model> {
+    let mut model = Arc::try_unwrap(named_square(name, id, 0.0)).ok().expect("a fresh model");
+    model.origins = vec![crate::model::Origin { anchor: Some(anchor), shift: glam::DVec3::ZERO }];
+    model.project.info = info.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    Arc::new(model)
+}
+
+#[test]
+fn a_coordinate_base_places_each_model_by_its_internal_origin_site_or_map_point() {
+    use glam::DVec3;
+    use serde_json::json;
+    let mut app = App::default();
+    app.set_model(square_in_the_world("architect", 7, DVec3::new(100.0, 200.0, 0.0), &[
+        ("IFC site placement (metres)", "1, 2, 0"), ("Georeference eastings, northings (m)", "155000.000, 463000.000"), ("Georeference height (m)", "0.000"),
+    ]));
+    app.add_model(square_in_the_world("structure", 8, DVec3::new(110.0, 205.0, 0.0), &[
+        ("IFC site placement (metres)", "4, 5, 0"), ("IFC true north (degrees)", "30.0000"), ("Georeference eastings, northings (m)", "155010.500, 463005.000"), ("Georeference height (m)", "1.000"),
+    ]));
+    // as loaded, meshes lie by their internal origins
+    assert_eq!(app.models[1].placed.moved, DVec3::ZERO);
+    assert_eq!(app.model.as_ref().unwrap().origins[1].shift, DVec3::ZERO);
+    // by the world: the second file puts its origin 10, 5 from the first's
+    assert!(app.set_base(1, origin::Base::World).unwrap().contains("structure.rvt placed by world"));
+    assert_eq!(app.models[1].placed.moved, DVec3::new(10.0, 5.0, 0.0));
+    assert_eq!(app.model.as_ref().unwrap().origins[1].shift, DVec3::new(10.0, 5.0, 0.0));
+    // internal origins on one spot again: worked out from the file, not from the move before
+    app.set_base(1, origin::Base::Internal).unwrap();
+    assert_eq!(app.models[1].placed.moved, DVec3::ZERO);
+    // the site placements on one spot: the second's site comes where the first's origin lies
+    app.set_base(1, origin::Base::Site).unwrap();
+    assert_eq!(app.models[1].placed.moved, DVec3::new(-4.0, -5.0, 0.0));
+    assert_eq!(app.models[1].placed.base, "site");
+    // the map points: the second lies 10.5, 5, 1 from the first as its map conversion says
+    app.set_base(1, origin::Base::Map).unwrap();
+    assert_eq!(app.models[1].placed.moved, DVec3::new(10.5, 5.0, 1.0));
+    // a typed move is no base any more; the file's own coordinates are the base 'as loaded'
+    app.set_base(1, origin::Base::Loaded).unwrap();
+    assert_eq!((app.models[1].placed.moved, app.models[1].placed.base.as_str()), (DVec3::ZERO, ""));
+    // the remote reports what the files hold and places by a base
+    let listed = app.place_model_command(&json!({ "action": "list" })).unwrap();
+    assert_eq!(listed["models"][1]["file_holds"]["site_placement"], json!([4.0, 5.0, 0.0]));
+    assert_eq!(listed["models"][1]["file_holds"]["true_north"], json!(30.0));
+    assert_eq!(listed["models"][0]["file_holds"]["true_north"], json!(null));
+    let placed = app.place_model_command(&json!({ "action": "base", "model": "structure.rvt", "base": "world" })).unwrap();
+    assert_eq!(placed["models"][1]["moved"], json!([10.0, 5.0, 0.0]));
+    assert_eq!(placed["models"][1]["base"], "world");
+    assert!(app.place_model_command(&json!({ "action": "base", "model": 1, "base": "nowhere" })).is_err());
+    let typed = app.place_model_command(&json!({ "action": "set", "model": 1, "moved": [1.0, 0.0, 0.0] })).unwrap();
+    assert_eq!(typed["models"][1]["base"], "", "a move typed after is no base");
+    // a file without a map conversion says so
+    let mut bare = App::default();
+    bare.set_model(named_square("architect", 7, 0.0));
+    assert!(bare.set_base(0, origin::Base::Map).unwrap_err().contains("no map conversion"));
+}
+
 #[test]
 fn a_new_revision_takes_the_place_and_turn_of_the_model_it_replaces() {
     let mut app = App::default();

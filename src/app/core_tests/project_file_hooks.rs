@@ -13,8 +13,8 @@ pub mod tests {
             work_packages: Default::default(),
             fm: Default::default(),
             models: vec![
-                Source { path: "models/architect.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new() },
-                Source { path: "../structure/frame.rvt".into(), visible: false, moved: [12.5, -3.0, 0.25], zero: [1.0, 2.0, 3.0], turned: 12.5, discipline: "Structure".into(), party: "Engineer BV".into() },
+                Source { path: "models/architect.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new() },
+                Source { path: "../structure/frame.rvt".into(), visible: false, moved: [12.5, -3.0, 0.25], zero: [1.0, 2.0, 3.0], turned: 12.5, discipline: "Structure".into(), party: "Engineer BV".into(), pattern: "frame*.rvt".into(), base: "site".into() },
             ],
             camera: Some(View { target: [1.0, 2.0, 3.0], distance: 40.0, yaw: 0.5, pitch: 0.3, fov_y: 0.8, ortho: true }),
             plane: Some(([0.0, 0.0, 1.0], 2.5)),
@@ -76,6 +76,38 @@ pub mod tests {
         assert!(again.visible[again.models[0].layers.start] && !again.visible[again.models[1].layers.start]);
         assert_eq!((again.camera.yaw, again.camera.distance), (0.75, 42.0));
         assert_eq!(again.plane.map(|p| p.offset), Some(2.5));
+    }
+
+    #[test]
+    fn a_newer_revision_of_a_file_opens_in_the_place_of_the_one_the_project_names() {
+        let folder = std::env::temp_dir().join(format!("o3v-revision-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (a, old, new) = (folder.join("architect.ifc"), folder.join("structure_rev1.ifc"), folder.join("structure_rev2.ifc"));
+        // the session: the structure is placed by its site and corrected by hand
+        let mut app = App::default();
+        app.set_model(square(&a));
+        app.add_model(square(&old));
+        app.models[1].placed.moved = DVec3::new(21.735, 19.022, 0.0);
+        app.models[1].placed.turned = 1.5;
+        app.models[1].placed.base = "site".into();
+        app.models[1].placed.pattern = "structure_rev*.ifc".into();
+        let project = Project::read(&app.project_now(&folder).write()).expect("reads back");
+        assert_eq!((project.models[1].pattern.as_str(), project.models[1].base.as_str()), ("structure_rev*.ifc", "site"));
+        // the revision arrives: the old file is gone and the project opens the new one
+        std::fs::write(&new, b"").unwrap();
+        std::fs::write(&a, b"").unwrap();
+        let (_, there, missing) = App::files(&folder.join("p.project.ifcx"), &project);
+        assert_eq!((there, missing), (vec![a.clone(), new.clone()], Vec::<String>::new()));
+        let mut again = App::default();
+        again.project_opening = Some(Opening { project, folder: folder.clone(), missing: Vec::new() });
+        again.set_model(square(&a));
+        again.add_model(square(&new));
+        again.settle_project();
+        let entry = &again.models[1];
+        assert_eq!((entry.placed.moved, entry.placed.turned), (DVec3::new(21.735, 19.022, 0.0), 1.5), "the correction survives the revision");
+        assert_eq!((entry.placed.base.as_str(), entry.placed.pattern.as_str()), ("site", "structure_rev*.ifc"));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
 }

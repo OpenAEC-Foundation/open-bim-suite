@@ -61,11 +61,15 @@ pub impl App {
                 svg(svg::Handle::from_memory(if open { Icon::DisclosureExpanded } else { Icon::DisclosureCollapsed }.bytes()))
                     .width(12).height(12).style(move |_, _| svg::Style { color: Some(p.text_secondary) })
             };
-            let label = column![
+            let mut label = column![
                 text(own.file_name()).size(12).font(FONT_BOLD).color(if picked { p.accent } else if shown { p.text } else { p.text_muted })
                     .wrapping(Wrapping::WordOrGlyph),
                 text(own.format.clone()).size(10).color(p.text_secondary),
             ].spacing(0).width(Fill);
+            // how far the model is moved and turned against its file: the correction lives here
+            if let Some(offset) = crate::app::origin::offset_text(&entry.placed, l) {
+                label = label.push(text(offset).size(10).color(p.accent).wrapping(Wrapping::WordOrGlyph));
+            }
             let name = button(row![arrow, label].spacing(6).align_y(Center)).padding([2, 4]).width(Fill)
                 .style(move |_, status| if picked { p.ribbon_button(true, status) } else { p.row_button(status) })
                 .on_press(Message::PickModel(i));
@@ -308,7 +312,7 @@ pub impl App {
             }
             // the design options and variants of the modelled project
             if let Some(rows) = self.options_panel(p, l) {
-                content = content.push(section(l.text("Ontwerpopties", "Design options"))).push(rows).push(rule::horizontal(1));
+                content = content.push(section(if self.modeller.options_ui.shown { l.text("Project", "Project") } else { l.text("Ontwerpopties", "Design options") })).push(rows).push(rule::horizontal(1));
             }
             if picked && !pd.info.is_empty() {
                 content = content.push(section(l.text("Project", "Project")));

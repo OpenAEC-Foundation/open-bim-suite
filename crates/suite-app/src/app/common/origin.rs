@@ -37,10 +37,12 @@ pub enum Message {
     Turn(String),
     /// Use the turn typed (Enter).
     Turned,
-    /// The discipline (0) or the party (1) typed for the picked model.
+    /// The discipline (0), the party (1) or the file name pattern (2) typed for the picked model.
     Label(usize, String),
     /// Use the discipline or party typed (Enter).
     Labelled(usize),
+    /// Place the picked model by a coordinate base.
+    Base(Base),
     /// The map of a model (by its id) came, as RGBA rows, or why not.
     Map(u64, Result<Arc<Vec<u8>>, String>),
 }
@@ -67,8 +69,108 @@ pub struct Placed {
     typed: [[Option<String>; 3]; 2],
     typed_turn: Option<String>,
     /// The discipline and the party as typed, until Enter.
-    typed_label: [Option<String>; 2],
+    /// and the file name pattern (the third) of the newer revisions of the file.
+    typed_label: [Option<String>; 3],
+    /// A pattern of file names (`*` and `?`) that a newer revision of the file matches: when the
+    /// project opens and the file is gone, the newest file of its folder that fits stands in
+    /// its place, moved and turned as this one.
+    pub pattern: String,
+    /// The coordinate base the model was last placed by (see [`Base`]); empty when none was chosen.
+    pub base: String,
     pub map: Map,
+}
+
+/// Which point of a model's file lies at the common zero of the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Base {
+    /// The model as it was loaded: a model of meshes lies by its internal origin; one that takes
+    /// part with an analysis model lies by where its file puts its origin in the world.
+    Loaded,
+    /// The internal origin of each file lies on one spot.
+    Internal,
+    /// The world origin of each file (where it puts its internal origin in the world): the models
+    /// lie against each other as their files' world coordinates say.
+    World,
+    /// The site placement of each file lies on one spot.
+    Site,
+    /// The map conversion of each file: the models lie against each other as their map points do.
+    Map,
+}
+
+impl Base {
+    pub const ALL: [Base; 5] = [Base::Loaded, Base::Internal, Base::World, Base::Site, Base::Map];
+
+    /// The name the project file and the remote use.
+    pub fn key(self) -> &'static str {
+        match self {
+            Base::Loaded => "loaded",
+            Base::Internal => "internal",
+            Base::World => "world",
+            Base::Site => "site",
+            Base::Map => "map",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Base> {
+        Self::ALL.into_iter().find(|b| b.key().eq_ignore_ascii_case(key.trim()))
+    }
+}
+
+/// The numbers of a model's project information row, when it has the row.
+fn info_numbers(info: &[(String, String)], key: &str) -> Option<Vec<f64>> {
+    let value = &info.iter().find(|(k, _)| k == key)?.1;
+    value.split(',').map(|part| part.trim().parse::<f64>().ok()).collect()
+}
+
+/// Where the file puts its site, in metres in its own coordinates.
+pub fn site_point(info: &[(String, String)]) -> Option<DVec3> {
+    // the keys the IFC reader writes
+    let p = info_numbers(info, "IFC site placement (metres)")?;
+    (p.len() == 3).then(|| DVec3::new(p[0], p[1], p[2]))
+}
+
+/// Where the file's map conversion puts its origin: eastings, northings and height (metres).
+pub fn map_point(info: &[(String, String)]) -> Option<DVec3> {
+    let en = info_numbers(info, "Georeference eastings, northings (m)")?;
+    let height = info_numbers(info, "Georeference height (m)").and_then(|h| h.first().copied()).unwrap_or(0.0);
+    (en.len() == 2).then(|| DVec3::new(en[0], en[1], height))
+}
+
+/// The true north of the file in degrees anticlockwise from its y axis.
+pub fn true_north(info: &[(String, String)]) -> Option<f64> {
+    info_numbers(info, "IFC true north (degrees)")?.first().copied()
+}
+
+/// The move that puts a model by `base`. `shift` is where the model's internal origin lies in
+/// the scene without a move, `own` the project information of its file and `reference` the map
+/// point of the first model that has one: the map points are taken against it. `anchors` are
+/// the world origins of the model and of the first model that has one. A translation only: the
+/// turn of a model stays as it is.
+pub(crate) fn base_move(base: Base, shift: DVec3, own: &[(String, String)], reference: Option<DVec3>, anchors: Option<(DVec3, DVec3)>) -> Result<DVec3, String> {
+    match base {
+        Base::Loaded => Ok(DVec3::ZERO),
+        Base::Internal => Ok(-shift),
+        Base::World => anchors.map(|(own, first)| own - first - shift).ok_or_else(|| "The file holds no world origin".to_string()),
+        Base::Site => site_point(own).map(|site| -shift - site).ok_or_else(|| "The file holds no site placement".to_string()),
+        Base::Map => {
+            let own = map_point(own).ok_or("The file holds no map conversion")?;
+            Ok(own - reference.unwrap_or(own) - shift)
+        }
+    }
+}
+
+/// How far a model is moved and turned, as the explorer shows it under its name; none while it
+/// lies where its file puts it.
+pub fn offset_text(placed: &Placed, l: Language) -> Option<String> {
+    if placed.moved == DVec3::ZERO && placed.turned == 0.0 {
+        return None;
+    }
+    let at = placed.moved;
+    let mut said = format!("{}: {} / {} / {}", l.text("verschuiving", "offset"), shown(at.x), shown(at.y), shown(at.z));
+    if placed.turned != 0.0 {
+        said.push_str(&format!(", {} {}°", l.text("gedraaid", "turned"), shown(placed.turned)));
+    }
+    Some(said)
 }
 
 /// The move and turn of a model that lay two of its points (`from`, in the scene) on two
@@ -103,6 +205,26 @@ impl App {
         self.gis.fetched.contains(&model.id)
     }
 
+    /// Places model `i` by a coordinate base: its move becomes the one that puts that point of its
+    /// file at the common zero (see [`base_move`]); says what it did.
+    pub fn set_base(&mut self, i: usize, base: Base) -> Result<String, String> {
+        let scene = self.model.clone().ok_or("No model is open")?;
+        let entry = self.models.get(i).ok_or_else(|| format!("no model {i}"))?;
+        // where the model's internal origin lies in the scene without its move
+        let first_origin: usize = self.models[..i].iter().map(|e| e.model.origins.len().max(1)).sum();
+        let shift = scene.origins.get(first_origin).map_or(DVec3::ZERO, |o| o.shift) - entry.placed.moved;
+        let reference = self.models.iter().filter(|e| !self.is_map_layer(&e.model)).find_map(|e| map_point(&e.model.project.info));
+        let anchor = |e: &ModelEntry| e.model.origins.iter().find_map(|o| o.anchor);
+        let anchors = anchor(entry).zip(self.models.iter().find_map(anchor));
+        let moved = base_move(base, shift, &entry.model.project.info, reference, anchors)?;
+        let entry = &mut self.models[i];
+        entry.placed.moved = moved;
+        entry.placed.base = if base == Base::Loaded { String::new() } else { base.key().to_string() };
+        let name = entry.model.file_name();
+        self.replace_models();
+        Ok(format!("{name} placed by {}: moved {:.3}, {:.3}, {:.3} m", base.key(), moved.x, moved.y, moved.z))
+    }
+
     /// The remote's `place_model`: where each open model is placed (`list`), a model's move,
     /// turn and zero point set (`set`), a model aligned by two pairs of points (`align`), or a
     /// new revision of its file put in its place (`replace`). A model by its place in the list
@@ -113,6 +235,9 @@ impl App {
             json!(app.models.iter().enumerate().map(|(k, e)| json!({
                 "index": k, "file": e.model.file_name(), "visible": e.visible,
                 "moved": e.placed.moved.to_array(), "turned": e.placed.turned, "zero": e.placed.zero.to_array(),
+                "pattern": e.placed.pattern, "base": e.placed.base,
+                // what the file holds, to choose a coordinate base by
+                "file_holds": { "site_placement": site_point(&e.model.project.info).map(|p| p.to_array()), "map_conversion": map_point(&e.model.project.info).map(|p| p.to_array()), "true_north": true_north(&e.model.project.info) },
             })).collect::<Vec<_>>())
         };
         let action = a.get("action").and_then(|v| v.as_str()).unwrap_or("list");
@@ -147,9 +272,20 @@ impl App {
                 if let Some(zero) = point(a.get("zero")) {
                     entry.placed.zero = zero;
                 }
+                if let Some(pattern) = a.get("pattern").and_then(|v| v.as_str()) {
+                    entry.placed.pattern = pattern.trim().to_string();
+                }
+                if a.get("moved").is_some() {
+                    entry.placed.base.clear();
+                }
                 let name = entry.model.file_name();
                 self.replace_models();
                 format!("{name} placed")
+            }
+            "base" => {
+                let key = a.get("base").and_then(|v| v.as_str()).ok_or("give the base: loaded, internal, world, site or map")?;
+                let base = Base::parse(key).ok_or_else(|| format!("unknown base {key} (loaded, internal, world, site, map)"))?;
+                self.set_base(i, base)?
             }
             "align" => {
                 let pairs = a.get("pairs").and_then(|v| v.as_array()).filter(|p| p.len() == 2).ok_or("give two pairs: [{from: [x,y,z], to: [x,y,z]}, {from, to}]")?;
@@ -170,7 +306,7 @@ impl App {
                     other => format!("{other:?}"),
                 }
             }
-            other => return Err(format!("place_model: unknown action {other} (list, set, align, replace)")),
+            other => return Err(format!("place_model: unknown action {other} (list, set, base, align, replace)")),
         };
         Ok(json!({ "said": said, "models": list(self) }))
     }
@@ -199,6 +335,15 @@ impl App {
             }
             return Task::none();
         }
+        if let Message::Base(base) = message {
+            if let Some(i) = self.picked_model {
+                self.status = match self.set_base(i, base) {
+                    Ok(said) => crate::app::Status::Loaded(said),
+                    Err(e) => crate::app::Status::Error(e),
+                };
+            }
+            return Task::none();
+        }
         self.typed_origin(message);
         Task::none()
     }
@@ -223,17 +368,24 @@ impl App {
     fn typed_origin(&mut self, message: Message) {
         let Some(entry) = self.picked_model.and_then(|i| self.models.get_mut(i)) else { return };
         match message {
-            Message::Map(..) => {}
+            Message::Map(..) | Message::Base(..) => {}
             Message::Turn(typed) => entry.placed.typed_turn = Some(typed),
-            Message::Label(which, typed) => entry.placed.typed_label[which.min(1)] = Some(typed),
+            Message::Label(which, typed) => entry.placed.typed_label[which.min(2)] = Some(typed),
             Message::Labelled(which) => {
-                let which = which.min(1);
+                let which = which.min(2);
                 let Some(typed) = entry.placed.typed_label[which].take() else { return };
-                let slot = if which == 0 { &mut entry.discipline } else { &mut entry.party };
+                let slot = match which {
+                    0 => &mut entry.discipline,
+                    1 => &mut entry.party,
+                    _ => &mut entry.placed.pattern,
+                };
                 let typed = typed.trim().to_string();
                 if *slot != typed {
                     *slot = typed;
-                    self.replace_models();
+                    // the pattern only matters when the project opens: the scene stays
+                    if which < 2 {
+                        self.replace_models();
+                    }
                 }
             }
             Message::Turned => {
@@ -260,6 +412,7 @@ impl App {
                     return;
                 }
                 entry.placed.moved = next;
+                entry.placed.base.clear();
                 self.replace_models();
             }
         }
@@ -340,6 +493,7 @@ impl App {
         let mut rows = column![
             label(l.text("Discipline", "Discipline"), 0, &entry.discipline),
             label(l.text("Partij", "Party"), 1, &entry.party),
+            label(l.text("Bestandsnaampatroon", "File name pattern"), 2, &entry.placed.pattern),
             line(l.text("Model verplaatst (m)", "Model moved (m)"), Moves::Model, entry.placed.moved),
             row![
                 text(l.text("Model gedraaid (°)", "Model turned (°)").to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
@@ -377,6 +531,31 @@ impl App {
                 "Klik een punt van het model en waar het heen moet, en dan een tweede punt en waar dat heen moet (bijv. twee stramienkruisingen). Het model draait en schuift zo dat beide paren op elkaar vallen. Esc breekt af.",
                 "Click a point of the model and where it should go, then a second point and where that should go (such as two grid crossings). The model turns and moves so both pairs meet. Esc stops.",
             ).to_string()).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph));
+        }
+        // which point of the file lies at the common zero, and what the file holds to choose by
+        let chosen = Base::parse(&entry.placed.base).unwrap_or(Base::Loaded);
+        let base_label = |b: Base| match b {
+            Base::Loaded => l.text("Zoals geladen", "As loaded"),
+            Base::Internal => l.text("Interne oorsprong", "Internal origin"),
+            Base::World => l.text("Wereldcoördinaten", "World coordinates"),
+            Base::Site => l.text("Site-plaatsing", "Site placement"),
+            Base::Map => l.text("Kaartconversie", "Map conversion"),
+        };
+        rows = rows.push(text(l.text("Coördinatenbasis", "Coordinate base").to_string()).size(12).color(p.text_secondary));
+        rows = rows.push(row(Base::ALL.map(|b| button(base_label(b), b == chosen, AppMessage::Origin(Message::Base(b))).into())).spacing(4).wrap());
+        let info = &entry.model.project.info;
+        let mut holds = Vec::new();
+        if let Some(s) = site_point(info) {
+            holds.push(format!("{} {}, {}, {}", base_label(Base::Site), shown(s.x), shown(s.y), shown(s.z)));
+        }
+        if let Some(m) = map_point(info) {
+            holds.push(format!("{} {}, {}, {}", base_label(Base::Map), shown(m.x), shown(m.y), shown(m.z)));
+        }
+        if let Some(n) = true_north(info) {
+            holds.push(format!("{} {}°", l.text("Ware noorden", "True north"), shown(n)));
+        }
+        if !holds.is_empty() {
+            rows = rows.push(text(format!("{} {}", l.text("Het bestand bevat:", "The file holds:"), holds.join(" · "))).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph));
         }
         // a new revision of the file in its place, moved and turned as this one
         rows = rows.push(
@@ -550,6 +729,43 @@ mod tests {
         assert!(place(p1, moved, t, pivot_after).distance(b1) < 1e-9);
         // points on top of each other in plan give no turn
         assert!(aligned_by_pairs(by, turned, pivot, [a0, a0 + DVec3::Z], [b0, b1]).is_none());
+    }
+
+    #[test]
+    fn a_coordinate_base_moves_the_models_internal_origin_site_or_map_point_to_the_common_zero() {
+        let info = |rows: &[(&str, &str)]| rows.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+        let own = info(&[
+            ("IFC site placement (metres)", "15.867, 23.452, 0"),
+            ("Georeference eastings, northings (m)", "155000.5, 463000.25"),
+            ("Georeference height (m)", "1"),
+        ]);
+        // the model lies 3, 4 from the first model's origin in the scene when it is not moved
+        let shift = DVec3::new(3.0, 4.0, 0.0);
+        let reference = Some(DVec3::new(155000.0, 463000.0, 0.0));
+        let anchors = Some((DVec3::new(110.0, 205.0, 0.0), DVec3::new(100.0, 200.0, 0.0)));
+        assert_eq!(base_move(Base::Loaded, shift, &own, reference, anchors), Ok(DVec3::ZERO));
+        assert_eq!(base_move(Base::Internal, shift, &own, reference, anchors), Ok(DVec3::new(-3.0, -4.0, 0.0)));
+        // the files' world origins lie 10, 5 apart; 3, 4 of it is there already
+        assert_eq!(base_move(Base::World, shift, &own, reference, anchors), Ok(DVec3::new(7.0, 1.0, 0.0)));
+        assert!(base_move(Base::World, shift, &own, reference, None).unwrap_err().contains("world origin"));
+        let site = base_move(Base::Site, shift, &own, reference, anchors).unwrap();
+        assert!(site.distance(DVec3::new(-18.867, -27.452, 0.0)) < 1e-9, "{site:?}");
+        assert_eq!(base_move(Base::Map, shift, &own, reference, anchors), Ok(DVec3::new(-2.5, -3.75, 1.0)));
+        // a file without what the base needs says so
+        assert!(base_move(Base::Site, shift, &[], reference, anchors).unwrap_err().contains("site placement"));
+        assert!(base_move(Base::Map, shift, &[], reference, anchors).unwrap_err().contains("map conversion"));
+        assert_eq!((Base::parse("site"), Base::parse("Map"), Base::parse("x")), (Some(Base::Site), Some(Base::Map), None));
+        assert_eq!(Base::parse("world"), Some(Base::World));
+    }
+
+    #[test]
+    fn the_explorer_shows_how_far_a_model_is_moved_and_turned() {
+        let mut placed = Placed::default();
+        assert_eq!(offset_text(&placed, Language::English), None);
+        placed.moved = DVec3::new(21.735, 19.022, 0.0);
+        assert_eq!(offset_text(&placed, Language::English).as_deref(), Some("offset: 21.735 / 19.022 / 0"));
+        placed.turned = 12.5;
+        assert_eq!(offset_text(&placed, Language::Dutch).as_deref(), Some("verschuiving: 21.735 / 19.022 / 0, gedraaid 12.5°"));
     }
 
     #[test]

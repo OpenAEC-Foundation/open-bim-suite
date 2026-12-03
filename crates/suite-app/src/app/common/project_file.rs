@@ -64,6 +64,56 @@ pub struct Source {
     pub discipline: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub party: String,
+    /// A pattern of file names (`*` and `?`, in the file's folder) that a newer revision of the
+    /// file fits: when the file itself is gone, the newest one that fits is opened in its place
+    /// and takes its move, turn and visibility.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pattern: String,
+    /// The coordinate base the model was placed by (loaded, internal, site, map); its move is
+    /// kept in `moved`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub base: String,
+}
+
+/// Whether `text` fits `pattern`, where `*` stands for any run of characters and `?` for one;
+/// capitals count as small letters.
+pub fn wildcard(pattern: &str, text: &str) -> bool {
+    let (p, t): (Vec<char>, Vec<char>) = (pattern.to_lowercase().chars().collect(), text.to_lowercase().chars().collect());
+    let (mut pi, mut ti, mut star, mut mark) = (0, 0, None, 0);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = ti;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ti = mark;
+        } else {
+            return false;
+        }
+    }
+    p[pi..].iter().all(|c| *c == '*')
+}
+
+/// The newest file in `folder` whose name fits `pattern` (the later name where two are as new).
+pub fn newest_match(folder: &Path, pattern: &str) -> Option<PathBuf> {
+    let mut best: Option<(std::time::SystemTime, String, PathBuf)> = None;
+    for entry in std::fs::read_dir(folder).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() || !wildcard(pattern, &name) {
+            continue;
+        }
+        let key = (meta.modified().unwrap_or(std::time::UNIX_EPOCH), name);
+        if best.as_ref().is_none_or(|b| (b.0, &b.1) < (key.0, &key.1)) {
+            best = Some((key.0, key.1, entry.path()));
+        }
+    }
+    best.map(|b| b.2)
 }
 
 pub(crate) fn is_zero(v: &f64) -> bool {
@@ -172,7 +222,7 @@ impl App {
             .models
             .iter()
             .filter(|entry| entry.model.path.is_absolute())
-            .map(|entry| Source { path: named(folder, &entry.model.path), visible: entry.visible, moved: entry.placed.moved.to_array(), zero: entry.placed.zero.to_array(), turned: entry.placed.turned, discipline: entry.discipline.clone(), party: entry.party.clone() })
+            .map(|entry| Source { path: named(folder, &entry.model.path), visible: entry.visible, moved: entry.placed.moved.to_array(), zero: entry.placed.zero.to_array(), turned: entry.placed.turned, discipline: entry.discipline.clone(), party: entry.party.clone(), pattern: entry.placed.pattern.clone(), base: entry.placed.base.clone() })
             .collect();
         let mut work_packages = self.work_packages.clone();
         work_packages.map_sources(|path| PathBuf::from(named(folder, path)));
@@ -231,8 +281,17 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn files(file: &Path, project: &Project) -> (PathBuf, Vec<PathBuf>, Vec<String>) {
         let folder = file.parent().map(PathBuf::from).unwrap_or_default();
-        let (there, missing): (Vec<PathBuf>, Vec<PathBuf>) = project.models.iter().map(|s| resolved(&folder, &s.path)).partition(|p| p.exists());
-        (folder, there, missing.iter().map(|p| p.to_string_lossy().into_owned()).collect())
+        let (mut there, mut missing) = (Vec::new(), Vec::new());
+        for source in &project.models {
+            let path = resolved(&folder, &source.path);
+            // a file that is gone is stood in for by the newest of its folder that fits its pattern
+            let newer = || path.parent().filter(|_| !source.pattern.is_empty()).and_then(|dir| newest_match(dir, &source.pattern));
+            match path.exists().then(|| path.clone()).or_else(newer) {
+                Some(found) => there.push(found),
+                None => missing.push(path.to_string_lossy().into_owned()),
+            }
+        }
+        (folder, there, missing)
     }
 
     /// Opens a project here and now, without messages (the command line's screenshot): its
@@ -271,7 +330,17 @@ impl App {
         let mut moved = false;
         for source in &project.models {
             let path = resolved(&folder, &source.path);
-            let Some(entry) = self.models.iter_mut().find(|entry| entry.model.path == path) else { continue };
+            // the file itself, else a newer revision of it: one of its folder that fits its pattern
+            let same = |entry: &crate::app::ModelEntry| entry.model.path == path;
+            let revision = |entry: &crate::app::ModelEntry| {
+                !source.pattern.is_empty()
+                    && entry.model.path.parent() == path.parent()
+                    && wildcard(&source.pattern, &entry.model.file_name())
+            };
+            let Some(at) = self.models.iter().position(same).or_else(|| self.models.iter().position(revision)) else { continue };
+            let entry = &mut self.models[at];
+            entry.placed.pattern = source.pattern.clone();
+            entry.placed.base = source.base.clone();
             entry.visible = source.visible;
             entry.placed.moved = DVec3::from_array(source.moved);
             entry.placed.zero = DVec3::from_array(source.zero);
@@ -331,8 +400,8 @@ mod tests {
             work_packages: Default::default(),
             fm: Default::default(),
             models: vec![
-                Source { path: "models/architect.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new() },
-                Source { path: "../structure/frame.rvt".into(), visible: false, moved: [12.5, -3.0, 0.25], zero: [1.0, 2.0, 3.0], turned: 12.5, discipline: "Structure".into(), party: "Engineer BV".into() },
+                Source { path: "models/architect.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new() },
+                Source { path: "../structure/frame.rvt".into(), visible: false, moved: [12.5, -3.0, 0.25], zero: [1.0, 2.0, 3.0], turned: 12.5, discipline: "Structure".into(), party: "Engineer BV".into(), pattern: "frame*.rvt".into(), base: "site".into() },
             ],
             camera: Some(View { target: [1.0, 2.0, 3.0], distance: 40.0, yaw: 0.5, pitch: 0.3, fov_y: 0.8, ortho: true }),
             plane: Some(([0.0, 0.0, 1.0], 2.5)),
@@ -351,8 +420,42 @@ mod tests {
         // a file written before a field was there still reads
         let old = r#"{"data":[{"path":"p","attributes":{"openaec::project":{"version":1,"models":[{"path":"a.ifc"}]}}}]}"#;
         let read = Project::read(old).expect("a project");
-        assert_eq!(read.models, vec![Source { path: "a.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new() }]);
+        assert_eq!(read.models, vec![Source { path: "a.ifc".into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: String::new(), base: String::new() }]);
         assert_eq!((read.camera, read.plane), (None, None));
+    }
+
+    #[test]
+    fn file_name_patterns_fit_with_stars_and_question_marks_whatever_the_capitals() {
+        assert!(wildcard("structure*.ifc", "Structure_rev12.IFC"));
+        assert!(wildcard("*_W_R??.ifc", "Aloysiuslocatie_W_R26.ifc"));
+        assert!(wildcard("a*b*c", "aXXbYYc") && wildcard("*", "") && wildcard("", ""));
+        assert!(!wildcard("structure*.ifc", "structure_rev12.rvt"));
+        assert!(!wildcard("*_R??.ifc", "x_R2.ifc"));
+        assert!(!wildcard("a?", "a"));
+    }
+
+    #[test]
+    fn a_file_that_is_gone_is_stood_in_for_by_the_newest_one_that_fits_its_pattern() {
+        let folder = std::env::temp_dir().join(format!("o3v-pattern-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let write = |name: &str, seconds: u64| {
+            let file = std::fs::File::create(folder.join(name)).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + seconds)).unwrap();
+        };
+        write("structure_rev1.ifc", 0);
+        write("structure_rev3.ifc", 200);
+        write("structure_rev2.ifc", 100);
+        write("architect_rev9.ifc", 900);
+        assert_eq!(newest_match(&folder, "structure*.ifc"), Some(folder.join("structure_rev3.ifc")));
+        assert_eq!(newest_match(&folder, "services*.ifc"), None);
+        // the project names a revision that is gone: the newest that fits opens, a source without a pattern stays missing
+        let named = |path: &str, pattern: &str| Source { path: path.into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: pattern.into(), base: String::new() };
+        let project = Project { version: 1, work_packages: Default::default(), fm: Default::default(), models: vec![named("structure_rev0.ifc", "structure*.ifc"), named("architect_rev0.ifc", ""), named("structure_rev1.ifc", "")], camera: None, plane: None };
+        let (_, there, missing) = App::files(&folder.join("p.project.ifcx"), &project);
+        assert_eq!(there, vec![folder.join("structure_rev3.ifc"), folder.join("structure_rev1.ifc")]);
+        assert_eq!(missing, vec![folder.join("architect_rev0.ifc").to_string_lossy().into_owned()]);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

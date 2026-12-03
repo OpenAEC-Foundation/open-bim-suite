@@ -2244,7 +2244,7 @@
     "Save…": "Kaydet…",
     "There are changes that are not saved yet:": "Henüz kaydedilmemiş değişiklikler var:",
     " · or type distances in mm, for example 5400, 5400 or 3*5400, and press Enter": " · veya mm cinsinden mesafeleri yazın, örneğin 5400, 5400 veya 3*5400, ve Enter'a basın",
-    "not valid distances": "geçersiz mesafeler",
+    "not valid distances": "geçersiz mesafeler",
     "ANGLE": "AÇI",
     "Angle step for Ortho and Shift: the line stays on multiples of it": "Orto ve Shift için açı adımı: çizgi katlarında kalır",
     "A step of your own, in degrees": "Kendi adımınız, derece olarak",
@@ -2277,6 +2277,16 @@
     "Open section": "Kesiti aç",
     "Remove section": "Kesiti kaldır",
     "Wall centre": "Duvar ekseni",
-    "Wall faces": "Duvar yüzleri"
+    "Wall faces": "Duvar yüzleri",
+    "File name pattern": "Dosya adı deseni",
+    "As loaded": "Yüklendiği gibi",
+    "Internal origin": "İç orijin",
+    "World coordinates": "Dünya koordinatları",
+    "Site placement": "Saha yerleşimi",
+    "Map conversion": "Harita dönüşümü",
+    "Coordinate base": "Koordinat tabanı",
+    "True north": "Gerçek kuzey",
+    "The file holds:": "Dosya şunları içerir:",
+    "offset": "kayma"
   }
 }

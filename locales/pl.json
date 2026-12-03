@@ -2244,7 +2244,7 @@
     "Save…": "Zapisz…",
     "There are changes that are not saved yet:": "Są zmiany, które nie zostały jeszcze zapisane:",
     " · or type distances in mm, for example 5400, 5400 or 3*5400, and press Enter": " · lub wpisz odległości w mm, na przykład 5400, 5400 lub 3*5400, i naciśnij Enter",
-    "not valid distances": "nieprawidłowe odległości",
+    "not valid distances": "nieprawidłowe odległości",
     "ANGLE": "KĄT",
     "Angle step for Ortho and Shift: the line stays on multiples of it": "Krok kąta dla Orto i Shift: linia zostaje na jego wielokrotnościach",
     "A step of your own, in degrees": "Własny krok, w stopniach",
@@ -2277,6 +2277,16 @@
     "Open section": "Otwórz przekrój",
     "Remove section": "Usuń przekrój",
     "Wall centre": "Oś ściany",
-    "Wall faces": "Lica ściany"
+    "Wall faces": "Lica ściany",
+    "File name pattern": "Wzorzec nazwy pliku",
+    "As loaded": "Jak wczytano",
+    "Internal origin": "Początek wewnętrzny",
+    "World coordinates": "Współrzędne świata",
+    "Site placement": "Położenie terenu",
+    "Map conversion": "Przeliczenie mapowe",
+    "Coordinate base": "Baza współrzędnych",
+    "True north": "Północ rzeczywista",
+    "The file holds:": "Plik zawiera:",
+    "offset": "przesunięcie"
   }
 }

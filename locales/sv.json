@@ -2244,7 +2244,7 @@
     "Save…": "Spara…",
     "There are changes that are not saved yet:": "Det finns ändringar som inte har sparats än:",
     " · or type distances in mm, for example 5400, 5400 or 3*5400, and press Enter": " · eller skriv avstånd i mm, till exempel 5400, 5400 eller 3*5400, och tryck på Enter",
-    "not valid distances": "ogiltiga avstånd",
+    "not valid distances": "ogiltiga avstånd",
     "ANGLE": "VINKEL",
     "Angle step for Ortho and Shift: the line stays on multiples of it": "Vinkelsteg för Orto och Skift: linjen stannar på multiplar av det",
     "A step of your own, in degrees": "Ett eget steg, i grader",
@@ -2277,6 +2277,16 @@
     "Open section": "Öppna snitt",
     "Remove section": "Ta bort snitt",
     "Wall centre": "Väggens mittlinje",
-    "Wall faces": "Väggens ytor"
+    "Wall faces": "Väggens ytor",
+    "File name pattern": "Filnamnsmönster",
+    "As loaded": "Som inläst",
+    "Internal origin": "Intern origo",
+    "World coordinates": "Världskoordinater",
+    "Site placement": "Tomtens placering",
+    "Map conversion": "Kartkonvertering",
+    "Coordinate base": "Koordinatbas",
+    "True north": "Sann norr",
+    "The file holds:": "Filen innehåller:",
+    "offset": "förskjutning"
   }
 }
