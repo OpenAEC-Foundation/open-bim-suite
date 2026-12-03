@@ -748,7 +748,7 @@ impl App {
     }
 
     /// The dimension picked on the view shown, or on the sheet shown: its view and index.
-    pub(crate) fn picked_dimension(&self) -> Option<(String, usize)> {
+    pub fn picked_dimension(&self) -> Option<(String, usize)> {
         match (self.shown_view(), self.mark_pick, self.sheet_pick) {
             (Some(view), Some(MarkPick::Dimension(k)), _) => Some((view.to_string(), k)),
             (None, _, Some(crate::app::paper::SheetPick::Dimension(i, k))) => self.placed_plan(i).map(|v| (v, k)),

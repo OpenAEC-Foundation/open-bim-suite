@@ -131,3 +131,44 @@ fn loose_values_are_an_own_type_that_can_be_made_a_named_one() {
     let _ = app.update(Message::Undo);
     assert_eq!(held(&app, id), None, "one step back");
 }
+
+/// The model with a floor plan shown and the second dimension style `Detail` in its document.
+fn plan_with_marks() -> (App, String) {
+    let mut app = model();
+    let level = app.document.levels()[0].path.clone();
+    let plan = app.document.add_plan(&level).expect("a plan of the level");
+    app.active_plan = Some(plan.clone().into());
+    let mut detail = crate::document::DimensionStyle::standard();
+    detail.name = "Detail".into();
+    app.document.set_dimension_style(detail);
+    assert!(app.document.add_dimension(&plan, [0.0, 0.0], [4.0, 0.0]));
+    assert!(app.document.add_note(&plan, [1.0, 1.0], "Remark"));
+    (app, plan)
+}
+
+fn dimension_style(app: &App, plan: &str) -> usize {
+    app.document.view_marks(plan).unwrap().0[0].style
+}
+
+#[test]
+fn a_picked_dimension_shows_the_same_selector_with_the_dimension_styles() {
+    let (mut app, plan) = plan_with_marks();
+    assert!(app.type_choices(Language::English).is_none(), "nothing selected, nothing to type");
+    app.mark_pick = Some(crate::app::marks::MarkPick::Dimension(0));
+    let choices = app.type_choices(Language::English).expect("a selector for a dimension");
+    assert!(choices.off.is_none());
+    let names: Vec<&str> = choices.options.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["Standard", "Detail"]);
+    assert!(matches!(&choices.current, Current::Type(c) if c.name == "Standard"));
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some("Detail".into()))));
+    assert_eq!(dimension_style(&app, &plan), 1);
+    assert!(matches!(&app.type_choices(Language::English).unwrap().current, Current::Type(c) if c.name == "Detail"));
+}
+
+#[test]
+fn a_picked_text_has_the_selector_too_with_the_reason_it_has_no_types_yet() {
+    let (mut app, _) = plan_with_marks();
+    app.mark_pick = Some(crate::app::marks::MarkPick::Note(0));
+    let choices = app.type_choices(Language::English).expect("every selection has the selector");
+    assert!(choices.off.is_some() && choices.options.is_empty(), "{choices:?}");
+}

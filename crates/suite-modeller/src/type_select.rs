@@ -2,11 +2,14 @@
 //! tool on and nothing to type, the type the tool places next), and the types that fit it, to
 //! pick another from, with a search.
 //!
-//! One component and one query serve every element. The query asks the **providers** of types,
-//! one per kind of type the project keeps ([`PROVIDERS`]): each says which elements it types (its
-//! category), which types fit a category, which type an element holds, and what shape an element
-//! has made as another type. Nothing in the view or in the messages matches on the kind of
-//! element; a new kind of type is one more provider.
+//! One component and one query serve everything that can be selected: a modelled element, a
+//! mark of the drawing shown (a dimension, a text, a line, a section mark), a grid line. What
+//! is selected is a [`Subject`], gathered in one place ([`TypeSelectExt::subjects`]). The query
+//! asks the **providers** of types, one per kind of type the project keeps ([`PROVIDERS`]): each
+//! says which subjects it types (its category), which types fit a category, which type a
+//! subject holds, and what a subject becomes as another type. Nothing in the view or in the
+//! messages matches on the kind of subject; a new kind of type is one more provider. A subject
+//! no provider types shows the selector off, with the reason.
 //!
 //! - **Picking** a type makes every selected element again as that type, in one step of the
 //!   history; each keeps its id, its place, its joins and what is hosted in it. One the kernel
@@ -26,6 +29,7 @@ use crate::placement::Choice;
 use crate::theme::Palette;
 use bim_core::element::PlanarForm;
 use bim_core::{BuildUpDef, Element, ElementId, LinearDef, PlanarDef, ProfileDef, Shape};
+use crate::app::drawings::marks::MarkPick;
 use bim_library::{Lang, Library, LinearRole, LinearType, ProfileShape, Role};
 use iced::widget::text::Wrapping;
 use iced::widget::{button, column, container, scrollable, text, text_input, Column};
@@ -35,29 +39,76 @@ use openaec_ui::Language;
 
 pub use crate::app::kinds::modeller::type_select::TypeSelectMessage;
 
-/// The kinds of type the project keeps, each with what it needs to type an element.
+/// A mark of the drawing shown that is picked: the view it is on, and its place among that
+/// view's marks of its kind.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Mark {
+    Dimension(String, usize),
+    Note(String, usize),
+    Line(String, usize),
+    /// The mark of a section or an elevation (its place among the document's).
+    Section(usize),
+}
+
+/// What the selector types: whatever is selected.
+#[derive(Debug, Clone)]
+pub enum Subject<'a> {
+    /// A modelled element.
+    Element(&'a Element),
+    /// A mark of the drawing shown.
+    Mark(Mark),
+    /// A grid line (its place among the project's).
+    Grid(usize),
+    /// Something of an opened file or of a drawing read from one: no element of the project.
+    Foreign,
+}
+
+impl<'a> Subject<'a> {
+    /// The element, when the subject is one.
+    pub fn element(&self) -> Option<&'a Element> {
+        match self {
+            Subject::Element(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+/// What a subject becomes when it is typed again.
+pub enum Retyped {
+    /// The element, made again (its shape and what it holds of its type changed).
+    Element(Element),
+    /// A change of the document, made on the app.
+    Mark(Box<dyn FnOnce(&mut App)>),
+}
+
+/// The kinds of type the project keeps, each with what it needs to type a subject.
 pub trait TypeProvider: Sync {
-    /// The category of `e` when this provider types it (elements of one category take the same
+    /// The category of `s` when this provider types it (subjects of one category take the same
     /// types), `None` when it does not.
-    fn category(&self, e: &Element) -> Option<String>;
+    fn category(&self, s: &Subject) -> Option<String>;
     /// The types that fit `category`, in library order.
     fn options(&self, app: &App, category: &str, l: Language) -> Vec<Choice>;
-    /// The id of the type `e` holds; `None` when it holds none (loose values).
-    fn current(&self, app: &App, e: &Element) -> Option<String>;
-    /// `e`'s shape made as type `id`.
-    fn retype(&self, app: &App, e: &Element, id: &str) -> Option<Shape>;
-    /// Whether the loose values of `e` can make a type.
-    fn can_make(&self, _e: &Element) -> bool {
+    /// The id of the type `s` holds; `None` when it holds none (loose values).
+    fn current(&self, app: &App, s: &Subject) -> Option<String>;
+    /// `s` made as type `id`.
+    fn retype(&self, app: &App, s: &Subject, id: &str) -> Option<Retyped>;
+    /// Whether the loose values of `s` can make a type.
+    fn can_make(&self, _s: &Subject) -> bool {
         false
     }
-    /// Adds to `library` the type that `e`'s loose values make, and returns its id.
-    fn make(&self, _library: &mut Library, _e: &Element) -> Option<String> {
+    /// Adds to `library` the type that `s`'s loose values make, and returns its id.
+    fn make(&self, _library: &mut Library, _s: &Subject) -> Option<String> {
         None
     }
 }
 
 /// The providers, in the order they are asked.
-pub static PROVIDERS: [&dyn TypeProvider; 3] = [&BuildUps, &Linears, &Systems];
+pub static PROVIDERS: [&dyn TypeProvider; 4] = [&BuildUps, &Linears, &Systems, &Dimensions];
+
+/// `e` as another element with `shape`.
+fn reshaped(e: &Element, shape: Shape) -> Retyped {
+    Retyped::Element(Element { shape, ..e.clone() })
+}
 
 fn lang(l: Language) -> Lang {
     crate::app::kinds::library::explorer_tab::lang(l)
@@ -80,27 +131,29 @@ fn buildup_role(shape: &Shape) -> Option<Role> {
 }
 
 impl TypeProvider for BuildUps {
-    fn category(&self, e: &Element) -> Option<String> {
-        buildup_role(&e.shape).map(|r| r.name().to_string())
+    fn category(&self, s: &Subject) -> Option<String> {
+        buildup_role(&s.element()?.shape).map(|r| r.name().to_string())
     }
     fn options(&self, app: &App, category: &str, l: Language) -> Vec<Choice> {
         let Some(role) = Role::ALL.into_iter().find(|r| r.name() == category) else { return Vec::new() };
         app.buildup_choices(role, l)
     }
-    fn current(&self, _: &App, e: &Element) -> Option<String> {
-        match &e.shape {
+    fn current(&self, _: &App, s: &Subject) -> Option<String> {
+        match &s.element()?.shape {
             Shape::Planar(p) => p.build_up.as_ref().map(|b| b.id.clone()),
             _ => None,
         }
     }
-    fn retype(&self, app: &App, e: &Element, id: &str) -> Option<Shape> {
+    fn retype(&self, app: &App, s: &Subject, id: &str) -> Option<Retyped> {
+        let e = s.element()?;
         let Shape::Planar(p) = &e.shape else { return None };
-        Some(Shape::Planar(p.clone().with_build_up(Some(BuildUpDef::from_library(&app.library, id)?))))
+        Some(reshaped(e, Shape::Planar(p.clone().with_build_up(Some(BuildUpDef::from_library(&app.library, id)?)))))
     }
-    fn can_make(&self, e: &Element) -> bool {
-        matches!(e.shape, Shape::Planar(_))
+    fn can_make(&self, s: &Subject) -> bool {
+        s.element().is_some_and(|e| matches!(e.shape, Shape::Planar(_)))
     }
-    fn make(&self, library: &mut Library, e: &Element) -> Option<String> {
+    fn make(&self, library: &mut Library, s: &Subject) -> Option<String> {
+        let e = s.element()?;
         let Shape::Planar(p) = &e.shape else { return None };
         // as the Library adds one: one layer of its first material, as thick as the element is
         let material = library.materials.first()?.key.clone();
@@ -123,14 +176,15 @@ fn linear_role(e: &Element) -> Option<LinearRole> {
 }
 
 impl TypeProvider for Linears {
-    fn category(&self, e: &Element) -> Option<String> {
-        linear_role(e).map(|r| format!("{r:?}"))
+    fn category(&self, s: &Subject) -> Option<String> {
+        linear_role(s.element()?).map(|r| format!("{r:?}"))
     }
     fn options(&self, app: &App, category: &str, l: Language) -> Vec<Choice> {
         let all = [LinearRole::Column, LinearRole::Beam, LinearRole::Member, LinearRole::Mullion, LinearRole::Skirting, LinearRole::Pile];
         all.into_iter().find(|r| format!("{r:?}") == category).map_or_else(Vec::new, |role| app.linear_choices(role, l))
     }
-    fn current(&self, app: &App, e: &Element) -> Option<String> {
+    fn current(&self, app: &App, s: &Subject) -> Option<String> {
+        let e = s.element()?;
         let links = suite_app::app::type_follow::linear_links(&app.library);
         if let Some(link) = suite_app::app::type_follow::link_of(&links, e) {
             return Some(link.id.clone());
@@ -140,15 +194,17 @@ impl TypeProvider for Linears {
             _ => None,
         }
     }
-    fn retype(&self, app: &App, e: &Element, id: &str) -> Option<Shape> {
+    fn retype(&self, app: &App, s: &Subject, id: &str) -> Option<Retyped> {
+        let e = s.element()?;
         let Shape::Linear(l) = &e.shape else { return None };
         let profile = ProfileDef::steel(id).or_else(|| suite_app::app::type_follow::linear_profile(&app.library, id))?;
-        Some(Shape::Linear(LinearDef { profile, ..l.clone() }))
+        Some(reshaped(e, Shape::Linear(LinearDef { profile, ..l.clone() })))
     }
-    fn can_make(&self, e: &Element) -> bool {
-        matches!(&e.shape, Shape::Linear(l) if matches!(l.profile, ProfileDef::Rectangle { .. } | ProfileDef::Circle { .. }))
+    fn can_make(&self, s: &Subject) -> bool {
+        s.element().is_some_and(|e| matches!(&e.shape, Shape::Linear(l) if matches!(l.profile, ProfileDef::Rectangle { .. } | ProfileDef::Circle { .. })))
     }
-    fn make(&self, library: &mut Library, e: &Element) -> Option<String> {
+    fn make(&self, library: &mut Library, s: &Subject) -> Option<String> {
+        let e = s.element()?;
         let Shape::Linear(l) = &e.shape else { return None };
         let shape = match &l.profile {
             ProfileDef::Rectangle { width, height } => ProfileShape::Rectangle { width: *width, depth: *height },
@@ -177,8 +233,8 @@ impl TypeProvider for Linears {
 struct Systems;
 
 impl TypeProvider for Systems {
-    fn category(&self, e: &Element) -> Option<String> {
-        match &e.shape {
+    fn category(&self, s: &Subject) -> Option<String> {
+        match &s.element()?.shape {
             Shape::System(s) => Some(if s.lies() { "lying" } else { "standing" }.to_string()),
             _ => None,
         }
@@ -186,21 +242,57 @@ impl TypeProvider for Systems {
     fn options(&self, app: &App, category: &str, l: Language) -> Vec<Choice> {
         app.system_choices(Some(category == "lying"), l)
     }
-    fn current(&self, _: &App, e: &Element) -> Option<String> {
-        match &e.shape {
+    fn current(&self, _: &App, s: &Subject) -> Option<String> {
+        match &s.element()?.shape {
             Shape::System(s) => s.system_type.as_ref().map(|t| t.id.clone()),
             _ => None,
         }
     }
-    fn retype(&self, app: &App, e: &Element, id: &str) -> Option<Shape> {
-        let Shape::System(s) = &e.shape else { return None };
-        Some(Shape::System(s.clone().typed_from(&app.library, id)?))
+    fn retype(&self, app: &App, s: &Subject, id: &str) -> Option<Retyped> {
+        let e = s.element()?;
+        let Shape::System(system) = &e.shape else { return None };
+        Some(reshaped(e, Shape::System(system.clone().typed_from(&app.library, id)?)))
     }
 }
 
-/// The provider and category of `e`.
-fn served(e: &Element) -> Option<(&'static dyn TypeProvider, String)> {
-    PROVIDERS.iter().find_map(|p| Some((*p, p.category(e)?)))
+/// The dimensions of a drawing: the dimension styles of the document, which a dimension holds
+/// by their name.
+struct Dimensions;
+
+impl Dimensions {
+    fn of<'s>(s: &'s Subject) -> Option<(&'s str, usize)> {
+        match s {
+            Subject::Mark(Mark::Dimension(view, k)) => Some((view, *k)),
+            _ => None,
+        }
+    }
+}
+
+impl TypeProvider for Dimensions {
+    fn category(&self, s: &Subject) -> Option<String> {
+        Self::of(s).map(|_| "dimension".to_string())
+    }
+    fn options(&self, app: &App, _: &str, _: Language) -> Vec<Choice> {
+        choices(app.document.dimension_styles().iter().map(|style| (style.name.clone(), style.name.clone())))
+    }
+    fn current(&self, app: &App, s: &Subject) -> Option<String> {
+        let (view, k) = Self::of(s)?;
+        let style = app.document.view_marks(view)?.0.get(k)?.style;
+        Some(app.document.dimension_style(style).name.clone())
+    }
+    fn retype(&self, app: &App, s: &Subject, id: &str) -> Option<Retyped> {
+        let (view, k) = Self::of(s)?;
+        let style = app.document.dimension_styles().iter().position(|style| style.name == id)?;
+        let view = view.to_string();
+        Some(Retyped::Mark(Box::new(move |app| {
+            app.document.set_dimension_style_of(&view, k, style);
+        })))
+    }
+}
+
+/// The provider and category of `s`.
+fn served(s: &Subject) -> Option<(&'static dyn TypeProvider, String)> {
+    PROVIDERS.iter().find_map(|p| Some((*p, p.category(s)?)))
 }
 
 /// What the selector's button shows as the current type.
@@ -229,8 +321,20 @@ pub struct TypeChoices {
     pub tool: bool,
 }
 
-/// The name of what `e` is, for the words of the selector.
-fn name_of(e: &Element, l: Language) -> String {
+/// The name of what `s` is, for the words of the selector.
+fn name_of(app: &App, s: &Subject, l: Language) -> String {
+    let e = match s {
+        Subject::Element(e) => e,
+        Subject::Mark(Mark::Dimension(..)) => return l.text("Maat", "Dimension").to_string(),
+        Subject::Mark(Mark::Note(view, k)) => {
+            let level = app.document.view_notes(view).and_then(|n| n.get(*k)).is_some_and(|n| n.level);
+            return if level { l.text("Peilmaat", "Level mark") } else { l.text("Tekst", "Text") }.to_string();
+        }
+        Subject::Mark(Mark::Line(..)) => return l.text("Lijn", "Line").to_string(),
+        Subject::Mark(Mark::Section(_)) => return l.text("Doorsnede", "Section").to_string(),
+        Subject::Grid(_) => return l.text("Stramien", "Grid line").to_string(),
+        Subject::Foreign => return l.text("Onderdeel van een geopend bestand", "Part of an opened file").to_string(),
+    };
     let name = match &e.shape {
         Shape::Point(p) if p.opening == Some(bim_core::OpeningKind::Door) => l.text("Deur", "Door"),
         Shape::Point(p) if p.opening == Some(bim_core::OpeningKind::Window) => l.text("Raam", "Window"),
@@ -278,28 +382,57 @@ pub impl App {
             let current = options.iter().find(|c| c.id == s.kind).cloned().map_or(Current::Own, Current::Type);
             return Some(TypeChoices { current, options, off: None, category: tool.label(l).to_string(), can_make: false, tool: true });
         }
-        let ids = self.selected_modelled();
-        let elements: Vec<&Element> = ids.iter().filter_map(|id| self.modeller.model.get(*id)).collect();
-        let first = *elements.first()?;
-        let category = name_of(first, l);
+        let subjects = self.subjects();
+        let first = subjects.first()?;
+        let category = name_of(self, first, l);
         let off = |why: String, current: Current| Some(TypeChoices { current, options: Vec::new(), off: Some(why), category: category.clone(), can_make: false, tool: false });
         let Some((provider, key)) = served(first) else {
             let why = format!("{} {}", l.text("Nog geen types voor:", "No types yet for:"), category.to_lowercase());
             return off(why, Current::Own);
         };
-        let same = elements.iter().all(|e| served(e).is_some_and(|(p, k)| std::ptr::addr_eq(p, provider) && k == key));
+        let same = subjects.iter().all(|s| served(s).is_some_and(|(p, k)| std::ptr::addr_eq(p, provider) && k == key));
         if !same {
             return off(l.text("Er zijn verschillende soorten elementen geselecteerd", "Different kinds of element are selected").to_string(), Current::Various);
         }
         let options = provider.options(self, &key, l);
-        let held: Vec<Option<String>> = elements.iter().map(|e| provider.current(self, e)).collect();
+        let held: Vec<Option<String>> = subjects.iter().map(|s| provider.current(self, s)).collect();
         let current = match held.first().cloned().flatten() {
             _ if held.iter().any(|h| *h != held[0]) => Current::Various,
             Some(id) => Current::Type(options.iter().find(|c| c.id.as_deref() == Some(id.as_str())).cloned().unwrap_or(Choice { name: id.clone(), id: Some(id) })),
             None => Current::Own,
         };
-        let can_make = held.iter().all(Option::is_none) && elements.iter().all(|e| provider.can_make(e));
+        let can_make = held.iter().all(Option::is_none) && subjects.iter().all(|s| provider.can_make(s));
         Some(TypeChoices { current, options, off: None, category, can_make, tool: false })
+    }
+
+    /// What is selected: the modelled elements, else the mark picked on the drawing shown, else
+    /// the grid line picked, else a part of an opened file. The one place the selector asks.
+    fn subjects(&self) -> Vec<Subject<'_>> {
+        let elements: Vec<Subject> = self.selected_modelled().iter().filter_map(|id| self.modeller.model.get(*id)).map(Subject::Element).collect();
+        if !elements.is_empty() {
+            return elements;
+        }
+        if let Some((view, k)) = self.picked_dimension() {
+            return vec![Subject::Mark(Mark::Dimension(view, k))];
+        }
+        if let (Some(view), true) = (self.shown_view(), self.annotates) {
+            let mark = match self.mark_pick {
+                Some(MarkPick::Note(k)) if self.document.view_notes(view).is_some_and(|n| k < n.len()) => Some(Mark::Note(view.to_string(), k)),
+                Some(MarkPick::Line(k)) if k < self.document.view_lines(view).len() => Some(Mark::Line(view.to_string(), k)),
+                Some(MarkPick::Section(k)) if k < self.document.sections().len() => Some(Mark::Section(k)),
+                _ => None,
+            };
+            if let Some(mark) = mark {
+                return vec![Subject::Mark(mark)];
+            }
+        }
+        if let Some(grid) = self.picked_grid {
+            return vec![Subject::Grid(grid)];
+        }
+        if self.selected.is_some() || self.draft_pick.is_some() {
+            return vec![Subject::Foreign];
+        }
+        Vec::new()
     }
 
     /// Every selected element made again as type `id`, as one step; the selection stays.
@@ -307,37 +440,52 @@ pub impl App {
         let ids = self.selected_modelled();
         let kept = self.modeller.model.clone();
         let mut done: Vec<ElementId> = Vec::new();
-        let elements: Vec<Element> = ids.iter().filter_map(|id| self.modeller.model.get(*id).cloned()).collect();
-        for element in elements {
-            let Some((provider, _)) = served(&element) else { continue };
-            let Some(shape) = provider.retype(self, &element, id) else { continue };
-            if shape == element.shape {
-                continue;
+        let planned: Vec<Retyped> = {
+            let subjects = self.subjects();
+            subjects.iter().filter_map(|s| served(s)?.0.retype(self, s, id)).collect()
+        };
+        let mut marks: Vec<Box<dyn FnOnce(&mut App)>> = Vec::new();
+        for retyped in planned {
+            match retyped {
+                Retyped::Mark(change) => marks.push(change),
+                Retyped::Element(retyped) => {
+                    if self.modeller.model.get(retyped.id) == Some(&retyped) {
+                        continue;
+                    }
+                    let at = retyped.id;
+                    if let Err(refusal) = self.modeller.model.replace(retyped) {
+                        self.modeller.model = kept;
+                        self.modeller.refusal = Some(refusal);
+                        return;
+                    }
+                    done.push(at);
+                }
             }
-            let mut retyped = element.clone();
-            retyped.shape = shape;
-            if let Err(refusal) = self.modeller.model.replace(retyped) {
-                self.modeller.model = kept;
-                self.modeller.refusal = Some(refusal);
-                return;
-            }
-            done.push(element.id);
+        }
+        for change in marks {
+            change(self);
         }
         self.modeller.refusal = None;
         if !done.is_empty() {
             self.joins_follow(&done);
             self.show_modelled();
         }
-        self.select_modelled_all(&ids);
+        if !ids.is_empty() {
+            self.select_modelled_all(&ids);
+        }
     }
 
     /// The loose values of the selected elements made a type of the project's library, which
     /// they then hold.
     fn make_type(&mut self) {
-        let Some(first) = self.selected_modelled().first().and_then(|id| self.modeller.model.get(*id)).cloned() else { return };
-        let Some((provider, _)) = served(&first) else { return };
-        let mut library = self.library.clone();
-        let Some(id) = provider.make(&mut library, &first) else { return };
+        let Some(id) = ({
+            let subjects = self.subjects();
+            let Some((first, (provider, _))) = subjects.first().and_then(|s| Some((s, served(s)?))) else { return };
+            let mut library = self.library.clone();
+            let made = provider.make(&mut library, first);
+            made.map(|id| (id, library))
+        }) else { return };
+        let (id, library) = id;
         self.library = library;
         self.retype_selection(&id);
     }

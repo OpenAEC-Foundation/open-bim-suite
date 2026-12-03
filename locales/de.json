@@ -2467,6 +2467,7 @@
     "Make type": "Typ erstellen",
     "Different kinds of element are selected": "Es sind verschiedene Elementarten ausgewählt",
     "No types yet for:": "Noch keine Typen für:",
+    "Part of an opened file": "Teil einer geöffneten Datei",
     "Linear element": "Linienelement",
     "Planar element": "Flächenelement",
     "Join": "Verbindung"
