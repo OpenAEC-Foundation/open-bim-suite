@@ -6,12 +6,12 @@ use crate::ext::modeller::*;
 use crate::app::{prop_row, App, Message};
 use crate::selection::Pickable;
 use crate::theme::Palette;
-use bim_core::{Connector, Element, LinearDef, Shape};
+use bim_core::{Connector, Element, Shape};
 use iced::widget::{button, text, Column};
 use openaec_ui::design::a11y;
 use openaec_ui::Language;
 
-use super::ModelTool;
+use super::{vertical_run, ModelTool};
 
 /// How near in plan a run's end is to a connector to be on it (metres).
 const ON: f64 = 1e-3;
@@ -42,19 +42,19 @@ pub impl App {
     /// vertical run of its profile from each such end to the connector. Taken before the run is
     /// added, so the connectors are still open.
     fn risers_to_connectors(&self, tool: ModelTool, shape: &Shape) -> Vec<Shape> {
-        let Shape::Linear(run) = shape else { return Vec::new() };
+        let (Shape::Linear(run), Some(kind)) = (shape, tool.linear_kind().filter(|k| k.has_risers())) else { return Vec::new() };
         let open = self.open_connectors(tool);
         [run.start, run.end]
             .into_iter()
             .filter_map(|end| {
                 let c = open.iter().find(|c| (c.at - end).truncate().length() < ON)?;
-                ((c.at.z - end.z).abs() > 1e-6).then(|| Shape::Linear(LinearDef { start: end, end: c.at, profile: run.profile.clone(), roll: 0.0, role: run.role }))
+                ((c.at.z - end.z).abs() > 1e-6).then(|| vertical_run(kind, end, c.at, run.profile.clone(), 0.0))
             })
             .collect()
     }
 
     /// Selects the network of the selected element: every run, fitting and appliance connected
-    /// to it.
+    /// to it. A beam or a column selects the frame it is part of.
     fn select_network(&mut self) {
         let Some(id) = self.selected_modelled().first().copied() else { return };
         let network = self.modeller.model.network(id);
@@ -74,7 +74,7 @@ pub impl App {
         for (c, run) in model.connectors(e.id) {
             let what = match c.service {
                 Some(service) => crate::placement::service_label(service, l),
-                None if c.role == bim_core::LinearRole::Duct => l.text("Kanaal", "Duct"),
+                None if bim_core::LinearKind::of_service(c.role) == Some(bim_core::LinearKind::Duct) => l.text("Kanaal", "Duct"),
                 None => l.text("Leiding", "Pipe"),
             };
             let state = match run.and_then(|id| model.get(id)) {
@@ -84,7 +84,9 @@ pub impl App {
             rows = rows.push(prop_row(p, format!("{} {}", l.text("Aansluiting", "Connector"), what.to_lowercase()), state));
         }
         let network = model.network(e.id);
-        if network.len() < 2 {
+        // the summary is of building services; a frame of members is selected the same way
+        // (`select_network`) but has runs and fittings of no pipes
+        if network.len() < 2 || !network.iter().any(|id| model.get(*id).and_then(Element::linear_kind).is_some_and(bim_core::LinearKind::is_service)) {
             return rows;
         }
         let count = |of: fn(&Shape) -> bool| network.iter().filter(|id| model.get(**id).is_some_and(|e| of(&e.shape))).count();

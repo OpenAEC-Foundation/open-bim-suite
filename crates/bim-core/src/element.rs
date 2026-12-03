@@ -228,6 +228,43 @@ pub enum LinearKind {
     ReinforcingBar,
 }
 
+/// What a meeting of two linear elements becomes, per way of meeting (see
+/// [`LinearKind::join_rules`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JoinRules {
+    /// Two ends meet at an angle.
+    pub end_to_end: Make,
+    /// An end meets the side of the other, which runs through.
+    pub end_to_side: Make,
+    /// Two ends meet in one straight line and their profiles differ; none when it needs nothing.
+    pub in_line: Option<Make>,
+}
+
+/// What is made of a meeting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Make {
+    /// A mitre between two of one profile, a butt between two that differ.
+    MitreOrButt,
+    Butt,
+    Bend,
+    Tee,
+    Transition,
+}
+
+impl Make {
+    /// The connection, for two profiles that are `like` or not, of linear elements stored with
+    /// `role` (a fitting carries it).
+    pub fn connection(self, like: bool, role: LinearRole) -> ConnectionKind {
+        match self {
+            Make::MitreOrButt if like => ConnectionKind::Mitre,
+            Make::MitreOrButt | Make::Butt => ConnectionKind::Butt,
+            Make::Bend => ConnectionKind::Bend(crate::join::Bend::of(role)),
+            Make::Tee => ConnectionKind::Tee(crate::join::Tee::of(role)),
+            Make::Transition => ConnectionKind::Transition(crate::join::Transition::of(role)),
+        }
+    }
+}
+
 impl LinearKind {
     pub const ALL: [LinearKind; 8] = [
         LinearKind::Beam,
@@ -287,9 +324,34 @@ impl LinearKind {
         }
     }
 
+    /// What two linear elements become where they meet, `self` being the one whose end it is and
+    /// `other` the one it meets: the one rule table of connections, whatever the kinds. Two of
+    /// one service kind get fittings; every other pair is joined as members are.
+    pub fn join_rules(self, other: LinearKind) -> JoinRules {
+        if self.is_service() && self == other {
+            JoinRules { end_to_end: Make::Bend, end_to_side: Make::Tee, in_line: Some(Make::Transition) }
+        } else {
+            JoinRules { end_to_end: Make::MitreOrButt, end_to_side: Make::Butt, in_line: None }
+        }
+    }
+
+    /// Whether elements of this kind and of `other` that touch are parts of one connected run: a
+    /// frame of beams, columns and members is one, a run of ducts another, and a duct and a pipe
+    /// never are.
+    pub fn runs_with(self, other: LinearKind) -> bool {
+        self == other || (self.is_member() && other.is_member())
+    }
+
     /// Whether it is a run of a building service (it has a service, fittings and a fall).
     pub fn is_service(self) -> bool {
         matches!(self, LinearKind::Duct | LinearKind::Pipe | LinearKind::CableTray)
+    }
+
+    /// Whether a run of it that starts above or below the end of another of its kind gets a
+    /// riser of its own profile between them, and a run over a connector one to it: a duct, a
+    /// pipe or a cable tray does; a beam at another height does not (a column is placed).
+    pub fn has_risers(self) -> bool {
+        self.is_service()
     }
 
     /// Whether it is a structural member: a beam, a column or another member.

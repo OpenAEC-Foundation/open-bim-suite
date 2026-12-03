@@ -37,6 +37,17 @@ The Modeller builds everything from the base elements of `bim-core`:
   `From<bim_library::LinearRole> for LinearKind` and `LinearRole::of_library`; no caller maps
   between them by hand. The names written in files stay as they were: the kernel's role in
   snake_case, the library's in kebab-case (pinned by tests).
+- Connections of linear elements work in one way, whatever the kind. `LinearKind::join_rules(other)`
+  is the one rule table: what an end meeting an end, an end meeting a side and two ends in one
+  line with different profiles become (`Make`: bend, tee, transition for two of one service kind;
+  mitre or butt for every other pair). `Model::update_joins` asks it and has no branch of its
+  own. `LinearKind::runs_with` says which kinds make one connected run (the three structural
+  kinds make a frame, a service kind only its own), so `Model::network` answers for a frame of
+  beams and columns as for a run of ducts, and `select_network` selects either. A fitting keeps
+  the stored `role` it was written with (file format unchanged); the code reads the kind.
+  `LinearKind::has_risers` says which kinds get a vertical run of their own profile where a run
+  starts above or below the end of another or over a connector (services); `vertical_run` makes
+  it for any kind.
 - Equipment and terminals are point elements with a `PointRole`.
 - The class is a property that can be changed afterwards, without the element being made again:
   `Shape::with_slab_role` (floor, roof, ceiling; the Kind row of a selected slab).

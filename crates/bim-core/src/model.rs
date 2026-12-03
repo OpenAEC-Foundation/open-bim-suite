@@ -6,7 +6,7 @@
 //! bolts) are its body. A connection that cannot be made is refused by its own evaluation and
 //! leaves its members as they are.
 
-use crate::element::{opening_solids, planar_parts, ConnectionDef, ConnectionKind, Element, ElementId, LinearDef, Opening, PlanarDef, PlanarForm, PointDef, Shape};
+use crate::element::{opening_solids, planar_parts, ConnectionDef, ConnectionKind, Element, ElementId, LinearDef, LinearKind, Opening, PlanarDef, PlanarForm, PointDef, Shape};
 use glam::DVec2;
 use crate::join::{self, JoinKind, JoinResult, Member, MemberEnd};
 use crate::solid::{Plane, Solid};
@@ -252,6 +252,11 @@ impl Model {
         Some(if near(s.start) <= near(s.end) { s.start } else { s.end })
     }
 
+    /// The kind of linear element `id`, none for any other element.
+    fn kind_of(&self, id: ElementId) -> Option<LinearKind> {
+        self.elements.get(&id)?.linear_kind()
+    }
+
     /// The connectors of a point element in the frame of tile (0, 0), each with the run that ends
     /// on it when one does: a run of the connector's kind and of its service (the appliance's own
     /// service when the connector has none; a run or a connector of no service takes any).
@@ -264,28 +269,36 @@ impl Model {
             .map(|mut c| {
                 c.at += offset;
                 c.service = c.service.or(e.service);
+                let kind = LinearKind::of_service(c.role);
                 let run = self.elements.values().find(|r| {
                     let Ok(l) = self.member(r.id) else { return false };
-                    l.role == c.role && serves(r.service, c.service) && (l.start.distance(c.at) < TOUCH || l.end.distance(c.at) < TOUCH)
+                    r.linear_kind() == kind && serves(r.service, c.service) && (l.start.distance(c.at) < TOUCH || l.end.distance(c.at) < TOUCH)
                 });
                 (c, run.map(|r| r.id))
             })
             .collect()
     }
 
-    /// The network `id` is part of: the runs of building services that meet, their fittings, and
-    /// the appliances and terminals they end on, `id` among them. Empty for an element that is
-    /// no part of the building services.
+    /// The network `id` is part of: the linear elements of its kind that meet (a run of ducts, a
+    /// frame of beams and columns), their connections and fittings, and for services the
+    /// appliances and terminals they end on, `id` among them. Empty for an element that is no
+    /// part of one.
     pub fn network(&self, id: ElementId) -> Vec<ElementId> {
-        let runs: Vec<(ElementId, LinearDef, Option<crate::element::Service>)> =
-            self.elements.values().filter_map(|e| Some((e.id, self.member(e.id).ok().filter(|l| l.role != crate::element::LinearRole::Member)?, e.service))).collect();
+        // what `id` is, or what a connection of it joins: it says which linear elements count
+        let anchor = self.kind_of(id).or_else(|| match &self.elements.get(&id)?.shape {
+            Shape::Connection(c) => self.kind_of(c.primary),
+            _ => None,
+        });
+        let counts = |k: LinearKind| anchor.map_or(k.is_service(), |a| a.runs_with(k));
+        let runs: Vec<(ElementId, LinearDef, LinearKind, Option<crate::element::Service>)> =
+            self.elements.values().filter_map(|e| Some((e.id, self.member(e.id).ok()?, e.linear_kind().filter(|k| counts(*k))?, e.service))).collect();
         let is_run = |id: &ElementId| runs.iter().any(|(r, ..)| r == id);
         // what touches what
         let mut links: Vec<(ElementId, ElementId)> = Vec::new();
-        for (k, (a, la, sa)) in runs.iter().enumerate() {
-            for (b, lb, sb) in &runs[k + 1..] {
+        for (k, (a, la, ka, sa)) in runs.iter().enumerate() {
+            for (b, lb, kb, sb) in &runs[k + 1..] {
                 let meet = |l: &LinearDef, o: &LinearDef| [l.start, l.end].into_iter().any(|q| join::to_segment(q, o.start, o.end) < TOUCH);
-                if la.role == lb.role && serves(*sa, *sb) && (meet(la, lb) || meet(lb, la)) {
+                if ka.runs_with(*kb) && serves(*sa, *sb) && (meet(la, lb) || meet(lb, la)) {
                     links.push((*a, *b));
                 }
             }
@@ -293,7 +306,7 @@ impl Model {
         for e in self.elements.values() {
             match &e.shape {
                 Shape::Connection(c) if is_run(&c.primary) && is_run(&c.secondary) => links.extend([(e.id, c.primary), (e.id, c.secondary)]),
-                Shape::Point(_) => links.extend(self.connectors(e.id).into_iter().filter_map(|(_, run)| Some((e.id, run?)))),
+                Shape::Point(_) if anchor.is_none_or(LinearKind::is_service) => links.extend(self.connectors(e.id).into_iter().filter_map(|(_, run)| Some((e.id, run?)))),
                 _ => {}
             }
         }
@@ -376,7 +389,8 @@ impl Model {
                 }
                 let service = |id: &ElementId| self.elements.get(id).and_then(|e| e.service);
                 let (mine, theirs) = (service(id), service(&other));
-                let Some(kind) = auto_kind(me, &def, other_end) else { continue };
+                let (Some(mine_kind), Some(other_kind)) = (self.kind_of(*id), self.kind_of(other)) else { continue };
+                let Some(kind) = auto_kind((mine_kind, me), (other_kind, &def), other_end) else { continue };
                 let (primary, secondary) = match (kind, other_end) {
                     // in a butt end to end, the larger profile runs through
                     (ConnectionKind::Butt, Some(_)) if profile_area(me) > profile_area(&def) => (*id, other),
@@ -758,24 +772,20 @@ impl Model {
 }
 
 /// The kind a join made automatically gets between `me` and `other`, which meet end to end (with
-/// `other_end`) or end to side (`None`): `None` for two in one straight line.
-fn auto_kind(me: &LinearDef, other: &LinearDef, other_end: Option<MemberEnd>) -> Option<ConnectionKind> {
+/// `other_end`) or end to side (`None`): `None` for two in one straight line that need none. The
+/// rule table is the kind's (`LinearKind::join_rules`).
+fn auto_kind(me: (LinearKind, &LinearDef), other: (LinearKind, &LinearDef), other_end: Option<MemberEnd>) -> Option<ConnectionKind> {
+    let ((kind, me), (other_kind, other)) = (me, other);
+    let rules = kind.join_rules(other_kind);
+    let role = kind.service_role();
+    let like = me.profile == other.profile;
     let (a, b) = ((me.end - me.start).normalize_or_zero(), (other.end - other.start).normalize_or_zero());
     if a.cross(b).length() < 1e-6 {
-        // two runs of one building service in one line: a transition where their profiles differ
-        let differ = me.role.is_service() && me.role == other.role && other_end.is_some() && me.profile != other.profile;
-        return differ.then(|| ConnectionKind::Transition(join::Transition::of(me.role)));
-    }
-    // two runs of one building service get its fittings: a bend end to end, a tee end to side
-    if me.role.is_service() && me.role == other.role {
-        return Some(match other_end {
-            Some(_) => ConnectionKind::Bend(join::Bend::of(me.role)),
-            None => ConnectionKind::Tee(join::Tee::of(me.role)),
-        });
+        return rules.in_line.filter(|_| other_end.is_some() && !like).map(|make| make.connection(like, role));
     }
     Some(match other_end {
-        Some(_) if me.profile == other.profile => ConnectionKind::Mitre,
-        _ => ConnectionKind::Butt,
+        Some(_) => rules.end_to_end.connection(like, role),
+        None => rules.end_to_side.connection(false, role),
     })
 }
 
@@ -1476,5 +1486,92 @@ mod tests {
         let turned = PointDef { at: DVec3::ZERO, rotation: std::f64::consts::FRAC_PI_2, size: DVec3::new(1.0, 0.1, 0.6), opening: None, mirrored: false, role: PointRole::Radiator };
         let c = turned.connectors();
         assert!((c[0].at - DVec3::new(0.0, -0.5, 0.06)).length() < 1e-9 && (c[0].out - DVec3::new(0.0, -1.0, 0.0)).length() < 1e-9);
+    }
+
+    /// The connections of `m` as (kind, primary, secondary), by the order the elements were added.
+    fn connections_of_all(m: &Model, order: &[ElementId]) -> Vec<String> {
+        let at = |id: ElementId| order.iter().position(|o| *o == id).unwrap();
+        let mut found: Vec<String> = m
+            .iter()
+            .filter_map(|e| match &e.shape {
+                Shape::Connection(c) => Some(format!("{:?} {} {}", c.kind, at(c.primary), at(c.secondary))),
+                _ => None,
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// A frame, a duct run and a pipe run with every way two elements can meet.
+    fn mixed_run() -> (Model, Vec<ElementId>) {
+        let mut m = Model::new(TileGrid::default());
+        let v = DVec3::new;
+        let shapes = vec![
+            // 0..3: a column, a beam on its top (end to end), a beam at an angle, a beam ending on the side of the first
+            Shape::Linear(LinearDef { start: v(0.0, 0.0, 0.0), end: v(0.0, 0.0, 3.0), profile: ProfileDef::Rectangle { width: 0.3, height: 0.3 }, roll: 0.0, role: Default::default() }),
+            beam(v(0.0, 0.0, 3.0), v(5.0, 0.0, 3.0)),
+            beam(v(5.0, 0.0, 3.0), v(5.0, 4.0, 3.0)),
+            beam(v(2.5, 0.0, 3.0), v(2.5, -3.0, 3.0)),
+            // 4..7: ducts: corner, tee, in line with another size
+            duct(v(10.0, 0.0, 2.6), v(14.0, 0.0, 2.6)),
+            duct(v(14.0, 0.0, 2.6), v(14.0, 3.0, 2.6)),
+            duct(v(12.0, 0.0, 2.6), v(12.0, -2.0, 2.6)),
+            {
+                let shape = bim_library::ProfileShape::Rhs { h: 0.3, b: 0.5, t: 0.001, r_out: 0.0, r_in: 0.0 };
+                Shape::Linear(LinearDef { start: v(14.0, 3.0, 2.6), end: v(14.0, 6.0, 2.6), profile: ProfileDef::Catalogue { designation: "500×300".into(), shape }, roll: 0.0, role: crate::element::LinearRole::Duct })
+            },
+            // 8..10: pipes: corner, a riser at the corner, a pipe ending on a duct's end
+            pipe(v(20.0, 0.0, 1.0), v(23.0, 0.0, 1.0)),
+            pipe(v(23.0, 0.0, 1.0), v(23.0, 0.0, 3.0)),
+            pipe(v(14.0, 6.0, 2.6), v(14.0, 8.0, 2.6)),
+            // 11: a beam against the end of a pipe, 12: a duct and a column where they touch
+            beam(v(23.0, 0.0, 3.0), v(27.0, 0.0, 3.0)),
+            duct(v(0.0, 0.0, 3.0), v(0.0, 4.0, 3.0)),
+        ];
+        let ids: Vec<ElementId> = shapes.into_iter().map(|s| add(&mut m, s)).collect();
+        m.update_joins("Joint", None);
+        (m, ids)
+    }
+
+    #[test]
+    fn the_connections_of_a_mixed_model_are_what_they_were() {
+        let (m, ids) = mixed_run();
+        // pinned before the one rule table of `LinearKind::join_rules` replaced the service gate
+        assert_eq!(
+            connections_of_all(&m, &ids),
+            [
+                "Bend(Bend { radius: 1.0, role: Duct }) 5 4",
+                "Bend(Bend { radius: 1.0, role: Pipe }) 9 8",
+                "Butt 0 1",
+                "Butt 0 12",
+                "Butt 1 3",
+                "Butt 11 9",
+                "Mitre 2 1",
+                "Tee(Tee { length: 0.1, role: Duct }) 4 6",
+                "Transition(Transition { length: 0.3, role: Duct }) 7 5",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_frame_of_beams_and_columns_answers_the_network_query_as_a_duct_run_does() {
+        let (m, ids) = mixed_run();
+        let joined = m.network(ids[0]);
+        // the column, its beams, and the connections between them; the duct that touches the
+        // column is of another kind and is no part of it
+        for i in [0, 1, 2, 3] {
+            assert!(joined.contains(&ids[i]), "element {i}");
+        }
+        assert!(!joined.contains(&ids[12]) && !joined.contains(&ids[4]));
+        assert_eq!(m.network(ids[3]), joined);
+        let connections = joined.iter().filter(|id| m.get(**id).is_some_and(|e| matches!(e.shape, Shape::Connection(_)))).count();
+        assert_eq!(connections, 3, "the column's butt, the beam's butt and the mitre");
+        // the duct run is one network by itself, a pipe never joins it
+        let ducts = m.network(ids[4]);
+        assert!([5, 6, 7].iter().all(|i| ducts.contains(&ids[*i])) && !ducts.contains(&ids[8]) && !ducts.contains(&ids[10]));
+        // a beam on its own is its own network
+        let mut alone = Model::new(TileGrid::default());
+        let b = add(&mut alone, beam(DVec3::ZERO, DVec3::new(3.0, 0.0, 0.0)));
+        assert_eq!(alone.network(b), vec![b]);
     }
 }

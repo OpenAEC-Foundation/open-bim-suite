@@ -8614,6 +8614,29 @@ pub mod options {
         app
     }
 
+    /// The connections of the project as (kind, primary, secondary) by name, sorted.
+    fn connections(app: &App) -> Vec<String> {
+        let name = |id| app.modeller.model.get(id).map_or_else(String::new, |e| e.name.clone());
+        let mut found: Vec<String> = app
+            .modeller
+            .options
+            .all(&app.modeller.model)
+            .filter_map(|e| match &e.shape {
+                Shape::Connection(c) => Some(format!("{:?} {} {}", c.kind, name(c.primary), name(c.secondary))),
+                _ => None,
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn the_housing_demo_has_no_connection_elements_before_and_after_the_rule_table() {
+        // its walls are joined at their corners by the walls themselves, so no connection element
+        // exists; a connection that appeared here would be the rule table joining what it must not
+        assert_eq!(connections(&house()), Vec::<String>::new());
+    }
+
     #[test]
     fn the_housing_demo_has_no_corner_left_unjoined() {
         for variant in [None, Some("Basis"), Some("Comfort"), Some("Maximaal")] {

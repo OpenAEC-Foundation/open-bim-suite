@@ -809,7 +809,7 @@ pub impl App {
     /// service (and it starts on none), a vertical run of that one's profile from that end to the
     /// start. A rectangular riser keeps its width across the run it comes from.
     fn riser_to(&self, tool: ModelTool, service: Option<bim_core::Service>, shape: &Shape) -> Option<Shape> {
-        let kind = tool.linear_kind().filter(|k| k.is_service())?;
+        let kind = tool.linear_kind().filter(|k| k.has_risers())?;
         let Shape::Linear(run) = shape else { return None };
         // a run that is a riser itself needs none before it
         if (run.end - run.start).truncate().length() < 1e-6 {
@@ -844,7 +844,7 @@ pub impl App {
         // across the run it comes from: the riser's own x, by its roll (see `linear_axes`)
         let across = DVec2::new(-flat.y, flat.x);
         let roll = if run.start.z > from.z { across.y.atan2(across.x) } else { (-across.y).atan2(across.x) };
-        Some(Shape::Linear(LinearDef { start: from, end: run.start, profile, roll, role: kind.service_role() }))
+        Some(vertical_run(kind, from, run.start, profile, roll))
     }
 
     /// Adds an element defined in scene coordinates, named `name` and a number, and shows it.
@@ -905,16 +905,13 @@ pub impl App {
         for id in added {
             let Some(mut e) = self.modeller.model.get(id).cloned() else { continue };
             let Shape::Connection(c) = &e.shape else { continue };
-            let [bend, tee, transition] = self.modeller.fitting_words;
-            let word = match c.kind {
-                ConnectionKind::Bend(_) if !bend.is_empty() => bend,
-                ConnectionKind::Bend(_) => "Bend",
-                ConnectionKind::Tee(_) if !tee.is_empty() => tee,
-                ConnectionKind::Tee(_) => "Tee",
-                ConnectionKind::Transition(_) if !transition.is_empty() => transition,
-                ConnectionKind::Transition(_) => "Transition",
+            let (own, plain) = match c.kind {
+                ConnectionKind::Bend(_) => (0, "Bend"),
+                ConnectionKind::Tee(_) => (1, "Tee"),
+                ConnectionKind::Transition(_) => (2, "Transition"),
                 _ => continue,
             };
+            let word = Some(self.modeller.fitting_words[own]).filter(|w| !w.is_empty()).unwrap_or(plain);
             let number = self.modeller.model.iter().filter(|o| matches!(&o.shape, Shape::Connection(k) if std::mem::discriminant(&k.kind) == std::mem::discriminant(&c.kind))).count();
             e.name = format!("{word} {number}");
             let _ = self.modeller.model.replace(e);
@@ -1197,6 +1194,13 @@ pub(crate) fn service_profile(tool: ModelTool, width: f64, depth: f64, wall: Opt
         }
         _ => ProfileDef::Catalogue { designation: format!("{}×{}", mm(width), mm(depth)), shape: bim_library::ProfileShape::Rhs { h: depth, b: width, t: wall.unwrap_or(0.001), r_out: 0.0, r_in: 0.0 } },
     }
+}
+
+/// A run of `kind` and `profile` between two points, turned `roll` about its axis: what a riser
+/// between two runs and a branch to a connector are, for any kind that has them
+/// (`LinearKind::has_risers`).
+pub(crate) fn vertical_run(kind: bim_core::LinearKind, from: DVec3, to: DVec3, profile: ProfileDef, roll: f64) -> Shape {
+    Shape::Linear(LinearDef { start: from, end: to, profile, roll, role: kind.service_role() })
 }
 
 /// Where the top of a slab the Slab tool makes lies, on a work plane at height `z` with a storey of
