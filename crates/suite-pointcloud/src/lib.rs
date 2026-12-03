@@ -17,11 +17,15 @@
 //! - **Export of the mesh** made last: OBJ, PLY, STL, DXF, DWG or IFC.
 //! - **Section drawing**: the points in a slab at a face of the section box, as DXF or DWG.
 //! - **Details**: what the file holds (points, extent, attributes, scanner stations).
+//! - **Scanner stations**: where the scanner stood (E57 files), shown in the 3D view and in a list in
+//!   the right pane; picking one puts the camera there and shows its photo when the file has one.
 //!
 //! The section box, when on, limits the meshes, the export of the points and the drawing.
 
+pub mod pane;
 pub mod points;
 pub mod scan_project;
+pub mod stations;
 
 // the core of the application, under the paths the code of the product has always used
 use suite_app::*;
@@ -114,6 +118,15 @@ pub use crate::app::common::cloud_points::PICKED;
 
 pub use crate::points::PointsExt;
 
+pub use crate::app::kinds::pointcloud::base::{Found, Photo, PhotoRef, Stations};
+
+pub use crate::pane::PaneExt;
+
+/// The photos a scanner took, as the library describes them.
+pub use pointcloud_core::{ScanImage, ScanImageFormat};
+
+pub use crate::stations::StationsExt;
+
 /// The cloud a job works on: its file, and where the view draws the origin of that file
 /// (the loader moves a cloud with survey coordinates to a local origin).
 #[derive(Debug, Clone, PartialEq)]
@@ -143,6 +156,11 @@ pub impl App {
             return Some(self.open(first, add));
         }
         None
+    }
+
+    /// A model finished loading: what the product reads of a cloud then (its scanner stations).
+    fn cloud_loaded(&mut self) -> Task<Message> {
+        self.read_stations()
     }
 
     /// The cloud the Pointcloud product works on: the model picked in the explorer when that is
@@ -269,6 +287,7 @@ pub impl App {
             }
             Event::Cancel => self.cloud.stop.store(true, Ordering::Relaxed),
             Event::Picking | Event::Pick(_) | Event::Delete | Event::Type(..) | Event::Shift | Event::Scale => self.points_event(event),
+            Event::StationPhoto(_) | Event::StationPhotoRead(..) | Event::StationPick(_) | Event::StationMarks | Event::StationsRead(..) => return self.stations_event(event),
             Event::Done(done) => {
                 self.meshing = false;
                 match done {

@@ -27,6 +27,8 @@ pub struct State {
     pub stop: Arc<AtomicBool>,
     /// Picking, deleting, moving and scaling the points drawn.
     pub points: Points,
+    /// The scanner stations of the clouds open, and the photo shown of one.
+    pub stations: Stations,
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -44,6 +46,62 @@ pub struct Points {
     /// What is typed for a move (metres along x, y and z) and for a scale (a factor).
     pub shift: [String; 3],
     pub factor: String,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// What a file says about the scanners that stood where it was scanned.
+#[derive(Debug, Clone, Default)]
+pub struct Found {
+    /// Where each stood, in the order of the file.
+    pub list: Vec<crate::cloud_stations::Station>,
+    /// The pinhole photos the scanners took (several per station: the faces of a cube).
+    pub images: Vec<pointcloud_core::ScanImage>,
+    /// The panoramas and other photos of the file.
+    pub panoramas: Vec<pointcloud_core::FilePhoto>,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// One photo of a station: a panorama of the file or a pinhole photo of the scanner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhotoRef {
+    Panorama(usize),
+    Image(usize),
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// The photo of a station shown in the right pane.
+#[derive(Debug, Clone)]
+pub struct Photo {
+    pub file: PathBuf,
+    pub station: usize,
+    /// Which of the photos of the station (see `Found`), and how many it has.
+    pub index: usize,
+    pub of: usize,
+    pub what: PhotoRef,
+    pub handle: iced::widget::image::Handle,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+/// The scanner stations of the clouds open (by file), and what is shown of them.
+#[derive(Debug, Clone)]
+pub struct Stations {
+    pub found: std::collections::BTreeMap<PathBuf, Found>,
+    /// The marks of the stations are drawn in the 3D view.
+    pub marks: bool,
+    /// The station picked: of which file, and which.
+    pub picked: Option<(PathBuf, usize)>,
+    /// The files whose stations are being read.
+    pub reading: std::collections::BTreeSet<PathBuf>,
+    pub photo: Option<Photo>,
+    /// The lines and names of the marks as the view draws them, and of which file.
+    pub drawn: Option<(PathBuf, Vec<crate::views3d::Colored>, Vec<(String, [f32; 3])>)>,
+}
+
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+impl Default for Stations {
+    fn default() -> Self {
+        Self { found: Default::default(), reading: Default::default(), marks: true, picked: None, photo: None, drawn: None }
+    }
 }
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
@@ -84,7 +142,18 @@ pub enum Event {
     Shift,
     /// Scale the picked points (all points when none is picked) by the factor typed, about their centre.
     Scale,
+    /// A step the photo of the station shown goes (1 on, -1 back).
+    StationPhoto(i32),
+    /// The photo of a station read: which file, which station, which photo.
+    StationPhotoRead(PathBuf, usize, usize, Result<Vec<u8>, String>),
+    /// The stations of a file read.
+    StationsRead(PathBuf, Result<Found, String>),
+    /// Pick a station: the camera goes there and its photo shows.
+    StationPick(usize),
+    /// The marks of the stations in the 3D view: on or off.
+    StationMarks,
 }
+
 
 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
 /// What to pick besides a drag.

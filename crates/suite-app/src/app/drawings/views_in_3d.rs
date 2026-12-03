@@ -98,6 +98,14 @@ impl App {
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         lines.extend(self.collab_marks());
         self.views_3d_labels = views.labels;
+        // the scanner stations of the cloud the product works on
+        #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+        if let Some((file, marks, names)) = &self.cloud.stations.drawn {
+            if self.models.iter().any(|m| m.model.path == *file) {
+                lines.extend(marks.iter().copied());
+                self.views_3d_labels.extend(names.iter().cloned());
+            }
+        }
         let mut faces = Vec::new();
         // the loads and results of a structural analysis model
         if let Some(model) = self.model.as_ref().filter(|m| !m.structural.is_empty() && self.analysis.anything()) {

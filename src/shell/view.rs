@@ -836,11 +836,11 @@ impl Studio {
             return Self::pane(app.properties_body_for(p, l, geo));
         }
         column![
-        // Pointcloud: picking, deleting, moving and scaling points above the properties
+        // Pointcloud: editing the points and the scanner stations above the properties
         #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
         if self.product() == Product::Pointcloud && app.cloud_file().is_some() {
             return column![
-                container(iced::widget::scrollable(Self::pane(app.points_card(look, l)))).height(Length::FillPortion(3)),
+                container(iced::widget::scrollable(Self::pane(app.cloud_pane(look, l)))).height(Length::FillPortion(3)),
                 iced::widget::rule::horizontal(1),
                 container(Self::pane(app.properties_body_for(p, l, geo))).height(Length::FillPortion(2)),
             ]

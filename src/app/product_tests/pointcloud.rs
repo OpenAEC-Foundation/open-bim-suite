@@ -120,3 +120,116 @@ fn deleting_with_nothing_picked_does_nothing() {
     assert_eq!(counts(&app), vec![10, 4]);
     assert!(!app.can_undo());
 }
+
+// ---- scanner stations --------------------------------------------------------------------
+
+use crate::app::pointcloud::{Found, PhotoRef};
+use crate::app::ext::pointcloud::PointcloudExt;
+use crate::scene::cloud_stations::{Station, MARK, PICKED_MARK};
+
+/// A cloud shown from a file that exists, drawn with the origin 1000, 2000, 50 taken off, with two
+/// stations read and the second one photographed twice.
+fn scanned() -> (App, std::path::PathBuf) {
+    // a file of its own for each test, which run side by side
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let file = std::env::temp_dir().join(format!("o3v-stations-{}-{}.e57", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::write(&file, b"x").unwrap();
+    let layer = Layer { name: "Scan".into(), points: true, positions: (0..10).flat_map(|i| [i as f32, 0.0, 0.0]).collect(), colors: Some(vec![[10, 20, 30, 255]; 10]), ..Layer::default() };
+    let mut model = Model::new(file.clone(), "E57", vec![layer]);
+    model.project.info.push(("world origin (source coordinates)".into(), "1000, 2000, 50".into()));
+    let mut app = App::default();
+    app.set_model(Arc::new(model));
+    app.viewport_size = SIZE;
+    app.fit();
+    let image = |station: usize| crate::app::pointcloud::ScanImage {
+        station: Some(station),
+        position: [0.0; 3],
+        axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        width: 8,
+        height: 8,
+        focal: [8.0, 8.0],
+        principal: [4.0, 4.0],
+        format: crate::app::pointcloud::ScanImageFormat::Jpeg,
+        offset: 0,
+        length: 1,
+    };
+    let found = Found {
+        list: vec![Station { name: "Scan 1".into(), position: [1001.0, 2002.0, 53.0] }, Station { name: "Scan 2".into(), position: [1011.0, 2002.0, 53.0] }],
+        images: vec![image(1), image(1)],
+        panoramas: Vec::new(),
+    };
+    let _ = app.update(Message::Pointcloud(Event::StationsRead(file.clone(), Ok(found))));
+    (app, file)
+}
+
+fn marks_in(app: &App, color: [u8; 4]) -> usize {
+    app.overlay_lines.iter().filter(|(_, c)| *c == color).count()
+}
+
+#[test]
+fn the_stations_of_a_scan_are_marked_in_the_view_with_their_names() {
+    let (app, file) = scanned();
+    assert_eq!(app.cloud_file().as_deref(), Some(file.as_path()));
+    assert_eq!(marks_in(&app, MARK), 6);
+    let names: Vec<&str> = app.views_3d_labels.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, vec!["Scan 1", "Scan 2"]);
+    // the first mast stands at its position less the origin of the cloud: 1, 2, 3
+    assert!(app.overlay_lines.iter().any(|([a, b], _)| a[..2] == [1.0, 2.0] && a[2] == 3.0 && b[2] > 3.0 && b[..2] == [1.0, 2.0]));
+    let _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn the_marks_go_out_and_come_back_with_the_switch() {
+    let (mut app, file) = scanned();
+    let _ = app.update(Message::Pointcloud(Event::StationMarks));
+    assert_eq!(marks_in(&app, MARK), 0);
+    assert!(app.views_3d_labels.is_empty());
+    let _ = app.update(Message::Pointcloud(Event::StationMarks));
+    assert_eq!(marks_in(&app, MARK), 6);
+    let _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn picking_a_station_puts_the_camera_where_the_scanner_stood_and_marks_it() {
+    let (mut app, file) = scanned();
+    let _ = app.update(Message::Pointcloud(Event::StationPick(1)));
+    let stood = app.model_matrix().transform_point3(glam::Vec3::new(11.0, 2.0, 3.0));
+    assert!((app.camera.eye() - stood).length() < 1e-3, "{:?} {:?}", app.camera.eye(), stood);
+    assert!(!app.camera.ortho);
+    assert_eq!(marks_in(&app, PICKED_MARK), 3);
+    assert_eq!(marks_in(&app, MARK), 3);
+    assert_eq!(app.cloud.stations.picked, Some((file.clone(), 1)));
+    // a station that is not there changes nothing
+    let eye = app.camera.eye();
+    let _ = app.update(Message::Pointcloud(Event::StationPick(7)));
+    assert_eq!(app.camera.eye(), eye);
+    let _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn the_photo_read_for_the_picked_station_shows_and_one_read_late_for_another_does_not() {
+    let (mut app, file) = scanned();
+    let _ = app.update(Message::Pointcloud(Event::StationPick(1)));
+    assert!(app.cloud.stations.photo.is_none());
+    let _ = app.update(Message::Pointcloud(Event::StationPhotoRead(file.clone(), 1, 0, Ok(b"first".to_vec()))));
+    let photo = app.cloud.stations.photo.as_ref().unwrap();
+    assert_eq!((photo.index, photo.of, photo.what), (0, 2, PhotoRef::Image(0)));
+    let _ = app.update(Message::Pointcloud(Event::StationPhotoRead(file.clone(), 1, 1, Ok(b"second".to_vec()))));
+    assert_eq!(app.cloud.stations.photo.as_ref().unwrap().what, PhotoRef::Image(1));
+    // the answer for the other station comes after the pick moved on: it is let go
+    let _ = app.update(Message::Pointcloud(Event::StationPhotoRead(file.clone(), 0, 0, Ok(b"late".to_vec()))));
+    assert_eq!(app.cloud.stations.photo.as_ref().unwrap().station, 1);
+    // picking another station lets go of the photo of the one before
+    let _ = app.update(Message::Pointcloud(Event::StationPick(0)));
+    assert!(app.cloud.stations.photo.is_none());
+    let _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn a_cloud_without_stations_has_no_marks() {
+    let (mut app, file) = scanned();
+    let _ = app.update(Message::Pointcloud(Event::StationsRead(file.clone(), Ok(Found::default()))));
+    assert_eq!(marks_in(&app, MARK), 0);
+    assert!(app.views_3d_labels.is_empty());
+    let _ = std::fs::remove_file(file);
+}

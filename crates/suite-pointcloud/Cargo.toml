@@ -29,3 +29,5 @@ easy-ext = "1.0.3"
 [dev-dependencies]
 # folders of their own for the tests of the scan project reader
 tempfile = "3"
+# writes the E57 files with scanner stations and photos the tests read (MIT OR Apache-2.0; the library reads them with it)
+e57 = { version = "0.11", features = ["crc32c"] }

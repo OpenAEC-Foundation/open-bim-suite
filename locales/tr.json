@@ -2472,6 +2472,18 @@
     "Part of an opened file": "Açık bir dosyanın parçası",
     "Linear element": "Çizgisel öğe",
     "Planar element": "Yüzeysel öğe",
-    "Join": "Birleşim"
+    "Join": "Birleşim",
+    "Reading the scanner stations…": "Tarayıcı konumları okunuyor…",
+    "No scanner stations read.": "Tarayıcı konumu okunmadı.",
+    "This file holds no scanner stations. Only E57 files with several scans or with scanner names carry them.": "Bu dosyada tarayıcı konumu yok. Yalnızca birden çok taraması olan veya tarayıcı adları taşıyan E57 dosyalarında bulunur.",
+    "Show in the 3D view": "3B görünümde göster",
+    "{n} photos": "{n} fotoğraf",
+    "Only the first 200 stations are listed.": "Listede yalnızca ilk 200 konum var.",
+    "Picking a station puts the camera there.": "Bir konum seçmek kamerayı oraya götürür.",
+    "Photo {i} of {n}": "Fotoğraf {i} / {n}",
+    "Previous photo": "Önceki fotoğraf",
+    "Next photo": "Sonraki fotoğraf",
+    "This station has no photo.": "Bu konumun fotoğrafı yok.",
+    "Camera at {name}": "Kamera: {name}"
   }
 }

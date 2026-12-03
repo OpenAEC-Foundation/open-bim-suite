@@ -2472,6 +2472,18 @@
     "Part of an opened file": "Parte de um ficheiro aberto",
     "Linear element": "Elemento linear",
     "Planar element": "Elemento de superfície",
-    "Join": "Ligação"
+    "Join": "Ligação",
+    "Reading the scanner stations…": "A ler as posições do scanner…",
+    "No scanner stations read.": "Nenhuma posição do scanner lida.",
+    "This file holds no scanner stations. Only E57 files with several scans or with scanner names carry them.": "Este ficheiro não contém posições do scanner. Só os ficheiros E57 com várias digitalizações ou com nomes de scanner as têm.",
+    "Show in the 3D view": "Mostrar na vista 3D",
+    "{n} photos": "{n} fotos",
+    "Only the first 200 stations are listed.": "Só as primeiras 200 posições estão na lista.",
+    "Picking a station puts the camera there.": "Escolher uma posição leva a câmara para lá.",
+    "Photo {i} of {n}": "Foto {i} de {n}",
+    "Previous photo": "Foto anterior",
+    "Next photo": "Foto seguinte",
+    "This station has no photo.": "Esta posição não tem foto.",
+    "Camera at {name}": "Câmara em {name}"
   }
 }

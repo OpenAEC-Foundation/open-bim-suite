@@ -213,6 +213,14 @@ impl Camera {
         self.target = eye + self.forward() * self.distance;
     }
 
+    /// Puts the eye at `eye`, looking the way it looked, in perspective, at a target `reach` ahead:
+    /// standing where a scanner stood.
+    pub fn stand_at(&mut self, eye: Vec3, reach: f32) {
+        self.ortho = false;
+        self.distance = reach;
+        self.target = eye + self.forward() * reach;
+    }
+
     /// Pans as [`Camera::pan`], with the screen moved as at `depth` in front of the eye (the
     /// depth of the point grabbed), so what was grabbed follows the cursor (issue #324, B).
     pub fn pan_at(&mut self, dx: f32, dy: f32, viewport_height: f32, depth: f32) {
@@ -279,6 +287,17 @@ impl Camera {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standing_at_a_point_puts_the_eye_there_and_keeps_the_way_it_looked() {
+        let mut c = Camera { ortho: true, ..Camera::default() };
+        let forward = c.forward();
+        c.stand_at(Vec3::new(4.0, 5.0, 6.0), 3.0);
+        assert!(!c.ortho);
+        assert!((c.eye() - Vec3::new(4.0, 5.0, 6.0)).length() < 1e-4, "{:?}", c.eye());
+        assert!((c.forward() - forward).length() < 1e-5);
+        assert!((c.distance - 3.0).abs() < 1e-6);
+    }
 
     #[test]
     fn top_view_looks_down() {

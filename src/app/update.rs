@@ -141,7 +141,12 @@ pub impl App {
                 self.open_window_drawing();
                 // the register of the project folder, so the elements say which documents are about them
                 let register = self.docs_register();
-                return Task::batch([drawings, self.compute_schedules(), self.shot_after_delay(), register]);
+                // what the Pointcloud product reads of a cloud when it is in
+                #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+                let cloud = self.cloud_loaded();
+                #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
+                let cloud = Task::none();
+                return Task::batch([drawings, self.compute_schedules(), self.shot_after_delay(), register, cloud]);
             }
             Message::Loaded(Err(e)) => {
                 // a new revision that does not read leaves the model it was for as it is

@@ -6549,6 +6549,7 @@ dependencies = [
 name = "suite-pointcloud"
 version = "0.1.0"
 dependencies = [
+ "e57",
  "easy-ext",
  "flate2",
  "glam 0.30.10",

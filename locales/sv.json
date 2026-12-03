@@ -2472,6 +2472,18 @@
     "Part of an opened file": "Del av en öppen fil",
     "Linear element": "Linjeelement",
     "Planar element": "Ytelement",
-    "Join": "Förband"
+    "Join": "Förband",
+    "Reading the scanner stations…": "Skannerpositionerna läses…",
+    "No scanner stations read.": "Inga skannerpositioner lästa.",
+    "This file holds no scanner stations. Only E57 files with several scans or with scanner names carry them.": "Den här filen innehåller inga skannerpositioner. Bara E57-filer med flera skanningar eller med skannernamn har dem.",
+    "Show in the 3D view": "Visa i 3D-vyn",
+    "{n} photos": "{n} foton",
+    "Only the first 200 stations are listed.": "Bara de första 200 positionerna finns i listan.",
+    "Picking a station puts the camera there.": "Att välja en position flyttar kameran dit.",
+    "Photo {i} of {n}": "Foto {i} av {n}",
+    "Previous photo": "Föregående foto",
+    "Next photo": "Nästa foto",
+    "This station has no photo.": "Den här positionen har inget foto.",
+    "Camera at {name}": "Kameran vid {name}"
   }
 }
