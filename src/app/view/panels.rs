@@ -422,7 +422,7 @@ pub impl App {
                 props.sort_by_key(|(k, _)| ORDER.iter().position(|key| *key == k).unwrap_or(ORDER.len()));
             }
             for (k, v) in props {
-                let label = PROP_ORDER.iter().find(|o| o.0 == k).map_or(k.as_str(), |o| l.text(o.1, o.2)).to_string();
+                let label = property_label(&k, l);
                 if element.is_none() || sounding {
                     content = content.push(prop_row(p, label, v));
                     continue;
@@ -733,4 +733,65 @@ pub(crate) fn info_value(value: &str, l: Language) -> String {
         }
     }
     value.to_string()
+}
+
+/// The label of a property of a modelled element: its key is data (English, as an IFC file's),
+/// so in the Dutch window the keys the model writes are named in Dutch; the others show as they are.
+pub(crate) fn property_label(key: &str, l: Language) -> String {
+    if let Some(known) = PROP_ORDER.iter().find(|o| o.0 == key) {
+        return l.text(known.1, known.2).to_string();
+    }
+    if l != Language::Dutch {
+        return key.to_string();
+    }
+    match key {
+        "Name" => "Naam",
+        "Base element" => "Basiselement",
+        "Tile" => "Tegel",
+        "Thickness" => "Dikte",
+        "Volume" => "Volume",
+        "Length" => "Lengte",
+        "Height" => "Hoogte",
+        "Width" => "Breedte",
+        "Size" => "Afmetingen",
+        "Profile" => "Profiel",
+        "Grade" => "Sterkteklasse",
+        "Layers" => "Lagen",
+        "Reinforcement" => "Wapening",
+        "Service" => "Systeem",
+        "Service type" => "Soort systeem",
+        "System type" => "Systeemtype",
+        "Material" => "Materiaal",
+        "Parts" => "Delen",
+        "Risers" => "Optreden",
+        "Riser height" => "Optredehoogte",
+        "Going" => "Aantrede",
+        "Pile type" => "Paaltype",
+        "Head level" => "Paalkopniveau",
+        "Tip level" => "Paalpuntniveau",
+        "Cone resistance" => "Conusweerstand",
+        "Driving zone" => "Heizone",
+        "Zone locked" => "Vergrendeld aan zone",
+        "Zone type" => "Zonetype",
+        "Driving level" => "Heiniveau",
+        "Piles" => "Palen",
+        "Piles locked" => "Vergrendelde palen",
+        other => other,
+    }
+    .to_string()
+}
+
+#[cfg(test)]
+mod property_label_tests {
+    use super::*;
+
+    #[test]
+    fn the_keys_of_a_modelled_elements_properties_are_named_in_the_language_of_the_window() {
+        assert_eq!(property_label("Base element", Language::Dutch), "Basiselement");
+        assert_eq!(property_label("Thickness", Language::Dutch), "Dikte");
+        assert_eq!(property_label("class", Language::Dutch), "Klasse");
+        assert_eq!(property_label("Thickness", Language::English), "Thickness");
+        // a key from a file stays as it is written
+        assert_eq!(property_label("Fire rating", Language::Dutch), "Fire rating");
+    }
 }
