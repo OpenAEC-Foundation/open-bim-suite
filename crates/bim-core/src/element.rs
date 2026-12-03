@@ -198,16 +198,6 @@ impl LinearRole {
         self != LinearRole::Member
     }
 
-    /// The IFC class of a run in this role; none for a member, whose class follows from its axis.
-    pub fn segment_class(self) -> Option<&'static str> {
-        match self {
-            LinearRole::Member => None,
-            LinearRole::Duct => Some("IfcDuctSegment"),
-            LinearRole::Pipe => Some("IfcPipeSegment"),
-            LinearRole::CableTray => Some("IfcCableCarrierSegment"),
-        }
-    }
-
     /// The IFC class of a fitting between two runs in this role.
     pub fn fitting_class(self) -> &'static str {
         match self {
@@ -216,6 +206,180 @@ impl LinearRole {
             LinearRole::Pipe => "IfcPipeFitting",
             LinearRole::CableTray => "IfcCableCarrierFitting",
         }
+    }
+}
+
+/// What a linear element is: the one option on the one linear element. A beam, a column, a duct,
+/// a pipe, a cable tray, a pile and a reinforcing bar are all a profile along a line; this says
+/// which of them it is, and with it which parameters it has and what it may be joined to.
+///
+/// [`Element::linear_kind`] is the only place the kind is read from the fields of an element
+/// (`role`, the pile fields, `reinforcing_bar` and the axis). Code that has to decide what a
+/// linear element may do asks the kind (`takes_grade`, `takes_fall`, ...), never the IFC class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LinearKind {
+    Beam,
+    Column,
+    Member,
+    Duct,
+    Pipe,
+    CableTray,
+    Pile,
+    ReinforcingBar,
+}
+
+impl LinearKind {
+    pub const ALL: [LinearKind; 8] = [
+        LinearKind::Beam,
+        LinearKind::Column,
+        LinearKind::Member,
+        LinearKind::Duct,
+        LinearKind::Pipe,
+        LinearKind::CableTray,
+        LinearKind::Pile,
+        LinearKind::ReinforcingBar,
+    ];
+
+    /// The kind of a member running along `axis`: a column within 1 degree of the vertical, a
+    /// beam within 1 degree of the horizontal, otherwise a member.
+    pub fn of_axis(axis: DVec3) -> LinearKind {
+        let Some(a) = axis.try_normalize() else { return LinearKind::Member };
+        if a.z.abs() >= 1f64.to_radians().cos() {
+            LinearKind::Column
+        } else if a.z.abs() <= 1f64.to_radians().sin() {
+            LinearKind::Beam
+        } else {
+            LinearKind::Member
+        }
+    }
+
+    /// The kind of a run of a building service; none for a member, whose kind follows its axis.
+    pub fn of_service(role: LinearRole) -> Option<LinearKind> {
+        match role {
+            LinearRole::Member => None,
+            LinearRole::Duct => Some(LinearKind::Duct),
+            LinearRole::Pipe => Some(LinearKind::Pipe),
+            LinearRole::CableTray => Some(LinearKind::CableTray),
+        }
+    }
+
+    /// Its IFC class (IFC4.3), the output vocabulary of the kind.
+    pub fn ifc_class(self) -> &'static str {
+        match self {
+            LinearKind::Beam => "IfcBeam",
+            LinearKind::Column => "IfcColumn",
+            LinearKind::Member => "IfcMember",
+            LinearKind::Duct => "IfcDuctSegment",
+            LinearKind::Pipe => "IfcPipeSegment",
+            LinearKind::CableTray => "IfcCableCarrierSegment",
+            LinearKind::Pile => "IfcPile",
+            LinearKind::ReinforcingBar => "IfcReinforcingBar",
+        }
+    }
+
+    /// The role it is stored with: a run of a service its own, every other kind a member.
+    pub fn service_role(self) -> LinearRole {
+        match self {
+            LinearKind::Duct => LinearRole::Duct,
+            LinearKind::Pipe => LinearRole::Pipe,
+            LinearKind::CableTray => LinearRole::CableTray,
+            _ => LinearRole::Member,
+        }
+    }
+
+    /// Whether it is a run of a building service (it has a service, fittings and a fall).
+    pub fn is_service(self) -> bool {
+        matches!(self, LinearKind::Duct | LinearKind::Pipe | LinearKind::CableTray)
+    }
+
+    /// Whether it is a structural member: a beam, a column or another member.
+    pub fn is_member(self) -> bool {
+        matches!(self, LinearKind::Beam | LinearKind::Column | LinearKind::Member)
+    }
+
+    /// Whether it has a strength class (a steel grade, a concrete class, a timber class).
+    pub fn takes_grade(self) -> bool {
+        self.is_member() || self == LinearKind::Pile
+    }
+
+    /// Whether it falls along its run (a pipe does, for its drainage).
+    pub fn takes_fall(self) -> bool {
+        self == LinearKind::Pipe
+    }
+
+    /// Whether it may carry reinforcement of its own (bars and stirrups in a concrete member).
+    pub fn may_carry_reinforcement(self) -> bool {
+        self.takes_grade()
+    }
+
+    /// Whether it may be registered as a pile: only a column stands upright on the ground as a
+    /// pile does.
+    pub fn may_register_as_pile(self) -> bool {
+        self == LinearKind::Column
+    }
+
+    /// Whether it may be made a reinforcing bar by hand: a member of the structure, not a run of
+    /// a service and not what already is a pile or a bar.
+    pub fn may_become_reinforcing_bar(self) -> bool {
+        self.is_member()
+    }
+
+    /// Whether the edit mode gives it grips on its ends and sides. A reinforcing bar has its own
+    /// way of being changed (its reinforcement).
+    pub fn has_grips(self) -> bool {
+        self != LinearKind::ReinforcingBar
+    }
+
+    /// Whether it can be a row of the pile schedule when it ends on the ground: a pile always, a
+    /// column that ends there.
+    pub fn is_pile_candidate(self) -> bool {
+        matches!(self, LinearKind::Pile | LinearKind::Column)
+    }
+
+    /// The library's role of the type this kind takes; none for a reinforcing bar, which has no
+    /// type of the library.
+    pub fn library_role(self) -> Option<bim_library::LinearRole> {
+        use bim_library::LinearRole as R;
+        Some(match self {
+            LinearKind::Beam => R::Beam,
+            LinearKind::Column => R::Column,
+            LinearKind::Member => R::Member,
+            LinearKind::Duct => R::Duct,
+            LinearKind::Pipe => R::Pipe,
+            LinearKind::CableTray => R::CableTray,
+            LinearKind::Pile => R::Pile,
+            LinearKind::ReinforcingBar => return None,
+        })
+    }
+}
+
+/// The kind a type of the library makes. The library's mullion and skirting are members of the
+/// kernel: they have no kind of their own (yet).
+impl From<bim_library::LinearRole> for LinearKind {
+    fn from(role: bim_library::LinearRole) -> LinearKind {
+        use bim_library::LinearRole as R;
+        match role {
+            R::Beam => LinearKind::Beam,
+            R::Column => LinearKind::Column,
+            R::Member | R::Mullion | R::Skirting => LinearKind::Member,
+            R::Duct => LinearKind::Duct,
+            R::Pipe => LinearKind::Pipe,
+            R::CableTray => LinearKind::CableTray,
+            R::Pile => LinearKind::Pile,
+        }
+    }
+}
+
+impl LinearRole {
+    /// The library's role of a run of a service; none for a member, which has no fittings.
+    pub fn library_role(self) -> Option<bim_library::LinearRole> {
+        LinearKind::of_service(self).and_then(LinearKind::library_role)
+    }
+
+    /// The role a run is stored with that a library role names: a service its own, any other
+    /// role a member.
+    pub fn of_library(role: bim_library::LinearRole) -> LinearRole {
+        LinearKind::from(role).service_role()
     }
 }
 
@@ -1318,16 +1482,28 @@ impl Element {
         self.shape.base()
     }
 
+    /// What a linear element is, read from its fields in one place: a pile (a number or a type
+    /// of its own), a reinforcing bar, a run of a service by its role, otherwise a column, a beam
+    /// or a member by the way its axis runs. None for every other base element.
+    pub fn linear_kind(&self) -> Option<LinearKind> {
+        let Shape::Linear(l) = &self.shape else { return None };
+        Some(if self.pile_number.is_some() || self.pile.is_some() {
+            LinearKind::Pile
+        } else if self.reinforcing_bar {
+            LinearKind::ReinforcingBar
+        } else {
+            LinearKind::of_service(l.role).unwrap_or_else(|| LinearKind::of_axis(l.end - l.start))
+        })
+    }
+
     /// Its IFC class (IFC4.3 names, ADR-0010).
     pub fn class(&self) -> &'static str {
         match &self.shape {
             Shape::Point(PointDef { opening: Some(OpeningKind::Door), .. }) => "IfcDoor",
             Shape::Point(PointDef { opening: Some(OpeningKind::Window), .. }) => "IfcWindow",
             Shape::Point(p) => p.role.class(),
-            Shape::Linear(_) if self.is_pile() => "IfcPile",
+            Shape::Linear(_) => self.linear_kind().map_or("IfcMember", LinearKind::ifc_class),
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) if self.zone.is_some() => "IfcSpatialZone",
-            Shape::Linear(_) if self.reinforcing_bar => "IfcReinforcingBar",
-            Shape::Linear(l) => l.role.segment_class().unwrap_or_else(|| linear_class(l.end - l.start)),
             Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => "IfcWall",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Roof, .. }, .. }) => "IfcRoof",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Ceiling, .. }, .. }) => "IfcCovering",
@@ -1437,18 +1613,9 @@ impl Shape {
     }
 }
 
-/// The IFC class of a linear element running along `axis`: a column within 1° of the vertical, a
-/// beam within 1° of the horizontal, otherwise a member.
+/// The IFC class of a linear member running along `axis` (see [`LinearKind::of_axis`]).
 pub fn linear_class(axis: DVec3) -> &'static str {
-    let Some(a) = axis.try_normalize() else { return "IfcMember" };
-    let sin_1 = 1f64.to_radians().sin();
-    if a.z.abs() >= 1f64.to_radians().cos() {
-        "IfcColumn"
-    } else if a.z.abs() <= sin_1 {
-        "IfcBeam"
-    } else {
-        "IfcMember"
-    }
+    LinearKind::of_axis(axis).ifc_class()
 }
 
 /// A solid of an element and the IFC class of what it is (a curtain wall's members and panels have
@@ -1894,6 +2061,108 @@ pub fn system_parts(s: &SystemDef) -> Result<Vec<PartSolid>, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn linear(start: DVec3, end: DVec3, role: LinearRole) -> Element {
+        Element::in_project(&TileGrid::default(), "L", None, Shape::Linear(LinearDef { start, end, profile: ProfileDef::Circle { diameter: 0.2 }, roll: 0.0, role }))
+    }
+
+    #[test]
+    fn the_kind_of_a_linear_element_follows_its_fields_in_one_order() {
+        let up = (DVec3::ZERO, DVec3::new(0.0, 0.0, 3.0));
+        let flat = (DVec3::ZERO, DVec3::new(4.0, 0.0, 0.0));
+        let slanted = (DVec3::ZERO, DVec3::new(3.0, 0.0, 3.0));
+        let kind = |e: &Element| e.linear_kind();
+        assert_eq!(kind(&linear(up.0, up.1, LinearRole::Member)), Some(LinearKind::Column));
+        assert_eq!(kind(&linear(flat.0, flat.1, LinearRole::Member)), Some(LinearKind::Beam));
+        assert_eq!(kind(&linear(slanted.0, slanted.1, LinearRole::Member)), Some(LinearKind::Member));
+        assert_eq!(kind(&linear(DVec3::ZERO, DVec3::ZERO, LinearRole::Member)), Some(LinearKind::Member));
+        // a service by its role, whichever way it runs
+        assert_eq!(kind(&linear(up.0, up.1, LinearRole::Duct)), Some(LinearKind::Duct));
+        assert_eq!(kind(&linear(flat.0, flat.1, LinearRole::Pipe)), Some(LinearKind::Pipe));
+        assert_eq!(kind(&linear(flat.0, flat.1, LinearRole::CableTray)), Some(LinearKind::CableTray));
+        // a bar before the role and the axis, a pile before a bar
+        let mut bar = linear(up.0, up.1, LinearRole::Member);
+        bar.reinforcing_bar = true;
+        assert_eq!(kind(&bar), Some(LinearKind::ReinforcingBar));
+        let mut pile = bar.clone();
+        pile.pile_number = Some(3);
+        assert_eq!(kind(&pile), Some(LinearKind::Pile));
+        let mut typed = linear(flat.0, flat.1, LinearRole::Pipe);
+        typed.pile = Some(crate::pile::PileData::default());
+        assert_eq!(kind(&typed), Some(LinearKind::Pile));
+        // what is no linear element has none
+        assert_eq!(kind(&Element::in_project(&TileGrid::default(), "W", None, Shape::Planar(wall(Vec::new())))), None);
+    }
+
+    #[test]
+    fn the_class_of_a_linear_element_is_the_class_of_its_kind() {
+        let up = DVec3::new(0.0, 0.0, 3.0);
+        for (e, class) in [
+            (linear(DVec3::ZERO, up, LinearRole::Member), "IfcColumn"),
+            (linear(DVec3::ZERO, DVec3::X, LinearRole::Member), "IfcBeam"),
+            (linear(DVec3::ZERO, DVec3::new(1.0, 0.0, 1.0), LinearRole::Member), "IfcMember"),
+            (linear(DVec3::ZERO, DVec3::X, LinearRole::Duct), "IfcDuctSegment"),
+            (linear(DVec3::ZERO, DVec3::X, LinearRole::Pipe), "IfcPipeSegment"),
+            (linear(DVec3::ZERO, DVec3::X, LinearRole::CableTray), "IfcCableCarrierSegment"),
+        ] {
+            assert_eq!(e.class(), class);
+            assert_eq!(e.linear_kind().map(LinearKind::ifc_class), Some(class));
+        }
+    }
+
+    #[test]
+    fn what_a_kind_may_do_is_asked_of_the_kind() {
+        use LinearKind as K;
+        let with = |f: fn(K) -> bool| K::ALL.into_iter().filter(|k| f(*k)).collect::<Vec<_>>();
+        assert_eq!(with(K::is_service), [K::Duct, K::Pipe, K::CableTray]);
+        assert_eq!(with(K::takes_fall), [K::Pipe]);
+        assert_eq!(with(K::takes_grade), [K::Beam, K::Column, K::Member, K::Pile]);
+        assert_eq!(with(K::may_carry_reinforcement), [K::Beam, K::Column, K::Member, K::Pile]);
+        assert_eq!(with(K::may_register_as_pile), [K::Column]);
+        assert_eq!(with(K::may_become_reinforcing_bar), [K::Beam, K::Column, K::Member]);
+        assert_eq!(with(K::has_grips).len(), 7);
+        assert!(!K::ReinforcingBar.has_grips());
+        assert_eq!(with(K::is_pile_candidate), [K::Column, K::Pile]);
+    }
+
+    #[test]
+    fn the_library_and_the_kernel_name_a_kind_the_same_way() {
+        use bim_library::LinearRole as R;
+        use LinearKind as K;
+        // every kind with a type of the library comes back as itself
+        for kind in K::ALL.into_iter().filter(|k| *k != K::ReinforcingBar) {
+            let role = kind.library_role().expect("a role");
+            assert_eq!(K::from(role), kind);
+            assert_eq!(role.ifc().0, kind.ifc_class(), "{kind:?}: the library and the kernel agree on the class");
+        }
+        assert_eq!(K::ReinforcingBar.library_role(), None);
+        // a role of the library without a kind of its own is a member, but keeps its class there
+        assert_eq!((K::from(R::Mullion), K::from(R::Skirting)), (K::Member, K::Member));
+        // every role of the library maps, and the services map back to the role they are stored with
+        for role in R::ALL {
+            assert_eq!(LinearRole::of_library(role).library_role(), if K::from(role).is_service() { Some(role) } else { None });
+        }
+        for role in [LinearRole::Duct, LinearRole::Pipe, LinearRole::CableTray] {
+            assert_eq!(LinearRole::of_library(role.library_role().unwrap()), role);
+            assert_eq!(LinearKind::of_service(role).unwrap().service_role(), role);
+        }
+        assert_eq!(LinearRole::Member.library_role(), None);
+    }
+
+    #[test]
+    fn the_names_of_roles_in_saved_files_stay_as_written() {
+        // the kernel's role in the project file: snake_case, a member left out
+        let names: Vec<String> = [LinearRole::Member, LinearRole::Duct, LinearRole::Pipe, LinearRole::CableTray].iter().map(|r| serde_json::to_string(r).unwrap()).collect();
+        assert_eq!(names, ["\"member\"", "\"duct\"", "\"pipe\"", "\"cable_tray\""]);
+        let tray = linear(DVec3::ZERO, DVec3::X, LinearRole::CableTray);
+        assert!(serde_json::to_string(&tray).unwrap().contains("\"role\":\"cable_tray\""));
+        assert!(!serde_json::to_string(&linear(DVec3::ZERO, DVec3::X, LinearRole::Member)).unwrap().contains("\"role\""));
+        let back: Element = serde_json::from_str(&serde_json::to_string(&tray).unwrap()).unwrap();
+        assert_eq!(back, tray);
+        // the library's role in its files: kebab-case
+        let names: Vec<String> = bim_library::LinearRole::ALL.iter().map(|r| serde_json::to_string(r).unwrap()).collect();
+        assert_eq!(names, ["\"column\"", "\"beam\"", "\"member\"", "\"mullion\"", "\"skirting\"", "\"pipe\"", "\"duct\"", "\"cable-tray\"", "\"pile\""]);
+    }
 
     #[test]
     fn a_floor_made_a_roof_is_the_same_planar_element_with_another_class() {

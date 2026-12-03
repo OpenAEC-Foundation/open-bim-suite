@@ -107,7 +107,7 @@ impl DrivingZone {
 impl Element {
     /// Whether it is a pile: a linear element with a number, a type or a driving zone.
     pub fn is_pile(&self) -> bool {
-        matches!(self.shape, Shape::Linear(_)) && (self.pile_number.is_some() || self.pile.is_some())
+        self.linear_kind() == Some(crate::element::LinearKind::Pile)
     }
 
     /// Whether it is a driving zone: a slab carrying a zone's values.
