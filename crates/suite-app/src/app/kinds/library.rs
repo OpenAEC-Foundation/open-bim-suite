@@ -893,6 +893,8 @@ pub enum Field {
     Grout,
     /// A base plate's anchors, a tee's branch or a transition's length.
     Length,
+    /// A bend's radius, as a multiple of the profile.
+    Radius,
 }
 }
 

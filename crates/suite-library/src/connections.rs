@@ -184,6 +184,10 @@ pub fn copy(library: &mut Library, id: &str) -> Result<String, LibraryError> {
 /// What is typed into `field` put on `recipe`: millimetres, or a count of bolts; false when it
 /// is no number or the recipe has no such size.
 fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
+    // a bend's radius is a multiple of the profile's size, typed as a number
+    if let (Recipe::Bend { radius, .. }, Field::Radius) = (&mut *recipe, field) {
+        return typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| *radius = v).is_some();
+    }
     let metres = typed.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()).map(|mm| mm / 1000.0);
     let count = typed.trim().parse::<u32>().ok();
     let (size, rows): (Option<&mut f64>, Option<&mut u32>) = match (recipe, field) {
@@ -229,7 +233,7 @@ fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
         ],
         Recipe::Tee { length, .. } => vec![(Field::Length, l.text("Aftak (mm)", "Branch (mm)"), mm(length))],
         Recipe::Transition { length, .. } => vec![(Field::Length, l.text("Lengte (mm)", "Length (mm)"), mm(length))],
-        Recipe::Bend { .. } => Vec::new(),
+        Recipe::Bend { radius, .. } => vec![(Field::Radius, l.text("Straal (× profiel)", "Radius (× profile)"), radius.to_string())],
         Recipe::EndPlate { thickness, margin, bolt, hole, rows, .. } => vec![
             (Field::Thickness, l.text("Plaatdikte (mm)", "Plate thickness (mm)"), mm(thickness)),
             (Field::Margin, l.text("Plaat buiten het profiel (mm)", "Plate past the profile (mm)"), mm(margin)),
@@ -467,6 +471,27 @@ mod tests {
         assert!(fittings.iter().all(|k| k.starts_with("services.")));
         let members = of(&ConnectionKind::Butt);
         assert!(members.iter().any(|k| k == "steel.splice.m20-2x2") && members.iter().all(|k| !k.starts_with("services.")));
+    }
+
+    #[test]
+    fn the_sizes_of_the_new_recipes_are_typed() {
+        use bim_library::profile::LinearRole as Run;
+        // a bend's radius is a multiple of the profile, not millimetres
+        let mut bend = Recipe::Bend { radius: 1.0, role: Run::Duct };
+        assert!(put(&mut bend, Field::Radius, "1,5"));
+        assert_eq!(bend, Recipe::Bend { radius: 1.5, role: Run::Duct });
+        assert!(!put(&mut bend, Field::Radius, "wide") && !put(&mut bend, Field::Thickness, "12"));
+        assert!(ConnectionType::new("x.bend", Family::Services, Between::Members, Recipe::Bend { radius: 0.4, role: Run::Duct }).check().is_err());
+        // a base plate's grout and anchors, a tee's branch, a transition's length: in millimetres
+        let mut base = Recipe::BasePlate { thickness: 0.02, margin: 0.08, grout: 0.03, bolt: 0.024, hole: 0.03, length: 0.4 };
+        assert!(put(&mut base, Field::Grout, "40") && put(&mut base, Field::Length, "500"));
+        assert!(matches!(base, Recipe::BasePlate { grout, length, .. } if (grout - 0.04).abs() < 1e-12 && (length - 0.5).abs() < 1e-12));
+        let mut tee = Recipe::Tee { length: 0.1, role: Run::Pipe };
+        assert!(put(&mut tee, Field::Length, "150") && !put(&mut tee, Field::Grout, "5"));
+        assert!(matches!(tee, Recipe::Tee { length, .. } if (length - 0.15).abs() < 1e-12));
+        // every type with a size has a field for it
+        let l = Language::English;
+        assert_eq!((fields(&bend, l).len(), fields(&base, l).len(), fields(&tee, l).len()), (1, 6, 1));
     }
 
     #[test]
