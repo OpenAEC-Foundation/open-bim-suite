@@ -90,6 +90,9 @@ pub fn option_layer(base_name: &str, id: &str, name: &str, full: &Value, base: &
             }
         }
     }
+    // the layer sets they use
+    let sets: BTreeSet<String> = data.iter().filter_map(|n| n["attributes"][super::ifcx::LAYER_SET_USAGE]["layerSet"].as_str().map(str::to_string)).collect();
+    data.extend(full.iter().filter(|n| n["path"].as_str().is_some_and(|p| sets.contains(p))).cloned());
     data.extend(places.into_iter().map(|(path, children)| json!({ "path": path, "children": children })));
     // the joins of its elements to the base, which a base element's node held: on the option's
     // own node, with what marks the file
@@ -254,6 +257,20 @@ mod tests {
         assert_eq!(layer_of(&layer).as_deref(), Some("huis.ifcx"));
         let ids: Vec<u64> = definitions_of(&layer).iter().filter_map(|d| d["id"].as_u64()).collect();
         assert_eq!(ids, [7, 8, 9]);
+    }
+
+    #[test]
+    fn an_option_file_brings_the_layer_sets_its_elements_use() {
+        let p = |id| super::super::ifcx::stable_element_path("huis.ifcx", id);
+        let mut full = full_file();
+        let data = full["data"].as_array_mut().unwrap();
+        let seven = data.iter_mut().find(|n| n["path"] == p(7).as_str()).unwrap();
+        seven["attributes"]["openaec::materialLayerSetUsage"] = json!({ "layerSet": "ls" });
+        data.push(json!({ "path": "ls", "attributes": { "openaec::materialLayers": { "name": "brick" } } }));
+        data.push(json!({ "path": "other", "attributes": { "openaec::materialLayers": { "name": "unused" } } }));
+        let layer = option_layer("huis.ifcx", "ext", "Extension", &full, &base_file(), &[7, 8], &[3], &[]);
+        let paths: Vec<&str> = layer["data"].as_array().unwrap().iter().filter_map(|n| n["path"].as_str()).collect();
+        assert!(paths.contains(&"ls") && !paths.contains(&"other"), "{paths:?}");
     }
 
     #[test]

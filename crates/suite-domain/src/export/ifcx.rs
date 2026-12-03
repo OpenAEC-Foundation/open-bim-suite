@@ -52,6 +52,40 @@ pub const MODEL_ELEMENT: &str = "openaec::obs::modelElement";
 /// The name [`MODEL_ELEMENT`] replaces: still read, never written.
 pub const LEGACY_ELEMENT: &str = "openaec::element";
 
+/// The attribute of a wall's node that says how it is built: its axis, base and height, with
+/// units and the frame they are in. Written beside [`MODEL_ELEMENT`] for readers that do not know
+/// the suite's model; the suite rebuilds an element from its model element alone.
+pub const WALL_DEFINITION: &str = "openaec::wallDefinition";
+/// The attribute of a layer set's node: an ordered set of layers, each a material and a
+/// thickness, that walls and slabs of the same build-up share.
+pub const MATERIAL_LAYERS: &str = "openaec::materialLayers";
+/// The attribute of a wall's or slab's node that says how it uses a layer set: which one, from
+/// what reference, in which direction and how far offset from it.
+pub const LAYER_SET_USAGE: &str = "openaec::materialLayerSetUsage";
+
+/// The attributes an element's definitions give besides [`MODEL_ELEMENT`] (its [`WALL_DEFINITION`]
+/// and its [`LAYER_SET_USAGE`]), and the node of the layer set it uses ([`MATERIAL_LAYERS`]) as
+/// (path, node), for the file named `file_name`.
+fn shape_attributes(definition: &Value, file_name: &str) -> (Vec<(&'static str, Value)>, Option<(String, Value)>) {
+    use bim_core::element::PlanarForm;
+    let mut attributes = Vec::new();
+    let Some(element) = definition.as_array().and_then(|all| all.first()).and_then(|e| serde_json::from_value::<bim_core::Element>(e.clone()).ok()) else { return (attributes, None) };
+    let bim_core::Shape::Planar(p) = element.shape_in_project(&bim_core::TileGrid::default()) else { return (attributes, None) };
+    let plan = |v: glam::DVec2| json!([v.x, v.y]);
+    let wall = matches!(p.form, PlanarForm::Wall { .. });
+    if let PlanarForm::Wall { start, end, base, height } = &p.form {
+        attributes.push((WALL_DEFINITION, json!({"kind": "straight", "unit": "m", "frame": "project", "axis": {"start": plan(*start), "end": plan(*end)}, "base": base, "height": height, "thickness": p.total_thickness()})));
+    }
+    let Some(build_up) = p.build_up.as_ref().filter(|_| wall || matches!(p.form, PlanarForm::Slab { .. })) else { return (attributes, None) };
+    let layers: Vec<Value> = build_up.layers.iter().map(|l| json!({"material": l.material, "thickness": l.thickness, "cavity": l.cavity})).collect();
+    // one node per distinct set: the same build-up with other layers is another set
+    let path = uuid(&format!("{file_name}/materialLayers/{}/{}", build_up.id, Value::Array(layers.clone())));
+    let (reference, direction) = if wall { ("axis", "right-to-left") } else { ("top", "downward") };
+    attributes.push((LAYER_SET_USAGE, json!({"layerSet": path, "reference": reference, "direction": direction, "offset": 0.0, "unit": "m", "thickness": build_up.thickness()})));
+    let node = json!({"path": path, "attributes": {MATERIAL_LAYERS: {"name": build_up.id, "unit": "m", "layers": layers}}});
+    (attributes, Some((path, node)))
+}
+
 /// Whether an attribute holds elements this suite modelled (one, or an array of the element and
 /// its connections). IFCX Explorer writes a description under the legacy name (its category,
 /// materials, storey): that node is drawn from its mesh as any other.
@@ -224,6 +258,7 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
     let paths = element_paths(model);
     let levels = document.levels();
     let mut data: Vec<Value> = Vec::new();
+    let mut layer_sets: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
     // children of the building (elements without a storey) and of every storey
     let mut building_children = Map::new();
     let mut storey_children: Vec<Map<String, Value>> = vec![Map::new(); levels.len()];
@@ -288,6 +323,9 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
                 attributes.insert(bim_library::nlsfb::CLASS.into(), bim_library::nlsfb::class_value(code));
             }
             if let Some(definition) = prop(DEFINITION).and_then(|d| serde_json::from_str::<Value>(d).ok()) {
+                let (extra, layer_set) = shape_attributes(&definition, file_name);
+                attributes.extend(extra.into_iter().map(|(k, v)| (k.to_string(), v)));
+                layer_sets.extend(layer_set);
                 attributes.insert(MODEL_ELEMENT.into(), definition);
             }
             if let Some(derived) = prop(DERIVED) {
@@ -334,6 +372,8 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
         }
     }
 
+    // the layer sets the walls and slabs use, each once
+    data.extend(layer_sets.into_values());
     // the storeys, with their elements; the building and the project above them
     for (mut node, children) in document.ifcx_nodes().into_iter().zip(storey_children) {
         node["children"] = Value::Object(children);
@@ -901,6 +941,100 @@ mod tests {
             let join = wall(9, (5.0, 0.0), (5.0, 4.0), 3.0);
             let file = saved(&modelled_model(&[one.clone(), join.clone()]));
             assert_eq!(elements(&open(&file.to_string())), vec![one, join]);
+        }
+
+        fn layered_wall(id: u64, build_up: &str) -> Element {
+            let mut e = wall(id, (0.0, 0.0), (5.0, 0.0), 3.0);
+            if let Shape::Planar(p) = &mut e.shape {
+                let layer = |material: &str, thickness: f64, cavity: bool| bim_core::element::LayerDef { material: material.into(), thickness, cavity };
+                let p2 = p.clone().with_build_up(Some(bim_core::element::BuildUpDef { id: build_up.into(), layers: vec![layer("brick", 0.1, false), layer("air", 0.04, true), layer("concrete", 0.1, false)] }));
+                *p = p2;
+            }
+            e
+        }
+
+        /// Two walls, each its own element of one layer.
+        fn two_walls(first: &Element, second: &Element) -> Model {
+            let props = |e: &Element| json!({"Name": e.name, "IfcType": "IfcWall", DEFINITION: serde_json::to_string(&[e]).unwrap()}).to_string();
+            let layer = Layer {
+                name: "Walls".into(),
+                color: [0.8, 0.5, 0.3],
+                positions: vec![0.0, 0.0, 0.0, 5.0, 0.0, 0.0, 5.0, 0.0, 3.0],
+                indices: vec![0, 1, 2, 0, 1, 2],
+                elements: vec![(first.id.0, 0, 3), (second.id.0, 3, 3)],
+                props: vec![(first.id.0, props(first)), (second.id.0, props(second))],
+                ..Layer::default()
+            };
+            Model::new(PathBuf::from("huis.ifcx"), "IFCX", vec![layer])
+        }
+
+        fn nodes_with<'a>(file: &'a Value, attribute: &str) -> Vec<&'a Value> {
+            file["data"].as_array().unwrap().iter().filter(|n| n["attributes"].get(attribute).is_some()).collect()
+        }
+
+        #[test]
+        fn a_wall_says_how_it_is_built_and_which_layer_set_it_uses() {
+            let (one, two) = (layered_wall(1, "cavity"), layered_wall(2, "cavity"));
+            let file = saved(&two_walls(&one, &two));
+            let walls = nodes_with(&file, WALL_DEFINITION);
+            assert_eq!(walls.len(), 2);
+            let definition = &walls[0]["attributes"][WALL_DEFINITION];
+            assert_eq!(definition["kind"], "straight");
+            assert_eq!(definition["unit"], "m");
+            assert_eq!(definition["axis"], json!({"start": [0.0, 0.0], "end": [5.0, 0.0]}));
+            assert_eq!((definition["base"].as_f64(), definition["height"].as_f64()), (Some(0.0), Some(3.0)));
+            // both walls use the one layer set, which holds the layers in order
+            let sets = nodes_with(&file, MATERIAL_LAYERS);
+            assert_eq!(sets.len(), 1, "a layer set is shared");
+            let set = &sets[0]["attributes"][MATERIAL_LAYERS];
+            assert_eq!(set["layers"], json!([{"material": "brick", "thickness": 0.1, "cavity": false}, {"material": "air", "thickness": 0.04, "cavity": true}, {"material": "concrete", "thickness": 0.1, "cavity": false}]));
+            for node in &walls {
+                let usage = &node["attributes"][LAYER_SET_USAGE];
+                assert_eq!(usage["layerSet"], sets[0]["path"]);
+                assert_eq!((usage["reference"].as_str(), usage["direction"].as_str()), (Some("axis"), Some("right-to-left")));
+            }
+            // a wall without a build-up has a definition and no layers
+            let plain = saved(&modelled_model(&[wall(1, (0.0, 0.0), (5.0, 0.0), 3.0)]));
+            assert_eq!(nodes_with(&plain, WALL_DEFINITION).len(), 1);
+            assert!(nodes_with(&plain, MATERIAL_LAYERS).is_empty() && nodes_with(&plain, LAYER_SET_USAGE).is_empty());
+        }
+
+        #[test]
+        fn the_suite_rebuilds_from_the_model_element_and_leaves_the_split_attributes_alone() {
+            let (one, two) = (layered_wall(1, "cavity"), layered_wall(2, "cavity"));
+            let text = saved(&two_walls(&one, &two)).to_string();
+            let back = open(&text);
+            assert_eq!(elements(&back), vec![one.clone(), two.clone()]);
+            // the layer set's node is no element, and what another program says in the split
+            // attributes does not change the model element
+            let count = |m: &Model| m.project.info.iter().find(|(k, _)| k == "IFCX elements").map(|(_, v)| v.clone());
+            let plain = open(&saved(&two_walls(&wall(1, (0.0, 0.0), (5.0, 0.0), 3.0), &wall(2, (0.0, 0.0), (5.0, 0.0), 3.0))).to_string());
+            assert_eq!(count(&back), count(&plain));
+            let mut file: Value = serde_json::from_str(&text).unwrap();
+            let mut changed = 0;
+            for node in file["data"].as_array_mut().unwrap() {
+                if let Some(definition) = node["attributes"].get_mut(WALL_DEFINITION) {
+                    definition["height"] = json!(9.0);
+                    changed += 1;
+                }
+            }
+            assert_eq!(changed, 2);
+            let edited = file.to_string();
+            assert_eq!(elements(&open(&edited)), vec![one, two]);
+        }
+
+        #[test]
+        fn a_layer_set_a_slab_uses_runs_from_its_top_down() {
+            let mut slab = wall(1, (0.0, 0.0), (5.0, 0.0), 3.0);
+            slab.shape = Shape::Planar(
+                PlanarDef { form: PlanarForm::Slab { outline: vec![DVec2::ZERO, DVec2::new(4.0, 0.0), DVec2::new(4.0, 3.0)], holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.0, openings: Vec::new(), build_up: None }
+                    .with_build_up(Some(bim_core::element::BuildUpDef { id: "floor".into(), layers: vec![bim_core::element::LayerDef { material: "screed".into(), thickness: 0.05, cavity: false }] })),
+            );
+            let file = saved(&modelled_model(std::slice::from_ref(&slab)));
+            let node = file["data"].as_array().unwrap().iter().find(|n| n["attributes"].get(LAYER_SET_USAGE).is_some()).unwrap();
+            assert_eq!(node["attributes"][LAYER_SET_USAGE]["reference"], "top");
+            assert_eq!(node["attributes"][LAYER_SET_USAGE]["direction"], "downward");
+            assert!(node["attributes"].get(WALL_DEFINITION).is_none());
         }
 
         #[test]
