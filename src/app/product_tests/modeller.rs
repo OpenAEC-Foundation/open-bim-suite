@@ -2290,10 +2290,23 @@ pub mod grips {
         drag(&mut app, 2, 3.0, -2.0);
         assert_eq!(ends(&app, 1), (DVec2::new(0.0, -2.0), DVec2::new(6.0, -2.0)));
         assert_eq!(ends(&app, 2), (DVec2::new(3.0, -2.0), DVec2::new(3.0, 4.0)));
-        // turning the first wall about its start: the T follows its new line
+        // dragging an END of the first wall brings nothing along: the T stays where it is
         drag(&mut app, 1, 6.0, 2.0);
-        let (start, _) = ends(&app, 2);
-        assert!((start - DVec2::new(3.0, 0.0)).length() < 1e-9, "{start}");
+        assert_eq!(ends(&app, 2), (DVec2::new(3.0, -2.0), DVec2::new(3.0, 4.0)));
+    }
+
+    #[test]
+    fn dragging_an_end_grip_moves_only_that_end_and_leaves_the_walls_at_the_corner() {
+        let mut app = modelling();
+        // two walls meeting at (4, 0)
+        walls(&mut app, &[(0.0, 0.0), (4.0, 0.0), (4.0, 3.0)]);
+        app.select_modelled(ElementId(1));
+        drag(&mut app, 1, 6.0, 1.0);
+        assert_eq!(ends(&app, 1), (DVec2::ZERO, DVec2::new(6.0, 1.0)), "that end only");
+        assert_eq!(ends(&app, 2), (DVec2::new(4.0, 0.0), DVec2::new(4.0, 3.0)), "the wall at the corner stays");
+        // and the start end the same way
+        drag(&mut app, 0, -1.0, 0.0);
+        assert_eq!(ends(&app, 1), (DVec2::new(-1.0, 0.0), DVec2::new(6.0, 1.0)));
     }
 
     #[test]

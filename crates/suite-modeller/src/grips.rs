@@ -1,15 +1,16 @@
-//! Grips, as in Revit: a selected wall, curtain wall or linear element (a beam, a column, a run
+//! Grips: a selected wall, curtain wall or linear element (a beam, a column, a run
 //! of duct, pipe or cable tray: one element in every role) shows a square at each end of its axis and
 //! one in its middle, without edit mode. Dragging an end moves that end; dragging the middle moves
 //! the whole element. The move snaps and is rounded as in edit mode, X and Y hold it to an axis,
 //! and Esc drops it.
 //!
-//! When it is put down, the walls and curtain walls joined to the moved one follow:
+//! When the middle is put down (the whole element moved), the walls and curtain walls joined to it
+//! follow:
 //! - an end that met a moved end (a corner) moves with it;
 //! - an end that lay on the moved axis, between its ends (a T-junction), slides along its own line
 //!   to where it meets the moved axis.
 //!
-//! The kernel then cuts their corners again. If it refuses any of them, nothing moves and the
+//! An end dragged alone changes that element only. The kernel then cuts the corners again. If it refuses any of them, nothing moves and the
 //! banner says why.
 
 use crate::ext::modeller::*;
@@ -125,7 +126,10 @@ pub impl App {
         // a linear element has no walls to bring along: its fittings and runs follow as they do
         // after a typed change, by the joins
         let linear = matches!(shape, Shape::Linear(_));
-        if !linear {
+        // only a drag of the middle (both ends by the same vector) takes the joined walls along; an
+        // end dragged alone changes that element only, and the kernel recomputes the joins
+        let whole = (0..2).all(|i| ((points[i] - before[i]) - (points[0] - before[0])).length() < 1e-9);
+        if !linear && whole {
             changes.extend(self.followers(id, &shape, [before[0], before[1]], [points[0], points[1]]));
         }
         let kept = self.modeller.model.clone();
