@@ -279,3 +279,120 @@ fn the_right_button_ends_the_command_running_and_returns_to_select() {
     right(&mut app);
     assert!(app.context_menu.is_some());
 }
+
+/// A model seen from above with one wall from (1, 1) to (4, 1), selected.
+fn one_wall_selected() -> App {
+    use suite_modeller::ModelTool;
+    let mut app = modelling_from_above();
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    click_at(&mut app, 1.0, 1.0);
+    click_at(&mut app, 4.0, 1.0);
+    app.set_model_tool(None);
+    let wall = app.modeller.model.iter().next().unwrap().id;
+    app.select_modelled(wall);
+    app
+}
+
+fn near_ends(app: &App, k: usize, a: (f64, f64), b: (f64, f64)) {
+    let (s, e) = wall_ends(app)[k];
+    assert!((s - glam::DVec2::new(a.0, a.1)).length() < 1e-6 && (e - glam::DVec2::new(b.0, b.1)).length() < 1e-6, "{s} {e}");
+}
+
+#[test]
+fn a_distance_typed_in_a_move_goes_the_way_the_cursor_points() {
+    use glam::DVec3;
+    let l = Language::English;
+    let mut app = one_wall_selected();
+    let _ = app.update(Message::ModelKey(ModelKey::Move, l));
+    assert!(!app.tool_digit('5'), "no distance before the base point");
+    click_at(&mut app, 0.0, 6.0);
+    // the cursor points east; 500 mm typed
+    app.modeller.cursor = Some(DVec3::new(3.0, 6.0, 0.0));
+    for c in "500".chars() {
+        assert!(app.tool_digit(c));
+    }
+    assert_eq!(app.tool_readout().as_deref(), Some("500 mm"));
+    let _ = app.update(Message::MeasureFinish);
+    near_ends(&app, 0, (1.5, 1.0), (4.5, 1.0));
+    assert!(app.modeller.transform.is_none(), "a move is done with its one step");
+    // and the same way with a typed angle: 1000 north-east by 90
+    let _ = app.update(Message::ModelKey(ModelKey::Move, l));
+    click_at(&mut app, 0.0, 6.0);
+    app.modeller.cursor = Some(DVec3::new(3.0, 6.0, 0.0));
+    for c in "1000<90".chars() {
+        assert!(app.tool_digit(c));
+    }
+    let _ = app.update(Message::MeasureFinish);
+    near_ends(&app, 0, (1.5, 2.0), (4.5, 2.0));
+    // one step to take back
+    let _ = app.update(Message::Undo);
+    near_ends(&app, 0, (1.5, 1.0), (4.5, 1.0));
+}
+
+#[test]
+fn a_copy_stays_on_for_more_copies_and_the_last_copy_is_selected() {
+    use glam::DVec3;
+    let l = Language::English;
+    let mut app = one_wall_selected();
+    let _ = app.update(Message::ModelKey(ModelKey::Copy, l));
+    click_at(&mut app, 0.0, 6.0);
+    // by the mouse: a second base-relative click
+    click_at(&mut app, 0.0, 8.0);
+    assert_eq!(wall_ends(&app).len(), 2);
+    near_ends(&app, 1, (1.0, 3.0), (4.0, 3.0));
+    assert!(app.modeller.transform.as_ref().is_some_and(|t| t.points.len() == 1), "still on, from the same base point");
+    // by a typed distance: the cursor points north
+    app.modeller.cursor = Some(DVec3::new(0.0, 9.0, 0.0));
+    for c in "2*1500".chars() {
+        assert!(app.tool_digit(c));
+    }
+    let _ = app.update(Message::MeasureFinish);
+    assert_eq!(wall_ends(&app).len(), 3);
+    near_ends(&app, 2, (1.0, 4.0), (4.0, 4.0));
+    // the copies are the selection, and the right button ends the copy
+    let newest = app.modeller.model.iter().last().unwrap().id;
+    assert_eq!(app.selected_modelled(), vec![newest]);
+    let _ = app.update(Message::Navigate(crate::viewport::Navigate::Context { x: 500.0, y: 400.0, width: 1000.0, height: 800.0 }));
+    assert!(app.modeller.transform.is_none());
+}
+
+#[test]
+fn a_rotation_takes_an_angle_typed_after_its_centre() {
+    let l = Language::English;
+    let mut app = one_wall_selected();
+    let _ = app.update(Message::ModelKey(ModelKey::Rotate, l));
+    click_at(&mut app, 1.0, 1.0);
+    for c in "90".chars() {
+        assert!(app.tool_digit(c));
+    }
+    assert_eq!(app.tool_readout().as_deref(), Some("90°"));
+    let _ = app.update(Message::MeasureFinish);
+    near_ends(&app, 0, (1.0, 1.0), (1.0, 4.0));
+    // a minus in front turns the other way
+    let _ = app.update(Message::ModelKey(ModelKey::Rotate, l));
+    click_at(&mut app, 1.0, 1.0);
+    for c in "-90".chars() {
+        assert!(app.tool_digit(c));
+    }
+    let _ = app.update(Message::MeasureFinish);
+    near_ends(&app, 0, (1.0, 1.0), (4.0, 1.0));
+}
+
+#[test]
+fn a_move_with_nothing_selected_takes_the_element_of_its_first_click_and_starts_from_there() {
+    let l = Language::English;
+    let mut app = one_wall_selected();
+    let _ = app.update(Message::Escape);
+    let _ = app.update(Message::Escape);
+    assert!(app.selected_modelled().is_empty());
+    let _ = app.update(Message::ModelKey(ModelKey::Move, l));
+    assert!(app.modeller.transform.is_some(), "the command starts with nothing selected");
+    // a click on nothing is not taken
+    click_at(&mut app, 8.0, 8.0);
+    assert!(app.modeller.transform.as_ref().is_some_and(|t| t.elements.is_empty() && t.points.is_empty()));
+    // the click on the wall picks it and is the base point
+    click_at(&mut app, 2.5, 1.0);
+    assert!(app.modeller.transform.as_ref().is_some_and(|t| t.elements.len() == 1 && t.points.len() == 1));
+    click_at(&mut app, 2.5, 3.0);
+    near_ends(&app, 0, (1.0, 3.0), (4.0, 3.0));
+}

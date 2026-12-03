@@ -88,12 +88,14 @@ pub impl App {
     /// The preview over the viewport: the faces of the element [`App::placing`] gives, the points
     /// clicked so far and the cursor's point. `None` when no tool is on or the cursor is away.
     fn placing_overlay(&self, ink: Color) -> Option<PlacingOverlay> {
-        if let Some(t) = self.modeller.transform.as_ref().filter(|_| self.copying()) {
+        if let Some(t) = self.modeller.transform.as_ref().filter(|_| self.copying() || self.transform_typing().is_some()) {
             let base = *t.points.first()?;
             let cursor = self.modeller.cursor?;
+            // a distance typed gives the end, not the cursor
+            let cursor = self.typed_end().unwrap_or(cursor);
             let shift = (cursor - base).as_vec3();
             let faces = t.copy_faces.iter().map(|face| face.iter().map(|r| r.iter().map(|p| *p + shift).collect()).collect()).collect();
-            return Some(PlacingOverlay { faces, points: vec![base.as_vec3()], cursor: cursor.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout: None });
+            return Some(PlacingOverlay { faces, points: vec![base.as_vec3()], cursor: cursor.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout: self.tool_readout() });
         }
         if self.modeller.grid_tool {
             return self.grid_overlay(ink);

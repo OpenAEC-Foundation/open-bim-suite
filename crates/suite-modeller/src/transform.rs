@@ -188,10 +188,8 @@ pub impl App {
         let drawn = if elements.is_empty() { self.drawn_picked() } else { None };
         // the picked grid lines go along: moved, copied, turned or mirrored
         let grids = if drawn.is_none() && kind != TransformKind::Align { self.picked_modelled_grids() } else { Vec::new() };
-        // nothing selected: Align takes the element its second click is on
-        if elements.is_empty() && drawn.is_none() && grids.is_empty() && kind != TransformKind::Align {
-            return;
-        }
+        // nothing selected: Align takes the element its second click is on, the others the one
+        // their first click is on (which is their base point too)
         if self.modeller.tool.is_some() {
             self.set_model_tool(None);
         }
@@ -223,6 +221,7 @@ pub impl App {
 
     /// Esc: the points clicked go, else the transform itself. False when none was under way.
     fn escape_transform(&mut self) -> bool {
+        self.modeller.length_typed.clear();
         match self.modeller.transform.as_mut() {
             Some(t) if !t.points.is_empty() => t.points.clear(),
             Some(_) => self.modeller.transform = None,
@@ -241,6 +240,17 @@ pub impl App {
         if self.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::Align) {
             return self.align_click(p, x, y, width, height);
         }
+        let Some(t) = self.modeller.transform.as_ref() else { return };
+        // nothing selected: the first click picks the element it is on, and is the base point
+        if t.points.is_empty() && t.elements.is_empty() && t.grids.is_empty() && t.drawn.is_none() {
+            let Some(anchor) = self.anchor_at(p.truncate().to_array()) else { return };
+            let source = vec![ElementId(anchor.element)];
+            let copy_faces = if t.kind == TransformKind::Copy { self.copy_source_faces(&source, None, None) } else { Vec::new() };
+            if let Some(t) = self.modeller.transform.as_mut() {
+                t.elements = source;
+                t.copy_faces = copy_faces;
+            }
+        }
         let Some(t) = self.modeller.transform.as_mut() else { return };
         if t.kind == TransformKind::Copy { self.modeller.cursor = Some(p); }
         t.points.push(p);
@@ -248,6 +258,12 @@ pub impl App {
             return;
         }
         let Some(done) = self.modeller.transform.take() else { return };
+        self.finish_transform(done);
+    }
+
+    /// The points of `done` are all clicked (or typed): its elements, grid lines or drawn lines go
+    /// where they say. A copy of elements stays on, with its base point, for the next copy.
+    fn finish_transform(&mut self, done: Transform) {
         match Map::of(done.kind, &done.points) {
             // a floor plan's drawing has the model's x and y: its lines go through the same map
             Some(map) if done.drawn.is_some() => {
@@ -255,10 +271,38 @@ pub impl App {
                 let moved = self.document.map_view_lines(&view, run, done.kind.copies(), &|q| map.plan(DVec2::new(q[0], q[1])).to_array());
                 self.mark_pick = moved.map(|run| crate::app::drawings::marks::MarkPick::Line(run.start));
             }
-            Some(map) => self.transform_picked(&done, &map),
+            Some(map) => {
+                self.transform_picked(&done, &map);
+                // Copy goes on from the same base point: more copies of what was copied, the
+                // newest of them selected, until the right button or Esc ends it
+                if done.kind == TransformKind::Copy && !done.elements.is_empty() && done.grids.is_empty() && self.modeller.refusal.is_none() {
+                    let base = done.points[0];
+                    self.modeller.cursor = Some(base);
+                    self.modeller.transform = Some(Transform { points: vec![base], ..done });
+                }
+            }
             // points that say nothing: clicked again
             None => self.modeller.transform = Some(Transform { points: Vec::new(), ..done }),
         }
+    }
+
+    /// Enter with a distance typed in a move or copy (the way the cursor points, or the angle
+    /// typed), or an angle typed in a rotation: it is done as the clicks would have done it.
+    fn transform_typed(&mut self) -> bool {
+        let Some(t) = self.modeller.transform.clone() else { return false };
+        let points = if t.kind == TransformKind::Rotate {
+            let Some(degrees) = crate::typed_length::evaluate(&self.modeller.length_typed) else { return true };
+            let about = t.points[0];
+            let turned = DVec2::from_angle(degrees.to_radians());
+            vec![about, about + DVec3::X, about + turned.extend(0.0)]
+        } else {
+            let Some(end) = self.typed_end() else { return true };
+            vec![t.points[0], end]
+        };
+        self.modeller.length_typed.clear();
+        self.modeller.transform = None;
+        self.finish_transform(Transform { points, ..t });
+        true
     }
 
     /// `map` for grid lines moved or copied alone: a shift keeps only what is square to the lines

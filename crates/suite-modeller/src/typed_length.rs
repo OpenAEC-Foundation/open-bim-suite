@@ -71,8 +71,27 @@ pub impl App {
     /// A tool has its first point and waits for the next: a length can be typed.
     fn tool_drawing(&self) -> bool {
         let tool = self.modeller.grid_tool || self.modeller.tool.is_some_and(|(t, _)| !t.opens() && t.clicks() > 1);
-        // a copy of grid lines takes its distances at once, with or without a click
-        self.grid_copying() || (tool && !self.modeller.points.is_empty())
+        // a copy of grid lines takes its distances at once, with or without a click; a move, a
+        // copy or a rotation takes one once its base point or centre is clicked
+        self.grid_copying() || self.transform_typing().is_some() || (tool && !self.modeller.points.is_empty())
+    }
+
+    /// The move, copy or rotation under way that has its first point and takes a typed distance
+    /// (a rotation: an angle).
+    fn transform_typing(&self) -> Option<crate::transform::TransformKind> {
+        use crate::transform::TransformKind::*;
+        let t = self.modeller.transform.as_ref().filter(|t| !t.points.is_empty() && !(t.kind == Copy && !t.grids.is_empty() && t.elements.is_empty() && t.drawn.is_none()))?;
+        matches!(t.kind, Move | Copy | Rotate).then_some(t.kind)
+    }
+
+    /// The point a typed distance is counted from: the last point of a tool, the base point of a
+    /// move or copy; none for a rotation, whose typing is an angle about its centre.
+    fn typed_anchor(&self) -> Option<DVec3> {
+        match self.transform_typing() {
+            Some(crate::transform::TransformKind::Rotate) => None,
+            Some(_) => self.modeller.transform.as_ref()?.points.first().copied(),
+            None => self.modeller.points.last().copied(),
+        }
     }
 
     /// A character typed while a tool draws. False when it is none of a length's, or no tool
@@ -85,8 +104,14 @@ pub impl App {
         // an angle follows a `<` (typed once, not in a copy of grid lines), and may be negative: a
         // `-` only right after the `<`
         let typed = &self.modeller.length_typed;
-        if (c == '<' && (typed.contains('<') || self.grid_copying())) || (c == '-' && typed.contains('<') && !typed.ends_with('<')) {
+        let turning = self.transform_typing() == Some(crate::transform::TransformKind::Rotate);
+        if (c == '<' && (typed.contains('<') || self.grid_copying() || turning)) || (c == '-' && typed.contains('<') && !typed.ends_with('<')) {
             return false;
+        }
+        // a rotation takes its angle with a minus in front to turn the other way
+        if turning && c == '-' && typed.is_empty() {
+            self.modeller.length_typed.push(c);
+            return true;
         }
         // the sum of a distance: none in the angle or in a copy of grid lines (which has its own
         // `3*5400`); an operator comes after a number or a bracket, a bracket closes only what
@@ -113,7 +138,7 @@ pub impl App {
     /// Tab: from the distance on to the angle, which is typed after a `<`. False when no tool
     /// draws or the typing is of a copy of grid lines, which has no angle.
     fn tool_tab(&mut self) -> bool {
-        if !self.tool_drawing() || self.grid_copying() {
+        if !self.tool_drawing() || self.grid_copying() || self.transform_typing() == Some(crate::transform::TransformKind::Rotate) {
             return false;
         }
         if !self.modeller.length_typed.contains('<') {
@@ -160,6 +185,9 @@ pub impl App {
         if self.grid_copying() {
             return self.copy_grids_typed();
         }
+        if self.transform_typing().is_some() {
+            return self.transform_typed();
+        }
         let first = *self.modeller.points.last().unwrap();
         let Some(end) = self.typed_end() else { return true };
         self.modeller.length_typed.clear();
@@ -187,7 +215,7 @@ pub impl App {
             return None;
         }
         let (length, angle) = self.typed_parts();
-        let first = *self.modeller.points.last()?;
+        let first = self.typed_anchor()?;
         let toward = self.modeller.cursor.map(|c| (c - first).truncate());
         // a typed angle gives the way, else the cursor does
         let way = match angle {
@@ -208,6 +236,9 @@ pub impl App {
         if !self.tool_drawing() {
             return None;
         }
+        if self.transform_typing() == Some(crate::transform::TransformKind::Rotate) {
+            return (!self.modeller.length_typed.is_empty()).then(|| format!("{}°", self.modeller.length_typed));
+        }
         if !self.modeller.length_typed.is_empty() {
             let (length, angle) = self.modeller.length_typed.split_once('<').map_or((self.modeller.length_typed.as_str(), None), |(l, a)| (l, Some(a)));
             // a sum shows its value: `3*50 = 150`
@@ -221,7 +252,7 @@ pub impl App {
                 None => format!("{length} mm"),
             });
         }
-        let first: DVec3 = *self.modeller.points.last()?;
+        let first: DVec3 = self.typed_anchor()?;
         let d = (self.modeller.cursor? - first).truncate();
         let shown = self.modeller.angles.shown(d.y.atan2(d.x).to_degrees(), self.modeller.last_heading);
         Some(format!("{:.0} mm  {:.1}°", d.length() * 1000.0, shown))

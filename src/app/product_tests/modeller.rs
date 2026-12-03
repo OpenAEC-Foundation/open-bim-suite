@@ -5356,9 +5356,11 @@ pub mod transform {
         let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Rectangle, DrawKind::Rectangle.shape_lines(&[[10.0, 10.0], [12.0, 11.0]])));
         let corners = |app: &App, run: std::ops::Range<usize>| app.document.view_lines(&plan)[run].iter().map(|l| l[0]).collect::<Vec<_>>();
         let close = |a: &[[f64; 2]], b: &[[f64; 2]]| a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-6);
-        // nothing picked: nothing to move
+        // nothing picked: the move waits for a click on an element, and Esc ends it
         assert!(app.drawn_picked().is_none());
         let _ = app.update(Message::Transform(TransformKind::Move));
+        assert!(app.modeller.transform.as_ref().is_some_and(|t| t.elements.is_empty()));
+        let _ = app.update(Message::Escape);
         assert!(app.modeller.transform.is_none());
         // a side of the rectangle picked: Move takes all of it from one click to the next
         let _ = app.update(Message::PickMark(Some(MarkPick::Line(2))));
@@ -5432,7 +5434,8 @@ pub mod transform {
         assert!(app.placing_overlay(ink).is_none());
         let _ = app.update(Message::Navigate(hover));
         click(&mut app, 10.0, 8.0);
-        assert!(app.placing_overlay(ink).is_none());
+        // the copy stays on, from the same base point, for the next copy
+        assert!(app.modeller.transform.as_ref().is_some_and(|t| t.points.len() == 1));
         let walls: Vec<&bim_core::Element> = app.modeller.model.iter().filter(|e| e.class() == "IfcWall").collect();
         assert_eq!(walls.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["Wall 1", "Wall 2"]);
         let (a, b) = ends(&app, id);
@@ -5508,6 +5511,8 @@ pub mod transform {
             other => panic!("{other:?}"),
         };
         let _ = app.update(Message::Transform(TransformKind::Move));
+        assert!(app.modeller.transform.as_ref().is_some_and(|t| t.elements.is_empty()), "a move with nothing selected waits for its first click");
+        let _ = app.update(Message::Escape);
         assert!(app.modeller.transform.is_none());
         app.select_modelled(id);
         let _ = app.update(Message::Transform(TransformKind::Move));
@@ -5525,7 +5530,7 @@ pub mod transform {
     }
 
     #[test]
-    fn esc_drops_the_points_then_the_transform_and_nothing_selected_starts_none() {
+    fn esc_drops_the_points_then_the_transform_and_nothing_selected_waits_for_a_click() {
         let (mut app, id) = a_wall();
         let _ = app.update(Message::Transform(TransformKind::Move));
         click(&mut app, 1.0, 1.0);
@@ -5536,7 +5541,7 @@ pub mod transform {
         assert!(near(ends(&app, id).0, [0.0, 0.0]), "nothing moved");
         app.sel.clear();
         let _ = app.update(Message::Transform(TransformKind::Move));
-        assert!(app.modeller.transform.is_none());
+        assert!(app.modeller.transform.as_ref().is_some_and(|t| t.elements.is_empty() && t.points.is_empty()), "it waits for a click on an element");
     }
 }
 
