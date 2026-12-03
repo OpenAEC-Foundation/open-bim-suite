@@ -382,6 +382,24 @@ pub impl App {
         true
     }
 
+    /// Gives floor plan `view` what view template `template` of the library says: its scale, and the
+    /// drawing set that annotates it, applied once (by hand from then on), so a new plan of that
+    /// kind is annotated when it is made. False when there is no such plan or template.
+    fn use_view_template(&mut self, view: &str, template: &str) -> bool {
+        let Some(t) = self.library.view_template(template).cloned() else { return false };
+        if self.document.plan(view).is_none() {
+            return false;
+        }
+        self.document.set_view_scale(view, f64::from(t.scale));
+        match t.drawing_set.as_deref() {
+            Some(set) => self.follow_drawing_set(view, Some(set), crate::document::AnnotateMode::Once),
+            None => {
+                self.tag_plans();
+                true
+            }
+        }
+    }
+
     /// Applies, before the labels say what they say, the drawing set of every floor plan that is
     /// set to follow one automatically (and once: that one is then by hand).
     fn apply_followed_drawing_sets(&mut self) {

@@ -9475,6 +9475,23 @@ pub mod labels {
     }
 
     #[test]
+    fn a_view_template_carries_the_drawing_set_so_a_new_plan_of_its_kind_is_annotated_when_it_is_made() {
+        use crate::document::AnnotateMode;
+        let (mut app, plan) = super::dim_refs::dimensioned();
+        assert!(!app.use_view_template(&plan, "no-such-template"));
+        // the template of an architectural plan at 1:100 names its drawing set
+        assert!(app.use_view_template(&plan, "floor-plan-ov-100"));
+        assert_eq!(app.document.plan(&plan).unwrap().scale, 100.0);
+        let follows = app.document.view_annotation(&plan);
+        assert_eq!((follows.set.as_deref(), follows.mode), (Some("architectural-plan-100"), AnnotateMode::Manual), "applied once, by hand after");
+        assert_eq!(app.document.view_labels(&plan).len(), 2);
+        // a template without a drawing set annotates nothing
+        let (mut plain, plan) = super::dim_refs::dimensioned();
+        assert!(plain.use_view_template(&plan, "floor-plan-vo-200"));
+        assert!(plain.document.view_labels(&plan).is_empty() && plain.document.view_annotation(&plan).set.is_none());
+    }
+
+    #[test]
     fn a_view_set_to_follow_automatically_is_annotated_again_after_a_change_and_once_is_by_hand_after() {
         use crate::document::AnnotateMode;
         let (mut app, plan) = super::dim_refs::dimensioned();
