@@ -2388,6 +2388,7 @@
     "Next click free": "Prochain clic libre",
     "Next click without snaps": "Prochain clic sans accrochage",
     "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Désactive tous les accrochages d'objets (extrémités, milieux, grille, lignes, croisements) ou les réactive",
-    "Snap to the centre of columns, piles and objects": "S'accroche au centre des poteaux, des pieux et des objets"
+    "Snap to the centre of columns, piles and objects": "S'accroche au centre des poteaux, des pieux et des objets",
+    "Join with a mitre": "Joindre en biseau"
   }
 }

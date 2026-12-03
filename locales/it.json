@@ -2388,6 +2388,7 @@
     "Next click free": "Prossimo clic libero",
     "Next click without snaps": "Prossimo clic senza snap",
     "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Disattiva tutti gli snap degli oggetti (estremi, punti medi, griglia, linee, incroci) o li riattiva",
-    "Snap to the centre of columns, piles and objects": "Aggancia il centro di pilastri, pali e oggetti"
+    "Snap to the centre of columns, piles and objects": "Aggancia il centro di pilastri, pali e oggetti",
+    "Join with a mitre": "Unisci a sbieco"
   }
 }

@@ -63,6 +63,7 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("tr", ModelKey::Trim),
     ("ex", ModelKey::Extend),
     ("of", ModelKey::Offset),
+    ("tw", ModelKey::JoinMitre),
 ];
 
 /// The letters that start a pair and still run at once: their command alone does no harm before

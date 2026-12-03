@@ -2388,6 +2388,7 @@
     "Next click free": "Sonraki tıklama serbest",
     "Next click without snaps": "Sonraki tıklama yakalamasız",
     "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Nesnelerin tüm yakalamalarını (uçlar, orta noktalar, ızgara, çizgiler, kesişimler) kapatır veya yeniden açar",
-    "Snap to the centre of columns, piles and objects": "Kolonların, kazıkların ve nesnelerin merkezine yakalar"
+    "Snap to the centre of columns, piles and objects": "Kolonların, kazıkların ve nesnelerin merkezine yakalar",
+    "Join with a mitre": "Gönye ile birleştir"
   }
 }

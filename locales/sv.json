@@ -2388,6 +2388,7 @@
     "Next click free": "Nästa klick fritt",
     "Next click without snaps": "Nästa klick utan fästpunkter",
     "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Slår av alla fästpunkter för objekt (ändpunkter, mittpunkter, raster, linjer, korsningar) eller slår på dem igen",
-    "Snap to the centre of columns, piles and objects": "Fäster vid mitten av pelare, pålar och objekt"
+    "Snap to the centre of columns, piles and objects": "Fäster vid mitten av pelare, pålar och objekt",
+    "Join with a mitre": "Foga med gering"
   }
 }

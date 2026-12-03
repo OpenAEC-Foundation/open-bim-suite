@@ -1669,6 +1669,8 @@ pub enum ModelKey {
     Extend,
     /// OF: a copy of the line or shape picked, a typed distance aside.
     Offset,
+    /// TW: the two walls or beams selected joined with a mitre.
+    JoinMitre,
 }
 }
 

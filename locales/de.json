@@ -2388,6 +2388,7 @@
     "Next click free": "Nächster Klick frei",
     "Next click without snaps": "Nächster Klick ohne Fangpunkte",
     "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Schaltet die Fangpunkte von Objekten (Endpunkte, Mitten, Raster, Linien, Kreuzungen) alle aus oder wieder ein",
-    "Snap to the centre of columns, piles and objects": "Fängt am Mittelpunkt von Stützen, Pfählen und Objekten"
+    "Snap to the centre of columns, piles and objects": "Fängt am Mittelpunkt von Stützen, Pfählen und Objekten",
+    "Join with a mitre": "Mit Gehrung verbinden"
   }
 }

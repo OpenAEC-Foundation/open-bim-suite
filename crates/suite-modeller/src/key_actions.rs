@@ -47,6 +47,7 @@ pub impl ModelKey {
             ModelKey::Trim => crate::app::drawn_edit::PairKind::Trim.label(l),
             ModelKey::Extend => crate::app::drawn_edit::PairKind::Extend.label(l),
             ModelKey::Offset => l.text("Offset", "Offset"),
+            ModelKey::JoinMitre => l.text("Verstek verbinden", "Join with a mitre"),
         }
     }
 }
@@ -86,7 +87,7 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Trim => "edit.trim",
         ModelKey::Extend => "edit.extend",
         ModelKey::Offset => "edit.offset",
-        ModelKey::CreateSimilar | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown => return None,
+        ModelKey::CreateSimilar | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::JoinMitre => return None,
     })
 }
 
@@ -278,6 +279,22 @@ pub impl App {
             ModelKey::Trim => self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Trim),
             ModelKey::Extend => self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Extend),
             ModelKey::Offset => self.toggle_offset(),
+            ModelKey::JoinMitre => self.join_mitre_selected(l),
         }
+    }
+}
+
+#[easy_ext::ext(JoinMitreExt)]
+pub impl App {
+    /// TW: the two walls or beams selected are joined with a mitre, by the kernel's own join. Not
+    /// two of them, or not meeting: refused, and the banner says so.
+    fn join_mitre_selected(&mut self, l: Language) {
+        self.modeller.refusal = None;
+        let picked = self.selected_bodies_in_order();
+        let Some(made) = bim_core::ConnectionDef::of(bim_core::ConnectionKind::Mitre, &picked).filter(|_| picked.len() == 2) else {
+            self.modeller.refusal = Some(bim_core::Refusal::WallJoin);
+            return;
+        };
+        self.put_join(l.text("Verbinding", "Connection"), made);
     }
 }

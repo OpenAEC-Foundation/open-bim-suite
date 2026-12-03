@@ -2388,6 +2388,7 @@
     "Next click free": "Następne kliknięcie swobodne",
     "Next click without snaps": "Następne kliknięcie bez przyciągania",
     "Puts the snaps of objects (ends, middles, grid, lines, crossings) all off, or back on": "Wyłącza wszystkie przyciągania do obiektów (końce, środki, siatka, linie, przecięcia) lub włącza je z powrotem",
-    "Snap to the centre of columns, piles and objects": "Przyciąga do środka słupów, pali i obiektów"
+    "Snap to the centre of columns, piles and objects": "Przyciąga do środka słupów, pali i obiektów",
+    "Join with a mitre": "Połącz na ukos"
   }
 }

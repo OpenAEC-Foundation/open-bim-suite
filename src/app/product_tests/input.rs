@@ -396,3 +396,30 @@ fn a_move_with_nothing_selected_takes_the_element_of_its_first_click_and_starts_
     click_at(&mut app, 2.5, 3.0);
     near_ends(&app, 0, (1.0, 3.0), (4.0, 3.0));
 }
+
+#[test]
+fn tw_joins_the_two_selected_walls_with_a_mitre_and_refuses_anything_else() {
+    use suite_modeller::ModelTool;
+    let l = Language::English;
+    let mut app = modelling_from_above();
+    app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    click_at(&mut app, 1.0, 1.0);
+    click_at(&mut app, 4.0, 1.0);
+    click_at(&mut app, 4.0, 4.0);
+    app.set_model_tool(None);
+    let ids: Vec<_> = app.modeller.model.iter().map(|e| e.id).collect();
+    // one wall selected: refused
+    app.select_modelled(ids[0]);
+    let _ = app.update(Message::ModelKey(ModelKey::JoinMitre, l));
+    assert!(app.modeller.refusal.is_some());
+    // both: a mitre join of the two
+    app.select_modelled_all(&ids[..2]);
+    let _ = app.update(Message::ModelKey(ModelKey::JoinMitre, l));
+    let mitres = app
+        .modeller
+        .model
+        .iter()
+        .filter(|e| matches!(&e.shape, bim_core::Shape::Connection(c) if c.kind == bim_core::ConnectionKind::Mitre && c.joins(ids[0]) && c.joins(ids[1])))
+        .count();
+    assert_eq!(mitres, 1, "{:?}", app.modeller.refusal);
+}
