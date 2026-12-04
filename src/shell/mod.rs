@@ -9,6 +9,8 @@ mod feedback;
 mod prefs;
 mod products;
 mod projects;
+#[cfg(not(target_arch = "wasm32"))]
+mod recovery;
 mod ribbon_data;
 #[cfg(test)]
 mod tests;
@@ -102,6 +104,8 @@ pub enum Dialog {
     SheetsExport,
     /// Work not saved would be lost: by closing the window (None) or project tab `i`.
     Unsaved(Option<usize>),
+    /// Copies of work not saved that a run left (it crashed): recover them, or throw them away.
+    Recover,
 }
 
 /// What a screenshot shows: the workspace, the Bestand page or a page of the settings.
@@ -228,6 +232,10 @@ pub enum Msg {
     /// Saves the project shown from the dialog about work not saved, which closes; the window
     /// stays, to be closed again once it is saved.
     SaveAndStay,
+    /// The minute is up: a copy of the work not saved is written (see `recovery`).
+    Autosave,
+    /// The copies a crashed run left: recovered (true) or thrown away.
+    Recover(bool),
     Update,
     /// The Planner's web frame loads its page again.
     PlannerReload,
@@ -264,6 +272,10 @@ pub struct Studio {
     prefs: Prefs,
     /// Where the preferences and own shortcuts are kept; `None` on the web and in tests.
     prefs_path: Option<PathBuf>,
+    /// Where the copies against a crash go, when not beside the preferences (tests).
+    recovery_dir_set: Option<PathBuf>,
+    /// The copies a crashed run left, offered at the start.
+    recovered: Vec<PathBuf>,
     keymap_path: Option<PathBuf>,
     keymap: Keymap,
     shortcuts: sc::Editor,
@@ -376,6 +388,8 @@ impl Studio {
             next_project: 1,
             prefs: Prefs::default(),
             prefs_path: None,
+            recovery_dir_set: None,
+            recovered: Vec::new(),
             keymap_path: None,
             keymap: Keymap::default(),
             shortcuts: sc::Editor::default(),

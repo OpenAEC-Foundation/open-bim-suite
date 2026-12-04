@@ -266,6 +266,16 @@ impl App {
         self.saved_to(path);
     }
 
+    /// The modelled project as an IFCX file, for a copy kept against a crash: none when it has
+    /// no work that is not saved.
+    pub fn recovery_bytes(&self) -> Option<Vec<u8>> {
+        if !self.unsaved() {
+            return None;
+        }
+        let model = self.model.as_ref()?;
+        crate::export::to_bytes(model, &self.document_now(), "recovery.ifcx").ok()
+    }
+
     /// Whether the modelled project has changes that were not saved: closing it would lose them.
     /// A project never saved, opened or made new has them when it holds anything modelled.
     pub fn unsaved(&self) -> bool {

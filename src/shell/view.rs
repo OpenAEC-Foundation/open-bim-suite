@@ -1100,6 +1100,37 @@ impl Studio {
                 }
                 w::dialog(look, l.text("Niet opgeslagen", "Not saved"), close_icon, Some(Msg::Dialog(None)), body.into(), None, buttons, false)
             }
+            Dialog::Recover => {
+                let names: Vec<String> = self.recovered.iter().map(|p| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let name = super::recovery::name_of(p);
+                    #[cfg(target_arch = "wasm32")]
+                    let name = p.display().to_string();
+                    name
+                }).collect();
+                let body = column![
+                    w::body(look, l.text(
+                        "De vorige keer sloot het programma af met werk dat niet was opgeslagen. Een kopie ervan is bewaard:",
+                        "Last time the program closed with work that was not saved. A copy of it was kept:",
+                    )),
+                    w::body(look, names.join(", ")),
+                    w::secondary(look, l.text("Herstellen zet het in je map Documenten en opent het.", "Recover puts it in your Documents folder and opens it.")),
+                ]
+                .spacing(6);
+                w::dialog(
+                    look,
+                    l.text("Werk herstellen", "Recover work"),
+                    close_icon,
+                    Some(Msg::Recover(false)),
+                    body.into(),
+                    None,
+                    vec![
+                        w::button(look, l.text("Weggooien", "Throw away"), K::Quiet, D::Regular, None, Some(Msg::Recover(false))),
+                        w::button(look, l.text("Herstellen", "Recover"), K::Primary, D::Regular, None, Some(Msg::Recover(true))),
+                    ],
+                    false,
+                )
+            }
             Dialog::DesktopOnly(format) => w::dialog(
                 look,
                 l.text("Desktop-app nodig", "Desktop app needed"),

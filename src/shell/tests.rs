@@ -1915,3 +1915,63 @@ fn tab_on_a_floor_opens_the_sketch_tab_and_a_tool_is_two_letters_typed_in_it() {
     assert!(studio.app.modeller.sketch.is_none());
     assert_eq!(studio.ribbon_page(), RibbonPage::Model);
 }
+
+#[test]
+fn new_or_open_over_work_not_saved_goes_to_a_tab_of_its_own() {
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    // a grid line drawn and not saved: the next new model opens beside it, and the work stays
+    studio.app.modeller_insert_grid_for_test();
+    let tabs = studio.tabs.len();
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    assert_eq!(studio.tabs.len(), tabs + 1);
+    assert!(studio.parked.iter().any(|(_, app)| app.unsaved()), "the work not saved is in its own tab still");
+    assert!(!studio.app.unsaved());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_copy_of_the_work_not_saved_is_kept_and_what_a_crashed_run_left_is_offered() {
+    let dir = std::env::temp_dir().join(format!("o3v-recovery-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut studio = Studio::new(App::default());
+    studio.recovery_dir_set = Some(dir.clone());
+    studio.set_product(Product::Modeller);
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    let files = |dir: &std::path::Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).map(|e| e.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        names.sort();
+        names
+    };
+    // nothing not saved: no copy
+    let _ = studio.update(Msg::Autosave);
+    assert!(files(&dir).is_empty());
+    // a grid line drawn: a copy of this run, an IFCX file the app reads back
+    studio.app.modeller_insert_grid_for_test();
+    let _ = studio.update(Msg::Autosave);
+    let kept = files(&dir);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].starts_with(&format!("{}-", std::process::id())) && kept[0].ends_with(".ifcx"), "{kept:?}");
+    let text = std::fs::read_to_string(dir.join(&kept[0])).unwrap();
+    assert!(text.contains("ifcx") || text.contains("IFCX") || text.starts_with('{'), "an IFCX file");
+    // saved: the copy goes
+    studio.app.saved_to_for_test(std::path::Path::new("project.ifcx"));
+    let _ = studio.update(Msg::Autosave);
+    assert!(files(&dir).is_empty());
+    // a copy another run left (a crash) is offered: by its name, and only that one
+    std::fs::write(dir.join("1-3-house.ifcx"), b"{}").unwrap();
+    std::fs::write(dir.join(format!("{}-9-mine.ifcx", std::process::id())), b"{}").unwrap();
+    let left = super::recovery::left_over(&dir, std::time::Duration::ZERO);
+    assert_eq!(left.len(), 1);
+    assert_eq!(super::recovery::name_of(&left[0]), "house");
+    // thrown away: it goes
+    studio.recovered = left;
+    studio.dialog = Some(Dialog::Recover);
+    let _ = studio.update(Msg::Recover(false));
+    assert!(studio.dialog.is_none() && !dir.join("1-3-house.ifcx").exists());
+    // closing the window removes the copies of this run
+    let _ = studio.update(Msg::CloseAnyway(None));
+    assert!(files(&dir).is_empty(), "{:?}", files(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+}

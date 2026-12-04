@@ -2586,6 +2586,11 @@
     "Spline: click the points, the curve runs smoothly through them · click the first point to close it · Enter or right button: end the spline · Esc: drop it": "Spline: klikaj punkty, krzywa przebiega przez nie płynnie · kliknij pierwszy punkt, aby zamknąć · Enter lub prawy przycisk: zakończ spline · Esc: odrzuć",
     "Draws a smooth curve through the points you click; Enter or the right button ends it, a click on the first point closes it": "Rysuje gładką krzywą przez klikane punkty; Enter lub prawy przycisk ją kończy, kliknięcie pierwszego punktu ją zamyka",
     "Copies the picked line: pick the line, the base point and the destination point": "Kopiuje wybraną linię: wybierz linię, punkt bazowy i punkt docelowy",
-    "Draw the line it climbs along (LP), from the foot of the stair to its head": "Narysuj linię biegu (LP), od początku schodów do ich końca"
+    "Draw the line it climbs along (LP), from the foot of the stair to its head": "Narysuj linię biegu (LP), od początku schodów do ich końca",
+    "Last time the program closed with work that was not saved. A copy of it was kept:": "Ostatnio program zamknął się z niezapisaną pracą. Zachowano jej kopię:",
+    "Recover": "Przywróć",
+    "Recover puts it in your Documents folder and opens it.": "Przywróć umieszcza go w folderze Dokumenty i otwiera.",
+    "Recover work": "Przywróć pracę",
+    "Throw away": "Odrzuć"
   }
 }

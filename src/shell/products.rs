@@ -184,6 +184,9 @@ impl Studio {
             *key = crate::product::current_command_id(key).to_string();
         }
         self.prefs.ribbon_hidden.dedup();
+        // the work a crashed run left, offered
+        #[cfg(not(target_arch = "wasm32"))]
+        self.offer_recovery();
         self
     }
 

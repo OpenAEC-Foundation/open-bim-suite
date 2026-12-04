@@ -136,7 +136,8 @@ impl Studio {
                 };
                 // another file beside a model (or one loading) opens in a tab of its own, and
                 // loads at the same time
-                if matches!(message, Message::Open(_) | Message::Picked(Some(_)) | Message::NewModel(_)) && self.app.busy() {
+                // and so does one in place of work not saved: that stays in its own tab
+                if matches!(message, Message::Open(_) | Message::Picked(Some(_)) | Message::NewModel(_)) && (self.app.busy() || self.app.unsaved()) {
                     self.new_project();
                 }
                 // what the project's tasks return goes back to it, even when another is shown
@@ -518,9 +519,21 @@ impl Studio {
                     self.backstage = false;
                     return Task::none();
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                self.clear_recovery();
                 return iced::exit();
             }
-            Msg::CloseAnyway(None) => return iced::exit(),
+            Msg::CloseAnyway(None) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.clear_recovery();
+                return iced::exit();
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Msg::Autosave => self.autosave(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Msg::Recover(recover) => return self.recover(recover),
+            #[cfg(target_arch = "wasm32")]
+            Msg::Autosave | Msg::Recover(_) => {}
             Msg::SaveAndStay => {
                 self.dialog = None;
                 return self.update(Msg::App(Message::Save));
@@ -662,6 +675,8 @@ impl Studio {
             if self.keys.pending().is_some() { iced::window::frames().map(|_| Msg::KeyWindow) } else { Subscription::none() },
             openaec_ui::keyboard::navigation().map(Msg::Navigate),
             iced::window::close_requests().map(|_| Msg::CloseWindow),
+            // a copy of the work not saved, every minute
+            autosave_ticks(),
         ])
     }
 
@@ -714,4 +729,29 @@ fn open_url(url: &str) -> Result<(), String> {
     return crate::web::open_url(url);
     #[cfg(not(target_arch = "wasm32"))]
     std::process::Command::new(url_opener()).arg(url).spawn().map(|_| ()).map_err(|e| format!("Open {url}: {e}"))
+}
+
+/// How often a copy of the work not saved is written.
+const AUTOSAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// A tick every [`AUTOSAVE_EVERY`]: a thread sleeps it out and says so, so nothing waits on it.
+#[cfg(not(target_arch = "wasm32"))]
+fn autosave_ticks() -> Subscription<Msg> {
+    fn ticks() -> impl iced::futures::Stream<Item = Msg> {
+        iced::futures::stream::unfold((), |_| async {
+            let (done, slept) = iced::futures::channel::oneshot::channel();
+            std::thread::spawn(move || {
+                std::thread::sleep(AUTOSAVE_EVERY);
+                let _ = done.send(());
+            });
+            let _ = slept.await;
+            Some((Msg::Autosave, ()))
+        })
+    }
+    Subscription::run(ticks)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn autosave_ticks() -> Subscription<Msg> {
+    Subscription::none()
 }
