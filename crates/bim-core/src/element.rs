@@ -1546,6 +1546,10 @@ pub struct Element {
     /// when it is of one: its size is then the type's. An earlier file has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_type: Option<String>,
+    /// The roof or floor whose underside a wall reaches up to: what of the wall lies above it,
+    /// within its outline, is cut away (see `Model::body`). None: the wall is as high as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub under: Option<ElementId>,
     pub shape: Shape,
 }
 
@@ -1556,12 +1560,12 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, reinforcement_areas: Vec::new(), shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, reinforcement_areas: Vec::new(), shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), reinforcement_areas: self.reinforcement_areas.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), reinforcement_areas: self.reinforcement_areas.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// Its definition in project coordinates.

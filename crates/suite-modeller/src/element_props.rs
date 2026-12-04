@@ -614,6 +614,26 @@ pub impl App {
         }
     }
 
+    /// The selected wall reaches up to the underside of the lowest roof or floor above it (raised
+    /// to reach it where it was lower), or is let go of it; one step.
+    fn attach_top(&mut self, on: bool) {
+        let Some(mut e) = self.defined().cloned() else { return };
+        if !on {
+            if e.under.take().is_some() {
+                self.change_element(e);
+            }
+            return;
+        }
+        let Some((above, needed)) = self.modeller.model.slab_above(&e) else { return };
+        e.under = Some(above);
+        if e.top.is_none() {
+            if let Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }) = &mut e.shape {
+                *height = height.max(needed);
+            }
+        }
+        self.change_element(e);
+    }
+
     /// Adds a door (with no sill) or a window in the middle of the selected wall or timber frame,
     /// if it fits.
     fn add_opening(&mut self, door: bool) {
@@ -1021,6 +1041,21 @@ pub impl App {
                 _ => crate::type_select::type_defined(e, f),
             };
             rows = if fixed { rows.push(prop_row(p, label.to_string(), self.element_field_text(e, f))) } else { rows.push(field(label, f)) };
+        }
+        // a wall: up to the roof or floor above it, or let go of it
+        if matches!(&shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) {
+            let press = |label: &'static str, message: Message| a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label);
+            match e.under.and_then(|id| self.modeller.model.get(id)) {
+                Some(above) => {
+                    rows = rows
+                        .push(prop_row(p, l.text("Bovenkant tot onder", "Top up to the underside of").to_string(), above.name.clone()))
+                        .push(press(l.text("Bovenkant losmaken", "Let go of the top"), Message::AttachTop(false)));
+                }
+                None if self.modeller.model.slab_above(e).is_some() => {
+                    rows = rows.push(press(l.text("Bovenkant tot dak of vloer erboven", "Top up to the roof or floor above"), Message::AttachTop(true)));
+                }
+                None => {}
+            }
         }
         // a slab is a floor, a roof or a ceiling: the same element, to change into another
         if let Shape::Planar(PlanarDef { form: PlanarForm::Slab { role, .. }, .. }) = &shape {

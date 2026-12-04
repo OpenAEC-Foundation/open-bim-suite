@@ -263,6 +263,7 @@ pub impl App {
             Message::ElementDrawing(l) => self.element_drawing(l),
             Message::Reinforce(on) => self.reinforce(on),
             Message::SlabRole(role) => self.set_slab_role(role),
+            Message::AttachTop(on) => self.attach_top(on),
             Message::RemoveOpening(index) => self.remove_opening(index),
             Message::ResetOpeningFraming(index) => self.reset_opening_framing(index),
             Message::AddBreak => self.add_break(),

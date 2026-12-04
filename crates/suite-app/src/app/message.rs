@@ -94,6 +94,9 @@ pub enum Message {
     ViewDrawingSet(Option<String>),
     /// The selected slab becomes a floor, a roof or a ceiling: the same element, another class.
     SlabRole(bim_core::SlabRole),
+    /// The selected wall reaches up to the underside of the roof or floor above it (true), or
+    /// stops being held to it.
+    AttachTop(bool),
     ViewAnnotateMode(crate::document::AnnotateMode),
     ViewAnnotateNow,
     /// The scale picked for that view in its own tab (1 : this).

@@ -7,7 +7,7 @@
 //! leaves its members as they are.
 
 use crate::element::{opening_solids, planar_parts, ConnectionDef, ConnectionKind, Element, ElementId, LinearDef, LinearKind, Opening, PlanarDef, PlanarForm, PointDef, Shape};
-use glam::DVec2;
+use glam::{DVec2, DVec3};
 use crate::join::{self, JoinKind, JoinResult, Member, MemberEnd};
 use crate::solid::{Plane, Solid};
 use crate::tile::{TileGrid, TileKey};
@@ -562,6 +562,96 @@ impl Model {
     /// with the openings of the doors and windows standing in it; when it cannot be made with
     /// them (one too near its end, or overlapping another), it is made without.
     pub(crate) fn body(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
+        let parts = self.body_with_openings(element)?;
+        // a wall under a roof or a floor: up to its underside
+        match element.under.filter(|id| *id != element.id).and_then(|id| self.elements.get(&id)) {
+            Some(above) if matches!(&element.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) | Shape::System(_)) => Ok(self.capped(parts, element, above)),
+            _ => Ok(parts),
+        }
+    }
+
+    /// The roof or floor a wall can reach up to: of the slabs whose outline holds the middle of the
+    /// wall in plan and whose underside lies above its foot there, the lowest; with the height the
+    /// wall needs to reach that underside all along. None for what is not a wall.
+    pub fn slab_above(&self, wall: &Element) -> Option<(ElementId, f64)> {
+        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = &wall.shape else { return None };
+        let middle = (*start + *end) / 2.0;
+        let z_at = |point: DVec3, normal: DVec3, q: DVec2| point.z - (normal.x * (q.x - point.x) + normal.y * (q.y - point.y)) / normal.z;
+        self.iter()
+            .filter(|e| e.id != wall.id)
+            .filter_map(|e| {
+                let (point, normal, outline) = self.underside(e, wall)?;
+                if normal.z.abs() < 1e-6 || crate::predicates::point_in_ring(middle, &outline) == crate::predicates::Inside::Outside {
+                    return None;
+                }
+                let low = z_at(point, normal, middle);
+                if low <= base + 1e-3 {
+                    return None;
+                }
+                let high = [*start, middle, *end].into_iter().map(|q| z_at(point, normal, q)).fold(low, f64::max);
+                Some((e.id, low, high - base))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _, height)| (id, height))
+    }
+
+    /// The underside of slab `above` (a floor or a roof, level or sloped), in the frame of
+    /// `target`'s tile: a point on it, its normal (upwards) and its outline in plan.
+    pub fn underside(&self, above: &Element, target: &Element) -> Option<(DVec3, DVec3, Vec<DVec2>)> {
+        let Shape::Planar(p) = &above.shape else { return None };
+        let PlanarForm::Slab { outline, top, slope, .. } = &p.form else { return None };
+        let n = outline.len();
+        if n < 3 {
+            return None;
+        }
+        let offset = self.grid.offset(above.tile, target.tile);
+        let thickness = p.total_thickness();
+        let (point, normal) = match slope.filter(|s| s.angle.abs() > 1e-9) {
+            None => (DVec3::new(0.0, 0.0, top - thickness), DVec3::Z),
+            Some(s) => {
+                // as the slab is made: the eave, the way in from it, the plane it rises in
+                let (a, b) = (outline[s.edge % n], outline[(s.edge + 1) % n]);
+                let along = (b - a).try_normalize()?;
+                let area: f64 = (0..n).map(|k| outline[k].perp_dot(outline[(k + 1) % n])).sum();
+                let d = if area >= 0.0 { along.perp() } else { -along.perp() };
+                let (sin, cos) = s.angle.sin_cos();
+                let normal = (-d * sin).extend(cos);
+                (a.extend(*top) - normal * thickness, normal)
+            }
+        };
+        Some((point + offset, normal, outline.iter().map(|q| *q + offset.truncate()).collect()))
+    }
+
+    /// `parts` of `target` with what lies above the underside of `above`, within its outline,
+    /// taken out. A part that lies wholly above goes; one that the underside misses stays.
+    fn capped(&self, parts: Vec<Part>, target: &Element, above: &Element) -> Vec<Part> {
+        let Some((point, normal, outline)) = self.underside(above, target) else { return parts };
+        let high = parts.iter().map(|p| p.solid.bounds().1.z).fold(point.z, f64::max) + 10.0;
+        let cap = (|| {
+            let profile = crate::profile::Profile::new(outline, Vec::new())?;
+            let axes = crate::solid::Axes::new(DVec3::ZERO, DVec3::X, DVec3::Z)?;
+            Solid::sweep_between(&profile, &axes, crate::solid::Plane { point, normal: -normal }, crate::solid::Plane { point: DVec3::new(0.0, 0.0, high), normal: DVec3::Z })
+        })();
+        let Ok(cap) = cap else { return parts };
+        let (clo, chi) = cap.bounds();
+        parts
+            .into_iter()
+            .filter_map(|part| {
+                let (lo, hi) = part.solid.bounds();
+                if !(lo.cmplt(chi).all() && clo.cmplt(hi).all()) {
+                    return Some(part);
+                }
+                match boolean(&part.solid, &cap, BooleanOp::Difference) {
+                    Ok(rest) => Some(Part { solid: rest, ..part }),
+                    Err(Refusal::Empty) => None,
+                    Err(_) => Some(part),
+                }
+            })
+            .collect()
+    }
+
+    /// An element's solids with the openings of the doors and windows standing in it.
+    fn body_with_openings(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         let standing = self.standing_openings(element);
         if !standing.is_empty() {
             let mut with = element.clone();
@@ -866,6 +956,46 @@ mod tests {
     fn add(model: &mut Model, shape: Shape) -> ElementId {
         let grid = model.grid;
         model.add(Element::in_project(&grid, "e", None, shape)).unwrap()
+    }
+
+    #[test]
+    fn a_wall_under_a_sloped_roof_reaches_up_to_its_underside_and_follows_it() {
+        use crate::element::{SlabRole, Slope};
+        let mut m = Model::new(TileGrid::default());
+        // a roof rising 30 degrees from its eave along x at y = -1, 0.2 thick, its top at 3 at the eave
+        let outline = vec![DVec2::new(-1.0, -1.0), DVec2::new(7.0, -1.0), DVec2::new(7.0, 5.0), DVec2::new(-1.0, 5.0)];
+        let roof = Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: SlabRole::Roof, slope: Some(Slope { edge: 0, angle: 30f64.to_radians() }) }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let roof = add(&mut m, roof);
+        // a wall up the slope, 6 m high: through the roof
+        let wall = add(&mut m, Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(3.0, 0.0), end: DVec2::new(3.0, 4.0), base: 0.0, height: 6.0 }, thickness: 0.2, openings: Vec::new(), build_up: None }));
+        let volume = |m: &Model| m.evaluate(wall).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+        let top = |m: &Model| m.evaluate(wall).unwrap().iter().map(|p| p.solid.bounds().1.z).fold(f64::MIN, f64::max);
+        assert!((volume(&m) - 0.2 * 4.0 * 6.0).abs() < 1e-9);
+        // under the roof: up to its underside, which rises along the wall
+        let mut e = m.get(wall).unwrap().clone();
+        e.under = Some(roof);
+        m.replace(e).unwrap();
+        let (t, c) = (30f64.to_radians().tan(), 30f64.to_radians().cos());
+        let at = |y: f64| 3.0 + (y + 1.0) * t - 0.2 / c;
+        let expected = 0.2 * 4.0 * (at(0.0) + at(4.0)) / 2.0;
+        assert!((volume(&m) - expected).abs() < 1e-6, "{} {expected}", volume(&m));
+        // its highest point is the underside over its far end (to the wall's far face)
+        assert!((top(&m) - at(4.0)).abs() < 1e-6, "{}", top(&m));
+        // the roof raised 0.3 m (under the wall's own 6 m all along): the wall follows, and the
+        // change touches it
+        let before = m.clone();
+        let mut r = m.get(roof).unwrap().clone();
+        if let Shape::Planar(PlanarDef { form: PlanarForm::Slab { top, .. }, .. }) = &mut r.shape {
+            *top += 0.3;
+        }
+        m.replace(r).unwrap();
+        assert!(m.touched_since(&before).unwrap().contains(&wall));
+        assert!((volume(&m) - 0.2 * 4.0 * (at(0.0) + at(4.0) + 0.6) / 2.0).abs() < 1e-6);
+        // let go: as high as it is again
+        let mut e = m.get(wall).unwrap().clone();
+        e.under = None;
+        m.replace(e).unwrap();
+        assert!((volume(&m) - 0.2 * 4.0 * 6.0).abs() < 1e-9);
     }
 
     #[test]
