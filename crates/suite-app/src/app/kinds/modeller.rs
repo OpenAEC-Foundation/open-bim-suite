@@ -1896,6 +1896,8 @@ pub struct Sketch {
     pub cursor: Option<DVec2>,
     /// The line picked.
     pub picked: Option<usize>,
+    /// With Pick lines: the line a click takes where the cursor rests, lit before the click.
+    pub tracing: Option<Segment>,
     /// The point being dragged, where it is now.
     pub held: Option<DVec2>,
     /// Why Tab could not finish it.

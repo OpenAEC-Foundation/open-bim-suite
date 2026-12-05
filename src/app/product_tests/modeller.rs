@@ -773,6 +773,39 @@ pub mod edit {
         assert!(t.x.abs() < 1.0 && (t.y - 15.0).abs() < 1.0, "{t:?}");
     }
 
+    #[test]
+    fn pick_lines_takes_the_face_of_the_wall_clicked_on_its_side_before_a_grid_line_and_shows_it_first() {
+        use crate::app::Message;
+        let mut app = modelling();
+        app.modeller.in_modeller = true;
+        // four walls round 10.8 by 8 m, a grid line along the middle of the left one
+        let _ = app.update(Message::ModelTool(Some((ModelTool::Wall, "Wall"))));
+        for (x, y) in [(0.0, 0.0), (10.8, 0.0), (10.8, 8.0), (0.0, 8.0), (0.0, 0.0)] {
+            click(&mut app, x, y);
+        }
+        let _ = app.update(Message::ModelTool(None));
+        let _ = app.update(Message::GridTool);
+        click(&mut app, 0.0, -1.0);
+        click(&mut app, 0.0, 9.0);
+        assert_eq!(app.modeller.model.iter().count(), 4);
+        // a floor by its outline, the walls' inner faces picked: a click just inside the middle
+        let _ = app.update(Message::ModelTool(Some((ModelTool::Slab, "Slab"))));
+        let _ = app.update(Message::SketchTool(crate::app::kinds::modeller::sketch::SketchTool::Trace));
+        // resting on the left wall, its inner face lights up (not the grid line on its middle)
+        let (x, y) = screen(&app, 0.03, 4.0, 0.0);
+        let _ = app.update(Message::Navigate(Navigate::Hover { x, y, width: 1000.0, height: 800.0 }));
+        let lit = app.modeller.sketch.as_ref().and_then(|s| s.tracing).expect("a line lit");
+        assert!((lit.a.x - 0.1).abs() < 1e-9 && (lit.b.x - 0.1).abs() < 1e-9, "{lit:?}");
+        for (x, y) in [(5.0, 0.03), (10.77, 4.0), (5.0, 7.97), (0.03, 4.0)] {
+            click(&mut app, x, y);
+        }
+        let _ = app.update(Message::EditMode);
+        let slab = app.modeller.model.iter().find(|e| matches!(&e.shape, bim_core::Shape::Planar(p) if matches!(p.form, bim_core::element::PlanarForm::Slab { .. }))).expect("a floor");
+        let bim_core::Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Slab { outline, .. }, .. }) = slab.shape_in_project(&app.modeller.model.grid) else { unreachable!() };
+        let (lo, hi) = outline.iter().fold((glam::DVec2::splat(f64::MAX), glam::DVec2::splat(f64::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        assert!(lo.distance(glam::DVec2::new(0.1, 0.1)) < 1e-6 && hi.distance(glam::DVec2::new(10.7, 7.9)) < 1e-6, "{outline:?}");
+    }
+
     pub fn screen(app: &App, x: f64, y: f64, z: f64) -> (f32, f32) {
         app.on_screen(DVec3::new(x, y, z), 1000.0, 800.0).unwrap()
     }

@@ -787,7 +787,7 @@ pub impl App {
         self.select_tool();
         self.modeller.refusal = None;
         self.measure.tool = None;
-        self.modeller.sketch = Some(Sketch { element: Some(element), new: None, stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, held: None, error: None, pending: None, spline: Vec::new(), face });
+        self.modeller.sketch = Some(Sketch { element: Some(element), new: None, stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face });
         // the element is left out of the view while its lines are drawn
         self.update_units();
     }
@@ -806,7 +806,7 @@ pub impl App {
     fn open_new_sketch(&mut self, name: &'static str) {
         let (z, storey, level) = self.work_plane();
         let top = super::slab_top(z, storey, &self.modeller.placement.of(super::ModelTool::Slab));
-        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
+        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The Stair tool's Sketch: opens an empty sketch for a new stair, with the Line tool on, or
@@ -820,7 +820,7 @@ pub impl App {
         let (z, _, level) = self.work_plane();
         let top = z + self.modeller.placement.of(super::ModelTool::Stair).offset;
         self.modeller.points.clear();
-        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: true, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
+        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: true, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The sketch of a new floor or stair leaves, and its tool with it.
@@ -841,6 +841,21 @@ pub impl App {
         let at = self.plane_point(x, y, width, height, sketch.top)?.truncate();
         let grid = self.modeller.model.grid;
         let mut lines: Vec<Segment> = Vec::new();
+        // a click on a wall itself takes its face on the side clicked, whatever else lies there
+        // (a grid line along its middle, the other face a pixel off): the wall nearest its middle
+        let on_wall = self.modeller.model.iter().filter(|e| Some(e.id) != sketch.element).filter_map(|e| {
+            let Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) = e.shape_in_project(&grid) else { return None };
+            let (along, length) = ((end - start).try_normalize()?, (end - start).length());
+            let half = p.total_thickness() / 2.0;
+            let (t, off) = ((at - start).dot(along), (at - start).dot(along.perp()));
+            (t >= 0.0 && t <= length && off.abs() <= half && half > 0.0).then(|| {
+                let side = along.perp() * if off >= 0.0 { half } else { -half };
+                (Segment::line(start + side, end + side), off.abs() / half)
+            })
+        });
+        if let Some((face, _)) = on_wall.min_by(|a, b| a.1.total_cmp(&b.1)) {
+            return Some(face);
+        }
         for e in self.modeller.model.iter().filter(|e| Some(e.id) != sketch.element) {
             match e.shape_in_project(&grid) {
                 Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => {
@@ -1006,8 +1021,10 @@ pub impl App {
             sketch.top = if sketch.stair { stair } else { floor };
         }
         let p = self.sketch_point(x, y, width, height, None);
+        let tracing = self.modeller.sketch.as_ref().filter(|s| s.tool == SketchTool::Trace).and_then(|_| self.traceable_under(x, y, width, height));
         if let Some(sketch) = self.modeller.sketch.as_mut() {
             sketch.cursor = p;
+            sketch.tracing = tracing;
         }
         true
     }
@@ -1497,11 +1514,13 @@ pub impl App {
         let up = |p: DVec2| sketch.lift(p).as_vec3();
         let points = sketch.points();
         let picked = sketch.picked.and_then(|i| sketch.segments.get(i));
+        // with Pick lines, the line a click takes lights up before the click
+        let lit = picked.or(sketch.tracing.as_ref().filter(|_| sketch.tool == SketchTool::Trace));
         // a stair's line shows with the lines of its outline
         let path = sketch.path.windows(2).map(|w| Segment::line(w[0], w[1]));
         let lines = sketch.segments.iter().copied().chain(path).chain(sketch.preview()).flat_map(|s| s.chords().windows(2).map(|w| [up(w[0]), up(w[1])]).collect::<Vec<_>>()).collect();
         Some(EditOverlay {
-            selected_sketch_line: Some(picked.map(|s| s.chords().into_iter().map(up).collect()).unwrap_or_default()),
+            selected_sketch_line: Some(lit.map(|s| s.chords().into_iter().map(up).collect()).unwrap_or_default()),
             // the ends of the picked line, and the point held, show filled
             picked: points.iter().map(|p| sketch.held.is_some_and(|h| h.distance(*p) <= MEET) || picked.is_some_and(|s| [s.a, s.b].iter().any(|e| e.distance(*p) <= MEET))).collect(),
             points: points.iter().map(|p| up(*p)).collect(),
@@ -1603,7 +1622,7 @@ pub impl App {
         let (z, _, level) = self.work_plane();
         self.modeller.points.clear();
         self.modeller.refusal = None;
-        self.modeller.sketch = Some(Sketch { element: None, new: Some(("Zone", level)), stair: false, zone: true, path: Vec::new(), slopes: Vec::new(), top: z, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
+        self.modeller.sketch = Some(Sketch { element: None, new: Some(("Zone", level)), stair: false, zone: true, path: Vec::new(), slopes: Vec::new(), top: z, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The sketch of a new driving zone is finished over `outline`: the zone is made, named for
