@@ -39,6 +39,12 @@ pub(crate) struct CutJob {
 impl CutJob {
     /// The cut, with its cut faces hatched.
     pub fn run(self) -> Cut {
+        let mut cut = self.cut();
+        cut.stamp = crate::drawing::cut::Stamp::new();
+        cut
+    }
+
+    fn cut(self) -> Cut {
         let CutJob { axes, model, layers, units, halftone, index, kind, scale, looks, signs } = self;
         // the pens the view's filters give the lines of elements: the inks, and per unit which
         let (inks, unit_ink) = inks(looks.as_deref(), index.as_deref());

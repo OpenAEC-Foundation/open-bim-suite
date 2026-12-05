@@ -206,7 +206,14 @@ pub impl App {
             Message::ToolDigit(c) => {
                 self.tool_digit(c);
             }
-            Message::GridSeries(message) => self.series_message(message),
+            Message::GridSeries(message) => {
+                // the plus opens the field with the cursor in it: the spacings are typed at once
+                let opens = matches!(message, crate::app::kinds::modeller::grids::SeriesMessage::Toggle) && self.modeller.grid_series.is_none();
+                self.series_message(message);
+                if opens {
+                    return iced::widget::operation::focus(suite_modeller::grids::SERIES_FIELD);
+                }
+            }
             Message::GridSelectAll => {
                 self.select_all_grids();
             }
@@ -426,10 +433,12 @@ pub impl App {
             }
             Message::Theme(t) => self.theme = t,
             Message::Tab(t) => self.tab = t,
-            Message::Preset(p) => {
+            // a plan, a section or an elevation looks one way: the views of the cube leave it so
+            Message::Preset(p) if !self.fixed_view() => {
                 let (yaw, pitch) = p.orientation();
                 self.turn_to(yaw, pitch);
             }
+            Message::Preset(_) => {}
             Message::Cube(CubeEvent::Orbit { dx, dy }) => {
                 self.anim = None;
                 self.camera.orbit(dx, dy);

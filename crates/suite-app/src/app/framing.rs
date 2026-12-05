@@ -71,10 +71,23 @@ impl App {
     fn framing_bounds(&self) -> Option<Bounds> {
         let at_rest = self.explode_bounds.is_none();
         let current = |i: &&Arc<ExplodeIndex>| self.model.as_ref().is_some_and(|m| i.rest() == m.bounds);
-        match self.explode_index.as_ref().filter(|_| at_rest).filter(current).and_then(|i| i.framed()) {
+        let framed = match self.explode_index.as_ref().filter(|_| at_rest).filter(current).and_then(|i| i.framed()) {
             Some(framed) => Some(transform_bounds(&framed, &self.model_matrix())),
             None => self.world_bounds(),
+        };
+        // the grid lines shown too, with their bubbles: a model just begun may hold only them
+        let grids = self.model.as_ref().filter(|_| self.grids_shown()).map(|m| m.project.grids.as_slice()).unwrap_or_default();
+        if grids.is_empty() {
+            return framed;
         }
+        let mut b = framed.unwrap_or_else(Bounds::empty);
+        for g in grids {
+            for p in [g.a, g.b] {
+                b.extend([p[0] - GRID_MARGIN, p[1] - GRID_MARGIN, p[2]]);
+                b.extend([p[0] + GRID_MARGIN, p[1] + GRID_MARGIN, p[2]]);
+            }
+        }
+        b.is_valid().then_some(b)
     }
 
     /// The model's bounds in world space (after the up-axis override), as drawn: pulled apart
@@ -278,3 +291,6 @@ impl App {
         self.anim = Some((self.camera, to, Instant::now()));
     }
 }
+
+/// How far past a grid line's end Zoom All looks: its run past the end and its bubble.
+const GRID_MARGIN: f32 = 2.0;

@@ -32,6 +32,27 @@ pub struct Cut {
     /// The cut lines and the edges beyond the cut of the elements the view draws in a pen of
     /// their own (a Revit view's filters); they are not in `segments` and `below`.
     pub inked: Vec<Inked>,
+    /// Which cut this is (see [`Stamp`]).
+    pub stamp: Stamp,
+}
+
+/// Which cut a cut is, new for each one made: a drawing of it is kept by this, not by where the
+/// cut lies in memory, for a new cut may come to lie where an old one did. Two cuts of the same
+/// lines are equal whatever their stamps.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Stamp(pub u64);
+
+impl Stamp {
+    pub fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Stamp(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+impl PartialEq for Stamp {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 /// The pen a view draws some lines in: its colour and its width on paper (millimetres), each
@@ -1587,3 +1608,18 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod stamp_tests {
+    use super::*;
+
+    /// Each cut made is another to draw, even where it lies where an old one lay; the same lines
+    /// are still the same cut.
+    #[test]
+    fn every_cut_has_a_stamp_of_its_own_and_equal_lines_stay_equal() {
+        let (a, b) = (Stamp::new(), Stamp::new());
+        assert_ne!(a.0, b.0);
+        let one = Cut { stamp: a, ..Cut::default() };
+        let other = Cut { stamp: b, ..Cut::default() };
+        assert_eq!(one, other);
+    }
+}

@@ -291,6 +291,10 @@ pub impl App {
                 .into()
         };
         let prop = |k: &str, v: String| prop_row(p, k.to_string(), v);
+        // the spacings of a series of grid lines, asked for by the plus: on top, to type at once
+        if let Some(rows) = self.grid_series_options(p, l) {
+            content = content.push(section(l.text("Reeks stramienen", "Series of grid lines"))).push(rows).push(rule::horizontal(1));
+        }
 
         // project data while nothing is selected
         // the project data of the model picked in the explorer
@@ -357,12 +361,9 @@ pub impl App {
         if let Some(rows) = self.sketch_options(p, l) {
             content = content.push(section(l.text("Schets", "Sketch"))).push(rows).push(rule::horizontal(1));
         }
-        // the angle of a turn under way, and the spacings of a series of grid lines
+        // the angle of a turn under way
         if let Some(rows) = self.turn_options(p, l) {
             content = content.push(section(l.text("Draaien", "Rotate"))).push(rows).push(rule::horizontal(1));
-        }
-        if let Some(rows) = self.grid_series_options(p, l) {
-            content = content.push(section(l.text("Reeks stramienen", "Series of grid lines"))).push(rows).push(rule::horizontal(1));
         }
         // a tool on: its type and sizes
         if let Some(rows) = self.placement_bar(p, l) {

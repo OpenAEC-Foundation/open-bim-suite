@@ -51,7 +51,7 @@ impl App {
             for path in &self.projected {
                 let mut hasher = std::collections::hash_map::DefaultHasher::new();
                 std::hash::Hash::hash(path, &mut hasher);
-                key.extend([std::hash::Hasher::finish(&hasher), self.cuts.get(path).map_or(0, |c| Arc::as_ptr(c) as u64)]);
+                key.extend([std::hash::Hasher::finish(&hasher), self.cuts.get(path).map_or(0, |c| c.stamp.0)]);
             }
         }
         if key[0] == 0 {
@@ -59,10 +59,10 @@ impl App {
         }
         let crop = |c: Option<([f64; 2], [f64; 2])>| c.map_or(0, |(lo, hi)| (lo[0] + 3.0 * lo[1] + 7.0 * hi[0] + 11.0 * hi[1]).to_bits());
         for p in self.document.plans() {
-            key.extend([self.cuts.get(&p.path).map_or(0, |c| Arc::as_ptr(c) as u64), crop(p.crop), p.cut.to_bits()]);
+            key.extend([self.cuts.get(&p.path).map_or(0, |c| c.stamp.0), crop(p.crop), p.cut.to_bits()]);
         }
         for s in self.document.sections() {
-            key.extend([self.cuts.get(&s.path).map_or(0, |c| Arc::as_ptr(c) as u64), crop(s.crop), s.from[0].to_bits(), s.to[1].to_bits()]);
+            key.extend([self.cuts.get(&s.path).map_or(0, |c| c.stamp.0), crop(s.crop), s.from[0].to_bits(), s.to[1].to_bits()]);
         }
         key.extend(self.document.levels().iter().map(|l| l.elevation.to_bits()));
         key

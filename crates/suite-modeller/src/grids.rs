@@ -572,10 +572,13 @@ pub impl App {
         let typed = self.modeller.grid_series.as_ref()?;
         let valid = spacings(typed).is_some();
         let field = text_input("5000 3000 3x5400", typed)
+            .id(SERIES_FIELD)
             .on_input(|t| Message::GridSeries(SeriesMessage::Typed(t)))
             .on_submit(Message::GridSeries(SeriesMessage::Create))
             .size(12)
             .padding([3, 6]);
+        let spacing = l.text("Afstanden (mm)", "Spacings (mm)");
+        let field = openaec_ui::design::a11y::node(field, openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::TextField, spacing).value(typed.clone()));
         let create = button(text(l.text("Maken", "Create")).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(valid, s)).on_press_maybe(valid.then_some(Message::GridSeries(SeriesMessage::Create)));
         let cancel = button(text(l.text("Annuleren", "Cancel")).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::GridSeries(SeriesMessage::Toggle));
         Some(
@@ -795,3 +798,6 @@ mod tests {
         assert_eq!(across_shift(&[], v(3.0, 2.0)), v(3.0, 2.0));
     }
 }
+
+/// The field of the spacings of a series of grid lines: the plus puts the cursor in it, to type at once.
+pub const SERIES_FIELD: &str = "grid-series-spacings";

@@ -1119,7 +1119,7 @@ impl crate::kept_canvas::Drawing for PaperUnder {
         let mut rest = format!("{:?}{}{}{:?}{}", d.sheet.paper, d.palette.dark, d.paper_shows(), d.block.bounds, d.block.polygons.is_empty());
         for (i, view) in d.sheet.views.iter().enumerate() {
             let placed = d.placed.get(i);
-            let _ = write!(rest, "{:?}{:?}{:?}", view, d.middle(i), placed.map(|p| (&p.fills, p.cut.as_ref().map(Arc::as_ptr), p.crop, &p.rules)));
+            let _ = write!(rest, "{:?}{:?}{:?}", view, d.middle(i), placed.map(|p| (&p.fills, p.cut.as_ref().map(|c| c.stamp.0), p.crop, &p.rules)));
         }
         crate::kept_canvas::key(&[], &rest)
     }

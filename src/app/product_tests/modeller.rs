@@ -756,6 +756,23 @@ pub mod edit {
         app
     }
 
+    #[test]
+    fn zoom_all_frames_a_model_of_grid_lines_alone() {
+        let mut app = modelling();
+        app.modeller.in_modeller = true;
+        let _ = app.update(crate::app::Message::GridTool);
+        let (x, y) = screen(&app, 0.0, 0.0, 0.0);
+        let _ = app.update(crate::app::Message::Navigate(Navigate::Pick { x, y, width: 1000.0, height: 800.0, add: false }));
+        let (x, y) = screen(&app, 0.0, 30.0, 0.0);
+        let _ = app.update(crate::app::Message::Navigate(Navigate::Pick { x, y, width: 1000.0, height: 800.0, add: false }));
+        assert_eq!(app.model.as_ref().unwrap().project.grids.len(), 1);
+        // looking far away, Zoom All brings the line in view
+        app.camera.target = Vec3::new(500.0, 500.0, 0.0);
+        let _ = app.update(crate::app::Message::Fit);
+        let t = app.camera.target;
+        assert!(t.x.abs() < 1.0 && (t.y - 15.0).abs() < 1.0, "{t:?}");
+    }
+
     pub fn screen(app: &App, x: f64, y: f64, z: f64) -> (f32, f32) {
         app.on_screen(DVec3::new(x, y, z), 1000.0, 800.0).unwrap()
     }
@@ -4903,6 +4920,12 @@ pub mod snaps {
         app.orbit_drag(40.0, 25.0);
         assert_eq!((app.camera.yaw, app.camera.pitch), (yaw, pitch));
         assert_ne!(app.camera.target, target);
+        // nor do the views of the cube (keys 1 to 7, Home) turn it
+        for preset in [crate::viewport::camera::ViewPreset::Right, crate::viewport::camera::ViewPreset::Iso] {
+            let _ = app.update(crate::app::Message::Preset(preset));
+            app.finish_animation();
+            assert_eq!((app.camera.yaw, app.camera.pitch), (yaw, pitch), "{preset:?}");
+        }
         // the Grid tool lands on the origin from near it
         app.toggle_grid_tool();
         let (w, h) = (800.0, 600.0);

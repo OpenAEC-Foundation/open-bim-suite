@@ -969,7 +969,7 @@ impl crate::kept_canvas::Drawing for CutUnder {
         });
         crate::kept_canvas::key(
             &[self.scale as f32, self.ink.r, self.ink.g, self.ink.b],
-            &format!("{:?}{:?}{:?}{:?}{}{:?}{:?}", turn, self.frame, self.crop, self.cut.as_ref().map(Arc::as_ptr), self.on_paper, (!self.camera.ortho).then_some(self.camera), self.fills),
+            &format!("{:?}{:?}{:?}{:?}{}{:?}{:?}", turn, self.frame, self.crop, self.cut.as_ref().map(|c| c.stamp.0), self.on_paper, (!self.camera.ortho).then_some(self.camera), self.fills),
         )
     }
 
@@ -1932,6 +1932,12 @@ pub(crate) fn datum_label(name: &str, level: Option<f64>, heights: (Option<f64>,
     }
 }
 
+/// A pen of `mm` on paper as wide on screen at `px_per_mm`, never under a pixel: zoomed out, a
+/// line as thin as on paper would fade away.
+pub(crate) fn pen_px(mm: f64, px_per_mm: f32) -> f32 {
+    (mm as f32 * px_per_mm).max(1.0)
+}
+
 pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, level: bool, px_per_mm: f32, grid: &bim_library::drawing::Drawn, ink: Color, paper: Color, mark: GridMark) {
     let length = a.distance(b);
     if length < 1.0 || !px_per_mm.is_finite() || px_per_mm <= 0.0 {
@@ -1940,7 +1946,7 @@ pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, leve
     let (ux, uy) = ((b.x - a.x) / length, (b.y - a.y) / length);
     let at = |d: f32| Point::new(a.x + ux * d, a.y + uy * d);
     let dash: Vec<f32> = grid.dashes.iter().map(|mm| *mm as f32 * px_per_mm).collect();
-    let weight = grid.width as f32 * px_per_mm;
+    let weight = pen_px(grid.width, px_per_mm);
     let ink = if mark.picked {
         crate::annotations::PICKED
     } else if mark.locked {
@@ -2107,4 +2113,15 @@ mod tests {
         assert!(turned.iter().all(|l| ((l[0][0] / 0.5).powi(2) + (l[0][1] / 2.0).powi(2) - 1.0).abs() < 1e-9));
     }
 
+}
+
+#[cfg(test)]
+mod pen_tests {
+    #[test]
+    fn a_pen_is_never_thinner_on_screen_than_a_pixel() {
+        // 0.18 mm at 0.5 px per mm (a plan at 1:50, zoomed out) would be 0.09 px
+        assert_eq!(super::pen_px(0.18, 0.5), 1.0);
+        // near, it is as wide as on paper
+        assert!((super::pen_px(0.18, 20.0) - 3.6).abs() < 1e-5);
+    }
 }
