@@ -158,11 +158,11 @@ impl UnitSettings {
 
 /// A number with a fixed number of decimals and thousands separators.
 pub fn format_number(l: Language, value: f64, decimals: u8) -> String {
-    // French, Polish and Swedish group thousands with a (no-break) space; Dutch, German,
+    // French, Polish, Swedish and Hungarian group thousands with a (no-break) space; Dutch, German,
     // Spanish, Italian, Portuguese and Turkish with a point
     let (decimal, thousands) = match l {
         Language::English => ('.', ','),
-        Language::French | Language::Polish | Language::Swedish => (',', '\u{a0}'),
+        Language::French | Language::Polish | Language::Swedish | Language::Hungarian => (',', '\u{a0}'),
         Language::Dutch | Language::German | Language::Spanish | Language::Italian | Language::Portuguese | Language::Turkish => (',', '.'),
     };
     let mut s = format!("{:.*}", decimals as usize, value.abs());
@@ -199,6 +199,7 @@ mod tests {
         assert_eq!(format_number(Language::Dutch, 999.0, 0), "999");
         assert_eq!(format_number(Language::German, 1234.5, 1), "1.234,5");
         assert_eq!(format_number(Language::French, 1234.5, 1), "1\u{a0}234,5");
+        assert_eq!(format_number(Language::Hungarian, 1234.5, 1), "1\u{a0}234,5");
     }
 
     #[test]

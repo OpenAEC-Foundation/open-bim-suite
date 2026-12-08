@@ -8,8 +8,9 @@ The viewer's scene model and clipping code live in the app itself.
 its new name), commit `5e4b0f3` (November 2026, crate version 2026.45.0, iced 0.14). Blueprint is
 the source of truth; Open Pointcloud Studio carries a snapshot the same way. Local changes, for
 the web build (wasm32): `thread-pool` only off the web (`Cargo.toml`), and no minimize / maximize
-/ close in the title bar in the browser (`src/shell.rs`); and eight more languages in `Language`
-(`src/locale.rs`: German, French, Spanish, Italian, Portuguese, Polish, Swedish and Turkish):
+/ close in the title bar in the browser (`src/shell.rs`); and nine more languages in `Language`
+(`src/locale.rs`: German, French, Spanish, Italian, Portuguese, Polish, Swedish, Turkish and
+Hungarian):
 `text(nl, en)` looks those up by the English text in a catalogue the app installs with
 `install_catalogue`, falling back to English (the viewer's catalogues are `locales/*.json`, read
 by `src/i18n.rs`). Blueprint should take the same change, so other OpenAEC tools get the
