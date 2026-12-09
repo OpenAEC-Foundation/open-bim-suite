@@ -2,6 +2,7 @@
   "locale": "sv",
   "name": "Svenska",
   "messages": {
+    "The BIM platform: look at the project as on the web, with a light interface": "BIM-plattformen: titta på projektet som på webben, med ett lätt gränssnitt",
     "Hairpin area": "Hårnålsområde",
     "Draws a hairpin area on the face of the selected wall": "Ritar ett hårnålsområde på ytan av den valda väggen",
     "Search types": "Sök typer",

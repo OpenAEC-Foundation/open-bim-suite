@@ -2,6 +2,7 @@
   "locale": "it",
   "name": "Italiano",
   "messages": {
+    "The BIM platform: look at the project as on the web, with a light interface": "La piattaforma BIM: guardare il progetto come sul web, con un’interfaccia leggera",
     "Hairpin area": "Zona a forcelle",
     "Draws a hairpin area on the face of the selected wall": "Disegna una zona a forcelle sulla faccia del muro selezionato",
     "Search types": "Cerca tipi",

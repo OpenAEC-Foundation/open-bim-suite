@@ -969,10 +969,10 @@ fn docs_is_a_product_with_its_ribbon_its_page_and_the_folders_in_the_left_pane()
     assert_eq!((studio.product(), studio.ribbon_page()), (Product::Docs, RibbonPage::Docs));
     assert!(studio.app.docs.open && studio.app.docs.shown, "its page shows");
     // it is on the switch once: a product there is, is no product to come; it stands where it
-    // was announced, after the Modeller (GIS and the Planner came after it)
+    // was announced, after the Modeller (GIS, the Planner and the platform came after it)
     assert!(Product::ALL.iter().all(|p| !SOON.contains(&p.label())), "{SOON:?}");
     assert_eq!(Product::ALL[Product::Modeller.index() + 1], Product::Docs);
-    assert_eq!(Product::ALL.last(), Some(&Product::Planner));
+    assert_eq!(Product::ALL.last(), Some(&Product::Platform));
     // no project folder yet: the page asks for one
     assert!(iced_test::simulator(studio.view()).find("Choose project folder…").is_ok());
     // with one: its folders are the left pane, its files the page

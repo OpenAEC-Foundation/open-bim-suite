@@ -44,6 +44,9 @@ pub enum Product {
     /// Facility management: the building's installations as assets, the sensors linked to them
     /// and what they measure, over the model.
     Fm,
+    /// The BIM platform: the project as it is looked at on the web, with a light interface: open a
+    /// model, look at it, cut it and measure it. The same code as the rest of the suite.
+    Platform,
 }
 
 impl std::fmt::Display for Product {
@@ -53,7 +56,7 @@ impl std::fmt::Display for Product {
 }
 
 impl Product {
-    pub const ALL: [Product; 11] = [Product::Viewer, Product::Ifcx, Product::Validator, Product::Pointcloud, Product::Analysis, Product::Modeller, Product::Docs, Product::Fm, Product::Gis, Product::Library, Product::Planner];
+    pub const ALL: [Product; 12] = [Product::Viewer, Product::Ifcx, Product::Validator, Product::Pointcloud, Product::Analysis, Product::Modeller, Product::Docs, Product::Fm, Product::Gis, Product::Library, Product::Planner, Product::Platform];
 
     /// Its key on the command line, in the preferences and in a web address (`?product=`).
     pub fn key(self) -> &'static str {
@@ -69,6 +72,7 @@ impl Product {
             Product::Ifcx => "ifcx",
             Product::Planner => "planner",
             Product::Fm => "fm",
+            Product::Platform => "platform",
         }
     }
 
@@ -87,6 +91,7 @@ impl Product {
             "ifcx" | "ifc" => Some(Product::Ifcx),
             "planner" => Some(Product::Planner),
             "fm" | "facility" | "facility-management" => Some(Product::Fm),
+            "platform" | "bim-platform" => Some(Product::Platform),
             _ => None,
         }
     }
@@ -106,6 +111,7 @@ impl Product {
             Product::Ifcx => "IFCX",
             Product::Planner => "Planner",
             Product::Fm => "FM",
+            Product::Platform => "Platform",
         }
     }
 
@@ -123,6 +129,7 @@ impl Product {
             Product::Ifcx => "IFCX",
             Product::Planner => "Planner",
             Product::Fm => "Facility Management",
+            Product::Platform => "BIM Platform",
         }
     }
 
@@ -131,7 +138,7 @@ impl Product {
     pub fn stage(self) -> Option<&'static str> {
         match self {
             Product::Modeller => Some("(alpha, not usable)"),
-            Product::Pointcloud | Product::Analysis | Product::Docs | Product::Gis | Product::Planner | Product::Library | Product::Fm => Some("(alpha)"),
+            Product::Pointcloud | Product::Analysis | Product::Docs | Product::Gis | Product::Planner | Product::Library | Product::Fm | Product::Platform => Some("(alpha)"),
             Product::Viewer | Product::Validator | Product::Ifcx => None,
         }
     }
@@ -150,6 +157,7 @@ impl Product {
             Product::Ifcx => l.text("Het project zoals het in IFCX staat: nodes, tabel, relaties en tekst", "The project as it stands in IFCX: nodes, table, relations and text"),
             Product::Planner => l.text("De planning van het project: de webversie van Open Planner Studio in een webframe", "The planning of the project: the web version of Open Planner Studio in a web frame"),
             Product::Fm => l.text("Facility management: installaties, sensoren en meetwaarden over het model", "Facility management: installations, sensors and readings over the model"),
+            Product::Platform => l.text("Het BIM-platform: het project bekijken zoals op het web, met een lichte interface", "The BIM platform: look at the project as on the web, with a light interface"),
         }
     }
 
@@ -167,6 +175,7 @@ impl Product {
             Product::Ifcx => "product.ifcx",
             Product::Planner => "product.planner",
             Product::Fm => "product.fm",
+            Product::Platform => "product.platform",
         }
     }
 
@@ -185,6 +194,8 @@ impl Product {
             Product::Ifcx => &[RibbonPage::Ifcx],
             Product::Planner => &[RibbonPage::Planner],
             Product::Fm => &[RibbonPage::Fm, RibbonPage::View],
+            // a light interface: one tab with what looking at a project takes
+            Product::Platform => &[RibbonPage::Platform],
         }
     }
 
@@ -202,6 +213,7 @@ impl Product {
             Product::Ifcx => "Open BIM IFCX",
             Product::Planner => "Open BIM Planner",
             Product::Fm => "Open BIM FM",
+            Product::Platform => "Open BIM Platform",
         }
     }
 
@@ -219,6 +231,7 @@ impl Product {
             Product::Ifcx => "open-bim-ifcx",
             Product::Planner => "open-bim-planner",
             Product::Fm => "open-bim-fm",
+            Product::Platform => "open-bim-platform",
         }
     }
 
@@ -243,6 +256,8 @@ impl Product {
             Product::Planner => cfg!(all(feature = "planner", windows)),
             // part of the viewer: it looks at installations and colours them by what they measure
             Product::Fm => cfg!(feature = "viewer"),
+            // part of the viewer: it only looks, with fewer tools
+            Product::Platform => cfg!(feature = "viewer"),
         }
     }
 
@@ -338,6 +353,8 @@ pub enum RibbonPage {
     Planner,
     /// FM: the assets, the sensors and their readings.
     Fm,
+    /// The BIM platform: opening, the camera, a section and a measure. No more than that.
+    Platform,
     /// The Modeller's open sketch: its tools, Finish and Cancel. No product lists it; the tab
     /// shows while a sketch is open and goes with it.
     Sketch,
@@ -361,6 +378,7 @@ impl RibbonPage {
             RibbonPage::Gis => "GIS",
             RibbonPage::Planner => "Planner",
             RibbonPage::Fm => "FM",
+            RibbonPage::Platform => "Platform",
             RibbonPage::Geo => l.text("Geotechniek", "Geotechnics"),
             RibbonPage::Infra => "Infra",
             RibbonPage::Civil => l.text("Civiel", "Civil"),
@@ -583,8 +601,8 @@ mod tests {
         assert_eq!(Product::parse("modeler"), Some(Product::Modeller));
         assert_eq!(Product::parse("editor"), None);
         // the switch: short names, and the four in alpha are the grey ones
-        assert_eq!(Product::ALL.map(Product::label), ["View", "IFCX", "Validator", "PointCloud", "Struct", "Modeller", "Docs", "FM", "GIC", "Library", "Planner"]);
-        assert_eq!(Product::ALL.map(|p| p.stage().is_some()), [false, false, false, true, true, true, true, true, true, true, true]);
+        assert_eq!(Product::ALL.map(Product::label), ["View", "IFCX", "Validator", "PointCloud", "Struct", "Modeller", "Docs", "FM", "GIC", "Library", "Planner", "Platform"]);
+        assert_eq!(Product::ALL.map(|p| p.stage().is_some()), [false, false, false, true, true, true, true, true, true, true, true, true]);
     }
 
     #[test]
@@ -595,7 +613,7 @@ mod tests {
         names.dedup();
         ids.sort();
         ids.dedup();
-        assert_eq!((names.len(), ids.len()), (11, 11));
+        assert_eq!((names.len(), ids.len()), (12, 12));
         // the Studio is what was released as the viewer: same name, same installer id
         assert_eq!((Edition::Studio.name(), Edition::Studio.app_id()), ("Open BIM Suite", "open-3d-viewer"));
         assert_eq!(Edition::Only(Product::Modeller).products(), vec![Product::Modeller]);
@@ -619,6 +637,8 @@ mod tests {
         assert_eq!(Product::Docs.pages(), [RibbonPage::Docs, RibbonPage::View]);
         // the Planner is a web page: its one tab is its own
         assert_eq!(Product::Planner.pages(), [RibbonPage::Planner]);
+        // the platform is light: one tab, and no modelling
+        assert_eq!(Product::Platform.pages(), [RibbonPage::Platform]);
     }
 
     #[test]

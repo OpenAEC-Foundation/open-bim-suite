@@ -2,6 +2,7 @@
   "locale": "es",
   "name": "Español",
   "messages": {
+    "The BIM platform: look at the project as on the web, with a light interface": "La plataforma BIM: ver el proyecto como en la web, con una interfaz ligera",
     "Hairpin area": "Zona de horquillas",
     "Draws a hairpin area on the face of the selected wall": "Dibuja una zona de horquillas en la cara del muro seleccionado",
     "Search types": "Buscar tipos",

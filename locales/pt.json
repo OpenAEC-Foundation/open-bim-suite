@@ -2,6 +2,7 @@
   "locale": "pt",
   "name": "Português",
   "messages": {
+    "The BIM platform: look at the project as on the web, with a light interface": "A plataforma BIM: ver o projeto como na web, com uma interface leve",
     "Hairpin area": "Zona de ganchos",
     "Draws a hairpin area on the face of the selected wall": "Desenha uma zona de ganchos na face da parede selecionada",
     "Search types": "Pesquisar tipos",

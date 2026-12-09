@@ -434,6 +434,14 @@ impl Studio {
                     (l.text("Schets", "Sketch"), vec![large("sketch.finish"), large("sketch.cancel")]),
                 ]
             }
+            // the platform: what looking at a project takes, on one tab
+            RibbonPage::Platform => vec![
+                (l.text("Bestand", "File"), vec![large("file.open"), smalls(&["file.add"])]),
+                (l.text("Camera", "Camera"), vec![large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"])]),
+                (l.text("Selectie", "Selection"), vec![smalls(&["object.hide", "object.isolate", "object.show-all"])]),
+                (l.text("Doorsnede", "Section"), vec![large("section.box"), smalls(&["section.plane", "section.reset"])]),
+                (l.text("Meten", "Measure"), vec![smalls(first_tools), smalls(&["measure.clear"])]),
+            ],
             RibbonPage::Fm => vec![
                 (l.text("Bestand", "File"), vec![large("file.open"), smalls(&["file.add", "file.save-as"])]),
                 (l.text("Meetwaarden", "Readings"), vec![large("fm.import"), large("fm.colour")]),
@@ -684,7 +692,7 @@ impl Studio {
             // each product starts its own way: open a model, make one, or open the project's
             let open = |kind| cm::button(look, &self.command("file.open"), kind, D::Regular);
             let (icon, title, explanation, action): (_, _, _, Element<'_, Msg>) = match self.product() {
-                Product::Viewer | Product::Docs | Product::Gis | Product::Library | Product::Ifcx | Product::Planner | Product::Fm => (
+                Product::Viewer | Product::Docs | Product::Gis | Product::Library | Product::Ifcx | Product::Planner | Product::Fm | Product::Platform => (
                     "project.folder",
                     l.text("Geen model geopend", "No model open"),
                     formats_hint(l),
@@ -817,7 +825,7 @@ impl Studio {
             Product::Fm => ("Facility management", Self::pane(self.app.fm_pane(look, palette(look), l))),
             // Library: the sources of library content, and the countries
             Product::Library => (l.text("Bibliotheken", "Libraries"), Self::pane(self.app.libraries_pane(palette(look), l))),
-            Product::Viewer | Product::Modeller | Product::Pointcloud | Product::Analysis | Product::Gis | Product::Ifcx | Product::Planner => (l.text("Verkenner", "Explorer"), Self::pane(self.app.explorer_body(palette(look), l))),
+            Product::Viewer | Product::Modeller | Product::Pointcloud | Product::Analysis | Product::Gis | Product::Ifcx | Product::Planner | Product::Platform => (l.text("Verkenner", "Explorer"), Self::pane(self.app.explorer_body(palette(look), l))),
         }
     }
 
