@@ -154,3 +154,25 @@ input.group-name:focus { outline: 1px solid var(--theme-accent); background: var
 /* a number in the ribbon: its name, the field, the unit */
 .ribbon-number { display: flex; align-items: center; gap: 5px; height: 21px; padding: 0 6px; font-size: var(--oa-size-label); white-space: nowrap; }
 .ribbon-number input { width: 46px; height: 18px; padding: 0 3px; border: 1px solid var(--theme-border); border-radius: 2px; background: var(--theme-bg); font-family: var(--oa-font-numbers); }
+
+/* the connections to be calculated: a list per kind, a click goes to the connection */
+.calc h3 { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.calc li button { width: 100%; display: flex; gap: 8px; text-align: left; background: none; border: 0; padding: 1px 4px; border-radius: 2px; }
+.calc li button:hover { background: var(--theme-hover); }
+.calc li button.on { background: var(--theme-accent-soft); }
+.calc .code { flex: none; width: 52px; font-family: var(--oa-font-numbers); color: var(--theme-accent-tint); }
+.calc .what { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dot.calc-moment { color: #f28014; background: currentColor; }
+.dot.calc-braced { color: #9e29a3; background: currentColor; }
+.dot.calc-unique { color: #2691c9; background: currentColor; }
+
+/* the IFCX file as a tree */
+.tree, .tree ul { padding-left: 14px; }
+.tree { padding-left: 0; font-family: var(--oa-font-mono); font-size: var(--oa-size-label); }
+.tree-row { display: flex; align-items: baseline; gap: 6px; min-height: 19px; }
+.tree-row .fold { width: 12px; flex: none; display: inline-block; }
+.tree-key { color: var(--theme-text); white-space: nowrap; }
+.tree-count { color: var(--theme-text-secondary); white-space: nowrap; }
+.tree-value { color: var(--theme-accent-tint); overflow-wrap: anywhere; }
+.tree-node.linked > .tree-row .tree-key { font-weight: 600; }
+.tree-note { color: var(--theme-text-secondary); padding-left: 18px; }

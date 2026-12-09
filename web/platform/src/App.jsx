@@ -4,6 +4,7 @@ import { readProjects } from "./project.js";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
 import Checking from "./Checking.jsx";
+import Ifcx from "./Ifcx.jsx";
 import Ribbon, { Group, Large, Small, Tick, Column, Icon } from "./Ribbon.jsx";
 
 // The BIM platform: the project is looked at, not changed. On the left the project and its
@@ -15,6 +16,13 @@ import Ribbon, { Group, Large, Small, Tick, Column, Icon } from "./Ribbon.jsx";
 const THEMES = [["light", "Light"], ["dark", "Dark"], ["blueprint", "Blueprint"], ["high-contrast-dark", "High contrast dark"], ["high-contrast-light", "High contrast light"]];
 const VIEWER = "/viewer/index.html?embed=1&product=platform";
 const FILES = ".ifc,.ifcx,.ifczip,.rvt,.skp,.e57,.las,.laz,.ply";
+// The connections to be calculated, by the code their marker has: its start, what it is, and the
+// class of its dot (the colours the markers have in the model).
+const CALC_KINDS = [
+  ["M-", "Moment connections", "calc-moment"],
+  ["VW-", "Base plates with wind bracing", "calc-braced"],
+  ["VZ-", "Unique base plates", "calc-unique"],
+];
 const nextLetter = (versions) => String.fromCharCode(65 + versions.length);
 const Dot = ({ status }) => <span className={`dot ${STATUS[status] ?? "concept"}`} title={status} />;
 const Status = ({ value }) => <span className={`status ${STATUS[value] ?? "concept"}`}>{value}</span>;
@@ -54,6 +62,7 @@ export default function App() {
   const [inViewer, setInViewer] = useState([]);
   const [fileViews, setFileViews] = useState([]);
   const [pane, setPane] = useState("properties");
+  const [toCalc, setToCalc] = useState([]);
   // what shows beside the models: the grid lines and their dimensions, the levels in 3D, the
   // ground grid, edges
   const [display, setDisplay] = useState({ grid_lines: true, grid_dimensions: true, grid_extension: 2, levels_3d: false, grid: true, mode: "solid" });
@@ -100,6 +109,9 @@ export default function App() {
       setLayers(l?.layers ?? []);
       setInViewer(m?.models ?? []);
       setFileViews(v?.views ?? []);
+      // the connections a model marks as to be calculated (their name says so)
+      const marked = await run("find_elements", { text: "TE BEREKENEN", details: true, limit: 1000 }).catch(() => null);
+      setToCalc((marked?.elements ?? []).map((e) => ({ id: e.id, name: String(e.properties?.Name ?? "") })).filter((e) => e.name.startsWith("TE BEREKENEN")));
     } catch {
       // no model yet
     }
@@ -338,7 +350,7 @@ export default function App() {
           </label>
         </div>
       </div>
-      <Ribbon tab={page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "checking", name: "Checking" }, ...(atLeast(role, "beheerder") ? [{ id: "admin", name: "Admin" }] : [])]}>
+      <Ribbon tab={page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "ifcx", name: "IFCX" }, { id: "checking", name: "Checking" }, ...(atLeast(role, "beheerder") ? [{ id: "admin", name: "Admin" }] : [])]}>
         {page === "model" && (
           <>
             <Group name="Camera">
@@ -549,7 +561,47 @@ export default function App() {
               >
                 Parts
               </button>
+              {toCalc.length > 0 && (
+                <button className={pane === "calc" ? "on" : ""} onClick={() => setPane("calc")}>
+                  To calculate ({toCalc.length})
+                </button>
+              )}
             </nav>
+            {pane === "calc" && (
+              <div className="calc">
+                {CALC_KINDS.map(([prefix, title, cls]) => {
+                  const list = toCalc.filter((e) => (e.name.split(" | ")[1] ?? "").startsWith(prefix));
+                  if (list.length === 0) return null;
+                  return (
+                    <section key={prefix}>
+                      <h3>
+                        <span className={`dot ${cls}`} /> {title} ({list.length})
+                      </h3>
+                      <ul>
+                        {list.map((e) => {
+                          const parts = e.name.split(" | ");
+                          return (
+                            <li key={e.id}>
+                              <button
+                                title={e.name}
+                                className={selection?.elements?.includes(e.id) ? "on" : ""}
+                                onClick={async () => {
+                                  await run("select", { ids: [e.id] });
+                                  run("zoom_to", { target: "selection" });
+                                }}
+                              >
+                                <span className="code">{parts[1]}</span>
+                                <span className="what">{parts.slice(prefix === "VZ-" ? 2 : 3).join(" · ")}</span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  );
+                })}
+              </div>
+            )}
             {pane === "properties" &&
               (count === 0 ? (
                 <p className="hint">Click an element in the model to see what it is.</p>
@@ -594,6 +646,7 @@ export default function App() {
           </aside>
         )}
 
+        {page === "ifcx" && <Ifcx project={project} />}
         {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} />}
         {page === "admin" && <Admin users={users} setUsers={setUsers} current={user} />}
       </div>
