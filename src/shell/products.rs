@@ -452,9 +452,14 @@ pub(crate) fn web_tool(product: Product) -> Option<&'static WebTool> {
 
 /// The folder of the tool's web version in its repository on this computer: the one its
 /// environment variable names (the repository or the folder of the web version in it), else its
-/// repository beside the one this program was built in or runs from.
+/// repository beside the one this program was built in or runs from, with its packages installed.
 pub(crate) fn tool_folder(tool: &WebTool) -> Option<std::path::PathBuf> {
-    let app = |root: &std::path::Path| [root.to_path_buf(), root.join(tool.app)].into_iter().find(|f| f.join("package.json").is_file() && (f.join("vite.config.ts").is_file() || f.join("vite.config.js").is_file()));
+    // (a repository whose packages were never installed cannot run: it is not counted)
+    let app = |root: &std::path::Path| {
+        [root.to_path_buf(), root.join(tool.app)]
+            .into_iter()
+            .find(|f| f.join("package.json").is_file() && (f.join("vite.config.ts").is_file() || f.join("vite.config.js").is_file()) && (f.join("node_modules").is_dir() || root.join("node_modules").is_dir()))
+    };
     if let Some(named) = std::env::var_os(tool.env_repo).filter(|v| !v.is_empty()) {
         return app(std::path::Path::new(&named));
     }
