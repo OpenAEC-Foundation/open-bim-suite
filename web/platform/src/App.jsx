@@ -16,13 +16,16 @@ import Ribbon, { Group, Large, Small, Tick, Column, Icon } from "./Ribbon.jsx";
 const THEMES = [["light", "Light"], ["dark", "Dark"], ["blueprint", "Blueprint"], ["high-contrast-dark", "High contrast dark"], ["high-contrast-light", "High contrast light"]];
 const VIEWER = "/viewer/index.html?embed=1&product=platform";
 const FILES = ".ifc,.ifcx,.ifczip,.rvt,.skp,.e57,.las,.laz,.ply";
-// The connections to be calculated, by the code their marker has: its start, what it is, and the
-// class of its dot (the colours the markers have in the model).
+// The connections to be calculated, by the group their marker names (chosen from the forces of
+// the analysis model): a word of the group, what it is, and the class of its dot (the colours the
+// markers have in the model). The first group that fits takes the connection.
 const CALC_KINDS = [
-  ["M-", "Beam to column", "calc-moment"],
-  ["VW-", "Base plates with wind bracing", "calc-braced"],
-  ["VZ-", "Base plates", "calc-unique"],
+  ["momentvast", "Beam to column, fixed in the analysis model", "calc-fixed"],
+  ["dwarskracht", "Beam to column, shear", "calc-moment"],
+  ["met windverband", "Base plates with wind bracing", "calc-braced"],
+  ["Voetplaat", "Base plates", "calc-unique"],
 ];
+const calcKind = (name) => CALC_KINDS.find(([word]) => (name.split(" | ")[2] ?? "").includes(word))?.[0];
 const nextLetter = (versions) => String.fromCharCode(65 + versions.length);
 const Dot = ({ status }) => <span className={`dot ${STATUS[status] ?? "concept"}`} title={status} />;
 const Status = ({ value }) => <span className={`status ${STATUS[value] ?? "concept"}`}>{value}</span>;
@@ -570,7 +573,7 @@ export default function App() {
             {pane === "calc" && (
               <div className="calc">
                 {CALC_KINDS.map(([prefix, title, cls]) => {
-                  const list = toCalc.filter((e) => (e.name.split(" | ")[1] ?? "").startsWith(prefix));
+                  const list = toCalc.filter((e) => calcKind(e.name) === prefix);
                   if (list.length === 0) return null;
                   return (
                     <section key={prefix}>

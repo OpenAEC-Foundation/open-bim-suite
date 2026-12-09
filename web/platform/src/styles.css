@@ -162,6 +162,7 @@ input.group-name:focus { outline: 1px solid var(--theme-accent); background: var
 .calc li button.on { background: var(--theme-accent-soft); }
 .calc .code { flex: none; width: 52px; font-family: var(--oa-font-numbers); color: var(--theme-accent-tint); }
 .calc .what { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dot.calc-fixed { color: #e61f1a; background: currentColor; }
 .dot.calc-moment { color: #f28014; background: currentColor; }
 .dot.calc-braced { color: #9e29a3; background: currentColor; }
 .dot.calc-unique { color: #2691c9; background: currentColor; }
