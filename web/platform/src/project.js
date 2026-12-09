@@ -114,6 +114,34 @@ export function withOptions(file, { types, plots }) {
   return { ...file, data };
 }
 
+const REPORT = "openaec::report";
+/** What a report is, and the programs of the house a report comes from. */
+export const REPORT_KINDS = ["Structural calculation", "Analysis (FEM) calculation", "Geotechnical advice", "CPT report", "Cost estimate", "Energy calculation", "Model check", "Planning", "Other"];
+export const REPORT_PROGRAMS = ["Open CalcSheet Studio", "Open FEM Studio", "Open Geotechniek Studio", "Open Calc Studio", "Open Energy Studio", "Open Office Studio", "Open Planner Studio", "Open BIM Suite", "Other"];
+
+/** The reports of a project file. */
+export function readReports(file) {
+  return (file.data ?? []).filter((n) => n.attributes?.[REPORT]).map((n) => ({ id: n.path, title: n.attributes[NAME] ?? "", ...n.attributes[REPORT] }));
+}
+
+/**
+ * The project file with these reports: a node each under the project (an IfcDocumentInformation
+ * with its title and `openaec::report`: kind, program, status, date and the path of its file from
+ * the project file's folder).
+ */
+export function withReports(file, reports) {
+  const data = (file.data ?? []).filter((n) => !n.attributes?.[REPORT]).map((n) => ({ ...n }));
+  const root = data.find((n) => n.attributes?.[PROJECT]);
+  const children = Object.fromEntries(Object.entries(root.children ?? {}).filter(([key]) => !key.startsWith("Report_")));
+  reports.forEach((r, k) => {
+    children[`Report_${k + 1}_${String(r.title).replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "unnamed"}`] = r.id;
+    data.push({ path: r.id, attributes: { [CLASS]: ifc("IfcDocumentInformation"), [NAME]: r.title ?? "", [REPORT]: { kind: r.kind ?? "Other", program: r.program ?? "", status: r.status ?? "Draft", date: r.date ?? "", path: r.path ?? "" } } });
+  });
+  if (Object.keys(children).length) root.children = children;
+  else delete root.children;
+  return { ...file, data };
+}
+
 /** Keeps the project file where it came from; fails where the server keeps no files. */
 export async function saveProject(base, file) {
   const answer = await fetch(base, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(file, null, 2) });
@@ -137,7 +165,7 @@ export function readProject(text, base) {
     return { id: slug(m.path), path: m.path, name, discipline: source.discipline ?? "", party: source.party || "Unknown", versions, links: [], placement: m.placement ?? null };
   });
   const id = slug(base.split("/").pop().replace(/\.project\.ifcx$/, ""));
-  return { id, file: base, source: file, number: platform.number ?? "", name: platform.name ?? id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), extensions: platform.extensions ?? [], git: platform.git ?? { enabled: false, current: "main", branches: [] }, models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path) })) };
+  return { id, file: base, source: file, number: platform.number ?? "", name: platform.name ?? id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), reports: readReports(file), extensions: platform.extensions ?? [], git: platform.git ?? { enabled: false, current: "main", branches: [] }, models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path) })) };
 }
 
 /** The projects of a folder: its index names the project files. */
