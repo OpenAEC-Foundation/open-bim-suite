@@ -162,6 +162,24 @@ input.group-name:focus { outline: 1px solid var(--theme-accent); background: var
 .calc li button.on { background: var(--theme-accent-soft); }
 .calc .code { flex: none; width: 52px; font-family: var(--oa-font-numbers); color: var(--theme-accent-tint); }
 .calc .what { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the project's details and its parties */
+.project-info { max-width: 1100px; }
+.pi-grid, .pi-party-head, .pi-person { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px 10px; align-items: end; }
+.pi-field { display: flex; flex-direction: column; gap: 2px; grid-column: span 1; min-width: 0; }
+.pi-field.wide { grid-column: span 2; }
+.pi-field span { font-size: var(--oa-size-label); color: var(--theme-text-secondary); }
+.pi-field input, .pi-field select { height: 24px; padding: 0 6px; border: 1px solid var(--theme-border); border-radius: 3px; background: var(--theme-bg); color: var(--theme-text); min-width: 0; }
+.pi-field input:disabled, .pi-field select:disabled { border-color: transparent; background: none; padding-left: 0; opacity: 1; }
+.pi-party { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--theme-border); border-left: 3px solid var(--theme-accent); border-radius: 3px; background: var(--theme-bg-lighter); }
+.pi-party.nested { margin-left: 18px; }
+.pi-people { margin: 8px 0 0 18px; display: grid; gap: 4px; }
+.pi-person { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; }
+.pi-remove, .pi-add button, .pi-save { height: 24px; padding: 0 8px; border: 1px solid var(--theme-border); border-radius: 3px; background: var(--theme-bg); color: var(--theme-text); }
+.pi-remove { color: var(--theme-text-secondary); justify-self: end; }
+.pi-add { display: flex; gap: 8px; margin: 8px 0 0 18px; }
+.pi-actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.pi-save:not(:disabled) { border-color: var(--theme-accent); background: var(--theme-accent-soft); }
+.pi-state { color: var(--theme-text-secondary); }
 /* a CPT of a subsurface model: its graph in the pane, its report over the view */
 .platform-right.wide { width: 320px; }
 .cpt-chart { width: 100%; height: auto; display: block; font-size: 9px; font-family: var(--oa-font-numbers); fill: var(--theme-text-secondary); }

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { connect } from "./viewer.js";
-import { readProjects } from "./project.js";
+import { readProject, readProjects } from "./project.js";
+import ProjectInfo from "./ProjectInfo.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
 import Checking from "./Checking.jsx";
@@ -368,7 +369,7 @@ export default function App() {
           </label>
         </div>
       </div>
-      <Ribbon tab={page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "ifcx", name: "IFCX" }, { id: "checking", name: "Checking" }, ...(atLeast(role, "beheerder") ? [{ id: "admin", name: "Admin" }] : [])]}>
+      <Ribbon tab={page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "project", name: "Project" }, { id: "ifcx", name: "IFCX" }, { id: "checking", name: "Checking" }, ...(atLeast(role, "beheerder") ? [{ id: "admin", name: "Admin" }] : [])]}>
         {page === "model" && (
           <>
             <Group name="Camera">
@@ -682,6 +683,13 @@ export default function App() {
           </aside>
         )}
 
+        {page === "project" && (
+          <ProjectInfo
+            project={project}
+            editable={atLeast(role, "beheerder")}
+            onSaved={(file) => setProjects((all) => all.map((p) => (p.id === project.id ? readProject(JSON.stringify(file), p.file) : p)))}
+          />
+        )}
         {page === "ifcx" && <Ifcx project={project} />}
         {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} />}
         {page === "admin" && <Admin users={users} setUsers={setUsers} current={user} />}
