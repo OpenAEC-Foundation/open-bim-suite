@@ -244,6 +244,8 @@ pub enum Msg {
     /// The copies a crashed run left: recovered (true) or thrown away.
     Recover(bool),
     Update,
+    /// The menu of the product switch opened or closed: a web frame would cover it.
+    ProductMenu(bool),
     /// The Planner's web frame loads its page again.
     PlannerReload,
     /// The page of the Planner's web frame opens in the system's browser.
@@ -312,6 +314,8 @@ pub struct Studio {
     pub(crate) embedded: bool,
     /// Where the pointer is over the app's own drawing while the Planner shows.
     planner_pointer: Option<iced::Point>,
+    /// The menu of the product switch is open: the web frame hides, so the menu shows.
+    product_menu: bool,
     /// In the compact layout: the side panel shown instead of the 3D view, and the folded ribbon.
     compact_panel: Option<Side>,
     ribbon_folded: bool,
@@ -419,6 +423,7 @@ impl Studio {
             planner_failed: None,
             embedded: false,
             planner_pointer: None,
+            product_menu: false,
             compact_panel: None,
             ribbon_folded: false,
             ribbon_open: None,

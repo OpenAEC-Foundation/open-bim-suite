@@ -170,7 +170,11 @@ impl Studio {
                 }
             }
             Msg::CloseProject(i) => self.close_project(i),
-            Msg::Product(product) => self.set_product(product),
+            Msg::Product(product) => {
+                // a choice closes the menu of the switch
+                self.product_menu = false;
+                self.set_product(product)
+            }
             // choosing a ribbon tab closes Bestand; in the compact layout choosing the tab shown
             // folds the ribbon away and back
             Msg::RibbonTab(tab) => {
@@ -377,7 +381,7 @@ impl Studio {
                 // looks around
                 if self.dialog.is_none() && !self.backstage && !press.modifiers.control() && !press.modifiers.alt() {
                     if let Key::Character(c) = &press.key {
-                        let walks = self.app.can_walk() && self.app.key_navigation != KeyNavigation::Off && (self.app.looking() || !matches!(self.product(), Product::Modeller | Product::Docs | Product::Library | Product::Planner));
+                        let walks = self.app.can_walk() && self.app.key_navigation != KeyNavigation::Off && (self.app.looking() || !matches!(self.product(), Product::Modeller | Product::Docs | Product::Library | Product::Planner | Product::Geotechnics));
                         if let Some(walk) = c.chars().next().filter(|_| walks).and_then(|c| Message::walk(c, true, press.modifiers.shift())) {
                             self.keys.clear();
                             return self.update(Msg::App(walk));
@@ -593,6 +597,7 @@ impl Studio {
                 return iced::window::latest().and_then(|id| iced::window::run(id, |_| crate::planner_frame::reload())).map(Msg::PlannerDone);
             }
             Msg::PlannerPointer(at) => self.planner_pointer = at,
+            Msg::ProductMenu(open) => self.product_menu = open,
             Msg::PlannerWindow => {}
             Msg::PlannerPress => {
                 #[cfg(all(feature = "planner", windows))]
@@ -601,7 +606,8 @@ impl Studio {
                 }
             }
             Msg::PlannerBrowser => {
-                if let Err(e) = open_url(PLANNER_URL) {
+                // the page of the product shown: the Planner's, or Geotechniek Studio's
+                if let Err(e) = open_url(&self.frame_url().unwrap_or_else(|| PLANNER_URL.to_string())) {
                     self.app.status = Status::Error(e);
                 }
             }

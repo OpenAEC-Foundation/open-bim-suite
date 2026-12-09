@@ -240,7 +240,12 @@ impl Studio {
     fn product_switch(&self, look: Look) -> Element<'_, Msg> {
         use openaec_ui::design::a11y::{self, Node, Role};
         let shown = self.product();
-        a11y::node(container(w::select(look, &self.products, Some(shown), Msg::Product, D::Compact)).width(132), Node::new(Role::ComboBox, shown.label()))
+        // its menu opens over the workspace, where a web frame would cover it: the shell hears
+        // when it opens and closes, and hides the frame meanwhile
+        let list = a11y::node(container(w::select_telling(look, &self.products, Some(shown), Msg::Product, D::Compact, Some((Msg::ProductMenu(true), Msg::ProductMenu(false))))).width(132), Node::new(Role::ComboBox, shown.label()));
+        // what the list is, said before it
+        let name = iced::widget::text(self.l().text("Actieve tool", "Active tool")).size(look.text.label).color(look.color.text_secondary);
+        iced::widget::row![name, list].spacing(6).align_y(iced::Alignment::Center).into()
     }
 
     /// The groups of the ribbon tab shown, each its label and its parts, before the user's
@@ -379,6 +384,7 @@ impl Studio {
             RibbonPage::Infra | RibbonPage::Civil | RibbonPage::Rail => vec![(l.text("Bestand", "File"), vec![large("file.open"), smalls(&["file.add", "file.save-as"])])],
             // the page itself is the program; the ribbon only loads it again or opens it outside
             RibbonPage::Planner => vec![("Planner", vec![large("planner.reload"), large("planner.browser")])],
+            RibbonPage::GeoStudio => vec![("Geotechniek Studio", vec![large("geotechnics.reload"), large("geotechnics.browser")])],
             // FM: the models, the readings read in, and the model coloured by them
             // the open sketch: the tools to draw with and trim with, and how it ends
             RibbonPage::Sketch => {
@@ -635,6 +641,24 @@ impl Studio {
                 .style(move |_| container::Style { background: Some(look.color.workspace.into()), ..Default::default() })
                 .into();
         }
+        if self.product() == Product::Geotechnics {
+            let explanation = if self.planner_failed.is_some() {
+                l.text(
+                    "De webweergave van het systeem (WebView2 Runtime) ontbreekt of start niet. Open Geotechniek Studio in de browser, of kies Vernieuwen om het opnieuw te proberen.",
+                    "The system's web view runtime (WebView2 Runtime) is missing or does not start. Open Geotechniek Studio in the browser, or choose Refresh to try again.",
+                )
+            } else {
+                l.text(
+                    "Open Geotechniek Studio opent hier in een webframe: sonderingen, grondmodel en paalberekeningen, en de export van de ondergrond naar het BIM-platform. Blijft dit leeg, dan draait de webversie niet op het adres van deze suite.",
+                    "Open Geotechniek Studio opens here in a web frame: CPTs, ground model and pile calculations, and the export of the subsurface to the BIM platform. If this stays empty, its web version does not run at the address this suite has for it.",
+                )
+            };
+            return container(w::empty_state(look, large("pile.columns"), "Open Geotechniek Studio", explanation, Some(cm::button(look, &self.command("geotechnics.browser"), K::Secondary, D::Regular))))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| container::Style { background: Some(look.color.workspace.into()), ..Default::default() })
+                .into();
+        }
         if self.product() == Product::Planner {
             let explanation = if self.planner_failed.is_some() {
                 l.text(
@@ -663,7 +687,7 @@ impl Studio {
             // each product starts its own way: open a model, make one, or open the project's
             let open = |kind| cm::button(look, &self.command("file.open"), kind, D::Regular);
             let (icon, title, explanation, action): (_, _, _, Element<'_, Msg>) = match self.product() {
-                Product::Viewer | Product::Docs | Product::Gis | Product::Library | Product::Ifcx | Product::Planner | Product::Fm | Product::Platform => (
+                Product::Viewer | Product::Docs | Product::Gis | Product::Library | Product::Ifcx | Product::Planner | Product::Geotechnics | Product::Fm | Product::Platform => (
                     "project.folder",
                     l.text("Geen model geopend", "No model open"),
                     formats_hint(l),
@@ -796,7 +820,7 @@ impl Studio {
             Product::Fm => ("Facility management", Self::pane(self.app.fm_pane(look, palette(look), l))),
             // Library: the sources of library content, and the countries
             Product::Library => (l.text("Bibliotheken", "Libraries"), Self::pane(self.app.libraries_pane(palette(look), l))),
-            Product::Viewer | Product::Modeller | Product::Pointcloud | Product::Analysis | Product::Gis | Product::Ifcx | Product::Planner | Product::Platform => (l.text("Verkenner", "Explorer"), Self::pane(self.app.explorer_body(palette(look), l))),
+            Product::Viewer | Product::Modeller | Product::Pointcloud | Product::Analysis | Product::Gis | Product::Ifcx | Product::Planner | Product::Geotechnics | Product::Platform => (l.text("Verkenner", "Explorer"), Self::pane(self.app.explorer_body(palette(look), l))),
         }
     }
 

@@ -244,6 +244,7 @@ impl Studio {
     pub fn frame_url(&self) -> Option<String> {
         match self.product() {
             Product::Planner => Some(PLANNER_URL.to_string()),
+            Product::Geotechnics => Some(geotechnics_url()),
             Product::Platform => platform_url(),
             _ => None,
         }
@@ -261,12 +262,14 @@ impl Studio {
     /// window last told the shell may not be (a window just opened, or moved to another display).
     pub fn planner_insets(&self) -> Option<[f32; 4]> {
         use openaec_ui::design::shell::{RIBBON, RIBBON_TABS, STATUSBAR, TITLEBAR};
-        if self.frame_url().is_none() || self.backstage || self.dialog.is_some() || !self.window_open || self.planner_failed.is_some() {
+        if self.frame_url().is_none() || self.backstage || self.dialog.is_some() || self.product_menu || !self.window_open || self.planner_failed.is_some() {
             return None;
         }
         let folded = (self.compact() && self.ribbon_folded) || self.page_is_interface();
         let (mut top, mut bottom) = (TITLEBAR + RIBBON_TABS + if folded { 0.0 } else { RIBBON }, STATUSBAR);
-        if let Some(at) = self.planner_pointer {
+        // a page that is the whole interface keeps its place: making room for a tip would move
+        // the page's own ribbon up and down under the pointer
+        if let Some(at) = self.planner_pointer.filter(|_| !self.page_is_interface()) {
             if at.y >= if folded { TITLEBAR } else { TITLEBAR + RIBBON_TABS } && at.y < top {
                 top += if folded { PLANNER_TIP } else { PLANNER_RIBBON_TIP };
             }
@@ -357,6 +360,15 @@ pub(crate) fn platform_url() -> Option<String> {
     std::env::var("O3V_PLATFORM_URL").ok().filter(|url| !url.trim().is_empty())
 }
 
+/// The page Geotechniek Studio shows in its web frame: the one the environment names in
+/// `O3V_GEOTECHNICS_URL`, else the web version of Open Geotechniek Studio as it runs on this
+/// computer (`npm run dev` in its `apps/desktop`). It has no address on the web yet.
+pub(crate) fn geotechnics_url() -> String {
+    std::env::var("O3V_GEOTECHNICS_URL").ok().filter(|url| !url.trim().is_empty()).unwrap_or_else(|| GEOTECHNICS_URL.to_string())
+}
+
+/// Where the web version of Open Geotechniek Studio runs on this computer.
+pub(crate) const GEOTECHNICS_URL: &str = "http://localhost:3020/";
 /// The page the Planner shows in its web frame.
 pub(crate) const PLANNER_URL: &str = "https://open-planner-studio.open-aec.com/";
 /// The room the Planner's web frame makes for a tip of the app that hangs into the workspace:

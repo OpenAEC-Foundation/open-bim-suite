@@ -467,6 +467,23 @@ where
     T: ToString + PartialEq + Clone + 'a,
     M: Clone + 'a,
 {
+    select_telling(look, options, selected, on_select, density, None)
+}
+
+/// [`select`], which also tells when its menu opens and closes (`(opened, closed)`): for an app
+/// that has something over its window the menu would lie under.
+pub fn select_telling<'a, T, M>(
+    look: Look,
+    options: &'a [T],
+    selected: Option<T>,
+    on_select: impl Fn(T) -> M + 'a,
+    density: Density,
+    menu: Option<(M, M)>,
+) -> Element<'a, M>
+where
+    T: ToString + PartialEq + Clone + 'a,
+    M: Clone + 'a,
+{
     let c = look.color;
     let pad_y = (density.height() - 16.0) / 2.0;
     let enabled = true;
@@ -503,6 +520,10 @@ where
                 selected_background: Background::Color(if look.high_contrast() { c.hover } else { c.selected }),
             }
         });
+    let control = match menu {
+        Some((opened, closed)) => control.on_open(opened).on_close(closed),
+        None => control,
+    };
     a11y::node(focusable(look, control, enabled, radius::MEDIUM), node)
 }
 

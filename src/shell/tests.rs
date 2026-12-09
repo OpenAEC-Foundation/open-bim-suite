@@ -962,6 +962,48 @@ fn the_planner_lays_its_web_frame_over_the_workspace_and_hides_it_elsewhere() {
 }
 
 #[test]
+fn geotechniek_studio_is_a_product_on_the_switch_with_its_page_in_the_web_frame() {
+    let mut studio = Studio::new(App::default());
+    // a web frame in the window, as the Planner: on Windows, for now
+    assert_eq!(studio.products.contains(&Product::Geotechnics), cfg!(windows));
+    if !Product::Geotechnics.built() {
+        return;
+    }
+    let _ = studio.update(Msg::Product(Product::Geotechnics));
+    assert_eq!((studio.product(), studio.ribbon_page()), (Product::Geotechnics, RibbonPage::GeoStudio));
+    // its page: the web version on this computer, unless the environment names another
+    assert_eq!(studio.frame_url(), Some(super::products::geotechnics_url()));
+    if std::env::var("O3V_GEOTECHNICS_URL").is_err() {
+        assert_eq!(studio.frame_url().as_deref(), Some("http://localhost:3020/"));
+    }
+    // it has its own ribbon over the page: the page is not the whole interface
+    assert!(!studio.page_is_interface());
+    // no window yet: no frame; under it the page names the program and opens it outside
+    assert_eq!(studio.planner_area(), None);
+    {
+        let mut ui = iced_test::simulator(studio.view());
+        assert!(ui.find("Open Geotechniek Studio").is_ok() && ui.find("Open in browser").is_ok());
+    }
+    // with a window the frame is the workspace, and it hides for every other product
+    studio.window_open = true;
+    let _ = studio.update(Msg::Sized(iced::Size::new(1400.0, 900.0)));
+    assert!(studio.planner_area().is_some());
+    // the menu of the product switch opens over the workspace: the frame hides while it is open,
+    // and comes back when it closes or a product is chosen
+    let _ = studio.update(Msg::ProductMenu(true));
+    assert_eq!(studio.planner_area(), None);
+    let _ = studio.update(Msg::ProductMenu(false));
+    assert!(studio.planner_area().is_some());
+    let _ = studio.update(Msg::ProductMenu(true));
+    let _ = studio.update(Msg::Product(Product::Geotechnics));
+    assert!(studio.planner_area().is_some());
+    // the switch says what it is
+    assert!(iced_test::simulator(studio.view()).find("Active tool").is_ok());
+    let _ = studio.update(Msg::Product(Product::Viewer));
+    assert_eq!(studio.planner_area(), None);
+}
+
+#[test]
 fn docs_is_a_product_with_its_ribbon_its_page_and_the_folders_in_the_left_pane() {
     let root = project_folder("product");
     let mut studio = Studio::new(App::default());
