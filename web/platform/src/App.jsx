@@ -4,6 +4,7 @@ import { readProject, readProjects, saveProject, withPlacement, withPlatform } f
 import { Extensions, readExtensions, BUILT_IN } from "./extensions.jsx";
 import ProjectInfo from "./ProjectInfo.jsx";
 import Reports from "./Reports.jsx";
+import Procedures from "./Procedures.jsx";
 import Drawings from "./Drawings.jsx";
 import PdfStudio, { opensInPdfStudio } from "./PdfStudio.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
@@ -455,7 +456,7 @@ export default function App() {
           </label>
         </div>
       </div>
-      <Ribbon tab={page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "project", name: "Project" }, { id: "reports", name: "Reports" }, { id: "ifcx", name: "IFCX" }, { id: "checking", name: "Checking" }, ...extensionTabs.map((t) => ({ id: t.page, name: t.name })), ...(atLeast(role, "beheerder") ? [{ id: "extensions", name: "Extensions" }, { id: "admin", name: "Admin" }] : [])]}>
+      <Ribbon tab={page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "project", name: "Project" }, { id: "reports", name: "Reports" }, { id: "procedures", name: "Procedures" }, { id: "ifcx", name: "IFCX" }, { id: "checking", name: "Checking" }, ...extensionTabs.map((t) => ({ id: t.page, name: t.name })), ...(atLeast(role, "beheerder") ? [{ id: "extensions", name: "Extensions" }, { id: "admin", name: "Admin" }] : [])]}>
         {page === "model" && (
           <>
             <Group name="Camera">
@@ -830,6 +831,7 @@ export default function App() {
         {extensionTab && project && extensionTab.render({ project, editable: contributes, keep, run, role })}
         {page === "extensions" && <Extensions project={project} extensions={extensions} editable={atLeast(role, "beheerder")} onInstall={(id, on) => keep(withPlatform(project.source, { extensions: on ? [...new Set([...project.extensions, id])] : project.extensions.filter((x) => x !== id) }))} />}
         {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} onPdf={setPdf} />}
+        {page === "procedures" && project && <Procedures project={project} editable={contributes} keep={keep} />}
         {page === "ifcx" && <Ifcx project={project} />}
         {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} />}
         {page === "admin" && <Admin users={users} setUsers={setUsers} current={user} />}

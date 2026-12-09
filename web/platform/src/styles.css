@@ -210,6 +210,11 @@ input.group-name:focus { outline: 1px solid var(--theme-accent); background: var
 .reports-view header span { flex: 1; font-weight: 600; }
 .reports-view header a { color: var(--theme-accent-tint); }
 .reports-view iframe { flex: 1; width: 100%; border: 0; }
+.sheet.procedures > * { max-width: none; }
+.wp-about { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.wp-chip { display: inline-flex; align-items: center; gap: 2px; padding: 0 6px; border: 1px solid var(--theme-border); border-radius: 10px; background: var(--theme-bg-lighter); font-size: var(--oa-size-label); }
+.wp-chip button { border: 0; background: none; padding: 0 2px; color: var(--theme-text-secondary); }
+.wp-about select { width: auto; }
 /* the project's details and its parties */
 .project-info { max-width: 1100px; }
 .pi-grid, .pi-party-head, .pi-person { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px 10px; align-items: end; }

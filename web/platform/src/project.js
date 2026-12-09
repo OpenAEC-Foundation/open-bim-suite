@@ -151,6 +151,42 @@ export function withReports(file, reports) {
   return { ...file, data };
 }
 
+const PROCEDURE = "openaec::procedure";
+const PACKAGE = "openaec::workpackage";
+
+/** The procedures (workflows of steps) and the work packages of a project file. */
+export function readProcedures(file) {
+  const nodes = file.data ?? [];
+  return {
+    procedures: nodes.filter((n) => n.attributes?.[PROCEDURE]).map((n) => ({ id: n.path, name: n.attributes[NAME] ?? "", purpose: n.attributes[PROCEDURE].purpose ?? "", steps: n.attributes[PROCEDURE].steps ?? [] })),
+    packages: nodes.filter((n) => n.attributes?.[PACKAGE]).map((n) => ({ id: n.path, name: n.attributes[NAME] ?? "", ...n.attributes[PACKAGE] })),
+  };
+}
+
+/**
+ * The project file with these procedures and work packages: a node each under the project. A
+ * procedure (an IfcProcedure) holds its steps in order, each with who does it and what it comes
+ * to; a work package (an IfcWorkPlan) names its procedure and the step it stands at, who has it,
+ * its status, when it is due and what it is about (models, reports and documents of the project).
+ */
+export function withProcedures(file, { procedures, packages }) {
+  const data = (file.data ?? []).filter((n) => !n.attributes?.[PROCEDURE] && !n.attributes?.[PACKAGE]).map((n) => ({ ...n }));
+  const root = data.find((n) => n.attributes?.[PROJECT]);
+  const children = Object.fromEntries(Object.entries(root.children ?? {}).filter(([key]) => !key.startsWith("Procedure_") && !key.startsWith("WorkPackage_")));
+  const safe = (text) => String(text).replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "unnamed";
+  procedures.forEach((p, k) => {
+    children[`Procedure_${k + 1}_${safe(p.name)}`] = p.id;
+    data.push({ path: p.id, attributes: { [CLASS]: ifc("IfcProcedure"), [NAME]: p.name ?? "", [PROCEDURE]: { purpose: p.purpose ?? "", steps: p.steps ?? [] } } });
+  });
+  packages.forEach((w, k) => {
+    children[`WorkPackage_${k + 1}_${safe(w.name)}`] = w.id;
+    data.push({ path: w.id, attributes: { [CLASS]: ifc("IfcWorkPlan"), [NAME]: w.name ?? "", [PACKAGE]: { procedure: w.procedure ?? "", step: w.step ?? "", party: w.party ?? "", status: w.status ?? "Not started", due: w.due ?? "", about: w.about ?? [] } } });
+  });
+  if (Object.keys(children).length) root.children = children;
+  else delete root.children;
+  return { ...file, data };
+}
+
 /** Keeps the project file where it came from; fails where the server keeps no files. */
 export async function saveProject(base, file) {
   const answer = await fetch(base, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(file, null, 2) });
