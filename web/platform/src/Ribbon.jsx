@@ -1,86 +1,89 @@
-import React from "react";
+import React, { useCallback, useEffect, useRef } from "react";
+import RibbonTab from "./blueprint/ribbon/RibbonTab";
+import RibbonGroup from "./blueprint/ribbon/RibbonGroup";
+import RibbonButton from "./blueprint/ribbon/RibbonButton";
+import RibbonButtonStack from "./blueprint/ribbon/RibbonButtonStack";
 
-// The ribbon of the page, as the suite has one: tabs, and under them the groups of the tab shown,
-// each with its name under it. A group holds large buttons (an icon over its name), a column of
-// small ones, or switches with a tick.
+// The ribbon of the page: the Blueprint's (its tabs with the frame that slides to the tab shown,
+// its groups and its buttons), with the tabs and the content this page gives it. The icons are
+// the OpenAEC B2 icons, from public/icons/platform.svg (icons.mjs makes it).
 
-const ICONS = {
-  fit: <><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /><rect x="8" y="8" width="8" height="8" rx="1" /></>,
-  iso: <><path d="M12 3l9 4.5v9L12 21l-9-4.5v-9z" /><path d="M12 12l9-4.5M12 12v9M12 12L3 7.5" /></>,
-  top: <><path d="M12 3l9 4.5-9 4.5-9-4.5z" fill="currentColor" fillOpacity="0.3" /><path d="M3 7.5v9l9 4.5 9-4.5v-9" /><path d="M12 12v9" /></>,
-  front: <><path d="M3 7.5l9-4.5 9 4.5" /><path d="M3 7.5v9l9 4.5v-9z" fill="currentColor" fillOpacity="0.3" /><path d="M21 7.5v9l-9 4.5" /><path d="M3 7.5l9 4.5 9-4.5" /></>,
-  target: <><circle cx="12" cy="12" r="3" /><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /></>,
-  map: <><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z" /><path d="M9 4v14M15 6v14" /></>,
-  surroundings: <><path d="M3 21V10l5-3 5 3v11M13 21V6l4-2 4 2v15" /><path d="M2 21h20M7 13v2M7 17v1M17 9v2M17 13v2M17 17v1" /></>,
-  hide: <><path d="M3 3l18 18" /><path d="M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.4-1.6" /></>,
-  isolate: <><circle cx="12" cy="12" r="3" /><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /></>,
-  showall: <><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><path d="M9 12l2 2 4-4" /></>,
-  box: <><path d="M12 3l8 4v10l-8 4-8-4V7z" /><path d="M4 7l8 4 8-4M12 11v10" /><path d="M2 14h4M18 14h4" strokeDasharray="2 2" /></>,
-  reset: <><path d="M4 12a8 8 0 1 0 3-6.2" /><path d="M4 4v5h5" /></>,
-  check: <><path d="M9 3h6v4H9z" /><path d="M7 5H5v16h14V5h-2" /><path d="M9 14l2 2 4-4" /></>,
-  users: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.5a6.5 6.5 0 0 1 3.5 5.5" /></>,
-  save: <><path d="M5 3h10l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="M7 3v5h7V3" /><rect x="7" y="13" width="10" height="8" rx="1" /></>,
-  link: <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.700l1-1" /></>,
-};
+const SPRITE = `${import.meta.env.BASE_URL}icons/platform.svg`;
 
-export function Icon({ name, size = 22 }) {
+/** A B2 icon as markup for a ribbon button: both sizes, the ribbon's styles show the right one. */
+export function b2(id) {
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {ICONS[name]}
+    `<svg class="oa-icon oa-b2-24" aria-hidden="true"><use href="${SPRITE}#i24-${id}"/></svg>` +
+    `<svg class="oa-icon oa-b2-16" aria-hidden="true"><use href="${SPRITE}#i16-${id}"/></svg>`
+  );
+}
+
+/** One B2 icon on its own. */
+export function Icon({ id, size = 16 }) {
+  return (
+    <svg className="oa-icon" width={size} height={size} aria-hidden="true">
+      <use href={`${SPRITE}#i${size <= 16 ? 16 : 24}-${id}`} />
     </svg>
   );
 }
 
-export function Large({ icon, label, title, disabled, on, onClick }) {
-  return (
-    <button className={on ? "rb large on" : "rb large"} title={title ?? label} disabled={disabled} onClick={onClick}>
-      <Icon name={icon} />
-      <span>{label}</span>
-    </button>
-  );
-}
+export const Group = ({ name, children }) => <RibbonGroup label={name}>{children}</RibbonGroup>;
+export const Column = RibbonButtonStack;
+export const Large = ({ icon, label, title, disabled, on, onClick }) => <RibbonButton icon={b2(icon)} label={label} title={title} disabled={disabled} active={on} onClick={onClick} />;
+export const Small = ({ icon, label, title, disabled, onClick }) => <RibbonButton icon={b2(icon)} label={label} title={title} size="small" disabled={disabled} onClick={onClick} />;
 
-export function Small({ icon, label, title, disabled, onClick }) {
-  return (
-    <button className="rb small" title={title ?? label} disabled={disabled} onClick={onClick}>
-      <Icon name={icon} size={16} />
-      <span>{label}</span>
-    </button>
-  );
-}
-
+/** A switch of the ribbon with a tick: what shows, on or off. */
 export function Tick({ label, checked, disabled, onChange }) {
   return (
-    <label className={disabled ? "rb tick off" : "rb tick"}>
+    <label className={disabled ? "ribbon-tick disabled" : "ribbon-tick"}>
       <input type="checkbox" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       <span>{label}</span>
     </label>
   );
 }
 
-export const Column = ({ children }) => <div className="rb-column">{children}</div>;
-
-export function Group({ name, children }) {
-  return (
-    <section className="rb-group">
-      <div className="rb-body">{children}</div>
-      <div className="rb-name">{name}</div>
-    </section>
-  );
-}
-
 export default function Ribbon({ tabs, tab, onTab, children }) {
+  const tabsRef = useRef(null);
+  const borderRef = useRef(null);
+  const gapRef = useRef(null);
+  // the frame around the tab shown, as the Blueprint's ribbon draws it
+  const highlight = useCallback(() => {
+    const [tabsEl, borderEl, gapEl] = [tabsRef.current, borderRef.current, gapRef.current];
+    if (!tabsEl || !borderEl || !gapEl) return;
+    const active = tabsEl.querySelector(".ribbon-tab.active");
+    if (!active) {
+      borderEl.style.opacity = gapEl.style.opacity = "0";
+      return;
+    }
+    const outer = tabsEl.getBoundingClientRect();
+    const box = active.getBoundingClientRect();
+    Object.assign(borderEl.style, { opacity: "1", left: `${box.left - outer.left}px`, top: `${box.top - outer.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+    Object.assign(gapEl.style, { opacity: "1", left: `${box.left - outer.left + 1}px`, width: `${box.width - 2}px` });
+  }, []);
+  useEffect(() => {
+    highlight();
+    requestAnimationFrame(highlight);
+  }, [tab, tabs.length, highlight]);
+  useEffect(() => {
+    window.addEventListener("resize", highlight);
+    return () => window.removeEventListener("resize", highlight);
+  }, [highlight]);
+
   return (
-    <div className="ribbon">
-      <nav className="rb-tabs" aria-label="Lint">
+    <div className="ribbon-container">
+      <div className="ribbon-tabs" ref={tabsRef}>
         {tabs.map((t) => (
-          <button key={t.id} className={t.id === tab ? "on" : ""} onClick={() => onTab(t.id)}>
-            {t.name}
-          </button>
+          <RibbonTab key={t.id} label={t.name} isActive={t.id === tab} onClick={() => onTab(t.id)} />
         ))}
-      </nav>
-      <div className="rb-groups" role="toolbar">
-        {children}
+        <div className="ribbon-tab-border" ref={borderRef} />
+        <div className="ribbon-tab-gap" ref={gapRef} />
+      </div>
+      <div className="ribbon-content-wrapper">
+        <div className="ribbon-content-panel">
+          <div className="ribbon-content">
+            <div className="ribbon-groups">{children}</div>
+          </div>
+        </div>
       </div>
     </div>
   );

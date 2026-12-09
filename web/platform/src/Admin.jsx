@@ -7,7 +7,7 @@ export default function Admin({ users, setUsers, current }) {
   const set = (id, patch) => setUsers((all) => all.map((u) => (u.id === id ? { ...u, ...patch } : u)));
   const managers = users.filter((u) => u.role === "beheerder").length;
   return (
-    <section className="sheet">
+    <section className="sheet main-sheet">
       <h1>Beheer</h1>
       <p className="lead">Wie mag wat op het platform. Er zijn drie niveaus; een hoger niveau mag alles van de lagere.</p>
       <ul className="roles">

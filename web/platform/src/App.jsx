@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { connect } from "./viewer.js";
+import { readProjects } from "./project.js";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
 import Checking from "./Checking.jsx";
-import Ribbon, { Group, Large, Small, Tick, Column } from "./Ribbon.jsx";
+import Ribbon, { Group, Large, Small, Tick, Column, Icon } from "./Ribbon.jsx";
+
+// The themes of the Blueprint (design 0.4).
+const THEMES = [["light", "Licht"], ["dark", "Donker"], ["blueprint", "Blueprint"], ["high-contrast-dark", "Hoog contrast donker"], ["high-contrast-light", "Hoog contrast licht"]];
 
 // The BIM platform: the project is looked at, not changed. On the left the projects and, of the
 // one chosen, its models: several can show together (ours, the architect's, a supplier's), each
@@ -25,6 +29,10 @@ export default function App() {
   const [parties, setParties] = useStored("obp.parties", {});
   const [views, setViews] = useStored("obp.views", {});
   const [checks, setChecks] = useStored("obp.checks", { auto: true, list: DEFAULT_CHECKS });
+  const [theme, setTheme] = useStored("obp.theme", "light");
+  useEffect(() => {
+    document.documentElement.dataset.oaTheme = theme;
+  }, [theme]);
   const user = users.find((u) => u.id === userId) ?? users[0];
   const role = user?.role ?? "kijker";
 
@@ -55,13 +63,13 @@ export default function App() {
   const loaded = useRef([]);
 
   useEffect(() => {
-    // one's own projects when this computer has them (local-projects.mjs), else the sample ones
-    const read = (url) => fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))));
-    read("/projects.local.json")
-      .catch(() => read("/projects.json"))
-      .then((data) => {
-        setProjects(data.projects);
-        pickProject(data.projects[0]);
+    // one's own projects when this computer has them (local-projects.mjs), else the sample one;
+    // each is a project file of the suite (see project.js)
+    readProjects("/projects")
+      .catch(() => readProjects("/sample"))
+      .then((list) => {
+        setProjects(list);
+        pickProject(list[0]);
       })
       .catch((e) => setFailed(String(e.message ?? e)));
   }, []);
@@ -90,11 +98,16 @@ export default function App() {
       // no model yet
     }
   };
-  // waits until the viewer holds `count` models (they load one after the other)
+  // waits until the viewer holds `count` models (they load one after the other); a file the
+  // viewer cannot open is told
   const settle = async (count) => {
-    for (let k = 0; k < 240; k++) {
+    for (let k = 0; k < 600; k++) {
       await new Promise((r) => setTimeout(r, 500));
       const state = await run("get_state").catch(() => null);
+      if (state?.status === "error") {
+        setNote(`Dit bestand kan de viewer in de browser niet openen: ${state.message}`);
+        break;
+      }
       const have = await run("list_models").catch(() => null);
       if (state && state.status !== "loading" && (have?.models?.length ?? 0) >= count) break;
     }
@@ -214,14 +227,21 @@ export default function App() {
   };
 
   return (
-    <div className={`platform ${page === "model" ? "" : "wide"}`}>
-      <header className="top">
-        <div className="title">
-          <div className="brand">
-            <span className="mark" aria-hidden="true" />
-            Open BIM Platform
-          </div>
-          <div className="crumbs">{project ? `${project.number} · ${project.name}` : ""}</div>
+    <>
+      <div className="titlebar">
+        <div className="titlebar-left">
+          <span className="titlebar-icon"><Icon id="project.folder" /></span>
+          <span className="titlebar-app">Open BIM Platform</span>
+        </div>
+        <div className="titlebar-title">{project ? `${project.number} · ${project.name}` : ""}</div>
+        <div className="titlebar-right">
+          <label className="who" title="Thema">
+            <select value={theme} onChange={(e) => setTheme(e.target.value)} aria-label="Thema">
+              {THEMES.map(([id, name]) => (
+                <option key={id} value={id}>{name}</option>
+              ))}
+            </select>
+          </label>
           <label className="who">
             <span>{ROLES.find((r) => r.id === role)?.name}</span>
             <select value={user?.id} onChange={(e) => setUserId(e.target.value)} aria-label="Gebruiker (proef)">
@@ -231,7 +251,8 @@ export default function App() {
             </select>
           </label>
         </div>
-        <Ribbon
+      </div>
+      <Ribbon
           tab={page}
           onTab={setPage}
           tabs={[{ id: "model", name: "Model" }, { id: "checking", name: "Controle" }, ...(atLeast(role, "beheerder") ? [{ id: "admin", name: "Beheer" }] : [])]}
@@ -239,13 +260,13 @@ export default function App() {
           {page === "model" && (
             <>
               <Group name="Camera">
-                <Large icon="fit" label="Passend" disabled={!ready} onClick={() => run("zoom_to", { target: "model" })} />
+                <Large icon="view.fit" label="Passend" disabled={!ready} onClick={() => run("zoom_to", { target: "model" })} />
                 <Column>
-                  <Small icon="iso" label="3D" disabled={!ready} onClick={() => run("set_view", { preset: "iso" })} />
-                  <Small icon="top" label="Boven" disabled={!ready} onClick={() => run("set_view", { preset: "top" })} />
-                  <Small icon="front" label="Voor" disabled={!ready} onClick={() => run("set_view", { preset: "front" })} />
+                  <Small icon="view.isometric" label="3D" disabled={!ready} onClick={() => run("set_view", { preset: "iso" })} />
+                  <Small icon="view.top" label="Boven" disabled={!ready} onClick={() => run("set_view", { preset: "top" })} />
+                  <Small icon="view.front" label="Voor" disabled={!ready} onClick={() => run("set_view", { preset: "front" })} />
                 </Column>
-                <Large icon="target" label="Naar selectie" disabled={!ready || count === 0} onClick={() => run("zoom_to", { target: "selection" })} />
+                <Large icon="view.fit-selection" label="Naar selectie" disabled={!ready || count === 0} onClick={() => run("zoom_to", { target: "selection" })} />
               </Group>
               <Group name="Tonen">
                 <Column>
@@ -259,55 +280,53 @@ export default function App() {
                 </Column>
               </Group>
               <Group name="Omgeving">
-                <Large icon="map" label="Kaart" title="Legt de kaart onder het project, op de plek die het model heeft" disabled={!ready} onClick={() => run("load_map")} />
-                <Large icon="surroundings" label="Omgeving" title="Haalt de percelen en panden rond de plek op" disabled={!ready} onClick={() => run("load_surroundings")} />
+                <Large icon="map.export-image" label="Kaart" title="Legt de kaart onder het project, op de plek die het model heeft" disabled={!ready} onClick={() => run("load_map")} />
+                <Large icon="project.compare-reference" label="Omgeving" title="Haalt de percelen en panden rond de plek op" disabled={!ready} onClick={() => run("load_surroundings")} />
               </Group>
               <Group name="Selectie">
                 <Column>
-                  <Small icon="hide" label="Verbergen" disabled={!ready || count === 0} onClick={() => run("hide_elements")} />
-                  <Small icon="isolate" label="Isoleren" disabled={!ready || count === 0} onClick={() => run("isolate_elements")} />
-                  <Small icon="showall" label="Alles tonen" disabled={!ready} onClick={() => run("show_all_elements")} />
+                  <Small icon="object.hide" label="Verbergen" disabled={!ready || count === 0} onClick={() => run("hide_elements")} />
+                  <Small icon="panel.element-visibility" label="Isoleren" disabled={!ready || count === 0} onClick={() => run("isolate_elements")} />
+                  <Small icon="object.show" label="Alles tonen" disabled={!ready} onClick={() => run("show_all_elements")} />
                 </Column>
               </Group>
               <Group name="Doorsnede">
-                <Large icon="box" label="Doorsnededoos" on={boxed} disabled={!ready} onClick={() => { run("section_box", boxed ? { enabled: false } : { enabled: true, fit: count > 0 ? "selection" : "model" }); setBoxed(!boxed); }} />
+                <Large icon="section.box" label="Doorsnededoos" on={boxed} disabled={!ready} onClick={() => { run("section_box", boxed ? { enabled: false } : { enabled: true, fit: count > 0 ? "selection" : "model" }); setBoxed(!boxed); }} />
               </Group>
               <Group name="Views">
-                <Large icon="save" label="View bewaren" disabled={!ready} onClick={() => { saveView(); setPane("views"); }} />
+                <Large icon="view.saved" label="View bewaren" disabled={!ready} onClick={() => { saveView(); setPane("views"); }} />
               </Group>
             </>
           )}
           {page === "checking" && (
             <Group name="Controle">
-              <Large icon="check" label="Nu controleren" title="De rekendienst is nog niet gekoppeld" disabled onClick={() => {}} />
+              <Large icon="ifc.validate" label="Nu controleren" title="De rekendienst is nog niet gekoppeld" disabled onClick={() => {}} />
             </Group>
           )}
           {page === "admin" && (
             <Group name="Gebruikers">
-              <Large icon="users" label="Gebruiker toevoegen" onClick={() => setUsers((all) => [...all, { id: `u${Date.now()}`, name: "Nieuwe gebruiker", role: "kijker" }])} />
+              <Large icon="team.add" label="Gebruiker toevoegen" onClick={() => setUsers((all) => [...all, { id: `u${Date.now()}`, name: "Nieuwe gebruiker", role: "kijker" }])} />
             </Group>
           )}
-        </Ribbon>
-      </header>
+      </Ribbon>
 
-      <aside className="left">
-        <h2>Projecten</h2>
+      <div className="content">
+      <aside className="left-panel platform-left">
+        <div className="left-panel-toolbar"><span className="left-panel-title">Project</span></div>
+        <div className="left-panel-body">
         {failed && <p className="error">De projecten konden niet geladen worden: {failed}</p>}
-        <ul className="projects">
-          {(projects ?? []).map((p) => (
-            <li key={p.id}>
-              <button className={p.id === projectId ? "project on" : "project"} onClick={() => pickProject(p)}>
-                <span className="number">{p.number}</span>
-                <span className="name">{p.name}</span>
-                <span className="client">{p.client || `${p.models.length} modellen`}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <label className="project-pick">
+          <select value={projectId ?? ""} onChange={(e) => pickProject(projects.find((p) => p.id === e.target.value))} aria-label="Project">
+            {(projects ?? []).map((p) => (
+              <option key={p.id} value={p.id}>{p.number ? `${p.number} · ` : ""}{p.name}</option>
+            ))}
+          </select>
+          {project && <span className="project-file" title="Het projectbestand: een IFCX-bestand dat de gekoppelde modellen en de overige bestanden vastlegt">{project.file.split("/").pop()}</span>}
+        </label>
 
         {project && (
           <>
-            <h2>Modellen</h2>
+            <div className="left-panel-toolbar"><span className="left-panel-title">Modellen</span></div>
             <ul className="models">
               {project.models.map((m) => {
                 const v = versionShown(m);
@@ -317,7 +336,7 @@ export default function App() {
                       <input type="checkbox" checked={shown.includes(m.id)} disabled={busy} onChange={() => toggleModel(m)} aria-label={`${m.name} tonen`} />
                       <button className="model-name" onClick={() => setOpen(open === m.id ? null : m.id)} title={m.name}>
                         <span className="name">{m.name}</span>
-                        <span className="sub">{partyOf(m)} · {v.version} · {v.date}</span>
+                        <span className="sub">{partyOf(m)} · {m.discipline} · {v.version} · {v.date}</span>
                       </button>
                       <Status value={v.status} />
                     </div>
@@ -349,7 +368,7 @@ export default function App() {
                         {atLeast(role, "bijdrager") && (
                           <label className="upload">
                             Nieuwe versie koppelen…
-                            <input type="file" accept=".ifc,.ifcx,.ifczip" onChange={(e) => e.target.files[0] && link(m.id, null, e.target.files[0])} />
+                            <input type="file" accept=".ifc,.ifcx,.ifczip,.rvt,.skp,.e57,.las,.laz,.ply" onChange={(e) => e.target.files[0] && link(m.id, null, e.target.files[0])} />
                           </label>
                         )}
                         {m.links.length > 0 && (
@@ -370,12 +389,12 @@ export default function App() {
             {atLeast(role, "bijdrager") && (
               <label className="upload">
                 Model koppelen…
-                <input type="file" accept=".ifc,.ifcx,.ifczip" onChange={(e) => e.target.files[0] && link(null, null, e.target.files[0])} />
+                <input type="file" accept=".ifc,.ifcx,.ifczip,.rvt,.skp,.e57,.las,.laz,.ply" onChange={(e) => e.target.files[0] && link(null, null, e.target.files[0])} />
               </label>
             )}
             {project.links?.length > 0 && (
               <>
-                <h2>Documenten</h2>
+                <div className="left-panel-toolbar"><span className="left-panel-title">Documenten</span></div>
                 <ul className="links">
                   {project.links.map((l) => (
                     <li key={l.url}>
@@ -387,17 +406,18 @@ export default function App() {
             )}
           </>
         )}
+        </div>
       </aside>
 
       {/* the viewer stays in the page under the other tabs, so it keeps what it shows */}
-      <main className="view" hidden={page !== "model"}>
+      <main className="main-view view" hidden={page !== "model"}>
         {project ? <iframe ref={frame} key={`${projectId}/${restart}`} src={VIEWER} title="Model" allow="fullscreen" /> : <div className="empty">Kies een project</div>}
         {project && (!ready || busy) && <div className="loading">{ready ? "Het model wordt geladen…" : "De viewer start…"}</div>}
         {note && <div className="note">{note}</div>}
       </main>
 
       {page === "model" && (
-        <aside className="right">
+        <aside className="right-panel platform-right">
           <nav className="tabs">
             <button className={pane === "properties" ? "on" : ""} onClick={() => setPane("properties")}>Eigenschappen</button>
             <button className={pane === "layers" ? "on" : ""} onClick={() => { setPane("layers"); refresh(); }}>Onderdelen</button>
@@ -475,6 +495,20 @@ export default function App() {
 
       {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} />}
       {page === "admin" && <Admin users={users} setUsers={setUsers} current={user} />}
-    </div>
+      </div>
+
+      <div className="status-bar">
+        <div className="status-bar-left">
+          <div className="status-item"><span className="status-item-label">{note ? "Fout" : busy ? "Laden…" : ready ? "Gereed" : "De viewer start…"}</span></div>
+          <div className="status-separator" />
+          <div className="status-item"><span className="status-item-label">Modellen in beeld:</span><span className="status-item-value">{shown.length}</span></div>
+          <div className="status-separator" />
+          <div className="status-item"><span className="status-item-label">Geselecteerd:</span><span className="status-item-value">{count}</span></div>
+        </div>
+        <div className="status-bar-right">
+          <div className="status-item"><span className="status-item-label">Alleen bekijken</span></div>
+        </div>
+      </div>
+    </>
   );
 }

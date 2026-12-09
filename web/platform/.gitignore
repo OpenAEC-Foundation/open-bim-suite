@@ -4,5 +4,4 @@ dist/
 public/viewer/
 public/models/
 # one's own projects, for trying the page: made by local-projects.mjs
-public/docs/
-public/projects.local.json
+public/projects/

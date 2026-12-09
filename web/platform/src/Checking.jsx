@@ -8,7 +8,7 @@ export default function Checking({ project, role, checks, setChecks, partyOf }) 
   const edit = atLeast(role, "beheerder");
   const toggle = (id) => setChecks((c) => ({ ...c, list: c.list.map((x) => (x.id === id ? { ...x, on: !x.on } : x)) }));
   return (
-    <section className="sheet">
+    <section className="sheet main-sheet">
       <h1>Controle</h1>
       <p className="lead">De procedure waarmee de modellen van {project ? `${project.number} ${project.name}` : "het project"} gecontroleerd worden.</p>
       <h2>Procedure</h2>

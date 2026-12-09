@@ -1,0 +1,35 @@
+{
+  "data": [
+    {
+      "path": "5f0c3a52-8d1b-4c1e-9a57-2f6d0b1c9e10",
+      "attributes": {
+        "openaec::project": {
+          "version": 1,
+          "models": [
+            { "path": "../models/ifc-wall-opening.ifc", "visible": true, "discipline": "Constructie", "party": "Constructeur" },
+            { "path": "../models/ifc-shared-space-layer.ifc", "visible": true, "discipline": "Bouwkundig", "party": "Architect" }
+          ]
+        },
+        "openaec::platform": {
+          "version": 1,
+          "number": "0001",
+          "name": "Voorbeeldproject",
+          "client": "Voorbeeld",
+          "models": [
+            { "path": "../models/ifc-wall-opening.ifc", "name": "Wand met opening", "versions": [
+              { "version": "B", "date": "2026-12-03", "status": "Ter controle", "path": "../models/ifc-wall-opening.ifc", "note": "Opening aangepast" },
+              { "version": "A", "date": "2026-11-20", "status": "Definitief", "path": "../models/ifc-wall-opening.ifc", "note": "Eerste uitgifte" }
+            ] },
+            { "path": "../models/ifc-shared-space-layer.ifc", "name": "Ruimtemodel", "versions": [
+              { "version": "A", "date": "2026-12-01", "status": "Concept", "path": "../models/ifc-shared-space-layer.ifc", "note": "Ruimten en lagen" }
+            ] }
+          ],
+          "documents": []
+        }
+      }
+    }
+  ],
+  "header": { "id": "", "ifcxVersion": "ifcx_alpha", "dataVersion": "1.0.0", "author": "Open BIM Platform", "timestamp": "" },
+  "imports": [],
+  "schemas": {}
+}

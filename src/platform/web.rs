@@ -176,9 +176,16 @@ fn listen_for_page(tx: mpsc::UnboundedSender<Message>) {
             if !sent {
                 return Err("the viewer is closing".to_string());
             }
+            // the app answers most commands at once, in the tasks that follow this one: those are
+            // let run first, without waiting for a frame (a page in the background draws few)
+            let mut turns = 0;
             loop {
                 match rx.try_recv() {
                     Ok(answer) => return answer,
+                    Err(std::sync::mpsc::TryRecvError::Empty) if turns < 200 => {
+                        turns += 1;
+                        let _ = JsFuture::from(js_sys::Promise::resolve(&JsValue::NULL)).await;
+                    }
                     Err(std::sync::mpsc::TryRecvError::Empty) => next_frame().await,
                     Err(std::sync::mpsc::TryRecvError::Disconnected) => return Err("the viewer dropped the command".to_string()),
                 }
