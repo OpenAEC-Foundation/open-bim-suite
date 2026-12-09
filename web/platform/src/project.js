@@ -54,6 +54,66 @@ export function withDetails(file, details) {
   return { ...file, data };
 }
 
+/** The project file with these fields of the platform's entry set (`extensions`, `git`, ...). */
+export function withPlatform(file, patch) {
+  const data = (file.data ?? []).map((n) => (n.attributes?.[PROJECT] ? { ...n, attributes: { ...n.attributes, [PLATFORM]: { ...(n.attributes[PLATFORM] ?? {}), ...patch } } } : n));
+  return { ...file, data };
+}
+
+/** The project file with the place of one of its models: moved [x, y, z] in metres, turned in degrees. */
+export function withPlacement(file, path, placement) {
+  const platform = (file.data ?? []).find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM] ?? {};
+  return withPlatform(file, { models: (platform.models ?? []).map((m) => (m.path === path ? { ...m, placement } : m)) });
+}
+
+const SITE = "openaec::options::site";
+const TYPE = "openaec::options::type";
+const PLOT = "openaec::options::plot";
+const ifc = (code) => ({ code, uri: `https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/${code}` });
+
+/**
+ * The house types and the build numbers of a project of serial housing, as the project file has
+ * them: a type with its model and the options that can be chosen on it, a build number with its
+ * type and the options chosen.
+ */
+export function readOptions(file) {
+  const nodes = file.data ?? [];
+  const types = nodes.filter((n) => n.attributes?.[TYPE]).map((n) => ({ id: n.path, name: n.attributes[NAME] ?? "", model: n.attributes[TYPE].model ?? "", options: n.attributes[TYPE].options ?? [] }));
+  const plots = nodes.filter((n) => n.attributes?.[PLOT]).map((n) => ({ id: n.path, ...n.attributes[PLOT] }));
+  plots.sort((a, b) => String(a.number).localeCompare(String(b.number), undefined, { numeric: true }));
+  return { types, plots };
+}
+
+/**
+ * The project file with these house types and build numbers. The project gets a site (IfcSite)
+ * under it; each build number is a building (IfcBuilding) of that site that inherits its house
+ * type, so it has the type's model and options, and says which of the options are chosen and
+ * where it stands. The types are nodes under the project.
+ */
+export function withOptions(file, { types, plots }) {
+  const data = (file.data ?? []).filter((n) => !n.attributes?.[TYPE] && !n.attributes?.[PLOT] && !n.attributes?.[SITE]).map((n) => ({ ...n }));
+  const root = data.find((n) => n.attributes?.[PROJECT]);
+  const children = Object.fromEntries(Object.entries(root.children ?? {}).filter(([key]) => key !== "Site" && !key.startsWith("Type_")));
+  const safe = (text) => String(text).replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "unnamed";
+  types.forEach((t, k) => {
+    children[`Type_${k + 1}_${safe(t.name)}`] = t.id;
+    data.push({ path: t.id, attributes: { [NAME]: t.name, [TYPE]: { model: t.model ?? "", options: t.options ?? [] } } });
+  });
+  if (plots.length) {
+    const site = (file.data ?? []).find((n) => n.attributes?.[SITE])?.path ?? crypto.randomUUID();
+    children.Site = site;
+    data.push({ path: site, children: Object.fromEntries(plots.map((p) => [`Bnr_${safe(p.number)}`, p.id])), attributes: { [CLASS]: ifc("IfcSite"), [NAME]: "Site", [SITE]: { plots: plots.length } } });
+    for (const p of plots) {
+      const node = { path: p.id, attributes: { [CLASS]: ifc("IfcBuilding"), [NAME]: `Build number ${p.number}`, [PLOT]: { number: String(p.number), type: p.type ?? "", options: p.options ?? [], x: p.x ?? 0, y: p.y ?? 0, rotation: p.rotation ?? 0 } } };
+      if (p.type && types.some((t) => t.id === p.type)) node.inherits = { type: p.type };
+      data.push(node);
+    }
+  }
+  if (Object.keys(children).length) root.children = children;
+  else delete root.children;
+  return { ...file, data };
+}
+
 /** Keeps the project file where it came from; fails where the server keeps no files. */
 export async function saveProject(base, file) {
   const answer = await fetch(base, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(file, null, 2) });
@@ -74,10 +134,10 @@ export function readProject(text, base) {
     const source = linked.get(m.path) ?? {};
     const name = m.name ?? m.path.split("/").pop();
     const versions = (m.versions ?? [{ version: "A", date: "", status: "Concept", path: m.path, note: "" }]).map((v) => ({ ...v, file: url(v.path) }));
-    return { id: slug(m.path), name, discipline: source.discipline ?? "", party: source.party || "Unknown", versions, links: [] };
+    return { id: slug(m.path), path: m.path, name, discipline: source.discipline ?? "", party: source.party || "Unknown", versions, links: [], placement: m.placement ?? null };
   });
   const id = slug(base.split("/").pop().replace(/\.project\.ifcx$/, ""));
-  return { id, file: base, source: file, number: platform.number ?? "", name: platform.name ?? id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path) })) };
+  return { id, file: base, source: file, number: platform.number ?? "", name: platform.name ?? id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), extensions: platform.extensions ?? [], git: platform.git ?? { enabled: false, current: "main", branches: [] }, models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path) })) };
 }
 
 /** The projects of a folder: its index names the project files. */

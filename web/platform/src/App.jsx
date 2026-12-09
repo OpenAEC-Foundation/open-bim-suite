@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { connect } from "./viewer.js";
-import { readProject, readProjects } from "./project.js";
+import { readProject, readProjects, saveProject, withPlacement, withPlatform } from "./project.js";
+import { Extensions, readExtensions, BUILT_IN } from "./extensions.jsx";
 import ProjectInfo from "./ProjectInfo.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
@@ -68,6 +69,14 @@ export default function App() {
   const [fileViews, setFileViews] = useState([]);
   const [pane, setPane] = useState("properties");
   const [toCalc, setToCalc] = useState([]);
+  // the extensions the platform offers; a project names the ones it uses
+  const [extensions, setExtensions] = useState(BUILT_IN);
+  useEffect(() => {
+    readExtensions().then(setExtensions);
+  }, []);
+  // the place a model is being given, before it is saved: { [model id]: { x, y, z, turned } } as typed
+  const [places, setPlaces] = useState({});
+  const [newBranch, setNewBranch] = useState("");
   // the document shown over the view: the report of a CPT ({ label, url })
   const [report, setReport] = useState(null);
   // what shows beside the models: the grid lines and their dimensions, the levels in 3D, the
@@ -110,6 +119,31 @@ export default function App() {
   }
 
   const run = (cmd, args) => viewer.current?.run(cmd, args);
+  // keeps the project file (where the server keeps files; else it is handed to the user) and shows it
+  const keep = async (file) => {
+    if (!project) return;
+    try {
+      await saveProject(project.file, file);
+    } catch {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
+      Object.assign(document.createElement("a"), { href: url, download: project.file.split("/").pop() }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 500);
+    }
+    setProjects((all) => all.map((p) => (p.id === project.id ? readProject(JSON.stringify(file), p.file) : p)));
+  };
+  // a model stands where the project file says: moved and turned about its zero point
+  const place = (m, placement) => {
+    const at = loaded.current.indexOf(m.id);
+    if (at < 0 || !placement) return Promise.resolve();
+    return run("place_model", { action: "set", model: at, moved: placement.moved, turned: placement.turned }).catch((e) => setNote(String(e.message ?? e)));
+  };
+  const placeAll = (models) => Promise.all(models.filter((m) => m.placement).map((m) => place(m, m.placement)));
+  const typed = (m) => places[m.id] ?? { x: String(m.placement?.moved?.[0] ?? 0), y: String(m.placement?.moved?.[1] ?? 0), z: String(m.placement?.moved?.[2] ?? 0), turned: String(m.placement?.turned ?? 0) };
+  const placementOf = (m) => {
+    const t = typed(m);
+    const n = [t.x, t.y, t.z, t.turned].map((v) => Number(String(v).replace(",", ".")));
+    return n.every(Number.isFinite) ? { moved: [n[0], n[1], n[2]], turned: n[3] } : null;
+  };
   const refresh = async () => {
     try {
       const [l, m, v] = await Promise.all([run("list_layers", { limit: 2000 }), run("list_models"), run("list_views", { limit: 500 })]);
@@ -162,6 +196,7 @@ export default function App() {
           await link.run("open_urls", { urls: first.map((m) => versionShown(m).file) });
           loaded.current = first.map((m) => m.id);
           await settle(first.length);
+          await Promise.all(first.filter((m) => m.placement).map((m, k) => link.run("place_model", { action: "set", model: loaded.current.indexOf(m.id), moved: m.placement.moved, turned: m.placement.turned }).catch(() => {})));
         } catch (e) {
           setNote(String(e.message ?? e));
         }
@@ -191,6 +226,7 @@ export default function App() {
           await run("open_urls", { urls: [versionShown(m).file], add: loaded.current.length > 0 });
           loaded.current = [...loaded.current, m.id];
           await settle(loaded.current.length);
+          await placeAll([m]);
         }
       }
       await refresh();
@@ -324,6 +360,34 @@ export default function App() {
                 </li>
               ))}
             </ul>
+            <h3>Place</h3>
+            <div className="place" title="Where the model stands in the project: moved in metres and turned in degrees (anticlockwise from above, about its zero point). A model without a place of its own stands as its file has it.">
+              {[["x", "X"], ["y", "Y"], ["z", "Z"], ["turned", "Turn"]].map(([key, label]) => (
+                <label key={key}>
+                  <span>{label}</span>
+                  <input value={typed(m)[key]} disabled={!contributes} onChange={(e) => setPlaces((all) => ({ ...all, [m.id]: { ...typed(m), [key]: e.target.value } }))} aria-label={`${label} of ${m.name}`} />
+                </label>
+              ))}
+            </div>
+            {contributes && (
+              <div className="place-actions">
+                <button disabled={!placementOf(m) || !shown.includes(m.id) || busy} onClick={() => place(m, placementOf(m))} title="Shows the model at this place, without saving it">
+                  Show here
+                </button>
+                <button
+                  disabled={!placementOf(m)}
+                  onClick={async () => {
+                    const placement = placementOf(m);
+                    await place(m, placement);
+                    await keep(withPlacement(project.source, m.path, placement));
+                    setPlaces((all) => ({ ...all, [m.id]: undefined }));
+                  }}
+                  title="Keeps this place in the project file"
+                >
+                  Save place
+                </button>
+              </div>
+            )}
             {contributes && (
               <label className="upload">
                 Link new version…
@@ -337,6 +401,12 @@ export default function App() {
   };
   const grouped = new Set(projectGroups.flatMap((g) => g.models));
   const loose = project?.models.filter((m) => !grouped.has(m.id)) ?? [];
+
+  // the tabs of the extensions this project uses
+  const extensionTabs = extensions.filter((e) => project?.extensions.includes(e.id)).flatMap((e) => (e.tabs ?? []).map((t) => ({ ...t, page: `ext:${e.id}:${t.id}` })));
+  const extensionTab = extensionTabs.find((t) => t.page === page);
+  const git = project?.git ?? { enabled: false, current: "main", branches: [] };
+  const setGit = (patch) => keep(withPlatform(project.source, { git: { ...git, ...patch } }));
 
   return (
     <>
@@ -369,7 +439,7 @@ export default function App() {
           </label>
         </div>
       </div>
-      <Ribbon tab={page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "project", name: "Project" }, { id: "ifcx", name: "IFCX" }, { id: "checking", name: "Checking" }, ...(atLeast(role, "beheerder") ? [{ id: "admin", name: "Admin" }] : [])]}>
+      <Ribbon tab={page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "project", name: "Project" }, { id: "ifcx", name: "IFCX" }, { id: "checking", name: "Checking" }, ...extensionTabs.map((t) => ({ id: t.page, name: t.name })), ...(atLeast(role, "beheerder") ? [{ id: "extensions", name: "Extensions" }, { id: "admin", name: "Admin" }] : [])]}>
         {page === "model" && (
           <>
             <Group name="Camera">
@@ -459,6 +529,44 @@ export default function App() {
                 </span>
               )}
             </label>
+            {project && (git.enabled || atLeast(role, "beheerder")) && (
+              <div className="git">
+                <label className="git-on" title="An IFC-Git project keeps its models in branches: an option or a variant is a branch of the project">
+                  <input type="checkbox" checked={git.enabled} disabled={!atLeast(role, "beheerder")} onChange={(e) => setGit({ enabled: e.target.checked, current: git.current || "main", branches: git.branches.length ? git.branches : [{ name: "main", from: "", note: "" }] })} />
+                  <span>IFC-Git project</span>
+                </label>
+                {git.enabled && (
+                  <>
+                    <label className="field">
+                      <span>Branch</span>
+                      <select value={git.current} onChange={(e) => setGit({ current: e.target.value })} aria-label="Branch">
+                        {git.branches.map((b) => (
+                          <option key={b.name} value={b.name}>
+                            {b.name}
+                            {b.from ? ` (from ${b.from})` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {contributes && (
+                      <div className="git-new">
+                        <input value={newBranch} placeholder="New branch" onChange={(e) => setNewBranch(e.target.value)} aria-label="Name of the new branch" />
+                        <button
+                          disabled={!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(newBranch) || git.branches.some((b) => b.name === newBranch)}
+                          onClick={() => {
+                            setGit({ branches: [...git.branches, { name: newBranch, from: git.current, note: "" }], current: newBranch });
+                            setNewBranch("");
+                          }}
+                          title={`Makes a branch from ${git.current}`}
+                        >
+                          + Branch
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
 
             {project && (
               <>
@@ -690,6 +798,8 @@ export default function App() {
             onSaved={(file) => setProjects((all) => all.map((p) => (p.id === project.id ? readProject(JSON.stringify(file), p.file) : p)))}
           />
         )}
+        {extensionTab && project && extensionTab.render({ project, editable: contributes, keep, run, role })}
+        {page === "extensions" && <Extensions project={project} extensions={extensions} editable={atLeast(role, "beheerder")} onInstall={(id, on) => keep(withPlatform(project.source, { extensions: on ? [...new Set([...project.extensions, id])] : project.extensions.filter((x) => x !== id) }))} />}
         {page === "ifcx" && <Ifcx project={project} />}
         {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} />}
         {page === "admin" && <Admin users={users} setUsers={setUsers} current={user} />}
