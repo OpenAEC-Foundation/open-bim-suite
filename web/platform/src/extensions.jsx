@@ -10,8 +10,9 @@
 // that takes `{ React }` and gives the extension.
 import React from "react";
 import options from "./extensions/options/index.jsx";
+import contractor from "./extensions/contractor/index.jsx";
 
-export const BUILT_IN = [options];
+export const BUILT_IN = [options, contractor];
 
 /** The extensions this platform offers: its own and those of /extensions/index.json. */
 export async function readExtensions() {

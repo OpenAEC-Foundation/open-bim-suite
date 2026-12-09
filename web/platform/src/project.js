@@ -60,6 +60,20 @@ export function withPlatform(file, patch) {
   return { ...file, data };
 }
 
+/** The project file with a model linked (once: linked again, its date and note are renewed). */
+export function withModel(file, path, name, discipline, party, note) {
+  const today = new Date().toISOString().slice(0, 10);
+  const data = (file.data ?? []).map((n) => {
+    const linked = n.attributes?.[PROJECT];
+    if (!linked) return n;
+    const platform = n.attributes[PLATFORM] ?? {};
+    const models = [...(linked.models ?? []).filter((m) => m.path !== path), { path, visible: true, discipline, party }];
+    const described = [...(platform.models ?? (linked.models ?? []).map((m) => ({ path: m.path }))).filter((m) => m.path !== path), { path, name, versions: [{ version: "A", date: today, status: "Draft", path, note }] }];
+    return { ...n, attributes: { ...n.attributes, [PROJECT]: { ...linked, models }, [PLATFORM]: { ...platform, models: described } } };
+  });
+  return { ...file, data };
+}
+
 /** The project file with the place of one of its models: moved [x, y, z] in metres, turned in degrees. */
 export function withPlacement(file, path, placement) {
   const platform = (file.data ?? []).find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM] ?? {};
