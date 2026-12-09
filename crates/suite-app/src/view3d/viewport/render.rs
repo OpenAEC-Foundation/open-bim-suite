@@ -1283,10 +1283,11 @@ impl ScenePipeline {
             self.draw_layers(&mut pass, &self.lit_draws);
             pass.set_pipeline(&self.points_depth);
             pass.set_bind_group(0, &self.model_group, &[]);
+            let shown: u64 = self.layers.iter().enumerate().filter(|(i, _)| primitive.visible.get(*i).copied().unwrap_or(true)).map(|(_, l)| u64::from(l.points)).sum();
             for (i, layer) in self.layers.iter().enumerate() {
                 if primitive.visible.get(i).copied().unwrap_or(true) && layer.points > 0 {
                     pass.set_vertex_buffer(0, layer.vertices.slice(..));
-                    pass.draw(0..4, 0..layer.points);
+                    pass.draw(0..4, 0..points_drawn(layer.points, shown, primitive.moving));
                 }
             }
         }
@@ -1320,10 +1321,11 @@ impl ScenePipeline {
             if self.layers.iter().any(|l| l.points > 0) {
                 pass.set_pipeline(&self.points);
                 pass.set_bind_group(0, &self.model_group, &[]);
+                let shown: u64 = self.layers.iter().enumerate().filter(|(i, _)| visible(*i)).map(|(_, l)| u64::from(l.points)).sum();
                 for (i, layer) in self.layers.iter().enumerate() {
                     if visible(i) && layer.points > 0 {
                         pass.set_vertex_buffer(0, layer.vertices.slice(..));
-                        pass.draw(0..4, 0..layer.points);
+                        pass.draw(0..4, 0..points_drawn(layer.points, shown, primitive.moving));
                     }
                 }
             }
@@ -1448,6 +1450,37 @@ impl ScenePipeline {
     }
 }
 
+/// At most this many points are drawn while the view moves, over all the clouds shown: a frame
+/// of a turning view takes a fraction of the time, and the full cloud is back when it rests.
+pub const MOVING_POINTS: u32 = 1_500_000;
+
+/// The step by which the points of a cloud of `n` points are laid in their buffer: the point at
+/// place k of the buffer is point (k * step) mod n of the cloud. The step is near n times the
+/// golden ratio and shares no divisor with n, so every point is laid once and any first part of
+/// the buffer is spread evenly over the cloud as its file has it.
+pub fn spread_step(n: usize) -> usize {
+    fn gcd(a: usize, b: usize) -> usize {
+        if b == 0 { a } else { gcd(b, a % b) }
+    }
+    if n < 3 {
+        return 1;
+    }
+    let mut step = ((n as f64) * 0.618_033_988_75) as usize;
+    while gcd(step.max(1), n) != 1 {
+        step += 1;
+    }
+    step.max(1) % n
+}
+
+/// How many of a layer's `points` are drawn: all of them when the view rests, and while it moves
+/// its share of [`MOVING_POINTS`] among the `shown` points of all clouds.
+pub fn points_drawn(points: u32, shown: u64, moving: bool) -> u32 {
+    if !moving || shown <= u64::from(MOVING_POINTS) {
+        return points;
+    }
+    ((u64::from(points) * u64::from(MOVING_POINTS)) / shown).max(1) as u32
+}
+
 /// The points of a point cloud layer as an instance buffer, written straight into the mapped
 /// buffer (no second copy of a large cloud in memory). Points without a colour take `base`;
 /// `color` says how they are coloured, `heights` the lowest and highest point of their cloud.
@@ -1464,9 +1497,15 @@ fn upload_points(device: &wgpu::Device, layer: &crate::model::Layer, base: [u8; 
     {
         let mut view = vertices.slice(..).get_mapped_range_mut();
         let out: &mut [PointVertex] = bytemuck::cast_slice_mut(&mut view[..n * size]);
-        for (i, (p, v)) in layer.positions.chunks_exact(3).zip(out.iter_mut()).enumerate() {
+        // in a spread order ([`spread_step`]): any first part of the buffer is an even sample of
+        // the cloud, which is what is drawn while the view moves
+        let step = spread_step(n);
+        let mut i = 0;
+        for v in out.iter_mut() {
+            let p = &layer.positions[3 * i..3 * i + 3];
             let stored = layer.colors.as_ref().and_then(|c| c.get(i).copied()).unwrap_or(base);
             *v = PointVertex { position: [p[0], p[1], p[2]], color: color.of(stored, (p[2] - heights.0) / span, base) };
+            i = (i + step) % n;
         }
     }
     vertices.unmap();
@@ -1726,6 +1765,42 @@ pub fn feature_edges(positions: &[f32], indices: &[u32], angle_deg: f32) -> Vec<
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_points_of_a_cloud_are_laid_once_each_and_any_first_part_is_spread_over_it() {
+        for n in [1usize, 2, 3, 10, 1000, 65_536, 999_983] {
+            let step = super::spread_step(n);
+            let mut seen = vec![false; n];
+            let mut i = 0;
+            for _ in 0..n {
+                assert!(!seen[i], "point {i} of {n} laid twice");
+                seen[i] = true;
+                i = (i + step) % n;
+            }
+            assert!(seen.iter().all(|s| *s), "every point of {n} is laid");
+        }
+        // the first tenth of the buffer reaches every tenth of the cloud
+        let n = 100_000;
+        let step = super::spread_step(n);
+        let mut tenths = [0usize; 10];
+        let mut i = 0;
+        for _ in 0..n / 10 {
+            tenths[i * 10 / n] += 1;
+            i = (i + step) % n;
+        }
+        assert!(tenths.iter().all(|t| (900..=1100).contains(t)), "{tenths:?}");
+    }
+
+    #[test]
+    fn a_moving_view_draws_a_share_of_the_points_and_a_resting_one_all() {
+        use super::{points_drawn, MOVING_POINTS};
+        assert_eq!(points_drawn(10_000_000, 10_000_000, false), 10_000_000);
+        assert_eq!(points_drawn(10_000_000, 10_000_000, true), MOVING_POINTS);
+        // two clouds share the budget by their size
+        assert_eq!(points_drawn(6_000_000, 8_000_000, true) + points_drawn(2_000_000, 8_000_000, true), MOVING_POINTS);
+        // a small cloud is drawn whole, moving or not
+        assert_eq!(points_drawn(400_000, 400_000, true), 400_000);
+    }
+
     use super::*;
 
     #[test]
