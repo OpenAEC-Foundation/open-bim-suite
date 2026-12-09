@@ -19,9 +19,9 @@ const FILES = ".ifc,.ifcx,.ifczip,.rvt,.skp,.e57,.las,.laz,.ply";
 // The connections to be calculated, by the code their marker has: its start, what it is, and the
 // class of its dot (the colours the markers have in the model).
 const CALC_KINDS = [
-  ["M-", "Moment connections", "calc-moment"],
+  ["M-", "Beam to column", "calc-moment"],
   ["VW-", "Base plates with wind bracing", "calc-braced"],
-  ["VZ-", "Unique base plates", "calc-unique"],
+  ["VZ-", "Base plates", "calc-unique"],
 ];
 const nextLetter = (versions) => String.fromCharCode(65 + versions.length);
 const Dot = ({ status }) => <span className={`dot ${STATUS[status] ?? "concept"}`} title={status} />;
@@ -591,7 +591,7 @@ export default function App() {
                                 }}
                               >
                                 <span className="code">{parts[1]}</span>
-                                <span className="what">{parts.slice(prefix === "VZ-" ? 2 : 3).join(" · ")}</span>
+                                <span className="what">{parts.slice(3).join(" · ")}</span>
                               </button>
                             </li>
                           );
