@@ -83,7 +83,8 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
   const show = async (pair) => {
     await run("select", { ids: [pair.a.id, pair.b.id] });
     onShow();
-    run("zoom_to", { target: "selection" });
+    // once the view is back on the page: it has no size while a sheet lies over it
+    setTimeout(() => run("zoom_to", { target: "selection" }), 400);
   };
   // the outcome as a page of its own in the folder of the project, and as a report of the project
   const save = async () => {
