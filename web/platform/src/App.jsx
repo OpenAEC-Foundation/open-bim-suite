@@ -81,6 +81,8 @@ export default function App() {
   const [selection, setSelection] = useState(null);
   const [layers, setLayers] = useState([]);
   const [inViewer, setInViewer] = useState([]);
+  // how see-through each model in the viewer is drawn, by its file: 1 is solid
+  const [opacity, setOpacity] = useState({});
   const [fileViews, setFileViews] = useState([]);
   const [pane, setPane] = useState("properties");
   const [toCalc, setToCalc] = useState([]);
@@ -879,6 +881,12 @@ export default function App() {
                 {layerGroups.length === 0 && <p className="hint">No model loaded yet.</p>}
                 {layerGroups.map(([model, list]) => {
                   const all = list.every((l) => l.visible);
+                  const entry = inViewer.find((m) => list[0].index >= m.first_layer && list[0].index < m.first_layer + m.layers);
+                  const seeThrough = async (value) => {
+                    if (!entry) return;
+                    await run("model_opacity", { model: entry.index, opacity: value }).catch(() => {});
+                    refresh();
+                  };
                   return (
                     <section key={model}>
                       <h3>
@@ -895,6 +903,23 @@ export default function App() {
                           {model} ({list.length} layers)
                         </label>
                       </h3>
+                      {entry && (
+                        <label className="see-through" title="Draws the model see-through, so that what lies in or under it shows: a subsurface under a building">
+                          <span>See-through</span>
+                          <input
+                            type="range"
+                            min="0.1"
+                            max="1"
+                            step="0.05"
+                            value={opacity[entry.file] ?? 1}
+                            onChange={(e) => setOpacity((o) => ({ ...o, [entry.file]: Number(e.target.value) }))}
+                            onPointerUp={(e) => seeThrough(Number(e.currentTarget.value))}
+                            onKeyUp={(e) => seeThrough(Number(e.currentTarget.value))}
+                            aria-label={`How solid ${model} is drawn`}
+                          />
+                          <span className="n">{Math.round((opacity[entry.file] ?? 1) * 100)}%</span>
+                        </label>
+                      )}
                       <ul className="layers">
                         {list.map((layer) => (
                           <li key={layer.index}>

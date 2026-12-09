@@ -450,3 +450,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .viewlist .view-group { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px 2px; color: var(--theme-text-secondary); font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; }
 .viewlist .work.on { background: var(--theme-accent-soft); border-radius: var(--web-radius-small); }
 .viewlist .work.on button { color: var(--theme-accent-tint); font-weight: 600; }
+.see-through { display: flex; align-items: center; gap: 8px; padding: 2px 0 6px 22px; color: var(--theme-text-secondary); font-size: var(--oa-size-label); }
+.see-through input[type="range"] { flex: 1; max-width: 180px; accent-color: var(--theme-accent); }
+.see-through .n { min-width: 36px; text-align: right; }

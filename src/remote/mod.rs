@@ -608,6 +608,7 @@ pub impl App {
             "section_plane" => self.remote_section_plane(a),
             "measure_distance" => self.measure_distance(a),
             "place_model" => self.place_model_command(a),
+            "model_opacity" => self.model_opacity_command(a),
             "underlays" => self.underlays_command(a),
             "analysis" => crate::remote::structural::analysis(self, a),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2208,6 +2209,19 @@ mod tests {
         run(&mut app, "show_all_elements", json!({})).expect("show all");
         assert_eq!(run(&mut app, "get_state", json!({})).unwrap()["hidden_count"], 0);
         assert!(run(&mut app, "hide_elements", json!({ "ids": [99] })).is_err());
+    }
+
+    #[test]
+    fn a_model_is_drawn_see_through_and_solid_again() {
+        let mut app = app();
+        let set = run(&mut app, "model_opacity", json!({ "opacity": 0.4 })).expect("see-through");
+        assert_eq!(set["opacity"], 0.4);
+        let model = app.model.clone().expect("a model shows");
+        assert!(model.layers.iter().all(|l| l.colors.as_ref().is_some_and(|c| c.len() == l.positions.len() / 3 && c.iter().all(|c| c[3] == 102))));
+        assert_eq!(run(&mut app, "model_opacity", json!({})).unwrap()["models"][0]["opacity"], 0.4);
+        run(&mut app, "model_opacity", json!({ "model": 0, "opacity": 1 })).expect("solid");
+        assert!(app.model.clone().unwrap().layers.iter().all(|l| l.colors.as_ref().unwrap().iter().all(|c| c[3] == 255)));
+        assert!(run(&mut app, "model_opacity", json!({ "model": 5, "opacity": 0.5 })).is_err());
     }
 
     #[test]

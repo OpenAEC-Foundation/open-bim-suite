@@ -225,6 +225,40 @@ impl App {
         Ok(format!("{name} placed by {}: moved {:.3}, {:.3}, {:.3} m", base.key(), moved.x, moved.y, moved.z))
     }
 
+    /// The remote's `model_opacity`: how see-through a model is drawn, from 1 (solid) down to
+    /// 0.05, so that what lies in or under it shows through: a subsurface under a building. A
+    /// model by its place in the list or its file name; without an opacity, what each model has.
+    pub fn model_opacity_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
+        use serde_json::json;
+        if self.models.is_empty() {
+            if let Some(shown) = self.model.clone() {
+                self.models.push(ModelEntry::new(shown, 0));
+            }
+        }
+        let of = |model: &Model| model.layers.iter().filter_map(|l| l.colors.as_ref()?.first().map(|c| c[3])).min().map_or(1.0, |a| (a as f64 / 255.0 * 100.0).round() / 100.0);
+        let Some(opacity) = a.get("opacity").and_then(|v| v.as_f64()) else {
+            return Ok(json!({ "models": self.models.iter().enumerate().map(|(k, e)| json!({ "index": k, "file": e.model.file_name(), "opacity": of(&e.model) })).collect::<Vec<_>>() }));
+        };
+        let i = match a.get("model") {
+            Some(serde_json::Value::Number(n)) => n.as_u64().map(|n| n as usize).filter(|&n| n < self.models.len()).ok_or_else(|| format!("no model {n}; there are {}", self.models.len()))?,
+            Some(serde_json::Value::String(name)) => self.models.iter().position(|e| e.model.file_name().eq_ignore_ascii_case(name)).ok_or_else(|| format!("no model named {name}"))?,
+            _ if self.models.len() == 1 => 0,
+            _ => return Err("give the model: its index or file name".into()),
+        };
+        let alpha = (opacity.clamp(0.05, 1.0) * 255.0).round() as u8;
+        let model = Arc::make_mut(&mut self.models[i].model);
+        for layer in &mut model.layers {
+            let base = [layer.color[0], layer.color[1], layer.color[2]].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+            let count = layer.positions.len() / 3;
+            let colors = layer.colors.get_or_insert_with(|| vec![[base[0], base[1], base[2], 255]; count]);
+            for c in colors.iter_mut() {
+                c[3] = alpha;
+            }
+        }
+        self.replace_models();
+        Ok(json!({ "index": i, "file": self.models[i].model.file_name(), "opacity": (alpha as f64 / 255.0 * 100.0).round() / 100.0 }))
+    }
+
     /// The remote's `place_model`: where each open model is placed (`list`), a model's move,
     /// turn and zero point set (`set`), a model aligned by two pairs of points (`align`), or a
     /// new revision of its file put in its place (`replace`). A model by its place in the list
