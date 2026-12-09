@@ -10,7 +10,7 @@ import { opensInPdfStudio } from "./PdfStudio.jsx";
 const SCALES = [20, 50, 100, 200, 500, 1000];
 const number = (text) => Number(String(text).replace(",", "."));
 
-export default function Drawings({ project, run, ready, session, editable, keep, onNote, title, folded, onPdf }) {
+export default function Drawings({ project, run, ready, session, editable, keep, onNote, title, folded, onPdf, filter }) {
   // of this session of the viewer: the underlay each drawing is (by its address), and the levels
   const [laid, setLaid] = useState({});
   const [levels, setLevels] = useState([]);
@@ -22,7 +22,7 @@ export default function Drawings({ project, run, ready, session, editable, keep,
     setLevels([]);
     setDrafts({});
   }, [session]);
-  const drawings = project.links.filter((l) => /[.](pdf|dxf|dwg)$/i.test(l.url));
+  const drawings = project.links.filter((l) => /[.](pdf|dxf|dwg)$/i.test(l.url) && (!filter || filter(l.label)));
   if (drawings.length === 0 && !editable) return null;
   const saved = (url) => project.drawings.find((d) => d.file === url);
   const of = (url) => drafts[url] ?? { level: saved(url)?.level ?? "", scale: String(saved(url)?.scale ?? 100), x: saved(url)?.offset ? String(saved(url).offset[0]) : "", y: saved(url)?.offset ? String(saved(url).offset[1]) : "" };

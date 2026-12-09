@@ -91,6 +91,26 @@ export default function App() {
   // the place a model is being given, before it is saved: { [model id]: { x, y, z, turned } } as typed
   const [places, setPlaces] = useState({});
   const [newBranch, setNewBranch] = useState("");
+  // what is looked for in the project pane: the models, views, drawings and documents whose name has it
+  const [search, setSearch] = useState("");
+  const hit = (text) => search.trim() === "" || String(text).toLowerCase().includes(search.trim().toLowerCase());
+  // the screen of what shows in the view (the switches of the view and the layers of the models)
+  const [visibility, setVisibility] = useState(false);
+  // how wide the project pane is, dragged by its edge and kept
+  const [leftWidth, setLeftWidth] = useStored("obp.left-width", 280);
+  const [dragging, setDragging] = useState(false);
+  const dragLeft = (down) => {
+    down.preventDefault();
+    setDragging(true);
+    const move = (e) => setLeftWidth(Math.min(Math.max(e.clientX, 180), Math.round(window.innerWidth * 0.6)));
+    const up = () => {
+      setDragging(false);
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
   // the analysis model among the models shown: what of its results is drawn, and what there is
   const [analysis, setAnalysis] = useState(null);
   const analyse = (change) => run("analysis", change).then((a) => setAnalysis(a?.models > 0 ? a : null)).catch((e) => setNote(String(e.message ?? e)));
@@ -362,6 +382,7 @@ export default function App() {
   // one model: a line with a tick, its name, the version shown (and how many there are) and the
   // status; a click on the name opens its party, its group and its versions
   const modelLine = (m) => {
+    if (!hit(m.name)) return null;
     const v = versionShown(m);
     const many = m.versions.length > 1;
     return (
@@ -508,20 +529,16 @@ export default function App() {
               <Large icon="view.fit-selection" label="To selection" disabled={!ready || count === 0} onClick={() => run("zoom_to", { target: "selection" })} />
             </Group>
             <Group name="Show">
-              <Column>
-                <Tick label="Grid lines" checked={display.grid_lines} disabled={!ready} onChange={(v) => show({ grid_lines: v })} />
-                <Tick label="Dimensions" checked={display.grid_dimensions} disabled={!ready} onChange={(v) => show({ grid_dimensions: v })} />
-                <Tick label="Levels in 3D" checked={display.levels_3d} disabled={!ready} onChange={(v) => show({ levels_3d: v })} />
-              </Column>
-              <Column>
-                <Tick label="Ground grid" checked={display.grid} disabled={!ready} onChange={(v) => show({ grid: v })} />
-                <Tick label="Edges" checked={display.mode === "edges"} disabled={!ready} onChange={(v) => show({ mode: v ? "edges" : "solid" })} />
-                <label className="ribbon-number" title="How far the grid lines run past their ends to their bubbles (metres)">
-                  <span>Grid extension</span>
-                  <input type="number" min="0" max="50" step="0.5" value={display.grid_extension} disabled={!ready} onChange={(e) => show({ grid_extension: Math.max(0, Number(e.target.value) || 0) })} />
-                  <span>m</span>
-                </label>
-              </Column>
+              <Large
+                icon="object.hide"
+                label="Visibility"
+                title="What shows in the view: grid lines, dimensions, levels, the ground grid, edges, and the layers of each model"
+                disabled={!ready}
+                onClick={() => {
+                  setVisibility((open) => !open);
+                  refresh();
+                }}
+              />
             </Group>
             <Group name="Surroundings">
               <Large icon="map.export-image" label="Map" title="Lays the map under the project, at the place the model has" disabled={!ready} onClick={() => run("load_map")} />
@@ -564,12 +581,20 @@ export default function App() {
       </Ribbon>
 
       <div className="content">
-        <aside className="left-panel platform-left">
+        <aside className={dragging ? "left-panel platform-left no-transition" : "left-panel platform-left"} style={{ width: leftWidth }}>
           <div className="left-panel-toolbar">
             <span className="left-panel-title">Project</span>
           </div>
           <div className="left-panel-body">
             {failed && <p className="error">The projects could not be loaded: {failed}</p>}
+            <div className="pane-search">
+              <input type="search" value={search} placeholder="Search models, views, drawings, documents" onChange={(e) => setSearch(e.target.value)} aria-label="Search in the project" />
+              {search && (
+                <button onClick={() => setSearch("")} title="Clear the search">
+                  ×
+                </button>
+              )}
+            </div>
             <label className="project-pick">
               <select value={projectId ?? ""} onChange={(e) => pickProject(projects.find((p) => p.id === e.target.value))} aria-label="Project">
                 {(projects ?? []).map((p) => (
@@ -700,7 +725,7 @@ export default function App() {
                 </div>
                 <ul className={sections.views ? "viewlist folded" : "viewlist"}>
                   {ownViews.length + fileViews.length === 0 && <li className="hint">No views yet.</li>}
-                  {ownViews.map((v, k) => (
+                  {ownViews.map((v, k) => hit(v.name) && (
                     <li key={`own${k}`}>
                       <button onClick={() => run("set_camera", { eye: v.eye, target: v.target })}>{v.name}</button>
                       <span className="by">{v.by}</span>
@@ -709,7 +734,7 @@ export default function App() {
                       </button>
                     </li>
                   ))}
-                  {fileViews.map((v) => (
+                  {fileViews.map((v) => hit(v.name) && (
                     <li key={`file${v.index}`}>
                       <button onClick={() => run("apply_view", { view: v.index })}>{v.name}</button>
                       <span className="by">{v.kind}</span>
@@ -717,7 +742,7 @@ export default function App() {
                   ))}
                 </ul>
 
-                <Drawings project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} title={title("drawings", "Drawings in 3D")} folded={Boolean(sections.drawings)} onPdf={setPdf} />
+                <Drawings project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} filter={hit} title={title("drawings", "Drawings in 3D")} folded={Boolean(sections.drawings)} onPdf={setPdf} />
                 {project.links?.length > 0 && (
                   <>
                     <div className="left-panel-toolbar">
@@ -726,7 +751,7 @@ export default function App() {
                     {/* the documents by whose they are: a part per party, each folding on its own */}
                     {!sections.documents &&
                       [...DOCUMENT_PARTIES, ""].map((party) => {
-                        const list = project.links.filter((l) => (DOCUMENT_PARTIES.includes(l.party) ? l.party : "") === party);
+                        const list = project.links.filter((l) => hit(l.label) && (DOCUMENT_PARTIES.includes(l.party) ? l.party : "") === party);
                         if (list.length === 0) return null;
                         const key = `documents:${party || "unsorted"}`;
                         return (
@@ -781,6 +806,9 @@ export default function App() {
           </div>
         </aside>
 
+        <div className={dragging ? "pane-resize on" : "pane-resize"} onMouseDown={dragLeft} onDoubleClick={() => setLeftWidth(280)} title="Drag to make the project pane wider or narrower; double click for its own width" role="separator" aria-orientation="vertical" />
+        {/* while the edge is dragged the frames must not take the pointer */}
+        {dragging && <div className="drag-shield" />}
         {/* the viewer stays in the page under the other tabs, so it keeps what it shows */}
         <main className="main-view view" hidden={page !== "model"}>
           {project ? <iframe ref={frame} key={`${projectId}/${restart}`} src={VIEWER} title="Model" allow="fullscreen" /> : <div className="empty">Choose a project</div>}
@@ -796,6 +824,63 @@ export default function App() {
                 <button onClick={() => setReport(null)}>Close</button>
               </header>
               {report.cpt ? <CptViewer cpt={report.cpt} /> : <iframe src={report.url} title={report.label} />}
+            </div>
+          )}
+          {visibility && (
+            <div className="visibility" role="dialog" aria-label="Visibility">
+              <header>
+                <span>Visibility</span>
+                <button onClick={() => setVisibility(false)}>Close</button>
+              </header>
+              <div className="visibility-body">
+                <section>
+                  <h3>In the view</h3>
+                  <Tick label="Grid lines" checked={display.grid_lines} disabled={!ready} onChange={(v) => show({ grid_lines: v })} />
+                  <Tick label="Grid dimensions" checked={display.grid_dimensions} disabled={!ready} onChange={(v) => show({ grid_dimensions: v })} />
+                  <Tick label="Levels in 3D" checked={display.levels_3d} disabled={!ready} onChange={(v) => show({ levels_3d: v })} />
+                  <Tick label="Ground grid" checked={display.grid} disabled={!ready} onChange={(v) => show({ grid: v })} />
+                  <Tick label="Edges" checked={display.mode === "edges"} disabled={!ready} onChange={(v) => show({ mode: v ? "edges" : "solid" })} />
+                  <label className="ribbon-number" title="How far the grid lines run past their ends to their bubbles (metres)">
+                    <span>Grid extension</span>
+                    <input type="number" min="0" max="50" step="0.5" value={display.grid_extension} disabled={!ready} onChange={(e) => show({ grid_extension: Math.max(0, Number(e.target.value) || 0) })} />
+                    <span>m</span>
+                  </label>
+                </section>
+                {layerGroups.length === 0 && <p className="hint">No model loaded yet.</p>}
+                {layerGroups.map(([model, list]) => {
+                  const all = list.every((l) => l.visible);
+                  return (
+                    <section key={model}>
+                      <h3>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={all}
+                            onChange={async () => {
+                              await run("set_layer_visibility", { layers: list.map((l) => l.index), visible: !all }).catch(() => {});
+                              refresh();
+                            }}
+                            aria-label={`All layers of ${model}`}
+                          />
+                          {model} ({list.length} layers)
+                        </label>
+                      </h3>
+                      <ul className="layers">
+                        {list.map((layer) => (
+                          <li key={layer.index}>
+                            <label>
+                              <input type="checkbox" checked={layer.visible} onChange={() => toggleLayer(layer)} />
+                              <span className="swatch" style={{ background: layer.color }} />
+                              <span className="name">{layer.name.includes(" / ") ? layer.name.split(" / ").slice(1).join(" / ") : layer.name}</span>
+                              <span className="n">{layer.elements}</span>
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    </section>
+                  );
+                })}
+              </div>
             </div>
           )}
           {note && <div className="note">{note}</div>}
