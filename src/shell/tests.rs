@@ -684,8 +684,8 @@ fn an_extension_switched_off_leaves_the_switch_and_comes_back() {
     let _ = studio.update(Msg::Extension(Product::Gis, false));
     assert!(!studio.products.contains(&Product::Gis) && !studio.extension_on(Product::Gis));
     assert_eq!(studio.product(), Product::Viewer);
-    let tabs: Vec<String> = accessibility(&studio).summary().into_iter().filter(|n| n.starts_with("Tab: ")).collect();
-    assert!(!tabs.contains(&"Tab: GIC".to_string()) && tabs.contains(&"Tab: Docs".to_string()), "{tabs:?}");
+    // the list of the switch offers what is on
+    assert!(studio.products.contains(&Product::Docs));
     // the manager still lists it, and switching it on puts it back where it stood
     assert!(studio.extensions().contains(&Product::Gis));
     let _ = studio.update(Msg::Extension(Product::Gis, true));
@@ -970,7 +970,6 @@ fn docs_is_a_product_with_its_ribbon_its_page_and_the_folders_in_the_left_pane()
     assert!(studio.app.docs.open && studio.app.docs.shown, "its page shows");
     // it is on the switch once: a product there is, is no product to come; it stands where it
     // was announced, after the Modeller (GIS, the Planner and the platform came after it)
-    assert!(Product::ALL.iter().all(|p| !SOON.contains(&p.label())), "{SOON:?}");
     assert_eq!(Product::ALL[Product::Modeller.index() + 1], Product::Docs);
     assert_eq!(Product::ALL.last(), Some(&Product::Platform));
     // no project folder yet: the page asks for one
@@ -1017,11 +1016,13 @@ fn the_switch_at_the_top_right_shows_each_product_with_its_own_ribbon() {
     let mut studio = Studio::new(App::default());
     assert_eq!(studio.product(), Product::Viewer);
     let tabs = |studio: &Studio| -> Vec<String> { accessibility(studio).summary().into_iter().filter(|n| n.starts_with("Tab: ")).collect() };
-    // the switch names the three products; the Viewer's ribbon has one tab, without modelling
+    // the switch is one list with the product shown on it, and offers every product that is on;
+    // the Viewer's ribbon has one tab, without modelling
     let shown = tabs(&studio);
-    for product in studio.extensions() {
-        assert!(shown.contains(&format!("Tab: {}", product.label())), "{shown:?}");
-    }
+    assert_eq!(studio.products, studio.extensions());
+    let all = accessibility(&studio).summary();
+    assert!(all.iter().any(|n| n.to_lowercase().contains("combo") && n.contains(Product::Viewer.label())), "{all:?}");
+    assert!(!shown.contains(&format!("Tab: {}", Product::Modeller.label())), "no row of product tabs: {shown:?}");
     assert!(shown.contains(&"Tab: Home".to_string()) && !shown.contains(&"Tab: Model".to_string()), "{shown:?}");
     let _ = studio.update(Msg::Product(Product::Modeller));
     assert_eq!((studio.product(), studio.ribbon_page()), (Product::Modeller, RibbonPage::Model));

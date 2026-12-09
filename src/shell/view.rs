@@ -235,65 +235,12 @@ impl Studio {
         }
     }
 
-    /// The switch between the products of this build: a segment per product, the one shown marked.
-    /// It takes at most [`PRODUCTS_SHARE`] of the title bar and scrolls when the products do not
-    /// fit in that. Narrow windows use one menu for all available products.
+    /// The switch between the products of this build: one list to choose from, with the product
+    /// shown on it. A row of a tab per product took too much of the title bar as products came.
     fn product_switch(&self, look: Look) -> Element<'_, Msg> {
-        use iced::widget::{button, text};
         use openaec_ui::design::a11y::{self, Node, Role};
-        use openaec_ui::design::tokens::{font, radius};
-        let l = self.l();
-        let c = look.color;
         let shown = self.product();
-        let segment = move |product: Product, on: bool, message: Msg| -> Element<'_, Msg> {
-            // grey while it is not ready to work with yet; its tooltip says how far along it is
-            let ink = if on {
-                c.text
-            } else if product.stage().is_some() {
-                c.text_disabled
-            } else {
-                c.text_secondary
-            };
-            let label = text(product.label()).size(font::SIZE_BODY).font(if on { fonts::STRONG } else { fonts::MEDIUM }).color(ink);
-            let control = button(container(label).height(Length::Fill).align_y(iced::alignment::Vertical::Center))
-                .height(22)
-                .padding([0, 10])
-                .on_press(message)
-                .style(move |_, status| button::Style {
-                    snap: false,
-                    background: if on {
-                        Some(c.selected.into())
-                    } else if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-                        Some(c.hover.into())
-                    } else {
-                        None
-                    },
-                    text_color: c.text,
-                    border: iced::Border { color: if on { c.accent } else { iced::Color::TRANSPARENT }, width: if on { 1.0 } else { 0.0 }, radius: (radius::MEDIUM - 2.0).into() },
-                    shadow: iced::Shadow::default(),
-                });
-            a11y::node(focus::focusable(look, control, true, radius::MEDIUM - 2.0), Node::new(Role::Tab, product.label()).selected(on))
-        };
-        if self.width < 1280.0 {
-            return a11y::node(container(w::select(look, &self.products, Some(shown), Msg::Product, D::Compact)).width(112), Node::new(Role::ComboBox, shown.label()));
-        }
-        let segments = self.products.iter().map(|&p| w::with_tooltip(look, segment(p, p == shown, Msg::Product(p)), p.purpose(l), p.stage()));
-        // the products to come: named, not to be chosen yet (names as the products', the same in
-        // every language)
-        let soon = |name: &'static str| -> Element<'_, Msg> { container(text(name).size(font::SIZE_BODY).font(fonts::MEDIUM).color(c.text_disabled)).height(22).padding([0, 8]).align_y(iced::alignment::Vertical::Center).into() };
-        let note: Element<'_, Msg> = container(text("(coming soon)").size(font::SIZE_BODY - 2.0).font(fonts::BODY).color(c.text_disabled)).height(22).padding(iced::Padding { right: 8.0, ..iced::Padding::ZERO }).align_y(iced::alignment::Vertical::Center).into();
-        // (where the window has room for them beside the title)
-        let room = self.width >= SOON_WIDTH;
-        let segments = segments.chain(SOON.map(soon).into_iter().filter(move |_| room)).chain(room.then_some(note));
-        // never more than half of the title bar: what does not fit is scrolled to (the wheel, or
-        // the thin bar under the products)
-        use iced::widget::scrollable::{Direction, Scrollbar};
-        let strip = iced::widget::scrollable(row(segments).spacing(2).align_y(iced::Alignment::Center)).direction(Direction::Horizontal(Scrollbar::new().width(3).scroller_width(3).margin(0)));
-        container(strip)
-            .padding(2)
-            .max_width(self.width * PRODUCTS_SHARE)
-            .style(move |_| container::Style { border: iced::Border { color: c.border, width: 1.0, radius: radius::MEDIUM.into() }, ..Default::default() })
-            .into()
+        a11y::node(container(w::select(look, &self.products, Some(shown), Msg::Product, D::Compact)).width(132), Node::new(Role::ComboBox, shown.label()))
     }
 
     /// The groups of the ribbon tab shown, each its label and its parts, before the user's
