@@ -3,6 +3,7 @@
 //! in the window: open files, look around, show and hide layers, select, cut, measure and take
 //! screenshots. Every command goes through [`App::remote`] on the UI thread, as a click would.
 
+pub mod clash;
 pub mod link;
 pub mod structural;
 #[cfg(not(target_arch = "wasm32"))]
@@ -412,6 +413,7 @@ pub impl App {
             "list_schedules" => self.schedules_json(),
             "list_sheets" => self.sheets_json(),
             "find_elements" => self.find_elements(a),
+            "clash_pairs" => self.clash_pairs(a),
             "list_structural" => crate::remote::structural::list(&*self.require_model()?),
             "get_structural_issues" => crate::remote::structural::issues(&*self.require_model()?, a),
             "get_structural_element" => crate::remote::structural::element(&*self.require_model()?, a, &self.model_matrix()),
@@ -1252,6 +1254,27 @@ pub impl App {
             })
             .collect();
         Ok(json!({ "total": total, "offset": offset, "returned": shown.len(), "truncated": offset.saturating_add(shown.len()) < total, "elements": shown }))
+    }
+
+    /// Whether the elements of each pair really run through each other, from their triangles.
+    fn clash_pairs(&self, a: &Value) -> Answer {
+        let model = self.require_model()?;
+        let pairs = a.get("pairs").and_then(Value::as_array).ok_or("pairs: a list of [id, id]")?;
+        if pairs.len() > 2000 {
+            return Err("at most 2000 pairs at a time".into());
+        }
+        let mut meshes: std::collections::HashMap<u64, Vec<clash::Triangle>> = std::collections::HashMap::new();
+        let mut out = Vec::with_capacity(pairs.len());
+        for pair in pairs {
+            let ids = pair.as_array().filter(|p| p.len() == 2).and_then(|p| Some((id_of(&p[0])?, id_of(&p[1])?)));
+            let Some((one, other)) = ids else { return Err(format!("not a pair of elements: {pair}")) };
+            for id in [one, other] {
+                meshes.entry(id).or_insert_with(|| self.element_triangles(&model, id));
+            }
+            let met = clash::meeting(&meshes[&one], &meshes[&other]);
+            out.push(clash::answer(crate::structural::id_json(one), crate::structural::id_json(other), met));
+        }
+        Ok(json!({ "pairs": out }))
     }
 
     /// The triangles of an element in world space.

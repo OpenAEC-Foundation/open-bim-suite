@@ -10,6 +10,7 @@ import Analysis from "./Analysis.jsx";
 import PdfStudio, { opensInPdfStudio } from "./PdfStudio.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
+import WorkViews from "./WorkViews.jsx";
 import Checking from "./Checking.jsx";
 import Ifcx from "./Ifcx.jsx";
 import Cpt, { cptOf, CptViewer } from "./Cpt.jsx";
@@ -724,7 +725,6 @@ export default function App() {
                   </button>
                 </div>
                 <ul className={sections.views ? "viewlist folded" : "viewlist"}>
-                  {ownViews.length + fileViews.length === 0 && <li className="hint">No views yet.</li>}
                   {ownViews.map((v, k) => hit(v.name) && (
                     <li key={`own${k}`}>
                       <button onClick={() => run("set_camera", { eye: v.eye, target: v.target })}>{v.name}</button>
@@ -740,6 +740,7 @@ export default function App() {
                       <span className="by">{v.kind}</span>
                     </li>
                   ))}
+                  <WorkViews run={run} ready={ready && !busy} shown={inViewer.map((m) => m.file).join("|")} hit={hit} />
                 </ul>
 
                 {/* the reports of the project: opened from here, kept on their own sheet */}

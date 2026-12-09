@@ -443,3 +443,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
   .ribbon-btn-label { display: none; }
   .ribbon-btn, .ribbon-btn.small { padding: 0 8px; }
 }
+.clash-kinds { display: flex; gap: 4px; margin: 10px 0; }
+.clash-kinds button { border-radius: 999px; padding: 4px 14px; border: 1px solid var(--theme-border); background: var(--theme-bg); }
+.clash-kinds button.on { background: var(--theme-accent-soft); color: var(--theme-accent-tint); border-color: var(--theme-accent); font-weight: 600; }
+/* the views by kind of work */
+.viewlist .view-group { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px 2px; color: var(--theme-text-secondary); font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; }
+.viewlist .work.on { background: var(--theme-accent-soft); border-radius: var(--web-radius-small); }
+.viewlist .work.on button { color: var(--theme-accent-tint); font-weight: 600; }

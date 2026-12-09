@@ -1,0 +1,212 @@
+//! Whether two elements really run through each other, from their triangles.
+//!
+//! The boxes around two elements say where they may meet; this says whether they do. The surfaces
+//! are cut against each other triangle by triangle: where they cross lies a curve, and how far one
+//! reaches into the other is read from the box around that curve and the corners of each inside
+//! the other (its shortest side). Faces that
+//! lie against each other do not cross. An element wholly inside another has no crossing; it is
+//! found by a ray from one of its points.
+
+use glam::Vec3;
+use serde_json::{json, Value};
+
+pub type Triangle = [Vec3; 3];
+
+/// What two elements do to each other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Meeting {
+    /// The surfaces cross.
+    pub crossing: bool,
+    /// One lies wholly inside the other.
+    pub inside: bool,
+    /// How far one reaches into the other, in metres.
+    pub depth: f32,
+    /// The middle of where they meet.
+    pub at: Vec3,
+}
+
+const NEAR: f32 = 1e-5;
+
+/// The piece of line two triangles share, where one crosses the other. Triangles in one plane
+/// share none: faces lying against each other are no clash.
+pub fn crossing(a: &Triangle, b: &Triangle) -> Option<(Vec3, Vec3)> {
+    let normal_b = (b[1] - b[0]).cross(b[2] - b[0]);
+    let normal_a = (a[1] - a[0]).cross(a[2] - a[0]);
+    let (normal_a, normal_b) = (normal_a.try_normalize()?, normal_b.try_normalize()?);
+    let side_a = a.map(|p| (p - b[0]).dot(normal_b));
+    let side_b = b.map(|p| (p - a[0]).dot(normal_a));
+    let apart = |s: &[f32; 3]| s.iter().all(|&d| d > -NEAR) || s.iter().all(|&d| d < NEAR);
+    if apart(&side_a) || apart(&side_b) {
+        return None;
+    }
+    let along = normal_a.cross(normal_b).try_normalize()?;
+    // where the edges of a triangle pass through the plane of the other, measured along the line
+    let span = |t: &Triangle, s: &[f32; 3]| {
+        let mut hits = Vec::with_capacity(2);
+        for k in 0..3 {
+            let (i, j) = (k, (k + 1) % 3);
+            if (s[i] > 0.0) != (s[j] > 0.0) {
+                let p = t[i] + (t[j] - t[i]) * (s[i] / (s[i] - s[j]));
+                hits.push((p.dot(along), p));
+            }
+        }
+        (hits.len() == 2).then(|| if hits[0].0 <= hits[1].0 { (hits[0], hits[1]) } else { (hits[1], hits[0]) })
+    };
+    let (a0, a1) = span(a, &side_a)?;
+    let (b0, b1) = span(b, &side_b)?;
+    let from = if a0.0 >= b0.0 { a0 } else { b0 };
+    let to = if a1.0 <= b1.0 { a1 } else { b1 };
+    (to.0 - from.0 > NEAR).then_some((from.1, to.1))
+}
+
+/// Whether `p` lies inside the closed surface of `mesh`: a ray from it passes the surface an odd
+/// number of times. The ray runs a little askew, so that it does not slide along an edge.
+pub fn inside(p: Vec3, mesh: &[Triangle]) -> bool {
+    let dir = Vec3::new(0.577_215_7, 0.301_029_98, 0.757_872_1).normalize();
+    let mut passes = 0;
+    for t in mesh {
+        let (e1, e2) = (t[1] - t[0], t[2] - t[0]);
+        let h = dir.cross(e2);
+        let det = e1.dot(h);
+        if det.abs() < 1e-9 {
+            continue;
+        }
+        let s = p - t[0];
+        let u = s.dot(h) / det;
+        let q = s.cross(e1);
+        let v = dir.dot(q) / det;
+        if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && e2.dot(q) / det > NEAR {
+            passes += 1;
+        }
+    }
+    passes % 2 == 1
+}
+
+fn bounds(mesh: &[Triangle]) -> Option<(Vec3, Vec3)> {
+    let mut points = mesh.iter().flatten();
+    let first = *points.next()?;
+    Some(points.fold((first, first), |(lo, hi), &p| (lo.min(p), hi.max(p))))
+}
+
+/// What the elements with triangles `a` and `b` do to each other.
+pub fn meeting(a: &[Triangle], b: &[Triangle]) -> Option<Meeting> {
+    let ((a_lo, a_hi), (b_lo, b_hi)) = (bounds(a)?, bounds(b)?);
+    let (lo, hi) = (a_lo.max(b_lo) - Vec3::splat(NEAR), a_hi.min(b_hi) + Vec3::splat(NEAR));
+    if lo.cmpgt(hi).any() {
+        return None;
+    }
+    // only the triangles that reach into the box the two share can cross
+    let reach = |t: &Triangle| {
+        let (t_lo, t_hi) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+        (!(t_lo.cmpgt(hi).any() || t_hi.cmplt(lo).any())).then_some((*t, t_lo, t_hi))
+    };
+    let near_a: Vec<_> = a.iter().filter_map(reach).collect();
+    let near_b: Vec<_> = b.iter().filter_map(reach).collect();
+    let mut curve: Option<(Vec3, Vec3)> = None;
+    for (ta, a_lo, a_hi) in &near_a {
+        for (tb, b_lo, b_hi) in &near_b {
+            if a_lo.cmpgt(*b_hi).any() || b_lo.cmpgt(*a_hi).any() {
+                continue;
+            }
+            if let Some((p, q)) = crossing(ta, tb) {
+                let (c_lo, c_hi) = curve.unwrap_or((p, p));
+                curve = Some((c_lo.min(p).min(q), c_hi.max(p).max(q)));
+            }
+        }
+    }
+    if let Some((mut c_lo, mut c_hi)) = curve {
+        // what the two share is bounded by the curve and by the corners of each that lie inside
+        // the other: the shortest side of the box around those is how far they reach in
+        for (near, other) in [(&near_a, b), (&near_b, a)] {
+            for (t, ..) in near {
+                for &p in t {
+                    if !(p.cmplt(lo).any() || p.cmpgt(hi).any() || (p.cmpge(c_lo).all() && p.cmple(c_hi).all())) && inside(p, other) {
+                        (c_lo, c_hi) = (c_lo.min(p), c_hi.max(p));
+                    }
+                }
+            }
+        }
+        return Some(Meeting { crossing: true, inside: false, depth: (c_hi - c_lo).min_element(), at: (c_lo + c_hi) * 0.5 });
+    }
+    // no crossing: apart, or one wholly inside the other
+    let within = |inner: &[Triangle], (i_lo, i_hi): (Vec3, Vec3), outer: &[Triangle]| {
+        inside((inner[0][0] + inner[0][1] + inner[0][2]) / 3.0, outer).then(|| {
+            let size = i_hi - i_lo;
+            Meeting { crossing: false, inside: true, depth: size.min_element(), at: (i_lo + i_hi) * 0.5 }
+        })
+    };
+    within(a, (a_lo, a_hi), b).or_else(|| within(b, (b_lo, b_hi), a))
+}
+
+/// The answer for one pair, as the command gives it.
+pub fn answer(a: Value, b: Value, met: Option<Meeting>) -> Value {
+    match met {
+        Some(m) => json!({ "a": a, "b": b, "crossing": m.crossing, "inside": m.inside, "depth": (m.depth as f64 * 1e4).round() / 1e4, "at": [m.at.x, m.at.y, m.at.z] }),
+        None => json!({ "a": a, "b": b, "crossing": false, "inside": false, "depth": 0.0 }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A box from `lo` to `hi`, wound outward.
+    fn block(lo: [f32; 3], hi: [f32; 3]) -> Vec<Triangle> {
+        let p = |x: usize, y: usize, z: usize| Vec3::new([lo[0], hi[0]][x], [lo[1], hi[1]][y], [lo[2], hi[2]][z]);
+        let quad = |a: Vec3, b: Vec3, c: Vec3, d: Vec3| [[a, b, c], [a, c, d]];
+        [
+            quad(p(0, 0, 0), p(0, 1, 0), p(1, 1, 0), p(1, 0, 0)),
+            quad(p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)),
+            quad(p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1)),
+            quad(p(0, 1, 0), p(0, 1, 1), p(1, 1, 1), p(1, 1, 0)),
+            quad(p(0, 0, 0), p(0, 0, 1), p(0, 1, 1), p(0, 1, 0)),
+            quad(p(1, 0, 0), p(1, 1, 0), p(1, 1, 1), p(1, 0, 1)),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_beam_through_a_wall_reaches_in_by_the_wall() {
+        let wall = block([0.0, -2.0, 0.0], [0.2, 2.0, 3.0]);
+        let beam = block([-1.0, -0.1, 1.0], [1.0, 0.1, 1.3]);
+        let m = meeting(&beam, &wall).expect("they meet");
+        assert!(m.crossing && !m.inside);
+        assert!((m.depth - 0.2).abs() < 1e-3, "depth {}", m.depth);
+    }
+
+    #[test]
+    fn a_beam_let_into_a_wall_by_a_little_is_a_shallow_meeting() {
+        let wall = block([0.0, -2.0, 0.0], [0.2, 2.0, 3.0]);
+        let beam = block([-1.0, -0.1, 1.0], [0.005, 0.1, 1.3]);
+        let m = meeting(&beam, &wall).expect("they meet");
+        assert!(m.crossing);
+        assert!((m.depth - 0.005).abs() < 1e-3, "depth {}", m.depth);
+    }
+
+    #[test]
+    fn faces_lying_against_each_other_do_not_meet() {
+        let wall = block([0.0, -2.0, 0.0], [0.2, 2.0, 3.0]);
+        let beam = block([-1.0, -0.1, 1.0], [0.0, 0.1, 1.3]);
+        assert_eq!(meeting(&beam, &wall), None);
+    }
+
+    #[test]
+    fn a_brace_under_a_roof_whose_boxes_overlap_does_not_meet() {
+        // the box around the sloping brace reaches into the roof's; the brace itself stays under it
+        let roof = block([0.0, 0.0, 3.0], [6.0, 6.0, 3.3]);
+        let brace: Vec<Triangle> = vec![[Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.1, 0.0, 0.0), Vec3::new(3.0, 3.0, 2.9)], [Vec3::new(3.0, 3.0, 2.9), Vec3::new(6.0, 6.0, 3.2), Vec3::new(6.0, 5.9, 3.2)]];
+        let roof_far = block([0.0, 0.0, 3.25], [2.0, 2.0, 3.5]);
+        assert!(meeting(&brace, &roof).is_some_and(|m| m.crossing));
+        assert_eq!(meeting(&brace, &roof_far), None);
+    }
+
+    #[test]
+    fn an_element_wholly_inside_another_is_found() {
+        let slab = block([0.0, 0.0, 0.0], [5.0, 5.0, 0.4]);
+        let pipe = block([1.0, 1.0, 0.1], [4.0, 1.1, 0.2]);
+        let m = meeting(&pipe, &slab).expect("inside");
+        assert!(m.inside && !m.crossing);
+        assert!((m.depth - 0.1).abs() < 1e-3);
+        assert_eq!(meeting(&pipe, &block([10.0, 0.0, 0.0], [11.0, 1.0, 1.0])), None);
+    }
+}
