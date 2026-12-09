@@ -8,13 +8,13 @@ export default function Checking({ project, role, checks, setChecks, partyOf }) 
   const edit = atLeast(role, "beheerder");
   const toggle = (id) => setChecks((c) => ({ ...c, list: c.list.map((x) => (x.id === id ? { ...x, on: !x.on } : x)) }));
   return (
-    <section className="sheet main-sheet">
-      <h1>Controle</h1>
-      <p className="lead">De procedure waarmee de modellen van {project ? `${project.number} ${project.name}` : "het project"} gecontroleerd worden.</p>
+    <section className="sheet">
+      <h1>Checking</h1>
+      <p className="lead">The procedure by which the models of {project ? `${project.number} ${project.name}` : "the project"} are checked.</p>
       <h2>Procedure</h2>
       <label className="check">
         <input type="checkbox" checked={checks.auto} disabled={!edit} onChange={() => setChecks((c) => ({ ...c, auto: !c.auto }))} />
-        Automatisch uitvoeren zodra een nieuwe versie van een model gekoppeld wordt
+        Run by itself as soon as a new version of a model is linked
       </label>
       <ul className="checks">
         {checks.list.map((c) => (
@@ -26,14 +26,14 @@ export default function Checking({ project, role, checks, setChecks, partyOf }) 
           </li>
         ))}
       </ul>
-      {!edit && <p className="lead small">Alleen een beheerder legt de procedure vast.</p>}
-      <h2>Modellen in de controle</h2>
+      {!edit && <p className="lead small">Only an admin sets the procedure.</p>}
+      <h2>Models in the check</h2>
       <table className="users">
         <thead>
           <tr>
             <th>Model</th>
-            <th>Partij</th>
-            <th>Versie</th>
+            <th>Party</th>
+            <th>Version</th>
             <th>Status</th>
           </tr>
         </thead>
@@ -42,15 +42,18 @@ export default function Checking({ project, role, checks, setChecks, partyOf }) 
             <tr key={m.id}>
               <td>{m.name}</td>
               <td>{partyOf(m)}</td>
-              <td>{m.versions[0].version} · {m.versions[0].date}</td>
+              <td>
+                {m.versions[0].version} · {m.versions[0].date}
+              </td>
               <td>{m.versions[0].status}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      <h2>Uitkomsten</h2>
-      <p className="lead">Nog geen controles uitgevoerd. De controles (clashes en regels) draaien in de desktop-suite; in de browser zijn ze er niet. Op het platform voert de server ze uit, en die dienst is nog niet gekoppeld.</p>
-      <button className="add" disabled title="De rekendienst is nog niet gekoppeld">Nu controleren</button>
+      <h2>Results</h2>
+      <p className="lead">
+        No checks have run yet. The checks (clashes and rules) run in the desktop suite; the browser does not have them. On the platform the server runs them, and that service is not connected yet.
+      </p>
     </section>
   );
 }

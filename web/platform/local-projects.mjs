@@ -53,7 +53,7 @@ for (const run of runs.filter((r) => r.length > 0)) {
     if (model) {
       const megabytes = (statSync(file).size / 1e6).toFixed(1).replace(".", ",");
       linked.push({ path, visible: true, discipline: `${ext.slice(1).toUpperCase()} · ${megabytes} MB` });
-      described.push({ path, name: label, versions: [{ version: "A", date: day(file), status: "Concept", path, note: basename(file) }] });
+      described.push({ path, name: label, versions: [{ version: "A", date: day(file), status: "Draft", path, note: basename(file) }] });
     } else {
       documents.push({ label: `${label} (${ext.slice(1)})`, path });
     }

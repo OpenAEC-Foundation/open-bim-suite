@@ -33,7 +33,7 @@ impl Studio {
         let ribbon: Element<'_, Msg> = if folded { Space::new().into() } else { self.ribbon(look) };
         // a phone has no room for the version, and the web app has no remote control
         let status: Element<'_, Msg> = if compact { w::status_bar(look, vec![one_line(&left.join(" · "), self.width)], Vec::new()) } else { {
-            let bar = w::status_bar(look, left, vec![format!("{} {VERSION}", self.edition.name())]);
+            let bar = w::status_bar(look, left, vec![format!("{} {SHOWN_VERSION}", self.edition.name())]);
             // a message cut to one line says all of it when the pointer rests on it
             let bar = match status_full {
                 Some(full) => iced::widget::tooltip(bar, iced::widget::container(iced::widget::text(full).size(look.text.label).font(fonts::BODY).color(look.color.text)).padding([4, 8]).max_width(560).style(move |_| w::panel_style(look)), iced::widget::tooltip::Position::Top).gap(4).into(),
@@ -653,7 +653,7 @@ impl Studio {
             look,
             self.edition.name(),
             vec![
-                (l.text("Versie", "Version"), VERSION.to_string()),
+                (l.text("Versie", "Version"), SHOWN_VERSION.to_string()),
                 (l.text("Licentie", "License"), "LGPL-3.0".to_string()),
                 ("Blueprint", "OpenAEC UI 0.4".to_string()),
             ],
@@ -1226,7 +1226,7 @@ impl Studio {
         if self.compact() {
             return (full, None);
         }
-        let right = (self.edition.name().chars().count() + 1 + VERSION.chars().count()) as f32 * 7.0;
+        let right = (self.edition.name().chars().count() + 1 + SHOWN_VERSION.chars().count()) as f32 * 7.0;
         let snaps = if self.product() == Product::Modeller { 640.0 } else { 0.0 };
         let room = self.width - right - snaps - 150.0 - 32.0;
         let line = one_line(&full, room + 20.0);

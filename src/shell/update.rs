@@ -682,8 +682,8 @@ impl Studio {
 
     pub fn title(&self) -> String {
         let title = match &self.app.model {
-            Some(m) => format!("{} · {} {VERSION}", m.file_name(), self.edition.name()),
-            None => format!("{} {VERSION}", self.edition.name()),
+            Some(m) => format!("{} · {} {SHOWN_VERSION}", m.file_name(), self.edition.name()),
+            None => format!("{} {SHOWN_VERSION}", self.edition.name()),
         };
         match self.dev.as_ref().and_then(|d| d.label.as_deref()) {
             Some(label) => format!("{title} · {label}"),

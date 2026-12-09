@@ -6,22 +6,22 @@
         "openaec::project": {
           "version": 1,
           "models": [
-            { "path": "../models/ifc-wall-opening.ifc", "visible": true, "discipline": "Constructie", "party": "Constructeur" },
-            { "path": "../models/ifc-shared-space-layer.ifc", "visible": true, "discipline": "Bouwkundig", "party": "Architect" }
+            { "path": "../models/ifc-wall-opening.ifc", "visible": true, "discipline": "Structural", "party": "Structural engineer" },
+            { "path": "../models/ifc-shared-space-layer.ifc", "visible": true, "discipline": "Architectural", "party": "Architect" }
           ]
         },
         "openaec::platform": {
           "version": 1,
           "number": "0001",
-          "name": "Voorbeeldproject",
-          "client": "Voorbeeld",
+          "name": "Sample project",
+          "client": "Sample",
           "models": [
-            { "path": "../models/ifc-wall-opening.ifc", "name": "Wand met opening", "versions": [
-              { "version": "B", "date": "2026-12-03", "status": "Ter controle", "path": "../models/ifc-wall-opening.ifc", "note": "Opening aangepast" },
-              { "version": "A", "date": "2026-11-20", "status": "Definitief", "path": "../models/ifc-wall-opening.ifc", "note": "Eerste uitgifte" }
+            { "path": "../models/ifc-wall-opening.ifc", "name": "Wall with opening", "versions": [
+              { "version": "B", "date": "2026-12-03", "status": "For review", "path": "../models/ifc-wall-opening.ifc", "note": "Opening changed" },
+              { "version": "A", "date": "2026-11-20", "status": "Final", "path": "../models/ifc-wall-opening.ifc", "note": "First issue" }
             ] },
-            { "path": "../models/ifc-shared-space-layer.ifc", "name": "Ruimtemodel", "versions": [
-              { "version": "A", "date": "2026-12-01", "status": "Concept", "path": "../models/ifc-shared-space-layer.ifc", "note": "Ruimten en lagen" }
+            { "path": "../models/ifc-shared-space-layer.ifc", "name": "Space model", "versions": [
+              { "version": "A", "date": "2026-12-01", "status": "Draft", "path": "../models/ifc-shared-space-layer.ifc", "note": "Spaces and layers" }
             ] }
           ],
           "documents": []

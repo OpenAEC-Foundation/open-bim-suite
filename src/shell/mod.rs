@@ -50,6 +50,13 @@ use web_time::{Duration, Instant};
 
 /// Version: OpenAEC calendar versioning (year.ISO week.patch).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The version the window shows: a dev build's own number (the year, the week and the count of
+/// dev builds that week, as `scripts/dev-number.ps1` gives it while it is built), else the
+/// release's. Updates are still looked for by [`VERSION`].
+pub const SHOWN_VERSION: &str = match option_env!("O3V_DEV_BUILD") {
+    Some(number) => number,
+    None => VERSION,
+};
 const PANEL_MIN: f32 = 190.0;
 const PANEL_MAX: f32 = 520.0;
 const RECENT: usize = 8;

@@ -12,7 +12,7 @@ const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g
 export function readProject(text, base) {
   const file = JSON.parse(text);
   const node = (file.data ?? []).find((n) => n.attributes?.[PROJECT]);
-  if (!node) throw new Error("geen projectbestand (openaec::project ontbreekt)");
+  if (!node) throw new Error("not a project file (openaec::project is missing)");
   const project = node.attributes[PROJECT];
   const platform = node.attributes[PLATFORM] ?? {};
   const url = (path) => new URL(path, new URL(base, window.location.href)).pathname;
@@ -22,7 +22,7 @@ export function readProject(text, base) {
     const source = linked.get(m.path) ?? {};
     const name = m.name ?? m.path.split("/").pop();
     const versions = (m.versions ?? [{ version: "A", date: "", status: "Concept", path: m.path, note: "" }]).map((v) => ({ ...v, file: url(v.path) }));
-    return { id: slug(m.path), name, discipline: source.discipline ?? "", party: source.party || "Onbekend", versions, links: [] };
+    return { id: slug(m.path), name, discipline: source.discipline ?? "", party: source.party || "Unknown", versions, links: [] };
   });
   const id = slug(base.split("/").pop().replace(/\.project\.ifcx$/, ""));
   return { id, file: base, number: platform.number ?? "", name: platform.name ?? id, client: platform.client ?? "", models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path) })) };
