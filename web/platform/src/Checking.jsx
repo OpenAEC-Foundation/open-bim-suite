@@ -93,7 +93,7 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
     setOutcome(null);
     try {
       const tolerance = Math.max(0, Number(String(pick.tolerance).replace(",", ".")) || 0) / 1000;
-      const real = (e) => !pick.skipMarkers || !/proxy|annotation|grid|space/i.test(e.type);
+      const real = (e) => !pick.skipMarkers || !/proxy|annotation|grid|space|opening/i.test(e.type);
       const shown = (await elementsShown(run, models.length === 1 ? models[0] : "")).filter(real);
       const a = shown.filter((e) => e.model === pick.a);
       const b = pick.a === pick.b ? a : shown.filter((e) => e.model === pick.b);
@@ -173,7 +173,7 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
             <span>mm</span>
             <label className="con-tick">
               <input type="checkbox" checked={pick.skipMarkers} onChange={(e) => setPick({ ...pick, skipMarkers: e.target.checked })} />
-              <span>Leave out markers, grids and spaces</span>
+              <span>Leave out markers, grids, spaces and openings</span>
             </label>
             <button className="pi-save" disabled={busy || !pick.a || !pick.b} onClick={check}>
               {busy ? "Checking…" : "Run the check"}
