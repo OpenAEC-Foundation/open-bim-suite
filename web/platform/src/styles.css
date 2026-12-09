@@ -162,6 +162,25 @@ input.group-name:focus { outline: 1px solid var(--theme-accent); background: var
 .calc li button.on { background: var(--theme-accent-soft); }
 .calc .code { flex: none; width: 52px; font-family: var(--oa-font-numbers); color: var(--theme-accent-tint); }
 .calc .what { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* a CPT of a subsurface model: its graph in the pane, its report over the view */
+.platform-right.wide { width: 320px; }
+.cpt-chart { width: 100%; height: auto; display: block; font-size: 9px; font-family: var(--oa-font-numbers); fill: var(--theme-text-secondary); }
+.cpt-chart .frame { fill: none; stroke: var(--theme-border); }
+.cpt-chart .grid { stroke: var(--theme-border-subtle); stroke-width: 0.5; }
+.cpt-chart .grid.strong { stroke: var(--theme-border); }
+.cpt-chart path { fill: none; stroke-width: 1; }
+.cpt-chart path.qc { stroke: #c62828; }
+.cpt-chart path.rf { stroke: #1565c0; }
+.cpt-chart text.qc { fill: #c62828; }
+.cpt-chart text.rf { fill: #1565c0; }
+.cpt-report { width: 100%; margin: 4px 0 8px; padding: 4px 8px; border: 1px solid var(--theme-accent); border-radius: 3px; background: var(--theme-accent-soft); color: var(--theme-text); }
+.cpt-report:hover { background: var(--theme-hover); }
+.report { position: absolute; inset: 12px; display: flex; flex-direction: column; background: var(--theme-bg); border: 1px solid var(--theme-border); border-radius: 4px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25); z-index: 5; }
+.report header { display: flex; align-items: center; gap: 12px; padding: 4px 8px; border-bottom: 1px solid var(--theme-border); }
+.report header span { flex: 1; font-weight: 600; }
+.report header a { color: var(--theme-accent-tint); }
+.report header button { padding: 2px 10px; border: 1px solid var(--theme-border); border-radius: 3px; background: var(--theme-bg); }
+.report iframe { flex: 1; width: 100%; border: 0; }
 .dot.calc-fixed { color: #e61f1a; background: currentColor; }
 .dot.calc-moment { color: #f28014; background: currentColor; }
 .dot.calc-braced { color: #9e29a3; background: currentColor; }

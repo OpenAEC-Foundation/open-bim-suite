@@ -5,6 +5,7 @@ import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLea
 import Admin from "./Admin.jsx";
 import Checking from "./Checking.jsx";
 import Ifcx from "./Ifcx.jsx";
+import Cpt, { cptOf } from "./Cpt.jsx";
 import Ribbon, { Group, Large, Small, Tick, Column, Icon } from "./Ribbon.jsx";
 
 // The BIM platform: the project is looked at, not changed. On the left the project and its
@@ -66,6 +67,8 @@ export default function App() {
   const [fileViews, setFileViews] = useState([]);
   const [pane, setPane] = useState("properties");
   const [toCalc, setToCalc] = useState([]);
+  // the document shown over the view: the report of a CPT ({ label, url })
+  const [report, setReport] = useState(null);
   // what shows beside the models: the grid lines and their dimensions, the levels in 3D, the
   // ground grid, edges
   const [display, setDisplay] = useState({ grid_lines: true, grid_dimensions: true, grid_extension: 2, levels_3d: false, grid: true, mode: "solid" });
@@ -226,6 +229,18 @@ export default function App() {
 
   const properties = selection?.properties ? Object.entries(selection.properties).filter(([, value]) => !/^\s*[\[{]/.test(String(value))) : [];
   const count = selection?.elements?.length ?? 0;
+  // a CPT of a subsurface model: its pane opens when one is selected, and closes with it
+  const cpt = useMemo(() => cptOf(selection), [selection]);
+  useEffect(() => {
+    setPane((now) => (cpt ? "cpt" : now === "cpt" ? "properties" : now));
+    if (!cpt) setReport(null);
+  }, [cpt?.id]);
+  // a document of a model lies beside it: in the folder of the subsurface model shown
+  const beside = (path) => {
+    const model = project?.models.find((m) => shown.includes(m.id) && /[.]ifcx$/i.test(versionShown(m).file)) ?? project?.models.find((m) => /[.]ifcx$/i.test(versionShown(m).file));
+    const file = model ? versionShown(model).file : "/";
+    return file.slice(0, file.lastIndexOf("/") + 1) + encodeURIComponent(path);
+  };
   const ownViews = views[projectId] ?? [];
   const saveView = async () => {
     const state = await run("get_state").catch(() => null);
@@ -546,11 +561,23 @@ export default function App() {
         {/* the viewer stays in the page under the other tabs, so it keeps what it shows */}
         <main className="main-view view" hidden={page !== "model"}>
           {project ? <iframe ref={frame} key={`${projectId}/${restart}`} src={VIEWER} title="Model" allow="fullscreen" /> : <div className="empty">Choose a project</div>}
+          {report && (
+            <div className="report">
+              <header>
+                <span>{report.label}</span>
+                <a href={report.url} target="_blank" rel="noreferrer">
+                  Open in a tab
+                </a>
+                <button onClick={() => setReport(null)}>Close</button>
+              </header>
+              <iframe src={report.url} title={report.label} />
+            </div>
+          )}
           {note && <div className="note">{note}</div>}
         </main>
 
         {page === "model" && (
-          <aside className="right-panel platform-right">
+          <aside className={`right-panel platform-right${pane === "cpt" && cpt ? " wide" : ""}`}>
             <nav className="tabs">
               <button className={pane === "properties" ? "on" : ""} onClick={() => setPane("properties")}>
                 Properties
@@ -564,12 +591,18 @@ export default function App() {
               >
                 Parts
               </button>
+              {cpt && (
+                <button className={pane === "cpt" ? "on" : ""} onClick={() => setPane("cpt")}>
+                  CPT
+                </button>
+              )}
               {toCalc.length > 0 && (
                 <button className={pane === "calc" ? "on" : ""} onClick={() => setPane("calc")}>
                   To calculate ({toCalc.length})
                 </button>
               )}
             </nav>
+            {pane === "cpt" && cpt && <Cpt cpt={cpt} onReport={(r) => setReport({ label: r.label, url: beside(r.path) })} />}
             {pane === "calc" && (
               <div className="calc">
                 {CALC_KINDS.map(([prefix, title, cls]) => {
