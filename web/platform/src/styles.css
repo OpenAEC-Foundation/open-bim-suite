@@ -168,6 +168,11 @@ input.group-name:focus { outline: 1px solid var(--theme-accent); background: var
 .fold-title:hover { color: var(--theme-accent-tint); }
 .fold-mark { width: 10px; font-size: 9px; }
 .folded { display: none; }
+.links li { display: flex; align-items: center; gap: 6px; }
+.links li a { flex: 1; min-width: 0; }
+.in-pdf { flex: none; padding: 0 6px; height: 18px; border: 1px solid var(--theme-border); border-radius: 3px; background: var(--theme-bg); color: var(--theme-text-secondary); font-size: var(--oa-size-label); }
+.in-pdf:hover { border-color: var(--theme-accent); color: var(--theme-text); }
+.report.pdf-studio { position: fixed; inset: 36px 12px 34px 12px; z-index: 20; }
 /* the place of a model, the branches of an IFC-Git project, the options of serial housing */
 .place { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .place label { display: flex; flex-direction: column; font-size: var(--oa-size-label); color: var(--theme-text-secondary); }

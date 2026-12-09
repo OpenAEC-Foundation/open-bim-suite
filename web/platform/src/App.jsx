@@ -5,6 +5,7 @@ import { Extensions, readExtensions, BUILT_IN } from "./extensions.jsx";
 import ProjectInfo from "./ProjectInfo.jsx";
 import Reports from "./Reports.jsx";
 import Drawings from "./Drawings.jsx";
+import PdfStudio, { opensInPdfStudio } from "./PdfStudio.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
 import Checking from "./Checking.jsx";
@@ -88,6 +89,9 @@ export default function App() {
   // the place a model is being given, before it is saved: { [model id]: { x, y, z, turned } } as typed
   const [places, setPlaces] = useState({});
   const [newBranch, setNewBranch] = useState("");
+  // the PDF of the project that is open in Open PDF Studio, over the page ({ url, label })
+  const [pdf, setPdf] = useState(null);
+  useEffect(() => setPdf(null), [projectId]);
   // the document shown over the view: the report of a CPT ({ label, url })
   const [report, setReport] = useState(null);
   // what shows beside the models: the grid lines and their dimensions, the levels in 3D, the
@@ -658,7 +662,7 @@ export default function App() {
                   ))}
                 </ul>
 
-                <Drawings project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} title={title("drawings", "Drawings in 3D")} folded={Boolean(sections.drawings)} />
+                <Drawings project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} title={title("drawings", "Drawings in 3D")} folded={Boolean(sections.drawings)} onPdf={setPdf} />
                 {project.links?.length > 0 && (
                   <>
                     <div className="left-panel-toolbar">
@@ -670,6 +674,11 @@ export default function App() {
                           <a href={l.url} target="_blank" rel="noreferrer">
                             {l.label}
                           </a>
+                          {opensInPdfStudio(l.url) && (
+                            <button className="in-pdf" onClick={() => setPdf({ url: l.url, label: l.label })} title="Open this PDF in Open PDF Studio: measure, mark up and save">
+                              PDF Studio
+                            </button>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -820,12 +829,13 @@ export default function App() {
         )}
         {extensionTab && project && extensionTab.render({ project, editable: contributes, keep, run, role })}
         {page === "extensions" && <Extensions project={project} extensions={extensions} editable={atLeast(role, "beheerder")} onInstall={(id, on) => keep(withPlatform(project.source, { extensions: on ? [...new Set([...project.extensions, id])] : project.extensions.filter((x) => x !== id) }))} />}
-        {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} />}
+        {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} onPdf={setPdf} />}
         {page === "ifcx" && <Ifcx project={project} />}
         {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} />}
         {page === "admin" && <Admin users={users} setUsers={setUsers} current={user} />}
       </div>
 
+      {pdf && project && <PdfStudio file={pdf} files={project.links} editable={contributes} onClose={() => setPdf(null)} onNote={setNote} />}
       <div className="status-bar">
         <div className="status-bar-left">
           <div className="status-item">

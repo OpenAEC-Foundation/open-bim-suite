@@ -287,7 +287,7 @@ impl Studio {
         // the Planner and Geotechniek Studio bring their own ribbon too: the app keeps its tabs
         // only, so the page has the room and stays where it is. A frame that could not be made
         // gets the ribbon back, for Refresh.
-        self.frame_url().is_some() && self.planner_failed.is_none() && matches!(self.product(), Product::Platform | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy)
+        self.frame_url().is_some() && self.planner_failed.is_none() && matches!(self.product(), Product::Platform | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy | Product::Pdf)
     }
 
     /// How far the Planner's web frame stays from the window's left, top, right and bottom, in
@@ -438,6 +438,8 @@ const GEOTECHNICS: WebTool = WebTool { name: "Open Geotechniek Studio", env_url:
 const FEM: WebTool = WebTool { name: "Open FEM Studio", env_url: "O3V_FEM_URL", env_repo: "O3V_FEM_REPO", folders: &["open-fem-studio", "open-fem-studio-vloer"], app: "", port: 5183, hosted: None };
 const CALCSHEET: WebTool = WebTool { name: "Open CalcSheet Studio", env_url: "O3V_CALCSHEET_URL", env_repo: "O3V_CALCSHEET_REPO", folders: &["Open-CalcSheet-Studio", "open-calcsheet-studio"], app: "packages/desktop", port: 5184, hosted: None };
 const ENERGY: WebTool = WebTool { name: "Open Energy Studio", env_url: "O3V_ENERGY_URL", env_repo: "O3V_ENERGY_REPO", folders: &["open-energy-studio"], app: "", port: 5185, hosted: Some("https://open-energy-studio.open-aec.com/") };
+/// Open PDF Studio shows its web version on the web (its repository is not started from here).
+const PDF: WebTool = WebTool { name: "Open PDF Studio", env_url: "O3V_PDF_URL", env_repo: "O3V_PDF_REPO", folders: &[], app: "open-pdf-studio", port: 5186, hosted: Some("https://open-pdf-studio.open-aec.com/") };
 
 /// The web tool a product is, when it is one that can run from its repository.
 pub(crate) fn web_tool(product: Product) -> Option<&'static WebTool> {
@@ -446,6 +448,7 @@ pub(crate) fn web_tool(product: Product) -> Option<&'static WebTool> {
         Product::Fem => Some(&FEM),
         Product::CalcSheet => Some(&CALCSHEET),
         Product::Energy => Some(&ENERGY),
+        Product::Pdf => Some(&PDF),
         _ => None,
     }
 }

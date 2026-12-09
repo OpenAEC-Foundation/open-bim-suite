@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { PLATFORM, PROJECT, withPlatform } from "./project.js";
+import { opensInPdfStudio } from "./PdfStudio.jsx";
 
 // The drawings of the project in the model: a PDF (or DWG, DXF) of the project's documents is laid
 // on a level as lines, at its scale and with its origin where it belongs, and shows in 3D among
@@ -9,7 +10,7 @@ import { PLATFORM, PROJECT, withPlatform } from "./project.js";
 const SCALES = [20, 50, 100, 200, 500, 1000];
 const number = (text) => Number(String(text).replace(",", "."));
 
-export default function Drawings({ project, run, ready, session, editable, keep, onNote, title, folded }) {
+export default function Drawings({ project, run, ready, session, editable, keep, onNote, title, folded, onPdf }) {
   // of this session of the viewer: the underlay each drawing is (by its address), and the levels
   const [laid, setLaid] = useState({});
   const [levels, setLevels] = useState([]);
@@ -138,6 +139,7 @@ export default function Drawings({ project, run, ready, session, editable, keep,
                     <a href={d.url} target="_blank" rel="noreferrer">
                       Open the file
                     </a>
+                    {onPdf && opensInPdfStudio(d.url) && <button onClick={() => onPdf({ url: d.url, label: d.label })}>PDF Studio</button>}
                   </div>
                 )}
               </div>

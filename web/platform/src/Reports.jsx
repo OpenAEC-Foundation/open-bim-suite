@@ -11,7 +11,7 @@ const id = () => (crypto.randomUUID ? crypto.randomUUID() : `r-${Date.now()}-${M
 const today = () => new Date().toISOString().slice(0, 10);
 const STATES = Object.keys(STATUS);
 
-export default function Reports({ project, editable, keep }) {
+export default function Reports({ project, editable, keep, onPdf }) {
   const [reports, setReports] = useState(project.reports);
   const [changed, setChanged] = useState(false);
   const [open, setOpen] = useState(null);
@@ -111,6 +111,11 @@ export default function Reports({ project, editable, keep }) {
                   <button disabled={!r.path} onClick={() => setOpen(open === r.id ? null : r.id)}>
                     {open === r.id ? "Close" : "Open"}
                   </button>
+                  {onPdf && r.path && /[.]pdf$/i.test(r.path) && (
+                    <button onClick={() => onPdf({ url: urlOf(r), label: r.title })} title="Open this report in Open PDF Studio">
+                      PDF Studio
+                    </button>
+                  )}
                   {toolOf(r) && (inSuite || toolOf(r).url) && (
                     <button onClick={() => openTool(r)} title={inSuite ? `Shows ${r.program} beside the platform` : `Opens ${r.program} in a tab`}>
                       Open tool
