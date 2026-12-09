@@ -1,16 +1,198 @@
-import React from "react";
+import React, { useState } from "react";
 import { atLeast } from "./store.js";
+import { withReports } from "./project.js";
 
-// The checking procedure of a project: which checks run on its models, and whether they run by
-// themselves when a new version is linked. The checks themselves run on the server, which the
-// proof does not have yet: the procedure is kept, nothing is checked.
-export default function Checking({ project, role, checks, setChecks, partyOf }) {
+// Checking the models of a project. The procedure says which checks belong to the project; the
+// clash check runs here, in the page, on the models that show: every element of one model against
+// every element of another, by the boxes around them. Two elements whose boxes reach into each
+// other by more than the tolerance are a possible clash: to look at, not yet a proven one (a
+// sloping member's box is larger than the member). The outcome is kept as a report of the project,
+// with the elements it names, so it opens from the model again.
+
+const id = () => (crypto.randomUUID ? crypto.randomUUID() : `k-${Date.now()}-${Math.round(Math.random() * 1e6)}`);
+
+/**
+ * Every element of the models shown, with its box and the model it is of, read a thousand at a
+ * time. Where one model shows alone its elements do not say whose they are: they are `alone`'s.
+ */
+async function elementsShown(run, alone) {
+  const all = [];
+  for (let offset = 0; offset < 200000; offset += 1000) {
+    const answer = await run("find_elements", { details: true, limit: 1000, offset });
+    const list = answer?.elements ?? [];
+    all.push(...list.filter((e) => e.bounds?.min).map((e) => ({ id: e.id, name: String(e.properties?.Name ?? ""), type: String(e.properties?.IfcType ?? e.properties?.category ?? ""), globalId: String(e.properties?.GlobalId ?? ""), model: String(e.properties?.SourceModel ?? alone), min: e.bounds.min, max: e.bounds.max })));
+    if (list.length < 1000) break;
+  }
+  return all;
+}
+
+/** The pairs of `a` and `b` whose boxes reach into each other by more than `tolerance` (m) on every axis. */
+export function boxClashes(a, b, tolerance, most = 2000) {
+  const sorted = [...b].sort((p, q) => p.min[0] - q.min[0]);
+  const pairs = [];
+  for (const one of a) {
+    for (const other of sorted) {
+      if (other.min[0] > one.max[0] - tolerance) break;
+      const reach = [0, 1, 2].map((k) => Math.min(one.max[k], other.max[k]) - Math.max(one.min[k], other.min[k]));
+      if (reach.every((r) => r > tolerance) && (one.globalId === "" || one.globalId !== other.globalId)) pairs.push({ a: one, b: other, reach, depth: Math.min(...reach), volume: reach[0] * reach[1] * reach[2] });
+    }
+  }
+  pairs.sort((p, q) => q.depth - p.depth);
+  return { total: pairs.length, pairs: pairs.slice(0, most) };
+}
+
+const mm = (v) => `${Math.round(v * 1000)} mm`;
+const escape = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+export default function Checking({ project, role, checks, setChecks, partyOf, run, ready, keep, onShow }) {
   const edit = atLeast(role, "beheerder");
-  const toggle = (id) => setChecks((c) => ({ ...c, list: c.list.map((x) => (x.id === id ? { ...x, on: !x.on } : x)) }));
+  const may = atLeast(role, "bijdrager");
+  const toggle = (checkId) => setChecks((c) => ({ ...c, list: c.list.map((x) => (x.id === checkId ? { ...x, on: !x.on } : x)) }));
+  const [models, setModels] = useState(null);
+  const [pick, setPick] = useState({ a: "", b: "", tolerance: "10", skipMarkers: true });
+  const [outcome, setOutcome] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(null);
+
+  const readModels = async () => {
+    const answer = await run("list_models").catch(() => null);
+    const names = (answer?.models ?? []).filter((m) => m.visible !== false).map((m) => m.name ?? m.file).filter(Boolean);
+    setModels(names);
+    setPick((p) => ({ ...p, a: names.includes(p.a) ? p.a : names[0] ?? "", b: names.includes(p.b) ? p.b : names[1] ?? names[0] ?? "" }));
+  };
+  const check = async () => {
+    setBusy(true);
+    setNote(null);
+    setOutcome(null);
+    try {
+      const tolerance = Math.max(0, Number(String(pick.tolerance).replace(",", ".")) || 0) / 1000;
+      const real = (e) => !pick.skipMarkers || !/proxy|annotation|grid|space/i.test(e.type);
+      const shown = (await elementsShown(run, models.length === 1 ? models[0] : "")).filter(real);
+      const a = shown.filter((e) => e.model === pick.a);
+      const b = pick.a === pick.b ? a : shown.filter((e) => e.model === pick.b);
+      if (a.length === 0 || b.length === 0) setNote(`No elements found of ${a.length === 0 ? pick.a : pick.b}: the models of what shows are ${[...new Set(shown.map((e) => e.model))].join(", ") || "not known"}.`);
+      const found = boxClashes(a, b, tolerance);
+      // a model against itself: each pair once
+      const pairs = pick.a === pick.b ? found.pairs.filter((p) => p.a.id < p.b.id) : found.pairs;
+      setOutcome({ a: pick.a, b: pick.b, tolerance, counted: [a.length, b.length], total: pick.a === pick.b ? pairs.length : found.total, pairs, date: new Date().toISOString().slice(0, 10) });
+    } catch (e) {
+      setNote(`The check could not run: ${e?.message ?? "the viewer does not answer"}`);
+    }
+    setBusy(false);
+  };
+  const show = async (pair) => {
+    await run("select", { ids: [pair.a.id, pair.b.id] });
+    onShow();
+    run("zoom_to", { target: "selection" });
+  };
+  // the outcome as a page of its own in the folder of the project, and as a report of the project
+  const save = async () => {
+    setBusy(true);
+    try {
+      const rows = outcome.pairs.map((p, k) => `<tr><td>${k + 1}</td><td>${escape(p.a.name)}<br><small>${escape(p.a.type)} ${escape(p.a.globalId)}</small></td><td>${escape(p.b.name)}<br><small>${escape(p.b.type)} ${escape(p.b.globalId)}</small></td><td>${mm(p.depth)}</td><td>${p.reach.map(mm).join(" × ")}</td></tr>`).join("");
+      const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>Clash check ${escape(project.number)} ${escape(project.name)}</title><style>body{font:13px/1.4 system-ui,sans-serif;margin:24px;color:#222}h1{font-size:20px}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid #ddd;padding:4px 8px;text-align:left;vertical-align:top}th{background:#f4f4f4}small{color:#777}</style><h1>Clash check · ${escape(project.number)} ${escape(project.name)}</h1><p>${escape(outcome.a)} (${outcome.counted[0]} elements) against ${escape(outcome.b)} (${outcome.counted[1]} elements), ${outcome.date}. Tolerance ${mm(outcome.tolerance)}. ${outcome.total} possible clashes${outcome.total > outcome.pairs.length ? `, the ${outcome.pairs.length} deepest listed` : ""}.</p><p>Found by the boxes around the elements: a pair is a possible clash, to be looked at in the model.</p><table><thead><tr><th>#</th><th>${escape(outcome.a)}</th><th>${escape(outcome.b)}</th><th>Depth</th><th>Reach x × y × z</th></tr></thead><tbody>${rows}</tbody></table></html>`;
+      const folder = project.file.replace(/[.]project[.]ifcx$/, "");
+      const name = `Clash check ${outcome.date} ${id().slice(0, 6)}.html`;
+      const answer = await fetch(`${folder}/${encodeURIComponent(name)}`, { method: "PUT", headers: { "Content-Type": "text/html" }, body: html });
+      if (!answer.ok) throw new Error(`this server does not keep files (HTTP ${answer.status})`);
+      const seen = new Set();
+      const elements = outcome.pairs.slice(0, 150).flatMap((p) => [p.a, p.b]).filter((e) => e.globalId && !seen.has(e.globalId) && seen.add(e.globalId)).map((e) => ({ globalId: e.globalId, name: e.name }));
+      const report = { id: id(), title: `Clash check ${outcome.a} × ${outcome.b}`, kind: "Model check", program: "Open BIM Suite", status: "Draft", date: outcome.date, path: `${folder.split("/").pop()}/${name}`, elements };
+      await keep(withReports(project.source, [...project.reports, report]));
+      setNote(`Saved as a report of the project: ${report.title} (${outcome.total} possible clashes).`);
+    } catch (e) {
+      setNote(`The report could not be saved: ${e.message ?? e}`);
+    }
+    setBusy(false);
+  };
+
   return (
-    <section className="sheet">
+    <section className="sheet options checking">
       <h1>Checking</h1>
-      <p className="lead">The procedure by which the models of {project ? `${project.number} ${project.name}` : "the project"} are checked.</p>
+      <p className="lead">The models of {project ? `${project.number} ${project.name}` : "the project"} checked against each other, and the procedure they are checked by.</p>
+
+      <h2>Clash check</h2>
+      <p className="lead">Every element of one model against every element of another, of the models that show in the view. Found by the boxes around the elements: a pair is a possible clash, to look at in the model.</p>
+      <div className="opt-range">
+        <button className="add" disabled={!ready || busy} onClick={readModels}>
+          {models ? "Read the models shown again" : "Read the models shown"}
+        </button>
+        {models && models.length === 0 && <span>No model shows in the view.</span>}
+        {models && models.length > 0 && (
+          <>
+            <select value={pick.a} onChange={(e) => setPick({ ...pick, a: e.target.value })} aria-label="First model">
+              {models.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+            <span>against</span>
+            <select value={pick.b} onChange={(e) => setPick({ ...pick, b: e.target.value })} aria-label="Second model">
+              {models.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+            <span>tolerance</span>
+            <input value={pick.tolerance} onChange={(e) => setPick({ ...pick, tolerance: e.target.value })} aria-label="Tolerance in millimetres" />
+            <span>mm</span>
+            <label className="con-tick">
+              <input type="checkbox" checked={pick.skipMarkers} onChange={(e) => setPick({ ...pick, skipMarkers: e.target.checked })} />
+              <span>Leave out markers, grids and spaces</span>
+            </label>
+            <button className="pi-save" disabled={busy || !pick.a || !pick.b} onClick={check}>
+              {busy ? "Checking…" : "Run the check"}
+            </button>
+          </>
+        )}
+      </div>
+      {note && <p className="lead">{note}</p>}
+      {outcome && (
+        <>
+          <p className="lead">
+            <strong>{outcome.total} possible clashes</strong> between {outcome.a} ({outcome.counted[0]} elements) and {outcome.b} ({outcome.counted[1]} elements), deeper than {mm(outcome.tolerance)}
+            {outcome.total > outcome.pairs.length ? `; the ${outcome.pairs.length} deepest are listed` : ""}.
+          </p>
+          {may && outcome.pairs.length > 0 && (
+            <div className="pi-actions">
+              <button className="pi-save" disabled={busy} onClick={save}>
+                Save as a report of the project
+              </button>
+            </div>
+          )}
+          <div className="opt-scroll">
+            <table className="users opt-matrix">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>{outcome.a}</th>
+                  <th>{outcome.b}</th>
+                  <th>Depth</th>
+                  <th>Reach x × y × z</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {outcome.pairs.slice(0, 500).map((p, k) => (
+                  <tr key={`${p.a.id}/${p.b.id}`}>
+                    <td>{k + 1}</td>
+                    <td>
+                      {p.a.name} <span className="lead small">{p.a.type}</span>
+                    </td>
+                    <td>
+                      {p.b.name} <span className="lead small">{p.b.type}</span>
+                    </td>
+                    <td>{mm(p.depth)}</td>
+                    <td>{p.reach.map(mm).join(" × ")}</td>
+                    <td>
+                      <button onClick={() => show(p)}>Show</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
       <h2>Procedure</h2>
       <label className="check">
         <input type="checkbox" checked={checks.auto} disabled={!edit} onChange={() => setChecks((c) => ({ ...c, auto: !c.auto }))} />
@@ -27,6 +209,7 @@ export default function Checking({ project, role, checks, setChecks, partyOf }) 
         ))}
       </ul>
       {!edit && <p className="lead small">Only an admin sets the procedure.</p>}
+      <p className="lead small">The procedure is kept; running it by itself on a new version needs the server, which is not connected yet. The rule checks of the desktop suite are not in the browser.</p>
       <h2>Models in the check</h2>
       <table className="users">
         <thead>
@@ -50,10 +233,6 @@ export default function Checking({ project, role, checks, setChecks, partyOf }) 
           ))}
         </tbody>
       </table>
-      <h2>Results</h2>
-      <p className="lead">
-        No checks have run yet. The checks (clashes and rules) run in the desktop suite; the browser does not have them. On the platform the server runs them, and that service is not connected yet.
-      </p>
     </section>
   );
 }

@@ -516,7 +516,7 @@ export default function App() {
           </label>
         </div>
       </div>
-      <Ribbon tab={page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "project", name: "Project" }, { id: "reports", name: "Reports" }, { id: "procedures", name: "Procedures" }, { id: "ifcx", name: "IFCX" }, { id: "checking", name: "Checking" }, ...extensionTabs.map((t) => ({ id: t.page, name: t.name })), ...(atLeast(role, "beheerder") ? [{ id: "extensions", name: "Extensions" }, { id: "admin", name: "Admin" }] : [])]}>
+      <Ribbon tab={page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "project", name: "Project" }, { id: "procedures", name: "Procedures" }, { id: "ifcx", name: "IFCX" }, { id: "checking", name: "Checking" }, ...extensionTabs.map((t) => ({ id: t.page, name: t.name })), ...(atLeast(role, "beheerder") ? [{ id: "extensions", name: "Extensions" }, { id: "admin", name: "Admin" }] : [])]}>
         {page === "model" && (
           <>
             <Group name="Camera">
@@ -742,6 +742,35 @@ export default function App() {
                   ))}
                 </ul>
 
+                {/* the reports of the project: opened from here, kept on their own sheet */}
+                <div className="left-panel-toolbar">
+                  {title("reports", `Reports (${project.reports.length})`)}
+                  <button className="bar-action" onClick={() => setPage(page === "reports" ? "model" : "reports")} title="The sheet of the reports: add one, set what it is, link it">
+                    {page === "reports" ? "Close" : "Manage"}
+                  </button>
+                </div>
+                <ul className={sections.reports ? "links folded" : "links"}>
+                  {project.reports.length === 0 && <li className="hint">No reports yet.</li>}
+                  {project.reports.filter((r) => hit(r.title)).map((r) => (
+                    <li key={r.id}>
+                      <a
+                        href="#"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          openReport(r);
+                        }}
+                        title={[r.kind, r.program, r.status, r.date].filter(Boolean).join(" · ")}
+                      >
+                        {r.title}
+                      </a>
+                      {(r.elements ?? []).length > 0 && (
+                        <button className="in-pdf" onClick={() => showElements(r)} title="Shows the elements of the models this report is about">
+                          3D
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
                 <Drawings project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} filter={hit} title={title("drawings", "Drawings in 3D")} folded={Boolean(sections.drawings)} onPdf={setPdf} />
                 {project.links?.length > 0 && (
                   <>
@@ -1041,7 +1070,7 @@ export default function App() {
         {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} onPdf={setPdf} onShow={showElements} />}
         {page === "procedures" && project && <Procedures project={project} editable={contributes} keep={keep} />}
         {page === "ifcx" && <Ifcx project={project} />}
-        {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} />}
+        {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} run={run} ready={ready && !busy} keep={keep} onShow={() => setPage("model")} />}
         {page === "admin" && <Admin users={users} setUsers={setUsers} current={user} />}
       </div>
 

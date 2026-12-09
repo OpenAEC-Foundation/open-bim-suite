@@ -332,3 +332,87 @@ input.group-name:focus { outline: 1px solid var(--theme-accent); background: var
 .tree-value { color: var(--theme-accent-tint); overflow-wrap: anywhere; }
 .tree-node.linked > .tree-row .tree-key { font-weight: 600; }
 .tree-note { color: var(--theme-text-secondary); padding-left: 18px; }
+
+/* ---------- The look of a web page ----------
+   The page runs in a browser: its controls are those of the web. Rounded, with room around them
+   and a soft shadow where something lies over something else; the tabs a row of pills, the action
+   that matters filled in the accent. The tokens stay those of the theme. */
+:root { --web-radius: 8px; --web-radius-small: 6px; --web-shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.1); --web-shadow-raised: 0 10px 30px rgba(16, 24, 40, 0.18); }
+
+/* the tabs: pills in a row, the one shown filled */
+.ribbon-tabs { height: 36px; align-items: center; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--theme-border); background: var(--theme-bg); }
+.ribbon-tab-border, .ribbon-tab-gap { display: none; }
+.ribbon-tab { padding: 5px 14px; border: 0; border-radius: 999px; font-weight: 500; color: var(--theme-text-secondary); transition: background 0.15s ease, color 0.15s ease; }
+.ribbon-tab:hover { background: var(--theme-hover); color: var(--theme-text); }
+.ribbon-tab.active { background: var(--theme-accent); color: var(--theme-accent-text); }
+.ribbon-btn { border-radius: var(--web-radius-small); transition: background 0.15s ease; }
+.ribbon-group-label { text-transform: uppercase; letter-spacing: 0.4px; font-size: 10px; }
+
+/* buttons */
+.add, .pi-save, .pi-remove, .pi-add button, .users button, .place-actions button, .git-new button, .cpt-report, .report header button, .visibility header button, .reports-actions button, .con-item button, .cpt-viewer-side button, .an-forces button, .an-scale button, .bar-action, .in-pdf, .upload {
+  border-radius: var(--web-radius-small); transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.05s ease; cursor: pointer;
+}
+.add, .pi-save, .pi-add button, .users button, .place-actions button, .git-new button, .reports-actions button { min-height: 28px; padding: 0 12px; border: 1px solid var(--theme-border); background: var(--theme-bg); box-shadow: var(--web-shadow); font-weight: 500; }
+.add:hover:not(:disabled), .pi-add button:hover:not(:disabled), .users button:hover:not(:disabled), .place-actions button:hover:not(:disabled), .reports-actions button:hover:not(:disabled) { border-color: var(--theme-accent); background: var(--theme-hover); }
+.add:active:not(:disabled), .pi-save:active:not(:disabled), .users button:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+button:disabled { cursor: default; opacity: 0.5; }
+/* the action that matters: filled */
+.pi-save:not(:disabled), .cpt-report { background: var(--theme-accent); border-color: var(--theme-accent); color: var(--theme-accent-text); box-shadow: var(--web-shadow); }
+.pi-save:not(:disabled):hover, .cpt-report:hover { background: var(--theme-accent-hover); border-color: var(--theme-accent-hover); }
+.pi-remove { border: 0; background: none; color: var(--theme-text-secondary); padding: 0 8px; min-height: 28px; }
+.pi-remove:hover { background: var(--theme-hover); color: var(--theme-text); }
+.bar-action { padding: 2px 8px; }
+.in-pdf { border-radius: 999px; padding: 0 8px; }
+
+/* fields */
+.pi-field input, .pi-field select, .users input, .users select, .opt-range input, .opt-range select, .opt-matrix select, .place input, .git-new input, .field select, .who select, .con-tick select, .con-body > div > select, .con-item input:not([type="checkbox"]), .el-reports select, .an-find, .project-pick select, .pi-actions select {
+  min-height: 28px; border-radius: var(--web-radius-small); border: 1px solid var(--theme-border); background: var(--theme-bg); transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.pi-field input:focus, .pi-field select:focus, .users input:focus, .users select:focus, .opt-range input:focus, .place input:focus, .git-new input:focus, .field select:focus, .an-find:focus, .project-pick select:focus {
+  outline: none; border-color: var(--theme-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--theme-accent) 22%, transparent);
+}
+.who select { min-height: 24px; border-radius: 999px; padding: 0 10px; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent); width: 15px; height: 15px; }
+
+/* sheets: a page with cards on it */
+.sheet { padding: 28px 36px; }
+.sheet h1 { font-size: 24px; letter-spacing: -0.2px; margin-bottom: 4px; }
+.sheet h2 { margin-top: 28px; text-transform: none; letter-spacing: 0; font-size: 15px; color: var(--theme-text); }
+.lead { line-height: 1.5; }
+.pi-party { border: 1px solid var(--theme-border); border-left: 1px solid var(--theme-border); border-radius: var(--web-radius); background: var(--theme-bg); box-shadow: var(--web-shadow); padding: 14px 16px; margin: 12px 0; }
+.pi-party.nested { box-shadow: none; background: var(--theme-bg-lighter); }
+.users { border: 1px solid var(--theme-border); border-radius: var(--web-radius); border-collapse: separate; border-spacing: 0; overflow: hidden; box-shadow: var(--web-shadow); }
+.users th { padding: 8px 12px; background: var(--theme-bg-lighter); color: var(--theme-text-secondary); font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; }
+.users td { padding: 6px 12px; }
+.users tbody tr:hover td { background: var(--theme-hover); }
+.users tbody tr:last-child td { border-bottom: 0; }
+.opt-scroll { border-radius: var(--web-radius); box-shadow: var(--web-shadow); }
+.opt-range { flex-wrap: wrap; gap: 8px; }
+.roles li { border-radius: var(--web-radius-small); }
+
+/* the panes beside the view */
+.left-panel-toolbar { padding-top: 6px; }
+.model-row { padding: 3px 10px; border-radius: var(--web-radius-small); margin: 0 4px; }
+.model-row:hover { background: var(--theme-hover); }
+.model { border-bottom: 0; }
+.model.open { background: var(--theme-bg-lighter); border-radius: var(--web-radius); margin: 2px 4px; }
+.model-body { padding: 4px 12px 10px 30px; }
+.version { border-radius: var(--web-radius-small); padding: 4px 6px; }
+.version-chip { border-radius: 999px; }
+.links li { padding: 2px 10px; margin: 0 4px; border-radius: var(--web-radius-small); }
+.links li:hover { background: var(--theme-hover); }
+.links { padding: 2px 0; }
+.doc-party { border-radius: var(--web-radius-small); margin: 2px 4px; width: calc(100% - 8px); padding: 3px 8px; }
+.upload { border-radius: var(--web-radius-small); padding: 4px 10px; }
+.upload:hover { border-color: var(--theme-accent); color: var(--theme-text); }
+.platform-right .tabs button { border-radius: 999px; padding: 3px 12px; margin: 6px 2px; border: 0; }
+.platform-right .tabs button.on { background: var(--theme-accent-soft); color: var(--theme-accent-tint); font-weight: 600; }
+.properties dt { color: var(--theme-text-secondary); }
+
+/* what lies over the view */
+.report, .visibility { border-radius: 12px; box-shadow: var(--web-shadow-raised); overflow: hidden; }
+.report header, .visibility header { padding: 8px 12px; background: var(--theme-bg-lighter); }
+.note { border-radius: var(--web-radius); box-shadow: var(--web-shadow-raised); padding: 10px 14px; }
+.pane-resize { transition: background 0.15s ease; }
+/* a tab without tools of its own has no band under the tabs */
+.ribbon-content-wrapper:has(.ribbon-groups:empty) { display: none; }

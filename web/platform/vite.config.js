@@ -23,7 +23,7 @@ const keepsProjects = () => ({
         response.statusCode = 204;
         return response.end();
       }
-      const pushed = /^[/]projects[/]([a-z0-9-]+)[/]([^/\:*?"<>|]+[.](?:ifcx|ifc|pdf))$/i.exec(path);
+      const pushed = /^[/]projects[/]([a-z0-9-]+)[/]([^/\:*?"<>|]+[.](?:ifcx|ifc|pdf|dxf|dwg|html|geojson|samjson))$/i.exec(path);
       if (request.method !== "PUT" || !pushed || pushed[2].includes("..")) return next();
       const target = join(folder, pushed[1]);
       if (!existsSync(join(folder, `${pushed[1]}.project.ifcx`))) {
