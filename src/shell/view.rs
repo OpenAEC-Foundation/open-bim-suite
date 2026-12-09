@@ -236,7 +236,8 @@ impl Studio {
     }
 
     /// The switch between the products of this build: a segment per product, the one shown marked.
-    /// Narrow windows use one menu for all available products.
+    /// It takes at most [`PRODUCTS_SHARE`] of the title bar and scrolls when the products do not
+    /// fit in that. Narrow windows use one menu for all available products.
     fn product_switch(&self, look: Look) -> Element<'_, Msg> {
         use iced::widget::{button, text};
         use openaec_ui::design::a11y::{self, Node, Role};
@@ -284,8 +285,13 @@ impl Studio {
         // (where the window has room for them beside the title)
         let room = self.width >= SOON_WIDTH;
         let segments = segments.chain(SOON.map(soon).into_iter().filter(move |_| room)).chain(room.then_some(note));
-        container(row(segments).spacing(2).align_y(iced::Alignment::Center))
+        // never more than half of the title bar: what does not fit is scrolled to (the wheel, or
+        // the thin bar under the products)
+        use iced::widget::scrollable::{Direction, Scrollbar};
+        let strip = iced::widget::scrollable(row(segments).spacing(2).align_y(iced::Alignment::Center)).direction(Direction::Horizontal(Scrollbar::new().width(3).scroller_width(3).margin(0)));
+        container(strip)
             .padding(2)
+            .max_width(self.width * PRODUCTS_SHARE)
             .style(move |_| container::Style { border: iced::Border { color: c.border, width: 1.0, radius: radius::MEDIUM.into() }, ..Default::default() })
             .into()
     }

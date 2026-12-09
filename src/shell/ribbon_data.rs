@@ -15,6 +15,8 @@ pub(super) enum RibbonPart {
 
 /// From what width of the window the title bar names the products to come.
 pub(super) const SOON_WIDTH: f32 = 1410.0;
+/// How much of the title bar the switch between the products takes at most.
+pub(super) const PRODUCTS_SHARE: f32 = 0.5;
 /// The products to come, named on the switch but not to be chosen yet.
 pub(super) const SOON: [&str; 1] = ["Requirements"];
 
