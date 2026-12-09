@@ -9,7 +9,7 @@ import { PLATFORM, PROJECT, withPlatform } from "./project.js";
 const SCALES = [20, 50, 100, 200, 500, 1000];
 const number = (text) => Number(String(text).replace(",", "."));
 
-export default function Drawings({ project, run, ready, session, editable, keep, onNote }) {
+export default function Drawings({ project, run, ready, session, editable, keep, onNote, title, folded }) {
   // of this session of the viewer: the underlay each drawing is (by its address), and the levels
   const [laid, setLaid] = useState({});
   const [levels, setLevels] = useState([]);
@@ -87,9 +87,9 @@ export default function Drawings({ project, run, ready, session, editable, keep,
   return (
     <>
       <div className="left-panel-toolbar">
-        <span className="left-panel-title">Drawings in 3D</span>
+        {title ?? <span className="left-panel-title">Drawings in 3D</span>}
       </div>
-      <ul className="models drawings">
+      <ul className={folded ? "models drawings folded" : "models drawings"}>
         {drawings.map((d) => (
           <li key={d.url} className={open === d.url ? "model open" : "model"}>
             <div className="model-row">
@@ -145,7 +145,7 @@ export default function Drawings({ project, run, ready, session, editable, keep,
           </li>
         ))}
       </ul>
-      {editable && (
+      {editable && !folded && (
         <label className="upload">
           Add drawing (PDF, DXF, DWG)…
           <input type="file" accept=".pdf,.dxf,.dwg" onChange={(e) => e.target.files[0] && upload(e.target.files[0])} />

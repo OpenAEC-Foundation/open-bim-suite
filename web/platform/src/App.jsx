@@ -47,6 +47,15 @@ export default function App() {
   const [groups, setGroups] = useStored("obp.groups", {});
   const [checks, setChecks] = useStored("obp.checks.en", { auto: true, list: DEFAULT_CHECKS });
   const [theme, setTheme] = useStored("obp.theme", "light");
+  // the lists of the project pane that are folded away (models, views, drawings, documents)
+  const [sections, setSections] = useStored("obp.sections", {});
+  const fold = (id) => setSections((all) => ({ ...all, [id]: !all[id] }));
+  const title = (id, name) => (
+    <button className="left-panel-title fold-title" onClick={() => fold(id)} aria-expanded={!sections[id]} title={sections[id] ? `Show ${name.toLowerCase()}` : `Fold ${name.toLowerCase()} away`}>
+      <span className="fold-mark">{sections[id] ? "▸" : "▾"}</span>
+      {name}
+    </button>
+  );
   useEffect(() => {
     document.documentElement.dataset.oaTheme = theme;
   }, [theme]);
@@ -574,14 +583,14 @@ export default function App() {
             {project && (
               <>
                 <div className="left-panel-toolbar">
-                  <span className="left-panel-title">Models</span>
+                  {title("models", "Models")}
                   {contributes && (
                     <button className="bar-action" onClick={addGroup} title="Make a group to put models under">
                       + Group
                     </button>
                   )}
                 </div>
-                <ul className="models">
+                <ul className={sections.models ? "models folded" : "models"}>
                   {projectGroups.map((g) => {
                     const members = project.models.filter((m) => g.models.includes(m.id));
                     const on = members.filter((m) => shown.includes(m.id)).length;
@@ -625,12 +634,12 @@ export default function App() {
                 )}
 
                 <div className="left-panel-toolbar">
-                  <span className="left-panel-title">Views</span>
+                  {title("views", "Views")}
                   <button className="bar-action" disabled={!ready} onClick={saveView} title="Keep how the view looks now">
                     + View
                   </button>
                 </div>
-                <ul className="viewlist">
+                <ul className={sections.views ? "viewlist folded" : "viewlist"}>
                   {ownViews.length + fileViews.length === 0 && <li className="hint">No views yet.</li>}
                   {ownViews.map((v, k) => (
                     <li key={`own${k}`}>
@@ -649,13 +658,13 @@ export default function App() {
                   ))}
                 </ul>
 
-                <Drawings project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} />
+                <Drawings project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} title={title("drawings", "Drawings in 3D")} folded={Boolean(sections.drawings)} />
                 {project.links?.length > 0 && (
                   <>
                     <div className="left-panel-toolbar">
-                      <span className="left-panel-title">Documents</span>
+                      {title("documents", "Documents")}
                     </div>
-                    <ul className="links">
+                    <ul className={sections.documents ? "links folded" : "links"}>
                       {project.links.map((l) => (
                         <li key={l.url}>
                           <a href={l.url} target="_blank" rel="noreferrer">
