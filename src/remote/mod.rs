@@ -1768,6 +1768,10 @@ pub impl App {
         if let Some(v) = flag(a, "levels_3d") {
             self.levels_3d = v;
         }
+        // how far the grid lines run past their ends to their bubbles (metres)
+        if let Some(v) = a.get("grid_extension").and_then(Value::as_f64) {
+            crate::annotations::set_grid_extension(v as f32);
+        }
         if let Some(v) = flag(a, "grid_heads_hidden") {
             self.grid_heads_hidden = v;
         }
@@ -1783,6 +1787,7 @@ pub impl App {
             "mode": mode_name(self.mode),
             "grid": self.grid,
             "grid_lines": self.show_grids,
+            "grid_extension": crate::annotations::grid_extension(),
             "flip_up": self.flip_up,
             "section_fill": self.section_fill,
         }))

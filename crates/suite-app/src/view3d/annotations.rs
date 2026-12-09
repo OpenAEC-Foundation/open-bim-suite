@@ -15,11 +15,28 @@ pub const RADIUS: f32 = 10.0;
 /// drawing tools of the suite draw it.
 pub const GRID_EXTENSION: f32 = 1.0;
 
-/// The ends of a grid line from `a` to `b` as it is drawn: [`GRID_EXTENSION`] past each end.
+/// How far the grid lines are drawn past their ends now (metres): [`GRID_EXTENSION`] until
+/// [`set_grid_extension`] says otherwise. One setting for the whole app, as the display's others.
+static EXTENSION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(GRID_EXTENSION.to_bits());
+
+/// How far a grid line is drawn past each of its ends before its bubble (metres).
+pub fn grid_extension() -> f32 {
+    f32::from_bits(EXTENSION.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Sets how far the grid lines are drawn past their ends (metres, not below zero).
+pub fn set_grid_extension(metres: f32) {
+    if metres.is_finite() {
+        EXTENSION.store(metres.max(0.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The ends of a grid line from `a` to `b` as it is drawn: [`grid_extension`] past each end.
 pub fn extended(a: [f32; 3], b: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     let (a3, b3) = (Vec3::from_array(a), Vec3::from_array(b));
     let Some(way) = (b3 - a3).try_normalize() else { return (a, b) };
-    ((a3 - way * GRID_EXTENSION).to_array(), (b3 + way * GRID_EXTENSION).to_array())
+    let past = grid_extension();
+    ((a3 - way * past).to_array(), (b3 + way * past).to_array())
 }
 
 /// [`extended`] of a grid line on a drawing (metres, in plan).

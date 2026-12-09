@@ -56,7 +56,7 @@ export default function App() {
   const [pane, setPane] = useState("properties");
   // what shows beside the models: the grid lines and their dimensions, the levels in 3D, the
   // ground grid, edges
-  const [display, setDisplay] = useState({ grid_lines: true, grid_dimensions: true, levels_3d: false, grid: true, mode: "solid" });
+  const [display, setDisplay] = useState({ grid_lines: true, grid_dimensions: true, grid_extension: 2, levels_3d: false, grid: true, mode: "solid" });
   const [boxed, setBoxed] = useState(false);
   const frame = useRef(null);
   const viewer = useRef(null);
@@ -359,6 +359,11 @@ export default function App() {
               <Column>
                 <Tick label="Ground grid" checked={display.grid} disabled={!ready} onChange={(v) => show({ grid: v })} />
                 <Tick label="Edges" checked={display.mode === "edges"} disabled={!ready} onChange={(v) => show({ mode: v ? "edges" : "solid" })} />
+                <label className="ribbon-number" title="How far the grid lines run past their ends to their bubbles (metres)">
+                  <span>Grid extension</span>
+                  <input type="number" min="0" max="50" step="0.5" value={display.grid_extension} disabled={!ready} onChange={(e) => show({ grid_extension: Math.max(0, Number(e.target.value) || 0) })} />
+                  <span>m</span>
+                </label>
               </Column>
             </Group>
             <Group name="Surroundings">

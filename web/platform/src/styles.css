@@ -150,3 +150,7 @@ input.group-name:focus { outline: 1px solid var(--theme-accent); background: var
 .platform-left .viewlist { padding: 2px 6px 4px 10px; }
 .platform-left .viewlist li { height: 21px; }
 .platform-left .viewlist .hint { margin: 0; }
+
+/* a number in the ribbon: its name, the field, the unit */
+.ribbon-number { display: flex; align-items: center; gap: 5px; height: 21px; padding: 0 6px; font-size: var(--oa-size-label); white-space: nowrap; }
+.ribbon-number input { width: 46px; height: 18px; padding: 0 3px; border: 1px solid var(--theme-border); border-radius: 2px; background: var(--theme-bg); font-family: var(--oa-font-numbers); }
