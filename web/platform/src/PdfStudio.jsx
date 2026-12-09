@@ -70,7 +70,28 @@ export default function PdfStudio({ file, files, editable, onClose, onNote, onSa
       event.source.postMessage(reply, ORIGIN, bytes instanceof ArrayBuffer ? [bytes] : []);
     };
     window.addEventListener("message", listen);
-    return () => window.removeEventListener("message", listen);
+    // a drawing opened from the platform gets the room: the left panel of PDF Studio (its tool
+    // sets, thumbnails and the like) starts folded away. The frame is of this site, so the page
+    // presses its fold button once the panel is there; the user opens it again when wanted.
+    let tries = 0;
+    const folding = window.setInterval(() => {
+      tries += 1;
+      let panel = null;
+      try {
+        panel = frame.current?.contentDocument?.getElementById("left-panel");
+      } catch {
+        // a frame of another site: left as it is
+        tries = 1000;
+      }
+      if (panel) {
+        if (!panel.classList.contains("collapsed")) frame.current.contentDocument.getElementById("left-panel-toggle")?.click();
+        window.clearInterval(folding);
+      } else if (tries > 120) window.clearInterval(folding);
+    }, 250);
+    return () => {
+      window.removeEventListener("message", listen);
+      window.clearInterval(folding);
+    };
   }, [file.url, editable]);
   const src = `${PDF_STUDIO}#ouder=${encodeURIComponent(window.location.origin)}&app=pdf&bestand=${encodeURIComponent(file.url)}`;
   return (
