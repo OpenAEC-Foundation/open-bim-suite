@@ -31,7 +31,7 @@ export const ROLES = [
 export const level = (role) => ROLES.findIndex((r) => r.id === role);
 export const atLeast = (role, wanted) => level(role) >= level(wanted);
 
-export const PARTIES = ["Unknown", "Structural engineer", "Architect", "Steel supplier", "MEP engineer", "Contractor", "Other"];
+export const PARTIES = ["Unknown", "Structural engineer", "Architect", "MEP engineer", "Geotechnical engineer", "Contractor", "Steel supplier", "Pile supplier", "Concrete supplier", "Supplier", "Other"];
 
 export const DEFAULT_USERS = [
   { id: "u1", name: "Admin (example)", role: "beheerder" },

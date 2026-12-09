@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { connect } from "./viewer.js";
-import { readProject, readProjects, saveProject, withPlacement, withPlatform, withReports } from "./project.js";
+import { DOCUMENT_PARTIES, readProject, readProjects, saveProject, withDocumentParty, withPlacement, withPlatform, withReports } from "./project.js";
 import { Extensions, readExtensions, BUILT_IN } from "./extensions.jsx";
 import ProjectInfo from "./ProjectInfo.jsx";
 import Reports from "./Reports.jsx";
@@ -668,7 +668,22 @@ export default function App() {
                       </li>
                     );
                   })}
-                  {loose.map(modelLine)}
+                  {/* the models in no group, by whose they are: the architect's, the engineer's, a supplier's */}
+                  {[...new Set(loose.map(partyOf))].sort((x, y) => (x === "Unknown") - (y === "Unknown") || x.localeCompare(y)).map((party) => {
+                    const list = loose.filter((m) => partyOf(m) === party);
+                    const key = `models:${party}`;
+                    return (
+                      <React.Fragment key={key}>
+                        <li className="model-party">
+                          <button className="doc-party" onClick={() => fold(key)} aria-expanded={!sections[key]}>
+                            <span className="fold-mark">{sections[key] ? "▸" : "▾"}</span>
+                            {party === "Unknown" ? "Not sorted yet" : party} ({list.length})
+                          </button>
+                        </li>
+                        {!sections[key] && list.map(modelLine)}
+                      </React.Fragment>
+                    );
+                  })}
                 </ul>
                 {contributes && (
                   <label className="upload">
@@ -708,7 +723,44 @@ export default function App() {
                     <div className="left-panel-toolbar">
                       {title("documents", "Documents")}
                     </div>
-                    <ul className={sections.documents ? "links folded" : "links"}>
+                    {/* the documents by whose they are: a part per party, each folding on its own */}
+                    {!sections.documents &&
+                      [...DOCUMENT_PARTIES, ""].map((party) => {
+                        const list = project.links.filter((l) => (DOCUMENT_PARTIES.includes(l.party) ? l.party : "") === party);
+                        if (list.length === 0) return null;
+                        const key = `documents:${party || "unsorted"}`;
+                        return (
+                          <React.Fragment key={key}>
+                            <button className="doc-party" onClick={() => fold(key)} aria-expanded={!sections[key]}>
+                              <span className="fold-mark">{sections[key] ? "▸" : "▾"}</span>
+                              {party || "Not sorted yet"} ({list.length})
+                            </button>
+                            <ul className={sections[key] ? "links folded" : "links"}>
+                              {list.map((l) => (
+                                <li key={l.url}>
+                                  <a href={l.url} target="_blank" rel="noreferrer" title={l.label}>
+                                    {l.label}
+                                  </a>
+                                  {opensInPdfStudio(l.url) && (
+                                    <button className="in-pdf" onClick={() => setPdf({ url: l.url, label: l.label })} title="Open this PDF in Open PDF Studio: measure, mark up and save">
+                                      PDF Studio
+                                    </button>
+                                  )}
+                                  {contributes && (
+                                    <select className="doc-move" value={party} onChange={(e) => keep(withDocumentParty(project.source, l.path, e.target.value))} aria-label={`Whose ${l.label} is`} title="Whose this document is">
+                                      <option value="">–</option>
+                                      {DOCUMENT_PARTIES.map((p) => (
+                                        <option key={p}>{p}</option>
+                                      ))}
+                                    </select>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          </React.Fragment>
+                        );
+                      })}
+                    <ul className="links folded">
                       {project.links.map((l) => (
                         <li key={l.url}>
                           <a href={l.url} target="_blank" rel="noreferrer">

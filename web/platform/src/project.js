@@ -74,6 +74,15 @@ export function withModel(file, path, name, discipline, party, note) {
   return { ...file, data };
 }
 
+/** Whose a document or a model is: the parts the project's documents are listed under. */
+export const DOCUMENT_PARTIES = ["Architect", "Structural engineer", "MEP engineer", "Geotechnical engineer", "Contractor", "Supplier", "Authority", "Other"];
+
+/** The project file with a document moved to a party. */
+export function withDocumentParty(file, path, party) {
+  const platform = (file.data ?? []).find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM] ?? {};
+  return withPlatform(file, { documents: (platform.documents ?? []).map((d) => (d.path === path ? { ...d, party } : d)) });
+}
+
 /** The project file with the place of one of its models: moved [x, y, z] in metres, turned in degrees. */
 export function withPlacement(file, path, placement) {
   const platform = (file.data ?? []).find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM] ?? {};
@@ -224,7 +233,7 @@ export function readProject(text, base) {
     return { id: slug(m.path), path: m.path, name, discipline: source.discipline ?? "", party: source.party || "Unknown", versions, links: [], placement: m.placement ?? null };
   });
   const id = slug(base.split("/").pop().replace(/\.project\.ifcx$/, ""));
-  return { id, file: base, source: file, number: platform.number ?? "", name: platform.name ?? id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), reports: readReports(file), drawings: platform.drawings ?? [], extensions: platform.extensions ?? [], git: platform.git ?? { enabled: false, current: "main", branches: [] }, models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path) })) };
+  return { id, file: base, source: file, number: platform.number ?? "", name: platform.name ?? id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), reports: readReports(file), drawings: platform.drawings ?? [], extensions: platform.extensions ?? [], git: platform.git ?? { enabled: false, current: "main", branches: [] }, models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path), path: d.path, party: d.party ?? "" })) };
 }
 
 /** The projects of a folder: its index names the project files. */
