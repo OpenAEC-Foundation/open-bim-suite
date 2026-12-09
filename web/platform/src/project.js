@@ -116,7 +116,16 @@ export function withOptions(file, { types, plots }) {
 
 const REPORT = "openaec::report";
 /** What a report is, and the programs of the house a report comes from. */
-export const REPORT_KINDS = ["Structural calculation", "Analysis (FEM) calculation", "Geotechnical advice", "CPT report", "Cost estimate", "Energy calculation", "Model check", "Planning", "Other"];
+export const REPORT_KINDS = ["Structural calculation", "Analysis (FEM) calculation", "Geotechnical advice", "CPT report", "Cost estimate", "Energy calculation", "Model check", "Planning", "4D planning", "BLVC plan", "Health and safety plan (V&G)", "Other"];
+/** The tool of the suite a program is, and its web version where it has one: a report opens there. */
+export const REPORT_TOOLS = {
+  "Open CalcSheet Studio": { tool: "calcsheet", url: null },
+  "Open FEM Studio": { tool: "fem", url: null },
+  "Open Geotechniek Studio": { tool: "geotechnics", url: "https://open-geotechniek-studio.open-aec.com/" },
+  "Open Calc Studio": { tool: "calc", url: "https://open-calc-studio.open-aec.com/" },
+  "Open Energy Studio": { tool: "energy", url: "https://open-energy-studio.open-aec.com/" },
+  "Open Planner Studio": { tool: "planner", url: "https://open-planner-studio.open-aec.com/" },
+};
 export const REPORT_PROGRAMS = ["Open CalcSheet Studio", "Open FEM Studio", "Open Geotechniek Studio", "Open Calc Studio", "Open Energy Studio", "Open Office Studio", "Open Planner Studio", "Open BIM Suite", "Other"];
 
 /** The reports of a project file. */
@@ -165,7 +174,7 @@ export function readProject(text, base) {
     return { id: slug(m.path), path: m.path, name, discipline: source.discipline ?? "", party: source.party || "Unknown", versions, links: [], placement: m.placement ?? null };
   });
   const id = slug(base.split("/").pop().replace(/\.project\.ifcx$/, ""));
-  return { id, file: base, source: file, number: platform.number ?? "", name: platform.name ?? id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), reports: readReports(file), extensions: platform.extensions ?? [], git: platform.git ?? { enabled: false, current: "main", branches: [] }, models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path) })) };
+  return { id, file: base, source: file, number: platform.number ?? "", name: platform.name ?? id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), reports: readReports(file), drawings: platform.drawings ?? [], extensions: platform.extensions ?? [], git: platform.git ?? { enabled: false, current: "main", branches: [] }, models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path) })) };
 }
 
 /** The projects of a folder: its index names the project files. */

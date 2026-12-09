@@ -1,0 +1,156 @@
+import React, { useEffect, useState } from "react";
+import { PLATFORM, PROJECT, withPlatform } from "./project.js";
+
+// The drawings of the project in the model: a PDF (or DWG, DXF) of the project's documents is laid
+// on a level as lines, at its scale and with its origin where it belongs, and shows in 3D among
+// the models. Off until it is ticked. The level, the scale and the place of each drawing are kept
+// in the project file (`openaec::platform.drawings`).
+
+const SCALES = [20, 50, 100, 200, 500, 1000];
+const number = (text) => Number(String(text).replace(",", "."));
+
+export default function Drawings({ project, run, ready, session, editable, keep, onNote }) {
+  // of this session of the viewer: the underlay each drawing is (by its address), and the levels
+  const [laid, setLaid] = useState({});
+  const [levels, setLevels] = useState([]);
+  const [open, setOpen] = useState(null);
+  const [drafts, setDrafts] = useState({});
+  const [busy, setBusy] = useState(null);
+  useEffect(() => {
+    setLaid({});
+    setLevels([]);
+    setDrafts({});
+  }, [session]);
+  const drawings = project.links.filter((l) => /[.](pdf|dxf|dwg)$/i.test(l.url));
+  if (drawings.length === 0 && !editable) return null;
+  const saved = (url) => project.drawings.find((d) => d.file === url);
+  const of = (url) => drafts[url] ?? { level: saved(url)?.level ?? "", scale: String(saved(url)?.scale ?? 100), x: saved(url)?.offset ? String(saved(url).offset[0]) : "", y: saved(url)?.offset ? String(saved(url).offset[1]) : "" };
+  const values = (url) => {
+    const d = of(url);
+    const scale = number(d.scale), x = number(d.x), y = number(d.y);
+    return { level: d.level || undefined, scale: Number.isFinite(scale) && scale > 0 ? scale : 100, offset: d.x !== "" && d.y !== "" && Number.isFinite(x) && Number.isFinite(y) ? [x, y] : undefined };
+  };
+  const shown = (url) => laid[url]?.shown === true;
+
+  const toggle = async (url) => {
+    setBusy(url);
+    onNote(null);
+    try {
+      if (laid[url] === undefined) {
+        const answer = await run("open_underlay", { url, ...values(url) });
+        const mine = answer.underlays?.[answer.index];
+        setLevels(answer.levels ?? []);
+        setLaid((all) => ({ ...all, [url]: { index: answer.index, shown: true } }));
+        // where the viewer laid it (in the middle of the model, without a place of its own)
+        if (mine) setDrafts((all) => ({ ...all, [url]: { ...of(url), x: String(Math.round(mine.offset[0] * 1000) / 1000), y: String(Math.round(mine.offset[1] * 1000) / 1000), level: mine.level } }));
+      } else {
+        const next = !laid[url].shown;
+        await run("underlays", { action: "set", index: laid[url].index, shown: next });
+        setLaid((all) => ({ ...all, [url]: { ...all[url], shown: next } }));
+      }
+    } catch (e) {
+      onNote(`The drawing could not be laid in the model: ${e.message ?? e}`);
+    }
+    setBusy(null);
+  };
+  const change = async (url, patch) => {
+    const draft = { ...of(url), ...patch };
+    setDrafts((all) => ({ ...all, [url]: draft }));
+    if (laid[url] === undefined) return;
+    const scale = number(draft.scale), x = number(draft.x), y = number(draft.y);
+    const set = { action: "set", index: laid[url].index };
+    if (Number.isFinite(scale) && scale > 0) set.scale = scale;
+    if (draft.x !== "" && draft.y !== "" && Number.isFinite(x) && Number.isFinite(y)) set.offset = [x, y];
+    if (draft.level) set.level = draft.level;
+    await run("underlays", set).catch((e) => onNote(String(e.message ?? e)));
+  };
+  const save = (url) => {
+    const v = values(url);
+    const rest = project.drawings.filter((d) => d.file !== url);
+    keep(withPlatform(project.source, { drawings: [...rest, { file: url, level: v.level ?? "", scale: v.scale, offset: v.offset ?? null }] }));
+  };
+  // a drawing from this computer: put in the project's folder and named among its documents
+  const upload = async (file) => {
+    const folder = project.file.replace(/[.]project[.]ifcx$/, "");
+    const name = file.name.replace(/[\\/:*?"<>|]+/g, "_");
+    try {
+      const answer = await fetch(`${folder}/${encodeURIComponent(name)}`, { method: "PUT", body: file });
+      if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+      const platform = project.source.data.find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM] ?? {};
+      const path = `${folder.split("/").pop()}/${name}`;
+      keep(withPlatform(project.source, { documents: [...(platform.documents ?? []).filter((d) => d.path !== path), { label: name, path }] }));
+    } catch (e) {
+      onNote(`This server does not keep files, so the drawing could not be added (${e.message}).`);
+    }
+  };
+
+  return (
+    <>
+      <div className="left-panel-toolbar">
+        <span className="left-panel-title">Drawings in 3D</span>
+      </div>
+      <ul className="models drawings">
+        {drawings.map((d) => (
+          <li key={d.url} className={open === d.url ? "model open" : "model"}>
+            <div className="model-row">
+              <input type="checkbox" checked={shown(d.url)} disabled={!ready || busy === d.url} onChange={() => toggle(d.url)} aria-label={`Show ${d.label} in the model`} />
+              <button className="model-name" onClick={() => setOpen(open === d.url ? null : d.url)} title={`${d.label}: lay it in the model, on a level`}>
+                {d.label}
+              </button>
+              {saved(d.url) && <span className="version-chip" title="Its place is kept in the project file">1:{saved(d.url).scale}</span>}
+            </div>
+            {open === d.url && (
+              <div className="model-body">
+                <label className="field">
+                  <span>Level</span>
+                  <select value={of(d.url).level} disabled={!editable} onChange={(e) => change(d.url, { level: e.target.value })}>
+                    <option value="">{levels.length ? "Lowest level" : "Lowest level (shown once laid)"}</option>
+                    {levels.map((l) => (
+                      <option key={l.path} value={l.path}>
+                        {l.name} ({l.elevation.toFixed(2)} m)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Scale</span>
+                  <select value={of(d.url).scale} disabled={!editable} onChange={(e) => change(d.url, { scale: e.target.value })}>
+                    {[...new Set([Number(of(d.url).scale), ...SCALES])].filter(Number.isFinite).sort((a, b) => a - b).map((s) => (
+                      <option key={s} value={String(s)}>
+                        {s === 1 ? "1:1 (CAD, metres)" : `1:${s}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="place" title="Where the origin of the drawing lies in the model (metres)">
+                  {[["x", "X"], ["y", "Y"]].map(([key, label]) => (
+                    <label key={key}>
+                      <span>{label}</span>
+                      <input value={of(d.url)[key]} disabled={!editable} onChange={(e) => change(d.url, { [key]: e.target.value })} aria-label={`${label} of ${d.label}`} />
+                    </label>
+                  ))}
+                </div>
+                {editable && (
+                  <div className="place-actions">
+                    <button onClick={() => save(d.url)} title="Keeps the level, the scale and the place of this drawing in the project file">
+                      Save place
+                    </button>
+                    <a href={d.url} target="_blank" rel="noreferrer">
+                      Open the file
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {editable && (
+        <label className="upload">
+          Add drawing (PDF, DXF, DWG)…
+          <input type="file" accept=".pdf,.dxf,.dwg" onChange={(e) => e.target.files[0] && upload(e.target.files[0])} />
+        </label>
+      )}
+    </>
+  );
+}

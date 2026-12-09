@@ -4,6 +4,7 @@ import { readProject, readProjects, saveProject, withPlacement, withPlatform } f
 import { Extensions, readExtensions, BUILT_IN } from "./extensions.jsx";
 import ProjectInfo from "./ProjectInfo.jsx";
 import Reports from "./Reports.jsx";
+import Drawings from "./Drawings.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
 import Checking from "./Checking.jsx";
@@ -648,6 +649,7 @@ export default function App() {
                   ))}
                 </ul>
 
+                <Drawings project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} />
                 {project.links?.length > 0 && (
                   <>
                     <div className="left-panel-toolbar">

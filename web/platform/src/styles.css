@@ -162,6 +162,8 @@ input.group-name:focus { outline: 1px solid var(--theme-accent); background: var
 .calc li button.on { background: var(--theme-accent-soft); }
 .calc .code { flex: none; width: 52px; font-family: var(--oa-font-numbers); color: var(--theme-accent-tint); }
 .calc .what { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drawings .place { grid-template-columns: repeat(2, 1fr); margin-top: 4px; }
+.place-actions a { align-self: center; color: var(--theme-accent-tint); font-size: var(--oa-size-label); }
 /* the place of a model, the branches of an IFC-Git project, the options of serial housing */
 .place { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
 .place label { display: flex; flex-direction: column; font-size: var(--oa-size-label); color: var(--theme-text-secondary); }

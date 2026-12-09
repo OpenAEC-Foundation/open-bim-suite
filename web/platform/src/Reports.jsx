@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { REPORT_KINDS, REPORT_PROGRAMS, withReports } from "./project.js";
+import { REPORT_KINDS, REPORT_PROGRAMS, REPORT_TOOLS, withReports } from "./project.js";
 import { STATUS } from "./store.js";
 
 // The reports of the project: the structural calculation, an analysis (FEM) calculation, the
@@ -45,6 +45,15 @@ export default function Reports({ project, editable, keep }) {
     }
   };
 
+  // the tool a report was made with: in the suite it opens beside the platform, on the web in a tab
+  const inSuite = typeof window.ipc?.postMessage === "function";
+  const toolOf = (report) => REPORT_TOOLS[report.program] ?? null;
+  const openTool = (report) => {
+    const tool = toolOf(report);
+    if (!tool) return;
+    if (inSuite) window.ipc.postMessage(JSON.stringify({ o3v: "tool", tool: tool.tool, beside: true }));
+    else if (tool.url) window.open(tool.url, "_blank", "noopener");
+  };
   const shown = reports.find((r) => r.id === open);
   return (
     <section className="sheet reports">
@@ -102,6 +111,11 @@ export default function Reports({ project, editable, keep }) {
                   <button disabled={!r.path} onClick={() => setOpen(open === r.id ? null : r.id)}>
                     {open === r.id ? "Close" : "Open"}
                   </button>
+                  {toolOf(r) && (inSuite || toolOf(r).url) && (
+                    <button onClick={() => openTool(r)} title={inSuite ? `Shows ${r.program} beside the platform` : `Opens ${r.program} in a tab`}>
+                      Open tool
+                    </button>
+                  )}
                   {editable && <button onClick={() => set(reports.filter((x) => x.id !== r.id))}>Remove</button>}
                 </td>
               </tr>
