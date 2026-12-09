@@ -266,10 +266,11 @@ export default function App() {
 
   const properties = selection?.properties ? Object.entries(selection.properties).filter(([, value]) => !/^\s*[\[{]/.test(String(value))) : [];
   const count = selection?.elements?.length ?? 0;
-  // a CPT of a subsurface model: its pane opens when one is selected, and closes with it
+  // a CPT of a subsurface model: selected, its properties say it is one, and a click there
+  // opens its graph; the graph closes with the selection
   const cpt = useMemo(() => cptOf(selection), [selection]);
   useEffect(() => {
-    setPane((now) => (cpt ? "cpt" : now === "cpt" ? "properties" : now));
+    setPane((now) => (!cpt && now === "cpt" ? "properties" : now));
     if (!cpt) setReport(null);
   }, [cpt?.id]);
   // a document of a model lies beside it: in the folder of the subsurface model shown
@@ -756,6 +757,11 @@ export default function App() {
                     {count === 1 ? "1 element selected" : `${count} elements selected`}
                     {selection.layer ? ` · ${selection.layer}` : ""}
                   </p>
+                  {cpt && (
+                    <button className="cpt-report" onClick={() => setPane("cpt")} title="The cone resistance and the friction ratio against the level, and the CPT report">
+                      CPT {cpt.name}: show the graph
+                    </button>
+                  )}
                   <dl className="properties">
                     {properties.map(([key, value]) => (
                       <React.Fragment key={key}>
