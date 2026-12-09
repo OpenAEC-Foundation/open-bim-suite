@@ -36,6 +36,38 @@ export function cptOf(selection) {
   };
 }
 
+/** The layer of a CPT that is selected: a piece of its column in the subsurface model. */
+export function layerOf(selection) {
+  const p = selection?.properties;
+  if (!p || p["ogs::cpt::layer::cptId"] === undefined) return null;
+  return { cptId: String(p["ogs::cpt::layer::cptId"]), soil: String(p["ogs::cpt::layer::soil"] ?? p.Name ?? ""), top: number(p["ogs::cpt::layer::topNap"]), bottom: number(p["ogs::cpt::layer::bottomNap"]) };
+}
+
+// the subsurface models read so far, by address
+const read = new Map();
+/** The CPT with this id out of a subsurface model file, or null when the file has none. */
+export async function cptFromModel(url, cptId) {
+  if (!read.has(url)) read.set(url, fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null));
+  const model = await read.get(url);
+  const node = model?.data?.find((n) => n.attributes?.["ogs::cpt"] && String(n.attributes["ogs::cpt"].id) === String(cptId));
+  if (!node) return null;
+  const a = node.attributes, c = a["ogs::cpt"], doc = a["openaec::document"];
+  const series = (s) => ({ depth: (s?.depth ?? []).map(Number), value: (s?.value ?? []).map(Number) });
+  return {
+    id: String(c.id),
+    name: String(a["bsi::ifc::prop::Name"] ?? a["bsi::ifc::prop::name"] ?? c.id),
+    date: String(c.date ?? ""),
+    by: String(c.equipment ?? ""),
+    x: c.xRd ?? null,
+    y: c.yRd ?? null,
+    ground: c.groundLevelNap ?? 0,
+    depth: c.finalDepth ?? 0,
+    qc: series(a["ogs::cpt::qc"]),
+    rf: series(a["ogs::cpt::rf"]),
+    report: doc?.path ? { label: String(doc.label ?? "CPT report"), path: String(doc.path) } : null,
+  };
+}
+
 const fixed = (v, digits = 2) => (v === null || !Number.isFinite(v) ? "–" : v.toFixed(digits));
 
 /** The cone resistance (from the left) and the friction ratio (from the right) against the level. */
@@ -72,6 +104,9 @@ function Chart({ cpt }) {
           {nap % 5 === 0 && <text x={left - 4} y={y(cpt.ground - nap) + 3} textAnchor="end">{nap}</text>}
         </g>
       ))}
+      {cpt.layer && cpt.layer.top !== null && cpt.layer.bottom !== null && (
+        <rect x={left} y={y(cpt.ground - cpt.layer.top)} width={width} height={Math.max(2, y(cpt.ground - cpt.layer.bottom) - y(cpt.ground - cpt.layer.top))} className="picked-layer" />
+      )}
       <rect x={left} y={top} width={width} height={height} className="frame" />
       <path d={line(cpt.rf, rfX)} className="rf" />
       <path d={line(cpt.qc, qcX)} className="qc" />
@@ -95,6 +130,12 @@ export default function Cpt({ cpt, onReport, onView }) {
         <dd>{fixed(cpt.depth)} m</dd>
         <dt>RD x, y</dt>
         <dd>{fixed(cpt.x)}, {fixed(cpt.y)}</dd>
+        {cpt.layer && (
+          <>
+            <dt>Picked layer</dt>
+            <dd>{cpt.layer.soil || "–"}, NAP {fixed(cpt.layer.top)} to {fixed(cpt.layer.bottom)} m</dd>
+          </>
+        )}
       </dl>
       <button className="cpt-report" onClick={onView} title="The graph over the view, to zoom in and read values">
         View the CPT

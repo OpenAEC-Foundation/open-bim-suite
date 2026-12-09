@@ -13,7 +13,7 @@ import Admin from "./Admin.jsx";
 import WorkViews from "./WorkViews.jsx";
 import Checking from "./Checking.jsx";
 import Ifcx from "./Ifcx.jsx";
-import Cpt, { cptOf, CptViewer } from "./Cpt.jsx";
+import Cpt, { cptOf, layerOf, cptFromModel, CptViewer } from "./Cpt.jsx";
 import Ribbon, { Group, Large, Small, Tick, Column, Icon } from "./Ribbon.jsx";
 
 // The BIM platform: the project is looked at, not changed. On the left the project and its
@@ -346,9 +346,32 @@ export default function App() {
   const count = selection?.elements?.length ?? 0;
   // a CPT of a subsurface model: selected, its properties say it is one, and a click there
   // opens its graph; the graph closes with the selection
-  const cpt = useMemo(() => cptOf(selection), [selection]);
+  // a layer of a CPT counts as its CPT: the test is read from the subsurface model's own file
+  const picked = useMemo(() => cptOf(selection), [selection]);
+  const layer = useMemo(() => (picked ? null : layerOf(selection)), [selection, picked]);
+  const [ofLayer, setOfLayer] = useState(null);
   useEffect(() => {
-    setPane((now) => (!cpt && now === "cpt" ? "properties" : now));
+    let live = true;
+    setOfLayer(null);
+    if (!layer || !project) return undefined;
+    (async () => {
+      const files = project.models.filter((m) => /[.]ifcx$/i.test(versionShown(m).file)).sort((a, b) => shown.includes(b.id) - shown.includes(a.id)).map((m) => versionShown(m).file);
+      const from = String(selection?.properties?.SourceModel ?? "");
+      const first = files.filter((f) => from && decodeURIComponent(f).includes(from));
+      for (const file of [...first, ...files.filter((f) => !first.includes(f))]) {
+        const found = await cptFromModel(file, layer.cptId);
+        if (!live) return;
+        if (found) return setOfLayer({ ...found, layer });
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [layer?.cptId, layer?.top, projectId]);
+  const cpt = picked ?? ofLayer;
+  // the graph comes with the selection and goes with it
+  useEffect(() => {
+    setPane((now) => (cpt ? "cpt" : now === "cpt" ? "properties" : now));
     if (!cpt) setReport(null);
   }, [cpt?.id]);
   // a document of a model lies beside it: in the folder of the subsurface model shown

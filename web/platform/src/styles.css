@@ -290,6 +290,7 @@ input.group-name:focus { outline: 1px solid var(--theme-accent); background: var
 .platform-right.wide { width: 320px; }
 .cpt-chart { width: 100%; height: auto; display: block; font-size: 9px; font-family: var(--oa-font-numbers); fill: var(--theme-text-secondary); }
 .cpt-chart .frame { fill: none; stroke: var(--theme-border); }
+.cpt-chart .picked-layer { fill: var(--theme-accent); opacity: 0.28; }
 .cpt-chart .grid { stroke: var(--theme-border-subtle); stroke-width: 0.5; }
 .cpt-chart .grid.strong { stroke: var(--theme-border); }
 .cpt-chart path { fill: none; stroke-width: 1; }
