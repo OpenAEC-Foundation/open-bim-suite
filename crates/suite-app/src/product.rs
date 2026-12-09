@@ -47,6 +47,12 @@ pub enum Product {
     /// Open Calc Studio, the cost estimating program of the same house: its web version in a web
     /// frame. The estimate of the project.
     Calc,
+    /// Open FEM Studio, the structural analysis program of the same house, in a web frame.
+    Fem,
+    /// Open CalcSheet Studio, the calculation sheets of the same house, in a web frame.
+    CalcSheet,
+    /// Open Energy Studio, the energy program of the same house, in a web frame.
+    Energy,
     /// Facility management: the building's installations as assets, the sensors linked to them
     /// and what they measure, over the model.
     Fm,
@@ -62,7 +68,7 @@ impl std::fmt::Display for Product {
 }
 
 impl Product {
-    pub const ALL: [Product; 14] = [Product::Viewer, Product::Ifcx, Product::Validator, Product::Pointcloud, Product::Analysis, Product::Modeller, Product::Docs, Product::Fm, Product::Gis, Product::Library, Product::Planner, Product::Geotechnics, Product::Calc, Product::Platform];
+    pub const ALL: [Product; 17] = [Product::Viewer, Product::Ifcx, Product::Validator, Product::Pointcloud, Product::Analysis, Product::Modeller, Product::Docs, Product::Fm, Product::Gis, Product::Library, Product::Planner, Product::Geotechnics, Product::Calc, Product::Fem, Product::CalcSheet, Product::Energy, Product::Platform];
 
     /// Its key on the command line, in the preferences and in a web address (`?product=`).
     pub fn key(self) -> &'static str {
@@ -79,6 +85,9 @@ impl Product {
             Product::Planner => "planner",
             Product::Geotechnics => "geotechnics",
             Product::Calc => "calc",
+            Product::Fem => "fem",
+            Product::CalcSheet => "calcsheet",
+            Product::Energy => "energy",
             Product::Fm => "fm",
             Product::Platform => "platform",
         }
@@ -100,6 +109,9 @@ impl Product {
             "planner" => Some(Product::Planner),
             "geotechnics" | "geotechniek" | "geotech" => Some(Product::Geotechnics),
             "calc" | "estimate" | "begroting" => Some(Product::Calc),
+            "fem" | "fem-studio" => Some(Product::Fem),
+            "calcsheet" | "calcsheet-studio" => Some(Product::CalcSheet),
+            "energy" | "energie" => Some(Product::Energy),
             "fm" | "facility" | "facility-management" => Some(Product::Fm),
             "platform" | "bim-platform" => Some(Product::Platform),
             _ => None,
@@ -122,6 +134,9 @@ impl Product {
             Product::Planner => "Planner",
             Product::Geotechnics => "Geotech",
             Product::Calc => "Calc",
+            Product::Fem => "FEM",
+            Product::CalcSheet => "CalcSheet",
+            Product::Energy => "Energy",
             Product::Fm => "FM",
             Product::Platform => "Platform",
         }
@@ -142,6 +157,9 @@ impl Product {
             Product::Planner => "Planner",
             Product::Geotechnics => "Geotechniek Studio",
             Product::Calc => "Calc Studio",
+            Product::Fem => "FEM Studio",
+            Product::CalcSheet => "CalcSheet Studio",
+            Product::Energy => "Energy Studio",
             Product::Fm => "Facility Management",
             Product::Platform => "BIM Platform",
         }
@@ -152,7 +170,7 @@ impl Product {
     pub fn stage(self) -> Option<&'static str> {
         match self {
             Product::Modeller => Some("(alpha, not usable)"),
-            Product::Pointcloud | Product::Analysis | Product::Docs | Product::Gis | Product::Planner | Product::Geotechnics | Product::Calc | Product::Library | Product::Fm | Product::Platform => Some("(alpha)"),
+            Product::Pointcloud | Product::Analysis | Product::Docs | Product::Gis | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy | Product::Library | Product::Fm | Product::Platform => Some("(alpha)"),
             Product::Viewer | Product::Validator | Product::Ifcx => None,
         }
     }
@@ -172,6 +190,9 @@ impl Product {
             Product::Planner => l.text("De planning van het project: de webversie van Open Planner Studio in een webframe", "The planning of the project: the web version of Open Planner Studio in a web frame"),
             Product::Geotechnics => l.text("Sonderingen, grondmodel en paalberekeningen: de webversie van Open Geotechniek Studio in een webframe", "CPTs, ground model and pile calculations: the web version of Open Geotechniek Studio in a web frame"),
             Product::Calc => l.text("De begroting van het project: de webversie van Open Calc Studio in een webframe", "The cost estimate of the project: the web version of Open Calc Studio in a web frame"),
+            Product::Fem => l.text("Constructief rekenen: Open FEM Studio in een webframe", "Structural analysis: Open FEM Studio in a web frame"),
+            Product::CalcSheet => l.text("Rekenbladen en het constructierapport: Open CalcSheet Studio in een webframe", "Calculation sheets and the structural report: Open CalcSheet Studio in a web frame"),
+            Product::Energy => l.text("De energieprestatie van het gebouw: Open Energy Studio in een webframe", "The energy performance of the building: Open Energy Studio in a web frame"),
             Product::Fm => l.text("Facility management: installaties, sensoren en meetwaarden over het model", "Facility management: installations, sensors and readings over the model"),
             Product::Platform => l.text("Het BIM-platform: het project bekijken zoals op het web, met een lichte interface", "The BIM platform: look at the project as on the web, with a light interface"),
         }
@@ -192,6 +213,9 @@ impl Product {
             Product::Planner => "product.planner",
             Product::Geotechnics => "product.geotechnics",
             Product::Calc => "product.calc",
+            Product::Fem => "product.fem",
+            Product::CalcSheet => "product.calcsheet",
+            Product::Energy => "product.energy",
             Product::Fm => "product.fm",
             Product::Platform => "product.platform",
         }
@@ -213,6 +237,9 @@ impl Product {
             Product::Planner => &[RibbonPage::Planner],
             Product::Geotechnics => &[RibbonPage::GeoStudio],
             Product::Calc => &[RibbonPage::CalcStudio],
+            Product::Fem => &[RibbonPage::FemStudio],
+            Product::CalcSheet => &[RibbonPage::CalcSheetStudio],
+            Product::Energy => &[RibbonPage::EnergyStudio],
             Product::Fm => &[RibbonPage::Fm, RibbonPage::View],
             // a light interface: one tab with what looking at a project takes
             Product::Platform => &[RibbonPage::Platform],
@@ -234,6 +261,9 @@ impl Product {
             Product::Planner => "Open BIM Planner",
             Product::Geotechnics => "Open BIM Geotechnics",
             Product::Calc => "Open BIM Calc",
+            Product::Fem => "Open BIM FEM",
+            Product::CalcSheet => "Open BIM CalcSheet",
+            Product::Energy => "Open BIM Energy",
             Product::Fm => "Open BIM FM",
             Product::Platform => "Open BIM Platform",
         }
@@ -254,6 +284,9 @@ impl Product {
             Product::Planner => "open-bim-planner",
             Product::Geotechnics => "open-bim-geotechnics",
             Product::Calc => "open-bim-calc",
+            Product::Fem => "open-bim-fem",
+            Product::CalcSheet => "open-bim-calcsheet",
+            Product::Energy => "open-bim-energy",
             Product::Fm => "open-bim-fm",
             Product::Platform => "open-bim-platform",
         }
@@ -281,6 +314,9 @@ impl Product {
             // the same web frame as the Planner
             Product::Geotechnics => cfg!(all(feature = "planner", windows)),
             Product::Calc => cfg!(all(feature = "planner", windows)),
+            Product::Fem => cfg!(all(feature = "planner", windows)),
+            Product::CalcSheet => cfg!(all(feature = "planner", windows)),
+            Product::Energy => cfg!(all(feature = "planner", windows)),
             // part of the viewer: it looks at installations and colours them by what they measure
             Product::Fm => cfg!(feature = "viewer"),
             // part of the viewer: it only looks, with fewer tools
@@ -387,6 +423,12 @@ pub enum RibbonPage {
     GeoStudio,
     /// Calc: the web frame of Open Calc Studio.
     CalcStudio,
+    /// FEM: the web frame of Open FEM Studio.
+    FemStudio,
+    /// CalcSheet: the web frame of Open CalcSheet Studio.
+    CalcSheetStudio,
+    /// Energy: the web frame of Open Energy Studio.
+    EnergyStudio,
     /// FM: the assets, the sensors and their readings.
     Fm,
     /// The BIM platform: opening, the camera, a section and a measure. No more than that.
@@ -415,6 +457,9 @@ impl RibbonPage {
             RibbonPage::Planner => "Planner",
             RibbonPage::GeoStudio => "Geotech",
             RibbonPage::CalcStudio => "Calc",
+            RibbonPage::FemStudio => "FEM",
+            RibbonPage::CalcSheetStudio => "CalcSheet",
+            RibbonPage::EnergyStudio => "Energy",
             RibbonPage::Fm => "FM",
             RibbonPage::Platform => "Platform",
             RibbonPage::Geo => l.text("Geotechniek", "Geotechnics"),
@@ -639,8 +684,8 @@ mod tests {
         assert_eq!(Product::parse("modeler"), Some(Product::Modeller));
         assert_eq!(Product::parse("editor"), None);
         // the switch: short names, and the four in alpha are the grey ones
-        assert_eq!(Product::ALL.map(Product::label), ["View", "IFCX", "Validator", "PointCloud", "Struct", "Modeller", "Docs", "FM", "GIC", "Library", "Planner", "Geotech", "Calc", "Platform"]);
-        assert_eq!(Product::ALL.map(|p| p.stage().is_some()), [false, false, false, true, true, true, true, true, true, true, true, true, true, true]);
+        assert_eq!(Product::ALL.map(Product::label), ["View", "IFCX", "Validator", "PointCloud", "Struct", "Modeller", "Docs", "FM", "GIC", "Library", "Planner", "Geotech", "Calc", "FEM", "CalcSheet", "Energy", "Platform"]);
+        assert_eq!(Product::ALL.map(|p| p.stage().is_some()), [false, false, false, true, true, true, true, true, true, true, true, true, true, true, true, true, true]);
     }
 
     #[test]
@@ -651,7 +696,7 @@ mod tests {
         names.dedup();
         ids.sort();
         ids.dedup();
-        assert_eq!((names.len(), ids.len()), (14, 14));
+        assert_eq!((names.len(), ids.len()), (17, 17));
         // the Studio is what was released as the viewer: same name, same installer id
         assert_eq!((Edition::Studio.name(), Edition::Studio.app_id()), ("Open BIM Suite", "open-3d-viewer"));
         assert_eq!(Edition::Only(Product::Modeller).products(), vec![Product::Modeller]);

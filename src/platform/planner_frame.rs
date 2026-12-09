@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use windows::Win32::Foundation::{HWND, RECT};
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use wry::{Rect, WebContext, WebView, WebViewBuilder};
+use wry::{Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
 
 
 /// How far the frame stays from the window's left, top, right and bottom, in pixels before the
@@ -53,30 +53,41 @@ fn bounds(window: &impl HasWindowHandle, [left, top, right, bottom]: Insets) -> 
 thread_local! {
     /// The web view of this thread's window, the context that holds its data folder, and where
     /// the frame was last laid (`None`: hidden).
-    static VIEW: RefCell<Option<(WebView, WebContext, Option<Bounds>)>> = const { RefCell::new(None) };
-    /// The page the web view shows: the product's whose frame was laid last.
-    static SHOWN: RefCell<String> = const { RefCell::new(String::new()) };
+    static VIEW: RefCell<[Option<(WebView, WebContext, Option<Bounds>)>; 2]> = const { RefCell::new([None, None]) };
+    /// The page each web view shows: the product's whose frame was laid last.
+    static SHOWN: RefCell<[String; 2]> = const { RefCell::new([String::new(), String::new()]) };
+    /// The theme each page was last told: dark or light.
+    static THEMED: RefCell<[Option<bool>; 2]> = const { RefCell::new([None, None]) };
 }
 
 /// Lays the frame in `window`, `insets` from its edges, and shows it, or hides it (`None`); a
 /// frame that already lies so is left alone. The first frame makes the web view and loads the
 /// page; an error then says the web view could not be made (its runtime is missing, or its data
 /// folder cannot be written). To be called on the thread of the window.
-pub fn place(window: &impl HasWindowHandle, insets: Option<Insets>, url: &str) -> Result<(), String> {
+///
+/// There are two frames: `slot` 0 is the product's page, 1 the tool beside it.
+///
+/// The page follows the app's theme, light or dark (`dark`): the tools of the house set their
+/// colours by `data-theme` and `data-oa-theme` on the page, which a script of the frame keeps at
+/// the app's, and the web view tells pages that follow the system the same.
+pub fn place(window: &impl HasWindowHandle, slot: usize, insets: Option<Insets>, url: &str, dark: bool) -> Result<(), String> {
+    use wry::WebViewExtWindows;
     let frame = match insets {
         Some(insets) => Some(bounds(window, insets).ok_or("the window has no handle")?),
         None => None,
     };
-    VIEW.with_borrow_mut(|view| {
+    VIEW.with_borrow_mut(|views| {
+        let alone = views.iter().all(Option::is_none);
+        let view = &mut views[slot];
         // another product's page: the one web view goes there (the page left starts again when
         // its product is shown again)
         if frame.is_some() {
-            let other = SHOWN.with_borrow(|shown| shown != url);
+            let other = SHOWN.with_borrow(|shown| shown[slot] != url);
             if other {
                 if let Some((view, _, _)) = view.as_ref() {
                     view.load_url(url).map_err(|e| e.to_string())?;
                 }
-                SHOWN.with_borrow_mut(|shown| *shown = url.to_string());
+                SHOWN.with_borrow_mut(|shown| shown[slot] = url.to_string());
             }
         }
         match (view.as_mut(), frame) {
@@ -89,6 +100,11 @@ pub fn place(window: &impl HasWindowHandle, insets: Option<Insets>, url: &str) -
                 }
             }
             (Some((view, _, laid)), Some(frame)) => {
+                if THEMED.with_borrow(|themed| themed[slot] != Some(dark)) {
+                    let _ = view.set_theme(theme(dark));
+                    let _ = view.evaluate_script(&format!("window.__o3vTheme && window.__o3vTheme('{}')", name(dark)));
+                    THEMED.with_borrow_mut(|themed| themed[slot] = Some(dark));
+                }
                 if *laid != Some(frame) {
                     view.set_bounds(rect(frame)).map_err(|e| e.to_string())?;
                     if laid.is_none() {
@@ -103,14 +119,22 @@ pub fn place(window: &impl HasWindowHandle, insets: Option<Insets>, url: &str) -
                 let mut context = WebContext::new(data_folder());
                 let made = WebViewBuilder::new_with_web_context(&mut context)
                     .with_url(url)
+                    .with_theme(theme(dark))
+                    .with_initialization_script(follow_theme(dark))
                     .with_bounds(rect(frame))
                     // the app keeps the keyboard until the page is clicked
                     .with_focused(false)
                     .build_as_child(window);
                 match made {
-                    Ok(made) => *view = Some((made, context, Some(frame))),
+                    Ok(made) => {
+                        *view = Some((made, context, Some(frame)));
+                        THEMED.with_borrow_mut(|themed| themed[slot] = Some(dark));
+                    }
                     Err(e) => {
-                        remove_leftover(window);
+                        // (the leftover is found by its kind: only when no other frame is there)
+                        if alone {
+                            remove_leftover(window);
+                        }
                         return Err(e.to_string());
                     }
                 }
@@ -120,21 +144,32 @@ pub fn place(window: &impl HasWindowHandle, insets: Option<Insets>, url: &str) -
     })
 }
 
+fn theme(dark: bool) -> wry::Theme {
+    if dark { wry::Theme::Dark } else { wry::Theme::Light }
+}
+
+fn name(dark: bool) -> &'static str {
+    if dark { "dark" } else { "light" }
+}
+
+/// The script every page of the frame starts with: it keeps the page's theme at the app's (the one
+/// last told on this site, else the one the frame was made with), also when the page sets its own.
+fn follow_theme(dark: bool) -> String {
+    format!(
+        "(function(){{var t='{}';try{{t=localStorage.getItem('o3v.theme')||t}}catch(e){{}}function a(){{var e=document.documentElement;if(!e)return;['data-theme','data-oa-theme'].forEach(function(k){{if(e.getAttribute(k)!==t)e.setAttribute(k,t)}});e.style.colorScheme=t}}a();try{{new MutationObserver(a).observe(document.documentElement,{{attributes:true,attributeFilter:['data-theme','data-oa-theme']}})}}catch(e){{}}window.__o3vTheme=function(n){{t=n;try{{localStorage.setItem('o3v.theme',n)}}catch(e){{}}a()}}}})();",
+        name(dark)
+    )
+}
+
 /// Loads the page again, when the frame is there.
 pub fn reload() -> Result<(), String> {
-    VIEW.with_borrow(|view| match view {
-        Some((view, _, _)) => view.reload().map_err(|e| e.to_string()),
-        None => Ok(()),
-    })
+    VIEW.with_borrow(|views| views.iter().flatten().try_for_each(|(view, _, _)| view.reload().map_err(|e| e.to_string())))
 }
 
 /// Gives the keyboard back to the app's window: the page keeps it after a click in it, and a
 /// click on the app's own controls does not take it away by itself.
 pub fn release_keyboard() -> Result<(), String> {
-    VIEW.with_borrow(|view| match view {
-        Some((view, _, _)) => view.focus_parent().map_err(|e| e.to_string()),
-        None => Ok(()),
-    })
+    VIEW.with_borrow(|views| views.iter().flatten().try_for_each(|(view, _, _)| view.focus_parent().map_err(|e| e.to_string())))
 }
 
 /// The web view's data folder: `webview` in the app's settings folder, or the folder

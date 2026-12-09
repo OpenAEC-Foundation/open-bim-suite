@@ -250,7 +250,9 @@ pub enum Msg {
     PlannerReload,
     /// What starting Geotechniek Studio's web version on this computer gave: started (the frame
     /// loads its page again), already there, or why not.
-    GeotechnicsStarted(Result<bool, String>),
+    ToolStarted(Result<bool, String>),
+    /// The tool shown beside the product, in the right half of the workspace (`None`: none).
+    Beside(Option<Product>),
     /// The page of the Planner's web frame opens in the system's browser.
     PlannerBrowser,
     /// What laying or hiding the Planner's web frame gave: an error when it could not be made.
@@ -310,6 +312,9 @@ pub struct Studio {
     /// The window is open, and where the Planner's web frame was last laid in it (`None`: hidden).
     window_open: bool,
     planner_shown: Option<[f32; 4]>,
+    /// The tool beside the product, and where its frame was last laid.
+    beside: Option<Product>,
+    beside_shown: Option<[f32; 4]>,
     /// Why the web frame could not be made (no web view runtime), until Refresh tries again.
     planner_failed: Option<String>,
     /// The window shows the view alone, with no title bar, ribbon, panes or status bar: the app is
@@ -423,6 +428,8 @@ impl Studio {
             sized: false,
             window_open: false,
             planner_shown: None,
+            beside: None,
+            beside_shown: None,
             planner_failed: None,
             embedded: false,
             planner_pointer: None,

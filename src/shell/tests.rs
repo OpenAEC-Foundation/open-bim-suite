@@ -972,15 +972,17 @@ fn geotechniek_studio_is_a_product_on_the_switch_with_its_page_in_the_web_frame(
     let _ = studio.update(Msg::Product(Product::Geotechnics));
     assert_eq!((studio.product(), studio.ribbon_page()), (Product::Geotechnics, RibbonPage::GeoStudio));
     // its page: the web version on this computer, unless the environment names another
-    assert_eq!(studio.frame_url(), Some(super::products::geotechnics_url()));
-    if std::env::var("O3V_GEOTECHNICS_URL").is_err() {
-        assert_eq!(studio.frame_url().as_deref(), Some("http://localhost:3020/"));
-    }
+    let tool = super::products::web_tool(Product::Geotechnics).expect("a web tool");
+    assert_eq!(studio.frame_url(), super::products::tool_url(tool));
+    assert!(studio.frame_url().is_some(), "its repository here, else its web version on the web");
     // the page has its own ribbon: the app keeps its tabs only
     assert!(studio.page_is_interface());
     // its repository on this computer, when it is beside this one
-    if let Some(folder) = super::products::geotechnics_folder() {
+    if let Some(folder) = super::products::tool_folder(tool) {
         assert!(folder.join("package.json").is_file());
+        if std::env::var("O3V_GEOTECHNICS_URL").is_err() {
+            assert_eq!(studio.frame_url().as_deref(), Some("http://localhost:3020/"));
+        }
     }
     // no window yet: no frame; under it the page names the program and opens it outside
     assert_eq!(studio.planner_area(), None);
@@ -1003,6 +1005,27 @@ fn geotechniek_studio_is_a_product_on_the_switch_with_its_page_in_the_web_frame(
     assert!(studio.planner_area().is_some());
     // the switch says what it is
     assert!(iced_test::simulator(studio.view()).find("Active tool").is_ok());
+    // a tool beside it: each page has a half of the workspace
+    let whole = studio.planner_area().expect("frame");
+    assert!(studio.beside_choices().contains(&super::products::Beside(Some(Product::Calc))));
+    let _ = studio.update(Msg::Beside(Some(Product::Calc)));
+    let scale = studio.prefs.scale() as f32;
+    let (left, right) = (studio.planner_area().expect("left"), studio.beside_area().expect("right"));
+    assert_eq!((left[0], left[1], left[3]), (whole[0], whole[1], whole[3]));
+    assert_eq!(left[0] + left[2], 1400.0 * scale / 2.0);
+    assert_eq!((right[0], right[1], right[3]), (1400.0 * scale / 2.0, whole[1], whole[3]));
+    assert!(iced_test::simulator(studio.view()).find("Beside").is_ok());
+    // beside a product the app draws, the tool has the right half under the ribbon and the
+    // product the left; the tool is not offered beside itself
+    let _ = studio.update(Msg::Product(Product::Viewer));
+    assert_eq!(studio.planner_area(), None);
+    let beside = studio.beside_area().expect("beside the viewer");
+    assert_eq!(beside[0], 1400.0 * scale / 2.0);
+    assert!(beside[1] > whole[1], "under the ribbon of the viewer");
+    let _ = studio.update(Msg::Product(Product::Calc));
+    assert_eq!((studio.beside(), studio.beside_area()), (None, None));
+    assert!(studio.planner_area().is_some());
+    let _ = studio.update(Msg::Beside(None));
     let _ = studio.update(Msg::Product(Product::Viewer));
     assert_eq!(studio.planner_area(), None);
 }

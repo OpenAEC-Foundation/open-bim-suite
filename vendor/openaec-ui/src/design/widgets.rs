@@ -474,7 +474,7 @@ where
 /// that has something over its window the menu would lie under.
 pub fn select_telling<'a, T, M>(
     look: Look,
-    options: &'a [T],
+    options: impl std::borrow::Borrow<[T]> + 'a,
     selected: Option<T>,
     on_select: impl Fn(T) -> M + 'a,
     density: Density,

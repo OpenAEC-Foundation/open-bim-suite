@@ -242,13 +242,43 @@ impl Studio {
     /// The page the product shown has in the web frame: the Planner its web version, the platform
     /// its page when one is named (see [`platform_url`]). `None` for a product the app draws itself.
     pub fn frame_url(&self) -> Option<String> {
-        match self.product() {
+        Self::url_of(self.product())
+    }
+
+    /// The page `product` has in a web frame, when it is a web tool with a page to show.
+    pub fn url_of(product: Product) -> Option<String> {
+        match product {
             Product::Planner => Some(PLANNER_URL.to_string()),
-            Product::Geotechnics => Some(geotechnics_url()),
             Product::Calc => Some(calc_url()),
             Product::Platform => platform_url(),
-            _ => None,
+            other => web_tool(other).and_then(tool_url),
         }
+    }
+
+    /// The tool shown beside the product, in the right half of the workspace, and its page.
+    pub fn beside(&self) -> Option<Product> {
+        self.beside.filter(|&p| p != self.product() && self.products.contains(&p))
+    }
+
+    pub fn beside_url(&self) -> Option<String> {
+        self.beside().and_then(Self::url_of)
+    }
+
+    /// The tools that can stand beside the product: the web tools of this build that have a page.
+    pub fn beside_choices(&self) -> Vec<Beside> {
+        std::iter::once(Beside(None)).chain(self.products.iter().copied().filter(|&p| p != self.product() && Self::url_of(p).is_some()).map(|p| Beside(Some(p)))).collect()
+    }
+
+    /// Where the frame of the tool beside the product lies: the right half of the workspace.
+    pub fn beside_area(&self) -> Option<[f32; 4]> {
+        let scale = self.prefs.scale() as f32;
+        self.beside_insets().map(|[left, top, right, bottom]| [left, top, (self.width * scale - left - right).max(1.0), (self.height * scale - top - bottom).max(1.0)])
+    }
+
+    pub fn beside_insets(&self) -> Option<[f32; 4]> {
+        self.beside_url()?;
+        let [_, top, right, bottom] = self.frame_base()?;
+        Some([self.width * self.prefs.scale() as f32 / 2.0, top, right, bottom])
     }
 
     /// Whether the page in the web frame is the whole interface of the product shown: the
@@ -257,7 +287,7 @@ impl Studio {
         // the Planner and Geotechniek Studio bring their own ribbon too: the app keeps its tabs
         // only, so the page has the room and stays where it is. A frame that could not be made
         // gets the ribbon back, for Refresh.
-        self.frame_url().is_some() && self.planner_failed.is_none() && matches!(self.product(), Product::Platform | Product::Planner | Product::Geotechnics | Product::Calc)
+        self.frame_url().is_some() && self.planner_failed.is_none() && matches!(self.product(), Product::Platform | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy)
     }
 
     /// How far the Planner's web frame stays from the window's left, top, right and bottom, in
@@ -265,15 +295,25 @@ impl Studio {
     /// these and the window's size as the system gives it at that moment, which the size the
     /// window last told the shell may not be (a window just opened, or moved to another display).
     pub fn planner_insets(&self) -> Option<[f32; 4]> {
+        self.frame_url()?;
+        let [left, top, right, bottom] = self.frame_base()?;
+        // with a tool beside it the product's page has the left half
+        let right = if self.beside_url().is_some() { self.width * self.prefs.scale() as f32 / 2.0 } else { right };
+        Some([left, top, right, bottom])
+    }
+
+    /// The workspace a web frame can take, as insets from the window's edges: for the product's
+    /// page, for the tool beside it, or for both, each a half.
+    fn frame_base(&self) -> Option<[f32; 4]> {
         use openaec_ui::design::shell::{RIBBON, RIBBON_TABS, STATUSBAR, TITLEBAR};
-        if self.frame_url().is_none() || self.backstage || self.dialog.is_some() || self.product_menu || !self.window_open || self.planner_failed.is_some() {
+        if (self.frame_url().is_none() && self.beside_url().is_none()) || self.backstage || self.dialog.is_some() || self.product_menu || !self.window_open || self.planner_failed.is_some() {
             return None;
         }
         let folded = (self.compact() && self.ribbon_folded) || self.page_is_interface();
         let (mut top, mut bottom) = (TITLEBAR + RIBBON_TABS + if folded { 0.0 } else { RIBBON }, STATUSBAR);
         // a page that is the whole interface keeps its place: making room for a tip would move
         // the page's own ribbon up and down under the pointer
-        if let Some(at) = self.planner_pointer.filter(|_| !self.page_is_interface()) {
+        if let Some(at) = self.planner_pointer.filter(|_| !self.page_is_interface() && self.beside_url().is_none()) {
             if at.y >= if folded { TITLEBAR } else { TITLEBAR + RIBBON_TABS } && at.y < top {
                 top += if folded { PLANNER_TIP } else { PLANNER_RIBBON_TIP };
             }
@@ -293,21 +333,35 @@ impl Studio {
         let answer = matches!(message, Msg::PlannerFrame(_) | Msg::PlannerDone(_));
         let named = if crate::frame_log::on() { format!("{message:?}") } else { String::new() };
         let task = crate::frame_log::time(crate::frame_log::Phase::Update, || named, || self.update(message));
-        if self.frame_url().is_none() {
-            // the pointer is followed on the Planner only: what it was says nothing on return
+        if self.frame_url().is_none() && self.beside_url().is_none() {
+            // the pointer is followed while a frame shows only: what it was says nothing on return
             self.planner_pointer = None;
         }
         // a frame that shows is laid again after every message: the window may have changed
         // without telling (the frame itself skips what it already is)
         let area = self.planner_insets();
-        if answer || (area.is_none() && self.planner_shown.is_none()) {
+        let beside = self.beside_insets();
+        if answer || (area.is_none() && self.planner_shown.is_none() && beside.is_none() && self.beside_shown.is_none()) {
             return task;
         }
         self.planner_shown = area;
+        self.beside_shown = beside;
         #[cfg(all(feature = "planner", windows))]
         {
             let url = self.frame_url().unwrap_or_default();
-            return Task::batch([task, iced::window::latest().and_then(move |id| { let url = url.clone(); iced::window::run(id, move |window| crate::planner_frame::place(&window, area, &url)) }).map(Msg::PlannerFrame)]);
+            let other = self.beside_url().unwrap_or_default();
+            // the pages follow the app's theme: dark when its workspace is
+            let w = self.look().color.workspace;
+            let dark = 0.299 * w.r + 0.587 * w.g + 0.114 * w.b < 0.5;
+            return Task::batch([
+                task,
+                iced::window::latest()
+                    .and_then(move |id| {
+                        let (url, other) = (url.clone(), other.clone());
+                        iced::window::run(id, move |window| crate::planner_frame::place(&window, 0, area, &url, dark).and(crate::planner_frame::place(&window, 1, beside, &other, dark)))
+                    })
+                    .map(Msg::PlannerFrame),
+            ]);
         }
         #[cfg(not(all(feature = "planner", windows)))]
         task
@@ -364,46 +418,82 @@ pub(crate) fn platform_url() -> Option<String> {
     std::env::var("O3V_PLATFORM_URL").ok().filter(|url| !url.trim().is_empty())
 }
 
-/// The page Geotechniek Studio shows in its web frame: the one the environment names in
-/// `O3V_GEOTECHNICS_URL`, else the web version of Open Geotechniek Studio as it runs on this
-/// computer (`npm run dev` in its `apps/desktop`). It has no address on the web yet.
-pub(crate) fn geotechnics_url() -> String {
-    std::env::var("O3V_GEOTECHNICS_URL").ok().filter(|url| !url.trim().is_empty()).unwrap_or_else(|| GEOTECHNICS_URL.to_string())
+/// A tool of the same house that shows in a web frame and can run on this computer from its
+/// repository: Open Geotechniek Studio, Open FEM Studio, Open CalcSheet Studio.
+pub(crate) struct WebTool {
+    pub name: &'static str,
+    /// The environment variable that names its page, and the one that names its repository.
+    env_url: &'static str,
+    env_repo: &'static str,
+    /// Its repository beside this one, by the names it may have, and its web version in it.
+    folders: &'static [&'static str],
+    app: &'static str,
+    /// The port its web version is started on, on this computer.
+    pub port: u16,
+    /// Its web version on the web, where it has one.
+    hosted: Option<&'static str>,
 }
 
-/// The folder of Open Geotechniek Studio's web version in its repository on this computer: the one
-/// `O3V_GEOTECHNICS_REPO` names (the repository or its `apps/desktop`), else a folder
-/// `open-geotechniek-studio` beside the repository this program was built in or runs from.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn geotechnics_folder() -> Option<std::path::PathBuf> {
-    let app = |root: &std::path::Path| [root.to_path_buf(), root.join("apps").join("desktop")].into_iter().find(|f| f.join("package.json").is_file() && f.join("vite.config.ts").is_file());
-    if let Some(named) = std::env::var_os("O3V_GEOTECHNICS_REPO").filter(|v| !v.is_empty()) {
+const GEOTECHNICS: WebTool = WebTool { name: "Open Geotechniek Studio", env_url: "O3V_GEOTECHNICS_URL", env_repo: "O3V_GEOTECHNICS_REPO", folders: &["open-geotechniek-studio"], app: "apps/desktop", port: 3020, hosted: Some("https://open-geotechniek-studio.open-aec.com/") };
+const FEM: WebTool = WebTool { name: "Open FEM Studio", env_url: "O3V_FEM_URL", env_repo: "O3V_FEM_REPO", folders: &["open-fem-studio", "open-fem-studio-vloer"], app: "", port: 5183, hosted: None };
+const CALCSHEET: WebTool = WebTool { name: "Open CalcSheet Studio", env_url: "O3V_CALCSHEET_URL", env_repo: "O3V_CALCSHEET_REPO", folders: &["Open-CalcSheet-Studio", "open-calcsheet-studio"], app: "packages/desktop", port: 5184, hosted: None };
+const ENERGY: WebTool = WebTool { name: "Open Energy Studio", env_url: "O3V_ENERGY_URL", env_repo: "O3V_ENERGY_REPO", folders: &["open-energy-studio"], app: "", port: 5185, hosted: Some("https://open-energy-studio.open-aec.com/") };
+
+/// The web tool a product is, when it is one that can run from its repository.
+pub(crate) fn web_tool(product: Product) -> Option<&'static WebTool> {
+    match product {
+        Product::Geotechnics => Some(&GEOTECHNICS),
+        Product::Fem => Some(&FEM),
+        Product::CalcSheet => Some(&CALCSHEET),
+        Product::Energy => Some(&ENERGY),
+        _ => None,
+    }
+}
+
+/// The folder of the tool's web version in its repository on this computer: the one its
+/// environment variable names (the repository or the folder of the web version in it), else its
+/// repository beside the one this program was built in or runs from.
+pub(crate) fn tool_folder(tool: &WebTool) -> Option<std::path::PathBuf> {
+    let app = |root: &std::path::Path| [root.to_path_buf(), root.join(tool.app)].into_iter().find(|f| f.join("package.json").is_file() && (f.join("vite.config.ts").is_file() || f.join("vite.config.js").is_file()));
+    if let Some(named) = std::env::var_os(tool.env_repo).filter(|v| !v.is_empty()) {
         return app(std::path::Path::new(&named));
     }
     let starts = [std::env::current_exe().ok(), std::env::current_dir().ok(), Some(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")))];
-    starts.into_iter().flatten().flat_map(|start| start.ancestors().map(|a| a.join("open-geotechniek-studio")).collect::<Vec<_>>()).find_map(|root| app(&root))
+    starts.into_iter().flatten().flat_map(|start| start.ancestors().flat_map(|a| tool.folders.iter().map(move |name| a.join(name))).collect::<Vec<_>>()).find_map(|root| app(&root))
 }
 
-/// Whether something answers where the local web version of Geotechniek Studio runs.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn geotechnics_answers() -> bool {
-    std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], 3020)), std::time::Duration::from_millis(300)).is_ok()
+/// The address of the tool's web version on this computer.
+fn local_url(tool: &WebTool) -> String {
+    format!("http://localhost:{}/", tool.port)
 }
 
-/// Starts the web version of Open Geotechniek Studio from its repository on this computer, when
-/// the page is the local one and nothing answers there yet, and waits until it does (it takes a
-/// few seconds). `Ok(true)`: it was started and now answers, so the frame loads its page again.
+/// The page the tool shows: the one its environment variable names, else its web version on this
+/// computer when its repository is here, else its web version on the web. `None`: nowhere.
+pub(crate) fn tool_url(tool: &WebTool) -> Option<String> {
+    std::env::var(tool.env_url).ok().filter(|url| !url.trim().is_empty()).or_else(|| tool_folder(tool).map(|_| local_url(tool))).or_else(|| tool.hosted.map(str::to_string))
+}
+
+/// Whether something answers where the tool's web version runs on this computer.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn start_geotechnics() -> Result<bool, String> {
-    if geotechnics_url() != GEOTECHNICS_URL || geotechnics_answers() {
+pub(crate) fn tool_answers(tool: &WebTool) -> bool {
+    std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], tool.port)), std::time::Duration::from_millis(300)).is_ok()
+}
+
+/// Starts the tool's web version from its repository on this computer, when its page is the
+/// local one and nothing answers there yet, and waits until it does (it takes a few seconds).
+/// `Ok(true)`: it was started and now answers, so the frame loads its page again.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn start_tool(tool: &WebTool) -> Result<bool, String> {
+    if tool_url(tool).as_deref() != Some(local_url(tool).as_str()) || tool_answers(tool) {
         return Ok(false);
     }
-    let folder = geotechnics_folder().ok_or("Open Geotechniek Studio does not run on this computer and its repository was not found (set O3V_GEOTECHNICS_REPO to its folder)")?;
+    let folder = tool_folder(tool).ok_or_else(|| format!("{} does not run on this computer and its repository was not found (set {} to its folder)", tool.name, tool.env_repo))?;
+    let port = tool.port.to_string();
     let mut command = std::process::Command::new(if cfg!(windows) { "cmd" } else { "npm" });
     if cfg!(windows) {
-        command.args(["/C", "npm", "run", "dev"]);
+        command.args(["/C", "npm", "run", "dev", "--", "--port", &port, "--strictPort"]);
     } else {
-        command.args(["run", "dev"]);
+        command.args(["run", "dev", "--", "--port", &port, "--strictPort"]);
     }
     command.current_dir(&folder).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
@@ -412,18 +502,26 @@ pub(crate) fn start_geotechnics() -> Result<bool, String> {
         // no console window of its own
         command.creation_flags(0x0800_0000);
     }
-    command.spawn().map_err(|e| format!("could not start Open Geotechniek Studio in {}: {e}", folder.display()))?;
+    command.spawn().map_err(|e| format!("could not start {} in {}: {e}", tool.name, folder.display()))?;
     for _ in 0..120 {
         std::thread::sleep(std::time::Duration::from_millis(500));
-        if geotechnics_answers() {
+        if tool_answers(tool) {
             return Ok(true);
         }
     }
-    Err(format!("Open Geotechniek Studio was started in {} but does not answer on port 3020", folder.display()))
+    Err(format!("{} was started in {} but does not answer on port {}", tool.name, folder.display(), tool.port))
 }
 
-/// Where the web version of Open Geotechniek Studio runs on this computer.
-pub(crate) const GEOTECHNICS_URL: &str = "http://localhost:3020/";
+/// A choice of the list of the tool beside the product: a web tool, or none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Beside(pub Option<Product>);
+
+impl std::fmt::Display for Beside {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0.map_or("–", Product::label))
+    }
+}
+
 /// The page Calc Studio shows in its web frame: the one `O3V_CALC_URL` names, else its web version.
 pub(crate) fn calc_url() -> String {
     std::env::var("O3V_CALC_URL").ok().filter(|url| !url.trim().is_empty()).unwrap_or_else(|| CALC_URL.to_string())
