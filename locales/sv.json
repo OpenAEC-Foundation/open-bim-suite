@@ -2,6 +2,7 @@
   "locale": "sv",
   "name": "Svenska",
   "messages": {
+    "The page of the BIM platform opens here in a web frame. If this stays empty, the page cannot be reached or the system's web view is missing.": "BIM-plattformens sida öppnas här i en webbram. Förblir detta tomt går sidan inte att nå eller så saknas systemets webbvy.",
     "The BIM platform: look at the project as on the web, with a light interface": "BIM-plattformen: titta på projektet som på webben, med ett lätt gränssnitt",
     "Hairpin area": "Hårnålsområde",
     "Draws a hairpin area on the face of the selected wall": "Ritar ett hårnålsområde på ytan av den valda väggen",

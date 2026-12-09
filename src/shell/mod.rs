@@ -300,6 +300,9 @@ pub struct Studio {
     planner_shown: Option<[f32; 4]>,
     /// Why the web frame could not be made (no web view runtime), until Refresh tries again.
     planner_failed: Option<String>,
+    /// The window shows the view alone, with no title bar, ribbon, panes or status bar: the app is
+    /// embedded in a web page that brings its own interface and steers it (`platform::web`).
+    pub(crate) embedded: bool,
     /// Where the pointer is over the app's own drawing while the Planner shows.
     planner_pointer: Option<iced::Point>,
     /// In the compact layout: the side panel shown instead of the 3D view, and the folded ribbon.
@@ -377,7 +380,7 @@ impl Studio {
 
     pub fn new(mut app: App) -> Self {
         crate::app::wiring::install();
-        app.set_viewer_mode(Prefs::default().product == Product::Viewer);
+        app.set_viewer_mode(Prefs::default().product.only_looks());
         Self {
             keys: Default::default(),
             app,
@@ -407,6 +410,7 @@ impl Studio {
             window_open: false,
             planner_shown: None,
             planner_failed: None,
+            embedded: false,
             planner_pointer: None,
             compact_panel: None,
             ribbon_folded: false,

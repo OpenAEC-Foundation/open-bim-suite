@@ -15,7 +15,6 @@ use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use wry::{Rect, WebContext, WebView, WebViewBuilder};
 
-use crate::shell::PLANNER_URL as URL;
 
 /// How far the frame stays from the window's left, top, right and bottom, in pixels before the
 /// display's scale.
@@ -55,18 +54,31 @@ thread_local! {
     /// The web view of this thread's window, the context that holds its data folder, and where
     /// the frame was last laid (`None`: hidden).
     static VIEW: RefCell<Option<(WebView, WebContext, Option<Bounds>)>> = const { RefCell::new(None) };
+    /// The page the web view shows: the product's whose frame was laid last.
+    static SHOWN: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 /// Lays the frame in `window`, `insets` from its edges, and shows it, or hides it (`None`); a
 /// frame that already lies so is left alone. The first frame makes the web view and loads the
 /// page; an error then says the web view could not be made (its runtime is missing, or its data
 /// folder cannot be written). To be called on the thread of the window.
-pub fn place(window: &impl HasWindowHandle, insets: Option<Insets>) -> Result<(), String> {
+pub fn place(window: &impl HasWindowHandle, insets: Option<Insets>, url: &str) -> Result<(), String> {
     let frame = match insets {
         Some(insets) => Some(bounds(window, insets).ok_or("the window has no handle")?),
         None => None,
     };
     VIEW.with_borrow_mut(|view| {
+        // another product's page: the one web view goes there (the page left starts again when
+        // its product is shown again)
+        if frame.is_some() {
+            let other = SHOWN.with_borrow(|shown| shown != url);
+            if other {
+                if let Some((view, _, _)) = view.as_ref() {
+                    view.load_url(url).map_err(|e| e.to_string())?;
+                }
+                SHOWN.with_borrow_mut(|shown| *shown = url.to_string());
+            }
+        }
         match (view.as_mut(), frame) {
             (None, None) => {}
             (Some((view, _, laid)), None) => {
@@ -90,7 +102,7 @@ pub fn place(window: &impl HasWindowHandle, insets: Option<Insets>) -> Result<()
                 // beside the program, where an installed app may not write
                 let mut context = WebContext::new(data_folder());
                 let made = WebViewBuilder::new_with_web_context(&mut context)
-                    .with_url(URL)
+                    .with_url(url)
                     .with_bounds(rect(frame))
                     // the app keeps the keyboard until the page is clicked
                     .with_focused(false)

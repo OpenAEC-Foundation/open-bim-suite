@@ -33,6 +33,10 @@ pub fn main_as(edition: crate::product::Edition) {
         if let Some(product) = url_param("product").and_then(|p| crate::product::Product::parse(&p)) {
             studio.set_product(product);
         }
+        // `?embed=1`: the view alone, for a page that brings its own interface (see [`listen_for_page`])
+        if embedded() {
+            studio.embedded = true;
+        }
         if let Err(e) = shell::run(studio, None, antialiasing) {
             web_sys::console::error_1(&format!("Open 3D Viewer: {e}").into());
         }
@@ -80,6 +84,9 @@ pub fn files() -> impl Stream<Item = Message> {
             let _ = from_docs.send(message).await;
         }
     });
+    if embedded() {
+        listen_for_page(tx.clone());
+    }
     listen_for_drops(tx);
     rx
 }
@@ -132,6 +139,128 @@ fn listen_for_drops(tx: mpsc::UnboundedSender<Message>) {
     // the listeners live as long as the page
     over.forget();
     drop.forget();
+}
+
+/// Whether the page address says the viewer is embedded in a page of its own (`?embed=1`).
+fn embedded() -> bool {
+    url_param("embed").is_some_and(|v| v != "0")
+}
+
+/// Sends `message` (JSON text) to the page the viewer is embedded in.
+fn post_to_page(message: &serde_json::Value) {
+    let Some(window) = web_sys::window() else { return };
+    let Ok(parent) = js_sys::Reflect::get(&window, &"parent".into()) else { return };
+    let Ok(post) = js_sys::Reflect::get(&parent, &"postMessage".into()).and_then(|f| f.dyn_into::<js_sys::Function>()) else { return };
+    let _ = post.call2(&parent, &message.to_string().into(), &"*".into());
+}
+
+/// The page the viewer is embedded in steers it with the commands of the remote control, and
+/// hears what is selected.
+///
+/// - **A command.** The page posts the text of `{"o3v": 1, "id": n, "cmd": "select", "args": {..}}`
+///   to the frame; the command runs as one from the remote control does ([`App::remote`]) and the
+///   answer goes back as `{"o3v": 1, "id": n, "ok": true, "result": ..}` or with `"error"`.
+///   Only the page that holds the frame is listened to.
+/// - **The selection.** Whenever what is selected changes, the page gets
+///   `{"o3v": 1, "event": "selection", "selection": ..}`; once at the start too, with
+///   `"event": "ready"` before it.
+fn listen_for_page(tx: mpsc::UnboundedSender<Message>) {
+    use crate::remote::RemoteCall;
+    use serde_json::{json, Value};
+    let Some(window) = web_sys::window() else { return };
+    // a command, its answer awaited frame by frame (the app answers on its own thread: this one)
+    fn ask(tx: &mpsc::UnboundedSender<Message>, cmd: &str, args: Value) -> impl std::future::Future<Output = Result<Value, String>> {
+        let (call, rx) = RemoteCall::new(cmd, args);
+        let sent = tx.unbounded_send(Message::Remote(call)).is_ok();
+        async move {
+            if !sent {
+                return Err("the viewer is closing".to_string());
+            }
+            loop {
+                match rx.try_recv() {
+                    Ok(answer) => return answer,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => next_frame().await,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => return Err("the viewer dropped the command".to_string()),
+                }
+            }
+        }
+    }
+    let commands = tx.clone();
+    let parent = js_sys::Reflect::get(&window, &"parent".into()).ok();
+    let on_message = Closure::<dyn FnMut(JsValue)>::new(move |event: JsValue| {
+        // only the page that holds this frame
+        let source = js_sys::Reflect::get(&event, &"source".into()).ok();
+        if source.is_none() || source != parent {
+            return;
+        }
+        let Some(text) = js_sys::Reflect::get(&event, &"data".into()).ok().and_then(|d| d.as_string()) else { return };
+        let Ok(asked) = serde_json::from_str::<Value>(&text) else { return };
+        let (Some(_), Some(cmd)) = (asked.get("o3v"), asked.get("cmd").and_then(Value::as_str)) else { return };
+        let id = asked.get("id").cloned().unwrap_or(Value::Null);
+        // the models of the page, by their addresses: the first opened, the others added to it
+        if cmd == "open_urls" {
+            let urls: Vec<String> = asked["args"]["urls"].as_array().map(|list| list.iter().filter_map(|u| u.as_str().map(String::from)).collect()).unwrap_or_default();
+            let add = asked["args"]["add"].as_bool().unwrap_or(false);
+            let mut tx = commands.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let mut sources = Vec::new();
+                for url in &urls {
+                    match fetch(url).await {
+                        Ok(source) => sources.push(source),
+                        Err(error) => return post_to_page(&json!({ "o3v": 1, "id": id, "ok": false, "error": error })),
+                    }
+                }
+                let count = sources.len();
+                if !sources.is_empty() {
+                    let message = if add {
+                        Message::AddSeveral(sources)
+                    } else {
+                        let first = sources.remove(0);
+                        // the others wait in line until the first is there
+                        let _ = tx.send(Message::Picked(Some(first))).await;
+                        loop {
+                            for _ in 0..10 {
+                                next_frame().await;
+                            }
+                            match ask(&tx, "get_state", json!({})).await {
+                                Ok(state) if state["status"] == "loading" => continue,
+                                _ => break,
+                            }
+                        }
+                        Message::AddSeveral(sources)
+                    };
+                    let _ = tx.send(message).await;
+                }
+                post_to_page(&json!({ "o3v": 1, "id": id, "ok": true, "result": { "opened": count } }));
+            });
+            return;
+        }
+        let answer = ask(&commands, cmd, asked.get("args").cloned().unwrap_or_else(|| json!({})));
+        wasm_bindgen_futures::spawn_local(async move {
+            post_to_page(&match answer.await {
+                Ok(result) => json!({ "o3v": 1, "id": id, "ok": true, "result": result }),
+                Err(error) => json!({ "o3v": 1, "id": id, "ok": false, "error": error }),
+            });
+        });
+    });
+    let _ = window.add_event_listener_with_callback("message", on_message.as_ref().unchecked_ref());
+    on_message.forget();
+    // what is selected, told when it changes
+    wasm_bindgen_futures::spawn_local(async move {
+        post_to_page(&json!({ "o3v": 1, "event": "ready" }));
+        let mut last = None;
+        loop {
+            // a few frames between two looks
+            for _ in 0..6 {
+                next_frame().await;
+            }
+            let Ok(now) = ask(&tx, "get_selection", json!({})).await else { continue };
+            if last.as_ref() != Some(&now) {
+                post_to_page(&json!({ "o3v": 1, "event": "selection", "selection": now["selection"] }));
+                last = Some(now);
+            }
+        }
+    });
 }
 
 /// The subscription of the web app (see [`files`]).

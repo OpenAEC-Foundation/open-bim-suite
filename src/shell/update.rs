@@ -6,7 +6,7 @@ impl Studio {
         // a message changes what the commands are
         *self.commands_kept.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
         // the Viewer only looks at a view: its bar has no tools to dimension, write or cut
-        self.app.set_viewer_mode(self.product() == Product::Viewer);
+        self.app.set_viewer_mode(self.product().only_looks());
         self.app.fm.lang = self.l();
         crate::app::set_ui_language(self.l());
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -651,7 +651,7 @@ impl Studio {
         });
         // the Planner's web frame is a window of the system: the shell follows the pointer over
         // its own drawing to make room for a tip, and takes the keyboard back on a press
-        let planner = if self.product() == Product::Planner && self.planner_failed.is_none() {
+        let planner = if self.frame_url().is_some() && self.planner_failed.is_none() {
             iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => Some(Msg::PlannerPointer(Some(position))),
                 iced::Event::Mouse(iced::mouse::Event::CursorLeft) => Some(Msg::PlannerPointer(None)),

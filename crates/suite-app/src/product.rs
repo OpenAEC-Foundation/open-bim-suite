@@ -261,6 +261,11 @@ impl Product {
         }
     }
 
+    /// Whether it only looks at a project and changes nothing of it: the Viewer and the platform.
+    pub fn only_looks(self) -> bool {
+        matches!(self, Product::Viewer | Product::Platform)
+    }
+
     /// Its place in [`Product::ALL`].
     pub fn index(self) -> usize {
         Product::ALL.iter().position(|&p| p == self).unwrap_or(0)

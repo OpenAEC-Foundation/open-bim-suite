@@ -2,6 +2,7 @@
   "locale": "it",
   "name": "Italiano",
   "messages": {
+    "The page of the BIM platform opens here in a web frame. If this stays empty, the page cannot be reached or the system's web view is missing.": "La pagina della piattaforma BIM si apre qui in un riquadro web. Se resta vuoto, la pagina non è raggiungibile o manca la vista web del sistema.",
     "The BIM platform: look at the project as on the web, with a light interface": "La piattaforma BIM: guardare il progetto come sul web, con un’interfaccia leggera",
     "Hairpin area": "Zona a forcelle",
     "Draws a hairpin area on the face of the selected wall": "Disegna una zona a forcelle sulla faccia del muro selezionato",

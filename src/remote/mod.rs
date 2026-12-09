@@ -379,9 +379,34 @@ pub impl App {
             // the lamp changed: nobody waits for the answer, the window just redraws
             LINK_CHANGED => Ok(Value::Null),
             "get_state" => Ok(self.state_json()),
+            // what is selected alone: what a page around the view asks often
+            "get_selection" => Ok(json!({ "selection": self.selection_json() })),
             "list_layers" => self.list_layers(a),
             "set_layer_visibility" => self.set_layer_visibility(a),
             "list_views" => self.list_views(a),
+            // the models open together: which there are, and each shown or not
+            "list_models" => Ok(self.models_json()),
+            "set_model_visibility" => {
+                let i = a.get("model").and_then(Value::as_u64).ok_or("model (its index) is required")? as usize;
+                let visible = flag(a, "visible").ok_or("visible (true or false) is required")?;
+                if i >= self.models.len().max(1) {
+                    return Err(format!("no model {i}"));
+                }
+                let _ = self.update(Message::ModelVisible(i, visible));
+                Ok(self.models_json())
+            }
+            // what lies around the project, from the place the models have: the map under it, and
+            // the parcels and buildings around it (each answers at once; the services take a while)
+            "load_map" => {
+                let l = crate::app::generated_language();
+                let _ = self.update(Message::Gis(crate::app::GisMessage::Map(crate::app::MapMessage::Fetch(l))));
+                Ok(json!({ "asked": "map" }))
+            }
+            "load_surroundings" => {
+                let l = crate::app::generated_language();
+                let _ = self.update(Message::Gis(crate::app::GisMessage::Fetch(l)));
+                Ok(json!({ "asked": "surroundings" }))
+            }
             "apply_view" => self.remote_apply_view(a),
             "get_project_info" => self.project_info(a),
             "list_schedules" => self.schedules_json(),
@@ -1045,6 +1070,20 @@ pub impl App {
         }
         let shown: Vec<&str> = (0..model.layers.len()).filter(|&i| self.visible[i]).map(|i| model.layers[i].name.as_str()).collect();
         Ok(json!({ "changed": layers.len(), "visible_layers": shown.len(), "hidden_layers": model.layers.len() - shown.len() }))
+    }
+
+    /// The models open together, in the order they were opened: the file, whether it shows, and
+    /// which layers are its own.
+    fn models_json(&self) -> Value {
+        let one = |i: usize, model: &Model, visible: bool, layers: std::ops::Range<usize>| {
+            json!({ "index": i, "file": model.path.file_name().map(|n| n.to_string_lossy().to_string()), "format": model.format, "visible": visible, "first_layer": layers.start, "layers": layers.len() })
+        };
+        let models: Vec<Value> = if self.models.is_empty() {
+            self.model.iter().map(|m| one(0, m, true, 0..m.layers.len())).collect()
+        } else {
+            self.models.iter().enumerate().map(|(i, e)| one(i, &e.model, e.visible, e.layers.clone())).collect()
+        };
+        json!({ "models": models })
     }
 
     fn list_views(&self, a: &Value) -> Answer {

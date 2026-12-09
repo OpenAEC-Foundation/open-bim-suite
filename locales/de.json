@@ -2,6 +2,7 @@
   "locale": "de",
   "name": "Deutsch",
   "messages": {
+    "The page of the BIM platform opens here in a web frame. If this stays empty, the page cannot be reached or the system's web view is missing.": "Die Seite der BIM-Plattform öffnet sich hier in einem Webframe. Bleibt dies leer, ist die Seite nicht erreichbar oder die Webansicht des Systems fehlt.",
     "The BIM platform: look at the project as on the web, with a light interface": "Die BIM-Plattform: das Projekt ansehen wie im Web, mit einer schlanken Oberfläche",
     "Hairpin area": "Haarnadelbereich",
     "Draws a hairpin area on the face of the selected wall": "Zeichnet einen Haarnadelbereich auf die Fläche der ausgewählten Wand",

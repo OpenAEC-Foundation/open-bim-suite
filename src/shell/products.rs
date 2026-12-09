@@ -48,7 +48,7 @@ impl Studio {
         }
         // the Viewer only looks at a view: its bar has no tools to dimension, write or cut
         for app in std::iter::once(&mut self.app).chain(self.parked.iter_mut().map(|(_, a)| a)) {
-            app.set_viewer_mode(product == Product::Viewer);
+            app.set_viewer_mode(product.only_looks());
             if product == Product::Modeller && app.modeller.sketch.is_none() {
                 app.modeller.sketch = app.modeller.parked_sketch.take();
             }
@@ -239,16 +239,32 @@ impl Studio {
         self.planner_insets().map(|[left, top, right, bottom]| [left, top, (self.width * scale - left - right).max(1.0), (self.height * scale - top - bottom).max(1.0)])
     }
 
+    /// The page the product shown has in the web frame: the Planner its web version, the platform
+    /// its page when one is named (see [`platform_url`]). `None` for a product the app draws itself.
+    pub fn frame_url(&self) -> Option<String> {
+        match self.product() {
+            Product::Planner => Some(PLANNER_URL.to_string()),
+            Product::Platform => platform_url(),
+            _ => None,
+        }
+    }
+
+    /// Whether the page in the web frame is the whole interface of the product shown: the
+    /// platform's, which has its own tools, so the app shows no ribbon over it.
+    pub fn page_is_interface(&self) -> bool {
+        self.product() == Product::Platform && self.frame_url().is_some()
+    }
+
     /// How far the Planner's web frame stays from the window's left, top, right and bottom, in
     /// the window's own units: what [`Studio::planner_area`] is laid by. The frame is laid from
     /// these and the window's size as the system gives it at that moment, which the size the
     /// window last told the shell may not be (a window just opened, or moved to another display).
     pub fn planner_insets(&self) -> Option<[f32; 4]> {
         use openaec_ui::design::shell::{RIBBON, RIBBON_TABS, STATUSBAR, TITLEBAR};
-        if self.product() != Product::Planner || self.backstage || self.dialog.is_some() || !self.window_open || self.planner_failed.is_some() {
+        if self.frame_url().is_none() || self.backstage || self.dialog.is_some() || !self.window_open || self.planner_failed.is_some() {
             return None;
         }
-        let folded = self.compact() && self.ribbon_folded;
+        let folded = (self.compact() && self.ribbon_folded) || self.page_is_interface();
         let (mut top, mut bottom) = (TITLEBAR + RIBBON_TABS + if folded { 0.0 } else { RIBBON }, STATUSBAR);
         if let Some(at) = self.planner_pointer {
             if at.y >= if folded { TITLEBAR } else { TITLEBAR + RIBBON_TABS } && at.y < top {
@@ -270,7 +286,7 @@ impl Studio {
         let answer = matches!(message, Msg::PlannerFrame(_) | Msg::PlannerDone(_));
         let named = if crate::frame_log::on() { format!("{message:?}") } else { String::new() };
         let task = crate::frame_log::time(crate::frame_log::Phase::Update, || named, || self.update(message));
-        if self.product() != Product::Planner {
+        if self.frame_url().is_none() {
             // the pointer is followed on the Planner only: what it was says nothing on return
             self.planner_pointer = None;
         }
@@ -282,7 +298,10 @@ impl Studio {
         }
         self.planner_shown = area;
         #[cfg(all(feature = "planner", windows))]
-        return Task::batch([task, iced::window::latest().and_then(move |id| iced::window::run(id, move |window| crate::planner_frame::place(&window, area))).map(Msg::PlannerFrame)]);
+        {
+            let url = self.frame_url().unwrap_or_default();
+            return Task::batch([task, iced::window::latest().and_then(move |id| { let url = url.clone(); iced::window::run(id, move |window| crate::planner_frame::place(&window, area, &url)) }).map(Msg::PlannerFrame)]);
+        }
         #[cfg(not(all(feature = "planner", windows)))]
         task
     }
@@ -331,6 +350,13 @@ impl Studio {
 }
 
 /// Opens `url` in the browser: a new tab on the web, the default browser on the desktop.
+/// The page of the BIM platform, when the environment names one in `O3V_PLATFORM_URL`: the
+/// platform tab then shows that page in the web frame, as the web shows it, and not the app's own
+/// drawing of it. A trial: the page is the one in `web/platform`, served by its own server.
+pub(crate) fn platform_url() -> Option<String> {
+    std::env::var("O3V_PLATFORM_URL").ok().filter(|url| !url.trim().is_empty())
+}
+
 /// The page the Planner shows in its web frame.
 pub(crate) const PLANNER_URL: &str = "https://open-planner-studio.open-aec.com/";
 /// The room the Planner's web frame makes for a tip of the app that hangs into the workspace:

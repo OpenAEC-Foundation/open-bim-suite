@@ -2,6 +2,7 @@
   "locale": "pl",
   "name": "Polski",
   "messages": {
+    "The page of the BIM platform opens here in a web frame. If this stays empty, the page cannot be reached or the system's web view is missing.": "Strona platformy BIM otwiera się tutaj w ramce internetowej. Jeśli pozostaje pusta, strona jest nieosiągalna lub brakuje widoku internetowego systemu.",
     "The BIM platform: look at the project as on the web, with a light interface": "Platforma BIM: przeglądanie projektu jak w sieci, z lekkim interfejsem",
     "Hairpin area": "Obszar strzemion szpilkowych",
     "Draws a hairpin area on the face of the selected wall": "Rysuje obszar strzemion szpilkowych na licu zaznaczonej ściany",

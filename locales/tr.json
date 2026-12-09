@@ -2,6 +2,7 @@
   "locale": "tr",
   "name": "Türkçe",
   "messages": {
+    "The page of the BIM platform opens here in a web frame. If this stays empty, the page cannot be reached or the system's web view is missing.": "BIM platformunun sayfası burada bir web çerçevesinde açılır. Boş kalırsa sayfaya ulaşılamıyor veya sistemin web görünümü eksik.",
     "The BIM platform: look at the project as on the web, with a light interface": "BIM platformu: projeye web’deki gibi, hafif bir arayüzle bakın",
     "Hairpin area": "Firkete alanı",
     "Draws a hairpin area on the face of the selected wall": "Seçili duvarın yüzüne bir firkete alanı çizer",

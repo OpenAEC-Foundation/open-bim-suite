@@ -14,6 +14,11 @@ impl Studio {
         let look = self.look();
         let l = self.l();
         let c = look.color;
+        // embedded in a page that has its own interface: the view alone
+        if self.embedded {
+            let view: Element<'_, Msg> = if self.app.model.is_some() { self.app.workspace_view(palette(look), l).map(Msg::App) } else { Space::new().width(Length::Fill).height(Length::Fill).into() };
+            return container(view).width(Length::Fill).height(Length::Fill).style(move |_| container::Style { background: Some(c.workspace.into()), ..Default::default() }).into();
+        }
         // the ribbon's tabs are the product's
         let tabs: Vec<&str> = self.ribbon_pages().iter().map(|p| p.label(l)).collect();
         let (status_line, status_full) = self.status_line();
@@ -23,7 +28,8 @@ impl Studio {
             left.push(format!("{selected} {}", l.text("geselecteerd", "selected")));
         }
         let compact = self.compact();
-        let folded = compact && self.ribbon_folded;
+        // the platform's page brings its own tools: no ribbon of the app over it
+        let folded = (compact && self.ribbon_folded) || self.page_is_interface();
         let ribbon: Element<'_, Msg> = if folded { Space::new().into() } else { self.ribbon(look) };
         // a phone has no room for the version, and the web app has no remote control
         let status: Element<'_, Msg> = if compact { w::status_bar(look, vec![one_line(&left.join(" · "), self.width)], Vec::new()) } else { {
@@ -664,6 +670,18 @@ impl Studio {
         let l = self.l();
         // the Planner is a web page in a frame over the whole workspace: no panels, no tabs. This
         // lies under the frame, and shows while the page is not there (a dialog, no web view)
+        // the platform's page lies in the same frame, when one is named
+        if self.product() == Product::Platform && self.frame_url().is_some() {
+            let explanation = l.text(
+                "De pagina van het BIM-platform opent hier in een webframe. Blijft dit leeg, dan is de pagina niet bereikbaar of ontbreekt de webweergave van het systeem.",
+                "The page of the BIM platform opens here in a web frame. If this stays empty, the page cannot be reached or the system's web view is missing.",
+            );
+            return container(w::empty_state(look, large("project.folder"), "Open BIM Platform", explanation, None))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| container::Style { background: Some(look.color.workspace.into()), ..Default::default() })
+                .into();
+        }
         if self.product() == Product::Planner {
             let explanation = if self.planner_failed.is_some() {
                 l.text(
