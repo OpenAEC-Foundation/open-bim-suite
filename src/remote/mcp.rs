@@ -255,6 +255,16 @@ pub fn tools() -> Vec<Value> {
                 "path": { "type": "string", "description": "One PDF of all the sheets" },
                 "folder": { "type": "string", "description": "A file per sheet in this folder" }
             }), &[], false),
+        tool("analysis", "What of a structural analysis model's results is drawn. Sets, where given: force (the internal force whose line is drawn: N, Vy, Vz, Mx, My, Mz or none), set (the result set, by its place), case (the load case whose loads are drawn, by its place; null for none), deformed, reactions and supports (true or false) and scale. Answers with what is drawn now and what there is: the result sets, the load cases, and the combinations with their factors.",
+            json!({
+                "force": { "type": "string" },
+                "set": { "type": "integer" },
+                "case": { "type": ["integer", "null"] },
+                "deformed": { "type": "boolean" },
+                "reactions": { "type": "boolean" },
+                "supports": { "type": "boolean" },
+                "scale": { "type": "number" }
+            }), &[], false),
         tool("underlays", "The drawings laid on the levels (DWG, DXF, IFCCAD or PDF), drawn as lines in the 3D view and in the floor plans. list gives the levels and the underlays; add reads a drawing (path) and lays it on a level (name or path; the lowest without); set gives one (index; the last without) a level, a scale (model metres per metre of the drawing: 100 for a PDF at 1:100), an offset [x, y] in metres for its origin, or shown true/false; remove takes it away.",
             json!({
                 "action": { "type": "string", "enum": ["list", "add", "set", "remove"] },

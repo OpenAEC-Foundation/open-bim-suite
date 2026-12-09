@@ -11,7 +11,7 @@ const id = () => (crypto.randomUUID ? crypto.randomUUID() : `r-${Date.now()}-${M
 const today = () => new Date().toISOString().slice(0, 10);
 const STATES = Object.keys(STATUS);
 
-export default function Reports({ project, editable, keep, onPdf }) {
+export default function Reports({ project, editable, keep, onPdf, onShow }) {
   const [reports, setReports] = useState(project.reports);
   const [changed, setChanged] = useState(false);
   const [open, setOpen] = useState(null);
@@ -111,6 +111,11 @@ export default function Reports({ project, editable, keep, onPdf }) {
                   <button disabled={!r.path} onClick={() => setOpen(open === r.id ? null : r.id)}>
                     {open === r.id ? "Close" : "Open"}
                   </button>
+                  {onShow && (r.elements ?? []).length > 0 && (
+                    <button onClick={() => onShow(r)} title="Shows the elements of the models this report is about">
+                      In the model ({r.elements.length})
+                    </button>
+                  )}
                   {onPdf && r.path && /[.]pdf$/i.test(r.path) && (
                     <button onClick={() => onPdf({ url: urlOf(r), label: r.title })} title="Open this report in Open PDF Studio">
                       PDF Studio

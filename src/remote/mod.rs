@@ -607,6 +607,7 @@ pub impl App {
             "measure_distance" => self.measure_distance(a),
             "place_model" => self.place_model_command(a),
             "underlays" => self.underlays_command(a),
+            "analysis" => crate::remote::structural::analysis(self, a),
             #[cfg(not(target_arch = "wasm32"))]
             "export_sheets" => self.export_sheets_command(a),
             "measure_angle" => self.measure_angle(a),

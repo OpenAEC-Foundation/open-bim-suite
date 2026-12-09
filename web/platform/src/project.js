@@ -158,7 +158,7 @@ export function withReports(file, reports) {
   const children = Object.fromEntries(Object.entries(root.children ?? {}).filter(([key]) => !key.startsWith("Report_")));
   reports.forEach((r, k) => {
     children[`Report_${k + 1}_${String(r.title).replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "unnamed"}`] = r.id;
-    data.push({ path: r.id, attributes: { [CLASS]: ifc("IfcDocumentInformation"), [NAME]: r.title ?? "", [REPORT]: { kind: r.kind ?? "Other", program: r.program ?? "", status: r.status ?? "Draft", date: r.date ?? "", path: r.path ?? "" } } });
+    data.push({ path: r.id, attributes: { [CLASS]: ifc("IfcDocumentInformation"), [NAME]: r.title ?? "", [REPORT]: { kind: r.kind ?? "Other", program: r.program ?? "", status: r.status ?? "Draft", date: r.date ?? "", path: r.path ?? "", elements: r.elements ?? [] } } });
   });
   if (Object.keys(children).length) root.children = children;
   else delete root.children;

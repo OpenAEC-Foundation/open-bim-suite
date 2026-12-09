@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { connect } from "./viewer.js";
-import { readProject, readProjects, saveProject, withPlacement, withPlatform } from "./project.js";
+import { readProject, readProjects, saveProject, withPlacement, withPlatform, withReports } from "./project.js";
 import { Extensions, readExtensions, BUILT_IN } from "./extensions.jsx";
 import ProjectInfo from "./ProjectInfo.jsx";
 import Reports from "./Reports.jsx";
 import Procedures from "./Procedures.jsx";
 import Drawings from "./Drawings.jsx";
+import Analysis from "./Analysis.jsx";
 import PdfStudio, { opensInPdfStudio } from "./PdfStudio.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
@@ -22,7 +23,7 @@ import Ribbon, { Group, Large, Small, Tick, Column, Icon } from "./Ribbon.jsx";
 // The themes of the Blueprint (design 0.4).
 const THEMES = [["light", "Light"], ["dark", "Dark"], ["blueprint", "Blueprint"], ["high-contrast-dark", "High contrast dark"], ["high-contrast-light", "High contrast light"]];
 const VIEWER = "/viewer/index.html?embed=1&product=platform";
-const FILES = ".ifc,.ifcx,.ifczip,.rvt,.skp,.e57,.las,.laz,.ply";
+const FILES = ".ifc,.ifcx,.ifczip,.rvt,.skp,.e57,.las,.laz,.ply,.samjson,.ifcfemresults,.geojson";
 // The connections to be calculated, by the group their marker names (chosen from the forces of
 // the analysis model): a word of the group, what it is, and the class of its dot (the colours the
 // markers have in the model). The first group that fits takes the connection.
@@ -90,6 +91,9 @@ export default function App() {
   // the place a model is being given, before it is saved: { [model id]: { x, y, z, turned } } as typed
   const [places, setPlaces] = useState({});
   const [newBranch, setNewBranch] = useState("");
+  // the analysis model among the models shown: what of its results is drawn, and what there is
+  const [analysis, setAnalysis] = useState(null);
+  const analyse = (change) => run("analysis", change).then((a) => setAnalysis(a?.models > 0 ? a : null)).catch((e) => setNote(String(e.message ?? e)));
   // the PDF of the project that is open in Open PDF Studio, over the page ({ url, label })
   const [pdf, setPdf] = useState(null);
   useEffect(() => setPdf(null), [projectId]);
@@ -147,6 +151,40 @@ export default function App() {
     }
     setProjects((all) => all.map((p) => (p.id === project.id ? readProject(JSON.stringify(file), p.file) : p)));
   };
+  // a report and the elements of the models it is about (a calculation of a pile cap and that
+  // pile cap): linked by the GlobalId of the element, shown from either side
+  const linkReport = async (reportId) => {
+    const ids = selection?.elements ?? [];
+    const found = [];
+    for (const id of ids.slice(0, 200)) {
+      const e = await run("get_element", { id }).catch(() => null);
+      const globalId = e?.properties?.GlobalId ?? e?.properties?.Id;
+      if (globalId) found.push({ globalId: String(globalId), name: String(e.properties.Name ?? "") });
+    }
+    if (found.length === 0) return setNote("The selected element has no GlobalId to link a report to.");
+    const reports = project.reports.map((r) => (r.id === reportId ? { ...r, elements: [...(r.elements ?? []).filter((x) => !found.some((f) => f.globalId === x.globalId)), ...found] } : r));
+    await keep(withReports(project.source, reports));
+  };
+  const unlinkReport = (reportId, globalId) => keep(withReports(project.source, project.reports.map((r) => (r.id === reportId ? { ...r, elements: (r.elements ?? []).filter((x) => x.globalId !== globalId) } : r))));
+  const showElements = async (report) => {
+    const ids = [];
+    for (const e of report.elements ?? []) {
+      const answer = await run("find_elements", { text: e.globalId, limit: 3 }).catch(() => null);
+      ids.push(...(answer?.elements ?? []).map((x) => x.id));
+    }
+    if (ids.length === 0) return setNote("The elements of this report are not in the models shown: switch on the model they are in.");
+    setPage("model");
+    await run("select", { ids });
+    run("zoom_to", { target: "selection" });
+  };
+  const openReport = (r) => {
+    const folder = project.file.slice(0, project.file.lastIndexOf("/") + 1);
+    const url = r.path ? folder + r.path.split("/").map(encodeURIComponent).join("/") : null;
+    if (url && /[.]pdf$/i.test(r.path)) setPdf({ url, label: r.title });
+    else if (url) window.open(url, "_blank", "noopener");
+  };
+  const selectedGlobalId = selection?.properties?.GlobalId ?? selection?.properties?.Id;
+  const reportsOfSelection = selectedGlobalId ? (project?.reports ?? []).filter((r) => (r.elements ?? []).some((e) => e.globalId === String(selectedGlobalId))) : [];
   // a model stands where the project file says: moved and turned about its zero point
   const place = (m, placement) => {
     const at = loaded.current.indexOf(m.id);
@@ -166,6 +204,7 @@ export default function App() {
       setLayers(l?.layers ?? []);
       setInViewer(m?.models ?? []);
       setFileViews(v?.views ?? []);
+      run("analysis", {}).then((a) => setAnalysis(a?.models > 0 ? a : null)).catch(() => setAnalysis(null));
       // the connections a model marks as to be calculated (their name says so)
       const marked = await run("find_elements", { text: "TE BEREKENEN", details: true, limit: 1000 }).catch(() => null);
       setToCalc((marked?.elements ?? []).map((e) => ({ id: e.id, name: String(e.properties?.Name ?? "") })).filter((e) => e.name.startsWith("TE BEREKENEN")));
@@ -725,6 +764,11 @@ export default function App() {
               >
                 Parts
               </button>
+              {analysis && (
+                <button className={pane === "analysis" ? "on" : ""} onClick={() => setPane("analysis")}>
+                  Analysis
+                </button>
+              )}
               {cpt && (
                 <button className={pane === "cpt" ? "on" : ""} onClick={() => setPane("cpt")}>
                   CPT
@@ -737,6 +781,7 @@ export default function App() {
               )}
             </nav>
             {pane === "cpt" && cpt && <Cpt cpt={cpt} onReport={(r) => setReport({ label: r.label, url: beside(r.path) })} onView={() => setReport({ label: `CPT ${cpt.name}`, cpt })} />}
+            {pane === "analysis" && analysis && <Analysis analysis={analysis} set={analyse} />}
             {pane === "calc" && (
               <div className="calc">
                 {CALC_KINDS.map(([prefix, title, cls]) => {
@@ -786,6 +831,32 @@ export default function App() {
                       CPT {cpt.name}: show the graph
                     </button>
                   )}
+                  {(reportsOfSelection.length > 0 || (contributes && project?.reports.length > 0 && selectedGlobalId)) && (
+                    <div className="el-reports">
+                      {reportsOfSelection.map((r) => (
+                        <div key={r.id} className="el-report">
+                          <button onClick={() => openReport(r)} title={[r.kind, r.program].filter(Boolean).join(" · ")}>
+                            {r.title}
+                          </button>
+                          {contributes && (
+                            <button className="x" onClick={() => unlinkReport(r.id, String(selectedGlobalId))} title="Take this element off the report">
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      {contributes && project.reports.some((r) => !reportsOfSelection.includes(r)) && (
+                        <select value="" onChange={(e) => e.target.value && linkReport(e.target.value)} aria-label="Link a report or calculation to what is selected">
+                          <option value="">Link a report or calculation…</option>
+                          {project.reports.filter((r) => !reportsOfSelection.includes(r)).map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.title}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                  )}
                   <dl className="properties">
                     {properties.map(([key, value]) => (
                       <React.Fragment key={key}>
@@ -830,7 +901,7 @@ export default function App() {
         )}
         {extensionTab && project && extensionTab.render({ project, editable: contributes, keep, run, role })}
         {page === "extensions" && <Extensions project={project} extensions={extensions} editable={atLeast(role, "beheerder")} onInstall={(id, on) => keep(withPlatform(project.source, { extensions: on ? [...new Set([...project.extensions, id])] : project.extensions.filter((x) => x !== id) }))} />}
-        {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} onPdf={setPdf} />}
+        {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} onPdf={setPdf} onShow={showElements} />}
         {page === "procedures" && project && <Procedures project={project} editable={contributes} keep={keep} />}
         {page === "ifcx" && <Ifcx project={project} />}
         {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} />}

@@ -52,6 +52,78 @@ fn parts_of(model: &Model, a: &Value) -> Result<Vec<usize>, String> {
     }
 }
 
+/// The remote command `analysis`: what of the analysis model's results is drawn. Given, it sets
+/// the internal force whose line is drawn (`force`: N, Vy, Vz, Mx, My, Mz or none), the result set
+/// (`set`, its place), the load case whose loads are drawn (`case`, its place, or null for none),
+/// the deformed shape, the reactions and the supports (true or false) and the `scale`. It answers
+/// with what is drawn now and what there is: the result sets, the load cases and the combinations
+/// with their factors, of the first analysis model.
+pub fn analysis(app: &mut crate::app::App, a: &Value) -> Answer {
+    {
+        use crate::app::Message;
+        use crate::structural::diagrams::{Change, Force};
+        let mut changes = Vec::new();
+        if let Some(force) = a.get("force") {
+            let force = match force.as_str().map(str::to_ascii_lowercase).as_deref() {
+                None | Some("") | Some("none") => None,
+                Some("n") => Some(Force::N),
+                Some("vy") => Some(Force::Vy),
+                Some("vz") => Some(Force::Vz),
+                Some("mx") => Some(Force::Mx),
+                Some("my") => Some(Force::My),
+                Some("mz") => Some(Force::Mz),
+                Some(other) => return Err(format!("unknown force {other}: N, Vy, Vz, Mx, My, Mz or none")),
+            };
+            changes.push(Change::ForceIs(force));
+        }
+        if let Some(set) = a.get("set").and_then(Value::as_u64) {
+            changes.push(Change::SetAt(set as usize));
+        }
+        if let Some(case) = a.get("case") {
+            changes.push(Change::CaseAt(case.as_u64().map(|k| k as usize)));
+        }
+        if let Some(on) = a.get("deformed").and_then(Value::as_bool) {
+            changes.push(Change::DeformedOn(on));
+        }
+        if let Some(on) = a.get("reactions").and_then(Value::as_bool) {
+            changes.push(Change::ReactionsOn(on));
+        }
+        if let Some(on) = a.get("supports").and_then(Value::as_bool) {
+            changes.push(Change::SupportsOn(on));
+        }
+        if let Some(scale) = a.get("scale").and_then(Value::as_f64).filter(|s| *s > 0.0 && s.is_finite()) {
+            changes.push(Change::ScaleTo(scale as f32));
+        }
+        for change in changes {
+            let _ = app.update(Message::Analysis(change));
+        }
+        let shown = &app.analysis;
+        let now = json!({
+            "set": shown.set, "force": shown.force.map(|f| format!("{f:?}")), "deformed": shown.deformed, "reactions": shown.reactions,
+            "supports": shown.supports, "case": shown.loads, "scale": shown.scale,
+        });
+        let Some(doc) = app.model.as_ref().and_then(|m| m.structural.first()).map(|p| p.doc.clone()) else {
+            return Ok(json!({ "models": 0, "shown": now, "sets": [], "cases": [], "combinations": [] }));
+        };
+        let case_name = |id: &bim_structural::Id| doc.load_cases.iter().find(|c| &c.id == id).map(|c| format!("{} {}", c.number, c.name).trim().to_string());
+        let combination_name = |id: &bim_structural::Id| doc.combinations.iter().find(|c| &c.id == id).map(|c| format!("{} {}", c.number, c.name).trim().to_string());
+        Ok(json!({
+            "models": app.model.as_ref().map_or(0, |m| m.structural.len()),
+            "name": doc.name,
+            "shown": now,
+            "sets": doc.results.iter().map(|r| json!({ "number": r.number, "name": r.name })).collect::<Vec<_>>(),
+            "cases": doc.load_cases.iter().map(|c| json!({ "number": c.number, "name": c.name, "source": c.action_source })).collect::<Vec<_>>(),
+            "combinations": doc.combinations.iter().map(|c| json!({
+                "number": c.number, "name": c.name, "purpose": format!("{:?}", c.purpose),
+                "terms": c.terms.iter().map(|(what, factor)| json!({
+                    "of": match what { bim_structural::LoadRef::Case(id) => case_name(id), bim_structural::LoadRef::Combination(id) => combination_name(id) }.unwrap_or_default(),
+                    "factor": factor,
+                })).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+        }))
+    }
+}
+
 /// `list_structural`: one entry per analysis model with its source, origin and counts.
 pub fn list(model: &Model) -> Answer {
     let parts: Vec<Value> = model
