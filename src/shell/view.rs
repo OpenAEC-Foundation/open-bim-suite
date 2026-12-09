@@ -384,6 +384,7 @@ impl Studio {
             RibbonPage::Infra | RibbonPage::Civil | RibbonPage::Rail => vec![(l.text("Bestand", "File"), vec![large("file.open"), smalls(&["file.add", "file.save-as"])])],
             // the page itself is the program; the ribbon only loads it again or opens it outside
             RibbonPage::Planner => vec![("Planner", vec![large("planner.reload"), large("planner.browser")])],
+            RibbonPage::CalcStudio => vec![("Calc Studio", vec![large("calc.reload"), large("calc.browser")])],
             RibbonPage::GeoStudio => vec![("Geotechniek Studio", vec![large("geotechnics.reload"), large("geotechnics.browser")])],
             // FM: the models, the readings read in, and the model coloured by them
             // the open sketch: the tools to draw with and trim with, and how it ends
@@ -641,6 +642,24 @@ impl Studio {
                 .style(move |_| container::Style { background: Some(look.color.workspace.into()), ..Default::default() })
                 .into();
         }
+        if self.product() == Product::Calc {
+            let explanation = if self.planner_failed.is_some() {
+                l.text(
+                    "De webweergave van het systeem (WebView2 Runtime) ontbreekt of start niet. Open de begroting in de browser, of kies Vernieuwen om het opnieuw te proberen.",
+                    "The system's web view runtime (WebView2 Runtime) is missing or does not start. Open the estimate in the browser, or choose Refresh to try again.",
+                )
+            } else {
+                l.text(
+                    "De webversie van Open Calc Studio opent hier in een webframe: de begroting van het project. Blijft dit leeg, dan ontbreekt de webweergave van het systeem of is er geen internet.",
+                    "The web version of Open Calc Studio opens here in a web frame: the cost estimate of the project. If this stays empty, the system's web view is missing or there is no internet.",
+                )
+            };
+            return container(w::empty_state(look, large("project.folder"), "Open Calc Studio", explanation, Some(cm::button(look, &self.command("calc.browser"), K::Secondary, D::Regular))))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| container::Style { background: Some(look.color.workspace.into()), ..Default::default() })
+                .into();
+        }
         if self.product() == Product::Geotechnics {
             let explanation = if self.planner_failed.is_some() {
                 l.text(
@@ -687,7 +706,7 @@ impl Studio {
             // each product starts its own way: open a model, make one, or open the project's
             let open = |kind| cm::button(look, &self.command("file.open"), kind, D::Regular);
             let (icon, title, explanation, action): (_, _, _, Element<'_, Msg>) = match self.product() {
-                Product::Viewer | Product::Docs | Product::Gis | Product::Library | Product::Ifcx | Product::Planner | Product::Geotechnics | Product::Fm | Product::Platform => (
+                Product::Viewer | Product::Docs | Product::Gis | Product::Library | Product::Ifcx | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fm | Product::Platform => (
                     "project.folder",
                     l.text("Geen model geopend", "No model open"),
                     formats_hint(l),
@@ -820,7 +839,7 @@ impl Studio {
             Product::Fm => ("Facility management", Self::pane(self.app.fm_pane(look, palette(look), l))),
             // Library: the sources of library content, and the countries
             Product::Library => (l.text("Bibliotheken", "Libraries"), Self::pane(self.app.libraries_pane(palette(look), l))),
-            Product::Viewer | Product::Modeller | Product::Pointcloud | Product::Analysis | Product::Gis | Product::Ifcx | Product::Planner | Product::Geotechnics | Product::Platform => (l.text("Verkenner", "Explorer"), Self::pane(self.app.explorer_body(palette(look), l))),
+            Product::Viewer | Product::Modeller | Product::Pointcloud | Product::Analysis | Product::Gis | Product::Ifcx | Product::Planner | Product::Geotechnics | Product::Calc | Product::Platform => (l.text("Verkenner", "Explorer"), Self::pane(self.app.explorer_body(palette(look), l))),
         }
     }
 

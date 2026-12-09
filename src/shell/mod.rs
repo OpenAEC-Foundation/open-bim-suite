@@ -248,6 +248,9 @@ pub enum Msg {
     ProductMenu(bool),
     /// The Planner's web frame loads its page again.
     PlannerReload,
+    /// What starting Geotechniek Studio's web version on this computer gave: started (the frame
+    /// loads its page again), already there, or why not.
+    GeotechnicsStarted(Result<bool, String>),
     /// The page of the Planner's web frame opens in the system's browser.
     PlannerBrowser,
     /// What laying or hiding the Planner's web frame gave: an error when it could not be made.

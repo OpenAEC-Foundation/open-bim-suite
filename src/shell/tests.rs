@@ -888,7 +888,7 @@ fn project_folder(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn the_planner_lays_its_web_frame_over_the_workspace_and_hides_it_elsewhere() {
-    use openaec_ui::design::shell::{RIBBON, RIBBON_TABS, STATUSBAR, TITLEBAR};
+    use openaec_ui::design::shell::{RIBBON_TABS, STATUSBAR, TITLEBAR};
     let mut studio = Studio::new(App::default());
     // a web frame in the window: on Windows, for now
     assert_eq!(studio.products.contains(&Product::Planner), cfg!(windows));
@@ -907,7 +907,8 @@ fn the_planner_lays_its_web_frame_over_the_workspace_and_hides_it_elsewhere() {
     studio.window_open = true;
     let _ = studio.update(Msg::Sized(iced::Size::new(1400.0, 900.0)));
     // (but for the window's left and right edge, where a press resizes the window)
-    let (top, scale, edge) = (TITLEBAR + RIBBON_TABS + RIBBON, studio.prefs.scale() as f32, crate::resize_frame::EDGE);
+    // (the app keeps its tabs only: the page has its own ribbon)
+    let (top, scale, edge) = (TITLEBAR + RIBBON_TABS, studio.prefs.scale() as f32, crate::resize_frame::EDGE);
     assert_eq!(studio.planner_area(), Some([edge * scale, top * scale, (1400.0 - 2.0 * edge) * scale, (900.0 - top - STATUSBAR) * scale]));
     // a maximized window has no edges to drag
     studio.maximized = true;
@@ -922,13 +923,12 @@ fn the_planner_lays_its_web_frame_over_the_workspace_and_hides_it_elsewhere() {
     assert_eq!(studio.planner_area(), Some([edge * 1.5, top * 1.5, (800.0 - 2.0 * edge) * 1.5, (500.0 - top - STATUSBAR) * 1.5]));
     studio.prefs.scale = scale as f64;
     let _ = studio.update(Msg::Sized(iced::Size::new(1000.0, 700.0)));
-    // the pointer on the status bar: a tip there opens above it, and the frame makes room
+    // the page keeps its place wherever the pointer is: moving it for a tip made it jump
     let full = studio.planner_area().expect("frame");
     let _ = studio.update(Msg::PlannerPointer(Some(iced::Point::new(900.0, 695.0))));
-    assert_eq!(studio.planner_area().map(|[_, y, _, h]| (y, h)), Some((full[1], full[3] - PLANNER_TIP * scale)));
-    // on the ribbon: the tip of a large button hangs a little below it
+    assert_eq!(studio.planner_area(), Some(full));
     let _ = studio.update(Msg::PlannerPointer(Some(iced::Point::new(60.0, 100.0))));
-    assert_eq!(studio.planner_area().map(|[_, y, _, h]| (y, h)), Some((full[1] + PLANNER_RIBBON_TIP * scale, full[3] - PLANNER_RIBBON_TIP * scale)));
+    assert_eq!(studio.planner_area(), Some(full));
     // on the title bar its tips end above the workspace, and over the page the app sees no pointer
     let _ = studio.update(Msg::PlannerPointer(Some(iced::Point::new(60.0, 10.0))));
     assert_eq!(studio.planner_area(), Some(full));
@@ -976,8 +976,12 @@ fn geotechniek_studio_is_a_product_on_the_switch_with_its_page_in_the_web_frame(
     if std::env::var("O3V_GEOTECHNICS_URL").is_err() {
         assert_eq!(studio.frame_url().as_deref(), Some("http://localhost:3020/"));
     }
-    // it has its own ribbon over the page: the page is not the whole interface
-    assert!(!studio.page_is_interface());
+    // the page has its own ribbon: the app keeps its tabs only
+    assert!(studio.page_is_interface());
+    // its repository on this computer, when it is beside this one
+    if let Some(folder) = super::products::geotechnics_folder() {
+        assert!(folder.join("package.json").is_file());
+    }
     // no window yet: no frame; under it the page names the program and opens it outside
     assert_eq!(studio.planner_area(), None);
     {

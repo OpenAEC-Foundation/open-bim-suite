@@ -44,6 +44,9 @@ pub enum Product {
     /// Open Geotechniek Studio, the geotechnical program of the same house: its web version in a web
     /// frame, a tool within the tool. It makes the subsurface model the platform lays under a building.
     Geotechnics,
+    /// Open Calc Studio, the cost estimating program of the same house: its web version in a web
+    /// frame. The estimate of the project.
+    Calc,
     /// Facility management: the building's installations as assets, the sensors linked to them
     /// and what they measure, over the model.
     Fm,
@@ -59,7 +62,7 @@ impl std::fmt::Display for Product {
 }
 
 impl Product {
-    pub const ALL: [Product; 13] = [Product::Viewer, Product::Ifcx, Product::Validator, Product::Pointcloud, Product::Analysis, Product::Modeller, Product::Docs, Product::Fm, Product::Gis, Product::Library, Product::Planner, Product::Geotechnics, Product::Platform];
+    pub const ALL: [Product; 14] = [Product::Viewer, Product::Ifcx, Product::Validator, Product::Pointcloud, Product::Analysis, Product::Modeller, Product::Docs, Product::Fm, Product::Gis, Product::Library, Product::Planner, Product::Geotechnics, Product::Calc, Product::Platform];
 
     /// Its key on the command line, in the preferences and in a web address (`?product=`).
     pub fn key(self) -> &'static str {
@@ -75,6 +78,7 @@ impl Product {
             Product::Ifcx => "ifcx",
             Product::Planner => "planner",
             Product::Geotechnics => "geotechnics",
+            Product::Calc => "calc",
             Product::Fm => "fm",
             Product::Platform => "platform",
         }
@@ -95,6 +99,7 @@ impl Product {
             "ifcx" | "ifc" => Some(Product::Ifcx),
             "planner" => Some(Product::Planner),
             "geotechnics" | "geotechniek" | "geotech" => Some(Product::Geotechnics),
+            "calc" | "estimate" | "begroting" => Some(Product::Calc),
             "fm" | "facility" | "facility-management" => Some(Product::Fm),
             "platform" | "bim-platform" => Some(Product::Platform),
             _ => None,
@@ -116,6 +121,7 @@ impl Product {
             Product::Ifcx => "IFCX",
             Product::Planner => "Planner",
             Product::Geotechnics => "Geotech",
+            Product::Calc => "Calc",
             Product::Fm => "FM",
             Product::Platform => "Platform",
         }
@@ -135,6 +141,7 @@ impl Product {
             Product::Ifcx => "IFCX",
             Product::Planner => "Planner",
             Product::Geotechnics => "Geotechniek Studio",
+            Product::Calc => "Calc Studio",
             Product::Fm => "Facility Management",
             Product::Platform => "BIM Platform",
         }
@@ -145,7 +152,7 @@ impl Product {
     pub fn stage(self) -> Option<&'static str> {
         match self {
             Product::Modeller => Some("(alpha, not usable)"),
-            Product::Pointcloud | Product::Analysis | Product::Docs | Product::Gis | Product::Planner | Product::Geotechnics | Product::Library | Product::Fm | Product::Platform => Some("(alpha)"),
+            Product::Pointcloud | Product::Analysis | Product::Docs | Product::Gis | Product::Planner | Product::Geotechnics | Product::Calc | Product::Library | Product::Fm | Product::Platform => Some("(alpha)"),
             Product::Viewer | Product::Validator | Product::Ifcx => None,
         }
     }
@@ -164,6 +171,7 @@ impl Product {
             Product::Ifcx => l.text("Het project zoals het in IFCX staat: nodes, tabel, relaties en tekst", "The project as it stands in IFCX: nodes, table, relations and text"),
             Product::Planner => l.text("De planning van het project: de webversie van Open Planner Studio in een webframe", "The planning of the project: the web version of Open Planner Studio in a web frame"),
             Product::Geotechnics => l.text("Sonderingen, grondmodel en paalberekeningen: de webversie van Open Geotechniek Studio in een webframe", "CPTs, ground model and pile calculations: the web version of Open Geotechniek Studio in a web frame"),
+            Product::Calc => l.text("De begroting van het project: de webversie van Open Calc Studio in een webframe", "The cost estimate of the project: the web version of Open Calc Studio in a web frame"),
             Product::Fm => l.text("Facility management: installaties, sensoren en meetwaarden over het model", "Facility management: installations, sensors and readings over the model"),
             Product::Platform => l.text("Het BIM-platform: het project bekijken zoals op het web, met een lichte interface", "The BIM platform: look at the project as on the web, with a light interface"),
         }
@@ -183,6 +191,7 @@ impl Product {
             Product::Ifcx => "product.ifcx",
             Product::Planner => "product.planner",
             Product::Geotechnics => "product.geotechnics",
+            Product::Calc => "product.calc",
             Product::Fm => "product.fm",
             Product::Platform => "product.platform",
         }
@@ -203,6 +212,7 @@ impl Product {
             Product::Ifcx => &[RibbonPage::Ifcx],
             Product::Planner => &[RibbonPage::Planner],
             Product::Geotechnics => &[RibbonPage::GeoStudio],
+            Product::Calc => &[RibbonPage::CalcStudio],
             Product::Fm => &[RibbonPage::Fm, RibbonPage::View],
             // a light interface: one tab with what looking at a project takes
             Product::Platform => &[RibbonPage::Platform],
@@ -223,6 +233,7 @@ impl Product {
             Product::Ifcx => "Open BIM IFCX",
             Product::Planner => "Open BIM Planner",
             Product::Geotechnics => "Open BIM Geotechnics",
+            Product::Calc => "Open BIM Calc",
             Product::Fm => "Open BIM FM",
             Product::Platform => "Open BIM Platform",
         }
@@ -242,6 +253,7 @@ impl Product {
             Product::Ifcx => "open-bim-ifcx",
             Product::Planner => "open-bim-planner",
             Product::Geotechnics => "open-bim-geotechnics",
+            Product::Calc => "open-bim-calc",
             Product::Fm => "open-bim-fm",
             Product::Platform => "open-bim-platform",
         }
@@ -268,6 +280,7 @@ impl Product {
             Product::Planner => cfg!(all(feature = "planner", windows)),
             // the same web frame as the Planner
             Product::Geotechnics => cfg!(all(feature = "planner", windows)),
+            Product::Calc => cfg!(all(feature = "planner", windows)),
             // part of the viewer: it looks at installations and colours them by what they measure
             Product::Fm => cfg!(feature = "viewer"),
             // part of the viewer: it only looks, with fewer tools
@@ -372,6 +385,8 @@ pub enum RibbonPage {
     Planner,
     /// Geotechnics: the web frame of Open Geotechniek Studio.
     GeoStudio,
+    /// Calc: the web frame of Open Calc Studio.
+    CalcStudio,
     /// FM: the assets, the sensors and their readings.
     Fm,
     /// The BIM platform: opening, the camera, a section and a measure. No more than that.
@@ -399,6 +414,7 @@ impl RibbonPage {
             RibbonPage::Gis => "GIS",
             RibbonPage::Planner => "Planner",
             RibbonPage::GeoStudio => "Geotech",
+            RibbonPage::CalcStudio => "Calc",
             RibbonPage::Fm => "FM",
             RibbonPage::Platform => "Platform",
             RibbonPage::Geo => l.text("Geotechniek", "Geotechnics"),
@@ -623,8 +639,8 @@ mod tests {
         assert_eq!(Product::parse("modeler"), Some(Product::Modeller));
         assert_eq!(Product::parse("editor"), None);
         // the switch: short names, and the four in alpha are the grey ones
-        assert_eq!(Product::ALL.map(Product::label), ["View", "IFCX", "Validator", "PointCloud", "Struct", "Modeller", "Docs", "FM", "GIC", "Library", "Planner", "Geotech", "Platform"]);
-        assert_eq!(Product::ALL.map(|p| p.stage().is_some()), [false, false, false, true, true, true, true, true, true, true, true, true, true]);
+        assert_eq!(Product::ALL.map(Product::label), ["View", "IFCX", "Validator", "PointCloud", "Struct", "Modeller", "Docs", "FM", "GIC", "Library", "Planner", "Geotech", "Calc", "Platform"]);
+        assert_eq!(Product::ALL.map(|p| p.stage().is_some()), [false, false, false, true, true, true, true, true, true, true, true, true, true, true]);
     }
 
     #[test]
@@ -635,7 +651,7 @@ mod tests {
         names.dedup();
         ids.sort();
         ids.dedup();
-        assert_eq!((names.len(), ids.len()), (13, 13));
+        assert_eq!((names.len(), ids.len()), (14, 14));
         // the Studio is what was released as the viewer: same name, same installer id
         assert_eq!((Edition::Studio.name(), Edition::Studio.app_id()), ("Open BIM Suite", "open-3d-viewer"));
         assert_eq!(Edition::Only(Product::Modeller).products(), vec![Product::Modeller]);
@@ -662,6 +678,9 @@ mod tests {
         // Geotechniek Studio is a web page too, and is found by its Dutch name
         assert_eq!(Product::Geotechnics.pages(), [RibbonPage::GeoStudio]);
         assert_eq!(Product::parse("Geotechniek"), Some(Product::Geotechnics));
+        // and so is Calc Studio, for the estimate
+        assert_eq!(Product::Calc.pages(), [RibbonPage::CalcStudio]);
+        assert_eq!(Product::parse("begroting"), Some(Product::Calc));
         // the platform is light: one tab, and no modelling
         assert_eq!(Product::Platform.pages(), [RibbonPage::Platform]);
     }

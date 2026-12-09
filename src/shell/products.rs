@@ -245,6 +245,7 @@ impl Studio {
         match self.product() {
             Product::Planner => Some(PLANNER_URL.to_string()),
             Product::Geotechnics => Some(geotechnics_url()),
+            Product::Calc => Some(calc_url()),
             Product::Platform => platform_url(),
             _ => None,
         }
@@ -253,7 +254,10 @@ impl Studio {
     /// Whether the page in the web frame is the whole interface of the product shown: the
     /// platform's, which has its own tools, so the app shows no ribbon over it.
     pub fn page_is_interface(&self) -> bool {
-        self.product() == Product::Platform && self.frame_url().is_some()
+        // the Planner and Geotechniek Studio bring their own ribbon too: the app keeps its tabs
+        // only, so the page has the room and stays where it is. A frame that could not be made
+        // gets the ribbon back, for Refresh.
+        self.frame_url().is_some() && self.planner_failed.is_none() && matches!(self.product(), Product::Platform | Product::Planner | Product::Geotechnics | Product::Calc)
     }
 
     /// How far the Planner's web frame stays from the window's left, top, right and bottom, in
@@ -367,8 +371,66 @@ pub(crate) fn geotechnics_url() -> String {
     std::env::var("O3V_GEOTECHNICS_URL").ok().filter(|url| !url.trim().is_empty()).unwrap_or_else(|| GEOTECHNICS_URL.to_string())
 }
 
+/// The folder of Open Geotechniek Studio's web version in its repository on this computer: the one
+/// `O3V_GEOTECHNICS_REPO` names (the repository or its `apps/desktop`), else a folder
+/// `open-geotechniek-studio` beside the repository this program was built in or runs from.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn geotechnics_folder() -> Option<std::path::PathBuf> {
+    let app = |root: &std::path::Path| [root.to_path_buf(), root.join("apps").join("desktop")].into_iter().find(|f| f.join("package.json").is_file() && f.join("vite.config.ts").is_file());
+    if let Some(named) = std::env::var_os("O3V_GEOTECHNICS_REPO").filter(|v| !v.is_empty()) {
+        return app(std::path::Path::new(&named));
+    }
+    let starts = [std::env::current_exe().ok(), std::env::current_dir().ok(), Some(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")))];
+    starts.into_iter().flatten().flat_map(|start| start.ancestors().map(|a| a.join("open-geotechniek-studio")).collect::<Vec<_>>()).find_map(|root| app(&root))
+}
+
+/// Whether something answers where the local web version of Geotechniek Studio runs.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn geotechnics_answers() -> bool {
+    std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], 3020)), std::time::Duration::from_millis(300)).is_ok()
+}
+
+/// Starts the web version of Open Geotechniek Studio from its repository on this computer, when
+/// the page is the local one and nothing answers there yet, and waits until it does (it takes a
+/// few seconds). `Ok(true)`: it was started and now answers, so the frame loads its page again.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn start_geotechnics() -> Result<bool, String> {
+    if geotechnics_url() != GEOTECHNICS_URL || geotechnics_answers() {
+        return Ok(false);
+    }
+    let folder = geotechnics_folder().ok_or("Open Geotechniek Studio does not run on this computer and its repository was not found (set O3V_GEOTECHNICS_REPO to its folder)")?;
+    let mut command = std::process::Command::new(if cfg!(windows) { "cmd" } else { "npm" });
+    if cfg!(windows) {
+        command.args(["/C", "npm", "run", "dev"]);
+    } else {
+        command.args(["run", "dev"]);
+    }
+    command.current_dir(&folder).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // no console window of its own
+        command.creation_flags(0x0800_0000);
+    }
+    command.spawn().map_err(|e| format!("could not start Open Geotechniek Studio in {}: {e}", folder.display()))?;
+    for _ in 0..120 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if geotechnics_answers() {
+            return Ok(true);
+        }
+    }
+    Err(format!("Open Geotechniek Studio was started in {} but does not answer on port 3020", folder.display()))
+}
+
 /// Where the web version of Open Geotechniek Studio runs on this computer.
 pub(crate) const GEOTECHNICS_URL: &str = "http://localhost:3020/";
+/// The page Calc Studio shows in its web frame: the one `O3V_CALC_URL` names, else its web version.
+pub(crate) fn calc_url() -> String {
+    std::env::var("O3V_CALC_URL").ok().filter(|url| !url.trim().is_empty()).unwrap_or_else(|| CALC_URL.to_string())
+}
+
+/// The web version of Open Calc Studio.
+pub(crate) const CALC_URL: &str = "https://open-calc-studio.open-aec.com/";
 /// The page the Planner shows in its web frame.
 pub(crate) const PLANNER_URL: &str = "https://open-planner-studio.open-aec.com/";
 /// The room the Planner's web frame makes for a tip of the app that hangs into the workspace:

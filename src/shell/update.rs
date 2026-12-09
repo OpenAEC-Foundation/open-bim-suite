@@ -173,7 +173,17 @@ impl Studio {
             Msg::Product(product) => {
                 // a choice closes the menu of the switch
                 self.product_menu = false;
-                self.set_product(product)
+                self.set_product(product);
+                // Geotechniek Studio's page is its web version on this computer: it is started
+                // from its repository when it does not run yet
+                #[cfg(all(not(target_arch = "wasm32"), not(test)))]
+                if product == Product::Geotechnics && self.product() == product {
+                    let (tx, rx) = iced::futures::channel::oneshot::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(super::products::start_geotechnics());
+                    });
+                    return Task::perform(async move { rx.await.unwrap_or(Ok(false)) }, Msg::GeotechnicsStarted);
+                }
             }
             // choosing a ribbon tab closes Bestand; in the compact layout choosing the tab shown
             // folds the ribbon away and back
@@ -381,7 +391,7 @@ impl Studio {
                 // looks around
                 if self.dialog.is_none() && !self.backstage && !press.modifiers.control() && !press.modifiers.alt() {
                     if let Key::Character(c) = &press.key {
-                        let walks = self.app.can_walk() && self.app.key_navigation != KeyNavigation::Off && (self.app.looking() || !matches!(self.product(), Product::Modeller | Product::Docs | Product::Library | Product::Planner | Product::Geotechnics));
+                        let walks = self.app.can_walk() && self.app.key_navigation != KeyNavigation::Off && (self.app.looking() || !matches!(self.product(), Product::Modeller | Product::Docs | Product::Library | Product::Planner | Product::Geotechnics | Product::Calc));
                         if let Some(walk) = c.chars().next().filter(|_| walks).and_then(|c| Message::walk(c, true, press.modifiers.shift())) {
                             self.keys.clear();
                             return self.update(Msg::App(walk));
@@ -596,6 +606,9 @@ impl Studio {
                 #[cfg(all(feature = "planner", windows))]
                 return iced::window::latest().and_then(|id| iced::window::run(id, |_| crate::planner_frame::reload())).map(Msg::PlannerDone);
             }
+            Msg::GeotechnicsStarted(Ok(true)) => return self.update(Msg::PlannerReload),
+            Msg::GeotechnicsStarted(Ok(false)) => {}
+            Msg::GeotechnicsStarted(Err(e)) => self.app.status = Status::Error(e),
             Msg::PlannerPointer(at) => self.planner_pointer = at,
             Msg::ProductMenu(open) => self.product_menu = open,
             Msg::PlannerWindow => {}
