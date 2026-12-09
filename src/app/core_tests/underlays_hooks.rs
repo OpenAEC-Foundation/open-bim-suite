@@ -25,6 +25,33 @@ pub mod tests {
     }
 
     #[test]
+    fn the_remote_command_lists_places_and_removes_underlays() {
+        use serde_json::json;
+        let (mut app, upper) = room();
+        read_one(&mut app, &upper);
+        let listed = app.underlays_command(&json!({})).unwrap();
+        assert_eq!(listed["levels"].as_array().map(Vec::len), Some(2));
+        assert_eq!((listed["underlays"][0]["name"].as_str(), listed["underlays"][0]["level"].as_str(), listed["underlays"][0]["scale"].as_f64()), (Some("plan.dxf"), Some(&*upper), Some(1.0)));
+        // its scale, its place and its level (by its name) are set; the last underlay without an index
+        let set = app.underlays_command(&json!({"action": "set", "scale": 100.0, "offset": [2.0, 3.0], "level": "00"})).unwrap();
+        assert_eq!((set["underlays"][0]["scale"].as_f64(), set["underlays"][0]["offset"][0].as_f64(), set["underlays"][0]["offset"][1].as_f64()), (Some(100.0), Some(2.0), Some(3.0)));
+        let lines = app.underlay_segments();
+        assert_eq!((lines[0][0][0], lines[0][0][1]), (102.0, 103.0));
+        assert!(lines[0][0][2] < 0.01, "on the lower level now: {lines:?}");
+        // hidden, it draws nothing; an underlay of no level lies at the zero of the model
+        let _ = app.underlays_command(&json!({"action": "set", "index": 0, "shown": false})).unwrap();
+        assert!(app.underlay_segments().is_empty());
+        let _ = app.underlays_command(&json!({"action": "set", "index": 0, "shown": true})).unwrap();
+        app.underlays[0].level.clear();
+        assert!(app.underlay_segments()[0][0][2] < 0.01);
+        // an index that is not there, an action that is not there
+        assert!(app.underlays_command(&json!({"action": "set", "index": 5, "shown": true})).is_err());
+        assert!(app.underlays_command(&json!({"action": "turn"})).is_err());
+        let removed = app.underlays_command(&json!({"action": "remove", "index": 0})).unwrap();
+        assert_eq!(removed["underlays"].as_array().map(Vec::len), Some(0));
+    }
+
+    #[test]
     fn an_underlay_lies_on_its_level_in_the_3d_view() {
         let (mut app, upper) = room();
         read_one(&mut app, &upper);

@@ -255,6 +255,16 @@ pub fn tools() -> Vec<Value> {
                 "path": { "type": "string", "description": "One PDF of all the sheets" },
                 "folder": { "type": "string", "description": "A file per sheet in this folder" }
             }), &[], false),
+        tool("underlays", "The drawings laid on the levels (DWG, DXF, IFCCAD or PDF), drawn as lines in the 3D view and in the floor plans. list gives the levels and the underlays; add reads a drawing (path) and lays it on a level (name or path; the lowest without); set gives one (index; the last without) a level, a scale (model metres per metre of the drawing: 100 for a PDF at 1:100), an offset [x, y] in metres for its origin, or shown true/false; remove takes it away.",
+            json!({
+                "action": { "type": "string", "enum": ["list", "add", "set", "remove"] },
+                "path": { "type": "string" },
+                "index": { "type": "integer" },
+                "level": { "type": "string" },
+                "scale": { "type": "number" },
+                "offset": { "type": "array", "items": { "type": "number" } },
+                "shown": { "type": "boolean" }
+            }), &[], false),
         tool("place_model", "Where the open models lie, each moved, turned about Z and with its zero point as the project keeps them (the files are not changed). list gives each model's place; set gives a model (index or file name) a move [x, y, z] (metres), a turn (degrees, anticlockwise from above, about its zero point) or a zero point; align turns and moves it so two of its points land on two others (pairs: [{from: [x,y,z], to: [x,y,z]}, {from, to}], in the coordinates the viewport and measure_distance use); replace puts a new revision of its file (path) in its place, moved and turned as before; set also takes a pattern (file names with * and ?) so the newest file that fits stands in when the project opens and the file is gone; base places it by a coordinate base (loaded, internal, world, site, map). list also tells what each file holds (site placement, map conversion, true north) and the base and pattern in use.",
             json!({
                 "action": { "type": "string", "enum": ["list", "set", "align", "replace"] },

@@ -251,6 +251,8 @@ pub enum Msg {
     /// What starting Geotechniek Studio's web version on this computer gave: started (the frame
     /// loads its page again), already there, or why not.
     ToolStarted(Result<bool, String>),
+    /// What a page in a web frame asked of the app (JSON).
+    PageAsked(String),
     /// The tool shown beside the product, in the right half of the workspace (`None`: none).
     Beside(Option<Product>),
     /// The page of the Planner's web frame opens in the system's browser.

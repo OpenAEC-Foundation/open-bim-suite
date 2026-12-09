@@ -51,9 +51,80 @@ impl App {
         self.underlays
             .iter()
             .filter(|u| u.shown)
-            .filter_map(|u| Some(crate::underlay::world(u, self.document.level(&u.level)?.elevation)))
+            // (an underlay of no level lies at the zero of the model: a model without storeys)
+            .filter_map(|u| Some(crate::underlay::world(u, if u.level.is_empty() { 0.0 } else { self.document.level(&u.level)?.elevation })))
             .flatten()
             .collect()
+    }
+
+    /// The remote command `underlays`: the drawings laid on the levels, as lines in the 3D view.
+    /// `list` gives the levels and the underlays (index, name, level, shown, scale, offset);
+    /// `add` reads a drawing of this computer (`path`) and lays it on a level; `set` gives one
+    /// (`index`, the last without) a level (name or path), a scale (model metres per metre of the
+    /// drawing: 100 for a PDF at 1:100), where its origin lies (`offset` [x, y], metres) or
+    /// whether it shows; `remove` takes it away.
+    pub fn underlays_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
+        use serde_json::json;
+        let level_of = |app: &App, wanted: Option<&str>| -> String {
+            let levels = app.document.levels();
+            match wanted {
+                Some(wanted) => levels.iter().find(|l| l.path == wanted || l.name.eq_ignore_ascii_case(wanted)).map(|l| l.path.clone()),
+                // without one: the lowest level
+                None => levels.iter().min_by(|x, y| x.elevation.total_cmp(&y.elevation)).map(|l| l.path.clone()),
+            }
+            .unwrap_or_default()
+        };
+        let list = |app: &App| {
+            json!({
+                "levels": app.document.levels().iter().map(|l| json!({ "name": l.name, "path": l.path, "elevation": l.elevation })).collect::<Vec<_>>(),
+                "underlays": app.underlays.iter().enumerate().map(|(k, u)| json!({ "index": k, "name": u.name, "level": u.level, "shown": u.shown, "scale": u.scale, "offset": u.offset, "lines": u.segments.len() })).collect::<Vec<_>>(),
+            })
+        };
+        match a.get("action").and_then(|v| v.as_str()).unwrap_or("list") {
+            "list" => {}
+            #[cfg(not(target_arch = "wasm32"))]
+            "add" => {
+                let path = std::path::PathBuf::from(a.get("path").and_then(|v| v.as_str()).ok_or("path of the drawing required")?);
+                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                let read = std::fs::read(&path).map_err(|e| format!("{name}: {e}")).and_then(|bytes| crate::underlay::read(&name, &bytes));
+                let before = self.underlays.len();
+                let level = level_of(self, a.get("level").and_then(|v| v.as_str()));
+                self.underlay_read(&level, &name, read);
+                if self.underlays.len() == before {
+                    return Err(match &self.status { Status::Error(e) => e.clone(), _ => format!("{name}: not laid") });
+                }
+            }
+            "set" => {
+                let i = a.get("index").and_then(|v| v.as_u64()).map(|n| n as usize).unwrap_or(self.underlays.len().saturating_sub(1));
+                let level = a.get("level").and_then(|v| v.as_str()).map(|wanted| level_of(self, Some(wanted)));
+                let u = self.underlays.get_mut(i).ok_or_else(|| format!("no underlay {i}"))?;
+                if let Some(level) = level {
+                    u.level = level;
+                }
+                if let Some(scale) = a.get("scale").and_then(|v| v.as_f64()).filter(|s| *s > 0.0 && s.is_finite()) {
+                    u.scale = scale;
+                }
+                if let Some(offset) = a.get("offset").and_then(|v| v.as_array()).filter(|p| p.len() == 2) {
+                    if let (Some(x), Some(y)) = (offset[0].as_f64(), offset[1].as_f64()) {
+                        u.offset = [x, y];
+                    }
+                }
+                if let Some(shown) = a.get("shown").and_then(|v| v.as_bool()) {
+                    u.shown = shown;
+                }
+                self.refresh_underlays();
+            }
+            "remove" => {
+                let i = a.get("index").and_then(|v| v.as_u64()).map(|n| n as usize).ok_or("index required")?;
+                if i >= self.underlays.len() {
+                    return Err(format!("no underlay {i}"));
+                }
+                self.underlays.remove(i);
+                self.refresh_underlays();
+            }
+            other => return Err(format!("unknown action {other}: list, add, set or remove")),
+        }
+        Ok(list(self))
     }
 
     /// Makes the lines the 3D view draws again, after an underlay changed.

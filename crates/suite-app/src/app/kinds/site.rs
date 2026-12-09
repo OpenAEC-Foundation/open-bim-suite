@@ -35,7 +35,7 @@ pub struct Gis {
     pub geo: crate::app::kinds::site::geo::State,
     pub radius: u32,
     /// Which layers to fetch, as [`Layer::ALL`].
-    pub layers: [bool; 2],
+    pub layers: [bool; bim_gis::pdok::Layer::COUNT],
     pub fetching: bool,
     /// What the last search or fetch came to.
     pub note: Option<Note>,
@@ -43,7 +43,7 @@ pub struct Gis {
 
 impl Default for Gis {
     fn default() -> Self {
-        Gis { query: String::new(), searching: false, found: None, place: None, zero: None, zero_level: None, fetched: Vec::new(), terrain: Default::default(), map: Default::default(), geo: Default::default(), radius: RADII[1], layers: [true; 2], fetching: false, note: None }
+        Gis { query: String::new(), searching: false, found: None, place: None, zero: None, zero_level: None, fetched: Vec::new(), terrain: Default::default(), map: Default::default(), geo: Default::default(), radius: RADII[1], layers: [true; bim_gis::pdok::Layer::COUNT], fetching: false, note: None }
     }
 }
 

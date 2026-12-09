@@ -608,6 +608,16 @@ impl Studio {
                 #[cfg(all(feature = "planner", windows))]
                 return iced::window::latest().and_then(|id| iced::window::run(id, |_| crate::planner_frame::reload())).map(Msg::PlannerDone);
             }
+            Msg::PageAsked(asked) => {
+                // a page of the house asks for another tool: beside it, or in its place
+                let asked: serde_json::Value = serde_json::from_str(&asked).unwrap_or_default();
+                if asked["o3v"] == "tool" {
+                    if let Some(tool) = asked["tool"].as_str().and_then(Product::parse).filter(|p| self.products.contains(p) && Self::url_of(*p).is_some()) {
+                        let beside = asked["beside"].as_bool().unwrap_or(false) && tool != self.product();
+                        return self.update(if beside { Msg::Beside(Some(tool)) } else { Msg::Product(tool) });
+                    }
+                }
+            }
             Msg::ToolStarted(Ok(true)) => return self.update(Msg::PlannerReload),
             Msg::ToolStarted(Ok(false)) => {}
             Msg::ToolStarted(Err(e)) => self.app.status = Status::Error(e),
@@ -687,6 +697,10 @@ impl Studio {
         });
         // the Planner's web frame is a window of the system: the shell follows the pointer over
         // its own drawing to make room for a tip, and takes the keyboard back on a press
+        #[cfg(all(feature = "planner", windows))]
+        let asked = Subscription::run(crate::planner_frame::asked).map(Msg::PageAsked);
+        #[cfg(not(all(feature = "planner", windows)))]
+        let asked = Subscription::none();
         let planner = if self.frame_url().is_some() && self.planner_failed.is_none() {
             iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => Some(Msg::PlannerPointer(Some(position))),
@@ -700,6 +714,7 @@ impl Studio {
             Subscription::none()
         };
         Subscription::batch([
+            asked,
             self.app.subscription().map(Msg::App),
             planner,
             resized,

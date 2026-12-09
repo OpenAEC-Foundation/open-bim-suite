@@ -242,6 +242,67 @@ fn listen_for_page(tx: mpsc::UnboundedSender<Message>) {
             });
             return;
         }
+        // a drawing of the page, by its address, laid on a level as an underlay: read here, then
+        // placed with what the page says of it (level, scale, offset)
+        if cmd == "open_underlay" {
+            let args = asked.get("args").cloned().unwrap_or_else(|| json!({}));
+            let mut tx = commands.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let fail = |error: String| post_to_page(&json!({ "o3v": 1, "id": id, "ok": false, "error": error }));
+                let Some(url) = args["url"].as_str() else { return fail("url of the drawing required".into()) };
+                let (name, data) = match fetch(url).await {
+                    Ok(Source::Bytes { name, data }) => (name, data),
+                    Ok(_) => return fail("the drawing came as no bytes".into()),
+                    Err(error) => return fail(error),
+                };
+                let listed = match ask(&tx, "underlays", json!({ "action": "list" })).await {
+                    Ok(listed) => listed,
+                    Err(error) => return fail(error),
+                };
+                let before = listed["underlays"].as_array().map_or(0, Vec::len);
+                let levels = listed["levels"].as_array().cloned().unwrap_or_default();
+                let wanted = args["level"].as_str();
+                let level = match wanted {
+                    Some(wanted) => levels.iter().find(|l| l["path"] == wanted || l["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(wanted))),
+                    None => levels.iter().min_by(|x, y| x["elevation"].as_f64().unwrap_or(0.0).total_cmp(&y["elevation"].as_f64().unwrap_or(0.0))),
+                }
+                .and_then(|l| l["path"].as_str())
+                .unwrap_or_default()
+                .to_string();
+                next_frame().await;
+                let read = crate::underlay::read(&name, &data);
+                if let Err(error) = &read {
+                    return fail(error.clone());
+                }
+                let _ = tx.send(Message::UnderlayRead(Arc::from(level.as_str()), name, read)).await;
+                // laid once the app has taken it; then its scale and its place
+                let mut laid = Err("the drawing was not laid".to_string());
+                for _ in 0..200 {
+                    next_frame().await;
+                    match ask(&tx, "underlays", json!({ "action": "list" })).await {
+                        Ok(now) if now["underlays"].as_array().map_or(0, Vec::len) > before => {
+                            laid = Ok(now);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                if laid.is_ok() && (args.get("scale").is_some() || args.get("offset").is_some()) {
+                    let mut set = json!({ "action": "set", "index": before });
+                    for key in ["scale", "offset"] {
+                        if let Some(value) = args.get(key) {
+                            set[key] = value.clone();
+                        }
+                    }
+                    laid = ask(&tx, "underlays", set).await;
+                }
+                post_to_page(&match laid {
+                    Ok(result) => json!({ "o3v": 1, "id": id, "ok": true, "result": { "index": before, "underlays": result["underlays"], "levels": result["levels"] } }),
+                    Err(error) => json!({ "o3v": 1, "id": id, "ok": false, "error": error }),
+                });
+            });
+            return;
+        }
         let answer = ask(&commands, cmd, asked.get("args").cloned().unwrap_or_else(|| json!({})));
         wasm_bindgen_futures::spawn_local(async move {
             post_to_page(&match answer.await {

@@ -120,6 +120,10 @@ pub fn place(window: &impl HasWindowHandle, slot: usize, insets: Option<Insets>,
                 let made = WebViewBuilder::new_with_web_context(&mut context)
                     .with_url(url)
                     .with_theme(theme(dark))
+                    // what a page asks of the app (`window.ipc.postMessage`): heard by the shell
+                    .with_ipc_handler(|request| {
+                        let _ = asked_channel().0.unbounded_send(request.body().clone());
+                    })
                     .with_initialization_script(follow_theme(dark))
                     .with_bounds(rect(frame))
                     // the app keeps the keyboard until the page is clicked
@@ -142,6 +146,26 @@ pub fn place(window: &impl HasWindowHandle, slot: usize, insets: Option<Insets>,
         }
         Ok(())
     })
+}
+
+type Asked = (iced::futures::channel::mpsc::UnboundedSender<String>, std::sync::Mutex<Option<iced::futures::channel::mpsc::UnboundedReceiver<String>>>);
+
+fn asked_channel() -> &'static Asked {
+    static CHANNEL: std::sync::OnceLock<Asked> = std::sync::OnceLock::new();
+    CHANNEL.get_or_init(|| {
+        let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
+        (sender, std::sync::Mutex::new(Some(receiver)))
+    })
+}
+
+/// What the pages in the frames ask of the app, as they ask it: a page of the house that wants
+/// another tool shown posts `{"o3v":"tool","tool":"planner","beside":true}`. One listener has it.
+pub fn asked() -> iced::futures::stream::BoxStream<'static, String> {
+    use iced::futures::StreamExt;
+    match asked_channel().1.lock().ok().and_then(|mut receiver| receiver.take()) {
+        Some(receiver) => receiver.boxed(),
+        None => iced::futures::stream::pending().boxed(),
+    }
 }
 
 fn theme(dark: bool) -> wry::Theme {

@@ -33,6 +33,9 @@ const PLACES: usize = 5;
 /// The pages asked of a layer: 5000 features, more than 500 m around a place holds in a town.
 #[cfg(not(target_arch = "wasm32"))]
 const PAGES: usize = 5;
+/// The pages asked of the heights of the buildings, a hundred buildings each.
+#[cfg(not(target_arch = "wasm32"))]
+const HEIGHT_PAGES: usize = 40;
 
 
 pub use crate::app::kinds::site::gis::Note;
@@ -65,7 +68,12 @@ pub fn best<'a>(query: &str, places: &'a [Place]) -> Option<&'a Place> {
 fn word(layer: Layer, l: Language) -> &'static str {
     match layer {
         Layer::Parcels => l.text("Percelen", "Parcels"),
-        Layer::Buildings => l.text("Panden", "Buildings"),
+        Layer::Buildings => l.text("Panden (3D)", "Buildings (3D)"),
+        Layer::Roads => l.text("Wegen (BGT)", "Roads (BGT)"),
+        Layer::Roadsides => l.text("Bermen (BGT)", "Roadsides (BGT)"),
+        Layer::Water => l.text("Water (BGT)", "Water (BGT)"),
+        Layer::Vegetation => l.text("Begroeid terrein (BGT)", "Vegetation (BGT)"),
+        Layer::Bare => l.text("Onbegroeid terrein (BGT)", "Bare ground (BGT)"),
     }
 }
 
@@ -394,6 +402,19 @@ fn fetch(names: Vec<(Layer, String)>, bounds: pdok::Bounds, frame: Frame, terrai
             items.extend(page.features);
             next = page.next;
         }
+        // the buildings stand up: each with its height from the 3D register, where that has it
+        // (a register that does not answer leaves them flat)
+        if layer == Layer::Buildings && !items.is_empty() {
+            let mut heights = Vec::new();
+            let mut page = Some(pdok::heights_url(bounds));
+            for _ in 0..HEIGHT_PAGES {
+                let Some(url) = page.take() else { break };
+                let Ok((some, more)) = get(&url).and_then(|answer| pdok::parse_heights(&answer)) else { break };
+                heights.extend(some);
+                page = more;
+            }
+            pdok::with_heights(&mut items, &heights);
+        }
         out.push(model_on(name, layer, &items, &frame, next.is_some(), terrain.as_deref())?);
     }
     Ok(out)
@@ -473,6 +494,25 @@ mod tests {
         // a town centre within 500 m holds more buildings than one page: the pages are followed
         let many = fetch(vec![(Layer::Buildings, "Panden.geojson".to_string())], pdok::Bounds::around(place.rd, 500.0), Frame::at(place.rd), None).unwrap();
         assert!(many[0].count > pdok::PAGE, "{}", many[0].count);
+    }
+
+    #[test]
+    #[ignore = "asks the live services of PDOK and of the 3D register of buildings"]
+    fn the_live_services_give_the_topography_and_buildings_that_stand_up() {
+        let center = Rd::new(154_792.0, 463_172.0);
+        let names: Vec<(Layer, String)> = Layer::ALL.into_iter().filter(|l| l.topography()).map(|l| (l, format!("{}.geojson", l.key()))).collect();
+        let fetched = fetch(names, pdok::Bounds::around(center, 100.0), Frame::at(center), None).unwrap();
+        assert_eq!(fetched.len(), 5);
+        // a town centre has roads, and each layer that has something is a model
+        let roads = fetched.iter().find(|part| part.layer == Layer::Roads).unwrap();
+        assert!(roads.count > 3 && roads.model.is_some(), "{}", roads.count);
+        for part in &fetched {
+            assert_eq!(part.model.is_some(), part.count > 0, "{:?}", part.layer);
+        }
+        // the buildings stand up: the model reaches well above the ground
+        let buildings = fetch(vec![(Layer::Buildings, "Panden.geojson".to_string())], pdok::Bounds::around(center, 100.0), Frame::at(center), None).unwrap();
+        let top = buildings[0].model.as_ref().unwrap().layers.iter().flat_map(|layer| layer.positions.chunks_exact(3).map(|p| p[2])).fold(f32::NEG_INFINITY, f32::max);
+        assert!(top > 5.0, "the highest point of the buildings: {top}");
     }
 
     #[test]
