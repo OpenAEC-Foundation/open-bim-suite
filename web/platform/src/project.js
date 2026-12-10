@@ -152,7 +152,7 @@ export function withOptions(file, { types, plots }) {
 
 const REPORT = "openaec::report";
 /** What a report is, and the programs of the house a report comes from. */
-export const REPORT_KINDS = ["Structural calculation", "Analysis (FEM) calculation", "Geotechnical advice", "CPT report", "Cost estimate", "Energy calculation", "Model check", "Planning", "4D planning", "BLVC plan", "Health and safety plan (V&G)", "Other"];
+export const REPORT_KINDS = ["Structural calculation", "Analysis (FEM) calculation", "Geotechnical advice", "Pile plan", "CPT report", "Cost estimate", "Energy calculation", "Model check", "Planning", "4D planning", "BLVC plan", "Health and safety plan (V&G)", "Other"];
 /** The tool of the suite a program is, and its web version where it has one: a report opens there. */
 export const REPORT_TOOLS = {
   "Open CalcSheet Studio": { tool: "calcsheet", url: null },
@@ -161,8 +161,9 @@ export const REPORT_TOOLS = {
   "Open Calc Studio": { tool: "calc", url: "https://open-calc-studio.open-aec.com/" },
   "Open Energy Studio": { tool: "energy", url: "https://open-energy-studio.open-aec.com/" },
   "Open Planner Studio": { tool: "planner", url: "https://open-planner-studio.open-aec.com/" },
+  "Open Pile Plan Studio": { tool: "pileplan", url: "https://pile-plan-studio.open-aec.com/" },
 };
-export const REPORT_PROGRAMS = ["Open CalcSheet Studio", "Open FEM Studio", "Open Geotechniek Studio", "Open Calc Studio", "Open Energy Studio", "Open Office Studio", "Open Planner Studio", "Open BIM Suite", "Other"];
+export const REPORT_PROGRAMS = ["Open CalcSheet Studio", "Open FEM Studio", "Open Geotechniek Studio", "Open Calc Studio", "Open Energy Studio", "Open Office Studio", "Open Planner Studio", "Open Pile Plan Studio", "Open BIM Suite", "Other"];
 
 /** The reports of a project file. */
 export function readReports(file) {

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { gradient, numericNames, scaleColour } from "./formula.js";
 
 // The views by kind of work: concrete works, steel structure, masonry and so on. Each shows, of
 // all the models in the view together, only the elements of that work, whoever modelled them: the
@@ -9,6 +10,10 @@ import React, { useEffect, useRef, useState } from "react";
 // every party whose models are in the view. An element shows while its party is on and one of
 // its works is on (an element of no work follows its party alone). What is switched off is kept
 // with a saved view, so a view is a camera with its filters.
+//
+// A view can also colour the elements by a value: a property that is a number, or a formula over
+// such properties (the load on a pile over what it can bear), in a gradient from the lowest value
+// to the highest, or over a range that is typed in.
 
 const has = (pattern) => (e) => pattern.test(e.text);
 // a member of steel is of the steel structure whatever class its model gave it (a bracing drawn as a wall)
@@ -37,7 +42,7 @@ async function elementsShown(run) {
     for (const e of list) {
       const p = e.properties ?? {};
       const [material, type, name] = [p.Material ?? p.material ?? "", p.IfcType ?? p.category ?? "", p.Name ?? p.name ?? ""].map((v) => String(v).toLowerCase());
-      all.push({ id: e.id, model: decodeURIComponent(String(p.SourceModel ?? "")), material, type, name, text: `${material} ${type} ${name} ${String(p.ObjectType ?? p.type ?? p.family ?? "").toLowerCase()}` });
+      all.push({ id: e.id, props: p, model: decodeURIComponent(String(p.SourceModel ?? "")), material, type, name, text: `${material} ${type} ${name} ${String(p.ObjectType ?? p.type ?? p.family ?? "").toLowerCase()}` });
     }
     if (list.length < 1000) break;
   }
@@ -47,13 +52,22 @@ async function elementsShown(run) {
 /** The elements of each work, of `elements`. */
 export const byWork = (elements) => Object.fromEntries(WORK_VIEWS.map((w) => [w.id, elements.filter(w.test).map((e) => e.id)]));
 
+/** A value as the legend writes it: three significant digits. */
+const fmt = (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2));
+
 /** No filter: everything shows. */
-export const NO_FILTERS = { works: [], parties: [] };
+export const NO_FILTERS = { works: [], parties: [], colour: null };
 
 export default function WorkViews({ run, ready, shown, hit, off = NO_FILTERS, setOff, parties = {} }) {
   const [works, setWorks] = useState(null);
   const [busy, setBusy] = useState(false);
   const read = useRef(null);
+  // the formula as it is typed, the range it is shown over, and what came of it
+  const [typed, setTyped] = useState({ text: off.colour?.text ?? "", from: off.colour?.from ?? "", to: off.colour?.to ?? "" });
+  const [legend, setLegend] = useState(null);
+  const [names, setNames] = useState([]);
+  const coloured = useRef(false);
+  useEffect(() => setTyped({ text: off.colour?.text ?? "", from: off.colour?.from ?? "", to: off.colour?.to ?? "" }), [JSON.stringify(off.colour)]);
   // what the view shows now, as it was last made so
   const applied = useRef(JSON.stringify(NO_FILTERS));
   // other models in the view: what was read does not hold any more
@@ -67,6 +81,7 @@ export default function WorkViews({ run, ready, shown, hit, off = NO_FILTERS, se
     if (!read.current) read.current = elementsShown(run).then((elements) => ({ byWork: byWork(elements), elements }));
     const all = await read.current;
     setWorks(all.byWork);
+    setNames(numericNames(all.elements));
     return all;
   };
   const every = WORK_VIEWS.map((w) => w.id);
@@ -101,10 +116,34 @@ export default function WorkViews({ run, ready, shown, hit, off = NO_FILTERS, se
           await run("select", { clear: true }).catch(() => null);
         }
       }
+      // the colours of a value over the elements
+      if (next.colour?.text) {
+        const number = (v) => (v === "" || v === null || v === undefined ? NaN : Number(String(v).replace(",", ".")));
+        const made = gradient(elements, next.colour.text, { from: number(next.colour.from), to: number(next.colour.to) });
+        let groups = made.groups;
+        for (let tries = 0; tries < 500; tries++) {
+          try {
+            await run("color_elements", groups.length > 0 ? { colors: groups } : { reset: true });
+            break;
+          } catch (e) {
+            const named = /^(\d+) is /.exec(String(e.message ?? e));
+            if (!named) throw e;
+            groups = groups.map((g) => ({ ...g, ids: g.ids.filter((id) => id !== Number(named[1])) }));
+          }
+        }
+        coloured.current = groups.length > 0;
+        setLegend({ ...made, text: next.colour.text, error: made.count === 0 ? "No element has a value for this formula" : null });
+      } else {
+        if (coloured.current) await run("color_elements", { reset: true }).catch(() => null);
+        coloured.current = false;
+        setLegend(null);
+      }
       applied.current = JSON.stringify(next);
       setOff(next);
-    } catch {
-      read.current = null;
+    } catch (e) {
+      // a formula that cannot be read says so; anything else: read the models again next time
+      if (next.colour?.text && /formula|bracket|value is expected|ends too soon/.test(String(e.message ?? e))) setLegend({ error: String(e.message ?? e), text: next.colour.text, groups: [], count: 0 });
+      else read.current = null;
     }
     setBusy(false);
   };
@@ -136,6 +175,46 @@ export default function WorkViews({ run, ready, shown, hit, off = NO_FILTERS, se
           <span className="by">{works ? works[w.id].length : ""}</span>
         </li>
       ))}
+      <li className="view-group">
+        <span>Colour by value</span>
+      </li>
+      <li className="colour-by">
+        <input
+          list="colour-by-names"
+          value={typed.text}
+          placeholder="A property, or a formula: load / capacity"
+          disabled={!ready || busy}
+          onFocus={() => !works && load().catch(() => (read.current = null))}
+          onChange={(e) => setTyped({ ...typed, text: e.target.value })}
+          onKeyDown={(e) => e.key === "Enter" && apply({ ...off, colour: typed.text.trim() ? { text: typed.text.trim(), from: typed.from, to: typed.to } : null }, false)}
+          aria-label="Property or formula to colour the elements by"
+          title="The name of a property that is a number, or a formula over such properties with + - * / and brackets: designLoadKn / bearingCapacityReportKn. A name with spaces or signs goes between square brackets."
+        />
+        <datalist id="colour-by-names">
+          {names.map((n) => (
+            <option key={n} value={/^[A-Za-z_][\w:.]*$/.test(n) ? n : `[${n}]`} />
+          ))}
+        </datalist>
+        <div className="colour-range">
+          <input value={typed.from} placeholder="from" disabled={!ready || busy} onChange={(e) => setTyped({ ...typed, from: e.target.value })} aria-label="Lowest value of the colours" title="The value the colours start at; empty: the lowest value there is" />
+          <input value={typed.to} placeholder="to" disabled={!ready || busy} onChange={(e) => setTyped({ ...typed, to: e.target.value })} aria-label="Highest value of the colours" title="The value the colours end at; empty: the highest value there is" />
+          <button className="bar-action" disabled={!ready || busy || !typed.text.trim()} onClick={() => apply({ ...off, colour: { text: typed.text.trim(), from: typed.from, to: typed.to } }, false)}>
+            Colour
+          </button>
+          <button className="bar-action" disabled={!ready || busy || !off.colour} onClick={() => apply({ ...off, colour: null }, false)} title="Gives the elements their own colours back">
+            Clear
+          </button>
+        </div>
+        {legend?.error && <p className="colour-error">{legend.error}</p>}
+        {legend && !legend.error && (
+          <div className="colour-legend" title={`${legend.count} elements have a value for ${legend.text}`}>
+            <span>{fmt(legend.low)}</span>
+            <span className="bar" style={{ background: `linear-gradient(to right, ${[0, 0.25, 0.5, 0.75, 1].map((s) => `rgb(${scaleColour(s).join(",")})`).join(", ")})` }} />
+            <span>{fmt(legend.high)}</span>
+            <span className="by">{legend.count}</span>
+          </div>
+        )}
+      </li>
       {partyNames.length > 1 && (
         <>
           <li className="view-group">

@@ -10,6 +10,9 @@ import { opensInPdfStudio } from "./PdfStudio.jsx";
 // (`openaec::platform.drawings`).
 
 const SCALES = [20, 50, 100, 200, 500, 1000];
+// the kinds of drawing, in the order they are listed, with their names
+const KINDS = [["plan", "Plans"], ["foundation", "Foundation"], ["pile plan", "Pile plans"], ["section", "Sections"], ["elevation", "Elevations"], ["detail", "Details"], ["site", "Site"], ["cpt positions", "CPT positions"], ["overview", "Overviews"], ["other", "Other"]];
+const kindOf = (d) => (KINDS.some(([k]) => k === d.kind) ? d.kind : "other");
 const number = (text) => Number(String(text).replace(",", "."));
 
 export default function Drawings({ project, run, ready, session, editable, keep, onNote, title, folded, onPdf, filter }) {
@@ -19,6 +22,9 @@ export default function Drawings({ project, run, ready, session, editable, keep,
   const [open, setOpen] = useState(null);
   const [drafts, setDrafts] = useState({});
   const [busy, setBusy] = useState(null);
+  // the groups that are folded away: a party, or a kind of drawing of a party
+  const [folds, setFolds] = useState({});
+  const fold = (key) => setFolds((all) => ({ ...all, [key]: !all[key] }));
   // the version of a drawing that is laid, where it has more than one: by the drawing, the file
   const [picked, setPicked] = useState({});
   const fileOf = (url) => picked[url] ?? url;
@@ -131,103 +137,135 @@ export default function Drawings({ project, run, ready, session, editable, keep,
         {title ?? <span className="left-panel-title">Drawings in 3D</span>}
       </div>
       <ul className={folded ? "models drawings folded" : "models drawings"}>
-        {drawings.map((d) => (
-          <li key={d.url} className={open === d.url ? "model open" : "model"}>
-            <div className="model-row">
-              <input type="checkbox" checked={shown(d.url)} disabled={!ready || busy === d.url} onChange={() => toggle(d.url)} aria-label={`Show ${d.label} in the model`} />
-              <button className="model-name" onClick={() => setOpen(open === d.url ? null : d.url)} title={`${d.label}: lay it in the model, on a level`}>
-                {d.label}
-              </button>
-              {saved(d.url) && <span className="version-chip" title="Its place is kept in the project file">1:{saved(d.url).scale}</span>}
-            </div>
-            {open === d.url && (
-              <div className="model-body">
-                {(d.versions ?? []).length > 1 && (
-                  <label className="field">
-                    <span>Version</span>
-                    <select value={fileOf(d.url)} onChange={(e) => pick(d.url, e.target.value)} aria-label={`Version of ${d.label}`} title="The versions of this drawing, by the day they were sent; each is laid at the same place">
-                      {[...d.versions].reverse().map((v) => (
-                        <option key={v.url} value={v.url}>
-                          {v.date}{v.sending ? ` · ${v.sending.replace(/^\d+ \d\d-\d\d-\d{4} ?/, "")}` : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                <label className="field">
-                  <span>Level</span>
-                  <select value={of(d.url).level} disabled={!editable} onChange={(e) => change(d.url, { level: e.target.value })}>
-                    <option value="">{levels.length ? "Lowest level" : "Lowest level (shown once laid)"}</option>
-                    {levels.map((l) => (
-                      <option key={l.path} value={l.path}>
-                        {l.name} ({l.elevation.toFixed(2)} m)
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  <span>Scale</span>
-                  <select value={of(d.url).scale} disabled={!editable} onChange={(e) => change(d.url, { scale: e.target.value })}>
-                    {[...new Set([Number(of(d.url).scale), ...SCALES])].filter(Number.isFinite).sort((a, b) => a - b).map((s) => (
-                      <option key={s} value={String(s)}>
-                        {s === 1 ? "1:1 (CAD, metres)" : `1:${s}`}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="place" title="Where the origin of the drawing lies in the model (metres)">
-                  {[["x", "X"], ["y", "Y"]].map(([key, label]) => (
-                    <label key={key}>
-                      <span>{label}</span>
-                      <input value={of(d.url)[key]} disabled={!editable} onChange={(e) => change(d.url, { [key]: e.target.value })} aria-label={`${label} of ${d.label}`} />
-                    </label>
-                  ))}
-                </div>
-                <div className="place" title="How high the origin of the drawing lies above its level (metres)">
-                  <label>
-                    <span>Z</span>
-                    <input value={of(d.url).z} disabled={!editable} onChange={(e) => change(d.url, { z: e.target.value })} aria-label={`Height of ${d.label}`} />
-                  </label>
-                  <label title="Flat on the level as a plan, or upright as a section or an elevation stands">
-                    <span>Lies</span>
-                    <select value={angle(of(d.url).rx) === 90 && angle(of(d.url).ry) === 0 ? "upright" : angle(of(d.url).rx) === 0 && angle(of(d.url).ry) === 0 ? "flat" : "free"} disabled={!editable} onChange={(e) => e.target.value !== "free" && change(d.url, { rx: e.target.value === "upright" ? "90" : "0", ry: "0" })} aria-label={`How ${d.label} lies`}>
-                      <option value="flat">Flat</option>
-                      <option value="upright">Upright</option>
-                      <option value="free">Turned freely</option>
-                    </select>
-                  </label>
-                </div>
-                <div className="place turn" title="Turned about its origin, in degrees: about the model's x, y and upright z axis, in that order">
-                  {[["rx", "Turn X"], ["ry", "Turn Y"], ["rz", "Turn Z"]].map(([key, label]) => (
-                    <label key={key}>
-                      <span>{label}</span>
-                      <input value={of(d.url)[key]} disabled={!editable} onChange={(e) => change(d.url, { [key]: e.target.value })} aria-label={`${label} of ${d.label}`} />
-                    </label>
-                  ))}
-                  <button className="in-pdf" disabled={!editable} onClick={() => change(d.url, { rz: String((angle(of(d.url).rz) + 90) % 360) })} title="A quarter turn about the upright axis">
-                    +90°
-                  </button>
-                </div>
-                {editable && (
-                  <div className="place-actions">
-                    <button onClick={() => save(d.url)} title="Keeps the level, the scale and the place of this drawing in the project file">
-                      Save place
-                    </button>
-                    <a href={fileOf(d.url)} target="_blank" rel="noreferrer">
-                      Open the file
-                    </a>
-                    {!/[.]ifccad$/i.test(d.url) && (
-                      <button disabled={!ready || busy === d.url} onClick={() => convert(d)} title="Makes the lines of this drawing an IFCX drawing at full size, kept in the project beside it">
-                        To IFCX
-                      </button>
-                    )}
-                    {onPdf && opensInPdfStudio(fileOf(d.url)) && <button onClick={() => onPdf({ url: fileOf(d.url), label: d.label })}>PDF Studio</button>}
-                  </div>
-                )}
-              </div>
-            )}
-          </li>
-        ))}
+        {/* by whose they are, and under each party by kind of drawing */}
+        {[...new Set(drawings.map((d) => d.party || ""))].sort((x, y) => (x === "" ? 1 : y === "" ? -1 : x.localeCompare(y))).map((party) => {
+          const ofParty = drawings.filter((d) => (d.party || "") === party);
+          const partyKey = `p:${party}`;
+          return (
+            <React.Fragment key={partyKey}>
+              <li className="drawing-group">
+                <button className="doc-party" onClick={() => fold(partyKey)} aria-expanded={!folds[partyKey]}>
+                  <span className="fold-mark">{folds[partyKey] ? "▸" : "▾"}</span>
+                  {party === "Other" ? "Other documents" : party || "Not sorted yet"} ({ofParty.length})
+                </button>
+              </li>
+              {!folds[partyKey] &&
+                KINDS.map(([kind, name]) => {
+                  const list = ofParty.filter((d) => kindOf(d) === kind);
+                  if (list.length === 0) return null;
+                  const key = `${partyKey}/${kind}`;
+                  return (
+                    <React.Fragment key={key}>
+                      <li className="drawing-group kind">
+                        <button className="doc-party" onClick={() => fold(key)} aria-expanded={!folds[key]}>
+                          <span className="fold-mark">{folds[key] ? "▸" : "▾"}</span>
+                          {name} ({list.length})
+                        </button>
+                      </li>
+                      {!folds[key] &&
+                        list.map((d) => (
+                      <li key={d.url} className={open === d.url ? "model open" : "model"}>
+                        <div className="model-row">
+                          <input type="checkbox" checked={shown(d.url)} disabled={!ready || busy === d.url} onChange={() => toggle(d.url)} aria-label={`Show ${d.label} in the model`} />
+                          <button className="model-name" onClick={() => setOpen(open === d.url ? null : d.url)} title={`${d.label}: lay it in the model, on a level`}>
+                            {d.label}
+                          </button>
+                          {saved(d.url) && <span className="version-chip" title="Its place is kept in the project file">1:{saved(d.url).scale}</span>}
+                        </div>
+                        {open === d.url && (
+                          <div className="model-body">
+                            {(d.versions ?? []).length > 1 && (
+                              <label className="field">
+                                <span>Version</span>
+                                <select value={fileOf(d.url)} onChange={(e) => pick(d.url, e.target.value)} aria-label={`Version of ${d.label}`} title="The versions of this drawing, by the day they were sent; each is laid at the same place">
+                                  {[...d.versions].reverse().map((v) => (
+                                    <option key={v.url} value={v.url}>
+                                      {v.date}{v.sending ? ` · ${v.sending.replace(/^\d+ \d\d-\d\d-\d{4} ?/, "")}` : ""}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                            )}
+                            <label className="field">
+                              <span>Level</span>
+                              <select value={of(d.url).level} disabled={!editable} onChange={(e) => change(d.url, { level: e.target.value })}>
+                                <option value="">{levels.length ? "Lowest level" : "Lowest level (shown once laid)"}</option>
+                                {levels.map((l) => (
+                                  <option key={l.path} value={l.path}>
+                                    {l.name} ({l.elevation.toFixed(2)} m)
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="field">
+                              <span>Scale</span>
+                              <select value={of(d.url).scale} disabled={!editable} onChange={(e) => change(d.url, { scale: e.target.value })}>
+                                {[...new Set([Number(of(d.url).scale), ...SCALES])].filter(Number.isFinite).sort((a, b) => a - b).map((s) => (
+                                  <option key={s} value={String(s)}>
+                                    {s === 1 ? "1:1 (CAD, metres)" : `1:${s}`}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <div className="place" title="Where the origin of the drawing lies in the model (metres)">
+                              {[["x", "X"], ["y", "Y"]].map(([key, label]) => (
+                                <label key={key}>
+                                  <span>{label}</span>
+                                  <input value={of(d.url)[key]} disabled={!editable} onChange={(e) => change(d.url, { [key]: e.target.value })} aria-label={`${label} of ${d.label}`} />
+                                </label>
+                              ))}
+                            </div>
+                            <div className="place" title="How high the origin of the drawing lies above its level (metres)">
+                              <label>
+                                <span>Z</span>
+                                <input value={of(d.url).z} disabled={!editable} onChange={(e) => change(d.url, { z: e.target.value })} aria-label={`Height of ${d.label}`} />
+                              </label>
+                              <label title="Flat on the level as a plan, or upright as a section or an elevation stands">
+                                <span>Lies</span>
+                                <select value={angle(of(d.url).rx) === 90 && angle(of(d.url).ry) === 0 ? "upright" : angle(of(d.url).rx) === 0 && angle(of(d.url).ry) === 0 ? "flat" : "free"} disabled={!editable} onChange={(e) => e.target.value !== "free" && change(d.url, { rx: e.target.value === "upright" ? "90" : "0", ry: "0" })} aria-label={`How ${d.label} lies`}>
+                                  <option value="flat">Flat</option>
+                                  <option value="upright">Upright</option>
+                                  <option value="free">Turned freely</option>
+                                </select>
+                              </label>
+                            </div>
+                            <div className="place turn" title="Turned about its origin, in degrees: about the model's x, y and upright z axis, in that order">
+                              {[["rx", "Turn X"], ["ry", "Turn Y"], ["rz", "Turn Z"]].map(([key, label]) => (
+                                <label key={key}>
+                                  <span>{label}</span>
+                                  <input value={of(d.url)[key]} disabled={!editable} onChange={(e) => change(d.url, { [key]: e.target.value })} aria-label={`${label} of ${d.label}`} />
+                                </label>
+                              ))}
+                              <button className="in-pdf" disabled={!editable} onClick={() => change(d.url, { rz: String((angle(of(d.url).rz) + 90) % 360) })} title="A quarter turn about the upright axis">
+                                +90°
+                              </button>
+                            </div>
+                            {editable && (
+                              <div className="place-actions">
+                                <button onClick={() => save(d.url)} title="Keeps the level, the scale and the place of this drawing in the project file">
+                                  Save place
+                                </button>
+                                <a href={fileOf(d.url)} target="_blank" rel="noreferrer">
+                                  Open the file
+                                </a>
+                                {!/[.]ifccad$/i.test(d.url) && (
+                                  <button disabled={!ready || busy === d.url} onClick={() => convert(d)} title="Makes the lines of this drawing an IFCX drawing at full size, kept in the project beside it">
+                                    To IFCX
+                                  </button>
+                                )}
+                                {onPdf && opensInPdfStudio(fileOf(d.url)) && <button onClick={() => onPdf({ url: fileOf(d.url), label: d.label })}>PDF Studio</button>}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                        ))}
+                    </React.Fragment>
+                  );
+                })}
+            </React.Fragment>
+          );
+        })}
       </ul>
       {editable && !folded && (
         <label className="upload">

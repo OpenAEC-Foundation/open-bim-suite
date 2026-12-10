@@ -11,6 +11,7 @@ import PdfStudio, { opensInPdfStudio } from "./PdfStudio.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
 import WorkViews, { NO_FILTERS } from "./WorkViews.jsx";
+import { PILE_PLAN_STUDIO, download, loadPoints, subsurface } from "./PilePlan.js";
 import Checking from "./Checking.jsx";
 import Ifcx from "./Ifcx.jsx";
 import Cpt, { cptOf, layerOf, cptFromModel, CptList, CptViewer } from "./Cpt.jsx";
@@ -399,6 +400,18 @@ export default function App() {
     const file = model ? versionShown(model).file : "/";
     return file.slice(0, file.lastIndexOf("/") + 1) + encodeURIComponent(path);
   };
+  // what Open Pile Plan Studio reads, made from the project and handed over as a file
+  const pilePlanFile = async (what) => {
+    setNote(null);
+    try {
+      const files = (project?.models ?? []).filter((m) => shown.includes(m.id) && /[.]ifcx$/i.test(m.path)).map((m) => versionShown(m).file);
+      const made = what === "load points" ? await loadPoints(run) : (await subsurface(files))[what === "CPTs" ? "cpts" : "advice"];
+      if (made.count === 0) return setNote(what === "load points" ? "No piles with a design load in the view: switch on the model of the piles." : `No ${what} in the subsurface models in the view: switch on the subsurface model.`);
+      download(`${project.number || project.id} ${what}.csv`, made.text);
+    } catch (e) {
+      setNote(String(e.message ?? e));
+    }
+  };
   const ownViews = views[projectId] ?? [];
   // the filters of the view: the kinds of work and the parties that are switched off
   const [filters, setFilters] = useState(NO_FILTERS);
@@ -659,6 +672,9 @@ export default function App() {
             <Group name="Views">
               <Large icon="view.saved" label="Save view" disabled={!ready} onClick={saveView} />
             </Group>
+            <Group name="Tools">
+              <Large icon="pile.columns" label="Pile plan" title="Opens Open Pile Plan Studio beside the model, with the load points, CPTs and foundation advice of this project to read into it" disabled={!project} onClick={() => setReport({ label: "Open Pile Plan Studio", url: PILE_PLAN_STUDIO, tool: "pileplan" })} />
+            </Group>
             {optionsTab && (
               <Group name="Project">
                 <Large icon="ui.settings" label="Options" title="The options of the project: what can be chosen per build number" onClick={() => setPage(optionsTab.page)} />
@@ -835,11 +851,11 @@ export default function App() {
                           run("set_camera", { eye: v.eye, target: v.target });
                           setFilters(v.filters ?? NO_FILTERS);
                         }}
-                        title={v.filters && v.filters.works.length + v.filters.parties.length > 0 ? `The camera with its filters: ${v.filters.works.length} kinds of work and ${v.filters.parties.length} parties switched off` : "The camera of this view, with everything shown"}
+                        title={v.filters && v.filters.works.length + v.filters.parties.length + (v.filters.colour ? 1 : 0) > 0 ? `The camera with its filters: ${v.filters.works.length} kinds of work and ${v.filters.parties.length} parties switched off` : "The camera of this view, with everything shown"}
                       >
                         {v.name}
                       </button>
-                      <span className="by">{v.filters && v.filters.works.length + v.filters.parties.length > 0 ? "filtered · " : ""}{v.by}</span>
+                      <span className="by">{v.filters && v.filters.works.length + v.filters.parties.length + (v.filters.colour ? 1 : 0) > 0 ? "filtered · " : ""}{v.by}</span>
                       <button className="x" title="Remove the view" onClick={() => setViews((all) => ({ ...all, [projectId]: ownViews.filter((_, i) => i !== k) }))}>
                         ×
                       </button>
@@ -851,7 +867,6 @@ export default function App() {
                       <span className="by">{v.kind}</span>
                     </li>
                   ))}
-                  <WorkViews run={run} ready={ready && !busy} shown={inViewer.map((m) => m.file).join("|")} hit={hit} off={filters} setOff={setFilters} parties={Object.fromEntries((project?.models ?? []).filter((m) => shown.includes(m.id)).map((m) => [decodeURIComponent(versionShown(m).file.split("/").pop()), partyOf(m)]))} />
                 </ul>
 
                 {/* the reports of the project: opened from here, kept on their own sheet */}
@@ -1072,6 +1087,9 @@ export default function App() {
               >
                 Parts
               </button>
+              <button className={pane === "filters" ? "on" : ""} onClick={() => setPane("filters")} title="What of the models shows: by kind of work and by party, and the colours of a value">
+                Filters{filters.works.length + filters.parties.length + (filters.colour ? 1 : 0) > 0 ? " •" : ""}
+              </button>
               {analysis && (
                 <button className={pane === "analysis" ? "on" : ""} onClick={() => setPane("analysis")}>
                   Analysis
@@ -1083,6 +1101,10 @@ export default function App() {
                 </button>
               )}
             </nav>
+            {/* the filters stay in the page under the other tabs, so they keep what they show */}
+            <ul className="viewlist filters" hidden={pane !== "filters"}>
+              <WorkViews run={run} ready={ready && !busy} shown={inViewer.map((m) => m.file).join("|")} hit={hit} off={filters} setOff={setFilters} parties={Object.fromEntries((project?.models ?? []).filter((m) => shown.includes(m.id)).map((m) => [decodeURIComponent(versionShown(m).file.split("/").pop()), partyOf(m)]))} />
+            </ul>
             {pane === "analysis" && analysis && <Analysis analysis={analysis} set={analyse} />}
             {pane === "calc" && (
               <div className="calc">
@@ -1223,6 +1245,15 @@ export default function App() {
                 {report.url && <Large icon="file.open" label="Open in a tab" onClick={() => window.open(report.url, "_blank", "noopener")} />}
                 <Large icon="ui.close" label="Close" title="Closes this tool; the model takes the whole page again" onClick={() => setReport(null)} />
               </Group>
+              {report.tool === "pileplan" && (
+                <Group name="From this project">
+                  <Column>
+                    <Small icon="file.import" label="Load points" title="The piles in the view with their design load, as the CSV Open Pile Plan Studio reads (ID, X, Y, FEd)" disabled={!ready} onClick={() => pilePlanFile("load points")} />
+                    <Small icon="file.import" label="CPTs" title="The CPTs of the subsurface models in the view, at their place in the model (ID, X, Y)" disabled={!project} onClick={() => pilePlanFile("CPTs")} />
+                    <Small icon="file.import" label="Foundation advice" title="The pile calculations of the subsurface models in the view (CPT, toe level, pile size, Rc;net;d)" disabled={!project} onClick={() => pilePlanFile("foundation advice")} />
+                  </Column>
+                </Group>
+              )}
             </Ribbon>
             <div className="tool-body">{report.cpt ? <CptViewer cpt={report.cpt} /> : <iframe src={report.url} title={report.label} />}</div>
             </>

@@ -340,14 +340,6 @@ input.group-name:focus { outline: 1px solid var(--theme-accent); background: var
    that matters filled in the accent. The tokens stay those of the theme. */
 :root { --web-radius: 8px; --web-radius-small: 6px; --web-shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.1); --web-shadow-raised: 0 10px 30px rgba(16, 24, 40, 0.18); }
 
-/* the tabs: pills in a row, the one shown filled */
-.ribbon-tabs { height: 36px; align-items: center; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--theme-border); background: var(--theme-bg); }
-.ribbon-tab-border, .ribbon-tab-gap { display: none; }
-.ribbon-tab { padding: 5px 14px; border: 0; border-radius: 999px; font-weight: 500; color: var(--theme-text-secondary); transition: background 0.15s ease, color 0.15s ease; }
-.ribbon-tab:hover { background: var(--theme-hover); color: var(--theme-text); }
-.ribbon-tab.active { background: var(--theme-accent); color: var(--theme-accent-text); }
-.ribbon-btn { border-radius: var(--web-radius-small); transition: background 0.15s ease; }
-.ribbon-group-label { text-transform: uppercase; letter-spacing: 0.4px; font-size: 10px; }
 
 /* buttons */
 .add, .pi-save, .pi-remove, .pi-add button, .users button, .place-actions button, .git-new button, .cpt-report, .report header button, .visibility header button, .reports-actions button, .con-item button, .cpt-viewer-side button, .an-forces button, .an-scale button, .bar-action, .in-pdf, .upload {
@@ -418,32 +410,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 /* a tab without tools of its own has no band under the tabs */
 .ribbon-content-wrapper:has(.ribbon-groups:empty) { display: none; }
 
-/* ---------- The toolbar ----------
-   Where the Blueprint has its ribbon, the page has a toolbar: one row of buttons under the tabs,
-   each its icon and its name beside it, in groups with a thin line between them. */
-.ribbon-content-wrapper { height: 48px; border-bottom: 1px solid var(--theme-border); }
-.ribbon-content-panel { padding: 0 12px; align-items: center; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
-.ribbon-content-panel .ribbon-content { align-items: center; }
-.ribbon-groups { align-items: center; gap: 4px; }
-.ribbon-group { flex-direction: row; align-items: center; height: auto; min-width: 0; padding: 0 8px 0 4px; border-right: 1px solid var(--theme-border-subtle); }
-.ribbon-group:first-child { padding-left: 0; }
-.ribbon-group-content { align-items: center; gap: 2px; padding: 0; flex: none; }
-.ribbon-group-label { display: none; }
-.ribbon-btn-stack { flex-direction: row; align-items: center; height: auto; gap: 2px; }
-.ribbon-btn, .ribbon-btn.small { flex-direction: row; align-items: center; justify-content: center; gap: 6px; height: 34px; min-width: 0; width: auto; padding: 0 10px; border: 1px solid transparent; border-radius: var(--web-radius); }
-.ribbon-btn:hover:not(:disabled) { background: var(--theme-hover); border-color: transparent; }
-.ribbon-btn.active { background: var(--theme-accent-soft); border-color: var(--theme-accent); }
-.ribbon-btn-icon, .ribbon-btn.small .ribbon-btn-icon { width: 18px; height: 18px; margin: 0; flex: none; }
-.ribbon-btn-icon svg, .ribbon-btn.small .ribbon-btn-icon svg { width: 18px; height: 18px; }
-.ribbon-btn-icon .oa-b2-24 { display: none; }
-.ribbon-btn-icon .oa-b2-16 { display: block; }
-.ribbon-btn-label, .ribbon-btn.small .ribbon-btn-label { font-size: 12.5px; font-weight: 500; line-height: 1; white-space: nowrap; text-align: left; max-width: none; margin: 0; }
-.ribbon-btn-label br { display: none; }
-/* a narrow page: the icons alone (each says its name when the pointer rests on it) */
-@media (max-width: 1150px) {
-  .ribbon-btn-label { display: none; }
-  .ribbon-btn, .ribbon-btn.small { padding: 0 8px; }
-}
 .clash-kinds { display: flex; gap: 4px; margin: 10px 0; }
 .clash-kinds button { border-radius: 999px; padding: 4px 14px; border: 1px solid var(--theme-border); background: var(--theme-bg); }
 .clash-kinds button.on { background: var(--theme-accent-soft); color: var(--theme-accent-tint); border-color: var(--theme-accent); font-weight: 600; }
@@ -475,3 +441,21 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .cpt-picks { display: flex; flex-wrap: wrap; gap: 4px; }
 .cpt-picks button { min-width: 40px; padding: 2px 8px; border: 1px solid var(--theme-border); border-radius: var(--web-radius-small, 4px); background: var(--theme-bg); color: var(--theme-text); }
 .cpt-picks button:hover:not(:disabled) { border-color: var(--theme-accent); background: var(--theme-hover); }
+.viewlist .colour-by { display: flex; flex-direction: column; gap: 4px; padding: 2px 10px 6px; }
+.colour-by input { height: 24px; min-width: 0; padding: 0 6px; border: 1px solid var(--theme-border); border-radius: var(--web-radius-small, 4px); background: var(--theme-bg); color: var(--theme-text); }
+.colour-range { display: flex; gap: 4px; align-items: center; }
+.colour-range input { width: 56px; }
+.colour-legend { display: flex; gap: 6px; align-items: center; font-size: var(--oa-size-label); color: var(--theme-text-secondary); }
+.colour-legend .bar { flex: 1; height: 10px; border-radius: 5px; border: 1px solid var(--theme-border); }
+.colour-error { margin: 0; color: var(--theme-danger, #b91c1c); font-size: var(--oa-size-label); }
+.viewlist.filters { list-style: none; margin: 0; padding: 4px 0; }
+.viewlist.filters[hidden] { display: none; }
+.viewlist .view-group label { display: flex; align-items: center; gap: 6px; }
+.viewlist li.work { display: flex; align-items: center; gap: 6px; padding: 1px 10px; }
+.viewlist li.work > button { flex: 1; text-align: left; border: 0; background: none; color: inherit; padding: 2px 0; }
+.viewlist li.work > button:hover:not(:disabled) { color: var(--theme-accent-tint); }
+/* the ribbon is the Blueprint's own: its tabs with the frame around the one shown, its groups
+   with their names and its large and small buttons; a ribbon wider than the page scrolls */
+.ribbon-content-panel { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+.drawings .drawing-group { height: auto; padding: 0; }
+.drawings .drawing-group.kind .doc-party { padding-left: 22px; background: none; }

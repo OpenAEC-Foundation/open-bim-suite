@@ -15,7 +15,7 @@ export const ICONS = [
   "view.fit", "view.isometric", "view.top", "view.front", "view.fit-selection", "view.grid", "view.saved", "view.saved-list",
   "object.hide", "object.show", "object.layers", "section.box", "section.clear", "measure.distance",
   "file.open", "file.import", "project.folder", "project.compare-reference", "panel.left", "panel.right", "panel.properties", "panel.model-tree", "panel.element-visibility",
-  "ifc.validate", "ifc.compare-files", "validation.workspace", "team.add", "map.export-image",
+  "ifc.validate", "ifc.compare-files", "validation.workspace", "team.add", "map.export-image", "pile.columns",
   "ui.settings", "ui.help", "ui.refresh", "ui.close", "status.info", "status.success", "status.warning", "status.error", "status.pending",
 ];
 
