@@ -11,6 +11,7 @@ import BcfReports from "./Bcf.jsx";
 import Remarks from "./Remarks.jsx";
 import Views2d, { NO_DRAWING } from "./Views2d.jsx";
 import { readIssues } from "./remarks.js";
+import { readSurfacePatterns } from "./project.js";
 import PdfStudio, { opensInPdfStudio } from "./PdfStudio.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
@@ -152,6 +153,9 @@ export default function App() {
   // ground grid, edges
   const [display, setDisplay] = useState({ grid_lines: true, grid_dimensions: true, grid_extension: 2, levels_3d: false, grid: true, mode: "solid" });
   const [boxed, setBoxed] = useState(false);
+  // the patterns of the materials on their surfaces: whether they are drawn, and what took one
+  const [patterns, setPatterns] = useStored("obp.patterns", true);
+  const [patterned, setPatterned] = useState(null);
   const frame = useRef(null);
   const viewer = useRef(null);
   const loaded = useRef([]);
@@ -370,6 +374,16 @@ export default function App() {
 
   const properties = selection?.properties ? Object.entries(selection.properties).filter(([, value]) => !/^\s*[\[{]/.test(String(value))) : [];
   const count = selection?.elements?.length ?? 0;
+  // the surface patterns of the project's materials go to the viewer once its models are in
+  const surfacePatterns = useMemo(() => (project ? readSurfacePatterns(project.source) : {}), [project?.source]);
+  const modelsIn = inViewer.map((m) => m.file).join("|");
+  useEffect(() => {
+    if (!ready || modelsIn === "") return setPatterned(null);
+    const has = Object.keys(surfacePatterns).length > 0;
+    Promise.resolve(run("surface_patterns", has ? { set: surfacePatterns, on: patterns } : { clear: true }))
+      .then((answer) => setPatterned(has ? answer ?? null : null))
+      .catch(() => setPatterned(null));
+  }, [ready, modelsIn, surfacePatterns, patterns]);
   // what shows in the viewer: a floor plan, a section, a sheet, or the 3D model (no tool marks that)
   const onPlan = drawing.shown?.kind === "plan";
   const in2d = onPlan || drawing.shown?.kind === "section";
@@ -1043,6 +1057,7 @@ export default function App() {
                   <Tick label="Levels in 3D" checked={display.levels_3d} disabled={!ready} onChange={(v) => show({ levels_3d: v })} />
                   <Tick label="Ground grid" checked={display.grid} disabled={!ready} onChange={(v) => show({ grid: v })} />
                   <Tick label="Edges" checked={display.mode === "edges"} disabled={!ready} onChange={(v) => show({ mode: v ? "edges" : "solid" })} />
+                  <Tick label={patterned ? `Surface patterns (${patterned.patterned?.length ?? 0} materials)` : "Surface patterns"} checked={patterns} disabled={!ready || Object.keys(surfacePatterns).length === 0} onChange={setPatterns} />
                   <label className="ribbon-number" title="How far the grid lines run past their ends to their bubbles (metres)">
                     <span>Grid extension</span>
                     <input type="number" min="0" max="50" step="0.5" value={display.grid_extension} disabled={!ready} onChange={(e) => show({ grid_extension: Math.max(0, Number(e.target.value) || 0) })} />

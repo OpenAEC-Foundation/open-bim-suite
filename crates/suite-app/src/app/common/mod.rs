@@ -11,6 +11,7 @@ pub mod bars;
 pub mod origin;
 pub(crate) mod origin_map;
 pub mod grids;
+pub mod surface_patterns;
 pub mod caps;
 pub mod fields;
 pub mod cloud_points;

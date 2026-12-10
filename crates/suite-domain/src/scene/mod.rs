@@ -17,4 +17,5 @@ pub mod align;
 pub mod drawn;
 pub mod pick;
 pub mod pattern;
+pub mod surface_pattern;
 pub mod revision;

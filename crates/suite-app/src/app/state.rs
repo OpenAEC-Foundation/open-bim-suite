@@ -202,6 +202,11 @@ pub struct App {
     /// The lines the 3D view draws over the model, with their colours: the underlays' and the
     /// views' in 3D (world), made again when they change.
     pub overlay_lines: Arc<Vec<crate::views3d::Colored>>,
+    /// The patterns materials show on their surfaces, by the material's name in lower case;
+    /// whether they are drawn; and the lines they make on the model shown (world).
+    pub surface_patterns: std::collections::BTreeMap<String, suite_domain::surface_pattern::SurfacePattern>,
+    pub surface_patterns_on: bool,
+    pub surface_pattern_lines: Arc<Vec<crate::views3d::Colored>>,
     /// The filled triangles drawn with them: the arrow heads, supports and deformed profiles of
     /// a structural analysis model.
     pub overlay_faces: Arc<Vec<crate::structural::diagrams::Face>>,
@@ -544,6 +549,9 @@ impl Default for App {
             underlays: Vec::new(),
             painted: Vec::new(),
             overlay_lines: Arc::new(Vec::new()),
+            surface_patterns: std::collections::BTreeMap::new(),
+            surface_patterns_on: true,
+            surface_pattern_lines: Arc::new(Vec::new()),
             overlay_faces: Arc::new(Vec::new()),
             cut_faces: Default::default(),
             cut_faces_key: None,

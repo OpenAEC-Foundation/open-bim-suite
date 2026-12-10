@@ -94,6 +94,8 @@ impl App {
         let mut lines: Vec<Colored> = self.underlay_segments().into_iter().map(|s| (s, UNDERLAY)).collect();
         let views = self.views_in_3d_now();
         lines.extend(views.lines);
+        // the patterns of the materials on their surfaces
+        lines.extend(self.surface_pattern_lines.iter().copied());
         // what the Validator points at: the clash picked
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         lines.extend(self.collab_marks());

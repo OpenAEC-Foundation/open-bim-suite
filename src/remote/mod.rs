@@ -7,6 +7,7 @@ pub mod clash;
 pub mod link;
 pub mod structural;
 pub mod drawings;
+pub mod patterns;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
@@ -621,6 +622,7 @@ pub impl App {
             "underlays" => self.underlays_command(a),
             "remarks" => self.remarks_command(a),
             "drawings" => crate::remote::drawings::command(self, a),
+            "surface_patterns" => crate::remote::patterns::command(self, a),
             "analysis" => crate::remote::structural::analysis(self, a),
             #[cfg(not(target_arch = "wasm32"))]
             "export_sheets" => self.export_sheets_command(a),
@@ -2501,6 +2503,24 @@ mod tests {
         // taken over twice: nothing comes double
         let twice = run(&mut fresh, "drawings", json!({ "action": "import", "nodes": kept["nodes"] })).unwrap();
         assert_eq!(twice["plans"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_material_draws_its_pattern_on_the_layer_named_after_it() {
+        let mut app = app();
+        let layer = app.model.as_ref().unwrap().layers[0].name.clone();
+        let courses = json!({ "line": [90, 60, 40], "grids": [{ "angle": 0, "offset": 0.5 }] });
+        let drawn = run(&mut app, "surface_patterns", json!({ "set": { (layer.to_uppercase()): courses, "another material": { "grids": [{ "angle": 0, "offset": 0.1 }] } } })).expect("set");
+        assert_eq!((drawn["materials"].as_u64(), drawn["patterned"].as_array().unwrap().len()), (Some(2), 1));
+        let lines = drawn["lines"].as_u64().unwrap() as usize;
+        assert!(lines > 0 && lines == app.surface_pattern_lines.len());
+        // drawn with the other lines over the model, in the colour of the pattern
+        assert_eq!(app.overlay_lines.iter().filter(|(_, c)| c[..3] == [90, 60, 40]).count(), lines);
+        let off = run(&mut app, "surface_patterns", json!({ "on": false })).unwrap();
+        assert_eq!((off["lines"].as_u64(), app.overlay_lines.len()), (Some(0), 0));
+        assert_eq!(run(&mut app, "surface_patterns", json!({ "on": true })).unwrap()["lines"].as_u64(), Some(lines as u64));
+        assert!(run(&mut app, "surface_patterns", json!({ "set": { "x": { "grids": [{ "angle": 0 }] } } })).unwrap_err().contains("offset"));
+        assert_eq!(run(&mut app, "surface_patterns", json!({ "clear": true })).unwrap()["lines"].as_u64(), Some(0));
     }
 
     #[test]

@@ -257,3 +257,14 @@ export async function readProjects(folder) {
 }
 
 export { PROJECT, PLATFORM };
+
+/**
+ * The patterns the materials of a project show on their surfaces (the joints of brickwork, the
+ * boards of a cladding), by the name of the material, as its modelling program has them: the
+ * colour of the lines and the grids of parallel lines in metres on the surface. A pattern sized
+ * on paper is a drawing's hatch, not one of the model: left out.
+ */
+export function readSurfacePatterns(file) {
+  const all = (file.data ?? []).find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM]?.surfacePatterns ?? {};
+  return Object.fromEntries(Object.entries(all).filter(([, p]) => !p.onPaper && p.grids?.length));
+}
