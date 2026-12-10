@@ -195,6 +195,52 @@ pub(in crate::app) struct Source {
     /// `modeller::file_types`).
     layers: Vec<crate::model::SourceLayer>,
     exterior_left: bool,
+    /// The grid lines of its file, where the scene shows them: name, start and end.
+    grids: Vec<(String, DVec2, DVec2)>,
+}
+
+/// Where a file lies in the scene: a point of the file (its own coordinates) turned about Z and
+/// moved to where the scene shows it. A file that was laid on another by its grids, or moved or
+/// turned by hand, is not where its own coordinates say.
+#[derive(Debug, Clone, Copy)]
+struct Placing {
+    cos: f64,
+    sin: f64,
+    by: DVec3,
+}
+
+impl Placing {
+    const NONE: Self = Self { cos: 1.0, sin: 0.0, by: DVec3::ZERO };
+
+    /// The placing of `file`, turned `turned` degrees, from where the scene shows the mesh of
+    /// element `id` of it (`shown` in the scene); `None` when the two meshes do not agree.
+    fn of(file: &Model, id: u64, scene: &Model, shown: u64, turned: f64) -> Option<Self> {
+        let corners = |model: &Model, id: u64| -> Option<[DVec3; 2]> {
+            let (l, first, count) = *model.element_ranges(id).first()?;
+            let layer = model.layers.get(l)?;
+            let at = |k: u32| {
+                let i = *layer.indices.get(k as usize)? as usize;
+                let p = layer.positions.get(3 * i..3 * i + 3)?;
+                Some(DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])))
+            };
+            Some([at(first)?, at(first + count.checked_sub(1)?)?])
+        };
+        let (own, seen) = (corners(file, id)?, corners(scene, shown)?);
+        let (sin, cos) = turned.to_radians().sin_cos();
+        let turn = |p: DVec3| DVec3::new(cos * p.x - sin * p.y, sin * p.x + cos * p.y, p.z);
+        // the meshes are in single precision: the move to a tenth of a millimetre
+        let by = ((seen[0] - turn(own[0])) / 1e-4).round() * 1e-4;
+        let placing = Self { cos, sin, by };
+        (placing.point(own[1]).distance(seen[1]) < 1e-3).then_some(placing)
+    }
+
+    fn point(&self, p: DVec3) -> DVec3 {
+        DVec3::new(self.cos * p.x - self.sin * p.y, self.sin * p.x + self.cos * p.y, p.z) + self.by
+    }
+
+    fn plan(&self, p: DVec2) -> DVec2 {
+        self.point(p.extend(0.0)).truncate()
+    }
 }
 
 impl App {
@@ -206,16 +252,19 @@ impl App {
         }
         let [Pickable::Element(shown)] = self.sel.items()[..] else { return None };
         let scene = self.model.as_ref()?;
-        let (entry, id, file) = if self.models.is_empty() {
-            (None, shown, scene.clone())
+        let (entry, id, file, placing) = if self.models.is_empty() {
+            (None, shown, scene.clone(), Placing::NONE)
         } else {
             let key = scene.element_key(shown);
             let entry = self.models.get(key.model as usize)?;
             if Some(entry.model.id) == self.modeller.shown {
                 return None;
             }
-            (Some(key.model as usize), key.source, entry.model.clone())
+            // a file whose mesh the scene shows otherwise than its placing says is not taken over
+            let placing = Placing::of(&entry.model, key.source, scene, shown, entry.placed.turned)?;
+            (Some(key.model as usize), key.source, entry.model.clone(), placing)
         };
+        let grids: Vec<(String, DVec2, DVec2)> = file.project.grids.iter().map(|g| (g.name.clone(), placing.plan(DVec2::new(f64::from(g.a[0]), f64::from(g.a[1]))), placing.plan(DVec2::new(f64::from(g.b[0]), f64::from(g.b[1]))))).collect();
         let Some(w) = file.project.walls.get(&id) else {
             // a beam, a column or a brace: made out of its mesh, when it is what the mesh is
             let props = scene.element_props(shown);
@@ -225,22 +274,24 @@ impl App {
             let names: Vec<String> = ["type", "ObjectType", "Type", "Name", "family"].iter().filter_map(|k| said(k)).collect();
             let member = member_from_mesh(scene, shown, upright, named_profile(&names))?;
             let name = said("type").unwrap_or_else(|| if upright { "Column".into() } else { "Beam".into() });
-            return Some(Source { entry, id, shape: Shape::Linear(member), level: said("level"), name, layers: Vec::new(), exterior_left: false });
+            return Some(Source { entry, id, shape: Shape::Linear(member), level: said("level"), name, layers: Vec::new(), exterior_left: false, grids });
         };
         // the axis moves onto the middle of the wall's mesh when that lies beside it
-        let (mut start, mut end) = (w.start, w.end);
-        if let Some((lo, hi)) = across_mesh(scene, shown, w.start, w.end) {
+        // the file's line, where the scene shows the file
+        let (mut start, mut end) = (placing.plan(w.start), placing.plan(w.end));
+        let base = w.base + placing.by.z;
+        if let Some((lo, hi)) = across_mesh(scene, shown, start, end) {
             // the mesh is f32: its middle to a tenth of a millimetre
             let middle = ((lo + hi) / 2.0 / 1e-4).round() * 1e-4;
             if ((hi - lo) - w.thickness).abs() <= THICKNESS_TOLERANCE && middle.abs() > OFF_AXIS {
-                let left = (w.end - w.start).normalize().perp();
+                let left = (end - start).normalize().perp();
                 start += left * middle;
                 end += left * middle;
             }
         }
-        let wall = Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base: w.base, height: w.height }, thickness: w.thickness, openings: w.openings.clone(), build_up: None });
+        let wall = Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height: w.height }, thickness: w.thickness, openings: w.openings.clone(), build_up: None });
         let name = scene.element_props(shown).into_iter().find(|(k, _)| k == "type").map(|(_, v)| v).filter(|v| !v.is_empty()).unwrap_or_else(|| "Wall".into());
-        Some(Source { entry, id, shape: wall, level: w.level.clone(), name, layers: w.layers.clone(), exterior_left: w.exterior_left })
+        Some(Source { entry, id, shape: wall, level: w.level.clone(), name, layers: w.layers.clone(), exterior_left: w.exterior_left, grids })
     }
 
     /// Shows every opened file a wall was taken over from without the walls `taken` names (the
@@ -270,6 +321,25 @@ impl App {
             }
         }
         self.modeller.taken = taken;
+    }
+
+    /// Takes the grid lines of a file over into the modelled project, with their names: what is
+    /// modelled stands on the same grid as the file, and a file added later is laid on it. A line
+    /// the project already has (by its name, or lying where one lies) is left as it is.
+    fn take_grids_over(&mut self, grids: &[(String, DVec2, DVec2)]) {
+        let mut added = false;
+        for (name, start, end) in grids {
+            let lies_there = |g: &bim_core::GridDef| (g.start.distance(*start) < 1e-3 && g.end.distance(*end) < 1e-3) || (g.start.distance(*end) < 1e-3 && g.end.distance(*start) < 1e-3);
+            if self.modeller.model.grids().iter().any(|g| g.name == *name || lies_there(g)) {
+                continue;
+            }
+            let Ok(index) = self.modeller.model.add_grid(*start, *end) else { continue };
+            let _ = self.modeller.model.set_grid(index, bim_core::GridDef { name: name.clone(), start: *start, end: *end, locked: false });
+            added = true;
+        }
+        if added {
+            self.show_modelled();
+        }
     }
 
     /// Takes wall `source` over: models it, takes the file's mesh of it out of the scene and
@@ -314,6 +384,7 @@ impl App {
         let level = source.level.and_then(|name| self.document.levels().iter().find(|l| l.name == name).map(|l| l.path.clone()));
         match self.add_element(&source.name, level, shape) {
             Ok(id) => {
+                self.take_grids_over(&source.grids);
                 self.select_modelled(id);
                 Some(id)
             }
@@ -459,6 +530,58 @@ mod tests {
         assert_eq!(grips.points, vec![Vec3::new(0.0, 0.15, 0.0), Vec3::new(6.0, 0.15, 0.0), Vec3::new(3.0, 0.15, 0.0)]);
         select(&mut app, 8);
         assert!(app.grip_overlay(Color::BLACK, Color::WHITE).is_none(), "a wall without a definition stays a mesh");
+    }
+
+    /// The house with grid lines A (along its wall 7) and 1 (across it).
+    fn house_on_grids() -> Arc<Model> {
+        let mut model = Arc::try_unwrap(house()).unwrap();
+        let line = |name: &str, a: [f32; 3], b: [f32; 3]| crate::model::GridLine { name: name.into(), a, b };
+        model.project.grids = vec![line("A", [-1.0, 0.0, 0.0], [7.0, 0.0, 0.0]), line("1", [0.0, -1.0, 0.0], [0.0, 5.0, 0.0])];
+        Arc::new(model)
+    }
+
+    #[test]
+    fn the_grid_lines_of_the_file_come_with_the_first_wall_taken_over_and_only_once() {
+        let mut app = App::default();
+        app.set_model(house_on_grids());
+        app.modeller.in_modeller = true;
+        select(&mut app, 7);
+        let source = app.source_gripped().expect("a wall to take over");
+        assert!(app.take_over(source).is_some());
+        let grids: Vec<(String, DVec2, DVec2)> = app.modeller.model.grids().iter().map(|g| (g.name.clone(), g.start, g.end)).collect();
+        assert_eq!(grids, vec![("A".to_string(), DVec2::new(-1.0, 0.0), DVec2::new(7.0, 0.0)), ("1".to_string(), DVec2::new(0.0, -1.0), DVec2::new(0.0, 5.0))]);
+        // a second time adds none
+        app.take_grids_over(&grids);
+        assert_eq!(app.modeller.model.grids().len(), 2);
+    }
+
+    #[test]
+    fn a_wall_of_a_file_that_was_moved_and_turned_is_taken_over_where_the_scene_shows_it() {
+        let mut app = App::default();
+        app.set_model(Arc::new(Model::new(PathBuf::from("C:/work/site.ifc"), "IFC", vec![boxed(1, [-20.0, -20.0, -1.0], [-19.0, -19.0, 0.0])])));
+        app.add_model(house_on_grids());
+        app.models[1].placed.moved = DVec3::new(10.0, 5.0, 1.5);
+        app.models[1].placed.turned = 90.0;
+        app.replace_models();
+        app.modeller.in_modeller = true;
+        let scene = app.model.clone().unwrap();
+        let shown = scene.element_with_key(ElementKey { model: 1, source: 7 }).unwrap();
+        let mesh = scene.element_bounds(shown).unwrap();
+        let line = scene.project.grids.iter().find(|g| g.name == "A").expect("the file's grid line in the scene").clone();
+        select(&mut app, shown);
+        let source = app.source_gripped().expect("a wall to take over");
+        let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = &source.shape else { panic!() };
+        // the wall's axis runs through the middle of its mesh in the scene, not where the file drew it
+        let middle = (*start + *end) / 2.0;
+        let centre = DVec2::new(f64::from(mesh.min[0] + mesh.max[0]) / 2.0, f64::from(mesh.min[1] + mesh.max[1]) / 2.0);
+        assert!(middle.distance(centre) < 1e-3, "{middle} is not {centre}");
+        assert!((start.distance(*end) - 6.0).abs() < 1e-6 && (start.x - end.x).abs() < 1e-6, "turned a quarter: along y, {start} {end}");
+        assert!((base - f64::from(mesh.min[2])).abs() < 1e-3, "{base}");
+        // and the grid lines come where the scene shows them
+        assert!(app.take_over(source).is_some());
+        let taken = app.modeller.model.grids().iter().find(|g| g.name == "A").expect("grid line A taken over").clone();
+        let shown_line = [DVec2::new(f64::from(line.a[0]), f64::from(line.a[1])), DVec2::new(f64::from(line.b[0]), f64::from(line.b[1]))];
+        assert!(taken.start.distance(shown_line[0]) < 1e-3 && taken.end.distance(shown_line[1]) < 1e-3, "{taken:?} is not {shown_line:?}");
     }
 
     #[test]
