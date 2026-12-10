@@ -4,6 +4,11 @@ import React, { useEffect, useRef, useState } from "react";
 // all the models in the view together, only the elements of that work, whoever modelled them: the
 // concrete of the structural model and of the architect's in one picture. An element is of a work
 // by its material and its class, as the models say them; one element can be of more than one.
+//
+// The views are filters that work together: every kind of work is switched on or off, and so is
+// every party whose models are in the view. An element shows while its party is on and one of
+// its works is on (an element of no work follows its party alone). What is switched off is kept
+// with a saved view, so a view is a camera with its filters.
 
 const has = (pattern) => (e) => pattern.test(e.text);
 // a member of steel is of the steel structure whatever class its model gave it (a bracing drawn as a wall)
@@ -32,7 +37,7 @@ async function elementsShown(run) {
     for (const e of list) {
       const p = e.properties ?? {};
       const [material, type, name] = [p.Material ?? p.material ?? "", p.IfcType ?? p.category ?? "", p.Name ?? p.name ?? ""].map((v) => String(v).toLowerCase());
-      all.push({ id: e.id, material, type, name, text: `${material} ${type} ${name} ${String(p.ObjectType ?? p.type ?? p.family ?? "").toLowerCase()}` });
+      all.push({ id: e.id, model: decodeURIComponent(String(p.SourceModel ?? "")), material, type, name, text: `${material} ${type} ${name} ${String(p.ObjectType ?? p.type ?? p.family ?? "").toLowerCase()}` });
     }
     if (list.length < 1000) break;
   }
@@ -42,65 +47,78 @@ async function elementsShown(run) {
 /** The elements of each work, of `elements`. */
 export const byWork = (elements) => Object.fromEntries(WORK_VIEWS.map((w) => [w.id, elements.filter(w.test).map((e) => e.id)]));
 
-export default function WorkViews({ run, ready, shown, hit }) {
+/** No filter: everything shows. */
+export const NO_FILTERS = { works: [], parties: [] };
+
+export default function WorkViews({ run, ready, shown, hit, off = NO_FILTERS, setOff, parties = {} }) {
   const [works, setWorks] = useState(null);
-  // the works that are switched off; with none off, everything shows
-  const [off, setOff] = useState([]);
   const [busy, setBusy] = useState(false);
   const read = useRef(null);
+  // what the view shows now, as it was last made so
+  const applied = useRef(JSON.stringify(NO_FILTERS));
   // other models in the view: what was read does not hold any more
   useEffect(() => {
     setWorks(null);
-    setOff([]);
     read.current = null;
+    applied.current = JSON.stringify(NO_FILTERS);
+    setOff(NO_FILTERS);
   }, [shown]);
   const load = async () => {
-    if (!read.current) read.current = elementsShown(run).then(byWork);
-    const w = await read.current;
-    setWorks(w);
-    return w;
+    if (!read.current) read.current = elementsShown(run).then((elements) => ({ byWork: byWork(elements), elements }));
+    const all = await read.current;
+    setWorks(all.byWork);
+    return all;
   };
-  // shows the elements of the works that are on: an element of two works shows while one of them is on
-  const apply = async (nextOff, zoom) => {
+  const every = WORK_VIEWS.map((w) => w.id);
+  const partyNames = [...new Set(Object.values(parties))].sort();
+  // makes the view show what the filters leave
+  const apply = async (next, zoom) => {
     setBusy(true);
     try {
-      const all = await load();
+      const { byWork: all, elements } = await load();
       await run("show_all_elements");
-      if (nextOff.length > 0) {
-        const kept = new Set(WORK_VIEWS.filter((w) => !nextOff.includes(w.id)).flatMap((w) => all[w.id]));
-        const hidden = [...new Set(nextOff.flatMap((id) => all[id]))].filter((id) => !kept.has(id));
-        // what cannot be hidden (a section or a material of an analysis model) is named by the
-        // viewer and left out
-        let left = hidden;
-        for (let tries = 0; left.length > 0 && tries < 500; tries++) {
-          try {
-            await run("hide_elements", { ids: left });
-            break;
-          } catch (e) {
-            const named = /^(d+) is /.exec(String(e.message ?? e));
-            if (!named) throw e;
-            left = left.filter((id) => id !== Number(named[1]));
-          }
+      const offParty = new Set(elements.filter((e) => next.parties.includes(parties[e.model] ?? "")).map((e) => e.id));
+      const kept = new Set(WORK_VIEWS.filter((w) => !next.works.includes(w.id)).flatMap((w) => all[w.id]));
+      const offWork = next.works.flatMap((id) => all[id]).filter((id) => !kept.has(id));
+      let left = [...new Set([...offParty, ...offWork])];
+      // what cannot be hidden (a section or a material of an analysis model) is named by the
+      // viewer and left out
+      for (let tries = 0; left.length > 0 && tries < 500; tries++) {
+        try {
+          await run("hide_elements", { ids: left });
+          break;
+        } catch (e) {
+          const named = /^(\d+) is /.exec(String(e.message ?? e));
+          if (!named) throw e;
+          left = left.filter((id) => id !== Number(named[1]));
         }
-        if (zoom && kept.size > 0) {
-          await run("select", { ids: [...kept].slice(0, 20000) }).catch(() => null);
+      }
+      if (zoom) {
+        const seen = [...kept].filter((id) => !offParty.has(id)).slice(0, 20000);
+        if (seen.length > 0) {
+          await run("select", { ids: seen }).catch(() => null);
           await run("zoom_to", { target: "selection" }).catch(() => null);
           await run("select", { clear: true }).catch(() => null);
         }
       }
-      setOff(nextOff);
+      applied.current = JSON.stringify(next);
+      setOff(next);
     } catch {
       read.current = null;
     }
     setBusy(false);
   };
-  const every = WORK_VIEWS.map((w) => w.id);
+  // filters given from outside (a saved view): made so in the view
+  useEffect(() => {
+    if (ready && !busy && JSON.stringify(off) !== applied.current) apply(off, false);
+  }, [JSON.stringify(off), ready]);
   const listed = WORK_VIEWS.filter((w) => hit(w.name) && (!works || works[w.id].length > 0));
+  const only = off.works.length === every.length - 1;
   return (
     <>
       <li className="view-group">
         <label title="Switches every kind of work on, or off">
-          <input type="checkbox" checked={off.length === 0} ref={(box) => box && (box.indeterminate = off.length > 0 && off.length < every.length)} disabled={!ready || busy} onChange={(e) => apply(e.target.checked ? [] : every, false)} aria-label="All kinds of work" />
+          <input type="checkbox" checked={off.works.length === 0} ref={(box) => box && (box.indeterminate = off.works.length > 0 && off.works.length < every.length)} disabled={!ready || busy} onChange={(e) => apply({ ...off, works: e.target.checked ? [] : every }, false)} aria-label="All kinds of work" />
           <span>By kind of work</span>
         </label>
         {!works && (
@@ -110,14 +128,33 @@ export default function WorkViews({ run, ready, shown, hit }) {
         )}
       </li>
       {listed.map((w) => (
-        <li key={w.id} className={off.includes(w.id) ? "work" : off.length > 0 ? "work on" : "work"}>
-          <input type="checkbox" checked={!off.includes(w.id)} disabled={!ready || busy} onChange={(e) => apply(e.target.checked ? off.filter((id) => id !== w.id) : [...off, w.id], false)} aria-label={`Show ${w.name}`} />
-          <button disabled={!ready || busy} onClick={() => apply(off.length === every.length - 1 && !off.includes(w.id) ? [] : every.filter((id) => id !== w.id), true)} title={off.length === every.length - 1 && !off.includes(w.id) ? "Show everything again" : `Show only the elements of ${w.name.toLowerCase()}, of all models in the view`}>
+        <li key={w.id} className={off.works.includes(w.id) ? "work" : off.works.length > 0 ? "work on" : "work"}>
+          <input type="checkbox" checked={!off.works.includes(w.id)} disabled={!ready || busy} onChange={(e) => apply({ ...off, works: e.target.checked ? off.works.filter((id) => id !== w.id) : [...off.works, w.id] }, false)} aria-label={`Show ${w.name}`} />
+          <button disabled={!ready || busy} onClick={() => apply({ ...off, works: only && !off.works.includes(w.id) ? [] : every.filter((id) => id !== w.id) }, true)} title={only && !off.works.includes(w.id) ? "Show every kind of work again" : `Show only the elements of ${w.name.toLowerCase()}, of all models in the view`}>
             {w.name}
           </button>
           <span className="by">{works ? works[w.id].length : ""}</span>
         </li>
       ))}
+      {partyNames.length > 1 && (
+        <>
+          <li className="view-group">
+            <label title="Switches the models of every party on, or off">
+              <input type="checkbox" checked={off.parties.length === 0} ref={(box) => box && (box.indeterminate = off.parties.length > 0 && off.parties.length < partyNames.length)} disabled={!ready || busy} onChange={(e) => apply({ ...off, parties: e.target.checked ? [] : partyNames }, false)} aria-label="All parties" />
+              <span>By party</span>
+            </label>
+          </li>
+          {partyNames.filter((p) => hit(p)).map((p) => (
+            <li key={p} className={off.parties.includes(p) ? "work" : off.parties.length > 0 ? "work on" : "work"}>
+              <input type="checkbox" checked={!off.parties.includes(p)} disabled={!ready || busy} onChange={(e) => apply({ ...off, parties: e.target.checked ? off.parties.filter((x) => x !== p) : [...off.parties, p] }, false)} aria-label={`Show the models of ${p}`} />
+              <button disabled={!ready || busy} onClick={() => apply({ ...off, parties: partyNames.filter((x) => x !== p) }, true)} title={`Show only what ${p} modelled, with the kinds of work that are on`}>
+                {p}
+              </button>
+              <span className="by">{Object.values(parties).filter((x) => x === p).length}</span>
+            </li>
+          ))}
+        </>
+      )}
     </>
   );
 }

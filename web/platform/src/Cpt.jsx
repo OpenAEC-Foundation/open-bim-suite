@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 
 // A CPT (cone penetration test) of a subsurface model: what Open Geotechniek Studio writes on a
 // borehole of its export to the platform. The viewer gives the attributes of the selected element
@@ -115,6 +115,51 @@ function Chart({ cpt }) {
 }
 
 /** The pane of a CPT: what it is, its graph, and the way to its report. */
+/** The CPTs of a subsurface model (its file): their ids and names, in the order of their names. */
+export async function cptsOfModel(url) {
+  const text = await fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  return (text?.data ?? [])
+    .filter((n) => n.attributes?.["ogs::cpt"])
+    .map((n) => ({ id: String(n.attributes["ogs::cpt"].id ?? ""), name: String(n.attributes["bsi::ifc::prop::Name"] ?? n.attributes["bsi::ifc::prop::name"] ?? n.attributes["ogs::cpt"].id ?? "") }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+/**
+ * The CPTs of the subsurface models that are shown, to pick one without finding it in the ground:
+ * picking selects it in the view, and its graph shows among its properties.
+ */
+export function CptList({ files, run, ready }) {
+  const [cpts, setCpts] = useState([]);
+  const key = files.join("|");
+  useEffect(() => {
+    let live = true;
+    Promise.all(files.map((file) => cptsOfModel(file).then((list) => list.map((c) => ({ ...c, file }))))).then((all) => live && setCpts(all.flat()));
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  if (cpts.length === 0) return null;
+  const pick = async (cpt) => {
+    const answer = await run("find_elements", { text: cpt.name, details: true, limit: 200 }).catch(() => null);
+    const element = (answer?.elements ?? []).find((e) => String(e.properties?.["ogs::cpt::id"] ?? "") === cpt.id);
+    if (!element) return;
+    await run("select", { ids: [element.id] }).catch(() => null);
+    await run("zoom_to", { target: "selection" }).catch(() => null);
+  };
+  return (
+    <div className="cpt-list">
+      <h3>CPTs ({cpts.length})</h3>
+      <div className="cpt-picks">
+        {cpts.map((c) => (
+          <button key={`${c.file}/${c.id}`} disabled={!ready} onClick={() => pick(c)} title={`Select CPT ${c.name} and show its graph`}>
+            {c.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function Cpt({ cpt, onReport, onView }) {
   return (
     <div className="cpt">

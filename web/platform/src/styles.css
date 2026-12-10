@@ -470,3 +470,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .tool-b { padding-top: 32px; }
 .tool-b .ribbon-container { margin-top: 0; }
 .tool-b > .report.pdf-studio header { padding: 4px 10px; }
+.cpt-list { padding: 4px 10px; }
+.cpt-list h3 { margin: 6px 0 4px; font-size: var(--oa-size-label); color: var(--theme-text-secondary); text-transform: uppercase; }
+.cpt-picks { display: flex; flex-wrap: wrap; gap: 4px; }
+.cpt-picks button { min-width: 40px; padding: 2px 8px; border: 1px solid var(--theme-border); border-radius: var(--web-radius-small, 4px); background: var(--theme-bg); color: var(--theme-text); }
+.cpt-picks button:hover:not(:disabled) { border-color: var(--theme-accent); background: var(--theme-hover); }

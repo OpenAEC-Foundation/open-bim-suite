@@ -10,10 +10,10 @@ import Analysis from "./Analysis.jsx";
 import PdfStudio, { opensInPdfStudio } from "./PdfStudio.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
-import WorkViews from "./WorkViews.jsx";
+import WorkViews, { NO_FILTERS } from "./WorkViews.jsx";
 import Checking from "./Checking.jsx";
 import Ifcx from "./Ifcx.jsx";
-import Cpt, { cptOf, layerOf, cptFromModel, CptViewer } from "./Cpt.jsx";
+import Cpt, { cptOf, layerOf, cptFromModel, CptList, CptViewer } from "./Cpt.jsx";
 import Ribbon, { Group, Large, Small, Tick, Column, Icon } from "./Ribbon.jsx";
 
 // The BIM platform: the project is looked at, not changed. On the left the project and its
@@ -389,7 +389,8 @@ export default function App() {
   const cpt = picked ?? ofLayer;
   // the graph comes with the selection and goes with it
   useEffect(() => {
-    setPane((now) => (cpt ? "cpt" : now === "cpt" ? "properties" : now));
+    // a CPT shows its graph among its properties
+    setPane((now) => (cpt || now === "cpt" ? "properties" : now));
     if (!cpt) setReport(null);
   }, [cpt?.id]);
   // a document of a model lies beside it: in the folder of the subsurface model shown
@@ -399,10 +400,12 @@ export default function App() {
     return file.slice(0, file.lastIndexOf("/") + 1) + encodeURIComponent(path);
   };
   const ownViews = views[projectId] ?? [];
+  // the filters of the view: the kinds of work and the parties that are switched off
+  const [filters, setFilters] = useState(NO_FILTERS);
   const saveView = async () => {
     const state = await run("get_state").catch(() => null);
     if (!state?.camera) return;
-    setViews((all) => ({ ...all, [projectId]: [...ownViews, { name: `View ${ownViews.length + 1}`, eye: state.camera.eye, target: state.camera.target, by: user.name }] }));
+    setViews((all) => ({ ...all, [projectId]: [...ownViews, { name: `View ${ownViews.length + 1}`, eye: state.camera.eye, target: state.camera.target, by: user.name, filters }] }));
   };
   const modelOfLayer = (index) => {
     const entry = inViewer.find((m) => index >= m.first_layer && index < m.first_layer + m.layers);
@@ -467,6 +470,46 @@ export default function App() {
                 ))}
               </select>
             </label>
+            <label className="see-through" title="Draws this model see-through, so that what lies in or under it shows: the piles and CPTs in the ground of a foundation advice, a subsurface under a building">
+              <span>See-through</span>
+              <input
+                type="range"
+                min="0.1"
+                max="1"
+                step="0.05"
+                disabled={!shown.includes(m.id) || busy}
+                value={opacity[m.id] ?? 1}
+                onChange={(e) => {
+                  const value = Number(e.target.value);
+                  setOpacity((o) => ({ ...o, [m.id]: value }));
+                  const at = loaded.current.indexOf(m.id);
+                  if (at >= 0) run("model_opacity", { model: at, opacity: value }).catch(() => {});
+                }}
+                aria-label={`How see-through ${m.name} is`}
+              />
+              <span className="n">{Math.round((opacity[m.id] ?? 1) * 100)}%</span>
+            </label>
+            {/[.]ifcx$/i.test(m.path) && (
+              <label className="see-through" title="Draws only the ground of this subsurface model see-through: its CPTs with their soil layers and its piles stay solid">
+                <span>Ground only</span>
+                <input
+                  type="range"
+                  min="0.05"
+                  max="1"
+                  step="0.05"
+                  disabled={!shown.includes(m.id) || busy}
+                  value={opacity[`ground:${m.id}`] ?? 1}
+                  onChange={(e) => {
+                    const value = Number(e.target.value);
+                    setOpacity((o) => ({ ...o, [`ground:${m.id}`]: value }));
+                    const at = loaded.current.indexOf(m.id);
+                    if (at >= 0) run("model_opacity", { model: at, opacity: value, layer: "/ ifcgeo" }).catch(() => {});
+                  }}
+                  aria-label={`How see-through the ground of ${m.name} is`}
+                />
+                <span className="n">{Math.round((opacity[`ground:${m.id}`] ?? 1) * 100)}%</span>
+              </label>
+            )}
             <h3>Versions ({m.versions.length})</h3>
             <ul className="versions">
               {m.versions.map((x) => (
@@ -787,8 +830,16 @@ export default function App() {
                 <ul className={sections.views ? "viewlist folded" : "viewlist"}>
                   {ownViews.map((v, k) => hit(v.name) && (
                     <li key={`own${k}`}>
-                      <button onClick={() => run("set_camera", { eye: v.eye, target: v.target })}>{v.name}</button>
-                      <span className="by">{v.by}</span>
+                      <button
+                        onClick={() => {
+                          run("set_camera", { eye: v.eye, target: v.target });
+                          setFilters(v.filters ?? NO_FILTERS);
+                        }}
+                        title={v.filters && v.filters.works.length + v.filters.parties.length > 0 ? `The camera with its filters: ${v.filters.works.length} kinds of work and ${v.filters.parties.length} parties switched off` : "The camera of this view, with everything shown"}
+                      >
+                        {v.name}
+                      </button>
+                      <span className="by">{v.filters && v.filters.works.length + v.filters.parties.length > 0 ? "filtered · " : ""}{v.by}</span>
                       <button className="x" title="Remove the view" onClick={() => setViews((all) => ({ ...all, [projectId]: ownViews.filter((_, i) => i !== k) }))}>
                         ×
                       </button>
@@ -800,7 +851,7 @@ export default function App() {
                       <span className="by">{v.kind}</span>
                     </li>
                   ))}
-                  <WorkViews run={run} ready={ready && !busy} shown={inViewer.map((m) => m.file).join("|")} hit={hit} />
+                  <WorkViews run={run} ready={ready && !busy} shown={inViewer.map((m) => m.file).join("|")} hit={hit} off={filters} setOff={setFilters} parties={Object.fromEntries((project?.models ?? []).filter((m) => shown.includes(m.id)).map((m) => [decodeURIComponent(versionShown(m).file.split("/").pop()), partyOf(m)]))} />
                 </ul>
 
                 {/* the reports of the project: opened from here, kept on their own sheet */}
@@ -1007,7 +1058,7 @@ export default function App() {
         </main>
 
         {page === "model" && (
-          <aside className={`right-panel platform-right${pane === "cpt" && cpt ? " wide" : ""}`}>
+          <aside className={`right-panel platform-right${pane === "properties" && cpt ? " wide" : ""}`}>
             <nav className="tabs">
               <button className={pane === "properties" ? "on" : ""} onClick={() => setPane("properties")}>
                 Properties
@@ -1026,18 +1077,12 @@ export default function App() {
                   Analysis
                 </button>
               )}
-              {cpt && (
-                <button className={pane === "cpt" ? "on" : ""} onClick={() => setPane("cpt")}>
-                  CPT
-                </button>
-              )}
               {toCalc.length > 0 && (
                 <button className={pane === "calc" ? "on" : ""} onClick={() => setPane("calc")}>
                   To calculate ({toCalc.length})
                 </button>
               )}
             </nav>
-            {pane === "cpt" && cpt && <Cpt cpt={cpt} onReport={(r) => setReport({ label: r.label, url: beside(r.path) })} onView={() => setReport({ label: `CPT ${cpt.name}`, cpt })} />}
             {pane === "analysis" && analysis && <Analysis analysis={analysis} set={analyse} />}
             {pane === "calc" && (
               <div className="calc">
@@ -1076,18 +1121,17 @@ export default function App() {
             )}
             {pane === "properties" &&
               (count === 0 ? (
-                <p className="hint">Click an element in the model to see what it is.</p>
+                <>
+                  <p className="hint">Click an element in the model to see what it is.</p>
+                  <CptList files={(project?.models ?? []).filter((m) => shown.includes(m.id) && /[.]ifcx$/i.test(m.path)).map((m) => versionShown(m).file)} run={run} ready={ready && !busy} />
+                </>
               ) : (
                 <>
                   <p className="picked">
                     {count === 1 ? "1 element selected" : `${count} elements selected`}
                     {selection.layer ? ` · ${selection.layer}` : ""}
                   </p>
-                  {cpt && (
-                    <button className="cpt-report" onClick={() => setPane("cpt")} title="The cone resistance and the friction ratio against the level, and the CPT report">
-                      CPT {cpt.name}: show the graph
-                    </button>
-                  )}
+                  {cpt && <Cpt cpt={cpt} onReport={(r) => setReport({ label: r.label, url: beside(r.path) })} onView={() => setReport({ label: `CPT ${cpt.name}`, cpt })} />}
                   {(reportsOfSelection.length > 0 || (contributes && project?.reports.length > 0 && selectedGlobalId)) && (
                     <div className="el-reports">
                       {reportsOfSelection.map((r) => (
