@@ -10,7 +10,7 @@
 //! belongs to the model: switched off in the models list, nothing of it is drawn.
 
 use crate::app::{App, Message, Palette};
-use crate::structural::diagrams::{Change, DeformedAs, Force, Part, ReactionsAs, Style, Values};
+use crate::structural::diagrams::{Change, DeformedAs, Envelope, Force, Part, ReactionsAs, Style, Values};
 use bim_structural::{AnalysisModel, ResultFor};
 use iced::widget::text::Wrapping;
 use iced::widget::{checkbox, column, container, pick_list, row, slider, text, text_input};
@@ -117,6 +117,17 @@ impl App {
             let sets: Vec<Choice> = (0..doc.results.len()).map(|k| Choice(Change::SetAt(k), set_name(doc, k, l))).collect();
             let picked = sets.get(shown.set.min(sets.len() - 1)).cloned();
             results = results.push(pick(l.text("Resultaten van", "Results of"), sets, picked));
+        }
+        if doc.results.len() > 1 {
+            let kinds = [
+                (Envelope::Off, l.text("Geen: alleen deze resultaten", "None: these results alone")),
+                (Envelope::All, l.text("Alle combinaties", "All combinations")),
+                (Envelope::Uls, l.text("Combinaties UGT", "ULS combinations")),
+                (Envelope::Sls, l.text("Combinaties BGT", "SLS combinations")),
+            ];
+            let kinds: Vec<Choice> = kinds.into_iter().map(|(e, name)| Choice(Change::Envelope(e), name.to_string())).collect();
+            let picked = kinds.iter().find(|c| c.0 == Change::Envelope(shown.envelope)).cloned();
+            results = results.push(pick(l.text("Omhullende van", "Envelope of"), kinds, picked));
         }
         let no_force = Choice(Change::ForceIs(None), l.text("Geen", "None").to_string());
         let mut forces = vec![no_force.clone()];

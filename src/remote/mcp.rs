@@ -257,7 +257,7 @@ pub fn tools() -> Vec<Value> {
                 "path": { "type": "string", "description": "One PDF of all the sheets" },
                 "folder": { "type": "string", "description": "A file per sheet in this folder" }
             }), &[], false),
-        tool("analysis", "What of a structural analysis model's results is drawn. Sets, where given: force (the internal force whose line is drawn: N, Vy, Vz, Mx, My, Mz or none), set (the result set, by its place), case (the load case whose loads are drawn, by its place; null for none), deformed, reactions and supports (true or false) and scale. Answers with what is drawn now and what there is: the result sets, the load cases, and the combinations with their factors.",
+        tool("analysis", "What of a structural analysis model's results is drawn. Sets, where given: force (the internal force whose line is drawn: N, Vy, Vz, Mx, My, Mz or none), set (the result set, by its place), case (the load case whose loads are drawn, by its place; null for none), deformed, reactions and supports (true or false), scale, and envelope (none, all, uls or sls: the highest and lowest force line and the largest reactions over those combinations). Answers with what is drawn now and what there is: the result sets, the load cases, and the combinations with their factors.",
             json!({
                 "force": { "type": "string" },
                 "set": { "type": "integer" },

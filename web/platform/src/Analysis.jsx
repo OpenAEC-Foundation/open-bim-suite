@@ -34,6 +34,17 @@ export default function Analysis({ analysis, set }) {
           ))}
         </select>
       </label>
+      {analysis.sets.length > 1 && (
+        <label className="field">
+          <span>Envelope of</span>
+          <select value={shown.envelope ?? "none"} onChange={(e) => set({ envelope: e.target.value })} aria-label="Envelope of combinations" title="The highest and the lowest line of the internal force, and the largest reactions, over these combinations">
+            <option value="none">None: these results alone</option>
+            <option value="all">All combinations</option>
+            <option value="uls">ULS combinations</option>
+            <option value="sls">SLS combinations</option>
+          </select>
+        </label>
+      )}
       <div className="an-forces" role="group" aria-label="Internal force">
         {FORCES.map(([force, title]) => (
           <button key={force} className={shown.force === force ? "on" : ""} title={title} onClick={() => set({ force: shown.force === force ? "none" : force })}>

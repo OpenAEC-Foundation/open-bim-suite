@@ -55,7 +55,8 @@ fn parts_of(model: &Model, a: &Value) -> Result<Vec<usize>, String> {
 /// The remote command `analysis`: what of the analysis model's results is drawn. Given, it sets
 /// the internal force whose line is drawn (`force`: N, Vy, Vz, Mx, My, Mz or none), the result set
 /// (`set`, its place), the load case whose loads are drawn (`case`, its place, or null for none),
-/// the deformed shape, the reactions and the supports (true or false) and the `scale`. It answers
+/// the deformed shape, the reactions and the supports (true or false), the `scale` and the
+/// `envelope` (none, all, uls or sls: the force lines and reactions of those combinations together). It answers
 /// with what is drawn now and what there is: the result sets, the load cases and the combinations
 /// with their factors, of the first analysis model.
 pub fn analysis(app: &mut crate::app::App, a: &Value) -> Answer {
@@ -91,6 +92,10 @@ pub fn analysis(app: &mut crate::app::App, a: &Value) -> Answer {
         if let Some(on) = a.get("supports").and_then(Value::as_bool) {
             changes.push(Change::SupportsOn(on));
         }
+        if let Some(name) = a.get("envelope").and_then(Value::as_str) {
+            let which = crate::structural::diagrams::Envelope::from_name(name).ok_or_else(|| format!("unknown envelope {name}: none, all, uls or sls"))?;
+            changes.push(Change::Envelope(which));
+        }
         if let Some(scale) = a.get("scale").and_then(Value::as_f64).filter(|s| *s > 0.0 && s.is_finite()) {
             changes.push(Change::ScaleTo(scale as f32));
         }
@@ -100,7 +105,7 @@ pub fn analysis(app: &mut crate::app::App, a: &Value) -> Answer {
         let shown = &app.analysis;
         let now = json!({
             "set": shown.set, "force": shown.force.map(|f| format!("{f:?}")), "deformed": shown.deformed, "reactions": shown.reactions,
-            "supports": shown.supports, "case": shown.loads, "scale": shown.scale,
+            "supports": shown.supports, "case": shown.loads, "scale": shown.scale, "envelope": shown.envelope.name(),
         });
         let Some(doc) = app.model.as_ref().and_then(|m| m.structural.first()).map(|p| p.doc.clone()) else {
             return Ok(json!({ "models": 0, "shown": now, "sets": [], "cases": [], "combinations": [] }));

@@ -8,8 +8,15 @@
 //!   the model takes [`REACH`] of the model's size.
 //! - **Deformed shape**: the members between their nodes as displaced, the largest displacement
 //!   taking [`REACH`] of the model's size; a member with a section also as the solid of its
-//!   profile there. The file gives displacements at the nodes only, so a member stays straight
-//!   between them.
+//!   profile there. A member bends between its nodes: where the file gives the displacements
+//!   along it, those; else the curve that has the displacements and rotations of its two nodes
+//!   and the curvature of its bending moment line. The stiffness that takes is not read from the
+//!   file but found from the results themselves, per section, so a model computed with another
+//!   stiffness than its material says is drawn as it was computed. Without rotations in the file
+//!   a member stays straight between its nodes.
+//! - **Envelope**: the highest and the lowest line of an internal force over the result sets of
+//!   the combinations (all, or those of the ultimate or the serviceability limit state), and the
+//!   reactions that are largest among them.
 //! - **Reactions**: an arrow at every supported node, the force the support puts on the structure.
 //! - **Loads** of a load case: arrows at nodes, along members and on surfaces.
 //! - **Supports and releases**: at every supported node a symbol of what it holds (a square for a
@@ -106,6 +113,32 @@ pub enum DeformedAs {
     Lines,
 }
 
+/// The result sets taken together into an envelope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Envelope {
+    /// None: the result set shown, alone.
+    #[default]
+    Off,
+    /// Of every combination.
+    All,
+    /// Of the combinations of the ultimate, and of the serviceability limit state.
+    Uls,
+    Sls,
+}
+
+impl Envelope {
+    pub const ALL: [Envelope; 4] = [Envelope::Off, Envelope::All, Envelope::Uls, Envelope::Sls];
+
+    /// As a view and the remote command name it.
+    pub fn name(self) -> &'static str {
+        ["none", "all", "uls", "sls"][self as usize]
+    }
+
+    pub fn from_name(name: &str) -> Option<Envelope> {
+        Envelope::ALL.into_iter().find(|e| e.name().eq_ignore_ascii_case(name))
+    }
+}
+
 /// How the reactions are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ReactionsAs {
@@ -164,6 +197,8 @@ pub struct Shown {
     pub hide_nodes: bool,
     pub hide_members: bool,
     pub hide_values: bool,
+    /// The force lines and the reactions of several result sets together, or of the one shown.
+    pub envelope: Envelope,
 }
 
 /// A change of what is drawn.
@@ -208,6 +243,7 @@ pub enum Change {
     NodesOn(bool),
     MembersOn(bool),
     ValuesOn(bool),
+    Envelope(Envelope),
 }
 
 impl Shown {
@@ -245,6 +281,7 @@ impl Shown {
             Change::NodesOn(on) => self.hide_nodes = !on,
             Change::MembersOn(on) => self.hide_members = !on,
             Change::ValuesOn(on) => self.hide_values = !on,
+            Change::Envelope(which) => self.envelope = which,
             Change::Style(style) => self.style = style,
             Change::Values(values) => self.values = values,
             Change::Scale(larger) => self.scale = (if self.scale > 0.0 { self.scale } else { 1.0 } * if larger { 1.5 } else { 1.0 / 1.5 }).clamp(0.05, 20.0),
@@ -281,6 +318,7 @@ impl Shown {
             "plates": self.plates, "plate_value": self.plate_value, "plate_mesh": self.plate_mesh, "sizes": self.sizes,
             "colour_from": self.colour_from, "colour_to": self.colour_to, "bands": self.bands,
             "hide_nodes": self.hide_nodes, "hide_members": self.hide_members, "hide_values": self.hide_values,
+            "envelope": self.envelope.name(),
         })
     }
 
@@ -315,6 +353,7 @@ impl Shown {
             hide_nodes: on("hide_nodes"),
             hide_members: on("hide_members"),
             hide_values: on("hide_values"),
+            envelope: v.get("envelope").and_then(serde_json::Value::as_str).and_then(Envelope::from_name).unwrap_or_default(),
         })
     }
 
@@ -354,14 +393,33 @@ pub fn draw_all(parts: &[StructuralPart], origins: &[Origin], shown: &Shown) -> 
         let reach = size * REACH * f64::from(if shown.scale > 0.0 { shown.scale } else { 1.0 });
         let mut pen = Pen { lines: &mut lines, faces: &mut faces, at: &at };
         let results = doc.results.get(shown.set).and_then(|r| r.inline.as_ref());
-        if let (Some(force), Some(table)) = (shown.force, results.and_then(|r| r.member_forces.as_ref())) {
-            for (value, p) in forces(doc, table, force, reach * shown.size(Part::Forces), shown, &mut pen) {
-                labels.push((format!("{} {}", force.symbol(), figure(value / 1e3, force.unit())), at(p)));
+        let together = enveloped(doc, shown.envelope);
+        let envelope = member_envelope(&together.iter().filter_map(|r| r.member_forces.as_ref()).collect::<Vec<_>>());
+        match (shown.force, &envelope, results.and_then(|r| r.member_forces.as_ref())) {
+            (Some(force), Some((high, low)), _) => {
+                // one scale for the two lines
+                let most = [high, low].iter().flat_map(|t| t.comps[force.slot()].iter()).filter(|v| v.is_finite()).fold(0.0_f64, |m, v| m.max(v.abs()));
+                for (name, table) in [("max", high), ("min", low)] {
+                    for (value, p) in forces(doc, table, force, reach * shown.size(Part::Forces), shown, Some(most), &mut pen) {
+                        labels.push((format!("{name} {} {}", force.symbol(), figure(value / 1e3, force.unit())), at(p)));
+                    }
+                }
             }
+            (Some(force), None, Some(table)) => {
+                for (value, p) in forces(doc, table, force, reach * shown.size(Part::Forces), shown, None, &mut pen) {
+                    labels.push((format!("{} {}", force.symbol(), figure(value / 1e3, force.unit())), at(p)));
+                }
+            }
+            _ => {}
         }
         // one scale for the nodes of the model and those of the plates' mesh
         let mesh = results.and_then(|r| r.surface_mesh.as_ref());
         let most = mesh.map_or(0.0, |m| m.displacements.iter().filter(|u| u.is_finite()).fold(0.0_f64, |a, u| a.max(u.length())));
+        let shapes = match (shown.deformed || (shown.plates && mesh.is_some()), results.and_then(|r| r.node_displacements.as_ref())) {
+            (true, Some(table)) => bent(doc, table, results.and_then(|r| r.member_forces.as_ref()), results.and_then(|r| r.member_deformations.as_ref())),
+            _ => Vec::new(),
+        };
+        let most = shapes.iter().flat_map(|s| s.moved.iter()).fold(most, |m, u| m.max(u.length()));
         let most = results.and_then(|r| r.node_displacements.as_ref()).map_or(most, |t| most.max(largest_displacement(t)));
         if let (true, Some(mesh)) = (shown.plates, mesh) {
             let moved = if shown.deformed && most > 0.0 { reach * shown.size(Part::Deformed) / most } else { 0.0 };
@@ -370,11 +428,12 @@ pub fn draw_all(parts: &[StructuralPart], origins: &[Origin], shown: &Shown) -> 
             }
         }
         if let (true, Some(table)) = (shown.deformed, results.and_then(|r| r.node_displacements.as_ref())) {
-            if let Some((value, p)) = deformed(doc, table, reach * shown.size(Part::Deformed), most, shown.deformed_as, &mut pen) {
+            if let Some((value, p)) = deformed(doc, table, &shapes, reach * shown.size(Part::Deformed), most, shown.deformed_as, &mut pen) {
                 labels.push((format!("u {}", figure(value * 1e3, "mm")), at(p)));
             }
         }
-        if let (true, Some(table)) = (shown.reactions, results.and_then(|r| r.reactions.as_ref())) {
+        let largest = node_envelope(&together.iter().filter_map(|r| r.reactions.as_ref()).collect::<Vec<_>>());
+        if let (true, Some(table)) = (shown.reactions, largest.as_ref().or(results.and_then(|r| r.reactions.as_ref()))) {
             for (text, p) in reactions(doc, table, reach * shown.size(Part::Reactions), shown.reactions_as, &mut pen) {
                 labels.push((text, at(p)));
             }
@@ -492,9 +551,9 @@ fn frame_of(doc: &AnalysisModel, member: &Member) -> Option<frame::MemberFrame> 
 
 /// The line of one internal force along every member; the largest value of the model, or of
 /// every member, and where it stands.
-fn forces(doc: &AnalysisModel, table: &results::MemberTable, force: Force, reach: f64, shown: &Shown, pen: &mut Pen) -> Vec<(f64, DVec3)> {
+fn forces(doc: &AnalysisModel, table: &results::MemberTable, force: Force, reach: f64, shown: &Shown, scale_to: Option<f64>, pen: &mut Pen) -> Vec<(f64, DVec3)> {
     let Some(values) = table.comps.get(force.slot()) else { return Vec::new() };
-    let most = values.iter().copied().filter(|v| v.is_finite()).fold(0.0_f64, |m, v| m.max(v.abs()));
+    let most = scale_to.unwrap_or_else(|| values.iter().copied().filter(|v| v.is_finite()).fold(0.0_f64, |m, v| m.max(v.abs())));
     if most <= 0.0 {
         return Vec::new();
     }
@@ -539,32 +598,286 @@ fn forces(doc: &AnalysisModel, table: &results::MemberTable, force: Force, reach
     peaks
 }
 
-/// The members between their displaced nodes, as lines and (`how`) as the solids of their
-/// profiles; the largest displacement and where it is.
-fn deformed(doc: &AnalysisModel, table: &results::NodeTable, reach: f64, most: f64, how: DeformedAs, pen: &mut Pen) -> Option<(f64, DVec3)> {
-    let moved: std::collections::HashMap<Id, DVec3> = table.node.iter().enumerate().filter_map(|(k, id)| Some((*id, DVec3::new(*table.comps[0].get(k)?, *table.comps[1].get(k)?, *table.comps[2].get(k)?)))).filter(|(_, u)| u.is_finite()).collect();
-    let most = moved.values().fold(most, |m, u| m.max(u.length()));
+/// The result sets an envelope takes together: those of the combinations, all or of one limit
+/// state. A model whose results are not of combinations gives all its sets to `All`.
+fn enveloped(doc: &AnalysisModel, which: Envelope) -> Vec<&results::ResultPayload> {
+    if which == Envelope::Off {
+        return Vec::new();
+    }
+    let purpose = |r: &ResultSet| match &r.for_ {
+        ResultFor::Combination(id) => doc.combinations.iter().find(|c| c.id == *id).map(|c| c.purpose.clone()),
+        _ => None,
+    };
+    let sets: Vec<&ResultSet> = doc.results.iter().filter(|r| matches!((which, purpose(r)), (Envelope::All, Some(_)) | (Envelope::Uls, Some(Purpose::Uls)) | (Envelope::Sls, Some(Purpose::Sls)))).collect();
+    let sets = if sets.is_empty() && which == Envelope::All { doc.results.iter().collect() } else { sets };
+    sets.into_iter().filter_map(|r| r.inline.as_ref()).collect()
+}
+
+/// The highest and the lowest value at every station over `tables`; a table whose members or
+/// stations are not those of the first is left out.
+fn member_envelope(tables: &[&results::MemberTable]) -> Option<(results::MemberTable, results::MemberTable)> {
+    let first = *tables.first()?;
+    let (mut high, mut low) = (first.clone(), first.clone());
+    for table in &tables[1..] {
+        if table.member != first.member || table.offsets != first.offsets || table.x.len() != first.x.len() {
+            continue;
+        }
+        for c in 0..6 {
+            for (k, v) in table.comps[c].iter().enumerate().filter(|(_, v)| v.is_finite()) {
+                if let Some(h) = high.comps[c].get_mut(k).filter(|h| !h.is_finite() || *v > **h) {
+                    *h = *v;
+                }
+                if let Some(l) = low.comps[c].get_mut(k).filter(|l| !l.is_finite() || *v < **l) {
+                    *l = *v;
+                }
+            }
+        }
+    }
+    Some((high, low))
+}
+
+/// At every node and in every direction the value that is largest among `tables`, with its sign.
+fn node_envelope(tables: &[&results::NodeTable]) -> Option<results::NodeTable> {
+    let first = *tables.first()?;
+    let mut out = first.clone();
+    for table in &tables[1..] {
+        if table.node != first.node {
+            continue;
+        }
+        for c in 0..6 {
+            for (k, v) in table.comps[c].iter().enumerate().filter(|(_, v)| v.is_finite()) {
+                if let Some(o) = out.comps[c].get_mut(k).filter(|o| !o.is_finite() || v.abs() > o.abs()) {
+                    *o = *v;
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// In how many straight pieces a bent member is drawn.
+const PIECES: usize = 16;
+
+/// A member as it moved: where its axis starts, its direction and length, and the displacement
+/// (metres, world) of the points that divide it in equal pieces. One piece: it stays straight.
+struct Bent {
+    member: usize,
+    start: DVec3,
+    along: DVec3,
+    length: f64,
+    moved: Vec<DVec3>,
+}
+
+/// The value of `slot` of `table` for row `row`, at `n + 1` points that divide `length` evenly.
+fn sampled(table: &results::MemberTable, row: usize, slot: usize, length: f64, n: usize) -> Option<Vec<f64>> {
+    let (from, to) = (*table.offsets.get(row)? as usize, *table.offsets.get(row + 1)? as usize);
+    let values = table.comps.get(slot)?;
+    let stations: Vec<(f64, f64)> = (from..to).filter_map(|s| Some((*table.x.get(s)?, *values.get(s)?))).filter(|(x, v)| x.is_finite() && v.is_finite()).collect();
+    if stations.len() < 2 {
+        return None;
+    }
+    Some((0..=n).map(|k| {
+        let x = length * k as f64 / n as f64;
+        let after = stations.partition_point(|s| s.0 < x).clamp(1, stations.len() - 1);
+        let ((x0, v0), (x1, v1)) = (stations[after - 1], stations[after]);
+        if x1 > x0 { v0 + (v1 - v0) * ((x - x0) / (x1 - x0)).clamp(0.0, 1.0) } else { v1 }
+    }).collect())
+}
+
+/// The straight line through `values` over their evenly spread places that fits them best.
+fn fitted_line(values: &[f64]) -> Vec<f64> {
+    let n = values.len() as f64;
+    let place = |k: usize| k as f64 / (n - 1.0) - 0.5;
+    let mean = values.iter().sum::<f64>() / n;
+    let spread: f64 = (0..values.len()).map(|k| place(k) * place(k)).sum();
+    let slope = values.iter().enumerate().map(|(k, v)| place(k) * (v - mean)).sum::<f64>() / spread;
+    (0..values.len()).map(|k| mean + slope * place(k)).collect()
+}
+
+/// `values` summed twice over evenly spread places `step` apart, from nothing and no slope: the
+/// sum at every place, and the slope at the last.
+fn twice_summed(values: &[f64], step: f64) -> (Vec<f64>, f64) {
+    let (mut slope, mut out) = (0.0, vec![0.0; values.len()]);
+    for k in 1..values.len() {
+        let next = slope + (values[k - 1] + values[k]) / 2.0 * step;
+        out[k] = out[k - 1] + (slope + next) / 2.0 * step;
+        slope = next;
+    }
+    (out, slope)
+}
+
+/// The four cubics that give a curve its values and slopes at its two ends, at `t` from 0 to 1,
+/// and their second derivatives.
+fn cubics(t: f64) -> ([f64; 4], [f64; 4]) {
+    ([2.0 * t.powi(3) - 3.0 * t * t + 1.0, t.powi(3) - 2.0 * t * t + t, -2.0 * t.powi(3) + 3.0 * t * t, t.powi(3) - t * t], [12.0 * t - 6.0, 6.0 * t - 4.0, -12.0 * t + 6.0, 6.0 * t - 2.0])
+}
+
+/// The members as they moved under the result set of these tables.
+///
+/// With the displacements along the members in the file (`local`, in the member's own axes),
+/// those. Else, when the nodes have rotations: a member that is fixed to its nodes takes the
+/// displacements and rotations of both, as a cubic, and on top of that what its bending moment
+/// line adds between them (the load on the member itself). The moment line gives a curvature
+/// through the stiffness; that is found per section, as the factor that makes the moment lines
+/// of its members fit the curvature of their cubics best. A member with a released end takes its
+/// displacements and the curvature alone. Without rotations: straight between the nodes.
+fn bent(doc: &AnalysisModel, table: &results::NodeTable, forces: Option<&results::MemberTable>, local: Option<&results::MemberTable>) -> Vec<Bent> {
+    use std::collections::HashMap;
+    let vector = |k: usize, c: usize| Some(DVec3::new(*table.comps[c].get(k)?, *table.comps[c + 1].get(k)?, *table.comps[c + 2].get(k)?)).filter(|v| v.is_finite());
+    let moved: HashMap<Id, DVec3> = table.node.iter().enumerate().filter_map(|(k, id)| Some((*id, vector(k, 0)?))).collect();
+    let turned: HashMap<Id, DVec3> = table.node.iter().enumerate().filter_map(|(k, id)| Some((*id, vector(k, 3)?))).collect();
+    let bends = turned.values().any(|r| r.length() > 0.0);
+    let row_of = |t: Option<&results::MemberTable>| -> HashMap<Id, usize> { t.map(|t| t.member.iter().enumerate().map(|(k, id)| (*id, k)).collect()).unwrap_or_default() };
+    let (force_row, local_row) = (row_of(forces), row_of(local));
+    let n = PIECES;
+
+    struct Bar {
+        member: usize,
+        f: frame::MemberFrame,
+        length: f64,
+        ends: [DVec3; 2],
+        turns: [DVec3; 2],
+        rigid: bool,
+        section: Option<Id>,
+        /// The bending moment about local y and about local z, at the points.
+        moments: [Option<Vec<f64>>; 2],
+        local: Option<[Vec<f64>; 3]>,
+    }
+    let mut bars = Vec::new();
+    for (at, member) in doc.members.iter().enumerate() {
+        let (Some(first), Some(last)) = (member.nodes.first(), member.nodes.last()) else { continue };
+        let (Some(a), Some(b)) = (doc.node(*first).map(|n| n.p), doc.node(*last).map(|n| n.p)) else { continue };
+        let Ok(f) = frame::member_frame(a, b, member.z_ref).or_else(|_| frame::member_frame(a, b, frame::default_z_ref(b - a))) else { continue };
+        let length = (b - a).length();
+        let zero = DVec3::ZERO;
+        let rigid = member.releases.iter().all(|r| r.as_ref().is_none_or(|h| h.dofs[3..].iter().all(|d| matches!(d, Dof::Fixed))));
+        let moment = |slot: usize| forces.zip(force_row.get(&member.id)).and_then(|(t, row)| sampled(t, *row, slot, length, n));
+        let own = local.zip(local_row.get(&member.id)).and_then(|(t, row)| Some([sampled(t, *row, 0, length, n)?, sampled(t, *row, 1, length, n)?, sampled(t, *row, 2, length, n)?]));
+        bars.push(Bar {
+            member: at,
+            f,
+            length,
+            ends: [moved.get(first).copied().unwrap_or(zero), moved.get(last).copied().unwrap_or(zero)],
+            turns: [turned.get(first).copied().unwrap_or(zero), turned.get(last).copied().unwrap_or(zero)],
+            rigid,
+            section: member.section.map(|(id, _)| id),
+            moments: [moment(Force::My.slot()), moment(Force::Mz.slot())],
+            local: own,
+        });
+    }
+    // the two directions a member bends in: across local z by the moment about y, across local y
+    // by the moment about z
+    let across = |bar: &Bar, axis: usize| if axis == 0 { bar.f.z } else { bar.f.y };
+    // the curvature of the cubic of a member across `e`, at the points
+    let cubic_curvature = |bar: &Bar, e: DVec3| -> Vec<f64> {
+        let slopes = [bar.turns[0].cross(bar.f.x).dot(e), bar.turns[1].cross(bar.f.x).dot(e)];
+        (0..=n).map(|k| {
+            let (_, d) = cubics(k as f64 / n as f64);
+            (d[0] * bar.ends[0].dot(e) + d[1] * bar.length * slopes[0] + d[2] * bar.ends[1].dot(e) + d[3] * bar.length * slopes[1]) / (bar.length * bar.length)
+        }).collect()
+    };
+    // per section and direction: curvature per moment, from the members fixed at both ends
+    let mut sums: HashMap<(Option<Id>, usize), [f64; 3]> = HashMap::new();
+    if bends {
+        for bar in bars.iter().filter(|b| b.rigid && b.length > 0.0) {
+            for axis in 0..2 {
+                let Some(moment) = &bar.moments[axis] else { continue };
+                let (line, curvature) = (fitted_line(moment), cubic_curvature(bar, across(bar, axis)));
+                let sum = sums.entry((bar.section, axis)).or_default();
+                for (p, c) in line.iter().zip(&curvature) {
+                    sum[0] += c * p * bar.length;
+                    sum[1] += p * p * bar.length;
+                    sum[2] += c * c * bar.length;
+                }
+            }
+        }
+    }
+    // a factor is taken where the moment lines explain the curvatures at least half
+    let factor = |section: Option<Id>, axis: usize| sums.get(&(section, axis)).filter(|s| s[1] > 0.0 && s[2] > 0.0 && s[0] * s[0] >= 0.5 * s[1] * s[2]).map_or(0.0, |s| s[0] / s[1]);
+
+    bars.iter().map(|bar| {
+        let straight = || vec![bar.ends[0], bar.ends[1]];
+        let moved = if let Some(own) = &bar.local {
+            (0..=n).map(|k| bar.f.x * own[0][k] + bar.f.y * own[1][k] + bar.f.z * own[2][k]).collect()
+        } else if !bends || bar.length <= 0.0 {
+            straight()
+        } else if bar.rigid {
+            let slopes = [bar.turns[0].cross(bar.f.x), bar.turns[1].cross(bar.f.x)];
+            let mut points: Vec<DVec3> = (0..=n).map(|k| {
+                let (h, _) = cubics(k as f64 / n as f64);
+                bar.ends[0] * h[0] + slopes[0] * (h[1] * bar.length) + bar.ends[1] * h[2] + slopes[1] * (h[3] * bar.length)
+            }).collect();
+            // what the load on the member adds: the moment line less its straight part, as a
+            // curvature, summed twice and held to nothing at both ends
+            for axis in 0..2 {
+                let (Some(moment), s) = (&bar.moments[axis], factor(bar.section, axis)) else { continue };
+                if s == 0.0 {
+                    continue;
+                }
+                let line = fitted_line(moment);
+                let curvature: Vec<f64> = moment.iter().zip(&line).map(|(m, p)| s * (m - p)).collect();
+                let (sag, slope) = twice_summed(&curvature, bar.length / n as f64);
+                for (k, point) in points.iter_mut().enumerate() {
+                    let (h, _) = cubics(k as f64 / n as f64);
+                    *point += across(bar, axis) * (sag[k] - h[2] * sag[n] - h[3] * bar.length * slope);
+                }
+            }
+            points
+        } else {
+            let mut points: Vec<DVec3> = (0..=n).map(|k| bar.ends[0].lerp(bar.ends[1], k as f64 / n as f64)).collect();
+            let mut curved = false;
+            for axis in 0..2 {
+                let (Some(moment), s) = (&bar.moments[axis], factor(bar.section, axis)) else { continue };
+                if s == 0.0 {
+                    continue;
+                }
+                let curvature: Vec<f64> = moment.iter().map(|m| s * m).collect();
+                let (sag, _) = twice_summed(&curvature, bar.length / n as f64);
+                for (k, point) in points.iter_mut().enumerate() {
+                    *point += across(bar, axis) * (sag[k] - sag[n] * k as f64 / n as f64);
+                }
+                curved = true;
+            }
+            if curved { points } else { straight() }
+        };
+        Bent { member: bar.member, start: bar.f.origin, along: bar.f.x, length: bar.length, moved }
+    }).collect()
+}
+
+/// The members as they moved (`shapes`), as lines and (`how`) as the solids of their profiles;
+/// the largest displacement and where it is.
+fn deformed(doc: &AnalysisModel, table: &results::NodeTable, shapes: &[Bent], reach: f64, most: f64, how: DeformedAs, pen: &mut Pen) -> Option<(f64, DVec3)> {
+    let most = most.max(largest_displacement(table));
     if most <= 0.0 {
         return None;
     }
-    let place = |id: Id| doc.node(id).map(|n| n.p + moved.get(&id).copied().unwrap_or(DVec3::ZERO) * (reach / most));
+    let scale = reach / most;
     // a profile's outline is made once, however many members have it
     let mut outlines: std::collections::HashMap<Id, Option<Vec<section::Loop>>> = std::collections::HashMap::new();
-    for member in &doc.members {
-        let (Some(a), Some(b)) = (member.nodes.first().and_then(|id| place(*id)), member.nodes.last().and_then(|id| place(*id))) else { continue };
-        pen.line(a, b, DEFORMED);
-        if how != DeformedAs::Profiles {
-            continue;
+    let mut largest: Option<(f64, DVec3)> = None;
+    for shape in shapes {
+        let Some(member) = doc.members.get(shape.member) else { continue };
+        let pieces = shape.moved.len().saturating_sub(1).max(1);
+        let points: Vec<DVec3> = shape.moved.iter().enumerate().map(|(k, u)| shape.start + shape.along * (shape.length * k as f64 / pieces as f64) + *u * scale).collect();
+        for (u, p) in shape.moved.iter().zip(&points) {
+            if largest.is_none_or(|(l, _)| u.length() > l) {
+                largest = Some((u.length(), *p));
+            }
         }
-        let Some(section) = member.section.and_then(|(id, _)| doc.section(id)) else { continue };
-        let loops = outlines.entry(section.id).or_insert_with(|| section::outline(&section.shape, 0.001, 8).ok().map(|o| o.loops()));
-        let (Some(loops), Ok(f)) = (loops.as_ref(), frame::member_frame(a, b, member.z_ref).or_else(|_| frame::member_frame(a, b, frame::default_z_ref(b - a)))) else { continue };
-        for (corners, normal) in super::solid::sweep(loops, &f) {
-            pen.face(corners, normal, DEFORMED_SOLID);
+        let loops = match how {
+            DeformedAs::Profiles => member.section.and_then(|(id, _)| doc.section(id)).and_then(|section| outlines.entry(section.id).or_insert_with(|| section::outline(&section.shape, 0.001, 8).ok().map(|o| o.loops())).clone()),
+            DeformedAs::Lines => None,
+        };
+        for pair in points.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            pen.line(a, b, DEFORMED);
+            let (Some(loops), Ok(f)) = (loops.as_ref(), frame::member_frame(a, b, member.z_ref).or_else(|_| frame::member_frame(a, b, frame::default_z_ref(b - a)))) else { continue };
+            for (corners, normal) in super::solid::sweep(loops, &f) {
+                pen.face(corners, normal, DEFORMED_SOLID);
+            }
         }
     }
-    let (id, u) = moved.iter().max_by(|a, b| a.1.length().total_cmp(&b.1.length()))?;
-    Some((u.length(), place(*id)?))
+    largest
 }
 
 /// The largest displacement of a node in `table`.
@@ -1042,6 +1355,71 @@ mod tests {
 
     fn drawn(shown: Shown) -> (Vec<Colored>, Vec<(String, [f32; 3])>) {
         draw(&beam(), &[Origin::default()], &shown)
+    }
+
+    /// The beam of [`beam`] with other results: the given node tables and bending moment line.
+    fn beam_with(sets: Vec<(ResultFor, results::ResultPayload)>, combinations: Vec<Combination>) -> Vec<StructuralPart> {
+        let mut m = (*beam()[0].doc).clone();
+        m.combinations = combinations;
+        m.results = sets.into_iter().enumerate().map(|(k, (for_, payload))| ResultSet { id: sam_id(IdKind::ResultSet, k as u64 + 1), number: (k + 1).to_string(), name: String::new(), for_, theory: Theory::First, linear: true, available: Vec::new(), inline: Some(payload) }).collect();
+        m.rebuild_index();
+        vec![StructuralPart::new(0, Arc::new(m))]
+    }
+
+    /// The results of the beam under a load of `q` times an even load: its ends turn, its
+    /// supports do not move, and its moment line is a parabola.
+    fn sagging(q: f64) -> results::ResultPayload {
+        let doc = beam()[0].doc.clone();
+        let (nodes, member) = (vec![doc.nodes[0].id, doc.nodes[1].id], doc.members[0].id);
+        let turn = 0.004 * q;
+        let node = |c: usize, values: [f64; 2]| { let mut comps: [Vec<f64>; 6] = std::array::from_fn(|_| vec![0.0; 2]); comps[c] = values.to_vec(); results::NodeTable { node: nodes.clone(), comps } };
+        let x: Vec<f64> = (0..=8).map(|k| k as f64 * 0.5).collect();
+        let mut comps: [Vec<f64>; 6] = std::array::from_fn(|_| vec![0.0; 9]);
+        comps[Force::My.slot()] = x.iter().map(|x| q * 10_000.0 * x * (4.0 - x) / 4.0).collect();
+        results::ResultPayload { member_forces: Some(results::MemberTable { member: vec![member], offsets: vec![0, 9], x, comps }), node_displacements: Some(node(4, [turn, -turn])), reactions: Some(node(2, [q * 10_000.0, q * 10_000.0])), ..Default::default() }
+    }
+
+    #[test]
+    fn a_member_bends_between_its_nodes() {
+        let case = beam()[0].doc.load_cases[0].id;
+        let parts = beam_with(vec![(ResultFor::Case(case), sagging(1.0))], Vec::new());
+        // fixed to its nodes: the hinge of the fixture's end is taken away
+        let mut m = (*parts[0].doc).clone();
+        m.members[0].releases = [None, None];
+        let parts = vec![StructuralPart::new(0, Arc::new(m))];
+        let (lines, labels) = draw(&parts, &[Origin::default()], &Shown { deformed: true, scale: 1.0, ..Shown::default() });
+        // sixteen pieces, lowest in the middle; an evenly loaded beam whose ends turn 0.004 over
+        // 4 m sags 5/16 of that times its length: 5 mm, where the cubic alone gives 4
+        assert_eq!(lines.len(), 16);
+        let sag: f64 = labels[0].0.trim_start_matches("u ").trim_end_matches(" mm").parse().unwrap();
+        // (summed over sixteen pieces: within two per cent)
+        assert!((sag - 5.0).abs() < 0.1, "{labels:?}");
+        let lowest = lines.iter().map(|(l, _)| l[1]).min_by(|a, b| a[2].total_cmp(&b[2])).unwrap();
+        assert!((lowest[0] - 2.0).abs() < 1e-4 && (lowest[2] + 0.48).abs() < 1e-3, "{lowest:?}");
+        // with the released end of the fixture there is no member fixed at both ends to find the
+        // stiffness from: the member stays straight between nodes that did not move, so nothing
+        let hinged = beam_with(vec![(ResultFor::Case(case), sagging(1.0))], Vec::new());
+        assert!(draw(&hinged, &[Origin::default()], &Shown { deformed: true, scale: 1.0, ..Shown::default() }).0.is_empty());
+    }
+
+    #[test]
+    fn an_envelope_draws_the_highest_and_the_lowest_line() {
+        let combination = |k: u64, purpose: Purpose| Combination { id: sam_id(IdKind::Combination, k), number: k.to_string(), name: String::new(), purpose, terms: Vec::new() };
+        let combinations = vec![combination(1, Purpose::Uls), combination(2, Purpose::Uls), combination(3, Purpose::Sls)];
+        let sets = vec![(ResultFor::Combination(combinations[0].id), sagging(1.0)), (ResultFor::Combination(combinations[1].id), sagging(-2.0)), (ResultFor::Combination(combinations[2].id), sagging(0.5))];
+        let parts = beam_with(sets, combinations);
+        let labels = |envelope| draw(&parts, &[Origin::default()], &Shown { force: Some(Force::My), envelope, scale: 1.0, ..Shown::default() }).1.into_iter().map(|l| l.0).collect::<Vec<_>>();
+        assert_eq!(labels(Envelope::Off), ["My 10.0 kNm"]);
+        assert_eq!(labels(Envelope::Uls), ["max My 10.0 kNm", "min My -20.0 kNm"]);
+        assert_eq!(labels(Envelope::Sls), ["max My 5.00 kNm", "min My 5.00 kNm"]);
+        assert_eq!(labels(Envelope::All), ["max My 10.0 kNm", "min My -20.0 kNm"]);
+        // the reactions: the largest of the sets, with its sign
+        let reactions = draw(&parts, &[Origin::default()], &Shown { reactions: true, envelope: Envelope::All, scale: 1.0, ..Shown::default() }).1;
+        assert_eq!(reactions[0].0, "20.0 kN");
+        // kept by a view, and switched by a change
+        let mut shown = Shown::default();
+        shown.apply(Change::Envelope(Envelope::Uls), 0, 3);
+        assert_eq!(Shown::from_json(&shown.to_json()).map(|s| s.envelope), Some(Envelope::Uls));
     }
 
     #[test]
