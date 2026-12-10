@@ -4,7 +4,7 @@ use super::*;
 #[easy_ext::ext(UpdateExt)]
 pub impl App {
     fn run_update(&mut self, message: Message) -> Task<Message> {
-        if !self.annotates && !message.allowed_in_viewer() { return Task::none(); }
+        if !self.annotates && !message.allowed_in_viewer() && !(self.marks_drawings && message.marks_a_drawing()) { return Task::none(); }
         let before = changes_visibility(&message).then(|| self.view_state());
         let shown = before.is_some() || matches!(message, Message::Undo | Message::Redo);
         // typing in one field of a Library editor is one step to take back
@@ -810,6 +810,7 @@ pub impl App {
             }
             Message::NoteTool(on) => {
                 self.level_tool = false;
+                self.coordinate_tool = false;
                 self.note_tool = on;
                 if on {
                     self.section_tool = false;

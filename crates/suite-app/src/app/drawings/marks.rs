@@ -309,6 +309,7 @@ impl App {
     }
 
     /// The text a click of the text tool places: the one typed, else "Text".
+    // (the coordinate tool writes [`coordinate_text`] instead)
     pub(crate) fn note_to_place(&self, l: Language) -> String {
         match self.note_text.trim() {
             "" => l.text("Tekst", "Text").to_string(),
@@ -343,6 +344,7 @@ impl App {
                 (path.as_ref() == view && self.mark_pick == Some(MarkPick::Dimension(*i))).then_some(*i)),
             noting: self.note_tool.then(|| self.note_to_place(l)),
             levelling: self.note_tool && self.level_tool && !is_plan,
+            coordinating: self.note_tool && self.coordinate_tool && is_plan,
             labelling: self.label_tool.filter(|_| is_plan),
             heights: (self.document.reference_height(), self.document.level_basis()),
             cutting: self.section_tool && is_plan,
@@ -849,6 +851,8 @@ pub struct ViewMarks {
     pub noting: Option<String>,
     /// The text tool places level marks: a click marks the height there.
     pub levelling: bool,
+    /// The text tool writes the place of its click on the floor plan instead of its wording.
+    pub coordinating: bool,
     /// The label tool is on in a floor plan: a click labels the element there, or all of its kind.
     pub labelling: Option<bool>,
     /// Where the project zero lies above NAP, and how heights are shown: what a level mark says.
@@ -1568,6 +1572,11 @@ impl canvas::Program<Message> for ViewMarks {
                     let q = self.at(&screen, p)?;
                     return Some(canvas::Action::publish(Message::LabelAt(self.view.clone(), q)).and_capture());
                 }
+                if self.coordinating {
+                    // on the end of a line when near one, so it says that corner exactly
+                    let q = self.snap(&screen, p).or_else(|| self.at(&screen, p))?;
+                    return Some(canvas::Action::publish(Message::AddNote(self.view.clone(), q, coordinate_text(q))).and_capture());
+                }
                 if let Some(wording) = &self.noting {
                     let q = self.at(&screen, p)?;
                     return Some(canvas::Action::publish(Message::AddNote(self.view.clone(), q, wording.clone())).and_capture());
@@ -2124,4 +2133,10 @@ mod pen_tests {
         // near, it is as wide as on paper
         assert!((super::pen_px(0.18, 20.0) - 3.6).abs() < 1e-5);
     }
+}
+
+/// What the coordinate tool writes at a point of a floor plan: its x and y in the model, in
+/// metres to the millimetre.
+pub fn coordinate_text(at: [f64; 2]) -> String {
+    format!("X {:.3}  Y {:.3}", at[0], at[1])
 }

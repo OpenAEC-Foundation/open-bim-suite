@@ -53,4 +53,17 @@ pub impl Message {
             Escape | Pressed(_) | Tick | TakeShot | Shot(_) | Remote(_) | RemoteShot(_) | ClearMeasurements
         )
     }
+
+    /// Making and marking the 2D views and sheets of the window: what the command `drawings`
+    /// allows in the read-only viewer too, once it was called.
+    fn marks_a_drawing(&self) -> bool {
+        use Message::*;
+        matches!(self,
+            NewPlan(_) | NewPlanOf(..) | RemovePlan(_) | NewSection(..) | RemoveSection(_) | NewSheet(_) | RemoveSheet(_) | ArrangeSheet(_) |
+            PlaceOnSheet(..) | MoveOnSheet(..) | DropOnSheet(..) | GrabView(_) | LetGoView | CropPlan(..) |
+            DimensionTool(_) | AddDimension(..) | FlipDimension | EndDimensionChain | DimensionValue(_) | DimensionValueApply |
+            NoteTool(_) | NoteText(_) | AddNote(..) | MoveNote(..) | LevelTool(_) | AddLevelMark(..) |
+            LabelTool(_) | LabelType(_) | LabelAt(..)
+        )
+    }
 }

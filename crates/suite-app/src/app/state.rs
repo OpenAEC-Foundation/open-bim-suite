@@ -281,6 +281,11 @@ pub struct App {
     pub note_tool: bool,
     /// The text tool places level marks (the Level mark tool): only with `note_tool` on.
     pub level_tool: bool,
+    /// The text tool writes the place it is clicked at on a floor plan (x and y of the model).
+    pub coordinate_tool: bool,
+    /// The views of this window may be made and marked from outside it (the command
+    /// `drawings`), also where the window itself is the read-only viewer.
+    pub marks_drawings: bool,
     /// The drawing tool that is on: lines, rectangles or circles on the view shown.
     pub draw_tool: Option<marks::DrawKind>,
     /// The wording of the next text placed, or of the picked text.
@@ -579,6 +584,8 @@ impl Default for App {
             dragging_view: None,
             note_tool: false,
             level_tool: false,
+            coordinate_tool: false,
+            marks_drawings: false,
             draw_tool: None,
             note_text: String::new(),
             mark_pick: None,

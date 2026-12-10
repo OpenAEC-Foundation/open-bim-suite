@@ -548,3 +548,14 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .remark-row button, .remark-row select { height: 26px; padding: 0 9px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-bg); color: var(--theme-text); font-size: 12px; }
 .remark-row button:hover { background: var(--theme-hover); }
 .remarks-pane .bcf-body { margin-left: 30px; }
+
+/* 2D views and sheets in the project pane */
+.views2d { padding: 0 8px 8px; }
+.views2d.folded { display: none; }
+.views2d-new { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+.views2d-new select, .views2d .place-view { flex: 1; min-width: 96px; height: 26px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-bg); color: var(--theme-text); font-size: 12px; }
+.views2d .viewlist li.on > button:first-child { font-weight: 600; color: var(--theme-accent); }
+.views2d .viewlist li.sheet { flex-wrap: wrap; }
+.views2d .place-view { flex-basis: 100%; margin: 2px 0 4px 8px; }
+.views2d-text { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--theme-text-secondary); }
+.views2d-text input { flex: 1; height: 26px; padding: 0 8px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-bg); color: var(--theme-text); }

@@ -6,6 +6,7 @@
 pub mod clash;
 pub mod link;
 pub mod structural;
+pub mod drawings;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
@@ -619,6 +620,7 @@ pub impl App {
             }
             "underlays" => self.underlays_command(a),
             "remarks" => self.remarks_command(a),
+            "drawings" => crate::remote::drawings::command(self, a),
             "analysis" => crate::remote::structural::analysis(self, a),
             #[cfg(not(target_arch = "wasm32"))]
             "export_sheets" => self.export_sheets_command(a),
@@ -926,7 +928,7 @@ pub impl App {
                 json!({
                     "normal": jv(p.normal),
                     "offset": round(p.offset),
-                    "cuts_away": "points with normal · p > offset",
+                    "cuts_away": "points with normal Â· p > offset",
                     "range": [round(lo), round(hi)],
                     "fill_cut": self.section_fill,
                 })
@@ -2021,7 +2023,7 @@ pub impl App {
         let (pb, _) = self.point(a.get("b").ok_or("b is required")?)?;
         let (u, v) = ((pa - pv).try_normalize().ok_or("a is on the vertex")?, (pb - pv).try_normalize().ok_or("b is on the vertex")?);
         let degrees = u.dot(v).clamp(-1.0, 1.0).acos().to_degrees();
-        self.add_measurement(a, vec![pa, pv, pb], format!("{degrees:.1}°"));
+        self.add_measurement(a, vec![pa, pv, pb], format!("{degrees:.1}Â°"));
         Ok(json!({ "angle_deg": round(degrees), "a": jv(pa), "vertex": jv(pv), "b": jv(pb) }))
     }
 
@@ -2045,7 +2047,7 @@ pub impl App {
     }
 }
 
-/// Element id → the layers that draw it, for every element in the model.
+/// Element id â†’ the layers that draw it, for every element in the model.
 /// Where `find_elements` lists a match: the first layer of its triangles, or the structural part
 /// it is in (names resolved for the page shown only).
 enum Listed {
@@ -2201,7 +2203,7 @@ mod tests {
     use super::*;
     use crate::model::Layer;
 
-    /// A 2 × 1 × 3 m box (element 7, closed) and a flat 1 × 1 m sheet 4 m to the right (element 8).
+    /// A 2 Ã— 1 Ã— 3 m box (element 7, closed) and a flat 1 Ã— 1 m sheet 4 m to the right (element 8).
     fn app() -> App {
         let (x0, x1, y0, y1, z0, z1) = (0.0, 2.0, 0.0, 1.0, 0.0, 3.0);
         let mut positions = vec![
@@ -2435,6 +2437,42 @@ mod tests {
     }
 
     #[test]
+    fn views_and_sheets_are_made_and_only_a_2d_view_is_marked() {
+        let mut app = app();
+        app.set_viewer_mode(true);
+        app.document.add_level("Ground", 0.0).expect("a level");
+        // the 3D view takes no tool
+        let listed = run(&mut app, "drawings", json!({})).expect("list");
+        assert_eq!((listed["shown"]["kind"].as_str(), listed["tool"].as_str()), (Some("3d"), Some("none")));
+        assert!(run(&mut app, "drawings", json!({ "action": "tool", "tool": "dimension" })).unwrap_err().contains("2D view"));
+        assert!(run(&mut app, "drawings", json!({ "action": "tool", "tool": "coordinate" })).unwrap_err().contains("floor plan"));
+        // a floor plan of the level: made and shown, in the read-only viewer too
+        let made = run(&mut app, "drawings", json!({ "action": "new_plan", "level": "ground" })).expect("plan");
+        assert_eq!((made["plans"].as_array().unwrap().len(), made["shown"]["kind"].as_str()), (1, Some("plan")));
+        let plan = made["plans"][0]["name"].as_str().unwrap().to_string();
+        for tool in ["dimension", "text", "tag", "coordinate"] {
+            assert_eq!(run(&mut app, "drawings", json!({ "action": "tool", "tool": tool })).expect(tool)["tool"], json!(tool));
+        }
+        assert!(app.note_tool && app.coordinate_tool && !app.dimension_tool);
+        assert!(run(&mut app, "drawings", json!({ "action": "tool", "tool": "level" })).unwrap_err().contains("section"));
+        // a section and a sheet with both views on it
+        let cut = run(&mut app, "drawings", json!({ "action": "new_section", "from": [0, 0], "to": [5, 0] })).expect("section");
+        assert_eq!((cut["sections"].as_array().unwrap().len(), cut["shown"]["kind"].as_str()), (1, Some("section")));
+        assert_eq!(run(&mut app, "drawings", json!({ "action": "tool", "tool": "level" })).unwrap()["tool"], json!("level"));
+        let sheet = run(&mut app, "drawings", json!({ "action": "new_sheet", "name": "Plans" })).expect("sheet");
+        assert_eq!(sheet["shown"]["kind"], json!("sheet"));
+        let name = sheet["sheets"][0]["name"].as_str().unwrap().to_string();
+        let placed = run(&mut app, "drawings", json!({ "action": "place", "sheet": name, "view": plan })).expect("placed");
+        assert_eq!(placed["sheets"][0]["views"].as_array().unwrap().len(), 1);
+        // back to 3D: the tool goes off
+        run(&mut app, "drawings", json!({ "action": "open", "name": plan })).unwrap();
+        run(&mut app, "drawings", json!({ "action": "tool", "tool": "text", "text": "Entrance" })).unwrap();
+        let back = run(&mut app, "drawings", json!({ "action": "show_3d" })).unwrap();
+        assert_eq!((back["shown"]["kind"].as_str(), back["tool"].as_str()), (Some("3d"), Some("none")));
+        assert_eq!(crate::app::drawings::marks::coordinate_text([1.23456, -7.0]), "X 1.235  Y -7.000");
+    }
+
+    #[test]
     fn remarks_are_pinned_and_taken_away() {
         let mut app = App::default();
         let set = run(&mut app, "remarks", json!({ "set": [{ "at": [1, 2, 3], "text": "deur verplaatsen", "number": 7 }, { "at": [0, 0, 0], "text": "akkoord", "done": true }] })).expect("set");
@@ -2505,7 +2543,7 @@ mod tests {
         assert_eq!(cam["view_direction"], json!([-1.0, 0.0, 0.0]));
         let zoomed = run(&mut app, "navigate", json!({ "zoom": 2 })).unwrap();
         assert_eq!(zoomed["distance"], json!(5.0));
-        // looking along −X at the box from x = 10: the middle of the viewport hits its +X face
+        // looking along âˆ’X at the box from x = 10: the middle of the viewport hits its +X face
         app.viewport_size = (800.0, 600.0);
         app.camera.distance = 10.0;
         app.camera.target = Vec3::new(0.0, 0.5, 1.5);
