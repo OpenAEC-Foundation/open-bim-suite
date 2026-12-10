@@ -7,6 +7,7 @@ import Reports from "./Reports.jsx";
 import Procedures from "./Procedures.jsx";
 import Drawings from "./Drawings.jsx";
 import Analysis from "./Analysis.jsx";
+import BcfReports from "./Bcf.jsx";
 import PdfStudio, { opensInPdfStudio } from "./PdfStudio.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
@@ -915,6 +916,7 @@ export default function App() {
                     </li>
                   ))}
                 </ul>
+                <BcfReports project={project} run={run} ready={ready && !busy} title={title("bcf", "BCF reports")} folded={sections.bcf} filter={hit} onNote={setNote} onShow={() => setPage("model")} />
                 <Drawings project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} filter={hit} title={title("drawings", "Drawings in 3D")} folded={Boolean(sections.drawings)} onPdf={setPdf} />
                 {project.links?.length > 0 && (
                   <>

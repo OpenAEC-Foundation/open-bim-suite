@@ -478,3 +478,45 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .fm-report input { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border: 1px solid var(--theme-border); border-radius: 3px; background: var(--theme-bg); color: var(--theme-text); }
 .takeoff td.num { text-align: right; font-family: var(--oa-font-numbers, inherit); }
 .takeoff-own td input, .takeoff-own td select, .takeoff .pi-actions input[type=search] { height: 24px; padding: 0 6px; border: 1px solid var(--theme-border); border-radius: 3px; background: var(--theme-bg); color: var(--theme-text); }
+
+/* ---------- The side panes, as a page of the web ----------
+   Room around what is listed, type of a size to read, rounded rows that answer the pointer, and
+   every part of the project a block of its own with its title. */
+.platform-left, .platform-right { background: var(--theme-bg-lighter); font-size: 13px; }
+.platform-left .left-panel-body { padding: 8px 10px 14px; display: flex; flex-direction: column; gap: 2px; }
+.platform-left > .left-panel-toolbar { padding: 12px 14px 4px; background: none; border: 0; }
+.platform-left > .left-panel-toolbar .left-panel-title { font-size: 15px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--theme-text); }
+.platform-left .left-panel-body .left-panel-toolbar { margin-top: 10px; padding: 8px 10px 6px; border: 1px solid var(--theme-border-subtle, var(--theme-border)); border-bottom: 0; border-radius: 10px 10px 0 0; background: var(--theme-bg); }
+.platform-left .left-panel-body .left-panel-toolbar + ul, .platform-left .left-panel-body .left-panel-toolbar + .models, .platform-left .left-panel-body .left-panel-toolbar ~ ul:not(.folded) { background: var(--theme-bg); }
+.platform-left .left-panel-body > ul { margin: 0; padding: 4px 6px 8px; border: 1px solid var(--theme-border-subtle, var(--theme-border)); border-top: 0; border-radius: 0 0 10px 10px; background: var(--theme-bg); list-style: none; }
+.platform-left .left-panel-body > ul.folded { padding: 0; height: 6px; overflow: hidden; }
+.platform-left .left-panel-title, .platform-left .fold-title { font-size: 12.5px; font-weight: 650; letter-spacing: 0.2px; text-transform: none; color: var(--theme-text); }
+.platform-left .pane-search input { height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--theme-border); background: var(--theme-bg); font-size: 13px; }
+.platform-left .pane-search input:focus { outline: 2px solid var(--theme-accent-soft); border-color: var(--theme-accent); }
+.platform-left .project-pick select { height: 34px; border-radius: 8px; font-size: 13.5px; font-weight: 600; }
+.platform-left .model-row, .platform-left .viewlist li, .platform-left .links li, .platform-left .drawings li { min-height: 28px; height: auto; border-radius: 6px; padding: 1px 4px; }
+.platform-left .model-row:hover, .platform-left .links li:hover, .platform-left .viewlist li:hover { background: var(--theme-hover); }
+.platform-left .links a, .platform-left .model-name { font-size: 13px; }
+.platform-left .doc-party { margin: 6px 0 2px; padding: 4px 8px; border-radius: 6px; background: var(--theme-bg-lighter); font-size: 12px; font-weight: 600; color: var(--theme-text-secondary); }
+.platform-right .tabs { height: 38px; margin: 0; padding: 0 8px; gap: 4px; align-items: center; background: none; border-bottom: 1px solid var(--theme-border-subtle, var(--theme-border)); overflow-x: auto; scrollbar-width: none; }
+.platform-right .tabs button { padding: 5px 12px; border: 0; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.platform-right .tabs button:hover { background: var(--theme-hover); }
+.platform-right .tabs button.on { background: var(--theme-accent-soft); color: var(--theme-accent-tint); border-bottom-color: transparent; }
+.platform-right .properties { gap: 6px 12px; padding: 4px 2px; font-size: 12.5px; }
+.platform-right .hint, .platform-right .picked { padding: 8px 4px; font-size: 13px; }
+/* the BCF reports */
+.bcf-files { list-style: none; }
+.bcf-files li { list-style: none; }
+.bcf-name, .bcf-topic > button { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 2px 4px; border: 0; border-radius: 6px; background: none; color: inherit; text-align: left; font-size: 13px; }
+.bcf-name:hover, .bcf-topic > button:hover { background: var(--theme-hover); }
+.bcf-name .name, .bcf-topic .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bcf-name .count { padding: 0 7px; border-radius: 999px; background: var(--theme-accent-soft); color: var(--theme-accent-tint); font-size: 11px; font-weight: 600; }
+.bcf-topics { margin: 0 0 6px 12px; padding: 0; max-height: 320px; overflow-y: auto; border-left: 2px solid var(--theme-border-subtle, var(--theme-border)); }
+.bcf-status { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #d97706; }
+.bcf-status.ok { background: #16a34a; }
+.bcf-status.busy { background: #2563eb; }
+.bcf-topic.on > button { background: var(--theme-accent-soft); font-weight: 600; }
+.bcf-body { margin: 4px 6px 8px 20px; padding: 8px 10px; border: 1px solid var(--theme-border-subtle, var(--theme-border)); border-radius: 8px; background: var(--theme-bg-lighter); font-size: 12.5px; user-select: text; }
+.bcf-body img { display: block; width: 100%; margin-bottom: 6px; border-radius: 6px; }
+.bcf-body p { margin: 0 0 6px; overflow-wrap: anywhere; }
+.bcf-facts { color: var(--theme-text-secondary); font-size: 11.5px; }
