@@ -21,9 +21,21 @@ use openaec_ui::Language;
 /// faces, never under them.
 pub const IN_FRONT: f32 = 0.05;
 
-/// The distances between the grid lines that run the same way: a chain past their first ends,
-/// from each line to the next, and beyond it the distance from the first to the last. In
-/// millimetres, as a drawing has them.
+/// How far past the bubbles of the grid lines the chain of their dimensions lies, and how far
+/// beyond the chain the dimension over all of them (metres): clear of the bubbles and of each
+/// other, so every figure can be read.
+pub const DIMS_PAST_BUBBLES: f32 = 1.2;
+pub const TOTAL_PAST_CHAIN: f32 = 1.6;
+
+/// How far before the ends the grid lines begin at their chain of dimensions lies: past the
+/// stretch the lines are drawn on and past their bubbles.
+pub fn dimension_reach() -> f32 {
+    crate::annotations::grid_extension() + 2.0 * crate::annotations::BUBBLE + DIMS_PAST_BUBBLES
+}
+
+/// The distances between the grid lines that run the same way: a chain past their first ends
+/// and their bubbles, from each line to the next, and beyond it the distance from the first to
+/// the last. In millimetres, as a drawing has them.
 pub fn grid_dimensions(grids: &[GridLine]) -> Vec<crate::annotations::Measurement> {
     use glam::Vec2;
     // the lines by the way they run, either way round
@@ -52,15 +64,16 @@ pub fn grid_dimensions(grids: &[GridLine]) -> Vec<crate::annotations::Measuremen
         let begin = lines.iter().flat_map(|&i| [grids[i].a, grids[i].b]).map(|p| Vec2::new(p[0], p[1]).dot(dir)).fold(f32::MAX, f32::min);
         let at = |along: f32, i: usize| (dir * along + n * across(i)).extend(z);
         let label = |d: f32| format!("{:.0}", d * 1000.0);
+        let (chain, total) = (begin - dimension_reach(), begin - dimension_reach() - TOTAL_PAST_CHAIN);
         for pair in lines.windows(2) {
             let d = across(pair[1]) - across(pair[0]);
             if d > 0.001 {
-                out.push(crate::annotations::Measurement { points: vec![at(begin - 1.5, pair[0]), at(begin - 1.5, pair[1])], label: label(d) });
+                out.push(crate::annotations::Measurement { points: vec![at(chain, pair[0]), at(chain, pair[1])], label: label(d) });
             }
         }
         let (first, last) = (lines[0], lines[lines.len() - 1]);
         if lines.len() > 2 {
-            out.push(crate::annotations::Measurement { points: vec![at(begin - 2.7, first), at(begin - 2.7, last)], label: label(across(last) - across(first)) });
+            out.push(crate::annotations::Measurement { points: vec![at(total, first), at(total, last)], label: label(across(last) - across(first)) });
         }
     }
     out

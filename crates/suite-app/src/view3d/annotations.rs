@@ -351,16 +351,24 @@ impl<Message> canvas::Program<Message> for GridOverlay {
             if width + 8.0 > len {
                 continue;
             }
-            frame.fill(&Path::rectangle(Point::new(mid.x - width / 2.0, mid.y - 7.0), iced::Size::new(width, 14.0)), self.fill);
-            frame.fill_text(canvas::Text {
-                content: dim.label.clone(),
-                position: mid,
-                align_x: alignment::Horizontal::Center.into(),
-                align_y: alignment::Vertical::Center,
-                size: iced::Pixels(10.0),
-                color: self.ink,
-                font: openaec_ui::fonts::MEDIUM,
-                ..canvas::Text::default()
+            // the figure runs along its line and stands on it, as on a drawing
+            let (angle, above) = dimension_text_place((ux, uy));
+            let label = dim.label.clone();
+            let (ink, fill) = (self.ink, self.fill);
+            frame.with_save(|frame| {
+                frame.translate(iced::Vector::new(mid.x + above.0 * DIM_TEXT_ABOVE, mid.y + above.1 * DIM_TEXT_ABOVE));
+                frame.rotate(angle);
+                frame.fill(&Path::rectangle(Point::new(-width / 2.0, -6.0), iced::Size::new(width, 12.0)), Color { a: 0.75, ..fill });
+                frame.fill_text(canvas::Text {
+                    content: label,
+                    position: Point::ORIGIN,
+                    align_x: alignment::Horizontal::Center.into(),
+                    align_y: alignment::Vertical::Center,
+                    size: iced::Pixels(10.0),
+                    color: ink,
+                    font: openaec_ui::fonts::MEDIUM,
+                    ..canvas::Text::default()
+                });
             });
         }
         // the grids, the picked one last, over the others
@@ -496,6 +504,18 @@ impl<Message> canvas::Program<Message> for MeasureOverlay<'_> {
     }
 }
 
+/// How far above its line the figure of a grid dimension stands (pixels, to its middle).
+const DIM_TEXT_ABOVE: f32 = 8.0;
+
+/// How the figure of a dimension stands on a line that runs `along` on the screen (a unit
+/// vector, y down): the angle it is turned by, so it runs along the line and reads from the left
+/// or from below, never upside down; and the side of the line that is above it then.
+pub fn dimension_text_place(along: (f32, f32)) -> (f32, (f32, f32)) {
+    // the way the text reads: to the right, or upwards where the line stands upright
+    let (x, y) = if along.0 < -1e-4 || (along.0.abs() <= 1e-4 && along.1 > 0.0) { (-along.0, -along.1) } else { along };
+    (y.atan2(x), (y, -x))
+}
+
 /// A remark shown in the viewport: a pin at its place in the model (world coordinates) with its
 /// number in it and its text beside it. A remark that is done is drawn faint.
 #[derive(Debug, Clone, PartialEq)]
@@ -598,6 +618,26 @@ impl<Message> canvas::Program<Message> for RemarkOverlay<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_figure_of_a_dimension_runs_along_its_line() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        // a line to the right, and the same line drawn the other way: level, above is up the screen
+        for along in [(1.0, 0.0), (-1.0, 0.0)] {
+            let (angle, above) = dimension_text_place(along);
+            assert!(near(angle, 0.0) && near(above.0, 0.0) && near(above.1, -1.0), "{along:?}");
+        }
+        // an upright line either way: read from below, its upper side to the left
+        for along in [(0.0, -1.0), (0.0, 1.0)] {
+            let (angle, above) = dimension_text_place(along);
+            assert!(near(angle, -std::f32::consts::FRAC_PI_2) && near(above.0, -1.0) && near(above.1, 0.0), "{along:?} {angle} {above:?}");
+        }
+        // a slanted line: turned with it, never upside down
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let (down, _) = dimension_text_place((s, s));
+        let (same, _) = dimension_text_place((-s, -s));
+        assert!(near(down, std::f32::consts::FRAC_PI_4) && near(same, down));
+    }
 
     #[test]
     fn a_remark_shows_its_first_words() {

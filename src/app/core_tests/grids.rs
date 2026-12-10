@@ -38,8 +38,11 @@ pub mod tests {
         let labels: Vec<&str> = dims.iter().map(|d| d.label.as_str()).collect();
         assert_eq!(labels, ["3600", "5400", "9000", "6000"]);
         // the chain lies past the ends the lines begin at, the whole further out
-        assert!(dims[0].points.iter().all(|p| (p.y + 1.5).abs() < 1e-4) && dims[2].points.iter().all(|p| (p.y + 2.7).abs() < 1e-4), "{dims:?}");
-        assert!(dims[3].points.iter().all(|p| (p.x + 2.5).abs() < 1e-4), "{:?}", dims[3]);
+        // clear of the stretch the lines are drawn on and of their bubbles, the whole clear of the chain
+        let (reach, further) = (crate::app::common::grids::dimension_reach(), crate::app::common::grids::TOTAL_PAST_CHAIN);
+        assert!(reach >= crate::annotations::grid_extension() + 2.0 * crate::annotations::BUBBLE + 1.0 && further >= 1.5, "{reach} {further}");
+        assert!(dims[0].points.iter().all(|p| (p.y + reach).abs() < 1e-4) && dims[2].points.iter().all(|p| (p.y + reach + further).abs() < 1e-4), "{dims:?}");
+        assert!(dims[3].points.iter().all(|p| (p.x + 1.0 + reach).abs() < 1e-4), "{:?}", dims[3]);
         assert!(grid_dimensions(&grids[..1]).is_empty());
     }
     use crate::model::{GridLine, Layer, Model};
