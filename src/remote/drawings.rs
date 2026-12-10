@@ -105,6 +105,34 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
             out["nodes"] = json!(app.document.ifcx_drawing_nodes());
             return Ok(out);
         }
+        // the sheet or the view that shows (or the one named, shown first) as a file: its bytes
+        // in base64, for the page to hand to the user
+        "write" => {
+            use crate::export::drawing::{file_name, write, DrawingFormat};
+            let wanted = word(a, "format").unwrap_or("pdf").to_ascii_lowercase();
+            let format = DrawingFormat::ALL.into_iter().find(|f| f.extension() == wanted).ok_or_else(|| format!("format is one of: {}", DrawingFormat::ALL.map(|f| f.extension()).join(", ")))?;
+            if let Some(name) = word(a, "name") {
+                match named(&views(app), name, "view") {
+                    Ok((_, path)) => {
+                        let _ = app.update(Message::OpenPlan(Arc::from(path.as_str())));
+                    }
+                    Err(_) => {
+                        let (_, path) = named(&sheets(app), name, "view or sheet")?;
+                        let _ = app.update(Message::OpenDocSheet(Arc::from(path.as_str())));
+                    }
+                }
+            }
+            let shown = listed(app)["shown"].clone();
+            if shown["kind"] == "3d" {
+                return Err("open a 2D view or a sheet first: the 3D view is not written as a drawing".into());
+            }
+            let drawing = app.drawing_to_export().ok_or("the drawing is not ready yet: its views are still being cut; try again")?;
+            let bytes = write(&drawing, format)?;
+            use base64::Engine;
+            let mut out = listed(app);
+            out["file"] = json!({ "name": file_name(&drawing, format), "format": wanted, "bytes": bytes.len(), "data": base64::engine::general_purpose::STANDARD.encode(&bytes) });
+            return Ok(out);
+        }
         // takes those nodes over again, except the views the window has already; a floor plan
         // finds its level by name, so the models come first
         "import" => {
@@ -214,7 +242,7 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
                 app.coordinate_tool = wanted == "coordinate";
             }
         }
-        other => return Err(format!("unknown action '{other}': list, export, import, new_plan, new_section, new_sheet, open, show_3d, place, arrange, remove or tool")),
+        other => return Err(format!("unknown action '{other}': list, export, import, write, new_plan, new_section, new_sheet, open, show_3d, place, arrange, remove or tool")),
     }
     Ok(listed(app))
 }

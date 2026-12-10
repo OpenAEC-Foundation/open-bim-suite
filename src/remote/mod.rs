@@ -2486,6 +2486,18 @@ mod tests {
         let (dimensions, _) = fresh.document.view_marks(&path).expect("the plan");
         assert_eq!(dimensions.len(), 1);
         assert_eq!(run(&mut fresh, "drawings", json!({ "action": "export" })).unwrap()["nodes"], kept["nodes"], "written the same again");
+        // a view and a sheet are written as a PDF; the 3D view is not
+        run(&mut fresh, "drawings", json!({ "action": "show_3d" })).unwrap();
+        assert!(run(&mut fresh, "drawings", json!({ "action": "write" })).unwrap_err().contains("2D view"));
+        assert!(run(&mut fresh, "drawings", json!({ "action": "write", "name": plan, "format": "doc" })).unwrap_err().contains("pdf"));
+        for (what, format) in [(plan.as_str(), "pdf"), (name.as_str(), "pdf"), (name.as_str(), "dxf")] {
+            let written = run(&mut fresh, "drawings", json!({ "action": "write", "name": what, "format": format })).expect(what);
+            let file = &written["file"];
+            use base64::Engine;
+            let bytes = base64::engine::general_purpose::STANDARD.decode(file["data"].as_str().unwrap()).unwrap();
+            assert_eq!((bytes.len() as u64, file["name"].as_str().unwrap().ends_with(format)), (file["bytes"].as_u64().unwrap(), true));
+            assert!(format != "pdf" || bytes.starts_with(b"%PDF"), "{what}");
+        }
         // taken over twice: nothing comes double
         let twice = run(&mut fresh, "drawings", json!({ "action": "import", "nodes": kept["nodes"] })).unwrap();
         assert_eq!(twice["plans"].as_array().unwrap().len(), 1);

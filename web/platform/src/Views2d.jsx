@@ -67,6 +67,18 @@ export default function Views2d({ project, keep, run: send, ready, loaded, sessi
     keep(withDrawingNodes(project.source, answer.nodes));
     if (said) onNote(`${count(answer)} 2D views and sheets saved in the project file, with their dimensions, tags and texts.`);
   };
+  // the sheet or view that shows, written by the viewer and handed to the user as a file
+  const write = async (format) => {
+    const answer = await ask({ action: "write", format });
+    const file = answer?.file;
+    if (!file) return;
+    const bytes = Uint8Array.from(atob(file.data), (c) => c.charCodeAt(0));
+    const types = { pdf: "application/pdf", svg: "image/svg+xml", png: "image/png" };
+    const url = URL.createObjectURL(new Blob([bytes], { type: types[file.format] ?? "application/octet-stream" }));
+    Object.assign(document.createElement("a"), { href: url, download: file.name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    onNote(`${file.name} written (${Math.max(1, Math.round(file.bytes / 1024))} kB): see your downloads.`);
+  };
   // an action that changes the views, or leaves one that may have been marked: then saved
   const act = async (args) => {
     const answer = await ask(args);
@@ -177,6 +189,17 @@ export default function Views2d({ project, keep, run: send, ready, loaded, sessi
               </li>
             ))}
           </ul>
+        )}
+        {shown.kind !== "3d" && (
+          <select className="views2d-export" value="" disabled={busy} onChange={(e) => e.target.value && write(e.target.value)} aria-label={`Export ${shown.name ?? "the drawing"}`} title="Writes the sheet or view that shows as a file, with its dimensions, tags and texts">
+            <option value="">Export {shown.name ?? "this drawing"} as…</option>
+            <option value="pdf">PDF</option>
+            <option value="dwg">DWG</option>
+            <option value="dxf">DXF</option>
+            <option value="svg">SVG</option>
+            <option value="png">PNG</option>
+            <option value="ifccad">IFCCAD (IFCX drawing)</option>
+          </select>
         )}
         {shown.kind !== "3d" && (
           <label className="views2d-text" title="What the Text tool of the ribbon writes at a click in the view">
