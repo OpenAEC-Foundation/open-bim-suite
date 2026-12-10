@@ -74,6 +74,19 @@ export function withModel(file, path, name, discipline, party, note) {
   return { ...file, data };
 }
 
+/**
+ * A revision of a document: the document with remarks on it, saved beside the one it was made
+ * from. The document keeps its revisions in order (`revisions: [{ rev, date, by, path, note }]`);
+ * the file it started as stays as it is.
+ */
+export function withDocumentRevision(file, path, revision) {
+  const platform = file.data.find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM] ?? {};
+  return withPlatform(file, { documents: (platform.documents ?? []).map((d) => (d.path === path ? { ...d, revisions: [...(d.revisions ?? []).filter((r) => r.path !== revision.path), revision] } : d)) });
+}
+
+/** The letter of the revision after `count` others: A, B, ... Z, AA. */
+export const revisionLetter = (count) => (count >= 26 ? revisionLetter(Math.floor(count / 26) - 1) : "") + String.fromCharCode(65 + (count % 26));
+
 /** Whose a document or a model is: the parts the project's documents are listed under. */
 export const DOCUMENT_PARTIES = ["Architect", "Structural engineer", "MEP engineer", "Geotechnical engineer", "Contractor", "Supplier", "Authority", "Other"];
 
@@ -233,7 +246,7 @@ export function readProject(text, base) {
     return { id: slug(m.path), path: m.path, name, discipline: source.discipline ?? "", party: source.party || "Unknown", versions, links: [], placement: m.placement ?? null };
   });
   const id = slug(base.split("/").pop().replace(/\.project\.ifcx$/, ""));
-  return { id, file: base, source: file, number: platform.number ?? "", name: platform.name ?? id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), reports: readReports(file), drawings: platform.drawings ?? [], extensions: platform.extensions ?? [], git: platform.git ?? { enabled: false, current: "main", branches: [] }, models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path), path: d.path, party: d.party ?? "" })) };
+  return { id, file: base, source: file, number: platform.number ?? "", name: platform.name ?? id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), reports: readReports(file), drawings: platform.drawings ?? [], extensions: platform.extensions ?? [], git: platform.git ?? { enabled: false, current: "main", branches: [] }, models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path), path: d.path, party: d.party ?? "", revisions: (d.revisions ?? []).map((r) => ({ ...r, url: url(r.path) })), versions: (d.versions ?? []).map((v) => ({ ...v, url: url(v.path) })), number: d.number ?? "", kind: d.kind ?? "" })) };
 }
 
 /** The projects of a folder: its index names the project files. */

@@ -244,6 +244,28 @@ fn listen_for_page(tx: mpsc::UnboundedSender<Message>) {
         }
         // a drawing of the page, by its address, laid on a level as an underlay: read here, then
         // placed with what the page says of it (level, scale, offset)
+        // a drawing of the page (a PDF, a DWG, a DXF), by its address, as an IFCX drawing: its lines
+        // at full size (a PDF at `scale`, 100 without), given back as text for the page to keep
+        if cmd == "convert_drawing" {
+            let args = asked.get("args").cloned().unwrap_or_else(|| json!({}));
+            wasm_bindgen_futures::spawn_local(async move {
+                let fail = |error: String| post_to_page(&json!({ "o3v": 1, "id": id, "ok": false, "error": error }));
+                let Some(url) = args["url"].as_str() else { return fail("url of the drawing required".into()) };
+                let (name, data) = match fetch(url).await {
+                    Ok(Source::Bytes { name, data }) => (name, data),
+                    Ok(_) => return fail("the drawing came as no bytes".into()),
+                    Err(error) => return fail(error),
+                };
+                next_frame().await;
+                let scale = args["scale"].as_f64().filter(|s| *s > 0.0 && s.is_finite()).unwrap_or(if crate::underlay::is_pdf(&name) { 100.0 } else { 1.0 });
+                let made = crate::underlay::read(&name, &data).and_then(|(lines, left_out)| Ok((crate::underlay::to_ifccad(&lines, scale)?, lines.len(), left_out)));
+                match made.and_then(|(bytes, lines, left_out)| Ok((String::from_utf8(bytes).map_err(|_| "the IFCX drawing is no text".to_string())?, lines, left_out))) {
+                    Ok((text, lines, left_out)) => post_to_page(&json!({ "o3v": 1, "id": id, "ok": true, "result": { "name": name, "scale": scale, "lines": lines, "left_out": left_out, "text": text } })),
+                    Err(error) => fail(error),
+                }
+            });
+            return;
+        }
         if cmd == "open_underlay" {
             let args = asked.get("args").cloned().unwrap_or_else(|| json!({}));
             let mut tx = commands.clone();
@@ -287,9 +309,9 @@ fn listen_for_page(tx: mpsc::UnboundedSender<Message>) {
                         _ => {}
                     }
                 }
-                if laid.is_ok() && (args.get("scale").is_some() || args.get("offset").is_some()) {
+                if laid.is_ok() && ["scale", "offset", "turned", "height"].iter().any(|key| args.get(key).is_some()) {
                     let mut set = json!({ "action": "set", "index": before });
-                    for key in ["scale", "offset"] {
+                    for key in ["scale", "offset", "turned", "height"] {
                         if let Some(value) = args.get(key) {
                             set[key] = value.clone();
                         }

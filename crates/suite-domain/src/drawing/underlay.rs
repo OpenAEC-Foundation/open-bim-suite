@@ -2,9 +2,12 @@
 //! (lines, polylines with their arcs, arcs, circles, ellipses, and the blocks inserted there) in
 //! metres, or the paths of a PDF drawing's first page in metres of paper (laid at a scale, 1:100
 //! at first), drawn in the 3D view and in the floor plans at the level's height. A drawing far from
-//! the model (in national grid coordinates, say) is laid in the middle of the model. Headless.
+//! the model (in national grid coordinates, say) is laid in the middle of the model. An underlay
+//! can be turned about its origin in 3D and lifted above its level: turned about the upright axis
+//! it lies along the building, turned upright it stands as a section or an elevation does. The
+//! lines of an underlay can be written as an IFCX drawing (ifccad). Headless.
 
-use glam::{DMat4, DVec3};
+use glam::{DMat3, DMat4, DVec3};
 use opencaddocument::{Document, Dwg, Dxf, EntityType, Format, Ifcx};
 use std::collections::BTreeSet;
 use std::f64::consts::TAU;
@@ -36,6 +39,11 @@ pub struct Underlay {
     /// Model metres per metre of the drawing: 1 for a CAD drawing, the scale's denominator for a
     /// PDF (its lines are in metres of paper).
     pub scale: f64,
+    /// Turned about its origin, in degrees: about the model's x, then y, then z (upright) axis.
+    /// All 0: flat on its level; 90 about x: upright, its own y up.
+    pub turned: [f64; 3],
+    /// How high its origin lies above its level (metres).
+    pub height: f64,
 }
 
 /// The scales a PDF underlay can be laid at (1 : this), the first the one it starts with.
@@ -449,8 +457,27 @@ impl PdfReader<'_> {
 /// The underlay's lines in the model at height `z` (a hair above it, so the floor does not hide
 /// them).
 pub fn world(u: &Underlay, z: f64) -> Vec<[[f32; 3]; 2]> {
-    let at = |p: [f64; 2]| [(p[0] * u.scale + u.offset[0]) as f32, (p[1] * u.scale + u.offset[1]) as f32, (z + ABOVE) as f32];
+    let [rx, ry, rz] = u.turned.map(f64::to_radians);
+    let turn = DMat3::from_rotation_z(rz) * DMat3::from_rotation_y(ry) * DMat3::from_rotation_x(rx);
+    let at = |p: [f64; 2]| {
+        let q = turn * DVec3::new(p[0] * u.scale, p[1] * u.scale, 0.0);
+        [(q.x + u.offset[0]) as f32, (q.y + u.offset[1]) as f32, (q.z + z + u.height + ABOVE) as f32]
+    };
     u.segments.iter().map(|[a, b]| [at(*a), at(*b)]).collect()
+}
+
+/// The lines of a drawing (its own metres) as an IFCX drawing (ifccad), in millimetres at
+/// `scale` model metres per metre of the drawing: a PDF at 1:100 becomes a drawing at full size.
+pub fn to_ifccad(segments: &[Segment2], scale: f64) -> Result<Vec<u8>, String> {
+    use opencaddocument::entities::Line;
+    use opencaddocument::Vector3;
+    let mut doc = Document::new();
+    doc.header.insertion_units = 4;
+    let mm = scale * 1000.0;
+    for [a, b] in segments {
+        doc.add_entity(EntityType::Line(Line::from_points(Vector3::new(a[0] * mm, a[1] * mm, 0.0), Vector3::new(b[0] * mm, b[1] * mm, 0.0)))).map_err(|e| e.to_string())?;
+    }
+    Ifcx.write(&doc).map(|(bytes, _)| bytes).map_err(|e| format!("cannot write the IFCX drawing: {e}"))
 }
 
 #[cfg(test)]
@@ -622,7 +649,7 @@ mod tests {
 
     #[test]
     fn a_pdf_underlay_is_laid_at_its_scale() {
-        let u = Underlay { name: "plan.pdf".into(), level: "l".into(), segments: Arc::new(vec![[[0.0, 0.0], [0.08, 0.0]]]), offset: [0.0, 0.0], shown: true, scale: 100.0 };
+        let u = Underlay { name: "plan.pdf".into(), level: "l".into(), segments: Arc::new(vec![[[0.0, 0.0], [0.08, 0.0]]]), offset: [0.0, 0.0], shown: true, scale: 100.0, turned: [0.0; 3], height: 0.0 };
         let w = world(&u, 0.0);
         // 8 cm of paper at 1:100: 8 m
         assert!((w[0][1][0] - 8.0).abs() < 1e-5, "{w:?}");
@@ -630,10 +657,31 @@ mod tests {
 
     #[test]
     fn an_underlay_lies_at_its_levels_height() {
-        let u = Underlay { name: "plan.dwg".into(), level: "l".into(), segments: Arc::new(vec![[[0.0, 0.0], [1.0, 0.0]]]), offset: [2.0, 3.0], shown: true, scale: 1.0 };
+        let u = Underlay { name: "plan.dwg".into(), level: "l".into(), segments: Arc::new(vec![[[0.0, 0.0], [1.0, 0.0]]]), offset: [2.0, 3.0], shown: true, scale: 1.0, turned: [0.0; 3], height: 0.0 };
         let w = world(&u, 3.0);
         assert_eq!(w.len(), 1);
         assert_eq!((w[0][0][0], w[0][0][1], w[0][1][0]), (2.0, 3.0, 3.0));
         assert!(w[0][0][2] > 3.0 && w[0][0][2] < 3.01, "{:?}", w[0]);
+    }
+
+    #[test]
+    fn an_underlay_is_turned_in_3d_about_its_origin() {
+        // a line up the paper, of a drawing turned upright and a quarter about the upright axis,
+        // lifted half a metre: it stands up from its origin, which stays where it was
+        let u = Underlay { name: "section.dwg".into(), level: "l".into(), segments: Arc::new(vec![[[0.0, 0.0], [0.0, 2.0]], [[0.0, 0.0], [1.0, 0.0]]]), offset: [2.0, 3.0], shown: true, scale: 1.0, turned: [90.0, 0.0, 90.0], height: 0.5 };
+        let w = world(&u, 3.0);
+        let near = |p: [f32; 3], q: [f32; 3]| (0..3).all(|k| (p[k] - q[k]).abs() < 0.01);
+        assert!(near(w[0][0], [2.0, 3.0, 3.5]) && near(w[0][1], [2.0, 3.0, 5.5]), "{:?}", w[0]);
+        // and its x runs along the model's y
+        assert!(near(w[1][1], [2.0, 4.0, 3.5]), "{:?}", w[1]);
+    }
+
+    #[test]
+    fn the_lines_of_a_pdf_become_an_ifcx_drawing_at_full_size() {
+        // 8 cm of paper at 1:100 is 8 m: read back, the drawing has that line
+        let bytes = to_ifccad(&[[[0.0, 0.0], [0.08, 0.0]]], 100.0).unwrap();
+        let (lines, _) = read("plan.ifccad", &bytes).unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(near(lines[0][1], [8.0, 0.0]), "{lines:?}");
     }
 }

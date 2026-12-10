@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import { revisionLetter } from "./project.js";
 
 // A PDF of the project opened in Open PDF Studio, in a frame over the view. The page is the host
 // of the frame: Open PDF Studio asks it for the file and hands it back to be saved, by messages
@@ -6,6 +7,10 @@ import React, { useEffect, useRef } from "react";
 // `{ werkplek: 1, id, soort, ... }`, answers `{ werkplek: 1, antwoord: id, ok, waarde | fout }`).
 // The frame never gets an address of the server or anything to sign in with: the page fetches
 // and keeps the file itself, in the folder of the project.
+//
+// Saving does not change the file that was opened: the document with the remarks on it is kept
+// beside it as its next revision (`<name> - rev B.pdf`), and named so in the project file. What is
+// saved again while the tool stays open goes to that same revision.
 
 // The hosted build of Open PDF Studio (`npm run build:hosted`), served by the platform itself:
 // only that build has the host bridge. Built with base /tools/pdf-studio/ into public/tools/.
@@ -15,12 +20,14 @@ const ORIGIN = window.location.origin;
 /** Whether an address is a PDF of a project of this platform. */
 export const opensInPdfStudio = (url) => typeof url === "string" && /^[/]projects[/].+[.]pdf$/i.test(decodeURI(url));
 
-export default function PdfStudio({ file, files, editable, onClose, onNote, onSaved }) {
+export default function PdfStudio({ file, files, editable, onClose, onNote, onSaved, onRevision, by }) {
   const frame = useRef(null);
   useEffect(() => {
     const name = (url) => decodeURIComponent(url.split("/").pop());
     const known = (url) => opensInPdfStudio(url) && !decodeURI(url).includes("..");
     let version = 1;
+    // the revision this session writes, once it has saved: its address
+    let revision = null;
     const answer = async (data) => {
       switch (data.soort) {
         case "hallo":
@@ -36,11 +43,25 @@ export default function PdfStudio({ file, files, editable, onClose, onNote, onSa
           const url = data.bestand ?? file.url;
           if (!editable) throw Object.assign(new Error("You may only look at this project"), { code: "alleen_lezen" });
           if (!known(url)) throw Object.assign(new Error("Not a PDF of this project"), { code: "onbekend_bestand" });
-          const response = await fetch(url, { method: "PUT", headers: { "Content-Type": "application/pdf" }, body: data.bytes });
+          // the document this file is (itself, or one of its revisions), and its next revision
+          const doc = files.find((f) => f.url === url || (f.revisions ?? []).some((r) => r.url === url));
+          let target = revision ?? url, made = null;
+          if (doc && onRevision && !revision) {
+            const letter = revisionLetter((doc.revisions ?? []).length);
+            const path = doc.path.replace(/[.]pdf$/i, "") + ` - rev ${letter}.pdf`;
+            target = doc.url.replace(/[.]pdf$/i, "") + encodeURIComponent(` - rev ${letter}`) + ".pdf";
+            made = { rev: letter, date: new Date().toISOString().slice(0, 10), by: by ?? "", path, note: "Remarks" };
+          }
+          const response = await fetch(target, { method: "PUT", headers: { "Content-Type": "application/pdf" }, body: data.bytes });
           if (!response.ok) throw new Error(`This server does not keep files (HTTP ${response.status})`);
+          if (made) {
+            revision = target;
+            onRevision(doc.path, made);
+            onNote?.(null);
+          }
           version += 1;
-          onSaved?.(url);
-          return { bestand: url, naam: name(url), versie: version, conflict: false, melding: "", vergrendeld: false };
+          onSaved?.(target);
+          return { bestand: target, naam: name(target), versie: version, conflict: false, melding: made ? `Saved as revision ${made.rev}` : "", vergrendeld: false };
         }
         case "lijst":
           return files.filter((f) => known(f.url)).map((f) => ({ id: f.url, name: name(f.url), modified: "", soort: "bestand", schrijfbaar: editable }));

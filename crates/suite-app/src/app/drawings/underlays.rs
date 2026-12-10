@@ -36,7 +36,7 @@ impl App {
         let pdf = crate::underlay::is_pdf(name);
         let scale = if pdf { crate::underlay::PDF_SCALES[0] } else { 1.0 };
         let lines = segments.len();
-        let mut underlay = Underlay { name: name.to_string(), level: level.to_string(), segments: Arc::new(segments), offset: [0.0, 0.0], shown: true, scale };
+        let mut underlay = Underlay { name: name.to_string(), level: level.to_string(), segments: Arc::new(segments), offset: [0.0, 0.0], shown: true, scale, turned: [0.0; 3], height: 0.0 };
         underlay.offset = self.placed(&underlay);
         let left = if left_out > 0 { format!(", {left_out} left out") } else { String::new() };
         let moved = if underlay.offset != [0.0, 0.0] { ", laid in the middle of the model" } else { "" };
@@ -77,7 +77,7 @@ impl App {
         let list = |app: &App| {
             json!({
                 "levels": app.document.levels().iter().map(|l| json!({ "name": l.name, "path": l.path, "elevation": l.elevation })).collect::<Vec<_>>(),
-                "underlays": app.underlays.iter().enumerate().map(|(k, u)| json!({ "index": k, "name": u.name, "level": u.level, "shown": u.shown, "scale": u.scale, "offset": u.offset, "lines": u.segments.len() })).collect::<Vec<_>>(),
+                "underlays": app.underlays.iter().enumerate().map(|(k, u)| json!({ "index": k, "name": u.name, "level": u.level, "shown": u.shown, "scale": u.scale, "offset": u.offset, "turned": u.turned, "height": u.height, "lines": u.segments.len() })).collect::<Vec<_>>(),
             })
         };
         match a.get("action").and_then(|v| v.as_str()).unwrap_or("list") {
@@ -108,6 +108,20 @@ impl App {
                     if let (Some(x), Some(y)) = (offset[0].as_f64(), offset[1].as_f64()) {
                         u.offset = [x, y];
                     }
+                }
+                // turned in 3D about its origin (degrees about x, y and z), or about the upright axis alone
+                if let Some(turned) = a.get("turned").and_then(|v| v.as_array()).filter(|p| p.len() == 3) {
+                    if let (Some(x), Some(y), Some(z)) = (turned[0].as_f64(), turned[1].as_f64(), turned[2].as_f64()) {
+                        if x.is_finite() && y.is_finite() && z.is_finite() {
+                            u.turned = [x, y, z];
+                        }
+                    }
+                }
+                if let Some(rotation) = a.get("rotation").and_then(|v| v.as_f64()).filter(|r| r.is_finite()) {
+                    u.turned[2] = rotation;
+                }
+                if let Some(height) = a.get("height").and_then(|v| v.as_f64()).filter(|h| h.is_finite()) {
+                    u.height = height;
                 }
                 if let Some(shown) = a.get("shown").and_then(|v| v.as_bool()) {
                     u.shown = shown;

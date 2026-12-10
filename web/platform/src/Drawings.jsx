@@ -4,8 +4,10 @@ import { opensInPdfStudio } from "./PdfStudio.jsx";
 
 // The drawings of the project in the model: a PDF (or DWG, DXF) of the project's documents is laid
 // on a level as lines, at its scale and with its origin where it belongs, and shows in 3D among
-// the models. Off until it is ticked. The level, the scale and the place of each drawing are kept
-// in the project file (`openaec::platform.drawings`).
+// the models. It can be turned in 3D about its origin: about the upright axis to lie along the
+// building, and upright itself, as a section or an elevation stands. Off until it is ticked. The
+// level, the scale, the place and the turn of each drawing are kept in the project file
+// (`openaec::platform.drawings`).
 
 const SCALES = [20, 50, 100, 200, 500, 1000];
 const number = (text) => Number(String(text).replace(",", "."));
@@ -17,37 +19,73 @@ export default function Drawings({ project, run, ready, session, editable, keep,
   const [open, setOpen] = useState(null);
   const [drafts, setDrafts] = useState({});
   const [busy, setBusy] = useState(null);
+  // the version of a drawing that is laid, where it has more than one: by the drawing, the file
+  const [picked, setPicked] = useState({});
+  const fileOf = (url) => picked[url] ?? url;
   useEffect(() => {
     setLaid({});
     setLevels([]);
     setDrafts({});
   }, [session]);
-  const drawings = project.links.filter((l) => /[.](pdf|dxf|dwg)$/i.test(l.url) && (!filter || filter(l.label)));
+  const drawings = project.links.filter((l) => /[.](pdf|dxf|dwg|ifccad)$/i.test(l.url) && (!filter || filter(l.label)));
   if (drawings.length === 0 && !editable) return null;
   const saved = (url) => project.drawings.find((d) => d.file === url);
-  const of = (url) => drafts[url] ?? { level: saved(url)?.level ?? "", scale: String(saved(url)?.scale ?? 100), x: saved(url)?.offset ? String(saved(url).offset[0]) : "", y: saved(url)?.offset ? String(saved(url).offset[1]) : "" };
+  const of = (url) => drafts[url] ?? { level: saved(url)?.level ?? "", scale: String(saved(url)?.scale ?? 100), x: saved(url)?.offset ? String(saved(url).offset[0]) : "", y: saved(url)?.offset ? String(saved(url).offset[1]) : "", z: String(saved(url)?.height ?? 0), rx: String(saved(url)?.turned?.[0] ?? 0), ry: String(saved(url)?.turned?.[1] ?? 0), rz: String(saved(url)?.turned?.[2] ?? 0) };
+  const angle = (text) => (Number.isFinite(number(text)) ? number(text) : 0);
   const values = (url) => {
     const d = of(url);
     const scale = number(d.scale), x = number(d.x), y = number(d.y);
-    return { level: d.level || undefined, scale: Number.isFinite(scale) && scale > 0 ? scale : 100, offset: d.x !== "" && d.y !== "" && Number.isFinite(x) && Number.isFinite(y) ? [x, y] : undefined };
+    return { level: d.level || undefined, scale: Number.isFinite(scale) && scale > 0 ? scale : 100, offset: d.x !== "" && d.y !== "" && Number.isFinite(x) && Number.isFinite(y) ? [x, y] : undefined, turned: [angle(d.rx), angle(d.ry), angle(d.rz)], height: angle(d.z) };
   };
-  const shown = (url) => laid[url]?.shown === true;
+  const shown = (url) => laid[fileOf(url)]?.shown === true;
+  // another version of the drawing: the one that lay there goes, this one comes at the same place
+  const pick = async (url, file) => {
+    const was = fileOf(url);
+    if (was === file) return;
+    const lay = laid[was]?.shown === true;
+    if (lay) {
+      await run("underlays", { action: "set", index: laid[was].index, shown: false }).catch(() => {});
+      setLaid((all) => ({ ...all, [was]: { ...all[was], shown: false } }));
+    }
+    setPicked((all) => ({ ...all, [url]: file }));
+    if (lay) toggle(url, file);
+  };
+  // the lines of a drawing as an IFCX drawing at full size, kept in the project beside it
+  const convert = async (d) => {
+    setBusy(d.url);
+    onNote(null);
+    try {
+      const made = await run("convert_drawing", { url: fileOf(d.url), scale: values(d.url).scale });
+      const folder = project.file.replace(/[.]project[.]ifcx$/, "");
+      const name = decodeURIComponent(fileOf(d.url).split("/").pop()).replace(/[.][a-z0-9]+$/i, "") + ".ifccad";
+      const answer = await fetch(`${folder}/${encodeURIComponent(name)}`, { method: "PUT", body: made.text });
+      if (!answer.ok) throw new Error(`this server does not keep files (HTTP ${answer.status})`);
+      const platform = project.source.data.find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM] ?? {};
+      const path = `${folder.split("/").pop()}/${name}`;
+      keep(withPlatform(project.source, { documents: [...(platform.documents ?? []).filter((x) => x.path !== path), { label: `${d.label} (IFCX)`, path, party: d.party ?? "" }] }));
+      onNote(`${name}: ${made.lines} lines as an IFCX drawing${made.left_out ? `, ${made.left_out} things left out (texts, hatches)` : ""}`);
+    } catch (e) {
+      onNote(`The drawing could not be made an IFCX drawing: ${e.message ?? e}`);
+    }
+    setBusy(null);
+  };
 
-  const toggle = async (url) => {
+  const toggle = async (url, version) => {
+    const file = version ?? fileOf(url);
     setBusy(url);
     onNote(null);
     try {
-      if (laid[url] === undefined) {
-        const answer = await run("open_underlay", { url, ...values(url) });
+      if (laid[file] === undefined) {
+        const answer = await run("open_underlay", { url: file, ...values(url) });
         const mine = answer.underlays?.[answer.index];
         setLevels(answer.levels ?? []);
-        setLaid((all) => ({ ...all, [url]: { index: answer.index, shown: true } }));
+        setLaid((all) => ({ ...all, [file]: { index: answer.index, shown: true } }));
         // where the viewer laid it (in the middle of the model, without a place of its own)
         if (mine) setDrafts((all) => ({ ...all, [url]: { ...of(url), x: String(Math.round(mine.offset[0] * 1000) / 1000), y: String(Math.round(mine.offset[1] * 1000) / 1000), level: mine.level } }));
       } else {
-        const next = !laid[url].shown;
-        await run("underlays", { action: "set", index: laid[url].index, shown: next });
-        setLaid((all) => ({ ...all, [url]: { ...all[url], shown: next } }));
+        const next = !laid[file].shown;
+        await run("underlays", { action: "set", index: laid[file].index, shown: next, ...(next ? values(url) : {}) });
+        setLaid((all) => ({ ...all, [file]: { ...all[file], shown: next } }));
       }
     } catch (e) {
       onNote(`The drawing could not be laid in the model: ${e.message ?? e}`);
@@ -57,18 +95,20 @@ export default function Drawings({ project, run, ready, session, editable, keep,
   const change = async (url, patch) => {
     const draft = { ...of(url), ...patch };
     setDrafts((all) => ({ ...all, [url]: draft }));
-    if (laid[url] === undefined) return;
+    if (laid[fileOf(url)] === undefined) return;
     const scale = number(draft.scale), x = number(draft.x), y = number(draft.y);
-    const set = { action: "set", index: laid[url].index };
+    const set = { action: "set", index: laid[fileOf(url)].index };
     if (Number.isFinite(scale) && scale > 0) set.scale = scale;
     if (draft.x !== "" && draft.y !== "" && Number.isFinite(x) && Number.isFinite(y)) set.offset = [x, y];
     if (draft.level) set.level = draft.level;
+    set.turned = [angle(draft.rx), angle(draft.ry), angle(draft.rz)];
+    set.height = angle(draft.z);
     await run("underlays", set).catch((e) => onNote(String(e.message ?? e)));
   };
   const save = (url) => {
     const v = values(url);
     const rest = project.drawings.filter((d) => d.file !== url);
-    keep(withPlatform(project.source, { drawings: [...rest, { file: url, level: v.level ?? "", scale: v.scale, offset: v.offset ?? null }] }));
+    keep(withPlatform(project.source, { drawings: [...rest, { file: url, level: v.level ?? "", scale: v.scale, offset: v.offset ?? null, turned: v.turned, height: v.height }] }));
   };
   // a drawing from this computer: put in the project's folder and named among its documents
   const upload = async (file) => {
@@ -102,6 +142,18 @@ export default function Drawings({ project, run, ready, session, editable, keep,
             </div>
             {open === d.url && (
               <div className="model-body">
+                {(d.versions ?? []).length > 1 && (
+                  <label className="field">
+                    <span>Version</span>
+                    <select value={fileOf(d.url)} onChange={(e) => pick(d.url, e.target.value)} aria-label={`Version of ${d.label}`} title="The versions of this drawing, by the day they were sent; each is laid at the same place">
+                      {[...d.versions].reverse().map((v) => (
+                        <option key={v.url} value={v.url}>
+                          {v.date}{v.sending ? ` · ${v.sending.replace(/^\d+ \d\d-\d\d-\d{4} ?/, "")}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label className="field">
                   <span>Level</span>
                   <select value={of(d.url).level} disabled={!editable} onChange={(e) => change(d.url, { level: e.target.value })}>
@@ -131,15 +183,45 @@ export default function Drawings({ project, run, ready, session, editable, keep,
                     </label>
                   ))}
                 </div>
+                <div className="place" title="How high the origin of the drawing lies above its level (metres)">
+                  <label>
+                    <span>Z</span>
+                    <input value={of(d.url).z} disabled={!editable} onChange={(e) => change(d.url, { z: e.target.value })} aria-label={`Height of ${d.label}`} />
+                  </label>
+                  <label title="Flat on the level as a plan, or upright as a section or an elevation stands">
+                    <span>Lies</span>
+                    <select value={angle(of(d.url).rx) === 90 && angle(of(d.url).ry) === 0 ? "upright" : angle(of(d.url).rx) === 0 && angle(of(d.url).ry) === 0 ? "flat" : "free"} disabled={!editable} onChange={(e) => e.target.value !== "free" && change(d.url, { rx: e.target.value === "upright" ? "90" : "0", ry: "0" })} aria-label={`How ${d.label} lies`}>
+                      <option value="flat">Flat</option>
+                      <option value="upright">Upright</option>
+                      <option value="free">Turned freely</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="place turn" title="Turned about its origin, in degrees: about the model's x, y and upright z axis, in that order">
+                  {[["rx", "Turn X"], ["ry", "Turn Y"], ["rz", "Turn Z"]].map(([key, label]) => (
+                    <label key={key}>
+                      <span>{label}</span>
+                      <input value={of(d.url)[key]} disabled={!editable} onChange={(e) => change(d.url, { [key]: e.target.value })} aria-label={`${label} of ${d.label}`} />
+                    </label>
+                  ))}
+                  <button className="in-pdf" disabled={!editable} onClick={() => change(d.url, { rz: String((angle(of(d.url).rz) + 90) % 360) })} title="A quarter turn about the upright axis">
+                    +90°
+                  </button>
+                </div>
                 {editable && (
                   <div className="place-actions">
                     <button onClick={() => save(d.url)} title="Keeps the level, the scale and the place of this drawing in the project file">
                       Save place
                     </button>
-                    <a href={d.url} target="_blank" rel="noreferrer">
+                    <a href={fileOf(d.url)} target="_blank" rel="noreferrer">
                       Open the file
                     </a>
-                    {onPdf && opensInPdfStudio(d.url) && <button onClick={() => onPdf({ url: d.url, label: d.label })}>PDF Studio</button>}
+                    {!/[.]ifccad$/i.test(d.url) && (
+                      <button disabled={!ready || busy === d.url} onClick={() => convert(d)} title="Makes the lines of this drawing an IFCX drawing at full size, kept in the project beside it">
+                        To IFCX
+                      </button>
+                    )}
+                    {onPdf && opensInPdfStudio(fileOf(d.url)) && <button onClick={() => onPdf({ url: fileOf(d.url), label: d.label })}>PDF Studio</button>}
                   </div>
                 )}
               </div>

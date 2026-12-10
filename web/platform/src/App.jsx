@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { connect } from "./viewer.js";
-import { DOCUMENT_PARTIES, readProject, readProjects, saveProject, withDocumentParty, withPlacement, withPlatform, withReports } from "./project.js";
+import { DOCUMENT_PARTIES, readProject, readProjects, saveProject, withDocumentParty, withDocumentRevision, withPlacement, withPlatform, withReports } from "./project.js";
 import { Extensions, readExtensions, BUILT_IN } from "./extensions.jsx";
 import ProjectInfo from "./ProjectInfo.jsx";
 import Reports from "./Reports.jsx";
@@ -102,6 +102,24 @@ export default function App() {
   // how wide the project pane is, dragged by its edge and kept
   const [leftWidth, setLeftWidth] = useStored("obp.left-width", 280);
   const [dragging, setDragging] = useState(false);
+  // where the split between two tools lies, as a part of the page's width, dragged and kept
+  const [splitAt, setSplitAt] = useStored("obp.split", 50);
+  const workspace = useRef(null);
+  const dragSplit = (down) => {
+    down.preventDefault();
+    setDragging(true);
+    const move = (e) => {
+      const box = workspace.current?.getBoundingClientRect();
+      if (box?.width) setSplitAt(Math.min(Math.max(((e.clientX - box.left) / box.width) * 100, 20), 85));
+    };
+    const up = () => {
+      setDragging(false);
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
   const dragLeft = (down) => {
     down.preventDefault();
     setDragging(true);
@@ -508,6 +526,10 @@ export default function App() {
   // the tabs of the extensions this project uses
   const extensionTabs = extensions.filter((e) => project?.extensions.includes(e.id)).flatMap((e) => (e.tabs ?? []).map((t) => ({ ...t, page: `ext:${e.id}:${t.id}` })));
   const extensionTab = extensionTabs.find((t) => t.page === page);
+  // the options are a button of the first tab, not a tab of their own
+  const optionsTab = extensionTabs.find((t) => t.page.startsWith("ext:options:"));
+  // a second tool beside the model (a report, a CPT): the page is split in two, ribbon and all
+  const split = Boolean(pdf && project) || (Boolean(report) && page === "model");
   const git = project?.git ?? { enabled: false, current: "main", branches: [] };
   const setGit = (patch) => keep(withPlatform(project.source, { git: { ...git, ...patch } }));
 
@@ -542,7 +564,9 @@ export default function App() {
           </label>
         </div>
       </div>
-      <Ribbon tab={page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "project", name: "Project" }, { id: "procedures", name: "Procedures" }, { id: "ifcx", name: "IFCX" }, { id: "checking", name: "Checking" }, ...extensionTabs.map((t) => ({ id: t.page, name: t.name })), ...(atLeast(role, "beheerder") ? [{ id: "extensions", name: "Extensions" }, { id: "admin", name: "Admin" }] : [])]}>
+      <div className="workspace" ref={workspace}>
+      <div className="tool-a" style={split ? { flex: `0 0 ${splitAt}%` } : undefined}>
+      <Ribbon tab={page === "checking" ? "procedures" : page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "project", name: "Project" }, { id: "procedures", name: "Procedures and checks" }, { id: "ifcx", name: "IFCX" }, ...extensionTabs.filter((t) => t !== optionsTab).map((t) => ({ id: t.page, name: t.name })), ...(atLeast(role, "beheerder") ? [{ id: "extensions", name: "Extensions" }, { id: "admin", name: "Admin" }] : [])]}>
         {page === "model" && (
           <>
             <Group name="Camera">
@@ -592,7 +616,18 @@ export default function App() {
             <Group name="Views">
               <Large icon="view.saved" label="Save view" disabled={!ready} onClick={saveView} />
             </Group>
+            {optionsTab && (
+              <Group name="Project">
+                <Large icon="ui.settings" label="Options" title="The options of the project: what can be chosen per build number" onClick={() => setPage(optionsTab.page)} />
+              </Group>
+            )}
           </>
+        )}
+        {(page === "procedures" || page === "checking") && (
+          <Group name="Show">
+            <Large icon="validation.workspace" label="Procedures" title="The procedures and work packages of the project" on={page === "procedures"} onClick={() => setPage("procedures")} />
+            <Large icon="ifc.compare-files" label="Checks" title="The checks of the models: clashes and rules" on={page === "checking"} onClick={() => setPage("checking")} />
+          </Group>
         )}
         {page === "checking" && (
           <Group name="Checking">
@@ -813,7 +848,7 @@ export default function App() {
                           <React.Fragment key={key}>
                             <button className="doc-party" onClick={() => fold(key)} aria-expanded={!sections[key]}>
                               <span className="fold-mark">{sections[key] ? "▸" : "▾"}</span>
-                              {party || "Not sorted yet"} ({list.length})
+                              {party === "Other" ? "Other documents" : party || "Not sorted yet"} ({list.length})
                             </button>
                             <ul className={sections[key] ? "links folded" : "links"}>
                               {list.map((l) => (
@@ -821,8 +856,29 @@ export default function App() {
                                   <a href={l.url} target="_blank" rel="noreferrer" title={l.label}>
                                     {l.label}
                                   </a>
+                                  {l.versions.length > 1 && (
+                                    <select className="doc-rev" value="" onChange={(e) => e.target.value && (opensInPdfStudio(e.target.value) ? setPdf({ url: e.target.value, label: `${l.label} · ${e.target.selectedOptions[0].dataset.date}` }) : window.open(e.target.value, "_blank", "noopener"))} aria-label={`Versions of ${l.label}`} title="The versions of this document, by the day they were sent or came in">
+                                      <option value="">{l.versions.length} versions</option>
+                                      {[...l.versions].reverse().map((v) => (
+                                        <option key={v.url} value={v.url} data-date={v.date}>
+                                          {v.date}{v.sending ? ` · ${v.sending.replace(/^\d+ \d\d-\d\d-\d{4} ?/, "")}` : ""}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  )}
+                                  {l.revisions.length > 0 && (
+                                    <select className="doc-rev" value="" onChange={(e) => e.target.value && setPdf({ url: e.target.value, label: `${l.label}${e.target.selectedOptions[0].dataset.rev ? ` · rev ${e.target.selectedOptions[0].dataset.rev}` : ""}` })} aria-label={`Revisions of ${l.label}`} title="The revisions of this document: the document with the remarks put on it, each kept beside the one before">
+                                      <option value="">rev {l.revisions.at(-1).rev}</option>
+                                      <option value={l.url}>As it came</option>
+                                      {l.revisions.map((r) => (
+                                        <option key={r.path} value={r.url} data-rev={r.rev}>
+                                          rev {r.rev} · {r.date}{r.by ? ` · ${r.by}` : ""}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  )}
                                   {opensInPdfStudio(l.url) && (
-                                    <button className="in-pdf" onClick={() => setPdf({ url: l.url, label: l.label })} title="Open this PDF in Open PDF Studio: measure, mark up and save">
+                                    <button className="in-pdf" onClick={() => setPdf(l.revisions.length ? { url: l.revisions.at(-1).url, label: `${l.label} · rev ${l.revisions.at(-1).rev}` } : { url: l.url, label: l.label })} title="Open this PDF in Open PDF Studio: measure and put remarks on it. Saving keeps it as the next revision; the file as it came stays">
                                       PDF Studio
                                     </button>
                                   )}
@@ -867,20 +923,6 @@ export default function App() {
         {/* the viewer stays in the page under the other tabs, so it keeps what it shows */}
         <main className="main-view view" hidden={page !== "model"}>
           {project ? <iframe ref={frame} key={`${projectId}/${restart}`} src={VIEWER} title="Model" allow="fullscreen" /> : <div className="empty">Choose a project</div>}
-          {report && (
-            <div className="report">
-              <header>
-                <span>{report.label}</span>
-                {report.url && (
-                  <a href={report.url} target="_blank" rel="noreferrer">
-                    Open in a tab
-                  </a>
-                )}
-                <button onClick={() => setReport(null)}>Close</button>
-              </header>
-              {report.cpt ? <CptViewer cpt={report.cpt} /> : <iframe src={report.url} title={report.label} />}
-            </div>
-          )}
           {visibility && (
             <div className="visibility" role="dialog" aria-label="Visibility">
               <header>
@@ -1123,7 +1165,30 @@ export default function App() {
         {page === "admin" && <Admin users={users} setUsers={setUsers} current={user} />}
       </div>
 
-      {pdf && project && <PdfStudio file={pdf} files={project.links} editable={contributes} onClose={() => setPdf(null)} onNote={setNote} />}
+      </div>
+      {split && (
+        <>
+          <div className={dragging ? "pane-resize tool-split on" : "pane-resize tool-split"} onMouseDown={dragSplit} onDoubleClick={() => setSplitAt(50)} title="Drag to give the model or the other tool more of the page; double click for half each" role="separator" aria-orientation="vertical" />
+          <div className="tool-b">
+            {pdf && project ? (
+              <PdfStudio file={pdf} files={project.links} editable={contributes} by={user.name} onRevision={(path, revision) => keep(withDocumentRevision(project.source, path, revision))} onClose={() => setPdf(null)} onNote={setNote} />
+            ) : (
+            <>
+            <Ribbon tab="tool" onTab={() => {}} tabs={[{ id: "tool", name: report.label }]}>
+              <Group name="Document">
+                {report.url && <Large icon="file.open" label="Open in a tab" onClick={() => window.open(report.url, "_blank", "noopener")} />}
+                <Large icon="ui.close" label="Close" title="Closes this tool; the model takes the whole page again" onClick={() => setReport(null)} />
+              </Group>
+            </Ribbon>
+            <div className="tool-body">{report.cpt ? <CptViewer cpt={report.cpt} /> : <iframe src={report.url} title={report.label} />}</div>
+            </>
+            )}
+          </div>
+        </>
+      )}
+      {dragging && <div className="drag-shield" />}
+      </div>
+
       <div className="status-bar">
         <div className="status-bar-left">
           <div className="status-item">
