@@ -10,7 +10,7 @@ use suite_domain::surface_pattern::{self, SurfacePattern};
 use std::sync::Arc;
 
 /// The most lines the patterns of one model draw: more would slow the view down.
-pub const MOST_LINES: usize = 600_000;
+pub const MOST_LINES: usize = 900_000;
 
 /// How see-through the lines of a pattern are (alpha of 255).
 const INK: u8 = 150;
@@ -41,14 +41,25 @@ impl App {
         let mut cut = false;
         if let Some(model) = self.model.as_ref().filter(|_| self.surface_patterns_on && !self.surface_patterns.is_empty()) {
             let turn = self.model_matrix();
-            'layers: for layer in model.layers.iter().filter(|l| !l.points && !l.indices.is_empty()) {
-            // the stretches of the layer's triangles that take a pattern: an element's by the
-            // material it names, a layer without elements as a whole by its own name
-            let whole = [(0u64, 0u32, layer.indices.len() as u32)];
-            let stretches: &[(u64, u32, u32)] = if layer.elements.is_empty() { &whole } else { &layer.elements };
-            for &(id, first, count) in stretches {
-                let material = (!layer.elements.is_empty()).then(|| model.props.get(&id).filter(|json| json.contains("aterial")).and_then(|_| model.element_props(id).into_iter().find(|(k, _)| k.eq_ignore_ascii_case("material")).map(|(_, v)| v))).flatten();
-                let Some((name, pattern)) = material.as_deref().and_then(|m| pattern_of(&self.surface_patterns, m)).or_else(|| pattern_of(&self.surface_patterns, &layer.name)) else { continue };
+            // what takes a pattern: an element by the material its properties name (the first of
+            // its materials that has a pattern), a layer without elements as a whole by its name
+            let mut takers: Vec<(usize, u32, u32, &String, &SurfacePattern)> = Vec::new();
+            for (l, layer) in model.layers.iter().enumerate().filter(|(_, l)| !l.points && !l.indices.is_empty()) {
+                let whole = [(0u64, 0u32, layer.indices.len() as u32)];
+                let stretches: &[(u64, u32, u32)] = if layer.elements.is_empty() { &whole } else { &layer.elements };
+                for &(id, first, count) in stretches {
+                    let material = (!layer.elements.is_empty()).then(|| model.props.get(&id).filter(|json| json.contains("aterial")).and_then(|_| model.element_props(id).into_iter().find(|(k, _)| k.eq_ignore_ascii_case("material") || k.eq_ignore_ascii_case("materials")).map(|(_, v)| v))).flatten();
+                    let of_material = material.as_deref().and_then(|m| pattern_of(&self.surface_patterns, m).or_else(|| m.split([',', ';']).find_map(|one| pattern_of(&self.surface_patterns, one))));
+                    if let Some((name, pattern)) = of_material.or_else(|| pattern_of(&self.surface_patterns, &layer.name)) {
+                        takers.push((l, first, count, name, pattern));
+                    }
+                }
+            }
+            // the patterns of few grids first: where the lines run out, it is the richest pattern
+            // that is cut short, not the tiles and the boards
+            takers.sort_by_key(|t| t.4.grids.len());
+            for (l, first, count, name, pattern) in takers {
+                let layer = &model.layers[l];
                 let Some(indices) = layer.indices.get(first as usize..(first + count) as usize) else { continue };
                 let (lines, over) = surface_pattern::lines(&layer.positions, indices, pattern, MOST_LINES.saturating_sub(all.len()));
                 cut |= over;
@@ -66,9 +77,8 @@ impl App {
                 all.extend(lines.into_iter().map(|[a, b]| ([turn.transform_point3(a.into()).to_array(), turn.transform_point3(b.into()).to_array()], colour)));
                 if all.len() >= MOST_LINES {
                     cut = true;
-                    break 'layers;
+                    break;
                 }
-            }
             }
         }
         self.surface_pattern_lines = Arc::new(all);
