@@ -264,8 +264,9 @@ impl App {
 
     /// The remote's `color_elements`: elements drawn in colours of their own, as when a value
     /// over them is shown in a gradient. `colors` is a list of `{ ids, color: [r, g, b] }` (0 to
-    /// 255); it replaces what was painted before. `reset` alone gives every element its own
-    /// colours back.
+    /// 255); it replaces what was painted before. `ghost` (`{ keep: [ids], opacity }`) draws
+    /// everything but the elements kept faint (opacity 0.12 without one), so that they stand out
+    /// while the rest stays in sight. `reset` alone gives every element its own colours back.
     pub fn color_elements_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
         use serde_json::json;
         if self.models.is_empty() {
@@ -281,8 +282,13 @@ impl App {
                 wanted.insert(id, rgb);
             }
         }
-        if wanted.is_empty() && !a.get("reset").and_then(|v| v.as_bool()).unwrap_or(false) {
-            return Err("colors (a list of { ids, color }) or reset: true".into());
+        let ghost = a.get("ghost").filter(|g| g.is_object());
+        let keep: std::collections::HashSet<u64> = ghost.and_then(|g| g.get("keep")).and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_u64()).collect();
+        if ghost.is_some() && keep.is_empty() {
+            return Err("ghost: keep (the ids of the elements that stay solid) is required when nothing is selected".into());
+        }
+        if wanted.is_empty() && ghost.is_none() && !a.get("reset").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return Err("colors (a list of { ids, color }), ghost ({ keep, opacity }) or reset: true".into());
         }
         // where the elements lie in the scene: its layers are those of the models, in their order
         let scene = self.model.clone().ok_or("no model is open")?;
@@ -294,6 +300,33 @@ impl App {
         for (model, layer, colours) in std::mem::take(&mut self.painted) {
             if let Some(l) = self.models.get_mut(model).and_then(|e| Arc::make_mut(&mut e.model).layers.get_mut(layer)) {
                 l.colors = colours;
+            }
+        }
+        // everything faint but the elements kept: the layers of every model, in the scene's order
+        if let Some(ghost) = ghost {
+            let alpha = (ghost.get("opacity").and_then(|v| v.as_f64()).unwrap_or(0.12).clamp(0.03, 1.0) * 255.0).round() as u8;
+            for m in 0..self.models.len() {
+                let start = self.models[m].layers.start;
+                let model = Arc::make_mut(&mut self.models[m].model);
+                for (local, layer) in model.layers.iter_mut().enumerate() {
+                    self.painted.push((m, local, layer.colors.clone()));
+                    let base = [layer.color[0], layer.color[1], layer.color[2]].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+                    let vertices = layer.positions.len() / 3;
+                    let colors = layer.colors.get_or_insert_with(|| vec![[base[0], base[1], base[2], 255]; vertices]);
+                    let solid: Vec<u8> = colors.iter().map(|c| c[3]).collect();
+                    for c in colors.iter_mut() {
+                        c[3] = c[3].min(alpha);
+                    }
+                    // the elements kept, as they were
+                    let Some(shown) = scene.layers.get(start + local) else { continue };
+                    for (_, first, count) in shown.elements.iter().filter(|(id, _, _)| keep.contains(id)) {
+                        for &v in layer.indices.get(*first as usize..(*first + *count) as usize).unwrap_or(&[]) {
+                            if let (Some(c), Some(a)) = (colors.get_mut(v as usize), solid.get(v as usize)) {
+                                c[3] = *a;
+                            }
+                        }
+                    }
+                }
             }
         }
         let mut painted = 0usize;
@@ -316,7 +349,7 @@ impl App {
             painted += 1;
         }
         self.replace_models();
-        Ok(json!({ "painted": painted, "asked": wanted.len() }))
+        Ok(json!({ "painted": painted, "asked": wanted.len(), "kept": keep.len() }))
     }
 
     /// The remote's `place_model`: where each open model is placed (`list`), a model's move,

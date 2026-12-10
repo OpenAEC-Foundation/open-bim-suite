@@ -459,3 +459,10 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .ribbon-content-panel { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .drawings .drawing-group { height: auto; padding: 0; }
 .drawings .drawing-group.kind .doc-party { padding-left: 22px; background: none; }
+.p4-source { display: flex; gap: 16px; align-items: end; flex-wrap: wrap; margin-bottom: 8px; }
+.p4-tasks td input { width: 100%; min-width: 220px; height: 24px; padding: 0 6px; border: 1px solid var(--theme-border); border-radius: var(--web-radius-small, 4px); background: var(--theme-bg); color: var(--theme-text); }
+.p4-day { padding: 6px 10px; }
+.p4-day input[type=range] { width: 100%; accent-color: var(--theme-accent); }
+.p4-date { margin: 2px 0 6px; font-size: 18px; font-weight: 600; font-family: var(--oa-font-numbers, inherit); }
+.p4-running { list-style: none; margin: 6px 0 0; padding: 0; font-size: var(--oa-size-label); }
+.p4-running li { padding: 1px 0; }

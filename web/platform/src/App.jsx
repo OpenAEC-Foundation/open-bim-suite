@@ -582,6 +582,8 @@ export default function App() {
   // the tabs of the extensions this project uses
   const extensionTabs = extensions.filter((e) => project?.extensions.includes(e.id)).flatMap((e) => (e.tabs ?? []).map((t) => ({ ...t, page: `ext:${e.id}:${t.id}` })));
   const extensionTab = extensionTabs.find((t) => t.page === page);
+  // the panes of the extensions: tabs of the right pane, beside the model
+  const extensionPanes = extensions.filter((e) => project?.extensions.includes(e.id)).flatMap((e) => (e.panes ?? []).map((p) => ({ ...p, pane: `ext:${e.id}:${p.id}` })));
   // the options are a button of the first tab, not a tab of their own
   const optionsTab = extensionTabs.find((t) => t.page.startsWith("ext:options:"));
   // a second tool beside the model (a report, a CPT): the page is split in two, ribbon and all
@@ -653,9 +655,28 @@ export default function App() {
             <Group name="Selection">
               <Column>
                 <Small icon="object.hide" label="Hide" disabled={!ready || count === 0} onClick={() => run("hide_elements")} />
-                <Small icon="panel.element-visibility" label="Isolate" disabled={!ready || count === 0} onClick={() => run("isolate_elements")} />
-                <Small icon="object.show" label="Show all" disabled={!ready} onClick={() => run("show_all_elements")} />
+                <Small icon="panel.element-visibility" label="Isolate" title="Draws everything but the selection faint, so it stands out while the rest stays in sight" disabled={!ready || count === 0} onClick={() => run("color_elements", { ghost: {} }).catch((e) => setNote(String(e.message ?? e)))} />
+                <Small
+                  icon="object.show"
+                  label="Show all"
+                  title="Shows what was hidden, and draws everything solid again"
+                  disabled={!ready}
+                  onClick={() => {
+                    run("show_all_elements");
+                    run("color_elements", { reset: true }).catch(() => {});
+                  }}
+                />
               </Column>
+              <Large
+                icon="section.box"
+                label="Box around"
+                title="Cuts the model with a section box around the selection"
+                disabled={!ready || count === 0}
+                onClick={() => {
+                  run("section_box", { enabled: true, fit: "selection" });
+                  setBoxed(true);
+                }}
+              />
             </Group>
             <Group name="Section">
               <Large
@@ -1090,6 +1111,11 @@ export default function App() {
               <button className={pane === "filters" ? "on" : ""} onClick={() => setPane("filters")} title="What of the models shows: by kind of work and by party, and the colours of a value">
                 Filters{filters.works.length + filters.parties.length + (filters.colour ? 1 : 0) > 0 ? " •" : ""}
               </button>
+              {extensionPanes.map((p) => (
+                <button key={p.pane} className={pane === p.pane ? "on" : ""} onClick={() => setPane(p.pane)}>
+                  {p.name}
+                </button>
+              ))}
               {analysis && (
                 <button className={pane === "analysis" ? "on" : ""} onClick={() => setPane("analysis")}>
                   Analysis
@@ -1105,6 +1131,7 @@ export default function App() {
             <ul className="viewlist filters" hidden={pane !== "filters"}>
               <WorkViews run={run} ready={ready && !busy} shown={inViewer.map((m) => m.file).join("|")} hit={hit} off={filters} setOff={setFilters} parties={Object.fromEntries((project?.models ?? []).filter((m) => shown.includes(m.id)).map((m) => [decodeURIComponent(versionShown(m).file.split("/").pop()), partyOf(m)]))} />
             </ul>
+            {extensionPanes.map((p) => pane === p.pane && project && <React.Fragment key={p.pane}>{p.render({ project, editable: contributes, keep, run, ready: ready && !busy })}</React.Fragment>)}
             {pane === "analysis" && analysis && <Analysis analysis={analysis} set={analyse} />}
             {pane === "calc" && (
               <div className="calc">

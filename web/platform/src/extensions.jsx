@@ -1,7 +1,8 @@
 // Extensions of the platform: what a company adds to it for its own way of working. An extension
 // is a module that gives its id, its name, who made it, what it does, and the tabs it adds to the
 // page; each tab draws itself from what the page hands it: the project, the right to change it,
-// the way to keep the project file, and the viewer.
+// the way to keep the project file, and the viewer. An extension can also add panes: tabs of the
+// right pane beside the model, for what must be seen with the model (`panes`, as `tabs`).
 //
 // An extension is installed per project: the project file names the ones it uses
 // (`openaec::platform.extensions`), so everyone who opens the project has them. The ones that
@@ -11,8 +12,9 @@
 import React from "react";
 import options from "./extensions/options/index.jsx";
 import contractor from "./extensions/contractor/index.jsx";
+import planning4d from "./extensions/planning4d/index.jsx";
 
-export const BUILT_IN = [options, contractor];
+export const BUILT_IN = [options, contractor, planning4d];
 
 /** The extensions this platform offers: its own and those of /extensions/index.json. */
 export async function readExtensions() {

@@ -609,7 +609,14 @@ pub impl App {
             "measure_distance" => self.measure_distance(a),
             "place_model" => self.place_model_command(a),
             "model_opacity" => self.model_opacity_command(a),
-            "color_elements" => self.color_elements_command(a),
+            "color_elements" => {
+                // a ghost without elements named keeps the selection
+                let mut a = a.clone();
+                if let Some(ghost) = a.get_mut("ghost").filter(|g| g.is_object() && g.get("keep").is_none()) {
+                    ghost["keep"] = json!(self.sel.items().iter().filter_map(|p| match p { Pickable::Element(id) => Some(*id), _ => None }).collect::<Vec<u64>>());
+                }
+                self.color_elements_command(&a)
+            }
             "underlays" => self.underlays_command(a),
             "analysis" => crate::remote::structural::analysis(self, a),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2230,6 +2237,21 @@ mod tests {
         run(&mut app, "color_elements", json!({ "reset": true })).expect("reset");
         assert_eq!(app.model.clone().unwrap().layers.iter().map(|l| l.colors.clone()).collect::<Vec<_>>(), before);
         assert!(run(&mut app, "color_elements", json!({})).is_err());
+        // everything faint but one element, which stays as it was; the selection without ids
+        run(&mut app, "color_elements", json!({ "ghost": { "keep": [7], "opacity": 0.2 } })).expect("ghost");
+        let model = app.model.clone().unwrap();
+        let kept: std::collections::HashSet<(usize, u32)> = model.layers.iter().enumerate().flat_map(|(k, l)| l.elements.iter().filter(|e| e.0 == 7).flat_map(move |e| l.indices[e.1 as usize..(e.1 + e.2) as usize].iter().map(move |v| (k, *v)))).collect();
+        assert!(!kept.is_empty());
+        for (k, layer) in model.layers.iter().enumerate() {
+            for (v, c) in layer.colors.as_ref().expect("colours").iter().enumerate() {
+                assert_eq!(c[3], if kept.contains(&(k, v as u32)) { 255 } else { 51 }, "layer {k} vertex {v}");
+            }
+        }
+        assert!(run(&mut app, "color_elements", json!({ "ghost": {} })).is_err(), "nothing selected");
+        run(&mut app, "select", json!({ "id": 8 })).expect("select");
+        assert_eq!(run(&mut app, "color_elements", json!({ "ghost": {} })).expect("the selection")["kept"], 1);
+        run(&mut app, "color_elements", json!({ "reset": true })).expect("reset");
+        assert_eq!(app.model.clone().unwrap().layers.iter().map(|l| l.colors.clone()).collect::<Vec<_>>(), before);
     }
 
     #[test]
