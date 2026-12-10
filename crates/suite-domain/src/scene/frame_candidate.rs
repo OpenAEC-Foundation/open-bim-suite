@@ -59,6 +59,61 @@ impl FrameCandidate {
     }
 }
 
+/// The depth a frame without one (a sheet of glass) is shown with.
+const SHOWN_DEPTH: f64 = 0.01;
+
+/// The frames as a model of their own, to lay beside the file they were read from: each a box of
+/// its width, height and depth where it stands, with its sizes and what `said` adds as its
+/// properties. `frames` are an id (the element's own, to find it back), the frame and what else
+/// to say of it.
+pub fn frames_model(name: &str, frames: &[(u64, FrameCandidate, Vec<(String, String)>)]) -> super::model::Model {
+    use super::model::{Layer, Model};
+    let mut layer = Layer { name: name.to_string(), color: [0.85, 0.47, 0.02], ..Layer::default() };
+    for (id, frame, said) in frames {
+        let depth = frame.depth.max(SHOWN_DEPTH);
+        let axes = [[frame.along[0], frame.along[1], 0.0], [frame.normal[0], frame.normal[1], 0.0], [0.0, 0.0, 1.0]];
+        let (lo, hi) = ([0.0, -0.5 * depth, 0.0], [frame.width, 0.5 * depth, frame.height]);
+        let first = layer.indices.len() as u32;
+        for side in 0..6 {
+            let (axis, far) = (side / 2, side % 2 == 1);
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            let out: [f64; 3] = std::array::from_fn(|k| if far { axes[axis][k] } else { -axes[axis][k] });
+            let corner = |cu: bool, cv: bool| -> [f64; 3] {
+                let mut local = [0.0; 3];
+                local[axis] = if far { hi[axis] } else { lo[axis] };
+                local[u] = if cu { hi[u] } else { lo[u] };
+                local[v] = if cv { hi[v] } else { lo[v] };
+                std::array::from_fn(|k| frame.origin[k] + local[0] * axes[0][k] + local[1] * axes[1][k] + local[2] * axes[2][k])
+            };
+            let mut quad = [corner(false, false), corner(true, false), corner(true, true), corner(false, true)];
+            // wound so the face looks outward
+            let (a, b) = (sub(quad[1], quad[0]), sub(quad[2], quad[0]));
+            let looks = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+            if looks[0] * out[0] + looks[1] * out[1] + looks[2] * out[2] < 0.0 {
+                quad.swap(1, 3);
+            }
+            let base = layer.vertex_count() as u32;
+            for p in quad {
+                layer.positions.extend(p.map(|v| v as f32));
+                layer.normals.extend(out.map(|v| v as f32));
+            }
+            layer.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+        layer.elements.push((*id, first, layer.indices.len() as u32 - first));
+        let millimetres = |v: f64| format!("{:.0}", v * 1000.0);
+        let mut props = serde_json::Map::new();
+        for (key, value) in said {
+            props.insert(key.clone(), value.clone().into());
+        }
+        props.insert("Frame width (mm)".into(), millimetres(frame.width).into());
+        props.insert("Frame height (mm)".into(), millimetres(frame.height).into());
+        props.insert("Frame depth (mm)".into(), millimetres(frame.depth).into());
+        props.insert("Frame turn (deg)".into(), format!("{:.1}", frame.rotation_degrees()).into());
+        layer.props.push((*id, serde_json::Value::Object(props).to_string()));
+    }
+    Model::new(std::path::PathBuf::from(name), "frames", vec![layer])
+}
+
 /// Width over depth above which the axes are [`Sureness::Clear`].
 const CLEAR_RATIO: f64 = 1.5;
 
@@ -286,6 +341,28 @@ mod tests {
         near(f.rotation_degrees(), 45.0);
         near(f.width, 8.0_f64.sqrt());
         near(f.depth, 0.0);
+    }
+
+    #[test]
+    fn frames_make_a_model_of_their_own_that_reads_back_as_the_same_frames() {
+        let window = frame_of(&boxed([10.0, 3.0, 0.9], [1.2, 0.114, 1.5], 30.0), None).unwrap();
+        let door = frame_of(&boxed([2.0, 8.0, 0.0], [0.93, 0.114, 2.315], -60.0), None).unwrap();
+        let model = frames_model("Kozijnen", &[(22, window, vec![("Name".into(), "Kozijn A".into())]), (23, door, Vec::new())]);
+        assert_eq!(model.format, "frames");
+        for (id, frame) in [(22, window), (23, door)] {
+            let back = model.frame_candidate(id, None).expect("a frame");
+            near(back.width, frame.width);
+            near(back.height, frame.height);
+            near(back.depth, frame.depth);
+            assert!((back.rotation_degrees() - frame.rotation_degrees()).abs() < 1e-3);
+            for k in 0..3 {
+                assert!((back.origin[k] - frame.origin[k]).abs() < 1e-5, "{back:?} is not {frame:?}");
+            }
+        }
+        let props: serde_json::Value = serde_json::from_str(&model.props[&22]).unwrap();
+        assert_eq!(props["Name"], "Kozijn A");
+        assert_eq!(props["Frame width (mm)"], "1200");
+        assert_eq!(props["Frame turn (deg)"], "30.0");
     }
 
     #[test]

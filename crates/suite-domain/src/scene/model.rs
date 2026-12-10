@@ -462,11 +462,23 @@ pub struct SourceWall {
     pub height: f64,
     pub thickness: f64,
     pub openings: Vec<bim_core::Opening>,
+    /// The doors and windows that make those openings, each with its own hole: where the parts of
+    /// one door overlap, `openings` has one hole and this has each part.
+    pub fills: Vec<SourceFill>,
     pub level: Option<String>,
     /// Its type's layers, from its exterior face in; empty when the file gives none.
     pub layers: Vec<SourceLayer>,
     /// Its exterior face is on the left, walking from `start` to `end`.
     pub exterior_left: bool,
+}
+
+/// A door or window in a wall of an opened file: its element, which of the two it is, and the
+/// hole it makes in the wall (along the wall's line from its start, and up from its base).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceFill {
+    pub element: u64,
+    pub door: bool,
+    pub opening: bim_core::Opening,
 }
 
 /// A layer of a wall of an opened file: its material as the file names it (empty: none), its
