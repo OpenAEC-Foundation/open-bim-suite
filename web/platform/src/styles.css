@@ -466,3 +466,15 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .p4-date { margin: 2px 0 6px; font-size: 18px; font-weight: 600; font-family: var(--oa-font-numbers, inherit); }
 .p4-running { list-style: none; margin: 6px 0 0; padding: 0; font-size: var(--oa-size-label); }
 .p4-running li { padding: 1px 0; }
+.gis-pane, .fm-pane { padding: 6px 10px; }
+.gis-place { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 4px 0 8px; font-size: var(--oa-size-label); }
+.gis-place dt { color: var(--theme-text-secondary); }
+.gis-place dd { margin: 0; }
+.fm-assets td input, .fm-assets td select { height: 22px; padding: 0 4px; border: 1px solid var(--theme-border); border-radius: 3px; background: var(--theme-bg); color: var(--theme-text); }
+.fm tr.overdue td, .overdue { color: var(--theme-danger, #b91c1c); }
+.fm-object h3 { margin: 10px 0 4px; }
+.fm-fault { margin: 2px 0; font-size: var(--oa-size-label); }
+.fm-report { display: flex; gap: 4px; margin-top: 6px; }
+.fm-report input { flex: 1; min-width: 0; height: 24px; padding: 0 6px; border: 1px solid var(--theme-border); border-radius: 3px; background: var(--theme-bg); color: var(--theme-text); }
+.takeoff td.num { text-align: right; font-family: var(--oa-font-numbers, inherit); }
+.takeoff-own td input, .takeoff-own td select, .takeoff .pi-actions input[type=search] { height: 24px; padding: 0 6px; border: 1px solid var(--theme-border); border-radius: 3px; background: var(--theme-bg); color: var(--theme-text); }

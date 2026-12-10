@@ -648,10 +648,6 @@ export default function App() {
                 }}
               />
             </Group>
-            <Group name="Surroundings">
-              <Large icon="map.export-image" label="Map" title="Lays the map under the project, at the place the model has" disabled={!ready} onClick={() => run("load_map")} />
-              <Large icon="project.compare-reference" label="Surroundings" title="Fetches the parcels and buildings around the place" disabled={!ready} onClick={() => run("load_surroundings")} />
-            </Group>
             <Group name="Selection">
               <Column>
                 <Small icon="object.hide" label="Hide" disabled={!ready || count === 0} onClick={() => run("hide_elements")} />
@@ -1131,7 +1127,7 @@ export default function App() {
             <ul className="viewlist filters" hidden={pane !== "filters"}>
               <WorkViews run={run} ready={ready && !busy} shown={inViewer.map((m) => m.file).join("|")} hit={hit} off={filters} setOff={setFilters} parties={Object.fromEntries((project?.models ?? []).filter((m) => shown.includes(m.id)).map((m) => [decodeURIComponent(versionShown(m).file.split("/").pop()), partyOf(m)]))} />
             </ul>
-            {extensionPanes.map((p) => pane === p.pane && project && <React.Fragment key={p.pane}>{p.render({ project, editable: contributes, keep, run, ready: ready && !busy })}</React.Fragment>)}
+            {extensionPanes.map((p) => pane === p.pane && project && <React.Fragment key={p.pane}>{p.render({ project, editable: contributes, keep, run, ready: ready && !busy, selection })}</React.Fragment>)}
             {pane === "analysis" && analysis && <Analysis analysis={analysis} set={analyse} />}
             {pane === "calc" && (
               <div className="calc">

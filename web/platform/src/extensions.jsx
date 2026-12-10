@@ -13,8 +13,11 @@ import React from "react";
 import options from "./extensions/options/index.jsx";
 import contractor from "./extensions/contractor/index.jsx";
 import planning4d from "./extensions/planning4d/index.jsx";
+import gis from "./extensions/gis/index.jsx";
+import fm from "./extensions/fm/index.jsx";
+import takeoff from "./extensions/takeoff/index.jsx";
 
-export const BUILT_IN = [options, contractor, planning4d];
+export const BUILT_IN = [options, contractor, planning4d, gis, fm, takeoff];
 
 /** The extensions this platform offers: its own and those of /extensions/index.json. */
 export async function readExtensions() {
