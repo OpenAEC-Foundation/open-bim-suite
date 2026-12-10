@@ -292,10 +292,13 @@ fn listen_for_page(tx: mpsc::UnboundedSender<Message>) {
                 .unwrap_or_default()
                 .to_string();
                 next_frame().await;
-                let read = crate::underlay::read(&name, &data);
+                // a later page of a PDF of more pages: named by its page (the name still ends as a PDF does)
+                let page = args["page"].as_u64().unwrap_or(1).max(1) as usize;
+                let read = crate::underlay::read_page(&name, &data, page);
                 if let Err(error) = &read {
                     return fail(error.clone());
                 }
+                let name = if page > 1 { format!("p. {page} of {name}") } else { name };
                 let _ = tx.send(Message::UnderlayRead(Arc::from(level.as_str()), name, read)).await;
                 // laid once the app has taken it; then its scale and its place
                 let mut laid = Err("the drawing was not laid".to_string());

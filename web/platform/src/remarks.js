@@ -101,13 +101,13 @@ export const replied = (issues, to, author, comment, date) => issues.map((i) => 
 
 /**
  * Where a remark stands in the model: the place it was given by hand, else its place on its
- * drawing where the first page of that drawing is laid in the model. `placement` is how the
+ * drawing where its page of that drawing is laid in the model (`placement.page`, the first without). `placement` is how the
  * drawing lies: `{ scale, offset: [x, y], turned: [x, y, z] degrees, height }`, `elevation` the
  * height of its level. As the viewer lays a drawing: turned about x, then y, then z.
  */
 export function worldOf(issue, placement, elevation = 0) {
   if (issue.world) return issue.world;
-  if (!placement || !issue.at || (issue.page ?? 1) !== 1) return null;
+  if (!placement || !issue.at || (issue.page ?? 1) !== (placement.page ?? 1)) return null;
   const [rx, ry, rz] = (placement.turned ?? [0, 0, 0]).map((d) => (d * Math.PI) / 180);
   let [x, y, z] = [issue.at[0] * POINT * (placement.scale ?? 100), issue.at[1] * POINT * (placement.scale ?? 100), 0];
   [y, z] = [y * Math.cos(rx) - z * Math.sin(rx), y * Math.sin(rx) + z * Math.cos(rx)];

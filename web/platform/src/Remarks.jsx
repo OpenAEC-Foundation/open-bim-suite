@@ -62,7 +62,7 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
     const d = documents.get(issue.document);
     if (!d) return null;
     const urls = new Set([d.url, d.link.url, ...d.link.versions.map((v) => v.url), ...d.link.revisions.map((r) => r.url)]);
-    return project.drawings.find((p) => urls.has(p.file) && p.offset) ?? null;
+    return project.drawings.find((p) => urls.has(p.file) && p.offset && (p.page ?? 1) === (issue.page ?? 1)) ?? null;
   };
   const elevationOf = (placement) => {
     if (!levels?.length) return 0;
@@ -227,7 +227,7 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
                       </button>
                     )}
                   </div>
-                  {!placed[k] && <p className="bcf-facts">{i.document ? ((i.page ?? 1) > 1 ? "On a later page of its document: put it at an element to see it in 3D." : "Its drawing is not laid in the model: lay it under Drawings in 3D, or put the remark at an element.") : "No place in the model yet."}</p>}
+                  {!placed[k] && <p className="bcf-facts">{i.document ? "This page of its document has no place in the model: lay it under Drawings in 3D and save its place, or put the remark at an element." : "No place in the model yet."}</p>}
                 </div>
               )}
             </li>

@@ -57,12 +57,17 @@ pub fn is_pdf(name: &str) -> bool {
 /// The lines of the drawing `name` (its extension says DWG, DXF or IFCCAD `.ifccad`, or `.ifcx` as older exports are named) in metres, and
 /// how many entities it left out (texts, hatches, solids and the like).
 pub fn read(name: &str, bytes: &[u8]) -> Result<(Vec<Segment2>, usize), String> {
+    read_page(name, bytes, 1)
+}
+
+/// As [`read`], of the page `page` (from 1) where the drawing is a PDF of more pages.
+pub fn read_page(name: &str, bytes: &[u8], page: usize) -> Result<(Vec<Segment2>, usize), String> {
     let ext = std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let format: &dyn Format = match ext.as_str() {
         "dwg" => &Dwg,
         "dxf" => &Dxf,
         "ifcx" | "ifccad" => &Ifcx,
-        "pdf" => return pdf(bytes).map_err(|e| format!("{name}: {e}")),
+        "pdf" => return pdf_page(bytes, page).map_err(|e| format!("{name}: {e}")),
         _ => return Err(format!("{name}: an underlay is a DWG, DXF, IFCCAD (.ifccad) or PDF drawing")),
     };
     let (doc, _) = format.read(bytes).map_err(|e| format!("{name}: {e}"))?;
@@ -333,8 +338,14 @@ fn number(o: &lopdf::Object) -> f64 {
 /// The lines of the paths of a PDF's first page (and the drawings it places, form XObjects), in
 /// metres of paper, and how many texts and images it left out.
 pub fn pdf(bytes: &[u8]) -> Result<(Vec<Segment2>, usize), String> {
+    pdf_page(bytes, 1)
+}
+
+/// As [`pdf`], of the page `number` (from 1).
+pub fn pdf_page(bytes: &[u8], number: usize) -> Result<(Vec<Segment2>, usize), String> {
     let doc = lopdf::Document::load_mem(bytes).map_err(|e| format!("not a PDF that can be read ({e})"))?;
-    let (_, &page) = doc.get_pages().iter().next().ok_or("a PDF without pages")?;
+    let pages = doc.get_pages();
+    let (_, &page) = pages.iter().nth(number.max(1) - 1).ok_or_else(|| if pages.is_empty() { "a PDF without pages".to_string() } else { format!("page {number} of a PDF of {} pages", pages.len()) })?;
     let content = doc.get_page_content(page);
     let (own, inherited) = doc.get_page_resources(page).map_err(|e| e.to_string())?;
     let resources = own.cloned().or_else(|| inherited.iter().find_map(|id| doc.get_dictionary(*id).ok().cloned()));
@@ -608,6 +619,14 @@ mod tests {
         let mut bytes = Vec::new();
         doc.save_to(&mut bytes).unwrap();
         bytes
+    }
+
+    #[test]
+    fn a_page_a_pdf_does_not_have_says_so() {
+        let one = pdf_with(b"0 0 m 72 0 l S");
+        assert_eq!(pdf_page(&one, 1).unwrap().0.len(), 1);
+        assert_eq!(read_page("plan.pdf", &one, 1).unwrap().0.len(), 1);
+        assert!(pdf_page(&one, 2).unwrap_err().contains("page 2 of a PDF of 1 pages"));
     }
 
     #[test]

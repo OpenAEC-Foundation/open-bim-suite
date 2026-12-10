@@ -31,5 +31,6 @@ const flat = { scale: 100, offset: [10, 20], turned: [0, 0, 0], height: 0.5 };
 same(worldOf({ at: [7200, 0], page: 1 }, flat, 3), [264, 20, 3.5], "flat on its level");
 same(worldOf({ at: [0, 7200], page: 1 }, { ...flat, turned: [90, 0, 0] }, 0), [10, 20, 254.5], "upright: its own y up");
 same(worldOf({ at: [7200, 0], page: 1 }, { ...flat, turned: [0, 0, 90] }, 0), [10, 274, 0.5], "turned a quarter");
+same(worldOf({ at: [7200, 0], page: 2 }, { ...flat, page: 2 }, 3), [264, 20, 3.5], "a later page that is laid");
 same([worldOf({ at: [1, 1], page: 2 }, flat), worldOf({ at: [1, 1], page: 1 }, null), worldOf({ at: [1, 1], page: 2, world: [7, 8, 9] }, null)], [null, null, [7, 8, 9]], "no place, or its own");
 console.log("remarks ok");

@@ -36,12 +36,12 @@ export default function Drawings({ project, run, ready, session, editable, keep,
   const drawings = project.links.filter((l) => /[.](pdf|dxf|dwg|ifccad)$/i.test(l.url) && (!filter || filter(l.label)));
   if (drawings.length === 0 && !editable) return null;
   const saved = (url) => project.drawings.find((d) => d.file === url);
-  const of = (url) => drafts[url] ?? { level: saved(url)?.level ?? "", scale: String(saved(url)?.scale ?? 100), x: saved(url)?.offset ? String(saved(url).offset[0]) : "", y: saved(url)?.offset ? String(saved(url).offset[1]) : "", z: String(saved(url)?.height ?? 0), rx: String(saved(url)?.turned?.[0] ?? 0), ry: String(saved(url)?.turned?.[1] ?? 0), rz: String(saved(url)?.turned?.[2] ?? 0) };
+  const of = (url) => drafts[url] ?? { level: saved(url)?.level ?? "", scale: String(saved(url)?.scale ?? 100), x: saved(url)?.offset ? String(saved(url).offset[0]) : "", y: saved(url)?.offset ? String(saved(url).offset[1]) : "", z: String(saved(url)?.height ?? 0), rx: String(saved(url)?.turned?.[0] ?? 0), ry: String(saved(url)?.turned?.[1] ?? 0), rz: String(saved(url)?.turned?.[2] ?? 0), page: String(saved(url)?.page ?? 1) };
   const angle = (text) => (Number.isFinite(number(text)) ? number(text) : 0);
   const values = (url) => {
     const d = of(url);
     const scale = number(d.scale), x = number(d.x), y = number(d.y);
-    return { level: d.level || undefined, scale: Number.isFinite(scale) && scale > 0 ? scale : 100, offset: d.x !== "" && d.y !== "" && Number.isFinite(x) && Number.isFinite(y) ? [x, y] : undefined, turned: [angle(d.rx), angle(d.ry), angle(d.rz)], height: angle(d.z) };
+    return { level: d.level || undefined, scale: Number.isFinite(scale) && scale > 0 ? scale : 100, offset: d.x !== "" && d.y !== "" && Number.isFinite(x) && Number.isFinite(y) ? [x, y] : undefined, turned: [angle(d.rx), angle(d.ry), angle(d.rz)], height: angle(d.z), page: Math.max(1, Math.round(number(d.page)) || 1) };
   };
   const shown = (url) => laid[fileOf(url)]?.shown === true;
   // another version of the drawing: the one that lay there goes, this one comes at the same place
@@ -114,7 +114,7 @@ export default function Drawings({ project, run, ready, session, editable, keep,
   const save = (url) => {
     const v = values(url);
     const rest = project.drawings.filter((d) => d.file !== url);
-    keep(withPlatform(project.source, { drawings: [...rest, { file: url, level: v.level ?? "", scale: v.scale, offset: v.offset ?? null, turned: v.turned, height: v.height }] }));
+    keep(withPlatform(project.source, { drawings: [...rest, { file: url, level: v.level ?? "", scale: v.scale, offset: v.offset ?? null, turned: v.turned, height: v.height, ...(v.page > 1 ? { page: v.page } : {}) }] }));
   };
   // a drawing from this computer: put in the project's folder and named among its documents
   const upload = async (file) => {
@@ -220,6 +220,12 @@ export default function Drawings({ project, run, ready, session, editable, keep,
                                 <span>Z</span>
                                 <input value={of(d.url).z} disabled={!editable} onChange={(e) => change(d.url, { z: e.target.value })} aria-label={`Height of ${d.label}`} />
                               </label>
+                              {/[.]pdf$/i.test(d.url) && (
+                                <label title="The page of the PDF that is laid: read when the drawing is laid, so tick it off and on in a new session of the viewer to lay another page">
+                                  <span>Page</span>
+                                  <input value={of(d.url).page} disabled={!editable || laid[fileOf(d.url)] !== undefined} onChange={(e) => setDrafts((all) => ({ ...all, [d.url]: { ...of(d.url), page: e.target.value } }))} aria-label={`Page of ${d.label}`} />
+                                </label>
+                              )}
                               <label title="Flat on the level as a plan, or upright as a section or an elevation stands">
                                 <span>Lies</span>
                                 <select value={angle(of(d.url).rx) === 90 && angle(of(d.url).ry) === 0 ? "upright" : angle(of(d.url).rx) === 0 && angle(of(d.url).ry) === 0 ? "flat" : "free"} disabled={!editable} onChange={(e) => e.target.value !== "free" && change(d.url, { rx: e.target.value === "upright" ? "90" : "0", ry: "0" })} aria-label={`How ${d.label} lies`}>
