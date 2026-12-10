@@ -1,14 +1,21 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { readDrawingNodes, sameNodes, withDrawingNodes } from "./drawings2d.js";
 
 // The 2D views and the sheets of the project in the project pane: a floor plan of a level, a
 // section through the model, and sheets with views on them. A view opens in the place of the 3D
 // model; "3D model" brings that back. The tools that mark a drawing (dimension, tag, text,
-// coordinate, level mark) are in the ribbon and only work while a 2D view shows. The views are
-// those of this session of the viewer.
+// coordinate, level mark) are in the ribbon and only work while a 2D view shows. The views, the
+// sheets and what marks them are kept in the project file, as the nodes the viewer writes them
+// in: read into the viewer once the models are there, written back when a view is made, placed
+// or left, and with Save.
 
 export const NO_DRAWING = { levels: [], plans: [], sections: [], sheets: [], shown: { kind: "3d" }, tool: "none", tag_types: [] };
 
-export default function Views2d({ run: send, ready, session, editable, drawing, setDrawing, text, setText, selection, title, folded, onNote, onShow }) {
+const views2dCount = (d) => d.plans.length + d.sections.length + d.sheets.length;
+const count = (answer) => (answer?.plans?.length ?? 0) + (answer?.sections?.length ?? 0) + (answer?.sheets?.length ?? 0);
+const kept = (nodes) => nodes.filter((n) => ["o3v::view::plan", "o3v::view::section", "o3v::sheet"].some((key) => n.attributes?.[key])).length;
+
+export default function Views2d({ project, keep, run: send, ready, loaded, session, editable, drawing, setDrawing, text, setText, selection, title, folded, onNote, onShow }) {
   const [busy, setBusy] = useState(false);
   // the viewer may not be there yet: then a command answers nothing
   const ask = async (args) => {
@@ -24,14 +31,51 @@ export default function Views2d({ run: send, ready, session, editable, drawing, 
       setBusy(false);
     }
   };
+  // the session of the viewer the views of the project file were read into, and whether all came
+  const read = useRef({ session: null, all: true });
   useEffect(() => {
-    // listed again when the models in the viewer change: the levels come with the models
-    if (ready) ask({ action: "list" });
-    else setDrawing(NO_DRAWING);
+    // listed again when the models in the viewer change: the levels come with the models, and a
+    // floor plan of the project file finds its level among them
+    if (!ready) return setDrawing(NO_DRAWING);
+    (async () => {
+      const listed = await ask({ action: "list" });
+      const nodes = readDrawingNodes(project.source);
+      if (!listed || nodes.length === 0 || read.current.session === session || !loaded) return;
+      // a floor plan finds its level among those of the models: without levels yet, wait for them
+      if (nodes.some((n) => n.attributes?.["o3v::view::plan"]) && listed.levels.length === 0) return;
+      // the viewer has views already (the models changed, not the viewer): those are the ones read
+      if (count(listed) > 0) return void (read.current = { session, all: count(listed) >= kept(nodes) });
+      const taken = await ask({ action: "import", nodes });
+      if (!taken) return;
+      read.current = { session, all: count(taken) >= kept(nodes) };
+      if (!read.current.all) onNote(`${kept(nodes) - count(taken)} of the 2D views of the project file are not in the viewer: a floor plan needs the model of its level to show. They stay in the project file; nothing is saved over them in this session.`);
+    })();
   }, [ready, session]);
+  // writes the views of the viewer into the project file, where they differ from what it has
+  const save = async (said) => {
+    const nodes = readDrawingNodes(project.source);
+    if (!editable) return;
+    if (nodes.length > 0 && (read.current.session !== session || !read.current.all)) {
+      if (said) onNote("Not saved: the 2D views of the project file are not all in the viewer yet. Show the models of their levels first.");
+      return;
+    }
+    const answer = await Promise.resolve(send("drawings", { action: "export" })).catch(() => null);
+    if (!answer?.nodes) return;
+    if (sameNodes(answer.nodes, nodes)) return said && onNote("The 2D views are in the project file as they are.");
+    // what is written now is what the viewer has: read for this session
+    read.current = { session, all: true };
+    keep(withDrawingNodes(project.source, answer.nodes));
+    if (said) onNote(`${count(answer)} 2D views and sheets saved in the project file, with their dimensions, tags and texts.`);
+  };
+  // an action that changes the views, or leaves one that may have been marked: then saved
+  const act = async (args) => {
+    const answer = await ask(args);
+    if (answer) await save(false);
+    return answer;
+  };
   const open = async (name) => {
     onShow?.();
-    await ask({ action: "open", name });
+    await act({ action: "open", name });
   };
   // a section through the middle of what is selected, else of the model: along its length or across
   const cut = async (across) => {
@@ -47,7 +91,7 @@ export default function Views2d({ run: send, ready, session, editable, drawing, 
     from[axis] = min[axis] - 1;
     to[axis] = max[axis] + 1;
     onShow?.();
-    await ask({ action: "new_section", from, to });
+    await act({ action: "new_section", from, to });
   };
   const shown = drawing.shown ?? { kind: "3d" };
   const views = [...drawing.plans.map((p) => ({ ...p, kind: "plan" })), ...drawing.sections.map((s) => ({ ...s, kind: "section" }))];
@@ -58,7 +102,7 @@ export default function Views2d({ run: send, ready, session, editable, drawing, 
       </button>
       <span className="by">{kind}</span>
       {editable && (
-        <button className="x" title={`Remove this ${kind}`} onClick={() => ask({ action: "remove", name: item.path })}>
+        <button className="x" title={`Remove this ${kind}`} onClick={() => act({ action: "remove", name: item.path })}>
           ×
         </button>
       )}
@@ -68,8 +112,13 @@ export default function Views2d({ run: send, ready, session, editable, drawing, 
     <>
       <div className="left-panel-toolbar">
         {title ?? <span className="left-panel-title">2D views and sheets</span>}
+        {editable && views2dCount(drawing) > 0 && (
+          <button className="bar-action" disabled={busy} onClick={() => save(true)} title="Writes the 2D views, the sheets and their dimensions, tags and texts into the project file">
+            Save
+          </button>
+        )}
         {shown.kind !== "3d" && (
-          <button className="bar-action" onClick={() => ask({ action: "show_3d" })} title="Back to the 3D model">
+          <button className="bar-action" onClick={() => act({ action: "show_3d" })} title="Back to the 3D model">
             3D model
           </button>
         )}
@@ -77,7 +126,7 @@ export default function Views2d({ run: send, ready, session, editable, drawing, 
       <div className={folded ? "views2d folded" : "views2d"}>
         {editable && (
           <div className="views2d-new">
-            <select value="" disabled={!ready || busy} onChange={(e) => { if (e.target.value) { onShow?.(); ask({ action: "new_plan", level: e.target.value }); } }} aria-label="New floor plan of a level" title="Makes a floor plan of a level and shows it">
+            <select value="" disabled={!ready || busy} onChange={(e) => { if (e.target.value) { onShow?.(); act({ action: "new_plan", level: e.target.value }); } }} aria-label="New floor plan of a level" title="Makes a floor plan of a level and shows it">
               <option value="">{drawing.levels.length ? "+ Plan of…" : "+ Plan (no levels in the model)"}</option>
               {drawing.levels.map((l) => (
                 <option key={l.path} value={l.path}>
@@ -90,7 +139,7 @@ export default function Views2d({ run: send, ready, session, editable, drawing, 
               <option value="along">Lengthwise</option>
               <option value="across">Crosswise</option>
             </select>
-            <button className="add" disabled={!ready || busy} onClick={() => { onShow?.(); ask({ action: "new_sheet", name: `Sheet ${drawing.sheets.length + 1}` }); }} title="Makes an empty sheet to put views on">
+            <button className="add" disabled={!ready || busy} onClick={() => { onShow?.(); act({ action: "new_sheet", name: `Sheet ${drawing.sheets.length + 1}` }); }} title="Makes an empty sheet to put views on">
               + Sheet
             </button>
           </div>
@@ -111,12 +160,12 @@ export default function Views2d({ run: send, ready, session, editable, drawing, 
                   {s.views.length} view{s.views.length === 1 ? "" : "s"}
                 </span>
                 {editable && (
-                  <button className="x" title="Remove this sheet" onClick={() => ask({ action: "remove", name: s.path })}>
+                  <button className="x" title="Remove this sheet" onClick={() => act({ action: "remove", name: s.path })}>
                     ×
                   </button>
                 )}
                 {editable && views.length > 0 && (
-                  <select className="place-view" value="" disabled={busy} onChange={(e) => e.target.value && ask({ action: "place", sheet: s.path, view: e.target.value })} aria-label={`Put a view on ${s.name}`} title="Puts a view on this sheet and lays its views out">
+                  <select className="place-view" value="" disabled={busy} onChange={(e) => e.target.value && act({ action: "place", sheet: s.path, view: e.target.value })} aria-label={`Put a view on ${s.name}`} title="Puts a view on this sheet and lays its views out">
                     <option value="">Put a view on it…</option>
                     {views.map((v) => (
                       <option key={v.path} value={v.path}>

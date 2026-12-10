@@ -875,7 +875,7 @@ export default function App() {
                   </label>
                 )}
 
-                <Views2d run={run} ready={ready && !busy} session={`${projectId}/${restart}/${inViewer.map((m) => m.file).join("|")}`} editable={contributes} drawing={drawing} setDrawing={setDrawing} text={noteText} setText={setNoteText} selection={selection} title={title("views2d", "2D views and sheets")} folded={Boolean(sections.views2d)} onNote={setNote} onShow={() => setPage("model")} />
+                <Views2d project={project} keep={keep} run={run} ready={ready && !busy} loaded={inViewer.length > 0} session={`${projectId}/${restart}/${inViewer.map((m) => m.file).join("|")}`} editable={contributes} drawing={drawing} setDrawing={setDrawing} text={noteText} setText={setNoteText} selection={selection} title={title("views2d", "2D views and sheets")} folded={Boolean(sections.views2d)} onNote={setNote} onShow={() => setPage("model")} />
                 <div className="left-panel-toolbar">
                   {title("views", "Views")}
                   <button className="bar-action" disabled={!ready} onClick={saveView} title="Keep how the view looks now">

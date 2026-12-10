@@ -99,6 +99,23 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
     app.marks_drawings = true;
     match a.get("action").and_then(|v| v.as_str()).unwrap_or("list") {
         "list" => {}
+        // the views, the sheets and what marks them as the nodes an IFCX file keeps them in
+        "export" => {
+            let mut out = listed(app);
+            out["nodes"] = json!(app.document.ifcx_drawing_nodes());
+            return Ok(out);
+        }
+        // takes those nodes over again, except the views the window has already; a floor plan
+        // finds its level by name, so the models come first
+        "import" => {
+            let nodes = a.get("nodes").and_then(|v| v.as_array()).ok_or("nodes is the list an export gave")?;
+            let pairs: Vec<(String, Value)> = nodes.iter().filter_map(|n| Some((n.get("path")?.as_str()?.to_string(), n.get("attributes")?.clone()))).collect();
+            if pairs.len() != nodes.len() {
+                return Err("every node has a path and attributes".into());
+            }
+            app.document.adopt_ifcx(&pairs);
+            app.cut_epoch += 1;
+        }
         "new_plan" => {
             let levels: Vec<(String, String)> = app.document.levels().iter().map(|l| (l.name.clone(), l.path.clone())).collect();
             let (_, path) = named(&levels, word(a, "level").ok_or("level is required: its name or path")?, "level")?;
@@ -197,7 +214,7 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
                 app.coordinate_tool = wanted == "coordinate";
             }
         }
-        other => return Err(format!("unknown action '{other}': list, new_plan, new_section, new_sheet, open, show_3d, place, arrange, remove or tool")),
+        other => return Err(format!("unknown action '{other}': list, export, import, new_plan, new_section, new_sheet, open, show_3d, place, arrange, remove or tool")),
     }
     Ok(listed(app))
 }

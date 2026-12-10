@@ -2470,6 +2470,25 @@ mod tests {
         let back = run(&mut app, "drawings", json!({ "action": "show_3d" })).unwrap();
         assert_eq!((back["shown"]["kind"].as_str(), back["tool"].as_str()), (Some("3d"), Some("none")));
         assert_eq!(crate::app::drawings::marks::coordinate_text([1.23456, -7.0]), "X 1.235  Y -7.000");
+        // what marks a view goes with it into the nodes of an IFCX file, and comes back from them
+        let path = app.document.plans()[0].path.clone();
+        let _ = app.update(Message::AddDimension(path.as_str().into(), [0.0, 0.0], [2.0, 0.0]));
+        let _ = app.update(Message::AddNote(path.as_str().into(), [1.0, 1.0], "X 1.000  Y 1.000".into()));
+        let kept = run(&mut app, "drawings", json!({ "action": "export" })).expect("export");
+        let nodes = kept["nodes"].as_array().unwrap().clone();
+        assert!(nodes.iter().any(|n| n["attributes"].get("o3v::drawings").is_some()) && nodes.len() == 4, "{}", nodes.len());
+        let mut fresh = self::app();
+        fresh.set_viewer_mode(true);
+        fresh.document.add_level("Ground", 0.0).expect("a level");
+        assert!(run(&mut fresh, "drawings", json!({ "action": "import", "nodes": [{ "path": "x" }] })).is_err());
+        let back = run(&mut fresh, "drawings", json!({ "action": "import", "nodes": nodes })).expect("import");
+        assert_eq!((back["plans"].clone(), back["sections"].clone(), back["sheets"].clone()), (kept["plans"].clone(), kept["sections"].clone(), kept["sheets"].clone()));
+        let (dimensions, _) = fresh.document.view_marks(&path).expect("the plan");
+        assert_eq!(dimensions.len(), 1);
+        assert_eq!(run(&mut fresh, "drawings", json!({ "action": "export" })).unwrap()["nodes"], kept["nodes"], "written the same again");
+        // taken over twice: nothing comes double
+        let twice = run(&mut fresh, "drawings", json!({ "action": "import", "nodes": kept["nodes"] })).unwrap();
+        assert_eq!(twice["plans"].as_array().unwrap().len(), 1);
     }
 
     #[test]
