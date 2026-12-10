@@ -1985,7 +1985,7 @@ pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, leve
         label(frame, centre, alignment::Horizontal::Center);
         if mark.locked {
             // a padlock at the bubble's outer shoulder, as small as the bubble is
-            crate::annotations::draw_padlock(frame, Point::new(centre.x + bubble * 0.55, centre.y - bubble * 1.15), ink, paper, (bubble / crate::annotations::RADIUS).max(0.8));
+            crate::annotations::draw_padlock(frame, Point::new(centre.x + bubble * 0.55, centre.y - bubble * 1.15), ink, paper, (bubble / 10.0).max(0.8));
         }
     }
 }

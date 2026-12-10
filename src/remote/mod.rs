@@ -609,6 +609,7 @@ pub impl App {
             "measure_distance" => self.measure_distance(a),
             "place_model" => self.place_model_command(a),
             "model_opacity" => self.model_opacity_command(a),
+            "color_elements" => self.color_elements_command(a),
             "underlays" => self.underlays_command(a),
             "analysis" => crate::remote::structural::analysis(self, a),
             #[cfg(not(target_arch = "wasm32"))]
@@ -2212,6 +2213,26 @@ mod tests {
     }
 
     #[test]
+    fn elements_are_painted_and_get_their_own_colours_back() {
+        let mut app = app();
+        let before = app.model.clone().expect("a model shows").layers.iter().map(|l| l.colors.clone()).collect::<Vec<_>>();
+        let painted = run(&mut app, "color_elements", json!({ "colors": [{ "ids": [7], "color": [255, 0, 0] }] })).expect("painted");
+        assert_eq!(painted["painted"], 1);
+        let model = app.model.clone().unwrap();
+        // the vertices of element 7 are red, and no others
+        let red = |l: &crate::model::Layer, v: u32| l.colors.as_ref().is_some_and(|c| c[v as usize][..3] == [255, 0, 0]);
+        for layer in &model.layers {
+            for (id, first, count) in &layer.elements {
+                let all = layer.indices[*first as usize..(*first + *count) as usize].iter().all(|v| red(layer, *v));
+                assert_eq!(all, *id == 7, "element {id}");
+            }
+        }
+        run(&mut app, "color_elements", json!({ "reset": true })).expect("reset");
+        assert_eq!(app.model.clone().unwrap().layers.iter().map(|l| l.colors.clone()).collect::<Vec<_>>(), before);
+        assert!(run(&mut app, "color_elements", json!({})).is_err());
+    }
+
+    #[test]
     fn a_model_is_drawn_see_through_and_solid_again() {
         let mut app = app();
         let set = run(&mut app, "model_opacity", json!({ "opacity": 0.4 })).expect("see-through");
@@ -2221,6 +2242,10 @@ mod tests {
         assert_eq!(run(&mut app, "model_opacity", json!({})).unwrap()["models"][0]["opacity"], 0.4);
         run(&mut app, "model_opacity", json!({ "model": 0, "opacity": 1 })).expect("solid");
         assert!(app.model.clone().unwrap().layers.iter().all(|l| l.colors.as_ref().unwrap().iter().all(|c| c[3] == 255)));
+        // one layer of it alone, by a part of its name: the others stay solid
+        let name = app.model.clone().unwrap().layers[0].name.to_lowercase();
+        run(&mut app, "model_opacity", json!({ "model": 0, "opacity": 0.5, "layer": name })).expect("a layer");
+        assert!(app.model.clone().unwrap().layers.iter().all(|l| l.colors.as_ref().unwrap().iter().all(|c| c[3] == if l.name.to_lowercase().contains(&name) { 128 } else { 255 })));
         assert!(run(&mut app, "model_opacity", json!({ "model": 5, "opacity": 0.5 })).is_err());
     }
 

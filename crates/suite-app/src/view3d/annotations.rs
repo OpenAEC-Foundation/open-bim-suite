@@ -9,8 +9,14 @@ use glam::{Mat4, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
 use iced::{alignment, mouse, Color, Point, Rectangle};
 
-/// Bubble radius (logical pixels).
-pub const RADIUS: f32 = 10.0;
+/// Bubble radius (metres): a bubble has a size in the model, as on a drawing at 1:100 (8 mm
+/// across), so it grows and shrinks with the model on screen and bubbles of grid lines close
+/// together do not come to lie over each other when the view is zoomed out.
+pub const BUBBLE: f32 = 0.4;
+/// The least a bubble is drawn (logical pixels), so a grid far away keeps a mark.
+pub const MIN_RADIUS: f32 = 2.0;
+/// Below this radius (logical pixels) a bubble is too small for its name.
+const NAMED_FROM: f32 = 5.0;
 /// How far a grid line is drawn past each of its ends before its bubble (metres), as the 2D
 /// drawing tools of the suite draw it.
 pub const GRID_EXTENSION: f32 = 1.0;
@@ -162,7 +168,8 @@ pub fn grid_at(view_proj: &Mat4, size: (f32, f32), datums: &[Datum], cursor: Poi
         let (DatumKind::Grid(i), grid) = (datum.kind, &datum.line) else { continue };
         let (wa, wb) = (Vec3::from_array(grid.a), Vec3::from_array(grid.b));
         let (Some((a, za)), Some((b, zb))) = (project_w(view_proj, size, wa), project_w(view_proj, size, wb)) else { continue };
-        let bubble = bubble_centres(view_proj, size, grid).and_then(|ends| ends.iter().map(|c| c.distance(cursor)).filter(|d| *d <= RADIUS).min_by(f32::total_cmp));
+        // (a small bubble is still picked within a few pixels of it)
+        let bubble = bubbles(view_proj, size, grid).and_then(|ends| ends.iter().filter(|(c, r)| c.distance(cursor) <= r.max(PICK)).map(|(c, _)| c.distance(cursor)).min_by(f32::total_cmp));
         let rank = match bubble {
             Some(d) => (0, d),
             None => {
@@ -209,16 +216,30 @@ fn a_grid_line_runs_a_metre_past_each_end_to_its_bubbles() {
 /// Where the two bubbles of a grid line go on screen: just past both ends of the line as drawn
 /// ([`extended`]), along it.
 pub fn bubble_centres(view_proj: &Mat4, size: (f32, f32), grid: &GridLine) -> Option<[Point; 2]> {
+    bubbles(view_proj, size, grid).map(|ends| [ends[0].0, ends[1].0])
+}
+
+/// The radius on screen (logical pixels) of a bubble at world point `p`: [`BUBBLE`] metres as
+/// the view shows them there, whichever way the view looks, and at least [`MIN_RADIUS`].
+pub fn bubble_radius(view_proj: &Mat4, size: (f32, f32), p: Vec3) -> Option<f32> {
+    let c = project(view_proj, size, p)?;
+    let shown = [Vec3::X, Vec3::Y, Vec3::Z].into_iter().filter_map(|d| project(view_proj, size, p + d * BUBBLE)).map(|q| q.distance(c)).fold(0.0, f32::max);
+    Some(shown.max(MIN_RADIUS))
+}
+
+/// The two bubbles of a grid line on screen: the centre and the radius of each.
+pub fn bubbles(view_proj: &Mat4, size: (f32, f32), grid: &GridLine) -> Option<[(Point, f32); 2]> {
     let (ea, eb) = extended(grid.a, grid.b);
-    let a = project(view_proj, size, Vec3::from_array(ea))?;
-    let b = project(view_proj, size, Vec3::from_array(eb))?;
+    let (ea, eb) = (Vec3::from_array(ea), Vec3::from_array(eb));
+    let a = project(view_proj, size, ea)?;
+    let b = project(view_proj, size, eb)?;
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let len = (dx * dx + dy * dy).sqrt();
     if len < 1.0 {
         return None;
     }
-    let (ux, uy) = (dx / len * RADIUS, dy / len * RADIUS);
-    Some([Point::new(a.x - ux, a.y - uy), Point::new(b.x + ux, b.y + uy)])
+    let (ra, rb) = (bubble_radius(view_proj, size, ea)?, bubble_radius(view_proj, size, eb)?);
+    Some([(Point::new(a.x - dx / len * ra, a.y - dy / len * ra), ra), (Point::new(b.x + dx / len * rb, b.y + dy / len * rb), rb)])
 }
 
 /// Which levels, at these heights on screen (y down), are named: from the top down, each one at
@@ -349,7 +370,7 @@ impl<Message> canvas::Program<Message> for GridOverlay {
         for datum in order {
             let grid = &datum.line;
             let picked = is_picked(datum);
-            let Some(ends) = bubble_centres(&self.view_proj, size, grid) else { continue };
+            let Some(ends) = bubbles(&self.view_proj, size, grid) else { continue };
             let locked = matches!(datum.kind, DatumKind::Grid(g) if self.locked.contains(&g));
             let (ink, width) = if picked {
                 (PICKED, 2.5)
@@ -368,29 +389,32 @@ impl<Message> canvas::Program<Message> for GridOverlay {
                 }
             }
             let hidden = |end: usize| !picked && matches!(datum.kind, DatumKind::Grid(g) if self.seen.get(g).is_some_and(|s| !s[end]));
-            for (end, c) in ends.into_iter().enumerate() {
+            for (end, (c, radius)) in ends.into_iter().enumerate() {
                 if hidden(end) {
                     continue;
                 }
-                if c.x < -RADIUS || c.y < -RADIUS || c.x > size.0 + RADIUS || c.y > size.1 + RADIUS {
+                if c.x < -radius || c.y < -radius || c.x > size.0 + radius || c.y > size.1 + radius {
                     continue;
                 }
-                let circle = Path::circle(c, RADIUS);
+                let circle = Path::circle(c, radius);
                 frame.fill(&circle, self.fill);
-                frame.stroke(&circle, canvas::Stroke::default().with_color(ink).with_width(width));
+                frame.stroke(&circle, canvas::Stroke::default().with_color(ink).with_width(width.min(radius / 3.0).max(0.6)));
+                if radius < NAMED_FROM {
+                    continue;
+                }
                 frame.fill_text(canvas::Text {
                     content: grid.name.clone(),
                     position: c,
                     align_x: alignment::Horizontal::Center.into(),
                     align_y: alignment::Vertical::Center,
-                    size: iced::Pixels(if grid.name.chars().count() > 2 { 8.0 } else { 10.0 }),
+                    size: iced::Pixels(radius * if grid.name.chars().count() > 2 { 0.8 } else { 1.0 }),
                     color: ink,
                     font: openaec_ui::fonts::MEDIUM,
                     ..canvas::Text::default()
                 });
                 if locked {
                     // the padlock sits at the bubble's outer shoulder
-                    draw_padlock(&mut frame, Point::new(c.x + RADIUS * 0.55, c.y - RADIUS * 1.15), if picked { PICKED } else { LOCKED }, self.fill, 1.0);
+                    draw_padlock(&mut frame, Point::new(c.x + radius * 0.55, c.y - radius * 1.15), if picked { PICKED } else { LOCKED }, self.fill, (radius / 10.0).clamp(0.4, 3.0));
                 }
             }
         }
@@ -484,11 +508,15 @@ mod tests {
         cam.distance = 50.0;
         let vp = cam.view_proj(1.0);
         let grid = GridLine { name: "A".into(), a: [-10.0, 0.0, 0.0], b: [10.0, 0.0, 0.0] };
-        let [s, e] = bubble_centres(&vp, (800.0, 800.0), &grid).expect("on screen");
+        let [(s, rs), (e, re)] = bubbles(&vp, (800.0, 800.0), &grid).expect("on screen");
         // the line as drawn runs a metre on past each end
         let a = project(&vp, (800.0, 800.0), Vec3::new(-10.0 - GRID_EXTENSION, 0.0, 0.0)).unwrap();
         let b = project(&vp, (800.0, 800.0), Vec3::new(10.0 + GRID_EXTENSION, 0.0, 0.0)).unwrap();
-        assert!((s.distance(a) - RADIUS).abs() < 0.01 && (e.distance(b) - RADIUS).abs() < 0.01);
+        assert!((s.distance(a) - rs).abs() < 0.01 && (e.distance(b) - re).abs() < 0.01);
+        // a bubble has a size in the model: twice as near it is twice as large on screen
+        cam.distance = 25.0;
+        let [(_, near), _] = bubbles(&cam.view_proj(1.0), (800.0, 800.0), &grid).expect("on screen");
+        assert!((near / rs - 2.0).abs() < 0.05 && rs > MIN_RADIUS, "{rs} {near}");
         assert!(s.x < a.x && e.x > b.x, "outside the line: {s:?} {a:?} {b:?} {e:?}");
     }
 
@@ -556,7 +584,8 @@ mod tests {
         let hidden = |_: Vec3| false;
         assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 0.0), hidden), None);
         assert_eq!(grid_at(&vp, size, &grids, end, hidden), Some(0));
-        assert_eq!(grid_at(&vp, size, &grids, near(end, RADIUS - 2.0, 0.0), hidden), Some(0));
+        let radius = bubbles(&vp, size, &lines[0]).unwrap()[1].1;
+        assert_eq!(grid_at(&vp, size, &grids, near(end, radius.max(PICK) - 2.0, 0.0), hidden), Some(0));
         // the point tested is where the pointer is on the line, in the world
         let left = |w: Vec3| w.x < 0.0;
         assert_eq!(grid_at(&vp, size, &grids, at(-5.0, 0.0), left), Some(0));

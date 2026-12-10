@@ -309,6 +309,14 @@ fn listen_for_page(tx: mpsc::UnboundedSender<Message>) {
                         _ => {}
                     }
                 }
+                // not laid: why, as the app says it (a PDF without lines, a file it cannot read)
+                if laid.is_err() {
+                    if let Ok(state) = ask(&tx, "get_state", json!({})).await {
+                        if let Some(why) = state["message"].as_str().filter(|m| !m.is_empty()) {
+                            laid = Err(why.to_string());
+                        }
+                    }
+                }
                 if laid.is_ok() && ["scale", "offset", "turned", "height"].iter().any(|key| args.get(key).is_some()) {
                     let mut set = json!({ "action": "set", "index": before });
                     for key in ["scale", "offset", "turned", "height"] {

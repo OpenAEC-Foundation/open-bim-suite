@@ -228,6 +228,8 @@ impl App {
     /// The remote's `model_opacity`: how see-through a model is drawn, from 1 (solid) down to
     /// 0.05, so that what lies in or under it shows through: a subsurface under a building. A
     /// model by its place in the list or its file name; without an opacity, what each model has.
+    /// With `layer` (a part of a layer's name) only the layers named so: the ground of a
+    /// subsurface model, while its CPTs and piles stay solid.
     pub fn model_opacity_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
         use serde_json::json;
         if self.models.is_empty() {
@@ -246,8 +248,9 @@ impl App {
             _ => return Err("give the model: its index or file name".into()),
         };
         let alpha = (opacity.clamp(0.05, 1.0) * 255.0).round() as u8;
+        let only = a.get("layer").and_then(|v| v.as_str()).map(str::to_lowercase);
         let model = Arc::make_mut(&mut self.models[i].model);
-        for layer in &mut model.layers {
+        for layer in model.layers.iter_mut().filter(|l| only.as_ref().is_none_or(|part| l.name.to_lowercase().contains(part))) {
             let base = [layer.color[0], layer.color[1], layer.color[2]].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
             let count = layer.positions.len() / 3;
             let colors = layer.colors.get_or_insert_with(|| vec![[base[0], base[1], base[2], 255]; count]);
@@ -257,6 +260,63 @@ impl App {
         }
         self.replace_models();
         Ok(json!({ "index": i, "file": self.models[i].model.file_name(), "opacity": (alpha as f64 / 255.0 * 100.0).round() / 100.0 }))
+    }
+
+    /// The remote's `color_elements`: elements drawn in colours of their own, as when a value
+    /// over them is shown in a gradient. `colors` is a list of `{ ids, color: [r, g, b] }` (0 to
+    /// 255); it replaces what was painted before. `reset` alone gives every element its own
+    /// colours back.
+    pub fn color_elements_command(&mut self, a: &serde_json::Value) -> Result<serde_json::Value, String> {
+        use serde_json::json;
+        if self.models.is_empty() {
+            if let Some(shown) = self.model.clone() {
+                self.models.push(ModelEntry::new(shown, 0));
+            }
+        }
+        let mut wanted: std::collections::HashMap<u64, [u8; 3]> = Default::default();
+        for group in a.get("colors").and_then(|v| v.as_array()).into_iter().flatten() {
+            let rgb = group.get("color").and_then(|c| c.as_array()).filter(|c| c.len() >= 3).ok_or("color: [r, g, b], each from 0 to 255")?;
+            let rgb = [0, 1, 2].map(|k| rgb[k].as_f64().unwrap_or(0.0).clamp(0.0, 255.0).round() as u8);
+            for id in group.get("ids").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_u64()) {
+                wanted.insert(id, rgb);
+            }
+        }
+        if wanted.is_empty() && !a.get("reset").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return Err("colors (a list of { ids, color }) or reset: true".into());
+        }
+        // where the elements lie in the scene: its layers are those of the models, in their order
+        let scene = self.model.clone().ok_or("no model is open")?;
+        let mut spans: Vec<(usize, u32, u32, [u8; 3])> = Vec::new();
+        for (k, layer) in scene.layers.iter().enumerate() {
+            spans.extend(layer.elements.iter().filter_map(|(id, first, count)| wanted.get(id).map(|rgb| (k, *first, *count, *rgb))));
+        }
+        // their own colours back, before the new ones
+        for (model, layer, colours) in std::mem::take(&mut self.painted) {
+            if let Some(l) = self.models.get_mut(model).and_then(|e| Arc::make_mut(&mut e.model).layers.get_mut(layer)) {
+                l.colors = colours;
+            }
+        }
+        let mut painted = 0usize;
+        for (k, first, count, rgb) in spans {
+            let Some(m) = self.models.iter().position(|e| e.layers.contains(&k)) else { continue };
+            let local = k - self.models[m].layers.start;
+            let Some(layer) = Arc::make_mut(&mut self.models[m].model).layers.get_mut(local) else { continue };
+            if !self.painted.iter().any(|(pm, pl, _)| *pm == m && *pl == local) {
+                self.painted.push((m, local, layer.colors.clone()));
+            }
+            let base = [layer.color[0], layer.color[1], layer.color[2]].map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+            let vertices = layer.positions.len() / 3;
+            let colors = layer.colors.get_or_insert_with(|| vec![[base[0], base[1], base[2], 255]; vertices]);
+            let Some(indices) = layer.indices.get(first as usize..(first + count) as usize) else { continue };
+            for &v in indices {
+                if let Some(c) = colors.get_mut(v as usize) {
+                    *c = [rgb[0], rgb[1], rgb[2], c[3]];
+                }
+            }
+            painted += 1;
+        }
+        self.replace_models();
+        Ok(json!({ "painted": painted, "asked": wanted.len() }))
     }
 
     /// The remote's `place_model`: where each open model is placed (`list`), a model's move,

@@ -196,6 +196,9 @@ pub struct App {
     pub cuts: std::collections::HashMap<String, Arc<crate::drawing::Cut>>,
     /// The drawings laid on the levels.
     pub underlays: Vec<crate::underlay::Underlay>,
+    /// The layers whose elements were given colours of their own (`color_elements`): the model,
+    /// its layer, and the colours the layer had before.
+    pub painted: Vec<(usize, usize, Option<Vec<[u8; 4]>>)>,
     /// The lines the 3D view draws over the model, with their colours: the underlays' and the
     /// views' in 3D (world), made again when they change.
     pub overlay_lines: Arc<Vec<crate::views3d::Colored>>,
@@ -532,6 +535,7 @@ impl Default for App {
             sheet_pan: [0.; 2],
             cuts: Default::default(),
             underlays: Vec::new(),
+            painted: Vec::new(),
             overlay_lines: Arc::new(Vec::new()),
             overlay_faces: Arc::new(Vec::new()),
             cut_faces: Default::default(),

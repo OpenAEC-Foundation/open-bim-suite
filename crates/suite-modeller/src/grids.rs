@@ -457,8 +457,8 @@ pub impl App {
     fn grid_end_at(&self, shown: usize, x: f32, y: f32, width: f32, height: f32) -> Option<usize> {
         let view_proj = self.camera.view_proj(width / height);
         let datum = self.datums().into_iter().find(|d| matches!(d.kind, crate::annotations::DatumKind::Grid(g) if g == shown))?;
-        let ends = crate::annotations::bubble_centres(&view_proj, (width, height), &datum.line)?;
-        ends.iter().position(|c| c.distance(iced::Point::new(x, y)) <= crate::annotations::RADIUS)
+        let ends = crate::annotations::bubbles(&view_proj, (width, height), &datum.line)?;
+        ends.iter().position(|(c, radius)| c.distance(iced::Point::new(x, y)) <= radius.max(6.0))
     }
 
     /// How much further grid line `line`, moved by `by`, goes to lie on the nearest line of an
