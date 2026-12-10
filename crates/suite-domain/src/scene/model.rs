@@ -462,11 +462,23 @@ pub struct SourceWall {
     pub height: f64,
     pub thickness: f64,
     pub openings: Vec<bim_core::Opening>,
+    /// The doors and windows that make those openings, each with its own hole: where the parts of
+    /// one door overlap, `openings` has one hole and this has each part.
+    pub fills: Vec<SourceFill>,
     pub level: Option<String>,
     /// Its type's layers, from its exterior face in; empty when the file gives none.
     pub layers: Vec<SourceLayer>,
     /// Its exterior face is on the left, walking from `start` to `end`.
     pub exterior_left: bool,
+}
+
+/// A door or window in a wall of an opened file: its element, which of the two it is, and the
+/// hole it makes in the wall (along the wall's line from its start, and up from its base).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SourceFill {
+    pub element: u64,
+    pub door: bool,
+    pub opening: bim_core::Opening,
 }
 
 /// A layer of a wall of an opened file: its material as the file names it (empty: none), its
@@ -1234,6 +1246,22 @@ impl Model {
             }
         }
         b.is_valid().then_some(b)
+    }
+
+    /// An element as a frame in the plane of its wall, from its triangles: its own width, height,
+    /// depth and turn, where [`Model::element_bounds`] follows the model's axes. `wall` is the
+    /// direction its wall runs in, when the file says so.
+    pub fn frame_candidate(&self, id: u64, wall: Option<[f64; 2]>) -> Option<super::frame_candidate::FrameCandidate> {
+        let mut corners = Vec::new();
+        for (l, first, count) in self.element_ranges(id) {
+            let layer = &self.layers[l];
+            for &i in layer.indices.get(first as usize..(first + count) as usize).unwrap_or(&[]) {
+                if let Some(p) = layer.positions.get(3 * i as usize..3 * i as usize + 3) {
+                    corners.push([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]);
+                }
+            }
+        }
+        super::frame_candidate::frame_of(&corners, wall)
     }
 
     pub fn file_name(&self) -> String {

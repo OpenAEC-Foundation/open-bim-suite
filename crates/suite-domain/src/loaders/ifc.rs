@@ -101,6 +101,8 @@ impl IfcLoader {
         let mut opening_ids = BTreeSet::new();
         // the layers of the elements with a material layer set, to show among their properties
         let materials = element_materials(header, result.metadata.length_unit_scale.unwrap_or(1.0));
+        // what the file says of its windows, doors and curtain walls besides their shape
+        let frames = super::ifc_frames::frame_facts(header, result.metadata.length_unit_scale.unwrap_or(1.0));
         for mesh in result.meshes {
             if mesh.indices.is_empty() || mesh.positions.is_empty() {
                 continue;
@@ -162,6 +164,9 @@ impl IfcLoader {
                 if let Some(name) = name {
                     props.insert("Type".into(), name.clone());
                 }
+            }
+            for (key, value) in frames.get(&mesh.express_id).into_iter().flatten() {
+                props.entry(key.clone()).or_insert_with(|| value.clone());
             }
             layer.props.push((id, serde_json::to_string(&props).map_err(|e| format!("IFC properties: {e}"))?));
         }
@@ -932,6 +937,62 @@ END-ISO-10303-21;"#,
             assert_eq!(name, want_name, "{got:?}");
             assert!((z - want_z).abs() < 0.001, "{got:?}");
         }
+    }
+
+    /// A window of 1.2 x 1.5 m, 0.1 deep, in a wall that runs at 30 degrees, 0.9 m above the
+    /// first floor at 3 m.
+    const WINDOW_IN_A_TURNED_WALL: &str = "ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,0.));
+#2=IFCDIRECTION((0.,0.,1.));
+#3=IFCDIRECTION((1.,0.,0.));
+#4=IFCAXIS2PLACEMENT3D(#1,#2,#3);
+#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);
+#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#7=IFCUNITASSIGNMENT((#6));
+#8=IFCPROJECT('0project',$,'Frames',$,$,$,$,(#5),#7);
+#9=IFCLOCALPLACEMENT($,#4);
+#10=IFCBUILDINGSTOREY('0storey',$,'01 Eerste verdieping',$,$,#9,$,$,.ELEMENT.,3.);
+#20=IFCCARTESIANPOINT((5.,2.,3.9));
+#21=IFCDIRECTION((0.8660254037844387,0.5,0.));
+#22=IFCAXIS2PLACEMENT3D(#20,#2,#21);
+#23=IFCLOCALPLACEMENT($,#22);
+#24=IFCCARTESIANPOINT((0.6,0.05));
+#25=IFCAXIS2PLACEMENT2D(#24,$);
+#26=IFCRECTANGLEPROFILEDEF(.AREA.,'Frame',#25,1.2,0.1);
+#27=IFCEXTRUDEDAREASOLID(#26,#4,#2,1.5);
+#28=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#27));
+#29=IFCPRODUCTDEFINITIONSHAPE($,$,(#28));
+#30=IFCWINDOW('0window',$,'Kozijn A',$,$,#23,#29,$,1.5,1.2,.WINDOW.,$,$);
+#31=IFCRELCONTAINEDINSPATIALSTRUCTURE('0contained',$,$,$,(#30),#10);
+#40=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('K01'),$);
+#41=IFCPROPERTYSET('0pset',$,'Pset_WindowCommon',$,(#40));
+#42=IFCRELDEFINESBYPROPERTIES('0defines',$,$,$,(#30),#41);
+ENDSEC;
+END-ISO-10303-21;
+";
+
+    #[test]
+    fn a_window_of_the_file_is_a_frame_in_the_plane_of_its_wall() {
+        let model = load_bytes("frames.ifc", WINDOW_IN_A_TURNED_WALL.as_bytes().to_vec());
+        let props: serde_json::Value = serde_json::from_str(&model.props[&30]).unwrap();
+        assert_eq!(props["IfcType"], "IfcWindow");
+        assert_eq!(props["Overall width (m)"], "1.2");
+        assert_eq!(props["Overall height (m)"], "1.5");
+        assert_eq!(props["level"], "01 Eerste verdieping");
+        assert_eq!(props["Pset_WindowCommon.Reference"], "K01");
+        // Its box along the model's axes is 1.09 wide and 0.69 deep; the frame is not.
+        let size = model.element_bounds(30).unwrap().size();
+        assert!((size[0] - 1.2).abs() > 0.1, "{size:?}");
+        let frame = model.frame_candidate(30, None).expect("a frame");
+        assert!((frame.width - 1.2).abs() < 1e-3, "{frame:?}");
+        assert!((frame.depth - 0.1).abs() < 1e-3, "{frame:?}");
+        assert!((frame.height - 1.5).abs() < 1e-3, "{frame:?}");
+        assert!((frame.rotation_degrees() - 30.0).abs() < 0.05, "{frame:?}");
+        let (level, sill) = frame.on_level(&model.project.levels, 0.05).expect("a level under it");
+        assert_eq!(level, "01 Eerste verdieping");
+        assert!((sill - 0.9).abs() < 1e-3, "{sill}");
     }
 
     #[test]

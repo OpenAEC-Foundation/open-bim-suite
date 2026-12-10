@@ -331,6 +331,8 @@ pub struct App {
     pub follow_refused: Vec<(bim_core::ElementId, bim_core::Refusal)>,
     /// The GIS tab: the place of the project and what was fetched around it.
     pub gis: gis::Gis,
+    /// The Frames tab: the filter for the frames to take over.
+    pub frames: crate::app::common::frames::Panel,
     /// The schedules of the model, once computed (they follow the model), and whether they are
     /// being computed.
     pub schedules: Vec<crate::model::Schedule>,
@@ -594,6 +596,7 @@ impl Default for App {
             system_view: systems::SystemView::default(),
             follow_refused: Vec::new(),
             gis: gis::Gis::default(),
+            frames: Default::default(),
             schedules: Vec::new(),
             schedules_pending: false,
             drawings_pending: Default::default(),

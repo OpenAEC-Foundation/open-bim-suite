@@ -12,3 +12,5 @@ pub mod align;
 pub mod drawn;
 pub mod pick;
 pub mod pattern;
+pub mod frame_candidate;
+pub mod frame_filter;

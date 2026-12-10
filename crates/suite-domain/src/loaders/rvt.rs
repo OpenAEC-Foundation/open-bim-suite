@@ -378,7 +378,7 @@ fn source_walls(doc: &rvt_read::Document) -> HashMap<u64, SourceWall> {
         });
         // a wall as drawn has its exterior on the left of its location line; flipped, on the right
         let flipped = doc.object(w.id).and_then(|o| o.get("m_isFlipped")?.as_i64()).is_some_and(|f| f != 0);
-        let wall = SourceWall { start, end, base, height: height * FT, thickness: thickness * FT, openings: Vec::new(), level: levels.get(&w.base_level).cloned(), layers, exterior_left: !flipped };
+        let wall = SourceWall { start, end, base, height: height * FT, thickness: thickness * FT, openings: Vec::new(), fills: Vec::new(), level: levels.get(&w.base_level).cloned(), layers, exterior_left: !flipped };
         walls.insert(w.id, wall);
     }
     // a door's or window's category is its family's, which its instance record carries
@@ -402,7 +402,10 @@ fn source_walls(doc: &rvt_read::Document) -> HashMap<u64, SourceWall> {
             bottom: doc.level_elevation(h.level).map(|z| z + h.sill.unwrap_or(0.0)),
         };
         match cut_of(wall, &hole) {
-            Cut::Opening(o) => wall.openings.push(o),
+            Cut::Opening(o) => {
+                wall.fills.push(crate::model::SourceFill { element: h.id, door: instance.cat == DOORS, opening: o.clone() });
+                wall.openings.push(o);
+            }
             Cut::Nothing => {}
             Cut::Unknown => {
                 unknown.insert(host);
@@ -1097,7 +1100,7 @@ mod tests {
     use super::*;
 
     fn wall(start: glam::DVec2, end: glam::DVec2) -> SourceWall {
-        SourceWall { start, end, base: 1.0, height: 3.0, thickness: 0.3, openings: Vec::new(), level: None, layers: Vec::new(), exterior_left: false }
+        SourceWall { start, end, base: 1.0, height: 3.0, thickness: 0.3, openings: Vec::new(), fills: Vec::new(), level: None, layers: Vec::new(), exterior_left: false }
     }
 
     /// A box in feet from metres.
