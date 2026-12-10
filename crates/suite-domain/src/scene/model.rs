@@ -1236,6 +1236,22 @@ impl Model {
         b.is_valid().then_some(b)
     }
 
+    /// An element as a frame in the plane of its wall, from its triangles: its own width, height,
+    /// depth and turn, where [`Model::element_bounds`] follows the model's axes. `wall` is the
+    /// direction its wall runs in, when the file says so.
+    pub fn frame_candidate(&self, id: u64, wall: Option<[f64; 2]>) -> Option<super::frame_candidate::FrameCandidate> {
+        let mut corners = Vec::new();
+        for (l, first, count) in self.element_ranges(id) {
+            let layer = &self.layers[l];
+            for &i in layer.indices.get(first as usize..(first + count) as usize).unwrap_or(&[]) {
+                if let Some(p) = layer.positions.get(3 * i as usize..3 * i as usize + 3) {
+                    corners.push([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]);
+                }
+            }
+        }
+        super::frame_candidate::frame_of(&corners, wall)
+    }
+
     pub fn file_name(&self) -> String {
         self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
