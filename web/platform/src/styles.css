@@ -520,3 +520,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .bcf-body img { display: block; width: 100%; margin-bottom: 6px; border-radius: 6px; }
 .bcf-body p { margin: 0 0 6px; overflow-wrap: anywhere; }
 .bcf-facts { color: var(--theme-text-secondary); font-size: 11.5px; }
+.estimate td.num { text-align: right; white-space: nowrap; font-family: var(--oa-font-numbers, inherit); }
+.estimate td.differs { color: var(--theme-danger, #b91c1c); font-weight: 600; }
+.estimate-lines td input { width: 100%; min-width: 180px; height: 24px; padding: 0 6px; border: 1px solid var(--theme-border); border-radius: 3px; background: var(--theme-bg); color: var(--theme-text); }
+.estimate-line { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; margin-bottom: 6px; border: 1px solid var(--theme-border-subtle, var(--theme-border)); border-radius: 8px; background: var(--theme-bg); font-size: 12.5px; }
+.estimate-line span { color: var(--theme-text-secondary); }

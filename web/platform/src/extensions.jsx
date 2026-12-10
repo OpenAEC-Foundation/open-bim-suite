@@ -16,8 +16,9 @@ import planning4d from "./extensions/planning4d/index.jsx";
 import gis from "./extensions/gis/index.jsx";
 import fm from "./extensions/fm/index.jsx";
 import takeoff from "./extensions/takeoff/index.jsx";
+import estimate from "./extensions/estimate/index.jsx";
 
-export const BUILT_IN = [options, contractor, planning4d, gis, fm, takeoff];
+export const BUILT_IN = [options, contractor, planning4d, gis, fm, takeoff, estimate];
 
 /** The extensions this platform offers: its own and those of /extensions/index.json. */
 export async function readExtensions() {
