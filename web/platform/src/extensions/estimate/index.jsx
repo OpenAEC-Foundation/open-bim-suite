@@ -20,7 +20,8 @@ async function elementsShown(run) {
   const all = [];
   for (let offset = 0; offset < 300000; offset += 1000) {
     const list = (await run("find_elements", { details: true, limit: 1000, offset }))?.elements ?? [];
-    for (const e of list) all.push(element(e.id, e.properties ?? {}));
+    // an opening carries the name of the wall or door it is cut for: it is not an element to pay for
+    for (const e of list) if (!/^IfcOpeningElement$/i.test(e.properties?.IfcType ?? "")) all.push(element(e.id, e.properties ?? {}));
     if (list.length < 1000) break;
   }
   return all;

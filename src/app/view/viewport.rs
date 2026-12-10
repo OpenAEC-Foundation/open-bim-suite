@@ -292,6 +292,11 @@ pub impl App {
             .width(Fill)
             .height(Fill)
         });
+        let remarks = (!self.remarks.is_empty() && overlay.is_none()).then(|| {
+            canvas(crate::annotations::RemarkOverlay { items: &self.remarks, view_proj: self.camera.view_proj(self.aspect()), ink: p.accent, fill: p.surface, text: p.text })
+                .width(Fill)
+                .height(Fill)
+        });
         let boxed = self.box_select.map(|(from, to)| canvas(crate::viewport::box_select::BoxOverlay { from, to }).width(Fill).height(Fill));
         let marks = marks.filter(|_| overlay.is_none()).map(|m| m.widget());
         let menu = self.context_menu.filter(|_| overlay.is_none()).map(|at| self.context_menu_view(p, l, at));
@@ -316,6 +321,7 @@ pub impl App {
             .push(plane)
             .push(measures)
             .push(measurements)
+            .push(remarks)
             .push(marks)
             // what the Modeller works with lies over a view drawn as on a sheet too, so elements
             // are picked, gripped and moved there as in the 3D view

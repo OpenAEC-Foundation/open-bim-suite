@@ -8,6 +8,8 @@ import Procedures from "./Procedures.jsx";
 import Drawings from "./Drawings.jsx";
 import Analysis from "./Analysis.jsx";
 import BcfReports from "./Bcf.jsx";
+import Remarks from "./Remarks.jsx";
+import { readIssues } from "./remarks.js";
 import PdfStudio, { opensInPdfStudio } from "./PdfStudio.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
@@ -364,6 +366,7 @@ export default function App() {
 
   const properties = selection?.properties ? Object.entries(selection.properties).filter(([, value]) => !/^\s*[\[{]/.test(String(value))) : [];
   const count = selection?.elements?.length ?? 0;
+  const remarkCount = useMemo(() => (project ? readIssues(project.source).filter((i) => i.status !== "Closed").length : 0), [project?.source]);
   // a CPT of a subsurface model: selected, its properties say it is one, and a click there
   // opens its graph; the graph closes with the selection
   // a layer of a CPT counts as its CPT: the test is read from the subsurface model's own file
@@ -944,8 +947,8 @@ export default function App() {
                                   {l.versions.length > 1 && (
                                     <select className="doc-rev" value="" onChange={(e) => e.target.value && (opensInPdfStudio(e.target.value) ? setPdf({ url: e.target.value, label: `${l.label} · ${e.target.selectedOptions[0].dataset.date}` }) : window.open(e.target.value, "_blank", "noopener"))} aria-label={`Versions of ${l.label}`} title="The versions of this document, by the day they were sent or came in">
                                       <option value="">{l.versions.length} versions</option>
-                                      {[...l.versions].reverse().map((v) => (
-                                        <option key={v.url} value={v.url} data-date={v.date}>
+                                      {[...l.versions].reverse().map((v, k) => (
+                                        <option key={`${v.url}|${k}`} value={v.url} data-date={v.date}>
                                           {v.date}{v.sending ? ` · ${v.sending.replace(/^\d+ \d\d-\d\d-\d{4} ?/, "")}` : ""}
                                         </option>
                                       ))}
@@ -1109,6 +1112,9 @@ export default function App() {
               <button className={pane === "filters" ? "on" : ""} onClick={() => setPane("filters")} title="What of the models shows: by kind of work and by party, and the colours of a value">
                 Filters{filters.works.length + filters.parties.length + (filters.colour ? 1 : 0) > 0 ? " •" : ""}
               </button>
+              <button className={pane === "remarks" ? "on" : ""} onClick={() => setPane("remarks")} title="What was written on the drawings and at places in the model, with the replies">
+                Remarks{remarkCount > 0 ? ` (${remarkCount})` : ""}
+              </button>
               {extensionPanes.map((p) => (
                 <button key={p.pane} className={pane === p.pane ? "on" : ""} onClick={() => setPane(p.pane)}>
                   {p.name}
@@ -1129,6 +1135,12 @@ export default function App() {
             <ul className="viewlist filters" hidden={pane !== "filters"}>
               <WorkViews run={run} ready={ready && !busy} shown={inViewer.map((m) => m.file).join("|")} hit={hit} off={filters} setOff={setFilters} parties={Object.fromEntries((project?.models ?? []).filter((m) => shown.includes(m.id)).map((m) => [decodeURIComponent(versionShown(m).file.split("/").pop()), partyOf(m)]))} />
             </ul>
+            {/* the remarks stay in the page under the other tabs, so their pins stay in the 3D view */}
+            {project && (
+              <div hidden={pane !== "remarks"}>
+                <Remarks project={project} editable={contributes} keep={keep} run={run} ready={ready && !busy} selection={selection} user={user?.name ?? ""} onPdf={setPdf} onNote={setNote} />
+              </div>
+            )}
             {extensionPanes.map((p) => pane === p.pane && project && <React.Fragment key={p.pane}>{p.render({ project, editable: contributes, keep, run, ready: ready && !busy, selection })}</React.Fragment>)}
             {pane === "analysis" && analysis && <Analysis analysis={analysis} set={analyse} />}
             {pane === "calc" && (

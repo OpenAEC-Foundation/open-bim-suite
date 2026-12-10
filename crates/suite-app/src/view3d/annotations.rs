@@ -496,9 +496,115 @@ impl<Message> canvas::Program<Message> for MeasureOverlay<'_> {
     }
 }
 
+/// A remark shown in the viewport: a pin at its place in the model (world coordinates) with its
+/// number in it and its text beside it. A remark that is done is drawn faint.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Remark {
+    pub at: Vec3,
+    pub number: String,
+    pub text: String,
+    pub done: bool,
+    /// The one the pane has open: drawn larger, its text in full.
+    pub open: bool,
+}
+
+/// The longest text a pin shows beside it, in characters; the one that is open shows more.
+const REMARK_TEXT: usize = 36;
+const REMARK_OPEN: usize = 120;
+
+/// The text beside a pin: its first words, cut at `most` characters.
+pub fn remark_text(text: &str, most: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= most {
+        line
+    } else {
+        format!("{}…", line.chars().take(most.saturating_sub(1)).collect::<String>().trim_end())
+    }
+}
+
+/// The remarks over the viewport: a pin each, with its number and the start of its text.
+pub struct RemarkOverlay<'a> {
+    pub items: &'a [Remark],
+    pub view_proj: Mat4,
+    pub ink: Color,
+    pub fill: Color,
+    pub text: Color,
+}
+
+impl<Message> canvas::Program<Message> for RemarkOverlay<'_> {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &(),
+        renderer: &iced::Renderer,
+        _theme: &iced::Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let _timed = crate::frame_log::canvas("RemarkOverlay");
+        let mut frame = Frame::new(renderer, bounds.size());
+        let size = (bounds.width, bounds.height);
+        // the open one last, so it lies over the others
+        let mut order: Vec<&Remark> = self.items.iter().collect();
+        order.sort_by_key(|r| r.open);
+        for r in order {
+            let Some(at) = project(&self.view_proj, size, r.at) else {
+                continue;
+            };
+            let ink = if r.done { Color { a: 0.45, ..self.ink } } else { self.ink };
+            let radius = if r.open { 12.0 } else { 9.0 };
+            // the pin stands on its point: a stem up to the head
+            let head = Point::new(at.x, at.y - 22.0);
+            frame.stroke(&Path::line(at, head), canvas::Stroke::default().with_color(ink).with_width(2.0));
+            frame.fill(&Path::circle(at, 2.5), ink);
+            frame.fill(&Path::circle(head, radius), ink);
+            frame.fill_text(canvas::Text {
+                content: r.number.clone(),
+                position: head,
+                align_x: alignment::Horizontal::Center.into(),
+                align_y: alignment::Vertical::Center,
+                size: iced::Pixels(if r.open { 12.0 } else { 10.5 }),
+                color: self.fill,
+                font: openaec_ui::fonts::MEDIUM,
+                ..canvas::Text::default()
+            });
+            let words = remark_text(&r.text, if r.open { REMARK_OPEN } else { REMARK_TEXT });
+            if words.is_empty() {
+                continue;
+            }
+            let width = 6.4 * words.chars().count() as f32 + 12.0;
+            let label = Path::rounded_rectangle(Point::new(head.x + radius + 4.0, head.y - 9.0), iced::Size::new(width, 18.0), 4.0.into());
+            frame.fill(&label, Color { a: if r.done { 0.6 } else { 0.92 }, ..self.fill });
+            frame.stroke(&label, canvas::Stroke::default().with_color(ink).with_width(1.0));
+            frame.fill_text(canvas::Text {
+                content: words,
+                position: Point::new(head.x + radius + 10.0, head.y),
+                align_x: alignment::Horizontal::Left.into(),
+                align_y: alignment::Vertical::Center,
+                size: iced::Pixels(11.5),
+                color: if r.done { Color { a: 0.6, ..self.text } } else { self.text },
+                ..canvas::Text::default()
+            });
+        }
+        vec![frame.into_geometry()]
+    }
+
+    fn mouse_interaction(&self, _state: &(), _bounds: Rectangle, _cursor: mouse::Cursor) -> mouse::Interaction {
+        mouse::Interaction::None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remark_shows_its_first_words() {
+        assert_eq!(remark_text("  deur \n verplaatsen ", 36), "deur verplaatsen");
+        assert_eq!(remark_text("deurkozijn een kwartslag draaien", 12), "deurkozijn…");
+        assert_eq!(remark_text("", 12), "");
+    }
 
     #[test]
     fn bubbles_sit_past_both_ends() {

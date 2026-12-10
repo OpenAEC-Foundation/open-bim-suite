@@ -361,6 +361,8 @@ pub struct App {
     pub cut_epoch: u64,
     /// Measurements shown in the viewport (made through remote control).
     pub measurements: Vec<crate::annotations::Measurement>,
+    /// The remarks pinned in the 3D view (of the page around the viewer: `remarks`).
+    pub remarks: Vec<crate::annotations::Remark>,
     /// Where the viewport sits in the window (logical pixels), to cut it out of screenshots.
     pub viewport_origin: (f32, f32),
     /// Remote control (the MCP server): listening, and the calls waiting for an answer.
@@ -620,6 +622,7 @@ impl Default for App {
             cutting: Default::default(),
             cut_epoch: 0,
             measurements: Vec::new(),
+            remarks: Vec::new(),
             viewport_origin: (0.0, 0.0),
             remote: Default::default(),
             explode_on: false,

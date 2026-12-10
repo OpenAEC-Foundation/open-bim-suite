@@ -178,8 +178,8 @@ export default function Drawings({ project, run, ready, session, editable, keep,
                               <label className="field">
                                 <span>Version</span>
                                 <select value={fileOf(d.url)} onChange={(e) => pick(d.url, e.target.value)} aria-label={`Version of ${d.label}`} title="The versions of this drawing, by the day they were sent; each is laid at the same place">
-                                  {[...d.versions].reverse().map((v) => (
-                                    <option key={v.url} value={v.url}>
+                                  {[...d.versions].reverse().map((v, k) => (
+                                    <option key={`${v.url}|${k}`} value={v.url}>
                                       {v.date}{v.sending ? ` · ${v.sending.replace(/^\d+ \d\d-\d\d-\d{4} ?/, "")}` : ""}
                                     </option>
                                   ))}

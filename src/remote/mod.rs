@@ -618,6 +618,7 @@ pub impl App {
                 self.color_elements_command(&a)
             }
             "underlays" => self.underlays_command(a),
+            "remarks" => self.remarks_command(a),
             "analysis" => crate::remote::structural::analysis(self, a),
             #[cfg(not(target_arch = "wasm32"))]
             "export_sheets" => self.export_sheets_command(a),
@@ -1961,6 +1962,35 @@ pub impl App {
         Err("a point is [x, y, z], {\"screen\": [x, y]} or {\"element\": id}".into())
     }
 
+    /// The remarks pinned in the 3D view: `set` replaces them (each `{ at: [x, y, z], number,
+    /// text, done, open }`), `clear` takes them away; without either they are listed.
+    fn remarks_command(&mut self, a: &Value) -> Answer {
+        if flag(a, "clear").unwrap_or(false) {
+            self.remarks.clear();
+        }
+        if let Some(list) = a.get("set") {
+            let list = list.as_array().ok_or("set is a list of remarks: { at: [x, y, z], number, text }")?;
+            let mut remarks = Vec::with_capacity(list.len());
+            for (k, r) in list.iter().enumerate() {
+                let at = r.get("at").and_then(|v| v.as_array()).filter(|v| v.len() == 3).ok_or(format!("remark {}: at is [x, y, z]", k + 1))?;
+                let at: Vec<f32> = at.iter().map(|v| v.as_f64().unwrap_or(f64::NAN) as f32).collect();
+                if at.iter().any(|v| !v.is_finite()) {
+                    return Err(format!("remark {}: at is three numbers", k + 1));
+                }
+                let word = |name: &str| r.get(name).map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).unwrap_or_default();
+                remarks.push(crate::annotations::Remark {
+                    at: Vec3::new(at[0], at[1], at[2]),
+                    number: if r.get("number").is_some() { word("number") } else { (k + 1).to_string() },
+                    text: word("text"),
+                    done: flag(r, "done").unwrap_or(false),
+                    open: flag(r, "open").unwrap_or(false),
+                });
+            }
+            self.remarks = remarks;
+        }
+        Ok(json!({ "remarks": self.remarks.iter().map(|r| json!({ "at": [r.at.x, r.at.y, r.at.z], "number": r.number, "text": r.text, "done": r.done, "open": r.open })).collect::<Vec<_>>() }))
+    }
+
     fn add_measurement(&mut self, a: &Value, points: Vec<Vec3>, label: String) {
         if flag(a, "show").unwrap_or(true) {
             self.measurements.push(Measurement { points, label });
@@ -2402,6 +2432,20 @@ mod tests {
         assert!(run(&mut app, "explode", json!({ "mode": "sideways" })).is_err());
         let off = run(&mut app, "explode", json!({ "enabled": false })).expect("explode");
         assert_eq!(off["enabled"], false);
+    }
+
+    #[test]
+    fn remarks_are_pinned_and_taken_away() {
+        let mut app = App::default();
+        let set = run(&mut app, "remarks", json!({ "set": [{ "at": [1, 2, 3], "text": "deur verplaatsen", "number": 7 }, { "at": [0, 0, 0], "text": "akkoord", "done": true }] })).expect("set");
+        assert_eq!(set["remarks"].as_array().unwrap().len(), 2);
+        assert_eq!((app.remarks[0].number.as_str(), app.remarks[1].number.as_str(), app.remarks[1].done), ("7", "2", true));
+        assert_eq!(app.remarks[0].at, Vec3::new(1.0, 2.0, 3.0));
+        assert!(run(&mut app, "remarks", json!({ "set": [{ "at": [1, 2], "text": "x" }] })).is_err());
+        assert_eq!(app.remarks.len(), 2, "a list that is wrong leaves the pins as they were");
+        assert_eq!(run(&mut app, "remarks", json!({})).unwrap()["remarks"].as_array().unwrap().len(), 2);
+        run(&mut app, "remarks", json!({ "clear": true })).unwrap();
+        assert!(app.remarks.is_empty());
     }
 
     #[test]
