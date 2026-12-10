@@ -403,6 +403,7 @@ impl Studio {
             RibbonPage::Planner => vec![("Planner", vec![large("planner.reload"), large("planner.browser")])],
             RibbonPage::PdfStudio => vec![("PDF Studio", vec![large("pdf.reload"), large("pdf.browser")])],
             RibbonPage::EnergyStudio => vec![("Energy Studio", vec![large("energy.reload"), large("energy.browser")])],
+            RibbonPage::PilePlanStudio => vec![("Pile Plan Studio", vec![large("pileplan.reload"), large("pileplan.browser")])],
             RibbonPage::FemStudio => vec![("FEM Studio", vec![large("fem.reload"), large("fem.browser")])],
             RibbonPage::CalcSheetStudio => vec![("CalcSheet Studio", vec![large("calcsheet.reload"), large("calcsheet.browser")])],
             RibbonPage::CalcStudio => vec![("Calc Studio", vec![large("calc.reload"), large("calc.browser")])],
@@ -674,6 +675,17 @@ impl Studio {
                 .style(move |_| container::Style { background: Some(look.color.workspace.into()), ..Default::default() })
                 .into();
         }
+        if self.product() == Product::PilePlan {
+            let explanation = l.text(
+                "Open Pile Plan Studio opent hier in een webframe. Blijft dit leeg, dan ontbreekt de webweergave van het systeem of is de webversie niet bereikbaar.",
+                "Open Pile Plan Studio opens here in a web frame. If this stays empty, the system's web view is missing or its web version cannot be reached.",
+            );
+            return container(w::empty_state(look, large("pile.columns"), "Open Pile Plan Studio", explanation, Some(cm::button(look, &self.command("pileplan.browser"), K::Secondary, D::Regular))))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .style(move |_| container::Style { background: Some(look.color.workspace.into()), ..Default::default() })
+                .into();
+        }
         if self.product() == Product::Energy {
             let explanation = l.text(
                 "Open Energy Studio opent hier in een webframe. Blijft dit leeg, dan ontbreekt de webweergave van het systeem of is de webversie niet bereikbaar.",
@@ -768,7 +780,7 @@ impl Studio {
             // each product starts its own way: open a model, make one, or open the project's
             let open = |kind| cm::button(look, &self.command("file.open"), kind, D::Regular);
             let (icon, title, explanation, action): (_, _, _, Element<'_, Msg>) = match self.product() {
-                Product::Viewer | Product::Docs | Product::Gis | Product::Library | Product::Ifcx | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy | Product::Pdf | Product::Fm | Product::Platform => (
+                Product::Viewer | Product::Docs | Product::Gis | Product::Library | Product::Ifcx | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy | Product::PilePlan | Product::Pdf | Product::Fm | Product::Platform => (
                     "project.folder",
                     l.text("Geen model geopend", "No model open"),
                     formats_hint(l),
@@ -901,7 +913,7 @@ impl Studio {
             Product::Fm => ("Facility management", Self::pane(self.app.fm_pane(look, palette(look), l))),
             // Library: the sources of library content, and the countries
             Product::Library => (l.text("Bibliotheken", "Libraries"), Self::pane(self.app.libraries_pane(palette(look), l))),
-            Product::Viewer | Product::Modeller | Product::Pointcloud | Product::Analysis | Product::Gis | Product::Ifcx | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy | Product::Pdf | Product::Platform => (l.text("Verkenner", "Explorer"), Self::pane(self.app.explorer_body(palette(look), l))),
+            Product::Viewer | Product::Modeller | Product::Pointcloud | Product::Analysis | Product::Gis | Product::Ifcx | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy | Product::PilePlan | Product::Pdf | Product::Platform => (l.text("Verkenner", "Explorer"), Self::pane(self.app.explorer_body(palette(look), l))),
         }
     }
 
