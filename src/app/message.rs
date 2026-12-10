@@ -34,6 +34,8 @@ pub enum Message {
     Origin(origin::Message),
     /// The GIS tab: a place searched or chosen, the surroundings fetched.
     Gis(gis::Message),
+    /// The Frames tab of the right pane.
+    Frames(crate::app::common::frames::Message),
     /// Lay a view (by path) in the 3D view in full, or take it out again.
     ProjectView(Arc<str>),
     Loaded(Result<Arc<Model>, String>),

@@ -417,6 +417,7 @@ impl App {
             }
             Message::Origin(m) => return self.update_origin(m),
             Message::Gis(m) => return self.update_gis(m),
+            Message::Frames(m) => self.update_frames(m),
             Message::ViewOrder(order) => self.view_order = order,
             Message::ToggleFolder(path) => {
                 if !self.folded.remove(&path) {
@@ -469,7 +470,12 @@ impl App {
                 }
             }
             Message::LayerFilter(f) => self.layer_filter = f,
-            Message::SideTab(tab) => self.side_tab = tab,
+            Message::SideTab(tab) => {
+                self.side_tab = tab;
+                if tab == SideTab::Frames {
+                    self.count_frames();
+                }
+            }
             Message::LayersQuery(q) => self.layers_query = q,
             Message::ViewField(field, typed) => self.type_view_field(field, typed),
             Message::PileLegendField(path, field, value) => {

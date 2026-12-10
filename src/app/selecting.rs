@@ -7,7 +7,10 @@ impl App {
         let selected = self.selected.is_some() || !self.structural.selected.is_empty() || self.picked_grid.is_some();
         if selected && !self.had_selection {
             self.picked_model = None;
-            self.side_tab = SideTab::Properties;
+            // the Frames tab selects what its filter finds, and stays to take them over
+            if self.side_tab != SideTab::Frames {
+                self.side_tab = SideTab::Properties;
+            }
         }
         self.had_selection = selected;
     }
