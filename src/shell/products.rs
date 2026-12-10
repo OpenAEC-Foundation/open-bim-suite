@@ -413,10 +413,15 @@ impl Studio {
 /// Opens `url` in the browser: a new tab on the web, the default browser on the desktop.
 /// The page of the BIM platform, when the environment names one in `O3V_PLATFORM_URL`: the
 /// platform tab then shows that page in the web frame, as the web shows it, and not the app's own
-/// drawing of it. A trial: the page is the one in `web/platform`, served by its own server.
+/// drawing of it. A trial: the page is the one in `web/platform`, served by its own server. A
+/// development build without that name takes the page of that server on this computer
+/// ([`DEV_PLATFORM_URL`]), so the platform shows as it is being built.
 pub(crate) fn platform_url() -> Option<String> {
-    std::env::var("O3V_PLATFORM_URL").ok().filter(|url| !url.trim().is_empty())
+    std::env::var("O3V_PLATFORM_URL").ok().filter(|url| !url.trim().is_empty()).or_else(|| cfg!(all(debug_assertions, not(test))).then(|| DEV_PLATFORM_URL.to_string()))
 }
+
+/// Where the development server of `web/platform` serves the page of the BIM platform.
+pub(crate) const DEV_PLATFORM_URL: &str = "http://localhost:5180/";
 
 /// A tool of the same house that shows in a web frame and can run on this computer from its
 /// repository: Open Geotechniek Studio, Open FEM Studio, Open CalcSheet Studio.
