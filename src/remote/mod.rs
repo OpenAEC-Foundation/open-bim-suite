@@ -2520,6 +2520,16 @@ mod tests {
         assert_eq!((off["lines"].as_u64(), app.overlay_lines.len()), (Some(0), 0));
         assert_eq!(run(&mut app, "surface_patterns", json!({ "on": true })).unwrap()["lines"].as_u64(), Some(lines as u64));
         assert!(run(&mut app, "surface_patterns", json!({ "set": { "x": { "grids": [{ "angle": 0 }] } } })).unwrap_err().contains("offset"));
+        // an element takes the pattern of the material its properties name, whatever its layer is called
+        let id = app.model.as_ref().unwrap().layers[0].elements.first().map(|e| e.0);
+        if let Some(id) = id {
+            let mut model = (**app.model.as_ref().unwrap()).clone();
+            model.props.insert(id, r#"{"Material":"g2_baksteen"}"#.to_string());
+            app.model = Some(std::sync::Arc::new(model));
+            let by_material = run(&mut app, "surface_patterns", json!({ "set": { "G2_baksteen": { "grids": [{ "angle": 0, "offset": 0.5 }] } } })).unwrap();
+            assert_eq!((by_material["patterned"][0]["material"].as_str(), by_material["patterned"][0]["elements"].as_u64()), (Some("g2_baksteen"), Some(1)));
+            assert!(by_material["lines"].as_u64().unwrap() > 0);
+        }
         assert_eq!(run(&mut app, "surface_patterns", json!({ "clear": true })).unwrap()["lines"].as_u64(), Some(0));
     }
 

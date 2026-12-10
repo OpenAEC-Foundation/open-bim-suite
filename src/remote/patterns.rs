@@ -54,7 +54,7 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
         "materials": app.surface_patterns.len(),
         "lines": app.surface_pattern_lines.len(),
         "cut_off": cut,
-        "patterned": took.iter().map(|t| json!({ "material": t.material, "layers": t.layers, "lines": t.lines })).collect::<Vec<_>>(),
+        "patterned": took.iter().map(|t| json!({ "material": t.material, "layers": t.layers, "elements": t.elements, "lines": t.lines })).collect::<Vec<_>>(),
         "layers": app.model.as_ref().map(|m| m.layers.iter().filter(|l| !l.indices.is_empty()).map(|l| l.name.clone()).collect::<Vec<_>>()).unwrap_or_default(),
     }))
 }

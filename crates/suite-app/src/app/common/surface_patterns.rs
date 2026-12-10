@@ -1,8 +1,8 @@
 //! The patterns of materials on the model in the 3D view: the joints of brickwork and the like,
-//! as lines on the surfaces of every layer whose material has a pattern. The patterns are given
-//! by the name of the material (the command `surface_patterns` of the page around the viewer,
-//! with what a Revit file says of its materials); a layer takes the pattern of the material it
-//! is named after. The lines are made once, when the patterns or the model change, and drawn
+//! as lines on the surfaces of every element whose material has a pattern. The patterns are
+//! given by the name of the material (the command `surface_patterns` of the page around the
+//! viewer, with what a Revit file says of its materials); an element takes the pattern of the
+//! material its properties name, else of the material its layer is named after. The lines are made once, when the patterns or the model change, and drawn
 //! with the other lines over the model.
 
 use crate::app::App;
@@ -20,6 +20,8 @@ const INK: u8 = 150;
 pub struct Patterned {
     pub material: String,
     pub layers: Vec<String>,
+    /// How many elements took it (a layer without elements counts as one).
+    pub elements: usize,
     pub lines: usize,
 }
 
@@ -39,23 +41,34 @@ impl App {
         let mut cut = false;
         if let Some(model) = self.model.as_ref().filter(|_| self.surface_patterns_on && !self.surface_patterns.is_empty()) {
             let turn = self.model_matrix();
-            for layer in model.layers.iter().filter(|l| !l.points && !l.indices.is_empty()) {
-                let Some((material, pattern)) = pattern_of(&self.surface_patterns, &layer.name) else { continue };
-                let (lines, over) = surface_pattern::lines(&layer.positions, &layer.indices, pattern, MOST_LINES.saturating_sub(all.len()));
+            'layers: for layer in model.layers.iter().filter(|l| !l.points && !l.indices.is_empty()) {
+            // the stretches of the layer's triangles that take a pattern: an element's by the
+            // material it names, a layer without elements as a whole by its own name
+            let whole = [(0u64, 0u32, layer.indices.len() as u32)];
+            let stretches: &[(u64, u32, u32)] = if layer.elements.is_empty() { &whole } else { &layer.elements };
+            for &(id, first, count) in stretches {
+                let material = (!layer.elements.is_empty()).then(|| model.props.get(&id).filter(|json| json.contains("aterial")).and_then(|_| model.element_props(id).into_iter().find(|(k, _)| k.eq_ignore_ascii_case("material")).map(|(_, v)| v))).flatten();
+                let Some((name, pattern)) = material.as_deref().and_then(|m| pattern_of(&self.surface_patterns, m)).or_else(|| pattern_of(&self.surface_patterns, &layer.name)) else { continue };
+                let Some(indices) = layer.indices.get(first as usize..(first + count) as usize) else { continue };
+                let (lines, over) = surface_pattern::lines(&layer.positions, indices, pattern, MOST_LINES.saturating_sub(all.len()));
                 cut |= over;
                 let colour = [pattern.line[0], pattern.line[1], pattern.line[2], INK];
-                match report.iter_mut().find(|r| r.material == *material) {
+                match report.iter_mut().find(|r| r.material == *name) {
                     Some(r) => {
-                        r.layers.push(layer.name.clone());
+                        if !r.layers.contains(&layer.name) {
+                            r.layers.push(layer.name.clone());
+                        }
+                        r.elements += 1;
                         r.lines += lines.len();
                     }
-                    None => report.push(Patterned { material: material.clone(), layers: vec![layer.name.clone()], lines: lines.len() }),
+                    None => report.push(Patterned { material: name.clone(), layers: vec![layer.name.clone()], elements: 1, lines: lines.len() }),
                 }
                 all.extend(lines.into_iter().map(|[a, b]| ([turn.transform_point3(a.into()).to_array(), turn.transform_point3(b.into()).to_array()], colour)));
                 if all.len() >= MOST_LINES {
                     cut = true;
-                    break;
+                    break 'layers;
                 }
+            }
             }
         }
         self.surface_pattern_lines = Arc::new(all);
