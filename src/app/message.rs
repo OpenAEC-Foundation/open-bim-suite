@@ -407,6 +407,10 @@ pub enum Message {
     SelectWhere(String, String),
     /// Select everything on the layers the selection touches.
     SelectLayerOfSelection,
+    /// Select the windows, doors and curtain walls of the opened files.
+    SelectFrames,
+    /// Take the selected frames (or all of them) over as a model of their own.
+    TakeFramesOver,
     /// Hide the selected elements; the selection empties.
     HideSelection,
     /// Hide every element but the selected ones.

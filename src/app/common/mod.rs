@@ -1,6 +1,7 @@
 //! Shared parts of the products: layers, levels, views, navigation, grids, undo, the project file and the IFC data.
 
 pub(in crate::app) mod layers;
+pub(in crate::app) mod frames;
 pub(in crate::app) mod levels;
 pub(in crate::app) mod views;
 pub(in crate::app) mod view_props;

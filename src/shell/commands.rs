@@ -119,6 +119,12 @@ impl Studio {
             Command::new("selection.layer", l.text("Laag selecteren", "Select layer"), go(Message::SelectLayerOfSelection))
                 .icon(small("view.fit-selection"), large("view.fit-selection"))
                 .enabled(!app.sel.is_empty()),
+            Command::new("frames.select", l.text("Kozijnen selecteren", "Select frames"), go(Message::SelectFrames))
+                .icon(small("view.fit-selection"), large("view.fit-selection"))
+                .enabled(app.model.is_some()),
+            Command::new("frames.take-over", l.text("Kozijnen overnemen", "Take frames over"), go(Message::TakeFramesOver))
+                .icon(small("object.show"), large("object.show"))
+                .enabled(app.model.is_some()),
             Command::new("object.hide", l.text("Verbergen", "Hide"), go(Message::HideSelection))
                 .icon(small("object.hide"), large("object.hide"))
                 .shortcut(key('h'))

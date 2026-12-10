@@ -1221,6 +1221,8 @@ impl App {
                 }
             }
             Message::SelectLayerOfSelection => self.select_layer_of_selection(),
+            Message::SelectFrames => self.select_frames(),
+            Message::TakeFramesOver => self.take_frames_over(),
             Message::HideSelection => self.hide_selection(),
             Message::IsolateSelection => self.isolate_selection(),
             Message::ShowAllElements => self.show_all_elements(),
