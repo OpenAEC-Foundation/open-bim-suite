@@ -1355,7 +1355,7 @@ impl ScenePipeline {
                 pass.set_pipeline(&self.pattern_lines);
                 pass.set_bind_group(0, &self.model_group, &[]);
                 pass.set_vertex_buffer(0, patterns.slice(..));
-                for &(layer, first, count) in self.patterns_source.runs.iter().filter(|r| visible(r.0)) {
+                for &(_, first, count) in self.patterns_source.runs.iter().filter(|r| visible(r.0)) {
                     pass.draw(first * 2..(first + count) * 2, 0..1);
                 }
             }

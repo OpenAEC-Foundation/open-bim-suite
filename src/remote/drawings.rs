@@ -4,7 +4,6 @@
 //! level marks and coordinates. A tool is only on while a 2D view shows: the 3D view is not
 //! marked.
 
-use crate::app::ext::*;
 use crate::app::{App, Message};
 use serde_json::{json, Value};
 use std::sync::Arc;

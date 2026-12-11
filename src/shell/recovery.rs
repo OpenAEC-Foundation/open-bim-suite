@@ -11,8 +11,6 @@ use super::*;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// How often the copies are written.
-pub(super) const EVERY: Duration = Duration::from_secs(60);
 /// A copy older than this whose run is not this one is left over: its run would have written it
 /// again by now.
 const LEFT_OVER: Duration = Duration::from_secs(150);

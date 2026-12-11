@@ -1477,7 +1477,7 @@ pub impl App {
         if !self.model.as_ref().is_some_and(|m| m.layers.iter().any(|l| l.points)) {
             return Err("no point cloud is open: call open_file first".into());
         }
-        let mut send = |app: &mut Self, event: Event| {
+        let send = |app: &mut Self, event: Event| {
             let _ = app.update(Message::Pointcloud(event));
         };
         match action {
