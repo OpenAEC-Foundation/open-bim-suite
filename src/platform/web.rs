@@ -112,7 +112,9 @@ async fn fetch(url: &str) -> Result<Source, String> {
         return Err(format!("Cannot open {url}: HTTP {}", response.status()));
     }
     let buffer = JsFuture::from(response.array_buffer().map_err(fail)?).await.map_err(fail)?;
-    let name = url.rsplit('/').next().unwrap_or(url).split(['?', '#']).next().unwrap_or_default().to_string();
+    // the name as it is written, not as an address spells it (%20 for a space)
+    let name = url.rsplit('/').next().unwrap_or(url).split(['?', '#']).next().unwrap_or_default();
+    let name = js_sys::decode_uri_component(name).ok().and_then(|n| n.as_string()).unwrap_or_else(|| name.to_string());
     Ok(Source::Bytes { name, data: Arc::new(js_sys::Uint8Array::new(&buffer).to_vec()) })
 }
 
