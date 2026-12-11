@@ -2513,11 +2513,19 @@ mod tests {
         let drawn = run(&mut app, "surface_patterns", json!({ "set": { (layer.to_uppercase()): courses, "another material": { "grids": [{ "angle": 0, "offset": 0.1 }] } } })).expect("set");
         assert_eq!((drawn["materials"].as_u64(), drawn["patterned"].as_array().unwrap().len()), (Some(2), 1));
         let lines = drawn["lines"].as_u64().unwrap() as usize;
-        assert!(lines > 0 && lines == app.surface_pattern_lines.len());
-        // drawn with the other lines over the model, in the colour of the pattern
-        assert_eq!(app.overlay_lines.iter().filter(|(_, c)| c[..3] == [90, 60, 40]).count(), lines);
+        assert!(lines > 0 && lines == app.surface_pattern_lines.lines.len());
+        // in the colour of the pattern, on the unit of its element: hidden with it and off with the layer
+        let index = app.explode_index.clone().unwrap();
+        let units: Vec<u32> = [7, 8].map(|id| index.element_unit(id).expect("a unit") as u32).to_vec();
+        assert!(app.surface_pattern_lines.lines.iter().all(|(_, c, u)| c[..3] == [90, 60, 40] && units.contains(u)));
+        assert!(app.surface_pattern_lines.lines.iter().any(|(_, _, u)| *u == units[0]));
+        assert_eq!(app.surface_pattern_lines.runs, [(0, 0, lines as u32)]);
+        // another model shown: made again on that one
+        let again = app.model.clone().unwrap();
+        app.set_model(again);
+        assert_eq!(app.surface_pattern_lines.lines.len(), lines);
         let off = run(&mut app, "surface_patterns", json!({ "on": false })).unwrap();
-        assert_eq!((off["lines"].as_u64(), app.overlay_lines.len()), (Some(0), 0));
+        assert_eq!((off["lines"].as_u64(), app.surface_pattern_lines.lines.len()), (Some(0), 0));
         assert_eq!(run(&mut app, "surface_patterns", json!({ "on": true })).unwrap()["lines"].as_u64(), Some(lines as u64));
         assert!(run(&mut app, "surface_patterns", json!({ "set": { "x": { "grids": [{ "angle": 0 }] } } })).unwrap_err().contains("offset"));
         // an element takes the pattern of the material its properties name, whatever its layer is called

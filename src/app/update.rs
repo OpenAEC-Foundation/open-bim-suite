@@ -498,6 +498,8 @@ pub impl App {
                     self.selection_changed();
                     self.set_structural_selection(Vec::new());
                     self.restore_model_visibility();
+                    // the patterns of what shows now come first
+                    self.refresh_surface_patterns();
                     self.cut_all_again();
                 }
             }

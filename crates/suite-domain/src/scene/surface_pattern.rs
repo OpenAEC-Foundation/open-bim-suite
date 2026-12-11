@@ -28,6 +28,31 @@ pub struct SurfacePattern {
     pub grids: Vec<PatternGrid>,
 }
 
+/// The lines the patterns make on a model, in the model's own coordinates.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Drawn {
+    /// Each line's ends, its colour (sRGB, alpha) and the unit it lies on ([`crate::units`]):
+    /// it is hidden and moved with that unit.
+    pub lines: Vec<([[f32; 3]; 2], [u8; 4], u32)>,
+    /// The lines of a layer: the layer, the first line and how many; off with the layer.
+    pub runs: Vec<(usize, u32, u32)>,
+}
+
+impl Drawn {
+    /// Adds lines of one colour on a unit of layer `layer`.
+    pub fn add(&mut self, layer: usize, unit: u32, colour: [u8; 4], lines: Vec<[[f32; 3]; 2]>) {
+        if lines.is_empty() {
+            return;
+        }
+        let (first, count) = (self.lines.len() as u32, lines.len() as u32);
+        self.lines.extend(lines.into_iter().map(|l| (l, colour, unit)));
+        match self.runs.last_mut().filter(|r| r.0 == layer) {
+            Some(run) => run.2 += count,
+            None => self.runs.push((layer, first, count)),
+        }
+    }
+}
+
 /// Lines nearer to each other than this are not drawn: the surface would only turn dark.
 const FINEST: f64 = 0.01;
 /// How far off the surface the lines lie, so the surface does not hide them.

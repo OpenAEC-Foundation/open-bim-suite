@@ -52,7 +52,7 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
     Ok(json!({
         "on": app.surface_patterns_on,
         "materials": app.surface_patterns.len(),
-        "lines": app.surface_pattern_lines.len(),
+        "lines": app.surface_pattern_lines.lines.len(),
         "cut_off": cut,
         "patterned": took.iter().map(|t| json!({ "material": t.material, "layers": t.layers, "elements": t.elements, "lines": t.lines })).collect::<Vec<_>>(),
         "layers": app.model.as_ref().map(|m| m.layers.iter().filter(|l| !l.indices.is_empty()).map(|l| l.name.clone()).collect::<Vec<_>>()).unwrap_or_default(),

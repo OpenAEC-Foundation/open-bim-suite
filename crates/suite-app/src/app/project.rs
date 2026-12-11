@@ -219,6 +219,7 @@ impl App {
         self.flip_up = false;
         self.layer_filter.clear();
         self.explode_index = self.model.as_deref().map(|m| Arc::new(ExplodeIndex::new(m)));
+        self.refresh_surface_patterns();
         self.explode_on = false;
         self.explode = [0.0; 3];
         self.update_explode();

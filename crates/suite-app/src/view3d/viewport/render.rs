@@ -161,6 +161,8 @@ pub struct ScenePrimitive {
     /// The lines drawn over the model with their colours (world), solid: the underlays', the
     /// views' in 3D.
     pub overlay: Arc<Vec<crate::views3d::Colored>>,
+    /// The patterns of the materials on their surfaces, on the units of their elements.
+    pub patterns: Arc<crate::surface_pattern::Drawn>,
     /// Filled triangles in their colours, drawn unlit with the model: what a structural analysis
     /// model shows as solids (arrows, supports, the deformed profiles).
     pub faces: Arc<Vec<crate::structural::diagrams::Face>>,
@@ -292,6 +294,8 @@ pub struct ScenePipeline {
     /// The lines drawn over the model and what they were built from.
     overlay: Option<(wgpu::Buffer, u32)>,
     overlay_source: Arc<Vec<crate::views3d::Colored>>,
+    patterns: Option<wgpu::Buffer>,
+    patterns_source: Arc<crate::surface_pattern::Drawn>,
     overlay_faces: Option<(wgpu::Buffer, u32)>,
     overlay_faces_source: Arc<Vec<crate::structural::diagrams::Face>>,
     /// The cut faces in their hatches: their triangles, their lines, and what they were built from.
@@ -744,6 +748,8 @@ impl ScenePipeline {
             datum: None,
             overlay: None,
             overlay_source: Default::default(),
+            patterns: None,
+            patterns_source: Default::default(),
             overlay_faces: None,
             overlay_faces_source: Default::default(),
             cut_faces: None,
@@ -979,6 +985,16 @@ impl ScenePipeline {
         self.overlay_source = primitive.overlay.clone();
     }
 
+    /// The patterns of the materials, built again when they change.
+    fn upload_patterns(&mut self, device: &wgpu::Device, primitive: &ScenePrimitive) {
+        if Arc::ptr_eq(&primitive.patterns, &self.patterns_source) {
+            return;
+        }
+        let vertices: Vec<Vertex> = primitive.patterns.lines.iter().flat_map(|([a, b], color, unit)| [*a, *b].map(|p| Vertex { position: p, normal: [0.0, 0.0, 1.0], color: *color, unit: *unit })).collect();
+        self.patterns = (!vertices.is_empty()).then(|| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("o3v.patterns"), contents: bytemuck::cast_slice(&vertices), usage: wgpu::BufferUsages::VERTEX }));
+        self.patterns_source = primitive.patterns.clone();
+    }
+
     /// The filled triangles of the overlay, built again when they change.
     fn upload_overlay_faces(&mut self, device: &wgpu::Device, primitive: &ScenePrimitive) {
         if Arc::ptr_eq(&primitive.faces, &self.overlay_faces_source) {
@@ -1110,6 +1126,7 @@ impl ScenePipeline {
         }
         self.upload_datum(device, primitive);
         self.upload_overlay(device, primitive);
+        self.upload_patterns(device, primitive);
         self.upload_overlay_faces(device, primitive);
         self.upload_cut_faces(device, primitive);
         self.gather_structural_marks(device, primitive);
@@ -1327,6 +1344,15 @@ impl ScenePipeline {
                         pass.set_vertex_buffer(0, layer.vertices.slice(..));
                         pass.draw(0..4, 0..points_drawn(layer.points, shown, primitive.moving));
                     }
+                }
+            }
+            // the patterns of the materials on the surfaces, off with their layers
+            if let Some(patterns) = self.patterns.as_ref().filter(|_| mode != RenderMode::Wireframe) {
+                pass.set_pipeline(&self.curves);
+                pass.set_bind_group(0, &self.model_group, &[]);
+                pass.set_vertex_buffer(0, patterns.slice(..));
+                for &(layer, first, count) in self.patterns_source.runs.iter().filter(|r| visible(r.0)) {
+                    pass.draw(first * 2..(first + count) * 2, 0..1);
                 }
             }
             // splat scenes in every mode, over the opaque surfaces and clouds

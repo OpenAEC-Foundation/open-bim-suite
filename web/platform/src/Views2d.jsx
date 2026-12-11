@@ -33,6 +33,8 @@ export default function Views2d({ project, keep, run: send, ready, loaded, sessi
   };
   // the session of the viewer the views of the project file were read into, and whether all came
   const read = useRef({ session: null, all: true });
+  // the views the models bring themselves (their own file has them): not the project's to keep
+  const own = useRef(new Set());
   useEffect(() => {
     // listed again when the models in the viewer change: the levels come with the models, and a
     // floor plan of the project file finds its level among them
@@ -40,15 +42,20 @@ export default function Views2d({ project, keep, run: send, ready, loaded, sessi
     (async () => {
       const listed = await ask({ action: "list" });
       const nodes = readDrawingNodes(project.source);
+      const mine = new Set(nodes.map((n) => n.path));
+      const there = listed ? [...listed.plans, ...listed.sections, ...listed.sheets].map((v) => v.path) : [];
+      own.current = new Set(there.filter((path) => !mine.has(path)));
       if (!listed || nodes.length === 0 || read.current.session === session || !loaded) return;
       // a floor plan finds its level among those of the models: without levels yet, wait for them
       if (nodes.some((n) => n.attributes?.["o3v::view::plan"]) && listed.levels.length === 0) return;
       // the viewer has views already (the models changed, not the viewer): those are the ones read
-      if (count(listed) > 0) return void (read.current = { session, all: count(listed) >= kept(nodes) });
+      const have = there.filter((path) => mine.has(path)).length;
+      if (have > 0) return void (read.current = { session, all: have >= kept(nodes) });
       const taken = await ask({ action: "import", nodes });
       if (!taken) return;
-      read.current = { session, all: count(taken) >= kept(nodes) };
-      if (!read.current.all) onNote(`${kept(nodes) - count(taken)} of the 2D views of the project file are not in the viewer: a floor plan needs the model of its level to show. They stay in the project file; nothing is saved over them in this session.`);
+      const came = count(taken) - there.length;
+      read.current = { session, all: came >= kept(nodes) };
+      if (!read.current.all) onNote(`${kept(nodes) - came} of the 2D views of the project file are not in the viewer: a floor plan needs the model of its level to show. They stay in the project file; nothing is saved over them in this session.`);
     })();
   }, [ready, session]);
   // writes the views of the viewer into the project file, where they differ from what it has
@@ -61,11 +68,13 @@ export default function Views2d({ project, keep, run: send, ready, loaded, sessi
     }
     const answer = await Promise.resolve(send("drawings", { action: "export" })).catch(() => null);
     if (!answer?.nodes) return;
-    if (sameNodes(answer.nodes, nodes)) return said && onNote("The 2D views are in the project file as they are.");
+    const isOwn = (path) => own.current.has(path);
+    const views = answer.nodes.filter((n) => !isOwn(n.path)).map((n) => (n.children ? { ...n, children: Object.fromEntries(Object.entries(n.children).filter(([, path]) => !isOwn(path))) } : n));
+    if (sameNodes(views, nodes)) return said && onNote("The 2D views are in the project file as they are.");
     // what is written now is what the viewer has: read for this session
     read.current = { session, all: true };
-    keep(withDrawingNodes(project.source, answer.nodes));
-    if (said) onNote(`${count(answer)} 2D views and sheets saved in the project file, with their dimensions, tags and texts.`);
+    keep(withDrawingNodes(project.source, kept(views) > 0 ? views : []));
+    if (said) onNote(`${kept(views)} 2D views and sheets saved in the project file, with their dimensions, tags and texts.`);
   };
   // the sheet or view that shows, written by the viewer and handed to the user as a file
   const write = async (format) => {

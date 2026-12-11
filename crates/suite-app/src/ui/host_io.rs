@@ -15,8 +15,13 @@ mod browser {
     /// Waits until the browser has drawn the next frame, so a status change shows before a long,
     /// blocking step (the browser has no worker threads here).
     pub async fn next_frame() {
+        /// How long a frame is waited for (milliseconds).
+        const NO_FRAME_MS: i32 = 250;
         let promise = js_sys::Promise::new(&mut |resolve, _| {
             if let Some(window) = web_sys::window() {
+                // a page that is not drawn (a tab behind another, a window covered) gives no
+                // frames: what waits for one goes on after a moment all the same
+                let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, NO_FRAME_MS);
                 // two animation frames: the first runs before paint, the second after it
                 let inner = Closure::once_into_js(move || {
                     let _ = web_sys::window().map(|w| w.request_animation_frame(resolve.unchecked_ref()));

@@ -59,6 +59,7 @@ impl App {
         self.explode_index = Some(Arc::new(ExplodeIndex::new(&scene)));
         self.model = Some(scene);
         self.update_units();
+        self.refresh_surface_patterns();
         Some(result)
     }
 

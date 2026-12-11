@@ -1091,6 +1091,7 @@ pub impl App {
         self.cuts.clear();
         self.cut_epoch += 1;
         self.explode_index = Some(Arc::new(crate::explode::ExplodeIndex::new(&model)));
+        self.refresh_surface_patterns();
         self.update_explode();
         if let Some(b) = self.world_bounds() {
             self.camera.scene_radius = self.camera.scene_radius.max(b.radius());
