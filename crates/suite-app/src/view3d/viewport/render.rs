@@ -245,6 +245,7 @@ pub struct ScenePipeline {
     flat: wgpu::RenderPipeline,
     flat_lines: wgpu::RenderPipeline,
     curves: wgpu::RenderPipeline,
+    pattern_lines: wgpu::RenderPipeline,
     points: wgpu::RenderPipeline,
     blit: wgpu::RenderPipeline,
     /// The opaque surfaces into the depth the ambient shadows read.
@@ -591,6 +592,8 @@ impl ScenePipeline {
         let flat_lines = make_pipeline("o3v.flat_lines", wgpu::PrimitiveTopology::LineList, "fs_point", None, wgpu::DepthBiasState::default(), true);
         // the model's own lines: unlit, cut by the section box and plane
         let curves = make_pipeline("o3v.curves", wgpu::PrimitiveTopology::LineList, "fs_curve", Some(wgpu::BlendState::ALPHA_BLENDING), wgpu::DepthBiasState::default(), true);
+        // the patterns of materials: as those, fainter the further off
+        let pattern_lines = make_pipeline("o3v.patterns", wgpu::PrimitiveTopology::LineList, "fs_pattern", Some(wgpu::BlendState::ALPHA_BLENDING), wgpu::DepthBiasState::default(), true);
         // Point clouds: a square per point (instance), unlit.
         let point_attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4];
         let points = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -715,6 +718,7 @@ impl ScenePipeline {
             flat,
             flat_lines,
             curves,
+            pattern_lines,
             points,
             blit,
             shadow_depth,
@@ -1348,7 +1352,7 @@ impl ScenePipeline {
             }
             // the patterns of the materials on the surfaces, off with their layers
             if let Some(patterns) = self.patterns.as_ref().filter(|_| mode != RenderMode::Wireframe) {
-                pass.set_pipeline(&self.curves);
+                pass.set_pipeline(&self.pattern_lines);
                 pass.set_bind_group(0, &self.model_group, &[]);
                 pass.set_vertex_buffer(0, patterns.slice(..));
                 for &(layer, first, count) in self.patterns_source.runs.iter().filter(|r| visible(r.0)) {

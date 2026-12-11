@@ -247,6 +247,18 @@ fn fs_curve(in: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(encode(faint(to_linear(in.color.rgb), in.look)), in.color.a);
 }
 
+// The pattern of a material on its surfaces: as the model's own lines, fainter the further off,
+// so a wall keeps its colour where the lines run together.
+@fragment
+fn fs_pattern(in: VertexOut) -> @location(0) vec4<f32> {
+    let away = distance(u.eye.xyz, in.world);
+    let seen = clamp(1.0 - (away - 10.0) / 35.0, 0.0, 1.0);
+    if (seen <= 0.0 || clipped(in.world)) {
+        discard;
+    }
+    return vec4<f32>(encode(faint(to_linear(in.color.rgb), in.look)), in.color.a * seen);
+}
+
 // ---- point clouds ---------------------------------------------------------------------------------
 // Each point is an instance: a strip of four vertices spread round it on screen, a square of the
 // same size in pixels whatever its distance (u.params.zw: half the size in clip units). The corner
