@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { writeBcf } from "./bcf.js";
 import { STATUSES, fromMarkups, guid, merged, readIssues, replied, withIssues, worldOf } from "./remarks.js";
 
 // The remarks of the project beside the model: what was written on its drawings (the markups of
@@ -164,6 +165,19 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
             ))}
           </select>
         )}
+        <button
+          className="add"
+          disabled={issues.length === 0}
+          title="Hands the remarks that are listed as a BCF file (bcfzip), for the checking and modelling programs that read BCF: each with its replies, its place in the model and its elements"
+          onClick={() => {
+            const listed = issues.map((i, k) => ({ ...i, at: placed[k] })).filter((i) => only === "" || (only === "model" ? !i.document : i.document === only));
+            const url = URL.createObjectURL(new Blob([writeBcf(listed, `${project.number} ${project.name}`.trim())], { type: "application/octet-stream" }));
+            Object.assign(document.createElement("a"), { href: url, download: `${project.number || project.id} remarks.bcfzip` }).click();
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
+          }}
+        >
+          Download as BCF
+        </button>
       </div>
       {editable && (
         <div className="remarks-new">

@@ -50,7 +50,9 @@ pub impl Message {
             MeasureFinish | MeasureEdges(_) | StructuralGrid(_) | MeasureDelete(_) | MeasureNote(_) | MeasureClear |
             MeasureLength(_) | MeasureArea(_) | MeasureVolume(_) | MeasureDecimals(..) | Undo | Redo | SelectWhere(..) |
             SelectLayerOfSelection | HideSelection | IsolateSelection | ShowAllElements | ContextMenu(_) | CloseContextMenu |
-            Escape | Pressed(_) | Tick | TakeShot | Shot(_) | Remote(_) | RemoteShot(_) | ClearMeasurements
+            Escape | Pressed(_) | Tick | TakeShot | Shot(_) | Remote(_) | RemoteShot(_) | ClearMeasurements |
+            // a drawing the page around the viewer lays under the model
+            UnderlayRead(..)
         )
     }
 

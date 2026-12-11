@@ -132,7 +132,7 @@ export default function Procedures({ project, editable, keep }) {
 
       <h2>Work packages ({packages.length})</h2>
       {packages.length > 0 && (
-        <table className="users">
+        <table className="users wp-table">
           <thead>
             <tr>
               <th>Work package</th>

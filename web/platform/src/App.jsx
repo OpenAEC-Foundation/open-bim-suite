@@ -68,6 +68,8 @@ export default function App() {
   );
   useEffect(() => {
     document.documentElement.dataset.oaTheme = theme;
+    // the 3D view takes the background of the theme
+    viewer.current?.run("set_display", { theme }).catch(() => {});
   }, [theme]);
   const user = users.find((u) => u.id === userId) ?? users[0];
   const role = user?.role ?? "kijker";
@@ -171,7 +173,7 @@ export default function App() {
       .catch(() => readProjects("/sample"))
       .then((list) => {
         setProjects(list);
-        pickProject(list[0]);
+        pickProject(list.find((p) => p.id === lastProject()) ?? list[0]);
       })
       .catch((e) => setFailed(String(e.message ?? e)));
   }, []);
@@ -182,16 +184,44 @@ export default function App() {
   const projectGroups = groups[projectId] ?? [];
   const groupOf = (m) => projectGroups.find((g) => g.models.includes(m.id))?.id ?? "";
 
+  // the project that was open the last time, on this computer
+  const lastProject = () => {
+    try {
+      return localStorage.getItem("o3v.platform.project");
+    } catch {
+      return null;
+    }
+  };
+
   function pickProject(p) {
     if (!p) return;
     setProjectId(p.id);
+    try {
+      localStorage.setItem("o3v.platform.project", p.id);
+    } catch {
+      // no store: the first project next time
+    }
     setShown(p.models[0] ? [p.models[0].id] : []);
     setVersionOf({});
     setOpen(null);
     setRestart((n) => n + 1);
   }
 
-  const run = (cmd, args) => viewer.current?.run(cmd, args);
+  // a command of the viewer; what it refuses is left to who asked, and to nobody when no one listens
+  const run = (cmd, args) => {
+    const answer = viewer.current?.run(cmd, args);
+    answer?.catch(() => {});
+    return answer;
+  };
+  // a model's name without the number and name of its project, which every model of it starts with
+  const shortName = (name) => {
+    const number = String(project?.number ?? "").trim();
+    let short = number && name.startsWith(`${number} `) ? name.slice(number.length + 1) : name;
+    const first = String(project?.name ?? "").split(/[s·-]/)[0];
+    const dash = short.indexOf(" - ");
+    if (first && dash > 0 && short.slice(0, dash).toLowerCase().startsWith(first.toLowerCase())) short = short.slice(dash + 3);
+    return short.trim() || name;
+  };
   // keeps the project file (where the server keeps files; else it is handed to the user) and shows it
   const keep = async (file) => {
     if (!project) return;
@@ -295,7 +325,7 @@ export default function App() {
       onReady: async () => {
         setReady(true);
         // what shows beside the models, as the ticks of the ribbon stand
-        link.run("set_display", display).catch(() => {});
+        link.run("set_display", { ...display, theme }).catch(() => {});
         const first = project.models.filter((m) => shown.includes(m.id));
         if (first.length === 0) return;
         setBusy(true);
@@ -480,7 +510,7 @@ export default function App() {
         <div className="model-row">
           <input type="checkbox" checked={shown.includes(m.id)} disabled={busy} onChange={() => setModels([m], !shown.includes(m.id))} aria-label={`Show ${m.name}`} />
           <button className="model-name" onClick={() => setOpen(open === m.id ? null : m.id)} title={`${m.name} · ${partyOf(m)} · ${m.discipline}`}>
-            {m.name}
+            {shortName(m.name)}
           </button>
           <span className={many ? "version-chip many" : "version-chip"} title={many ? `Version ${v.version} of ${m.versions.length}` : `Version ${v.version}`}>
             {v.version}
@@ -834,6 +864,7 @@ export default function App() {
                 <ul className={sections.models ? "models folded" : "models"}>
                   {projectGroups.map((g) => {
                     const members = project.models.filter((m) => g.models.includes(m.id));
+                    if (search.trim() !== "" && !members.some((m) => hit(m.name))) return null;
                     const on = members.filter((m) => shown.includes(m.id)).length;
                     return (
                       <li key={g.id} className="group">
@@ -867,7 +898,9 @@ export default function App() {
                   })}
                   {/* the models in no group, by whose they are: the architect's, the engineer's, a supplier's */}
                   {[...new Set(loose.map(partyOf))].sort((x, y) => (x === "Unknown") - (y === "Unknown") || x.localeCompare(y)).map((party) => {
-                    const list = loose.filter((m) => partyOf(m) === party);
+                    // while searching: the models that are found, and no party without one
+                    const list = loose.filter((m) => partyOf(m) === party && hit(m.name));
+                    if (list.length === 0) return null;
                     const key = `models:${party}`;
                     return (
                       <React.Fragment key={key}>

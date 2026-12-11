@@ -208,7 +208,7 @@ pub mod gis {
         {
             let mut ui = crate::app::test_ui(&app, iced::Size::new(1400.0, 900.0));
             assert!(ui.find("Search a place first, or open a model with a georeference.").is_ok());
-            assert!(ui.find("Parcels").is_ok() && ui.find("Buildings").is_ok() && ui.find("250 m").is_ok());
+            assert!(ui.find("Parcels").is_ok() && ui.find("Buildings (3D)").is_ok() && ui.find("250 m").is_ok());
             // nothing to fetch around yet
             let _ = ui.click("Load surroundings");
             assert!(ui.into_messages().next().is_none());

@@ -38,6 +38,8 @@ export function connect(frame, { onReady, onSelection }) {
     },
     close() {
       window.removeEventListener("message", listen);
+      // who still waits for an answer hears that none comes: the viewer is gone
+      for (const { reject } of waiting.values()) reject(new Error("the viewer was restarted"));
       waiting.clear();
     },
   };

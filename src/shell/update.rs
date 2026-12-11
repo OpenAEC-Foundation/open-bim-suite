@@ -26,6 +26,17 @@ impl Studio {
             self.set_product(Product::Library);
         }
         let task = self.handle(message);
+        // embedded in a page: the view takes the theme the page gave it (`set_display`), not kept
+        if self.embedded {
+            let theme = match self.app.theme {
+                ThemeKind::Night => ThemeId::Dark,
+                ThemeKind::Blueprint => ThemeId::Blueprint,
+                _ => ThemeId::Light,
+            };
+            if viewport_kind(self.prefs.theme()) != viewport_kind(theme) {
+                self.prefs.theme = theme.key().into();
+            }
+        }
         self.app.modeller.in_modeller = self.product() == Product::Modeller;
         let docs = self.docs_follow_product();
         let ifcx = self.ifcx_follow_product();

@@ -66,6 +66,8 @@ Add-Type -Namespace Dev -Name Input -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential)] public struct Last { public uint Size; public uint Tick; }
 [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref Last last);
 [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+public static bool Minimised(IntPtr window) { return IsIconic(window); }
 [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 public static double IdleSeconds() {
     Last last = new Last(); last.Size = 8; GetLastInputInfo(ref last);
@@ -75,9 +77,14 @@ public static uint FrontProcess() { uint process; GetWindowThreadProcessId(GetFo
 '@
 
 # Closes the viewer as its own close button does, so it asks about work not saved, and waits until
-# it is closed. While somebody works in it, nothing is closed. False: the watcher has to stop.
+# it is closed. While somebody works in it, nothing is closed. A viewer that does not close when
+# asked (a minimised window may not answer) and holds no work not saved (it keeps a copy of such
+# work beside its preferences, named after its process) is ended. False: the watcher has to stop.
 function Close-Viewer {
     $asked = $false
+    $script:wasMinimised = $false
+    $since = $null
+    $copies = Join-Path $env:APPDATA 'OpenAEC/Open BIM Suite/recovery'
     while ($script:viewerProcess -and !$script:viewerProcess.HasExited) {
         if (Test-Path -LiteralPath $stopFile) { return $false }
         if (!$asked) {
@@ -85,8 +92,13 @@ function Close-Viewer {
             if (!$works) {
                 Write-DevStatus 'ready' 'A new build is ready; closing the viewer (it asks about work not saved).'
                 $script:viewerProcess.Refresh()
+                $script:wasMinimised = [Dev.Input]::Minimised($script:viewerProcess.MainWindowHandle)
                 $asked = $script:viewerProcess.CloseMainWindow()
+                $since = Get-Date
             }
+        } elseif (((Get-Date) - $since).TotalSeconds -gt 20) {
+            $unsaved = (Test-Path -LiteralPath $copies) -and (Get-ChildItem -LiteralPath $copies -Filter "$($script:viewerProcess.Id)-*" -ErrorAction SilentlyContinue)
+            if (!$unsaved) { Stop-Process -Id $script:viewerProcess.Id -ErrorAction SilentlyContinue }
         }
         Start-Sleep -Seconds 1
     }
@@ -211,7 +223,7 @@ try {
                 if (!$Remote) { $arguments += '--no-remote' }
                 if ($Product) { $arguments += @('--product', $Product) }
                 if ($modelPath) { $arguments = @(('"' + $modelPath + '"')) + $arguments; $modelPath = '' }
-                $viewerProcess = Start-Process -FilePath $viewerExe -ArgumentList $arguments -WorkingDirectory $projectRoot -NoNewWindow -PassThru
+                $viewerProcess = Start-Process -FilePath $viewerExe -ArgumentList $arguments -WorkingDirectory $projectRoot -PassThru -WindowStyle $(if ($script:wasMinimised) { 'Minimized' } else { 'Normal' })
                 try { $viewerProcess.PriorityClass = 'Normal' } catch {}
                 $seconds = [Math]::Round(((Get-Date) - $started).TotalSeconds)
                 Write-DevStatus 'running' "Dev viewer updated after a $seconds s build; watching source files."

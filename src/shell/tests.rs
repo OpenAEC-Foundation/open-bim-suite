@@ -2045,3 +2045,16 @@ fn a_copy_of_the_work_not_saved_is_kept_and_what_a_crashed_run_left_is_offered()
     assert!(files(&dir).is_empty(), "{:?}", files(&dir));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The page around the embedded viewer lays a drawing under the model: the viewer, which changes
+/// no model, takes the drawing that was read.
+#[test]
+fn the_viewer_takes_a_drawing_laid_under_the_model() {
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Viewer);
+    let level = std::sync::Arc::<str>::from(studio.app.document.levels()[0].path.as_str());
+    let _ = studio.update(Msg::App(Message::UnderlayRead(level, "plan.dxf".into(), Ok((vec![[[1.0, 1.0], [7.0, 1.0]]], 0)))));
+    assert_eq!(studio.app.underlays.len(), 1);
+}

@@ -179,10 +179,12 @@ function Estimate({ project, editable, keep, run }) {
                     </td>
                     <td className="num">{money(l.total)}</td>
                     <td>
+                      <div className="pays">
                       <input value={state.links[l.key] ?? ""} disabled={!editable} placeholder={has(l) ? "" : "no element of the model"} onChange={(e) => set({ links: { ...state.links, [l.key]: e.target.value } })} aria-label={`Elements of line ${l.key}`} />
                       {!has(l) && (
                         <input className="scope" value={state.scopes?.[l.key] ?? ""} disabled={!editable} placeholder="what it pays for" onChange={(e) => set({ scopes: { ...state.scopes, [l.key]: e.target.value } })} aria-label={`What line ${l.key} pays for`} />
                       )}
+                      </div>
                     </td>
                     <td className={differs ? "num differs" : "num"} title={differs ? "The model has more than a tenth more or less than the estimate counts" : f?.missing ? `${f.missing} of the linked elements are not in the models in the view` : ""}>
                       {f ? `${f.ids.length} el.${f.model !== null ? ` · ${figure(f.model)} ${l.unit}` : ""}` : linked.length ? `${whole} linked${linked.length > whole ? ` · ${linked.length - whole} parts` : ""}` : ""}

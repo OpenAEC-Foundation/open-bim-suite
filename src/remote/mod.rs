@@ -1817,6 +1817,15 @@ pub impl App {
         if let Some(v) = flag(a, "section_fill") {
             self.section_fill = v;
         }
+        // the background and the grid of the view, after the theme of the page around it
+        if let Some(theme) = a.get("theme").and_then(Value::as_str) {
+            self.theme = match theme {
+                "light" | "high-contrast-light" => crate::theme::ThemeKind::Light,
+                "dark" | "high-contrast-dark" => crate::theme::ThemeKind::Night,
+                "blueprint" => crate::theme::ThemeKind::Blueprint,
+                _ => return Err(format!("unknown theme '{theme}': light, dark, blueprint, high-contrast-dark, high-contrast-light")),
+            };
+        }
         if let Some(v) = flag(a, "flip_up") {
             if v != self.flip_up {
                 let _ = self.update(Message::ToggleFlipUp);

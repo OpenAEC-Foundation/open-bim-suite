@@ -542,7 +542,25 @@ pub fn remark_text(text: &str, most: usize) -> String {
     }
 }
 
-/// The remarks over the viewport: a pin each, with its number and the start of its text.
+/// Which of the labels are written, where they would lie over each other: each is (left, top,
+/// width, height) on the screen, with whether it is the open one. The open one always is; of the
+/// others, each that keeps clear of those written before it. A pin without its text still stands.
+pub fn labels_written(labels: &[((f32, f32, f32, f32), bool)]) -> Vec<bool> {
+    let over = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3;
+    let mut written = vec![false; labels.len()];
+    let mut taken: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let open_first = labels.iter().enumerate().filter(|(_, l)| l.1).chain(labels.iter().enumerate().filter(|(_, l)| !l.1));
+    for (k, (place, open)) in open_first {
+        if *open || !taken.iter().any(|t| over(*t, *place)) {
+            written[k] = true;
+            taken.push(*place);
+        }
+    }
+    written
+}
+
+/// The remarks over the viewport: a pin each with its number, and the start of its text where
+/// that keeps clear of the texts of the others.
 pub struct RemarkOverlay<'a> {
     pub items: &'a [Remark],
     pub view_proj: Mat4,
@@ -568,10 +586,19 @@ impl<Message> canvas::Program<Message> for RemarkOverlay<'_> {
         // the open one last, so it lies over the others
         let mut order: Vec<&Remark> = self.items.iter().collect();
         order.sort_by_key(|r| r.open);
-        for r in order {
-            let Some(at) = project(&self.view_proj, size, r.at) else {
-                continue;
-            };
+        // where each stands and where its text would lie
+        let placed: Vec<(&Remark, Point, String, f32)> = order
+            .into_iter()
+            .filter_map(|r| {
+                let at = project(&self.view_proj, size, r.at)?;
+                let words = remark_text(&r.text, if r.open { REMARK_OPEN } else { REMARK_TEXT });
+                let width = 6.4 * words.chars().count() as f32 + 12.0;
+                Some((r, at, words, width))
+            })
+            .collect();
+        let labels: Vec<_> = placed.iter().map(|(r, at, _, width)| ((at.x + if r.open { 16.0 } else { 13.0 }, at.y - 31.0, *width, 18.0), r.open)).collect();
+        let written = labels_written(&labels);
+        for ((r, at, words, width), written) in placed.into_iter().zip(written) {
             let ink = if r.done { Color { a: 0.45, ..self.ink } } else { self.ink };
             let radius = if r.open { 12.0 } else { 9.0 };
             // the pin stands on its point: a stem up to the head
@@ -589,11 +616,9 @@ impl<Message> canvas::Program<Message> for RemarkOverlay<'_> {
                 font: openaec_ui::fonts::MEDIUM,
                 ..canvas::Text::default()
             });
-            let words = remark_text(&r.text, if r.open { REMARK_OPEN } else { REMARK_TEXT });
-            if words.is_empty() {
+            if words.is_empty() || !written {
                 continue;
             }
-            let width = 6.4 * words.chars().count() as f32 + 12.0;
             let label = Path::rounded_rectangle(Point::new(head.x + radius + 4.0, head.y - 9.0), iced::Size::new(width, 18.0), 4.0.into());
             frame.fill(&label, Color { a: if r.done { 0.6 } else { 0.92 }, ..self.fill });
             frame.stroke(&label, canvas::Stroke::default().with_color(ink).with_width(1.0));
@@ -618,6 +643,16 @@ impl<Message> canvas::Program<Message> for RemarkOverlay<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_texts_of_remarks_keep_clear_of_each_other() {
+        let label = |x: f32, y: f32| (x, y, 100.0, 18.0);
+        // two at one place and one apart: the first and the one apart are written
+        assert_eq!(labels_written(&[(label(0.0, 0.0), false), (label(10.0, 5.0), false), (label(300.0, 0.0), false)]), [true, false, true]);
+        // the open one is always written, and the one under it gives way
+        assert_eq!(labels_written(&[(label(0.0, 0.0), false), (label(10.0, 5.0), true)]), [false, true]);
+        assert!(labels_written(&[]).is_empty());
+    }
 
     #[test]
     fn the_figure_of_a_dimension_runs_along_its_line() {
