@@ -109,4 +109,52 @@ pub mod tests {
         app.set_model(other.model.clone().unwrap());
         assert!(app.underlays.is_empty());
     }
+
+    /// A box from `min` to `max`: its corners and its twelve triangles, the corners numbered from `first`.
+    fn boxed(min: [f32; 3], max: [f32; 3], first: u32) -> (Vec<f32>, Vec<u32>) {
+        let corners: Vec<f32> = (0..8).flat_map(|k| [if k & 1 == 0 { min[0] } else { max[0] }, if k & 2 == 0 { min[1] } else { max[1] }, if k & 4 == 0 { min[2] } else { max[2] }]).collect();
+        let faces = [0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5];
+        (corners, faces.into_iter().map(|i| i + first).collect())
+    }
+
+    #[test]
+    fn the_label_tool_labels_an_element_that_was_read() {
+        // a model that was read: a beam (10) of 6 m along x and a column (11), with their properties
+        let (beam, beam_faces) = boxed([1.0, 2.0, 0.5], [7.0, 2.2, 0.8], 0);
+        let (column, column_faces) = boxed([0.0, 0.0, 0.0], [0.3, 0.3, 3.0], 8);
+        let layer = Layer {
+            name: "Steel".into(),
+            positions: [beam, column].concat(),
+            indices: [beam_faces, column_faces].concat(),
+            elements: vec![(10, 0, 36), (11, 36, 36)],
+            props: vec![(10, r#"{"Name":"LIGGER","IfcType":"IfcBeam"}"#.into()), (11, r#"{"Name":"KOLOM","IfcType":"IfcColumn"}"#.into())],
+            ..Layer::default()
+        };
+        let mut model = Model::new(PathBuf::from("read.ifc"), "IFC", vec![layer]);
+        model.project.levels = vec![("00".into(), 0.0), ("01".into(), 3.0)];
+        let mut app = App::default();
+        app.set_model(Arc::new(model));
+        let level: Arc<str> = Arc::from(app.document.levels().iter().find(|l| l.name == "00").unwrap().path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        let view: Arc<str> = Arc::from(app.document.plans()[0].path.as_str());
+        // a click on the beam labels it; a click beside everything labels nothing
+        let _ = app.update(Message::LabelTool(Some(false)));
+        let _ = app.update(Message::LabelAt(view.clone(), [20.0, 20.0]));
+        assert!(app.document.plans()[0].labels.is_empty());
+        let _ = app.update(Message::LabelAt(view.clone(), [4.0, 2.1]));
+        let plan = &app.document.plans()[0];
+        assert_eq!(plan.labels.iter().map(|l| (l.read.as_ref().map(|r| (r.model.as_str(), r.source)), l.last.as_str())).collect::<Vec<_>>(), [(Some(("read.ifc", 10)), "LIGGER")]);
+        // its text stands above the beam, turned along it
+        let said = plan.tags.iter().find(|n| n.text == "LIGGER").expect("the label of the beam");
+        assert!((said.at[0] - 4.0).abs() < 1e-3 && said.at[1] > 2.1 && said.angle.abs() < 1e-4, "{:?}", (said.at, said.angle));
+        // the same click again makes no second label; every column of the storey with one click
+        let _ = app.update(Message::LabelAt(view.clone(), [4.0, 2.1]));
+        let _ = app.update(Message::LabelTool(Some(true)));
+        let _ = app.update(Message::LabelAt(view.clone(), [0.1, 0.1]));
+        let plan = &app.document.plans()[0];
+        assert_eq!(plan.labels.iter().map(|l| l.last.as_str()).collect::<Vec<_>>(), ["LIGGER", "KOLOM"]);
+        // kept with the views: the file and the id in it
+        let kept = serde_json::to_string(&app.document.ifcx_drawing_nodes()).unwrap();
+        assert!(kept.contains(r#""read":{"model":"read.ifc","source":10}"#), "{kept}");
+    }
 }

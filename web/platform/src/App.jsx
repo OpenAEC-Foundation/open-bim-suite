@@ -418,12 +418,14 @@ export default function App() {
   }, [ready, modelsIn, surfacePatterns, patterns]);
   // what shows in the viewer: a floor plan, a section, a sheet, or the 3D model (no tool marks that)
   const onPlan = drawing.shown?.kind === "plan";
+  // what a tag says: one of the label types of the viewer (the first without a choice)
+  const [tagType, setTagType] = useState("");
   // (a viewer of before it said so tags what it can)
   const taggable = drawing.taggable !== false;
   const in2d = onPlan || drawing.shown?.kind === "section";
   const onSheet = drawing.shown?.kind === "sheet";
   const drawTool = (tool) =>
-    Promise.resolve(run("drawings", { action: "tool", tool, ...(tool === "text" ? { text: noteText } : {}) }))
+    Promise.resolve(run("drawings", { action: "tool", tool, ...(tool === "text" ? { text: noteText } : {}), ...(tool.startsWith("tag") && tagType ? { tag_type: tagType } : {}) }))
       .then((answer) => answer?.shown && setDrawing(answer))
       .catch((e) => setNote(String(e.message ?? e)));
   const remarkCount = useMemo(() => (project ? readIssues(project.source).filter((i) => i.status !== "Closed").length : 0), [project?.source]);
@@ -755,7 +757,7 @@ export default function App() {
             </Group>
             <Group name="Annotate">
               {[["dimension", "draw.dimension", "Dimension", "Two clicks in a 2D view or on a sheet put a dimension between them", in2d || onSheet], ["tag", "panel.tags", "Tag", "A click on an element of a floor plan puts its tag by it", onPlan && taggable], ["tag_all", "panel.tags", "Tag all", "A click on an element of a floor plan tags every element of its kind in the view", onPlan && taggable], ["text", "draw.text", "Text", "A click in a 2D view or on a sheet writes the text typed under 2D views and sheets", in2d || onSheet], ["coordinate", "draw.coordinate", "Coordinate", "A click on a floor plan writes the x and y of that point in the model", onPlan], ["level", "resource.level", "Level mark", "A click in a section writes the height there", in2d && !onPlan]].map(([tool, icon, label, hint, fits]) => (
-                <Small key={tool} icon={icon} label={drawing.tool === tool ? `${label} ✓` : label} title={fits ? hint : onPlan && tool.startsWith("tag") ? "Nothing to tag here: a tag says what an element made in the Modeller is, and the models in the view were read from files." : `${hint}. Open such a view first, under 2D views and sheets: the 3D model takes no ${label.toLowerCase()}.`} disabled={!ready || !contributes || !fits} onClick={() => drawTool(drawing.tool === tool ? "none" : tool)} />
+                <Small key={tool} icon={icon} label={drawing.tool === tool ? `${label} ✓` : label} title={fits ? hint : onPlan && tool.startsWith("tag") ? "Nothing to tag: no model is shown." : `${hint}. Open such a view first, under 2D views and sheets: the 3D model takes no ${label.toLowerCase()}.`} disabled={!ready || !contributes || !fits} onClick={() => drawTool(drawing.tool === tool ? "none" : tool)} />
               ))}
             </Group>
             <Group name="Tools">
@@ -937,7 +939,7 @@ export default function App() {
                   </label>
                 )}
 
-                <Views2d project={project} keep={keep} run={run} ready={ready && !busy} loaded={inViewer.length > 0} session={`${projectId}/${restart}/${inViewer.map((m) => m.file).join("|")}`} editable={contributes} drawing={drawing} setDrawing={setDrawing} text={noteText} setText={setNoteText} selection={selection} title={title("views2d", "2D views and sheets")} folded={Boolean(sections.views2d)} onNote={setNote} onSaid={said} onShow={() => setPage("model")} />
+                <Views2d project={project} keep={keep} run={run} ready={ready && !busy} loaded={inViewer.length > 0} session={`${projectId}/${restart}/${inViewer.map((m) => m.file).join("|")}`} editable={contributes} drawing={drawing} setDrawing={setDrawing} text={noteText} setText={setNoteText} tagType={tagType} setTagType={(type) => { setTagType(type); if (drawing.tool?.startsWith("tag")) run("drawings", { action: "tool", tool: drawing.tool, tag_type: type })?.catch(() => {}); }} selection={selection} title={title("views2d", "2D views and sheets")} folded={Boolean(sections.views2d)} onNote={setNote} onSaid={said} onShow={() => setPage("model")} />
                 <div className="left-panel-toolbar">
                   {title("views", "Views")}
                   <button className="bar-action" disabled={!ready} onClick={saveView} title="Keep how the view looks now">

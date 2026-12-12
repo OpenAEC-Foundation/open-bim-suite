@@ -235,6 +235,15 @@ impl App {
         (hooks().tag_plans)(self)
     }
 
+    /// The models that are shown changed: the labels of elements that were read say again what
+    /// those elements are (a label of a model that came finds its element, one of a model that
+    /// went is not drawn).
+    pub fn retag_read_labels(&mut self) {
+        if self.document.plans().iter().any(|p| p.labels.iter().any(|l| l.read.is_some())) {
+            self.tag_plans();
+        }
+    }
+
     /// The height of the work plane and how high a storey reaches from it: the level of the floor
     /// plan shown, else the level nearest 0; the storey up to the next level, else [`STOREY`].
     pub fn work_plane(&self) -> (f64, f64, Option<String>) {

@@ -10,10 +10,14 @@
 //!   DXF, DWG).
 //! - **Gone.** A label whose element is gone keeps saying what it said last, marked with a cross
 //!   before it.
+//! - **Read elements.** An element of a model that was read from a file (IFC, Revit) is labelled
+//!   too: the label holds the file's name and the element's id in it, and says what the element's
+//!   properties and its shape say. While that model is not shown, the label is not drawn.
 
 use crate::edit::edit_points;
 use crate::app::App;
-use crate::document::{Align, Label, LabelField, LabelType, Note, PlanView};
+use crate::document::{Align, Label, LabelField, LabelType, Note, PlanView, ReadElement};
+use crate::model::Model;
 use bim_core::{Element, ElementId, Shape};
 use glam::DVec2;
 
@@ -47,6 +51,89 @@ pub fn field_value(element: &Element, field: LabelField, levels: &[(String, Stri
         },
         LabelField::Text(text) => Some(text),
     }
+}
+
+/// What `field` says of an element that was read from a file: of its properties (the first of the
+/// names a file may give it that has a value), and of its shape for a size (`size`: along, across
+/// and high, in metres).
+pub fn read_field_value(props: &[(String, String)], size: [f64; 3], field: LabelField) -> Option<String> {
+    let prop = |names: &[&str]| names.iter().find_map(|n| props.iter().find(|(k, v)| k.eq_ignore_ascii_case(n) && !v.trim().is_empty()).map(|(_, v)| v.trim().to_string()));
+    match field {
+        LabelField::Name => prop(&["Name", "ObjectType", "Type"]),
+        LabelField::Class => prop(&["IfcType", "Category", "Class"]),
+        LabelField::Profile => prop(&["Profile", "ProfileName", "ObjectType", "Type", "Reference", "Name"]),
+        LabelField::Grade => prop(&["Grade", "Material"]),
+        LabelField::Mark => prop(&["Mark", "Tag", "Number", "Name"]),
+        LabelField::Level => prop(&["Storey", "BuildingStorey", "Level"]),
+        LabelField::Length => Some(format!("{:.2}", size[0])),
+        LabelField::Height => Some(format!("{:.2}", size[2])),
+        LabelField::Thickness => Some(format!("{:.0}", size[1] * 1000.0)),
+        LabelField::Text(text) => Some(text),
+    }
+}
+
+/// Where an element that was read stands on a plan, from the corners of its shape: the middle of
+/// what it covers seen from above, the way it runs when it is three times as long as it is wide,
+/// and its sizes (along, across, high).
+pub fn read_place(points: &[glam::Vec3]) -> Option<(DVec2, Option<DVec2>, [f64; 3])> {
+    if points.is_empty() {
+        return None;
+    }
+    let flat: Vec<DVec2> = points.iter().map(|p| DVec2::new(p.x as f64, p.y as f64)).collect();
+    let mean = flat.iter().sum::<DVec2>() / flat.len() as f64;
+    let (mut xx, mut xy, mut yy) = (0.0, 0.0, 0.0);
+    for p in &flat {
+        let d = *p - mean;
+        xx += d.x * d.x;
+        xy += d.x * d.y;
+        yy += d.y * d.y;
+    }
+    // the way its corners spread most
+    let run = DVec2::from_angle(0.5 * (2.0 * xy).atan2(xx - yy));
+    let reach = |axis: DVec2| flat.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.dot(axis)), hi.max(p.dot(axis))));
+    let ((a0, a1), (c0, c1)) = (reach(run), reach(run.perp()));
+    let (low, high) = points.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.z), hi.max(p.z)));
+    let middle = run * ((a0 + a1) / 2.0) + run.perp() * ((c0 + c1) / 2.0);
+    let (along, across) = (a1 - a0, c1 - c0);
+    Some((middle, (along > 3.0 * across).then_some(run), [along, across, (high - low) as f64]))
+}
+
+/// The element of `model` that a label holds on to: the one it was last (`hint`) when that is
+/// still it, else the one of that file with that id.
+pub fn find_read(model: &Model, read: &ReadElement, hint: u64) -> Option<u64> {
+    if !model.element_ranges(hint).is_empty() && read_ref(model, hint) == *read {
+        return Some(hint);
+    }
+    if model.keys.is_empty() {
+        return (model.file_name() == read.model && !model.element_ranges(read.source).is_empty()).then_some(read.source);
+    }
+    model.keys.iter().filter(|(_, key)| key.source == read.source).map(|(id, _)| *id).find(|id| read_ref(model, *id) == *read)
+}
+
+/// What a label keeps of element `id` of `model` to find it again: the name of the file it came
+/// from and its id in that file.
+pub fn read_ref(model: &Model, id: u64) -> ReadElement {
+    let from = model.element_props(id).into_iter().find(|(k, _)| k == "SourceModel").map(|(_, v)| v);
+    ReadElement { model: from.unwrap_or_else(|| model.file_name()), source: model.element_key(id).source }
+}
+
+/// The corners of element `id` of `model` as the view shows them.
+fn read_points(model: &Model, id: u64, shown: &glam::Mat4) -> Vec<glam::Vec3> {
+    let mut out = Vec::new();
+    for (l, first, count) in model.element_ranges(id) {
+        let layer = &model.layers[l];
+        // each corner once, however many triangles meet in it: else the way it runs would lean
+        // to the corners with most of them
+        let mut corners: Vec<u32> = layer.indices.get(first as usize..(first + count) as usize).unwrap_or(&[]).to_vec();
+        corners.sort_unstable();
+        corners.dedup();
+        for i in corners {
+            if let Some(p) = layer.positions.get(3 * i as usize..3 * i as usize + 3) {
+                out.push(shown.transform_point3(glam::Vec3::new(p[0], p[1], p[2])));
+            }
+        }
+    }
+    out
 }
 
 /// The label type of a document that is what a drawing set of the library says: its fields as far as a
@@ -262,13 +349,64 @@ pub impl App {
         let grid = self.modeller.model.grid;
         let at = DVec2::from_array(q);
         let near = self.modeller.model.iter().filter(|e| e.level.as_deref().is_none_or(|l| l == level)).filter_map(|e| Some((e.id, crate::dim_refs::off_shape(&e.shape_in_project(&grid), at).filter(|d| *d <= reach)?))).min_by(|a, b| a.1.total_cmp(&b.1));
-        let Some((id, _)) = near else { return 0 };
+        // no modelled element there: an element of a model that was read
+        let Some((id, _)) = near else { return self.label_read_at(view, q, all) };
         let ty = if self.label_type.is_empty() { self.document.label_types().first().map(|t| t.name.clone()).unwrap_or_default() } else { self.label_type.clone() };
         if all {
             self.label_kind(view, id, &ty)
         } else {
             usize::from(self.label_element(view, id, &ty))
         }
+    }
+
+    /// A click of the label tool on an element that was read from a file: the smallest element
+    /// of the storey of floor plan `view` that covers `q` (seen from above) is labelled, or
+    /// with `all` every element of its class on that storey. How many were labelled.
+    fn label_read_at(&mut self, view: &str, q: [f64; 2], all: bool) -> usize {
+        let Some(model) = self.model.clone() else { return 0 };
+        let Some(plan) = self.document.plan(view) else { return 0 };
+        let reach = ((plan.scale * 0.002).max(0.05)) as f32;
+        // the storey: from the plan's level (and what it sees under it) up to the next level
+        let foot = self.document.level(&plan.level).map_or(0.0, |l| l.elevation);
+        let top = self.document.levels().iter().map(|l| l.elevation).filter(|e| *e > foot + 1e-6).fold(f64::INFINITY, f64::min);
+        let (low, high) = ((foot - plan.depth.max(0.0) - 0.05) as f32, top as f32);
+        let shown = self.model_matrix();
+        // what every element of the layers in sight covers: (min, max) of its corners
+        let mut boxes: std::collections::HashMap<u64, (glam::Vec3, glam::Vec3)> = std::collections::HashMap::new();
+        for (l, layer) in model.layers.iter().enumerate() {
+            if layer.points || !self.visible.get(l).copied().unwrap_or(true) {
+                continue;
+            }
+            for &(id, first, count) in &layer.elements {
+                let b = boxes.entry(id).or_insert((glam::Vec3::INFINITY, glam::Vec3::NEG_INFINITY));
+                for &i in layer.indices.get(first as usize..(first + count) as usize).unwrap_or(&[]) {
+                    if let Some(p) = layer.positions.get(3 * i as usize..3 * i as usize + 3) {
+                        let p = shown.transform_point3(glam::Vec3::new(p[0], p[1], p[2]));
+                        (b.0, b.1) = (b.0.min(p), b.1.max(p));
+                    }
+                }
+            }
+        }
+        boxes.retain(|_, (min, max)| min.x <= max.x && max.z > low && min.z < high);
+        let at = glam::Vec2::new(q[0] as f32, q[1] as f32);
+        let covers = |(min, max): &(glam::Vec3, glam::Vec3)| at.x >= min.x - reach && at.x <= max.x + reach && at.y >= min.y - reach && at.y <= max.y + reach;
+        let area = |(min, max): &(glam::Vec3, glam::Vec3)| (max.x - min.x) * (max.y - min.y);
+        let Some(id) = boxes.iter().filter(|(_, b)| covers(b)).min_by(|a, b| area(a.1).total_cmp(&area(b.1)).then(a.0.cmp(b.0))).map(|(id, _)| *id) else { return 0 };
+        let ty = if self.label_type.is_empty() { self.document.label_types().first().map(|t| t.name.clone()).unwrap_or_default() } else { self.label_type.clone() };
+        let class_of = |id: u64| read_field_value(&model.element_props(id), [0.0; 3], LabelField::Class);
+        let ids: Vec<u64> = if all {
+            let class = class_of(id);
+            let mut same: Vec<u64> = boxes.keys().copied().filter(|other| class_of(*other) == class).collect();
+            same.sort_unstable();
+            same
+        } else {
+            vec![id]
+        };
+        let made = ids.into_iter().filter(|id| self.document.add_read_label(view, *id, read_ref(&model, *id), &ty)).count();
+        if made > 0 {
+            self.tag_plans();
+        }
+        made
     }
 
     /// Applies the drawing set a floor plan follows: each rule finds the elements it speaks of on
@@ -430,11 +568,31 @@ pub impl App {
         let grid = model.grid;
         let levels: Vec<(String, String)> = self.document.levels().iter().map(|l| (l.path.clone(), l.name.clone())).collect();
         let types = self.document.label_types();
+        let (read_from, shown) = (self.model.clone(), self.model_matrix());
         self.document.add_plan_label_tags(|plan: &mut PlanView| {
             let scale = plan.scale;
             let (mut notes, mut lines) = (Vec::new(), Vec::new());
             for label in &mut plan.labels {
                 let Some(ty) = types.iter().find(|t| t.name == label.ty) else { continue };
+                // of an element that was read: what its properties and its shape say; not drawn
+                // while its model is not among those shown
+                if let Some(read) = &label.read {
+                    let Some(scene) = &read_from else { continue };
+                    let Some(id) = find_read(scene, read, label.element) else { continue };
+                    label.element = id;
+                    let Some((middle, along, size)) = read_place(&read_points(scene, id, &shown)) else { continue };
+                    let props = scene.element_props(id);
+                    let mut text = ty.text(|f| read_field_value(&props, size, f));
+                    if text.is_empty() {
+                        // an element that has nothing of what the type asks still says what it is
+                        text = [LabelField::Name, LabelField::Class].into_iter().find_map(|f| read_field_value(&props, size, f)).unwrap_or_default();
+                    }
+                    label.last.clone_from(&text);
+                    let (note, mut drawn) = draw_label(label, ty, Some(text), Some((middle, along)), scale, DVec2::ZERO);
+                    notes.extend(note);
+                    lines.append(&mut drawn);
+                    continue;
+                }
                 let element = model.get(ElementId(label.element));
                 let text = element.map(|e| ty.text(|f| field_value(e, f, &levels, &grid)));
                 if let Some(t) = text.as_ref().filter(|t| !t.is_empty()) {
@@ -459,8 +617,39 @@ mod tests {
         LabelType { name: "T".into(), fields: vec![LabelField::Name], separator: " ".into(), prefix: String::new(), suffix: String::new(), size: NOTE_HEIGHT, frame, leader, along }
     }
 
+    #[test]
+    fn a_read_element_says_what_its_properties_and_its_shape_say() {
+        let props = vec![("Name".to_string(), "LIGGER".to_string()), ("IfcType".to_string(), "IfcBeam".to_string()), ("Material".to_string(), "STEEL/S235JR".to_string()), ("ObjectType".to_string(), " ".to_string())];
+        let size = [6.0, 0.2, 0.3];
+        let says = |f| read_field_value(&props, size, f);
+        assert_eq!(says(LabelField::Name).as_deref(), Some("LIGGER"));
+        assert_eq!(says(LabelField::Class).as_deref(), Some("IfcBeam"));
+        assert_eq!(says(LabelField::Grade).as_deref(), Some("STEEL/S235JR"));
+        // an empty ObjectType is passed over: the profile falls back on the name
+        assert_eq!(says(LabelField::Profile).as_deref(), Some("LIGGER"));
+        assert_eq!((says(LabelField::Length).as_deref(), says(LabelField::Height).as_deref(), says(LabelField::Thickness).as_deref()), (Some("6.00"), Some("0.30"), Some("200")));
+        assert_eq!(says(LabelField::Level), None);
+    }
+
+    #[test]
+    fn a_read_element_stands_in_its_middle_and_runs_along_its_length() {
+        // a beam of 6 x 0.2 x 0.3 m from (1, 2) under 45 degrees
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        let corner = |along: f32, across: f32, z: f32| glam::Vec3::new(1.0 + d * along - d * across, 2.0 + d * along + d * across, z);
+        let points: Vec<_> = [0.0, 6.0].into_iter().flat_map(|a| [-0.1, 0.1].into_iter().flat_map(move |c| [3.0, 3.3].into_iter().map(move |z| corner(a, c, z)))).collect();
+        let (middle, along, size) = read_place(&points).expect("a place");
+        assert!((middle - DVec2::new(1.0 + 3.0 * d as f64, 2.0 + 3.0 * d as f64)).length() < 1e-4, "{middle:?}");
+        let along = along.expect("it is long");
+        assert!((along.x.abs() - d as f64).abs() < 1e-4 && (along.x * along.y) > 0.0, "{along:?}");
+        assert!((size[0] - 6.0).abs() < 1e-4 && (size[1] - 0.2).abs() < 1e-4 && (size[2] - 0.3).abs() < 1e-4, "{size:?}");
+        // a column is as wide as it is long: it runs no way
+        let column: Vec<_> = [0.0, 0.3].into_iter().flat_map(|x| [0.0, 0.3].into_iter().flat_map(move |y| [0.0, 3.0].into_iter().map(move |z| glam::Vec3::new(x, y, z)))).collect();
+        assert_eq!(read_place(&column).map(|p| p.1), Some(None));
+        assert_eq!(read_place(&[]), None);
+    }
+
     fn label() -> Label {
-        Label { element: 1, ty: "T".into(), offset: [0.0, 0.0], angle: None, leader: None, last: "B1".into(), rule: None, nudge: [0.0, 0.0] }
+        Label { element: 1, read: None, ty: "T".into(), offset: [0.0, 0.0], angle: None, leader: None, last: "B1".into(), rule: None, nudge: [0.0, 0.0] }
     }
 
     #[test]

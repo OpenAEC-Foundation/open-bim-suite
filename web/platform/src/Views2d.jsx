@@ -15,7 +15,7 @@ const views2dCount = (d) => d.plans.length + d.sections.length + d.sheets.length
 const count = (answer) => (answer?.plans?.length ?? 0) + (answer?.sections?.length ?? 0) + (answer?.sheets?.length ?? 0);
 const kept = (nodes) => nodes.filter((n) => ["o3v::view::plan", "o3v::view::section", "o3v::sheet"].some((key) => n.attributes?.[key])).length;
 
-export default function Views2d({ project, keep, run: send, ready, loaded, session, editable, drawing, setDrawing, text, setText, selection, title, folded, onNote, onSaid = onNote, onShow }) {
+export default function Views2d({ project, keep, run: send, ready, loaded, session, editable, drawing, setDrawing, text, setText, tagType = "", setTagType, selection, title, folded, onNote, onSaid = onNote, onShow }) {
   const [busy, setBusy] = useState(false);
   // the viewer may not be there yet: then a command answers nothing
   const ask = async (args) => {
@@ -209,6 +209,18 @@ export default function Views2d({ project, keep, run: send, ready, loaded, sessi
             <option value="png">PNG</option>
             <option value="ifccad">IFCCAD (IFCX drawing)</option>
           </select>
+        )}
+        {shown.kind === "plan" && (drawing.tag_types ?? []).length > 0 && setTagType && (
+          <label className="views2d-text" title="What the Tag tools of the ribbon write by an element: a click on an element of the floor plan puts this by it. An element of a model that was read says what its properties and its shape say.">
+            <span>A tag says</span>
+            <select value={tagType || drawing.tag_types[0]} onChange={(e) => setTagType(e.target.value)} aria-label="What a tag says">
+              {drawing.tag_types.map((type) => (
+                <option key={type} value={type}>
+                  {type}
+                </option>
+              ))}
+            </select>
+          </label>
         )}
         {shown.kind !== "3d" && (
           <label className="views2d-text" title="What the Text tool of the ribbon writes at a click in the view">

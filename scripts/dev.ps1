@@ -14,7 +14,10 @@ param(
     [switch]$Remote,
     # The page of the BIM platform too: keeps its server running, and after the desktop build
     # builds the viewer for the web whenever the source is newer than it.
-    [switch]$Web
+    [switch]$Web,
+    # The folder the builds go to, when another program builds into target/ of this checkout too
+    # (two builds of different sources in one folder take each other's parts): a folder of its own.
+    [string]$BuildFolder = ''
 )
 
 # A local native dev viewer. Source changes rebuild incrementally (the normal target/ cache, shared
@@ -23,6 +26,8 @@ param(
 # about work not saved) and never while somebody works in it. The viewer runs from a copy of the build, so the
 # next build can link while it is open. A failed build leaves the last working viewer open.
 $projectRoot = Split-Path -Parent $PSScriptRoot
+$buildRoot = $(if ($BuildFolder) { $BuildFolder } else { Join-Path $projectRoot 'target' })
+if ($BuildFolder) { $env:CARGO_TARGET_DIR = $buildRoot }
 $outputRoot = Join-Path $projectRoot 'target/dev'
 New-Item -ItemType Directory -Path $outputRoot -Force | Out-Null
 $stopFile = Join-Path $outputRoot 'stop'
@@ -133,7 +138,7 @@ function Build-Web {
         Start-Sleep -Seconds 3
     }
     if ($build.ExitCode -eq 0) {
-        & wasm-bindgen --target web --no-typescript --out-dir $folder (Join-Path $projectRoot 'target/wasm32-unknown-unknown/release/open-3d-viewer.wasm')
+        & wasm-bindgen --target web --no-typescript --out-dir $folder (Join-Path $buildRoot 'wasm32-unknown-unknown/release/open-3d-viewer.wasm')
     }
     if ($build.ExitCode -eq 0 -and $LASTEXITCODE -eq 0) {
         Write-DevStatus 'running' 'Viewer and page are up to date; watching source files.'
@@ -168,7 +173,7 @@ try {
         }
     }
     if ($Jobs -gt 0) { $env:CARGO_BUILD_JOBS = [string]$Jobs }
-    $builtExe = Join-Path (Join-Path (Join-Path $projectRoot 'target') $targetFolder) 'debug/open-3d-viewer.exe'
+    $builtExe = Join-Path (Join-Path $buildRoot $targetFolder) 'debug/open-3d-viewer.exe'
     $viewerExe = Join-Path $runFolder 'open-3d-viewer.exe'
     # the viewer keeps its open files here and shows what it is a build of in its title
     $env:O3V_DEV_SESSION = $sessionFile

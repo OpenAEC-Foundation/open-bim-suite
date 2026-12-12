@@ -74,8 +74,8 @@ fn listed(app: &App) -> Value {
         },
         "tool": tool(app),
         "tools": TOOLS,
-        // a tag says what an element made in the Modeller is; a model that was read has none
-        "taggable": app.modeller.model.iter().next().is_some(),
+        // a tag says what an element is: one made in the Modeller, or one of a model that was read
+        "taggable": app.modeller.model.iter().next().is_some() || app.model.is_some(),
         "tag_types": app.document.label_types().into_iter().map(|t| t.name).collect::<Vec<_>>(),
         "tag_type": app.label_type,
     })
@@ -143,6 +143,7 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
                 return Err("every node has a path and attributes".into());
             }
             app.document.adopt_ifcx(&pairs);
+            app.retag_read_labels();
             app.cut_epoch += 1;
         }
         "new_plan" => {
@@ -224,7 +225,7 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
                 match wanted {
                     "dimension" | "text" if view.is_none() && !on_sheet => return Err("open a 2D view or a sheet first: dimensions and texts are put on those, not on the 3D view".into()),
                     "tag" | "tag_all" | "coordinate" if !is_plan => return Err("open a floor plan first: tags and coordinates are put on a floor plan".into()),
-                    "tag" | "tag_all" if app.modeller.model.iter().next().is_none() => return Err("nothing to tag: a tag says what an element made in the Modeller is, and the models in the view were read from files".into()),
+                    "tag" | "tag_all" if app.modeller.model.iter().next().is_none() && app.model.is_none() => return Err("nothing to tag: no model is shown".into()),
                     "level" if view.is_none() || is_plan => return Err("open a section first: a level mark says a height in a section".into()),
                     _ => {}
                 }
@@ -244,7 +245,26 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
                 app.coordinate_tool = wanted == "coordinate";
             }
         }
-        other => return Err(format!("unknown action '{other}': list, export, import, write, new_plan, new_section, new_sheet, open, show_3d, place, arrange, remove or tool")),
+        // a tag by the element at a point of the floor plan that shows, as a click of the tool puts it
+        "tag" => {
+            let at = point(a, "at")?;
+            let view = app.shown_view().filter(|v| app.document.plan(v).is_some()).map(str::to_string).ok_or("open a floor plan first: tags are put on a floor plan")?;
+            let before = app.document.view_labels(&view).len();
+            tools_off(app);
+            if let Some(kind) = word(a, "tag_type") {
+                let _ = app.update(Message::LabelType(kind.to_string()));
+            }
+            let all = a.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
+            let _ = app.update(Message::LabelTool(Some(all)));
+            let _ = app.update(Message::LabelAt(view.as_str().into(), at));
+            tools_off(app);
+            let labels = app.document.view_labels(&view);
+            let mut out = listed(app);
+            out["tagged"] = json!(labels.len() - before.min(labels.len()));
+            out["says"] = json!(labels[before.min(labels.len())..].iter().take(20).map(|l| l.last.clone()).collect::<Vec<_>>());
+            return Ok(out);
+        }
+        other => return Err(format!("unknown action '{other}': list, export, import, write, new_plan, new_section, new_sheet, open, show_3d, place, arrange, remove, tool or tag")),
     }
     Ok(listed(app))
 }

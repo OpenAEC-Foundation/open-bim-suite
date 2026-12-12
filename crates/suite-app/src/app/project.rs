@@ -220,6 +220,7 @@ impl App {
         self.layer_filter.clear();
         self.explode_index = self.model.as_deref().map(|m| Arc::new(ExplodeIndex::new(m)));
         self.refresh_surface_patterns();
+        self.retag_read_labels();
         self.explode_on = false;
         self.explode = [0.0; 3];
         self.update_explode();

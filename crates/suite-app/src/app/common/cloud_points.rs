@@ -60,6 +60,7 @@ impl App {
         self.model = Some(scene);
         self.update_units();
         self.refresh_surface_patterns();
+        self.retag_read_labels();
         Some(result)
     }
 

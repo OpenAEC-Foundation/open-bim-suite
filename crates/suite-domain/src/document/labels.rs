@@ -121,8 +121,11 @@ impl LabelType {
 /// follows the element when that moves or changes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Label {
-    /// The id of the modelled element it labels.
+    /// The id of the modelled element it labels; of an element that was read (`read`), its id in
+    /// the models as they are shown now.
     pub element: u64,
+    /// The element of a model that was read (an IFC or Revit file), when it labels such a one.
+    pub read: Option<ReadElement>,
     /// The name of its [`LabelType`].
     pub ty: String,
     /// How far it was moved from where its type puts it (model metres, x and y).
@@ -185,9 +188,20 @@ impl Label {
     }
 }
 
+/// An element of a model that was read from a file: the file's name and the element's id in it,
+/// which stay the same whichever other models are shown with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadElement {
+    pub model: String,
+    pub source: u64,
+}
+
 impl Label {
     pub(super) fn to_ifcx(&self) -> Value {
         let mut v = json!({"element": self.element, "type": self.ty, "last": self.last});
+        if let Some(read) = &self.read {
+            v["read"] = json!({"model": read.model, "source": read.source});
+        }
         if self.offset != [0.0, 0.0] {
             v["offset"] = json!(self.offset);
         }
@@ -210,6 +224,7 @@ impl Label {
         let pair = |v: Option<&Value>| Some([v?.get(0)?.as_f64()?, v?.get(1)?.as_f64()?]).filter(|p| p.iter().all(|x| x.is_finite()));
         Some(Self {
             element: v.get("element")?.as_u64()?,
+            read: v.get("read").and_then(|r| Some(ReadElement { model: r.get("model")?.as_str()?.to_string(), source: r.get("source")?.as_u64()? })),
             ty: v.get("type")?.as_str()?.to_string(),
             offset: pair(v.get("offset")).unwrap_or([0.0, 0.0]),
             angle: v.get("angle").and_then(Value::as_f64).filter(|a| a.is_finite()),
@@ -254,10 +269,25 @@ impl Document {
             return false;
         }
         let Some(plan) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
-        if plan.labels.iter().any(|l| l.element == element && l.ty == ty) {
+        if plan.labels.iter().any(|l| l.read.is_none() && l.element == element && l.ty == ty) {
             return false;
         }
-        plan.labels.push(Label { element, ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, last: String::new(), rule: None, nudge: [0.0, 0.0] });
+        plan.labels.push(Label { element, read: None, ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, last: String::new(), rule: None, nudge: [0.0, 0.0] });
+        true
+    }
+
+    /// Labels the read element `read` (`element` in the models as shown) on floor plan `view`
+    /// with label type `ty`; false when there is no such plan or type, or it has such a label
+    /// there already.
+    pub fn add_read_label(&mut self, view: &str, element: u64, read: ReadElement, ty: &str) -> bool {
+        if self.label_type(ty).is_none() {
+            return false;
+        }
+        let Some(plan) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
+        if plan.labels.iter().any(|l| l.read.as_ref() == Some(&read) && l.ty == ty) {
+            return false;
+        }
+        plan.labels.push(Label { element, read: Some(read), ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, last: String::new(), rule: None, nudge: [0.0, 0.0] });
         true
     }
 
