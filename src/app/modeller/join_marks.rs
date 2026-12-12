@@ -34,7 +34,6 @@ pub struct JoinMarks {
     pub fill: Color,
 }
 
-#[easy_ext::ext(JoinMarksExt)]
 impl App {
     /// The marks of the modelled joins; none while a tool or edit mode is on.
     pub(in crate::app) fn join_marks(&self, ink: Color, fill: Color) -> Option<JoinMarks> {
