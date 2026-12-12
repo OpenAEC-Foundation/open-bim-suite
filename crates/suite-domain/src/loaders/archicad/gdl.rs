@@ -119,7 +119,13 @@ fn extrude(body: &mut Body, args: &[&str], m: &Matrix) -> Option<()> {
         let xy = [number(p[0])?, number(p[1])?];
         let code = p[2].strip_suffix("+hiddenProfileEdge").unwrap_or(p[2]);
         match code {
-            "700" if i + 1 == count && center.is_none() && pts.first() == Some(&xy) => (),
+            // The final copy of the first vertex may be rounded independently after an arc.
+            "700" if i + 1 == count && center.is_none() => {
+                let first = pts.first()?;
+                if (first[0] - xy[0]).hypot(first[1] - xy[1]) > 1e-8 {
+                    return None;
+                }
+            }
             _ if i + 1 == count => return None,
             "0" if center.is_none() => pts.push(xy),
             "900" if center.is_none() => center = Some(xy),
@@ -299,6 +305,8 @@ mod tests {
         );
         assert_eq!(point(&m, body.vertices[3]), [5., 12., 9.]);
         assert!(parse(&source.replace("700", "900")).is_none());
+        assert!(parse(&source.replace("0,0,700", "0,0.00000000001,700")).is_some());
+        assert!(parse(&source.replace("0,0,700", "0,0.01,700")).is_none());
     }
 
     #[test]
