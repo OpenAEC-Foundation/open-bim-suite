@@ -462,7 +462,7 @@ fn a_coordinate_base_places_each_model_by_its_internal_origin_site_or_map_point(
     assert_eq!(app.models[1].placed.moved, DVec3::ZERO);
     // the site placements on one spot: the second's site comes where the first's origin lies
     app.set_base(1, origin::Base::Site).unwrap();
-    assert_eq!(app.models[1].placed.moved, DVec3::new(-4.0, -5.0, 0.0));
+    assert_eq!(app.models[1].placed.moved, DVec3::new(106.0, 200.0, 0.0));
     assert_eq!(app.models[1].placed.base, "site");
     // the map points: the second lies 10.5, 5, 1 from the first as its map conversion says
     app.set_base(1, origin::Base::Map).unwrap();

@@ -147,12 +147,18 @@ pub fn true_north(info: &[(String, String)]) -> Option<f64> {
 /// point of the first model that has one: the map points are taken against it. `anchors` are
 /// the world origins of the model and of the first model that has one. A translation only: the
 /// turn of a model stays as it is.
-pub(crate) fn base_move(base: Base, shift: DVec3, own: &[(String, String)], reference: Option<DVec3>, anchors: Option<(DVec3, DVec3)>) -> Result<DVec3, String> {
+pub(crate) fn base_move(base: Base, shift: DVec3, turned: f64, own: &[(String, String)], reference: Option<DVec3>, anchors: Option<(DVec3, DVec3)>) -> Result<DVec3, String> {
     match base {
         Base::Loaded => Ok(DVec3::ZERO),
         Base::Internal => Ok(-shift),
         Base::World => anchors.map(|(own, first)| own - first - shift).ok_or_else(|| "The file holds no world origin".to_string()),
-        Base::Site => site_point(own).map(|site| -shift - site).ok_or_else(|| "The file holds no site placement".to_string()),
+        Base::Site => {
+            let site = site_point(own).ok_or("The file holds no site placement")?;
+            // The IFC reader already subtracted its world anchor from all vertices.
+            // Turn the remaining local site offset about that same pivot before aligning.
+            let local = site - anchors.map_or(DVec3::ZERO, |(anchor, _)| anchor);
+            Ok(-shift - glam::DQuat::from_rotation_z(turned.to_radians()) * local)
+        }
         Base::Map => {
             let own = map_point(own).ok_or("The file holds no map conversion")?;
             Ok(own - reference.unwrap_or(own) - shift)
@@ -212,7 +218,7 @@ impl App {
         let reference = self.models.iter().filter(|e| !self.is_map_layer(&e.model)).find_map(|e| map_point(&e.model.project.info));
         let anchor = |e: &ModelEntry| e.model.origins.iter().find_map(|o| o.anchor);
         let anchors = anchor(entry).zip(self.models.iter().find_map(anchor));
-        let moved = base_move(base, shift, &entry.model.project.info, reference, anchors)?;
+        let moved = base_move(base, shift, entry.placed.turned, &entry.model.project.info, reference, anchors)?;
         let entry = &mut self.models[i];
         entry.placed.moved = moved;
         entry.placed.base = if base == Base::Loaded { String::new() } else { base.key().to_string() };
@@ -743,17 +749,20 @@ mod tests {
         let shift = DVec3::new(3.0, 4.0, 0.0);
         let reference = Some(DVec3::new(155000.0, 463000.0, 0.0));
         let anchors = Some((DVec3::new(110.0, 205.0, 0.0), DVec3::new(100.0, 200.0, 0.0)));
-        assert_eq!(base_move(Base::Loaded, shift, &own, reference, anchors), Ok(DVec3::ZERO));
-        assert_eq!(base_move(Base::Internal, shift, &own, reference, anchors), Ok(DVec3::new(-3.0, -4.0, 0.0)));
+        assert_eq!(base_move(Base::Loaded, shift, 0.0, &own, reference, anchors), Ok(DVec3::ZERO));
+        assert_eq!(base_move(Base::Internal, shift, 0.0, &own, reference, anchors), Ok(DVec3::new(-3.0, -4.0, 0.0)));
         // the files' world origins lie 10, 5 apart; 3, 4 of it is there already
-        assert_eq!(base_move(Base::World, shift, &own, reference, anchors), Ok(DVec3::new(7.0, 1.0, 0.0)));
-        assert!(base_move(Base::World, shift, &own, reference, None).unwrap_err().contains("world origin"));
-        let site = base_move(Base::Site, shift, &own, reference, anchors).unwrap();
-        assert!(site.distance(DVec3::new(-18.867, -27.452, 0.0)) < 1e-9, "{site:?}");
-        assert_eq!(base_move(Base::Map, shift, &own, reference, anchors), Ok(DVec3::new(-2.5, -3.75, 1.0)));
+        assert_eq!(base_move(Base::World, shift, 0.0, &own, reference, anchors), Ok(DVec3::new(7.0, 1.0, 0.0)));
+        assert!(base_move(Base::World, shift, 0.0, &own, reference, None).unwrap_err().contains("world origin"));
+        let site = base_move(Base::Site, shift, 0.0, &own, reference, anchors).unwrap();
+        assert!(site.distance(DVec3::new(91.133, 177.548, 0.0)) < 1e-9, "{site:?}");
+        let site_anchor = DVec3::new(15.867, 23.452, 0.0);
+        let aligned = base_move(Base::Site, shift, 15.0, &own, reference, Some((site_anchor, DVec3::ZERO))).unwrap();
+        assert_eq!(aligned, -shift);
+        assert_eq!(base_move(Base::Map, shift, 0.0, &own, reference, anchors), Ok(DVec3::new(-2.5, -3.75, 1.0)));
         // a file without what the base needs says so
-        assert!(base_move(Base::Site, shift, &[], reference, anchors).unwrap_err().contains("site placement"));
-        assert!(base_move(Base::Map, shift, &[], reference, anchors).unwrap_err().contains("map conversion"));
+        assert!(base_move(Base::Site, shift, 0.0, &[], reference, anchors).unwrap_err().contains("site placement"));
+        assert!(base_move(Base::Map, shift, 0.0, &[], reference, anchors).unwrap_err().contains("map conversion"));
         assert_eq!((Base::parse("site"), Base::parse("Map"), Base::parse("x")), (Some(Base::Site), Some(Base::Map), None));
         assert_eq!(Base::parse("world"), Some(Base::World));
     }
