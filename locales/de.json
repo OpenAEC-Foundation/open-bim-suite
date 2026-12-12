@@ -2207,6 +2207,16 @@
     "start": "Anfang",
     "end": "Ende",
     "crossing": "Kreuzung",
-    "the corner is too sharp to join; the end is left square": "Die Ecke ist zu spitz für einen Anschluss; das Ende bleibt rechtwinklig"
+    "the corner is too sharp to join; the end is left square": "Die Ecke ist zu spitz für einen Anschluss; das Ende bleibt rechtwinklig",
+    "As loaded": "Wie geladen",
+    "Coordinate base": "Koordinatenbasis",
+    "File name pattern": "Dateinamenmuster",
+    "Internal origin": "Interner Ursprung",
+    "Map conversion": "Kartenumrechnung",
+    "Site placement": "Standortplatzierung",
+    "The file holds:": "Die Datei enthält:",
+    "True north": "Geografisch Nord",
+    "World coordinates": "Weltkoordinaten",
+    "offset": "Versatz"
   }
 }

@@ -238,6 +238,8 @@ const ROUND: f64 = 0.01;
 pub struct Modeller {
     /// The modelled elements.
     pub model: bim_core::Model,
+    /// Kept across geometry rebuilds, including undo followed by redo.
+    pub authored_paths: std::collections::HashMap<u64, String>,
     pub rebar_edit: Option<crate::app::reinforcement::Editor>,
     /// The tool placing elements, and the name its elements get (in the interface language).
     pub tool: Option<(ModelTool, &'static str)>,
@@ -422,6 +424,7 @@ impl App {
         }
         // what could not be read: saved again, the file would lose it
         let mut unread = 0usize;
+        self.modeller.authored_paths.extend(model.project.authored_paths.clone());
         for definition in &model.project.elements {
             // a grid line comes under its own key, an element as it is
             if let Some(library) = definition.get(crate::export::ifcx::LIBRARY) {
@@ -1204,6 +1207,13 @@ impl App {
         // the spaces its walls close in stand beside its elements, on a layer of their own
         layers.extend(spaces::space_layer(&self.spaces(), &levels));
         let mut built = Model::new(PathBuf::from("model.ifcx"), "IFCX", layers);
+        for &id in built.props.keys() {
+            let path = self.modeller.authored_paths.entry(id).or_insert_with(|| {
+                use std::hash::{BuildHasher, RandomState};
+                crate::document::uuid(&format!("element/{id}/{}", RandomState::new().hash_one(id)))
+            });
+            built.project.authored_paths.insert(id, path.clone());
+        }
         built.project.grids = self.modelled_grid_lines();
         // the project's library goes into its file: materials and types, those taken from a file too;
         // a material with a hatch of its own in the hatch catalogue is cut with it. Made again

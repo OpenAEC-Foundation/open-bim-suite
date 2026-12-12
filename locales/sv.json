@@ -2207,6 +2207,16 @@
     "start": "början",
     "end": "slut",
     "crossing": "korsning",
-    "the corner is too sharp to join; the end is left square": "Hörnet är för spetsigt för att anslutas; änden lämnas rak"
+    "the corner is too sharp to join; the end is left square": "Hörnet är för spetsigt för att anslutas; änden lämnas rak",
+    "As loaded": "Som inläst",
+    "Coordinate base": "Koordinatbas",
+    "File name pattern": "Filnamnsmönster",
+    "Internal origin": "Intern origo",
+    "Map conversion": "Kartkonvertering",
+    "Site placement": "Tomtens placering",
+    "The file holds:": "Filen innehåller:",
+    "True north": "Sann norr",
+    "World coordinates": "Världskoordinater",
+    "offset": "förskjutning"
   }
 }

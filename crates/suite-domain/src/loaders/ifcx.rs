@@ -422,6 +422,7 @@ struct Scene {
     /// The path of each storey's node, by the storey's name.
     level_paths: Vec<(String, String)>,
     /// The definitions of elements this viewer modelled (`openaec::element`).
+    authored_paths: HashMap<u64, String>,
     definitions: Vec<Value>,
 }
 
@@ -434,6 +435,11 @@ impl Scene {
         // a modelled element: its definitions (its own and its connections') come back, its mesh is
         // made from them again
         if let Some(definition) = node.attribute("openaec::element").filter(|d| modelled(d)) {
+            // The first definition belongs to this node. Further definitions are its connections.
+            let element = definition.as_array().and_then(|items| items.first()).unwrap_or(definition);
+            if let (Some(id), Some(path)) = (element.get("id").and_then(Value::as_u64), &node.source) {
+                self.authored_paths.insert(id, path.clone());
+            }
             match definition {
                 Value::Array(all) => self.definitions.extend(all.iter().cloned()),
                 one => self.definitions.push(one.clone()),
@@ -623,7 +629,7 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
         return Err("IFCX: every node is held by another (a cycle); nothing to draw".into());
     }
     let mut composer = Composer { flat: &flat, deep, memo: HashMap::new(), busy: HashSet::new() };
-    let mut scene = Scene { layers: BTreeMap::new(), clouds: BTreeMap::new(), written: HashSet::new(), next_id: 0, elements: 0, levels: Vec::new(), level_paths: Vec::new(), definitions: Vec::new() };
+    let mut scene = Scene { layers: BTreeMap::new(), clouds: BTreeMap::new(), written: HashSet::new(), next_id: 0, elements: 0, levels: Vec::new(), level_paths: Vec::new(), authored_paths: HashMap::new(), definitions: Vec::new() };
     for root in roots {
         let node = composer.compose(root);
         scene.walk(&node, root, root, DMat4::IDENTITY, None, None, 0);
@@ -702,7 +708,7 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
     if let Some(rooms) = flat.values().find_map(|node| node.attributes.get(crate::export::ifcx::ROOMS)) {
         definitions.push(serde_json::json!({ crate::export::ifcx::ROOMS: (**rooms).clone() }));
     }
-    let project = ProjectData { info, levels, level_paths, drawings, elements: definitions, ..ProjectData::default() };
+    let project = ProjectData { info, levels, level_paths, drawings, authored_paths: scene.authored_paths, elements: definitions, ..ProjectData::default() };
     Ok(Loaded { structural: Vec::new(), origin: None, layers, views: Vec::new(), project })
 }
 

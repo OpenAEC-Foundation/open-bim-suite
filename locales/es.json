@@ -2207,6 +2207,16 @@
     "start": "inicio",
     "end": "fin",
     "crossing": "cruce",
-    "the corner is too sharp to join; the end is left square": "La esquina es demasiado aguda para unirla; el extremo queda recto"
+    "the corner is too sharp to join; the end is left square": "La esquina es demasiado aguda para unirla; el extremo queda recto",
+    "As loaded": "Como se cargó",
+    "Coordinate base": "Base de coordenadas",
+    "File name pattern": "Patrón de nombre de archivo",
+    "Internal origin": "Origen interno",
+    "Map conversion": "Conversión cartográfica",
+    "Site placement": "Ubicación del emplazamiento",
+    "The file holds:": "El archivo contiene:",
+    "True north": "Norte verdadero",
+    "World coordinates": "Coordenadas del mundo",
+    "offset": "desplazamiento"
   }
 }

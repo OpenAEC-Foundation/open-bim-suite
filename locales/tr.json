@@ -2207,6 +2207,16 @@
     "start": "başlangıç",
     "end": "bitiş",
     "crossing": "kesişim",
-    "the corner is too sharp to join; the end is left square": "Köşe birleştirmek için çok keskin; uç dik kalır"
+    "the corner is too sharp to join; the end is left square": "Köşe birleştirmek için çok keskin; uç dik kalır",
+    "As loaded": "Yüklendiği gibi",
+    "Coordinate base": "Koordinat tabanı",
+    "File name pattern": "Dosya adı deseni",
+    "Internal origin": "İç orijin",
+    "Map conversion": "Harita dönüşümü",
+    "Site placement": "Saha yerleşimi",
+    "The file holds:": "Dosya şunları içerir:",
+    "True north": "Gerçek kuzey",
+    "World coordinates": "Dünya koordinatları",
+    "offset": "kayma"
   }
 }
