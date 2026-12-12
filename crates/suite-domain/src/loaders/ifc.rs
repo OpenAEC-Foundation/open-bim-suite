@@ -639,8 +639,7 @@ pub const SITE_PLACEMENT_KEY: &str = "IFC site placement (metres)";
 pub const TRUE_NORTH_KEY: &str = "IFC true north (degrees)";
 
 /// Where the file puts its site and which way its north points, as project information: the
-/// place of the site (`IfcSite`: the offsets of its placement and of the ones it is relative to
-/// added, in metres, in the file's own coordinates; turns in the chain are not applied) and the
+/// place of the site in metres, including rotations in its parent placement chain, and the
 /// angle of true north (`IfcGeometricRepresentationContext`, degrees anticlockwise from the
 /// y axis). They tell which coordinate base a model is best placed by.
 fn placement_info(content: &[u8], scale: f64) -> Vec<(String, String)> {
@@ -652,7 +651,8 @@ fn placement_info(content: &[u8], scale: f64) -> Vec<(String, String)> {
     while let Some((_, keyword, start, end)) = scanner.next_entity() {
         if keyword.eq_ignore_ascii_case("IFCSITE") && !site {
             let Ok(entity) = decoder.decode_at(start, end) else { continue };
-            let Some(at) = entity.get_ref(5).and_then(|p| placement_offset(&mut decoder, p)) else { continue };
+            let Ok(Some(transform)) = ifc_lite_geometry::placement::resolve_object_placement(&entity, &mut decoder) else { continue };
+            let at = glam::DMat4::from_cols_slice(transform.as_slice()).w_axis;
             site = true;
             out.push((SITE_PLACEMENT_KEY.into(), format!("{}, {}, {}", at[0] * scale, at[1] * scale, at[2] * scale)));
         } else if keyword.eq_ignore_ascii_case("IFCGEOMETRICREPRESENTATIONCONTEXT") && !north {
@@ -666,23 +666,6 @@ fn placement_info(content: &[u8], scale: f64) -> Vec<(String, String)> {
         }
     }
     out
-}
-
-/// The offset of a local placement and of the placements it is relative to, added (file units).
-fn placement_offset(decoder: &mut ifc_lite_core::EntityDecoder, placement: u32) -> Option<[f64; 3]> {
-    let (mut at, mut next, mut hops) = ([0.0; 3], Some(placement), 0);
-    while let Some(id) = next.filter(|_| hops < 32) {
-        hops += 1;
-        let local = decoder.decode_by_id(id).ok()?;
-        let axes = decoder.decode_by_id(local.get_ref(1)?).ok()?;
-        let point = decoder.decode_by_id(axes.get_ref(0)?).ok()?;
-        let coordinates = point.get_list(0)?;
-        for (k, slot) in at.iter_mut().enumerate() {
-            *slot += coordinates.get(k).and_then(|v| v.as_float()).unwrap_or(0.0);
-        }
-        next = local.get_ref(0);
-    }
-    Some(at)
 }
 
 /// The Z of a local placement's own offset (`IfcLocalPlacement` → `IfcAxis2Placement3D` →
@@ -730,6 +713,11 @@ END-ISO-10303-21;";
         assert_eq!(info[1], (TRUE_NORTH_KEY.to_string(), "30.0000".to_string()));
         // a file in millimetres: the offsets are told in metres
         assert_eq!(placement_info(step, 0.001)[0].1, "0.016867, 0.023452, 0");
+        let rotated = std::str::from_utf8(step).unwrap().replace("#2=IFCAXIS2PLACEMENT3D(#1,$,$);",
+            "#10=IFCDIRECTION((0.,1.,0.));\n#11=IFCDIRECTION((0.,0.,1.));\n#2=IFCAXIS2PLACEMENT3D(#1,#11,#10);");
+        let rotated_info = placement_info(rotated.as_bytes(), 1.0);
+        let xyz: Vec<f64> = rotated_info[0].1.split(", ").map(|part| part.parse().unwrap()).collect();
+        assert!((xyz[0] + 22.452).abs() < 1e-8 && (xyz[1] - 15.867).abs() < 1e-8);
         assert!(placement_info(b"ISO-10303-21;\nDATA;\nENDSEC;", 1.0).is_empty());
     }
 
