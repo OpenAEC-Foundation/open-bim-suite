@@ -15,7 +15,7 @@ const KINDS = [["plan", "Plans"], ["foundation", "Foundation"], ["pile plan", "P
 const kindOf = (d) => (KINDS.some(([k]) => k === d.kind) ? d.kind : "other");
 const number = (text) => Number(String(text).replace(",", "."));
 
-export default function Drawings({ project, run, ready, session, editable, keep, onNote, title, folded, onPdf, filter }) {
+export default function Drawings({ project, run, ready, session, editable, keep, onNote, onSaid, title, folded, onPdf, filter }) {
   // of this session of the viewer: the underlay each drawing is (by its address), and the levels
   const [laid, setLaid] = useState({});
   const [levels, setLevels] = useState([]);
@@ -69,7 +69,7 @@ export default function Drawings({ project, run, ready, session, editable, keep,
       const platform = project.source.data.find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM] ?? {};
       const path = `${folder.split("/").pop()}/${name}`;
       keep(withPlatform(project.source, { documents: [...(platform.documents ?? []).filter((x) => x.path !== path), { label: `${d.label} (IFCX)`, path, party: d.party ?? "" }] }));
-      onNote(`${name}: ${made.lines} lines as an IFCX drawing${made.left_out ? `, ${made.left_out} things left out (texts, hatches)` : ""}`);
+      (onSaid ?? onNote)(`${name}: ${made.lines} lines as an IFCX drawing${made.left_out ? `, ${made.left_out} things left out (texts, hatches)` : ""}`);
     } catch (e) {
       onNote(`The drawing could not be made an IFCX drawing: ${e.message ?? e}`);
     }

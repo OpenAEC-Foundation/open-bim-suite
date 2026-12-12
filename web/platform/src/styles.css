@@ -556,6 +556,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .views2d-new select, .views2d .place-view { flex: 1; min-width: 96px; height: 26px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-bg); color: var(--theme-text); font-size: 12px; }
 .views2d .viewlist li.on > button:first-child { font-weight: 600; color: var(--theme-accent); }
 .views2d .viewlist li.sheet { flex-wrap: wrap; }
+.note { cursor: pointer; }
+.note.info { color: var(--theme-text); border-color: var(--theme-border); }
+/* the head of the 2D views: its name on one line, its buttons beside it */
+.left-panel-toolbar .left-panel-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.left-panel-toolbar .bar-action { white-space: nowrap; flex: none; }
 .views2d .place-view { flex-basis: 100%; margin: 2px 0 4px 8px; }
 .views2d-text { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--theme-text-secondary); }
 .views2d-text input { flex: 1; height: 26px; padding: 0 8px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-bg); color: var(--theme-text); }
@@ -582,3 +587,18 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .estimate-lines td:last-child button { min-height: 24px; min-width: 28px; padding: 0 7px; margin-left: 2px; }
 .estimate-lines td .pays { display: flex; gap: 4px; }
 .estimate-lines td .pays input { min-width: 120px; margin: 0; }
+/* the branches of an IFC-Git project: inside the panel, the button after the name whole */
+.platform-left .git { min-width: 0; overflow: hidden; flex: none; }
+.platform-left .git .field select { flex: 1; min-width: 0; }
+.platform-left .git-new { flex-wrap: wrap; }
+.platform-left .git-new input { flex: 1 1 110px; }
+.platform-left .git-new button { flex: none; white-space: nowrap; }
+/* a tool beside the model: the panels of the model give way, so the view keeps its room */
+.tool-a { container-type: inline-size; }
+@container (max-width: 980px) {
+  .tool-a .platform-left { max-width: 220px; }
+  .platform-right, .platform-right.wide { width: 210px; }
+}
+@container (max-width: 700px) {
+  .platform-right, .platform-right.wide { display: none; }
+}

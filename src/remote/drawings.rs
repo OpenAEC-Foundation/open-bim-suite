@@ -74,6 +74,8 @@ fn listed(app: &App) -> Value {
         },
         "tool": tool(app),
         "tools": TOOLS,
+        // a tag says what an element made in the Modeller is; a model that was read has none
+        "taggable": app.modeller.model.iter().next().is_some(),
         "tag_types": app.document.label_types().into_iter().map(|t| t.name).collect::<Vec<_>>(),
         "tag_type": app.label_type,
     })
@@ -222,6 +224,7 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
                 match wanted {
                     "dimension" | "text" if view.is_none() && !on_sheet => return Err("open a 2D view or a sheet first: dimensions and texts are put on those, not on the 3D view".into()),
                     "tag" | "tag_all" | "coordinate" if !is_plan => return Err("open a floor plan first: tags and coordinates are put on a floor plan".into()),
+                    "tag" | "tag_all" if app.modeller.model.iter().next().is_none() => return Err("nothing to tag: a tag says what an element made in the Modeller is, and the models in the view were read from files".into()),
                     "level" if view.is_none() || is_plan => return Err("open a section first: a level mark says a height in a section".into()),
                     _ => {}
                 }

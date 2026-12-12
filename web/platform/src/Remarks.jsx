@@ -28,7 +28,7 @@ async function markupsOf(url) {
   return out;
 }
 
-export default function Remarks({ project, editable, keep, run: send, ready, selection, user, onPdf, onNote }) {
+export default function Remarks({ project, editable, keep, run: send, ready, selection, user, onPdf, onNote, onSaid = onNote }) {
   // the viewer may not be there yet: then a command answers nothing
   const run = (cmd, args) => Promise.resolve(send(cmd, args));
   const [issues, setIssues] = useState(() => readIssues(project.source));
@@ -101,7 +101,7 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
   };
   const place = async (issue) => {
     const at = await selected();
-    if (!at) return onNote("Select an element in the model first: the remark is put at its middle.");
+    if (!at) return onSaid("Select an element in the model first: the remark is put at its middle.");
     change(issue.guid, { world: at.world, elements: [...new Set([...issue.elements, ...at.elements])] });
   };
   const add = async () => {
@@ -129,7 +129,7 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
     }
     setBusy(null);
     if (found > 0) save(next);
-    onNote(`${found} new remarks read from ${paths.length} document${paths.length === 1 ? "" : "s"}${failed ? `; ${failed} could not be read` : ""}.`);
+    onSaid(`${found} new remarks read from ${paths.length} document${paths.length === 1 ? "" : "s"}${failed ? `; ${failed} could not be read` : ""}.`);
   };
   const pdfs = project.links.filter((l) => /[.]pdf$/i.test(l.path));
   const latest = (l) => l.revisions.at(-1)?.path ?? l.path;

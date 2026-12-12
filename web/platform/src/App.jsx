@@ -11,7 +11,7 @@ import BcfReports from "./Bcf.jsx";
 import Remarks from "./Remarks.jsx";
 import Views2d, { NO_DRAWING } from "./Views2d.jsx";
 import { readIssues } from "./remarks.js";
-import { readSurfacePatterns } from "./project.js";
+import { readOptions, readSurfacePatterns } from "./project.js";
 import PdfStudio, { opensInPdfStudio } from "./PdfStudio.jsx";
 import { useStored, ROLES, PARTIES, DEFAULT_USERS, DEFAULT_CHECKS, STATUS, atLeast } from "./store.js";
 import Admin from "./Admin.jsx";
@@ -86,6 +86,8 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);
+  // what went well, said where an error would be said: no error
+  const said = (text) => setNote(text ? { info: text } : null);
   const [selection, setSelection] = useState(null);
   // the 2D views and sheets of this session of the viewer, the one that shows and the tool that is on
   const [drawing, setDrawing] = useState(NO_DRAWING);
@@ -217,7 +219,7 @@ export default function App() {
   const shortName = (name) => {
     const number = String(project?.number ?? "").trim();
     let short = number && name.startsWith(`${number} `) ? name.slice(number.length + 1) : name;
-    const first = String(project?.name ?? "").split(/[s·-]/)[0];
+    const first = String(project?.name ?? "").split(/[\s·-]/)[0];
     const dash = short.indexOf(" - ");
     if (first && dash > 0 && short.slice(0, dash).toLowerCase().startsWith(first.toLowerCase())) short = short.slice(dash + 3);
     return short.trim() || name;
@@ -416,6 +418,8 @@ export default function App() {
   }, [ready, modelsIn, surfacePatterns, patterns]);
   // what shows in the viewer: a floor plan, a section, a sheet, or the 3D model (no tool marks that)
   const onPlan = drawing.shown?.kind === "plan";
+  // (a viewer of before it said so tags what it can)
+  const taggable = drawing.taggable !== false;
   const in2d = onPlan || drawing.shown?.kind === "section";
   const onSheet = drawing.shown?.kind === "sheet";
   const drawTool = (tool) =>
@@ -750,8 +754,8 @@ export default function App() {
               <Large icon="view.saved" label="Save view" disabled={!ready} onClick={saveView} />
             </Group>
             <Group name="Annotate">
-              {[["dimension", "draw.dimension", "Dimension", "Two clicks in a 2D view or on a sheet put a dimension between them", in2d || onSheet], ["tag", "panel.tags", "Tag", "A click on an element of a floor plan puts its tag by it", onPlan], ["tag_all", "panel.tags", "Tag all", "A click on an element of a floor plan tags every element of its kind in the view", onPlan], ["text", "draw.text", "Text", "A click in a 2D view or on a sheet writes the text typed under 2D views and sheets", in2d || onSheet], ["coordinate", "draw.coordinate", "Coordinate", "A click on a floor plan writes the x and y of that point in the model", onPlan], ["level", "resource.level", "Level mark", "A click in a section writes the height there", in2d && !onPlan]].map(([tool, icon, label, hint, fits]) => (
-                <Small key={tool} icon={icon} label={drawing.tool === tool ? `${label} ✓` : label} title={fits ? hint : `${hint}. Open such a view first, under 2D views and sheets: the 3D model takes no ${label.toLowerCase()}.`} disabled={!ready || !contributes || !fits} onClick={() => drawTool(drawing.tool === tool ? "none" : tool)} />
+              {[["dimension", "draw.dimension", "Dimension", "Two clicks in a 2D view or on a sheet put a dimension between them", in2d || onSheet], ["tag", "panel.tags", "Tag", "A click on an element of a floor plan puts its tag by it", onPlan && taggable], ["tag_all", "panel.tags", "Tag all", "A click on an element of a floor plan tags every element of its kind in the view", onPlan && taggable], ["text", "draw.text", "Text", "A click in a 2D view or on a sheet writes the text typed under 2D views and sheets", in2d || onSheet], ["coordinate", "draw.coordinate", "Coordinate", "A click on a floor plan writes the x and y of that point in the model", onPlan], ["level", "resource.level", "Level mark", "A click in a section writes the height there", in2d && !onPlan]].map(([tool, icon, label, hint, fits]) => (
+                <Small key={tool} icon={icon} label={drawing.tool === tool ? `${label} ✓` : label} title={fits ? hint : onPlan && tool.startsWith("tag") ? "Nothing to tag here: a tag says what an element made in the Modeller is, and the models in the view were read from files." : `${hint}. Open such a view first, under 2D views and sheets: the 3D model takes no ${label.toLowerCase()}.`} disabled={!ready || !contributes || !fits} onClick={() => drawTool(drawing.tool === tool ? "none" : tool)} />
               ))}
             </Group>
             <Group name="Tools">
@@ -844,6 +848,17 @@ export default function App() {
                         >
                           + Branch
                         </button>
+                        {(() => {
+                          // a branch goes when nothing hangs on it: no branch made from it, no option that names it
+                          const children = git.branches.filter((b) => b.from === git.current).map((b) => b.name);
+                          const options = readOptions(project.source).types.flatMap((ty) => ty.options.filter((o) => o.branch === git.current).map((o) => o.name));
+                          const why = git.current === "main" ? "The branch main stays" : children.length ? `${children.join(", ")} was made from this branch` : options.length ? `The option ${options.join(", ")} names this branch` : "";
+                          return (
+                            <button disabled={why !== ""} title={why || `Removes the branch ${git.current}; ${git.branches.find((b) => b.name === git.current)?.from || "main"} shows again`} onClick={() => setGit({ branches: git.branches.filter((b) => b.name !== git.current), current: git.branches.find((b) => b.name === git.current)?.from || "main" })}>
+                              Remove
+                            </button>
+                          );
+                        })()}
                       </div>
                     )}
                   </>
@@ -922,7 +937,7 @@ export default function App() {
                   </label>
                 )}
 
-                <Views2d project={project} keep={keep} run={run} ready={ready && !busy} loaded={inViewer.length > 0} session={`${projectId}/${restart}/${inViewer.map((m) => m.file).join("|")}`} editable={contributes} drawing={drawing} setDrawing={setDrawing} text={noteText} setText={setNoteText} selection={selection} title={title("views2d", "2D views and sheets")} folded={Boolean(sections.views2d)} onNote={setNote} onShow={() => setPage("model")} />
+                <Views2d project={project} keep={keep} run={run} ready={ready && !busy} loaded={inViewer.length > 0} session={`${projectId}/${restart}/${inViewer.map((m) => m.file).join("|")}`} editable={contributes} drawing={drawing} setDrawing={setDrawing} text={noteText} setText={setNoteText} selection={selection} title={title("views2d", "2D views and sheets")} folded={Boolean(sections.views2d)} onNote={setNote} onSaid={said} onShow={() => setPage("model")} />
                 <div className="left-panel-toolbar">
                   {title("views", "Views")}
                   <button className="bar-action" disabled={!ready} onClick={saveView} title="Keep how the view looks now">
@@ -984,8 +999,8 @@ export default function App() {
                     </li>
                   ))}
                 </ul>
-                <BcfReports project={project} run={run} ready={ready && !busy} title={title("bcf", "BCF reports")} folded={sections.bcf} filter={hit} onNote={setNote} onShow={() => setPage("model")} />
-                <Drawings project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} filter={hit} title={title("drawings", "Drawings in 3D")} folded={Boolean(sections.drawings)} onPdf={setPdf} />
+                <BcfReports project={project} run={run} ready={ready && !busy} title={title("bcf", "BCF reports")} folded={sections.bcf} filter={hit} onNote={setNote} onSaid={said} onShow={() => setPage("model")} />
+                <Drawings project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} onSaid={said} filter={hit} title={title("drawings", "Drawings in 3D")} folded={Boolean(sections.drawings)} onPdf={setPdf} />
                 {project.links?.length > 0 && (
                   <>
                     <div className="left-panel-toolbar">
@@ -1157,7 +1172,11 @@ export default function App() {
               </div>
             </div>
           )}
-          {note && <div className="note">{note}</div>}
+          {note && (
+            <div className={note.info ? "note info" : "note"} onClick={() => setNote(null)} title="Click to close">
+              {note.info ?? note}
+            </div>
+          )}
         </main>
 
         {page === "model" && (
@@ -1204,7 +1223,7 @@ export default function App() {
             {/* the remarks stay in the page under the other tabs, so their pins stay in the 3D view */}
             {project && (
               <div hidden={pane !== "remarks"}>
-                <Remarks project={project} editable={contributes} keep={keep} run={run} ready={ready && !busy} selection={selection} user={user?.name ?? ""} onPdf={setPdf} onNote={setNote} />
+                <Remarks project={project} editable={contributes} keep={keep} run={run} ready={ready && !busy} selection={selection} user={user?.name ?? ""} onPdf={setPdf} onNote={setNote} onSaid={said} />
               </div>
             )}
             {extensionPanes.map((p) => pane === p.pane && project && <React.Fragment key={p.pane}>{p.render({ project, editable: contributes, keep, run, ready: ready && !busy, selection })}</React.Fragment>)}
@@ -1340,7 +1359,7 @@ export default function App() {
           <div className={dragging ? "pane-resize tool-split on" : "pane-resize tool-split"} onMouseDown={dragSplit} onDoubleClick={() => setSplitAt(50)} title="Drag to give the model or the other tool more of the page; double click for half each" role="separator" aria-orientation="vertical" />
           <div className="tool-b">
             {pdf && project ? (
-              <PdfStudio file={pdf} files={project.links} editable={contributes} by={user.name} onRevision={(path, revision) => keep(withDocumentRevision(project.source, path, revision))} onClose={() => setPdf(null)} onNote={setNote} />
+              <PdfStudio file={pdf} files={project.links} editable={contributes} by={user.name} onRevision={(path, revision) => keep(withDocumentRevision(project.source, path, revision))} onClose={() => setPdf(null)} onNote={setNote} onSaid={said} />
             ) : (
             <>
             <Ribbon tab="tool" onTab={() => {}} tabs={[{ id: "tool", name: report.label }]}>
@@ -1370,7 +1389,7 @@ export default function App() {
       <div className="status-bar">
         <div className="status-bar-left">
           <div className="status-item">
-            <span className="status-item-label">{note ? "Error" : busy ? "Loading…" : ready ? "Ready" : "The viewer starts…"}</span>
+            <span className="status-item-label">{note && !note.info ? "Error" : busy ? "Loading…" : ready ? "Ready" : "The viewer starts…"}</span>
           </div>
           <div className="status-separator" />
           <div className="status-item">

@@ -15,7 +15,7 @@ const views2dCount = (d) => d.plans.length + d.sections.length + d.sheets.length
 const count = (answer) => (answer?.plans?.length ?? 0) + (answer?.sections?.length ?? 0) + (answer?.sheets?.length ?? 0);
 const kept = (nodes) => nodes.filter((n) => ["o3v::view::plan", "o3v::view::section", "o3v::sheet"].some((key) => n.attributes?.[key])).length;
 
-export default function Views2d({ project, keep, run: send, ready, loaded, session, editable, drawing, setDrawing, text, setText, selection, title, folded, onNote, onShow }) {
+export default function Views2d({ project, keep, run: send, ready, loaded, session, editable, drawing, setDrawing, text, setText, selection, title, folded, onNote, onSaid = onNote, onShow }) {
   const [busy, setBusy] = useState(false);
   // the viewer may not be there yet: then a command answers nothing
   const ask = async (args) => {
@@ -70,11 +70,11 @@ export default function Views2d({ project, keep, run: send, ready, loaded, sessi
     if (!answer?.nodes) return;
     const isOwn = (path) => own.current.has(path);
     const views = answer.nodes.filter((n) => !isOwn(n.path)).map((n) => (n.children ? { ...n, children: Object.fromEntries(Object.entries(n.children).filter(([, path]) => !isOwn(path))) } : n));
-    if (sameNodes(views, nodes)) return said && onNote("The 2D views are in the project file as they are.");
+    if (sameNodes(views, nodes)) return said && onSaid("The 2D views are in the project file as they are.");
     // what is written now is what the viewer has: read for this session
     read.current = { session, all: true };
     keep(withDrawingNodes(project.source, kept(views) > 0 ? views : []));
-    if (said) onNote(`${kept(views)} 2D views and sheets saved in the project file, with their dimensions, tags and texts.`);
+    if (said) onSaid(`Saved in the project file: ${kept(views)} ${kept(views) === 1 ? "2D view or sheet" : "2D views and sheets"}, with dimensions, tags and texts.`);
   };
   // the sheet or view that shows, written by the viewer and handed to the user as a file
   const write = async (format) => {
@@ -86,7 +86,7 @@ export default function Views2d({ project, keep, run: send, ready, loaded, sessi
     const url = URL.createObjectURL(new Blob([bytes], { type: types[file.format] ?? "application/octet-stream" }));
     Object.assign(document.createElement("a"), { href: url, download: file.name }).click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    onNote(`${file.name} written (${Math.max(1, Math.round(file.bytes / 1024))} kB): see your downloads.`);
+    onSaid(`${file.name} written (${Math.max(1, Math.round(file.bytes / 1024))} kB): see your downloads.`);
   };
   // an action that changes the views, or leaves one that may have been marked: then saved
   const act = async (args) => {
@@ -140,7 +140,7 @@ export default function Views2d({ project, keep, run: send, ready, loaded, sessi
         )}
         {shown.kind !== "3d" && (
           <button className="bar-action" onClick={() => act({ action: "show_3d" })} title="Back to the 3D model">
-            3D model
+            3D
           </button>
         )}
       </div>
