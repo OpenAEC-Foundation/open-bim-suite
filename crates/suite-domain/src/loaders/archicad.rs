@@ -2313,10 +2313,16 @@ impl ProfileShape {
     }
 }
 
-/// §8.13: the header ("$mm" at 366, else the first from 40): the bounding box 3 bytes after it
+/// §8.13: the header ("$mm" or "$WW" at 366, else the first from 40): the bounding box 3 bytes after it
 /// and K 64 bytes after it, then the first K fills from 68 bytes after it.
 fn profile_shape(data: &[u8]) -> Option<ProfileShape> {
-    let base = if data.get(366..369) == Some(b"$mm") { 366 } else { (40..data.len().saturating_sub(2)).find(|&i| &data[i..i + 3] == b"$mm")? };
+    // The marker can also occur in the preamble at byte 27, before the actual section.
+    let marker = |bytes: &[u8]| bytes == b"$mm" || bytes == b"$WW";
+    let base = if data.get(366..369).is_some_and(marker) {
+        366
+    } else {
+        40 + data.get(40..)?.windows(3).position(marker)?
+    };
     let bbox = [3, 11, 19, 27].map(|k| f64_at(data, base + k).unwrap_or(f64::NAN));
     let k = u32_at(data, base + 64)? as usize;
     if !bbox.iter().all(|v| v.is_finite()) || bbox[0] > bbox[2] || bbox[1] > bbox[3] || !(1..=1000).contains(&k) {
@@ -5247,8 +5253,11 @@ mod tests {
         let ell = fill_bytes(&[vec![[0.0, 0.0], [0.3, 0.0], [0.3, 0.1], [0.1, 0.1], [0.1, 0.3], [0.0, 0.3]]], &[]);
         let mut bad = profile_data([0.0, 0.0, 0.3, 0.1], 1, std::slice::from_ref(&flat));
         bad[366..369].copy_from_slice(b"xxx");
+        let mut alternate = profile_data([0.0, 0.0, 0.2, 0.2], 1, std::slice::from_ref(&arc));
+        alternate[27..30].copy_from_slice(b"$WW");
+        alternate[366..369].copy_from_slice(b"$WW");
         let profiles = [
-            profile_data([0.0, 0.0, 0.2, 0.2], 1, std::slice::from_ref(&arc)),
+            alternate,
             profile_data([0.0, 0.0, 0.3, 0.1], 1, std::slice::from_ref(&flat)),
             profile_data([0.0, 0.0, 0.3, 0.1], 1, std::slice::from_ref(&flat)),
             profile_data([-0.05, 0.0, 0.05, 0.2], 2, &[fill_bytes(&[rectangle(-0.05, 0.0, 0.05, 0.2)], &[])])[..434 + 100].to_vec(),
