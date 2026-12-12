@@ -2199,6 +2199,16 @@
     "Don't save throws them away.": "Spara inte kastar dem.",
     "Not saved": "Inte sparat",
     "Save…": "Spara…",
-    "There are changes that are not saved yet:": "Det finns ändringar som inte har sparats än:"
+    "There are changes that are not saved yet:": "Det finns ändringar som inte har sparats än:",
+    "As loaded": "Som inläst",
+    "Coordinate base": "Koordinatbas",
+    "File name pattern": "Filnamnsmönster",
+    "Internal origin": "Intern origo",
+    "Map conversion": "Kartkonvertering",
+    "Site placement": "Tomtens placering",
+    "The file holds:": "Filen innehåller:",
+    "True north": "Sann norr",
+    "World coordinates": "Världskoordinater",
+    "offset": "förskjutning"
   }
 }

@@ -2199,6 +2199,16 @@
     "Don't save throws them away.": "Kaydetme onları atar.",
     "Not saved": "Kaydedilmedi",
     "Save…": "Kaydet…",
-    "There are changes that are not saved yet:": "Henüz kaydedilmemiş değişiklikler var:"
+    "There are changes that are not saved yet:": "Henüz kaydedilmemiş değişiklikler var:",
+    "As loaded": "Yüklendiği gibi",
+    "Coordinate base": "Koordinat tabanı",
+    "File name pattern": "Dosya adı deseni",
+    "Internal origin": "İç orijin",
+    "Map conversion": "Harita dönüşümü",
+    "Site placement": "Saha yerleşimi",
+    "The file holds:": "Dosya şunları içerir:",
+    "True north": "Gerçek kuzey",
+    "World coordinates": "Dünya koordinatları",
+    "offset": "kayma"
   }
 }

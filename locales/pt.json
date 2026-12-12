@@ -2199,6 +2199,16 @@
     "Don't save throws them away.": "Não guardar descarta-as.",
     "Not saved": "Não guardado",
     "Save…": "Guardar…",
-    "There are changes that are not saved yet:": "Há alterações que ainda não foram guardadas:"
+    "There are changes that are not saved yet:": "Há alterações que ainda não foram guardadas:",
+    "As loaded": "Como carregado",
+    "Coordinate base": "Base de coordenadas",
+    "File name pattern": "Padrão do nome do ficheiro",
+    "Internal origin": "Origem interna",
+    "Map conversion": "Conversão cartográfica",
+    "Site placement": "Posição do terreno",
+    "The file holds:": "O ficheiro contém:",
+    "True north": "Norte verdadeiro",
+    "World coordinates": "Coordenadas do mundo",
+    "offset": "deslocamento"
   }
 }

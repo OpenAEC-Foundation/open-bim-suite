@@ -2199,6 +2199,16 @@
     "Don't save throws them away.": "Ne pas enregistrer les abandonne.",
     "Not saved": "Non enregistré",
     "Save…": "Enregistrer…",
-    "There are changes that are not saved yet:": "Des modifications ne sont pas encore enregistrées :"
+    "There are changes that are not saved yet:": "Des modifications ne sont pas encore enregistrées :",
+    "As loaded": "Comme chargé",
+    "Coordinate base": "Base de coordonnées",
+    "File name pattern": "Modèle de nom de fichier",
+    "Internal origin": "Origine interne",
+    "Map conversion": "Conversion cartographique",
+    "Site placement": "Placement du site",
+    "The file holds:": "Le fichier contient :",
+    "True north": "Nord vrai",
+    "World coordinates": "Coordonnées mondiales",
+    "offset": "décalage"
   }
 }
