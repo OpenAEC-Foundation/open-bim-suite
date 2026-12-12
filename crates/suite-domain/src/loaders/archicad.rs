@@ -1,12 +1,12 @@
 //! Archicad projects (.pln) and archives (.pla) of Archicad 24 to 29: walls (with their windows
 //! and doors cut out), slabs and columns as extruded footprints, beams along their axis, roof
-//! planes, library objects as simplified solids, meshes as terrain bodies and zones, grouped per story. Written
+//! planes, library objects as meshes or simplified solids, meshes as terrain bodies and zones, grouped per story. Written
 //! from a clean-room specification of the file structure (SPEC v0.9, section numbers in the
 //! comments): a container of 16-byte items with QuickLZ groups, object records with associations,
 //! stories, the element polygon, the wall fields, columns and beams with their cross-sections
 //! (rectangular, round or an own profile), roof planes, windows and doors as openings, the place,
 //! size and height of library objects, meshes with their triangulation cache, and zones. Window and
-//! door frames, the shapes of library objects (code), curved roofs and zones cut by roofs are not
+//! door frames, dynamic library scripts, curved roofs and zones cut by roofs are not
 //! read yet.
 //!
 //! Archicad is Z up in metres, as the viewer: coordinates are taken as they are.
@@ -15,6 +15,8 @@ use super::{Loaded, Loader, Phase, Progress, Source};
 use crate::model::{Layer, ProjectData};
 use std::collections::HashMap;
 use std::io::{BufReader, Cursor, Read};
+
+mod gdl;
 
 pub struct ArchicadLoader;
 
@@ -108,6 +110,8 @@ const OBJECT_LIBRARY: Guid = guid("3e459f182eea384eafe9660d1d25afc6");
 const LIBRARY_PARAMETERS: Guid = guid("a4f0eb76efc23f48a1a828d3adde99a0");
 /// §5 (v0.7): the classes of an object's outline cache, library reference and parameter block.
 const OUTLINE: Guid = guid("d3858d46688b6d48903456beaad7ad95");
+const EMBEDDED_PART: Guid = guid("93a4ef5691439649a0561f18c2e4efdf");
+const ARCHIVE_PART: Guid = guid("2cf8aa6f31c18b4fb1d99706144935dd");
 const LIBRARY: Guid = guid("3da3fc2b38bde349bf6d52ac8b850b9f");
 const PARAMETERS: Guid = guid("7d22db11e4dbaf4588b66fddea993f71");
 /// §5, §8.11 (v0.8): meshes (terrain), their triangulation cache and the association to it.
@@ -312,6 +316,10 @@ struct Records {
     outlines: HashMap<Guid, Outline>,
     libraries: HashMap<Guid, (Option<Guid>, Option<String>)>,
     parameters: HashMap<Guid, ObjectParameters>,
+    part_keys: HashMap<Guid, gdl::Key>,
+    mappings: HashMap<Guid, gdl::Matrix>,
+    scripts: HashMap<gdl::Key, Body>,
+    script_bytes: usize,
     /// Layouts: their name, number and master layout.
     layouts: Vec<Layout>,
     /// What is drawn on layouts and masters, by the layout or master it names.
@@ -538,7 +546,7 @@ impl Records {
             MESH, MESH_CACHE, ZONE, PROFILE, MORPH, MORPH_BODY, STAIR, STAIR_SCHEME, RAILING, RAILING_SEGMENT, SEGMENT_CACHE, RAILING_CACHE,
             WALL, SLAB, STORY, STORY_LEVEL, LINK, COLUMN, BEAM, ROOF, WINDOW, DOOR, OBJECT, OUTLINE, LIBRARY, PARAMETERS, COLUMN_SEGMENT,
             BEAM_SEGMENT, SECTION_RECT, SECTION_ROUND, SECTION_PROFILE, LAYOUT, LINE_2D, POLYLINE_2D, TEXT_2D, DRAWING,
-            DRAWING_SOURCE, VIEW,
+            DRAWING_SOURCE, VIEW, EMBEDDED_PART, ARCHIVE_PART,
         ];
         match payload(b, |class| classes.contains(class)) {
             Payload::Data(p) => self.record(object, &p),
@@ -695,11 +703,27 @@ impl Records {
                     self.outlines.insert(object, Outline { bounds: object_outline(data), xy });
                 }
             }
+            EMBEDDED_PART | ARCHIVE_PART => {
+                if let Some((key, text)) = gdl::script(data) {
+                    if self.script_bytes + text.len() <= 32 << 20 && !self.scripts.contains_key(&key) {
+                        if let Some(body) = gdl::parse(text) {
+                            self.script_bytes += text.len();
+                            self.scripts.insert(key, body);
+                        }
+                    }
+                }
+            }
             LIBRARY => {
+                if let Some(key) = data.get(12..44).and_then(|b| b.try_into().ok()) {
+                    self.part_keys.insert(object, key);
+                }
                 let parameters = links.iter().find(|l| l.1 == LIBRARY_PARAMETERS).map(|l| l.2);
                 self.libraries.insert(object, (parameters, library_name(data)));
             }
             PARAMETERS => {
+                if let Some(m) = gdl::mapping(data) {
+                    self.mappings.insert(object, m);
+                }
                 self.parameters.insert(object, object_parameters(data));
             }
             LINK => {
@@ -1700,6 +1724,7 @@ struct Stats {
     /// fields, the 2D ones (ZZYZX 0), and those whose fields do not read.
     objects_skipped: usize,
     objects_detailed: usize,
+    objects_scripted: usize,
     objects_ambiguous: usize,
     objects_flat: usize,
     objects_unreadable: usize,
@@ -3426,8 +3451,9 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
 
     stats.openings_skipped = stats.openings_missing + stats.openings_unreadable + stats.openings_wall_skipped + stats.openings_too_many;
 
-    // §8.10: placed library objects as simplified solids
+    // §8.10: placed library objects as meshes or simplified solids
     stats.objects_unreadable = records.objects_too_large;
+    let mut script_faces = 0usize;
     for object in &records.objects {
         let outline = object.outline.and_then(|g| records.outlines.get(&g));
         let library = object.library.and_then(|g| records.libraries.get(&g));
@@ -3464,6 +3490,25 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
             props.insert("Height".into(), "unknown (drawn 1000 mm high)".into());
         }
         let record = Record { guid: object.guid, story: Some(object.story), top_link: None, segment: None, openings: Vec::new(), cache: None, data: Vec::new() };
+        let body = object.library.and_then(|id| records.part_keys.get(&id)).and_then(|k| records.scripts.get(k));
+        let mapping = library.and_then(|l| l.0).and_then(|id| records.mappings.get(&id));
+        if let (Some(body), Some(&mapping)) = (body, mapping) {
+            let m = gdl::placement(mapping, f.at, f.rotation, z.0);
+            let [x, y, bounds] = ranges(body.vertices.iter().map(|&v| gdl::point(&m, v)));
+            if script_faces + body.faces.len() <= 1_000_000 && [x, y, bounds].iter().all(|&(a, b)| a >= -1e7 && b <= 1e7 && b >= a) {
+                let mut attributes = props.clone();
+                attributes.remove("Height");
+                attributes.insert("Geometry".into(), "GDL mesh".into());
+                let size = [x.1 - x.0, y.1 - y.0, bounds.1 - bounds.0];
+                attributes.insert("Size".into(), format!("{} × {} × {} mm", mm(size[0]), mm(size[1]), mm(size[2])).into());
+                if add(&mut objects, &record, bounds, &|layer| push_morph(layer, body, &m, 0.0), attributes) {
+                    stats.objects_scripted += 1;
+                    script_faces += body.faces.len();
+                    stats.objects.push(ObjectOut { name, size, height_known: true, shape, x, y, z: bounds });
+                    continue;
+                }
+            }
+        }
         let prism = Prism { contours: vec![footprint], z };
         let parts = params.filter(|_| shape == ObjectShape::Turned && height.is_some()).and_then(|p| furniture(&name, p, &prism));
         props.insert("Geometry".into(), if parts.is_some() { "Simplified from parameters" } else { "Bounding box" }.into());
@@ -3904,7 +3949,7 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
         ])),
         (
             "Archicad elements not read yet".into(),
-            "Window and door frames, glass and leaves, scripted library geometry (simplified or boxed), morph materials, curved roofs and \
+            "Window and door frames, glass and leaves, unsupported library scripts (simplified or boxed), morph materials, curved roofs and \
              shells, and zones cut by roofs"
                 .into(),
         ),
@@ -3954,9 +3999,12 @@ fn mesh_text(stats: &Stats) -> String {
 
 fn object_text(stats: &Stats) -> String {
     let unknown = stats.objects.iter().filter(|o| !o.height_known).count();
-    let mut out = format!("{} drawn as boxes ({unknown} with an unknown height), {} skipped", stats.objects.len() - stats.objects_detailed, stats.objects_skipped);
+    let mut out = format!("{} drawn as boxes ({unknown} with an unknown height), {} skipped", stats.objects.len() - stats.objects_detailed - stats.objects_scripted, stats.objects_skipped);
     if stats.objects_detailed > 0 {
         out.insert_str(0, &format!("{} simplified from parameters, ", stats.objects_detailed));
+    }
+    if stats.objects_scripted > 0 {
+        out.insert_str(0, &format!("{} from GDL meshes, ", stats.objects_scripted));
     }
     let why: Vec<String> = [
         (stats.objects_ambiguous, "without a single place for their fields"),
