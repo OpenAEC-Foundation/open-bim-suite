@@ -2199,6 +2199,14 @@
     "Don't save throws them away.": "No guardar las descarta.",
     "Not saved": "Sin guardar",
     "Save…": "Guardar…",
-    "There are changes that are not saved yet:": "Hay cambios que aún no se han guardado:"
+    "There are changes that are not saved yet:": "Hay cambios que aún no se han guardado:",
+    "Butt to profile": "A tope al perfil",
+    "Bevelled mitre": "Inglete biselado",
+    "Cut through": "Cortado por la otra",
+    "Not joined": "Sin unir",
+    "start": "inicio",
+    "end": "fin",
+    "crossing": "cruce",
+    "the corner is too sharp to join; the end is left square": "La esquina es demasiado aguda para unirla; el extremo queda recto"
   }
 }

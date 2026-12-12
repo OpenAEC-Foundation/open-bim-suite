@@ -2199,6 +2199,14 @@
     "Don't save throws them away.": "Spara inte kastar dem.",
     "Not saved": "Inte sparat",
     "Save…": "Spara…",
-    "There are changes that are not saved yet:": "Det finns ändringar som inte har sparats än:"
+    "There are changes that are not saved yet:": "Det finns ändringar som inte har sparats än:",
+    "Butt to profile": "Stumfog mot profil",
+    "Bevelled mitre": "Avfasad gering",
+    "Cut through": "Genomskuren",
+    "Not joined": "Inte ansluten",
+    "start": "början",
+    "end": "slut",
+    "crossing": "korsning",
+    "the corner is too sharp to join; the end is left square": "Hörnet är för spetsigt för att anslutas; änden lämnas rak"
   }
 }

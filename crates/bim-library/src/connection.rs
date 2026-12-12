@@ -117,6 +117,9 @@ pub enum Recipe {
     Mitre,
     /// The first element cuts its body out of the second.
     Cut,
+    /// The second member stops at the web of the first, an I-section, and is coped around its
+    /// flanges (the kernel's profile-following butt).
+    ButtToProfile,
     /// A plate on the member's end, bolted to the face it stops short of. `margin`: how far the
     /// plate reaches past the profile; `rows`: bolts in each of its two rows.
     EndPlate { thickness: f64, margin: f64, bolt: f64, hole: f64, rows: u32 },
@@ -138,7 +141,7 @@ impl Recipe {
         let mm = |v: f64| format!("{} mm", millimetres(v, lang));
         let say = |dutch: &'static str, english: &'static str| if nl { dutch } else { english };
         match *self {
-            Recipe::Butt | Recipe::Mitre | Recipe::Cut => Vec::new(),
+            Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile => Vec::new(),
             Recipe::EndPlate { thickness, margin, bolt, hole, rows } => vec![
                 (say("Plaatdikte", "Plate thickness"), mm(thickness)),
                 (say("Plaat buiten het profiel", "Plate past the profile"), mm(margin)),
@@ -168,6 +171,7 @@ impl Recipe {
             Recipe::Butt => pick("Stompe aansluiting", "Butt joint", "Stumpfer Anschluss", "Assemblage bout à bout"),
             Recipe::Mitre => pick("Verstek", "Mitre", "Gehrung", "Assemblage à onglet"),
             Recipe::Cut => pick("Sparing", "Cut-out", "Aussparung", "Réservation"),
+            Recipe::ButtToProfile => pick("Stomp op profiel", "Butt to profile", "Stumpfer Anschluss am Profil", "Assemblage bout à bout sur profilé"),
             Recipe::EndPlate { thickness, bolt, rows, .. } => format!("{} {} mm, 2 × {rows} M{}", pick("Kopplaat", "End plate", "Stirnplatte", "Platine d'about"), mm(thickness), mm(bolt)),
             Recipe::FinPlate { thickness, bolt, rows, .. } => format!("{} {} mm, {rows} × M{}", pick("Lipplaat", "Fin plate", "Fahnenblech", "Gousset"), mm(thickness), mm(bolt)),
         }
@@ -191,7 +195,7 @@ impl Recipe {
             }
         };
         match *self {
-            Recipe::Butt | Recipe::Mitre | Recipe::Cut => Ok(()),
+            Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile => Ok(()),
             Recipe::EndPlate { thickness, margin, bolt, hole, rows } => {
                 plate(thickness, bolt, hole, rows)?;
                 if !(margin.is_finite() && margin >= hole && margin <= 0.5) {
@@ -337,7 +341,7 @@ pub fn starter() -> Vec<ConnectionType> {
         let d = f64::from(bolt) / 1000.0;
         steel(&format!("end-plate.m{bolt}-2x{rows}"), Recipe::EndPlate { thickness, margin, bolt: d, hole: f64::from(bolt + 2) / 1000.0, rows })
     };
-    let mut types = vec![steel("butt", Recipe::Butt), steel("mitre", Recipe::Mitre)];
+    let mut types = vec![steel("butt", Recipe::Butt), steel("mitre", Recipe::Mitre), steel("butt-to-profile", Recipe::ButtToProfile)];
     // fin plates: M16 on an 8 mm plate, M20 on 10 mm (the kernel's own default is M20 × 3),
     // M24 on 12 mm
     for rows in 2..=4 {
@@ -371,7 +375,7 @@ mod tests {
     #[test]
     fn the_starter_types_hold_together_under_stable_keys() {
         let types = starter();
-        assert_eq!(types.len(), 25);
+        assert_eq!(types.len(), 26);
         let keys: HashSet<&str> = types.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(keys.len(), types.len(), "every key once");
         for t in &types {
@@ -390,6 +394,11 @@ mod tests {
         let fin = by("steel.fin-plate.m20-3");
         assert_eq!((fin.name(Lang::Nl), fin.name(Lang::En), fin.name(Lang::De), fin.name(Lang::Fr)), ("Lipplaat 10 mm, 3 × M20".into(), "Fin plate 10 mm, 3 × M20".into(), "Fahnenblech 10 mm, 3 × M20".into(), "Gousset 10 mm, 3 × M20".into()));
         assert_eq!(by("steel.end-plate.m24-2x4").name(Lang::Nl), "Kopplaat 25 mm, 2 × 4 M24");
+        // a butt that follows the web of an I-section is a steel type of its own, named in every language
+        let follow = by("steel.butt-to-profile");
+        assert_eq!((follow.recipe, follow.family, follow.between, follow.material.clone()), (Recipe::ButtToProfile, Family::Steel, Between::Members, None));
+        assert_eq!((follow.name(Lang::Nl), follow.name(Lang::En)), ("Stomp op profiel".into(), "Butt to profile".into()));
+        assert!(follow.recipe.sizes(Lang::En).is_empty() && !follow.recipe.has_parts());
         assert_eq!((by("services.penetration").name(Lang::Nl), by("timber.mitre").name(Lang::En)), ("Doorvoer".into(), "Mitre".into()));
         assert_eq!(fin.recipe.sizes(Lang::En), [("Plate thickness", "10 mm".to_string()), ("Gap to the face", "10 mm".to_string()), ("Edge distance", "40 mm".to_string()), ("Bolts", "3 × M20".to_string()), ("Holes", "22 mm".to_string())]);
         // steel and timber are of the main structure; a penetration takes its elements' code
@@ -423,7 +432,7 @@ mod tests {
         assert_eq!(read.connection_types, library.connection_types);
         assert_eq!(read.connection_type("steel.fin-plate.m20-3"), library.connection_type("steel.fin-plate.m20-3"));
         assert_eq!(read.connection_type("office.fin-plate.m20-3-12"), Some(&own));
-        assert_eq!(read.connection_types_of(Family::Steel).count(), 22);
+        assert_eq!(read.connection_types_of(Family::Steel).count(), 23);
         assert!(read.connection_types_of(Family::Masonry).next().is_none() && read.connection_type("steel.fin-plate").is_none());
         // the code's types count it; a library that has a key does not take it again
         assert_eq!(read.coded("28.1", false), ["office.fin-plate.m20-3-12"]);

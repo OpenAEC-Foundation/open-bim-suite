@@ -1123,11 +1123,14 @@ impl App {
         self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::Linear)).count()
     }
 
-    /// Whether two modelled elements that a butt connection can join are selected: two linear
-    /// ones, or two building systems.
+    /// Two linear members, two building systems or two walls can meet at a butt joint.
     pub(crate) fn selected_joinable(&self) -> bool {
-        let bases: Vec<bim_core::BaseKind> = self.selected_modelled().into_iter().filter_map(|id| self.modeller.model.get(id).map(|e| e.base())).filter(|b| *b != bim_core::BaseKind::Connection).collect();
-        matches!(bases[..], [a, b] if a == b && matches!(a, bim_core::BaseKind::Linear | bim_core::BaseKind::System))
+        let picked = self.selected_modelled();
+        let mut elements = picked.iter().filter_map(|id| self.modeller.model.get(*id))
+            .filter(|e| e.base() != bim_core::BaseKind::Connection);
+        let (Some(a), Some(b), None) = (elements.next(), elements.next(), elements.next()) else { return false };
+        a.base() == b.base() && (matches!(a.base(), bim_core::BaseKind::Linear | bim_core::BaseKind::System)
+            || (a.class() == "IfcWall" && b.class() == "IfcWall"))
     }
 
     /// How many modelled elements with a body (not connections) are selected.
@@ -1142,8 +1145,8 @@ impl App {
         // refuses a mixed pair); a cut any two with a body, the first cutting the second
         let fits = |e: &Element| match kind {
             ConnectionKind::Cut => e.base() != bim_core::BaseKind::Connection,
-            ConnectionKind::Butt | ConnectionKind::Apart => matches!(e.base(), bim_core::BaseKind::Linear | bim_core::BaseKind::System),
-            ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) => e.base() == bim_core::BaseKind::Linear,
+            ConnectionKind::Butt | ConnectionKind::Apart => matches!(e.base(), bim_core::BaseKind::Linear | bim_core::BaseKind::System) || e.class() == "IfcWall",
+            ConnectionKind::Mitre | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) => e.base() == bim_core::BaseKind::Linear,
         };
         let picked: Vec<ElementId> = self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(fits)).collect();
         let [primary, secondary] = picked[..] else {
@@ -1868,6 +1871,7 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
         Shape::Connection(c) => {
             let kind = match c.kind {
                 ConnectionKind::Butt => "Butt",
+                ConnectionKind::ButtToProfile => "Butt to profile",
                 ConnectionKind::Mitre => "Mitre",
                 ConnectionKind::Cut => "Cut",
                 ConnectionKind::EndPlate(_) => "End plate",

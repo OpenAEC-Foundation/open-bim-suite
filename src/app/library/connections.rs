@@ -18,7 +18,7 @@
 //! what typed words find; a favourite and a last used type is also a button to give with a click.
 //!
 //! Not yet: previews in the picker, only the types that fit the meeting, a key, applying a type
-//! to all like meetings at once, and the families the kernel has no recipe for.
+//! to all like meetings at once, and the families the kernel has no recipe for (a splice, a base plate, a bend, a tee, a transition).
 
 use crate::app::libraries::{Category, Shelf};
 use crate::app::{App, Message, FONT_BOLD};
@@ -39,6 +39,7 @@ pub fn kind(recipe: &Recipe) -> ConnectionKind {
         Recipe::Butt => ConnectionKind::Butt,
         Recipe::Mitre => ConnectionKind::Mitre,
         Recipe::Cut => ConnectionKind::Cut,
+        Recipe::ButtToProfile => ConnectionKind::ButtToProfile,
         Recipe::EndPlate { thickness, margin, bolt, hole, rows } => ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows }),
         Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows } => ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows }),
     }
@@ -50,6 +51,7 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
         ConnectionKind::Butt => Recipe::Butt,
         ConnectionKind::Mitre => Recipe::Mitre,
         ConnectionKind::Cut => Recipe::Cut,
+        ConnectionKind::ButtToProfile => Recipe::ButtToProfile,
         ConnectionKind::EndPlate(EndPlate { thickness, margin, bolt, hole, rows }) => Recipe::EndPlate { thickness, margin, bolt, hole, rows },
         ConnectionKind::FinPlate(FinPlate { thickness, gap, edge, bolt, hole, rows }) => Recipe::FinPlate { thickness, gap, edge, bolt, hole, rows },
         ConnectionKind::Apart | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) => return None,
@@ -161,7 +163,7 @@ fn put(recipe: &mut Recipe, field: Field, typed: &str) -> bool {
 fn fields(recipe: &Recipe, l: Language) -> Vec<(Field, &'static str, String)> {
     let mm = |v: f64| bim_library::millimetres(v, Lang::En);
     match *recipe {
-        Recipe::Butt | Recipe::Mitre | Recipe::Cut => Vec::new(),
+        Recipe::Butt | Recipe::Mitre | Recipe::Cut | Recipe::ButtToProfile => Vec::new(),
         Recipe::EndPlate { thickness, margin, bolt, hole, rows } => vec![
             (Field::Thickness, l.text("Plaatdikte (mm)", "Plate thickness (mm)"), mm(thickness)),
             (Field::Margin, l.text("Plaat buiten het profiel (mm)", "Plate past the profile (mm)"), mm(margin)),
@@ -365,6 +367,10 @@ mod tests {
         assert_eq!(type_of(&library, &ConnectionKind::FinPlate(FinPlate::default())).map(|t| t.id.as_str()), Some("steel.fin-plate.m20-3"));
         assert_eq!(type_of(&library, &ConnectionKind::EndPlate(EndPlate::default())).map(|t| t.id.as_str()), Some("steel.end-plate.m20-2x2"));
         assert_eq!(type_of(&library, &ConnectionKind::Butt).map(|t| t.id.as_str()), Some("steel.butt"));
+        // a butt that follows the profile is a type of its own, found by what it does
+        assert_eq!(type_of(&library, &ConnectionKind::ButtToProfile).map(|t| t.id.as_str()), Some("steel.butt-to-profile"));
+        assert_eq!(recipe(&ConnectionKind::ButtToProfile), Some(Recipe::ButtToProfile));
+        assert_eq!(kind(&Recipe::ButtToProfile), ConnectionKind::ButtToProfile);
         // a plate of sizes no type has is of none; two elements kept apart are no connection
         assert!(type_of(&library, &ConnectionKind::FinPlate(FinPlate { thickness: 0.011, ..FinPlate::default() })).is_none());
         assert!(recipe(&ConnectionKind::Apart).is_none() && type_of(&library, &ConnectionKind::Apart).is_none());
@@ -378,7 +384,7 @@ mod tests {
         let p = app.theme.palette();
         let l = Language::English;
         let per: Vec<usize> = Family::ALL.iter().map(|family| app.connection_tiles(p, l, &app.library, *family).len()).collect();
-        assert_eq!(per, [21, 2, 0, 1, 0, 0, 0, 1]);
+        assert_eq!(per, [22, 2, 0, 1, 0, 0, 0, 1]);
         app.connection_update(ConnectionMessage::Pick("steel.fin-plate.m20-3".into()));
         // of another library: its sizes, and the way to take it
         let other = Library::starter();

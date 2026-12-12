@@ -2199,6 +2199,14 @@
     "Don't save throws them away.": "Kaydetme onları atar.",
     "Not saved": "Kaydedilmedi",
     "Save…": "Kaydet…",
-    "There are changes that are not saved yet:": "Henüz kaydedilmemiş değişiklikler var:"
+    "There are changes that are not saved yet:": "Henüz kaydedilmemiş değişiklikler var:",
+    "Butt to profile": "Profile alın",
+    "Bevelled mitre": "Pah kırılmış gönye",
+    "Cut through": "Kesilmiş",
+    "Not joined": "Bağlanmadı",
+    "start": "başlangıç",
+    "end": "bitiş",
+    "crossing": "kesişim",
+    "the corner is too sharp to join; the end is left square": "Köşe birleştirmek için çok keskin; uç dik kalır"
   }
 }

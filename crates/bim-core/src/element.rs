@@ -1054,6 +1054,10 @@ pub enum ConnectionKind {
     Butt,
     /// Both members are cut by the plane that halves the angle between them.
     Mitre,
+    /// The secondary member runs on to the deepest face of the primary that its section meets
+    /// (an I-section's web) and is cut around the rest of the primary's outline: the butt that
+    /// follows the first member's profile (see [`crate::join::JoinKind::ButtToProfile`]).
+    ButtToProfile,
     /// The primary element cuts its body out of the secondary one (a beam through a wall, a duct
     /// through a slab). Any two elements with a body; the secondary keeps what is left.
     Cut,
