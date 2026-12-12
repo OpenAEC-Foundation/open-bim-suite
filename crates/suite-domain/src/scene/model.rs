@@ -269,6 +269,8 @@ pub const ALIGN_LIMIT: f64 = 10_000.0;
 /// sheets.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectData {
+    /// IFCX node paths of editable elements, keyed by their numeric kernel IDs.
+    pub authored_paths: HashMap<u64, String>,
     /// How the file's browser can order its views (Revit): each of its organizations, with the
     /// folders of each of [`Model::views`] of this file; and the one it is taken to show.
     pub view_orders: Vec<ViewOrder>,
@@ -1078,6 +1080,11 @@ impl Model {
                     translate(&mut layer.positions, t);
                 }
                 layers.push(layer);
+            }
+            for (id, path) in &model.project.authored_paths {
+                if let Some(mapped) = remap.get(id) {
+                    project.authored_paths.insert(*mapped, path.clone());
+                }
             }
             props.extend(model.props.iter().map(|(id, value)| (remap[&id], with_source(value, &source, labels.get(m)))));
             parts.extend(model.structural.iter().map(|part| part.renumbered(first_origin + part.model, |id| remap[&id])));
