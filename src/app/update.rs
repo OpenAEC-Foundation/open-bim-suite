@@ -168,6 +168,10 @@ impl App {
                 self.new_model(level);
             }
             Message::Reinforcement(action) => self.rebar_action(action),
+            Message::StairDialog(action, l) => return self.stair_dialog(action, l),
+            Message::StairReady(project, l) => self.stair_ready(&project, l),
+            Message::StairFailed(e) => self.status = Status::Error(e),
+            Message::StairSaved(name) => self.status = Status::Loaded(name),
             Message::ModelTool(tool) => self.start_model_tool(tool),
             Message::GridTool => self.toggle_grid_tool(),
             Message::RebarTool(tool) => self.toggle_rebar_tool(tool),

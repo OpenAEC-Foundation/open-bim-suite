@@ -42,6 +42,7 @@ pub(super) fn class_label(class: &str, l: Language) -> &'static str {
         "IfcCovering" => l.text("Plafonds", "Ceilings"),
         "IfcDoor" => l.text("Deuren", "Doors"),
         "IfcWindow" => l.text("Ramen", "Windows"),
+        "IfcStair" => l.text("Trappen", "Stairs"),
         "IfcColumn" => l.text("Kolommen", "Columns"),
         "IfcBeam" => l.text("Balken", "Beams"),
         "IfcMember" => l.text("Staven", "Members"),
@@ -52,7 +53,7 @@ pub(super) fn class_label(class: &str, l: Language) -> &'static str {
 }
 
 /// The order of the kinds in the list.
-pub(super) const CLASSES: [&str; 13] = ["IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcColumn", "IfcBeam", "IfcMember", "IfcCurtainWall", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements"];
+pub(super) const CLASSES: [&str; 14] = ["IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcStair", "IfcColumn", "IfcBeam", "IfcMember", "IfcCurtainWall", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements"];
 
 impl App {
     /// Whether the explorer has its Project tab: the Modeller is shown.

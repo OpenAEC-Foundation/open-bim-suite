@@ -31,6 +31,7 @@ use openaec_ui::Language;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub mod stair_studio;
 pub mod grids;
 pub mod browser;
 pub mod cursor3d;

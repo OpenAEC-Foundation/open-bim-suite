@@ -423,6 +423,16 @@ impl Studio {
             let on = app.modeller.tool.is_some_and(|t| t.0 == tool);
             list.push(Command::new(tool.id(), tool.label(l), go(Message::ModelTool(Some((tool, tool.label(l)))))).icon(small(tool.icon()), large(tool.icon())).mode(on).enabled(loaded));
         }
+        {
+            use crate::app::modeller::stair_studio::Action;
+            for (id, label, action, icon, enabled) in [
+                ("stair.place", l.text("Steektrap plaatsen", "Place straight stair"), Action::Place, "file.open", loaded),
+                ("stair.detail", l.text("Detailmodel toevoegen", "Add stair detail"), Action::Detail, "file.import", loaded && !cfg!(target_arch = "wasm32")),
+                ("stair.export", l.text("Steektrap exporteren", "Export straight stair"), Action::Export, "file.save-as", app.stair_project().is_some()),
+            ] {
+                list.push(Command::new(id, label, go(Message::StairDialog(action, l))).icon(small(icon), large(icon)).enabled(enabled).dialog());
+            }
+        }
         // one button for the frame of a door or a window: it starts the one used last, and the
         // strip of the tool switches between them
         {

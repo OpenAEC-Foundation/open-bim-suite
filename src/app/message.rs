@@ -423,6 +423,10 @@ pub enum Message {
     /// Start an empty model to model in, its first level named so.
     NewModel(&'static str),
     /// Switch a modelling tool on (what it places named so), or off (`None`).
+    StairDialog(modeller::stair_studio::Action, openaec_ui::Language),
+    StairReady(serde_json::Value, openaec_ui::Language),
+    StairFailed(String),
+    StairSaved(String),
     ModelTool(Option<(modeller::ModelTool, &'static str)>),
     /// Join the two linear elements selected (the first is the primary), the joint named so.
     Connect(bim_core::ConnectionKind, &'static str),
