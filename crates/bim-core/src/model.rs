@@ -157,14 +157,29 @@ impl Model {
         self.index().joints.get(&id).into_iter().flatten().filter_map(|c| self.elements.get(c))
     }
 
-    /// The walls that may reach one of `points` (in the project's own coordinates), in id order:
-    /// every wall whose axis passes within its half thickness of one of them is among them.
-    pub(crate) fn walls_near(&self, points: &[DVec2]) -> Vec<&Element> {
+    /// The joints wall `id` makes with other walls, as they are made: at its start and end per
+    /// height band, and where walls cross it, each with its finish (a mitre, a bevelled sharp
+    /// corner, running through, stopping at a face, cut, or left unjoined). Empty for an element
+    /// that is no wall or meets none.
+    pub fn wall_joints(&self, id: ElementId) -> Vec<crate::joins::WallJoint> {
+        self.elements.get(&id).and_then(|e| crate::joins::wall_join(self, e)).map(|j| j.joints).unwrap_or_default()
+    }
+
+    /// The walls that may reach into the box from `lo` to `hi` in plan (in the project's own
+    /// coordinates), in id order: every wall whose footprint reaches into it is among them. A box
+    /// over too many cells gives all walls.
+    pub(crate) fn walls_in(&self, lo: DVec2, hi: DVec2) -> Vec<&Element> {
+        let cell = |v: f64| (v / CELL).floor() as i64;
+        let (x0, x1, y0, y1) = (cell(lo.x), cell(hi.x), cell(lo.y), cell(hi.y));
+        if !(lo.is_finite() && hi.is_finite()) || (x1 - x0 + 1).saturating_mul(y1 - y0 + 1) > MOST_CELLS {
+            return self.elements.values().filter(|e| matches!(e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }))).collect();
+        }
         let index = self.index();
         let mut ids: Vec<ElementId> = index.long_walls.clone();
-        for p in points {
-            let cell = ((p.x / CELL).floor() as i64, (p.y / CELL).floor() as i64);
-            ids.extend(index.walls.get(&cell).into_iter().flatten());
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                ids.extend(index.walls.get(&(x, y)).into_iter().flatten());
+            }
         }
         ids.sort_unstable();
         ids.dedup();
@@ -548,7 +563,7 @@ impl Model {
             Shape::Planar(p) => {
                 // a wall meeting other walls is cut to its corners; when that cannot be made, it is
                 // made as it is
-                let joined = crate::joins::wall_join(self, element).and_then(|join| joined_parts(p, &join).ok());
+                let joined = crate::joins::wall_join(self, element).filter(|join| join.cuts()).and_then(|join| joined_parts(p, &join).ok());
                 let parts = match joined {
                     Some(parts) => parts,
                     None => planar_parts(p)?,
@@ -613,7 +628,7 @@ impl Model {
             return Err(Refusal::SameMember);
         }
         match c.kind {
-            ConnectionKind::Butt | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Apart => self.join(c).map(|_| ()),
+            ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Apart => self.join(c).map(|_| ()),
             ConnectionKind::Cut => {
                 let target = self.elements.get(&c.secondary).ok_or(Refusal::Missing)?;
                 let parts = self.body(target)?;
@@ -672,6 +687,11 @@ impl Model {
         if c.kind == ConnectionKind::Cut {
             return Ok((Vec::new(), JoinResult::default()));
         }
+        // two walls: the connection says how their joint is made (see `crate::joins`)
+        if crate::joins::both_walls(self, c) {
+            crate::joins::connection(self, c)?;
+            return Ok((Vec::new(), JoinResult::default()));
+        }
         // two building systems: they end at each other as their corner or T junction says
         if self.joins_systems(c) {
             crate::system::connection(self, c)?;
@@ -680,6 +700,7 @@ impl Model {
         let kind = match c.kind {
             ConnectionKind::Cut => return Ok((Vec::new(), JoinResult::default())),
             ConnectionKind::Butt => JoinKind::Butt,
+            ConnectionKind::ButtToProfile => JoinKind::ButtToProfile,
             ConnectionKind::Mitre => JoinKind::Mitre,
             ConnectionKind::EndPlate(plate) => JoinKind::EndPlate(plate),
             ConnectionKind::FinPlate(plate) => JoinKind::FinPlate(plate),
@@ -736,12 +757,23 @@ struct Joined {
     removals: Vec<Solid>,
 }
 
-/// A wall's layers reaching past its ends, cut back to its footprint at its corners.
+/// A wall's layers reaching past its ends, cut back to its footprint at its corners, with the
+/// walls that run through it taken out.
 fn joined_parts(p: &crate::element::PlanarDef, join: &crate::joins::WallJoin) -> Result<Vec<(Option<String>, Solid)>, Refusal> {
-    let prism = join.prism()?;
+    let prism = if join.bands.is_empty() { None } else { Some(join.prism()?) };
+    let slots: Vec<Solid> = join.slots.iter().map(|s| s.solid()).collect::<Result<_, _>>()?;
     crate::element::planar_parts_extended(p, join.extend)?
         .into_iter()
-        .map(|(material, solid)| Ok((material, boolean(&solid, &prism, BooleanOp::Intersection)?)))
+        .map(|(material, solid)| {
+            let mut solid = match &prism {
+                Some(prism) => boolean(&solid, prism, BooleanOp::Intersection)?,
+                None => solid,
+            };
+            for slot in &slots {
+                solid = boolean(&solid, slot, BooleanOp::Difference)?;
+            }
+            Ok((material, solid))
+        })
         .collect()
 }
 
@@ -975,6 +1007,29 @@ mod tests {
         assert_eq!(cut.len(), parts, "the beam cuts a hole in one panel, no part goes");
         let glass: f64 = cut.iter().filter(|p| p.class == "IfcPlate").map(|p| p.solid.volume()).sum();
         assert!((glass - (4.0 * 1.45 * 1.45 * 0.02 - 0.2 * 0.4 * 0.02)).abs() < 1e-9, "{glass}");
+    }
+
+    #[test]
+    fn a_butt_to_the_profile_connection_runs_the_secondary_on_to_the_web_of_an_i_column() {
+        let mut m = Model::new(TileGrid::default());
+        let column = add(
+            &mut m,
+            Shape::Linear(LinearDef { start: DVec3::ZERO, end: DVec3::new(0.0, 0.0, 4.0), profile: ProfileDef::ISection { height: 0.3, width: 0.3, web: 0.01, flange: 0.02 }, roll: 0.0, role: Default::default() }),
+        );
+        let b = add(&mut m, beam(DVec3::new(0.0, 0.0, 2.5), DVec3::new(5.0, 0.0, 2.5)));
+        // the square butt stops at the flange tips (x = 0.15), 0.2 × 0.4 over 4.85 m
+        let square = add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::Butt, primary: column, secondary: b }));
+        assert!((m.evaluate(b).unwrap()[0].solid.volume() - 4.85 * 0.2 * 0.4).abs() < 1e-9);
+        // the join that follows the profile is chosen in its place: the beam runs to the web (x = 0.005)
+        m.remove(square);
+        let joint = add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::ButtToProfile, primary: column, secondary: b }));
+        assert!((m.evaluate(b).unwrap()[0].solid.volume() - 4.995 * 0.2 * 0.4).abs() < 1e-9);
+        // it is a join like a butt: no body of its own, no fixity, and it reads back from JSON
+        assert!(m.evaluate(joint).unwrap().is_empty());
+        assert_eq!(ConnectionKind::ButtToProfile.fixity(), None);
+        let json = serde_json::to_string(m.get(joint).unwrap()).unwrap();
+        assert!(json.contains("butt_to_profile"), "{json}");
+        assert_eq!(&serde_json::from_str::<Element>(&json).unwrap(), m.get(joint).unwrap());
     }
 
     #[test]

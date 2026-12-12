@@ -492,6 +492,8 @@ pub enum Message {
     ElementDrawing(Language),
     /// Give the selected member its reinforcement (true), or take it away.
     Reinforce(bool),
+    /// Change the class of a slab without changing its identity.
+    SlabRole(bim_core::SlabRole),
     /// Remove an opening (its index) of the selected wall.
     RemoveOpening(usize),
     /// Give an opening (its index) of the selected timber frame its type's framing again.

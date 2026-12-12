@@ -857,6 +857,18 @@ impl App {
         self.change_element(changed);
     }
 
+    /// The selected slab takes `role` (floor, roof or ceiling): the same planar element with
+    /// another IFC class, as one step.
+    pub(in crate::app) fn set_slab_role(&mut self, role: bim_core::SlabRole) {
+        let Some(e) = self.defined().cloned() else { return };
+        let grid = self.modeller.model.grid;
+        let shape = e.shape_in_project(&grid);
+        match shape.with_slab_role(role) {
+            Some(changed) if changed != shape => self.change_element(e.reshaped(&grid, changed)),
+            _ => {}
+        }
+    }
+
     /// Puts `changed` in the place of the element with its id, if the kernel can make it; else
     /// keeps the element and shows why.
     fn change_element(&mut self, changed: Element) {
@@ -975,6 +987,18 @@ impl App {
             };
             rows = if fixed { rows.push(prop_row(p, label.to_string(), self.element_field_text(e, f))) } else { rows.push(field(label, f)) };
         }
+        // a slab is a floor, a roof or a ceiling: the same element, to change into another
+        if let Shape::Planar(PlanarDef { form: PlanarForm::Slab { role, .. }, .. }) = &shape {
+            let mut kinds = iced::widget::Row::new().spacing(4);
+            for (of, name) in [(bim_core::SlabRole::Floor, l.text("Vloer", "Floor")), (bim_core::SlabRole::Roof, l.text("Dak", "Roof")), (bim_core::SlabRole::Ceiling, l.text("Plafond", "Ceiling"))] {
+                let on = *role == of;
+                let choice = button(text(name).size(12)).padding([3, 10])
+                    .style(move |_, st| p.ribbon_button(on, st))
+                    .on_press(Message::SlabRole(of));
+                kinds = kinds.push(a11y::named(choice, a11y::Role::Button, name));
+            }
+            rows = rows.push(prop_row(p, l.text("Soort", "Kind").to_string(), String::new())).push(kinds);
+        }
         // a member: its strength class, its ends and its length
         if matches!(shape, Shape::Linear(_)) {
             rows = rows.push(field(l.text("Sterkteklasse", "Grade"), F::Grade));
@@ -1018,6 +1042,8 @@ impl App {
         }
         // between levels: the level it stands on and the one its top reaches
         rows = rows.push(self.top_rows(e, p, l));
+        // a wall: how it is joined to the walls it meets
+        rows = rows.push(self.wall_joint_rows(e, p, l));
         // a join: its kind to choose, and an end plate's sizes
         if let Shape::Connection(c) = &shape {
             if c.kind != ConnectionKind::Cut {
@@ -1029,9 +1055,9 @@ impl App {
                         .on_press(Message::JoinKind(kind))
                 };
                 let name = |id: bim_core::ElementId| self.modeller.model.get(id).map_or_else(String::new, |e| e.name.clone());
-                let systems = [c.primary, c.secondary].iter().any(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::System));
-                rows = if systems {
-                    // two building systems: joined butt (the first runs through a corner) or apart
+                let systems_or_walls = [c.primary, c.secondary].iter().all(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::System || e.class() == "IfcWall"));
+                rows = if systems_or_walls {
+                    // two walls or systems: joined butt (the first runs through a corner) or apart
                     let turn = a11y::named(button(text(l.text("Andere loopt door", "Other runs through")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::SwapJoin), a11y::Role::Button, l.text("Andere loopt door", "Other runs through"));
                     let rows = rows.push(row![choice(l.text("Stomp", "Butt"), ConnectionKind::Butt), choice(l.text("Los", "Apart"), ConnectionKind::Apart)].spacing(6));
                     if c.kind == ConnectionKind::Butt {
@@ -1049,6 +1075,8 @@ impl App {
                         ]
                         .spacing(6),
                     )
+                    // a butt that follows the first member's profile: to the web of an I-section
+                    .push(row![choice(l.text("Stomp op profiel", "Butt to profile"), ConnectionKind::ButtToProfile)].spacing(6))
                     // its type from the project's library: the recipe with its sizes
                     .push(self.join_type_picker(p, l, &c.kind))
                     .push(

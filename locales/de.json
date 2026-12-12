@@ -2199,6 +2199,14 @@
     "Don't save throws them away.": "Nicht speichern verwirft sie.",
     "Not saved": "Nicht gespeichert",
     "Save…": "Speichern…",
-    "There are changes that are not saved yet:": "Es gibt Änderungen, die noch nicht gespeichert sind:"
+    "There are changes that are not saved yet:": "Es gibt Änderungen, die noch nicht gespeichert sind:",
+    "Butt to profile": "Stoß am Profil",
+    "Bevelled mitre": "Abgeschrägte Gehrung",
+    "Cut through": "Durchschnitten",
+    "Not joined": "Nicht angeschlossen",
+    "start": "Anfang",
+    "end": "Ende",
+    "crossing": "Kreuzung",
+    "the corner is too sharp to join; the end is left square": "Die Ecke ist zu spitz für einen Anschluss; das Ende bleibt rechtwinklig"
   }
 }
