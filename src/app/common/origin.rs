@@ -15,7 +15,7 @@ use iced::widget::canvas::{self, Frame, Path, Stroke};
 use iced::widget::text::Wrapping;
 use iced::widget::{column, row, text, text_input};
 use iced::{alignment, mouse, Center, Color, Element, Length, Point, Rectangle, Task, Vector};
-use openaec_ui::Language;
+use openaec_ui::{design::a11y, Language};
 use std::sync::Arc;
 
 /// What a typed place moves.
@@ -43,6 +43,7 @@ pub enum Message {
     Labelled(usize),
     /// Place the picked model by a coordinate base.
     Base(Base),
+    Remove(usize),
     /// The map of a model (by its id) came, as RGBA rows, or why not.
     Map(u64, Result<Arc<Vec<u8>>, String>),
 }
@@ -229,6 +230,7 @@ impl App {
         let list = |app: &App| -> serde_json::Value {
             json!(app.models.iter().enumerate().map(|(k, e)| json!({
                 "index": k, "file": e.model.file_name(), "visible": e.visible,
+                "discipline": e.discipline, "party": e.party,
                 "moved": e.placed.moved.to_array(), "turned": e.placed.turned, "zero": e.placed.zero.to_array(),
                 "pattern": e.placed.pattern, "base": e.placed.base,
                 // what the file holds, to choose a coordinate base by
@@ -238,6 +240,9 @@ impl App {
         let action = a.get("action").and_then(|v| v.as_str()).unwrap_or("list");
         if action == "list" {
             return Ok(json!({ "models": list(self) }));
+        }
+        if !self.annotates {
+            return Err("Model placement is read-only in the Viewer".into());
         }
         if self.models.is_empty() {
             // one model shown alone is not yet among the models: it becomes the first
@@ -256,6 +261,7 @@ impl App {
             (p.len() == 3).then(|| DVec3::new(p[0], p[1], p[2]))
         };
         let said = match action {
+            "remove" => self.remove_session_model(i)?,
             "set" => {
                 let entry = &mut self.models[i];
                 if let Some(moved) = point(a.get("moved")) {
@@ -301,7 +307,7 @@ impl App {
                     other => format!("{other:?}"),
                 }
             }
-            other => return Err(format!("place_model: unknown action {other} (list, set, base, align, replace)")),
+            other => return Err(format!("place_model: unknown action {other} (list, set, base, align, replace, remove)")),
         };
         Ok(json!({ "said": said, "models": list(self) }))
     }
@@ -327,6 +333,12 @@ impl App {
                     Ok(pixels) => Map::Ready(iced::widget::image::Handle::from_rgba(crate::app::origin_map::SIZE.0, crate::app::origin_map::SIZE.1, pixels.as_ref().clone())),
                     Err(why) => Map::Failed(why),
                 };
+            }
+            return Task::none();
+        }
+        if let Message::Remove(i) = message {
+            if let Err(why) = self.remove_session_model(i) {
+                self.status = crate::app::Status::Error(why);
             }
             return Task::none();
         }
@@ -363,7 +375,7 @@ impl App {
     fn typed_origin(&mut self, message: Message) {
         let Some(entry) = self.picked_model.and_then(|i| self.models.get_mut(i)) else { return };
         match message {
-            Message::Map(..) | Message::Base(..) => {}
+            Message::Map(..) | Message::Base(..) | Message::Remove(..) => {}
             Message::Turn(typed) => entry.placed.typed_turn = Some(typed),
             Message::Label(which, typed) => entry.placed.typed_label[which.min(2)] = Some(typed),
             Message::Labelled(which) => {
@@ -413,6 +425,24 @@ impl App {
         }
     }
 
+    /// Detach one external source, keeping the open project and its editable model.
+    fn remove_session_model(&mut self, i: usize) -> Result<String, String> {
+        let entry = self.models.get(i).ok_or("Unknown model")?;
+        if self.models.len() < 2 || self.modeller.shown == Some(entry.model.id) {
+            return Err("Only an additional source can be removed from the project".into());
+        }
+        let removed = self.models.remove(i);
+        self.gis.fetched.retain(|&id| id != removed.model.id);
+        self.reindex_model_layers();
+        self.picked_model = None;
+        self.moving_model = None;
+        self.align_pairs = false;
+        self.closed_models.clear();
+        self.replace_models();
+        self.fit();
+        Ok(format!("Removed {}", removed.model.file_name()))
+    }
+
     /// Combines the models again, each at the place it was moved to; one model that was not
     /// moved shows as it was loaded.
     pub(in crate::app) fn replace_models(&mut self) {
@@ -451,22 +481,23 @@ impl App {
     /// The rows of the right pane for the picked model: where it is moved to and where its zero
     /// point lies in it, each typed in and used on Enter.
     pub(in crate::app) fn origin_section(&self, p: Palette, l: Language, entry: &ModelEntry) -> Element<'_, AppMessage> {
-        let fields = |moves: Moves, at: DVec3| {
+        let fields = |label: &str, moves: Moves, at: DVec3| {
             let mut fields = row![].spacing(4).width(Length::FillPortion(3));
             for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
                 let value = entry.placed.typed[moves as usize][axis].clone().unwrap_or_else(|| shown(at[axis]));
-                fields = fields.push(
+                fields = fields.push(a11y::node(
                     text_input(name, &value)
                         .on_input(move |typed| AppMessage::Origin(Message::Typed(moves, axis, typed)))
                         .on_submit(AppMessage::Origin(Message::Done(moves)))
                         .size(12)
                         .padding([2, 4]),
-                );
+                    a11y::Node::new(a11y::Role::TextField, format!("{label} {name}")).value(value),
+                ));
             }
             fields
         };
         let line = |label: &str, moves: Moves, at: DVec3| {
-            row![text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), fields(moves, at)]
+            row![text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), fields(label, moves, at)]
                 .spacing(8)
                 .align_y(Center)
         };
@@ -475,16 +506,16 @@ impl App {
             let typed = entry.placed.typed_label[which].clone().unwrap_or_else(|| value.to_string());
             row![
                 text(name.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
-                row![openaec_ui::design::a11y::named(
+                row![a11y::node(
                     text_input(name, &typed).on_input(move |typed| AppMessage::Origin(Message::Label(which, typed))).on_submit(AppMessage::Origin(Message::Labelled(which))).size(12).padding([2, 4]),
-                    openaec_ui::design::a11y::Role::Label,
-                    name,
+                    a11y::Node::new(a11y::Role::TextField, format!("{} · {name}", l.text("Nulpunt", "Zero point"))).value(typed),
                 )]
                 .width(Length::FillPortion(3)),
             ]
             .spacing(8)
             .align_y(Center)
         };
+        let turn = entry.placed.typed_turn.clone().unwrap_or_else(|| shown(entry.placed.turned));
         let mut rows = column![
             label(l.text("Discipline", "Discipline"), 0, &entry.discipline),
             label(l.text("Partij", "Party"), 1, &entry.party),
@@ -492,10 +523,9 @@ impl App {
             line(l.text("Model verplaatst (m)", "Model moved (m)"), Moves::Model, entry.placed.moved),
             row![
                 text(l.text("Model gedraaid (°)", "Model turned (°)").to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
-                row![openaec_ui::design::a11y::named(
-                    text_input("°", &entry.placed.typed_turn.clone().unwrap_or_else(|| shown(entry.placed.turned))).on_input(|typed| AppMessage::Origin(Message::Turn(typed))).on_submit(AppMessage::Origin(Message::Turned)).size(12).padding([2, 4]),
-                    openaec_ui::design::a11y::Role::Label,
-                    l.text("Model gedraaid (°)", "Model turned (°)"),
+                row![a11y::node(
+                    text_input("°", &turn).on_input(|typed| AppMessage::Origin(Message::Turn(typed))).on_submit(AppMessage::Origin(Message::Turned)).size(12).padding([2, 4]),
+                    a11y::Node::new(a11y::Role::TextField, l.text("Model gedraaid (°)", "Model turned (°)")).value(turn),
                 )]
                 .width(Length::FillPortion(3)),
             ]
@@ -509,7 +539,10 @@ impl App {
         // aligning by two pairs of them, which turns it as well
         let moving = self.moving_model.is_some() && !self.align_pairs;
         let aligning = self.moving_model.is_some() && self.align_pairs;
-        let button = |label: &str, on: bool, message: AppMessage| iced::widget::button(text(label.to_string()).size(12)).padding([3, 10]).style(move |_, status| p.ribbon_button(on, status)).on_press(message);
+        let button = |label: &str, on: bool, message: AppMessage| {
+            let control = iced::widget::button(text(label.to_string()).size(12)).padding([3, 10]).style(move |_, status| p.ribbon_button(on, status)).on_press(message);
+            a11y::named(control, a11y::Role::Button, label)
+        };
         rows = rows.push(
             row![
                 button(if moving { l.text("Verplaatsen…", "Moving…") } else { l.text("Verplaats met twee punten", "Move by two points") }, moving, AppMessage::MoveModelByPoints),
@@ -537,7 +570,7 @@ impl App {
             Base::Map => l.text("Kaartconversie", "Map conversion"),
         };
         rows = rows.push(text(l.text("Coördinatenbasis", "Coordinate base").to_string()).size(12).color(p.text_secondary));
-        rows = rows.push(row(Base::ALL.map(|b| button(base_label(b), b == chosen, AppMessage::Origin(Message::Base(b))).into())).spacing(4).wrap());
+        rows = rows.push(row(Base::ALL.map(|b| button(base_label(b), b == chosen, AppMessage::Origin(Message::Base(b))))).spacing(4).wrap());
         let info = &entry.model.project.info;
         let mut holds = Vec::new();
         if let Some(s) = site_point(info) {
@@ -558,6 +591,10 @@ impl App {
                 .spacing(4),
         )
         .push(text(l.text("Vervangt het bestand door een nieuwe versie; plaats en draaiing blijven.", "Replaces the file by a new version; its place and turn stay.").to_string()).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph));
+        if let Some(i) = self.picked_model.filter(|_| self.models.len() > 1 && self.modeller.shown != Some(entry.model.id)) {
+            let remove = format!("{} · {}", l.text("Verwijderen", "Remove"), entry.model.file_name());
+            rows = rows.push(button(&remove, false, AppMessage::Origin(Message::Remove(i))));
+        }
         // the map of where its file says it lies
         let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
         match &entry.placed.map {

@@ -310,6 +310,7 @@ impl App {
         // the scene's frame: the points are in the view's, which may be turned up
         let by = self.model_matrix().inverse().transform_vector3(to - from).as_dvec3();
         let Some(entry) = self.models.get_mut(i) else { return };
+        entry.placed.base.clear();
         entry.placed.moved += by;
         let name = entry.model.file_name();
         self.replace_models();
@@ -352,11 +353,20 @@ impl App {
         let (moved, turned) = origin::aligned_by_pairs(entry.placed.moved, entry.placed.turned, pivot, [scene(first.0), scene(second.0)], [scene(first.1), scene(second.1)])
             .ok_or("The two points of a pair lie on top of each other in plan: pick points further apart")?;
         let Some(entry) = self.models.get_mut(i) else { return Err(format!("no model {i}")) };
+        entry.placed.base.clear();
         entry.placed.moved = moved;
         entry.placed.turned = turned;
         let name = entry.model.file_name();
         self.replace_models();
         Ok(format!("{name} aligned: moved {:.3}, {:.3}, {:.3} m, turned {turned:.3}°", moved.x, moved.y, moved.z))
+    }
+
+    pub(in crate::app) fn reindex_model_layers(&mut self) {
+        let mut first = 0;
+        for e in &mut self.models {
+            e.layers = first..first + e.model.layers.len();
+            first = e.layers.end;
+        }
     }
 
     /// Puts `model`, a new revision of model `i`'s file, in its place: shown or not, moved and
@@ -374,11 +384,7 @@ impl App {
         let now = entry.model.file_name();
         self.models[i] = entry;
         // the layers of the models after it shift by what the new revision has more or less
-        let mut first = 0;
-        for e in &mut self.models {
-            e.layers = first..first + e.model.layers.len();
-            first = e.layers.end;
-        }
+        self.reindex_model_layers();
         self.combine_models();
         self.picked_model = Some(i);
         self.status = Status::Loaded(format!(

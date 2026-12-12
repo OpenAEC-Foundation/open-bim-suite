@@ -338,6 +338,22 @@ fn named_square(name: &str, id: u64, x: f32) -> Arc<Model> {
 }
 
 #[test]
+fn a_hidden_or_detached_distant_model_does_not_change_the_fit() {
+    use serde_json::json;
+    let mut app = App::default();
+    app.set_model(named_square("building", 7, 0.0));
+    let target = app.camera.target;
+    app.add_model(named_square("map", 8, 65000.0));
+    let _ = app.update(Message::ModelVisible(1, false));
+    app.fit();
+    assert!(app.camera.target.distance(target) < 0.01);
+    app.place_model_command(&json!({"action":"remove","model":1})).unwrap();
+    assert_eq!(app.models.len(), 1);
+    assert_eq!(app.visible.len(), 1);
+    assert!(app.place_model_command(&json!({"action":"remove","model":0})).is_err());
+}
+
+#[test]
 fn a_picked_model_moves_by_two_points_its_zero_point_along() {
     let mut app = App::default();
     app.set_model(named_square("architect", 7, 0.0));

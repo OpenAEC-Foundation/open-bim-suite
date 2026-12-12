@@ -309,6 +309,19 @@ impl App {
             if let Some(view) = self.view_properties(p, l) {
                 content = content.push(section(l.text("Weergave", "View"))).push(view).push(rule::horizontal(1));
             }
+            if let Some(entry) = picked_entry {
+                content = content.push(section(l.text("Nulpunt", "Zero point")));
+                if self.annotates {
+                    content = content.push(self.origin_section(p, l, entry));
+                } else {
+                    content = content.push(prop(l.text("Discipline", "Discipline"), entry.discipline.clone()))
+                        .push(prop(l.text("Partij", "Party"), entry.party.clone()))
+                        .push(prop(l.text("Model verplaatst (m)", "Model moved (m)"), format!("{:.3}", entry.placed.moved)))
+                        .push(prop(l.text("Model gedraaid (°)", "Model turned (°)"), format!("{:.3}", entry.placed.turned)))
+                        .push(prop(l.text("Nulpunt in model (m)", "Zero point in model (m)"), format!("{:.3}", entry.placed.zero)));
+                }
+                content = content.push(rule::horizontal(1));
+            }
             if picked && !pd.info.is_empty() {
                 content = content.push(section(l.text("Project", "Project")));
                 for (k, v) in &pd.info {
@@ -322,9 +335,6 @@ impl App {
                     content = content.push(prop(label, v.clone()));
                 }
                 content = content.push(rule::horizontal(1));
-            }
-            if let Some(entry) = picked_entry {
-                content = content.push(section(l.text("Nulpunt", "Zero point"))).push(self.origin_section(p, l, entry)).push(rule::horizontal(1));
             }
             // the levels are not listed here: they have their own tab in the explorer
             if picked && !pd.phases.is_empty() {
