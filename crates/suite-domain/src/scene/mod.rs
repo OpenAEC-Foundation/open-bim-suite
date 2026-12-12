@@ -1,6 +1,7 @@
 //! The scene: the loaded model and what is said about its elements, without any interface.
 
 pub mod model;
+pub mod revision;
 pub mod selection;
 pub mod history;
 pub mod units;

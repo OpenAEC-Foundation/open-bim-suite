@@ -2209,6 +2209,12 @@
     "The file holds:": "Il file contiene:",
     "True north": "Nord vero",
     "World coordinates": "Coordinate globali",
-    "offset": "spostamento"
+    "offset": "spostamento",
+    "Save as merged model": "Salva come modello unito",
+    "Save as merged model…": "Salva come modello unito…",
+    "Save as federated project": "Salva come progetto federato",
+    "Save as federated project…": "Salva come progetto federato…",
+    "Writes all models as one model; the source models stay known only by the SourceModel property of each element": "Scrive tutti i modelli come un solo modello; i modelli di origine restano riconoscibili solo dalla proprietà SourceModel di ogni elemento",
+    "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing": "Tiene separato ogni modello di origine: il file di progetto nomina i file e conserva posizione, visibilità, disciplina, regole e schede, senza copiare nulla"
   }
 }
