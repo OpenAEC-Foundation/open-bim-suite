@@ -264,7 +264,7 @@ impl App {
         // an IFCX file added to an IFCX model layers over it: the files load again as one model
         let last = self.models.last().map(|entry| entry.model.id).or(self.model.as_ref().map(|m| m.id));
         let composes = loaders::composes(&source);
-        let restack = add && composes && !self.layer_stack.0.is_empty() && last.is_some() && last == self.layer_stack.1;
+        let restack = self.project_opening.is_none() && add && composes && !self.layer_stack.0.is_empty() && last.is_some() && last == self.layer_stack.1;
         let mut sources = if restack { self.layer_stack.0.clone() } else { Vec::new() };
         sources.push(source.clone());
         self.loading_stack = (sources.clone(), restack);
