@@ -237,10 +237,11 @@ impl App {
         };
         let tab = |label: &'static str, t: SideTab| {
             let active = shown == t;
-            button(text(label).size(12).font(if active { FONT_BOLD } else { FONT }))
+            let control = button(text(label).size(12).font(if active { FONT_BOLD } else { FONT }))
                 .padding([4, 12])
                 .style(move |_, s| p.ribbon_button(active, s))
-                .on_press(Message::SideTab(t))
+                .on_press(Message::SideTab(t));
+            openaec_ui::design::a11y::named(control, openaec_ui::design::a11y::Role::Tab, label)
         };
         let mut tabs = row![tab(l.text("Eigenschappen", "Properties"), SideTab::Properties), tab(l.text("Lagen", "Layers"), SideTab::Layers)].spacing(2);
         if geo {

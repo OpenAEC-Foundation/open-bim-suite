@@ -25,10 +25,37 @@ impl App {
 
     /// `camera` framing the whole model.
     pub(in crate::app) fn fitted(&self, mut camera: Camera) -> Camera {
-        if let Some(b) = self.framing_bounds() {
+        if let Some(b) = self.visible_model_bounds().or_else(|| self.framing_bounds()) {
             camera.fit(&b, self.aspect());
         }
         camera
+    }
+
+    /// Fit visible source models in their scene positions. Use the source boxes so fitting
+    /// a large federation remains proportional to the number of models, not its vertices.
+    fn visible_model_bounds(&self) -> Option<Bounds> {
+        if self.explode_bounds.is_some() || self.models.iter().all(|e| e.visible) {
+            return None;
+        }
+        let scene = self.model.as_ref()?;
+        let mut first = 0;
+        let mut bounds = Bounds::empty();
+        for entry in &self.models {
+            let pivot = entry.model.origins.first().map_or(Vec3::ZERO, |o| o.shift.as_vec3());
+            let placed = scene.origins.get(first).filter(|_| !entry.model.origins.is_empty())
+                .map_or(entry.placed.moved.as_vec3(), |o| o.shift.as_vec3());
+            first += entry.model.origins.len().max(1);
+            if !entry.visible || !entry.model.bounds.is_valid() {
+                continue;
+            }
+            let transform = self.model_matrix() * Mat4::from_translation(placed)
+                * Mat4::from_rotation_z(entry.placed.turned.to_radians() as f32)
+                * Mat4::from_translation(-pivot);
+            let visible = transform_bounds(&entry.model.bounds, &transform);
+            bounds.extend(visible.min);
+            bounds.extend(visible.max);
+        }
+        bounds.is_valid().then_some(bounds)
     }
 
     /// Keeps the depth drawn reaching the whole model from wherever the view looks. The near and

@@ -255,9 +255,11 @@ pub fn tools() -> Vec<Value> {
                 "path": { "type": "string", "description": "One PDF of all the sheets" },
                 "folder": { "type": "string", "description": "A file per sheet in this folder" }
             }), &[], false),
-        tool("place_model", "Where the open models lie, each moved, turned about Z and with its zero point as the project keeps them (the files are not changed). list gives each model's place; set gives a model (index or file name) a move [x, y, z] (metres), a turn (degrees, anticlockwise from above, about its zero point) or a zero point; align turns and moves it so two of its points land on two others (pairs: [{from: [x,y,z], to: [x,y,z]}, {from, to}], in the coordinates the viewport and measure_distance use); replace puts a new revision of its file (path) in its place, moved and turned as before.",
+        tool("place_model", "Where the open models lie, each moved, turned about Z and with its zero point as the project keeps them (the files are not changed). list gives each model's place; set gives a model (index or file name) a move [x, y, z] (metres), a turn (degrees, anticlockwise from above, about its zero point) or a zero point; align turns and moves it so two of its points land on two others (pairs: [{from: [x,y,z], to: [x,y,z]}, {from, to}], in the coordinates the viewport and measure_distance use); base chooses an origin (loaded, internal, world, site or map). remove detaches one external model from a federation, keeping its source file. Set pattern to match revisions by file name. replace puts a new revision of its file (path) in its place, moved and turned as before.",
             json!({
-                "action": { "type": "string", "enum": ["list", "set", "align", "replace"] },
+                "action": { "type": "string", "enum": ["list", "set", "base", "align", "replace", "remove"] },
+                "base": { "type": "string", "enum": ["loaded", "internal", "world", "site", "map"] },
+                "pattern": { "type": "string" },
                 "model": { "type": ["integer", "string"], "description": "Index from list, or file name" },
                 "moved": { "type": "array", "items": { "type": "number" } },
                 "turned": { "type": "number" },

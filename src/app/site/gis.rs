@@ -22,7 +22,7 @@ use glam::DVec3;
 use iced::widget::text::Wrapping;
 use iced::widget::{button, checkbox, column, row, text, text_input};
 use iced::{Center, Element, Length, Task};
-use openaec_ui::Language;
+use openaec_ui::{design::a11y, Language};
 use std::sync::Arc;
 
 /// The radii offered for the surroundings (metres).
@@ -194,14 +194,14 @@ impl App {
     /// How the grid lies in the project for a fetch around `center`, and what takes a point of
     /// the project to where the scene draws it. Without a model that says where it lies, the
     /// zero of the project is the place of the first fetch that brought a model, while such a
-    /// model is open; before that, where a model's site lies, or `center`.
+    /// model is open; before that, the selected place. A site address is only a search hint.
     pub(in crate::app) fn gis_frame(&self, center: Rd) -> (Frame, DVec3) {
         if let Some(placed) = self.georeferenced() {
             return placed;
         }
         let open = |id: &u64| self.models.iter().any(|entry| entry.model.id == *id);
         let kept = self.gis.zero.filter(|_| self.gis.fetched.iter().any(open));
-        (Frame::at(kept.or_else(|| self.model_place()).unwrap_or(center)), DVec3::ZERO)
+        (Frame::at(kept.unwrap_or(center)), DVec3::ZERO)
     }
 
     pub(in crate::app) fn update_gis(&mut self, message: Message) -> Task<AppMessage> {
@@ -294,6 +294,35 @@ impl App {
 
     }
 
+    /// Refresh only a layer fetched by this session for the same place. An imported file
+    /// with the same name is a separate source.
+    pub(in crate::app) fn put_gis_layer(&mut self, model: Arc<Model>, offset: DVec3) {
+        let old = self.models.iter().position(|e| self.is_map_layer(&e.model) && e.model.path == model.path);
+        let id = model.id;
+        if let Some(i) = old {
+            let previous = &self.models[i];
+            let mut entry = ModelEntry::new(model, previous.layers.start);
+            entry.visible = previous.visible;
+            entry.placed.moved = offset;
+            self.gis.fetched.retain(|&old_id| old_id != previous.model.id);
+            self.models[i] = entry;
+            self.reindex_model_layers();
+        } else {
+            if self.model.is_none() {
+                self.set_model(model);
+            } else {
+                let first = self.models.last().map_or(0, |entry| entry.layers.end);
+                if self.models.is_empty() {
+                    self.models.push(ModelEntry::new(self.model.clone().unwrap(), first));
+                }
+                let first = self.models.last().unwrap().layers.end;
+                self.models.push(ModelEntry::new(model, first));
+            }
+            self.models.last_mut().unwrap().placed.moved = offset;
+        }
+        self.gis.fetched.push(id);
+    }
+
     /// Adds the fetched models to the project, each where the grid puts it; `frame` is how the
     /// grid lay in the project when they were asked for.
     fn take_fetched(&mut self, frame: Frame, fetched: Vec<Fetched>) {
@@ -303,11 +332,7 @@ impl App {
         let mut added = false;
         for part in &fetched {
             let Some(model) = &part.model else { continue };
-            self.gis.fetched.push(model.id);
-            self.add_model(model.clone());
-            if let Some(entry) = self.models.last_mut() {
-                entry.placed.moved = DVec3::new(part.first[0], part.first[1], 0.0) + to_scene;
-            }
+            self.put_gis_layer(model.clone(), DVec3::new(part.first[0], part.first[1], 0.0) + to_scene);
             added = true;
         }
         if added {
@@ -342,10 +367,10 @@ impl App {
                         .on_submit(AppMessage::Gis(Message::Search))
                         .size(12)
                         .padding([3, 6]),
-                    openaec_ui::design::a11y::Role::Label,
+                    a11y::Role::TextField,
                     l.text("Locatie", "Location"),
                 ),
-                search
+                a11y::named(search, a11y::Role::Button, l.text("Zoeken", "Search"))
             ]
             .spacing(4)
             .align_y(Center),
@@ -372,6 +397,12 @@ impl App {
             (None, Some(rd)) => rows = rows.push(plain(l.text("Locatie uit het model", "Location from the model").to_string())).push(note(coordinates(rd))),
             (None, None) => {}
         }
+        if let Some(center) = self.gis_center() {
+            let distance = self.gis_frame(center).0.origin.distance(center);
+            if distance > 1000.0 {
+                rows = rows.push(text(format!("⚠ {} · {} {:.1} km", l.text("Nulpunt", "Zero point"), l.text("Afstand", "Distance"), distance / 1000.0)).size(12).color(p.accent));
+            }
+        }
         rows = rows.push(iced::widget::rule::horizontal(1)).push(self.map_section(p, l));
         rows = rows.push(iced::widget::rule::horizontal(1)).push(section(l.text("Omgeving", "Surroundings")));
         if cfg!(target_arch = "wasm32") {
@@ -383,16 +414,17 @@ impl App {
         let mut radii = row![text(l.text("Straal", "Radius")).size(12).color(p.text_secondary)].spacing(4).align_y(Center);
         for radius in RADII {
             let chosen = gis.radius == radius;
-            radii = radii.push(button(text(format!("{radius} m")).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(chosen, s)).on_press(AppMessage::Gis(Message::Radius(radius))));
+            radii = radii.push(a11y::named(button(text(format!("{radius} m")).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(chosen, s)).on_press(AppMessage::Gis(Message::Radius(radius))), a11y::Role::Button, format!("{radius} m")));
         }
         rows = rows.push(radii);
         let ready = self.gis_center().is_some() && gis.layers.contains(&true) && !gis.fetching;
-        rows = rows.push(
+        rows = rows.push(a11y::node(
             button(text(if gis.fetching { l.text("Omgeving wordt opgehaald…", "Fetching the surroundings…") } else { l.text("Omgeving laden", "Load surroundings") }).size(12))
                 .padding([4, 12])
                 .style(move |_, s| p.primary_button(s))
                 .on_press_maybe(ready.then_some(AppMessage::Gis(Message::Fetch(l)))),
-        );
+            a11y::Node::new(a11y::Role::Button, l.text("Omgeving laden", "Load surroundings")).disabled(!ready),
+        ));
         if self.gis_center().is_none() {
             rows = rows.push(note(l.text("Zoek eerst een plaats, of open een model met een georeferentie.", "Search a place first, or open a model with a georeference.").to_string()));
         } else if self.georeferenced().is_none() {
@@ -603,6 +635,7 @@ mod tests {
         // a parcel 30 m east and 40 m north of the place, a building 5 m west and 2 m south
         let parcels = model_of("Percelen.geojson".into(), Layer::Parcels, &[parcel([center.x + 30.0, center.y + 40.0])], &frame, false).unwrap();
         let buildings = model_of("Panden.geojson".into(), Layer::Buildings, &[building([center.x - 5.0, center.y - 2.0])], &frame, true).unwrap();
+        let refresh = buildings.clone();
         let empty = model_of("Leeg.geojson".into(), Layer::Buildings, &[], &frame, false).unwrap();
         assert!(empty.model.is_none());
         let _ = app.update(AppMessage::Gis(Message::Fetched(Ok((frame, vec![parcels, buildings])))));
@@ -620,6 +653,9 @@ mod tests {
         let scene = app.model.as_ref().unwrap();
         assert!(scene.props.values().any(|props| props.contains("0307100000370278") && props.contains("1974")), "{:?}", scene.props.values().next());
         assert!(scene.props.values().any(|props| props.contains("AMF00 E 7948")));
+        app.take_fetched(frame, vec![refresh]);
+        assert_eq!(app.models.len(), 2);
+        assert_eq!(app.gis.fetched.len(), 2);
         // a second fetch, around another place, lands in the same frame
         app.gis.place = Some(Place { name: "Elders".into(), kind: "adres".into(), rd: Rd::new(center.x + 400.0, center.y) });
         let again = app.gis_center().unwrap();
