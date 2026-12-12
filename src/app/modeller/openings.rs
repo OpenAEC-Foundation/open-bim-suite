@@ -236,6 +236,8 @@ mod tests {
 
     #[test]
     fn a_click_on_a_wall_puts_a_door_there_and_a_window_on_its_sill() {
+        assert_eq!(ModelTool::Door.base(), bim_core::BaseKind::Point);
+        assert_eq!(ModelTool::Window.base(), bim_core::BaseKind::Point);
         let mut app = a_wall();
         app.set_model_tool(Some((ModelTool::Door, "Door")));
         click(&mut app, 2.0, 0.05);

@@ -234,7 +234,7 @@ fn apart(model: &Model, a: ElementId, b: ElementId) -> bool {
 /// Whether both elements of connection `c` are walls; such a connection is checked by
 /// [`connection`].
 pub(crate) fn both_walls(model: &Model, c: &ConnectionDef) -> bool {
-    let wall = |id| model.get(id).is_some_and(|e| matches!(e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })));
+    let wall = |id| model.get(id).is_some_and(|e| e.shape.is_wall());
     wall(c.primary) && wall(c.secondary)
 }
 

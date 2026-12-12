@@ -1055,7 +1055,7 @@ impl App {
                         .on_press(Message::JoinKind(kind))
                 };
                 let name = |id: bim_core::ElementId| self.modeller.model.get(id).map_or_else(String::new, |e| e.name.clone());
-                let systems_or_walls = [c.primary, c.secondary].iter().all(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::System || e.class() == "IfcWall"));
+                let systems_or_walls = [c.primary, c.secondary].iter().all(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::System || e.shape.is_wall()));
                 rows = if systems_or_walls {
                     // two walls or systems: joined butt (the first runs through a corner) or apart
                     let turn = a11y::named(button(text(l.text("Andere loopt door", "Other runs through")).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::SwapJoin), a11y::Role::Button, l.text("Andere loopt door", "Other runs through"));

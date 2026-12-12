@@ -1263,6 +1263,11 @@ impl Element {
 }
 
 impl Shape {
+    /// A planar wall can participate in wall joins regardless of its library type.
+    pub fn is_wall(&self) -> bool {
+        matches!(self, Self::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }))
+    }
+
     /// A slab with another role (floor, roof, ceiling): the same planar element with another IFC
     /// class, nothing made again. `None` for anything but a slab.
     pub fn with_slab_role(&self, role: SlabRole) -> Option<Shape> {
