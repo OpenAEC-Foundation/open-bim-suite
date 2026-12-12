@@ -364,8 +364,11 @@ impl App {
     pub(crate) fn replace_model(&mut self, i: usize, model: Arc<Model>) {
         let Some(old) = self.models.get(i) else { return self.add_model(model) };
         let (mut placed, visible, was) = (old.placed.clone(), old.visible, old.model.file_name());
+        let changes = crate::scene::revision::compare(&old.model, &model);
         placed.map = origin::Map::None;
         let mut entry = ModelEntry::new(model, 0);
+        entry.discipline = old.discipline.clone();
+        entry.party = old.party.clone();
         entry.placed = placed;
         entry.visible = visible;
         let now = entry.model.file_name();
@@ -378,6 +381,9 @@ impl App {
         }
         self.combine_models();
         self.picked_model = Some(i);
-        self.status = Status::Loaded(format!("{was} replaced by {now}: its place and turn kept"));
+        self.status = Status::Loaded(format!(
+            "{was} replaced by {now}: {} new, {} gone, {} changed, {} the same, {} unmatched",
+            changes.added.len(), changes.removed.len(), changes.changed.len(), changes.same, changes.unmatched
+        ));
     }
 }

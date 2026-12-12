@@ -2217,6 +2217,12 @@
     "The file holds:": "Filen innehåller:",
     "True north": "Sann norr",
     "World coordinates": "Världskoordinater",
-    "offset": "förskjutning"
+    "offset": "förskjutning",
+    "Save as merged model": "Spara som sammanfogad modell",
+    "Save as merged model…": "Spara som sammanfogad modell…",
+    "Save as federated project": "Spara som federerat projekt",
+    "Save as federated project…": "Spara som federerat projekt…",
+    "Writes all models as one model; the source models stay known only by the SourceModel property of each element": "Skriver alla modeller som en modell; källmodellerna känns bara igen på egenskapen SourceModel hos varje element",
+    "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing": "Håller varje källmodell för sig: projektfilen namnger filerna och sparar läge, synlighet, disciplin, regler och kort, utan att kopiera något"
   }
 }

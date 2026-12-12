@@ -763,6 +763,16 @@ impl App {
 
     fn remote_save(&mut self, call: RemoteCall) -> Task<Message> {
         match self.save_target(&call.args).and_then(|path| Self::save_schema_of(&call.args, &path).map(|schema| (path, schema))) {
+            Ok((path, _)) if path.to_string_lossy().to_ascii_lowercase().ends_with(crate::app::project_file::SUFFIX) => {
+                let started = std::time::Instant::now();
+                let result = self.write_project(&path, flag(&call.args, "overwrite").unwrap_or(false));
+                call.answer(result.map(|count| json!({
+                    "saved": path.display().to_string(), "models": count,
+                    "bytes": std::fs::metadata(&path).ok().map(|f| f.len()),
+                    "seconds": round(started.elapsed().as_secs_f32())
+                })));
+                Task::none()
+            }
             Ok((path, schema)) => {
                 self.save_schema = schema;
                 let task = self.start_save(path, flag(&call.args, "overwrite").unwrap_or(false));
