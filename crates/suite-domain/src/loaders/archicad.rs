@@ -3354,6 +3354,7 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
     stats.meshes_skipped = stats.meshes_no_polygon + stats.meshes_unreadable;
 
     // §8.12: zones, prisms of their polygon from their bottom to their (linked) top
+    let mut rooms = Vec::new();
     stats.zones_unreadable = records.zones_too_large;
     for record in &records.zones {
         let data = &record.data;
@@ -3408,6 +3409,15 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
         if add(&mut zones, record, (bottom, top), &|layer| push_prism(layer, &prism), props) {
             let range = |k: usize| polygon.contours[0].iter().map(|p| p[k]).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
             let linked = linked.is_some() && top_offset.is_some();
+            rooms.push(crate::model::Room {
+                number: number.clone(),
+                name: name.clone(),
+                level: record.story.and_then(|story| names.get(&story).cloned()),
+                extra: vec![
+                    ("Area".into(), format!("{area:.2} m² (computed)")),
+                    ("Height".into(), format!("{:.0} mm", (top - bottom) * 1000.0)),
+                ],
+            });
             stats.zones.push(ZoneOut { number, name, linked, holes: polygon.contours.len() - 1, z: (bottom, top), x: range(0), y: range(1), area });
         } else {
             stats.zones_unreadable += 1;
@@ -3690,7 +3700,7 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
         (
             "Archicad elements not read yet".into(),
             "Window and door frames, glass and leaves, the shapes of library objects (drawn as boxes), morph materials, curved roofs and \
-             shells, zones cut by roofs, and columns and beams with a profile section"
+             shells, and zones cut by roofs"
                 .into(),
         ),
     ];
@@ -3699,6 +3709,7 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
     }
     let project = ProjectData {
         info,
+        rooms,
         sheets: layout_sheets(&records),
         levels: stories.iter().map(|(g, _, z)| (names[*g].clone(), *z as f32)).collect(),
         ..ProjectData::default()
@@ -5800,6 +5811,11 @@ mod tests {
         assert_eq!((stats.zones.len(), stats.zones_skipped, stats.zones_no_height), (2, 1, 1));
         let zones = loaded.layers.iter().find(|l| l.name == "Zones").expect("zones");
         assert!(zones.hidden && zones.solid_indices().len() == zones.indices.len());
+        assert_eq!(loaded.project.rooms.len(), 2);
+        let room = &loaded.project.rooms[0];
+        assert_eq!((room.number.as_str(), room.name.as_str(), room.level.as_deref()), ("01", "Hall room", Some("Hall")));
+        assert!(room.extra.contains(&("Area".into(), "23.00 m² (computed)".into())));
+        assert!(room.extra.contains(&("Height".into(), "2700 mm".into())));
         let (hall, store) = (&stats.zones[0], &stats.zones[1]);
         assert_eq!((hall.number.as_str(), hall.name.as_str(), hall.holes, hall.linked), ("01", "Hall room", 1, true));
         assert!((hall.z.0 - 4.5).abs() < 1e-9 && (hall.z.1 - 7.2).abs() < 1e-9 && (hall.area - 23.0).abs() < 1e-9, "{hall:?}");
