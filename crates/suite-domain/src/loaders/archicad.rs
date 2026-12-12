@@ -1,6 +1,6 @@
 //! Archicad projects (.pln) and archives (.pla) of Archicad 24 to 29: walls (with their windows
 //! and doors cut out), slabs and columns as extruded footprints, beams along their axis, roof
-//! planes, library objects as boxes, meshes as terrain bodies and zones, grouped per story. Written
+//! planes, library objects as simplified solids, meshes as terrain bodies and zones, grouped per story. Written
 //! from a clean-room specification of the file structure (SPEC v0.9, section numbers in the
 //! comments): a container of 16-byte items with QuickLZ groups, object records with associations,
 //! stories, the element polygon, the wall fields, columns and beams with their cross-sections
@@ -99,7 +99,7 @@ const WALL_DOORS: Guid = guid("02fe6b1f0cd6ae409ac8c3953ce12814");
 /// §8.9: more openings in one wall are skipped and counted, so that cutting them stays fast
 /// (open question Q-I25).
 const MAX_OPENINGS: usize = 1000;
-/// §5, §8.10 (v0.6): placed library objects, drawn as boxes.
+/// §5, §8.10 (v0.6): placed library objects, drawn as simplified solids.
 const OBJECT: Guid = guid("c3ceefdbbf1b6748b8b3c4f7c859df61");
 /// §8.10: the associations from an object to its 2D outline cache and to its library reference,
 /// and from the library reference to the parameter block.
@@ -311,7 +311,7 @@ struct Records {
     /// its ZZYZX.
     outlines: HashMap<Guid, Outline>,
     libraries: HashMap<Guid, (Option<Guid>, Option<String>)>,
-    heights: HashMap<Guid, Option<f64>>,
+    parameters: HashMap<Guid, ObjectParameters>,
     /// Layouts: their name, number and master layout.
     layouts: Vec<Layout>,
     /// What is drawn on layouts and masters, by the layout or master it names.
@@ -700,7 +700,7 @@ impl Records {
                 self.libraries.insert(object, (parameters, library_name(data)));
             }
             PARAMETERS => {
-                self.heights.insert(object, object_height(data));
+                self.parameters.insert(object, object_parameters(data));
             }
             LINK => {
                 // §8.3: the op of this association is not given; any is taken (also below)
@@ -1282,6 +1282,8 @@ fn find_axis(data: &[u8], range: std::ops::RangeInclusive<usize>, a: &[u8], b: &
 /// §8.5: the fields of a column.
 #[derive(Debug, Clone)]
 struct ColumnFields {
+    from_anchor: bool,
+    incline: Option<[f64; 3]>,
     id: String,
     /// A: top offset to the linked story; H: height (top not linked); C: bottom offset.
     top_offset: f64,
@@ -1298,29 +1300,73 @@ struct ColumnFields {
 /// the axis (x, y, z1, x, y, z2) earlier in the data; the middle of the section follows the axis.
 fn column_fields(data: &[u8]) -> Option<ColumnFields> {
     let mut budget = SEARCH_BUDGET;
-    id_strings(data).find_map(|(id, q)| {
-        if u32_at(data, q)? > 16 || q + 95 > data.len() {
-            return None;
-        }
-        let f: Vec<f64> = (0..6).map(|k| f64_at(data, q + 4 + 8 * k).unwrap()).collect();
-        let xy = &data[q + 36..q + 52];
-        if !f.iter().all(|v| v.is_finite()) || xy.iter().all(|&b| b == 0) {
-            return None;
-        }
-        let o = find_axis(data, 0..=q.checked_sub(96)?, xy, xy, &mut budget)??;
-        let (cx, cy, rotation) = (f64_at(data, o + 48)?, f64_at(data, o + 56)?, f64_at(data, q + 87)?);
-        // the slope at q+79 is π/2 (vertical) in the samples; a column is drawn vertical
-        Some(ColumnFields {
-            id,
-            top_offset: f[0],
-            height: f[1],
-            bottom_offset: f[2],
-            anchor: [f[4], f[5]],
-            center: [cx, cy],
-            rotation: if rotation.is_finite() { rotation } else { 0.0 },
+    id_strings(data)
+        .find_map(|(id, q)| {
+            // Two consecutive 16-bit fields. The second can be set even with a valid axis.
+            if u16_at(data, q)? > 16 || u16_at(data, q + 2)? > 1 || q + 95 > data.len() {
+                return None;
+            }
+            let f: Vec<f64> = (0..6).map(|k| f64_at(data, q + 4 + 8 * k).unwrap()).collect();
+            let xy = &data[q + 36..q + 52];
+            if !f.iter().all(|v| v.is_finite()) || xy.iter().all(|&b| b == 0) {
+                return None;
+            }
+            let axis = find_axis(data, 0..=q.checked_sub(96)?, xy, xy, &mut budget)?;
+            let rotation = f64_at(data, q + 87)?;
+            let mut incline = None;
+            let (cx, cy) = if let Some(o) = axis {
+                (f64_at(data, o + 48)?, f64_at(data, o + 56)?)
+            } else {
+                let slope = f64_at(data, q + 79)?;
+                if id.is_empty()
+                    || u32_at(data, q + 57)? != 1
+                    || !rotation.is_finite()
+                    || !slope.is_finite()
+                    || !f.iter().all(|v| v.abs() < 1e7 && !v.is_subnormal())
+                {
+                    return None;
+                }
+                if (slope - std::f64::consts::FRAC_PI_2).abs() <= 1e-8 {
+                    // Compact records with no axis cache. Only use the insertion
+                    // point for the observed centred layout, never for a corner anchor.
+                    if q < 152 || data[56..152].iter().any(|&b| b != 0) {
+                        return None;
+                    }
+                } else {
+                    // Sloping members repeat both endpoints, not just the first XY.
+                    // Require matching copies and an independent match to the stored slope.
+                    let mut found = None;
+                    for o in 0..=q.checked_sub(96)? {
+                        budget = budget.checked_sub(1)?;
+                        if &data[o..o + 16] == xy && data[o..o + 48] == data[o + 48..o + 96] {
+                            found = Some(o);
+                            break;
+                        }
+                    }
+                    let o = found?;
+                    let dx = f64_at(data, o + 24)? - f[4];
+                    let dy = f64_at(data, o + 32)? - f[5];
+                    let dz = f64_at(data, o + 40)? - f64_at(data, o + 16)?;
+                    if ![dx, dy, dz].iter().all(|x| x.is_finite()) || dz <= 1e-6 || dx.hypot(dy) <= 1e-6 || (dz.atan2(dx.hypot(dy)) - slope).abs() > 1e-7 {
+                        return None;
+                    }
+                    incline = Some([dx, dy, dz]);
+                }
+                (f[4], f[5])
+            };
+            Some(ColumnFields {
+                from_anchor: axis.is_none() && incline.is_none(),
+                incline,
+                id,
+                top_offset: f[0],
+                height: f[1],
+                bottom_offset: f[2],
+                anchor: [f[4], f[5]],
+                center: [cx, cy],
+                rotation: if rotation.is_finite() { rotation } else { 0.0 },
+            })
         })
-    })
-    .filter(|f| f.center.iter().all(|v| v.is_finite()))
+        .filter(|f| f.center.iter().all(|v| v.is_finite()))
 }
 
 /// §8.6: the fields of a beam.
@@ -1464,6 +1510,22 @@ fn column_footprint(f: &ColumnFields, section: Section) -> Option<Vec<[f64; 2]>>
         ),
         _ => None,
     }
+}
+
+/// Horizontal cuts through a sloping circular cylinder are ellipses.
+fn inclined_column(center: [f64; 2], [dx, dy, dz]: [f64; 3], radius: f64, bottom: f64, top: f64) -> [Vec<[f64; 3]>; 2] {
+    let run = dx.hypot(dy);
+    let (u, v) = (dx / run, dy / run);
+    let major = radius * run.hypot(dz) / dz;
+    [bottom, top].map(|z| {
+        let t = (z - bottom) / dz;
+        (0..32)
+            .map(|k| {
+                let (s, c) = (k as f64 * std::f64::consts::TAU / 32.0).sin_cos();
+                [center[0] + t * dx + major * c * u - radius * s * v, center[1] + t * dy + major * c * v + radius * s * u, z]
+            })
+            .collect()
+    })
 }
 
 /// §8.6: the two end faces of a beam (corners at the start, then at the end, in the same order),
@@ -1637,6 +1699,7 @@ struct Stats {
     /// Library objects skipped (§8.10): all of them, those without a single place for their
     /// fields, the 2D ones (ZZYZX 0), and those whose fields do not read.
     objects_skipped: usize,
+    objects_detailed: usize,
     objects_ambiguous: usize,
     objects_flat: usize,
     objects_unreadable: usize,
@@ -2196,12 +2259,35 @@ fn object_outline(data: &[u8]) -> Option<[f64; 4]> {
     (v.iter().all(|x| x.is_finite()) && v[0] <= v[1] && v[2] <= v[3]).then_some(v)
 }
 
-/// §8.10: ZZYZX, the height, in a parameter block: the f64 8 bytes before the name field
-/// `ZZYZX` and 27 zero bytes (at 40 or later). `None` when there is no such name.
-fn object_height(parameters: &[u8]) -> Option<f64> {
-    let mut name = [0u8; 32];
-    name[..5].copy_from_slice(b"ZZYZX");
-    (40..parameters.len().saturating_sub(31)).filter(|&n| parameters[n..n + 32] == name).find_map(|n| f64_at(parameters, n - 8).filter(|h| h.is_finite()))
+/// §8.10: keep only the fields used for display. Parameter names are case insensitive.
+type ObjectParameters = HashMap<&'static str, f64>;
+
+fn object_parameters(data: &[u8]) -> ObjectParameters {
+    const KEYS: &[&str] = &[
+        "zzyzx", "gs_seat_height", "cushthk", "gs_bed_height", "frh", "leg_h", "legwidth",
+        "tablew", "tabled", "tableh", "gs_top_thk", "gs_leg", "chairw", "chaird", "chairh",
+        "numchairsx", "numchairsy", "chairtabledist", "tbo", "tboy",
+    ];
+    let mut result = ObjectParameters::new();
+    for n in 40..data.len().saturating_sub(31) {
+        let field = &data[n..n + 32];
+        if !field[0].is_ascii_alphabetic() || field[31] != 0 {
+            continue;
+        }
+        let len = field.iter().position(|&b| b == 0).unwrap();
+        if field[len..].iter().any(|&b| b != 0) {
+            continue;
+        }
+        let Some(&key) = KEYS.iter().find(|k| field[..len].eq_ignore_ascii_case(k.as_bytes())) else { continue };
+        let v = match key {
+            "numchairsx" | "numchairsy" => u32_at(data, n - 8).unwrap() as f64,
+            _ => f64_at(data, n - 8).unwrap(),
+        };
+        if v.is_finite() {
+            result.entry(key).or_insert(v);
+        }
+    }
+    result
 }
 
 /// §8.10 (v0.7): the name of a library part, as Archicad shows it. The library reference holds
@@ -2233,6 +2319,98 @@ fn object_footprint(f: &ObjectFields, outline: Option<[f64; 4]>) -> (Vec<[f64; 2
         }
         None => (turned(f.at), ObjectShape::Centred),
     }
+}
+
+/// A bounded display approximation for known parameter sets. Local coordinates
+/// follow the rotated footprint, so each piece stays part of the same selectable object.
+fn furniture(name: &str, p: &ObjectParameters, outline: &Prism) -> Option<Vec<Prism>> {
+    let v = &outline.contours[0];
+    let length = |i: usize| (v[i][0] - v[0][0]).hypot(v[i][1] - v[0][1]);
+    let (a, b, h) = (length(1), length(3), outline.z.1 - outline.z.0);
+    if ![a, b, h].iter().all(|x| (0.1..=15.0).contains(x)) {
+        return None;
+    }
+    let at = |x: f64, y: f64| [0, 1].map(|i| v[0][i] + (v[1][i] - v[0][i]) * x / a + (v[3][i] - v[0][i]) * y / b);
+    let mut parts = Vec::new();
+    let mut piece = |x: f64, y: f64, w: f64, d: f64, low: f64, high: f64| {
+        if !(x >= -0.001
+            && y >= -0.001
+            && x + w <= a + 0.001
+            && y + d <= b + 0.001
+            && low >= 0.0
+            && high <= h + 0.001
+            && w > 0.001
+            && d > 0.001
+            && high - low > 0.001)
+        {
+            return None;
+        }
+        parts.push(Prism { contours: vec![vec![at(x, y), at(x + w, y), at(x + w, y + d), at(x, y + d)]], z: (outline.z.0 + low, outline.z.0 + high) });
+        Some(())
+    };
+    let get = |key: &str| p.get(key).copied().filter(|v| (0.001..=15.0).contains(v));
+    let name = name.to_ascii_lowercase();
+    if name.starts_with("dining table rectangle ") {
+        let (w, d, t) = (get("tablew")?, get("tabled")?, get("tableh")?);
+        let (top, leg) = (get("gs_top_thk")?, get("gs_leg")?);
+        let (x, y) = ((a - w) / 2.0, (b - d) / 2.0);
+        let (dx, dy) = (get("tbo")?, get("tboy")?);
+        piece(x, y, w, d, t - top, t)?;
+        for i in [x + dx, x + w - dx - leg] {
+            for j in [y + dy, y + d - dy - leg] {
+                piece(i, j, leg, leg, 0.0, t - top)?;
+            }
+        }
+        let (cw, cd, ch, seat) = (get("chairw")?, get("chaird")?, get("chairh")?, get("gs_seat_height")?);
+        // Chairs can be tucked under the tabletop. An axis without clearance
+        // has no end chairs, even when a default chair count is stored.
+        let gap = *p.get("chairtabledist")?;
+        if gap <= -cd || (gap < 0.0 && seat >= t - top) {
+            return None;
+        }
+        // Only symmetric layouts for which the chairs explain the overall size.
+        for (swap, count, margin, span) in [(false, "numchairsx", y, w), (true, "numchairsy", x, d)] {
+            let count = if margin.abs() < 0.001 { 0.0 } else { *p.get(count)? };
+            if count > 6.0 || (margin - if count == 0.0 { 0.0 } else { cd + gap }).abs() > 0.001 || count * cw > span + 0.001 {
+                return None;
+            }
+            for n in 0..count as usize {
+                let u = (if swap { y } else { x }) + (n as f64 + 0.5) * span / count - cw / 2.0;
+                for far in [false, true] {
+                    let v = if far { (if swap { a } else { b }) - cd } else { 0.0 };
+                    let mut chair = |i, j, w, d, lo, hi| if swap { piece(j, i, d, w, lo, hi) } else { piece(i, j, w, d, lo, hi) };
+                    chair(u, v, cw, cd, seat - leg, seat)?;
+                    chair(u, if far { v + cd - leg } else { v }, cw, leg, seat, ch)?;
+                    for i in [u, u + cw - leg] {
+                        for j in [v, v + cd - leg] {
+                            chair(i, j, leg, leg, 0.0, seat - leg)?;
+                        }
+                    }
+                }
+            }
+        }
+    } else if name.starts_with("bed ") {
+        let (leg, width, frame, bed) = (get("leg_h")?, get("legwidth")?, get("frh")?, get("gs_bed_height")?);
+        for x in [0.0, a - width] {
+            for y in [0.0, b - width] {
+                piece(x, y, width, width, 0.0, leg)?;
+            }
+        }
+        piece(0.0, 0.0, a, b, leg, frame)?;
+        piece(0.0, 0.0, a, b - width, frame, bed)?;
+        piece(0.0, b - width, a, width, frame, h)?;
+    } else if name.starts_with("armchair ") {
+        let (seat, c) = (get("gs_seat_height")?, get("cushthk")?);
+        piece(0.0, 0.0, a, b, 0.0, seat - c)?;
+        piece(c, 0.0, a - 2.0 * c, b - c, seat - c, seat)?;
+        piece(0.0, b - c, a, c, seat - c, h)?;
+        for x in [0.0, a - c] {
+            piece(x, 0.0, c, b - c, seat - c, (seat + h) / 2.0)?;
+        }
+    } else {
+        return None;
+    }
+    Some(parts)
 }
 
 /// How the footprint of an object box was found (§8.10).
@@ -3077,6 +3255,10 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
         let e = record.story.and_then(|s| level_of.get(&s)).copied().unwrap_or(0.0);
         let bottom = e + f.bottom_offset;
         let top = linked.map_or(bottom + f.height, |(_, level)| level + f.top_offset);
+        if f.incline.is_some() && !matches!(section, Section::Round(a,b) if (a-b).abs() < 1e-8) {
+            stats.columns_skipped += 1;
+            continue;
+        }
         // §8.13: a profile column, each fill a prism, placed as the section of §8.5
         if let Section::Profile(Some(guid)) = section {
             let shape = records.profiles[&guid].as_ref().unwrap();
@@ -3087,6 +3269,9 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
             let mut props = serde_json::Map::new();
             props.insert("Name".into(), (if f.id.is_empty() { "Column" } else { &f.id }).into());
             props.insert("category".into(), "Column".into());
+            if f.from_anchor {
+                props.insert("Position".into(), "Inferred from insertion point (empty axis cache)".into());
+            }
             props.insert("Section".into(), profile_text(shape).into());
             let drawn = top > bottom && add(&mut columns, record, (bottom, top), &|layer| prisms.iter().fold(false, |any, p| push_prism(layer, p) | any), props);
             if drawn {
@@ -3108,13 +3293,22 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
                 let mut props = serde_json::Map::new();
                 props.insert("Name".into(), (if f.id.is_empty() { "Column" } else { &f.id }).into());
                 props.insert("category".into(), "Column".into());
+                if f.from_anchor {
+                    props.insert("Position".into(), "Inferred from insertion point (empty axis cache)".into());
+                }
                 props.insert("Section".into(), section_text(section).into());
                 let link = match linked {
                     Some((story, _)) => format!("linked to {}", names.get(story).map_or("the story above the top story", String::as_str)),
                     None => "not linked".to_string(),
                 };
                 props.insert("Top".into(), link.into());
-                add(&mut columns, record, (bottom, top), &|layer| push_prism(layer, &prism), props)
+                if let (Some(delta), Section::Round(d,_)) = (f.incline,section) {
+                    let ends = inclined_column(f.center,delta,d/2.0,bottom,top);
+                    props.insert("Position".into(), "Sloping axis".into());
+                    add(&mut columns, record, (bottom, top), &|layer| push_hull(layer, &ends), props)
+                } else {
+                    add(&mut columns, record, (bottom, top), &|layer| push_prism(layer, &prism), props)
+                }
             });
         if drawn {
             stats.columns.push(ColumnOut { name: f.id, center: f.center, anchor: f.anchor, section, z: (bottom, top), linked: linked.is_some() });
@@ -3232,12 +3426,13 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
 
     stats.openings_skipped = stats.openings_missing + stats.openings_unreadable + stats.openings_wall_skipped + stats.openings_too_many;
 
-    // §8.10: placed library objects as boxes
+    // §8.10: placed library objects as simplified solids
     stats.objects_unreadable = records.objects_too_large;
     for object in &records.objects {
         let outline = object.outline.and_then(|g| records.outlines.get(&g));
         let library = object.library.and_then(|g| records.libraries.get(&g));
-        let height = library.and_then(|l| l.0).and_then(|p| records.heights.get(&p).copied().flatten());
+        let params = library.and_then(|l| l.0).and_then(|p| records.parameters.get(&p));
+        let height = params.and_then(|p| p.get("zzyzx").copied());
         let fields = object_fields(&object.data, outline.map(|o| &o.xy)).and_then(|f| match height {
             Some(0.0) => Err(ObjectSkip::Flat),
             Some(h) if h < 0.0 => Err(ObjectSkip::Unreadable),
@@ -3270,7 +3465,11 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
         }
         let record = Record { guid: object.guid, story: Some(object.story), top_link: None, segment: None, openings: Vec::new(), cache: None, data: Vec::new() };
         let prism = Prism { contours: vec![footprint], z };
-        if add(&mut objects, &record, z, &|layer| push_prism(layer, &prism), props) {
+        let parts = params.filter(|_| shape == ObjectShape::Turned && height.is_some()).and_then(|p| furniture(&name, p, &prism));
+        props.insert("Geometry".into(), if parts.is_some() { "Simplified from parameters" } else { "Bounding box" }.into());
+        let bodies = parts.as_deref().unwrap_or_else(|| std::slice::from_ref(&prism));
+        if add(&mut objects, &record, z, &|layer| bodies.iter().fold(false, |any, body| push_prism(layer, body) | any), props) {
+            stats.objects_detailed += usize::from(parts.is_some());
             let range = |k: usize| prism.contours[0].iter().map(|p| p[k]).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
             stats.objects.push(ObjectOut { name, size: [f.size[0], f.size[1], h], height_known: height.is_some(), shape, x: range(0), y: range(1), z });
         } else {
@@ -3705,7 +3904,7 @@ fn convert(records: Records) -> Result<(Loaded, Stats), String> {
         ])),
         (
             "Archicad elements not read yet".into(),
-            "Window and door frames, glass and leaves, the shapes of library objects (drawn as boxes), morph materials, curved roofs and \
+            "Window and door frames, glass and leaves, scripted library geometry (simplified or boxed), morph materials, curved roofs and \
              shells, and zones cut by roofs"
                 .into(),
         ),
@@ -3755,7 +3954,10 @@ fn mesh_text(stats: &Stats) -> String {
 
 fn object_text(stats: &Stats) -> String {
     let unknown = stats.objects.iter().filter(|o| !o.height_known).count();
-    let mut out = format!("{} drawn as boxes ({unknown} with an unknown height), {} skipped", stats.objects.len(), stats.objects_skipped);
+    let mut out = format!("{} drawn as boxes ({unknown} with an unknown height), {} skipped", stats.objects.len() - stats.objects_detailed, stats.objects_skipped);
+    if stats.objects_detailed > 0 {
+        out.insert_str(0, &format!("{} simplified from parameters, ", stats.objects_detailed));
+    }
     let why: Vec<String> = [
         (stats.objects_ambiguous, "without a single place for their fields"),
         (stats.objects_flat, "two-dimensional"),
@@ -4123,8 +4325,8 @@ mod tests {
             ],
         );
         check_openings(&stats, &model, 6, 7, &[("Di 1.03", "Wai 1.11", 6.6, 5.65, 0.83, 2.115, 0.0), ("We 1.01", "Wae 1.04", 5.303, 2.98, 2.4, 0.95, 1.2)]);
-        // §11 (v0.6): 8 library objects, 7 with ZZYZX; the examples of the table
-        check_objects(&stats, &model, 8, 7);
+        // §11 (v0.6): 8 library objects, including lowercase height names; the examples of the table
+        check_objects(&stats, &model, 8, 8);
         // §11 (v0.8): the mesh and the 8 zones
         assert_eq!((stats.meshes.len(), stats.meshes_skipped), (1, 0));
         let m = &stats.meshes[0];
@@ -4145,9 +4347,9 @@ mod tests {
             ("1.03", "Master Bedroom", (3.0, 8.633), (7.150, 11.027), (6.098, 12.296), 24.030),
             ("1.04", "Stair/Hall", (3.0, 8.633), (5.152, 7.025), (6.098, 12.296), 8.196),
         ]);
-        // the names as Archicad shows them (§8.10 v0.7): without ".gsm"; the one without ZZYZX
+        // the names as Archicad shows them (§8.10 v0.7): without ".gsm"; also check the lowercase height
         assert!(stats.objects.iter().all(|o| !o.name.is_empty() && !o.name.ends_with(".gsm")), "{:?}", stats.objects);
-        assert!(stats.objects.iter().any(|o| !o.height_known && o.name.starts_with("Shower Cabin")));
+        assert!(stats.objects.iter().any(|o| o.height_known && o.name.starts_with("Shower Cabin")));
         for (a, b, h, z, x, y, shape) in [
             (1.6, 1.381, 0.85, (0.0, 0.85), (3.804, 5.184), (6.567, 8.167), ObjectShape::Turned),
             (3.0, 2.9, 0.8, (0.0, 0.8), (3.045, 4.945), (8.85, 11.85), ObjectShape::Outline),
@@ -4261,8 +4463,8 @@ mod tests {
                 ("WD - 003", "SW - 004", 10.0, 4.84, 0.9, 2.26, -0.2),
             ],
         );
-        // §11 (v0.6): 26 library objects, 17 with ZZYZX
-        check_objects(&stats, &model, 26, 17);
+        // §11 (v0.6): 26 library objects, including lowercase height names
+        check_objects(&stats, &model, 26, 26);
         // §11 (v0.9): the stair, no railings
         check_stair(&stats, &model, ("STAIR - 002", 17, 0.17647, 0.25), (0.1, 3.1), (0.2765, 3.1), (5.811, 6.609), (6.666, 10.916));
         assert_eq!(stats.railings.len(), 0);
@@ -5950,6 +6152,45 @@ mod tests {
         assert_eq!(count / 3, 2 * 8 + 8 * 2);
         assert!(roofs.props[3].1.contains("\"Pitch\":\"20.00°\"") && roofs.props[3].1.contains("\"Thickness\":\"200 mm\""));
         assert_eq!(stats.roofs[0].z, (4.7, 4.7 + 3.0 * tan + up));
+    }
+
+    #[test]
+    fn columns_keep_flags_separate_and_check_the_axis_cache() {
+        let mut data = column_data("C", [1.0, 2.0], [1.0, 2.0], 0.0, [0.0, 4.0, 8.88e-16]);
+        let q = data.len() - 95;
+        data[q + 2] = 1;
+        assert!(!column_fields(&data).unwrap().from_anchor);
+        data.splice(0..98, [0u8; 180]);
+        let q = data.len() - 95;
+        assert!(column_fields(&data).is_none());
+        data[q + 57] = 1;
+        assert!(column_fields(&data).unwrap().from_anchor);
+        let slope = 4.0_f64.atan2(3.0);
+        data[q + 79..q + 87].copy_from_slice(&slope.to_le_bytes());
+        assert!(column_fields(&data).is_none());
+        let axis: Vec<_> = [1.0_f64, 2.0, 0.0, 4.0, 2.0, 4.0].into_iter().flat_map(f64::to_le_bytes).collect();
+        data[..48].copy_from_slice(&axis);
+        data[48..96].copy_from_slice(&axis);
+        let f = column_fields(&data).unwrap();
+        let ends = inclined_column(f.center, f.incline.unwrap(), 0.2, 5.0, 9.0);
+        assert_eq!(ends[0][0], [1.25, 2.0, 5.0]);
+        assert_eq!(ends[1][0], [4.25, 2.0, 9.0]);
+        data[48] ^= 1;
+        assert!(column_fields(&data).is_none());
+    }
+
+    #[test]
+    fn rotated_furniture_uses_named_dimensions_and_rejects_bad_parts() {
+        let mut p = object_parameters(&parameters_data(&[("zZyZx", 0.66), ("GS_SEAT_HEIGHT", 0.4), ("CushThk", 0.07)]));
+        assert_eq!(p["zzyzx"], 0.66);
+        let outline = Prism { contours: vec![vec![[2., 2.], [2., 3.], [1., 3.], [1., 2.]]], z: (4., 4.66) };
+        let parts = furniture("Armchair 01", &p, &outline).unwrap();
+        assert_eq!(parts.len(), 5);
+        assert_eq!(parts[1].contours[0][0], [2., 2.07]);
+        assert_eq!(parts[1].z.1, 4.4);
+        assert!(furniture("Other", &p, &outline).is_none());
+        p.insert("cushthk", 1.0);
+        assert!(furniture("Armchair 01", &p, &outline).is_none());
     }
 
     #[test]
