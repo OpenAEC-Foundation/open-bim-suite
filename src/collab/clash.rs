@@ -681,7 +681,7 @@ mod scale_tests {
                     Test::Hard { tolerance } => hard(a, b, tolerance.max(0.0)),
                     Test::Clearance { distance } => near(a, b, distance),
                 };
-                out.extend(found.map(|(kind, at, distance, nearest)| Clash { a: i, b: j, kind, at, distance, nearest }));
+                out.extend(found.map(|(kind, at, distance)| Clash { a: i, b: j, kind, at, distance }));
             }
         }
         out
@@ -708,7 +708,7 @@ mod scale_tests {
         }
     }
 
-    /// `cargo test -p suite-validator --release a_large_project_clashes_in_good_time -- --ignored --nocapture`
+    /// `cargo test -p open-3d-viewer --lib --release a_large_project_clashes_in_good_time -- --ignored --nocapture`
     #[test]
     #[ignore = "a measurement"]
     fn a_large_project_clashes_in_good_time() {
