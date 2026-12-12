@@ -1207,7 +1207,7 @@ impl App {
         // the spaces its walls close in stand beside its elements, on a layer of their own
         layers.extend(spaces::space_layer(&self.spaces(), &levels));
         let mut built = Model::new(PathBuf::from("model.ifcx"), "IFCX", layers);
-        for &id in built.props.keys() {
+        for &id in built.props.keys().filter(|&&id| self.modeller.model.get(ElementId(id)).is_some()) {
             let path = self.modeller.authored_paths.entry(id).or_insert_with(|| {
                 use std::hash::{BuildHasher, RandomState};
                 crate::document::uuid(&format!("element/{id}/{}", RandomState::new().hash_one(id)))
@@ -2436,6 +2436,8 @@ mod tests {
         back.set_model(Arc::new(loaded));
         let read: Vec<Element> = back.modeller.model.iter().cloned().collect();
         assert_eq!(read, written, "every definition comes back exactly");
+        assert!(!scene.project.authored_paths.is_empty());
+        assert_eq!(back.model.as_ref().unwrap().project.authored_paths, scene.project.authored_paths, "editable elements keep their node paths");
         // shown once: from the definitions, not also as the file's meshes
         let shown = back.model.as_ref().unwrap();
         let walls = shown.layers.iter().filter(|l| l.name.ends_with("IfcWall")).map(|l| l.elements.len()).sum::<usize>();

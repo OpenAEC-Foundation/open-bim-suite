@@ -708,7 +708,12 @@ impl App {
         // beside the models open, as Add does, or in their place
         let add = call.args.get("add").and_then(Value::as_bool).unwrap_or(false) && self.model.is_some();
         let task = self.update(if add { Message::AddPicked(Some(crate::loaders::Source::File(path))) } else { Message::Open(path) });
-        self.remote.pending_load.push(call);
+        if let Status::Error(message) = &self.status {
+            // A linked project with no accessible sources fails before a load task exists.
+            call.answer(Err(message.clone()));
+        } else {
+            self.remote.pending_load.push(call);
+        }
         task
     }
 

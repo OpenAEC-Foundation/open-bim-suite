@@ -210,6 +210,10 @@ pub fn write(model: &Model, document: &Document, file_name: &str, out: &mut impl
             for (key, value) in props.iter().filter(|(k, _)| !OWN_KEYS.contains(&k.as_str())) {
                 attributes.insert(format!("bsi::ifc::prop::{key}"), value.clone().into());
             }
+            if let Some(source) = prop("SourceModel") {
+                let name = layer.name.strip_prefix(&format!("{source} / ")).unwrap_or(&layer.name);
+                attributes.entry("bsi::ifc::prop::SourceLayer").or_insert_with(|| Value::from(name));
+            }
             // its NL-SfB code as IFCX has it, not as a property
             if let Some(code) = prop(super::ifc::NLSFB).filter(|code| bim_library::nlsfb::valid(code)) {
                 attributes.insert(bim_library::nlsfb::CLASS.into(), bim_library::nlsfb::class_value(code));
@@ -371,14 +375,23 @@ pub fn hidden_in(model: &Model, view: &Value) -> UnitKeySet {
         let props: Value = serde_json::from_str(model.props.get(&id)?).ok()?;
         Some(props.get("Id")?.as_str()?.to_string())
     };
-    units
+    let mut hidden: UnitKeySet = units
         .into_iter()
         .filter(|(_, id)| {
             let named = id.and_then(path_of).is_some_and(|p| named.contains(p.as_str()));
             named != shown
         })
         .map(|(key, _)| key)
-        .collect()
+        .collect();
+    // The loader returns authored definitions before the Modeller rebuilds their meshes.
+    // In a mixed file that rebuilt model follows the imported geometry.
+    let index = u32::from(model.layers.iter().any(|layer| !layer.indices.is_empty()));
+    for (&id, path) in &model.project.authored_paths {
+        if named.contains(path.as_str()) != shown {
+            hidden.insert(UnitKey::Element(crate::model::ElementKey { model: index, source: id }));
+        }
+    }
+    hidden
 }
 
 /// Now, as `YYYY-MM-DDTHH:MM:SSZ`.
