@@ -423,7 +423,9 @@ pub enum Message {
     Escape,
     /// Start an empty model to model in, its first level named so.
     NewModel(&'static str),
-    /// Switch a modelling tool on (what it places named so), or off (`None`).
+    /// Build editable elements from a reference survey.
+    TraceDialog,
+    TraceRead(Vec<u8>),
     DrawingSetDialog,
     DrawingSetRead(Vec<u8>),
     StairDialog(modeller::stair_studio::Action, openaec_ui::Language),

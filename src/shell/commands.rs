@@ -424,6 +424,8 @@ impl Studio {
             list.push(Command::new(tool.id(), tool.label(l), go(Message::ModelTool(Some((tool, tool.label(l)))))).icon(small(tool.icon()), large(tool.icon())).mode(on).enabled(loaded));
         }
         {
+            list.push(Command::new("project.trace", l.text("Referentie overnemen", "Trace reference"), go(Message::TraceDialog))
+                .icon(small("file.import"), large("file.import")).enabled(loaded).dialog());
             list.push(Command::new("project.register", l.text("Tekeningenlijst inlezen", "Import drawing set"), go(Message::DrawingSetDialog))
                 .icon(small("file.import"), large("file.import")).enabled(loaded).dialog());
             use crate::app::modeller::stair_studio::Action;

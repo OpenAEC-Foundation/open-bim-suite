@@ -168,6 +168,13 @@ impl App {
                 self.new_model(level);
             }
             Message::Reinforcement(action) => self.rebar_action(action),
+            Message::TraceDialog => return self.trace_dialog(),
+            Message::TraceRead(data) => {
+                self.status = match self.trace_reference(&data) {
+                    Ok(summary) => Status::Loaded(summary),
+                    Err(message) => Status::Error(message),
+                };
+            }
             Message::DrawingSetDialog => return self.drawing_set_dialog(),
             Message::DrawingSetRead(bytes) => {
                 if let Err(e) = self.import_drawing_set(&bytes) {

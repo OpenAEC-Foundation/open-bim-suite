@@ -57,7 +57,7 @@ fn is_member(class: &str) -> Option<bool> {
 
 /// The steel profile a type or name names: its designation (HEA 200, IPE 300) as the library's
 /// table has it.
-fn named_profile(names: &[String]) -> Option<ProfileDef> {
+pub(super) fn named_profile(names: &[String]) -> Option<ProfileDef> {
     for name in names {
         let upper = name.to_ascii_uppercase();
         let words: Vec<&str> = upper.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
