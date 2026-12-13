@@ -210,6 +210,8 @@ pub fn write(model: &Model, document: &Document, file_name: &str, out: &mut impl
             for (key, value) in props.iter().filter(|(k, _)| !OWN_KEYS.contains(&k.as_str())) {
                 attributes.insert(format!("bsi::ifc::prop::{key}"), value.clone().into());
             }
+            // The view's layer switches use the original display name, independent of IFC class.
+            attributes.insert("o3v::layer".into(), json!({"name": layer.name, "hidden": layer.hidden}));
             if let Some(source) = prop("SourceModel") {
                 let name = layer.name.strip_prefix(&format!("{source} / ")).unwrap_or(&layer.name);
                 attributes.entry("bsi::ifc::prop::SourceLayer").or_insert_with(|| Value::from(name));
@@ -473,6 +475,8 @@ mod tests {
         let mut bytes = Vec::new();
         write(&model, &document, "house.ifcx", &mut bytes).unwrap();
         let back = reopen(bytes);
+        assert_eq!(back.layers.len(), 1);
+        assert_eq!(back.layers[0].name, "Walls");
         // the geometry where it was, by element, with class, name and properties
         assert_eq!(back.triangle_count(), model.triangle_count());
         for (got, want) in back.bounds.min.iter().chain(&back.bounds.max).zip(model.bounds.min.iter().chain(&model.bounds.max)) {

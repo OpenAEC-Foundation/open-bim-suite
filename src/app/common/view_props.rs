@@ -93,6 +93,21 @@ impl App {
         };
         let field = |k: &str, f: ViewField| field_row(p, k, self.view_field_text(&path, f), f);
         let mut rows = column![field(l.text("Naam", "Name"), ViewField::Name)].spacing(5);
+        use bim_library::drawing::Discipline;
+        let label = |d| match d {
+            Discipline::Architecture => l.text("Bouwkunde", "Architecture"),
+            Discipline::Structure => l.text("Constructie", "Structure"),
+            Discipline::Services => l.text("Installaties", "Services"),
+            Discipline::General => l.text("Algemeen", "General"),
+        };
+        let default = self.view_kind(&path).map_or(Discipline::General, |k| k.discipline);
+        let mut choices = vec![Choice { key: String::new(), label: format!("{} ({})", l.text("Automatisch", "Automatic"), label(default)) }];
+        choices.extend(Discipline::ALL.map(|d| Choice { key: d.code().into(), label: label(d).into() }));
+        let current = self.document.view_discipline(&path).map_or("", Discipline::code);
+        let now = choices.iter().find(|c| c.key == current).cloned();
+        let picked = pick_list(choices, now, |c: Choice| Message::ViewDiscipline(Discipline::ALL.into_iter().find(|d| d.code() == c.key)))
+            .text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+        rows = rows.push(pick_row(p, "Discipline", picked.into()));
         if let Some(plan) = self.document.plan(&path) {
             if plan.drawing.as_deref() == Some("pile-schedule") {
                 use crate::document::PileLegendField;

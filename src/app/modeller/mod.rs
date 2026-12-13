@@ -32,6 +32,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub mod stair_studio;
+mod drawing_set;
 pub mod grids;
 pub mod browser;
 pub mod cursor3d;

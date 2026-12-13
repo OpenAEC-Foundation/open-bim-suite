@@ -168,6 +168,12 @@ impl App {
                 self.new_model(level);
             }
             Message::Reinforcement(action) => self.rebar_action(action),
+            Message::DrawingSetDialog => return self.drawing_set_dialog(),
+            Message::DrawingSetRead(bytes) => {
+                if let Err(e) = self.import_drawing_set(&bytes) {
+                    self.status = Status::Error(e);
+                }
+            }
             Message::StairDialog(action, l) => return self.stair_dialog(action, l),
             Message::StairReady(project, l) => self.stair_ready(&project, l),
             Message::StairFailed(e) => self.status = Status::Error(e),
@@ -481,6 +487,13 @@ impl App {
                 if self.document.set_pile_legend_field(&path, &field, value) { self.tag_plans(); }
             }
             Message::ViewFieldDone => self.view_typing = None,
+            Message::ViewDiscipline(value) => {
+                if let Some(path) = self.properties_view() {
+                    if self.document.set_view_discipline(&path, value) {
+                        self.refresh_discipline(&path);
+                    }
+                }
+            }
             Message::ViewKind(key) => self.set_view_kind(&key),
             Message::ViewScale(scale) => self.set_view_scale(scale),
             Message::ViewKindEdit(open) => self.edit_view_kind(open),

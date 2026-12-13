@@ -56,12 +56,51 @@ impl App {
         self.models.iter().find(|e| e.layers.contains(&layer)).is_none_or(|e| e.visible)
     }
 
+    fn discipline_default(&self, path: &str, name: &str, hidden: bool) -> bool {
+        use bim_library::drawing::Discipline;
+        let discipline = self.document.view_discipline(path)
+            .or_else(|| self.view_kind(path).map(|k| k.discipline))
+            .unwrap_or(Discipline::General);
+        // Combined models qualify each layer with its source filename.
+        let name = name.rsplit(" / ").next().unwrap_or(name);
+        let service = ["E-", "M-", "P-"].iter().any(|p| name.starts_with(*p));
+        !hidden && match discipline {
+            Discipline::Architecture => !service,
+            Discipline::Structure => !service && !["I-", "A-GLAZ-", "A-DOOR-", "A-CLNG-"].iter().any(|p| name.starts_with(*p)),
+            Discipline::Services | Discipline::General => true,
+        }
+    }
+
+    pub(in crate::app) fn refresh_discipline(&mut self, path: &str) {
+        if self.active_plan.as_deref() == Some(path) {
+            let on = self.switches_of(path);
+            self.set_viewport_switches(&on);
+        }
+        self.cut_again(path);
+    }
+
+    fn view_switch_changes(&self, path: &str, on: &[bool]) -> LayerSwitches {
+        let Some(model) = &self.model else { return LayerSwitches::new() };
+        model.layers.iter().zip(on)
+            .filter(|(l, &on)| on != self.discipline_default(path, &l.name, l.hidden))
+            .map(|(l, &on)| (l.name.clone(), on)).collect()
+    }
+
     /// A view's own switch of every layer: its switches over the model's (the models' switches
     /// aside).
     fn switches_of(&self, path: &str) -> Vec<bool> {
         let Some(model) = &self.model else { return Vec::new() };
         let own = self.document.view_layers(path);
-        model.layers.iter().map(|l| own.and_then(|o| o.get(&l.name)).copied().unwrap_or(!l.hidden)).collect()
+        model.layers.iter().map(|l| {
+            // A linked layer may acquire another filename prefix after Save As.
+            let mut key = l.name.as_str();
+            while let Some(switches) = own {
+                if let Some(&on) = switches.get(key) { return on; }
+                let Some((_, rest)) = key.split_once(" / ") else { break };
+                key = rest;
+            }
+            self.discipline_default(path, &l.name, l.hidden)
+        }).collect()
     }
 
     /// The layers a view shows: its own switches, where their model is on.
@@ -160,7 +199,7 @@ impl App {
     pub(in crate::app) fn keep_view_layers(&mut self) {
         if !self.annotates { return; }
         let Some(path) = self.active_plan.clone() else { return };
-        let own = self.own_switches(&self.viewport_switches());
+        let own = self.view_switch_changes(&path, &self.viewport_switches());
         let layers = self.document.set_view_layers(&path, own);
         let hidden = self.document.set_view_hidden(&path, self.hidden.clone());
         if layers || hidden {
@@ -203,7 +242,7 @@ impl App {
                         *s = on;
                     }
                 }
-                let own = self.own_switches(&switches);
+                let own = self.view_switch_changes(&path, &switches);
                 if self.document.set_view_layers(&path, own) {
                     self.cut_again(&path);
                 }
@@ -419,6 +458,27 @@ pub(in crate::app) mod tests {
         let mut model = Model::new(PathBuf::from("room.rvt"), "Revit", vec![walls, cupboard]);
         model.project.levels = vec![("00".into(), 0.0), ("01".into(), 3.0)];
         Arc::new(model)
+    }
+
+    #[test]
+    fn discipline_changes_default_but_keeps_manual_overrides() {
+        use bim_library::drawing::Discipline;
+        let mut app = App::default();
+        let mut model = room();
+        Arc::get_mut(&mut model).unwrap().layers[1].name = "M-HVAC-DUCT".into();
+        app.set_model(model);
+        let level = Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        let path = app.active_plan.clone().unwrap();
+        assert_eq!(app.view_visibility(&path), [true, false]);
+        assert!(!app.discipline_default(&path, "Link / M-HVAC-DUCT", false));
+        let _ = app.update(Message::ViewDiscipline(Some(Discipline::Services)));
+        assert_eq!(app.visible, [true, true]);
+        let _ = app.update(Message::ViewDiscipline(None));
+        assert_eq!(app.visible, [true, false]);
+        app.switch_layers(&[1], true);
+        app.keep_view_layers();
+        assert_eq!(app.view_visibility(&path), [true, true]);
     }
 
     const WALLS: usize = 0;

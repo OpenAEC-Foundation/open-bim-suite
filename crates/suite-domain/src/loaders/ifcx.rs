@@ -406,6 +406,7 @@ fn to_rgba(c: [f32; 4]) -> [u8; 4] {
 
 struct Element {
     id: u64,
+    layer: Option<(bool, String)>,
     class: String,
     props: String,
 }
@@ -469,7 +470,11 @@ impl Scene {
                 }
                 self.next_id += 1;
                 self.elements += 1;
-                own = Element { id: self.next_id, props: properties(node, name, &class, tree), class };
+                let layer = node.attribute("o3v::layer").and_then(|value| {
+                    let name = value.get("name")?.as_str()?.trim();
+                    (!name.is_empty()).then(|| (value["hidden"].as_bool().unwrap_or(false), name.to_string()))
+                });
+                own = Element { layer, id: self.next_id, props: properties(node, name, &class, tree), class };
                 Some(&own)
             }
             None => element,
@@ -504,14 +509,17 @@ impl Scene {
             Some(e) => e,
             None => {
                 self.next_id += 1;
-                fallback = Element { id: self.next_id, class: "Unclassified".into(), props: properties(node, name, "", tree) };
+                fallback = Element { layer: None, id: self.next_id, class: "Unclassified".into(), props: properties(node, name, "", tree) };
                 &fallback
             }
         };
         let rgba = to_rgba(color.unwrap_or([DEFAULT_COLOR[0], DEFAULT_COLOR[1], DEFAULT_COLOR[2], 1.0]));
-        let hidden = helper(&element.class);
-        let layer = self.layers.entry((hidden, element.class.clone())).or_insert_with(|| Layer {
-            name: if hidden { format!("Helpers: {}", element.class) } else { element.class.clone() },
+        let (hidden, name) = element.layer.clone().unwrap_or_else(|| {
+            let hidden = helper(&element.class);
+            (hidden, if hidden { format!("Helpers: {}", element.class) } else { element.class.clone() })
+        });
+        let layer = self.layers.entry((hidden, name.clone())).or_insert_with(|| Layer {
+            name,
             color: [rgba[0], rgba[1], rgba[2]].map(|v| v as f32 / 255.0),
             colors: Some(Vec::new()),
             hidden,

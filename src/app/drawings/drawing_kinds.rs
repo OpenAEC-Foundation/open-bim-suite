@@ -85,6 +85,7 @@ impl App {
         }
         self.document.set_view_drawing(&path, Some(key.to_string()));
         self.view_made(&path);
+        self.refresh_discipline(&path);
         // the kind's own fields, when they stand open under the view's, are those of this kind
         if matches!(self.standard_view.picked, Some(Setting::Kind(_))) {
             self.standard_view = StandardView { picked: Some(Setting::Kind(key.to_string())), ..StandardView::default() };

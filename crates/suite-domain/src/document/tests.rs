@@ -608,12 +608,18 @@ fn a_views_own_layers_are_saved_in_ifcx() {
     assert!(!document.set_view_layers(&plan, switches.clone()), "nothing changed");
     assert!(document.set_view_layers(&section, LayerSwitches::from([("IfcRoof".to_string(), false)])));
     assert!(!document.set_view_layers("no view", switches.clone()));
+    use bim_library::drawing::Discipline;
+    assert!(document.set_view_discipline(&plan, Some(Discipline::Architecture)));
+    assert!(document.set_view_discipline(&section, Some(Discipline::Structure)));
+    assert!(!document.set_view_discipline(&section, Some(Discipline::Structure)));
     let nodes: Vec<(String, Value)> =
         document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
     let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
     again.adopt_ifcx(&nodes);
     assert_eq!(again.view_layers(&plan), Some(&switches));
     assert_eq!(again.view_layers(&section), Some(&LayerSwitches::from([("IfcRoof".to_string(), false)])));
+    assert_eq!(again.view_discipline(&plan), Some(Discipline::Architecture));
+    assert_eq!(again.view_discipline(&section), Some(Discipline::Structure));
 }
 
 #[test]

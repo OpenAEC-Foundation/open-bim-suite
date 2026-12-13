@@ -173,6 +173,7 @@ pub struct PlanView {
     pub crop: Option<([f64; 2], [f64; 2])>,
     /// Its own layers: those it shows otherwise than the model.
     pub layers: LayerSwitches,
+    pub discipline: Option<bim_library::drawing::Discipline>,
     /// The elements hidden in it with Hide or Isolate.
     pub hidden: Arc<UnitKeySet>,
 }
@@ -264,6 +265,7 @@ pub struct SectionView {
     pub crop: Option<([f64; 2], [f64; 2])>,
     /// Its own layers: those it shows otherwise than the model.
     pub layers: LayerSwitches,
+    pub discipline: Option<bim_library::drawing::Discipline>,
     /// The elements hidden in it with Hide or Isolate.
     pub hidden: Arc<UnitKeySet>,
 }
@@ -311,6 +313,7 @@ pub struct View3d {
     pub section: Option<ViewBox>,
     /// Its own layers: those it shows otherwise than the model.
     pub layers: LayerSwitches,
+    pub discipline: Option<bim_library::drawing::Discipline>,
     /// The elements hidden in it with Hide or Isolate.
     pub hidden: Arc<UnitKeySet>,
     /// What it shows of the loads and results of a structural analysis model.

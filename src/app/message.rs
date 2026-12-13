@@ -89,6 +89,7 @@ pub enum Message {
     /// The kind of drawing picked for the view the right pane shows: a key of the drawing
     /// standard.
     ViewKind(String),
+    ViewDiscipline(Option<bim_library::drawing::Discipline>),
     /// The scale picked for that view in its own tab (1 : this).
     ViewScale(u32),
     /// Open the fields of that view's kind of drawing under its own, or close them.
@@ -423,6 +424,8 @@ pub enum Message {
     /// Start an empty model to model in, its first level named so.
     NewModel(&'static str),
     /// Switch a modelling tool on (what it places named so), or off (`None`).
+    DrawingSetDialog,
+    DrawingSetRead(Vec<u8>),
     StairDialog(modeller::stair_studio::Action, openaec_ui::Language),
     StairReady(serde_json::Value, openaec_ui::Language),
     StairFailed(String),
