@@ -136,16 +136,12 @@ impl App {
         match sheet {
             SheetRef::File(i) => {
                 let sheet = self.sheets().get(*i).cloned()?;
-                for view in sheet.viewports.iter().filter_map(|v| v.drawing.clone()) {
-                    self.cut_view(&view);
-                }
+                self.cut_sheet_views(sheet.viewports.iter().filter_map(|v| v.drawing.clone()).collect());
                 Some(crate::drawing2d::model_sheet_drawing(&self.document, &sheet, &|path| self.cuts.get(path).cloned()))
             }
             SheetRef::Doc(path) => {
                 let views: Vec<String> = self.document.sheet(path)?.views.iter().map(|v| v.plan.clone()).collect();
-                for view in &views {
-                    self.cut_view(view);
-                }
+                self.cut_sheet_views(views);
                 crate::drawing2d::sheet_drawing_with_style(&self.document, &self.house, path, &|p| self.cuts.get(p).cloned(), &|p| self.view_datums(p), &|p, scale| self.view_rules_at(p, scale))
             }
         }

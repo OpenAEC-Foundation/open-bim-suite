@@ -272,9 +272,7 @@ impl App {
     pub(in crate::app) fn cut_placed_plans(&mut self, sheet: &str) {
         let Some(sheet) = self.document.sheet(sheet) else { return };
         let plans: Vec<String> = sheet.views.iter().map(|v| v.plan.clone()).collect();
-        for plan in plans {
-            self.cut_view(&plan);
-        }
+        self.cut_sheet_views(plans);
     }
 
     /// Cuts a view when it is not cut yet: a floor plan at its cut height, a section or
