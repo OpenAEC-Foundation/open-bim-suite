@@ -311,7 +311,7 @@ fn keep_crashes() {
             if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.log")) {
                 let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
                 let thread = std::thread::current();
-                let _ = writeln!(log, "[{at}] {} {}: thread {:?}: {info}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"), thread.name().unwrap_or("unnamed"));
+                let _ = writeln!(log, "[{at}] {} {}: thread {:?}: {info}", env!("CARGO_PKG_NAME"), env!("O3V_BUILD_VERSION"), thread.name().unwrap_or("unnamed"));
                 let _ = writeln!(log, "{}", std::backtrace::Backtrace::force_capture());
             }
         }

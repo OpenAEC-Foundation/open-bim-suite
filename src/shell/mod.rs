@@ -46,7 +46,7 @@ use std::path::PathBuf;
 use web_time::{Duration, Instant};
 
 /// Version: OpenAEC calendar versioning (year.ISO week.patch).
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("O3V_BUILD_VERSION");
 const PANEL_MIN: f32 = 190.0;
 const PANEL_MAX: f32 = 520.0;
 const RECENT: usize = 8;
@@ -513,7 +513,7 @@ pub fn run(studio: Studio, icon: Option<iced::window::Icon>, antialiasing: bool)
     fonts::install_fallback();
     // the installer reports updates; the app only shows them, and not in managed mode
     #[cfg(not(target_arch = "wasm32"))]
-    let studio = Studio { update: if crate::managed::managed() { None } else { upd::check_installed(studio.edition.app_id(), VERSION) }, ..studio };
+    let studio = Studio { update: if crate::managed::managed() { None } else { upd::check_installed(studio.edition.app_id(), env!("CARGO_PKG_VERSION")) }, ..studio };
     let initial = std::sync::Mutex::new(Some(studio));
     let builder = iced::application(move || (initial.lock().unwrap_or_else(|e| e.into_inner()).take().expect("the application boots once"), Task::none()), Studio::update_with_frame, Studio::view)
         .title(Studio::title)
