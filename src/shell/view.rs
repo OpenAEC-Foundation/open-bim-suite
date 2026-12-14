@@ -589,7 +589,7 @@ impl Studio {
                 .map(|a| DocumentTab::new(Self::project_title(a, l), false))
                 .collect();
             let active = self.tabs.iter().position(|&id| id == self.project).unwrap_or(0);
-            middle = middle.push(w::document_tabs(look, &tabs, active, small("window.close"), Msg::SelectProject, Msg::CloseProject, Msg::SelectProject));
+            middle = middle.push(w::document_tabs_in(look, &tabs, active, small("window.close"), Msg::SelectProject, Msg::CloseProject, Msg::SelectProject, l));
         }
         let doc_tabs = app.doc_tabs();
         // Docs opens without a model too; in its own product it then needs no tab
@@ -603,7 +603,7 @@ impl Studio {
                     _ => DocumentTab::new(app.tab_title(t), false),
                 })
                 .collect();
-            middle = middle.push(w::document_tabs(look, &tabs, app.active_doc_tab(), small("window.close"), Msg::SelectTab, Msg::CloseTab, Msg::SelectTab));
+            middle = middle.push(w::document_tabs_in(look, &tabs, app.active_doc_tab(), small("window.close"), Msg::SelectTab, Msg::CloseTab, Msg::SelectTab, l));
         }
         let middle = middle.push(workspace);
         if self.compact() {

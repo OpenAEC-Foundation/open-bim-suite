@@ -84,13 +84,19 @@ impl App {
     }
 
     /// Writes every sheet of the document as one PDF, a page per sheet in their order.
-    pub(in crate::app) fn export_booklet(&mut self) -> Task<Message> {
+    pub(in crate::app) fn export_booklet(&mut self, destination: Option<(PathBuf, bool)>) -> Task<Message> {
         let drawings = self.booklet_drawings();
         if drawings.is_empty() {
             self.status = crate::app::Status::Error("The document has no sheets".to_string());
             return Task::none();
         }
         let title = self.model.as_ref().and_then(|m| m.path.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Booklet".to_string());
+        #[cfg(not(target_arch = "wasm32"))]
+        if destination.is_some() {
+            return desktop_booklet(drawings, title, None, destination);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = destination;
         booklet_task(drawings, title, self.document_folder())
     }
 
@@ -181,20 +187,27 @@ fn export_task(drawing: Drawing2d, format: DrawingFormat, folder: Option<PathBuf
 /// The booklet as one PDF, a page per sheet, where the save dialog says.
 #[cfg(not(target_arch = "wasm32"))]
 pub(in crate::app) fn booklet_task(drawings: Vec<Drawing2d>, title: String, folder: Option<PathBuf>) -> Task<Message> {
+    desktop_booklet(drawings, title, folder, None)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn desktop_booklet(drawings: Vec<Drawing2d>, title: String, folder: Option<PathBuf>, destination: Option<(PathBuf, bool)>) -> Task<Message> {
     let mut dialog = rfd::AsyncFileDialog::new().set_title("Export").set_file_name(format!("{title}.pdf")).add_filter("PDF", &["pdf"]);
     if let Some(folder) = folder {
         dialog = dialog.set_directory(folder);
     }
     Task::perform(
         async move {
-            let path = dialog.save_file().await?.path().to_path_buf();
+            let (path, overwrite) = match destination {
+                Some(to) => to,
+                None => (dialog.save_file().await?.path().to_path_buf(), true),
+            };
             let (tx, rx) = iced::futures::channel::oneshot::channel();
             std::thread::spawn(move || {
                 let start = Instant::now();
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let bytes = crate::export::pdf::book(&drawings, &title);
-                // the dialog asked before replacing a file
-                let written = crate::export::write_file(&path, true, |out| out.write_all(&bytes)).map_err(|e| format!("Cannot export {name}: {e}"));
+                let written = crate::export::write_file(&path, overwrite, |out| out.write_all(&bytes)).map_err(|e| format!("Cannot export {name}: {e}"));
                 let _ = tx.send(written.map(|()| (path, start.elapsed().as_secs_f32())));
             });
             Some(rx.await.unwrap_or_else(|_| Err("export thread stopped".to_string())))

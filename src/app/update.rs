@@ -724,7 +724,21 @@ impl App {
             Message::FillSheets(names) => self.fill_sheets(names),
             Message::OpenDocSheet(sheet) => self.open_doc_sheet(&sheet),
             Message::ShowBooklet => self.show_booklet(),
-            Message::ExportBooklet => return self.export_booklet(),
+            Message::ExportBooklet => return self.export_booklet(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            Message::ExportBookletTo(path, overwrite) => return self.export_booklet(Some((path, overwrite))),
+            #[cfg(not(target_arch = "wasm32"))]
+            Message::ExportStairTo(path, overwrite) => {
+                let Some(project) = self.stair_project() else { return Task::none() };
+                return Task::perform(async move {
+                    crate::export::write_file(&path, overwrite, |out| {
+                        serde_json::to_writer_pretty(out, &project).map_err(std::io::Error::other)
+                    }).map(|_| path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+                }, |result| match result {
+                    Ok(name) => Message::StairSaved(name),
+                    Err(error) => Message::StairFailed(error.to_string()),
+                });
+            }
             Message::SheetExport(event) => return self.sheet_export_handle(event),
             Message::SheetsExported(None) => {}
             Message::SheetsExported(Some(result)) => {

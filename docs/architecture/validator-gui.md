@@ -88,6 +88,38 @@ probe establishes dispatch. Other files, selections, overlays and embedded
 web content can expose additional controls. Use the separate export test
 to verify report contents and compare the results with headless checks.
 
+## Test commands that need a selection, a result or an active tool
+
+Run these scenarios from the repository root with the desktop Suite and MCP
+executables in the same folder. Use a new output directory for each run.
+
+```powershell
+python scripts/suite_context_gui.py target/debug validator --output checks
+python scripts/suite_context_gui.py target/debug views --output views
+python scripts/suite_context_gui.py target/debug cloud,structure --output data
+python scripts/suite_context_gui.py target/debug modeller --output drawings
+python scripts/suite_context_gui.py target/debug documents,location --launch-external --output project
+```
+
+Each command opens an isolated English window and writes the product, control,
+dispatch mode and widget message to `context.json`. The test stops on an
+unexpected disabled control, missing action or failed assertion. The Viewer
+must reject New and Save as merged model. Inspecting the message confirms
+dispatch. The scenarios also verify specific results such as classification
+membership, measurement clearing, file contents and model counts.
+
+The Validator connects to a temporary loopback BCF service. The location
+scenario queries public services for Delft and loads a map, surroundings and
+terrain. Omit `location` when offline. With `--launch-external`, Docs opens a
+generated text file in its associated application and reveals it in the file
+manager. Without that flag those two actions use dry runs.
+
+Use `file_path` on Project folder to choose a directory. Point cloud exports
+accept the same formats as their save dialogs. Export straight stair expects
+an `.oss.json` path and Booklet as PDF expects a `.pdf` path. For Grid axis,
+send two `place_model_point` calls in the Modeller's 3D view. The second
+reply contains `grid_created: true` after the grid line is created.
+
 ## Run without a window
 
 Use the suite executable or the dedicated Validator build. The headless

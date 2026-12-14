@@ -859,6 +859,20 @@ impl App {
             let lines = self.sketch_place_at(DVec2::new(x, y)).ok_or("The sketch tool that is on takes no points: press Line, Rectangle, Circle or Arc first")?;
             return Ok(serde_json::json!({"point": [x, y, self.work_plane().0], "snap": null, "created": [], "sketch_lines": lines}));
         }
+        if self.modeller.grid_tool {
+            let target = DVec3::new(x, y, self.work_plane().0);
+            let (w, h) = self.viewport_size;
+            let (px, py) = self.on_screen(target, w, h).filter(|(a, b)| (0.0..w).contains(a) && (0.0..h).contains(b)).ok_or("Point outside the current viewport")?;
+            self.modeller.exact = Some(target);
+            let (p, snap) = self.snapped_as(target, px, py, w, h);
+            self.modeller.exact = None;
+            let point = self.grid_point(p);
+            if let Some(reason) = self.modeller.refusal { return Err(reason.reason().into()) }
+            return Ok(serde_json::json!({
+                "point": point.to_array(), "snap": snap.map(|s| s.label(openaec_ui::Language::English)),
+                "created": [], "grid_created": !self.modeller.grid_tool
+            }));
+        }
         let (tool, _) = self.modeller.tool.ok_or("Choose a modelling tool in the ribbon first")?;
         if tool.opens() {
             // a door or a window with the way its width runs given: it stands there, its foot's

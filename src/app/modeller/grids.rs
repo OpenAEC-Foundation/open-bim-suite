@@ -670,10 +670,14 @@ impl App {
         let (z, _, _) = self.work_plane();
         let Some(p) = self.plane_point(x, y, width, height, z) else { return };
         let p = self.snapped(p, x, y, width, height);
+        self.grid_point(p);
+    }
+
+    pub(super) fn grid_point(&mut self, p: DVec3) -> DVec3 {
         self.modeller.refusal = None;
         let Some(first) = self.modeller.points.first().copied() else {
             self.modeller.points.push(p);
-            return;
+            return p;
         };
         let p = self.drawing_end(Some(p)).unwrap_or(p);
         self.modeller.length_typed.clear();
@@ -685,6 +689,7 @@ impl App {
             }
             Err(refusal) => self.modeller.refusal = Some(refusal),
         }
+        p
     }
 
     /// Adds a grid line from `start` to `end` (scene coordinates) to the modelled project, shows

@@ -61,6 +61,29 @@ pub(super) fn choose(
         _ => None,
     };
     *action = match action {
+        #[cfg(not(target_arch = "wasm32"))]
+        Message::ExportBooklet => Message::ExportBookletTo(save(&["pdf"])?.unwrap(), overwrite),
+        #[cfg(not(target_arch = "wasm32"))]
+        Message::StairDialog(crate::app::modeller::stair_studio::Action::Export, _) => {
+            if !path.to_string_lossy().to_ascii_lowercase().ends_with(".oss.json") {
+                return Err("choose a .oss.json file".into());
+            }
+            Message::ExportStairTo(save(&["json"])?.unwrap(), overwrite)
+        }
+        Message::Docs(crate::app::DocsMessage::Choose) => {
+            folder()?;
+            Message::Docs(crate::app::DocsMessage::Chosen(Some(path)))
+        }
+        #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+        Message::Pointcloud(crate::app::pointcloud::Event::Export(kind)) => {
+            use crate::app::pointcloud::{Event, Export};
+            let target = save(match kind {
+                Export::Points => &["laz", "las", "e57", "ply", "xyz", "pts", "csv"],
+                Export::Mesh => &["obj", "ply", "stl", "dxf", "dwg", "ifc"],
+                Export::Drawing => &["dxf", "dwg"],
+            })?;
+            Message::Pointcloud(Event::ExportTo(*kind, target))
+        }
         Message::OpenFolderDialog => {
             folder()?;
             Message::Picked(Some(crate::loaders::Source::File(path)))

@@ -203,7 +203,7 @@ impl Studio {
                 .enabled(!app.measurements.is_empty()),
             Command::new("measure.clear", l.text("Alles wissen", "Clear all"), go(Message::MeasureClear))
                 .icon(small("edit.clear-all"), large("edit.clear-all"))
-                .enabled(!app.measure.results.is_empty()),
+                .enabled(!app.measure.results.is_empty() || !app.measurements.is_empty() || !app.measure.picks.is_empty()),
             Command::new("app.settings", l.text("Instellingen…", "Settings…"), Msg::Dialog(Some(Dialog::Settings))).icon(small("ui.settings"), large("ui.settings")).shortcut(Shortcut::ctrl(',')).dialog(),
             Command::new("model.new", l.text("Nieuw model", "New model"), go(Message::NewModel(l.text("Niveau 0", "Level 0")))).icon(small("object.add"), large("object.add")),
             // the Select tool of the Modeller: on when no other tool is

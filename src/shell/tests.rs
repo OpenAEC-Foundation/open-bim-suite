@@ -577,6 +577,21 @@ fn no_two_commands_share_a_shortcut() {
 }
 
 #[test]
+fn clear_all_also_clears_a_saved_measurement_on_its_own() {
+    let mut studio = Studio::new(App::default());
+    let enabled = |s: &Studio| s.commands().into_iter().find(|c| c.id == "measure.clear").unwrap().enabled;
+    assert!(!enabled(&studio));
+    studio.app.measurements.push(crate::annotations::Measurement {
+        points: vec![glam::Vec3::ZERO, glam::Vec3::X],
+        label: "1 m".into(),
+    });
+    assert!(enabled(&studio));
+    let _ = studio.update(Msg::App(Message::MeasureClear));
+    assert!(studio.app.measurements.is_empty());
+    assert!(!enabled(&studio));
+}
+
+#[test]
 fn every_ribbon_and_title_command_exists() {
     let studio = Studio::new(App::default());
     let _ = studio.view();

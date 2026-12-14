@@ -170,6 +170,10 @@ pub enum Message {
     ShowBooklet,
     /// Writes every sheet of the document as one PDF, a page per sheet.
     ExportBooklet,
+    #[cfg(not(target_arch = "wasm32"))]
+    ExportBookletTo(PathBuf, bool),
+    #[cfg(not(target_arch = "wasm32"))]
+    ExportStairTo(PathBuf, bool),
     /// The dialog that exports a series of sheets at once.
     SheetExport(sheet_export::Event),
     /// A file per sheet written: the folder, how many, how long it took.

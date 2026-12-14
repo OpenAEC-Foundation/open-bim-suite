@@ -1157,6 +1157,20 @@ pub fn document_tabs<'a, M: Clone + 'a>(
     on_close: impl Fn(usize) -> M,
     on_menu: impl Fn(usize) -> M,
 ) -> Element<'a, M> {
+    document_tabs_in(look, tabs, active, close_icon, on_select, on_close, on_menu, crate::Language::default())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn document_tabs_in<'a, M: Clone + 'a>(
+    look: Look,
+    tabs: &[DocumentTab<'a>],
+    active: usize,
+    close_icon: &'static str,
+    on_select: impl Fn(usize) -> M,
+    on_close: impl Fn(usize) -> M,
+    on_menu: impl Fn(usize) -> M,
+    language: crate::Language,
+) -> Element<'a, M> {
     let c = look.color;
     let mut line = row![].spacing(4).padding(Padding { top: 6.0, right: 8.0, bottom: 0.0, left: 8.0 }).height(Length::Fill);
     for (i, tab) in tabs.iter().enumerate() {
@@ -1191,7 +1205,7 @@ pub fn document_tabs<'a, M: Clone + 'a>(
                     shadow: Shadow::default(),
                 }), true, radius::SMALL),
             Role::Button,
-            format!("{full_title} sluiten"),
+            if language == crate::Language::Dutch { format!("{full_title} sluiten") } else { format!("Close {full_title}") },
         ));
         }
         let workspace = c.workspace;
