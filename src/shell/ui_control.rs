@@ -2,6 +2,8 @@ use super::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod files;
+#[cfg(not(target_arch = "wasm32"))]
+mod menus;
 
 impl Studio {
     /// The window's controls, as a remote client sees them (see [`crate::ui_control`]).
@@ -25,7 +27,10 @@ impl Studio {
         }
         let size = self.layout_size();
         let found = self.ui_controls();
-        let args = call.args.clone();
+        let mut args = call.args.clone();
+        if call.cmd == "ui_select" && args.is_object() {
+            args["role"] = json!("ComboBox");
+        }
         let answer: Result<serde_json::Value, String> = match call.cmd.as_str() {
             "ui_controls" => {
                 let filter = args.get("filter").and_then(|v| v.as_str()).map(str::to_lowercase);
@@ -50,7 +55,7 @@ impl Studio {
                 }
                 Ok(view)
             }
-            "ui_press" | "ui_type" | "ui_key" => {
+            "ui_select" | "ui_press" | "ui_type" | "ui_key" => {
                 let dry = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
                 // a point of the window in place of a control: what lies there is clicked, named or not
                 let point = args.get("at").and_then(|v| v.as_array()).filter(|a| a.len() == 2).and_then(|a| Some(iced::Point::new(a[0].as_f64()? as f32, a[1].as_f64()? as f32)));
@@ -59,6 +64,17 @@ impl Studio {
                 match target {
                     Some(Err(e)) => Err(e),
                     Some(Ok((_, f))) if f.node.state.disabled => Err(format!("'{}' is disabled", f.node.name)),
+                    Some(Ok((index, item))) if call.cmd == "ui_select" || (call.cmd == "ui_press" && item.menu.is_some()) => {
+                        match self.choose_menu(&found, index, &args) {
+                            Ok((result, messages)) => {
+                                let tasks: Vec<_> = messages.into_iter().map(|m| self.update(m)).collect();
+                                call.answer(Ok(result));
+                                return Task::batch(tasks);
+                            }
+                            Err(e) => Err(e),
+                        }
+                    }
+                    _ if call.cmd == "ui_select" || args.get("option").is_some() || args.get("option_index").is_some() => Err("choose a menu by name or index".into()),
                     target => {
                         let what = match &target {
                             Some(Ok((k, f))) => ui::describe(*k, f),
@@ -69,12 +85,15 @@ impl Studio {
                         // the click, on a copy of the window laid out at `size`, on the control
                         // within `bounds`
                         let run = |size: iced::Size, bounds: Option<iced::Rectangle>| -> Vec<Msg> {
-                            let settings = iced::Settings { fonts: [crate::INTER_REGULAR, crate::INTER_SEMIBOLD].into_iter().chain(fonts::FILES.iter().copied()).map(std::borrow::Cow::Borrowed).collect(), default_font: fonts::BODY, ..Default::default() };
-                            let mut sim = iced_test::Simulator::with_size(settings, size, self.view());
-                            if let Some(at) = bounds.and_then(|b| ui::aim(b, size)).or(point) {
-                                sim.point_at(at);
-                                let _ = sim.simulate(iced_test::simulator::click());
-                            }
+                            let mut renderer = ui::renderer();
+                            let mut interface = iced_test::runtime::UserInterface::build(self.view(), size, Default::default(), &mut renderer);
+                            let mut messages = Vec::new();
+                            let at = bounds.and_then(|b| ui::aim(b, size)).or(point);
+                            let cursor = at.map_or(iced::mouse::Cursor::Unavailable, iced::mouse::Cursor::Available);
+                            let mut send = |events: Vec<iced::Event>| {
+                                let _ = interface.update(&events, cursor, &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+                            };
+                            if at.is_some() { send(iced_test::simulator::click().collect()); }
                         match call.cmd.as_str() {
                             "ui_type" => {
                                 let text = args.get("text").and_then(|v| v.as_str()).unwrap_or_default();
@@ -83,11 +102,11 @@ impl Studio {
                                     let old = target.as_ref().and_then(|t| t.as_ref().ok()).and_then(|(_, f)| f.node.value.as_ref()).map_or(64, |v| v.chars().count() + 2);
                                     for named in [iced::keyboard::key::Named::Backspace, iced::keyboard::key::Named::Delete] {
                                         for _ in 0..old {
-                                            let _ = sim.simulate(iced_test::simulator::tap_key(iced::keyboard::Key::Named(named), None));
+                                            send(iced_test::simulator::tap_key(iced::keyboard::Key::Named(named), None).collect());
                                         }
                                     }
                                 }
-                                let _ = sim.typewrite(text);
+                                send(iced_test::simulator::typewrite(text).collect());
                             }
                             "ui_key" => {
                                 let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("Enter");
@@ -101,11 +120,11 @@ impl Studio {
                                     _ => None,
                                 };
                                 let key = named.map_or_else(|| iced::keyboard::Key::Character(key.to_lowercase().into()), iced::keyboard::Key::Named);
-                                let _ = sim.simulate(iced_test::simulator::tap_key(key, None));
+                                send(iced_test::simulator::tap_key(key, None).collect());
                             }
                             _ => {}
                         }
-                            sim.into_messages().collect()
+                            messages
                         };
                         let first = match &target {
                             Some(Ok((_, f))) => Some(f.bounds),
@@ -166,9 +185,13 @@ impl Studio {
                             }
                         }
                         if let Some(path) = args.get("file_path") {
-                            if let Err(e) = files::choose(&mut messages, path, args["overwrite"].as_bool() == Some(true)) {
-                                call.answer(Err(e));
-                                return Task::none();
+                            match files::choose(&mut messages, path, args["overwrite"].as_bool() == Some(true)) {
+                                Ok(Some(schema)) if !dry => self.app.save_schema = schema,
+                                Ok(_) => {}
+                                Err(e) => {
+                                    call.answer(Err(e));
+                                    return Task::none();
+                                }
                             }
                         }
                         let said: Vec<String> = messages.iter().map(|m| format!("{m:?}").chars().take(240).collect()).collect();

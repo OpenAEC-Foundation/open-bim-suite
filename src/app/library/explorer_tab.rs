@@ -16,7 +16,8 @@ use bim_library::{BuildUp, Corner, DrawingStandard, HatchKind, Lang, Library, Ma
 use iced::mouse;
 use iced::widget::canvas::{self, Frame, Path, Stroke};
 use iced::widget::text::Wrapping;
-use iced::widget::{button, canvas as canvas_widget, column, container, row, scrollable, text, Column};
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{canvas as canvas_widget, column, container, row, scrollable, text, Column};
 use iced::{Center, Color, Element, Fill, Padding, Point, Rectangle, Size, Task};
 use openaec_ui::Language;
 use std::collections::HashSet;

@@ -130,7 +130,7 @@ use iced::{Background, Border, Color, Padding, Shadow};
 use openaec_ui::Language;
 use iced::alignment::Vertical;
 use iced::widget::{
-    button, canvas, center, column, container, row, rule, scrollable, shader, slider, stack, svg, text, text_input, Space,
+    canvas, center, column, container, row, rule, scrollable, shader, slider, stack, svg, text, text_input, Space,
 };
 use iced::{event, keyboard, window, Center, Element, Fill, Font, Length, Subscription, Task, Theme};
 use std::collections::HashSet;

@@ -1,0 +1,145 @@
+//! Validation without a window or graphics adapter. Each request owns its
+//! model and rules, independently of any interactive project.
+use super::{loaders, App, Language};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{path::PathBuf, sync::Arc};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    path: PathBuf,
+    #[serde(default)]
+    ids: Vec<PathBuf>,
+    rules: Option<String>,
+    #[serde(default)]
+    reports: Vec<PathBuf>,
+    issues: Option<PathBuf>,
+    language: Option<String>,
+}
+
+pub(crate) fn execute(cmd: &str, args: Value) -> Result<Value, String> {
+    let confine = |p: &PathBuf| crate::managed::confine(p);
+    if cmd == "optimize_ifc" {
+        let path = |key: &str| {
+            crate::managed::confine(std::path::Path::new(
+                args[key].as_str().ok_or_else(|| format!("missing {key}"))?,
+            ))
+        };
+        let out = path("output")?;
+        let (before, after) = crate::app::collab::optimizer::optimize(&path("path")?, &out)?;
+        return Ok(json!({"output":out,"original_bytes":before,"optimized_bytes":after}));
+    }
+    if cmd != "validate_ifc" {
+        return Err("unknown headless request".into());
+    }
+    let request: Request = serde_json::from_value(args).map_err(|e| e.to_string())?;
+    let file = confine(&request.path)?;
+    if !file
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("ifc"))
+    {
+        return Err("Expected .ifc".into());
+    }
+    let ids = request
+        .ids
+        .iter()
+        .map(confine)
+        .collect::<Result<Vec<_>, _>>()?;
+    let reports = request
+        .reports
+        .iter()
+        .map(confine)
+        .collect::<Result<Vec<_>, _>>()?;
+    let issues = request.issues.as_ref().map(confine).transpose()?;
+    for (i, p) in reports.iter().enumerate() {
+        if !matches!(
+            p.extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .as_str(),
+            "html" | "htm" | "json" | "csv" | "pdf" | "xlsx"
+        ) || reports[..i].contains(p)
+        {
+            return Err(format!("invalid or repeated report path: {}", p.display()));
+        }
+    }
+    if let Some(p) = &issues {
+        if !p
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("bcf") || s.eq_ignore_ascii_case("bcfzip"))
+        {
+            return Err("Expected .bcf or .bcfzip".into());
+        }
+    }
+    for p in reports.iter().chain(issues.iter()) {
+        if p.symlink_metadata().is_ok() {
+            return Err(format!("choose a new output file: {}", p.display()));
+        }
+    }
+    let mut app = App::default();
+    if let Some(code) = request.language {
+        app.collab.language = Language::from_code(&code).ok_or("unknown language")?;
+    }
+    app.set_model(Arc::new(loaders::load(&file)?));
+    let (summary, failed) = app.collab_check_many(
+        request.rules.as_deref(),
+        &ids,
+        &reports,
+        issues.as_deref(),
+        false,
+    )?;
+    let specs = app
+        .collab
+        .checked
+        .iter()
+        .filter_map(|c| c.report.as_ref().ok())
+        .flat_map(|r| r.specifications.iter());
+    let total = specs.clone().count();
+    let warnings = specs
+        .clone()
+        .filter(|s| {
+            s.status == bim_validator_core::ValidationStatus::Failed
+                && s.severity == bim_validator_core::Severity::Warning
+        })
+        .count();
+    let passed = specs
+        .filter(|s| s.status == bim_validator_core::ValidationStatus::Passed)
+        .count();
+    Ok(
+        json!({"path":file,"summary":summary,"total":total,"passed":passed,"failed":failed,
+        "errors":failed-warnings,"warnings":warnings,"not_checkable":total-passed-failed,"reports":reports,"issues":issues}),
+    )
+}
+
+pub(super) fn cli(args: &super::Args) -> Result<Value, String> {
+    let file = args.file.as_ref().ok_or("expected an IFC file")?;
+    if let Some(out) = &args.optimize {
+        if !args.check.is_empty()
+            || !args.ids.is_empty()
+            || args.issues.is_some()
+            || args.rules.is_some()
+        {
+            return Err("run optimization and validation separately".into());
+        }
+        execute("optimize_ifc", json!({"path":file,"output":out}))
+    } else {
+        execute(
+            "validate_ifc",
+            json!({"path":file,"ids":args.ids,"rules":args.rules,"language":args.language.map(|l|l.code()),"reports":args.check,"issues":args.issues}),
+        )
+    }
+}
+
+pub(super) fn finish(result: Result<Value, String>) -> ! {
+    let (value, status) = match result {
+        Ok(v) => {
+            let errors = v["errors"].as_u64().unwrap_or_default();
+            (v, if errors > 0 { 1 } else { 0 })
+        }
+        Err(e) => (json!({"error":e}), 2),
+    };
+    println!("{value}");
+    std::process::exit(status)
+}

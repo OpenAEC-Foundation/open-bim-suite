@@ -286,12 +286,12 @@ pub fn tools() -> Vec<Value> {
             json!({ "points": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }, "minItems": 1, "description": "The clicks in order, each [x, y]" } }), &["points"], false),
         tool("export_drawing", "Write the drawing of the sheet or view shown in the active tab to a file, as its Export button does: the format is the path's extension (pdf, svg, dxf, dwg, png or ifccad).",
             json!({ "path": { "type": "string", "description": "Where to write it (absolute)" } }), &["path"], false),
-        tool("tool_type", "The Modeller: the Type list of the tool that is on (Wall, Slab, Column, Beam, Curtain wall: the building systems, timber and steel frames among them). Without a type it lists the types with their ids and names and tells which is picked; with one (an id or a name, exact, else the first that contains it) it picks that type, as choosing it in the list does. ui_press cannot open a list, so this is how a type is chosen.",
+        tool("tool_type", "The Modeller: the Type list of the tool that is on (Wall, Slab, Column, Beam, Curtain wall: the building systems, timber and steel frames among them). Without a type it lists the types with their ids and names and tells which is picked; with one (an id or a name, exact, else the first that contains it) it picks that type, as choosing it in the list does. Use ui_select for the list in the GUI.",
             json!({
                 "type": { "type": "string", "description": "The type to pick: its id or its name" },
                 "language": { "type": "string", "description": "The language of the names: en, nl, de or fr" }
             }), &[], false),
-        tool("tool_option", "The Modeller: the other lists of the strip of the tool that is on: the material of a wall, a floor or a roof (its type is then the one of that material alone, as thick as the Thickness field says, and its cut is hatched as the material; '-' for none), the service of a duct, pipe, cable tray or appliance (supply air, heating supply, cold water, ...; '-' for none) and the kind of an appliance (radiator, boiler, pump, ...). Without a value it gives the lists with what they offer and what is picked; with a list and a value (a name in English or as shown, any case) it picks that, as choosing it in the list does. ui_press cannot open a list, so this is how one is chosen.",
+        tool("tool_option", "The Modeller: the other lists of the strip of the tool that is on: the material of a wall, a floor or a roof (its type is then the one of that material alone, as thick as the Thickness field says, and its cut is hatched as the material; '-' for none), the service of a duct, pipe, cable tray or appliance (supply air, heating supply, cold water, ...; '-' for none) and the kind of an appliance (radiator, boiler, pump, ...). Without a value it gives the lists with what they offer and what is picked; with a list and a value (a name in English or as shown, any case) it picks that, as choosing it in the list does. Use ui_select for a list in the GUI.",
             json!({
                 "list": { "type": "string", "enum": ["material", "service", "kind"], "description": "The list to pick in" },
                 "value": { "type": "string", "description": "What to pick: its name" },
@@ -329,8 +329,19 @@ pub fn tools() -> Vec<Value> {
                 "filter": { "type": "string", "description": "Only controls whose name contains this, or whose role is this (e.g. button)" },
                 "all": { "type": "boolean", "description": "Also areas and labels, not only controls" }
             }), &[], true),
+        tool("ui_select", "Inspect or choose a dropdown in the active GUI. Use an index from ui_controls or the control name. Omit option and option_index to list labels in display order. Use exactly one to choose. The control object describes the state before selection. Refresh ui_controls to see the resulting state.",
+            json!({
+                "name": { "type": "string" },
+                "index": { "type": "integer", "minimum": 0 },
+                "nth": { "type": "integer", "minimum": 0 },
+                "option": { "type": "string", "description": "Exact label ignoring case" },
+                "option_index": { "type": "integer", "minimum": 0, "description": "Zero-based option position" },
+                "dry_run": { "type": "boolean", "description": "Return the action without applying it" }
+            }), &[], false),
         tool("ui_press", "Click a control of the window, as a mouse click does: the click goes through the widget, which sends what it sends (or nothing when it does not answer). Returns the messages it sent; 'answered': false means the control did nothing. Without file_path a file dialog opens normally. Poll ui_controls.validator for status after a Validator action.",
             json!({
+                "option": { "type": "string", "description": "For a dropdown, the option label as returned by ui_select" },
+                "option_index": { "type": "integer", "minimum": 0 },
                 "file_path": { "type": "string", "description": "Supply the local file chosen for Open/Add model or Validator IDS, rules, BCF and report buttons. The clicked button determines the file type." },
                 "overwrite": { "type": "boolean", "description": "Allow replacing an existing output file with file_path (default false)." },
                 "name": { "type": "string", "description": "The control's accessible name, as ui_controls lists it (exact, else contains; any case)" },
@@ -376,6 +387,20 @@ pub fn tools() -> Vec<Value> {
                 "model_checks": { "type": "boolean" }, "ils": { "type": "boolean" },
                 "user": { "type": "string", "description": "set: your name or e-mail, the author of what you make" }
             }), &["action"], false),
+        #[cfg(feature = "validator")]
+        tool("validate_ifc", "Run the Validator without a window or graphics adapter. Independent of the open project. Returns failed rule count and summary. Reports and BCF are optional new files. PDF omits viewport screenshots.", json!({
+            "path": {"type":"string"},
+            "rules": {"type":"string"},
+            "language": {"type":"string"},
+            "ids": {"type":"array","items":{"type":"string"}},
+            "reports": {"type":"array","items":{"type":"string"},"description":"New output paths (.json, .html, .csv, .xlsx, .pdf)"},
+            "issues": {"type":"string","description":"New .bcf or .bcfzip path"}
+        }), &["path"], false),
+        #[cfg(feature = "validator")]
+        tool("optimize_ifc", "Write a new compact .ifc or a lossless .ifczip from a local .ifc source without opening a window. Returns both sizes in bytes.", json!({
+            "path": {"type":"string"},
+            "output": {"type":"string"}
+        }), &["path","output"], false),
         tool("collab_check", "Check the open IFC models on the rule set in use (IDS, model checks, BIM basis ILS, rooms/doors/escape routes/fire when on) and wait for the outcome: per model and per rule passed, failed or not checkable, with counts.", json!({}), &[], false),
         tool("collab_server", "The project's issues on a BCF server (the open BCF API of buildingSMART, 2.1 or 3.0). set names the server (base: its address up to /bcf, token: the person's bearer token, project: its id or name, the first when left out) and brings the issues here and there to the same; sync does that again; off lets the server go. Topics, comments and viewpoints with their pictures go both ways; of an issue both changed the last change stands.",
             json!({ "action": { "type": "string", "enum": ["set", "sync", "off"] }, "base": { "type": "string" }, "token": { "type": "string" }, "project": { "type": "string" } }), &[], false),
@@ -461,7 +486,7 @@ pub fn tool_list(prefixed: bool) -> Vec<Value> {
 
 /// How long a command may take: opening and saving a large model takes minutes.
 pub fn timeout_of(command: &str) -> Duration {
-    Duration::from_secs(if matches!(command, "open_file" | "save_file" | "collab_check" | "collab_clashes" | "collab_compare" | "collab_takeoff" | "collab_cloud") { 900 } else { 60 })
+    Duration::from_secs(if matches!(command, "open_file" | "save_file" | "validate_ifc" | "optimize_ifc" | "collab_check" | "collab_clashes" | "collab_compare" | "collab_takeoff" | "collab_cloud") { 900 } else { 60 })
 }
 
 /// How a tool call reaches the viewer: command, arguments, time-out; the viewer's answer.

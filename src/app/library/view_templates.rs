@@ -23,7 +23,9 @@ use crate::theme::Palette;
 use bim_library::annotate::Described;
 use bim_library::template::{Detail, Look, Phase, ViewTemplate};
 use iced::widget::text::Wrapping;
-use iced::widget::{button, checkbox, column, container, pick_list, row, text, text_input, Column};
+use openaec_ui::design::a11y::menu::pick_list;
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{checkbox, column, container, row, text, text_input, Column};
 use iced::{Center, Element, Fill};
 use openaec_ui::Language;
 

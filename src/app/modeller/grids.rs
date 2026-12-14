@@ -552,7 +552,8 @@ impl App {
     /// The angle field of Rotate, at the top of the view while a turn is under way.
     pub(in crate::app) fn turn_overlay(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
         use crate::app::Message;
-        use iced::widget::{button, column, container, row, text, text_input};
+        use openaec_ui::design::a11y::action::button;
+        use iced::widget::{column, container, row, text, text_input};
         use iced::Fill;
         let t = self.modeller.transform.as_ref().filter(|t| t.kind == crate::app::transform::TransformKind::Rotate)?;
         let typed = &self.modeller.turn_typed;
@@ -577,7 +578,8 @@ impl App {
     /// The plus past the end of the picked grid line, and the series field it opens.
     pub(in crate::app) fn grid_series_overlay(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
         use crate::app::Message;
-        use iced::widget::{button, column, container, row, stack, text, text_input};
+        use openaec_ui::design::a11y::action::button;
+        use iced::widget::{column, container, row, stack, text, text_input};
         use iced::{Center, Fill, Padding};
         let line = self.modelled_grid_lines().into_iter().nth(self.picked_modelled_grid()?)?;
         let (width, height) = (self.viewport_size.0.max(1.0), self.viewport_size.1.max(1.0));

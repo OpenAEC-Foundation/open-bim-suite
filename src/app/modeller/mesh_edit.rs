@@ -246,7 +246,8 @@ impl App {
     /// Each mode picks directly on the displayed mesh.
     pub(in crate::app) fn mesh_bar(&self, p: crate::theme::Palette, l: openaec_ui::Language) -> Option<iced::Element<'_, crate::app::Message>> {
         use crate::app::Message;
-        use iced::widget::{button, row, text};
+        use openaec_ui::design::a11y::action::button;
+        use iced::widget::{row, text};
         use openaec_ui::design::a11y::{node, Node, Role};
         let mesh = self.modeller.edit.as_ref()?.mesh.as_ref()?;
         let mut bar = row![].spacing(4);

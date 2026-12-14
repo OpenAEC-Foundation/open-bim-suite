@@ -6,7 +6,7 @@ pub(super) fn choose(
     messages: &mut [Msg],
     value: &serde_json::Value,
     overwrite: bool,
-) -> Result<(), String> {
+) -> Result<Option<crate::export::IfcSchema>, String> {
     let path =
         crate::managed::confine(Path::new(value.as_str().ok_or("file_path must be a path")?))?;
     let [msg] = messages else {
@@ -26,7 +26,67 @@ pub(super) fn choose(
             Err(format!("file not found: {}", path.display()))
         }
     };
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let check = |allowed: &[&str]| {
+        if allowed.contains(&ext.as_str()) {
+            Ok(())
+        } else {
+            Err(format!("expected {}", allowed.join(" or ")))
+        }
+    };
+    let save = |allowed: &[&str]| {
+        check(allowed)?;
+        if path.symlink_metadata().is_ok() && (!overwrite || !path.is_file() || path.is_symlink()) {
+            return Err(
+                "target exists; choose a different path or pass overwrite: true for a regular file"
+                    .to_owned(),
+            );
+        }
+        Ok(Some(path.clone()))
+    };
+    let folder = || {
+        if path.is_dir() {
+            Ok(())
+        } else {
+            Err("choose a folder".to_string())
+        }
+    };
+    let schema = match action {
+        Message::SaveDialog | Message::Save => Some(crate::export::IfcSchema::Ifc4),
+        Message::SaveIfcDialog(schema) => Some(*schema),
+        _ => None,
+    };
     *action = match action {
+        Message::OpenFolderDialog => {
+            folder()?;
+            Message::Picked(Some(crate::loaders::Source::File(path)))
+        }
+        Message::ReplaceModelDialog => {
+            open()?;
+            Message::ReplacePicked(Some(crate::loaders::Source::File(path)))
+        }
+        Message::SaveProjectDialog => {
+            if !path
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with(crate::app::project_file::SUFFIX)
+            {
+                return Err("choose a .project.ifcx file".into());
+            }
+            Message::SaveProjectPicked(save(&["ifcx"])?)
+        }
+        Message::SaveDialog | Message::Save | Message::SaveIfcDialog(_) => {
+            if matches!(action, Message::SaveIfcDialog(_)) {
+                check(&["ifc"])?;
+            }
+            Message::SavePicked(save(&["ifcx", "ifc"])?)
+        }
+        Message::RenderDialog => Message::RenderPicked(save(&["png"])?),
+        Message::BuildFilmDialog => Message::BuildFilmPicked(save(&["mp4", "usda"])?),
         Message::OpenDialog | Message::AddDialog => {
             open()?;
             let src = Some(crate::loaders::Source::File(path));
@@ -38,29 +98,23 @@ pub(super) fn choose(
         }
         #[cfg(feature = "validator")]
         Message::Collab(event) => {
-            use crate::app::collab::{Event as E, File, Report};
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            let check = |allowed: &[&str]| {
-                if allowed.contains(&ext.as_str()) {
-                    Ok(())
-                } else {
-                    Err(format!("expected {}", allowed.join(" or ")))
-                }
-            };
-            let save = |allowed: &[&str]| {
-                check(allowed)?;
-                if path.symlink_metadata().is_ok()
-                    && (!overwrite || !path.is_file() || path.is_symlink())
-                {
-                    return Err("target exists; choose a different path or pass overwrite: true for a regular file".to_owned());
-                }
-                Ok(Some(path.clone()))
-            };
+            use crate::app::collab::{ClassEvent as C, Event as E, File, Report};
             Message::Collab(match event {
+                E::ShareFolder => {
+                    folder()?;
+                    E::ShareFolderIs(Some(path))
+                }
+                E::HouseLogo => {
+                    open()?;
+                    check(&["svg", "png", "jpg", "jpeg"])?;
+                    E::HouseLogoIs(Some(path))
+                }
+                E::Classes(C::Import) => {
+                    open()?;
+                    check(&["json"])?;
+                    E::Classes(C::Imported(Some(path)))
+                }
+                E::Classes(C::Export) => E::Classes(C::Exported(save(&["json"])?)),
                 E::Open(kind) => {
                     open()?;
                     check(match kind {
@@ -69,6 +123,12 @@ pub(super) fn choose(
                         File::Bcf => &["bcfzip", "bcf"],
                     })?;
                     E::Opened(*kind, Some(path))
+                }
+                E::Optimize => {
+                    if path.symlink_metadata().is_ok() {
+                        return Err("choose a new IFC destination".into());
+                    }
+                    E::OptimizeTo(save(&["ifc", "ifczip"])?)
                 }
                 E::Export(kind) => E::ExportTo(*kind, save(&[kind.destination().1])?),
                 E::ExportIssues => E::ExportTo(Report::IssuesHtml, save(&["html"])?),
@@ -80,7 +140,7 @@ pub(super) fn choose(
         }
         _ => return Err("not a supported file button".into()),
     };
-    Ok(())
+    Ok(schema)
 }
 
 #[cfg(all(test, feature = "validator"))]

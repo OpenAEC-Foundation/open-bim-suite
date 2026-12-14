@@ -1,4 +1,5 @@
 use super::*;
+use openaec_ui::design::a11y::action::button;
 use super::column;
 
 impl App {
@@ -30,7 +31,7 @@ impl App {
         let mut body = column![].spacing(1);
 
         let plus = svg(icons::handle(icons::ADD)).width(16).height(16).style(move |_, _| svg::Style { color: Some(p.text_secondary) });
-        let add = button(container(plus).center(26)).width(26).height(26).padding(0)
+        let add = button(container(plus).center(26)).label(l.text("Model toevoegen", "Add model")).width(26).height(26).padding(0)
             .style(move |_, status| p.ribbon_button(false, status)).on_press(Message::AddDialog);
         body = body.push(container(row![
             text(l.text("Modellen", "Models")).size(12).font(FONT_BOLD).width(Fill),
@@ -53,7 +54,7 @@ impl App {
 
             let eye = svg(icons::handle(if shown { icons::EYE } else { icons::EYE_OFF })).width(16).height(16)
                 .style(move |_, _| svg::Style { color: Some(if shown { p.text_secondary } else { p.text_muted }) });
-            let eye = button(container(eye).center(22)).width(22).height(22).padding(0)
+            let eye = button(container(eye).center(22)).label(format!("{} {}", l.text("Zichtbaarheid", "Visibility"), own.file_name())).width(22).height(22).padding(0)
                 .style(move |_, status| p.row_button(status)).on_press(Message::ModelVisible(i, !shown));
             let arrow = {
                 use openaec_ui::icons::Icon;
@@ -122,7 +123,7 @@ impl App {
                         Some(k) => choices.iter().find(|c| c.1 == orders[k].name).cloned(),
                         None => choices.first().cloned(),
                     };
-                    let pick = iced::widget::pick_list(choices, picked, |c: OrderChoice| Message::ViewOrder(Some(c.1))).text_size(11).padding([2, 6]).width(Fill);
+                    let pick = openaec_ui::design::a11y::menu::pick_list(choices, picked, |c: OrderChoice| Message::ViewOrder(Some(c.1))).text_size(11).padding([2, 6]).width(Fill);
                     let row = row![text(l.text("Ordenen", "Order")).size(11).color(p.text_secondary), pick].spacing(6).align_y(Center);
                     inner = inner.push(container(row).padding(Padding { top: 2.0, right: 4.0, bottom: 4.0, left: 14.0 }).width(Fill));
                 }
@@ -435,6 +436,7 @@ impl App {
                 let pick = button(svg(icons::handle(crate::b2::small("view.fit-selection"))).width(12).height(12))
                     .padding(2)
                     .style(move |_, s| p.row_button(s))
+                    .label(format!("{} {label}", l.text("Selecteer op", "Select by")))
                     .on_press(Message::SelectWhere(k.clone(), v.clone()));
                 let pick = iced::widget::tooltip(
                     pick,

@@ -135,7 +135,7 @@ impl Studio {
         {
             let window = WindowActions { drag: Msg::TitlePress, minimize: Msg::Minimize, maximize: Msg::Maximize, close: Msg::CloseWindow, maximized: self.maximized };
             let icons = WindowIcons { minimize: small("window.minimize"), maximize: small("window.maximize"), restore: small("window.restore"), close: small("window.close") };
-            ch::title_bar(look, name, quick, extra, window, icons)
+            ch::title_bar_in(look, name, quick, extra, window, icons, self.l())
         }
         // in the browser the page is the window: no drag area and no window buttons
         #[cfg(target_arch = "wasm32")]

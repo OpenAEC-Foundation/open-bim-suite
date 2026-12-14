@@ -364,6 +364,14 @@ impl App {
             return Task::none();
         }
         match call.cmd.as_str() {
+            #[cfg(feature = "validator")]
+            "validate_ifc" | "optimize_ifc" => {
+                std::thread::spawn(move || {
+                    let result = crate::desktop::headless::execute(&call.cmd, call.args.clone());
+                    call.answer(result);
+                });
+                return Task::none();
+            }
             "open_file" => return self.remote_open(call),
             "save_file" => return self.remote_save(call),
             "get_schedule" => {

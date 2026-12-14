@@ -8,6 +8,8 @@
 //! origin on the way in and out.
 
 mod commands;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod optimizer;
 mod events;
 mod report_jobs;
 mod run;
@@ -23,6 +25,7 @@ pub(crate) mod tests;
 #[cfg(test)]
 mod timing;
 
+pub(crate) use crate::app::classify::Event as ClassEvent;
 pub use events::*;
 pub use run::*;
 pub use state::*;

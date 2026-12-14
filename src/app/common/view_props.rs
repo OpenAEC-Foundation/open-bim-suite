@@ -9,7 +9,9 @@ use crate::app::{prop_row, App, Message};
 use crate::document::parse_elevation;
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, pick_list, row, text, text_input};
+use openaec_ui::design::a11y::menu::pick_list;
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{column, row, text, text_input};
 use iced::{Center, Element, Length};
 use openaec_ui::Language;
 

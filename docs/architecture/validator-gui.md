@@ -1,6 +1,6 @@
 # Validator GUI tests
 
-The local API and the MCP server accept the same `ui_controls`, `ui_press`,
+The local API and the MCP server accept the same `ui_controls`, `ui_select`, `ui_press`,
 `ui_type` and `ui_key` arguments. The widget tree is laid out at the active
 window size. A click dispatches the widget's messages to the running app.
 Use the names returned by `ui_controls` in the current language, or an index
@@ -17,11 +17,14 @@ argument. The optional second argument is an IFC file. The default is
 cargo build --locked --bin open-3d-viewer --bin open-3d-viewer-mcp
 python scripts/validator_gui.py target/debug
 python scripts/validator_gui.py target/debug --api
+python scripts/suite_gui.py target/debug --output audit
+python scripts/validator_headless.py target/debug
 ```
 
-Each run opens a private Dutch Validator window, loads the IFC and both IDS
+`validator_gui.py` opens a private English Validator window, loads the IFC and both IDS
 files, checks duplicate and malformed imports, verifies five report formats,
-then closes its own window. The script prints the output directory. Set
+compares each specification with the headless result, tests IFC optimization
+and reopens BCF, rule sets and classifications. It closes its own window. The script prints the output directory. Set
 `--output` to choose a new directory. No project data is uploaded.
 
 ## File buttons
@@ -29,12 +32,12 @@ then closes its own window. The script prints the output directory. Set
 Pass `file_path` to `ui_press` to supply the answer to the file picker.
 The application still handles the normal button and file selection events.
 Omitting the path keeps the native picker. Only the picker is substituted
-during unattended tests. For example, with the Dutch Validator active and
+during unattended tests. For example, with the English Validator active and
 a model already loaded, send these arguments to successive `ui_press` calls.
 
 ```json
-{"role":"Button","name":"IDS laden","file_path":"C:/checks/delivery.ids"}
-{"role":"Button","name":"Model controleren"}
+{"role":"Button","name":"Load IDS","file_path":"C:/checks/delivery.ids"}
+{"role":"Button","name":"Check model"}
 ```
 
 Wait for `ui_controls` to return `validator.running == false` and check
@@ -51,5 +54,72 @@ file buttons accept a path. Existing output files require `overwrite: true`.
 The selected export button determines the required extension. After a PDF
 request wait for `validator.reporting` to clear. An answered click confirms
 dispatch. Check the completion notice and the file for the export result.
-For a rule set dropdown, the existing `collab_rules` actions `list` and
-`select` expose the choices and selection.
+Classification import/export, the project logo, sharing folder and the IFC
+optimizer accept paths too. The optimizer always requires a new file.
+
+## Dropdowns and GUI coverage
+
+Use `ui_select` with these arguments to inspect a menu, preview its action
+or apply a choice. Options and indices follow the current display order.
+A label must match exactly ignoring case. Use `option_index` when two labels
+are the same. Read `ui_controls` again after a choice to see `selected_index`
+and `value`. Indices can change when a panel opens or a list is reordered.
+Include the exact `name` with an `index` to reject a stale index if its label changes.
+
+```json
+{"name":"Rule set"}
+{"name":"Rule set","option_index":1,"dry_run":true}
+{"name":"Rule set","option":"NL BIM Basis ILS"}
+```
+
+The widget operation selects through the same callback that the open menu
+uses. The native popup itself is not opened. A dry run captures messages on
+a temporary widget tree and does not apply them to the live model.
+
+`suite_gui.py` opens a test project, visits Validator panels, loads rules,
+runs checks and clashes, creates an issue and a work package, and switches
+products through the top menu. It probes the available ribbon tabs and
+controls with dry runs. It tests every option of encountered Validator
+menus and the last choice in other products. Use `--validator-only` for
+a shorter run that includes a local clash fixture and the settings panel.
+`controls.json` separates disabled, empty, failed and responding controls.
+Repeated persistent controls are counted once per product. A successful
+probe establishes dispatch. Other files, selections, overlays and embedded
+web content can expose additional controls. Use the separate export test
+to verify report contents and compare the results with headless checks.
+
+## Run without a window
+
+Use the suite executable or the dedicated Validator build. The headless
+process does not start the renderer or connect to a running project.
+Multiple IDS files and multiple reports share one check. The PDF contains
+the report data without viewport pictures. Output paths must be new.
+
+```powershell
+.\open-3d-viewer.exe model.ifc --headless --language en --ids a.ids --ids b.ids --check result.json --check result.pdf --issues issues.bcf
+.\open-3d-viewer.exe model.ifc --optimize-ifc small.ifc
+.\open-3d-viewer.exe model.ifc --optimize-ifc delivery.ifczip
+```
+
+Read the JSON summary from standard output. Exit code 0 means no error-level failures
+or a successful optimization, 1 means at least one error-level failure,
+and 2 indicates a request or processing error. Use the JSON report to
+distinguish skipped or inapplicable specifications from passed ones.
+
+The same requests work through `validate_ifc` and `optimize_ifc` in the
+local API and MCP. The stdio server runs the adjacent suite executable
+(or `O3V_VIEWER`) without a GUI. The API uses an isolated model on a worker.
+Read `total`, `passed`, `failed` and `not_checkable` even when the tool call succeeds.
+The `failed` count includes both `errors` and `warnings`. Only errors trigger exit code 1.
+
+```json
+{"path":"C:/checks/model.ifc","language":"en","ids":["C:/checks/a.ids"],"reports":["C:/checks/result.json","C:/checks/result.xlsx"]}
+{"path":"C:/checks/model.ifc","output":"C:/checks/delivery.ifczip"}
+```
+
+In the Validator, select one source model in a federation and press
+**Optimize IFC**. The input is the original file on disk. A compact
+IFC removes redundant STEP whitespace and preserves entity numbers,
+references, literals and comments. Already compact sources may barely
+shrink. IFCZIP packs the original bytes, including any digital signature.
+Neither mode simplifies geometry or merges model elements.

@@ -43,7 +43,7 @@ impl App {
             self.collab.rule_sets = RuleSet::built_in(l == Language::Dutch);
         }
         // a file dialog answered: its notice goes
-        if matches!(event, Event::Opened(..) | Event::SaveIssuesTo(_) | Event::SendTo(_) | Event::SaveRulesTo(_) | Event::ExportTo(..)) && self.collab.dialog_open {
+        if matches!(event, Event::Opened(..) | Event::SaveIssuesTo(_) | Event::SendTo(_) | Event::SaveRulesTo(_) | Event::ExportTo(..) | Event::OptimizeTo(_)) && self.collab.dialog_open {
             self.collab.dialog_open = false;
             self.collab.notice = None;
         }
@@ -56,7 +56,7 @@ impl App {
             self.collab_note(Tone::Info, l.text("Controleer het model voordat je een rapport opslaat.", "Check the model before saving a report."));
             return Task::none();
         }
-        let asks = matches!(event, Event::Open(_) | Event::SaveIssues | Event::Send | Event::SaveRules | Event::Export(_));
+        let asks = matches!(event, Event::Open(_) | Event::SaveIssues | Event::Send | Event::SaveRules | Event::Export(_) | Event::Optimize);
         let task = self.collab_dispatch(event);
         // a file dialog asked for: say it is coming until it answers
         if asks {
@@ -623,6 +623,24 @@ impl App {
                 self.collab.tab = Tab::Issues;
                 self.collab_note(Tone::Success, format!("{made} {}", l.text("issues gemaakt", "issues made")));
             }
+            Event::Optimize => {
+                return ask_file(|| rfd::AsyncFileDialog::new()
+                    .add_filter("IFC", &["ifc"]).add_filter("IFCZIP", &["ifczip"])
+                    .set_file_name("compact.ifc"), true, |path| Message::Collab(Event::OptimizeTo(path)));
+            }
+            Event::OptimizeTo(None) => {}
+            Event::OptimizeTo(Some(path)) => {
+                let Some(source) = self.optimizer_source() else {
+                    self.collab_note(Tone::Error, l.text("Selecteer één IFC-bronmodel.", "Select one IFC source model."));
+                    return Task::none();
+                };
+                self.collab_note(Tone::Info, l.text("IFC optimaliseren…", "Optimizing IFC…"));
+                return job(move || Event::Optimized(optimizer::optimize(&source, &path).map(|(before, after)| (before, after, path))));
+            }
+            Event::Optimized(result) => match result {
+                Ok((before, after, path)) => self.collab_note(Tone::Success, format!("IFC · {before} → {after} bytes · {}", path.display())),
+                Err(e) => self.collab_note(Tone::Error, e),
+            },
             Event::Export(kind) => {
                 let (name, extension) = kind.destination();
                 return ask_file(move || rfd::AsyncFileDialog::new().add_filter(extension, &[extension]).set_file_name(format!("{name}.{extension}")), true, move |path| Message::Collab(Event::ExportTo(kind, path)));

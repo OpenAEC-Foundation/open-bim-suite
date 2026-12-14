@@ -10,7 +10,8 @@ use crate::document::LayerSwitches;
 use crate::icons;
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, rule, scrollable, svg, text, text_input, Column, Space};
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{column, container, row, rule, scrollable, svg, text, text_input, Column, Space};
 use iced::{Center, Element, Fill, Padding};
 use openaec_ui::Language;
 

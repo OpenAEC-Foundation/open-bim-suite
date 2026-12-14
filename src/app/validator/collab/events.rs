@@ -185,6 +185,9 @@ pub enum Event {
     IssuesFromChecks,
     Export(Report),
     ExportTo(Report, Option<PathBuf>),
+    Optimize,
+    OptimizeTo(Option<PathBuf>),
+    Optimized(Result<(u64, u64, PathBuf), String>),
     ClashOn(usize, bool),
     /// Whether a clash test is only between models.
     ClashBetween(usize, bool),

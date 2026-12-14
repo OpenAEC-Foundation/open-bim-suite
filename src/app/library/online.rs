@@ -13,7 +13,8 @@ use crate::theme::Palette;
 use bim_library::lod::Lod;
 use bim_library::remote::{Entry, Index};
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, text, Column, Space};
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{column, container, row, text, Column, Space};
 use iced::{Center, Element, Fill, Task};
 use openaec_ui::Language;
 

@@ -36,13 +36,15 @@ impl App {
         (Ok(serde_json::json!({ "started": true, "path": path.display().to_string(), "pictures": pictures, "note": "the report is written when its pictures are taken; ask collab_state until report is false" })), task)
     }
 
-    /// Opens a BCF file, adds an IDS and runs a check or the clash tests, all at once and
-    /// before returning: for a picture of the window without one (`--screenshot`).
     /// Checks the open IFC models without a window, for the command line: on the rule set named
     /// (else the one in use), with `ids` added to it, and writes the report to `out` (by its
-    /// extension: `.html`, `.json` or `.csv`) and, when asked, an issue per failed rule to
+    /// extension) and, when asked, an issue per failed rule to
     /// `issues` as BCF. Returns a line per model and the number of rules that failed.
     pub fn collab_check_to(&mut self, rules: Option<&str>, ids: Option<&std::path::Path>, out: &std::path::Path, issues: Option<&std::path::Path>) -> Result<(Vec<String>, usize), String> {
+        self.collab_check_many(rules, &ids.into_iter().map(PathBuf::from).collect::<Vec<_>>(), &[out.to_path_buf()], issues, true)
+    }
+
+    pub(crate) fn collab_check_many(&mut self, rules: Option<&str>, ids: &[PathBuf], outputs: &[PathBuf], issues: Option<&std::path::Path>, overwrite: bool) -> Result<(Vec<String>, usize), String> {
         self.collab.refresh();
         if let Some(name) = rules {
             let k = self.collab.rule_sets.iter().position(|r| r.name.to_lowercase().contains(&name.to_lowercase())).ok_or_else(|| {
@@ -50,13 +52,10 @@ impl App {
             })?;
             let _ = self.collab_update(Event::RuleSet(k));
         }
-        let kind = match out.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
-            Some("html" | "htm") => Report::Html,
-            Some("json") => Report::Json,
-            Some("csv") => Report::Csv,
-            _ => return Err("the report is .html, .json or .csv".into()),
-        };
-        self.collab_now(None, ids, Some("check"))?;
+        for path in ids {
+            self.collab_now(None, Some(path), None)?;
+        }
+        self.collab_now(None, None, Some("check"))?;
         if self.collab.checked.is_empty() {
             return Err("nothing to check: the check reads IFC files (.ifc)".into());
         }
@@ -74,15 +73,40 @@ impl App {
                 Err(e) => return Err(format!("{}: {e}", c.name)),
             }
         }
-        std::fs::write(out, self.collab_text_report(kind, self.collab.language)).map_err(|e| format!("{}: {e}", out.display()))?;
+        let l = self.collab.language;
+        let write = |path: &std::path::Path, bytes: Vec<u8>| {
+            use std::io::Write;
+            if overwrite {
+                std::fs::write(path, bytes)
+            } else {
+                std::fs::File::create_new(path)?.write_all(&bytes)
+            }
+        };
+        for out in outputs {
+            let bytes = match out.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+                Some("html" | "htm") => self.collab_text_report(Report::Html, l).into_bytes(),
+                Some("json") => self.collab_text_report(Report::Json, l).into_bytes(),
+                Some("csv") => self.collab_text_report(Report::Csv, l).into_bytes(),
+                Some("xlsx") => crate::export::xlsx::workbook(&self.report_sheets(l).iter().collect::<Vec<_>>()).map_err(|e| e.to_string())?,
+                Some("pdf") => {
+                    let scope = crate::app::reports::Scope::All;
+                    let blocks = self.report_blocks(scope, l, &HashMap::new(), &HashMap::new());
+                    crate::export::report::report_pdf(&self.report_cover(scope, l, None), &self.report_title(scope, l), &self.report_date(), &blocks)
+                }
+                _ => return Err("the report is .html, .json, .csv, .xlsx or .pdf".into()),
+            };
+            write(out, bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+        }
         if let Some(path) = issues {
             let _ = self.collab_update(Event::IssuesFromChecks);
-            self.collab.issues.write_as(self.collab.bcf3).and_then(|bytes| std::fs::write(path, bytes).map_err(|e| e.to_string())).map_err(|e| format!("{}: {e}", path.display()))?;
+            self.collab.issues.write_as(self.collab.bcf3).and_then(|bytes| write(path, bytes).map_err(|e| e.to_string())).map_err(|e| format!("{}: {e}", path.display()))?;
             lines.push(format!("{} issues in {}", self.collab.issues.topics.len(), path.display()));
         }
         Ok((lines, failed))
     }
 
+    /// Opens a BCF file, adds an IDS and runs a check or the clash tests, all at once and
+    /// before returning: for a picture of the window without one (`--screenshot`).
     pub fn collab_now(&mut self, bcf: Option<&std::path::Path>, ids: Option<&std::path::Path>, run: Option<&str>) -> Result<(), String> {
         let _ = self.collab_update(Event::Tab(Tab::Issues));
         if let Some(path) = bcf {

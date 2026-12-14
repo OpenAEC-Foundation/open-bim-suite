@@ -210,7 +210,7 @@ impl App {
         column![
             w::mono_label(look, l.text("Regelset", "Rule set")),
             row![
-                container(w::select(look, &state.rule_names, state.rule_names.get(state.rule_set).cloned(), |c: Choice| go(Event::RuleSet(c.0)), D::Compact)).width(Length::Fill),
+                container(w::select_named(look, l.text("Regelset", "Rule set"), &state.rule_names, state.rule_names.get(state.rule_set).cloned(), |c: Choice| go(Event::RuleSet(c.0)), D::Compact)).width(Length::Fill),
                 w::button(look, l.text("Openen", "Open"), K::Quiet, D::Compact, None, Some(go(Event::Open(File::Rules)))),
                 w::button(look, l.text("Opslaan", "Save"), K::Quiet, D::Compact, None, Some(go(Event::SaveRules))),
             ]
@@ -254,14 +254,15 @@ impl App {
                 format!("↑ {} · {} issues", e.file, e.issues)
             };
             let whom = if e.party.is_empty() { e.date.chars().take(10).collect::<String>() } else { format!("{} · {}", e.party, e.date.chars().take(10).collect::<String>()) };
-            list = list.push(named(column![text(what).size(12), w::secondary(look, whom)].spacing(1), Node::new(Role::Row, format!("{} {}", if e.incoming { "BCF in" } else { "BCF out" }, e.file))));
+            list = list.push(named(column![text(what).size(12), w::secondary(look, whom)].spacing(1), Node::new(Role::Label, format!("{} {}", if e.incoming { "BCF in" } else { "BCF out" }, e.file))));
         }
-        list = list.push(
+        list = list.push(named(
             button(row![text(if state.setup_open { "▾" } else { "▸" }).size(12).color(p.text_secondary), w::secondary(look, l.text("Delen en huisstijl", "Sharing and house style"))].spacing(6).align_y(Alignment::Center))
                 .padding([2, 0])
                 .style(move |_, st| p.ribbon_button(false, st))
                 .on_press(go(Event::Setup(!state.setup_open))),
-        );
+            Node::new(Role::Button, l.text("Delen en huisstijl", "Sharing and house style")).expanded(state.setup_open),
+        ));
         if state.setup_open || state.share_folder.is_some() || state.server.ready() {
         // the project shared through a folder
         list = list.push(match &state.share_folder {
@@ -406,13 +407,13 @@ impl App {
             w::text_field(look, l.text("Titel", "Title"), &topic.title, Some(|t| go(Event::Title(t))), D::Compact, None),
             w::text_field(look, l.text("Omschrijving", "Description"), &topic.description, Some(|t| go(Event::Description(t))), D::Compact, None),
             row![
-                column![w::mono_label(look, l.text("Status", "Status")), w::select(look, &state.statuses, status, |s: Label| go(Event::Status(s.0)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
-                column![w::mono_label(look, l.text("Prioriteit", "Priority")), w::select(look, &state.priorities, priority, |s: Label| go(Event::Priority(s.0)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+                column![w::mono_label(look, l.text("Status", "Status")), w::select_named(look, l.text("Status", "Status"), &state.statuses, status, |s: Label| go(Event::Status(s.0)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+                column![w::mono_label(look, l.text("Prioriteit", "Priority")), w::select_named(look, l.text("Prioriteit", "Priority"), &state.priorities, priority, |s: Label| go(Event::Priority(s.0)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
             ]
             .spacing(8),
             row![
                 container(w::text_field(look, l.text("Toegewezen aan", "Assigned to"), &topic.assigned_to, Some(|t| go(Event::Assigned(t))), D::Compact, None)).width(Length::FillPortion(3)),
-                container(w::select(look, &state.team, None::<Choice>, |c: Choice| go(Event::AssignTo(c)), D::Compact)).width(Length::FillPortion(2)),
+                container(w::select_named(look, l.text("Toewijzen aan", "Assign to"), &state.team, None::<Choice>, |c: Choice| go(Event::AssignTo(c)), D::Compact)).width(Length::FillPortion(2)),
             ]
             .spacing(4)
             .align_y(Alignment::Center),
@@ -500,6 +501,8 @@ impl App {
         } else {
             actions = actions.push(w::button(look, l.text("IDS laden", "Load IDS"), K::Secondary, D::Compact, None, Some(go(Event::Open(File::Ids)))));
         }
+        actions = actions.push(w::button(look, l.text("IFC optimaliseren", "Optimize IFC"), K::Secondary, D::Compact, None,
+            self.optimizer_source().map(|_| go(Event::Optimize))));
         list = list.push(actions.wrap());
         if settings {
             list = list.push(self.check_settings(look, l));
@@ -536,7 +539,8 @@ impl App {
                 list = list.push(
                     column![
                         row![
-                            w::checkbox(look, "", rule.on, Some(move |on| go(Event::InfoRuleOn(k, on)))),
+                            named(w::checkbox(look, "", rule.on, Some(move |on| go(Event::InfoRuleOn(k, on)))),
+                                Node::new(Role::CheckBox, format!("{} {}", l.text("Eigen regel", "Custom rule"), k + 1)).checked(rule.on)),
                             field(0, l.text("Naam van de regel", "Name of the rule"), &rule.name, 5),
                             w::button(look, l.text("Weg", "Remove"), K::Quiet, D::Compact, None, Some(go(Event::RemoveInfoRule(k)))),
                         ]
@@ -732,7 +736,7 @@ impl App {
                                 let now = if first { &rule.a } else { &rule.b };
                                 let picked = state.sides.iter().find(|s| &s.selector == now).cloned();
                                 let known = picked.is_some();
-                                let list: Element<'a, Message> = w::select(look, &state.sides, picked, move |s: Side| go(Event::ClashSide(k, first, s)), D::Compact);
+                                let list: Element<'a, Message> = w::select_named(look, if first { l.text("Eerste groep", "First group") } else { l.text("Tweede groep", "Second group") }, &state.sides, picked, move |s: Side| go(Event::ClashSide(k, first, s)), D::Compact);
                                 let mut col = column![container(list).width(Length::Fill)].spacing(1).width(Length::FillPortion(1));
                                 if !known {
                                     col = col.push(w::secondary(look, now.summary(everything)));
@@ -851,7 +855,7 @@ impl App {
             );
             let whom = state.team.iter().find(|c| c.1 == clash.assigned).cloned();
             card = card
-                .push(w::property_row(look, l.text("Voor", "For"), w::select(look, &state.team, whom, move |c: Choice| go(Event::ClashFor(k, c)), D::Compact)))
+                .push(w::property_row(look, l.text("Voor", "For"), w::select_named(look, l.text("Voor", "For"), &state.team, whom, move |c: Choice| go(Event::ClashFor(k, c)), D::Compact)))
                 .push(w::text_field(look, l.text("Opmerking", "Remark"), &clash.note, Some(move |t: String| go(Event::ClashNote(k, t))), D::Compact, None));
             list = list.push(container(card).padding(8).width(Length::Fill).style(move |_| site::card_style(look, true)));
         }
@@ -899,7 +903,7 @@ impl App {
                 let fill = if std::ptr::eq(*r, *last.last().unwrap_or(r)) { p.accent } else { p.text_muted };
                 bars = bars.push(named(
                     container(Space::new().width(10).height(h)).style(move |_| container::Style { background: Some(iced::Background::Color(fill)), ..Default::default() }),
-                    Node::new(Role::Row, format!("{}: {} {}", r.date, r.open, l.text("open", "open"))),
+                    Node::new(Role::Label, format!("{}: {} {}", r.date, r.open, l.text("open", "open"))),
                 ));
             }
             let (first, latest) = (last[0], last[last.len() - 1]);
@@ -928,7 +932,7 @@ impl App {
         }
         let grouped = state.groupings.iter().find(|c| c.0 == state.grouping).cloned();
         let accepted = state.clashes.iter().filter(|c| c.decision == Decision::Accepted).count();
-        let mut options = row![container(w::select(look, &state.groupings, grouped, |c| go(Event::GroupBy(c)), D::Compact)).width(150)].spacing(8).align_y(Alignment::Center);
+        let mut options = row![container(w::select_named(look, l.text("Clashes groeperen", "Group clashes"), &state.groupings, grouped, |c| go(Event::GroupBy(c)), D::Compact)).width(150)].spacing(8).align_y(Alignment::Center);
         if accepted > 0 {
             options = options.push(w::checkbox(look, l.text("Geaccepteerde tonen", "Show accepted"), state.show_accepted, Some(|on| go(Event::ShowAccepted(on)))));
         }
@@ -1099,7 +1103,7 @@ impl App {
         let mut out = column![w::heading(look, l.text("Disciplinematrix", "Discipline matrix"), 13.0)].spacing(4);
         for (k, d) in rules.disciplines.iter().enumerate() {
             let picked = state.sides.iter().find(|s| s.selector == d.take).cloned();
-            let mut side = column![container(w::select(look, &state.sides, picked.clone(), move |s: Side| go(Event::DisciplineSide(k, s)), D::Compact)).width(Length::Fill)].spacing(1).width(Length::FillPortion(3));
+            let mut side = column![container(w::select_named(look, l.text("Discipline", "Discipline"), &state.sides, picked.clone(), move |s: Side| go(Event::DisciplineSide(k, s)), D::Compact)).width(Length::Fill)].spacing(1).width(Length::FillPortion(3));
             if picked.is_none() {
                 side = side.push(w::secondary(look, d.take.summary(l.text("alles", "everything"))));
             }
@@ -1172,8 +1176,8 @@ impl App {
         let (old, new) = state.compare_pair;
         list = list.push(
             column![
-                column![w::mono_label(look, l.text("Oud", "Old")), w::select(look, &state.model_names, state.model_names.get(old).cloned(), |c: Choice| go(Event::CompareOld(c)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
-                column![w::mono_label(look, l.text("Nieuw", "New")), w::select(look, &state.model_names, state.model_names.get(new).cloned(), |c: Choice| go(Event::CompareNew(c)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+                column![w::mono_label(look, l.text("Oud", "Old")), w::select_named(look, l.text("Oud", "Old"), &state.model_names, state.model_names.get(old).cloned(), |c: Choice| go(Event::CompareOld(c)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+                column![w::mono_label(look, l.text("Nieuw", "New")), w::select_named(look, l.text("Nieuw", "New"), &state.model_names, state.model_names.get(new).cloned(), |c: Choice| go(Event::CompareNew(c)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
             ]
             .spacing(8),
         );

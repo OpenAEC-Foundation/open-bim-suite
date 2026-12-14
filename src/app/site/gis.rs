@@ -20,7 +20,8 @@ use bim_gis::pdok::{self, Layer, Place};
 use bim_gis::{Frame, Rd};
 use glam::DVec3;
 use iced::widget::text::Wrapping;
-use iced::widget::{button, checkbox, column, row, text, text_input};
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{checkbox, column, row, text, text_input};
 use iced::{Center, Element, Length, Task};
 use openaec_ui::{design::a11y, Language};
 use std::sync::Arc;
@@ -370,7 +371,7 @@ impl App {
                     a11y::Role::TextField,
                     l.text("Locatie", "Location"),
                 ),
-                a11y::named(search, a11y::Role::Button, l.text("Zoeken", "Search"))
+                search.label(l.text("Zoeken", "Search"))
             ]
             .spacing(4)
             .align_y(Center),

@@ -664,7 +664,7 @@ impl App {
             self.rule_views_panel(look, l, sides),
             w::heading(look, l.text("Inkleuren op eigenschap", "Colour by property"), 13.0),
             row![
-                container(w::select(look, &state.keys, picked, move |k: Key| go(Event::ColourBy(k)), D::Compact)).width(Length::Fill),
+                container(w::select_named(look, l.text("Kleuren op", "Colour by"), &state.keys, picked, move |k: Key| go(Event::ColourBy(k)), D::Compact)).width(Length::Fill),
                 w::button(look, l.text("Uit", "Off"), K::Quiet, D::Compact, None, (!state.colour_by.is_empty()).then(|| go(Event::ColourBy(Key { key: String::new(), label: String::new() })))),
             ]
             .spacing(4)
@@ -745,7 +745,7 @@ impl App {
                 {
                     // what a rule set or the remote set, as it is when the list has no such choice
                     let known = side.is_some();
-                    let mut choice = column![container(w::select(look, sides, side, move |s: Side| go(Event::TakeoffSide(s)), D::Compact)).width(Length::Fill)].spacing(1).width(Length::Fill);
+                    let mut choice = column![container(w::select_named(look, l.text("Elementen", "Elements"), sides, side, move |s: Side| go(Event::TakeoffSide(s)), D::Compact)).width(Length::Fill)].spacing(1).width(Length::Fill);
                     if !known {
                         choice = choice.push(w::secondary(look, draft.take.summary(l.text("alles", "everything"))));
                     }
@@ -756,7 +756,7 @@ impl App {
             .align_y(Alignment::Start),
             row![
                 label(l.text("Met eigenschap", "With property")),
-                container(w::select(look, &state.keys, key_of(&draft.property), move |k: Key| go(Event::TakeoffFilter(k)), D::Compact)).width(Length::FillPortion(3)),
+                container(w::select_named(look, l.text("Filteren op", "Filter by"), &state.keys, key_of(&draft.property), move |k: Key| go(Event::TakeoffFilter(k)), D::Compact)).width(Length::FillPortion(3)),
                 container(w::text_field(look, l.text("waarde, * voor iets", "value, * for any"), &draft.value, Some(move |t: String| go(Event::TakeoffValue(t))), D::Compact, None)).width(Length::FillPortion(2)),
             ]
             .spacing(4)
@@ -767,7 +767,7 @@ impl App {
         for k in 0..=draft.group_by.len().min(1) {
             let now = draft.group_by.get(k).and_then(|key| key_of(key)).or_else(|| key_of(""));
             let title = if k == 0 { l.text("Groeperen op", "Group by") } else { l.text("en dan op", "then by") };
-            out = out.push(row![label(title), container(w::select(look, &state.keys, now, move |key: Key| go(Event::TakeoffGroup(k, key)), D::Compact)).width(Length::Fill)].spacing(4).align_y(Alignment::Center));
+            out = out.push(row![label(title), container(w::select_named(look, title, &state.keys, now, move |key: Key| go(Event::TakeoffGroup(k, key)), D::Compact)).width(Length::Fill)].spacing(4).align_y(Alignment::Center));
         }
         out = out.push(
             row![

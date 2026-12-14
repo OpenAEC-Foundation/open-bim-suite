@@ -1,4 +1,5 @@
 use super::*;
+use openaec_ui::design::a11y::action::button;
 use super::column;
 
 impl App {
@@ -119,7 +120,7 @@ impl App {
             // solid with its edges is shaded too
             let shown = if self.mode == RenderMode::SolidEdges { RenderMode::Solid } else { self.mode };
             let picked = styles.iter().find(|s| s.0 == shown).copied();
-            let pick = iced::widget::pick_list(styles, picked, |s: Look| Message::Mode(s.0)).text_size(11).padding([2, 6]).width(STYLE_WIDTH);
+            let pick = openaec_ui::design::a11y::menu::pick_list(styles, picked, |s: Look| Message::Mode(s.0)).label("3D").text_size(11).padding([2, 6]).width(STYLE_WIDTH);
             let mut controls = iced::widget::column![pick].spacing(3).align_x(iced::Alignment::End);
             if let Some(scale) = self.shown_view().and_then(|path| self.document.view_scale(path)) {
                 controls = controls.push(text(format!("1:{scale}")).size(12).color(p.text));

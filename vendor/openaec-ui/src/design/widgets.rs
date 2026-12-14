@@ -467,14 +467,22 @@ where
     T: ToString + PartialEq + Clone + 'a,
     M: Clone + 'a,
 {
+    select_named(look, "", options, selected, on_select, density)
+}
+
+pub fn select_named<'a, T: ToString + PartialEq + Clone + 'a, M: Clone + 'a>(
+    look: Look,
+    name: impl Into<String>,
+    options: &'a [T],
+    selected: Option<T>,
+    on_select: impl Fn(T) -> M + 'a,
+    density: Density,
+) -> Element<'a, M> {
     let c = look.color;
     let pad_y = (density.height() - 16.0) / 2.0;
-    let enabled = true;
-    let mut node = Node::new(Role::ComboBox, "");
-    if let Some(value) = &selected {
-        node = node.value(value.to_string());
-    }
-    let control = pick_list(options, selected, on_select)
+    let on_select: std::rc::Rc<dyn Fn(T) -> M> = std::rc::Rc::new(on_select);
+    let send = on_select.clone();
+    let control = pick_list(options, selected.clone(), move |t| send(t))
         .width(Length::Fill)
         .text_size(look.text.body)
         .font(fonts::BODY)
@@ -503,7 +511,7 @@ where
                 selected_background: Background::Color(if look.high_contrast() { c.hover } else { c.selected }),
             }
         });
-    a11y::node(focusable(look, control, enabled, radius::MEDIUM), node)
+    a11y::menu::attach(focusable(look, control, true, radius::MEDIUM), name.into(), options, selected, on_select)
 }
 
 // ---------- Choices ----------

@@ -578,10 +578,10 @@ impl App {
                 "Welke elementen bij het pakket horen, met een filter: bijvoorbeeld al het staal, of de kanaalplaten van één model.",
                 "Which elements belong to the package, by a filter: all the steel, say, or the hollow-core slabs of one model.",
             )),
-            row![label(l.text("Elementen", "Elements")), container(w::select(look, sides, side_now, |s: Side| msg(Action::GroupSide(s)), D::Compact)).width(Length::Fill)].spacing(4).align_y(Alignment::Center),
+            row![label(l.text("Elementen", "Elements")), container(w::select_named(look, l.text("Elementen", "Elements"), sides, side_now, |s: Side| msg(Action::GroupSide(s)), D::Compact)).width(Length::Fill)].spacing(4).align_y(Alignment::Center),
             row![
                 label(l.text("Met eigenschap", "With property")),
-                container(w::select(look, keys, key_now, |k: Key| msg(Action::GroupKey(k)), D::Compact)).width(Length::FillPortion(3)),
+                container(w::select_named(look, l.text("Met eigenschap", "With property"), keys, key_now, |k: Key| msg(Action::GroupKey(k)), D::Compact)).width(Length::FillPortion(3)),
                 container(w::text_field(look, l.text("waarde, * voor iets", "value, * for any"), &p.group.value, edit.then_some(|t: String| msg(Action::GroupValue(t))), D::Compact, None)).width(Length::FillPortion(2)),
             ]
             .spacing(4)

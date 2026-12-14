@@ -13,7 +13,8 @@ use crate::theme::Palette;
 use bim_core::element::PlanarForm;
 use bim_core::{ElementId, PlanarDef, Refusal, Shape, Top};
 use iced::widget::text::Wrapping;
-use iced::widget::{column, pick_list, row, text, text_input};
+use openaec_ui::design::a11y::menu::pick_list;
+use iced::widget::{column, row, text, text_input};
 use iced::{Center, Element as Widget, Length};
 use openaec_ui::Language;
 
