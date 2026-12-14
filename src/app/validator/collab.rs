@@ -79,6 +79,8 @@ pub struct State {
     pub checked: Vec<Checked>,
     pub checking: bool,
     pub show_check_settings: bool,
+    finding_group: Option<(Option<String>, String)>,
+    finding_page: usize,
     /// The specification opened in the list: the checked model and its place in the report.
     pub open_spec: Option<(usize, usize)>,
     pub clashes: Vec<ClashRow>,
@@ -225,6 +227,8 @@ impl Default for State {
             checked: Vec::new(),
             checking: false,
             show_check_settings: true,
+            finding_group: None,
+            finding_page: 0,
             open_spec: None,
             clashes: Vec::new(),
             clash: None,
@@ -408,6 +412,8 @@ impl State {
             self.running = false;
         }
         self.checked.clear();
+        self.finding_group = None;
+        self.finding_page = 0;
         self.open_spec = None;
         self.routes.clear();
         self.route_shown = None;
@@ -450,6 +456,7 @@ impl State {
 impl App {
     pub(in crate::app) fn collab_before_scene_change(&mut self) {
         if !self.collab.redrawing_cloud {
+            self.report_restore();
             self.collab_remember();
             self.collab.model_changed();
         }

@@ -47,7 +47,11 @@ impl App {
             self.collab.dialog_open = false;
             self.collab.notice = None;
         }
-        if matches!(event, Event::Export(Report::Html)) && self.collab.checked.is_empty() {
+        if self.collab.running && matches!(event, Event::Export(_) | Event::ExportTo(_, Some(_))) {
+            self.collab_note(Tone::Info, l.text("Wacht tot de lopende taak klaar is.", "Wait for the current task to finish."));
+            return Task::none();
+        }
+        if matches!(event, Event::Export(Report::Html) | Event::ExportTo(Report::Html, Some(_))) && self.collab.checked.is_empty() {
             self.collab.tab = Tab::Checks;
             self.collab_note(Tone::Info, l.text("Controleer het model voordat je een rapport opslaat.", "Check the model before saving a report."));
             return Task::none();
@@ -60,6 +64,19 @@ impl App {
             self.collab_note(Tone::Info, l.text("Het bestandsvenster wordt geopend; de eerste keer kan dat even duren.", "The file dialog is opening; the first time it can take a moment."));
         }
         task
+    }
+
+    pub(super) fn prepare_check_results(&mut self, checked: &mut Vec<Checked>, rules: &RuleSet) {
+        for file in checked.iter_mut() {
+            if let Err(error) = &file.report {
+                let schema = self.models.get(file.model).map_or("", |entry| &entry.model.format);
+                file.report = Ok(Arc::new(partial_report(error, schema, self.collab.language)));
+            }
+        }
+        self.collab.routes = self.shape_checks(checked, rules);
+        self.collab.route_shown = None;
+        self.collab.finding_page = 0;
+        self.collab.finding_group = None;
     }
 
     fn collab_dispatch(&mut self, event: Event) -> Task<Message> {
@@ -78,6 +95,11 @@ impl App {
             }
             Event::Dismiss => self.collab.notice = None,
             Event::Cancel => {
+                if self.collab.report_job.is_some() {
+                    self.report_restore();
+                    self.collab_note(Tone::Info, l.text("Rapport gestopt.", "Report stopped."));
+                    return Task::none();
+                }
                 if self.collab.checking {
                     self.collab.discard_checks();
                     self.collab_note(Tone::Info, l.text("Controle gestopt.", "Check stopped."));
@@ -132,13 +154,21 @@ impl App {
                 Err(e) => self.collab_note(Tone::Error, e),
             },
             Event::Opened(File::Ids, Some(path)) => {
-                self.collab.discard_checks();
-                if let Some(rules) = self.collab.rules_mut() {
-                    if !rules.ids.contains(&path) {
-                        rules.ids.push(path);
+                self.collab.tab = Tab::Checks;
+                let name = crate::collab::rules::ids_name(&path);
+                let info = crate::collab::rules::ids_text(&path).and_then(|xml| bim_validator_core::ids_summary(&xml));
+                match info {
+                    Err(e) => self.collab_note(Tone::Error, format!("{} · {name} · {e}", l.text("IDS niet geladen", "IDS not loaded"))),
+                    Ok((title, count)) => {
+                        let duplicate = self.collab.rules().is_some_and(|r| r.ids.contains(&path));
+                        if !duplicate {
+                            self.collab.discard_checks();
+                            if let Some(rules) = self.collab.rules_mut() { rules.ids.push(path); }
+                        }
+                        let action = if duplicate { l.text("IDS al geladen", "IDS already loaded") } else { l.text("IDS geladen", "IDS loaded") };
+                        self.collab_note(Tone::Info, format!("{action} · {title} · {count} {}", l.text("specificaties", "specifications")));
                     }
                 }
-                self.collab.tab = Tab::Checks;
             }
             Event::Opened(File::Rules, Some(path)) => match RuleSet::read(&path) {
                 Ok(set) => {
@@ -521,17 +551,8 @@ impl App {
                     self.collab.checking = false;
                     // the checks that need the rooms' shapes, on the model as it is drawn
                     if let Some(rules) = self.collab.rules().cloned() {
-                        if rules.model_checks || rules.rooms.on {
-                            for file in &mut checked {
-                                let (Err(error), Some(entry)) = (&file.report, self.models.get(file.model)) else { continue };
-                                if entry.model.layers.iter().any(|layer| !layer.points) {
-                                    file.report = Ok(Arc::new(partial_report(error, &entry.model.format, l)));
-                                }
-                            }
-                        }
-                        self.collab.routes = self.shape_checks(&mut checked, &rules);
+                        self.prepare_check_results(&mut checked, &rules);
                     }
-                    self.collab.route_shown = None;
                     if checked.is_empty() {
                         self.collab_note(Tone::Warning, l.text("Geen controleerbare modellen. Open een IFC-bestand.", "No models to check. Open an IFC file."));
                     }
@@ -539,7 +560,16 @@ impl App {
                     self.collab.checked = checked;
                 }
             }
-            Event::Spec(open) => self.collab.open_spec = open,
+            Event::Spec(open) => {
+                self.collab.open_spec = open;
+                self.collab.finding_group = None;
+                self.collab.finding_page = 0;
+            }
+            Event::FindingGroup(key) => {
+                self.collab.finding_group = key;
+                self.collab.finding_page = 0;
+            }
+            Event::FindingPage(page) => self.collab.finding_page = page,
             Event::Finding(checked, express_id) => {
                 let Some(model) = self.model.clone() else { return Task::none() };
                 let which = self.collab.checked.get(checked).map_or(0, |c| c.model) as u32;
@@ -578,9 +608,10 @@ impl App {
                         topic.priority = if spec.severity == Severity::Warning { "Low".into() } else { "Normal".into() };
                         topic.labels = spec.identifier.iter().cloned().collect();
                         let failed: Vec<&bim_validator_core::Finding> = spec.findings.iter().filter(|f| f.status == ValidationStatus::Failed).collect();
-                        let mut reasons: Vec<&str> = failed.iter().map(|f| f.reason.as_str()).collect();
+                        let mut reasons = spec.reasons.clone();
+                        reasons.extend(failed.iter().map(|f| f.explanation(l == Language::Dutch)));
                         reasons.dedup();
-                        topic.description = format!("{} {}\n{}", failed.len(), l.text("elementen voldoen niet.", "elements fail."), reasons.into_iter().take(5).collect::<Vec<_>>().join("\n"));
+                        topic.description = format!("{} {}\n{}", spec.failed_count, l.text("elementen voldoen niet.", "elements fail."), reasons.into_iter().take(5).collect::<Vec<_>>().join("\n"));
                         let mut view = Viewpoint::new();
                         view.selection = failed.iter().filter_map(|f| f.global_id.clone()).take(2000).collect();
                         topic.viewpoints.push(view);
@@ -593,17 +624,7 @@ impl App {
                 self.collab_note(Tone::Success, format!("{made} {}", l.text("issues gemaakt", "issues made")));
             }
             Event::Export(kind) => {
-                let (name, extension) = match kind {
-                    Report::Html => ("check", "html"),
-                    Report::Csv => ("check", "csv"),
-                    Report::Json => ("check", "json"),
-                    Report::ClashesCsv => ("clashes", "csv"),
-                    Report::IssuesHtml => ("issues", "html"),
-                    Report::Pdf => ("report", "pdf"),
-                    Report::IssuesPdf => ("issues", "pdf"),
-                    Report::OwnIds => ("rules", "ids"),
-                    Report::Xlsx => ("report", "xlsx"),
-                };
+                let (name, extension) = kind.destination();
                 return ask_file(move || rfd::AsyncFileDialog::new().add_filter(extension, &[extension]).set_file_name(format!("{name}.{extension}")), true, move |path| Message::Collab(Event::ExportTo(kind, path)));
             }
             Event::ExportTo(kind, Some(path)) => {
@@ -868,7 +889,10 @@ impl App {
             Event::Views(e) => return self.rule_views_handle(e),
             Event::Classes(e) => return self.classify_handle(e),
             Event::Cloud(e) => return self.cloud_handle(e),
-            Event::ReportShot(shot) => {
+            Event::ReportShot(started, shot) => {
+                if self.collab.report_job.as_ref().is_none_or(|job| job.started != started) {
+                    return Task::none();
+                }
                 let picture = self.viewport_picture(&shot);
                 if let Some(job) = self.collab.report_job.as_mut() {
                     if !job.todo.is_empty() {
@@ -1258,6 +1282,32 @@ mod check_tests {
         assert_eq!(report.specifications[0].reasons, ["Invalid entity #22"]);
         assert!(report.specifications.iter().any(|s| s.identifier.as_deref() == Some("GEO-LOOSE")));
         assert!(quality_score(report.specifications.iter()).is_none());
+    }
+
+    #[test]
+    fn cancelling_a_pdf_drops_the_job_and_restores_the_view() {
+        let mut app = project();
+        let original = app.camera;
+        let _ = app.collab_update(Event::ExportTo(Report::Pdf, Some("cancelled.pdf".into())));
+        assert!(app.collab.report_job.is_some());
+        app.camera.distance *= 2.0;
+        let _ = app.collab_update(Event::Cancel);
+        assert!(app.collab.report_job.is_none() && !app.collab.running);
+        assert_eq!(app.camera.distance, original.distance);
+    }
+
+    #[test]
+    fn failed_files_are_reported_instead_of_skipped() {
+        let mut app = project();
+        let _ = app.collab_update(Event::ModelChecks(false));
+        let rules = app.collab.rules().unwrap().clone();
+        let mut files = vec![Checked { model: 0, name: "broken.ifc".into(), report: Err("unexpected record".into()) }];
+        app.prepare_check_results(&mut files, &rules);
+        app.collab.checked = files;
+        for kind in [Report::Csv, Report::Json, Report::Html] {
+            let text = app.collab_text_report(kind, Language::Dutch);
+            assert!(text.contains("broken.ifc") && text.contains("unexpected record"));
+        }
     }
 
     #[test]

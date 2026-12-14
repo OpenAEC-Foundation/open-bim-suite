@@ -134,6 +134,7 @@ impl App {
                 let finding = |p: &Placed, facet: &str, reason: String| {
                     let props = model.props.get(&p.id).map(String::as_str).unwrap_or("");
                     Finding {
+                        comparison: None,
                         express_id: model.element_key(p.id).source as u32,
                         global_id: field(props, "GlobalId").map(str::to_string),
                         entity_type: field(props, "IfcType").unwrap_or("").to_ascii_uppercase(),

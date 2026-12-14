@@ -303,34 +303,11 @@ pub(super) fn check_file(path: &std::path::Path, rules: &RuleSet, cancel: &Atomi
         file_name: path.file_name().map(|n| n.to_string_lossy().into_owned()),
         ..IlsOptions::default()
     });
-    let mut runs: Vec<Option<String>> = Vec::new();
-    for ids in &rules.ids {
-        runs.push(Some(crate::collab::rules::ids_text(ids)?));
-    }
-    // the rule set's own rules, as an IDS made of them
-    runs.extend(rules.own_ids().map(Some));
-    if runs.is_empty() {
-        runs.push(None);
-    }
-    let mut whole: Option<ValidationReport> = None;
-    for (k, ids_xml) in runs.into_iter().enumerate() {
-        let first = k == 0;
-        let rooms = rules.rooms.on.then(|| bim_validator_core::RoomOptions { door_width: f64::from(rules.rooms.door_width), door_height: f64::from(rules.rooms.door_height), threshold: f64::from(rules.rooms.threshold), ramp_run: f64::from(rules.rooms.ramp_run) });
-        let options = ValidationOptions { ids_xml, model_checks: first && rules.model_checks, ils: ils.clone().filter(|_| first), rooms: rooms.filter(|_| first) };
-        let report = bim_validator_core::validate_model(&bytes, &options, cancel)?;
-        match &mut whole {
-            None => whole = Some(report),
-            Some(all) => {
-                // the specifications of this IDS join; a failure of one fails the whole
-                if report.status == ValidationStatus::Failed || (report.status == ValidationStatus::NotCheckable && all.status == ValidationStatus::Passed) {
-                    all.status = report.status;
-                }
-                let at = all.specifications.iter().position(|s| s.source != bim_validator_core::RuleSource::Ids).unwrap_or(all.specifications.len());
-                all.specifications.splice(at..at, report.specifications);
-            }
-        }
-    }
-    whole.ok_or_else(|| "Nothing to check".to_string())
+    let mut documents = rules.ids.iter().map(|path| crate::collab::rules::ids_text(path)).collect::<Result<Vec<_>, _>>()?;
+    documents.extend(rules.own_ids());
+    let rooms = rules.rooms.on.then(|| bim_validator_core::RoomOptions { door_width: f64::from(rules.rooms.door_width), door_height: f64::from(rules.rooms.door_height), threshold: f64::from(rules.rooms.threshold), ramp_run: f64::from(rules.rooms.ramp_run) });
+    let options = ValidationOptions { ids_xml: None, model_checks: rules.model_checks, ils, rooms };
+    bim_validator_core::validate_documents(&bytes, &options, &documents, cancel)
 }
 
 // A file error must survive as a report item when the GUI can still check

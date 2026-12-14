@@ -56,6 +56,22 @@ pub enum Report {
     OwnIds,
 }
 
+impl Report {
+    pub(crate) fn destination(self) -> (&'static str, &'static str) {
+        match self {
+            Report::Html => ("check", "html"),
+            Report::Csv => ("check", "csv"),
+            Report::Json => ("check", "json"),
+            Report::ClashesCsv => ("clashes", "csv"),
+            Report::IssuesHtml => ("issues", "html"),
+            Report::Pdf => ("report", "pdf"),
+            Report::IssuesPdf => ("issues", "pdf"),
+            Report::OwnIds => ("rules", "ids"),
+            Report::Xlsx => ("report", "xlsx"),
+        }
+    }
+}
+
 /// The view as it was before the pictures of issues made of clashes were taken.
 #[derive(Debug, Clone)]
 pub(super) struct ShotBack {
@@ -81,6 +97,8 @@ pub(super) enum Shot {
 pub struct ReportJob {
     pub(super) path: PathBuf,
     pub(super) scope: crate::app::reports::Scope,
+    pub(super) section: Option<crate::section::SectionBox>,
+    pub(super) section_on: bool,
     pub(super) todo: Vec<Shot>,
     pub(super) pictures: HashMap<usize, crate::export::report::Jpeg>,
     pub(super) issue_pictures: HashMap<usize, crate::export::report::Jpeg>,
@@ -162,6 +180,8 @@ pub enum Event {
     Checked(u64, Vec<Checked>),
     Spec(Option<(usize, usize)>),
     Finding(usize, u32),
+    FindingGroup(Option<(Option<String>, String)>),
+    FindingPage(usize),
     IssuesFromChecks,
     Export(Report),
     ExportTo(Report, Option<PathBuf>),
@@ -191,7 +211,7 @@ pub enum Event {
     Clashed(u64, Vec<ClashRow>),
     PickClash(usize),
     /// A picture of the view for the report being made.
-    ReportShot(Arc<iced::window::Screenshot>),
+    ReportShot(Instant, Arc<iced::window::Screenshot>),
     /// Colours, sets and takeoffs.
     Inform(crate::app::inform::Event),
     Views(crate::app::rule_views::Event),

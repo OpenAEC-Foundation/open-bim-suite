@@ -610,6 +610,9 @@ impl App {
                 }
             };
             list = list.push(w::heading(look, checked.name.clone(), 13.0));
+            if !report.ids_title.is_empty() {
+                list = list.push(w::secondary(look, format!("IDS · {}", report.ids_title)));
+            }
             if let Some(m) = &report.model {
                 list = list.push(w::secondary(
                     look,
@@ -621,7 +624,11 @@ impl App {
                 if spec.source == bim_validator_core::RuleSource::ModelChecks && spec.identifier.as_deref() == Some(FILE_CHECK_ERROR) {
                     any = true;
                     list = list.push(site::chip(look, l.text("Bestandscontrole mislukt", "File check failed"), Some(Tone::Error)))
-                        .push(w::body(look, l.text("Alleen de 3D-geometrie is gecontroleerd. Controleer het bronbestand en de regelset.", "Only the 3D geometry was checked. Review the source file and the rule set.")))
+                        .push(w::body(look, if report.specifications.len() > 1 {
+                            l.text("Alleen de 3D-geometrie is gecontroleerd. Controleer het bronbestand en de regelset.", "Only the 3D geometry was checked. Review the source file and the rule set.")
+                        } else {
+                            l.text("Geen controle uitgevoerd. Controleer het bronbestand en de regelset.", "No checks completed. Review the source file and the rule set.")
+                        }))
                         .push(w::secondary(look, spec.reasons.join(" ")));
                     continue;
                 }
@@ -638,7 +645,11 @@ impl App {
                 let line = column![
                     w::body(look, title),
                     row![
-                        w::secondary(look, format!("{} / {} {}", spec.passed_count, spec.applicable_count, l.text("voldoen", "pass"))).width(Length::Fill),
+                        w::secondary(look, if spec.applicable_count == 0 && spec.source == bim_validator_core::RuleSource::Ids && spec.status != ValidationStatus::NotCheckable {
+                            l.text("Geen objecten gevonden", "No matching objects").to_string()
+                        } else {
+                            format!("{} / {} {}", spec.passed_count, spec.applicable_count, l.text("voldoen", "pass"))
+                        }).width(Length::Fill),
                         site::chip(look, spec_text(spec, l), spec_tone(spec.status, spec.severity)),
                     ]
                     .spacing(6)
@@ -651,15 +662,38 @@ impl App {
                     for reason in &spec.reasons {
                         findings = findings.push(w::secondary(look, reason.clone()));
                     }
-                    let failed = spec.findings.iter().filter(|f| f.status != ValidationStatus::Passed);
-                    for f in failed.clone().take(SHOWN) {
-                        let name = f.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| format!("#{}", f.express_id));
-                        let line = column![w::body(look, format!("{name} ({})", f.entity_type)), w::secondary(look, f.reason.clone())].spacing(1);
-                        findings = findings.push(named(button(line).width(Length::Fill).padding([3, 6]).style(move |_, st| p.ribbon_button(false, st)).on_press(go(Event::Finding(c, f.express_id))), Node::new(Role::Row, format!("{}: {name}", l.text("Element", "Element")))));
+                    const PAGE: usize = 40;
+                    let mut groups = std::collections::BTreeMap::new();
+                    for f in spec.findings.iter().filter(|f| f.status != ValidationStatus::Passed) {
+                        groups.entry((f.storey.as_ref(), &f.entity_type)).or_insert_with(Vec::new).push(f);
                     }
-                    let more = failed.count().saturating_sub(SHOWN);
-                    if more > 0 {
-                        findings = findings.push(w::secondary(look, format!("+ {more} {}", l.text("meer, zie het rapport", "more, see the report"))));
+                    let grouped = groups.len() > 1;
+                    for ((storey, class), rows) in groups {
+                        let group = (storey.cloned(), class.clone());
+                        if grouped {
+                            let selected = state.finding_group.as_ref() == Some(&group);
+                            let name = format!("{} · {class} ({})", storey.map_or(l.text("Zonder bouwlaag", "No storey"), String::as_str), rows.len());
+                            let line = w::body(look, format!("{} {name}", if selected { "−" } else { "+" }));
+                            findings = findings.push(named(button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.ribbon_button(selected, st))
+                                .on_press(go(Event::FindingGroup((!selected).then_some(group)))), Node::new(Role::Row, name).expanded(selected)));
+                            if !selected { continue; }
+                        }
+                        let pages = rows.len().div_ceil(PAGE);
+                        let page = state.finding_page.min(pages - 1);
+                        if pages > 1 {
+                            findings = findings.push(row![
+                                w::button(look, l.text("Vorige", "Previous"), K::Quiet, D::Compact, None, page.checked_sub(1).map(|i| go(Event::FindingPage(i)))),
+                                w::secondary(look, format!("{} / {pages}", page + 1)),
+                                w::button(look, l.text("Volgende", "Next"), K::Quiet, D::Compact, None, (page + 1 < pages).then(|| go(Event::FindingPage(page + 1)))),
+                            ].spacing(4).align_y(Alignment::Center));
+                        }
+                        for f in rows.into_iter().skip(page * PAGE).take(PAGE) {
+                            let name = f.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| format!("#{}", f.express_id));
+                            let reason = f.explanation(l == Language::Dutch);
+                            let line = column![w::body(look, format!("{name} ({class})")), w::secondary(look, reason.clone())].spacing(1);
+                            findings = findings.push(named(button(line).width(Length::Fill).padding([3, 6]).style(move |_, st| p.ribbon_button(false, st)).on_press(go(Event::Finding(c, f.express_id))),
+                                Node::new(Role::Row, format!("{}: {name}", l.text("Element", "Element"))).value(reason)));
+                        }
                     }
                     list = list.push(container(findings).padding(iced::Padding { left: 10.0, ..iced::Padding::ZERO }));
                 }

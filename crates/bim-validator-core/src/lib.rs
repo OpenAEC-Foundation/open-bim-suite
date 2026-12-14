@@ -7,7 +7,7 @@ mod html;
 mod ils;
 mod rooms;
 mod values;
-pub use html::{report_html, ReportLanguage};
+pub use html::{report_html, reports_html, ReportLanguage};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,12 +70,48 @@ pub struct Finding {
     pub facet: String,
     pub status: ValidationStatus,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<Comparison>,
     #[serde(default)]
     pub name: Option<String>,
     /// Name of the building storey reached through containment or decomposition.
     #[serde(default)]
     pub storey: Option<String>,
 }
+/// Values compared by an IDS requirement. A missing value differs from an empty string.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Comparison {
+    pub field: String,
+    pub expected: String,
+    pub actual: Option<String>,
+}
+
+impl Finding {
+    pub fn explanation(&self, dutch: bool) -> String {
+        if dutch {
+            if let Some(v) = &self.comparison {
+                let expected = match v.expected.as_str() {
+                    "present" => "aanwezig".into(),
+                    "not present" => "afwezig".into(),
+                    s if s.starts_with("present (") => s.replacen("present (", "aanwezig (", 1),
+                    s if s.starts_with("pattern ") => s.replacen("pattern ", "patroon ", 1),
+                    s => s.to_owned(),
+                };
+                let actual = match v.actual.as_deref() {
+                    Some("") => "lege tekst",
+                    Some(value) => value,
+                    None => "ontbreekt",
+                };
+                return format!("{} · Vereist {expected} · Gevonden {actual}", v.field);
+            }
+            if self.reason == "Prohibited applicable entity is present" {
+                return "Dit object mag volgens de regel niet voorkomen.".into();
+            }
+        }
+        self.reason.clone()
+    }
+}
+
 /// Model-quality numbers over the checked elements: IfcElement occurrences except feature and
 /// virtual elements and parts aggregated into another element.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -185,24 +221,44 @@ pub fn validate_model(
     options: &ValidationOptions,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<ValidationReport, String> {
-    if options.ids_xml.is_none() && !options.model_checks && options.ils.is_none() && options.rooms.is_none() {
+    validate_documents(ifc_bytes, options, &[], cancel)
+}
+
+/// Check additional IDS documents against the same graph. Built-in checks run once.
+pub fn validate_documents(
+    ifc_bytes: &[u8],
+    options: &ValidationOptions,
+    additional: &[String],
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<ValidationReport, String> {
+    if additional.is_empty() && options.ids_xml.is_none() && !options.model_checks && options.ils.is_none() && options.rooms.is_none() {
         return Err("Select an IDS, the model checks, the BIM basis ILS profile or the room checks".into());
     }
-    let ids = options.ids_xml.as_deref().map(parse_ids).transpose()?;
+    let documents = options.ids_xml.iter().chain(additional)
+        .map(|xml| parse_ids(xml)).collect::<Result<Vec<_>, _>>()?;
     if let Some(ils) = &options.ils {
         ils::admit(ils)?;
     }
     let graph = graph::Graph::parse(ifc_bytes, cancel)?;
-    let mut report = match &ids {
-        Some(ids) => evaluator::validate(&graph, ids, cancel)?,
-        None => ValidationReport {
-            schema: graph.label.clone(),
-            ids_title: String::new(),
-            status: ValidationStatus::Passed,
-            specifications: vec![],
-            model: None,
-        },
+    let mut report = ValidationReport {
+        schema: graph.label.clone(),
+        ids_title: String::new(),
+        status: ValidationStatus::Passed,
+        specifications: Vec::new(),
+        model: None,
     };
+    let multiple = documents.len() > 1;
+    for ids in documents {
+        let mut part = evaluator::validate(&graph, &ids, cancel)?;
+        if multiple {
+            for spec in &mut part.specifications {
+                spec.name = format!("{} · {}", part.ids_title, spec.name);
+            }
+        }
+        if !report.ids_title.is_empty() { report.ids_title.push_str(" · "); }
+        report.ids_title.push_str(&part.ids_title);
+        report.specifications.extend(part.specifications);
+    }
     let model = checks::Model::new(&graph, cancel)?;
     if options.model_checks {
         report.specifications.extend(checks::run(&model)?);
@@ -227,6 +283,12 @@ pub fn check_pattern(pattern: &str) -> Result<(), String> {
     values::pattern_match(pattern, "").map(|_| ())
 }
 
+/// Inspect a document before attaching it to a rule set.
+pub fn ids_summary(xml: &str) -> Result<(String, usize), String> {
+    let ids = parse_ids(xml)?;
+    Ok((ids.info.title, ids.specifications.len()))
+}
+
 fn parse_ids(ids_xml: &str) -> Result<openbim_ids::Ids, String> {
     if ids_xml.contains("<!DOCTYPE") || ids_xml.contains("<!ENTITY") {
         return Err("IDS DTDs and entity declarations are not allowed".into());
@@ -234,7 +296,11 @@ fn parse_ids(ids_xml: &str) -> Result<openbim_ids::Ids, String> {
     if ids_xml.len() > 8 * 1024 * 1024 {
         return Err("IDS exceeds the 8 MiB input limit".into());
     }
-    openbim_ids::from_str(ids_xml).map_err(|e| format!("Invalid IDS: {e}"))
+    let ids = openbim_ids::from_str(ids_xml.trim_start_matches('\u{feff}')).map_err(|e| format!("Invalid IDS: {e}"))?;
+    if ids.specifications.is_empty() {
+        return Err("IDS contains no specifications".into());
+    }
+    Ok(ids)
 }
 
 pub(crate) fn combine(a: ValidationStatus, b: ValidationStatus) -> ValidationStatus {

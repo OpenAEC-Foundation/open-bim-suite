@@ -324,13 +324,15 @@ pub fn tools() -> Vec<Value> {
                 "to": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
             }), &[], false),
         // the window itself, as a person drives it
-        tool("ui_controls", "The controls the window shows now (buttons, tabs, fields, checkboxes, lists), each with its index, role, accessible name, value, state (disabled, checked, selected) and bounds in window pixels. Use the names or indices with ui_press and ui_type to drive the window as a person would.",
+        tool("ui_controls", "The controls the window shows now (buttons, tabs, fields, checkboxes, lists), each with its index, role, accessible name, value, state (disabled, checked, selected) and bounds in window pixels. Use names or indices with ui_press and ui_type. In the Validator, validator gives models, checked_models, ids, running, reporting and notice. Wait until running is false and check notice after exporting.",
             json!({
                 "filter": { "type": "string", "description": "Only controls whose name contains this, or whose role is this (e.g. button)" },
                 "all": { "type": "boolean", "description": "Also areas and labels, not only controls" }
             }), &[], true),
-        tool("ui_press", "Click a control of the window, as a mouse click does: the click goes through the widget, which sends what it sends (or nothing when it does not answer). Returns the messages it sent; 'answered': false means the control did nothing. A button that opens a file dialog opens it in the window.",
+        tool("ui_press", "Click a control of the window, as a mouse click does: the click goes through the widget, which sends what it sends (or nothing when it does not answer). Returns the messages it sent; 'answered': false means the control did nothing. Without file_path a file dialog opens normally. Poll ui_controls.validator for status after a Validator action.",
             json!({
+                "file_path": { "type": "string", "description": "Supply the local file chosen for Open/Add model or Validator IDS, rules, BCF and report buttons. The clicked button determines the file type." },
+                "overwrite": { "type": "boolean", "description": "Allow replacing an existing output file with file_path (default false)." },
                 "name": { "type": "string", "description": "The control's accessible name, as ui_controls lists it (exact, else contains; any case)" },
                 "at": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "In place of a control: a point of the window to click, [x, y] in the pixels ui_controls gives bounds in (its size). For what a panel shows that ui_controls does not list. ui_type and ui_key take it too." },
                 "role": { "type": "string", "description": "Only controls of this role (Button, Tab, CheckBox, TextField, ComboBox, Switch, ...)" },

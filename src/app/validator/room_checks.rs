@@ -104,6 +104,7 @@ impl App {
             let walked = floor::walk(&rooms, &doors, &floors.stairs, 0.2);
             let name = |id: u64| model.props.get(&id).and_then(|p| field(p, "Name")).map(str::to_string);
             let finding = |id: u64, class: &str, facet: &str, reason: String| Finding {
+                comparison: None,
                 express_id: model.element_key(id).source as u32,
                 global_id: model.props.get(&id).and_then(|p| field(p, "GlobalId")).map(str::to_string),
                 entity_type: class.into(),

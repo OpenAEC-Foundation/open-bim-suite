@@ -28,6 +28,7 @@ impl App {
 
     pub(crate) fn collab_pdf_remote(&mut self, a: &serde_json::Value) -> (Result<serde_json::Value, String>, Task<Message>) {
         let Some(path) = a.get("path").and_then(|v| v.as_str()).map(PathBuf::from) else { return (Err("give the path".into()), Task::none()) };
+        if self.collab.running { return (Err("another operation is running".into()), Task::none()); }
         let kind = if a.get("kind").and_then(|v| v.as_str()) == Some("issues_pdf") { Report::IssuesPdf } else { Report::Pdf };
         self.collab.refresh();
         let task = self.collab_handle(Event::ExportTo(kind, Some(path.clone())));
@@ -63,6 +64,9 @@ impl App {
         for c in &self.collab.checked {
             match &c.report {
                 Ok(report) => {
+                    if let Some(error) = report.specifications.iter().find(|s| s.source == bim_validator_core::RuleSource::ModelChecks && s.identifier.as_deref() == Some(FILE_CHECK_ERROR)) {
+                        return Err(format!("{}: {}", c.name, error.reasons.join(" ")));
+                    }
                     let count = |status: ValidationStatus| report.specifications.iter().filter(|s| s.status == status).count();
                     failed += count(ValidationStatus::Failed);
                     lines.push(format!("{}: {} rules, {} passed, {} failed", c.name, report.specifications.len(), count(ValidationStatus::Passed), count(ValidationStatus::Failed)));
@@ -92,6 +96,9 @@ impl App {
         }
         if let Some(path) = ids {
             let _ = self.collab_update(Event::Opened(File::Ids, Some(path.to_path_buf())));
+            if let Some((Tone::Error, e)) = &self.collab.notice {
+                return Err(e.clone());
+            }
         }
         match run {
             Some("check") => {
@@ -99,7 +106,7 @@ impl App {
                 let cancel = AtomicBool::new(false);
                 let files = self.models.iter().enumerate().filter(|(_, e)| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")));
                 let mut checked: Vec<Checked> = check_files(files.map(|(model, e)| (model, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone())).collect(), &rules, &cancel);
-                self.collab.routes = self.shape_checks(&mut checked, &rules);
+                self.prepare_check_results(&mut checked, &rules);
                 self.collab.show_check_settings = checked.is_empty();
                 self.collab.checked = checked;
                 let failed = self.collab.checked.first().and_then(|c| c.report.as_ref().ok()).and_then(|r| r.specifications.iter().position(|s| s.status == ValidationStatus::Failed));
@@ -366,6 +373,7 @@ impl App {
                 }
                 "load_ids" => {
                     let _ = self.collab_handle(Event::Opened(File::Ids, Some(text("path").map(PathBuf::from).ok_or("give the .ids path")?)));
+                    if let Some((Tone::Error, e)) = &self.collab.notice { return Err(e.clone()); }
                     Ok(json!({ "ids": self.collab.rules().map(|r| r.ids.iter().map(|p| crate::collab::rules::ids_name(p)).collect::<Vec<_>>()) }))
                 }
                 "set" => {
@@ -474,6 +482,7 @@ impl App {
                 }
             }
             "collab_export" => {
+                if self.collab.running { return Err("another operation is running".into()); }
                 let path = text("path").map(PathBuf::from).ok_or("give the path")?;
                 let kind = match text("kind").as_deref().unwrap_or("issues") {
                     "html" | "report" => Report::Html,
@@ -484,6 +493,9 @@ impl App {
                     "xlsx" | "excel" => Report::Xlsx,
                     _ => Report::IssuesHtml,
                 };
+                if matches!(kind, Report::Html | Report::Csv | Report::Json) && self.collab.checked.is_empty() {
+                    return Err("run a model check before exporting".into());
+                }
                 let _ = self.collab_handle(Event::ExportTo(kind, Some(path.clone())));
                 match &self.collab.notice {
                     Some((Tone::Error, e)) => Err(e.clone()),

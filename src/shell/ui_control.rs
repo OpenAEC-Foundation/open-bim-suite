@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod files;
+
 impl Studio {
     /// The window's controls, as a remote client sees them (see [`crate::ui_control`]).
     #[cfg(not(target_arch = "wasm32"))]
@@ -34,7 +37,18 @@ impl Studio {
                     .filter(|(_, f)| filter.as_deref().is_none_or(|q| f.node.name.to_lowercase().contains(q) || format!("{:?}", f.node.role).to_lowercase() == q))
                     .map(|(k, f)| ui::describe(k, f))
                     .collect();
-                Ok(json!({ "size": [size.width, size.height], "product": self.product().key(), "count": list.len(), "controls": list }))
+                let mut view = json!({ "size": [size.width, size.height], "product": self.product().key(), "count": list.len(), "controls": list });
+                #[cfg(feature = "validator")]
+                if self.product() == Product::Validator {
+                    let s = &self.app.collab;
+                    view["validator"] = json!({
+                        "running": s.running, "reporting": s.report_job.is_some(),
+                        "models": self.app.models.len(), "checked_models": s.checked.len(),
+                        "ids": s.rules().map(|r| r.ids.iter().map(|p| crate::collab::rules::ids_name(p)).collect::<Vec<_>>()),
+                        "notice": s.notice.as_ref().map(|(tone, msg)| json!({"tone": format!("{tone:?}"), "message": msg}))
+                    });
+                }
+                Ok(view)
             }
             "ui_press" | "ui_type" | "ui_key" => {
                 let dry = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -149,6 +163,12 @@ impl Studio {
                                 if let Some(g) = there.iter().filter(|g| same(g)).nth(before) {
                                     messages = run(tall, Some(g.bounds));
                                 }
+                            }
+                        }
+                        if let Some(path) = args.get("file_path") {
+                            if let Err(e) = files::choose(&mut messages, path, args["overwrite"].as_bool() == Some(true)) {
+                                call.answer(Err(e));
+                                return Task::none();
                             }
                         }
                         let said: Vec<String> = messages.iter().map(|m| format!("{m:?}").chars().take(240).collect()).collect();

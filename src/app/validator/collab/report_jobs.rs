@@ -10,24 +10,27 @@ fn report_csv(checked: &[Checked]) -> String {
         }
         format!("\"{}\"", value.replace('"', "\"\""))
     }
-    let mut out = "model,specification,code,severity,status,express_id,global_id,entity_type,name,storey,reason\r\n".to_string();
+    let mut out = "model,specification,code,severity,status,express_id,global_id,entity_type,name,storey,reason,field,expected,actual\r\n".to_string();
     for c in checked {
         let Ok(report) = &c.report else { continue };
         for spec in &report.specifications {
             let head = format!("{},{},{},{}", cell(&c.name), cell(&spec.name), cell(spec.identifier.as_deref().unwrap_or("")), if spec.severity == Severity::Warning { "warning" } else { "error" });
             if spec.findings.is_empty() {
-                out.push_str(&format!("{head},{},,,,,,{}\r\n", status_key(spec.status), cell(&spec.reasons.join("; "))));
+                out.push_str(&format!("{head},{},,,,,,{},,,\r\n", status_key(spec.status), cell(&spec.reasons.join("; "))));
             }
             for f in &spec.findings {
                 out.push_str(&format!(
-                    "{head},{},{},{},{},{},{},{}\r\n",
+                    "{head},{},{},{},{},{},{},{},{},{},{}\r\n",
                     status_key(f.status),
                     f.express_id,
                     cell(f.global_id.as_deref().unwrap_or("")),
                     cell(&f.entity_type),
                     cell(f.name.as_deref().unwrap_or("")),
                     cell(f.storey.as_deref().unwrap_or("")),
-                    cell(&f.reason)
+                    cell(&f.reason),
+                    cell(f.comparison.as_ref().map_or("", |v| v.field.as_str())),
+                    cell(f.comparison.as_ref().map_or("", |v| v.expected.as_str())),
+                    cell(f.comparison.as_ref().and_then(|v| v.actual.as_deref()).unwrap_or(""))
                 ));
             }
         }
@@ -112,6 +115,8 @@ impl App {
         self.collab.report_job = Some(ReportJob {
             path,
             scope,
+            section: self.section,
+            section_on: self.section_on,
             todo,
             pictures: HashMap::new(),
             issue_pictures: HashMap::new(),
@@ -136,6 +141,7 @@ impl App {
             self.report_finish();
             return Task::none();
         };
+        let started = job.started;
         match target {
             // the cover: the view as it was, nothing selected
             Shot::Cover => {
@@ -173,7 +179,7 @@ impl App {
         let wait = Task::perform(async { std::thread::sleep(std::time::Duration::from_millis(60)) }, |_| ());
         #[cfg(target_arch = "wasm32")]
         let wait = Task::done(());
-        wait.then(|_| iced::window::latest().and_then(iced::window::screenshot)).map(|shot| Message::Collab(Event::ReportShot(Arc::new(shot))))
+        wait.then(|_| iced::window::latest().and_then(iced::window::screenshot)).map(move |shot| Message::Collab(Event::ReportShot(started, Arc::new(shot))))
     }
 
     /// The viewport out of a picture of the window, as PNG.
@@ -252,10 +258,11 @@ impl App {
         wait.then(|_| iced::window::latest().and_then(iced::window::screenshot)).map(|shot| Message::Collab(Event::ClashShot(Arc::new(shot))))
     }
 
-    /// Writes the report with the pictures taken, and brings the view back as it was.
-    fn report_finish(&mut self) {
-        let Some(job) = self.collab.report_job.take() else { return };
-        let l = self.collab.language;
+    /// Restore the scene on completion, cancellation or model replacement.
+    pub(super) fn report_restore(&mut self) -> Option<ReportJob> {
+        let job = self.collab.report_job.take()?;
+        self.section = job.section;
+        self.section_on = job.section_on;
         self.collab.running = false;
         self.collab.clash_shown = None;
         self.camera = job.camera;
@@ -270,6 +277,12 @@ impl App {
         self.sel.extend(job.selection.iter().copied());
         self.selection_changed();
         self.refresh_overlay();
+        Some(job)
+    }
+
+    fn report_finish(&mut self) {
+        let Some(job) = self.report_restore() else { return };
+        let l = self.collab.language;
         let taken = job.pictures.len() + job.issue_pictures.len() + usize::from(job.cover.is_some());
         let cover = self.report_cover(job.scope, l, job.cover);
         let blocks = self.report_blocks(job.scope, l, &job.pictures, &job.issue_pictures);
@@ -293,9 +306,7 @@ impl App {
             Report::Json => serde_json::to_string_pretty(&reports().map(|(name, r)| serde_json::json!({"model": name, "report": **r})).collect::<Vec<_>>()).unwrap_or_default(),
             Report::Html => {
                 let language = if l == Language::Dutch { bim_validator_core::ReportLanguage::Dutch } else { bim_validator_core::ReportLanguage::English };
-                // one model: its report; more: the reports one after the other
-                reports().map(|(name, r)| bim_validator_core::report_html(r, name, language)).collect::<Vec<_>>().join("
-")
+                bim_validator_core::reports_html(reports().map(|(name, report)| (name, report.as_ref())), language)
             }
             Report::IssuesHtml => issues_html(&self.collab.issues, l),
             Report::ClashesCsv => {
