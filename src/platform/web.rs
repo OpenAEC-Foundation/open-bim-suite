@@ -32,6 +32,9 @@ pub fn main_as(edition: crate::product::Edition) {
         if let Some(product) = url_param("product").and_then(|p| crate::product::Product::parse(&p)) {
             studio.set_product(product);
         }
+        if embedded() {
+            studio.embed();
+        }
         if let Err(e) = shell::run(studio, None, antialiasing) {
             web_sys::console::error_1(&format!("Open 3D Viewer: {e}").into());
         }
@@ -83,6 +86,69 @@ pub fn download(name: &str, bytes: &[u8], mime: &str) -> Result<(), String> {
     link.set_download(name);
     link.click();
     web_sys::Url::revoke_object_url(&url).map_err(js)
+}
+
+/// Whether the page is shown inside another one that has its own menus (`?embed=1`): then only the
+/// 3D view shows, and the other page opens files and runs commands with messages ([`asked`]).
+pub fn embedded() -> bool {
+    url_param("embed").is_some_and(|v| v == "1")
+}
+
+/// What the page around an embedded viewer asks for.
+#[derive(Debug, Clone)]
+pub enum Asked {
+    Open(Source),
+    /// A command of the shell by its name, such as `camera.fit`.
+    Command(String),
+    /// Dutch, or else English.
+    Language(bool),
+    Dark(bool),
+    /// Only these elements, by their GlobalId: selected, the rest hidden, and in view; none: all
+    /// shown again.
+    Show(Vec<String>),
+}
+
+/// The messages of the page around this one: `{open: name, bytes: ArrayBuffer}`, `{command: id}`,
+/// `{language: "nl"}` and `{dark: true}`. It is told `{viewer: "ready"}` once it can send them.
+pub fn asked() -> impl Stream<Item = Asked> {
+    let (tx, rx) = mpsc::unbounded::<Asked>();
+    if let Some(window) = web_sys::window() {
+        let parent = js_sys::Reflect::get(&window, &"parent".into()).unwrap_or(JsValue::NULL);
+        let from = parent.clone();
+        let heard = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
+            // only the page around this one is listened to
+            let source = js_sys::Reflect::get(&e, &"source".into()).unwrap_or(JsValue::NULL);
+            if !js_sys::Object::is(&source, &from) {
+                return;
+            }
+            let data = e.data();
+            let get = |key: &str| js_sys::Reflect::get(&data, &key.into()).ok().filter(|v| !v.is_undefined() && !v.is_null());
+            if let (Some(name), Some(bytes)) = (get("open").and_then(|v| v.as_string()), get("bytes")) {
+                let data = Arc::new(js_sys::Uint8Array::new(&bytes).to_vec());
+                let _ = tx.unbounded_send(Asked::Open(Source::Bytes { name, data }));
+            }
+            if let Some(id) = get("command").and_then(|v| v.as_string()) {
+                let _ = tx.unbounded_send(Asked::Command(id));
+            }
+            if let Some(language) = get("language").and_then(|v| v.as_string()) {
+                let _ = tx.unbounded_send(Asked::Language(language.starts_with("nl")));
+            }
+            if let Some(list) = get("show").and_then(|v| v.dyn_into::<js_sys::Array>().ok()) {
+                let _ = tx.unbounded_send(Asked::Show(list.iter().filter_map(|v| v.as_string()).collect()));
+            }
+            if let Some(dark) = get("dark").and_then(|v| v.as_bool()) {
+                let _ = tx.unbounded_send(Asked::Dark(dark));
+            }
+        });
+        let _ = window.add_event_listener_with_callback("message", heard.as_ref().unchecked_ref());
+        heard.forget();
+        let ready = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&ready, &"viewer".into(), &"ready".into());
+        if let Ok(post) = js_sys::Reflect::get(&parent, &"postMessage".into()).and_then(|f| f.dyn_into::<js_sys::Function>().map_err(Into::into)) {
+            let _ = post.call2(&parent, &ready, &"*".into());
+        }
+    }
+    rx
 }
 
 /// Files that arrive from the page: the one in `?file=URL` at start, then every file dropped

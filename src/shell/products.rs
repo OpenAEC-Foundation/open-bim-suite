@@ -13,6 +13,14 @@ impl Studio {
     /// Shows `product` (when this build offers it): its ribbon from its first tab, its panels and
     /// its start screen, over the same projects. A modelling tool that was on goes off outside the
     /// Modeller, in every project.
+    /// Shows this app inside another page: the 3D view alone, in the Viewer.
+    #[cfg(target_arch = "wasm32")]
+    pub fn embed(&mut self) {
+        self.embedded = true;
+        self.prefs.left = false;
+        self.prefs.right = false;
+    }
+
     pub fn set_product(&mut self, product: Product) {
         if !self.products.contains(&product) {
             return;

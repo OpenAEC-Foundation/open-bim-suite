@@ -205,6 +205,23 @@ impl Studio {
                     }
                 }
             }
+            #[cfg(target_arch = "wasm32")]
+            Msg::Embed(asked) => {
+                use crate::web::Asked;
+                match asked {
+                    Asked::Open(source) => return self.update(Msg::App(Message::Picked(Some(source)))),
+                    Asked::Command(id) => {
+                        if let Some(command) = self.commands().into_iter().find(|c| c.id == id && c.enabled) {
+                            return self.update(command.message);
+                        }
+                    }
+                    Asked::Language(dutch) => return self.update(Msg::Language(if dutch { Language::Dutch } else { Language::English })),
+                    Asked::Show(keys) => {
+                        self.app.show_only(&keys);
+                    }
+                    Asked::Dark(dark) => return self.update(Msg::Theme(if dark { ThemeId::Dark } else { ThemeId::Light })),
+                }
+            }
             Msg::Theme(theme) => {
                 self.prefs.theme = theme.key().into();
                 self.save_prefs();
@@ -612,6 +629,8 @@ impl Studio {
         };
         Subscription::batch([
             self.app.subscription().map(Msg::App),
+            #[cfg(target_arch = "wasm32")]
+            if self.embedded { Subscription::run(crate::web::asked).map(Msg::Embed) } else { Subscription::none() },
             planner,
             resized,
             opened,

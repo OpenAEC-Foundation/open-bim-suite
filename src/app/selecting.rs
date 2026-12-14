@@ -498,6 +498,33 @@ impl App {
         self.update_units();
     }
 
+    /// Only the elements with these GlobalIds: selected, the rest hidden. Without any: all shown.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn show_only(&mut self, keys: &[String]) {
+        self.show_all_elements();
+        let Some(model) = self.model.clone() else { return };
+        let wanted: std::collections::HashSet<&str> = keys.iter().map(String::as_str).collect();
+        let ids: Vec<u64> = model
+            .props
+            .iter()
+            .filter(|(_, props)| serde_json::from_str::<serde_json::Value>(props).ok().and_then(|p| p.get("GlobalId").and_then(|g| g.as_str()).map(|g| wanted.contains(g))).unwrap_or(false))
+            .map(|(id, _)| *id)
+            .collect();
+        self.sel.clear();
+        self.sel.extend(ids.into_iter().map(Pickable::Element));
+        self.selection_changed();
+        if !keys.is_empty() {
+            self.isolate_selection();
+            if let Some(bounds) = self.selection_bounds() {
+                self.anim = None;
+                let aspect = self.aspect();
+                self.camera.fit(&bounds, aspect);
+                return;
+            }
+        }
+        self.fit();
+    }
+
     /// Show all: nothing stays hidden by Hide or Isolate; layer and model switches stay as they are.
     pub(in crate::app) fn show_all_elements(&mut self) {
         if !self.hidden.is_empty() {

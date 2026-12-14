@@ -175,6 +175,9 @@ pub enum Msg {
     SizedFor(iced::Size, crate::remote::RemoteCall),
     /// A message for the project shown (from its view and subscriptions).
     App(Message),
+    /// The page this web app is embedded in asks for something (see [`crate::web::embedded`]).
+    #[cfg(target_arch = "wasm32")]
+    Embed(crate::web::Asked),
     /// A message for project `id`, shown or not: what its tasks (a load, say) return.
     Project(u64, Message),
     /// The project tabs: show or close tab `i`.
@@ -303,6 +306,8 @@ pub struct Studio {
     ribbon_tab: usize,
     /// A dev build started by `scripts/dev.ps1`: the open projects kept for its next start.
     dev: Option<DevSession>,
+    /// Embedded in another page: only the 3D view and the panels asked for, without the shell.
+    pub(crate) embedded: bool,
 }
 
 /// The open projects of a dev build, kept for its next start: `scripts/dev.ps1` restarts the viewer
@@ -397,6 +402,7 @@ impl Studio {
             products: Edition::Studio.products(),
             ribbon_tab: 0,
             dev: None,
+            embedded: false,
         }
     }
 

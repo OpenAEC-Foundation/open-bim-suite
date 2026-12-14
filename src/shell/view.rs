@@ -10,6 +10,9 @@ impl Studio {
         // what the commands were for the view before says nothing of this one
         *self.commands_kept.lock().unwrap_or_else(|e| e.into_inner()) = None;
         let look = self.look();
+        if self.embedded {
+            return container(self.document_area(look)).width(Length::Fill).height(Length::Fill).style(move |_| container::Style { background: Some(look.color.frame.into()), ..Default::default() }).into();
+        }
         let l = self.l();
         let c = look.color;
         // the ribbon's tabs are the product's
