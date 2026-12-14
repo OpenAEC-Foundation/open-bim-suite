@@ -176,11 +176,24 @@ impl App {
 
     /// Whether Tab means edit mode now: in it, or with one modelled element selected.
     pub(crate) fn wants_tab(&self) -> bool {
-        self.annotates && (self.modeller.rebar_edit.is_some() || self.selected_rebar_key().is_some() || self.modeller.edit.is_some() || self.modeller.sketch.is_some() || self.editable().is_some())
+        self.annotates && (self.modeller.grid_edit.is_some() || self.can_edit_grid_ends() || self.modeller.rebar_edit.is_some() || self.selected_rebar_key().is_some() || self.modeller.edit.is_some() || self.modeller.sketch.is_some() || self.editable().is_some())
     }
 
     /// Tab: into edit mode on the selected element, or out of it.
     pub(in crate::app) fn toggle_edit(&mut self) {
+        if self.modeller.grid_edit.take().is_some() {
+            self.modeller.grid_drag = None;
+            return;
+        }
+        if self.can_edit_grid_ends() {
+            let indices = self.picked_modelled_grids();
+            if indices.iter().all(|&i| self.modeller.model.grid_locked(i)) {
+                self.modeller.refusal = Some(bim_core::Refusal::Locked);
+                return;
+            }
+            self.modeller.grid_edit = Some(indices.into_iter().map(|i| (i, self.modeller.model.grids()[i].clone())).collect());
+            return;
+        }
         if self.modeller.rebar_edit.is_some() { return self.rebar_action(crate::app::reinforcement::Action::Finish); }
         if let Some((wall,name)) = self.selected_rebar_key() { return self.rebar_action(crate::app::reinforcement::Action::Edit(wall,name)); }
         // the sketch of a floor: Tab finishes it, and Tab on a floor opens it
@@ -478,6 +491,9 @@ impl App {
     /// camera): edit mode's points, a sketch's, or the grips of the selected element. `None` when
     /// it shows none. For the remote control.
     pub(crate) fn handles_shown(&self) -> Option<Vec<Option<(f32, f32)>>> {
+        if self.modeller.grid_edit.is_some() {
+            return Some(self.grid_end_handles(self.viewport_size).into_iter().map(|(_,_,p)| Some((p.x,p.y))).collect());
+        }
         let overlay = self.edit_overlay(Color::BLACK, Color::BLACK).or_else(|| self.grip_overlay(Color::BLACK, Color::BLACK))?;
         let size = Size::new(self.viewport_size.0, self.viewport_size.1);
         Some(overlay.points.iter().map(|p| project(&overlay.view_proj, size, *p).map(|s| (s.x, s.y))).collect())
@@ -486,6 +502,13 @@ impl App {
     /// The handle at viewport point `from` pressed, dragged to `to` and let go, as the mouse
     /// does; which handle it was, or `None` when none lies within reach of `from`.
     pub(crate) fn drag_handle(&mut self, from: (f32, f32), to: (f32, f32)) -> Option<usize> {
+        if self.modeller.grid_edit.is_some() {
+            let (w,h) = self.viewport_size;
+            let index = self.grid_end_handles((w,h)).iter().position(|(_,_,p)| p.distance(Point::new(from.0,from.1)) <= 9.)?;
+            self.drag_grids(from,to,w,h,true).then_some(())?;
+            self.keep_model_history();
+            return Some(index);
+        }
         let overlay = self.edit_overlay(Color::BLACK, Color::BLACK).or_else(|| self.grip_overlay(Color::BLACK, Color::BLACK))?;
         let (width, height) = self.viewport_size;
         let index = overlay.handle_at(Size::new(width, height), Point::new(from.0, from.1))?;

@@ -66,6 +66,7 @@ pub struct GridOverlay {
     pub ink: Color,
     /// The picked grids (of the model), drawn over in light blue.
     pub picked: Vec<usize>,
+    pub edit_ends: bool,
     /// The locked grids (of the model): drawn in amber with a padlock at each bubble.
     pub locked: Vec<usize>,
     pub accent: Color,
@@ -80,7 +81,7 @@ pub struct GridOverlay {
     pub levels_seen: Vec<[bool; 2]>,
 }
 
-fn project(view_proj: &Mat4, size: (f32, f32), world: Vec3) -> Option<Point> {
+pub(crate) fn project(view_proj: &Mat4, size: (f32, f32), world: Vec3) -> Option<Point> {
     project_w(view_proj, size, world).map(|(p, _)| p)
 }
 
@@ -323,6 +324,15 @@ impl<Message> canvas::Program<Message> for GridOverlay {
                 let b = project(&self.view_proj, size, Vec3::from_array(eb));
                 if let (Some(a), Some(b)) = (a, b) {
                     frame.stroke(&Path::line(a, b), canvas::Stroke::default().with_color(ink).with_width(width));
+                }
+            }
+            if self.edit_ends && picked && !locked {
+                for end in [grid.a, grid.b] {
+                    if let Some(at) = project(&self.view_proj, size, Vec3::from_array(end)) {
+                        let handle = Path::rectangle(Point::new(at.x-5.,at.y-5.), iced::Size::new(10.,10.));
+                        frame.fill(&handle, self.fill);
+                        frame.stroke(&handle, canvas::Stroke::default().with_color(PICKED).with_width(2.));
+                    }
                 }
             }
             let hidden = |end: usize| !picked && matches!(datum.kind, DatumKind::Grid(g) if self.seen.get(g).is_some_and(|s| !s[end]));

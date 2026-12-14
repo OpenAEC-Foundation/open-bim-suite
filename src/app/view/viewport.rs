@@ -269,6 +269,7 @@ impl App {
                     fill: p.surface,
                     ink: p.text_secondary,
                     picked: self.grids_picked(),
+                    edit_ends: self.modeller.grid_edit.is_some(),
                     locked: self.locked_shown_grids(),
                     accent: p.accent,
                     seen: if self.shown_view().is_none() { self.heads_seen.1.clone() } else { Vec::new() },

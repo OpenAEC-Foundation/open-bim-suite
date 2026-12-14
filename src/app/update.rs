@@ -622,6 +622,8 @@ impl App {
             Message::ToggleGrids => {
                 self.show_grids = !self.show_grids;
                 if !self.show_grids {
+                    self.modeller.grid_edit = None;
+                    self.modeller.grid_drag = None;
                     self.picked_grid = None;
                 }
             }
@@ -1263,6 +1265,7 @@ impl App {
             Message::Escape if self.modeller.temp_dim.is_some() => {
                 self.temp_dim_escape();
             }
+            Message::Escape if self.modeller.grid_edit.is_some() => self.cancel_grid_ends(),
             Message::Escape if self.modeller.sketch.is_some() => {
                 self.sketch_escape();
             }

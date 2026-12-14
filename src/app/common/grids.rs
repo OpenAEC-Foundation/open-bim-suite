@@ -96,7 +96,14 @@ impl App {
         if self.active_plan.is_none() && self.active_view.is_some_and(|i| model.views.get(i).is_some_and(|v| v.kind == crate::model::ViewKind::ThreeD)) {
             return Vec::new();
         }
-        let as_is = |(i, g): (usize, &GridLine)| Datum { line: g.clone(), kind: DatumKind::Grid(i) };
+        let as_is = |(i, g): (usize, &GridLine)| {
+            let mut line = g.clone();
+            if let Some(preview) = self.modeller.grid_drag.as_ref().and_then(|d| d.preview.get(&i)) {
+                line.a[..2].copy_from_slice(&preview.start.as_vec2().to_array());
+                line.b[..2].copy_from_slice(&preview.end.as_vec2().to_array());
+            }
+            Datum { line, kind: DatumKind::Grid(i) }
+        };
         let Some(view) = self.shown_view() else {
             let mut out: Vec<Datum> = grids.map(as_is).collect();
             out.extend(self.level_outlines());

@@ -164,6 +164,7 @@ impl App {
                     Some(k) => drop(grids.remove(k)),
                     None => grids.push(g),
                 }
+                self.modeller.grid_edit = None;
                 return self.set_picked_grids(grids);
             }
             return self.pick_grid(Some(g));
@@ -208,6 +209,8 @@ impl App {
     /// of the units.
     pub(crate) fn selection_changed(&mut self) {
         // a grid is picked alone
+        self.modeller.grid_edit = None;
+        self.modeller.grid_drag = None;
         self.picked_grid = None;
         // the Modeller's explorer shows what is selected
         self.explorer_follow_selection();

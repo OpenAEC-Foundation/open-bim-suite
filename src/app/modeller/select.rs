@@ -56,7 +56,7 @@ impl App {
     /// Whether a left drag in the viewport draws a selection box: the Select tool of the Modeller.
     pub(crate) fn drag_selects(&self) -> bool {
         // (with the Grid line tool a drag moves a line of a curtain wall: it is no turn of the view)
-        self.modeller.in_modeller && self.modeller.shown.is_some() && (self.selecting() || self.modeller.curtain == Some(super::curtain::CurtainTool::Line))
+        self.modeller.in_modeller && (self.modeller.shown.is_some() || self.model.is_some()) && (self.selecting() || self.modeller.curtain == Some(super::curtain::CurtainTool::Line))
     }
 
     /// The Modeller's Esc when the tools of its own (placing, the grid, a move) have let theirs go:
@@ -71,6 +71,9 @@ impl App {
 
     /// The status line of the Select tool in the Modeller; none elsewhere or with a tool on.
     pub(in crate::app) fn select_hint(&self, l: Language) -> Option<String> {
+        if self.modeller.grid_edit.is_some() {
+            return Some(l.text("Stramien · Sleep een eindpunt · Tab: klaar · Esc: annuleren", "Grid · Drag an endpoint · Tab: finish · Esc: cancel").into());
+        }
         (self.modeller.in_modeller && self.modeller.shown.is_some() && self.selecting())
             .then(|| {
                 let level = self.work_plane().2.and_then(|p| self.document.level(&p).map(|l| l.name.clone()));

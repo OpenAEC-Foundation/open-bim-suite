@@ -61,7 +61,9 @@ pub struct GridDrag {
     /// The one the drag took hold of: it is the one that lands on a wall's line.
     held: usize,
     /// The grid lines that follow (the locked ones among the picked are not here).
-    indices: Vec<usize>,
+    indices: Vec<(usize, usize)>, // model and viewport index
+    /// Only the overlay changes during a drag. Rebuild the scene once on release.
+    pub(in crate::app) preview: std::collections::HashMap<usize, bim_core::GridDef>,
     /// All the grid lines picked, locked or not: they stay picked while the others follow.
     picked: Vec<usize>,
     before: Vec<bim_core::GridDef>,
@@ -322,6 +324,45 @@ impl App {
         taken
     }
 
+    pub(super) fn can_edit_grid_ends(&self) -> bool {
+        self.modeller.in_modeller && self.selecting() && self.sel.items().is_empty()
+            && self.picked_grid.is_some() && !self.picked_modelled_grids().is_empty()
+    }
+
+    pub(super) fn grid_end_handles(&self, size: (f32,f32)) -> Vec<(usize, usize, iced::Point)> {
+        let view = self.camera.view_proj(size.0 / size.1.max(1.));
+        let picked = self.grids_picked();
+        let locked = self.locked_shown_grids();
+        let mut handles = Vec::new();
+        for datum in self.datums() {
+            let crate::annotations::DatumKind::Grid(g) = datum.kind else { continue };
+            if !picked.contains(&g) || locked.contains(&g) { continue; }
+            for (end, p) in [datum.line.a,datum.line.b].into_iter().enumerate() {
+                if let Some(at) = crate::annotations::project(&view, size, glam::Vec3::from_array(p)) {
+                    handles.push((g, end, at));
+                }
+            }
+        }
+        handles
+    }
+
+    pub(in crate::app) fn cancel_grid_ends(&mut self) {
+        let Some(before) = self.modeller.grid_edit.take() else { return };
+        self.modeller.grid_drag = None;
+        let mut picked = Vec::new();
+        let mut changed = false;
+        for (index,line) in before {
+            let Some(current) = self.modeller.model.grids().get(index) else { continue };
+            if current.name != line.name { continue; }
+            picked.push(index);
+            if *current != line && self.modeller.model.set_grid(index,line).is_ok() { changed = true; }
+        }
+        if changed {
+            self.show_modelled();
+            self.pick_modelled_grids(&picked);
+        }
+    }
+
     /// A drag in the viewport from `from` to `to` (pixels), `done` when the button is let go: when
     /// it began on a picked grid line of the modelled project, the picked grid lines follow the
     /// cursor over the work plane, rounded to 10 mm, and it is one step to take back. False when
@@ -333,7 +374,28 @@ impl App {
             if !self.drag_selects() {
                 return false;
             }
-            let Some(under) = self.grid_under(from.0, from.1, width, height, None) else { return false };
+            let (under, end) = if self.modeller.grid_edit.is_some() {
+                let cursor = iced::Point::new(from.0,from.1);
+                let handle = self.grid_end_handles((width,height)).into_iter()
+                    .filter(|(_,_,p)| p.distance(cursor) <= 9.)
+                    .min_by(|a,b| a.2.distance(cursor).total_cmp(&b.2.distance(cursor)));
+                if let Some((g,end,_)) = handle {
+                    (g, Some(end))
+                } else {
+                    let bubble = self.grids_picked().into_iter().find_map(|g|
+                        self.grid_end_at(g, from.0, from.1, width, height).map(|end| (g,Some(end))));
+                    let Some(hit) = bubble else { return true };
+                    hit
+                }
+            } else {
+                let Some(g) = self.grid_under(from.0, from.1, width, height, None) else { return false };
+                let end = self.grid_end_at(g, from.0, from.1, width, height);
+                // In perspective a datum can be far behind the objects being boxed.
+                if !self.camera.ortho && end.is_none() && !self.grids_picked().contains(&g) {
+                    return false;
+                }
+                (g,end)
+            };
             // a grid line not picked is taken as it is grabbed: it alone moves
             if !self.grids_picked().contains(&under) {
                 self.pick_grid(Some(under));
@@ -352,10 +414,11 @@ impl App {
             self.modeller.refusal = (!locked.is_empty()).then_some(bim_core::Refusal::Locked);
             let Some(origin) = self.plane_point(from.0, from.1, width, height, z) else { return false };
             let held = self.model.as_ref().and_then(|m| m.project.grids.get(under)).and_then(|line| self.modelled_grid_lines().iter().position(|g| g == line)).filter(|h| indices.contains(h)).unwrap_or(indices[0]);
-            let end = self.grid_end_at(under, from.0, from.1, width, height);
-            self.modeller.grid_drag = Some(GridDrag { held, indices, picked, before: self.modeller.model.grids().to_vec(), origin: origin.truncate(), end });
+            let indices = indices.into_iter().filter_map(|i| self.shown_grid(i).map(|shown| (i, shown))).collect();
+            self.modeller.grid_drag = Some(GridDrag { held, indices, preview: Default::default(), picked, before: self.modeller.model.grids().to_vec(), origin: origin.truncate(), end });
         }
-        let Some(drag) = self.modeller.grid_drag.clone() else { return false };
+        let Some(mut drag) = self.modeller.grid_drag.take() else { return false };
+        drag.preview.clear();
         if let Some(at) = self.plane_point(to.0, to.1, width, height, z) {
             match drag.end {
                 None => {
@@ -363,9 +426,9 @@ impl App {
                     // near the axis or a side of a wall that runs its way (or the edge of a floor), the
                     // line held lands on it
                     let by = by + drag.before.get(drag.held).map_or(DVec2::ZERO, |line| self.onto_parallel(line, by, width, height, z));
-                    for &index in &drag.indices {
+                    for &(index, shown) in &drag.indices {
                         let Some(line) = drag.before.get(index).cloned() else { continue };
-                        let _ = self.modeller.model.set_grid(index, bim_core::GridDef { start: line.start + by, end: line.end + by, ..line });
+                        drag.preview.insert(shown, bim_core::GridDef { start: line.start + by, end: line.end + by, ..line });
                     }
                 }
                 Some(end) => {
@@ -377,7 +440,7 @@ impl App {
                     };
                     let outward = drag.before.get(drag.held).map_or(DVec2::ZERO, way);
                     let by = ((at.truncate() - drag.origin).dot(outward) / DRAG_ROUND).round() * DRAG_ROUND;
-                    for &index in &drag.indices {
+                    for &(index, shown) in &drag.indices {
                         let Some(line) = drag.before.get(index).cloned() else { continue };
                         let moved = match end {
                             1 => bim_core::GridDef { end: line.end + way(&line) * by, ..line.clone() },
@@ -387,15 +450,25 @@ impl App {
                         if (moved.end - moved.start).dot((line.end - line.start).normalize_or_zero()) < 0.01 {
                             continue;
                         }
-                        let _ = self.modeller.model.set_grid(index, moved);
+                        drag.preview.insert(shown, moved);
                     }
                 }
             }
+        }
+        if !done {
+            self.modeller.grid_drag = Some(drag);
+            return true;
+        }
+        let mut changed = false;
+        for (index, shown) in drag.indices {
+            let Some(line) = drag.preview.remove(&shown) else { continue };
+            if line != drag.before[index] && self.modeller.model.set_grid(index, line).is_ok() {
+                changed = true;
+            }
+        }
+        if changed {
             self.show_modelled();
             self.pick_modelled_grids(&drag.picked);
-        }
-        if done {
-            self.modeller.grid_drag = None;
             self.modeller.touched = true;
         }
         true
@@ -986,6 +1059,43 @@ mod tests {
         let _ = app.update(Message::GridLength("abc".into()));
         let _ = app.update(Message::GridLengthDone);
         assert_eq!(app.modeller.model.grids()[0].end, DVec2::new(2.0, 5.5));
+    }
+
+    #[test]
+    fn tab_edits_the_selected_grid_ends_and_escape_restores_them() {
+        let mut app = three_grid_lines();
+        app.modeller.touched = true;
+        app.keep_model_history();
+        app.set_picked_grids(vec![0, 1]);
+        let before = app.modeller.model.grids().to_vec();
+        assert!(app.wants_tab());
+        let _ = app.update(Message::EditMode);
+        let handles = app.handles_shown().unwrap();
+        assert_eq!(handles.len(),4);
+        let p = handles[1].unwrap();
+        let (width, height) = app.viewport_size;
+        let move_end = |done| Message::Navigate(crate::viewport::Navigate::Box {
+            x0: p.0, y0: p.1, x1: p.0 + 5., y1: p.1 - 20., width, height, done, add: false,
+        });
+        let _ = app.update(move_end(false));
+        assert_eq!(app.modeller.model.grids(), before.as_slice());
+        assert!(app.handles_shown().unwrap()[1].unwrap().1 < p.1);
+        let _ = app.update(move_end(true));
+        let now = app.modeller.model.grids();
+        assert_eq!(now[0].start,before[0].start);
+        assert!(now[0].end.y > before[0].end.y);
+        assert_eq!(now[0].end.x,before[0].end.x);
+        assert_eq!(now[2],before[2]);
+        let _ = app.update(Message::Escape);
+        assert_eq!(app.modeller.model.grids(),before.as_slice());
+        assert!(app.modeller.grid_edit.is_none());
+        let _ = app.update(Message::EditMode);
+        drag(&mut app,p,(p.0,p.1-20.));
+        let _ = app.update(Message::EditMode);
+        assert!(app.modeller.grid_edit.is_none());
+        assert_ne!(app.modeller.model.grids(),before.as_slice());
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.grids(), before.as_slice());
     }
 
     #[test]

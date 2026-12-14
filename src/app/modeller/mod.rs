@@ -312,6 +312,8 @@ pub struct Modeller {
     pub curtain: Option<curtain::CurtainTool>,
     /// The picked grid lines being dragged (see `grids::GridDrag`).
     pub grid_drag: Option<grids::GridDrag>,
+    /// Original lines for cancelling an endpoint edit.
+    pub grid_edit: Option<Vec<(usize, bim_core::GridDef)>>,
     /// The angle typed for the turn under way (degrees).
     pub turn_typed: String,
     /// Which snaps are on (see `snaps`).
@@ -497,6 +499,7 @@ impl App {
 
     /// Switches a tool on (its elements named `name`), or off.
     pub(in crate::app) fn set_model_tool(&mut self, tool: Option<(ModelTool, &'static str)>) {
+        self.modeller.grid_edit = None;
         // the sketch of a new floor belongs to the Slab tool: it goes with it
         if self.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some()) {
             self.modeller.sketch = None;

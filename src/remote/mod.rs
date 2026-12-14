@@ -493,7 +493,9 @@ impl App {
                     let p = a.get(key).and_then(|v| v.as_array()).filter(|p| p.len() == 2).ok_or_else(|| format!("{key} is required: [x, y]"))?;
                     Ok((p[0].as_f64().ok_or("a number")? as f32, p[1].as_f64().ok_or("a number")? as f32))
                 };
-                let ((x0, y0), (x1, y1)) = (point("from")?, point("to")?);
+                let (from, to) = (point("from")?, point("to")?);
+                let (x0, y0) = self.to_viewport(from.0, from.1);
+                let (x1, y1) = self.to_viewport(to.0, to.1);
                 if !self.drag_selects() {
                     return Err("a drag selects only in the Modeller with the Select tool on: switch the tool that is on off first".into());
                 }
@@ -2107,6 +2109,22 @@ mod tests {
         let (call, rx) = RemoteCall::new(cmd, args);
         let _ = app.remote(call);
         rx.try_recv().expect("answered at once")
+    }
+
+    #[test]
+    fn crossing_on_a_scaled_viewport_takes_the_shaft_but_a_window_requires_both_ends() {
+        let mut app = app();
+        app.modeller.in_modeller = true;
+        app.viewport_size = (800.,600.);
+        app.remote.shot_image = Some((1600,1200));
+        app.camera.set_preset(ViewPreset::Front);
+        app.camera.ortho = true;
+        app.camera.distance = 10.;
+        app.camera.target = Vec3::new(1.,0.5,1.5);
+        let hit = run(&mut app, "drag", json!({"from":[850,580],"to":[750,620]})).unwrap();
+        assert_eq!(hit["selected_elements"],1);
+        let hit = run(&mut app, "drag", json!({"from":[750,580],"to":[850,620]})).unwrap();
+        assert_eq!(hit["selected_elements"],0);
     }
 
     #[test]
