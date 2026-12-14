@@ -57,7 +57,7 @@ impl App {
         self.models.iter().find(|e| e.layers.contains(&layer)).is_none_or(|e| e.visible)
     }
 
-    fn discipline_default(&self, path: &str, name: &str, hidden: bool) -> bool {
+    pub fn discipline_default(&self, path: &str, name: &str, hidden: bool) -> bool {
         use bim_library::drawing::Discipline;
         let discipline = self.document.view_discipline(path)
             .or_else(|| self.view_kind(path).map(|k| k.discipline))
@@ -105,7 +105,7 @@ impl App {
     }
 
     /// The layers a view shows: its own switches, where their model is on.
-    pub(crate) fn view_visibility(&self, path: &str) -> Vec<bool> {
+    pub fn view_visibility(&self, path: &str) -> Vec<bool> {
         self.switches_of(path).into_iter().enumerate().map(|(i, on)| on && self.model_on(i)).collect()
     }
 

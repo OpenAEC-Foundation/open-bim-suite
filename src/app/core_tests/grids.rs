@@ -112,7 +112,7 @@ pub mod tests {
         click(&mut app, Vec3::new(-5.0, 0.0, 0.0), 3.0);
         assert_eq!(app.picked_grid, Some(0));
         assert!(!app.has_selection());
-        for shown in ["GRID", "A", "20.000 m", "0.0°", "+0.000 m"] {
+        for shown in ["GRID", "A", "20000 mm", "0.0°", "+0 mm"] {
             assert!(shows(&app, shown), "{shown}");
         }
         // the slab in front of the line takes the click there

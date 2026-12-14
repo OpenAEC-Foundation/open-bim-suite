@@ -173,11 +173,12 @@ mod tests {
     #[test]
     fn selecting_a_rule_set_over_a_loaded_viewport_emits_one_action() {
         let mut app = App::default();
-        app.set_model(std::sync::Arc::new(crate::app::collab::tests::two_blocks()));
+        app.set_model(std::sync::Arc::new(crate::app::product_tests::validator::panel::two_blocks()));
         app.collab.refresh();
         let mut studio = Studio::new(app);
         studio.products = vec![Product::Viewer, Product::Validator];
         studio.set_product(Product::Validator);
+        studio.app.collab.tab = crate::app::kinds::validator::state::Tab::Checks;
         let controls = studio.ui_controls();
         let index = controls
             .iter()

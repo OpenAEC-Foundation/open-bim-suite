@@ -91,7 +91,7 @@ pub mod gis {
         let scene = app.model.as_ref().unwrap();
         let entry = &app.models[index];
         let mut low = [f32::INFINITY; 3];
-        for layer in &scene.layers[entry.layers.clone()] {
+        for layer in scene.layers.iter().skip(entry.layers.start).take(entry.layers.len()) {
             for p in layer.positions.chunks_exact(3) {
                 for k in 0..3 {
                     low[k] = low[k].min(p[k]);
@@ -255,7 +255,7 @@ pub mod terrain {
     fn extent(app: &App, index: usize) -> ([f32; 3], [f32; 3]) {
         let scene = app.model.as_ref().unwrap();
         let mut ends = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-        for layer in &scene.layers[app.models[index].layers.clone()] {
+        for layer in scene.layers.iter().skip(app.models[index].layers.start).take(app.models[index].layers.len()) {
             for p in layer.positions.chunks_exact(3) {
                 for k in 0..3 {
                     ends.0[k] = ends.0[k].min(p[k]);

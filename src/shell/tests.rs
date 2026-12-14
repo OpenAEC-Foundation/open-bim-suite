@@ -1432,11 +1432,7 @@ fn tab_on_a_modelled_element_opens_edit_mode_and_its_keys_are_its_own() {
     assert!(studio.app.modeller.edit.is_none());
     studio.app.select_modelled(column);
     let _ = studio.update(Msg::Navigate(Navigation::Next));
-    assert!(studio.app.modeller.sketch.is_some(), "Tab opens the wall profile");
-    let _ = studio.update(Msg::Navigate(Navigation::Next));
-    assert!(studio.app.modeller.sketch.is_none(), "Tab finishes the profile");
-    let _ = studio.update(Msg::App(Message::EditMode));
-    assert!(studio.app.modeller.edit.is_some(), "Point editing remains available");
+    assert!(studio.app.modeller.edit.is_some(), "Tab edits the points of a linear element");
     // G is edit mode's, not the grid's
     let grid = studio.app.grid;
     let _ = studio.update(Msg::Key(KeyPress { key: Key::Character("a".into()), modifiers: Modifiers::empty() }));

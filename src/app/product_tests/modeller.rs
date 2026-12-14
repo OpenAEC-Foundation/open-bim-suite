@@ -744,6 +744,49 @@ pub mod edit {
 
     use crate::viewport::Navigate;
 
+    pub(super) fn check_tab_navigation(app: &App) {
+        use iced::{Size, Point, mouse, keyboard};
+        use crate::app::ext::*;
+        use iced_test::runtime::UserInterface;
+        let size = Size::new(1000., 800.);
+        let mut renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(iced::Font::DEFAULT, iced::Pixels(12.)));
+        let view = app.viewport_view(app.theme.palette(), openaec_ui::Language::English);
+        let mut ui = UserInterface::build(view, size, Default::default(), &mut renderer);
+        let mut messages = Vec::new();
+        if app.edit_follows_cursor() || app.modeller.sketch.is_some() {
+            let position = Point::new(480.,355.);
+            let redraw = || iced::Event::Window(iced::window::Event::RedrawRequested(iced::time::Instant::now()));
+            let events = [redraw(), iced::Event::Mouse(mouse::Event::CursorMoved { position }), redraw()];
+            let _ = ui.update(&events, mouse::Cursor::Available(position), &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+            assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Hover { .. }))), "preview blocked: {messages:?}");
+        }
+        let mut send = |event, x| {
+            let cursor = mouse::Cursor::Available(Point::new(x, 355.));
+            let _ = ui.update(&[iced::Event::Mouse(event)], cursor, &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+        };
+        send(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Lines { x: 0., y: 1. } }, 480.);
+        send(mouse::Event::ButtonPressed(mouse::Button::Middle), 480.);
+        for x in [490., 500., 510.] {
+            send(mouse::Event::CursorMoved { position: Point::new(x, 355.) }, x);
+        }
+        send(mouse::Event::ButtonReleased(mouse::Button::Middle), 510.);
+        assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Zoom { .. }))), "wheel blocked: {messages:?}");
+        assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Pan { .. }))), "middle drag must pan: {messages:?}");
+        messages.clear();
+        let cursor = mouse::Cursor::Available(Point::new(520., 355.));
+        let events = [
+            iced::Event::Keyboard(keyboard::Event::ModifiersChanged(keyboard::Modifiers::SHIFT)),
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)),
+        ];
+        let _ = ui.update(&events, cursor, &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+        for x in [540.,560.,580.] {
+            let position = Point::new(x,355.);
+            let event = iced::Event::Mouse(mouse::Event::CursorMoved { position });
+            let _ = ui.update(&[event], mouse::Cursor::Available(position), &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+        }
+        assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Orbit { .. }))), "Shift + middle must orbit: {messages:?}");
+    }
+
     /// A new model seen from the top, 10 px per metre, the origin in the middle of 1000 × 800.
     pub fn modelling() -> App {
         let mut app = App::default();
@@ -1858,8 +1901,8 @@ pub mod grids {
         let _ = app.update(Message::GridSelectAll);
         // they differ in length (9, 5, 9): the field shows nothing until one is typed
         assert_eq!(app.grid_length_text(), "");
-        let _ = app.update(Message::GridLength("12".into()));
-        assert_eq!(app.grid_length_text(), "12", "what is typed shows as typed");
+        let _ = app.update(Message::GridLength("12000".into()));
+        assert_eq!(app.grid_length_text(), "12000", "what is typed shows as typed");
         let _ = app.update(Message::GridLengthDone);
         let ends: Vec<(DVec2, DVec2)> = app.modeller.model.grids().iter().map(|g| (g.start, g.end)).collect();
         assert_eq!(
@@ -1867,12 +1910,12 @@ pub mod grids {
             [(DVec2::new(2.0, -1.0), DVec2::new(2.0, 11.0)), (DVec2::new(5.0, -1.0), DVec2::new(5.0, 11.0)), (DVec2::new(8.0, -1.0), DVec2::new(8.0, 11.0))],
             "the starts stay, the ends go to 12 m"
         );
-        assert_eq!(app.grid_length_text(), "12.000", "they have one length now");
+        assert_eq!(app.grid_length_text(), "12000", "they have one length now");
         assert_eq!(app.picked_modelled_grids(), [0, 1, 2], "they stay picked");
         let _ = app.update(Message::Undo);
         assert_eq!(app.modeller.model.grids()[1].end, DVec2::new(5.0, 4.0), "one step back");
         // a comma is a decimal point, and a length of nothing is refused
-        let _ = app.update(Message::GridLength("6,5".into()));
+        let _ = app.update(Message::GridLength("6500,0".into()));
         let _ = app.update(Message::GridLengthDone);
         assert_eq!(app.modeller.model.grids()[1].end, DVec2::new(5.0, 5.5));
         let _ = app.update(Message::GridLength("0".into()));
@@ -1955,7 +1998,7 @@ pub mod grids {
         assert!(app.box_select.is_none());
         // a length typed leaves it too
         let _ = app.update(Message::GridSelectAll);
-        let _ = app.update(Message::GridLength("20".into()));
+        let _ = app.update(Message::GridLength("20000".into()));
         let _ = app.update(Message::GridLengthDone);
         let tops: Vec<f64> = app.modeller.model.grids().iter().map(|g| g.end.y).collect();
         assert_eq!(tops, [19.0, 4.0, 19.0]);
@@ -2228,18 +2271,18 @@ pub mod grids {
         };
         let original = app.modeller.model.grids().to_vec();
         click(&mut app, 0);
-        assert!(app.modeller.grid_name.is_none());
+        assert!(app.modeller.grid_name_edit.is_none());
         click(&mut app, 1);
-        assert_eq!(app.modeller.grid_name.as_ref().unwrap().value, original[0].name);
+        assert_eq!(app.modeller.grid_name_edit.as_ref().unwrap().value, original[0].name);
         for bad in [String::from(" "), original[1].name.clone()] {
             let _ = app.update(Message::GridNameTyped(bad));
             let _ = app.update(Message::GridNameApply);
-            assert!(app.modeller.grid_name.is_some());
+            assert!(app.modeller.grid_name_edit.is_some());
             assert_eq!(app.modeller.model.grids(), original);
         }
         let _ = app.update(Message::GridNameTyped("  A-12  ".into()));
         let _ = app.update(Message::GridNameApply);
-        assert!(app.modeller.grid_name.is_none());
+        assert!(app.modeller.grid_name_edit.is_none());
         assert_eq!(app.modeller.model.grids()[0].name, "A-12");
         assert_eq!(app.model.as_ref().unwrap().project.grids[0].name, "A-12");
         assert_eq!(&app.modeller.model.grids()[1..], &original[1..]);
@@ -2252,7 +2295,7 @@ pub mod grids {
         app.pick_grid(Some(0));
         app.modeller.model.lock_grid(0, true).unwrap();
         click(&mut app, 1);
-        assert!(app.modeller.grid_name.is_none());
+        assert!(app.modeller.grid_name_edit.is_none());
         assert!(matches!(app.modeller.refusal, Some(bim_core::Refusal::Locked)));
     }
 }
@@ -4311,10 +4354,10 @@ pub mod sketch {
             sketch.place(p(1.5, 0.9));
             sketch.place(p(2.5, 2.1));
         }
-        // a sloped top is a profile the wall of the kernel has not: told, the sketch stays
-        app.modeller.sketch.as_mut().unwrap().segments[1..3].clone_from_slice(&[seg((4.0, 0.0), (4.0, 2.0)), seg((4.0, 2.0), (0.0, 3.0))]);
+        // A gap keeps the profile open for correction.
+        app.modeller.sketch.as_mut().unwrap().segments[1..3].clone_from_slice(&[seg((4.0, 0.0), (4.0, 2.0)), seg((4.0, 2.1), (0.0, 3.0))]);
         let _ = app.update(Message::EditMode);
-        assert_eq!(app.modeller.sketch.as_ref().and_then(|s| s.error), Some(SketchError::WallProfile));
+        assert_eq!(app.modeller.sketch.as_ref().and_then(|s| s.error), Some(SketchError::Gap));
         app.modeller.sketch.as_mut().unwrap().segments[1..3].clone_from_slice(&[seg((4.0, 0.0), (4.0, 3.0)), seg((4.0, 3.0), (0.0, 3.0))]);
         let _ = app.update(Message::EditMode);
         assert!(app.modeller.sketch.is_none() && app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
@@ -4519,12 +4562,12 @@ pub mod sketch {
             sketch.place(p(1.5, 0.9));
             sketch.place(p(2.5, 2.1));
         }
-        // a notch cut off a corner is no wall of the kernel: told, the sketch stays and the wall is as it was
+        // A gap keeps the profile open for correction.
         let before = app.modeller.model.clone();
         let saved = app.modeller.sketch.as_ref().unwrap().segments.clone();
-        app.modeller.sketch.as_mut().unwrap().segments[1..3].clone_from_slice(&[seg((5.0, 0.0), (5.0, 2.0)), seg((5.0, 2.0), (0.0, 2.5))]);
+        app.modeller.sketch.as_mut().unwrap().segments[1..3].clone_from_slice(&[seg((5.0, 0.0), (5.0, 2.0)), seg((5.0, 2.1), (0.0, 2.5))]);
         let _ = app.update(Message::EditMode);
-        assert_eq!(app.modeller.sketch.as_ref().and_then(|s| s.error), Some(SketchError::WallProfile));
+        assert_eq!(app.modeller.sketch.as_ref().and_then(|s| s.error), Some(SketchError::Gap));
         assert_eq!(app.modeller.model, before);
         app.modeller.sketch.as_mut().unwrap().segments = saved;
         let _ = app.update(Message::EditMode);
@@ -4854,7 +4897,7 @@ pub mod sketch {
         let (mut app, _) = floor();
         let _ = app.update(Message::EditProfile);
         assert!(app.modeller.sketch.is_some());
-        super::super::edit::check_tab_navigation(&app);
+        super::edit::check_tab_navigation(&app);
     }
 
     #[test]
@@ -4891,6 +4934,7 @@ pub mod sketch {
         assert_eq!(sketch.segments[2], Segment::line(DVec2::new(3., 3.5), DVec2::new(0., 3.5)));
         app.sketch_event(EditEvent::Release);
         app.sketch_key('l');
+        app.sketch_key('i');
         assert!(app.sketch_overlay(Color::BLACK, Color::WHITE).unwrap().wall_edges.unwrap().is_empty());
     }
 
@@ -4918,7 +4962,14 @@ pub mod sketch {
         let _ = back.update(Message::EditProfile);
         assert_eq!(back.modeller.sketch.as_ref().unwrap().segments.len(), 8);
         let _ = back.update(Message::Escape);
-        assert_eq!(back.modeller.model.get(id).unwrap().wall_profile.len(), 2);
+        let wall = back.modeller.model.get(id).unwrap();
+        assert_eq!(wall.wall_profile.len(), 1, "only the sloped outline belongs to the profile");
+        let Shape::Planar(planar) = wall.shape_in_project(&back.modeller.model.grid) else { panic!() };
+        assert_eq!(planar.openings.len(), 1, "the rectangular opening stays editable after import");
+        let opening = planar.openings[0];
+        assert_eq!((opening.along, opening.sill, opening.width, opening.height), (1., 0.5, 1., 1.));
+        let restored = back.modeller.model.evaluate(id).unwrap()[0].solid.volume();
+        assert!((restored - volume).abs() < 1e-6);
     }
 
     #[test]
@@ -4960,7 +5011,7 @@ pub mod sketch {
         };
         let tool = |s: &Studio| s.app.modeller.sketch.as_ref().unwrap().tool;
         press(&mut studio, Key::Character("T".into()));
-        assert_eq!(tool(&studio), SketchTool::Trim);
+        assert_eq!(studio.app.modeller.sketch.as_ref().unwrap().pending, Some('t'));
         press(&mut studio, Key::Character("r".into()));
         assert_eq!(tool(&studio), SketchTool::Trim);
         click(&mut studio.app, 2., 0.);
@@ -4970,6 +5021,7 @@ pub mod sketch {
         press(&mut studio, Key::Named(Named::Escape));
         assert_eq!(tool(&studio), SketchTool::Pick);
         press(&mut studio, Key::Character("r".into()));
+        press(&mut studio, Key::Character("c".into()));
         assert_eq!(tool(&studio), SketchTool::Rectangle);
         let _ = studio.update(Msg::App(Message::SketchCancel));
         let level = std::sync::Arc::<str>::from(studio.app.document.levels()[0].path.as_str());
@@ -5871,10 +5923,10 @@ pub mod take_over {
         assert!(app.wants_tab());
         let _ = app.update(Message::EditProfile);
         assert!(app.editing_mesh());
-        super::super::edit::check_tab_navigation(&app);
+        super::edit::check_tab_navigation(&app);
         for c in "ag".chars() { let _ = app.update(Message::EditKey(c)); }
         assert!(app.edit_follows_cursor());
-        super::super::edit::check_tab_navigation(&app);
+        super::edit::check_tab_navigation(&app);
         for c in "x2".chars() { let _ = app.update(Message::EditKey(c)); }
         let _ = app.update(Message::MeasureFinish);
         let _ = app.update(Message::EditProfile);
@@ -10846,7 +10898,7 @@ pub mod mesh_edit {
 }
 
 pub mod stair_studio {
-    use crate::app::{App, ext::*};
+    use crate::app::ext::*;
     use suite_modeller::stair_studio::straight;
     use openaec_ui::Language;
     use serde_json::json;

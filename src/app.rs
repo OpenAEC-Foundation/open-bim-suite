@@ -110,7 +110,7 @@ mod tests;
 #[cfg(test)]
 mod core_tests;
 #[cfg(test)]
-mod product_tests;
+pub(crate) mod product_tests;
 mod update;
 mod dispatch;
 pub mod wiring;

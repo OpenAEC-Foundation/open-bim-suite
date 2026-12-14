@@ -877,49 +877,6 @@ impl canvas::Program<Message> for EditOverlay {
 }
 
 #[cfg(test)]
-pub(super) fn check_tab_navigation(app: &App) {
-    use crate::viewport::Navigate;
-    use iced_test::runtime::UserInterface;
-    let size = Size::new(1000., 800.);
-    let mut renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(iced::Font::DEFAULT, iced::Pixels(12.)));
-    let view = app.viewport_view(app.theme.palette(), openaec_ui::Language::English);
-    let mut ui = UserInterface::build(view, size, Default::default(), &mut renderer);
-    let mut messages = Vec::new();
-    if app.edit_follows_cursor() || app.modeller.sketch.is_some() {
-        let position = Point::new(480.,355.);
-        let redraw = || iced::Event::Window(iced::window::Event::RedrawRequested(iced::time::Instant::now()));
-        let events = [redraw(), iced::Event::Mouse(mouse::Event::CursorMoved { position }), redraw()];
-        let _ = ui.update(&events, mouse::Cursor::Available(position), &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
-        assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Hover { .. }))), "preview blocked: {messages:?}");
-    }
-    let mut send = |event, x| {
-        let cursor = mouse::Cursor::Available(Point::new(x, 355.));
-        let _ = ui.update(&[iced::Event::Mouse(event)], cursor, &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
-    };
-    send(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Lines { x: 0., y: 1. } }, 480.);
-    send(mouse::Event::ButtonPressed(mouse::Button::Middle), 480.);
-    for x in [490., 500., 510.] {
-        send(mouse::Event::CursorMoved { position: Point::new(x, 355.) }, x);
-    }
-    send(mouse::Event::ButtonReleased(mouse::Button::Middle), 510.);
-    assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Zoom { .. }))), "wheel blocked: {messages:?}");
-    assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Pan { .. }))), "middle drag must pan: {messages:?}");
-    messages.clear();
-    let cursor = mouse::Cursor::Available(Point::new(520., 355.));
-    let events = [
-        iced::Event::Keyboard(keyboard::Event::ModifiersChanged(keyboard::Modifiers::SHIFT)),
-        iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)),
-    ];
-    let _ = ui.update(&events, cursor, &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
-    for x in [540.,560.,580.] {
-        let position = Point::new(x,355.);
-        let event = iced::Event::Mouse(mouse::Event::CursorMoved { position });
-        let _ = ui.update(&[event], mouse::Cursor::Available(position), &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
-    }
-    assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Orbit { .. }))), "Shift + middle must orbit: {messages:?}");
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use bim_core::{LinearDef, PointDef, ProfileDef, SystemDef};

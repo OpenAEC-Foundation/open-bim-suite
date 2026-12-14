@@ -47,7 +47,6 @@
 //! They are kept in the kernel's model beside the elements, so undo takes a grid line back as it
 //! takes back an element, and the project's IFCX file holds them.
 
-use crate::model::GridLine;
 use crate::ext::modeller::*;
 use crate::placing::PlacingOverlay;
 pub use crate::point_move::GridEdit;
@@ -321,19 +320,6 @@ pub impl App {
         true
     }
 
-    /// The length of the picked grid lines as the field shows it: the length typed, else theirs
-    /// when they have one length, else nothing.
-    fn grid_length_text(&self) -> String {
-        if let Some(typed) = &self.modeller.grid_length {
-            return typed.clone();
-        }
-        let lengths: Vec<f64> = self.picked_modelled_grids().iter().filter_map(|&i| self.modeller.model.grids().get(i)).map(|g| (g.end - g.start).length()).collect();
-        match lengths.first() {
-            Some(first) if lengths.iter().all(|l| (l - first).abs() < 0.0005) => format!("{:.3}", first * 1000.).trim_end_matches('0').trim_end_matches('.').to_owned(),
-            _ => String::new(),
-        }
-    }
-
     /// Enter in the length field: sets what was typed (millimetres).
     fn apply_grid_length(&mut self) {
         let Some(typed) = self.modeller.grid_length.take() else { return };
@@ -374,40 +360,6 @@ pub impl App {
     fn pick_modelled_grids(&mut self, indices: &[usize]) {
         let shown: Vec<usize> = indices.iter().filter_map(|&i| self.shown_grid(i)).collect();
         self.set_picked_grids(shown);
-    }
-
-    /// The grid lines a selection box takes (indices among the grid lines shown): drawn to the
-    /// right those that lie in it whole, drawn to the left those it touches too, as with elements.
-    fn grids_in_box(&self, rect: (glam::Vec2, glam::Vec2), width: f32, height: f32) -> Vec<usize> {
-        if !self.show_grids {
-            return Vec::new();
-        }
-        let (width, height) = (width.max(1.0), height.max(1.0));
-        let view_proj = self.camera.view_proj(width / height);
-        let (lo, hi) = (rect.0.min(rect.1), rect.0.max(rect.1));
-        let touching = rect.1.x < rect.0.x;
-        let inside = |p: glam::Vec2| p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y;
-        let on_screen = |q: [f32; 3]| {
-            let c = view_proj.project_point3(glam::Vec3::from_array(q));
-            (0.0..=1.0).contains(&c.z).then(|| glam::Vec2::new((c.x + 1.0) / 2.0 * width, (1.0 - c.y) / 2.0 * height))
-        };
-        // whether segment a-b crosses segment c-d
-        let crosses = |a: glam::Vec2, b: glam::Vec2, c: glam::Vec2, d: glam::Vec2| {
-            let side = |p: glam::Vec2, q: glam::Vec2, r: glam::Vec2| (q - p).perp_dot(r - p);
-            side(a, b, c) * side(a, b, d) <= 0.0 && side(c, d, a) * side(c, d, b) <= 0.0
-        };
-        let corners = [lo, glam::Vec2::new(hi.x, lo.y), hi, glam::Vec2::new(lo.x, hi.y)];
-        let mut taken = Vec::new();
-        for datum in self.datums() {
-            let crate::annotations::DatumKind::Grid(g) = datum.kind else { continue };
-            let (Some(a), Some(b)) = (on_screen(datum.line.a), on_screen(datum.line.b)) else { continue };
-            let whole = inside(a) && inside(b);
-            let touched = whole || inside(a) || inside(b) || (0..4).any(|k| crosses(a, b, corners[k], corners[(k + 1) % 4]));
-            if (whole || (touching && touched)) && !taken.contains(&g) {
-                taken.push(g);
-            }
-        }
-        taken
     }
 
     fn can_edit_grid_ends(&self) -> bool {
@@ -835,13 +787,6 @@ pub impl App {
         let shown = self.shown_grid(index);
         self.pick_grid(shown);
         Ok(index)
-    }
-
-    /// The grid lines of the modelled project as the viewport draws them: at the lowest level.
-    fn modelled_grid_lines(&self) -> Vec<GridLine> {
-        let z = self.document.levels().iter().map(|l| l.elevation).fold(f64::INFINITY, f64::min);
-        let z = if z.is_finite() { z as f32 } else { 0.0 };
-        self.modeller.model.grids().iter().map(|g| GridLine { name: g.name.clone(), a: [g.start.x as f32, g.start.y as f32, z + g.z_offsets[0] as f32], b: [g.end.x as f32, g.end.y as f32, z + g.z_offsets[1] as f32] }).collect()
     }
 
     /// Which of the grid lines shown modelled grid line `index` is: the scene may hold those of

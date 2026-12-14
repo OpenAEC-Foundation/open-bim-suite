@@ -336,7 +336,14 @@ impl App {
             path.set_extension("ifcx");
         }
         self.status = match self.write_project(&path, true) {
-            Ok(count) => Status::Loaded(format!("Saved project {} with {count} files", path.display())),
+            Ok(count) => {
+                let file = path.file_name().unwrap_or_default().to_string_lossy();
+                let message = crate::app::generated_language().text(
+                    "Project {file} opgeslagen met {files} bestanden",
+                    "Saved project {file} with {files} files",
+                );
+                Status::Loaded(message.replace("{files}", &count.to_string()).replace("{file}", &file))
+            }
             Err(e) => Status::Error(e),
         };
     }
@@ -437,7 +444,6 @@ impl App {
         self.work_packages = project.work_packages;
         self.work_packages.map_sources(|path| resolved(&folder, &path.to_string_lossy()));
         self.fm.register = project.fm;
-        self.adopt_project_classes(&project.classes);
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         { self.refresh_package_index(); self.update_units(); }
         let mut moved = false;
@@ -523,6 +529,8 @@ impl App {
             }
             self.refresh_project_rules();
         }
+        // Apply project overrides to the restored rule set, after selecting it.
+        self.adopt_project_classes(&project.classes);
         if !missing.is_empty() {
             self.status = Status::Error(format!("The project opened without {} of its files: {}", missing.len(), missing.join(", ")));
         }

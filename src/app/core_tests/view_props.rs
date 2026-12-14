@@ -135,7 +135,7 @@ pub mod tests {
         };
         layers.push(boxes("Spaces: 00", "IfcSpace", &[(31, [0.0, 0.0, 0.0], [5.0, 5.0, 2.6], "Kitchen"), (32, [5.0, 0.0, 0.0], [8.0, 2.5, 2.6], "Hall"), (33, [5.0, 2.5, 0.0], [8.0, 5.0, 2.6], "Kitchen")]));
         layers.push(boxes("Spaces: zones", "IfcSpatialZone", &[(41, [0.0, 0.0, 0.0], [8.0, 5.0, 2.6], "Gross")]));
-        let mut model = Model::new(std::path::PathBuf::from("rooms.ifc"), "IFC", layers);
+        let mut model = Model::new(std::path::PathBuf::from("rooms.ifc"), "IFC", layers.iter().cloned().collect());
         model.project.levels = vec![("00".into(), 0.0), ("01".into(), 3.0)];
         Arc::new(model)
     }

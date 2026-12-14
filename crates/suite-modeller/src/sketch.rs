@@ -831,7 +831,7 @@ pub impl App {
         let mut face = None;
         let mut rise = None;
         let (outline, holes, top, bulges) = match shape {
-            Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) => {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height }, openings, .. }) => {
                 let Some(dir) = (end - start).try_normalize() else { return };
                 let size = DVec2::new(start.distance(end), height);
                 face = Some(Face { origin: start.extend(base), along: dir.extend(0.0) });
@@ -840,7 +840,12 @@ pub impl App {
                 let outline = host.wall_profile.first().map(expand).unwrap_or_else(|| {
                     vec![DVec2::ZERO, DVec2::X * size.x, size, DVec2::Y * size.y]
                 });
-                let holes = host.wall_profile.iter().skip(1).map(expand).collect();
+                let mut holes: Vec<_> = host.wall_profile.iter().skip(1).map(expand).collect();
+                for o in openings {
+                    let a = DVec2::new(o.along, o.sill);
+                    let b = a + DVec2::new(o.width, o.height);
+                    holes.push(vec![a, DVec2::new(b.x, a.y), b, DVec2::new(a.x, b.y)]);
+                }
                 (outline, holes, base, Vec::new())
             }
             // a framed wall: its outline in its face, and its openings as rectangles
@@ -1435,23 +1440,44 @@ pub impl App {
             *start += dir * lo.x;
             *base += lo.y;
             *height = size.y;
-            for opening in openings {
-                opening.along -= lo.x;
-                opening.sill -= lo.y;
+            // Keep rectangular openings editable as objects. Only freeform holes
+            // belong to the normalized profile, so a cut is never applied twice.
+            let mut made = Vec::new();
+            let mut profile_holes = Vec::new();
+            for ring in &rings {
+                let (points, bulges) = apart(ring);
+                let (a, b) = points.iter().fold((DVec2::MAX, DVec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+                let size = b - a;
+                let corner = |p: &DVec2| {
+                    ((p.x - a.x).abs() < MEET || (p.x - b.x).abs() < MEET)
+                        && ((p.y - a.y).abs() < MEET || (p.y - b.y).abs() < MEET)
+                };
+                if points.len() == 4 && bulges.iter().all(|v| *v == 0.) && points.iter().all(corner)
+                    && (area2(&points).abs() / 2. - size.x * size.y).abs() < MEET {
+                    let previous = openings.iter().find(|o| {
+                        (o.along - a.x).abs() < MEET && (o.sill - a.y).abs() < MEET
+                            && (o.width - size.x).abs() < MEET && (o.height - size.y).abs() < MEET
+                    });
+                    made.push(bim_core::Opening {
+                        along: a.x - lo.x, sill: a.y - lo.y, width: size.x, height: size.y,
+                        framing: previous.and_then(|o| o.framing),
+                    });
+                } else {
+                    profile_holes.push(bowed(&points, &bulges));
+                }
             }
+            made.sort_by(|a, b| a.along.total_cmp(&b.along));
+            *openings = made;
             let mut wall = old.reshaped(&grid, shape);
             if top_changed { wall.top = None; }
             let normalize = |points: Vec<DVec2>| points.into_iter().map(|p| (p - lo) / size).collect::<Vec<_>>();
-            let rectangular = outer.len() == 4 && rings.is_empty() && outer.iter().all(|p| {
+            let rectangular = outer.len() == 4 && profile_holes.is_empty() && outer.iter().all(|p| {
                 (p.x == lo.x || p.x == hi.x) && (p.y == lo.y || p.y == hi.y)
             }) && (area2(&outer).abs() * 0.5 - size.x * size.y).abs() < 1e-9;
             wall.wall_profile.clear();
             if !rectangular {
                 wall.wall_profile.push(normalize(outer));
-                for ring in &rings {
-                    let (p, b) = apart(ring);
-                    wall.wall_profile.push(normalize(bowed(&p, &b)));
-                }
+                wall.wall_profile.extend(profile_holes.into_iter().map(normalize));
             }
             match self.modeller.model.replace(wall) {
                 Ok(()) => {
@@ -1714,9 +1740,9 @@ pub impl App {
             let tip = container(text(label).size(12)).padding([4, 8]).style(container::rounded_box);
             tooltip(container(named(control, node)).id(label), tip, tooltip::Position::Bottom).gap(6)
         };
-        let tool = |source, label: &'static str, key, kind| {
+        let tool = |source, label: &'static str, kind| {
             let on = sketch.tool == kind;
-            icon(source, if on { p.accent } else { p.text }, label, Message::EditKey(key), on,
+            icon(source, if on { p.accent } else { p.text }, label, Message::SketchTool(kind), on,
                  Node::new(Role::ToggleButton, label).checked(on))
         };
         let finish = icon(icons::FINISH, if p.dark { Color::from_rgb8(84, 210, 142) } else { Color::from_rgb8(8, 131, 77) },
@@ -1725,14 +1751,14 @@ pub impl App {
             l.text("Annuleren", "Cancel"), Message::SketchCancel, false, Node::new(Role::Button, l.text("Schets annuleren", "Cancel sketch")));
         let bar = Row::new()
             .spacing(3)
-            .push(tool(icons::PICK, l.text("Kiezen (S)", "Pick (S)"), 's', SketchTool::Pick))
-            .push(tool(large("draw.line"), l.text("Lijn (L)", "Line (L)"), 'l', SketchTool::Line))
-            .push(tool(large("draw.rectangle"), l.text("Rechthoek (R)", "Rectangle (R)"), 'r', SketchTool::Rectangle))
-            .push(tool(large("draw.circle"), l.text("Cirkel (C)", "Circle (C)"), 'c', SketchTool::Circle))
-            .push(tool(large("draw.arc"), l.text("Boog (A)", "Arc (A)"), 'a', SketchTool::Arc))
-            .push(tool(icons::PICK_LINES, l.text("Overnemen (O)", "Pick lines (O)"), 'o', SketchTool::Trace))
-            .push(tool(large("transform.trim"), l.text("Trimmen (TR)", "Trim (TR)"), 't', SketchTool::Trim))
-            .push(sketch.stair.then(|| tool(large("draw.polyline"), l.text("Looplijn (P)", "Climb line (P)"), 'p', SketchTool::Path)))
+            .push(tool(icons::PICK, l.text("Kiezen (Esc)", "Pick (Esc)"), SketchTool::Pick))
+            .push(tool(large("draw.line"), l.text("Lijn (LI)", "Line (LI)"), SketchTool::Line))
+            .push(tool(large("draw.rectangle"), l.text("Rechthoek (RC)", "Rectangle (RC)"), SketchTool::Rectangle))
+            .push(tool(large("draw.circle"), l.text("Cirkel (CI)", "Circle (CI)"), SketchTool::Circle))
+            .push(tool(large("draw.arc"), l.text("Boog (AR)", "Arc (AR)"), SketchTool::Arc))
+            .push(tool(icons::PICK_LINES, l.text("Overnemen (PK)", "Pick lines (PK)"), SketchTool::Trace))
+            .push(tool(large("transform.trim"), l.text("Trimmen (TR)", "Trim (TR)"), SketchTool::Trim))
+            .push(sketch.stair.then(|| tool(large("draw.polyline"), l.text("Looplijn (LP)", "Climb line (LP)"), SketchTool::Path)))
             .push(self.sketch_slope_row(p, l))
             .push(container(iced::widget::row![finish, cancel].spacing(3)).padding(iced::Padding::default().left(8)));
         Some(container(bar.wrap()).padding([0, 2]).into())

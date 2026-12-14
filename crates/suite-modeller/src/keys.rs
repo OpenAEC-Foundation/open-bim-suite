@@ -36,7 +36,6 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("sl", ModelKey::Slab),
     ("se", ModelKey::Section),
     ("tx", ModelKey::Text),
-    ("tr", ModelKey::Trim),
     ("li", ModelKey::DrawLine),
     ("pl", ModelKey::DrawPolyline),
     ("ar", ModelKey::DrawArc),
@@ -208,7 +207,6 @@ mod tests {
             ('m', 'm', ModelKey::Mirror),
             ('c', 's', ModelKey::CreateSimilar),
             ('t', 'x', ModelKey::Text),
-            ('t', 'r', ModelKey::Trim),
             ('z', 'a', ModelKey::ZoomAll),
         ] {
             assert_eq!(pair(a, b), vec![key], "{a}{b}");

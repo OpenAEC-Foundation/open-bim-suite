@@ -327,7 +327,7 @@ impl App {
     pub fn modelled_grid_lines(&self) -> Vec<GridLine> {
         let z = self.document.levels().iter().map(|l| l.elevation).fold(f64::INFINITY, f64::min);
         let z = if z.is_finite() { z as f32 } else { 0.0 };
-        self.modeller.model.grids().iter().map(|g| GridLine { name: g.name.clone(), a: [g.start.x as f32, g.start.y as f32, z], b: [g.end.x as f32, g.end.y as f32, z] }).collect()
+        self.modeller.model.grids().iter().map(|g| GridLine { name: g.name.clone(), a: [g.start.x as f32, g.start.y as f32, z + g.z_offsets[0] as f32], b: [g.end.x as f32, g.end.y as f32, z + g.z_offsets[1] as f32] }).collect()
     }
 
     /// Which modelled grid line the grid line picked in the viewport is; `None` when none is
@@ -404,7 +404,7 @@ impl App {
         }
         let lengths: Vec<f64> = self.picked_modelled_grids().iter().filter_map(|&i| self.modeller.model.grids().get(i)).map(|g| (g.end - g.start).length()).collect();
         match lengths.first() {
-            Some(first) if lengths.iter().all(|l| (l - first).abs() < 0.0005) => format!("{first:.3}"),
+            Some(first) if lengths.iter().all(|l| (l - first).abs() < 0.0005) => format!("{:.3}", first * 1000.).trim_end_matches('0').trim_end_matches('.').to_owned(),
             _ => String::new(),
         }
     }

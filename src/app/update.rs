@@ -647,6 +647,10 @@ pub impl App {
                     self.pick(x, y, width, height, add);
                 }
                 Navigate::Context { .. } if self.sketch_right_click() => {}
+                Navigate::Context { .. } if self.measure.tool == Some(Tool::Dimension) => {
+                    self.measure.toggle(Tool::Dimension);
+                    self.hover_request = None;
+                }
                 Navigate::Context { .. } if self.right_click_ends_command() => {}
                 Navigate::Context { x, y, width, height } => self.context_click(x, y, width, height),
                 Navigate::Cursor3d { x, y, width, height } => self.place_cursor3d(x, y, width, height),

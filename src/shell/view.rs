@@ -823,7 +823,10 @@ impl Studio {
             .style(move |_| container::Style { background: Some(look.color.workspace.into()), ..Default::default() })
             .into()
         } else {
-            app.workspace_view(p, l).map(Msg::App)
+            let sketch_ribbon = self.ribbon_page() == RibbonPage::Sketch
+                && !(self.compact() && self.ribbon_folded)
+                && self.prefs.ribbon_hidden.is_empty();
+            app.workspace_with_ribbon(p, l, sketch_ribbon).map(Msg::App)
         };
         // document tabs once a view, schedule or sheet is open: the model (the 3D view, pinned),
         // the floor plans, the schedules and the sheets

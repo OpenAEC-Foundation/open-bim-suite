@@ -74,6 +74,10 @@ pub impl App {
             }
             let Some(hover) = self.measure.hover.clone() else { return };
             self.measure.click(&model, &hover, &self.model_matrix());
+            if self.measure.placing_dimension() {
+                self.measure.hover = None;
+                self.hover_request = Some((x, y, width, height));
+            }
             if self.moving_model.is_some() {
                 self.move_model_by_line();
                 return;

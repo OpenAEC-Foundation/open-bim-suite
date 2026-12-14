@@ -8,6 +8,10 @@ pub impl App {
 
     /// The 3D viewport with its overlays; the shell's workspace.
     fn viewport_view(&self, p: Palette, l: Language) -> Element<'_, Message> {
+        self.viewport_with_ribbon(p, l, false)
+    }
+
+    fn viewport_with_ribbon(&self, p: Palette, l: Language, sketch_ribbon: bool) -> Element<'_, Message> {
         // a picture for a report or an issue: the model alone, without the cube, the grids, the
         // handles and the hints
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -248,8 +252,10 @@ pub impl App {
             .width(Fill)
             .height(Fill)
         });
-        // the sketch's drawing tools as a toolbar under the banner, over the view
-        let mut sketch_tools = self.sketch_bar(p, l).or_else(|| self.mesh_bar(p, l));
+        // Keep the floating sketch tools in standalone and folded layouts.
+        let mut sketch_tools = self.mesh_bar(p, l).or_else(|| {
+            if sketch_ribbon { None } else { self.sketch_bar(p, l) }
+        });
         let picking = banner.filter(|_| overlay.is_none()).map(|banner| {
             let mut over = iced::widget::Column::new().spacing(6).align_x(iced::Alignment::Center).push(
                 container(text(banner).size(12).color(Color::WHITE))
