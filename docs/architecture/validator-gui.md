@@ -155,3 +155,35 @@ IFC removes redundant STEP whitespace and preserves entity numbers,
 references, literals and comments. Already compact sources may barely
 shrink. IFCZIP packs the original bytes, including any digital signature.
 Neither mode simplifies geometry or merges model elements.
+
+## End-to-end GUI workflows
+
+Run each workflow in a fresh English window with an empty output directory.
+Use a new directory name on each run. The script starts the Suite, connects
+its stdio MCP server, and checks application state and file contents. A
+successful run writes `passed.txt`. Python needs `openpyxl` and `PyMuPDF`
+to inspect the spreadsheet and PDF exports.
+
+```powershell
+python scripts/suite_workflows.py target/debug C:/checks/frame.ifc --add C:/checks/building.ifc --workflow validator --output C:/checks/run1
+python scripts/suite_workflows.py target/debug C:/checks/frame.ifc --add C:/checks/building.ifc --workflow coordination --output C:/checks/run2
+python scripts/suite_workflows.py target/debug C:/checks/frame.ifc --workflow operations --output C:/checks/run3
+python scripts/suite_workflows.py target/debug --workflow design --output C:/checks/run4
+```
+
+| Workflow | Inputs and expected result |
+| --- | --- |
+| `validator` | Load both bundled IDS files. Use models with a selectable BIM-ILS-3.4 finding and a BIM-ILS-3.3 finding without geometry in the first model. Reconcile CSV and Excel with JSON, inspect HTML and PDF, and round-trip edited BCF issues before rechecking. |
+| `coordination` | Use two overlapping models with at least two clashes and an added element. Check decisions, comparison selection, clipping planes, BCF restoration and repeated issue generation. |
+| `operations` | Use a real IFC with named elements and GlobalIds. Reattach a Docs folder and reopen an FM project. Both links must select the original object. |
+| `design` | Draw joined beams, a wall, a grid and a plan annotation. Save and reopen the IFCX, inspect relations and isolate the wall in View. |
+| `library` | Save a custom material before drawing, reopen it over a conflicting edit, and verify a grade-only change on disk. |
+| `analysis` | Inspect an analytical frame and switch result sets and loads. Record the moment and field views as PNGs. |
+| `survey` | Compare all 14,400 exported survey points, inspect a DXF section and reopen the terrain OBJ with its original extents. |
+| `location` | Search for Delft and load map, surroundings and terrain from online data services. |
+| `planner` | Use Windows, network access, Node and `--browser-mcp <path-to-@playwright/mcp/cli.js>`. Suite MCP opens and refreshes the tab. Browser MCP attaches to its embedded page on a temporary loopback port to exercise task creation, undo and redo in the sample schedule. The web profile is disposable. |
+
+The tests use real GUI state, including the current English labels, bundled rule
+counts and the Planner sample data. Adjust those expectations if the inputs
+change. Reports, issue files and screenshots can contain project information.
+Keep the output outside the checkout.

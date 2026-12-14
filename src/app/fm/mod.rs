@@ -549,11 +549,14 @@ impl App {
             let on = self.sensor_element(sensor).and_then(|id| model.map(|m| element_name(m, id)));
             let latest = sensor.readings.last().map_or_else(|| "—".to_string(), |r| format!("{} {}", trim_number(r.value), sensor.kind.unit()));
             let line = column![
-                row![text_of(look, sensor.name.clone()).width(Length::Fill), w::secondary(look, latest)].spacing(6),
+                row![text_of(look, sensor.name.clone()).width(Length::Fill), w::secondary(look, latest.clone())].spacing(6),
                 w::secondary(look, format!("{} · {}", sensor.kind.label(l), on.unwrap_or_else(|| l.text("aan geen element", "on no element").to_string()))),
             ]
             .spacing(1);
-            out = out.push(button(line).width(Length::Fill).padding([3, 6]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::PickSensor(k))));
+            out = out.push(named(
+                button(line).width(Length::Fill).padding([3, 6]).style(move |_, s| p.ribbon_button(picked, s)).on_press(go(Event::PickSensor(k))),
+                Node::new(Role::Row, format!("Sensor: {}", sensor.name)).selected(picked).value(latest),
+            ));
             if picked {
                 let mut detail = column![
                     row![

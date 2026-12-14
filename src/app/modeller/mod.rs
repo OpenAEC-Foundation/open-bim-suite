@@ -437,9 +437,11 @@ impl App {
         for definition in &model.project.elements {
             // a grid line comes under its own key, an element as it is
             if let Some(library) = definition.get(crate::export::ifcx::LIBRARY) {
-                // the file's library: what this one lacks of it is added
-                if let Ok(library) = serde_json::from_value::<bim_library::Library>(library.clone()) {
-                    self.library.merge(&library);
+                // Definitions in the file take precedence over names and grades from
+                // the previous project. Fill only missing types from the current library.
+                if let Ok(mut saved) = serde_json::from_value::<bim_library::Library>(library.clone()) {
+                    saved.merge(&self.library);
+                    self.library = saved;
                 }
             } else if let Some(standards) = definition.get(crate::export::ifcx::STANDARDS) {
                 self.adopt_standard(standards);
@@ -1214,6 +1216,13 @@ impl App {
         }
         self.show_modelled();
         true
+    }
+
+    /// Library metadata can change without redrawing, even before the first element exists.
+    pub(in crate::app) fn sync_library_for_save(&mut self) {
+        if self.modeller.shown.is_some() && self.modeller.kept.library.as_ref() != Some(&self.library) {
+            self.show_modelled();
+        }
     }
 
     /// Shows the modelled elements again after a change: their viewer model takes the place of

@@ -61,7 +61,7 @@ thread_local! {
 /// frame that already lies so is left alone. The first frame makes the web view and loads the
 /// page; an error then says the web view could not be made (its runtime is missing, or its data
 /// folder cannot be written). To be called on the thread of the window.
-pub fn place(window: &impl HasWindowHandle, insets: Option<Insets>) -> Result<(), String> {
+pub fn place(window: &impl HasWindowHandle, insets: Option<Insets>, language: &'static str) -> Result<(), String> {
     let frame = match insets {
         Some(insets) => Some(bounds(window, insets).ok_or("the window has no handle")?),
         None => None,
@@ -89,7 +89,20 @@ pub fn place(window: &impl HasWindowHandle, insets: Option<Insets>) -> Result<()
                 // the web view's own files (cache, sign-in) go with the app's other data, not
                 // beside the program, where an installed app may not write
                 let mut context = WebContext::new(data_folder());
+                // Seed the embedded planner at startup. Keep an explicit in-frame choice.
+                let locale = format!(r#"
+                    if (window === window.top && location.origin === new URL("{URL}").origin) {{
+                        try {{
+                            const current = localStorage.getItem("ops-locale");
+                            if (!current || current === localStorage.getItem("suite-locale")) {{
+                                localStorage.setItem("ops-locale", "{language}");
+                                localStorage.setItem("suite-locale", "{language}");
+                            }}
+                        }} catch {{ /* Storage can be disabled. */ }}
+                    }}
+                "#);
                 let made = WebViewBuilder::new_with_web_context(&mut context)
+                    .with_initialization_script(&locale)
                     .with_url(URL)
                     .with_bounds(rect(frame))
                     // the app keeps the keyboard until the page is clicked

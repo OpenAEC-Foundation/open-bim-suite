@@ -673,9 +673,6 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
     if remote > 0 {
         info.push(("IFCX imports not read (web)".into(), remote.to_string()));
     }
-    if layers.is_empty() && definitions.is_empty() {
-        return Err("IFCX: no meshes found".into());
-    }
     let level_paths = scene.level_paths;
     let mut levels = scene.levels;
     levels.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
@@ -695,7 +692,8 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
     }
     // the library a modelled project's file holds: its materials and types come back under their
     // own key, before the elements made of them
-    if !definitions.is_empty() {
+    // A project may have its first level and a library before any geometry is drawn.
+    if !definitions.is_empty() || (layers.is_empty() && !levels.is_empty()) {
         let mut nodes: Vec<Value> = flat.iter().map(|(path, node)| serde_json::json!({"path": path, "attributes": node.attributes.iter().map(|(k, v)| (k.clone(), (**v).clone())).collect::<serde_json::Map<String, Value>>()})).collect();
         nodes.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
         if let Ok(library) = bim_library::ifcx::read(&serde_json::json!({ "data": nodes })) {
@@ -711,6 +709,9 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
         if let Some(style) = bim_library::house::read(&serde_json::json!({ "data": nodes })).ok().and_then(|styles| styles.into_iter().next()) {
             definitions.push(serde_json::json!({ crate::export::ifcx::HOUSE: style }));
         }
+    }
+    if layers.is_empty() && definitions.is_empty() {
+        return Err("IFCX: no meshes found".into());
     }
     // and the names given to its spaces
     if let Some(rooms) = flat.values().find_map(|node| node.attributes.get(crate::export::ifcx::ROOMS)) {

@@ -308,7 +308,7 @@ impl App {
                 }
                 "comment" => {
                     let guid = guid_of(self)?;
-                    self.collab.topic = Some(guid.clone());
+                    self.collab.select_issue(Some(guid.clone()));
                     let _ = self.collab_handle(Event::Comment(text("text").ok_or("give the comment's text")?));
                     let _ = self.collab_handle(Event::AddComment);
                     Ok(json!({ "guid": guid, "comments": self.collab.issues.topics.iter().find(|t| t.guid == guid).map_or(0, |t| t.comments.len()) }))
@@ -316,14 +316,14 @@ impl App {
                 "show" => {
                     let guid = guid_of(self)?;
                     let k = a.get("viewpoint").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-                    self.collab.topic = Some(guid.clone());
+                    self.collab.select_issue(Some(guid.clone()));
                     self.collab.tab = Tab::Issues;
                     let _ = self.collab_handle(Event::Viewpoint(guid.clone(), k));
                     Ok(json!({ "guid": guid, "selected": self.sel.len(), "notice": self.collab.notice.as_ref().map(|(_, m)| m.clone()) }))
                 }
                 "remove" => {
                     let guid = guid_of(self)?;
-                    self.collab.topic = Some(guid.clone());
+                    self.collab.select_issue(Some(guid.clone()));
                     let _ = self.collab_handle(Event::RemoveTopic);
                     Ok(json!({ "removed": guid, "issues": self.collab.issues.topics.len() }))
                 }
@@ -534,7 +534,7 @@ impl App {
 
     /// Sets the fields of an issue that a remote command names.
     fn collab_edit_topic(&mut self, guid: &str, a: &serde_json::Value) {
-        self.collab.topic = Some(guid.to_string());
+        self.collab.select_issue(Some(guid.to_string()));
         let text = |k: &str| a.get(k).and_then(|v| v.as_str()).map(str::to_string);
         if let Some(t) = text("title") {
             let _ = self.collab_handle(Event::Title(t));

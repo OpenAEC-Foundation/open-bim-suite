@@ -290,8 +290,12 @@ impl Studio {
             }
             Msg::Resized(width) => self.width = width,
             Msg::Sized(size) => {
-                self.width = size.width;
-                self.height = size.height;
+                // A minimized native window can report zero logical pixels.
+                // Keep the last usable layout for the ribbon and MCP widget tree.
+                if size.width > 0.0 && size.height > 0.0 {
+                    self.width = size.width;
+                    self.height = size.height;
+                }
                 self.sized = true;
             }
             #[cfg(not(target_arch = "wasm32"))]

@@ -1,6 +1,32 @@
 use super::*;
 
+impl State {
+    fn edit_issue(&mut self, guid: Option<String>, labels: &[String]) {
+        if self.topic != guid {
+            self.comment.clear();
+        }
+        self.topic = guid;
+        self.labels_text = labels.join(", ");
+    }
+
+    pub(super) fn select_issue(&mut self, guid: Option<String>) {
+        let labels = guid.as_ref().and_then(|g| self.issues.topics.iter().find(|t| &t.guid == g))
+            .map(|t| t.labels.clone()).unwrap_or_default();
+        self.edit_issue(guid, &labels);
+    }
+}
+
 impl App {
+    // Drop the automatic cut when navigating to another result. Keep manual edits.
+    fn leave_clash_view(&mut self) {
+        self.collab.clash = None;
+        self.collab.open_group = None;
+        self.collab.route_shown = None;
+        if let Some(cut) = self.collab.clash_cut.take() {
+            if self.section == Some(cut) { self.section_on = false; }
+        }
+    }
+
     pub(in crate::app) fn collab_update(&mut self, event: Event) -> Task<Message> {
         if let Event::Package(action) = event {
             return self.package_action(action);
@@ -135,7 +161,7 @@ impl App {
                         self.collab.issues = issues;
                         self.collab.issues_path = Some(path);
                         self.collab.issues_changed = false;
-                        self.collab.topic = None;
+                        self.collab.select_issue(None);
                         self.collab_note(Tone::Success, format!("{count} {}", l.text("issues geopend", "issues opened")));
                         bim_bcf::issues::Merged { added: count, ..Default::default() }
                     } else {
@@ -235,9 +261,7 @@ impl App {
             }
             Event::SaveIssuesTo(None) | Event::SendTo(None) | Event::SaveRulesTo(None) | Event::ExportTo(_, None) => {}
             Event::Topic(guid) => {
-                self.collab.topic = guid.clone();
-                self.collab.labels_text = guid.as_ref().and_then(|g| self.collab.issues.topics.iter().find(|t| &t.guid == g)).map(|t| t.labels.join(", ")).unwrap_or_default();
-                self.collab.comment.clear();
+                self.collab.select_issue(guid.clone());
                 let view = guid.and_then(|g| self.collab.issues.topics.iter().find(|t| t.guid == g)).and_then(|t| t.viewpoints.first().cloned());
                 match view {
                     Some(view) => self.collab_show_viewpoint(&view),
@@ -258,7 +282,7 @@ impl App {
                     topic.viewpoints.push(self.collab_viewpoint_now());
                     self.collab.shot_for = Some(topic.guid.clone());
                 }
-                self.collab.topic = Some(topic.guid.clone());
+                self.collab.edit_issue(Some(topic.guid.clone()), &topic.labels);
                 self.collab.issues.topics.push(topic);
                 self.collab.issues_changed = true;
                 self.collab.tab = Tab::Issues;
@@ -411,7 +435,11 @@ impl App {
                     _ => c.changed.get(k).map(|x| x.0),
                 });
                 if let Some(id) = id {
+                    let view = self.select_tab(0);
+                    self.leave_clash_view();
                     self.collab_go_to([id]);
+                    self.refresh_overlay();
+                    return view;
                 }
             }
             Event::ExportIssues => return self.collab_handle(Event::Export(Report::IssuesHtml)),
@@ -573,15 +601,10 @@ impl App {
             Event::Finding(checked, express_id) => {
                 let Some(model) = self.model.clone() else { return Task::none() };
                 let which = self.collab.checked.get(checked).map_or(0, |c| c.model) as u32;
+                self.leave_clash_view();
                 match model.element_with_key(crate::model::ElementKey { model: which, source: u64::from(express_id) }) {
                     Some(id) if !model.element_ranges(id).is_empty() => {
                         let view = self.select_tab(0);
-                        // Retire the automatic clash cut, preserving manually edited sections.
-                        self.collab.clash = None;
-                        self.collab.open_group = None;
-                        if let Some(cut) = self.collab.clash_cut.take() {
-                            if self.section == Some(cut) { self.section_on = false; }
-                        }
                         self.collab.notice = None;
                         // a room's walk to its way out is drawn with it
                         self.collab.route_shown = self.collab.routes.contains_key(&id).then_some(id);
@@ -594,12 +617,23 @@ impl App {
                         self.refresh_overlay();
                         return view;
                     }
-                    _ => self.collab_note(Tone::Info, l.text("Dit element heeft geen geometrie in het model.", "This element has no geometry in the model.")),
+                    _ => {
+                        self.collab.route_shown = None;
+                        self.collab_select([]);
+                        if self.collab.isolate {
+                            self.show_all_elements();
+                            self.anim = Some((self.camera, self.fitted(self.camera), Instant::now()));
+                        }
+                        self.refresh_overlay();
+                        self.collab_note(Tone::Info, l.text("Dit element heeft geen geometrie in het model.", "This element has no geometry in the model."));
+                    }
                 }
             }
             Event::IssuesFromChecks => {
                 let author = self.collab.author.clone();
                 let mut made = 0;
+                let mut existing = 0;
+                let mut known: std::collections::HashSet<_> = self.collab.issues.topics.iter().map(|t| t.guid.clone()).collect();
                 for c in &self.collab.checked {
                     let Ok(report) = &c.report else { continue };
                     for spec in report.specifications.iter().filter(|s| s.status == ValidationStatus::Failed) {
@@ -608,6 +642,22 @@ impl App {
                         topic.priority = if spec.severity == Severity::Warning { "Low".into() } else { "Normal".into() };
                         topic.labels = spec.identifier.iter().cloned().collect();
                         let failed: Vec<&bim_validator_core::Finding> = spec.findings.iter().filter(|f| f.status == ValidationStatus::Failed).collect();
+                        // Keep edited titles, assignments, decisions and comments on a repeat run.
+                        // A changed set of failures gets its own topic for review.
+                        let mut failures: Vec<_> = failed.iter().map(|f| (
+                            f.global_id.as_deref(), f.global_id.is_none().then_some(f.express_id),
+                            f.facet.as_str(), f.reason.as_str(),
+                        )).collect();
+                        failures.sort_unstable();
+                        let key = serde_json::to_vec(&(
+                            &c.name, &spec.source, &spec.identifier, &spec.name, &spec.severity,
+                            spec.failed_count, &spec.reasons, failures,
+                        )).expect("serializable check identity");
+                        topic.guid = bim_bcf::issues::check_guid(&key);
+                        if !known.insert(topic.guid.clone()) {
+                            existing += 1;
+                            continue;
+                        }
                         let mut reasons = spec.reasons.clone();
                         reasons.extend(failed.iter().map(|f| f.explanation(l == Language::Dutch)));
                         reasons.dedup();
@@ -621,7 +671,11 @@ impl App {
                 }
                 self.collab.issues_changed |= made > 0;
                 self.collab.tab = Tab::Issues;
-                self.collab_note(Tone::Success, format!("{made} {}", l.text("issues gemaakt", "issues made")));
+                let mut note = format!("{made} {}", l.text("issues gemaakt", "issues made"));
+                if existing > 0 {
+                    note.push_str(&format!(" · {existing} {}", l.text("al aanwezig", "already present")));
+                }
+                self.collab_note(Tone::Success, note);
             }
             Event::Optimize => {
                 return ask_file(|| rfd::AsyncFileDialog::new()
@@ -871,7 +925,7 @@ impl App {
                     clash.decision = Decision::Rejected;
                 }
                 let topic = self.collab_clash_topic(&row, l);
-                self.collab.topic = Some(topic.guid.clone());
+                self.collab.edit_issue(Some(topic.guid.clone()), &topic.labels);
                 self.collab.clash_shots.push((topic.guid.clone(), vec![row]));
                 self.collab.issues.topics.push(topic);
                 self.collab.issues_changed = true;
@@ -881,14 +935,24 @@ impl App {
             Event::IssuesFromClashes => {
                 // one issue for each group: the accepted clashes are left out
                 let mut topics: Vec<Topic> = Vec::new();
+                let mut known: std::collections::HashSet<_> = self.collab.issues.topics.iter().map(|t| t.guid.clone()).collect();
+                let mut existing = 0;
                 let mut shots: Vec<(String, Vec<ClashRow>)> = Vec::new();
                 for group in self.collab_groups().into_iter().take(1000) {
                     let rows: Vec<&ClashRow> = group.iter().map(|&k| &self.collab.clashes[k]).filter(|c| c.decision != Decision::Accepted).collect();
-                    let topic = match rows.as_slice() {
+                    let mut topic = match rows.as_slice() {
                         [] => continue,
                         [one] => self.collab_clash_topic(one, l),
                         more => self.collab_group_topic(more, l),
                     };
+                    let mut keys: Vec<_> = rows.iter().map(|r| (&r.rule, &r.key)).collect();
+                    keys.sort_unstable();
+                    let key = serde_json::to_vec(&("clashes", keys)).expect("serializable clash keys");
+                    topic.guid = bim_bcf::issues::check_guid(&key);
+                    if !known.insert(topic.guid.clone()) {
+                        existing += 1;
+                        continue;
+                    }
                     // a picture for each, as many as a report pictures
                     if shots.len() < crate::app::reports::PICTURED {
                         shots.push((topic.guid.clone(), rows.iter().map(|&r| r.clone()).collect()));
@@ -900,7 +964,11 @@ impl App {
                 self.collab.issues.topics.extend(topics);
                 self.collab.issues_changed |= made > 0;
                 self.collab.tab = Tab::Issues;
-                self.collab_note(Tone::Success, format!("{made} {}", l.text("issues gemaakt", "issues made")));
+                let mut note = format!("{made} {}", l.text("issues gemaakt", "issues made"));
+                if existing > 0 {
+                    note.push_str(&format!(" · {existing} {}", l.text("al aanwezig", "already present")));
+                }
+                self.collab_note(Tone::Success, note);
                 return self.collab_clash_shot_next();
             }
             Event::Inform(e) => return self.inform_handle(e),
@@ -1069,7 +1137,7 @@ impl App {
                         }
                         self.collab.issues = issues;
                         if self.collab.topic.as_ref().is_some_and(|g| !self.collab.issues.topics.iter().any(|t| &t.guid == g)) {
-                            self.collab.topic = None;
+                            self.collab.select_issue(None);
                         }
                         self.collab.issues_changed |= done.pulled > 0;
                         self.collab_note(Tone::Success, format!("{}: {} {} · {} {}", l.text("BCF-server", "BCF server"), done.pulled, l.text("opgehaald", "taken over"), done.pushed, l.text("weggeschreven", "written")));
@@ -1157,7 +1225,7 @@ impl App {
                 for c in self.collab.clashes.iter_mut().filter(|c| c.group == g) {
                     c.decision = Decision::Rejected;
                 }
-                self.collab.topic = Some(topic.guid.clone());
+                self.collab.edit_issue(Some(topic.guid.clone()), &topic.labels);
                 self.collab.issues.topics.push(topic);
                 self.collab.issues_changed = true;
                 self.collab.tab = Tab::Issues;
@@ -1285,6 +1353,27 @@ mod check_tests {
         app.section_on = true;
         let _ = app.collab_update(Event::Finding(0, 1));
         assert!(app.section_on);
+    }
+
+    #[test]
+    fn new_issue_does_not_inherit_the_last_draft() {
+        let mut app = project();
+        for event in [Event::NewIssue, Event::Labels("Review".into()), Event::Comment("Draft".into()), Event::NewIssue] {
+            let _ = app.collab_update(event);
+        }
+        assert!(app.collab.comment.is_empty() && app.collab.labels_text.is_empty());
+        assert_eq!(app.collab.issues.topics[0].labels, ["Review"]);
+    }
+
+    #[test]
+    fn finding_without_geometry_releases_previous_isolation() {
+        let mut app = project();
+        let _ = app.collab_update(Event::Isolate(true));
+        let _ = app.collab_update(Event::Finding(0, 2));
+        assert!(app.has_selection());
+        let _ = app.collab_update(Event::Finding(0, u32::MAX));
+        assert!(!app.has_selection() && app.hidden.is_empty());
+        assert!(app.collab.route_shown.is_none());
     }
 
     #[test]

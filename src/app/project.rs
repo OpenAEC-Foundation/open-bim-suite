@@ -5,13 +5,16 @@ impl App {
     /// that was open before another save started gets nothing, so the `Saved` that follows is
     /// always the answer to the save that is running.
     pub(crate) fn start_save(&mut self, mut path: PathBuf, replace: bool) -> Task<Message> {
-        let Some(model) = self.model.clone() else { return Task::none() };
-        if matches!(self.status, Status::Loading { .. } | Status::Saving { .. }) {
+        if self.model.is_none() || matches!(self.status, Status::Loading { .. } | Status::Saving { .. }) {
             return Task::none();
         }
         if path.extension().is_none() {
             path.set_extension(export::registry()[0].extensions()[0]);
         }
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ifcx")) {
+            self.sync_library_for_save();
+        }
+        let Some(model) = self.model.clone() else { return Task::none() };
         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         self.status = Status::Saving { file, since: Instant::now() };
         let schema = std::mem::take(&mut self.save_schema);

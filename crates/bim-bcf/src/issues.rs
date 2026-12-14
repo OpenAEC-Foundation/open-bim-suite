@@ -124,6 +124,13 @@ pub fn new_guid() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// Reproducible topic identity for the same source and check findings, including
+/// after a BCF export and import. Interactive topics still use random GUIDs.
+pub fn check_guid(key: &[u8]) -> String {
+    const NS: uuid::Uuid = uuid::Uuid::from_u128(0x9a45da85_d8e1_4708_b3c5_123fced17463);
+    uuid::Uuid::new_v5(&NS, key).to_string()
+}
+
 /// This moment, as BCF writes its dates.
 pub fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)

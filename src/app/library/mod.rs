@@ -455,6 +455,7 @@ fn tile_frame(p: Palette, on: bool) -> container::Style {
 /// A tile of the page: a look at one thing, its name and a line about it; `on` when it is the
 /// one picked. A click sends `press`; a tile without one only shows.
 pub(in crate::app) fn tile<'a>(p: Palette, look: Element<'a, Message>, name: String, about: String, on: bool, press: Option<Message>) -> Element<'a, Message> {
+    let node = openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::Button, name.clone()).selected(on).value(about.clone());
     let body = column![
         container(look).width(Fill).height(LOOK).align_y(Center).clip(true),
         text(name).size(12).font(FONT_BOLD).color(p.text).wrapping(Wrapping::WordOrGlyph),
@@ -463,7 +464,7 @@ pub(in crate::app) fn tile<'a>(p: Palette, look: Element<'a, Message>, name: Str
     .spacing(4);
     let framed = container(body).width(TILE).height(TILE_HEIGHT).padding(8).clip(true).style(move |_| tile_frame(p, on));
     match press {
-        Some(message) => button(framed).padding(0).style(move |_, s| p.row_button(s)).on_press(message).into(),
+        Some(message) => openaec_ui::design::a11y::node(button(framed).padding(0).style(move |_, s| p.row_button(s)).on_press(message), node),
         None => framed.into(),
     }
 }
@@ -471,7 +472,7 @@ pub(in crate::app) fn tile<'a>(p: Palette, look: Element<'a, Message>, name: Str
 /// The last tile of a category of the project: it makes one more.
 pub(in crate::app) fn tile_more<'a>(p: Palette, label: &'static str, message: Message) -> Element<'a, Message> {
     let body = container(text(label).size(13).color(p.accent)).width(TILE).height(TILE_HEIGHT).align_x(Center).align_y(Center).style(move |_| container::Style { border: iced::Border { color: p.border, width: 1.0, radius: 6.0.into() }, ..Default::default() });
-    button(body).padding(0).style(move |_, s| p.row_button(s)).on_press(message).into()
+    openaec_ui::design::a11y::named(button(body).padding(0).style(move |_, s| p.row_button(s)).on_press(message), openaec_ui::design::a11y::Role::Button, label)
 }
 
 impl App {
@@ -888,7 +889,7 @@ impl App {
                 .align_y(Center);
                 let top = if alone { 8.0 } else { 0.0 };
                 let leaf = button(line).width(Fill).padding([4, 6]).style(move |_, s| if on { p.ribbon_button(true, s) } else { p.row_button(s) }).on_press(LibrariesMessage::Category(category));
-                tree = tree.push(container(leaf).padding(iced::Padding { top, right: 0.0, bottom: 0.0, left: if alone { 0.0 } else { 8.0 } }));
+                tree = tree.push(container(openaec_ui::design::a11y::named(leaf, openaec_ui::design::a11y::Role::Row, category.label(l))).padding(iced::Padding { top, right: 0.0, bottom: 0.0, left: if alone { 0.0 } else { 8.0 } }));
             }
         }
         let later = text(l.text("Volgt nog: titelblokken, symbolen, objecten en producten van fabrikanten.", "Still to come: title blocks, symbols, objects and products of manufacturers.")).size(10).color(p.text_muted).wrapping(Wrapping::Word);

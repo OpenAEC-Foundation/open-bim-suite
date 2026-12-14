@@ -231,7 +231,10 @@ impl Studio {
         }
         self.planner_shown = area;
         #[cfg(all(feature = "planner", windows))]
-        return Task::batch([task, iced::window::latest().and_then(move |id| iced::window::run(id, move |window| crate::planner_frame::place(&window, area))).map(Msg::PlannerFrame)]);
+        {
+            let language = self.l().code();
+            return Task::batch([task, iced::window::latest().and_then(move |id| iced::window::run(id, move |window| crate::planner_frame::place(&window, area, language))).map(Msg::PlannerFrame)]);
+        }
         #[cfg(not(all(feature = "planner", windows)))]
         task
     }
