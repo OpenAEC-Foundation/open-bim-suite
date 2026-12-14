@@ -198,6 +198,49 @@ pub(in crate::app) struct Source {
 }
 
 impl App {
+    /// Read the dimensions of a straight wall without consuming its reference.
+    pub(super) fn reference_wall_shape(&self) -> Option<Shape> {
+        let [Pickable::Element(id)] = self.sel.items()[..] else { return None };
+        let scene = self.model.as_ref()?;
+        let ranges = scene.element_ranges(id);
+        let wall = |s: &str| s.split('/').next_back().unwrap_or("").trim().to_ascii_lowercase();
+        let is_wall = |s: &str| matches!(wall(s).as_str(), "wall" | "walls" | "ifcwall" | "ifcwallstandardcase") || wall(s).starts_with("a-wall-");
+        if !scene.element_props(id).iter().any(|(k,v)| matches!(k.as_str(), "class" | "IfcType" | "IfcClass" | "category" | "SourceLayer") && is_wall(v))
+            && !ranges.iter().any(|r| is_wall(&scene.layers[r.0].name)) { return None; }
+        let mut points = Vec::new();
+        let mut longest = DVec2::ZERO;
+        for (i, start, count) in ranges {
+            let l = &scene.layers[i];
+            for tri in l.indices[start as usize..(start + count) as usize].chunks_exact(3) {
+                let vs = [0,1,2].map(|j| glam::Vec3::from_slice(&l.positions[3*tri[j] as usize..]).as_dvec3());
+                points.extend(vs);
+                // Ignore diagonals of cap triangles when finding the wall direction.
+                if (vs[1].z-vs[0].z).abs().max((vs[2].z-vs[0].z).abs()) < 1e-5 { continue; }
+                for j in 0..3 {
+                    let edge = vs[(j+1)%3] - vs[j];
+                    if edge.z.abs() < 1e-5 && edge.truncate().length_squared() > longest.length_squared() {
+                        longest = edge.truncate();
+                    }
+                }
+            }
+        }
+        let u = longest.try_normalize()?;
+        let mut lo = DVec3::splat(f64::INFINITY);
+        let mut hi = -lo;
+        for v in points {
+            let p = DVec3::new(u.dot(v.truncate()),u.perp_dot(v.truncate()),v.z);
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        let size = hi-lo;
+        if size.y < 0.001 || size.y >= size.x || size.z <= 0. {return None;}
+        let mm = |x: f64| (x*10000.).round()/10000.;
+        Some(Shape::Planar(PlanarDef {
+            form: PlanarForm::Wall {start: DVec2::ZERO, end: size.x*u, base: mm(lo.z), height: mm(size.z)},
+            thickness: mm(size.y), openings: vec![], build_up: None,
+        }))
+    }
+
     /// The selected wall of an opened file that a grip would take over: in the Modeller, selected
     /// alone, outside edit mode and with no tool on.
     pub(in crate::app) fn source_gripped(&self) -> Option<Source> {
@@ -445,6 +488,21 @@ mod tests {
         assert!(members[0].start.abs_diff_eq(DVec3::new(0.0, 5.15, 2.75), 1e-4) && members[0].end.abs_diff_eq(DVec3::new(6.0, 5.15, 2.75), 1e-4), "{:?}", members[0]);
         assert_eq!(members[0].profile, ProfileDef::Rectangle { width: 0.3, height: 0.5 });
         assert_eq!(app.modeller.taken.len(), 1);
+    }
+
+    #[test]
+    fn create_similar_reads_a_reference_wall_without_removing_it() {
+        for id in [7, 8] {
+            let mut app = opened();
+            select(&mut app, id);
+            app.create_similar(openaec_ui::Language::English);
+            let (tool, settings) = app.tool_settings().unwrap();
+            assert_eq!(tool, crate::app::modeller::ModelTool::Wall);
+            assert!((settings.width - 0.3).abs() < 1e-5);
+            assert_eq!(settings.height, Some(3.0));
+            assert!(app.modeller.taken.is_empty());
+            assert!(!app.model.as_ref().unwrap().element_ranges(id).is_empty());
+        }
     }
 
     #[test]

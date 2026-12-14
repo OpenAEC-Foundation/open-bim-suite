@@ -270,6 +270,7 @@ pub struct ScenePipeline {
     see_through: bool,
     targets: Option<Targets>,
     model_id: u64,
+    uploaded_units: Option<Arc<ExplodeIndex>>,
     /// How the points of the uploaded model are coloured.
     cloud_color: crate::cloud_color::CloudColor,
     model: Option<Arc<Model>>,
@@ -732,6 +733,7 @@ impl ScenePipeline {
             see_through: false,
             targets: None,
             model_id: 0,
+            uploaded_units: None,
             cloud_color: Default::default(),
             model: None,
             layers: Vec::new(),
@@ -813,14 +815,16 @@ impl ScenePipeline {
         self.edge_group = uniform_group(device, &self.uniform_layout, &self.edge_uniforms, &self.offsets, &self.looks);
     }
 
-    fn upload_model(&mut self, device: &wgpu::Device, model: Option<&Arc<Model>>, explode: Option<&ExplodeIndex>) {
+    fn upload_model(&mut self, device: &wgpu::Device, model: Option<&Arc<Model>>, units: Option<&Arc<ExplodeIndex>>) {
+        let explode = units.map(Arc::as_ref);
         let id = model.map_or(0, |m| m.id);
         if id == self.model_id {
             return;
         }
         self.model_id = id;
-        self.model = model.cloned();
-        self.layers.clear();
+        let previous = std::mem::replace(&mut self.model, model.cloned());
+        let previous_units = std::mem::replace(&mut self.uploaded_units, units.cloned());
+        let mut buffers = std::mem::take(&mut self.layers).into_iter();
         self.gpu_structural = None;
         self.structural_marked = Default::default();
         self.resize_offsets(device, explode.map_or(1, ExplodeIndex::len));
@@ -840,6 +844,18 @@ impl ScenePipeline {
         let heights = model.layers.iter().filter(|l| l.points && l.splats.is_none()).flat_map(|l| l.positions.chunks_exact(3).map(|p| p[2]));
         let (floor, top) = heights.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
         for (l, layer) in model.layers.iter().enumerate() {
+            // A new scene id after an edit need not invalidate all reference buffers.
+            // Chunk bounds are in model coordinates, independent of the grouping grid.
+            if let Some(buffer) = buffers.next() {
+                if previous.as_ref().and_then(|m| m.layers.get(l)).is_some_and(|old| {
+                    same_mesh_buffers(old, layer)
+                        && previous_units.as_ref().and_then(|e| e.vertex_units.get(l))
+                            == explode.and_then(|e| e.vertex_units.get(l))
+                }) {
+                    self.layers.push(buffer);
+                    continue;
+                }
+            }
             let base = layer.color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
             let base = [base[0], base[1], base[2], 255];
             if layer.splats.is_some() {
@@ -1074,7 +1090,10 @@ impl ScenePipeline {
         self.ensure_targets(device, (w, h));
         // the ambient shadows: in the shaded styles, read from the depth of the model
         let shaded = matches!(primitive.settings.mode, RenderMode::Solid | RenderMode::SolidEdges);
-        self.shadows = primitive.settings.ambient && shaded && primitive.model.is_some();
+        // The viewport requests a full frame at rest. Avoid a second geometry pass
+        // and the screen-space shadow filter while navigating dense scenes.
+        self.shadows = primitive.settings.ambient && shaded
+            && primitive.model.as_ref().is_some_and(|m| !primitive.moving || m.triangle_count() < 250_000);
         // the depth shading of the clouds, where the model has one
         self.dome = primitive.settings.cloud_depth && primitive.model.as_ref().is_some_and(|m| m.layers.iter().any(|l| l.points && l.splats.is_none()));
         {
@@ -1101,7 +1120,7 @@ impl ScenePipeline {
                 self.model_id = 0;
             }
         }
-        self.upload_model(device, primitive.model.as_ref(), primitive.explode.as_deref());
+        self.upload_model(device, primitive.model.as_ref(), primitive.explode.as_ref());
         self.splats.upload(device, queue, &self.splat_pipeline, primitive.model.as_ref());
         {
             let camera = &primitive.camera;
@@ -1634,6 +1653,14 @@ fn edge_slots(model: &Model) -> Vec<LayerEdges> {
 
 /// The feature edges of layer `i` of `model`: as found ahead, else found now (waiting for the
 /// thread that is at it).
+fn same_mesh_buffers(a: &crate::model::Layer, b: &crate::model::Layer) -> bool {
+    !a.points && !b.points && a.splats.is_none() && b.splats.is_none()
+        && a.color == b.color && a.elements == b.elements && a.indices == b.indices
+        && a.lines == b.lines && a.colors == b.colors
+        && bytemuck::cast_slice::<f32, u8>(&a.positions) == bytemuck::cast_slice::<f32, u8>(&b.positions)
+        && bytemuck::cast_slice::<f32, u8>(&a.normals) == bytemuck::cast_slice::<f32, u8>(&b.normals)
+}
+
 fn layer_edges(model: &Model, i: usize) -> Arc<Vec<u32>> {
     let Some(slot) = edge_slots(model).get(i).cloned() else { return Arc::default() };
     let layer = &model.layers[i];
@@ -1727,6 +1754,18 @@ pub fn feature_edges(positions: &[f32], indices: &[u32], angle_deg: f32) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_reuse_requires_the_same_geometry_and_ranges() {
+        let a = crate::model::Layer { positions: vec![0., 0., 0.], elements: vec![(1,0,3)], ..Default::default() };
+        let mut b = a.clone();
+        assert!(same_mesh_buffers(&a,&b));
+        b.positions[0] = 0.1;
+        assert!(!same_mesh_buffers(&a,&b));
+        b.positions[0] = 0.;
+        b.elements.clear();
+        assert!(!same_mesh_buffers(&a,&b));
+    }
 
     #[test]
     fn quad_diagonal_is_not_a_feature_edge() {

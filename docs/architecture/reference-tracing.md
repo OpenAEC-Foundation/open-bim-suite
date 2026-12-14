@@ -44,6 +44,26 @@ become separately editable floors.
 | `frame` | `at` (XYZ), `rotation` in radians, `size` (width, depth, height), `opening` (`door` or `window`), optional `mirrored` |
 | `facade` | `start`, `end` (XY), `base`, `height`, `member` (width, depth), `panel` thickness and `grid` with `along` and `up` offsets from the frame axes |
 | `member` | `upright`, optional `profile` and optional `pile` for upright elements. The member axis is fitted to the mesh. |
+| `fitted_member` | `start` and `end` (XYZ) and a `profile`. Requires a fitted form. |
+| `trim` | `at` (XYZ, bottom centre), `rotation` in radians and `size` (width, depth, height). Requires a fitted form. |
+
+On a facade, use `grid.panels` entries of the form `[column, row, "open"]`
+to keep empty bays clear. Column and row indices start at zero. Set
+`grid.open_base` to true for a frame without a bottom rail.
+
+## Measured end cuts
+
+For walls, fitted members and trims an item can carry a `fitted` object
+beside `sketch`. Supply `vertices` as triples in the unit cube and
+`triangles` as zero-based triples of vertex indices, facing outwards.
+The shell must close with a positive volume. Its reconstructed bounds
+must agree with the source within 5 mm.
+
+The coordinates follow length, thickness and height for walls, length
+and the two profile axes for members, and the three local dimensions for
+trim. Changing the host size scales the measured details proportionally.
+The measured recesses stay part of the shape. They are not independent
+opening parameters. Check any fixed-size recesses again after resizing.
 
 `refs` contains one GlobalId, or a group of GlobalIds for a facade.
 `bounds` gives the minimum and maximum XYZ of the combined **source** mesh.
@@ -52,3 +72,11 @@ and members that cannot be fitted. The bounds check guards against a
 different reference revision. Check the accuracy of the sketches separately.
 Duplicate assignments, unknown levels and failures to build the model
 cancel the batch. The original source file stays unchanged.
+
+## Place a similar wall
+
+Select one wall in BIM Modeller. Press **C** then **S** and click two
+points for a fresh wall. Its thickness, height setting and base offset
+follow the selected wall. Instance cuts and openings stay with the
+original. For a straight reference wall without a wall definition, the
+tool estimates the dimensions from its geometry and leaves the source in place.

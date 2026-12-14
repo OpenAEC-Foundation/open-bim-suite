@@ -554,6 +554,23 @@ impl Model {
     fn body_as_defined(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         let class = element.class();
         let part = |solid: Solid| Part { class, tile: element.tile, solid, material: None };
+        if let Some(form) = &element.fitted {
+            let mut solid = form.solid(&element.shape)?;
+            // Measured openings already belong to the contour. New openings cut across it.
+            if let Shape::Planar(p) = &element.shape {
+                if let crate::element::PlanarForm::Wall { start, end, base, .. } = p.form {
+                    let u = (end - start).normalize();
+                    for o in &p.openings {
+                        let at = (start + u * (o.along + o.width * 0.5)).extend(base + o.sill);
+                        let axes = crate::Axes::new(at, u.extend(0.), glam::DVec3::Z)?;
+                        let profile = crate::Profile::rectangle(o.width, p.total_thickness() + 0.02)?;
+                        let tool = Solid::extrude(&profile, &axes, o.height)?;
+                        solid = boolean(&solid, &tool, BooleanOp::Difference)?;
+                    }
+                }
+            }
+            return Ok(vec![part(solid)]);
+        }
         match &element.shape {
             // a door or a window: its frame, and its leaf or its pane of glass
             Shape::Point(p) => Ok(opening_solids(p)?

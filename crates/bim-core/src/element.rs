@@ -998,6 +998,9 @@ pub struct SystemDef {
 /// grid of its type.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct OwnGrid {
+    /// Omit the lower horizontal rail of a frame that opens down to the floor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_base: bool,
     /// The vertical lines between its ends: how far along from its start, ascending.
     #[serde(default)]
     pub along: Vec<f64>,
@@ -1029,7 +1032,7 @@ impl OwnGrid {
             let n = ((extent / pitch).round().clamp(1.0, 1e6)) as usize;
             (1..n).map(|k| extent * k as f64 / n as f64).collect::<Vec<_>>()
         };
-        Self { along: lines(length, spacing.x), up: lines(height, spacing.y), panels: Vec::new() }
+        Self { along: lines(length, spacing.x), up: lines(height, spacing.y), ..Self::default() }
     }
 
     /// What fills bay (`column`, `row`), when it is not glass.
@@ -1174,6 +1177,9 @@ pub struct Element {
     pub reinforcement_areas: Vec<crate::reinforcement::Area>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hairpin_leg: Option<f64>,
+    /// End cuts and recesses in host coordinates, retained when the axis or size changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fitted: Option<crate::fitted::FittedForm>,
     /// The reinforcement of a concrete member with a rectangular section, when it is given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reinforcement: Option<crate::reinforcement::Reinforcement>,
@@ -1199,12 +1205,12 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, reinforcement: None, nets: None, extras: Vec::new(), pile_number: None, pile_mark: None, reinforcing_bar: false, reinforcement_areas: Vec::new(), hairpin_leg: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, reinforcement: None, nets: None, extras: Vec::new(), pile_number: None, pile_mark: None, reinforcing_bar: false, reinforcement_areas: Vec::new(), hairpin_leg: None, fitted: None, shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, pile_number: self.pile_number, pile_mark: self.pile_mark.clone(), hairpin_leg: self.hairpin_leg, reinforcement_areas: self.reinforcement_areas.clone(), reinforcing_bar: self.reinforcing_bar, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, pile_number: self.pile_number, pile_mark: self.pile_mark.clone(), hairpin_leg: self.hairpin_leg, fitted: self.fitted.clone(), reinforcement_areas: self.reinforcement_areas.clone(), reinforcing_bar: self.reinforcing_bar, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// Its definition in project coordinates.

@@ -24,6 +24,7 @@ struct Item {
     refs: Vec<String>,
     bounds: [DVec3; 2],
     sketch: Sketch,
+    fitted: Option<bim_core::fitted::FittedForm>,
 }
 
 #[derive(Deserialize)]
@@ -85,6 +86,16 @@ enum Sketch {
         member: DVec2,
         panel: f64,
         grid: OwnGrid,
+    },
+    Trim {
+        at: DVec3,
+        rotation: f64,
+        size: DVec3,
+    },
+    FittedMember {
+        start: DVec3,
+        end: DVec3,
+        profile: bim_core::ProfileDef,
     },
     Member {
         upright: bool,
@@ -163,6 +174,25 @@ impl Sketch {
                 breaks: vec![],
                 outline: vec![],
                 division: None,
+            }),
+            Self::Trim { at, rotation, size } => Shape::Point(PointDef {
+                at,
+                rotation,
+                size,
+                opening: None,
+                mirrored: false,
+                role: Default::default(),
+            }),
+            Self::FittedMember {
+                start,
+                end,
+                profile,
+            } => Shape::Linear(bim_core::LinearDef {
+                start,
+                end,
+                profile,
+                roll: 0.,
+                role: Default::default(),
             }),
             Self::Member {
                 upright, profile, ..
@@ -284,12 +314,32 @@ impl App {
             if keys.len() != 1 && !matches!(item.sketch, Sketch::Facade { .. }) {
                 return Err(format!("Expected one source: {}", item.name));
             }
+            if matches!(
+                item.sketch,
+                Sketch::FittedMember { .. } | Sketch::Trim { .. }
+            ) && item.fitted.is_none()
+            {
+                return Err(format!("Missing fitted shape: {}", item.name));
+            }
             let Some(shapes) = item.sketch.shapes(&file, keys[0], &item.name) else {
                 skipped += 1;
                 continue;
             };
             if shapes.is_empty() {
                 return Err(format!("Missing contours: {}", item.name));
+            }
+            if let Some(form) = &item.fitted {
+                if shapes.len() != 1 {
+                    return Err(item.name);
+                }
+                let solid = form
+                    .solid(&shapes[0])
+                    .map_err(|e| format!("{}: {e:?}", item.name))?;
+                let (min, max) = solid.bounds();
+                if !lo.abs_diff_eq(min, 0.005) || !hi.abs_diff_eq(max, 0.005) {
+                    skipped += 1;
+                    continue;
+                }
             }
             let split = shapes.len() > 1;
             for (index, shape) in shapes.into_iter().enumerate() {
@@ -300,6 +350,7 @@ impl App {
                 };
                 let mut el =
                     Element::in_project(&model.grid, &name, Some(level.path.clone()), shape);
+                el.fitted = item.fitted.clone();
                 if pile {
                     el.pile_number = Some(0);
                 }
@@ -396,6 +447,34 @@ mod tests {
         app.trace_reference(&data(json!([item]))).unwrap();
         assert_eq!(app.modeller.model.iter().count(), 2);
         assert_eq!(app.modeller.taken.len(), 1);
+    }
+
+    #[test]
+    fn measured_wall_stretches_with_the_axis_and_refuses_an_open_shell() {
+        let (mut app, mut item) = sample();
+        item["sketch"]["thickness"] = json!(5);
+        // A triangular prism, with one end sloping from the base to the head.
+        item["fitted"] = json!({
+            "vertices":[[0,0,0],[1,0,0],[0,0,1],[0,1,0],[1,1,0],[0,1,1]],
+            "triangles":[[0,1,2],[3,5,4],[0,3,4],[0,4,1],[1,4,5],[1,5,2],[2,5,3],[2,3,0]]
+        });
+        let mut bad = item.clone();
+        bad["fitted"]["triangles"].as_array_mut().unwrap().pop();
+        assert!(app.trace_reference(&data(json!([bad]))).is_err());
+        assert!(app.modeller.taken.is_empty());
+        app.trace_reference(&data(json!([item]))).unwrap();
+        let model = &mut app.modeller.model;
+        let element = model.iter().next().unwrap().clone();
+        let mut next = element.shape_in_project(&model.grid);
+        if let Shape::Planar(p) = &mut next {
+            p.thickness = 2.;
+            if let PlanarForm::Wall { end, .. } = &mut p.form {
+                end.x = 12.;
+            }
+        }
+        model.replace(element.reshaped(&model.grid, next)).unwrap();
+        let solid = &model.evaluate(element.id).unwrap()[0].solid;
+        assert!((solid.volume() - 36.).abs() < 1e-6);
     }
 
     #[test]

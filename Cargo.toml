@@ -275,6 +275,10 @@ opt-level = 2
 [profile.dev.package.bim-core]
 opt-level = 2
 
+# Spatial queries and rebuilding the combined scene run on the edit path.
+[profile.dev.package.suite-domain]
+opt-level = 2
+
 [dev-dependencies]
 # DGN files written in the tests from the specification
 dgn-read = { git = "https://github.com/OpenAEC-Foundation/microstation-dll", rev = "4740c4fb140917699e8cf52e893f922410693542", features = ["synth"] }
