@@ -847,11 +847,12 @@ impl ScenePipeline {
             // A new scene id after an edit need not invalidate all reference buffers.
             // Chunk bounds are in model coordinates, independent of the grouping grid.
             if let Some(buffer) = buffers.next() {
-                if previous.as_ref().and_then(|m| m.layers.get(l)).is_some_and(|old| {
-                    same_mesh_buffers(old, layer)
-                        && previous_units.as_ref().and_then(|e| e.vertex_units.get(l))
-                            == explode.and_then(|e| e.vertex_units.get(l))
-                }) {
+                let unchanged = previous.as_ref().is_some_and(|old| {
+                    (!layer.points && layer.splats.is_none() && old.layers.shared_with(l, &model.layers))
+                        || old.layers.get(l).is_some_and(|prior| same_mesh_buffers(prior, layer))
+                });
+                if unchanged && previous_units.as_ref().and_then(|e| e.vertex_units.get(l))
+                    == explode.and_then(|e| e.vertex_units.get(l)) {
                     self.layers.push(buffer);
                     continue;
                 }
@@ -886,7 +887,7 @@ impl ScenePipeline {
                 contents: bytemuck::cast_slice(&vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
-            let chunked = chunks::chunked_with_units(layer, low, cell, units.map_or(&[], Vec::as_slice));
+            let chunked = chunks::chunked_with_units(layer, low, cell, units.map_or(&[], |u| u.as_slice()));
             let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("o3v.layer.indices"),
                 contents: bytemuck::cast_slice(&chunked.indices),

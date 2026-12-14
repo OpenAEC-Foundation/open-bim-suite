@@ -27,7 +27,7 @@
 //!   rectangle with two clicks. **A** draws an arc with three: its start, its end, and a point
 //!   it runs through. A click near an end of a line, or near a point of another element, lands on
 //!   it; else it is rounded as other moves are.
-//! - **T** trims: a click on a line takes the stretch under it away, between the two nearest
+//! - **TR** or **T** trims: a click on a line takes the stretch under it away, between the two nearest
 //!   places where other lines cross or touch it; a line nothing crosses goes whole.
 //! - **With no tool** a click picks a line (Delete removes it) and a drag moves a point, with the
 //!   ends of every line that met there.
@@ -265,8 +265,8 @@ pub struct Sketch {
     pub cursor: Option<DVec2>,
     /// The line picked.
     pub picked: Option<usize>,
-    /// The point being dragged, where it is now.
-    pub held: Option<DVec2>,
+    /// Pointer drag, separate from a keyboard move until the button is released.
+    pub(in crate::app) held: Option<ProfileDrag>,
     /// Why Tab could not finish it.
     pub error: Option<SketchError>,
     /// The sketch of a wall: where its face stands. None for a floor's, which lies at `top`.
@@ -276,8 +276,28 @@ pub struct Sketch {
 #[derive(Debug, Clone)]
 struct ProfileMove {
     motion: super::point_move::PointMove,
+    drag: ProfileDrag,
+}
+
+/// Always move from the original profile. Snapping onto another corner and
+/// dragging away again must not pull the other corner along with it.
+#[derive(Debug, Clone)]
+pub(in crate::app) struct ProfileDrag {
     before: Vec<Segment>,
-    targets: [DVec2;2],
+    targets: [DVec2; 2],
+}
+
+impl ProfileDrag {
+    fn apply(&self, segments: &mut Vec<Segment>, by: DVec2) {
+        segments.clone_from(&self.before);
+        for s in segments {
+            for p in [&mut s.a, &mut s.b] {
+                if self.targets.iter().any(|a| a.distance(*p) <= MEET) {
+                    *p += by;
+                }
+            }
+        }
+    }
 }
 
 /// The face of a standing wall a sketch is drawn in: a point of the sketch is so far `along` it
@@ -298,7 +318,36 @@ impl Sketch {
         };
         let mut m = super::point_move::PointMove::default();
         m.origin = self.cursor;
-        self.moving = Some(ProfileMove { motion:m, before:self.segments.clone(), targets });
+        let drag = ProfileDrag { before: self.segments.clone(), targets };
+        self.moving = Some(ProfileMove { motion: m, drag });
+    }
+
+    fn grab_wall_edge(&mut self, i: usize) {
+        if self.face.is_none() || self.tool != SketchTool::Pick ||
+            !self.segments.get(i).is_some_and(|s| s.bulge == 0.) {
+            return;
+        }
+        let s = self.segments[i];
+        self.vertex = None;
+        self.picked = Some(i);
+        self.held = Some(ProfileDrag { before: self.segments.clone(), targets: [s.a, s.b] });
+    }
+
+    fn drag_grip(&mut self, p: DVec2) {
+        let Some(drag) = &self.held else { return };
+        let [a, b] = drag.targets;
+        let by = if self.vertex.is_some() {
+            self.vertex = Some(p);
+            p - a
+        } else {
+            // In perspective the screen midpoint can project anywhere along the line.
+            // Only the displacement perpendicular to the original edge matters.
+            let normal = (b - a).normalize_or_zero().perp();
+            normal * (((p - a).dot(normal) / ROUND).round() * ROUND)
+        };
+        drag.apply(&mut self.segments, by);
+        self.cursor = Some(p);
+        self.error = None;
     }
 
     fn preview_move(&mut self) -> bool {
@@ -315,13 +364,8 @@ impl Sketch {
             };
             DVec2::new(along,d.z)
         } else {d.truncate()};
-        self.segments.clone_from(&m.before);
-        for s in &mut self.segments {
-            for p in [&mut s.a,&mut s.b] {
-                if m.targets.iter().any(|a| a.distance(*p)<=MEET) { *p+=by; }
-            }
-        }
-        if self.vertex.is_some() { self.vertex = Some(m.targets[0]+by); }
+        m.drag.apply(&mut self.segments, by);
+        if self.vertex.is_some() { self.vertex = Some(m.drag.targets[0]+by); }
         self.error = None;
         delta.is_some() && (d == DVec3::ZERO || by.length_squared()>1e-20)
     }
@@ -897,6 +941,7 @@ impl App {
             sketch.preview_move();
             return;
         }
+        sketch.held = None;
         if key.eq_ignore_ascii_case(&'g') { return sketch.begin_point_move(); }
         let tool = match key.to_ascii_lowercase() {
             'l' => SketchTool::Line,
@@ -936,6 +981,7 @@ impl App {
             sketch.preview_move();
             return true;
         }
+        sketch.held = None;
         if let Some(index) = sketch.picked.take().filter(|i| *i < sketch.segments.len()) {
             sketch.segments.remove(index);
             sketch.error = None;
@@ -947,9 +993,9 @@ impl App {
     /// the floor unchanged. False when no sketch is open.
     pub(in crate::app) fn sketch_escape(&mut self) -> bool {
         let Some(sketch) = self.modeller.sketch.as_mut() else { return false };
-        if let Some(m) = sketch.moving.take() {
-            sketch.segments = m.before;
-            if sketch.vertex.is_some() { sketch.vertex=Some(m.targets[0]); }
+        if let Some(drag) = sketch.held.take().or_else(|| sketch.moving.take().map(|m| m.drag)) {
+            sketch.segments = drag.before;
+            if sketch.vertex.is_some() { sketch.vertex = Some(drag.targets[0]); }
             return true;
         }
         if sketch.first.is_some() {
@@ -1283,10 +1329,14 @@ impl App {
         match event {
             EditEvent::Press { index, .. } => {
                 if sketch.confirm_move() { return true; }
-                let Some(&p) = sketch.points().get(index) else { return true };
+                let points = sketch.points();
+                let Some(&p) = points.get(index) else {
+                    sketch.grab_wall_edge(index - points.len());
+                    return true;
+                };
                 match sketch.tool {
                     SketchTool::Pick => {
-                        sketch.held = Some(p);
+                        sketch.held = Some(ProfileDrag { before: sketch.segments.clone(), targets: [p, p] });
                         sketch.vertex = Some(p);
                         sketch.cursor = Some(p);
                         sketch.picked = None;
@@ -1296,20 +1346,13 @@ impl App {
                 }
             }
             EditEvent::Drag { x, y, width, height } => {
-                let Some(from) = sketch.held else { return true };
-                let Some(to) = self.sketch_point(x, y, width, height, Some(from)) else { return true };
-                if let Some(sketch) = self.modeller.sketch.as_mut() {
-                    for s in sketch.segments.iter_mut() {
-                        for end in [&mut s.a, &mut s.b] {
-                            if end.distance(from) <= MEET {
-                                *end = to;
-                            }
-                        }
-                    }
-                    sketch.held = Some(to);
-                    sketch.vertex = Some(to);
-                    sketch.cursor = Some(to);
-                    sketch.error = None;
+                if sketch.held.is_none() { return true; }
+                let to = match sketch.vertex {
+                    Some(from) => self.sketch_point(x, y, width, height, Some(from)),
+                    None => self.sketch_plane_point(x, y, width, height),
+                };
+                if let (Some(sketch), Some(p)) = (self.modeller.sketch.as_mut(), to) {
+                    sketch.drag_grip(p);
                 }
             }
             EditEvent::Release => sketch.held = None,
@@ -1326,11 +1369,18 @@ impl App {
         // a stair's line shows with the lines of its outline
         let path = sketch.path.windows(2).map(|w| Segment::line(w[0], w[1]));
         let lines = sketch.segments.iter().copied().chain(path).chain(sketch.preview()).flat_map(|s| s.chords().windows(2).map(|w| [up(w[0]), up(w[1])]).collect::<Vec<_>>()).collect();
+        let wall_edges = sketch.face.map(|_| {
+            sketch.segments.iter().enumerate()
+                .filter(|(_, s)| sketch.tool == SketchTool::Pick && sketch.moving.is_none() && s.bulge == 0.)
+                .map(|(i, s)| (i, [up(s.a), up(s.b)]))
+                .collect()
+        });
         Some(EditOverlay {
+            wall_edges,
             mesh: None,
             selected_sketch_line: Some(picked.map(|s| s.chords().into_iter().map(up).collect()).unwrap_or_default()),
             // the ends of the picked line, and the point held, show filled
-            picked: points.iter().map(|p| sketch.held.or(sketch.vertex).is_some_and(|h| h.distance(*p) <= MEET) || picked.is_some_and(|s| [s.a, s.b].iter().any(|e| e.distance(*p) <= MEET))).collect(),
+            picked: points.iter().map(|p| sketch.vertex.is_some_and(|h| h.distance(*p) <= MEET) || picked.is_some_and(|s| [s.a, s.b].iter().any(|e| e.distance(*p) <= MEET))).collect(),
             points: points.iter().map(|p| up(*p)).collect(),
             closed: false,
             lines: Some(lines),
@@ -1344,26 +1394,39 @@ impl App {
     /// Finish and Cancel end the sketch as Tab and Esc do.
     pub(in crate::app) fn sketch_bar(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
         use crate::app::Message;
-        use iced::widget::{button, container, text, Row};
-        let sketch = self.modeller.sketch.as_ref()?;
-        // each button under its name, so it is found by it (a screen reader, a remote click)
+        use crate::{b2::large, icons};
+        use iced::widget::{button, container, svg, text, tooltip, Row};
         use openaec_ui::design::a11y::{node as named, Node, Role};
-        let tool = |label: &'static str, key: char, on: bool| named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(on, s)).on_press(Message::EditKey(key)), Node::new(Role::ToggleButton, label).checked(on));
-        let is = |t: SketchTool| sketch.tool == t;
+        let sketch = self.modeller.sketch.as_ref()?;
+        let icon = |source, tint, label: &'static str, action, on, node| {
+            let glyph = svg(icons::handle(source)).width(22).height(22)
+                .style(move |_, _| svg::Style { color: Some(tint) });
+            let control = button(glyph).padding(6).style(move |_, s| p.ribbon_button(on, s)).on_press(action);
+            let tip = container(text(label).size(12)).padding([4, 8]).style(container::rounded_box);
+            tooltip(container(named(control, node)).id(label), tip, tooltip::Position::Bottom).gap(6)
+        };
+        let tool = |source, label: &'static str, key, kind| {
+            let on = sketch.tool == kind;
+            icon(source, if on { p.accent } else { p.text }, label, Message::EditKey(key), on,
+                 Node::new(Role::ToggleButton, label).checked(on))
+        };
+        let finish = icon(icons::FINISH, if p.dark { Color::from_rgb8(84, 210, 142) } else { Color::from_rgb8(8, 131, 77) },
+            l.text("Klaar (Tab)", "Finish (Tab)"), Message::EditMode, false, Node::new(Role::Button, l.text("Schets klaar", "Finish sketch")));
+        let cancel = icon(icons::CANCEL, if p.dark { Color::from_rgb8(255, 116, 116) } else { Color::from_rgb8(197, 45, 54) },
+            l.text("Annuleren", "Cancel"), Message::SketchCancel, false, Node::new(Role::Button, l.text("Schets annuleren", "Cancel sketch")));
         let bar = Row::new()
-            .spacing(4)
-            .push(tool(l.text("Kiezen (S)", "Pick (S)"), 's', is(SketchTool::Pick)))
-            .push(tool(l.text("Lijn (L)", "Line (L)"), 'l', is(SketchTool::Line)))
-            .push(tool(l.text("Rechthoek (R)", "Rectangle (R)"), 'r', is(SketchTool::Rectangle)))
-            .push(tool(l.text("Cirkel (C)", "Circle (C)"), 'c', is(SketchTool::Circle)))
-            .push(tool(l.text("Boog (A)", "Arc (A)"), 'a', is(SketchTool::Arc)))
-            .push(tool(l.text("Overnemen (O)", "Pick lines (O)"), 'o', is(SketchTool::Trace)))
-            .push(tool(l.text("Trimmen (T)", "Trim (T)"), 't', is(SketchTool::Trim)))
-            .push(sketch.stair.then(|| tool(l.text("Looplijn (P)", "Climb line (P)"), 'p', is(SketchTool::Path))))
+            .spacing(3)
+            .push(tool(icons::PICK, l.text("Kiezen (S)", "Pick (S)"), 's', SketchTool::Pick))
+            .push(tool(large("draw.line"), l.text("Lijn (L)", "Line (L)"), 'l', SketchTool::Line))
+            .push(tool(large("draw.rectangle"), l.text("Rechthoek (R)", "Rectangle (R)"), 'r', SketchTool::Rectangle))
+            .push(tool(large("draw.circle"), l.text("Cirkel (C)", "Circle (C)"), 'c', SketchTool::Circle))
+            .push(tool(large("draw.arc"), l.text("Boog (A)", "Arc (A)"), 'a', SketchTool::Arc))
+            .push(tool(icons::PICK_LINES, l.text("Overnemen (O)", "Pick lines (O)"), 'o', SketchTool::Trace))
+            .push(tool(large("transform.trim"), l.text("Trimmen (TR)", "Trim (TR)"), 't', SketchTool::Trim))
+            .push(sketch.stair.then(|| tool(large("draw.polyline"), l.text("Looplijn (P)", "Climb line (P)"), 'p', SketchTool::Path)))
             .push(self.sketch_slope_row(p, l))
-            .push(named(button(text(l.text("Klaar (Tab)", "Finish (Tab)")).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::EditMode), Node::new(Role::Button, l.text("Schets klaar", "Finish sketch"))))
-            .push(named(button(text(l.text("Annuleren", "Cancel")).size(12)).padding([3, 10]).style(move |_, s| p.ribbon_button(false, s)).on_press(Message::SketchCancel), Node::new(Role::Button, l.text("Schets annuleren", "Cancel sketch"))));
-        Some(container(bar.wrap()).padding([2, 8]).into())
+            .push(container(iced::widget::row![finish, cancel].spacing(3)).padding(iced::Padding::default().left(8)));
+        Some(container(bar.wrap()).padding([0, 2]).into())
     }
 
     /// Whether the sketch open is a new roof's: the Slab tool makes a roof.
@@ -1447,6 +1510,11 @@ impl App {
     /// The banner while the sketch is open: why it could not finish, and what the keys do.
     pub(in crate::app) fn sketch_hint(&self, l: Language) -> Option<String> {
         let sketch = self.modeller.sketch.as_ref()?;
+        if let (Some(drag), Some(i)) = (&sketch.held, sketch.picked) {
+            let label = l.text("Rand verplaatsen", "Move edge");
+            let mm = sketch.segments.get(i)?.a.distance(drag.targets[0]) * 1000.;
+            return Some(format!("{label} · {mm:.0} mm · Esc"));
+        }
         if let Some(m) = &sketch.moving {
             use super::edit::Axis;
             let axes = match (sketch.face, m.motion.axis) {
@@ -1459,6 +1527,10 @@ impl App {
             return Some(format!("{axes} · {}",m.motion.hint(l)));
         }
         let hint = match sketch.tool {
+            SketchTool::Pick if sketch.face.is_some() => l.text(
+                "Sleep een hoek of ruitje · G verplaats · Tab klaar",
+                "Drag a corner or diamond · G move · Tab finish",
+            ),
             SketchTool::Pick => l.text(
                 "Punt of lijn · G verplaats · Del verwijdert · Tab klaar · Esc terug",
                 "Point or line · G move · Del removes · Tab finish · Esc cancel",
@@ -1633,6 +1705,43 @@ mod tests {
     }
 
     #[test]
+    fn wall_edge_drag_keeps_neighbours_connected_and_can_be_cancelled() {
+        let mut app = modelling();
+        let form = PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::X * 4., base: 1., height: 3. };
+        let id = app.add_element("Wall", None, Shape::Planar(PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        app.select_modelled(id);
+        let _ = app.update(Message::EditProfile);
+        let overlay = app.sketch_overlay(Color::BLACK, Color::WHITE).unwrap();
+        assert_eq!(overlay.wall_edges.unwrap().len(), 4);
+        let press = EditEvent::Press { index: overlay.points.len() + 2, add: false };
+        let original = app.modeller.sketch.as_ref().unwrap().segments.clone();
+        app.sketch_event(press);
+        let sketch = app.modeller.sketch.as_mut().unwrap();
+        sketch.drag_grip(DVec2::new(1.7, 3.5));
+        sketch.drag_grip(DVec2::new(2.1, 3.25));
+        assert_eq!(sketch.segments[0], original[0]);
+        assert_eq!(sketch.segments[2].a, DVec2::new(4., 3.25));
+        assert_eq!(sketch.segments[2].b, DVec2::new(0., 3.25));
+        assert!(loops(&sketch.segments).is_ok());
+        app.sketch_escape();
+        app.sketch_event(EditEvent::Release);
+        assert_eq!(app.modeller.sketch.as_ref().unwrap().segments, original);
+        app.sketch_event(press);
+        app.modeller.sketch.as_mut().unwrap().drag_grip(DVec2::new(2., 3.5));
+        app.sketch_event(EditEvent::Release);
+        assert!(!app.profile_moving());
+        assert_eq!(app.modeller.sketch.as_ref().unwrap().segments[2].a.y, 3.5);
+        app.sketch_event(EditEvent::Press { index: 2, add: false });
+        let sketch = app.modeller.sketch.as_mut().unwrap();
+        sketch.drag_grip(DVec2::new(0., 3.5));
+        sketch.drag_grip(DVec2::new(3., 3.5));
+        assert_eq!(sketch.segments[2], Segment::line(DVec2::new(3., 3.5), DVec2::new(0., 3.5)));
+        app.sketch_event(EditEvent::Release);
+        app.sketch_key('l');
+        assert!(app.sketch_overlay(Color::BLACK, Color::WHITE).unwrap().wall_edges.unwrap().is_empty());
+    }
+
+    #[test]
     fn tab_edits_the_elevation_and_the_same_wall_reopens_in_ifcx() {
         let mut app = modelling();
         let form = PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::X * 4.0, base: 1.0, height: 3.0 };
@@ -1697,6 +1806,42 @@ mod tests {
         let _ = app.update(action.into_inner().0.unwrap());
         assert_eq!(app.modeller.sketch.as_ref().unwrap().picked, Some(0));
         assert_eq!(app.sketch_overlay(Color::BLACK, Color::WHITE).unwrap().selected_sketch_line.unwrap().len(), 2);
+    }
+
+    #[test]
+    fn tr_trims_a_profile_without_switching_to_rectangle_and_starts_plan_trim() {
+        use crate::product::Product;
+        use crate::shell::{Msg, Studio};
+        use iced::keyboard::{Key, Modifiers, key::Named};
+        use openaec_ui::keyboard::KeyPress;
+        let (app, floor) = floor();
+        let mut studio = Studio::new(app);
+        studio.set_product(Product::Modeller);
+        studio.app.select_modelled(floor);
+        let _ = studio.update(Msg::App(Message::EditProfile));
+        let press = |s: &mut Studio, key| {
+            let _ = s.update(Msg::Key(KeyPress { key, modifiers: Modifiers::empty() }));
+        };
+        let tool = |s: &Studio| s.app.modeller.sketch.as_ref().unwrap().tool;
+        press(&mut studio, Key::Character("T".into()));
+        assert_eq!(tool(&studio), SketchTool::Trim);
+        press(&mut studio, Key::Character("r".into()));
+        assert_eq!(tool(&studio), SketchTool::Trim);
+        click(&mut studio.app, 2., 0.);
+        assert_eq!(studio.app.modeller.sketch.as_ref().unwrap().segments.len(), 3);
+        press(&mut studio, Key::Named(Named::Escape));
+        press(&mut studio, Key::Character("t".into()));
+        press(&mut studio, Key::Named(Named::Escape));
+        assert_eq!(tool(&studio), SketchTool::Pick);
+        press(&mut studio, Key::Character("r".into()));
+        assert_eq!(tool(&studio), SketchTool::Rectangle);
+        let _ = studio.update(Msg::App(Message::SketchCancel));
+        let level = std::sync::Arc::<str>::from(studio.app.document.levels()[0].path.as_str());
+        let _ = studio.update(Msg::App(Message::NewPlan(level)));
+        for key in ["t", "r"] {
+            press(&mut studio, Key::Character(key.into()));
+        }
+        assert_eq!(studio.app.modeller.pair_edit.as_ref().unwrap().kind, crate::app::drawn_edit::PairKind::Trim);
     }
 
     #[test]
@@ -1888,9 +2033,9 @@ mod tests {
         let (mut app, id) = floor();
         let _ = app.update(Message::EditMode);
         let p = app.theme.palette();
-        let said = |app: &App, label: &str| -> Vec<Message> {
+        let said = |app: &App, label: &'static str| -> Vec<Message> {
             let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), iced::Size::new(900.0, 200.0), app.sketch_bar(p, Language::English).expect("the bar"));
-            ui.click(label).unwrap_or_else(|_| panic!("no {label}"));
+            ui.click(iced::widget::Id::new(label)).unwrap_or_else(|_| panic!("no {label}"));
             ui.into_messages().collect()
         };
         for m in said(&app, "Rectangle (R)") {

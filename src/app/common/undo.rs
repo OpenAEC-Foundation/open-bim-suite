@@ -136,7 +136,8 @@ impl App {
         let typing = self.step_typing.take();
         let setup_changed = self.setup_changed();
         // a line drawn on a view, moved or removed: a step as a change of the model is
-        let drawn_changed = !self.document.drawn_is(&self.modeller.base.drawn);
+        let drawn_changed = !self.document.drawn_is(&self.modeller.base.drawn)
+            || self.document.dimensions_3d != self.modeller.base.dimensions_3d;
         if !self.modeller.touched && !setup_changed && !drawn_changed {
             // the levels changed without the model (a level of the form, a file added): no step,
             // and what later steps are measured against has them
@@ -182,6 +183,7 @@ impl App {
             library: Some(Arc::new(self.library.clone())),
             standard: Some(Arc::new(self.standard.clone())),
             house: Some(Arc::new(self.house.clone())),
+            dimensions_3d: self.document.dimensions_3d.clone(),
             drawn: if self.document.drawn_is(&self.modeller.base.drawn) { self.modeller.base.drawn.clone() } else { Arc::new(self.document.drawn()) },
         }
     }
@@ -298,6 +300,7 @@ impl App {
         if self.document.levels() != step.levels.as_slice() {
             self.document.set_levels(step.levels.to_vec());
         }
+        self.document.dimensions_3d = step.dimensions_3d.clone();
         // what was drawn on the views as it stood
         if !self.document.drawn_is(&step.drawn) {
             self.document.set_drawn(&step.drawn);

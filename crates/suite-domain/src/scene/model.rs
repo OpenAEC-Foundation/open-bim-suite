@@ -198,6 +198,38 @@ pub struct ElementKey {
     pub source: u64,
 }
 
+#[path = "shared_layers.rs"]
+mod shared_layers;
+pub use shared_layers::Layers;
+
+/// Labelled property strings for the last edit of a federated project.
+/// The per-file cache is discarded on rename, relabelling or removal.
+#[derive(Debug, Default, Clone)]
+pub struct EditProperties(Vec<FileProperties>);
+
+#[derive(Debug, Default, Clone)]
+struct FileProperties {
+    placed: shared_layers::Placed,
+    name: String,
+    label: Option<(String, String)>,
+    entries: HashMap<u64, (String, String)>,
+}
+
+impl FileProperties {
+    fn update(&mut self, model: &Model, source: &str, label: Option<&(String, String)>) {
+        if self.name != source || self.label.as_ref() != label {
+            self.name = source.to_owned();
+            self.label = label.cloned();
+            self.entries.clear();
+        }
+        self.entries.retain(|id, _| model.props.contains_key(id));
+        for (&id, raw) in &model.props {
+            if self.entries.get(&id).is_some_and(|(old,_)| old == raw) { continue; }
+            self.entries.insert(id, (raw.clone(), with_source(raw, source, label)));
+        }
+    }
+}
+
 /// A loaded model.
 #[derive(Debug, Clone)]
 pub struct Model {
@@ -207,7 +239,7 @@ pub struct Model {
     pub format: String,
     pub file_size: u64,
     pub load_time: Duration,
-    pub layers: Vec<Layer>,
+    pub layers: Layers,
     pub bounds: Bounds,
     /// The file was Y up and the loader turned it to Z up.
     pub source_y_up: bool,
@@ -1008,7 +1040,18 @@ impl Model {
     /// model (`labels`: discipline and party per model; none: not told), as `Discipline` and
     /// `Party`, next to `SourceModel`.
     pub fn combine_labelled(models: &[std::sync::Arc<Model>], moves: &[DVec3], turns: &[f64], labels: &[(String, String)]) -> Self {
-        let mut layers = Vec::new();
+        Self::compose(models, moves, turns, labels, None)
+    }
+
+    /// The editor's sources have already been through Model::new. Relabelling
+    /// IDs and rigid placement preserve vertex ownership and layer partitions.
+    pub fn combine_edited(models: &[Arc<Model>], moves: &[DVec3], turns: &[f64], labels: &[(String,String)], properties: &mut EditProperties) -> Self {
+        properties.0.resize_with(models.len(), FileProperties::default);
+        Self::compose(models, moves, turns, labels, Some(properties))
+    }
+
+    fn compose(models: &[Arc<Model>], moves: &[DVec3], turns: &[f64], labels: &[(String,String)], mut properties: Option<&mut EditProperties>) -> Self {
+        let mut layers = Layers::default();
         let mut props = HashMap::new();
         let mut views = Vec::new();
         let mut project = ProjectData::default();
@@ -1066,27 +1109,41 @@ impl Model {
             let first_layer = layers.len();
             project.bars.extend(model.project.bars.iter().map(|&(l, first, count)| (first_layer + l, first, count)));
             project.symbolised.extend(model.project.symbolised.iter().map(|&(l, first, count)| (first_layer + l, first, count)));
-            for layer in &model.layers {
-                let mut layer = layer.clone();
-                layer.name = format!("{source} / {}", layer.name);
-                for element in &mut layer.elements { element.0 = remap[&element.0]; }
-                if let Some(((sin, cos), pivot)) = turn {
-                    turn_about(&mut layer.positions, &mut layer.normals, sin, cos, pivot);
-                    if let Some(splats) = &mut layer.splats {
-                        Arc::make_mut(splats).turn_z(sin as f32, cos as f32);
+            let mut placed = properties.as_deref_mut().map(|cache| &mut cache.0[m].placed);
+            if let Some(cache) = &mut placed { cache.set(&source, moved, turn, model.layers.len()); }
+            for (i, raw) in model.layers.0.iter().enumerate() {
+                let build = || {
+                    let mut layer = raw.data.as_ref().clone();
+                    layer.name = format!("{source} / {}", layer.name);
+                    for element in &mut layer.elements { element.0 = remap[&element.0]; }
+                    if let Some(((sin, cos), pivot)) = turn {
+                        turn_about(&mut layer.positions, &mut layer.normals, sin, cos, pivot);
+                        if let Some(splats) = &mut layer.splats {
+                            Arc::make_mut(splats).turn_z(sin as f32, cos as f32);
+                        }
                     }
-                }
-                if let Some(t) = moved {
-                    translate(&mut layer.positions, t);
-                }
-                layers.push(layer);
+                    if let Some(t) = moved {
+                        translate(&mut layer.positions, t);
+                    }
+                    layer
+                };
+                layers.0.push(match &mut placed {
+                    Some(cache) => cache.layer(i, raw, &remap, build),
+                    None => build().into(),
+                });
             }
             for (id, path) in &model.project.authored_paths {
                 if let Some(mapped) = remap.get(id) {
                     project.authored_paths.insert(*mapped, path.clone());
                 }
             }
-            props.extend(model.props.iter().map(|(id, value)| (remap[&id], with_source(value, &source, labels.get(m)))));
+            if let Some(cache) = properties.as_deref_mut() {
+                let file = &mut cache.0[m];
+                file.update(model, &source, labels.get(m));
+                props.extend(file.entries.iter().map(|(id, (_, value))| (remap[id], value.clone())));
+            } else {
+                props.extend(model.props.iter().map(|(id, value)| (remap[&id], with_source(value, &source, labels.get(m)))));
+            }
             parts.extend(model.structural.iter().map(|part| part.renumbered(first_origin + part.model, |id| remap[&id])));
             let first_view = views.len();
             project.sheets.extend(model.project.sheets.iter().cloned().map(|mut sheet| {
@@ -1129,7 +1186,12 @@ impl Model {
         }
         project.levels.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
         project.levels.dedup();
-        let mut combined = Self::new(format!("{} models", models.len()).into(), "Multiple models", layers);
+        let path = format!("{} models", models.len()).into();
+        let mut combined = if properties.is_some() {
+            Self::prepared(path, "Multiple models".into(), layers, HashMap::new())
+        } else {
+            Self::new(path, "Multiple models", layers.0.into_iter().map(|l| Arc::unwrap_or_clone(l.data)).collect())
+        };
         combined.props = props;
         combined.keys = keys;
         combined.ids = ids;
@@ -1151,12 +1213,16 @@ impl Model {
             .into_iter()
             .flat_map(|l| if l.points { split_points(l, MAX_PART_POINTS) } else { split_layer(l, MAX_PART_VERTICES, MAX_PART_TRIANGLES) })
             .collect();
+        Self::prepared(path, format.into(), Layers(layers.into_iter().map(Into::into).collect()), props)
+    }
+
+    fn prepared(path: PathBuf, format: String, layers: Layers, props: HashMap<u64, String>) -> Self {
         let mut bounds = Bounds::empty();
-        for layer in &layers {
-            for p in layer.positions.chunks_exact(3) {
-                if p.iter().all(|v| v.is_finite()) {
-                    bounds.extend([p[0], p[1], p[2]]);
-                }
+        for layer in &layers.0 {
+            let b = layer.bounds();
+            if b.is_valid() {
+                bounds.extend(b.min);
+                bounds.extend(b.max);
             }
         }
         let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -1298,11 +1364,12 @@ impl Model {
     /// This model without the elements `gone`: their triangles, properties and walls left out, and
     /// a layer left empty by them too; the rest as it was. It is a model of its own (a new id).
     pub fn without_elements(&self, gone: &std::collections::HashSet<u64>) -> Self {
-        let layers: Vec<Layer> = self
-            .layers
-            .iter()
-            .map(|layer| {
-                let mut layer = layer.clone();
+        let layers = Layers(self.layers.0.iter().map(|shared| {
+                let layer = &shared.data;
+                if !layer.elements.iter().chain(&layer.line_elements).any(|e| gone.contains(&e.0)) {
+                    return shared.clone();
+                }
+                let mut layer = layer.as_ref().clone();
                 if layer.elements.iter().any(|e| gone.contains(&e.0)) {
                     let mut indices = Vec::with_capacity(layer.indices.len());
                     let mut elements = Vec::with_capacity(layer.elements.len());
@@ -1339,10 +1406,10 @@ impl Model {
                     layer.lines = lines;
                     layer.line_elements = elements;
                 }
-                layer
+                layer.into()
             })
-            .filter(|l| l.points || !l.indices.is_empty() || !l.lines.is_empty())
-            .collect();
+            .filter(|l| l.data.points || !l.data.indices.is_empty() || !l.data.lines.is_empty())
+            .collect());
         let mut project = self.project.clone();
         project.walls.retain(|id, _| !gone.contains(id));
         let mut model = Self {
@@ -1700,6 +1767,26 @@ mod tests {
         assert_eq!(source(ids[1]).as_deref(), Some("b.rvt"));
         // its other properties stay
         assert!(m.element_props(ids[1]).iter().any(|(k, v)| k == "Name" && v == "b"));
+    }
+
+    #[test]
+    fn edited_composition_tracks_changed_properties_placement_and_labels() {
+        let mut cache = EditProperties::default();
+        let mut sources = vec![square("one",1,0.), square("two",1,2.)];
+        let moves = [DVec3::X, DVec3::ZERO];
+        let turns = [45.,0.];
+        for i in 0..5 {
+            if i == 2 { Arc::make_mut(&mut sources[0]).props.insert(1, r#"{"name":"new"}"#.into()); }
+            if i == 4 { Arc::make_mut(&mut sources[0]).props.clear(); }
+            let labels = [(if i<3 { "A" } else { "B" }.to_owned(),String::new())];
+            let fresh = Model::combine_labelled(&sources,&moves,&turns,&labels);
+            let edited = Model::combine_edited(&sources,&moves,&turns,&labels,&mut cache);
+            assert_eq!(edited.props,fresh.props);
+            assert_eq!(edited.keys,fresh.keys);
+            assert_eq!(edited.layers[0].positions,fresh.layers[0].positions);
+            assert_eq!(edited.layers[1].elements,fresh.layers[1].elements);
+            assert_eq!(edited.bounds.max, fresh.bounds.max);
+        }
     }
 
     #[test]

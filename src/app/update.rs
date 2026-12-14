@@ -9,6 +9,9 @@ impl App {
         self.step_typing = self.typing_of(&message);
         self.look_at_setup();
         let task = self.handle(message);
+        if self.modeller.grid_name.is_some() && (!self.selecting() || !self.can_walk() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
+            self.modeller.grid_name = None;
+        }
         self.keep_reach();
         if let Some(before) = before.filter(|b| *b != self.view_state()) {
             self.history.record(before);
@@ -225,6 +228,8 @@ impl App {
                 self.toggle_grid_lock();
             }
             Message::GridLockNew(on) => self.modeller.lock_new_grids = on,
+            Message::GridNameTyped(value) => self.type_grid_name(value),
+            Message::GridNameApply => return self.apply_grid_name(),
             Message::GridLength(typed) => self.modeller.grid_length = Some(typed),
             Message::GridLengthDone => self.apply_grid_length(),
             Message::CurtainTool(tool) => self.toggle_curtain_tool(tool),
@@ -410,8 +415,9 @@ impl App {
             }
             Message::Cube(CubeEvent::Orbit { dx, dy }) => {
                 self.anim = None;
-                self.camera.orbit(dx, dy);
+                self.orbit_pixels(dx, dy);
             }
+            Message::Cube(CubeEvent::OrbitEnd) => self.release(),
             Message::Cube(CubeEvent::Snap(target)) => match target {
                 CubeTarget::Face(p) => {
                     let (yaw, pitch) = p.orientation();
@@ -555,10 +561,23 @@ impl App {
                     self.viewport_size = (width, height);
                 }
                 Navigate::Pick { x, y, width, height, add } if self.grid_end_pick(x,y,width,height,add) => {}
-                Navigate::Pick { x, y, width, height, add } => self.pick(x, y, width, height, add),
+                Navigate::Pick { x, y, width, height, add } => {
+                    self.modeller.grid_name = None;
+                    if !add {
+                        if let Some((index, end)) = self.grid_name_hit(x, y, width, height) {
+                            return self.start_grid_name(index, end);
+                        }
+                    }
+                    self.pick(x, y, width, height, add);
+                }
                 Navigate::Context { x, y, width, height } => self.context_click(x, y, width, height),
                 Navigate::Cursor3d { x, y, width, height } => self.place_cursor3d(x, y, width, height),
                 // with the Grid line tool on, a drag moves the line of a curtain wall it began on
+                Navigate::Box { x0, y0, x1, y1, width, height, done, add } if self.editing_mesh() => {
+                    let rect = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+                    self.box_select = (!done).then_some(rect);
+                    if done { self.mesh_select_box(rect, width, height, add); }
+                }
                 Navigate::Box { x0, y0, x1, y1, width, height, done, .. } if self.curtain_drag((x0, y0), (x1, y1), width, height, done) => {}
                 // a drag that starts on a picked grid line moves the picked grid lines
                 Navigate::Box { x0, y0, x1, y1, width, height, done, .. } if self.drag_grids((x0, y0), (x1, y1), width, height, done) => {}
@@ -756,7 +775,26 @@ impl App {
             Message::MoveOnSheet(sheet, i, at) => {
                 self.document.put_placed(&sheet, i, at);
             }
+            Message::DimensionTool(on) if self.modeller.in_modeller && self.can_walk() => {
+                if on {
+                    if self.modeller.edit.is_some() || self.modeller.grid_edit.is_some() || self.modeller.sketch.is_some() { return Task::none(); }
+                    self.select_tool();
+                    self.measure.toggle(Tool::Dimension);
+                    self.moving_model = None;
+                    self.plane_picking = false;
+                    if self.explode_on {
+                        self.explode_on = false;
+                        self.update_explode();
+                    }
+                } else if self.measure.tool == Some(Tool::Dimension) {
+                    self.measure.toggle(Tool::Dimension);
+                }
+                self.hover_request = None;
+            }
             Message::DimensionTool(on) => {
+                if self.measure.tool == Some(Tool::Dimension) {
+                    self.measure.toggle(Tool::Dimension);
+                }
                 self.dimension_tool = on;
                 if on {
                     self.section_tool = false;
@@ -1218,6 +1256,7 @@ impl App {
                 }
             }
             // Enter while a distance is typed in a move puts the move down
+            Message::MeasureFinish if self.modeller.grid_name.is_some() => return self.apply_grid_name(),
             Message::MeasureFinish if self.tool_enter() => {}
             Message::MeasureFinish if self.modeller.rebar_edit.is_some() => self.rebar_action(reinforcement::Action::Finish),
             Message::MeasureFinish if self.modeller.grid_edit.is_some() => { self.finish_grid_move(); }
@@ -1245,6 +1284,11 @@ impl App {
                 }
             }
             Message::MeasureNote(text) => self.measure.note = text,
+            Message::DeleteDimension3d(i) => {
+                if self.document.dimensions_3d.get(i).is_some_and(|d| d.view == self.active_plan) {
+                    Arc::make_mut(&mut self.document.dimensions_3d).remove(i);
+                }
+            }
             Message::MeasureDelete(i) => {
                 if i < self.measure.results.len() {
                     self.measure.results.remove(i);
@@ -1292,6 +1336,7 @@ impl App {
             Message::Escape if self.modeller.grab.is_some() => {
                 self.drop_grab();
             }
+            Message::Escape if self.modeller.grid_name.is_some() => self.modeller.grid_name = None,
             Message::Escape if self.modeller.temp_dim.is_some() => {
                 self.temp_dim_escape();
             }
@@ -1321,6 +1366,11 @@ impl App {
                 if !self.escape_model_tool() {
                     self.modeller.refusal = None;
                 }
+            }
+            Message::Escape if self.measure.tool == Some(Tool::Dimension) && self.context_menu.is_none() => {
+                self.measure.escape();
+                self.measure.hover = None;
+                self.hover_request = None;
             }
             // in the Modeller a tool still on goes, back to Select, before the selection does
             Message::Escape if self.modeller.in_modeller && self.context_menu.is_none() && self.modeller_escape() => {}

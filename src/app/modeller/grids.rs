@@ -244,16 +244,16 @@ impl App {
         }
         let lengths: Vec<f64> = self.picked_modelled_grids().iter().filter_map(|&i| self.modeller.model.grids().get(i)).map(|g| (g.end - g.start).length()).collect();
         match lengths.first() {
-            Some(first) if lengths.iter().all(|l| (l - first).abs() < 0.0005) => format!("{first:.3}"),
+            Some(first) if lengths.iter().all(|l| (l - first).abs() < 0.0005) => format!("{:.3}", first * 1000.).trim_end_matches('0').trim_end_matches('.').to_owned(),
             _ => String::new(),
         }
     }
 
-    /// Enter in the length field: sets what was typed (metres).
+    /// Enter in the length field: sets what was typed (millimetres).
     pub(in crate::app) fn apply_grid_length(&mut self) {
         let Some(typed) = self.modeller.grid_length.take() else { return };
         let Ok(length) = typed.trim().replace(',', ".").parse::<f64>() else { return };
-        self.set_picked_grid_length(length);
+        self.set_picked_grid_length(length / 1000.);
     }
 
     /// Gives the picked grid lines of the modelled project the length `length` (metres): each keeps
@@ -347,6 +347,38 @@ impl App {
         handles
     }
 
+    /// Endpoint edits change only datums. Keep the scene id, GPU buffers,
+    /// spatial index, active selection and visibility of the solids intact.
+    pub(super) fn refresh_grid_ends(&mut self) {
+        use std::sync::Arc;
+        let Some(k) = self.models.iter().position(|e| Some(e.model.id) == self.modeller.shown) else {
+            return self.show_modelled();
+        };
+        let Some(scene) = self.model.as_ref() else { return self.show_modelled() };
+        let entry = &self.models[k];
+        let first = self.models[..k].iter().map(|m| m.model.project.grids.len()).sum::<usize>();
+        let old = &entry.model.project.grids;
+        let range = first..first + old.len();
+        let grids = self.modelled_grid_lines();
+        // Fall back for a transformed federation or a changed grid layout.
+        if entry.placed.moved != DVec3::ZERO || entry.placed.turned != 0.
+            || old.len() != grids.len() || scene.project.grids.get(range.clone()) != Some(old.as_slice())
+            || old.iter().zip(&grids).any(|(a,b)| a.name != b.name && (a.a != b.a || a.b != b.b))
+        {
+            return self.show_modelled();
+        }
+        let single = self.models.len() == 1;
+        let source = &mut self.models[k].model;
+        Arc::make_mut(source).project.grids = grids;
+        if single {
+            self.model = Some(source.clone());
+        } else if let Some(scene) = &mut self.model {
+            Arc::make_mut(scene).project.grids[range].clone_from_slice(&source.project.grids);
+        }
+        self.modeller.touched = true;
+        self.heads_seen = (None, Vec::new());
+    }
+
     pub(in crate::app) fn cancel_grid_ends(&mut self) {
         if let Some(edit) = self.modeller.grid_edit.as_mut() {
             if edit.moving.take().is_some() { return; }
@@ -362,7 +394,7 @@ impl App {
             if *current != line && self.modeller.model.set_grid(index,line).is_ok() { changed = true; }
         }
         if changed {
-            self.show_modelled();
+            self.refresh_grid_ends();
             self.pick_modelled_grids(&picked);
         }
     }
@@ -482,7 +514,7 @@ impl App {
             }
         }
         if changed {
-            self.show_modelled();
+            self.refresh_grid_ends();
             self.pick_modelled_grids(&drag.picked);
             self.modeller.touched = true;
         }
@@ -491,7 +523,7 @@ impl App {
 
     /// Which end of the shown grid line `shown` (0: start, 1: end) the viewport point (x, y) lies
     /// on by its bubble; `None` when it lies on the line.
-    fn grid_end_at(&self, shown: usize, x: f32, y: f32, width: f32, height: f32) -> Option<usize> {
+    pub(super) fn grid_end_at(&self, shown: usize, x: f32, y: f32, width: f32, height: f32) -> Option<usize> {
         let view_proj = self.camera.view_proj(width / height);
         let datum = self.datums().into_iter().find(|d| matches!(d.kind, crate::annotations::DatumKind::Grid(g) if g == shown))?;
         let ends = crate::annotations::bubble_centres(&view_proj, (width, height), &datum.line)?;
@@ -1040,6 +1072,47 @@ mod tests {
     }
 
     #[test]
+    fn selected_grid_bubble_renames_only_its_line_and_respects_locks() {
+        use crate::app::Message;
+        use crate::viewport::Navigate;
+        let mut app = three_grid_lines();
+        app.pick_grid(None);
+        let click = |app: &mut crate::app::App, end| {
+            let (width, height) = app.viewport_size;
+            let (x, y) = bubble(app, 0, end);
+            let _ = app.update(Message::Navigate(Navigate::Pick { x, y, width, height, add: false }));
+        };
+        let original = app.modeller.model.grids().to_vec();
+        click(&mut app, 0);
+        assert!(app.modeller.grid_name.is_none());
+        click(&mut app, 1);
+        assert_eq!(app.modeller.grid_name.as_ref().unwrap().value, original[0].name);
+        for bad in [String::from(" "), original[1].name.clone()] {
+            let _ = app.update(Message::GridNameTyped(bad));
+            let _ = app.update(Message::GridNameApply);
+            assert!(app.modeller.grid_name.is_some());
+            assert_eq!(app.modeller.model.grids(), original);
+        }
+        let _ = app.update(Message::GridNameTyped("  A-12  ".into()));
+        let _ = app.update(Message::GridNameApply);
+        assert!(app.modeller.grid_name.is_none());
+        assert_eq!(app.modeller.model.grids()[0].name, "A-12");
+        assert_eq!(app.model.as_ref().unwrap().project.grids[0].name, "A-12");
+        assert_eq!(&app.modeller.model.grids()[1..], &original[1..]);
+        click(&mut app, 0);
+        let _ = app.update(Message::GridNameTyped("100".into()));
+        let _ = app.update(Message::Escape);
+        assert_eq!(app.modeller.model.grids()[0].name, "A-12");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.grids(), original);
+        app.pick_grid(Some(0));
+        app.modeller.model.lock_grid(0, true).unwrap();
+        click(&mut app, 1);
+        assert!(app.modeller.grid_name.is_none());
+        assert!(matches!(app.modeller.refusal, Some(bim_core::Refusal::Locked)));
+    }
+
+    #[test]
     fn every_grid_line_is_picked_at_once() {
         let mut app = three_grid_lines();
         app.pick_grid(None);
@@ -1058,8 +1131,8 @@ mod tests {
         let _ = app.update(Message::GridSelectAll);
         // they differ in length (9, 5, 9): the field shows nothing until one is typed
         assert_eq!(app.grid_length_text(), "");
-        let _ = app.update(Message::GridLength("12".into()));
-        assert_eq!(app.grid_length_text(), "12", "what is typed shows as typed");
+        let _ = app.update(Message::GridLength("12000".into()));
+        assert_eq!(app.grid_length_text(), "12000", "what is typed shows as typed");
         let _ = app.update(Message::GridLengthDone);
         let ends: Vec<(DVec2, DVec2)> = app.modeller.model.grids().iter().map(|g| (g.start, g.end)).collect();
         assert_eq!(
@@ -1067,12 +1140,12 @@ mod tests {
             [(DVec2::new(2.0, -1.0), DVec2::new(2.0, 11.0)), (DVec2::new(5.0, -1.0), DVec2::new(5.0, 11.0)), (DVec2::new(8.0, -1.0), DVec2::new(8.0, 11.0))],
             "the starts stay, the ends go to 12 m"
         );
-        assert_eq!(app.grid_length_text(), "12.000", "they have one length now");
+        assert_eq!(app.grid_length_text(), "12000", "they have one length now");
         assert_eq!(app.picked_modelled_grids(), [0, 1, 2], "they stay picked");
         let _ = app.update(Message::Undo);
         assert_eq!(app.modeller.model.grids()[1].end, DVec2::new(5.0, 4.0), "one step back");
         // a comma is a decimal point, and a length of nothing is refused
-        let _ = app.update(Message::GridLength("6,5".into()));
+        let _ = app.update(Message::GridLength("6500,0".into()));
         let _ = app.update(Message::GridLengthDone);
         assert_eq!(app.modeller.model.grids()[1].end, DVec2::new(5.0, 5.5));
         let _ = app.update(Message::GridLength("0".into()));
@@ -1085,6 +1158,26 @@ mod tests {
         assert_eq!(app.modeller.model.grids()[0].end, DVec2::new(2.0, 5.5));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn viewport_click_confirms_grid_move_in_empty_space() {
+        let mut app = three_grid_lines();
+        app.set_picked_grids(vec![0]);
+        let _ = app.update(Message::EditProfile);
+        let click = |app: &mut crate::app::App, (x, y): (f32, f32)| {
+            let args = serde_json::json!({ "x": x, "y": y, "select": true });
+            let (call, reply) = crate::remote::RemoteCall::new("pick", args);
+            let _ = app.remote(call);
+            reply.try_recv().unwrap().unwrap()
+        };
+        let end = app.handles_shown().unwrap()[1].unwrap();
+        assert_eq!(click(&mut app, end)["selected_grid_ends"], 1);
+        for c in "gz1000".chars() { let _ = app.update(Message::EditKey(c)); }
+        assert!(app.modeller.grid_edit.as_ref().unwrap().moving.is_some());
+        assert_eq!(click(&mut app, (1., 1.))["moving"], false);
+        assert_eq!(app.modeller.model.grids()[0].z_offsets, [0., 1.]);
+    }
+
     #[test]
     fn tab_box_moves_only_the_enclosed_ends_and_preserves_height() {
         use super::super::keys::ModelKey;
@@ -1092,6 +1185,8 @@ mod tests {
         let mut app = three_grid_lines();
         app.set_picked_grids(vec![0,1,2]);
         let before = app.modeller.model.grids().to_vec();
+        let original = app.model.clone().unwrap();
+        let units = app.explode_index.clone().unwrap();
         let _ = app.update(Message::EditProfile);
         let hs = app.handles_shown().unwrap();
         let (a,b) = (hs[1].unwrap(),hs[5].unwrap());
@@ -1100,20 +1195,23 @@ mod tests {
             x0:a.0.max(b.0)+14., y0:a.1-14., x1:a.0.min(b.0)-14., y1:b.1+14., width,height,done:true,add:false
         }));
         assert_eq!(app.modeller.grid_edit.as_ref().unwrap().selected.len(),2);
-        for (command,value) in [(ModelKey::Grab,"x1"),(ModelKey::Move,"y-0,5"),(ModelKey::Grab,"z2")] {
+        for (command,value) in [(ModelKey::Grab,"x1000"),(ModelKey::Move,"y-500,0"),(ModelKey::Grab,"z2000")] {
             let _ = app.update(Message::ModelKey(command,openaec_ui::Language::English));
             for c in value.chars() { let _ = app.update(Message::EditKey(c)); }
             assert!(app.modeller.grid_edit.as_ref().unwrap().moving.is_some());
             let _ = app.update(Message::MeasureFinish);
         }
         let now = app.modeller.model.grids().to_vec();
+        assert_eq!(original.id, app.model.as_ref().unwrap().id);
+        assert!(std::sync::Arc::ptr_eq(&units, app.explode_index.as_ref().unwrap()));
+        assert_ne!(original.project.grids,app.model.as_ref().unwrap().project.grids);
         assert_eq!(now[1],before[1]);
         for i in [0,2] {
             assert_eq!(now[i].start,before[i].start);
             assert_eq!(now[i].end,before[i].end + DVec2::new(1.,-0.5));
             assert_eq!(now[i].z_offsets,[0.,2.]);
         }
-        for c in "gx2".chars() {let _ = app.update(Message::EditKey(c));}
+        for c in "gx2000".chars() {let _ = app.update(Message::EditKey(c));}
         let _ = app.update(Message::Escape);
         assert!(app.modeller.grid_edit.is_some());
         let _ = app.update(Message::EditProfile);
@@ -1232,7 +1330,7 @@ mod tests {
         assert!(app.box_select.is_none());
         // a length typed leaves it too
         let _ = app.update(Message::GridSelectAll);
-        let _ = app.update(Message::GridLength("20".into()));
+        let _ = app.update(Message::GridLength("20000".into()));
         let _ = app.update(Message::GridLengthDone);
         let tops: Vec<f64> = app.modeller.model.grids().iter().map(|g| g.end.y).collect();
         assert_eq!(tops, [19.0, 4.0, 19.0]);

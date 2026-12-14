@@ -312,6 +312,11 @@ impl App {
         if self.active_plan == target {
             return;
         }
+        self.modeller.grid_name = None;
+        if self.measure.tool == Some(crate::measure::Tool::Dimension) {
+            self.measure.toggle(crate::measure::Tool::Dimension);
+            self.hover_request = None;
+        }
         let slot = self.view_slot();
         match self.active_plan.clone() {
             Some(path) => {

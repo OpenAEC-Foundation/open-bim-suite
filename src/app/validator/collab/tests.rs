@@ -241,7 +241,7 @@ fn a_group_opened_shows_its_first_clash() {
 
 #[test]
 fn a_horizontal_clash_cuts_at_the_contact_elevation() {
-    let mut layers = two_blocks().layers;
+    let mut layers: Vec<_> = two_blocks().layers.iter().cloned().collect();
     for vertex in layers[0].positions.chunks_exact_mut(3) {
         vertex[2] *= 0.1;
     }

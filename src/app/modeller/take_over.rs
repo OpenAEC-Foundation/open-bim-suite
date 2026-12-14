@@ -467,6 +467,50 @@ mod tests {
     }
 
     #[test]
+    fn repeated_edits_share_static_layers_but_refresh_bounds_and_pick_ids() {
+        use crate::explode::ExplodeIndex;
+        use crate::model::EditProperties;
+        let mut cache = EditProperties::default();
+        let source = frame();
+        let mut sources = [source.clone(), frame()];
+        let a = Model::combine_edited(&sources, &[], &[], &[], &mut cache);
+        let ia = ExplodeIndex::new(&a);
+        let mut edited = source.without_elements(&Default::default());
+        let original = source.layers[1].positions[0];
+        edited.layers[1].positions[0] = 70.;
+        assert_eq!(source.layers[1].positions[0], original);
+        sources[0] = Arc::new(edited);
+        let b = Model::combine_edited(&sources, &[], &[], &[], &mut cache);
+        let ib = ExplodeIndex::rebuild(&b, Some((&a, &ia)));
+        for i in 0..a.layers.len() {
+            assert_eq!(a.layers.shared_with(i, &b.layers), i != 1);
+            assert_eq!(Arc::ptr_eq(&ia.vertex_units[i], &ib.vertex_units[i]), i != 1);
+        }
+        assert_eq!(b.bounds.max[0], 70.);
+        assert_ne!(a.bounds.max[0], 70.);
+        assert_eq!(ib.vertex_units, ExplodeIndex::new(&b).vertex_units);
+        // Keep the second source but change how the first numbers its elements.
+        let mut changed = source.as_ref().clone();
+        changed.layers[0].elements[0].0 = 99;
+        sources[0] = Arc::new(changed);
+        let moves = [DVec3::ZERO, DVec3::Y];
+        let turns = [0., 90.];
+        for (m, t) in [(&[][..], &[][..]), (&moves[..], &turns[..])] {
+            let fresh = Model::combine_labelled(&sources, m, t, &[]);
+            let cached = Model::combine_edited(&sources, m, t, &[], &mut cache);
+            let reuse = ExplodeIndex::rebuild(&cached, Some((&b, &ib)));
+            let full = ExplodeIndex::new(&fresh);
+            assert_eq!(reuse.vertex_units, full.vertex_units);
+            assert_eq!(cached.bounds.min, fresh.bounds.min);
+            assert_eq!(cached.bounds.max, fresh.bounds.max);
+            for (old, new) in fresh.layers.iter().zip(&cached.layers) {
+                assert_eq!(old.elements, new.elements);
+                assert_eq!(old.positions, new.positions);
+            }
+        }
+    }
+
+    #[test]
     fn tab_on_a_plain_mesh_layer_moves_its_vertices_too() {
         let mut layer = boxed(5, [0.0; 3], [1.0; 3]);
         layer.elements.clear();

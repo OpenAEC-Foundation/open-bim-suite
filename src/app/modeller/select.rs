@@ -19,6 +19,8 @@ impl App {
         // edit mode too: a move under way in it is dropped, as Esc drops it
         self.modeller.edit = None;
         self.measure.tool = None;
+        self.measure.picks.clear();
+        self.measure.hover = None;
         self.dimension_tool = false;
         self.note_tool = false;
         self.section_tool = false;
@@ -45,9 +47,17 @@ impl App {
     /// The mouse gestures under the viewport while the Select tool of the Modeller is on, where a
     /// drag draws a box; none elsewhere.
     pub(crate) fn modeller_gestures(&self, l: Language) -> Option<&'static str> {
-        if self.modeller.grid_edit.is_some() {
-            return Some(l.text("Slepen voor kader · Shift voor extra punten · Middelste knop draaien · Shift + middelste pannen · Wiel zoomen",
-                "Drag to select · Shift to add · Middle drag to orbit · Shift + middle to pan · Wheel to zoom"));
+        if self.modeller.grid_edit.is_some() || self.editing_mesh() {
+            return Some(l.text(
+                "Sleep naar links voor kruisen · Naar rechts voor insluiten · Shift voegt toe · Middelste knop pannen · Shift + middelste draaien",
+                "Drag left to cross · Drag right to enclose · Shift adds · Middle drag to pan · Shift + middle to orbit",
+            ));
+        }
+        if self.modeller.sketch.is_some() || self.modeller.edit.is_some() {
+            return Some(l.text(
+                "Middelste knop pannen · Shift + middelste draaien · Wiel zoomen",
+                "Middle drag to pan · Shift + middle to orbit · Wheel to zoom",
+            ));
         }
         self.drag_selects().then(|| {
             l.text(

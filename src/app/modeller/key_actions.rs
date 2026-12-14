@@ -22,6 +22,7 @@ impl ModelKey {
             ModelKey::Grid => l.text("Stramien", "Grid"),
             ModelKey::Section => l.text("Doorsnede", "Section"),
             ModelKey::Dimension => l.text("Maatvoering", "Dimension"),
+            ModelKey::Trim => crate::app::drawn_edit::PairKind::Trim.label(l),
             ModelKey::Text => l.text("Tekst", "Text"),
             ModelKey::DrawLine => l.text("Lijn", "Line"),
             ModelKey::DrawRectangle => l.text("Rechthoek", "Rectangle"),
@@ -109,6 +110,15 @@ impl App {
                 self.drop_grab();
                 self.toggle_grid_tool();
             }
+            ModelKey::Trim => {
+                if let Some(sketch) = &self.modeller.sketch {
+                    if sketch.tool != super::sketch::SketchTool::Trim {
+                        self.sketch_key('t');
+                    }
+                } else {
+                    self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Trim);
+                }
+            }
             ModelKey::Text => {
                 let _ = self.update(Message::NoteTool(!self.note_tool));
             }
@@ -129,7 +139,7 @@ impl App {
                 let _ = self.update(Message::SectionTool(!self.section_tool));
             }
             ModelKey::Dimension => {
-                let _ = self.update(Message::DimensionTool(!self.dimension_tool));
+                let _ = self.update(Message::DimensionTool(true));
             }
             ModelKey::Grab if self.modeller.edit.is_some() => self.edit_key('g'),
             // outside edit mode G grabs the selection, which follows the cursor at once

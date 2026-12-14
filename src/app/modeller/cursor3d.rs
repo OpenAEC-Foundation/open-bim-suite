@@ -4,7 +4,7 @@
 //! - **Placing it.** Shift and the right button put it under the pointer, and a drag with them
 //!   moves it along: on a point of a modelled element near the pointer, else on the level worked
 //!   on, rounded as a tool's click is. Shift+C takes it home, to the origin.
-//! - **How it shows.** A red and white ring with a cross, the same size at any zoom.
+//! - **How it shows.** The ring stays face-on at any zoom. The three arms follow the model axes.
 //! - **A snap point.** Once placed (not at home), a tool's click near it lands on it.
 //! - **Fresh.** A cursor moved since it was last used is the first point of the next wall, beam
 //!   or system drawn, and the base point of the next move; that spends it. One taken
@@ -17,9 +17,8 @@ use glam::{DVec3, Mat4, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
 use iced::{mouse, Color, Point, Rectangle};
 
-/// The ring's radius and how far the cross reaches from its middle (logical pixels).
-const RING: f32 = 10.0;
-const CROSS: (f32, f32) = (5.0, 16.0);
+/// Radius in logical pixels.
+const RING: f32 = 12.0;
 /// The ring is drawn in this many stretches, red and white in turn.
 const STRETCHES: usize = 16;
 
@@ -121,7 +120,11 @@ impl App {
 
     /// The 3D cursor over the viewport.
     pub(in crate::app) fn cursor3d_overlay(&self) -> Option<Cursor3dMark> {
-        self.has_cursor3d().then(|| Cursor3dMark { at: self.modeller.cursor3d.at.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix() })
+        self.has_cursor3d().then(|| Cursor3dMark {
+            at: self.modeller.cursor3d.at.as_vec3(),
+            view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(),
+            spatial: !self.drawing_view_shown(),
+        })
     }
 }
 
@@ -130,6 +133,7 @@ pub struct Cursor3dMark {
     pub at: Vec3,
     /// Model to clip space.
     pub view_proj: Mat4,
+    spatial: bool,
 }
 
 impl<M> canvas::Program<M> for Cursor3dMark {
@@ -138,24 +142,37 @@ impl<M> canvas::Program<M> for Cursor3dMark {
     fn draw(&self, _state: &(), renderer: &iced::Renderer, _theme: &iced::Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let _timed = crate::frame_log::canvas("Cursor3dMark");
         let mut frame = Frame::new(renderer, bounds.size());
-        let c = self.view_proj.project_point3(self.at);
-        if !(0.0..=1.0).contains(&c.z) {
+        let radius = if self.spatial { 36. } else { 0. };
+        let Some(middle) = crate::app::navigation::draw_tripod(&mut frame, self.view_proj, self.at, radius) else {
             return vec![frame.into_geometry()];
-        }
-        let middle = Point::new((c.x + 1.0) / 2.0 * bounds.width, (1.0 - c.y) / 2.0 * bounds.height);
+        };
+        let ink = Color::from_rgb8(26, 31, 42);
+        let ring = Path::circle(middle, RING);
+        let stroke = |color, width| canvas::Stroke::default().with_color(color).with_width(width);
+        frame.stroke(&ring, stroke(Color::WHITE, 6.));
+        frame.stroke(&ring, stroke(ink, 4.6));
+        frame.stroke(&ring, stroke(Color::WHITE, 2.8));
         let on_ring = |k: usize| {
             let angle = std::f32::consts::TAU * k as f32 / STRETCHES as f32;
             Point::new(middle.x + RING * angle.cos(), middle.y + RING * angle.sin())
         };
-        for k in 0..STRETCHES {
-            let colour = if k % 2 == 0 { Color::from_rgb8(220, 40, 40) } else { Color::WHITE };
-            frame.stroke(&Path::line(on_ring(k), on_ring(k + 1)), canvas::Stroke::default().with_color(colour).with_width(2.0));
-        }
-        let ink = Color::from_rgb8(30, 30, 30);
-        for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-            let arm = Path::line(Point::new(middle.x + dx * CROSS.0, middle.y + dy * CROSS.0), Point::new(middle.x + dx * CROSS.1, middle.y + dy * CROSS.1));
-            frame.stroke(&arm, canvas::Stroke::default().with_color(ink).with_width(1.0));
-        }
+        let red = Path::new(|path| {
+            for k in (0..STRETCHES).step_by(2) {
+                path.move_to(on_ring(k));
+                path.line_to(on_ring(k + 1));
+            }
+        });
+        frame.stroke(&red, stroke(Color::from_rgb8(231, 39, 43), 2.8));
+        let cross = Path::new(|path| {
+            for (dx, dy) in [(1., 0.), (0., 1.)] {
+                path.move_to(Point::new(middle.x - dx * 8., middle.y - dy * 8.));
+                path.line_to(Point::new(middle.x + dx * 8., middle.y + dy * 8.));
+            }
+        });
+        frame.stroke(&cross, stroke(Color::WHITE, 3.5));
+        frame.stroke(&cross, stroke(ink, 1.5));
+        frame.fill(&Path::circle(middle, 3.), ink);
+        frame.fill(&Path::circle(middle, 1.5), Color::WHITE);
         vec![frame.into_geometry()]
     }
 }

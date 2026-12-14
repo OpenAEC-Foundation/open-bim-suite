@@ -26,11 +26,12 @@ impl Studio {
             return iced::window::latest().and_then(iced::window::size).map(move |size| Msg::SizedFor(size, call.clone()));
         }
         let size = self.layout_size();
-        let found = self.ui_controls();
         let mut args = call.args.clone();
         if call.cmd == "ui_select" && args.is_object() {
             args["role"] = json!("ComboBox");
         }
+        let unnamed = args.get("name").is_none() && args.get("index").is_none();
+        let found = if unnamed && call.cmd == "ui_key" { Vec::new() } else { self.ui_controls() };
         let answer: Result<serde_json::Value, String> = match call.cmd.as_str() {
             "ui_controls" => {
                 let filter = args.get("filter").and_then(|v| v.as_str()).map(str::to_lowercase);
@@ -59,7 +60,6 @@ impl Studio {
                 let dry = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
                 // a point of the window in place of a control: what lies there is clicked, named or not
                 let point = args.get("at").and_then(|v| v.as_array()).filter(|a| a.len() == 2).and_then(|a| Some(iced::Point::new(a[0].as_f64()? as f32, a[1].as_f64()? as f32)));
-                let unnamed = args.get("name").is_none() && args.get("index").is_none();
                 let target = if unnamed && (call.cmd == "ui_key" || point.is_some()) { None } else { Some(ui::find(&found, &args)) };
                 match target {
                     Some(Err(e)) => Err(e),
@@ -130,7 +130,12 @@ impl Studio {
                             Some(Ok((_, f))) => Some(f.bounds),
                             _ => None,
                         };
-                        let mut messages = run(size, first);
+                        // An untargeted key goes to the live window. A fresh copy of the
+                        // widget tree has no focused field and needlessly lays out the
+                        // entire project for each digit. Explicit targets still receive
+                        // the click and key through their own widgets.
+                        let window_key = call.cmd == "ui_key" && target.is_none() && point.is_none();
+                        let mut messages = if window_key { Vec::new() } else { run(size, first) };
                         // a control at the very edge of the window lies under the border the window
                         // is resized by: the click on it is not a pull at that border, and the
                         // control is clicked where it shows whole (see below)
@@ -139,7 +144,7 @@ impl Studio {
                         }
                         // a key no control took, with none named: the window's own key, as the
                         // keyboard sends it (a shortcut, a key of the Modeller, Tab)
-                        if messages.is_empty() && call.cmd == "ui_key" && target.is_none() && point.is_none() {
+                        if window_key {
                             use iced::keyboard::key::Named;
                             use iced::keyboard::{Key, Modifiers};
                             let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("Enter");

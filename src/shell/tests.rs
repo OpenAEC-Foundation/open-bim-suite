@@ -132,6 +132,24 @@ fn one_open_model_has_its_tab_already() {
 }
 
 #[test]
+fn a_dev_build_starts_in_english_even_with_saved_dutch_preferences() {
+    let dir = std::env::temp_dir().join(format!("o3v-dev-language-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let prefs = dir.join("preferences.json");
+    std::fs::write(&prefs, br#"{"language":"Dutch"}"#).unwrap();
+    let start = || Studio::new(App::default()).with_settings_in(dir.clone());
+    assert_eq!(start().prefs.language, Language::Dutch);
+    let mut dev = start().with_dev_session(dir.join("session.txt"), None);
+    assert_eq!(dev.prefs.language, Language::English);
+    dev.set_look(None, Some(Language::Dutch));
+    assert_eq!(dev.prefs.language, Language::Dutch);
+    assert_eq!(start().with_dev_session(dir.join("session.txt"), None).prefs.language, Language::English);
+    assert_eq!(Prefs::load(&prefs).language, Language::Dutch);
+    std::fs::remove_file(prefs).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
 fn a_dev_build_opens_the_projects_the_build_before_had_open() {
     let dir = std::env::temp_dir().join(format!("o3v-dev-session-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -784,8 +802,12 @@ fn the_modellers_project_and_annotate_tabs_open_levels_views_and_marks() {
     assert_eq!(studio.app.views_picker, None);
     let _ = studio.update(studio.command("project.library").message);
     assert_eq!(studio.app.explorer_tab, ExplorerTab::Library);
-    // dimensions, texts and sections need a floor plan (or a sheet) shown
-    for id in ["annotate.dimension", "annotate.standard-dimensions", "annotate.text", "annotate.section"] {
+    assert!(studio.command("annotate.dimension").enabled);
+    let _ = studio.update(studio.command("annotate.dimension").message);
+    assert_eq!(studio.app.measure.tool, Some(crate::measure::Tool::Dimension));
+    let _ = studio.update(studio.command("annotate.dimension").message);
+    assert!(studio.app.measure.tool.is_none());
+    for id in ["annotate.standard-dimensions", "annotate.text", "annotate.section"] {
         assert!(!studio.command(id).enabled, "{id} without a plan");
     }
     let level: std::sync::Arc<str> = studio.app.document.levels()[0].path.as_str().into();
@@ -1228,6 +1250,29 @@ fn w_a_s_d_walk_in_the_validator_and_in_the_modeller_while_looking_around() {
     let _ = studio.update(Msg::App(Message::Navigate(Navigate::Hold { x: 100.0, y: 100.0 })));
     let _ = studio.update(press("d"));
     assert!(studio.app.is_walking(), "D walks while looking around");
+}
+
+#[test]
+fn tapping_di_uses_dimensions_in_the_model_and_on_paper() {
+    use iced::keyboard::{Key, Modifiers};
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let di = |studio: &mut Studio| {
+        let down = |key: &str| Msg::KeyDown(KeyPress { key: Key::Character(key.into()), modifiers: Modifiers::empty() });
+        let _ = studio.update(down("d"));
+        let _ = studio.update(Msg::App(Message::walk('d', false, false).unwrap()));
+        let _ = studio.update(down("i"));
+        assert!(!studio.app.is_walking() && !studio.app.modeller.grid_tool && studio.app.modeller.tool.is_none());
+    };
+    di(&mut studio);
+    assert_eq!(studio.app.measure.tool, Some(crate::measure::Tool::Dimension));
+    let _ = studio.update(Msg::App(Message::Escape));
+    let level = studio.app.document.levels()[0].path.as_str().into();
+    let _ = studio.update(Msg::App(Message::NewPlan(level)));
+    di(&mut studio);
+    assert!(studio.app.dimension_tool && studio.app.measure.tool.is_none());
 }
 
 #[test]

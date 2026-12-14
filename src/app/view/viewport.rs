@@ -52,7 +52,6 @@ impl App {
         );
         let profile_edit = self.editing_mesh() || self.modeller.sketch.is_some() || self.modeller.grid_edit.is_some();
         let scene = shader(Viewport3D {
-            profile_edit,
             model: self.model.as_ref(),
             visible: &self.visible,
             camera: self.camera,
@@ -227,9 +226,11 @@ impl App {
         // hidden while the model is taken apart: they belong to the model as it is
         let measures = (overlay.is_none()
             && !self.explode_on
-            && (!self.measure.results.is_empty() || !self.measure.picks.is_empty() || hover.is_some() || !dots.is_empty()))
+            && (self.scene_dimensions().next().is_some() || !self.measure.results.is_empty() || !self.measure.picks.is_empty() || hover.is_some() || !dots.is_empty()))
         .then(|| {
             canvas(crate::measure::overlay::MeasureOverlay {
+                dimensions: self.scene_dimensions().map(|(_, dim)| crate::measure::Measurement::from_dimension(dim))
+                    .chain(self.hover_request.and_then(|(x, y, w, h)| self.measure.dimension_at(view_proj, x, y, w, h))).collect(),
                 results: &self.measure.results,
                 picks: &self.measure.picks,
                 hover,
@@ -350,6 +351,7 @@ impl App {
         stack![under_grips]
             .push(editing)
             .push(temp_fields)
+            .push(self.grid_name_field(l).filter(|_| overlay.is_none()))
             .push(self.grid_series_overlay(p, l).filter(|_| overlay.is_none()))
             .push(self.turn_overlay(p, l).filter(|_| overlay.is_none()))
             .push(boxed)

@@ -27,6 +27,7 @@ pub const SNAP_PX: f32 = 8.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
+    Dimension,
     Distance,
     Angle,
     Area,
@@ -68,6 +69,7 @@ impl Tool {
 
     pub fn label(self, l: Language) -> &'static str {
         match self {
+            Tool::Dimension => l.text("Maatvoering", "Dimension"),
             Tool::Distance => l.text("Afstand", "Distance"),
             Tool::Angle => l.text("Hoek", "Angle"),
             Tool::Area => l.text("Oppervlak", "Area"),
@@ -83,6 +85,9 @@ impl Tool {
     /// What to click, shown over the viewport while the tool is on.
     pub fn hint(self, l: Language, picks: usize) -> &'static str {
         match (self, picks) {
+            (Tool::Dimension, 0) => l.text("Kies het eerste punt, de rand of het vlak", "Select the first point, edge or face"),
+            (Tool::Dimension, 1) => l.text("Kies de tweede referentie", "Select the second reference"),
+            (Tool::Dimension, _) => l.text("Klik om de maatlijn te plaatsen", "Click to place the dimension line"),
             (Tool::Distance, 0) => l.text("Klik op een punt, rand of vlak", "Click a point, edge or face"),
             (Tool::Distance, _) => l.text("Klik op het tweede punt, rand of vlak", "Click the second point, edge or face"),
             (Tool::Angle, 0) => l.text(
@@ -117,6 +122,7 @@ pub struct Snap {
 
 #[derive(Debug, Clone)]
 pub enum Measurement {
+    Dimension { span: Distance, offset: Vec3 },
     Distance(Distance),
     Angle(Angle),
     Area(FaceRegion),
@@ -129,10 +135,21 @@ pub enum Measurement {
 }
 
 impl Measurement {
+    pub fn from_dimension(d: &crate::document::Dimension3d) -> Self {
+        Self::Dimension {
+            span: Distance {
+                p1: d.start.into(),
+                p2: d.end.into(),
+                extensions: d.extensions.iter().map(|&(a, b)| (a.into(), b.into())).collect(),
+            },
+            offset: d.offset.into(),
+        }
+    }
+
     /// The main value (SI).
     pub fn value(&self) -> (Category, f64) {
         match self {
-            Measurement::Distance(d) => (Category::Length, d.p1.distance(d.p2) as f64),
+            Measurement::Dimension { span: d, .. } | Measurement::Distance(d) => (Category::Length, d.p1.distance(d.p2) as f64),
             Measurement::Angle(a) => (Category::Angle, a.angle as f64),
             Measurement::Area(r) => (Category::Area, r.area),
             Measurement::Volume { result, .. } => (Category::Volume, result.volume),
@@ -144,6 +161,7 @@ impl Measurement {
 
     pub fn title(&self, l: Language) -> String {
         match self {
+            Measurement::Dimension { .. } => l.text("Maatvoering", "Dimension").into(),
             Measurement::Distance(_) => l.text("Afstand", "Distance").into(),
             Measurement::Angle(_) => l.text("Hoek", "Angle").into(),
             Measurement::Area(r) if r.curved => l.text("Oppervlak (gebogen)", "Area (curved)").into(),
@@ -174,7 +192,7 @@ impl Measurement {
     pub fn details(&self, units: &UnitSettings, l: Language) -> Vec<(&'static str, String)> {
         let len = |v: f64| units.format(l, Category::Length, v);
         match self {
-            Measurement::Distance(d) => {
+            Measurement::Dimension { span: d, .. } | Measurement::Distance(d) => {
                 let delta = (d.p2 - d.p1).abs();
                 vec![("ΔX", len(delta.x as f64)), ("ΔY", len(delta.y as f64)), ("ΔZ", len(delta.z as f64))]
             }
@@ -200,6 +218,7 @@ impl Measurement {
     /// Where the label goes (world).
     pub fn anchor(&self) -> Vec3 {
         match self {
+            Measurement::Dimension { span, offset } => (span.p1 + span.p2) * 0.5 + *offset,
             Measurement::Distance(d) => (d.p1 + d.p2) / 2.0,
             Measurement::Angle(a) => {
                 let r = arc_radius(a);
@@ -251,6 +270,27 @@ impl Edges {
 }
 
 impl MeasureState {
+    pub fn placing_dimension(&self) -> bool {
+        self.tool == Some(Tool::Dimension) && self.picks.len() == 2
+    }
+
+    /// Preview and click use the same camera. Move the line parallel to its
+    /// span, even in perspective and when the pointer is over empty space.
+    pub fn dimension_at(&self, vp: Mat4, x: f32, y: f32, w: f32, h: f32) -> Option<Measurement> {
+        if !self.placing_dimension() || w <= 0. || h <= 0. { return None; }
+        let span = geometry::perpendicular(&self.picks[0].entity, &self.picks[1].entity);
+        let axis = (span.p2 - span.p1).try_normalize()?;
+        let center = vp * ((span.p1 + span.p2) * 0.5).extend(1.);
+        if center.w <= 0. { return None; }
+        // Unproject a screen displacement at the midpoint depth. Subtracting
+        // the along-span component preserves the measured distance.
+        let dx = (2. * x / w - 1.) * center.w - center.x;
+        let dy = (1. - 2. * y / h) * center.w - center.y;
+        let delta = (vp.inverse() * Vec3::new(dx, dy, 0.).extend(0.)).truncate();
+        let offset = delta - axis * delta.dot(axis);
+        offset.is_finite().then_some(Measurement::Dimension { span, offset })
+    }
+
     /// Switches a tool on, or off when it is on already.
     pub fn toggle(&mut self, tool: Tool) {
         self.tool = if self.tool == Some(tool) { None } else { Some(tool) };
@@ -379,12 +419,24 @@ impl MeasureState {
                     self.results.push(Measurement::Note { at: hover.snap.entity.pick(), text: text.to_string() });
                 }
             }
-            Tool::Distance | Tool::Angle | Tool::Polygon | Tool::Arrow | Tool::Line | Tool::Cloud => self.add_pick(tool, hover.snap, SNAP_PX * hover.pixel),
+            Tool::Dimension | Tool::Distance | Tool::Angle | Tool::Polygon | Tool::Arrow | Tool::Line | Tool::Cloud => self.add_pick(tool, hover.snap, SNAP_PX * hover.pixel),
         }
     }
 
     fn add_pick(&mut self, tool: Tool, s: Snap, tolerance: f32) {
         match tool {
+            Tool::Dimension => {
+                match self.picks.as_slice() {
+                    [] => self.picks.push(s),
+                    [first] => {
+                        let span = geometry::perpendicular(&first.entity, &s.entity);
+                        if span.p1.distance(span.p2) > 1e-5 {
+                            self.picks.push(s);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             Tool::Distance => {
                 if let Some(first) = self.picks.pop() {
                     self.results.push(Measurement::Distance(geometry::perpendicular(&first.entity, &s.entity)));

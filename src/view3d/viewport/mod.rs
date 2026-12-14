@@ -141,7 +141,6 @@ pub struct Viewport3D<'a> {
     pub cursor3d: bool,
     /// What a drag with each button does.
     pub buttons: MouseButtons,
-    pub profile_edit: bool,
     /// Show the crosshair cursor (measuring) instead of the hand.
     pub crosshair: bool,
     /// Structural instances drawn again on top: the selection and the hover.
@@ -280,7 +279,6 @@ where
                     mouse::Button::Left if state.command || self.drag_selects => Drag::Box,
                     mouse::Button::Left if state.shift => Drag::Pan,
                     mouse::Button::Left => as_set(self.buttons.left),
-                    mouse::Button::Middle if self.profile_edit => if state.shift { Drag::Pan } else { Drag::Orbit },
                     mouse::Button::Middle if state.shift => Drag::Orbit,
                     mouse::Button::Middle => as_set(self.buttons.middle),
                     mouse::Button::Right if state.shift && self.cursor3d => Drag::Cursor3d,
@@ -612,7 +610,6 @@ mod tests {
             bounds: None,
         };
         let view = Viewport3D {
-            profile_edit: false,
             model: None,
             visible: &[],
             camera: Camera::default(),

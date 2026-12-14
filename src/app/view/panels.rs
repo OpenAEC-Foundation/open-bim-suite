@@ -470,7 +470,7 @@ impl App {
         }
 
         // the measurements
-        if self.measure.tool.is_some() || !self.measure.results.is_empty() {
+        if self.measure.tool.is_some() || !self.measure.results.is_empty() || self.scene_dimensions().next().is_some() {
             content = content.push(self.measurements_body(p, l)).push(rule::horizontal(1));
         }
 
@@ -612,7 +612,15 @@ impl App {
         if m.tool == Some(Tool::Note) {
             body = body.push(text_input(l.text("Tekst van de opmerking", "Text of the note"), &m.note).on_input(Message::MeasureNote).size(12).padding(5));
         }
-        if m.results.is_empty() {
+        for (i, dim) in self.scene_dimensions() {
+            let result = crate::measure::Measurement::from_dimension(dim);
+            body = body.push(row![
+                text(result.title(l)).size(12).color(p.text_secondary).width(Fill),
+                text(result.label(units, l)).size(12).font(FONT_BOLD).color(p.text),
+                chip("×".into(), false, self.annotates.then_some(Message::DeleteDimension3d(i))),
+            ].spacing(6).align_y(Center));
+        }
+        if m.results.is_empty() && self.scene_dimensions().next().is_none() {
             body = body.push(
                 text(l.text("Nog geen metingen", "No measurements yet")).size(12).color(p.text_muted),
             );

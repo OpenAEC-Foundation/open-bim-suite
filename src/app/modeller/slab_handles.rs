@@ -261,6 +261,7 @@ impl App {
         };
         let shown = self.slab_handles_shown(&shape);
         Some(EditOverlay {
+            wall_edges: None,
             mesh: None,
             selected_sketch_line: None,
             picked: shown.iter().map(|(h, _, _)| Some(*h) == dragged).collect(),
