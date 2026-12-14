@@ -89,6 +89,10 @@ impl App {
 
     /// The command of key `key`, in the interface language `l`.
     pub(in crate::app) fn model_key(&mut self, key: ModelKey, l: Language) {
+        if self.modeller.grid_edit.is_some() {
+            if matches!(key, ModelKey::Grab | ModelKey::Move) { self.grid_edit_key('g'); }
+            return;
+        }
         let tool = |t: ModelTool| Some((t, t.label(l)));
         match key {
             ModelKey::Select => self.select_tool(),

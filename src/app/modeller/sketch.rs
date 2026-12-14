@@ -238,6 +238,8 @@ impl SketchError {
 /// The sketch of a floor's outline, open.
 #[derive(Debug, Clone)]
 pub struct Sketch {
+    vertex: Option<DVec2>,
+    moving: Option<ProfileMove>,
     /// The floor whose outline it is; none for a new floor, made when the sketch is finished.
     pub element: Option<ElementId>,
     /// A new floor's name and level, as the Slab tool gives them.
@@ -271,6 +273,13 @@ pub struct Sketch {
     pub face: Option<Face>,
 }
 
+#[derive(Debug, Clone)]
+struct ProfileMove {
+    motion: super::point_move::PointMove,
+    before: Vec<Segment>,
+    targets: [DVec2;2],
+}
+
 /// The face of a standing wall a sketch is drawn in: a point of the sketch is so far `along` it
 /// from `origin` and so far up.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -280,6 +289,49 @@ pub struct Face {
 }
 
 impl Sketch {
+    fn begin_point_move(&mut self) {
+        if self.tool != SketchTool::Pick || self.moving.is_some() { return; }
+        let targets = match (self.vertex, self.picked.and_then(|k|self.segments.get(k))) {
+            (Some(p), _) => [p,p],
+            (_,Some(s)) => [s.a,s.b],
+            _ => return,
+        };
+        let mut m = super::point_move::PointMove::default();
+        m.origin = self.cursor;
+        self.moving = Some(ProfileMove { motion:m, before:self.segments.clone(), targets });
+    }
+
+    fn preview_move(&mut self) -> bool {
+        let Some(m) = &self.moving else {return false;};
+        let delta = m.motion.delta();
+        let d = delta.unwrap_or_default();
+        let by = if let Some(face) = self.face {
+            use super::edit::Axis;
+            let along = match m.motion.axis {
+                Some(Axis::X) if face.along.x.abs() > 1e-10 => d.x / face.along.x,
+                Some(Axis::Y) if face.along.y.abs() > 1e-10 => d.y / face.along.y,
+                Some(Axis::X | Axis::Y) => 0.,
+                _ => d.dot(face.along),
+            };
+            DVec2::new(along,d.z)
+        } else {d.truncate()};
+        self.segments.clone_from(&m.before);
+        for s in &mut self.segments {
+            for p in [&mut s.a,&mut s.b] {
+                if m.targets.iter().any(|a| a.distance(*p)<=MEET) { *p+=by; }
+            }
+        }
+        if self.vertex.is_some() { self.vertex = Some(m.targets[0]+by); }
+        self.error = None;
+        delta.is_some() && (d == DVec3::ZERO || by.length_squared()>1e-20)
+    }
+
+    fn confirm_move(&mut self) -> bool {
+        if self.moving.is_none() { return false; }
+        if self.preview_move() { self.moving=None; }
+        true
+    }
+
     /// Where point `p` of the sketch is in the scene.
     fn lift(&self, p: DVec2) -> DVec3 {
         match self.face {
@@ -582,7 +634,7 @@ impl App {
         self.select_tool();
         self.modeller.refusal = None;
         self.measure.tool = None;
-        self.modeller.sketch = Some(Sketch { element: Some(element), new: None, stair: false, path: Vec::new(), slopes: Vec::new(), top, rise, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, held: None, error: None, face });
+        self.modeller.sketch = Some(Sketch { vertex: None, moving: None, element: Some(element), new: None, stair: false, path: Vec::new(), slopes: Vec::new(), top, rise, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, held: None, error: None, face });
     }
 
     /// A tool of the Modeller is chosen (from the ribbon or by its keys): as
@@ -599,7 +651,7 @@ impl App {
     fn open_new_sketch(&mut self, name: &'static str) {
         let (z, _, level) = self.work_plane();
         let top = z + self.modeller.placement.of(super::ModelTool::Slab).offset;
-        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: false, path: Vec::new(), slopes: Vec::new(), top, rise: None, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
+        self.modeller.sketch = Some(Sketch { vertex: None, moving: None, element: None, new: Some((name, level)), stair: false, path: Vec::new(), slopes: Vec::new(), top, rise: None, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
     }
 
     /// The Stair tool's Sketch: opens an empty sketch for a new stair, with the Line tool on, or
@@ -613,7 +665,7 @@ impl App {
         let (z, _, level) = self.work_plane();
         let top = z + self.modeller.placement.of(super::ModelTool::Stair).offset;
         self.modeller.points.clear();
-        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: true, path: Vec::new(), slopes: Vec::new(), top, rise: None, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
+        self.modeller.sketch = Some(Sketch { vertex: None, moving: None, element: None, new: Some((name, level)), stair: true, path: Vec::new(), slopes: Vec::new(), top, rise: None, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
     }
 
     /// The sketch of a new floor or stair leaves, and its tool with it.
@@ -754,8 +806,17 @@ impl App {
         Some(sketch.segments.len())
     }
 
+    pub(crate) fn profile_moving(&self) -> bool {
+        self.modeller.sketch.as_ref().is_some_and(|s| s.moving.is_some())
+    }
+
+    pub(in crate::app) fn confirm_profile_move(&mut self) -> bool {
+        self.modeller.sketch.as_mut().is_some_and(Sketch::confirm_move)
+    }
+
     /// A click in the viewport while the sketch is open. False when none is.
     pub(in crate::app) fn sketch_click(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+        if self.confirm_profile_move() { return true; }
         let Some(tool) = self.modeller.sketch.as_ref().map(|s| s.tool) else { return false };
         self.modeller.refusal = None;
         match tool {
@@ -786,6 +847,7 @@ impl App {
             SketchTool::Pick => {
                 let under = self.sketch_line_under(x, y, width, height).map(|(index, _)| index);
                 if let Some(sketch) = self.modeller.sketch.as_mut() {
+                    sketch.vertex = None;
                     sketch.picked = under;
                 }
             }
@@ -798,6 +860,20 @@ impl App {
     pub(in crate::app) fn sketch_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         if self.modeller.sketch.is_none() {
             return false;
+        }
+        // In pick mode only the cursor's position on the plane is needed.
+        // Avoid rebuilding every snap candidate in the project on each mouse move.
+        if self.modeller.sketch.as_ref().is_some_and(|s| s.tool == SketchTool::Pick) {
+            let at = self.sketch_plane_point(x,y,width,height);
+            let sketch = self.modeller.sketch.as_mut().unwrap();
+            sketch.cursor = at;
+            if let (Some(m),Some(p)) = (&mut sketch.moving,at) {
+                let origin = *m.motion.origin.get_or_insert(p);
+                let d = ((p-origin)/ROUND).round()*ROUND;
+                m.motion.cursor = sketch.face.map_or(d.extend(0.), |f| f.along*d.x + DVec3::Z*d.y);
+                sketch.preview_move();
+            }
+            return true;
         }
         // a new floor lies where the strip of the Slab tool says now
         let z = self.work_plane().0;
@@ -816,6 +892,12 @@ impl App {
     /// the tool go.
     pub(in crate::app) fn sketch_key(&mut self, key: char) {
         let Some(sketch) = self.modeller.sketch.as_mut() else { return };
+        if let Some(m) = &mut sketch.moving {
+            m.motion.key(key);
+            sketch.preview_move();
+            return;
+        }
+        if key.eq_ignore_ascii_case(&'g') { return sketch.begin_point_move(); }
         let tool = match key.to_ascii_lowercase() {
             'l' => SketchTool::Line,
             'r' => SketchTool::Rectangle,
@@ -842,12 +924,18 @@ impl App {
         sketch.tool = if sketch.tool == tool { SketchTool::Pick } else { tool };
         if !continues { sketch.first = None; }
         sketch.second = None;
+        sketch.vertex = None;
         sketch.picked = None;
     }
 
     /// Delete in the sketch: the picked line goes. False when no sketch is open.
     pub(in crate::app) fn sketch_delete(&mut self) -> bool {
         let Some(sketch) = self.modeller.sketch.as_mut() else { return false };
+        if let Some(m) = &mut sketch.moving {
+            m.motion.typed.pop();
+            sketch.preview_move();
+            return true;
+        }
         if let Some(index) = sketch.picked.take().filter(|i| *i < sketch.segments.len()) {
             sketch.segments.remove(index);
             sketch.error = None;
@@ -859,6 +947,11 @@ impl App {
     /// the floor unchanged. False when no sketch is open.
     pub(in crate::app) fn sketch_escape(&mut self) -> bool {
         let Some(sketch) = self.modeller.sketch.as_mut() else { return false };
+        if let Some(m) = sketch.moving.take() {
+            sketch.segments = m.before;
+            if sketch.vertex.is_some() { sketch.vertex=Some(m.targets[0]); }
+            return true;
+        }
         if sketch.first.is_some() {
             (sketch.first, sketch.second) = (None, None);
         } else if sketch.tool == SketchTool::Path && !sketch.path.is_empty() {
@@ -876,6 +969,7 @@ impl App {
     /// opening, if the lines close and the kernel can make the floor; else the sketch stays open
     /// and says why.
     pub(in crate::app) fn finish_sketch(&mut self) {
+        if self.confirm_profile_move() && self.profile_moving() { return; }
         if self.modeller.sketch.as_ref().is_some_and(|s| s.stair) {
             return self.finish_stair_sketch();
         }
@@ -1188,9 +1282,15 @@ impl App {
         let Some(sketch) = self.modeller.sketch.as_mut() else { return false };
         match event {
             EditEvent::Press { index, .. } => {
+                if sketch.confirm_move() { return true; }
                 let Some(&p) = sketch.points().get(index) else { return true };
                 match sketch.tool {
-                    SketchTool::Pick => sketch.held = Some(p),
+                    SketchTool::Pick => {
+                        sketch.held = Some(p);
+                        sketch.vertex = Some(p);
+                        sketch.cursor = Some(p);
+                        sketch.picked = None;
+                    }
                     SketchTool::Copy | SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Path => sketch.place(p),
                     SketchTool::Trim | SketchTool::Trace => {}
                 }
@@ -1207,6 +1307,8 @@ impl App {
                         }
                     }
                     sketch.held = Some(to);
+                    sketch.vertex = Some(to);
+                    sketch.cursor = Some(to);
                     sketch.error = None;
                 }
             }
@@ -1228,7 +1330,7 @@ impl App {
             mesh: None,
             selected_sketch_line: Some(picked.map(|s| s.chords().into_iter().map(up).collect()).unwrap_or_default()),
             // the ends of the picked line, and the point held, show filled
-            picked: points.iter().map(|p| sketch.held.is_some_and(|h| h.distance(*p) <= MEET) || picked.is_some_and(|s| [s.a, s.b].iter().any(|e| e.distance(*p) <= MEET))).collect(),
+            picked: points.iter().map(|p| sketch.held.or(sketch.vertex).is_some_and(|h| h.distance(*p) <= MEET) || picked.is_some_and(|s| [s.a, s.b].iter().any(|e| e.distance(*p) <= MEET))).collect(),
             points: points.iter().map(|p| up(*p)).collect(),
             closed: false,
             lines: Some(lines),
@@ -1345,10 +1447,21 @@ impl App {
     /// The banner while the sketch is open: why it could not finish, and what the keys do.
     pub(in crate::app) fn sketch_hint(&self, l: Language) -> Option<String> {
         let sketch = self.modeller.sketch.as_ref()?;
+        if let Some(m) = &sketch.moving {
+            use super::edit::Axis;
+            let axes = match (sketch.face, m.motion.axis) {
+                (None, Some(Axis::Z)) => l.text("Kies X of Y in dit profiel","Choose X or Y in this profile"),
+                (Some(f), Some(Axis::X)) if f.along.x.abs() < 1e-10 => l.text("Kies Y of Z","Choose Y or Z"),
+                (Some(f), Some(Axis::Y)) if f.along.y.abs() < 1e-10 => l.text("Kies X of Z","Choose X or Z"),
+                (Some(_), _) => l.text("Wandvlak","Wall plane"),
+                _ => "XY",
+            };
+            return Some(format!("{axes} · {}",m.motion.hint(l)));
+        }
         let hint = match sketch.tool {
             SketchTool::Pick => l.text(
-                "Sleep een punt · kies een lijn · Del verwijdert · Tab voltooit · Esc annuleert",
-                "Drag a point · pick a line · Del removes · Tab finishes · Esc cancels",
+                "Punt of lijn · G verplaats · Del verwijdert · Tab klaar · Esc terug",
+                "Point or line · G move · Del removes · Tab finish · Esc cancel",
             ),
             SketchTool::Copy if sketch.picked.is_none() => l.text("Kopiëren: kies een contourlijn", "Copy: select an outline segment"),
             SketchTool::Copy if sketch.first.is_none() => l.text("Kopiëren: kies het basispunt", "Copy: pick the base point"),
@@ -1486,6 +1599,37 @@ mod tests {
     fn slab_of(app: &App, id: ElementId) -> (Vec<DVec2>, Vec<Vec<DVec2>>, Vec<f64>) {
         let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, bulges, .. }, .. }) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
         (outline, holes, bulges)
+    }
+
+    #[test]
+    fn g_moves_a_picked_profile_line_and_a_single_corner_with_numeric_preview() {
+        let (mut app, id) = floor();
+        let _ = app.update(Message::EditProfile);
+        click(&mut app, 4., 1.5);
+        for c in "gx0,5".chars() { let _ = app.update(Message::EditKey(c)); }
+        let profile = |a:&App| a.modeller.sketch.as_ref().unwrap().segments.clone();
+        assert_eq!(profile(&app)[1].a.x, 4.5);
+        assert_eq!(profile(&app)[1].b.x, 4.5);
+        assert_eq!(profile(&app)[2].a.x, 4.5);
+        let _ = app.update(Message::Escape);
+        assert_eq!(profile(&app)[1].b.x, 4.);
+        let _ = app.update(Message::Edit(EditEvent::Press { index:0,add:false }));
+        let _ = app.update(Message::Edit(EditEvent::Release));
+        for c in "gy-0.58".chars() { let _ = app.update(Message::EditKey(c)); }
+        let _ = app.update(Message::DeletePicked);
+        let _ = app.update(Message::MeasureFinish);
+        assert_eq!(profile(&app)[0].a.y, -0.5);
+        assert_eq!(profile(&app)[0].b.y, 0.);
+        let _ = app.update(Message::EditProfile);
+        assert!(slab_of(&app,id).0.contains(&DVec2::new(0.,-0.5)));
+    }
+
+    #[test]
+    fn tab_navigation_on_floor() {
+        let (mut app, _) = floor();
+        let _ = app.update(Message::EditProfile);
+        assert!(app.modeller.sketch.is_some());
+        super::super::edit::check_tab_navigation(&app);
     }
 
     #[test]

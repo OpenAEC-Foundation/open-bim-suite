@@ -478,7 +478,11 @@ mod tests {
         assert!(app.wants_tab());
         let _ = app.update(Message::EditProfile);
         assert!(app.editing_mesh());
-        for c in "agx2".chars() { let _ = app.update(Message::EditKey(c)); }
+        super::super::edit::check_tab_navigation(&app);
+        for c in "ag".chars() { let _ = app.update(Message::EditKey(c)); }
+        assert!(app.edit_follows_cursor());
+        super::super::edit::check_tab_navigation(&app);
+        for c in "x2".chars() { let _ = app.update(Message::EditKey(c)); }
         let _ = app.update(Message::MeasureFinish);
         let _ = app.update(Message::EditProfile);
         let l = &app.models[0].model.layers[0];

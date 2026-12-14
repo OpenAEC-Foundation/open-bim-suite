@@ -286,7 +286,9 @@ pub fn write(model: &Model, document: &Document, file_name: &str, out: &mut impl
     // from which the reader gives them back to the modelled project
     let mut project_children = Map::new();
     project_children.insert("Building".into(), building.clone().into());
+    let base = levels.iter().map(|l| l.elevation).reduce(f64::min).unwrap_or_default() as f32;
     for (i, grid) in model.project.grids.iter().enumerate() {
+        let z_offsets = [grid.a, grid.b].map(|p| (f64::from(p[2] - base) * 1e4).round() / 1e4);
         let path = uuid(&format!("{file_name}/grid/{i}"));
         // to a tenth of a millimetre: the scene keeps them in single precision
         let end = |p: [f32; 3]| json!([(f64::from(p[0]) * 1e4).round() / 1e4, (f64::from(p[1]) * 1e4).round() / 1e4]);
@@ -297,7 +299,7 @@ pub fn write(model: &Model, document: &Document, file_name: &str, out: &mut impl
             key = format!("Grid {} ({n})", grid.name);
         }
         project_children.insert(key, path.clone().into());
-        data.push(json!({"path": path, "attributes": {"bsi::ifc::class": {"code": "IfcGridAxis"}, "bsi::ifc::prop::Name": grid.name, GRID: {"name": grid.name, "start": end(grid.a), "end": end(grid.b)}}}));
+        data.push(json!({"path": path, "attributes": {"bsi::ifc::class": {"code": "IfcGridAxis"}, "bsi::ifc::prop::Name": grid.name, GRID: {"name": grid.name, "start": end(grid.a), "end": end(grid.b), "z_offsets": z_offsets}}}));
     }
     // the library of a modelled project: its materials and types, as a library file holds them
     data.extend(model.project.types.iter().cloned());

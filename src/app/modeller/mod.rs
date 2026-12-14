@@ -57,6 +57,7 @@ mod pile_symbols;
 pub mod structure;
 pub mod temp_dims;
 pub mod sketch;
+mod point_move;
 pub mod tops;
 pub mod typed_length;
 pub mod typed_move;
@@ -314,7 +315,7 @@ pub struct Modeller {
     /// The picked grid lines being dragged (see `grids::GridDrag`).
     pub grid_drag: Option<grids::GridDrag>,
     /// Original lines for cancelling an endpoint edit.
-    pub grid_edit: Option<Vec<(usize, bim_core::GridDef)>>,
+    pub grid_edit: Option<grids::GridEdit>,
     /// The angle typed for the turn under way (degrees).
     pub turn_typed: String,
     /// Which snaps are on (see `snaps`).

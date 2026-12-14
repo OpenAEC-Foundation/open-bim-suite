@@ -102,6 +102,15 @@ impl App {
                 line.a[..2].copy_from_slice(&preview.start.as_vec2().to_array());
                 line.b[..2].copy_from_slice(&preview.end.as_vec2().to_array());
             }
+            if let Some(edit) = &self.modeller.grid_edit {
+                if let Some(by) = edit.moving.as_ref().and_then(|m| m.delta()) {
+                    for (end, p) in [&mut line.a, &mut line.b].into_iter().enumerate() {
+                        if edit.selected.contains(&(i,end)) {
+                            *p = (glam::Vec3::from_array(*p) + by.as_vec3()).to_array();
+                        }
+                    }
+                }
+            }
             Datum { line, kind: DatumKind::Grid(i) }
         };
         let Some(view) = self.shown_view() else {
@@ -321,6 +330,24 @@ impl App {
         let picked = self.picked_modelled_grids();
         let modelled = self.picked_modelled_grid().is_some();
         let mut rows = column![].spacing(5);
+        if let Some(edit) = &self.modeller.grid_edit {
+            rows = rows.push(row(l.text("Eindpunten", "Endpoints"), edit.selected.len().to_string()));
+            if let Some(by) = edit.moving.as_ref().and_then(|m| m.delta()) {
+                for (axis,d) in [("ΔX",by.x),("ΔY",by.y),("ΔZ",by.z)] {
+                    rows = rows.push(row(axis,format!("{d:+.3} m")));
+                }
+            }
+            if let [(index,end)] = edit.selected.as_slice() {
+                let line = self.model.as_ref()?.project.grids.get(*index)?;
+                let pt = Vec3::from_array([line.a,line.b][*end]);
+                let by = edit.moving.as_ref().and_then(|m| m.delta()).unwrap_or_default();
+                rows = rows.push(row(l.text("Naam","Name"),line.name.clone()));
+                for (axis,d) in ["X","Y","Z"].into_iter().zip((pt.as_dvec3()+by).to_array()) {
+                    rows = rows.push(row(axis,format!("{d:.3} m")));
+                }
+            }
+            return Some(rows.into());
+        }
         if self.grids_picked().len() > 1 {
             rows = rows.push(row(l.text("Geselecteerd", "Selected"), self.grids_picked().len().to_string()));
         }
@@ -346,7 +373,7 @@ impl App {
         }
         rows = rows
             .push(row(l.text("Richting", "Direction"), format!("{direction:.1}°")))
-            .push(row(l.text("Hoogte", "Elevation"), format!("{:+.3} m", a.z)))
+            .push(row(l.text("Hoogte", "Elevation"), if a.z == b.z { format!("{:+.3} m", a.z) } else { format!("{:+.3} → {:+.3} m",a.z,b.z) }))
             .push(row(l.text("Begin", "Start"), end(a)))
             .push(row(l.text("Eind", "End"), end(b)));
         if modelled {

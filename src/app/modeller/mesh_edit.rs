@@ -272,6 +272,11 @@ impl App {
     pub(in crate::app) fn mesh_pick(&mut self, x: f32, y: f32, width: f32, height: f32, add: bool) -> bool {
         let Some(edit) = self.modeller.edit.as_ref().filter(|e| e.grab.is_none()) else { return false };
         let Some(mesh) = &edit.mesh else { return false };
+        // Vertex clicks are handled by the overlay. Empty space deselects.
+        if mesh.mode == Mode::Vertex {
+            if !add { self.modeller.edit.as_mut().unwrap().picked.clear(); }
+            return true;
+        }
         let vp = self.camera.view_proj(width / height) * self.model_matrix();
         let screen: Vec<_> = mesh
             .points
@@ -309,7 +314,7 @@ impl App {
             if mesh.mode == Mode::Face {
                 continue;
             }
-            let mut distance = if mesh.mode == Mode::Edge { f32::INFINITY } else { 5.0 };
+            let mut distance = f32::INFINITY;
             for k in 0..3 {
                 let j = (k + 1) % 3;
                 let start = pts[k].truncate();
@@ -367,10 +372,14 @@ impl App {
             .modeller
             .refusal
             .map(|r| l.translate(r.reason()))
-            .unwrap_or_else(|| l.text("G verplaats · Ctrl meer · X/Y/Z · Tab klaar · Esc terug", "G move · Ctrl add · X/Y/Z · Tab finish · Esc cancel"));
-        let typed = self.typed_distance().unwrap_or("");
+            .unwrap_or_else(|| l.text("G verplaats · Shift/Ctrl meer · X/Y/Z · Tab klaar · Esc terug", "G move · Shift/Ctrl add · X/Y/Z · Tab finish · Esc cancel"));
+        let typed = edit.grab.as_ref().map(|g| {
+            let axis = g.axis.map_or(String::new(), |a| format!("{a:?} "));
+            let distance = if g.typed.is_empty() { format!("{:.3}", g.delta.length()) } else { g.typed.clone() };
+            format!("G {axis}{distance} m")
+        }).unwrap_or_default();
         Some(format!(
-            "{} / {} {} · {} {} · {} {} · {action} {typed}",
+            "{} / {} {} · {} {} · {} {} · {typed} {action}",
             edit.picked.len(),
             mesh.points.len(),
             l.text("punten", "vertices"),

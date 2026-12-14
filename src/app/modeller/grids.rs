@@ -39,6 +39,7 @@
 //! takes back an element, and the project's IFCX file holds them.
 
 use crate::app::placing::PlacingOverlay;
+pub use super::point_move::GridEdit;
 use crate::app::App;
 use crate::model::GridLine;
 use glam::{DVec2, DVec3};
@@ -285,7 +286,7 @@ impl App {
     }
 
     /// Picks the modelled grid lines `indices`, beside what is selected.
-    fn pick_modelled_grids(&mut self, indices: &[usize]) {
+    pub(super) fn pick_modelled_grids(&mut self, indices: &[usize]) {
         let shown: Vec<usize> = indices.iter().filter_map(|&i| self.shown_grid(i)).collect();
         self.set_picked_grids(shown);
     }
@@ -347,7 +348,10 @@ impl App {
     }
 
     pub(in crate::app) fn cancel_grid_ends(&mut self) {
-        let Some(before) = self.modeller.grid_edit.take() else { return };
+        if let Some(edit) = self.modeller.grid_edit.as_mut() {
+            if edit.moving.take().is_some() { return; }
+        }
+        let Some(GridEdit { before, .. }) = self.modeller.grid_edit.take() else { return };
         self.modeller.grid_drag = None;
         let mut picked = Vec::new();
         let mut changed = false;
@@ -370,6 +374,11 @@ impl App {
     pub(in crate::app) fn drag_grids(&mut self, from: (f32, f32), to: (f32, f32), width: f32, height: f32, done: bool) -> bool {
         let (width, height) = (width.max(1.0), height.max(1.0));
         let (z, _, _) = self.work_plane();
+        if self.modeller.grid_edit.as_ref().is_some_and(|e| e.moving.is_some()) {
+            self.grid_move_hover(to.0,to.1,width,height);
+            if done { self.finish_grid_move(); }
+            return true;
+        }
         if self.modeller.grid_drag.is_none() {
             if !self.drag_selects() {
                 return false;
@@ -380,11 +389,14 @@ impl App {
                     .filter(|(_,_,p)| p.distance(cursor) <= 9.)
                     .min_by(|a,b| a.2.distance(cursor).total_cmp(&b.2.distance(cursor)));
                 if let Some((g,end,_)) = handle {
+                    let edit = self.modeller.grid_edit.as_mut().unwrap();
+                    if !edit.selected.is_empty() && !edit.selected.contains(&(g,end)) { edit.selected=vec![(g,end)]; }
                     (g, Some(end))
                 } else {
-                    let bubble = self.grids_picked().into_iter().find_map(|g|
+                    let locked = self.locked_shown_grids();
+                    let bubble = self.grids_picked().into_iter().filter(|g| !locked.contains(g)).find_map(|g|
                         self.grid_end_at(g, from.0, from.1, width, height).map(|end| (g,Some(end))));
-                    let Some(hit) = bubble else { return true };
+                    let Some(hit) = bubble else { return false };
                     hit
                 }
             } else {
@@ -442,10 +454,13 @@ impl App {
                     let by = ((at.truncate() - drag.origin).dot(outward) / DRAG_ROUND).round() * DRAG_ROUND;
                     for &(index, shown) in &drag.indices {
                         let Some(line) = drag.before.get(index).cloned() else { continue };
-                        let moved = match end {
-                            1 => bim_core::GridDef { end: line.end + way(&line) * by, ..line.clone() },
-                            _ => bim_core::GridDef { start: line.start + way(&line) * by, ..line.clone() },
-                        };
+                        let mut moved = line.clone();
+                        if let Some(edit) = self.modeller.grid_edit.as_ref().filter(|e| !e.selected.is_empty()) {
+                            let delta = outward * by;
+                            if edit.selected.contains(&(shown,0)) { moved.start += delta; }
+                            if edit.selected.contains(&(shown,1)) { moved.end += delta; }
+                        } else if end == 1 { moved.end += way(&line) * by; }
+                        else { moved.start += way(&line) * by; }
                         // it may shorten to a hand's width, not to nothing or past its other end
                         if (moved.end - moved.start).dot((line.end - line.start).normalize_or_zero()) < 0.01 {
                             continue;
@@ -685,12 +700,12 @@ impl App {
     pub(in crate::app) fn modelled_grid_lines(&self) -> Vec<GridLine> {
         let z = self.document.levels().iter().map(|l| l.elevation).fold(f64::INFINITY, f64::min);
         let z = if z.is_finite() { z as f32 } else { 0.0 };
-        self.modeller.model.grids().iter().map(|g| GridLine { name: g.name.clone(), a: [g.start.x as f32, g.start.y as f32, z], b: [g.end.x as f32, g.end.y as f32, z] }).collect()
+        self.modeller.model.grids().iter().map(|g| GridLine { name: g.name.clone(), a: [g.start.x as f32, g.start.y as f32, z + g.z_offsets[0] as f32], b: [g.end.x as f32, g.end.y as f32, z + g.z_offsets[1] as f32] }).collect()
     }
 
     /// Which of the grid lines shown modelled grid line `index` is: the scene may hold those of
     /// opened files too.
-    fn shown_grid(&self, index: usize) -> Option<usize> {
+    pub(super) fn shown_grid(&self, index: usize) -> Option<usize> {
         let line = self.modelled_grid_lines().into_iter().nth(index)?;
         self.model.as_ref()?.project.grids.iter().position(|g| *g == line)
     }
@@ -1061,6 +1076,46 @@ mod tests {
         let _ = app.update(Message::GridLength("abc".into()));
         let _ = app.update(Message::GridLengthDone);
         assert_eq!(app.modeller.model.grids()[0].end, DVec2::new(2.0, 5.5));
+    }
+
+    #[test]
+    fn tab_box_moves_only_the_enclosed_ends_and_preserves_height() {
+        use super::super::keys::ModelKey;
+        use crate::viewport::Navigate;
+        let mut app = three_grid_lines();
+        app.set_picked_grids(vec![0,1,2]);
+        let before = app.modeller.model.grids().to_vec();
+        let _ = app.update(Message::EditProfile);
+        let hs = app.handles_shown().unwrap();
+        let (a,b) = (hs[1].unwrap(),hs[5].unwrap());
+        let (width,height) = app.viewport_size;
+        let _ = app.update(Message::Navigate(Navigate::Box {
+            x0:a.0.max(b.0)+14., y0:a.1-14., x1:a.0.min(b.0)-14., y1:b.1+14., width,height,done:true,add:false
+        }));
+        assert_eq!(app.modeller.grid_edit.as_ref().unwrap().selected.len(),2);
+        for (command,value) in [(ModelKey::Grab,"x1"),(ModelKey::Move,"y-0,5"),(ModelKey::Grab,"z2")] {
+            let _ = app.update(Message::ModelKey(command,openaec_ui::Language::English));
+            for c in value.chars() { let _ = app.update(Message::EditKey(c)); }
+            assert!(app.modeller.grid_edit.as_ref().unwrap().moving.is_some());
+            let _ = app.update(Message::MeasureFinish);
+        }
+        let now = app.modeller.model.grids().to_vec();
+        assert_eq!(now[1],before[1]);
+        for i in [0,2] {
+            assert_eq!(now[i].start,before[i].start);
+            assert_eq!(now[i].end,before[i].end + DVec2::new(1.,-0.5));
+            assert_eq!(now[i].z_offsets,[0.,2.]);
+        }
+        for c in "gx2".chars() {let _ = app.update(Message::EditKey(c));}
+        let _ = app.update(Message::Escape);
+        assert!(app.modeller.grid_edit.is_some());
+        let _ = app.update(Message::EditProfile);
+        assert_eq!(app.modeller.model.grids(),now);
+        let bytes = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "grid.ifcx").unwrap();
+        let source = crate::loaders::Source::Bytes { name:"grid.ifcx".into(), data:std::sync::Arc::new(bytes) };
+        let mut back = crate::app::App::default();
+        back.set_model(std::sync::Arc::new(crate::loaders::load_with(&source,&crate::loaders::Progress::default()).unwrap()));
+        assert_eq!(back.modeller.model.grids(),now);
     }
 
     #[test]

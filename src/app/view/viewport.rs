@@ -49,7 +49,9 @@ impl App {
                 })
                 .collect::<Vec<_>>(),
         );
+        let profile_edit = self.editing_mesh() || self.modeller.sketch.is_some() || self.modeller.grid_edit.is_some();
         let scene = shader(Viewport3D {
+            profile_edit,
             model: self.model.as_ref(),
             visible: &self.visible,
             camera: self.camera,
@@ -60,8 +62,8 @@ impl App {
             drag_selects: self.drag_selects(),
             cursor3d: self.has_cursor3d(),
             buttons: self.mouse_buttons,
-            hover: (self.measure.tool.is_some() || self.structural_hover_on() || self.edit_follows_cursor() || self.modeller.sketch.is_some() || self.modeller.grab.is_some() || self.modeller.tool.is_some() || self.modeller.grid_tool || self.copying() || self.modeller.rebar_edit.is_some() || self.modeller.rebar_on.is_some()) && !self.plane_picking,
-            crosshair: (self.measure.tool.is_some() && !self.plane_picking) || (self.shown_view().is_some() && (self.dimension_tool || self.note_tool)),
+            hover: (self.modeller.grid_edit.as_ref().is_some_and(|e| e.moving.is_some()) || self.measure.tool.is_some() || self.structural_hover_on() || self.edit_follows_cursor() || self.modeller.sketch.is_some() || self.modeller.grab.is_some() || self.modeller.tool.is_some() || self.modeller.grid_tool || self.copying() || self.modeller.rebar_edit.is_some() || self.modeller.rebar_on.is_some()) && !self.plane_picking,
+            crosshair: profile_edit || (self.measure.tool.is_some() && !self.plane_picking) || (self.shown_view().is_some() && (self.dimension_tool || self.note_tool)),
             structural_selected: &self.structural.selected_marks,
             structural_hovered: &self.structural.hovered_marks,
             structural_shown: self.structural.shown_marks.as_ref(),
@@ -273,6 +275,7 @@ impl App {
                     ink: p.text_secondary,
                     picked: self.grids_picked(),
                     edit_ends: self.modeller.grid_edit.is_some(),
+                    selected_ends: self.modeller.grid_edit.as_ref().map(|e| e.selected.clone()).unwrap_or_default(),
                     locked: self.locked_shown_grids(),
                     accent: p.accent,
                     seen: if self.shown_view().is_none() { self.heads_seen.1.clone() } else { Vec::new() },

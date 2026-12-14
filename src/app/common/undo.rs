@@ -213,7 +213,7 @@ impl App {
     #[cfg(test)]
     pub(crate) fn modeller_insert_grid_for_test(&mut self) {
         let n = self.modeller.model.grids().len();
-        let grid = bim_core::GridDef { name: format!("T{n}"), start: glam::DVec2::new(n as f64, 0.0), end: glam::DVec2::new(n as f64, 5.0), locked: false };
+        let grid = bim_core::GridDef { name: format!("T{n}"), start: glam::DVec2::new(n as f64, 0.0), end: glam::DVec2::new(n as f64, 5.0), z_offsets: [0.; 2], locked: false };
         let _ = self.modeller.model.insert_grid(grid);
     }
 

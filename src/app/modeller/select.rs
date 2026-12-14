@@ -45,6 +45,10 @@ impl App {
     /// The mouse gestures under the viewport while the Select tool of the Modeller is on, where a
     /// drag draws a box; none elsewhere.
     pub(crate) fn modeller_gestures(&self, l: Language) -> Option<&'static str> {
+        if self.modeller.grid_edit.is_some() {
+            return Some(l.text("Slepen voor kader · Shift voor extra punten · Middelste knop draaien · Shift + middelste pannen · Wiel zoomen",
+                "Drag to select · Shift to add · Middle drag to orbit · Shift + middle to pan · Wheel to zoom"));
+        }
         self.drag_selects().then(|| {
             l.text(
                 "Klik: selecteren · Slepen: kader (rechts: binnen, links: raakt) · Shift: erbij · Rechtsklik: menu · Middelste knop: pannen · Shift + middelste: orbit · Wiel: zoomen · F: passend",
@@ -71,8 +75,9 @@ impl App {
 
     /// The status line of the Select tool in the Modeller; none elsewhere or with a tool on.
     pub(in crate::app) fn select_hint(&self, l: Language) -> Option<String> {
-        if self.modeller.grid_edit.is_some() {
-            return Some(l.text("Stramien · Sleep een eindpunt · Tab: klaar · Esc: annuleren", "Grid · Drag an endpoint · Tab: finish · Esc: cancel").into());
+        if let Some(edit) = &self.modeller.grid_edit {
+            if let Some(m) = &edit.moving { return Some(m.hint(l)); }
+            return Some(format!("{} · {}", edit.selected.len(), l.text("Eindpunten · klik of kader · G / MV · X/Y/Z · Tab klaar", "Endpoints · click or box · G / MV · X/Y/Z · Tab finish")));
         }
         (self.modeller.in_modeller && self.modeller.shown.is_some() && self.selecting())
             .then(|| {

@@ -385,6 +385,13 @@ impl Studio {
                         }
                     }
                 }
+                if self.dialog.is_none() && !press.modifiers.control() && !press.modifiers.alt()
+                    && (self.app.profile_moving() || self.app.modeller.grid_edit.as_ref().is_some_and(|e| e.moving.is_some())) {
+                    if let Key::Character(c) = &press.key {
+                        self.keys.clear();
+                        if let Some(c) = c.chars().next() { return self.update(Msg::App(Message::EditKey(c))); }
+                    }
+                }
                 // and in the sketch of a floor L, R, A and T are its tools
                 let sketching = self.app.modeller.sketch.is_some();
                 if self.dialog.is_none() && sketching && !press.modifiers.control() && !press.modifiers.alt() {
@@ -400,7 +407,7 @@ impl Studio {
                     }
                     self.keys.clear();
                     if let Key::Character(c) = &press.key {
-                        if let Some(c) = c.chars().next().filter(|c| "lrcaotphLRCAOTPH".contains(*c)) {
+                        if let Some(c) = c.chars().next().filter(|c| "glrcaotphGLRCAOTPH".contains(*c)) {
                             return self.update(Msg::App(Message::EditKey(c)));
                         }
                     }

@@ -554,6 +554,7 @@ impl App {
                     self.viewport_origin = (x, y);
                     self.viewport_size = (width, height);
                 }
+                Navigate::Pick { x, y, width, height, add } if self.grid_end_pick(x,y,width,height,add) => {}
                 Navigate::Pick { x, y, width, height, add } => self.pick(x, y, width, height, add),
                 Navigate::Context { x, y, width, height } => self.context_click(x, y, width, height),
                 Navigate::Cursor3d { x, y, width, height } => self.place_cursor3d(x, y, width, height),
@@ -564,11 +565,12 @@ impl App {
                 Navigate::Box { x0, y0, x1, y1, width, height, done, add } => {
                     let rect = (Vec2::new(x0, y0), Vec2::new(x1, y1));
                     self.box_select = (!done).then_some(rect);
-                    if done {
+                    if done && !self.grid_end_box(rect,width,height,add) {
                         self.select_box(rect, width, height, add);
                     }
                 }
                 Navigate::Hover { x, y, width, height } if self.rebar_hover(x, y, width, height) || self.rebar_area_hover(x, y, width, height) => {}
+                Navigate::Hover { x, y, width, height } if self.grid_move_hover(x,y,width,height) => {}
                 Navigate::Hover { x, y, width, height } if self.grab_hover(x, y, width, height) => {}
                 Navigate::Hover { x, y, width, height } if self.sketch_hover(x, y, width, height) => {}
                 Navigate::Hover { x, y, width, height } if self.edit_hover(x, y, width, height) => {}
@@ -909,6 +911,9 @@ impl App {
             }
             // in Docs Backspace goes to the folder above, as in a file manager
             Message::DeletePicked if self.docs.shown => return self.docs_update(DocsMessage::Up),
+            Message::DeletePicked if self.modeller.grid_edit.is_some() => {
+                if let Some(m) = self.modeller.grid_edit.as_mut().and_then(|e| e.moving.as_mut()) { m.typed.pop(); }
+            }
             Message::DeletePicked => {
                 if self.tool_backspace() {
                     // a length typed for what a tool draws: its last character goes
@@ -1201,12 +1206,15 @@ impl App {
             // Enter while a distance is typed in a move puts the move down
             Message::MeasureFinish if self.tool_enter() => {}
             Message::MeasureFinish if self.modeller.rebar_edit.is_some() => self.rebar_action(reinforcement::Action::Finish),
+            Message::MeasureFinish if self.modeller.grid_edit.is_some() => { self.finish_grid_move(); }
+            Message::MeasureFinish if self.confirm_profile_move() => {}
             Message::MeasureFinish if self.modeller.sketch.is_some() => self.finish_sketch(),
             Message::MeasureFinish if self.modeller.tool.is_some() => self.set_model_tool(None),
             // in Docs Enter opens the picked file
             Message::MeasureFinish if self.docs.shown => return self.docs_update(DocsMessage::Enter),
             Message::MeasureFinish if self.put_grab_down() => {}
             Message::MeasureFinish if self.edit_enter() => {}
+            Message::MeasureFinish if self.edit_follows_cursor() => self.put_down(),
             // Enter while Rotate waits for its centre: about the 3D cursor
             Message::MeasureFinish if self.rotate_about_cursor3d() => {}
             Message::MeasureFinish => self.measure.finish(),

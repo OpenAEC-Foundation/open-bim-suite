@@ -67,6 +67,7 @@ pub struct GridOverlay {
     /// The picked grids (of the model), drawn over in light blue.
     pub picked: Vec<usize>,
     pub edit_ends: bool,
+    pub selected_ends: Vec<(usize,usize)>,
     /// The locked grids (of the model): drawn in amber with a padlock at each bubble.
     pub locked: Vec<usize>,
     pub accent: Color,
@@ -327,10 +328,11 @@ impl<Message> canvas::Program<Message> for GridOverlay {
                 }
             }
             if self.edit_ends && picked && !locked {
-                for end in [grid.a, grid.b] {
+                for (index,end) in [grid.a, grid.b].into_iter().enumerate() {
                     if let Some(at) = project(&self.view_proj, size, Vec3::from_array(end)) {
                         let handle = Path::rectangle(Point::new(at.x-5.,at.y-5.), iced::Size::new(10.,10.));
-                        frame.fill(&handle, self.fill);
+                        let active = matches!(datum.kind, DatumKind::Grid(g) if self.selected_ends.contains(&(g,index)));
+                        frame.fill(&handle, if active { PICKED } else { self.fill });
                         frame.stroke(&handle, canvas::Stroke::default().with_color(PICKED).with_width(2.));
                     }
                 }

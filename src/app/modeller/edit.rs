@@ -199,7 +199,9 @@ impl App {
         if self.modeller.edit.as_ref().is_some_and(|e| e.mesh.is_some()) {
             return self.finish_mesh();
         }
-        if self.modeller.grid_edit.take().is_some() {
+        if self.modeller.grid_edit.is_some() {
+            if !self.finish_grid_move() { return; }
+            self.modeller.grid_edit = None;
             self.modeller.grid_drag = None;
             return;
         }
@@ -209,7 +211,7 @@ impl App {
                 self.modeller.refusal = Some(bim_core::Refusal::Locked);
                 return;
             }
-            self.modeller.grid_edit = Some(indices.into_iter().map(|i| (i, self.modeller.model.grids()[i].clone())).collect());
+            self.modeller.grid_edit = Some(super::grids::GridEdit { before: indices.into_iter().map(|i| (i, self.modeller.model.grids()[i].clone())).collect(), ..Default::default() });
             return;
         }
         if self.modeller.rebar_edit.is_some() { return self.rebar_action(crate::app::reinforcement::Action::Finish); }
@@ -338,7 +340,7 @@ impl App {
     /// every point.
     pub(in crate::app) fn edit_key(&mut self, key: char) {
         // elements grabbed with G take the axis keys and the digits
-        if self.grab_key(key) {
+        if self.grid_edit_key(key) || self.grab_key(key) {
             return;
         }
         if self.modeller.sketch.is_some() {
@@ -682,7 +684,7 @@ impl canvas::Program<Message> for EditOverlay {
     fn update(&self, state: &mut EditState, event: &iced::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<Message>> {
         match event {
             iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
-                state.ctrl = m.control();
+                state.ctrl = m.control() || (self.mesh.is_some() && m.shift());
                 None
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
@@ -711,6 +713,11 @@ impl canvas::Program<Message> for EditOverlay {
                 };
                 state.dragging = true;
                 Some(canvas::Action::publish(Message::from(EditEvent::Press { index, add: state.ctrl })).and_capture())
+            }
+            iced::Event::Window(iced::window::Event::Unfocused) => {
+                state.ctrl = false;
+                state.hover = None;
+                std::mem::take(&mut state.dragging).then(|| canvas::Action::publish(Message::from(EditEvent::Release)))
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
                 state.dragging = false;
@@ -762,19 +769,19 @@ impl canvas::Program<Message> for EditOverlay {
             }
         }
         if let Some((_, mode, _)) = &self.mesh {
-            // Batch the vertex markers by colour, regardless of mesh size.
+            // Independent quads avoid tessellating one self-overlapping fill
+            // when thousands of vertices project to the same few pixels.
             for selected in [false, true] {
                 if !selected && *mode != super::mesh_edit::Mode::Vertex { continue; }
-                let dots = Path::new(|path| {
-                    for (i, p) in shown.iter().enumerate() {
-                        let Some(p) = p else { continue };
-                        if self.picked[i] != selected { continue; }
-                        let r = if state.hover == Some(i) { 5.5 } else if n > 100 { 1.8 } else { 3.5 };
-                        path.rectangle(Point::new(p.x-r,p.y-r), Size::new(2.0*r,2.0*r));
-                    }
-                });
-                frame.fill(&dots, if selected { self.ink } else { self.fill });
-                frame.stroke(&dots, canvas::Stroke::default().with_color(self.ink).with_width(1.0));
+                for (i, p) in shown.iter().enumerate() {
+                    let Some(p) = p else { continue };
+                    if self.picked[i] != selected { continue; }
+                    let r = if state.hover == Some(i) { 5.5 } else if n > 100 { 1.8 } else { 3.5 };
+                    if p.x < -r || p.y < -r || p.x > bounds.width+r || p.y > bounds.height+r { continue; }
+                    let mut square = |r:f32, color| frame.fill_rectangle(Point::new(p.x-r,p.y-r), Size::new(2.*r,2.*r), color);
+                    square(r+0.5,self.ink);
+                    if !selected { square(r-0.5,self.fill); }
+                }
             }
             return vec![frame.into_geometry()];
         }
@@ -792,12 +799,58 @@ impl canvas::Program<Message> for EditOverlay {
         if state.dragging {
             return mouse::Interaction::Grabbing;
         }
+        // An interaction on this full-size layer hides the pointer from the
+        // scene below it. The scene supplies the crosshair in profile and mesh mode.
+        if self.selected_sketch_line.is_some() {
+            return mouse::Interaction::None;
+        }
         match cursor.position_in(bounds) {
             Some(p) if self.handle_at(bounds.size(), p).is_some() => mouse::Interaction::Grab,
-            Some(_) if self.selected_sketch_line.is_some() => mouse::Interaction::Crosshair,
             _ => mouse::Interaction::None,
         }
     }
+}
+
+#[cfg(test)]
+pub(super) fn check_tab_navigation(app: &App) {
+    use crate::viewport::Navigate;
+    use iced_test::runtime::UserInterface;
+    let size = Size::new(1000., 800.);
+    let mut renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(iced::Font::DEFAULT, iced::Pixels(12.)));
+    let view = app.viewport_view(app.theme.palette(), openaec_ui::Language::English);
+    let mut ui = UserInterface::build(view, size, Default::default(), &mut renderer);
+    let mut messages = Vec::new();
+    if app.edit_follows_cursor() || app.modeller.sketch.is_some() {
+        let position = Point::new(480.,355.);
+        let redraw = || iced::Event::Window(iced::window::Event::RedrawRequested(iced::time::Instant::now()));
+        let events = [redraw(), iced::Event::Mouse(mouse::Event::CursorMoved { position }), redraw()];
+        let _ = ui.update(&events, mouse::Cursor::Available(position), &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+        assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Hover { .. }))), "preview blocked: {messages:?}");
+    }
+    let mut send = |event, x| {
+        let cursor = mouse::Cursor::Available(Point::new(x, 355.));
+        let _ = ui.update(&[iced::Event::Mouse(event)], cursor, &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+    };
+    send(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Lines { x: 0., y: 1. } }, 480.);
+    send(mouse::Event::ButtonPressed(mouse::Button::Middle), 480.);
+    for x in [490., 500., 510.] {
+        send(mouse::Event::CursorMoved { position: Point::new(x, 355.) }, x);
+    }
+    send(mouse::Event::ButtonReleased(mouse::Button::Middle), 510.);
+    assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Zoom { .. }))), "wheel blocked: {messages:?}");
+    assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Orbit { .. }))), "drag blocked: {messages:?}");
+    let cursor = mouse::Cursor::Available(Point::new(520., 355.));
+    let events = [
+        iced::Event::Keyboard(keyboard::Event::ModifiersChanged(keyboard::Modifiers::SHIFT)),
+        iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)),
+    ];
+    let _ = ui.update(&events, cursor, &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+    for x in [540.,560.,580.] {
+        let position = Point::new(x,355.);
+        let event = iced::Event::Mouse(mouse::Event::CursorMoved { position });
+        let _ = ui.update(&[event], mouse::Cursor::Available(position), &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+    }
+    assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Pan { .. }))), "pan blocked: {messages:?}");
 }
 
 #[cfg(test)]
