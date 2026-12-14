@@ -67,7 +67,7 @@ impl App {
             structural_shown: self.structural.shown_marks.as_ref(),
             datum: Some(segments),
             overlay: self.overlay_lines.clone(),
-            faces: self.overlay_faces.clone(),
+            faces: self.mesh_preview().unwrap_or_else(|| self.overlay_faces.clone()),
             caps: self.cut_faces.clone(),
         })
             .width(Fill)
@@ -147,6 +147,8 @@ impl App {
         } else if let Some(hint) = self.curtain_hint(l) {
             Some(hint)
         } else if let Some(hint) = self.sketch_hint(l) {
+            Some(hint)
+        } else if let Some(hint) = self.mesh_hint(l) {
             Some(hint)
         } else if let Some((edit, element)) = editing {
             let hint = match &edit.grab {
@@ -241,7 +243,7 @@ impl App {
             .height(Fill)
         });
         // the sketch's drawing tools as a toolbar under the banner, over the view
-        let mut sketch_tools = self.sketch_bar(p, l);
+        let mut sketch_tools = self.sketch_bar(p, l).or_else(|| self.mesh_bar(p, l));
         let picking = banner.filter(|_| overlay.is_none()).map(|banner| {
             let mut over = iced::widget::Column::new().spacing(6).align_x(iced::Alignment::Center).push(
                 container(text(banner).size(12).color(Color::WHITE))
@@ -260,7 +262,8 @@ impl App {
                     ..Default::default()
                 }));
             }
-            container(over).padding(12).align_top(Fill).center_x(Fill)
+            let right = if cube.is_some() { 144.0 } else { 12.0 };
+            container(over).padding(iced::Padding { right, ..iced::Padding::from(12) }).align_top(Fill).center_x(Fill)
         });
         let grids = (overlay.is_none() && !datums.is_empty()).then(|| {
                 canvas(crate::annotations::GridOverlay {
@@ -318,7 +321,9 @@ impl App {
         let cursor3d = self.cursor3d_overlay().filter(|_| overlay.is_none()).map(|m| canvas(m).width(Fill).height(Fill));
         let pivot = self.pivot_overlay().filter(|_| overlay.is_none()).map(|m| canvas(m).width(Fill).height(Fill));
         let crosshair = self.crosshair_overlay().map(|m| canvas(m).width(Fill).height(Fill));
-        stack![scene, hint]
+        // The labels and join marks below the grips can disappear on press.
+        // Keep them in a separate stack so the edit canvas retains its drag state.
+        let under_grips = stack![scene, hint]
             .push(grids)
             .push(view_labels)
             .push(zero_points)
@@ -336,6 +341,9 @@ impl App {
             .push(placing)
             .push(joins)
             .push(temp_marks)
+            .width(Fill)
+            .height(Fill);
+        stack![under_grips]
             .push(editing)
             .push(temp_fields)
             .push(self.grid_series_overlay(p, l).filter(|_| overlay.is_none()))

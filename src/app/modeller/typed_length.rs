@@ -23,6 +23,7 @@ impl App {
         if !self.tool_drawing() || !DIGITS.contains(c) {
             return false;
         }
+        if matches!(c, '.' | ',') && self.modeller.length_typed.contains(['.', ',']) { return true; }
         self.modeller.length_typed.push(c);
         true
     }
@@ -37,16 +38,23 @@ impl App {
         self.modeller.length_typed.replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).map(|mm| mm / 1000.0)
     }
 
+    /// Keep the snapped pointer as the direction while the preview follows each digit.
+    pub(super) fn drawing_end(&self, cursor: Option<DVec3>) -> Option<DVec3> {
+        let Some(length) = self.typed_length().filter(|_| self.tool_drawing()) else { return cursor };
+        let first = *self.modeller.points.last()?;
+        let way = cursor.and_then(|c| (c - first).truncate().try_normalize()).unwrap_or(glam::DVec2::X);
+        Some(first + (way * length).extend(0.0))
+    }
+
     /// Enter: the end goes the typed length from the first point, the way the cursor points
     /// (along x when the cursor is on the first point). False when nothing is typed.
     pub(in crate::app) fn tool_enter(&mut self) -> bool {
         if self.modeller.length_typed.is_empty() || !self.tool_drawing() {
             return false;
         }
-        let Some(length) = self.typed_length() else { return true };
+        if self.typed_length().is_none() { return true; }
+        let Some(end) = self.drawing_end(self.modeller.cursor) else { return true };
         let first = *self.modeller.points.last().unwrap();
-        let way = self.modeller.cursor.map(|c| (c - first).truncate()).filter(|d| d.length() > 1e-9).map_or(glam::DVec2::X, |d| d.normalize());
-        let end = first + (way * length).extend(0.0);
         self.modeller.length_typed.clear();
         if self.modeller.grid_tool {
             self.modeller.points.clear();
@@ -100,8 +108,19 @@ mod tests {
         for c in "3609".chars() {
             assert!(app.tool_digit(c));
         }
+        let preview = |app: &crate::app::App| {
+            let overlay = app.placing_overlay(iced::Color::BLACK).unwrap();
+            assert!(!overlay.faces.is_empty());
+            let Some(Shape::Planar(PlanarDef { form: PlanarForm::Wall { end, .. }, .. })) = app.placing() else { panic!() };
+            assert!(overlay.cursor.truncate().as_dvec2().distance(end) < 1e-5);
+            end.y
+        };
+        assert!((preview(&app) - 4.609).abs() < 1e-8);
         let _ = app.update(Message::DeletePicked);
+        assert!((preview(&app) - 1.36).abs() < 1e-8);
         assert!(app.tool_digit('0'));
+        assert!((preview(&app) - 4.6).abs() < 1e-8);
+        assert_eq!(app.modeller.model.iter().count(), 0);
         assert_eq!(app.tool_readout().as_deref(), Some("3600 mm"));
         let _ = app.update(Message::MeasureFinish);
         let ends = |app: &crate::app::App, k: usize| match app.modeller.model.iter().nth(k).map(|e| e.shape_in_project(&app.modeller.model.grid)) {
@@ -131,6 +150,7 @@ mod tests {
         for c in "9000".chars() {
             assert!(app.tool_digit(c));
         }
+        assert_eq!(app.grid_overlay(iced::Color::BLACK).unwrap().cursor.y, 7.0);
         let _ = app.update(Message::MeasureFinish);
         let line = app.modeller.model.grids()[0].clone();
         assert!((line.end - DVec2::new(0.0, 7.0)).length() < 1e-9 && !app.modeller.grid_tool, "{line:?}");

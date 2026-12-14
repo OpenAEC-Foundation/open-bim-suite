@@ -658,6 +658,8 @@ impl App {
             self.modeller.points.push(p);
             return;
         };
+        let p = self.drawing_end(Some(p)).unwrap_or(p);
+        self.modeller.length_typed.clear();
         self.modeller.points.clear();
         match self.add_grid_line(first.truncate(), p.truncate()) {
             Ok(_) => {
@@ -772,7 +774,7 @@ impl App {
         if !self.modeller.grid_tool {
             return None;
         }
-        let cursor = self.modeller.cursor?;
+        let cursor = self.drawing_end(self.modeller.cursor)?;
         let points: Vec<glam::Vec3> = self.modeller.points.iter().map(|p| p.as_vec3()).collect();
         // the line as a face of two corners: its outline is the line
         let faces = points.first().map(|first| vec![vec![vec![*first, cursor.as_vec3()]]]).unwrap_or_default();

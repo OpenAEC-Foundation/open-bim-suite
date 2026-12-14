@@ -10,6 +10,10 @@ impl Studio {
         let has_grids = app.model.as_ref().is_some_and(|m| !m.project.grids.is_empty());
         let key = |c: char| Shortcut { key: ShortcutKey::Char(c), ctrl: false, shift: false, alt: false };
         let go = |m: Message| Msg::App(m);
+        let hairpins = match app.hairpin_wall() {
+            Some(wall) => Message::Reinforcement(crate::app::reinforcement::Action::Hairpins(wall)),
+            None => Message::RebarTool(crate::app::rebar::RebarTool::Hairpins),
+        };
         let mut list = vec![
             // an empty project to model in, with a first level; beside a model it opens in a tab of its own
             Command::new("file.new", l.text("Nieuw", "New"), go(Message::NewModel(l.text("Niveau 0", "Level 0")))).icon(small("file.new"), large("file.new")).shortcut(Shortcut::ctrl('n')),
@@ -242,7 +246,7 @@ impl Studio {
                 .icon(small("draw.line"), large("draw.line"))
                 .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Bars))
                 .enabled(app.modeller.shown.is_some()),
-            Command::new("model.rebar-hairpins", l.text("Haarspelden", "Hairpins"), go(Message::RebarTool(crate::app::rebar::RebarTool::Hairpins)))
+            Command::new("model.rebar-hairpins", l.text("Haarspelden", "Hairpins"), go(hairpins))
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
                 .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Hairpins))
                 .enabled(app.modeller.shown.is_some()),

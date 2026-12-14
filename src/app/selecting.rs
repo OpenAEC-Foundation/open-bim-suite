@@ -110,6 +110,7 @@ impl App {
             return self.model_click(x, y, width, height);
         }
         if self.modeller.edit.is_some() {
+            if self.mesh_pick(x, y, width, height, add) { return; }
             return self.edit_click();
         }
         if let Some(tool) = self.measure.tool.filter(|_| !self.plane_picking) {

@@ -199,11 +199,19 @@ impl App {
             Message::Connect(kind, name) => self.connect_selected(kind, name),
             Message::Transform(kind) => self.begin_transform(kind),
             Message::EditMode => self.toggle_edit(),
+            Message::EditProfile => self.toggle_profile(),
+            Message::MeshCancel => {
+                if self.modeller.edit.as_ref().is_some_and(|e| e.mesh.is_some()) {
+                    self.modeller.edit = None;
+                    self.modeller.refusal = None;
+                }
+            }
+            Message::MeshPress { x, y, width, height, add } => self.mesh_press(x,y,width,height,add),
             Message::Edit(event) => self.edit_event(event),
             Message::EditKey(key) => self.edit_key(key),
             Message::Cursor3dHome => self.cursor3d_home(),
             Message::SketchCancel => self.cancel_sketch(),
-            Message::TempDim(message) => self.temp_dim_message(message),
+            Message::TempDim(message) => return self.temp_dim_message(message),
             Message::ElementField(field, typed) => self.type_element_field(field, typed),
             Message::ElementFieldDone => self.modeller.typing = None,
             Message::ToolDigit(c) => {
@@ -1361,7 +1369,7 @@ impl App {
         };
         // a walking key is let go wherever the keyboard is, and all of them when the window
         // loses it (its release would go elsewhere)
-        let walking = if self.walking.any() {
+        let walking = if self.walking.any() || self.modeller.in_modeller {
             event::listen_with(|event, _, _| match event {
                 iced::Event::Keyboard(keyboard::Event::KeyReleased { key: keyboard::Key::Character(c), .. }) => {
                     c.chars().next().and_then(|c| Message::walk(c, false, false))

@@ -3,8 +3,7 @@
 //! is held, smoothly, every frame; with Shift it runs. How W and S go is a setting
 //! ([`KeyNavigation`]): flying where the camera looks, up and down with it, or walking level.
 //!
-//! Outside the Modeller the keys walk whenever the 3D view shows; in the Modeller, whose letters
-//! are its tools, while the right button looks around (`shell::Studio`, `Msg::Key`).
+//! The Modeller distinguishes short command taps from held movement keys in 3D.
 use crate::app::{App, Message};
 use glam::Vec3;
 use web_time::Instant;
@@ -57,11 +56,10 @@ impl Walking {
 impl App {
     /// The 3D view shows a model to walk through (no sheet, view or drawing over it).
     pub(crate) fn can_walk(&self) -> bool {
-        self.model.is_some() && self.shown_view().is_none() && self.active_sheet.is_none() && self.active_doc_sheet.is_none()
+        self.model.is_some() && self.active_draft.is_none() && self.shown_view().is_none() && self.active_sheet.is_none() && self.active_doc_sheet.is_none()
     }
 
     /// A walking key is held.
-    #[cfg(test)]
     pub(crate) fn is_walking(&self) -> bool {
         self.walking.any()
     }

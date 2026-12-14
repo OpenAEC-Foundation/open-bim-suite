@@ -209,6 +209,8 @@ pub enum Msg {
     SelectTab(usize),
     CloseTab(usize),
     Key(KeyPress),
+    /// Physical presses can be held, unlike an individual shortcut sent by automation.
+    KeyDown(KeyPress),
     Navigate(Navigation),
     TitlePress,
     /// The window's width (logical pixels), for the compact layout.
@@ -255,6 +257,7 @@ pub struct Studio {
     commands_kept: std::sync::Mutex<Option<Vec<Command<Msg>>>>,
     /// The Modeller's letters typed so far (one waiting for its pair).
     pub(crate) keys: crate::app::modeller::keys::KeySequence,
+    movement_keys: Vec<(char, KeyPress, Instant)>,
     /// Its id, the other open projects with theirs, and the order of the project tabs.
     project: u64,
     parked: Vec<(u64, App)>,
@@ -364,6 +367,7 @@ impl Studio {
         app.set_viewer_mode(Prefs::default().product == Product::Viewer);
         Self {
             keys: Default::default(),
+            movement_keys: Vec::new(),
             app,
             commands_kept: std::sync::Mutex::new(None),
             project: 0,

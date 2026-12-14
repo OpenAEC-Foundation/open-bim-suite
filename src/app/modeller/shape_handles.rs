@@ -1,14 +1,5 @@
-//! Shape handles of a wall and of a standing system: besides the grips at its ends and its
-//! middle (`crate::app::grips`), a selected one has a grip at the middle of its top.
-//!
-//! - **Dragging it** up or down changes the element's height; its base stays. The drag runs along
-//!   the vertical through the grip and is rounded as other moves are. A top that comes within
-//!   [`LEVEL_SNAP`] of a level goes to that level and reaches it from then on (it follows the
-//!   level); dropped elsewhere the height is the element's own.
-//! - **Where it shows.** Only where it can be told from the middle grip: seen from straight
-//!   above the two lie on one point of the screen, and the top grip is left out.
-//! - **When it is put down** the kernel makes the element at its new height, with its corners and
-//!   joins; a height it refuses leaves the element as it was and the banner says why.
+//! Vertical grips adjust one edge of a selected wall at a time. In plan the
+//! ordinary axis grips remain available. A standing system has a top grip.
 
 use crate::app::edit::{edit_points, Axis, Edit, EditOverlay, Grab};
 use crate::app::App;
@@ -19,6 +10,7 @@ use iced::Color;
 
 /// The grip of the top comes after the two ends and the middle.
 pub(in crate::app) const TOP_GRIP: usize = 3;
+pub(in crate::app) const BASE_GRIP: usize = 4;
 /// A top dragged to within this of a level (metres) goes to the level.
 const LEVEL_SNAP: f64 = 0.1;
 /// The top grip shows when it lies at least this far from the middle grip on screen (logical
@@ -64,31 +56,44 @@ impl App {
         ((a.0 - b.0).hypot(a.1 - b.1) >= APART_PIXELS).then_some(top)
     }
 
-    /// A press on the top grip of selected element `element`: a drag of its height begins, along
-    /// the vertical.
-    pub(in crate::app) fn begin_height_drag(&mut self, element: ElementId) {
+    /// Keep a distinct move grip halfway up the wall and a grip at its foot.
+    pub(super) fn wall_grips(&self, shape: &Shape, points: &mut Vec<DVec3>) {
+        let Some(top) = self.height_grip(shape) else { return };
+        points.push(top);
+        if matches!(shape, Shape::Planar(_)) {
+            let foot = points[2];
+            points[2] = (foot + top) * 0.5;
+            points.push(foot);
+        }
+    }
+
+    pub(in crate::app) fn begin_height_drag(&mut self, element: ElementId, index: usize) {
         let Some(shape) = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)) else { return };
-        let Some(top) = top_middle(&shape) else { return };
+        let Some(mut origin) = top_middle(&shape) else { return };
         let (from, _) = edit_points(&shape);
-        // no point picked: the element's points stay, only how far the top went is kept
-        self.modeller.edit = Some(Edit { element, picked: Vec::new(), grab: Some(Grab { from, origin: top, delta: DVec3::ZERO, axis: Some(Axis::Z), by_key: false, typed: String::new() }), grips: true });
+        if index == BASE_GRIP {
+            origin.z = from[0].z;
+        }
+        let grab = Grab { from, origin, delta: DVec3::ZERO, axis: Some(Axis::Z), by_key: false, typed: String::new() };
+        self.modeller.edit = Some(Edit { element, mesh: None, picked: vec![index], grab: Some(grab), grips: true });
         self.modeller.refusal = None;
     }
 
-    /// How far a drag of the top grip under way has moved the top; `None` when no such drag is.
-    fn height_drag(&self) -> Option<f64> {
-        let edit = self.modeller.edit.as_ref().filter(|e| e.grips && e.picked.is_empty())?;
-        let grab = edit.grab.as_ref().filter(|g| g.axis == Some(Axis::Z))?;
-        Some(grab.delta.z)
+    pub(super) fn height_drag(&self) -> Option<(usize, f64)> {
+        let edit = self.modeller.edit.as_ref().filter(|e| e.grips)?;
+        let &[index @ (TOP_GRIP | BASE_GRIP)] = edit.picked.as_slice() else { return None };
+        Some((index, edit.grab.as_ref()?.delta.z))
     }
 
-    /// The height the dragged element gets: its own and how far the top went, its top on a level
-    /// when it comes near one.
-    fn dragged_height(&self, shape: &Shape, dz: f64) -> Option<f64> {
-        self.dragged_top(shape, dz).map(|(height, _)| height)
+    /// The base snaps to a nearby level without moving the top or changing its constraint.
+    fn dragged_base(&self, base: f64, top: f64) -> f64 {
+        self.document.levels().iter()
+            .filter(|l| (l.elevation - base).abs() <= LEVEL_SNAP && l.elevation < top)
+            .min_by(|a, b| (a.elevation - base).abs().total_cmp(&(b.elevation - base).abs()))
+            .map_or(base, |l| l.elevation)
     }
 
-    /// As [`App::dragged_height`], with the level the top came to (its path), if it came to one.
+    /// Height and optional level constraint after moving the top.
     fn dragged_top(&self, shape: &Shape, dz: f64) -> Option<(f64, Option<String>)> {
         let (base, height) = stands(shape)?;
         let top = base + height + dz;
@@ -102,16 +107,30 @@ impl App {
     /// Puts a drag of the top grip down: the element takes its new height, if the kernel can make
     /// it. False when no such drag was under way.
     pub(in crate::app) fn put_height_down(&mut self) -> bool {
-        let Some(dz) = self.height_drag() else { return false };
+        let Some((index, dz)) = self.height_drag() else { return false };
         let edited = self.edited().map(|(e, s)| (e.clone(), s));
         self.modeller.edit = None;
         let Some((old, shape)) = edited.filter(|_| dz != 0.0) else { return true };
         let id = old.id;
-        let Some((height, level)) = self.dragged_top(&shape, dz) else { return true };
         let grid = self.modeller.model.grid;
-        let mut element = old.reshaped(&grid, with_height(&shape, height));
-        // dropped on a level its top reaches that level from now on; elsewhere its height is its own
-        element.top = level.map(|level| bim_core::Top { level, offset: 0.0 });
+        let element = if index == BASE_GRIP {
+            let mut changed = shape;
+            let Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, height, .. }, openings, .. }) = &mut changed else { return true };
+            let top = *base + *height;
+            let next = self.dragged_base(*base + dz, top);
+            // Keep raised openings at their absolute sill. Doors stay on the base.
+            for opening in openings.iter_mut().filter(|o| o.sill > 0.0) {
+                opening.sill += *base - next;
+            }
+            *base = next;
+            *height = top - next;
+            old.reshaped(&grid, changed)
+        } else {
+            let Some((height, level)) = self.dragged_top(&shape, dz) else { return true };
+            let mut element = old.reshaped(&grid, with_height(&shape, height));
+            element.top = level.map(|level| bim_core::Top { level, offset: 0.0 });
+            element
+        };
         match self.modeller.model.replace(element) {
             Ok(()) => {
                 self.modeller.refusal = None;
@@ -124,22 +143,33 @@ impl App {
         true
     }
 
-    /// The grips while the top grip is dragged: the ends and the middle where they are, the top
-    /// where the drag has it. `None` when no such drag is under way.
+    /// Show the full proposed outline while dragging either edge.
     pub(in crate::app) fn height_drag_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
-        let dz = self.height_drag()?;
+        let (index, dz) = self.height_drag()?;
         let (_, shape) = self.edited()?;
-        let (base, _) = stands(&shape)?;
-        let (mut points, _) = edit_points(&shape);
-        let middle = (points[0] + points[1]) / 2.0;
-        points.push(middle);
-        points.push(DVec3::new(middle.x, middle.y, base + self.dragged_height(&shape, dz)?));
+        let (base, height) = stands(&shape)?;
+        let (bottom, top) = if index == BASE_GRIP {
+            (self.dragged_base(base + dz, base + height), base + height)
+        } else {
+            (base, base + self.dragged_top(&shape, dz)?.0)
+        };
+        let (ends, _) = edit_points(&shape);
+        let a = ends[0].truncate().extend(bottom).as_vec3();
+        let b = ends[1].truncate().extend(bottom).as_vec3();
+        let c = ends[1].truncate().extend(top).as_vec3();
+        let d = ends[0].truncate().extend(top).as_vec3();
+        let mut points = vec![a, b, (a + b) * 0.5, (c + d) * 0.5];
+        if matches!(shape, Shape::Planar(_)) {
+            points.push(points[2]);
+            points[2] = (a + c) * 0.5;
+        }
         Some(EditOverlay {
+            mesh: None,
             selected_sketch_line: None,
-            picked: (0..points.len()).map(|i| i == TOP_GRIP).collect(),
-            points: points.iter().map(|p| p.as_vec3()).collect(),
+            picked: (0..points.len()).map(|i| i == index).collect(),
+            points,
             closed: false,
-            lines: None,
+            lines: Some(vec![[a,b], [b,c], [c,d], [d,a]]),
             view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(),
             ink,
             fill,
@@ -186,7 +216,10 @@ mod tests {
         // from the front: a fourth, at the middle of the top
         app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
         let grips = app.grip_overlay(Color::BLACK, Color::WHITE).unwrap();
-        assert_eq!(grips.points.len(), 4);
+        assert_eq!(grips.points.len(), 5);
+        assert_eq!(grips.lines, Some(vec![[grips.points[0], grips.points[1]]]));
+        assert_eq!(grips.points[BASE_GRIP], Vec3::new(2.0, 0.0, 0.0));
+        assert_eq!(grips.points[2], Vec3::new(2.0, 0.0, 1.5));
         assert_eq!(grips.points[TOP_GRIP], Vec3::new(2.0, 0.0, 3.0));
         // dragged up to 3.5 m: the wall is that high, its base and its ends as they were
         drag_top(&mut app, 3.5);
@@ -198,6 +231,24 @@ mod tests {
         // one step to take back
         let _ = app.update(Message::Undo);
         assert!((height_of(&app, id) - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn base_drag_keeps_top_constraint_and_is_undoable() {
+        let (mut app, id) = wall_selected();
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+        let _ = app.document.add_level("Upper", 3.2);
+        drag_top(&mut app, 3.2);
+        let constraint = app.modeller.model.get(id).unwrap().top.clone();
+        let p = app.handles_shown().unwrap()[BASE_GRIP].unwrap();
+        assert_eq!(app.drag_handle(p, (p.0, p.1 + 6.0)), Some(BASE_GRIP));
+        let e = app.modeller.model.get(id).unwrap();
+        let (base, height) = stands(&e.shape_in_project(&app.modeller.model.grid)).unwrap();
+        assert!((base + 0.6).abs() < 1e-6 && (base + height - 3.2).abs() < 1e-6);
+        assert!(constraint.is_some());
+        assert_eq!(e.top, constraint);
+        let _ = app.update(Message::Undo);
+        assert!((height_of(&app, id) - 3.2).abs() < 1e-6);
     }
 
     #[test]

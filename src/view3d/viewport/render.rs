@@ -886,7 +886,7 @@ impl ScenePipeline {
                 contents: bytemuck::cast_slice(&vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
-            let chunked = chunks::chunked(layer, low, cell);
+            let chunked = chunks::chunked_with_units(layer, low, cell, units.map_or(&[], Vec::as_slice));
             let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("o3v.layer.indices"),
                 contents: bytemuck::cast_slice(&chunked.indices),
@@ -1191,17 +1191,40 @@ impl ScenePipeline {
             all: self.moved,
             still: !primitive.moving,
         };
+        // The visibility proof uses this frame's geometry only. Cuts, per-unit
+        // transparency and explosion invalidate that proof. Keep their usual path.
+        static DISABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("O3V_NO_OCCLUSION").is_some());
+        static STATS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("O3V_CULL_STATS").is_some());
+        let mut mask = suite_domain::view3d::occlusion::Occlusion::default();
+        let enabled = !*DISABLED && !self.moved && !self.see_through
+            && settings.section.is_none() && settings.plane.is_none()
+            && settings.mode != RenderMode::Wireframe
+            && primitive.model.as_ref().is_some_and(|m| m.triangle_count() >= 50_000);
+        if enabled {
+            for (i, layer) in self.layers.iter().enumerate() {
+                if primitive.visible.get(i).copied().unwrap_or(true) {
+                    for face in layer.chunks.iter().flat_map(|c| &c.faces) {
+                        mask.consider(face, sight.clip, &primitive.offsets);
+                    }
+                }
+            }
+        }
+        let mut skipped = 0;
         self.lit_draws.clear();
         self.glass_draws.clear();
         for (l, layer) in self.layers.iter().enumerate() {
             if primitive.visible.get(l).copied().unwrap_or(true) && layer.index_count > 0 {
-                chunks::draws(&layer.chunks, &sight, false, l as u32, &mut self.lit_draws);
-                chunks::draws(&layer.chunks, &sight, true, l as u32, &mut self.glass_draws);
+                skipped += chunks::visible_draws(&layer.chunks, &sight, false, l as u32, &mut self.lit_draws, &mask);
+                skipped += chunks::visible_draws(&layer.chunks, &sight, true, l as u32, &mut self.glass_draws, &mask);
                 // a unit made see-through by the view: its opaque surfaces blend in the glass pass
                 if self.see_through {
                     chunks::draws(&layer.chunks, &sight, false, l as u32, &mut self.glass_draws);
                 }
             }
+        }
+        if *STATS {
+            let submitted: u64 = self.lit_draws.iter().chain(&self.glass_draws).map(|(_, a, b)| u64::from((b-a)/3)).sum();
+            eprintln!("visibility enabled={enabled} submitted={submitted} occluded={skipped}");
         }
         // the edges darker than their colour; black in hidden lines
         let wire_scale = match settings.mode {

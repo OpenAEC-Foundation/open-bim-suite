@@ -291,13 +291,26 @@ impl App {
     /// back is shown as it was opened. The scene is put together again by the next
     /// [`App::show_modelled`].
     pub(in crate::app) fn show_files_without(&mut self, taken: Arc<Vec<(u64, u64)>>) {
-        if *taken != *self.modeller.taken {
+        self.show_file_edits(taken, self.modeller.mesh_changes.clone());
+    }
+
+    pub(in crate::app) fn show_file_edits(&mut self, taken: Arc<Vec<(u64, u64)>>, changes: super::mesh_edit::Changes) {
+        if *taken != *self.modeller.taken || *changes != *self.modeller.mesh_changes {
             let files: Vec<(u64, Arc<Model>, u64)> = self.modeller.files.iter().map(|(id, (original, shown))| (*id, original.clone(), *shown)).collect();
             for (id, original, shown) in files {
                 let gone = |list: &[(u64, u64)]| list.iter().filter(|t| t.0 == id).map(|t| t.1).collect::<std::collections::HashSet<u64>>();
                 let ids = gone(&taken);
-                let Some(k) = self.models.iter().position(|e| e.model.id == shown).filter(|_| ids != gone(&self.modeller.taken)) else { continue };
-                let model = if ids.is_empty() { original.clone() } else { Arc::new(original.without_elements(&ids)) };
+                let edited = changes.keys().any(|k| k.0 == id);
+                let before = self.modeller.mesh_changes.keys().any(|k| k.0 == id);
+                let Some(k) = self.models.iter().position(|e| e.model.id == shown) else { continue };
+                if !edited && !before && ids == gone(&self.modeller.taken) { continue; }
+                let model = if ids.is_empty() && !edited {
+                    original.clone()
+                } else {
+                    let mut file = original.without_elements(&ids);
+                    if edited { super::mesh_edit::apply(&mut file, id, &changes); }
+                    Arc::new(file)
+                };
                 self.modeller.files.insert(id, (original, model.id));
                 let file = std::mem::replace(&mut self.models[k], ModelEntry::new(model, 0));
                 // its layers keep their switches by name (a layer that emptied is gone), and it
@@ -305,6 +318,7 @@ impl App {
                 let switched: std::collections::HashMap<&str, bool> = file.model.layers.iter().map(|l| l.name.as_str()).zip(file.layer_visibility.iter().copied()).collect();
                 let entry = &mut self.models[k];
                 (entry.visible, entry.placed) = (file.visible, file.placed);
+                (entry.discipline, entry.party) = (file.discipline, file.party);
                 for (layer, shown) in entry.model.layers.iter().zip(entry.layer_visibility.iter_mut()) {
                     if let Some(&s) = switched.get(layer.name.as_str()) {
                         *shown = s;
@@ -313,6 +327,7 @@ impl App {
             }
         }
         self.modeller.taken = taken;
+        self.modeller.mesh_changes = changes;
     }
 
     /// Takes wall `source` over: models it, takes the file's mesh of it out of the scene and
@@ -449,6 +464,76 @@ mod tests {
         let mut model = Model::new(std::path::PathBuf::from("C:/work/frame.ifc"), "IFC", layers);
         model.project.levels = vec![("Level 0".into(), 0.0)];
         Arc::new(model)
+    }
+
+    #[test]
+    fn tab_on_a_plain_mesh_layer_moves_its_vertices_too() {
+        let mut layer = boxed(5, [0.0; 3], [1.0; 3]);
+        layer.elements.clear();
+        layer.props.clear();
+        let mut app = App::default();
+        app.set_model(Arc::new(Model::new(PathBuf::from("box.obj"), "OBJ", vec![layer])));
+        app.modeller.in_modeller = true;
+        app.click(Some(Pickable::Layer(0)), false);
+        assert!(app.wants_tab());
+        let _ = app.update(Message::EditProfile);
+        assert!(app.editing_mesh());
+        for c in "agx2".chars() { let _ = app.update(Message::EditKey(c)); }
+        let _ = app.update(Message::MeasureFinish);
+        let _ = app.update(Message::EditProfile);
+        let l = &app.models[0].model.layers[0];
+        assert!(l.indices.iter().all(|i| l.positions[3 * *i as usize] >= 2.0));
+    }
+
+    #[test]
+    fn tab_edits_imported_geometry_and_undo_restores_the_original_file() {
+        let mut app = App::default();
+        let original = frame();
+        app.set_model(original.clone());
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+        app.camera.ortho = true;
+        app.modeller.in_modeller = true;
+        select(&mut app, 23);
+        assert!(app.wants_tab());
+        let _ = app.update(Message::EditProfile);
+        let overlay = app.edit_overlay(Color::BLACK, Color::WHITE).unwrap();
+        assert_eq!(overlay.points.len(), 8);
+        assert_eq!(overlay.mesh.unwrap().0.len(), 18);
+        let (sx,sy) = app.on_screen(DVec3::new(4.0, 1.0, 0.0), 1000.0, 800.0).unwrap();
+        for (mode, count) in [('3', 3), ('2', 2)] {
+            let _ = app.update(Message::EditKey(mode));
+            assert!(app.mesh_pick(sx,sy,1000.0,800.0,false));
+            assert_eq!(app.modeller.edit.as_ref().unwrap().picked.len(), count);
+        }
+        let _ = app.update(Message::EditKey('1'));
+        let _ = app.update(Message::EditKey('a'));
+        for c in "gz1".chars() { let _ = app.update(Message::EditKey(c)); }
+        let _ = app.update(Message::MeasureFinish);
+        assert_eq!(app.edit_overlay(Color::BLACK, Color::WHITE).unwrap().points[0].z, 0.8);
+        assert_eq!(app.mesh_preview().unwrap().len(), 12);
+        let _ = app.update(Message::Escape);
+        assert!(app.modeller.mesh_changes.is_empty());
+        select(&mut app, 23);
+        let _ = app.update(Message::EditProfile);
+        for c in "agz1".chars() { let _ = app.update(Message::EditKey(c)); }
+        let _ = app.update(Message::MeasureFinish);
+        let _ = app.update(Message::EditProfile);
+        let top = |app: &App, source| {
+            let model = app.model.as_ref().unwrap();
+            model.element_bounds(model.element_with_key(ElementKey { model: 0, source }).unwrap()).unwrap().max[2]
+        };
+        assert_eq!(top(&app, 23), 1.0);
+        assert_eq!(top(&app, 21), 3.0);
+        assert_eq!(original.element_bounds(23).unwrap().max[2], 0.0);
+        assert!(app.unsaved());
+        let _ = app.update(Message::Undo);
+        assert_eq!(top(&app, 23), 0.0);
+        let _ = app.update(Message::Redo);
+        assert_eq!(top(&app, 23), 1.0);
+        let bytes = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "frame.ifcx").unwrap();
+        let source = crate::loaders::Source::Bytes { name: "frame.ifcx".into(), data: Arc::new(bytes) };
+        let loaded = crate::loaders::load_with(&source, &crate::loaders::Progress::default()).unwrap();
+        assert!(loaded.layers.iter().flat_map(|l| &l.elements).any(|(id, _, _)| loaded.element_bounds(*id).is_some_and(|b| (b.max[2] - 1.0).abs() < 1e-5)));
     }
 
     #[test]

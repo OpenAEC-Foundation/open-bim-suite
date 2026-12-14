@@ -1,4 +1,4 @@
-//! Grips, as in Revit: a selected wall or curtain wall shows a square at each end of its axis and
+//! A selected wall or curtain wall shows a square at each end of its axis and
 //! one in its middle, without edit mode. Dragging an end moves that end; dragging the middle moves
 //! the whole element. The move snaps and is rounded as in edit mode, X and Y hold it to an axis,
 //! and Esc drops it.
@@ -68,14 +68,16 @@ impl App {
         points.push((points[0] + points[1]) / 2.0);
         // a modelled wall or system: the grip of its top, where it shows apart from the middle
         if self.gripped().is_some() {
-            points.extend(self.height_grip(&shape));
+            self.wall_grips(&shape, &mut points);
         }
         Some(EditOverlay {
+            mesh: None,
             selected_sketch_line: None,
             picked: vec![false; points.len()],
             points: points.iter().map(|p| p.as_vec3()).collect(),
             closed: false,
-            lines: None,
+            // Handle order is for picking. Height and move handles are not path vertices.
+            lines: Some(vec![[points[0].as_vec3(), points[1].as_vec3()]]),
             view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(),
             ink,
             fill,
@@ -97,12 +99,18 @@ impl App {
             }
         }
         let Some(element) = self.gripped() else { return };
-        if index == crate::app::modeller::shape_handles::TOP_GRIP {
-            return self.begin_height_drag(element);
+        use super::shape_handles::{BASE_GRIP, TOP_GRIP};
+        if matches!(index, TOP_GRIP | BASE_GRIP) {
+            return self.begin_height_drag(element, index);
         }
+        let middle = (index == 2).then(|| self.grip_overlay(Color::BLACK, Color::BLACK))
+            .flatten().and_then(|overlay| overlay.points.get(2).copied());
         let picked = if index < 2 { vec![index] } else { vec![0, 1] };
-        self.modeller.edit = Some(Edit { element, picked, grab: None, grips: true });
+        self.modeller.edit = Some(Edit { element, mesh: None, picked, grab: None, grips: true });
         self.begin_grab(index, false);
+        if let (Some(middle), Some(grab)) = (middle, self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut())) {
+            grab.origin = middle.as_dvec3();
+        }
     }
 
     /// Puts a grip's move down, the element's points now at `points`: it and the walls joined to

@@ -1180,6 +1180,9 @@ pub struct Element {
     /// End cuts and recesses in host coordinates, retained when the axis or size changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fitted: Option<crate::fitted::FittedForm>,
+    /// Elevation rings in fractions of wall length and height. Empty means rectangular.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wall_profile: Vec<Vec<DVec2>>,
     /// The reinforcement of a concrete member with a rectangular section, when it is given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reinforcement: Option<crate::reinforcement::Reinforcement>,
@@ -1205,12 +1208,12 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, reinforcement: None, nets: None, extras: Vec::new(), pile_number: None, pile_mark: None, reinforcing_bar: false, reinforcement_areas: Vec::new(), hairpin_leg: None, fitted: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, reinforcement: None, nets: None, extras: Vec::new(), pile_number: None, pile_mark: None, reinforcing_bar: false, reinforcement_areas: Vec::new(), hairpin_leg: None, fitted: None, wall_profile: Vec::new(), shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, pile_number: self.pile_number, pile_mark: self.pile_mark.clone(), hairpin_leg: self.hairpin_leg, fitted: self.fitted.clone(), reinforcement_areas: self.reinforcement_areas.clone(), reinforcing_bar: self.reinforcing_bar, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, pile_number: self.pile_number, pile_mark: self.pile_mark.clone(), hairpin_leg: self.hairpin_leg, fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), reinforcement_areas: self.reinforcement_areas.clone(), reinforcing_bar: self.reinforcing_bar, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// Its definition in project coordinates.
@@ -1575,17 +1578,20 @@ pub fn planar_parts_extended(p: &PlanarDef, extend: [f64; 2]) -> Result<Vec<(Opt
     if let PlanarForm::Stair { .. } = &p.form {
         return Ok(planar_solids(p)?.into_iter().map(|solid| (None, solid)).collect());
     }
+    let thickness = p.total_thickness();
+    if !positive(thickness) {
+        return Err(Refusal::NotPositive);
+    }
+    let (profiles, axes) = planar_base(p, thickness, extend)?;
+    extrude_layers(p, &profiles, axes)
+}
+
+pub(crate) fn extrude_layers(p: &PlanarDef, profiles: &[Profile], axes: Axes) -> Result<Vec<(Option<String>, Solid)>, Refusal> {
+    let thickness = p.total_thickness();
     let Some(b) = &p.build_up else {
-        let thickness = p.total_thickness();
-        if !positive(thickness) {
-            return Err(Refusal::NotPositive);
-        }
-        let (profiles, axes) = planar_base(p, thickness, extend)?;
         return profiles.iter().map(|profile| Ok((None, Solid::extrude(profile, &axes, thickness)?))).collect();
     };
     b.check()?;
-    let thickness = b.thickness();
-    let (profiles, axes) = planar_base(p, thickness, extend)?;
     let mut parts = Vec::new();
     let mut from = 0.0;
     for layer in &b.layers {
@@ -1594,7 +1600,7 @@ pub fn planar_parts_extended(p: &PlanarDef, extend: [f64; 2]) -> Result<Vec<(Opt
             // a wall's layers from its exterior (its right face, at z = thickness) in; a slab's
             // from its top (at z = thickness) down
             let at = Axes::new(axes.origin + axes.z * (thickness - to), axes.x, axes.z)?;
-            for profile in &profiles {
+            for profile in profiles {
                 parts.push((Some(layer.material.clone()), Solid::extrude(profile, &at, layer.thickness)?));
             }
         }
@@ -1668,7 +1674,7 @@ fn planar_base(p: &PlanarDef, thickness: f64, extend: [f64; 2]) -> Result<(Vec<P
 
 /// The frame of a wall's elevation: at the axis start, `thickness / 2` to its left, at `base`;
 /// `x` along the axis, `y` up, `z` across to the right. And the axis length.
-fn wall_axes(start: DVec2, end: DVec2, base: f64, thickness: f64) -> Result<(Axes, f64), Refusal> {
+pub(crate) fn wall_axes(start: DVec2, end: DVec2, base: f64, thickness: f64) -> Result<(Axes, f64), Refusal> {
     let d = end - start;
     let length = d.length();
     if !positive(length) {

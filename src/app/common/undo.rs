@@ -148,7 +148,7 @@ impl App {
         self.modeller.touched = false;
         let base = &self.modeller.base;
         let model_same = self.modeller.model == *base.model;
-        if model_same && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
+        if model_same && self.modeller.taken == base.taken && self.modeller.mesh_changes == base.mesh_changes && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
             return;
         }
         // (a step that left the elements as they were shares them with the step before)
@@ -176,6 +176,7 @@ impl App {
         Step {
             model,
             taken: self.modeller.taken.clone(),
+            mesh_changes: self.modeller.mesh_changes.clone(),
             project_file: self.modeller.project_file.clone(),
             levels: Arc::new(self.document.levels().to_vec()),
             library: Some(Arc::new(self.library.clone())),
@@ -226,7 +227,7 @@ impl App {
     pub fn unsaved(&self) -> bool {
         match &self.modeller.saved {
             Some(saved) => *saved != self.modelled_step(),
-            None => !self.modeller.model.is_empty() || !self.modeller.taken.is_empty(),
+            None => !self.modeller.model.is_empty() || !self.modeller.taken.is_empty() || !self.modeller.mesh_changes.is_empty(),
         }
     }
 
@@ -303,7 +304,7 @@ impl App {
             self.mark_pick = None;
             self.more_marks.clear();
         }
-        self.show_files_without(step.taken.clone());
+        self.show_file_edits(step.taken.clone(), step.mesh_changes.clone());
         self.modeller.base = step;
         self.modeller.rebar_edit = None;
         self.modeller.edit = None;

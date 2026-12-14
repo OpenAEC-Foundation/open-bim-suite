@@ -54,6 +54,7 @@ pub struct Grab {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Edit {
     pub element: ElementId,
+    pub(in crate::app) mesh: Option<Box<super::mesh_edit::Mesh>>,
     /// The picked points (indices into [`edit_points`]).
     pub picked: Vec<usize>,
     pub grab: Option<Grab>,
@@ -176,11 +177,28 @@ impl App {
 
     /// Whether Tab means edit mode now: in it, or with one modelled element selected.
     pub(crate) fn wants_tab(&self) -> bool {
-        self.annotates && (self.modeller.grid_edit.is_some() || self.can_edit_grid_ends() || self.modeller.rebar_edit.is_some() || self.selected_rebar_key().is_some() || self.modeller.edit.is_some() || self.modeller.sketch.is_some() || self.editable().is_some())
+        self.annotates && (self.modeller.grid_edit.is_some() || self.can_edit_grid_ends() || self.modeller.rebar_edit.is_some() || self.selected_rebar_key().is_some() || self.modeller.edit.is_some() || self.modeller.sketch.is_some() || self.editable().is_some() || self.can_edit_mesh())
     }
 
-    /// Tab: into edit mode on the selected element, or out of it.
+    /// Keep point editing available separately for moving an axis in plan.
+    pub(in crate::app) fn toggle_profile(&mut self) {
+        if self.modeller.edit.is_none() && self.modeller.sketch.is_none() && self.modeller.grid_edit.is_none()
+            && self.modeller.rebar_edit.is_none() && self.selected_rebar_key().is_none() && !self.can_edit_grid_ends()
+        {
+            if let Some(id) = self.editable() {
+                if self.modeller.model.get(id).is_some_and(|e| matches!(e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }))) {
+                    return self.open_sketch(id);
+                }
+            }
+        }
+        self.toggle_edit();
+    }
+
+    /// Toggle the selected element's point or contour editor.
     pub(in crate::app) fn toggle_edit(&mut self) {
+        if self.modeller.edit.as_ref().is_some_and(|e| e.mesh.is_some()) {
+            return self.finish_mesh();
+        }
         if self.modeller.grid_edit.take().is_some() {
             self.modeller.grid_drag = None;
             return;
@@ -212,7 +230,9 @@ impl App {
             self.modeller.points.clear();
             self.modeller.refusal = None;
             self.measure.tool = None;
-            self.modeller.edit = Some(Edit { element, picked: Vec::new(), grab: None, grips: false });
+            self.modeller.edit = Some(Edit { element, mesh: None, picked: Vec::new(), grab: None, grips: false });
+        } else {
+            self.open_mesh();
         }
     }
 
@@ -225,6 +245,13 @@ impl App {
     /// The edited element's points as shown: moved where a move under way has them.
     pub(in crate::app) fn edit_points_now(&self) -> Option<(Vec<DVec3>, bool)> {
         let edit = self.modeller.edit.as_ref()?;
+        if let Some(mesh) = &edit.mesh {
+            let mut points = mesh.points.clone();
+            if let Some(g) = &edit.grab {
+                for &i in &edit.picked { points[i] = g.from[i] + g.delta; }
+            }
+            return Some((points, false));
+        }
         let (e, shape) = self.edited()?;
         let (mut points, closed) = edit_points(&shape);
         if let Some(g) = &edit.grab {
@@ -278,12 +305,33 @@ impl App {
 
     /// Begins a move held at point `anchor` (a grip's middle past the element's points).
     pub(in crate::app) fn begin_grab(&mut self, anchor: usize, by_key: bool) {
-        let Some((points, _)) = self.edited().map(|(_, s)| edit_points(&s)) else { return };
+        let Some((points, _)) = self.edit_points_now() else { return };
         let origin = points.get(anchor).copied().unwrap_or_else(|| points.iter().sum::<DVec3>() / points.len().max(1) as f64);
         if let Some(edit) = self.modeller.edit.as_mut() {
+            if let Some(mesh) = &mut edit.mesh { mesh.anchor_pending = by_key; }
             edit.grab = Some(Grab { from: points, origin, delta: DVec3::ZERO, axis: None, by_key, typed: String::new() });
         }
         self.modeller.refusal = None;
+    }
+
+    pub(in crate::app) fn mesh_press(&mut self, x: f32, y: f32, width: f32, height: f32, add: bool) {
+        if self.edit_follows_cursor() { return self.put_down(); }
+        if !self.mesh_pick(x, y, width, height, add) || add { return; }
+        let Some(edit) = &self.modeller.edit else { return };
+        let Some(&first) = edit.picked.first() else { return };
+        self.begin_grab(first, false);
+        self.mesh_anchor(x, y, width, height);
+    }
+
+    /// Keep the grabbed point's offset from the mouse, including for a keyboard move.
+    fn mesh_anchor(&mut self, x: f32, y: f32, width: f32, height: f32) {
+        if let Some(mesh) = self.modeller.edit.as_mut().and_then(|e| e.mesh.as_mut()) { mesh.anchor_pending = false; }
+        let vp = self.camera.view_proj(width / height) * self.model_matrix();
+        let inv = vp.inverse();
+        if let Some(g) = self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut()) {
+            let z = vp.project_point3(g.origin.as_vec3()).z;
+            g.origin = inv.project_point3(Vec3::new(2.0*x/width-1.0, 1.0-2.0*y/height, z)).as_dvec3();
+        }
     }
 
     /// A key in edit mode: G grabs the picked points, X, Y and Z hold the move to an axis, A picks
@@ -296,10 +344,23 @@ impl App {
         if self.modeller.sketch.is_some() {
             return self.sketch_key(key);
         }
+        if let Some(edit) = self.modeller.edit.as_mut().filter(|e| e.grab.is_none()) {
+            if let Some(mesh) = edit.mesh.as_mut() {
+                use super::mesh_edit::Mode;
+                let mode = match key {
+                    '1' => Mode::Vertex, '2' => Mode::Edge, '3' => Mode::Face, _ => mesh.mode,
+                };
+                if mode != mesh.mode {
+                    edit.picked.clear();
+                    mesh.mode = mode;
+                }
+            }
+        }
         // a digit, a point, a comma or a minus: the distance of the move under way
         if crate::app::modeller::typed_move::DIGITS.contains(key) {
             return self.edit_type(key);
         }
+        if self.height_drag().is_some() { return; }
         let Some(edit) = self.modeller.edit.as_mut() else { return };
         match key.to_ascii_lowercase() {
             'g' if edit.grab.is_none() && !edit.picked.is_empty() => {
@@ -321,7 +382,7 @@ impl App {
                 }
             }
             'a' => {
-                if let Some(n) = self.edited().map(|(_, s)| edit_points(&s).0.len()) {
+                if let Some(n) = self.edit_points_now().map(|(points, _)| points.len()) {
                     if let Some(edit) = self.modeller.edit.as_mut() {
                         edit.picked = if edit.picked.len() == n { Vec::new() } else { (0..n).collect() };
                     }
@@ -335,6 +396,10 @@ impl App {
     pub(in crate::app) fn edit_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         let follows = self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()).is_some_and(|g| g.by_key);
         if follows {
+            if self.modeller.edit.as_ref().and_then(|e| e.mesh.as_ref()).is_some_and(|mesh| mesh.anchor_pending) {
+                self.mesh_anchor(x, y, width, height);
+                return true;
+            }
             self.grab_to(x, y, width, height);
         }
         follows
@@ -370,7 +435,7 @@ impl App {
     /// and held to the axis chosen.
     fn grab_to(&mut self, x: f32, y: f32, width: f32, height: f32) {
         let Some(edit) = self.modeller.edit.as_ref() else { return };
-        let Some(g) = edit.grab.clone() else { return };
+        let Some(g) = edit.grab.as_ref() else { return };
         // a distance typed says how far: the cursor does not
         if !g.typed.is_empty() {
             return;
@@ -380,8 +445,21 @@ impl App {
         let inv = (self.camera.view_proj(width / height) * mm).inverse();
         let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
         let a = inv.project_point3(Vec3::new(nx, ny, 0.0)).as_dvec3();
-        let dir = inv.project_point3(Vec3::new(nx, ny, 1.0)).as_dvec3() - a;
-        let target = if g.axis == Some(Axis::Z) {
+        let dir = inv.project_point3(Vec3::new(nx, ny, 0.5)).as_dvec3() - a;
+        let target = if edit.mesh.is_some() {
+            // Drag in the screen plane, or on an explicit axis. No scene-wide snap search.
+            let axis = match g.axis { Some(Axis::X) => Some(DVec3::X), Some(Axis::Y) => Some(DVec3::Y), Some(Axis::Z) => Some(DVec3::Z), None => None };
+            if let Some(axis) = axis {
+                let b = dir.dot(axis);
+                let c = dir.length_squared();
+                let r = a - anchor;
+                if c - b*b < 1e-14 { return; }
+                anchor + axis * ((c * axis.dot(r) - b * dir.dot(r)) / (c - b*b))
+            } else {
+                let z = (self.camera.view_proj(width / height) * mm).project_point3(anchor.as_vec3()).z;
+                inv.project_point3(Vec3::new(nx,ny,z)).as_dvec3()
+            }
+        } else if g.axis == Some(Axis::Z) {
             // the point of the vertical through the anchor nearest the cursor's ray
             let w = DVec3::Z;
             let (b, c) = (dir.dot(w), dir.dot(dir));
@@ -431,6 +509,11 @@ impl App {
         }
         if let Some(edit) = self.modeller.edit.as_mut() {
             edit.grab = None;
+            if let Some(mesh) = &mut edit.mesh {
+                mesh.points = points;
+                self.modeller.refusal = None;
+                return;
+            }
         }
         if moved {
             if let Some((_, shape)) = self.edited() {
@@ -472,13 +555,25 @@ impl App {
         let (mut points, closed) = self.edit_points_now()?;
         if edit.grips {
             // a grip drag shows the grips where the move has them
-            points.push(points.iter().sum::<DVec3>() / points.len().max(1) as f64);
+            let centre = points.iter().sum::<DVec3>() / points.len().max(1) as f64;
+            points.push(edit.grab.as_ref().filter(|_| edit.picked.len() == 2).map_or(centre, |g| g.origin + g.delta));
         }
-        let picked = (0..points.len()).map(|i| edit.picked.contains(&i)).collect();
+        let mut picked = vec![false; points.len()];
+        for &i in &edit.picked { if let Some(mark) = picked.get_mut(i) { *mark = true; } }
+        let mesh = edit.mesh.as_ref().map(|m| (m.edges.clone(), m.mode, self.edit_follows_cursor()));
+        let selected_sketch_line = edit.mesh.as_ref().map(|_| {
+            let mut stroke = Vec::new();
+            if matches!(edit.picked.len(), 2 | 3) {
+                stroke.extend(edit.picked.iter().map(|&i| points[i].as_vec3()));
+                if stroke.len() == 3 { stroke.push(stroke[0]); }
+            }
+            stroke
+        });
         Some(EditOverlay {
-            selected_sketch_line: None,
+            selected_sketch_line,
             points: points.iter().map(|p| p.as_vec3()).collect(),
             closed,
+            mesh,
             lines: None,
             picked,
             view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(),
@@ -537,6 +632,7 @@ impl App {
 
 /// The points of the edited element over the viewport, to pick and drag.
 pub struct EditOverlay {
+    pub(in crate::app) mesh: Option<(std::sync::Arc<Vec<[usize; 2]>>, super::mesh_edit::Mode, bool)>,
     /// The points (a grip's middle last).
     pub points: Vec<Vec3>,
     pub closed: bool,
@@ -569,6 +665,7 @@ pub(crate) fn project(view_proj: &Mat4, size: Size, p: Vec3) -> Option<Point> {
 impl EditOverlay {
     /// The point under `at` (viewport pixels), the nearest within reach.
     pub(crate) fn handle_at(&self, size: Size, at: Point) -> Option<usize> {
+        if self.mesh.as_ref().is_some_and(|(_, mode, moving)| *moving || *mode != super::mesh_edit::Mode::Vertex) { return None; }
         self.points
             .iter()
             .enumerate()
@@ -603,8 +700,13 @@ impl canvas::Program<Message> for EditOverlay {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let at = cursor.position_in(bounds)?;
                 let Some(index) = self.handle_at(bounds.size(), at) else {
+                    if self.mesh.is_some() {
+                        state.dragging = true;
+                        let pick = Message::MeshPress { x: at.x, y: at.y, width: bounds.width, height: bounds.height, add: state.ctrl };
+                        return Some(canvas::Action::publish(pick).and_capture());
+                    }
                     self.selected_sketch_line.as_ref()?;
-                    let pick = crate::viewport::Navigate::Pick { x: at.x, y: at.y, width: bounds.width, height: bounds.height, add: false };
+                    let pick = crate::viewport::Navigate::Pick { x: at.x, y: at.y, width: bounds.width, height: bounds.height, add: state.ctrl };
                     return Some(canvas::Action::publish(Message::Navigate(pick)).and_capture());
                 };
                 state.dragging = true;
@@ -624,6 +726,15 @@ impl canvas::Program<Message> for EditOverlay {
         let shown: Vec<Option<Point>> = self.points.iter().map(|p| project(&self.view_proj, bounds.size(), *p)).collect();
         let n = shown.len();
         let lines = Path::new(|path| {
+            if let Some((edges, _, _)) = &self.mesh {
+                for &[i,j] in edges.iter() {
+                    if let (Some(a), Some(b)) = (shown[i], shown[j]) {
+                        path.move_to(a);
+                        path.line_to(b);
+                    }
+                }
+                return;
+            }
             // the lines given, else those between the points
             if let Some(lines) = &self.lines {
                 for [a, b] in lines {
@@ -650,9 +761,26 @@ impl canvas::Program<Message> for EditOverlay {
                 }
             }
         }
+        if let Some((_, mode, _)) = &self.mesh {
+            // Batch the vertex markers by colour, regardless of mesh size.
+            for selected in [false, true] {
+                if !selected && *mode != super::mesh_edit::Mode::Vertex { continue; }
+                let dots = Path::new(|path| {
+                    for (i, p) in shown.iter().enumerate() {
+                        let Some(p) = p else { continue };
+                        if self.picked[i] != selected { continue; }
+                        let r = if state.hover == Some(i) { 5.5 } else if n > 100 { 1.8 } else { 3.5 };
+                        path.rectangle(Point::new(p.x-r,p.y-r), Size::new(2.0*r,2.0*r));
+                    }
+                });
+                frame.fill(&dots, if selected { self.ink } else { self.fill });
+                frame.stroke(&dots, canvas::Stroke::default().with_color(self.ink).with_width(1.0));
+            }
+            return vec![frame.into_geometry()];
+        }
         for (i, p) in shown.iter().enumerate() {
             let Some(p) = p else { continue };
-            let half = if state.hover == Some(i) { 6.0 } else { 4.5 };
+            let half = if state.hover == Some(i) { 6.0 } else if n > 100 { 2.0 } else { 4.5 };
             let square = Path::rectangle(Point::new(p.x - half, p.y - half), Size::new(2.0 * half, 2.0 * half));
             frame.fill(&square, if self.picked[i] { self.ink } else { self.fill });
             frame.stroke(&square, canvas::Stroke::default().with_color(self.ink).with_width(1.5));

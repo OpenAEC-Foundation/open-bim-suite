@@ -472,6 +472,7 @@ impl App {
             Vec::new()
         };
         Some(EditOverlay {
+            mesh: None,
             picked: vec![false; points.len()],
             points,
             closed: !e.drawing,
@@ -581,6 +582,19 @@ impl App {
         }
     }
 
+    /// The ribbon's hairpin tool follows the selected host, including one of its nets.
+    pub(crate) fn hairpin_wall(&self) -> Option<ElementId> {
+        if !self.modeller.in_modeller || !self.annotates || self.modeller.rebar_edit.is_some() {
+            return None;
+        }
+        let wall = self.selected_rebar_key().map(|(wall, _)| wall).or_else(|| {
+            let [wall] = self.selected_modelled()[..] else { return None };
+            Some(wall)
+        })?;
+        frame(&self.modeller.model, wall)?;
+        Some(wall)
+    }
+
     pub(in crate::app) fn rebar_bar(&self, l: Language) -> Option<iced::Element<'_, Message>> {
         if !self.modeller.in_modeller || !self.annotates {
             return None;
@@ -647,16 +661,8 @@ impl App {
                 .into(),
             );
         }
-        let selected = self.selected_modelled();
+        let wall = self.hairpin_wall()?;
         let active = self.selected_rebar_key();
-        let wall = active.as_ref().map(|k| k.0).or_else(|| {
-            if let [id] = selected.as_slice() {
-                Some(*id)
-            } else {
-                None
-            }
-        })?;
-        frame(&self.modeller.model, wall)?;
         let host = self.modeller.model.get(wall)?;
         let mark = host.name.split_whitespace().next()?;
         let mut names: Vec<_> = host
@@ -675,6 +681,9 @@ impl App {
                 names.push(face.into());
             }
         }
+        if names.is_empty() && active.is_none() {
+            return None;
+        }
         col = col.push(text(l.text("Wandwapening", "Wall reinforcement")));
         for name in names {
             col = col.push(btn(name.clone(), Action::Select(wall, name)))
@@ -685,14 +694,7 @@ impl App {
                 Action::Edit(wall, name),
             ))
         }
-        Some(
-            col.push(btn(
-                l.text("Haarspeldgebied tekenen", "Draw hairpin area")
-                    .into(),
-                Action::Hairpins(wall),
-            ))
-            .into(),
-        )
+        Some(col.into())
     }
 }
 

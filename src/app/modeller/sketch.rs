@@ -251,6 +251,8 @@ pub struct Sketch {
     pub slopes: Vec<(DVec2, DVec2, f64)>,
     /// The height the sketch lies at: the floor's top (scene coordinates).
     pub top: f64,
+    /// The eave origin and height gradient of an existing roof plane.
+    rise: Option<(DVec2, DVec2)>,
     pub segments: Vec<Segment>,
     pub tool: SketchTool,
     /// The point clicked first, of a line, a rectangle or an arc under way.
@@ -282,7 +284,7 @@ impl Sketch {
     fn lift(&self, p: DVec2) -> DVec3 {
         match self.face {
             Some(f) => f.origin + f.along * p.x + DVec3::Z * p.y,
-            None => p.extend(self.top),
+            None => p.extend(self.top + self.rise.map_or(0.0, |(origin, gradient)| (p - origin).dot(gradient))),
         }
     }
 }
@@ -525,7 +527,20 @@ impl App {
         self.drop_grab();
         let Some(shape) = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)) else { return };
         let mut face = None;
+        let mut rise = None;
         let (outline, holes, top, bulges) = match shape {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) => {
+                let Some(dir) = (end - start).try_normalize() else { return };
+                let size = DVec2::new(start.distance(end), height);
+                face = Some(Face { origin: start.extend(base), along: dir.extend(0.0) });
+                let Some(host) = self.modeller.model.get(element) else { return };
+                let expand = |ring: &Vec<DVec2>| ring.iter().map(|p| *p * size).collect::<Vec<_>>();
+                let outline = host.wall_profile.first().map(expand).unwrap_or_else(|| {
+                    vec![DVec2::ZERO, DVec2::X * size.x, size, DVec2::Y * size.y]
+                });
+                let holes = host.wall_profile.iter().skip(1).map(expand).collect();
+                (outline, holes, base, Vec::new())
+            }
             // a framed wall: its outline in its face, and its openings as rectangles
             Shape::System(s) if !s.lies() => {
                 let Some(dir) = (s.end - s.start).try_normalize() else { return };
@@ -536,7 +551,16 @@ impl App {
                 face = Some(Face { origin: s.start.extend(s.base), along: dir.extend(0.0) });
                 (outline, holes, s.base, Vec::new())
             }
-            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, top, bulges, .. }, .. }) => (outline, holes, top, bulges),
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, top, bulges, slope, .. }, .. }) => {
+                if let Some(s) = slope.filter(|_| outline.len() >= 3) {
+                    let n = outline.len();
+                    let a = outline[s.edge % n];
+                    let along = (outline[(s.edge + 1) % n] - a).normalize_or_zero();
+                    let winding = (0..n).map(|i| outline[i].perp_dot(outline[(i + 1) % n])).sum::<f64>().signum();
+                    rise = Some((a, along.perp() * (winding * s.angle.tan())));
+                }
+                (outline, holes, top, bulges)
+            }
             // a floor made as a system: its outline, and its openings (but the drilled ones) as
             // rectangles along its line
             Shape::System(s) if s.lies() => match super::slab_handles::lying_outline(&s) {
@@ -558,7 +582,7 @@ impl App {
         self.select_tool();
         self.modeller.refusal = None;
         self.measure.tool = None;
-        self.modeller.sketch = Some(Sketch { element: Some(element), new: None, stair: false, path: Vec::new(), slopes: Vec::new(), top, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, held: None, error: None, face });
+        self.modeller.sketch = Some(Sketch { element: Some(element), new: None, stair: false, path: Vec::new(), slopes: Vec::new(), top, rise, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, held: None, error: None, face });
     }
 
     /// A tool of the Modeller is chosen (from the ribbon or by its keys): as
@@ -575,7 +599,7 @@ impl App {
     fn open_new_sketch(&mut self, name: &'static str) {
         let (z, _, level) = self.work_plane();
         let top = z + self.modeller.placement.of(super::ModelTool::Slab).offset;
-        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
+        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: false, path: Vec::new(), slopes: Vec::new(), top, rise: None, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
     }
 
     /// The Stair tool's Sketch: opens an empty sketch for a new stair, with the Line tool on, or
@@ -589,7 +613,7 @@ impl App {
         let (z, _, level) = self.work_plane();
         let top = z + self.modeller.placement.of(super::ModelTool::Stair).offset;
         self.modeller.points.clear();
-        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: true, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
+        self.modeller.sketch = Some(Sketch { element: None, new: Some((name, level)), stair: true, path: Vec::new(), slopes: Vec::new(), top, rise: None, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, held: None, error: None, face: None });
     }
 
     /// The sketch of a new floor or stair leaves, and its tool with it.
@@ -639,18 +663,27 @@ impl App {
     /// the sketch: none where the view looks along the plane.
     fn sketch_plane_point(&self, x: f32, y: f32, width: f32, height: f32) -> Option<DVec2> {
         let sketch = self.modeller.sketch.as_ref()?;
-        let Some(f) = sketch.face else { return self.plane_point(x, y, width, height, sketch.top).map(|p| p.truncate()) };
+        let (origin, normal) = if let Some(f) = sketch.face {
+            (f.origin, f.along.cross(DVec3::Z))
+        } else if let Some((a, gradient)) = sketch.rise {
+            (a.extend(sketch.top), (-gradient).extend(1.0))
+        } else {
+            return self.plane_point(x, y, width, height, sketch.top).map(|p| p.truncate());
+        };
         let inv = (self.camera.view_proj(width / height) * self.model_matrix()).inverse();
         let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
         let a = inv.project_point3(glam::Vec3::new(nx, ny, 0.0)).as_dvec3();
-        let b = inv.project_point3(glam::Vec3::new(nx, ny, 1.0)).as_dvec3();
-        let (d, normal) = (b - a, f.along.cross(DVec3::Z));
+        let b = inv.project_point3(glam::Vec3::new(nx, ny, 0.5)).as_dvec3();
+        let d = b - a;
         if d.dot(normal).abs() < 1e-9 * d.length() {
             return None;
         }
-        let t = (f.origin - a).dot(normal) / d.dot(normal);
-        let hit = a + d * t - f.origin;
-        (t >= 0.0).then(|| DVec2::new(hit.dot(f.along), hit.z))
+        let t = (origin - a).dot(normal) / d.dot(normal);
+        let hit = a + d * t;
+        (t >= 0.0).then(|| match sketch.face {
+            Some(f) => DVec2::new((hit - origin).dot(f.along), hit.z - origin.z),
+            None => hit.truncate(),
+        })
     }
 
     /// Where a click at viewport point (x, y) lands in the sketch: on a point of the sketch or of
@@ -946,6 +979,49 @@ impl App {
             return;
         };
         let mut shape = old.shape_in_project(&grid);
+        // The contour belongs to the same host. Its placed windows and doors remain independent.
+        if let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, height }, openings, .. }) = &mut shape {
+            let outer = bowed(&corners, &bows);
+            let (lo, hi) = outer.iter().fold((DVec2::MAX, DVec2::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+            let size = hi - lo;
+            let Some(dir) = (*end - *start).try_normalize() else { return };
+            if size.min_element() <= MEET || !size.is_finite() {
+                self.modeller.refusal = Some(bim_core::Refusal::Degenerate);
+                return;
+            }
+            let top_changed = (hi.y - *height).abs() > MEET;
+            *end = *start + dir * hi.x;
+            *start += dir * lo.x;
+            *base += lo.y;
+            *height = size.y;
+            for opening in openings {
+                opening.along -= lo.x;
+                opening.sill -= lo.y;
+            }
+            let mut wall = old.reshaped(&grid, shape);
+            if top_changed { wall.top = None; }
+            let normalize = |points: Vec<DVec2>| points.into_iter().map(|p| (p - lo) / size).collect::<Vec<_>>();
+            let rectangular = outer.len() == 4 && rings.is_empty() && outer.iter().all(|p| {
+                (p.x == lo.x || p.x == hi.x) && (p.y == lo.y || p.y == hi.y)
+            }) && (area2(&outer).abs() * 0.5 - size.x * size.y).abs() < 1e-9;
+            wall.wall_profile.clear();
+            if !rectangular {
+                wall.wall_profile.push(normalize(outer));
+                for ring in &rings {
+                    let (p, b) = apart(ring);
+                    wall.wall_profile.push(normalize(bowed(&p, &b)));
+                }
+            }
+            match self.modeller.model.replace(wall) {
+                Ok(()) => {
+                    self.leave_sketch();
+                    self.show_modelled();
+                    self.select_modelled(id);
+                }
+                Err(refusal) => self.modeller.refusal = Some(refusal),
+            }
+            return;
+        }
         // a framed wall: as long and as high as the outline reaches, cut to it where it is not
         // that rectangle; every other loop an opening, framed as the wall's type frames them
         if let Shape::System(s) = &mut shape {
@@ -1149,6 +1225,7 @@ impl App {
         let path = sketch.path.windows(2).map(|w| Segment::line(w[0], w[1]));
         let lines = sketch.segments.iter().copied().chain(path).chain(sketch.preview()).flat_map(|s| s.chords().windows(2).map(|w| [up(w[0]), up(w[1])]).collect::<Vec<_>>()).collect();
         Some(EditOverlay {
+            mesh: None,
             selected_sketch_line: Some(picked.map(|s| s.chords().into_iter().map(up).collect()).unwrap_or_default()),
             // the ends of the picked line, and the point held, show filled
             picked: points.iter().map(|p| sketch.held.is_some_and(|h| h.distance(*p) <= MEET) || picked.is_some_and(|s| [s.a, s.b].iter().any(|e| e.distance(*p) <= MEET))).collect(),
@@ -1270,8 +1347,8 @@ impl App {
         let sketch = self.modeller.sketch.as_ref()?;
         let hint = match sketch.tool {
             SketchTool::Pick => l.text(
-                "Sleep een punt · klik een lijn: kiezen, Del: weg · L: lijn · R: rechthoek · C: cirkel · A: boog · O: overnemen · T: trimmen · Tab: klaar · Esc: annuleren",
-                "Drag a point · click a line: pick, Del: remove · L: line · R: rectangle · C: circle · A: arc · O: pick lines · T: trim · Tab: done · Esc: cancel",
+                "Sleep een punt · kies een lijn · Del verwijdert · Tab voltooit · Esc annuleert",
+                "Drag a point · pick a line · Del removes · Tab finishes · Esc cancels",
             ),
             SketchTool::Copy if sketch.picked.is_none() => l.text("Kopiëren: kies een contourlijn", "Copy: select an outline segment"),
             SketchTool::Copy if sketch.first.is_none() => l.text("Kopiëren: kies het basispunt", "Copy: pick the base point"),
@@ -1296,7 +1373,21 @@ impl App {
             SketchTool::Trim => l.text("Trimmen: klik het stuk dat weg moet · Esc: stoppen · Tab: klaar", "Trim: click the stretch to take away · Esc: stop · Tab: done"),
         };
         let why = sketch.error.map(|e| e.reason(l)).or_else(|| self.modeller.refusal.map(|r| l.translate(r.reason())));
-        let name = if sketch.stair { l.text("Trapschets", "Stair sketch") } else if sketch.face.is_some() { l.text("Wandschets", "Wall sketch") } else { l.text("Vloerschets", "Floor sketch") };
+        let name = if sketch.stair {
+            l.text("Trapschets", "Stair sketch")
+        } else if sketch.face.is_some() {
+            l.text("Wandprofiel bewerken", "Edit wall profile")
+        } else {
+            let role = sketch.element.and_then(|id| self.modeller.model.get(id)).and_then(|e| match &e.shape {
+                Shape::Planar(PlanarDef { form: PlanarForm::Slab { role, .. }, .. }) => Some(*role),
+                _ => None,
+            }).unwrap_or_else(|| if sketch.new.is_some() { self.modeller.placement.of(super::ModelTool::Slab).role } else { bim_core::SlabRole::Floor });
+            match role {
+                bim_core::SlabRole::Roof => l.text("Dakprofiel bewerken", "Edit roof profile"),
+                bim_core::SlabRole::Ceiling => l.text("Plafondprofiel bewerken", "Edit ceiling profile"),
+                bim_core::SlabRole::Floor => l.text("Vloerprofiel bewerken", "Edit floor profile"),
+            }
+        };
         Some(match why {
             Some(why) => format!("{name}: {why} · {hint}"),
             None => format!("{name}: {hint}"),
@@ -1395,6 +1486,56 @@ mod tests {
     fn slab_of(app: &App, id: ElementId) -> (Vec<DVec2>, Vec<Vec<DVec2>>, Vec<f64>) {
         let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, holes, bulges, .. }, .. }) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
         (outline, holes, bulges)
+    }
+
+    #[test]
+    fn tab_edits_the_elevation_and_the_same_wall_reopens_in_ifcx() {
+        let mut app = modelling();
+        let form = PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::X * 4.0, base: 1.0, height: 3.0 };
+        let id = app.add_element("Wall", None, Shape::Planar(PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        app.select_modelled(id);
+        let _ = app.update(Message::EditProfile);
+        let sketch = app.modeller.sketch.as_mut().unwrap();
+        assert_eq!(sketch.lift(DVec2::new(4.0, 3.0)), DVec3::new(4.0, 0.0, 4.0));
+        sketch.segments[1].b.y = 2.0;
+        sketch.segments[2].a.y = 2.0;
+        sketch.segments.extend(rectangle(DVec2::new(1.0, 0.5), DVec2::new(2.0, 1.5)));
+        let _ = app.update(Message::EditProfile);
+        assert!(app.modeller.sketch.is_none(), "{:?}", app.modeller.refusal);
+        let volume = app.modeller.model.evaluate(id).unwrap()[0].solid.volume();
+        assert!((volume - 1.8).abs() < 1e-6, "{volume}");
+        let bytes = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "wall.ifcx").unwrap();
+        let source = crate::loaders::Source::Bytes { name: "wall.ifcx".into(), data: std::sync::Arc::new(bytes) };
+        let mut back = modelling();
+        back.set_model(std::sync::Arc::new(crate::loaders::load_with(&source, &crate::loaders::Progress::default()).unwrap()));
+        back.select_modelled(id);
+        let _ = back.update(Message::EditProfile);
+        assert_eq!(back.modeller.sketch.as_ref().unwrap().segments.len(), 8);
+        let _ = back.update(Message::Escape);
+        assert_eq!(back.modeller.model.get(id).unwrap().wall_profile.len(), 2);
+    }
+
+    #[test]
+    fn tab_follows_the_roof_plane_and_preserves_its_slope() {
+        let (mut app, id) = floor();
+        let mut host = app.modeller.model.get(id).unwrap().clone();
+        let Shape::Planar(PlanarDef { form: PlanarForm::Slab { role, slope, .. }, .. }) = &mut host.shape else { panic!() };
+        *role = bim_core::SlabRole::Roof;
+        *slope = Some(bim_core::Slope { edge: 0, angle: PI / 4.0 });
+        app.modeller.model.replace(host).unwrap();
+        app.show_modelled();
+        app.select_modelled(id);
+        let _ = app.update(Message::EditProfile);
+        assert!(app.sketch_hint(Language::English).unwrap().contains("roof"));
+        let overlay = app.sketch_overlay(Color::BLACK, Color::WHITE).unwrap();
+        assert!((overlay.points[2].z - 3.0).abs() < 1e-5);
+        let sketch = app.modeller.sketch.as_mut().unwrap();
+        sketch.segments[1].b.x = 5.0;
+        sketch.segments[2].a.x = 5.0;
+        let _ = app.update(Message::EditProfile);
+        assert_eq!(slab_of(&app, id).0[2].x, 5.0);
+        let _ = app.update(Message::EditProfile);
+        assert!(app.modeller.sketch.as_ref().unwrap().rise.is_some());
     }
 
     #[test]

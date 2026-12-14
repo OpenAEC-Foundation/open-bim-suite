@@ -7,6 +7,7 @@
 //! coordinates are those of the scene it is modelled in.
 
 pub(in crate::app) mod edit;
+pub(in crate::app) mod mesh_edit;
 pub(in crate::app) mod grips;
 pub(in crate::app) mod openings;
 pub(in crate::app) mod placement;
@@ -370,6 +371,7 @@ pub struct Modeller {
     /// The walls taken over from opened files: the file (the id of its model as it was opened)
     /// and the wall's id in it (see `crate::app::take_over`).
     pub taken: Arc<Vec<(u64, u64)>>,
+    pub mesh_changes: mesh_edit::Changes,
     /// The opened files a wall was taken over from, by the id of their model as it was opened:
     /// that model, and the id of the model shown in its place (it without the walls taken over).
     pub files: std::collections::HashMap<u64, (Arc<Model>, u64)>,
@@ -386,6 +388,7 @@ pub struct Modeller {
 pub struct Step {
     pub model: Arc<bim_core::Model>,
     pub taken: Arc<Vec<(u64, u64)>>,
+    pub mesh_changes: mesh_edit::Changes,
     pub project_file: Option<PathBuf>,
     /// The levels of the document: a level moves with what stands on it and reaches up to it.
     pub levels: Arc<Vec<crate::document::Level>>,
@@ -900,6 +903,8 @@ impl App {
             Some(given) if snap.is_none() && p.distance(given) < 1e-4 => given,
             _ => p,
         };
+        let end = self.drawing_end(Some(p)).unwrap_or(p);
+        let (p, snap) = if end == p { (p, snap) } else { (end, None) };
         // walls as a rectangle: the second click is the opposite corner, and four walls go
         // round, each from the end of the one before, as a chain does
         if tool == ModelTool::Wall && self.modeller.placement.rectangle {
@@ -1267,6 +1272,16 @@ impl App {
             }
             None => self.models.push(ModelEntry::new(built, 0)),
         }
+        self.recompose_modelled();
+        self.follow_dimensions();
+        self.tag_plans();
+        self.list_piles();
+        self.list_bars();
+        self.list_planks();
+    }
+
+    /// Reuse authored meshes when only the geometry in an imported layer changed.
+    fn recompose_modelled(&mut self) {
         let mut first = 0;
         for entry in &mut self.models {
             entry.layers = first..first + entry.model.layers.len();
@@ -1276,7 +1291,9 @@ impl App {
             self.models[0].model.clone()
         } else {
             let sources: Vec<Arc<Model>> = self.models.iter().map(|e| e.model.clone()).collect();
-            let mut combined = Model::combine(&sources);
+            let moves: Vec<_> = self.models.iter().map(|e| e.placed.moved).collect();
+            let turns: Vec<_> = self.models.iter().map(|e| e.placed.turned).collect();
+            let mut combined = Model::combine_labelled(&sources, &moves, &turns, &self.model_labels());
             // a project that took over an opened file's walls is an IFCX document of its own
             if let Some(file) = &self.modeller.project_file {
                 combined.path = file.clone();
@@ -1285,13 +1302,6 @@ impl App {
             Arc::new(combined)
         };
         self.replace_scene(scene);
-        // the dimensions that hold on to elements follow them
-        self.follow_dimensions();
-        // and the floor plans say their spaces and draw their doors' swings again
-        self.tag_plans();
-        self.list_piles();
-        self.list_bars();
-        self.list_planks();
     }
 
     /// Puts `model` in the place of the scene shown, keeping the camera, the views and the

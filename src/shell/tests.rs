@@ -683,8 +683,10 @@ fn an_extension_switched_off_leaves_the_switch_and_comes_back() {
     let _ = studio.update(Msg::Extension(Product::Gis, false));
     assert!(!studio.products.contains(&Product::Gis) && !studio.extension_on(Product::Gis));
     assert_eq!(studio.product(), Product::Viewer);
-    let tabs: Vec<String> = accessibility(&studio).summary().into_iter().filter(|n| n.starts_with("Tab: ")).collect();
-    assert!(!tabs.contains(&"Tab: GIC".to_string()) && tabs.contains(&"Tab: Docs".to_string()), "{tabs:?}");
+    assert!(studio.products.contains(&Product::Docs));
+    let names = accessibility(&studio).summary();
+    assert!(names.contains(&"ComboBox: View".to_string()), "{names:?}");
+    assert!(!names.contains(&"Tab: GIC".to_string()));
     // the manager still lists it, and switching it on puts it back where it stood
     assert!(studio.extensions().contains(&Product::Gis));
     let _ = studio.update(Msg::Extension(Product::Gis, true));
@@ -817,13 +819,28 @@ fn model_group_with(studio: &Studio, id: &str) -> Vec<&'static str> {
 }
 
 #[test]
+fn hairpins_use_the_selected_wall_from_the_ribbon_without_a_property_button() {
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    studio.app.select_modelled(bim_core::ElementId(2));
+    let names = accessibility(&studio).summary();
+    assert!(!names.iter().any(|n| n == "Button: Draw hairpin area"));
+    let action = studio.command("model.rebar-hairpins").message;
+    assert!(matches!(action, Msg::App(Message::Reinforcement(crate::app::reinforcement::Action::Hairpins(bim_core::ElementId(2))))));
+    let _ = studio.update(action);
+    assert!(studio.app.modeller.rebar_edit.is_some());
+}
+
+#[test]
 fn the_grid_buttons_pick_all_grid_lines_and_lock_the_picked_ones() {
     let mut app = App::default();
     app.add_demo_building();
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     // the Grid tool, picking all and locking, and the Level tool are together on the Model tab; the Project tab has them too
-    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "grid.select-all", "grid.lock", "project.level"]);
+    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "grid.select-all", "grid.lock", "project.level", "project.trace"]);
     let project = studio.ribbon_groups_of(RibbonPage::Project);
     let group = project.iter().find(|g| g.1.iter().any(|p| matches!(p, RibbonPart::Large("project.grid")))).expect("a Grid group on the Project tab");
     let ids: Vec<&str> = group.1.iter().flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
@@ -967,9 +984,8 @@ fn docs_is_a_product_with_its_ribbon_its_page_and_the_folders_in_the_left_pane()
     let _ = studio.update(Msg::Product(Product::Docs));
     assert_eq!((studio.product(), studio.ribbon_page()), (Product::Docs, RibbonPage::Docs));
     assert!(studio.app.docs.open && studio.app.docs.shown, "its page shows");
-    // it is on the switch once: a product there is, is no product to come; it stands where it
-    // was announced, after the Modeller (GIS and the Planner came after it)
-    assert!(Product::ALL.iter().all(|p| !SOON.contains(&p.label())), "{SOON:?}");
+    // The menu lists each enabled product only once.
+    assert_eq!(studio.products.iter().filter(|&&p| p == Product::Docs).count(), 1);
     assert_eq!(Product::ALL[Product::Modeller.index() + 1], Product::Docs);
     assert_eq!(Product::ALL.last(), Some(&Product::Planner));
     // no project folder yet: the page asks for one
@@ -1016,11 +1032,9 @@ fn the_switch_at_the_top_right_shows_each_product_with_its_own_ribbon() {
     let mut studio = Studio::new(App::default());
     assert_eq!(studio.product(), Product::Viewer);
     let tabs = |studio: &Studio| -> Vec<String> { accessibility(studio).summary().into_iter().filter(|n| n.starts_with("Tab: ")).collect() };
-    // the switch names the three products; the Viewer's ribbon has one tab, without modelling
     let shown = tabs(&studio);
-    for product in studio.extensions() {
-        assert!(shown.contains(&format!("Tab: {}", product.label())), "{shown:?}");
-    }
+    assert!(accessibility(&studio).summary().contains(&"ComboBox: View".to_string()));
+    assert!(!shown.contains(&"Tab: Modeller".to_string()));
     assert!(shown.contains(&"Tab: Home".to_string()) && !shown.contains(&"Tab: Model".to_string()), "{shown:?}");
     let _ = studio.update(Msg::Product(Product::Modeller));
     assert_eq!((studio.product(), studio.ribbon_page()), (Product::Modeller, RibbonPage::Model));
@@ -1096,6 +1110,19 @@ fn ifcx_is_a_product_of_its_own_and_shows_the_project_as_ifcx() {
 }
 
 #[test]
+fn the_product_chooser_stays_a_menu_at_every_width() {
+    let mut studio = Studio::new(App::default());
+    studio.products = vec![Product::Viewer, Product::Modeller];
+    studio.set_product(Product::Modeller);
+    for width in [800.0, 1280.0, 1920.0, 3840.0] {
+        studio.width = width;
+        let names = accessibility(&studio).summary();
+        assert!(names.iter().any(|n| n == "ComboBox: Modeller"), "{width}: {names:?}");
+        assert!(!names.iter().any(|n| n == "Tab: Modeller"));
+    }
+}
+
+#[test]
 fn a_build_of_one_product_shows_it_without_the_switch() {
     let mut studio = Studio::new(App::default());
     studio.products = vec![Product::Modeller];
@@ -1144,7 +1171,11 @@ fn tab_on_a_modelled_element_opens_edit_mode_and_its_keys_are_its_own() {
     assert!(studio.app.modeller.edit.is_none());
     studio.app.select_modelled(bim_core::ElementId(2));
     let _ = studio.update(Msg::Navigate(Navigation::Next));
-    assert!(studio.app.modeller.edit.is_some(), "Tab opens edit mode");
+    assert!(studio.app.modeller.sketch.is_some(), "Tab opens the wall profile");
+    let _ = studio.update(Msg::Navigate(Navigation::Next));
+    assert!(studio.app.modeller.sketch.is_none(), "Tab finishes the profile");
+    let _ = studio.update(Msg::App(Message::EditMode));
+    assert!(studio.app.modeller.edit.is_some(), "Point editing remains available");
     // G is edit mode's, not the grid's
     let grid = studio.app.grid;
     let _ = studio.update(Msg::Key(KeyPress { key: Key::Character("a".into()), modifiers: Modifiers::empty() }));
@@ -1182,6 +1213,33 @@ fn w_a_s_d_walk_in_the_validator_and_in_the_modeller_while_looking_around() {
     let _ = studio.update(Msg::App(Message::Navigate(Navigate::Hold { x: 100.0, y: 100.0 })));
     let _ = studio.update(press("d"));
     assert!(studio.app.is_walking(), "D walks while looking around");
+}
+
+#[test]
+fn held_wasd_moves_in_3d_and_tapping_wa_still_draws_a_wall() {
+    use iced::keyboard::{Key, Modifiers};
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let down = |key: char| Msg::KeyDown(KeyPress { key: Key::Character(key.to_string().into()), modifiers: Modifiers::empty() });
+    let up = |key: char| Msg::App(Message::walk(key, false, false).unwrap());
+    for key in "wasd".chars() {
+        let _ = studio.update(down(key));
+        studio.start_movement(Instant::now() + Duration::from_millis(170));
+        assert!(studio.app.is_walking());
+        let _ = studio.update(up(key));
+        assert!(!studio.app.is_walking());
+        assert!(studio.app.modeller.tool.is_none());
+    }
+    let _ = studio.update(down('w'));
+    let _ = studio.update(Msg::App(Message::WalkStop));
+    assert!(studio.movement_keys.is_empty());
+    for key in ['w', 'a'] {
+        let _ = studio.update(down(key));
+        let _ = studio.update(up(key));
+    }
+    assert!(matches!(studio.app.modeller.tool, Some((crate::app::modeller::ModelTool::Wall, _))));
 }
 
 #[test]

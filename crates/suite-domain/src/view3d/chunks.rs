@@ -12,6 +12,7 @@
 //! The model itself is not touched: picking, edges and cut faces work from its own order.
 
 use crate::model::Layer;
+use super::occlusion::{Face, Occlusion};
 use glam::{Mat4, Vec3, Vec4};
 use std::collections::BTreeMap;
 
@@ -32,6 +33,8 @@ pub struct Chunk {
     /// Per element, the largest first: its radius, and the indices up to and with it.
     pub steps: Vec<(f32, u32)>,
     pub glass: bool,
+    /// Largest opaque faces of the first element, which survives every detail level.
+    pub faces: Vec<Face>,
 }
 
 /// A layer's triangles as the GPU gets them.
@@ -61,6 +64,10 @@ pub struct Sight {
 
 /// Puts a layer's triangles in chunks. `origin` and `cell` are the grid of the whole model.
 pub fn chunked(layer: &Layer, origin: Vec3, cell: f32) -> Chunked {
+    chunked_with_units(layer, origin, cell, &[])
+}
+
+pub fn chunked_with_units(layer: &Layer, origin: Vec3, cell: f32, units: &[u32]) -> Chunked {
     let point = |i: u32| {
         let k = i as usize * 3;
         layer.positions.get(k..k + 3).map_or(Vec3::ZERO, |p| Vec3::new(p[0], p[1], p[2]))
@@ -129,7 +136,26 @@ pub fn chunked(layer: &Layer, origin: Vec3, cell: f32) -> Chunked {
             out.indices.extend(part.indices);
             steps.push((part.radius, out.indices.len() as u32 - start));
         }
-        out.chunks.push(Chunk { min, max, start, steps, glass });
+        let mut faces = Vec::new();
+        if !glass {
+            // A mixed-unit triangle might be partly hidden. It cannot certify coverage.
+            let mut areas = [0.0; 2];
+            let end = (start + steps[0].1) as usize;
+            for tri in out.indices[start as usize..end].chunks_exact(3) {
+                let ids = [tri[0], tri[1], tri[2]];
+                let [unit, b, c] = ids.map(|i| units.get(i as usize).copied().unwrap_or(0));
+                if unit != b || unit != c { continue; }
+                let points = ids.map(point);
+                let area = (points[1] - points[0]).cross(points[2] - points[0]).length_squared();
+                if !area.is_finite() || area <= areas[1] { continue; }
+                let slot = usize::from(area <= areas[0]);
+                if slot == 0 { areas[1] = areas[0]; }
+                areas[slot] = area;
+                if faces.len() == 2 { faces.pop(); }
+                faces.insert(slot, Face { points, unit });
+            }
+        }
+        out.chunks.push(Chunk { min, max, start, steps, glass, faces });
     }
     out
 }
@@ -170,9 +196,19 @@ impl Chunk {
 /// The index ranges of a layer a frame draws, of its opaque or its transparent chunks; ranges
 /// that follow each other are drawn as one.
 pub fn draws(chunks: &[Chunk], sight: &Sight, glass: bool, layer: u32, out: &mut Vec<(u32, u32, u32)>) {
+    visible_draws(chunks, sight, glass, layer, out, &Occlusion::default());
+}
+
+/// Returns the number of triangles wholly behind opaque faces.
+pub fn visible_draws(chunks: &[Chunk], sight: &Sight, glass: bool, layer: u32, out: &mut Vec<(u32, u32, u32)>, mask: &Occlusion) -> u64 {
+    let mut skipped = 0;
     for chunk in chunks.iter().filter(|c| c.glass == glass) {
         let count = chunk.shown(sight);
         if count == 0 {
+            continue;
+        }
+        if !sight.all && mask.hides(chunk.min, chunk.max) {
+            skipped += u64::from(count / 3);
             continue;
         }
         match out.last_mut() {
@@ -180,6 +216,7 @@ pub fn draws(chunks: &[Chunk], sight: &Sight, glass: bool, layer: u32, out: &mut
             _ => out.push((layer, chunk.start, chunk.start + count)),
         }
     }
+    skipped
 }
 
 #[cfg(test)]
@@ -223,6 +260,25 @@ mod tests {
         bare.elements.remove(1);
         let c = chunked(&bare, Vec3::ZERO, 10.0);
         assert_eq!(c.indices.len(), 9);
+    }
+
+    #[test]
+    fn a_glass_or_hidden_surface_does_not_obscure_the_next_batch() {
+        let sight = sight(Vec3::new(1.0, 1.0, 6.0), Vec3::new(1.0, 1.0, 0.0));
+        for (alpha, hidden, expected) in [(255, false, 1), (255, true, 0), (100, false, 0)] {
+            let wall = layer(&[(Vec3::ZERO, 4.0, alpha)]);
+            let wall = chunked_with_units(&wall, Vec3::ZERO, 1.0, &[1,1,1]);
+            let mut mask = Occlusion::default();
+            let offsets = [[0.0;4], [0.0,0.0,0.0, if hidden { 1.0 } else { 0.0 }]];
+            for face in &wall.chunks[0].faces {
+                mask.consider(face, sight.clip, &offsets);
+            }
+            let items = layer(&[(Vec3::new(1.,1.,-1.),0.5,255), (Vec3::new(2.,2.,-1.),0.5,255)]);
+            let parts = chunked(&items, Vec3::ZERO, 0.5);
+            let mut out = Vec::new();
+            assert_eq!(visible_draws(&parts.chunks, &sight, false, 1, &mut out, &mask), expected);
+            assert_eq!(out.iter().map(|(_,a,b)| b-a).sum::<u32>(), 6-3*expected as u32);
+        }
     }
 
     #[test]

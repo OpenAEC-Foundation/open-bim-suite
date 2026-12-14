@@ -378,6 +378,20 @@ impl App {
             content = content.push(section(l.text("Blad", "Sheet"))).push(rows).push(rule::horizontal(1));
         }
 
+        if let Some(edit) = self.modeller.edit.as_ref().filter(|e| e.mesh.is_some()) {
+            if let Some(mesh) = &edit.mesh {
+                content = content.push(section(l.text("Geometrie", "Geometry")))
+                    .push(prop(l.text("Punten", "Vertices"), mesh.points.len().to_string()))
+                    .push(prop(l.text("Randen", "Edges"), mesh.edges.len().to_string()))
+                    .push(prop(l.text("Driehoeken", "Triangles"), mesh.triangles().to_string()));
+                if let [i] = edit.picked[..] {
+                    let at = mesh.points[i] + edit.grab.as_ref().map_or(glam::DVec3::ZERO, |g| g.delta);
+                    content = content.push(prop("X / Y / Z (m)", format!("{:.3} / {:.3} / {:.3}", at.x, at.y, at.z)));
+                }
+                content = content.push(rule::horizontal(1));
+            }
+        }
+
         // a modelled element's definition, typed in
         if let Some(rows) = self.element_properties(p, l) {
             content = content.push(section(l.text("Definitie", "Definition"))).push(rows).push(rule::horizontal(1));

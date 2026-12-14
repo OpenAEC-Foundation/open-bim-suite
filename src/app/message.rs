@@ -439,6 +439,10 @@ pub enum Message {
     Transform(transform::TransformKind),
     /// Tab: into edit mode on the selected modelled element, or out of it.
     EditMode,
+    /// Tab opens a planar profile where available, otherwise the element's regular editor.
+    EditProfile,
+    MeshCancel,
+    MeshPress { x: f32, y: f32, width: f32, height: f32, add: bool },
     /// What the edit overlay reports: a point pressed, dragged, let go.
     Edit(edit::EditEvent),
     /// A key in edit mode: G grabs, X, Y and Z hold to an axis, A picks every point.
