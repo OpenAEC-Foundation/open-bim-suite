@@ -166,12 +166,11 @@ impl App {
             model.load_time.as_secs_f32()
         ));
         self.document.recognise(&model);
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        self.collab_before_scene_change();
         self.model = Some(model);
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-        {
-            self.collab.model_changed();
-            self.refresh_package_index();
-        }
+        self.refresh_package_index();
         self.section = None;
         self.section_on = false;
         self.plane = None;

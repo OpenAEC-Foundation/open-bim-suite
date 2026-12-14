@@ -158,6 +158,7 @@ pub enum Event {
     RoomAmount(usize, String),
     RemoveIds(usize),
     Check,
+    ShowCheckSettings(bool),
     Checked(u64, Vec<Checked>),
     Spec(Option<(usize, usize)>),
     Finding(usize, u32),

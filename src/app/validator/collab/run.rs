@@ -333,12 +333,43 @@ pub(super) fn check_file(path: &std::path::Path, rules: &RuleSet, cancel: &Atomi
     whole.ok_or_else(|| "Nothing to check".to_string())
 }
 
+// A file error must survive as a report item when the GUI can still check
+// the displayed geometry. No file-based specification passed in this case.
+pub(super) const FILE_CHECK_ERROR: &str = "IFC-READ";
+
+pub(super) fn partial_report(error: &str, format: &str, l: Language) -> ValidationReport {
+    ValidationReport {
+        schema: format.to_owned(),
+        model: None,
+        ids_title: String::new(),
+        status: ValidationStatus::NotCheckable,
+        specifications: vec![SpecificationResult {
+            name: l.text("Bestandscontrole mislukt", "File check failed").into(),
+            identifier: Some(FILE_CHECK_ERROR.into()),
+            status: ValidationStatus::NotCheckable,
+            applicable_count: 0,
+            passed_count: 0,
+            failed_count: 0,
+            findings: Vec::new(),
+            reasons: vec![error.to_owned()],
+            source: bim_validator_core::RuleSource::ModelChecks,
+            severity: Severity::Error,
+        }],
+    }
+}
+
 /// The quality of what was checked as a number from 0 to 100 and a letter (A from 90, B from 80,
 /// C from 70, D from 60, else E): of each rule the share of its elements that pass, a rule that
 /// fails the report counting twice as much as a warning. None when nothing was checked.
 pub fn quality_score<'a>(specs: impl Iterator<Item = &'a SpecificationResult>) -> Option<(u8, char)> {
     let (mut sum, mut weight) = (0.0f64, 0.0f64);
-    for s in specs.filter(|s| s.status != ValidationStatus::NotCheckable) {
+    for s in specs {
+        if s.status == ValidationStatus::NotCheckable {
+            if s.source == bim_validator_core::RuleSource::ModelChecks && s.identifier.as_deref() == Some(FILE_CHECK_ERROR) {
+                return None;
+            }
+            continue;
+        }
         let w = if s.severity == Severity::Warning { 1.0 } else { 2.0 };
         let share = if s.applicable_count > 0 { s.passed_count as f64 / s.applicable_count as f64 } else if s.status == ValidationStatus::Passed { 1.0 } else { 0.0 };
         sum += w * share;

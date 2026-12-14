@@ -47,6 +47,11 @@ impl App {
             self.collab.dialog_open = false;
             self.collab.notice = None;
         }
+        if matches!(event, Event::Export(Report::Html)) && self.collab.checked.is_empty() {
+            self.collab.tab = Tab::Checks;
+            self.collab_note(Tone::Info, l.text("Controleer het model voordat je een rapport opslaat.", "Check the model before saving a report."));
+            return Task::none();
+        }
         let asks = matches!(event, Event::Open(_) | Event::SaveIssues | Event::Send | Event::SaveRules | Event::Export(_));
         let task = self.collab_dispatch(event);
         // a file dialog asked for: say it is coming until it answers
@@ -59,6 +64,12 @@ impl App {
 
     fn collab_dispatch(&mut self, event: Event) -> Task<Message> {
         let l = self.collab.language;
+        if matches!(&event, Event::ModelChecks(_) | Event::Ils(_) | Event::Rooms(_)
+            | Event::RoomAmount(..) | Event::RemoveIds(_) | Event::AddInfoRule
+            | Event::RemoveInfoRule(_) | Event::InfoRuleOn(..) | Event::InfoRuleField(..))
+        {
+            self.collab.discard_checks();
+        }
         match event {
             Event::Package(action) => return self.package_action(action),
             Event::Tab(tab) => {
@@ -67,6 +78,12 @@ impl App {
             }
             Event::Dismiss => self.collab.notice = None,
             Event::Cancel => {
+                if self.collab.checking {
+                    self.collab.discard_checks();
+                    self.collab_note(Tone::Info, l.text("Controle gestopt.", "Check stopped."));
+                    return Task::none();
+                }
+                self.collab.clashing = false;
                 self.collab.cancel.store(true, Ordering::Relaxed);
                 self.collab.run += 1;
                 self.collab.running = false;
@@ -115,6 +132,7 @@ impl App {
                 Err(e) => self.collab_note(Tone::Error, e),
             },
             Event::Opened(File::Ids, Some(path)) => {
+                self.collab.discard_checks();
                 if let Some(rules) = self.collab.rules_mut() {
                     if !rules.ids.contains(&path) {
                         rules.ids.push(path);
@@ -124,7 +142,9 @@ impl App {
             }
             Event::Opened(File::Rules, Some(path)) => match RuleSet::read(&path) {
                 Ok(set) => {
+                    self.collab.discard_checks();
                     self.collab.rule_sets.push(set);
+                    self.collab.tab = Tab::Checks;
                     self.collab.rule_set = self.collab.rule_sets.len() - 1;
                     self.collab.classify.picked = 0;
                     self.classes_changed();
@@ -371,6 +391,10 @@ impl App {
                 self.show_all_elements();
                 if on {
                     self.isolate_selection();
+                    if self.collab.tab == Tab::Checks { self.collab_frame_selection(); }
+                } else if self.collab.tab == Tab::Checks && self.has_selection() {
+                    let full = self.fitted(self.camera);
+                    self.anim = Some((self.camera, full, Instant::now()));
                 }
             }
             Event::Step(by) if self.collab.grouping != Grouping::Off && self.collab.clash.is_none() => {
@@ -417,6 +441,7 @@ impl App {
             }
             Event::RuleSet(k) => {
                 if k < self.collab.rule_sets.len() {
+                    if k != self.collab.rule_set { self.collab.discard_checks(); }
                     self.collab.rule_set = k;
                     self.collab.classify.picked = 0;
                     self.classes_changed();
@@ -450,7 +475,10 @@ impl App {
                     rules.ids.remove(k);
                 }
             }
+            Event::ShowCheckSettings(show) => self.collab.show_check_settings = show,
             Event::Check => {
+                self.collab.tab = Tab::Checks;
+                if self.collab.running { return Task::none(); }
                 let Some(rules) = self.collab.rules().cloned() else { return Task::none() };
                 let files: Vec<(usize, String, PathBuf)> = self
                     .models
@@ -459,9 +487,16 @@ impl App {
                     .filter(|(_, e)| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")))
                     .map(|(k, e)| (k, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone()))
                     .collect();
-                self.collab.tab = Tab::Checks;
+                self.collab.discard_checks();
                 if self.model.is_none() {
                     self.collab_note(Tone::Warning, l.text("Open een model om het te controleren.", "Open a model to check it."));
+                    return Task::none();
+                }
+                if rules.ids.is_empty() && rules.own_ids().is_none() && !rules.model_checks && !rules.ils && !rules.rooms.on {
+                    self.collab_note(Tone::Warning, l.text(
+                        "Kies een controle, laad een IDS of vul bij een eigen regel de IFC-klasse en eigenschap in.",
+                        "Select a check, load an IDS or enter an IFC class and property for a custom rule.",
+                    ));
                     return Task::none();
                 }
                 // a model that is no IFC file is checked as it is drawn: its rooms and the places
@@ -470,15 +505,10 @@ impl App {
                     self.collab_note(Tone::Warning, l.text("Open een IFC-model voor deze controles: ze lezen het IFC-bestand zelf.", "Open an IFC model for these checks: they read the IFC file itself."));
                     return Task::none();
                 }
-                if rules.ids.is_empty() && !rules.model_checks && !rules.ils && !rules.rooms.on {
-                    self.collab_note(Tone::Warning, l.text("De regelset heeft geen controles: laad een IDS of zet de modelcontroles aan.", "The rule set has no checks: load an IDS or switch the model checks on."));
-                    return Task::none();
-                }
                 self.collab.cancel = Arc::new(AtomicBool::new(false));
                 self.collab.run += 1;
                 self.collab.running = true;
-                self.collab.checked.clear();
-                self.collab.open_spec = None;
+                self.collab.checking = true;
                 self.collab.notice = None;
                 let (run, cancel) = (self.collab.run, self.collab.cancel.clone());
                 return job(move || {
@@ -488,11 +518,24 @@ impl App {
             Event::Checked(run, mut checked) => {
                 if run == self.collab.run {
                     self.collab.running = false;
+                    self.collab.checking = false;
                     // the checks that need the rooms' shapes, on the model as it is drawn
                     if let Some(rules) = self.collab.rules().cloned() {
+                        if rules.model_checks || rules.rooms.on {
+                            for file in &mut checked {
+                                let (Err(error), Some(entry)) = (&file.report, self.models.get(file.model)) else { continue };
+                                if entry.model.layers.iter().any(|layer| !layer.points) {
+                                    file.report = Ok(Arc::new(partial_report(error, &entry.model.format, l)));
+                                }
+                            }
+                        }
                         self.collab.routes = self.shape_checks(&mut checked, &rules);
                     }
                     self.collab.route_shown = None;
+                    if checked.is_empty() {
+                        self.collab_note(Tone::Warning, l.text("Geen controleerbare modellen. Open een IFC-bestand.", "No models to check. Open an IFC file."));
+                    }
+                    self.collab.show_check_settings = checked.is_empty();
                     self.collab.checked = checked;
                 }
             }
@@ -502,6 +545,14 @@ impl App {
                 let which = self.collab.checked.get(checked).map_or(0, |c| c.model) as u32;
                 match model.element_with_key(crate::model::ElementKey { model: which, source: u64::from(express_id) }) {
                     Some(id) if !model.element_ranges(id).is_empty() => {
+                        let view = self.select_tab(0);
+                        // Retire the automatic clash cut, preserving manually edited sections.
+                        self.collab.clash = None;
+                        self.collab.open_group = None;
+                        if let Some(cut) = self.collab.clash_cut.take() {
+                            if self.section == Some(cut) { self.section_on = false; }
+                        }
+                        self.collab.notice = None;
                         // a room's walk to its way out is drawn with it
                         self.collab.route_shown = self.collab.routes.contains_key(&id).then_some(id);
                         if self.collab.isolate {
@@ -511,6 +562,7 @@ impl App {
                             self.collab_frame_finding(&model, id);
                         }
                         self.refresh_overlay();
+                        return view;
                     }
                     _ => self.collab_note(Tone::Info, l.text("Dit element heeft geen geometrie in het model.", "This element has no geometry in the model.")),
                 }
@@ -656,6 +708,7 @@ impl App {
                 }
             }
             Event::ClashSelection => {
+                if self.collab.checking { return Task::none(); }
                 let Some(model) = self.model.clone() else { return Task::none() };
                 let ids: Vec<u64> = self.sel.items().iter().filter_map(|item| if let Pickable::Element(id) = item { Some(*id) } else { None }).collect();
                 if ids.is_empty() {
@@ -680,6 +733,7 @@ impl App {
                 self.collab.cancel = Arc::new(AtomicBool::new(false));
                 self.collab.run += 1;
                 self.collab.running = true;
+                self.collab.clashing = true;
                 self.collab.clashes.clear();
                 self.collab.clash = None;
                 self.collab.notice = None;
@@ -698,6 +752,7 @@ impl App {
                 }
             }
             Event::Clash => {
+                if self.collab.checking { return Task::none(); }
                 let (Some(model), Some(rules)) = (self.model.clone(), self.collab.rules().cloned()) else {
                     self.collab_note(Tone::Warning, l.text("Open eerst een model.", "Open a model first."));
                     return Task::none();
@@ -716,6 +771,7 @@ impl App {
                 self.collab.cancel = Arc::new(AtomicBool::new(false));
                 self.collab.run += 1;
                 self.collab.running = true;
+                self.collab.clashing = true;
                 self.collab.clashes.clear();
                 self.collab.clash = None;
                 self.collab.notice = None;
@@ -725,6 +781,7 @@ impl App {
             Event::Clashed(run, mut rows) => {
                 if run == self.collab.run {
                     self.collab.running = false;
+                    self.collab.clashing = false;
                     if rows.len() >= MOST_CLASHES {
                         self.collab_note(Tone::Warning, format!("{} {MOST_CLASHES} {}", l.text("Alleen de eerste", "Only the first"), l.text("clashes zijn bewaard: maak de test strenger.", "clashes are kept: make the test narrower.")));
                     }
@@ -1117,5 +1174,108 @@ impl App {
             }
         }
         Task::none()
+    }
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+    use crate::app::collab::tests::two_blocks;
+
+    fn project() -> App {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        app.collab.refresh();
+        app
+    }
+
+    #[test]
+    fn a_late_clash_run_cannot_attach_to_a_replacement_model() {
+        let mut app = project();
+        let _ = app.collab_update(Event::Clash);
+        let run = app.collab.run;
+        assert!(app.collab.clashing);
+        app.set_model(Arc::new(two_blocks()));
+        assert_ne!(app.collab.run, run);
+        assert!(app.collab.cancel.load(Ordering::Relaxed));
+        assert!(!app.collab.running && !app.collab.clashing);
+    }
+
+    #[test]
+    fn checks_start_with_a_custom_rule_alone() {
+        let mut app = project();
+        assert_eq!(app.collab.tab, Tab::Checks);
+        for event in [Event::ModelChecks(false), Event::AddInfoRule, Event::Check] {
+            let _ = app.collab_update(event);
+        }
+        assert!(!app.collab.running && app.collab.notice.is_some());
+        let _ = app.collab_update(Event::InfoRuleField(0, 3, "FireRating".into()));
+        let _ = app.collab_update(Event::Check);
+        assert!(app.collab.checking && app.collab.notice.is_none());
+        let run = app.collab.run;
+        let _ = app.collab_update(Event::Check);
+        assert_eq!(app.collab.run, run);
+        let _ = app.collab_update(Event::Cancel);
+        assert!(app.collab.cancel.load(Ordering::Relaxed));
+        assert!(!app.collab.running && !app.collab.checking);
+        let _ = app.collab_update(Event::Checked(run, vec![Checked {
+            model: 0, name: "old.ifc".into(), report: Err("cancelled".into()),
+        }]));
+        assert!(app.collab.checked.is_empty());
+    }
+
+    #[test]
+    fn findings_release_only_automatic_clipping_and_frame_isolated_elements() {
+        let mut app = project();
+        let cut = crate::section::SectionBox::around(&app.model.as_ref().unwrap().bounds);
+        app.section = Some(cut);
+        app.section_on = true;
+        app.collab.clash_cut = Some(cut);
+        let _ = app.collab_update(Event::Finding(0, 2));
+        assert!(!app.section_on);
+        let full = app.anim.unwrap().1.distance;
+        let _ = app.collab_update(Event::Isolate(true));
+        assert!(app.anim.unwrap().1.distance < full);
+        let _ = app.collab_update(Event::Isolate(false));
+        assert_eq!(app.anim.unwrap().1.distance, full);
+        app.collab.clash_cut = Some(cut);
+        app.section.as_mut().unwrap().max.x += 1.;
+        app.section_on = true;
+        let _ = app.collab_update(Event::Finding(0, 1));
+        assert!(app.section_on);
+    }
+
+    #[test]
+    fn file_errors_keep_geometry_checks_but_never_give_a_quality_score() {
+        let mut app = project();
+        let _ = app.collab_update(Event::Check);
+        let run = app.collab.run;
+        let _ = app.collab_update(Event::Checked(run, vec![Checked {
+            model: 0, name: "house.ifc".into(), report: Err("Invalid entity #22".into()),
+        }]));
+        let report = app.collab.checked[0].report.as_ref().unwrap();
+        assert_eq!(report.status, ValidationStatus::NotCheckable);
+        assert_eq!(report.specifications[0].reasons, ["Invalid entity #22"]);
+        assert!(report.specifications.iter().any(|s| s.identifier.as_deref() == Some("GEO-LOOSE")));
+        assert!(quality_score(report.specifications.iter()).is_none());
+    }
+
+    #[test]
+    fn results_belong_to_the_checked_models_and_rules() {
+        let mut app = project();
+        let _ = app.collab_update(Event::Check);
+        let run = app.collab.run;
+        let _ = app.collab_update(Event::Checked(run, vec![]));
+        assert!(!app.collab.checked.is_empty());
+        assert!(!app.collab.show_check_settings && !app.collab.checking);
+        let _ = app.collab_update(Event::ShowCheckSettings(true));
+        assert!(!app.collab.checked.is_empty());
+        let _ = app.collab_update(Event::Ils(true));
+        assert!(app.collab.checked.is_empty());
+        let _ = app.collab_update(Event::Check);
+        let run = app.collab.run;
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Checked(run, vec![]));
+        assert!(!app.collab.running && app.collab.checked.is_empty());
     }
 }

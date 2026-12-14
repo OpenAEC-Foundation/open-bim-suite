@@ -116,8 +116,8 @@ impl App {
         let count = |n: usize| if n == 0 { String::new() } else { format!(" {n}") };
         let failed: usize = state.checked.iter().filter_map(|c| c.report.as_ref().ok()).flat_map(|r| &r.specifications).filter(|s| s.status == ValidationStatus::Failed).count();
         let tabs = row![
-            tab(Tab::Issues, format!("{}{}", l.text("Issues", "Issues"), count(state.open_issues()))),
             tab(Tab::Checks, format!("{}{}", l.text("Controles", "Checks"), count(failed))),
+            tab(Tab::Issues, format!("{}{}", l.text("Issues", "Issues"), count(state.open_issues()))),
             tab(Tab::Clashes, format!("{}{}", l.text("Clashes", "Clashes"), count(state.clashes.iter().filter(|c| c.decision != Decision::Accepted).count()))),
             tab(Tab::Packages, l.text("Werkpakketten", "Work packages").to_string()),
             tab(Tab::Compare, l.text("Vergelijken", "Compare").to_string()),
@@ -168,9 +168,11 @@ impl App {
             w::divider(look),
             tabs,
             w::divider(look),
-            row![w::secondary(look, l.text("Jij", "You")), container(w::text_field(look, l.text("Naam of e-mail", "Name or e-mail"), &state.author, Some(|t| go(Event::User(t))), D::Compact, None)).width(Length::Fill)].spacing(6).align_y(Alignment::Center),
         ]
         .spacing(6);
+        if state.tab != Tab::Checks {
+            body = body.push(row![w::secondary(look, l.text("Jij", "You")), container(w::text_field(look, l.text("Naam of e-mail", "Name or e-mail"), &state.author, Some(|t| go(Event::User(t))), D::Compact, None)).width(Length::Fill)].spacing(6).align_y(Alignment::Center));
+        }
         if let Some((tone, message)) = &state.notice {
             // a notice of its own: what it says can take several lines in a narrow panel
             let (edge, fill) = (tone.color(look), tone.tint(look));
@@ -185,7 +187,7 @@ impl App {
         body = body.push(w::switch(look, l.text("Isoleren: alleen tonen wat je aanklikt", "Isolate: show only what you click"), state.isolate, Some(|on| go(Event::Isolate(on)))));
         if state.running {
             body = body.push(
-                row![w::secondary(look, l.text("Bezig…", "Working…")).width(Length::Fill), w::button(look, l.text("Stoppen", "Stop"), K::Quiet, D::Compact, None, Some(go(Event::Cancel)))].align_y(Alignment::Center),
+                row![w::secondary(look, if state.checking { l.text("Modelcontrole loopt…", "Checking models…") } else { l.text("Bezig…", "Working…") }).width(Length::Fill), w::button(look, l.text("Stoppen", "Stop"), K::Quiet, D::Compact, None, Some(go(Event::Cancel)))].align_y(Alignment::Center),
             );
         }
         let content: Element<'_, Message> = match state.tab {
@@ -476,7 +478,42 @@ impl App {
 
     fn collab_checks<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab;
-        let p = self.theme.palette();
+        let mut list = column![].spacing(6);
+        if self.model.is_none() {
+            return list.push(w::heading(look, l.text("Model controleren", "Check model"), 14.0))
+                .push(w::secondary(look, l.text("Open een IFC-bestand en kies Model controleren. De basiscontrole staat al klaar.", "Open an IFC file and choose Check model. The basic checks are ready.")))
+                .push(w::button(look, l.text("Model openen", "Open model"), K::Primary, D::Compact, None, Some(Message::OpenDialog))).into();
+        }
+        let name = state.rules().map_or("", |r| r.name.as_str());
+        if state.checking {
+            return list.push(w::heading(look, name, 13.0))
+                .push(w::secondary(look, l.text("Je kunt het model tijdens de controle blijven bekijken. De resultaten verschijnen hier.", "You can keep viewing the model. Results will appear here."))).into();
+        }
+        let results = !state.checked.is_empty();
+        let settings = !results || state.show_check_settings;
+        let mut actions = row![
+            w::button(look, l.text("Model controleren", "Check model"), K::Primary, D::Compact, None, (!state.running).then(|| go(Event::Check))),
+        ].spacing(6);
+        if results {
+            let toggle = if settings { l.text("Resultaten tonen", "Show results") } else { l.text("Regels wijzigen", "Edit rules") };
+            actions = actions.push(w::button(look, toggle, K::Secondary, D::Compact, None, Some(go(Event::ShowCheckSettings(!settings)))));
+        } else {
+            actions = actions.push(w::button(look, l.text("IDS laden", "Load IDS"), K::Secondary, D::Compact, None, Some(go(Event::Open(File::Ids)))));
+        }
+        list = list.push(actions.wrap());
+        if settings {
+            list = list.push(self.check_settings(look, l));
+            if results {
+                list = list.push(w::button(look, l.text("IDS laden", "Load IDS"), K::Secondary, D::Compact, None, Some(go(Event::Open(File::Ids)))));
+            }
+            return list.into();
+        }
+        list = list.push(w::heading(look, format!("{} · {name}", l.text("Resultaten", "Results")), 13.0));
+        self.check_results(look, l, list)
+    }
+
+    fn check_settings<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
+        let state = &self.collab;
         let mut list = column![self.collab_rule_set(look, l)].spacing(6);
         if let Some(rules) = state.rules() {
             list = list.push(w::checkbox(look, l.text("Modelcontroles", "Model checks"), rules.model_checks, Some(|on| go(Event::ModelChecks(on)))));
@@ -519,17 +556,12 @@ impl App {
                 list = list.push(row![w::body(look, format!("IDS · {name}")).width(Length::Fill), w::button(look, l.text("Weg", "Remove"), K::Quiet, D::Compact, None, Some(go(Event::RemoveIds(k))))].align_y(Alignment::Center));
             }
         }
-        list = list.push(
-            row![
-                w::button(look, l.text("Model controleren", "Check model"), K::Primary, D::Compact, None, (!state.running).then(|| go(Event::Check))),
-                w::button(look, l.text("IDS laden", "Load IDS"), K::Secondary, D::Compact, None, Some(go(Event::Open(File::Ids)))),
-            ]
-            .spacing(6)
-            .wrap(),
-        );
-        if state.checked.is_empty() {
-            return list.push(w::secondary(look, l.text("Nog niet gecontroleerd. De controle leest de IFC-bestanden van de geopende modellen.", "Not checked yet. The check reads the IFC files of the open models."))).into();
-        }
+        list.into()
+    }
+
+    fn check_results<'a>(&'a self, look: Look, l: Language, mut list: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
+        let state = &self.collab;
+        let p = self.theme.palette();
         // how the rules came out, over all models
         let specs = || state.checked.iter().filter_map(|c| c.report.as_ref().ok()).flat_map(|r| &r.specifications);
         let count = |f: &dyn Fn(&SpecificationResult) -> bool| specs().filter(|s| f(s)).count();
@@ -539,7 +571,8 @@ impl App {
         let passed = count(&|s| s.status == ValidationStatus::Passed);
         let mut summary = row![].spacing(4);
         // the models' quality as one number: how much of what was checked passes
-        if let Some((score, letter)) = quality_score(specs()) {
+        let incomplete = state.checked.iter().any(|file| file.report.is_err());
+        if let Some((score, letter)) = (!incomplete).then(|| quality_score(specs())).flatten() {
             summary = summary.push(site::chip(look, &format!("{} {score} · {letter}", l.text("Kwaliteit", "Quality")), Some(if score >= 80 { Tone::Success } else if score >= 60 { Tone::Warning } else { Tone::Error })));
         }
         for (n, label, tone) in [
@@ -565,12 +598,14 @@ impl App {
             .spacing(4)
             .wrap(),
         );
-        list = list.push(w::checkbox(look, l.text("Alleen wat niet voldoet", "Only what does not pass"), state.only_failed, Some(|on| go(Event::OnlyFailed(on)))));
+        list = list.push(w::checkbox(look, l.text("Alleen afwijkingen en niet te controleren regels", "Only issues and uncheckable rules"), state.only_failed, Some(|on| go(Event::OnlyFailed(on)))));
         for (c, checked) in state.checked.iter().enumerate() {
             let report = match &checked.report {
                 Ok(report) => report,
                 Err(e) => {
-                    list = list.push(w::heading(look, checked.name.clone(), 13.0)).push(w::secondary(look, e.clone()));
+                    list = list.push(w::heading(look, checked.name.clone(), 13.0))
+                        .push(site::chip(look, l.text("Controle mislukt", "Check failed"), Some(Tone::Error)))
+                        .push(w::secondary(look, e.clone()));
                     continue;
                 }
             };
@@ -583,7 +618,14 @@ impl App {
             }
             let mut any = false;
             for (s, spec) in report.specifications.iter().enumerate() {
-                if state.only_failed && spec.status != ValidationStatus::Failed {
+                if spec.source == bim_validator_core::RuleSource::ModelChecks && spec.identifier.as_deref() == Some(FILE_CHECK_ERROR) {
+                    any = true;
+                    list = list.push(site::chip(look, l.text("Bestandscontrole mislukt", "File check failed"), Some(Tone::Error)))
+                        .push(w::body(look, l.text("Alleen de 3D-geometrie is gecontroleerd. Controleer het bronbestand en de regelset.", "Only the 3D geometry was checked. Review the source file and the rule set.")))
+                        .push(w::secondary(look, spec.reasons.join(" ")));
+                    continue;
+                }
+                if state.only_failed && spec.status == ValidationStatus::Passed {
                     continue;
                 }
                 any = true;
@@ -623,7 +665,7 @@ impl App {
                 }
             }
             if !any {
-                list = list.push(w::secondary(look, l.text("Niets dat niet voldoet.", "Nothing that does not pass.")));
+                list = list.push(w::secondary(look, if report.specifications.is_empty() { l.text("Geen controles uitgevoerd.", "No checks performed.") } else { l.text("Alle uitgevoerde controles voldoen.", "All completed checks passed.") }));
             }
         }
         list.into()

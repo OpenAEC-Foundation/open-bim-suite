@@ -55,8 +55,15 @@ impl Studio {
                     self.prefs.key_navigation = self.app.key_navigation;
                     self.save_prefs();
                 }
-                // what opens in the explorer shows it
-                if matches!(message, Message::NewLevel(_) | Message::PickLevelFor(Some(_)) | Message::ExplorerTab(_)) && !self.prefs.left {
+                // Commands with feedback in the explorer also work when it was hidden.
+                let show_explorer = matches!(message, Message::NewLevel(_) | Message::PickLevelFor(Some(_)) | Message::ExplorerTab(_));
+                #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+                let show_explorer = show_explorer || (self.product() == Product::Validator && matches!(
+                    message,
+                    Message::Collab(crate::app::collab::Event::Check | crate::app::collab::Event::Clash
+                        | crate::app::collab::Event::Opened(..) | crate::app::collab::Event::Export(_))
+                ));
+                if show_explorer && !self.prefs.left {
                     self.prefs.left = true;
                     self.save_prefs();
                 }

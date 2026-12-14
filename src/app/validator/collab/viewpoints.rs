@@ -388,6 +388,7 @@ impl App {
     /// Open the local section directly, even when the previous view had clipping switched off.
     pub(super) fn collab_look_at_clash(&mut self, row: &ClashRow) {
         let Some((cut, yaw, pitch)) = self.collab_clash_cut(row) else { return };
+        self.collab.clash_cut = Some(cut);
         self.section = Some(cut);
         self.section_on = true;
         let mut to = self.camera;

@@ -77,10 +77,14 @@ pub struct State {
     pub rule_sets: Vec<RuleSet>,
     pub rule_set: usize,
     pub checked: Vec<Checked>,
+    pub checking: bool,
+    pub show_check_settings: bool,
     /// The specification opened in the list: the checked model and its place in the report.
     pub open_spec: Option<(usize, usize)>,
     pub clashes: Vec<ClashRow>,
     pub clash: Option<usize>,
+    /// The automatic box of the last clash, independent of later camera moves.
+    clash_cut: Option<crate::section::SectionBox>,
     /// How the clashes are grouped, and the group opened in the list.
     pub grouping: Grouping,
     /// Whether the clash tests and the matrix show above the clashes.
@@ -98,6 +102,8 @@ pub struct State {
     pub report_job: Option<ReportJob>,
     /// A model changed and the rule set asks for the clash tests to run again.
     rerun: bool,
+    clashing: bool,
+    pub(in crate::app) redrawing_cloud: bool,
     /// The folder the project is shared through; the issues removed here since the last sync;
     /// what the folder said of the clashes then; and the issues as they were then.
     pub share_folder: Option<PathBuf>,
@@ -217,9 +223,12 @@ impl Default for State {
             rule_sets: Vec::new(),
             rule_set: 0,
             checked: Vec::new(),
+            checking: false,
+            show_check_settings: true,
             open_spec: None,
             clashes: Vec::new(),
             clash: None,
+            clash_cut: None,
             grouping: Grouping::default(),
             show_tests: true,
             open_group: None,
@@ -230,6 +239,8 @@ impl Default for State {
             cloud: Default::default(),
             report_job: None,
             rerun: false,
+            clashing: false,
+            redrawing_cloud: false,
             share_folder: share_file().and_then(|f| std::fs::read_to_string(f).ok()).map(|s| PathBuf::from(s.trim())).filter(|p| p.is_dir()),
             share_removed: Vec::new(),
             share_known: HashMap::new(),
@@ -388,12 +399,41 @@ impl State {
         }
     }
 
-    /// A model changed: the clash tests run again when the rule set asks for it and there are
-    /// clashes of the models as they were.
-    pub fn model_changed(&mut self) {
-        if !self.clashes.is_empty() && self.rules().is_some_and(|r| r.auto_rerun) {
-            self.rerun = true;
+    /// Findings refer to a particular set of model indices and rule definitions.
+    fn discard_checks(&mut self) {
+        if self.checking {
+            self.cancel.store(true, Ordering::Relaxed);
+            self.run += 1;
+            self.checking = false;
+            self.running = false;
         }
+        self.checked.clear();
+        self.open_spec = None;
+        self.routes.clear();
+        self.route_shown = None;
+        self.show_check_settings = true;
+    }
+
+    /// Rows and pending jobs use the element indices of the previous scene.
+    fn model_changed(&mut self) {
+        self.clash_cut = None;
+        self.discard_checks();
+        self.rerun = (self.clashing || !self.clashes.is_empty()) && self.rules().is_some_and(|r| r.auto_rerun);
+        if self.clashing {
+            self.cancel.store(true, Ordering::Relaxed);
+            self.run += 1;
+            self.running = false;
+            self.clashing = false;
+        }
+        self.clashes.clear();
+        self.clash = None;
+        self.open_group = None;
+        self.clash_tiles.clear();
+        self.clash_shown = None;
+        self.clash_shot_back = None;
+        self.show_tests = true;
+        self.resolved.clear();
+        self.compared = false;
     }
 
     /// Whether the clash tests are to run again; asked once.
@@ -401,14 +441,18 @@ impl State {
         std::mem::take(&mut self.rerun)
     }
 
-    /// The model was only drawn again (its points recoloured): no new run.
-    pub fn same_model(&mut self) {
-        self.rerun = false;
-    }
-
     /// How many issues are not closed.
     pub fn open_issues(&self) -> usize {
         self.issues.topics.iter().filter(|t| !closed(&t.status)).count()
+    }
+}
+
+impl App {
+    pub(in crate::app) fn collab_before_scene_change(&mut self) {
+        if !self.collab.redrawing_cloud {
+            self.collab_remember();
+            self.collab.model_changed();
+        }
     }
 }
 
