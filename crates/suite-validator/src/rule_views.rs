@@ -388,14 +388,14 @@ pub impl App {
             let see_list = lists.transparencies.as_slice();
             let see_now = see_list.iter().find(|p| p.value == rule.transparency).cloned();
             let mut what = row![
-                container(w::select(look, show_list, show_now, move |p: Pick<bool>| go(Event::RuleHide(k, p)), D::Compact)).width(Length::FillPortion(2)),
+                container(w::select_named(look, l.text("Weergave", "Visibility"), show_list, show_now, move |p: Pick<bool>| go(Event::RuleHide(k, p)), D::Compact)).width(Length::FillPortion(2)),
             ]
             .spacing(4)
             .align_y(Alignment::Center);
             if !rule.hide {
                 what = what
-                    .push(container(w::select(look, colour_list, colour_now, move |p: Pick<Option<[u8; 3]>>| go(Event::RuleColour(k, p)), D::Compact)).width(Length::FillPortion(3)))
-                    .push(container(w::select(look, see_list, see_now, move |p: Pick<u8>| go(Event::RuleTransparency(k, p)), D::Compact)).width(Length::FillPortion(2)));
+                    .push(container(w::select_named(look, l.text("Kleur", "Colour"), colour_list, colour_now, move |p: Pick<Option<[u8; 3]>>| go(Event::RuleColour(k, p)), D::Compact)).width(Length::FillPortion(3)))
+                    .push(container(w::select_named(look, l.text("Transparantie", "Transparency"), see_list, see_now, move |p: Pick<u8>| go(Event::RuleTransparency(k, p)), D::Compact)).width(Length::FillPortion(2)));
             }
             out = out.push(
                 column![
@@ -406,10 +406,10 @@ pub impl App {
                     ]
                     .spacing(6)
                     .align_y(Alignment::Center),
-                    row![label(l.text("Elementen", "Elements")), container(w::select(look, sides, side, move |s: Side| go(Event::RuleSide(k, s)), D::Compact)).width(Length::Fill)].spacing(4).align_y(Alignment::Center),
+                    row![label(l.text("Elementen", "Elements")), container(w::select_named(look, l.text("Elementen", "Elements"), sides, side, move |s: Side| go(Event::RuleSide(k, s)), D::Compact)).width(Length::Fill)].spacing(4).align_y(Alignment::Center),
                     row![
                         label(l.text("Met eigenschap", "With property")),
-                        container(w::select(look, keys.as_slice(), key_of(&rule.property), move |key: Key| go(Event::RuleFilter(k, key)), D::Compact)).width(Length::FillPortion(3)),
+                        container(w::select_named(look, l.text("Eigenschap", "Property"), keys.as_slice(), key_of(&rule.property), move |key: Key| go(Event::RuleFilter(k, key)), D::Compact)).width(Length::FillPortion(3)),
                         container(w::text_field(look, l.text("waarde, * voor alles", "value, * for any"), &rule.value, Some(move |t: String| go(Event::RuleValue(k, t))), D::Compact, None)).width(Length::FillPortion(2)),
                     ]
                     .spacing(4)
@@ -420,7 +420,7 @@ pub impl App {
             );
         }
         out.push(w::button(look, l.text("Regel toevoegen", "Add rule"), K::Quiet, D::Compact, None, Some(go(Event::AddRule))))
-            .push(row![label(l.text("Overige elementen", "Other elements")), container(w::select(look, others_list, others_now, move |p: Pick<Others>| go(Event::Others(p)), D::Compact)).width(Length::Fill)].spacing(4).align_y(Alignment::Center))
+            .push(row![label(l.text("Overige elementen", "Other elements")), container(w::select_named(look, l.text("Overige elementen", "Other elements"), others_list, others_now, move |p: Pick<Others>| go(Event::Others(p)), D::Compact)).width(Length::Fill)].spacing(4).align_y(Alignment::Center))
             .push(w::secondary(look, l.text("De eerste regel die een element neemt, bepaalt hoe het er staat.", "The first rule that takes an element says how it shows.")))
             .push(
                 row![

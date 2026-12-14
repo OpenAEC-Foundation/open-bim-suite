@@ -49,7 +49,7 @@ use std::path::PathBuf;
 use web_time::{Duration, Instant};
 
 /// Version: OpenAEC calendar versioning (year.ISO week.patch).
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("O3V_BUILD_VERSION");
 /// The version the window shows: a dev build's own number (the year, the week and the count of
 /// dev builds that week, as `scripts/dev-number.ps1` gives it while it is built), else the
 /// release's. Updates are still looked for by [`VERSION`].
@@ -221,6 +221,8 @@ pub enum Msg {
     SelectTab(usize),
     CloseTab(usize),
     Key(KeyPress),
+    /// Physical presses can be held, unlike an individual shortcut sent by automation.
+    KeyDown(KeyPress),
     Navigate(Navigation),
     TitlePress,
     /// The window's width (logical pixels), for the compact layout.
@@ -280,6 +282,7 @@ pub struct Studio {
     commands_kept: std::sync::Mutex<Option<Vec<Command<Msg>>>>,
     /// The Modeller's letters typed so far (one waiting for its pair).
     pub(crate) keys: crate::app::modeller::keys::KeySequence,
+    movement_keys: Vec<(char, KeyPress, Instant)>,
     /// Its id, the other open projects with theirs, and the order of the project tabs.
     project: u64,
     parked: Vec<(u64, App)>,
@@ -404,6 +407,7 @@ impl Studio {
         app.set_viewer_mode(Prefs::default().product.only_looks());
         Self {
             keys: Default::default(),
+            movement_keys: Vec::new(),
             app,
             commands_kept: std::sync::Mutex::new(None),
             project: 0,
@@ -450,6 +454,9 @@ impl Studio {
     /// A dev build: keeps its open projects in `path` and, without a file of its own to open,
     /// opens the ones kept there by the build before.
     pub fn with_dev_session(mut self, path: PathBuf, label: Option<String>) -> Self {
+        // Use the same UI language across dev restarts, even with older preferences.
+        // An explicit --language is applied afterwards for translation checks.
+        self.prefs.language = Language::English;
         let mut dev = DevSession { path, written: String::new(), to_open: Vec::new(), tab: None, opened: Vec::new(), label };
         if self.app.pending_open.is_none() {
             if let Ok(text) = std::fs::read_to_string(&dev.path) {

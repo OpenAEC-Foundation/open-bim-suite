@@ -72,6 +72,19 @@ pub fn title_bar<'a, M: Clone + 'a>(
     window: WindowActions<M>,
     icons: WindowIcons,
 ) -> Element<'a, M> {
+    title_bar_in(look, name, quick, extra, window, icons, crate::Language::default())
+}
+
+/// The window buttons share the language of the active workspace.
+pub fn title_bar_in<'a, M: Clone + 'a>(
+    look: Look,
+    name: String,
+    quick: Vec<Element<'a, M>>,
+    extra: Vec<Element<'a, M>>,
+    window: WindowActions<M>,
+    icons: WindowIcons,
+    language: crate::Language,
+) -> Element<'a, M> {
     let c = look.color;
     let mut left = row![].spacing(2).align_y(Alignment::Center).padding(Padding { left: 4.0, ..Padding::ZERO });
     for e in quick {
@@ -92,9 +105,9 @@ pub fn title_bar<'a, M: Clone + 'a>(
     let maximize_icon = if window.maximized { icons.restore } else { icons.maximize };
     right = right
         .push(Space::new().width(6))
-        .push(window_button(look, icons.minimize, "Minimaliseren", window.minimize, false))
-        .push(window_button(look, maximize_icon, if window.maximized { "Vorig formaat" } else { "Maximaliseren" }, window.maximize, false))
-        .push(window_button(look, icons.close, "Sluiten", window.close, true));
+        .push(window_button(look, icons.minimize, language.text("Minimaliseren", "Minimize"), window.minimize, false))
+        .push(window_button(look, maximize_icon, if window.maximized { language.text("Vorig formaat", "Restore") } else { language.text("Maximaliseren", "Maximize") }, window.maximize, false))
+        .push(window_button(look, icons.close, language.text("Sluiten", "Close"), window.close, true));
     container(row![left, middle, right].height(Length::Fill).align_y(Alignment::Center))
         .height(size::TITLEBAR)
         .width(Length::Fill)

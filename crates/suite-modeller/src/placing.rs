@@ -69,6 +69,9 @@ pub impl App {
     fn snap_mark(&self) -> Option<(crate::snaps::Snap, &'static str)> {
         use crate::snaps::Snap;
         let kind = self.modeller.snap_mark?;
+        if self.drawing_end(self.modeller.cursor) != self.modeller.cursor && kind != crate::snaps::Snap::Square {
+            return None;
+        }
         let k = Snap::ALL.iter().position(|s| *s == kind)?;
         Some((kind, self.modeller.snap_words[k]))
     }
@@ -76,13 +79,13 @@ pub impl App {
     /// The element the tool would place with a click where the cursor is (scene coordinates).
     fn placing(&self) -> Option<Shape> {
         let (tool, _) = self.modeller.tool.filter(|(t, _)| !t.opens())?;
-        let cursor = self.modeller.cursor?;
+        let cursor = self.drawing_end(self.modeller.cursor)?;
         if self.modeller.points.len() + 1 < tool.clicks() {
             return None;
         }
         let first = self.modeller.points.first().copied().unwrap_or(cursor);
         // a length typed gives the end, not the cursor
-        Some(self.shape_for(tool, first, self.typed_end().unwrap_or(cursor)))
+        Some(self.shape_for(tool, first, cursor))
     }
 
     /// The preview over the viewport: the faces of the element [`App::placing`] gives, the points
@@ -104,7 +107,7 @@ pub impl App {
             return Some(overlay);
         }
         self.modeller.tool?;
-        let cursor = self.modeller.cursor?;
+        let cursor = self.drawing_end(self.modeller.cursor)?;
         let mut faces = Vec::new();
         if let Some(aim) = &self.modeller.aim {
             faces = aim.faces();
@@ -161,7 +164,7 @@ impl PlacingOverlay {
     /// The mark of a snap at `p`: a square for an end, a triangle for a middle, a cross for the
     /// grid, a diamond for a point on a line; each in its own colour over a dark edge, with its
     /// name beside it.
-    fn draw_mark(frame: &mut Frame, p: Point, kind: crate::snaps::Snap, name: &str) {
+    fn draw_mark(frame: &mut Frame, size: Size, p: Point, kind: crate::snaps::Snap, name: &str) {
         use crate::snaps::Snap;
         let (color, shape) = match kind {
             Snap::End => (Color::from_rgb8(0, 200, 80), Path::rectangle(Point::new(p.x - MARK, p.y - MARK), Size::new(2.0 * MARK, 2.0 * MARK))),
@@ -231,7 +234,8 @@ impl PlacingOverlay {
         frame.stroke(&shape, canvas::Stroke::default().with_color(color).with_width(2.0));
         // its name on a dark box, up and to the right
         let width = name.chars().count() as f32 * 6.4 + 10.0;
-        let at = Point::new(p.x + 12.0, p.y - 26.0);
+        let x = if p.x + 12.0 + width > size.width { p.x - width - 12.0 } else { p.x + 12.0 };
+        let at = Point::new(x.max(0.0), (p.y - 26.0).max(0.0));
         frame.fill(&Path::rectangle(at, Size::new(width, 16.0)), Color::from_rgba8(20, 20, 24, 0.85));
         frame.fill_text(canvas::Text { content: name.to_string(), position: Point::new(at.x + 5.0, at.y + 2.0), size: 11.0.into(), color: Color::WHITE, ..canvas::Text::default() });
     }
@@ -284,7 +288,7 @@ impl<M> canvas::Program<M> for PlacingOverlay {
         }
         if let Some((p, _)) = self.project(size, self.cursor) {
             match self.mark {
-                Some((kind, name)) => Self::draw_mark(&mut frame, p, kind, name),
+                Some((kind, name)) => Self::draw_mark(&mut frame, size, p, kind, name),
                 None => {
                     frame.stroke(&crosshair(p), canvas::Stroke::default().with_color(Color::from_rgba8(255, 255, 255, 0.8)).with_width(3.0));
                     frame.stroke(&crosshair(p), canvas::Stroke::default().with_color(self.ink).with_width(1.25));
@@ -294,7 +298,8 @@ impl<M> canvas::Program<M> for PlacingOverlay {
         // the length and angle of what is drawn, or the length typed: below the cursor, to the right
         if let (Some(words), Some((p, _))) = (&self.readout, self.project(size, self.cursor)) {
             let width = words.chars().count() as f32 * 7.0 + 12.0;
-            let at = Point::new(p.x + 20.0, p.y + 20.0);
+            let x = if p.x + 20.0 + width > size.width { p.x - width - 18.0 } else { p.x + 20.0 };
+            let at = Point::new(x.clamp(0.0, (size.width - width).max(0.0)), (p.y + 20.0).min(size.height - 21.0).max(0.0));
             frame.fill(&Path::rectangle(at, Size::new(width, 20.0)), Color::from_rgba8(20, 20, 24, 0.88));
             frame.fill_text(canvas::Text { content: words.clone(), position: Point::new(at.x + 6.0, at.y + 3.0), size: 12.0.into(), color: Color::from_rgb8(120, 230, 140), ..canvas::Text::default() });
         }

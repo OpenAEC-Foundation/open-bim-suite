@@ -273,6 +273,7 @@ pub struct ScenePipeline {
     see_through: bool,
     targets: Option<Targets>,
     model_id: u64,
+    uploaded_units: Option<Arc<ExplodeIndex>>,
     /// How the points of the uploaded model are coloured.
     cloud_color: crate::cloud_color::CloudColor,
     model: Option<Arc<Model>>,
@@ -740,6 +741,7 @@ impl ScenePipeline {
             see_through: false,
             targets: None,
             model_id: 0,
+            uploaded_units: None,
             cloud_color: Default::default(),
             model: None,
             layers: Vec::new(),
@@ -823,14 +825,16 @@ impl ScenePipeline {
         self.edge_group = uniform_group(device, &self.uniform_layout, &self.edge_uniforms, &self.offsets, &self.looks);
     }
 
-    fn upload_model(&mut self, device: &wgpu::Device, model: Option<&Arc<Model>>, explode: Option<&ExplodeIndex>) {
+    fn upload_model(&mut self, device: &wgpu::Device, model: Option<&Arc<Model>>, units: Option<&Arc<ExplodeIndex>>) {
+        let explode = units.map(Arc::as_ref);
         let id = model.map_or(0, |m| m.id);
         if id == self.model_id {
             return;
         }
         self.model_id = id;
-        self.model = model.cloned();
-        self.layers.clear();
+        let previous = std::mem::replace(&mut self.model, model.cloned());
+        let previous_units = std::mem::replace(&mut self.uploaded_units, units.cloned());
+        let mut buffers = std::mem::take(&mut self.layers).into_iter();
         self.gpu_structural = None;
         self.structural_marked = Default::default();
         self.resize_offsets(device, explode.map_or(1, ExplodeIndex::len));
@@ -850,6 +854,19 @@ impl ScenePipeline {
         let heights = model.layers.iter().filter(|l| l.points && l.splats.is_none()).flat_map(|l| l.positions.chunks_exact(3).map(|p| p[2]));
         let (floor, top) = heights.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
         for (l, layer) in model.layers.iter().enumerate() {
+            // A new scene id after an edit need not invalidate all reference buffers.
+            // Chunk bounds are in model coordinates, independent of the grouping grid.
+            if let Some(buffer) = buffers.next() {
+                let unchanged = previous.as_ref().is_some_and(|old| {
+                    (!layer.points && layer.splats.is_none() && old.layers.shared_with(l, &model.layers))
+                        || old.layers.get(l).is_some_and(|prior| same_mesh_buffers(prior, layer))
+                });
+                if unchanged && previous_units.as_ref().and_then(|e| e.vertex_units.get(l))
+                    == explode.and_then(|e| e.vertex_units.get(l)) {
+                    self.layers.push(buffer);
+                    continue;
+                }
+            }
             let base = layer.color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
             let base = [base[0], base[1], base[2], 255];
             if layer.splats.is_some() {
@@ -880,7 +897,7 @@ impl ScenePipeline {
                 contents: bytemuck::cast_slice(&vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
-            let chunked = chunks::chunked(layer, low, cell);
+            let chunked = chunks::chunked_with_units(layer, low, cell, units.map_or(&[], |u| u.as_slice()));
             let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("o3v.layer.indices"),
                 contents: bytemuck::cast_slice(&chunked.indices),
@@ -1094,7 +1111,10 @@ impl ScenePipeline {
         self.ensure_targets(device, (w, h));
         // the ambient shadows: in the shaded styles, read from the depth of the model
         let shaded = matches!(primitive.settings.mode, RenderMode::Solid | RenderMode::SolidEdges);
-        self.shadows = primitive.settings.ambient && shaded && primitive.model.is_some();
+        // The viewport requests a full frame at rest. Avoid a second geometry pass
+        // and the screen-space shadow filter while navigating dense scenes.
+        self.shadows = primitive.settings.ambient && shaded
+            && primitive.model.as_ref().is_some_and(|m| !primitive.moving || m.triangle_count() < 250_000);
         // the depth shading of the clouds, where the model has one
         self.dome = primitive.settings.cloud_depth && primitive.model.as_ref().is_some_and(|m| m.layers.iter().any(|l| l.points && l.splats.is_none()));
         {
@@ -1121,7 +1141,7 @@ impl ScenePipeline {
                 self.model_id = 0;
             }
         }
-        self.upload_model(device, primitive.model.as_ref(), primitive.explode.as_deref());
+        self.upload_model(device, primitive.model.as_ref(), primitive.explode.as_ref());
         self.splats.upload(device, queue, &self.splat_pipeline, primitive.model.as_ref());
         {
             let camera = &primitive.camera;
@@ -1193,17 +1213,40 @@ impl ScenePipeline {
             all: self.moved,
             still: !primitive.moving,
         };
+        // The visibility proof uses this frame's geometry only. Cuts, per-unit
+        // transparency and explosion invalidate that proof. Keep their usual path.
+        static DISABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("O3V_NO_OCCLUSION").is_some());
+        static STATS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("O3V_CULL_STATS").is_some());
+        let mut mask = suite_domain::view3d::occlusion::Occlusion::default();
+        let enabled = !*DISABLED && !self.moved && !self.see_through
+            && settings.section.is_none() && settings.plane.is_none()
+            && settings.mode != RenderMode::Wireframe
+            && primitive.model.as_ref().is_some_and(|m| m.triangle_count() >= 50_000);
+        if enabled {
+            for (i, layer) in self.layers.iter().enumerate() {
+                if primitive.visible.get(i).copied().unwrap_or(true) {
+                    for face in layer.chunks.iter().flat_map(|c| &c.faces) {
+                        mask.consider(face, sight.clip, &primitive.offsets);
+                    }
+                }
+            }
+        }
+        let mut skipped = 0;
         self.lit_draws.clear();
         self.glass_draws.clear();
         for (l, layer) in self.layers.iter().enumerate() {
             if primitive.visible.get(l).copied().unwrap_or(true) && layer.index_count > 0 {
-                chunks::draws(&layer.chunks, &sight, false, l as u32, &mut self.lit_draws);
-                chunks::draws(&layer.chunks, &sight, true, l as u32, &mut self.glass_draws);
+                skipped += chunks::visible_draws(&layer.chunks, &sight, false, l as u32, &mut self.lit_draws, &mask);
+                skipped += chunks::visible_draws(&layer.chunks, &sight, true, l as u32, &mut self.glass_draws, &mask);
                 // a unit made see-through by the view: its opaque surfaces blend in the glass pass
                 if self.see_through {
                     chunks::draws(&layer.chunks, &sight, false, l as u32, &mut self.glass_draws);
                 }
             }
+        }
+        if *STATS {
+            let submitted: u64 = self.lit_draws.iter().chain(&self.glass_draws).map(|(_, a, b)| u64::from((b-a)/3)).sum();
+            eprintln!("visibility enabled={enabled} submitted={submitted} occluded={skipped}");
         }
         // the edges darker than their colour; black in hidden lines
         let wire_scale = match settings.mode {
@@ -1703,6 +1746,14 @@ fn edge_slots(model: &Model) -> Vec<LayerEdges> {
 
 /// The feature edges of layer `i` of `model`: as found ahead, else found now (waiting for the
 /// thread that is at it).
+fn same_mesh_buffers(a: &crate::model::Layer, b: &crate::model::Layer) -> bool {
+    !a.points && !b.points && a.splats.is_none() && b.splats.is_none()
+        && a.color == b.color && a.elements == b.elements && a.indices == b.indices
+        && a.lines == b.lines && a.colors == b.colors
+        && bytemuck::cast_slice::<f32, u8>(&a.positions) == bytemuck::cast_slice::<f32, u8>(&b.positions)
+        && bytemuck::cast_slice::<f32, u8>(&a.normals) == bytemuck::cast_slice::<f32, u8>(&b.normals)
+}
+
 fn layer_edges(model: &Model, i: usize) -> Arc<Vec<u32>> {
     let Some(slot) = edge_slots(model).get(i).cloned() else { return Arc::default() };
     let layer = &model.layers[i];
@@ -1832,6 +1883,18 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn gpu_reuse_requires_the_same_geometry_and_ranges() {
+        let a = crate::model::Layer { positions: vec![0., 0., 0.], elements: vec![(1,0,3)], ..Default::default() };
+        let mut b = a.clone();
+        assert!(same_mesh_buffers(&a,&b));
+        b.positions[0] = 0.1;
+        assert!(!same_mesh_buffers(&a,&b));
+        b.positions[0] = 0.;
+        b.elements.clear();
+        assert!(!same_mesh_buffers(&a,&b));
+    }
 
     #[test]
     fn quad_diagonal_is_not_a_feature_edge() {

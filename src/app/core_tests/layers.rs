@@ -173,4 +173,25 @@ pub mod tests {
         let _ = app.update(Message::NewSheet("Sheet"));
         assert!(shows(&app, "Pick a view on the sheet to switch its layers"));
     }
+
+    #[test]
+    fn discipline_changes_default_but_keeps_manual_overrides() {
+        use bim_library::drawing::Discipline;
+        let mut app = App::default();
+        let mut model = room();
+        Arc::get_mut(&mut model).unwrap().layers[1].name = "M-HVAC-DUCT".into();
+        app.set_model(model);
+        let level = Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::NewPlan(level));
+        let path = app.active_plan.clone().unwrap();
+        assert_eq!(app.view_visibility(&path), [true, false]);
+        assert!(!app.discipline_default(&path, "Link / M-HVAC-DUCT", false));
+        let _ = app.update(Message::ViewDiscipline(Some(Discipline::Services)));
+        assert_eq!(app.visible, [true, true]);
+        let _ = app.update(Message::ViewDiscipline(None));
+        assert_eq!(app.visible, [true, false]);
+        app.switch_layers(&[1], true);
+        app.keep_view_layers();
+        assert_eq!(app.view_visibility(&path), [true, true]);
+    }
 }

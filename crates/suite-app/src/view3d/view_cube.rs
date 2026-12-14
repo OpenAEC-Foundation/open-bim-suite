@@ -661,6 +661,7 @@ pub enum CubeEvent {
     Snap(CubeTarget),
     /// The cube is dragged: orbit by this many pixels.
     Orbit { dx: f32, dy: f32 },
+    OrbitEnd,
 }
 
 /// The cube as a canvas overlay over the whole viewport (drawn top right): hover highlights,
@@ -698,6 +699,11 @@ where
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Message>> {
         let publish = |e: CubeEvent| Some(canvas::Action::publish(Message::from(e)).and_capture());
+        if matches!(event, iced::Event::Window(iced::window::Event::Unfocused)) {
+            let dragged = state.dragged;
+            *state = CubeState::default();
+            return dragged.then(|| canvas::Action::publish(Message::from(CubeEvent::OrbitEnd)));
+        }
         let local = |p: Point| Point::new(p.x - bounds.x, p.y - bounds.y);
         // a finger works as the mouse: a tap on a face snaps to it, a drag on the cube orbits; the
         // finger's own position counts, as the cursor follows whichever finger moved last
@@ -748,9 +754,10 @@ where
                 let (start, _) = state.press.take()?;
                 state.finger = None;
                 let lost = matches!(event, iced::Event::Touch(touch::Event::FingerLost { .. }));
-                if std::mem::take(&mut state.dragged) || lost {
-                    return Some(canvas::Action::capture());
+                if std::mem::take(&mut state.dragged) {
+                    return publish(CubeEvent::OrbitEnd);
                 }
+                if lost { return Some(canvas::Action::capture()); }
                 match hit(start, bounds, self.yaw, self.pitch) {
                     Some(target) => publish(CubeEvent::Snap(target)),
                     None => Some(canvas::Action::capture()),
@@ -1104,7 +1111,8 @@ mod tests {
         // the first finger drags by its own position, not the cursor's
         let (message, ..) = send(&mut state, finger(1, moved, Point::new(on_cube.x + 5.0, on_cube.y)), elsewhere).unwrap();
         assert_eq!(message, Some(CubeEvent::Orbit { dx: 5.0, dy: 0.0 }));
-        let (_, _, status) = send(&mut state, finger(1, lifted, on_cube), elsewhere).unwrap();
+        let (message, _, status) = send(&mut state, finger(1, lifted, on_cube), elsewhere).unwrap();
+        assert_eq!(message, Some(CubeEvent::OrbitEnd));
         assert_eq!(status, iced::event::Status::Captured);
         assert!(state.press.is_none() && state.finger.is_none());
         // a tap snaps to the face under it

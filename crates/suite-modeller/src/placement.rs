@@ -20,6 +20,7 @@
 //! A value is used as soon as it is valid; until then the field keeps what was typed. The preview
 //! follows the strip, so what shows is what a click places.
 
+use crate::{TakeOverExt, SelectExt, SketchExt};
 use crate::type_select::TypeSelectExt;
 use crate::{reference, LinearPreset, ModelTool, Reference};
 use crate::app::{App, Message};
@@ -28,7 +29,8 @@ use crate::theme::Palette;
 use bim_core::element::PlanarForm;
 use bim_core::{PlanarDef, Shape};
 use glam::{DVec2, DVec3};
-use iced::widget::{button, container, pick_list, text, text_input, Row};
+use openaec_ui::design::a11y::menu::pick_list;
+use iced::widget::{button, container, text, text_input, Row};
 use iced::{Center, Element, Fill};
 use openaec_ui::Language;
 
@@ -50,14 +52,24 @@ pub impl App {
     /// Create similar: the tool that makes the one element selected, with its type and sizes, so
     /// the next one drawn is like it.
     fn create_similar(&mut self, l: Language) {
-        let Some(e) = self.defined().cloned() else { return };
+        let Some(e) = self.defined().cloned().or_else(|| {
+            let shape = self.source_gripped().map(|s| s.shape).or_else(|| self.reference_wall_shape())?;
+            Some(bim_core::Element::in_project(&self.modeller.model.grid, "", None, shape))
+        }) else { return };
+        let level = e.level.as_deref().and_then(|path| self.document.level(path));
+        let base_level = level.map(|l| l.elevation);
         let of = |tool: ModelTool| self.modeller.placement.of(tool);
         let (tool, settings) = match e.shape_in_project(&self.modeller.model.grid) {
             Shape::Planar(p) => {
                 let kind = p.build_up.as_ref().map(|b| b.id.clone());
                 match p.form {
                     // a wall up to its level stays so; one with a height of its own keeps it
-                    PlanarForm::Wall { height, .. } => (ModelTool::Wall, Settings { kind, width: p.total_thickness(), height: e.top.is_none().then_some(height), ..of(ModelTool::Wall) }),
+                    PlanarForm::Wall { base, height, .. } => {
+                        let source = base_level.or_else(|| self.document.levels().iter()
+                            .min_by(|a,b| (a.elevation-base).abs().total_cmp(&(b.elevation-base).abs())).map(|l| l.elevation)).unwrap_or(0.);
+                        (ModelTool::Wall, Settings { kind, width: p.total_thickness(), offset: base-source,
+                            height: e.top.is_none().then_some(height), ..of(ModelTool::Wall) })
+                    },
                     PlanarForm::Slab { role, .. } => (ModelTool::Slab, Settings { kind, width: p.total_thickness(), role, ..of(ModelTool::Slab) }),
                     PlanarForm::Stair { height, risers, ref shape, railing, .. } => {
                         let width = if let bim_core::StairShape::Run { width, .. } = shape { *width } else { of(ModelTool::Stair).width };
@@ -117,9 +129,11 @@ pub impl App {
             Shape::Connection(_) => return,
         };
         self.modeller.placement.set(tool, settings);
-        if self.modeller.tool.map(|t| t.0) != Some(tool) {
-            self.set_model_tool(Some((tool, tool.label(l))));
-        }
+        // Start a fresh placement, including when a previous wall chain is still active.
+        self.select_tool();
+        self.sel.clear();
+        self.start_model_tool(Some((tool, tool.label(l))));
+        self.modeller.points.clear();
     }
 }
 

@@ -84,6 +84,8 @@ pub impl App {
         // only the axis is drawn: the grips of the middle, the top and the foot stand on their own
         let axis = vec![[points[0].as_vec3(), points[1].as_vec3()]];
         Some(EditOverlay {
+            mesh: None,
+            wall_edges: None,
             selected_sketch_line: None,
             picked: vec![false; points.len()],
             points: points.iter().map(|p| p.as_vec3()).collect(),
@@ -116,7 +118,7 @@ pub impl App {
         // the middle grip seen from aside stands at half the height: the move is held there
         let shown = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)).and_then(|s| self.standing_grips(&s)).map(|g| g[0]);
         let picked = if index < 2 { vec![index] } else { vec![0, 1] };
-        self.modeller.edit = Some(Edit { element, picked, grab: None, grips: true });
+        self.modeller.edit = Some(Edit { element, mesh: None, picked, grab: None, grips: true });
         self.begin_grab(index, false);
         if let (false, Some(held), Some(grab)) = (index < 2, shown, self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut())) {
             grab.origin = held;

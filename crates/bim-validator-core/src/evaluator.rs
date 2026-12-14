@@ -9,10 +9,11 @@ use std::collections::{BTreeMap, HashSet};
 struct Check {
     present: bool,
     matches: bool,
+    actual: Vec<String>,
 }
 impl Check {
     fn new(present: bool, matches: bool) -> Self {
-        Self { present, matches }
+        Self { present, matches, actual: Vec::new() }
     }
 }
 pub fn validate(
@@ -110,17 +111,14 @@ pub fn validate(
                             };
                             if !pass {
                                 entity_status = combine(entity_status, S::Failed);
-                                r.findings.push(finding(
-                                    g,
-                                    n,
-                                    req.facet.kind(),
-                                    S::Failed,
-                                    format!(
-                                        "{} requirement is not satisfied ({:?})",
-                                        req.facet.kind(),
-                                        req.occurrence
-                                    ),
-                                ));
+                                let comparison = comparison(&req.facet, &req.occurrence, c);
+                                let reason = match &comparison {
+                                    Some(v) => format!("{} · Expected {} · Actual {}", v.field, v.expected, v.actual.as_deref().unwrap_or("missing")),
+                                    None => format!("{} requirement is not satisfied ({:?})", req.facet.kind(), req.occurrence),
+                                };
+                                let mut failure = finding(g, n, req.facet.kind(), S::Failed, reason);
+                                failure.comparison = comparison;
+                                r.findings.push(failure);
                             }
                         }
                         Err(reason) => {
@@ -175,6 +173,39 @@ pub fn validate(
 fn finding(g: &Graph, n: &Node, facet: &str, status: S, reason: String) -> Finding {
     g.finding(n, facet, status, reason)
 }
+fn requirement(v: &Value) -> String {
+    match v {
+        Value::Simple(s) => s.clone(),
+        Value::Restriction(r) => {
+            let mut parts = Vec::new();
+            if !r.enumeration.is_empty() { parts.push(r.enumeration.join(" | ")); }
+            if !r.patterns.is_empty() { parts.push(format!("pattern {}", r.patterns.join(" | "))); }
+            for (sign, bound) in [(">=", &r.min_inclusive), ("<=", &r.max_inclusive), (">", &r.min_exclusive), ("<", &r.max_exclusive)] {
+                if let Some(value) = bound { parts.push(format!("{sign} {value}")); }
+            }
+            for (sign, len) in [("=", r.length), (">=", r.min_length), ("<=", r.max_length)] {
+                if let Some(value) = len { parts.push(format!("length {sign} {value}")); }
+            }
+            if parts.is_empty() { r.base.clone() } else { parts.join(", ") }
+        }
+    }
+}
+
+fn comparison(f: &Facet, occurrence: &Occurrence, c: Check) -> Option<crate::Comparison> {
+    let (field, value, dtype) = match f {
+        Facet::Attribute(a) => (requirement(&a.name), &a.value, None),
+        Facet::Property(p) => (format!("{}.{}", requirement(&p.property_set), requirement(&p.base_name)), &p.value, p.data_type.as_deref()),
+        Facet::Classification(cl) => (format!("Classification · {}", requirement(&cl.system)), &cl.value, None),
+        Facet::Material(m) => ("Material".to_owned(), &m.value, None),
+        _ => return None,
+    };
+    let mut expected = value.as_ref().map(requirement).unwrap_or_else(|| "present".into());
+    if let Some(t) = dtype { expected.push_str(&format!(" ({t})")); }
+    if matches!(occurrence, Occurrence::Prohibited) { expected = format!("not {expected}"); }
+    let actual = if !c.actual.is_empty() { Some(c.actual.join(" | ")) } else { c.present.then(|| "present".to_string()) };
+    Some(crate::Comparison { field, expected, actual })
+}
+
 fn support(f: &Facet) -> Result<(), String> {
     if let Facet::PartOf(p) = f {
         if p.relation == Some(openbim_ids::Relation::VoidsElementFillsElement) {
@@ -256,11 +287,13 @@ fn check(g: &Graph, n: &Node, f: &Facet) -> Result<Check, String> {
                 .attribute_names(&n.kind)
                 .ok_or("Entity is unknown in declared IFC schema")?;
             let (mut present, mut ok) = (false, false);
+            let mut actual = Vec::new();
             for (i, name) in names.iter().enumerate() {
                 if matches(&a.name, name)? {
                     if let Some(v) = n.attrs.get(i) {
                         if !matches!(v, A::Null) {
                             present = true;
+                            actual.extend(text(v));
                             if let A::EntityRef(id) = v {
                                 if !g.nodes.contains_key(id) {
                                     return Err("Dangling attribute reference".into());
@@ -279,7 +312,7 @@ fn check(g: &Graph, n: &Node, f: &Facet) -> Result<Check, String> {
                     }
                 }
             }
-            Ok(Check::new(present, ok))
+            Ok(Check { present, matches: ok, actual })
         }
         Facet::Property(p) => property(g, n, p),
         Facet::Material(m) => material(g, n, &m.value),
@@ -376,6 +409,7 @@ fn property(g: &Graph, n: &Node, p: &openbim_ids::Property) -> Result<Check, Str
     }
     let mut present = false;
     let mut ok = matched_sets.values().all(|v| *v);
+    let mut actual = Vec::new();
     for prop in props.values() {
         let (slot, inferred_type) = match prop.kind.as_str() {
             "IFCPROPERTYSINGLEVALUE" => ("NominalValue", None),
@@ -441,6 +475,11 @@ fn property(g: &Graph, n: &Node, p: &openbim_ids::Property) -> Result<Check, Str
             } else {
                 inferred_type
             };
+            if let Some(value) = text(a) {
+                actual.push(if p.data_type.is_some() {
+                    format!("{value} ({})", dtype.unwrap_or("?"))
+                } else { value });
+            }
             if let Some(required) = &p.data_type {
                 if dtype != Some(required.as_str()) {
                     continue;
@@ -459,7 +498,7 @@ fn property(g: &Graph, n: &Node, p: &openbim_ids::Property) -> Result<Check, Str
         }
         ok &= any;
     }
-    Ok(Check::new(present, present && ok))
+    Ok(Check { present, matches: present && ok, actual })
 }
 fn material(g: &Graph, n: &Node, expected: &Option<Value>) -> Result<Check, String> {
     let mut ids = vec![];
@@ -470,6 +509,7 @@ fn material(g: &Graph, n: &Node, expected: &Option<Value>) -> Result<Check, Stri
         }
     }
     let present = !ids.is_empty();
+    let mut actual = Vec::new();
     let mut seen = HashSet::new();
     let mut ok = false;
     while let Some(id) = ids.pop() {
@@ -488,6 +528,7 @@ fn material(g: &Graph, n: &Node, expected: &Option<Value>) -> Result<Check, Stri
         }
         for name in ["Name", "Category", "LayerSetName"] {
             if let Some(a) = g.attr(obj, name) {
+                actual.extend(text(a));
                 ok |= value_matches(expected, a)?;
             }
         }
@@ -503,11 +544,12 @@ fn material(g: &Graph, n: &Node, expected: &Option<Value>) -> Result<Check, Stri
             ids.extend(g.refs(obj, name));
         }
     }
-    Ok(Check::new(present, ok))
+    Ok(Check { present, matches: ok, actual })
 }
 fn classification(g: &Graph, n: &Node, c: &openbim_ids::Classification) -> Result<Check, String> {
     let mut present = false;
     let mut ok = false;
+    let mut actual = Vec::new();
     for owner in g.inherited_ids(n.id)? {
         for id in g.classifications.get(&owner).into_iter().flatten() {
             present = true;
@@ -527,6 +569,7 @@ fn classification(g: &Graph, n: &Node, c: &openbim_ids::Classification) -> Resul
                     .ok_or("Dangling classification reference")?;
                 if obj.kind == "IFCCLASSIFICATION" {
                     let system = g.attr(obj, "Name").and_then(text).unwrap_or_default();
+                    actual.push(format!("{system} {}", codes.join(" / ")).trim().to_string());
                     if matches(&c.system, &system)? {
                         present = true;
                         if let Some(expected) = &c.value {
@@ -556,7 +599,7 @@ fn classification(g: &Graph, n: &Node, c: &openbim_ids::Classification) -> Resul
             }
         }
     }
-    Ok(Check::new(present, ok))
+    Ok(Check { present, matches: ok, actual })
 }
 
 fn normalize(g: &Graph, prop: &Node, a: &A, dtype: &str) -> Result<A, String> {

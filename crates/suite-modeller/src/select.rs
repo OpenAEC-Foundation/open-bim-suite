@@ -1,6 +1,7 @@
 //! The Select tool of the Modeller: selecting is a tool of its own, as in the reference modeller.
 //! It is on when no other tool is.
 
+use crate::MeshEditExt;
 use crate::app::App;
 use openaec_ui::Language;
 
@@ -20,6 +21,8 @@ pub impl App {
         // edit mode too: a move under way in it is dropped, as Esc drops it
         self.modeller.edit = None;
         self.measure.tool = None;
+        self.measure.picks.clear();
+        self.measure.hover = None;
         self.dimension_tool = false;
         self.note_tool = false;
         self.section_tool = false;
@@ -74,6 +77,18 @@ pub impl App {
     /// The mouse gestures under the viewport while the Select tool of the Modeller is on, where a
     /// drag draws a box; none elsewhere.
     fn modeller_gestures(&self, l: Language) -> Option<&'static str> {
+        if self.modeller.grid_edit.is_some() || self.editing_mesh() {
+            return Some(l.text(
+                "Sleep naar links voor kruisen · Naar rechts voor insluiten · Shift voegt toe · Middelste knop pannen · Shift + middelste draaien",
+                "Drag left to cross · Drag right to enclose · Shift adds · Middle drag to pan · Shift + middle to orbit",
+            ));
+        }
+        if self.modeller.sketch.is_some() || self.modeller.edit.is_some() {
+            return Some(l.text(
+                "Middelste knop pannen · Shift + middelste draaien · Wiel zoomen",
+                "Middle drag to pan · Shift + middle to orbit · Wheel to zoom",
+            ));
+        }
         self.drag_selects().then(|| {
             l.text(
                 "Klik: selecteren · Slepen: kader (rechts: binnen, links: raakt) · Shift: erbij · Rechtsklik: menu · Middelste knop: pannen · Shift + middelste: orbit · Wiel: zoomen · F: passend",
@@ -85,7 +100,7 @@ pub impl App {
     /// Whether a left drag in the viewport draws a selection box: the Select tool of the Modeller.
     fn drag_selects(&self) -> bool {
         // (with the Grid line tool a drag moves a line of a curtain wall: it is no turn of the view)
-        self.modeller.in_modeller && self.modeller.shown.is_some() && (self.selecting() || self.modeller.curtain == Some(super::curtain::CurtainTool::Line))
+        self.modeller.in_modeller && (self.modeller.shown.is_some() || self.model.is_some()) && (self.selecting() || self.modeller.curtain == Some(super::curtain::CurtainTool::Line))
     }
 
     /// The Modeller's Esc when the tools of its own (placing, the grid, a move) have let theirs go:
@@ -100,6 +115,10 @@ pub impl App {
 
     /// The status line of the Select tool in the Modeller; none elsewhere or with a tool on.
     fn select_hint(&self, l: Language) -> Option<String> {
+        if let Some(edit) = &self.modeller.grid_edit {
+            if let Some(m) = &edit.moving { return Some(m.hint(l)); }
+            return Some(format!("{} · {}", edit.selected.len(), l.text("Eindpunten · klik of kader · G / MV · X/Y/Z · Tab klaar", "Endpoints · click or box · G / MV · X/Y/Z · Tab finish")));
+        }
         (self.modeller.in_modeller && self.modeller.shown.is_some() && self.selecting())
             .then(|| {
                 let level = self.work_plane().2.and_then(|p| self.document.level(&p).map(|l| l.name.clone()));

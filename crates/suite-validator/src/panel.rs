@@ -9,6 +9,9 @@
 
 mod commands;
 pub use commands::CommandsExt;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod optimizer;
+pub use optimizer::OptimizerExt;
 mod events;
 mod report_jobs;
 pub use report_jobs::ReportJobsExt;
@@ -26,6 +29,7 @@ pub mod packages;
 pub use packages::{PackagesExt, PackagesExt2, PackagesExt3};
 
 
+pub use crate::classify::Event as ClassEvent;
 pub use events::*;
 pub use run::*;
 pub use state::*;
@@ -175,12 +179,43 @@ pub impl State {
         }
     }
 
-    /// A model changed: the clash tests run again when the rule set asks for it and there are
-    /// clashes of the models as they were.
-    fn model_changed_impl(&mut self) {
-        if !self.clashes.is_empty() && self.rules().is_some_and(|r| r.auto_rerun) {
-            self.rerun = true;
+    /// Findings refer to a particular set of model indices and rule definitions.
+    fn discard_checks(&mut self) {
+        if self.checking {
+            self.cancel.store(true, Ordering::Relaxed);
+            self.run += 1;
+            self.checking = false;
+            self.running = false;
         }
+        self.checked.clear();
+        self.finding_group = None;
+        self.finding_page = 0;
+        self.open_spec = None;
+        self.routes.clear();
+        self.route_shown = None;
+        self.show_check_settings = true;
+    }
+
+    /// Rows and pending jobs use the element indices of the previous scene.
+    fn model_changed_impl(&mut self) {
+        self.clash_cut = None;
+        self.discard_checks();
+        self.rerun = (self.clashing || !self.clashes.is_empty()) && self.rules().is_some_and(|r| r.auto_rerun);
+        if self.clashing {
+            self.cancel.store(true, Ordering::Relaxed);
+            self.run += 1;
+            self.running = false;
+            self.clashing = false;
+        }
+        self.clashes.clear();
+        self.clash = None;
+        self.open_group = None;
+        self.clash_tiles.clear();
+        self.clash_shown = None;
+        self.clash_shot_back = None;
+        self.show_tests = true;
+        self.resolved.clear();
+        self.compared = false;
     }
 
     /// Whether the clash tests are to run again; asked once.
@@ -196,6 +231,17 @@ pub impl State {
     /// How many issues are not closed.
     fn open_issues(&self) -> usize {
         self.issues.topics.iter().filter(|t| !closed(&t.status)).count()
+    }
+}
+
+#[easy_ext::ext(SceneChangeExt)]
+pub impl App {
+    fn collab_before_scene_change_impl(&mut self) {
+        if !self.collab.redrawing_cloud {
+            self.report_restore();
+            self.collab_remember();
+            self.collab.model_changed();
+        }
     }
 }
 

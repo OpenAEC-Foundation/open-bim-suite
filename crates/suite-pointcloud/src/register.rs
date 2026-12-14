@@ -150,7 +150,7 @@ pub impl App {
         let moved = self
             .edit_cloud(|layers, points| {
                 std::mem::take(&mut points.painted).restore(layers);
-                let target = crate::cloud_edit::Selection::of_range(layers, range);
+                let target = crate::cloud_edit::Selection::of_range(&*layers, range);
                 let n = points.edits.transform(layers, &target, &rigid);
                 if !points.picked.is_empty() {
                     points.painted = points.picked.paint(layers, crate::PICKED);

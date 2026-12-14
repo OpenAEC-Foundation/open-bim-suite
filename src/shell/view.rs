@@ -227,7 +227,7 @@ impl Studio {
         {
             let window = WindowActions { drag: Msg::TitlePress, minimize: Msg::Minimize, maximize: Msg::Maximize, close: Msg::CloseWindow, maximized: self.maximized };
             let icons = WindowIcons { minimize: small("window.minimize"), maximize: small("window.maximize"), restore: small("window.restore"), close: small("window.close") };
-            ch::title_bar(look, name, quick, extra, window, icons)
+            ch::title_bar_in(look, name, quick, extra, window, icons, self.l())
         }
         // in the browser the page is the window: no drag area and no window buttons
         #[cfg(target_arch = "wasm32")]
@@ -325,7 +325,7 @@ impl Studio {
             RibbonPage::Model => vec![
                 (l.text("Selecteren", "Select"), vec![large("model.select")]),
                 // what the building is set out on: its grid lines and its levels
-                (l.text("Referenties", "Datums"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"]), large("project.level")]),
+                (l.text("Referenties", "Datums"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"]), large("project.level"), large("project.trace")]),
                 (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof")]),
                 (l.text("Lijnvormig", "Linear"), vec![large("model.column"), large("model.beam")]),
                 // piles are linear elements; the zone they are driven in sets their levels
@@ -334,6 +334,7 @@ impl Studio {
                 (l.text("Puntvormig", "Point"), vec![large("model.point")]),
                 // a door and a window are one button, the Frame; the stair is an object too
                 (l.text("Objecten", "Objects"), vec![large("model.frame"), large("model.stair")]),
+                ("Stair Studio", vec![smalls(&["stair.place", "stair.detail", "stair.export"])]),
                 (l.text("Verbinding", "Connection"), vec![smalls(&["model.butt", "model.mitre", "model.cut"]), smalls(&["model.end-plate", "model.butt-profile", "model.apart"]), smalls(&["model.fin-plate", "model.splice", "model.base-plate"]), smalls(&["model.join-planes", "model.walls-through", "model.walls-mitre"])]),
                 (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), smalls(&["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins", "model.rebar-hairpin-area"])]),
                 (l.text("Wijzigen", "Modify"), vec![large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align"]), large("model.delete")]),
@@ -357,10 +358,10 @@ impl Studio {
             ],
             // what the model is drawn on and in: its levels, its views and sheets, its types
             RibbonPage::Project => vec![
-                (l.text("Niveaus", "Levels"), vec![large("project.level")]),
+                (l.text("Niveaus", "Levels"), vec![large("project.level"), large("project.trace")]),
                 (l.text("Stramien", "Grid"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"])]),
                 (l.text("Weergaven", "Views"), vec![large("project.floor-plan"), smalls(&["project.structural-plan", "project.ceiling-plan", "annotate.section"])]),
-                (l.text("Tekenbladen", "Sheets"), vec![large("project.sheet"), smalls(&["project.booklet", "project.booklet-pdf", "sheets.export"])]),
+                (l.text("Tekenbladen", "Sheets"), vec![large("project.sheet"), large("project.register"), smalls(&["project.booklet", "project.booklet-pdf", "sheets.export"])]),
                 (l.text("Bibliotheek", "Library"), vec![large("project.library")]),
             ],
             // drawing in the floor plan, section or sheet shown, in the order of a drawing program's
@@ -570,6 +571,7 @@ impl Studio {
 
     fn tool_id(tool: Tool) -> &'static str {
         match tool {
+            Tool::Dimension => "annotate.dimension",
             Tool::Distance => "measure.distance",
             Tool::Angle => "measure.angle",
             Tool::Area => "measure.area",
@@ -836,7 +838,7 @@ impl Studio {
                 .map(|a| DocumentTab::new(Self::project_title(a, l), false))
                 .collect();
             let active = self.tabs.iter().position(|&id| id == self.project).unwrap_or(0);
-            middle = middle.push(w::document_tabs(look, &tabs, active, small("window.close"), Msg::SelectProject, Msg::CloseProject, Msg::SelectProject));
+            middle = middle.push(w::document_tabs_in(look, &tabs, active, small("window.close"), Msg::SelectProject, Msg::CloseProject, Msg::SelectProject, l));
         }
         let doc_tabs = app.doc_tabs();
         // Docs opens without a model too; in its own product it then needs no tab
@@ -850,7 +852,7 @@ impl Studio {
                     _ => DocumentTab::new(app.tab_title(t), false),
                 })
                 .collect();
-            middle = middle.push(w::document_tabs(look, &tabs, app.active_doc_tab(), small("window.close"), Msg::SelectTab, Msg::CloseTab, Msg::SelectTab));
+            middle = middle.push(w::document_tabs_in(look, &tabs, app.active_doc_tab(), small("window.close"), Msg::SelectTab, Msg::CloseTab, Msg::SelectTab, l));
         }
         let middle = middle.push(workspace);
         if self.compact() {
@@ -1005,7 +1007,7 @@ impl Studio {
                             let (list, picked) = options(&KEY_NAVIGATION, l, self.app.key_navigation);
                             w::property_row(look, l.text("W A S D", "W A S D"), w::select(look, list, picked, |n: Named<KeyNavigation>| Msg::App(Message::KeyNavigation(n.value)), D::Regular))
                         },
-                        w::secondary(look, l.text("W, A, S en D bewegen zolang je ze vasthoudt, Q en E gaan recht omlaag en omhoog, met Shift ga je sneller. Vliegen gaat waar je kijkt, ook omhoog en omlaag; lopen blijft horizontaal. In de Modeller, waar de letters gereedschappen zijn, werken ze terwijl je met de rechtermuisknop rondkijkt.", "W, A, S and D move as long as you hold them, Q and E go straight down and up, Shift goes faster. Flying goes where you look, also up and down; walking stays level. In the Modeller, whose letters are its tools, they work while you look around with the right mouse button.")),
+                        w::secondary(look, l.text("W, A, S en D bewegen zolang je ze vasthoudt, Q en E gaan recht omlaag en omhoog, met Shift ga je sneller. Vliegen gaat waar je kijkt, ook omhoog en omlaag; lopen blijft horizontaal. Houd in de Modeller WASD ingedrukt om te bewegen. Tik kort voor een sneltoets. Gebruik Q en E met de rechtermuisknop.", "W, A, S and D move as long as you hold them, Q and E go straight down and up, Shift goes faster. Flying goes where you look, also up and down; walking stays level. In the Modeller hold WASD to move, tap for shortcuts. Use Q and E with the right mouse button.")),
                         w::mono_label(look, l.text("Taal", "Language")),
                         w::property_row(look, l.text("Taal", "Language"), w::select(look, &Language::ALL, Some(l), Msg::Language, D::Regular)),
                     ]

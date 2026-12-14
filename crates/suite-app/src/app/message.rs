@@ -99,6 +99,7 @@ pub enum Message {
     AttachTop(bool),
     ViewAnnotateMode(crate::document::AnnotateMode),
     ViewAnnotateNow,
+    ViewDiscipline(Option<bim_library::drawing::Discipline>),
     /// The scale picked for that view in its own tab (1 : this).
     ViewScale(u32),
     /// Open the fields of that view's kind of drawing under its own, or close them.
@@ -183,6 +184,10 @@ pub enum Message {
     ShowBooklet,
     /// Writes every sheet of the document as one PDF, a page per sheet.
     ExportBooklet,
+    #[cfg(not(target_arch = "wasm32"))]
+    ExportBookletTo(PathBuf, bool),
+    #[cfg(not(target_arch = "wasm32"))]
+    ExportStairTo(PathBuf, bool),
     /// The dialog that exports a series of sheets at once.
     SheetExport(sheet_export::Event),
     /// A file per sheet written: the folder, how many, how long it took.
@@ -414,6 +419,7 @@ pub enum Message {
     /// A structural hover grid built off the UI thread (`None`: the build was dropped).
     StructuralGrid(Option<structural::BuiltGrid>),
     MeasureDelete(usize),
+    DeleteDimension3d(usize),
     /// The text the next remark in the model gets.
     MeasureNote(String),
     MeasureClear,
@@ -444,6 +450,15 @@ pub enum Message {
     Escape,
     /// Start an empty model to model in, its first level named so.
     NewModel(&'static str),
+    /// Build editable elements from a reference survey.
+    TraceDialog,
+    TraceRead(Vec<u8>),
+    DrawingSetDialog,
+    DrawingSetRead(Vec<u8>),
+    StairDialog(crate::app::kinds::modeller::stair_studio::Action, openaec_ui::Language),
+    StairReady(serde_json::Value, openaec_ui::Language),
+    StairFailed(String),
+    StairSaved(String),
     /// Switch a modelling tool on (what it places named so), or off (`None`).
     ModelTool(Option<(crate::app::kinds::modeller::base::ModelTool, &'static str)>),
     /// Start the linear tool with a kind (and the section of a duct), or stop it when it is on so.
@@ -454,6 +469,10 @@ pub enum Message {
     Transform(crate::app::kinds::modeller::transform::TransformKind),
     /// Tab: into edit mode on the selected modelled element, or out of it.
     EditMode,
+    /// Tab opens a planar profile where available, otherwise the element's regular editor.
+    EditProfile,
+    MeshCancel,
+    MeshPress { x: f32, y: f32, width: f32, height: f32, add: bool },
     /// What the edit overlay reports: a point pressed, dragged, let go.
     Edit(crate::app::kinds::modeller::edit::EditEvent),
     /// A key in edit mode: G grabs, X, Y and Z hold to an axis, A picks every point.
@@ -504,6 +523,8 @@ pub enum Message {
     /// New grid lines are locked as they are made, or not.
     GridLockNew(bool),
     /// The length typed for the picked grid lines (metres); Enter sets it.
+    GridNameTyped(String),
+    GridNameApply,
     GridLength(String),
     GridLengthDone,
     /// The name typed for the picked grid line; Enter sets it.
@@ -563,6 +584,8 @@ pub enum Message {
     ElementDrawing(Language),
     /// Give the selected member its reinforcement (true), or take it away.
     Reinforce(bool),
+    /// Change the class of a slab without changing its identity.
+
     /// Remove an opening (its index) of the selected wall.
     RemoveOpening(usize),
     /// Give an opening (its index) of the selected timber frame its type's framing again.

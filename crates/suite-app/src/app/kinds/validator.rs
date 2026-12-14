@@ -269,6 +269,13 @@ pub struct State {
     pub matrix_column: Option<usize>,
     pub matrix_column_width: String,
     pub groupings: Vec<GroupChoice>,
+    pub checking: bool,
+    pub show_check_settings: bool,
+    pub finding_group: Option<(Option<String>, String)>,
+    pub finding_page: usize,
+    pub clash_cut: Option<crate::section::SectionBox>,
+    pub clashing: bool,
+    pub redrawing_cloud: bool,
     pub running: bool,
     /// What the list of issues is narrowed to, and whether closed ones show.
     pub search: String,
@@ -395,6 +402,13 @@ impl Default for State {
             sight_shares: Vec::new(),
             bounds: Vec::new(),
             groupings: Vec::new(),
+            checking: false,
+            show_check_settings: true,
+            finding_group: None,
+            finding_page: 0,
+            clash_cut: None,
+            clashing: false,
+            redrawing_cloud: false,
             running: false,
             search: String::new(),
             show_closed: true,
@@ -523,6 +537,12 @@ pub enum Event {
     ClearMarkup,
     RuleSet(usize),
     ModelChecks(bool),
+    ShowCheckSettings(bool),
+    FindingGroup(Option<(Option<String>, String)>),
+    FindingPage(usize),
+    Optimize,
+    OptimizeTo(Option<PathBuf>),
+    Optimized(Result<(u64, u64, PathBuf), String>),
     Ils(bool),
     /// The checks of rooms, doors, escape routes and fire separations.
     Rooms(bool),
@@ -569,7 +589,7 @@ pub enum Event {
     Clashed(u64, Vec<ClashRow>),
     PickClash(usize),
     /// A picture of the view for the report being made.
-    ReportShot(Arc<iced::window::Screenshot>),
+    ReportShot(Instant, Arc<iced::window::Screenshot>),
     /// Colours, sets and takeoffs.
     Inform(crate::app::kinds::validator::inform::Event),
     Views(crate::app::kinds::validator::rule_views::Event),
@@ -691,11 +711,30 @@ pub enum Report {
     /// The rule set's own rules as an IDS file.
     OwnIds,
 }
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+impl Report {
+    pub fn destination(self) -> (&'static str, &'static str) {
+        match self {
+            Report::Summary => ("summary", "txt"),
+            Report::Html => ("check", "html"),
+            Report::Csv => ("check", "csv"),
+            Report::Json => ("check", "json"),
+            Report::ClashesCsv => ("clashes", "csv"),
+            Report::IssuesHtml => ("issues", "html"),
+            Report::Pdf => ("report", "pdf"),
+            Report::IssuesPdf => ("issues", "pdf"),
+            Report::OwnIds => ("rules", "ids"),
+            Report::Xlsx => ("report", "xlsx"),
+        }
+    }
+}
 
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
 /// A PDF report being made: the pictures still to take and those taken, and the view as it
 /// was, to come back to.
 pub struct ReportJob {
+    pub section: Option<crate::section::SectionBox>,
+    pub section_on: bool,
     pub path: PathBuf,
     pub scope: crate::app::kinds::validator::reports::Scope,
     pub todo: Vec<Shot>,

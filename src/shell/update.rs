@@ -51,7 +51,12 @@ impl Studio {
             #[cfg(not(target_arch = "wasm32"))]
             Msg::App(Message::Remote(call)) if call.cmd.starts_with("ui_") => return self.ui_command(call),
             Msg::App(message) if self.product() == Product::Viewer && !message.allowed_in_viewer() => return Task::none(),
+            Msg::App(Message::WalkKey { key, down: false, .. }) if self.movement_keys.iter().any(|(c, _, _)| *c == key) => {
+                // A short chord, including overlapping W then A, is typed in press order.
+                return self.flush_taps();
+            }
             Msg::App(message) => {
+                if matches!(message, Message::WalkStop) { self.movement_keys.clear(); }
                 // exporting the sheets picked closes their dialog; the save dialog follows
                 if matches!(message, Message::SheetExport(crate::app::sheet_export::Event::Go)) {
                     self.dialog = None;
@@ -68,8 +73,15 @@ impl Studio {
                     self.prefs.key_navigation = self.app.key_navigation;
                     self.save_prefs();
                 }
-                // what opens in the explorer shows it
-                if matches!(message, Message::NewLevel(_) | Message::PickLevelFor(Some(_)) | Message::ExplorerTab(_)) && !self.prefs.left {
+                // Commands with feedback in the explorer also work when it was hidden.
+                let show_explorer = matches!(message, Message::NewLevel(_) | Message::PickLevelFor(Some(_)) | Message::ExplorerTab(_));
+                #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+                let show_explorer = show_explorer || (self.product() == Product::Validator && matches!(
+                    message,
+                    Message::Collab(crate::app::collab::Event::Check | crate::app::collab::Event::Clash
+                        | crate::app::collab::Event::Opened(..) | crate::app::collab::Event::Export(_))
+                ));
+                if show_explorer && !self.prefs.left {
                     self.prefs.left = true;
                     self.save_prefs();
                 }
@@ -366,14 +378,21 @@ impl Studio {
             // the 3D view (tab 0) stays open
             Msg::CloseTab(i) => return self.update(Msg::App(Message::CloseTab(i))),
             Msg::Key(press) if self.shortcuts.recording() => return self.update(Msg::Shortcuts(sc::Message::Key(press))),
-            Msg::KeyWindow => self.expire_keys(Instant::now()),
+            Msg::KeyDown(press) => return self.physical_key(press, Instant::now()),
+            Msg::KeyWindow => {
+                let now = Instant::now();
+                self.start_movement(now);
+                self.expire_keys(now);
+            }
             Msg::Key(press) => {
                 use iced::keyboard::{key::Named, Key};
                 if press.key == Key::Named(Named::Escape) {
-                    // a letter waiting for its pair goes, and nothing else
-                    if self.keys.pending().is_some() {
+                    if let Some(first) = self.keys.pending() {
                         self.keys.clear();
-                        return Task::none();
+                        // In a sketch T already ran, so Escape must also stop the tool.
+                        if first != 't' || self.app.modeller.sketch.is_none() {
+                            return Task::none();
+                        }
                     }
                     if self.dialog.is_some() {
                         return self.update(Msg::Dialog(None));
@@ -429,6 +448,13 @@ impl Studio {
                         }
                     }
                 }
+                if self.dialog.is_none() && !press.modifiers.control() && !press.modifiers.alt()
+                    && (self.app.profile_moving() || self.app.modeller.grid_edit.as_ref().is_some_and(|e| e.moving.is_some())) {
+                    if let Key::Character(c) = &press.key {
+                        self.keys.clear();
+                        if let Some(c) = c.chars().next() { return self.update(Msg::App(Message::EditKey(c))); }
+                    }
+                }
                 // and in a sketch its tools are two letters (LI, TR ...): the first waits in the sketch
                 // for the second, and H alone is the slope of a roof's line
                 let sketching = self.app.modeller.sketch.is_some();
@@ -436,7 +462,7 @@ impl Studio {
                     self.keys.clear();
                     if let Key::Character(c) = &press.key {
                         let waiting = self.app.modeller.sketch.as_ref().is_some_and(|s| s.pending.is_some());
-                        if let Some(c) = c.chars().next().filter(|c| c.is_ascii_alphabetic() && (waiting || suite_modeller::sketch::KEY_PAIRS.iter().any(|(p, _)| p.starts_with(c.to_ascii_lowercase())) || c.eq_ignore_ascii_case(&'h'))) {
+                        if let Some(c) = c.chars().next().filter(|c| c.is_ascii_alphabetic() && (waiting || suite_modeller::sketch::KEY_PAIRS.iter().any(|(p, _)| p.starts_with(c.to_ascii_lowercase())) || c.eq_ignore_ascii_case(&'h') || c.eq_ignore_ascii_case(&'g'))) {
                             return self.update(Msg::App(Message::EditKey(c)));
                         }
                     }
@@ -445,7 +471,21 @@ impl Studio {
                     if let Key::Character(c) = &press.key {
                         // and while a point is grabbed, the digits of a typed distance
                         let grabbed = self.app.modeller.edit.as_ref().is_some_and(|e| e.grab.is_some());
-                        if let Some(c) = c.chars().next().filter(|c| "gxyzaGXYZA".contains(*c) || (grabbed && crate::app::modeller::typed_move::DIGITS.contains(*c))) {
+                        let mesh = self.app.editing_mesh();
+                        if mesh && !grabbed {
+                            use crate::app::modeller::keys::ModelKey;
+                            if c.eq_ignore_ascii_case("m") {
+                                self.keys.clear();
+                                self.keys.steps('m', Instant::now());
+                                return Task::none();
+                            }
+                            if c.eq_ignore_ascii_case("v") && self.keys.pending() == Some('m')
+                                && self.keys.press('v', Instant::now()).contains(&ModelKey::Move) {
+                                return self.update(Msg::App(Message::EditKey('g')));
+                            }
+                            self.keys.clear();
+                        }
+                        if let Some(c) = c.chars().next().filter(|c| (mesh && "123".contains(*c)) || "gxyzaGXYZA".contains(*c) || (grabbed && crate::app::modeller::typed_move::DIGITS.contains(*c))) {
                             return self.update(Msg::App(Message::EditKey(c)));
                         }
                     }
@@ -510,7 +550,7 @@ impl Studio {
             // the focus
             Msg::Navigate(openaec_ui::keyboard::Navigation::Next) if self.dialog.is_none() && !self.backstage && self.app.wants_tab() => {
                 self.keys.clear();
-                return self.update(Msg::App(Message::EditMode));
+                return self.update(Msg::App(Message::EditProfile));
             }
             Msg::Navigate(step) => return openaec_ui::keyboard::navigate(step),
             Msg::TitlePress => {
@@ -732,14 +772,59 @@ impl Studio {
             opened,
             open.map(Msg::App),
             drag,
-            openaec_ui::keyboard::presses().map(Msg::Key),
+            openaec_ui::keyboard::presses().map(Msg::KeyDown),
             // while a letter waits for its pair, the time is looked at every frame
-            if self.keys.pending().is_some() { iced::window::frames().map(|_| Msg::KeyWindow) } else { Subscription::none() },
+            if self.keys.pending().is_some() || !self.movement_keys.is_empty() { iced::window::frames().map(|_| Msg::KeyWindow) } else { Subscription::none() },
             openaec_ui::keyboard::navigation().map(Msg::Navigate),
             iced::window::close_requests().map(|_| Msg::CloseWindow),
             // a copy of the work not saved, every minute
             autosave_ticks(),
         ])
+    }
+
+    fn movement_available(&self) -> bool {
+        self.product() == Product::Modeller && self.app.can_walk() && self.app.key_navigation != KeyNavigation::Off
+            && self.dialog.is_none() && !self.backstage && !self.shortcuts.recording()
+    }
+
+    fn flush_taps(&mut self) -> Task<Msg> {
+        let keys = std::mem::take(&mut self.movement_keys);
+        if !self.movement_available() { return Task::none(); }
+        Task::batch(keys.into_iter().map(|(_, press, _)| self.update(Msg::Key(press))).collect::<Vec<_>>())
+    }
+
+    fn physical_key(&mut self, press: KeyPress, now: Instant) -> Task<Msg> {
+        use iced::keyboard::{Key, key::Named};
+        if let Key::Character(c) = &press.key {
+            if let Some(key) = c.chars().next().map(|c| c.to_ascii_lowercase()).filter(|c| "wasd".contains(*c)) {
+                if self.movement_available() && !press.modifiers.control() && !press.modifiers.alt() && !press.modifiers.logo() {
+                    if self.app.is_walking() || self.app.looking() {
+                        self.keys.clear();
+                        return self.update(Msg::App(Message::WalkKey { key, down: true, fast: press.modifiers.shift() }));
+                    }
+                    if !self.movement_keys.iter().any(|(k, _, _)| *k == key) {
+                        self.movement_keys.push((key, press, now));
+                    }
+                    return Task::none();
+                }
+            }
+        }
+        if press.key == Key::Named(Named::Escape) { self.movement_keys.clear(); }
+        let taps = self.flush_taps();
+        Task::batch([taps, self.update(Msg::Key(press))])
+    }
+
+    pub(super) fn start_movement(&mut self, now: Instant) {
+        if self.movement_keys.is_empty() { return; }
+        if !self.movement_available() {
+            self.movement_keys.clear();
+            return;
+        }
+        if now.duration_since(self.movement_keys[0].2) < Duration::from_millis(145) { return; }
+        self.keys.clear();
+        for (key, press, _) in std::mem::take(&mut self.movement_keys) {
+            let _ = self.update(Msg::App(Message::WalkKey { key, down: true, fast: press.modifiers.shift() }));
+        }
     }
 
     pub fn title(&self) -> String {

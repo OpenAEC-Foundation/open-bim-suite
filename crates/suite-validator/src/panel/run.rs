@@ -387,34 +387,36 @@ pub(crate) fn check_file(path: &std::path::Path, rules: &RuleSet, cancel: &Atomi
         file_name: path.file_name().map(|n| n.to_string_lossy().into_owned()),
         ..IlsOptions::default()
     });
-    let mut runs: Vec<Option<String>> = Vec::new();
-    for ids in &rules.ids {
-        runs.push(Some(crate::collab::rules::ids_text(ids)?));
+    let mut documents = rules.ids.iter().map(|path| crate::collab::rules::ids_text(path)).collect::<Result<Vec<_>, _>>()?;
+    documents.extend(rules.own_ids());
+    let rooms = rules.rooms.on.then(|| bim_validator_core::RoomOptions { door_width: f64::from(rules.rooms.door_width), door_height: f64::from(rules.rooms.door_height), threshold: f64::from(rules.rooms.threshold), ramp_run: f64::from(rules.rooms.ramp_run) });
+    let options = ValidationOptions { ids_xml: None, model_checks: rules.model_checks, ils, rooms };
+    bim_validator_core::validate_documents(&bytes, &options, &documents, cancel)
+}
+
+// A file error must survive as a report item when the GUI can still check
+// the displayed geometry. No file-based specification passed in this case.
+pub(super) const FILE_CHECK_ERROR: &str = "IFC-READ";
+
+pub(super) fn partial_report(error: &str, format: &str, l: Language) -> ValidationReport {
+    ValidationReport {
+        schema: format.to_owned(),
+        model: None,
+        ids_title: String::new(),
+        status: ValidationStatus::NotCheckable,
+        specifications: vec![SpecificationResult {
+            name: l.text("Bestandscontrole mislukt", "File check failed").into(),
+            identifier: Some(FILE_CHECK_ERROR.into()),
+            status: ValidationStatus::NotCheckable,
+            applicable_count: 0,
+            passed_count: 0,
+            failed_count: 0,
+            findings: Vec::new(),
+            reasons: vec![error.to_owned()],
+            source: bim_validator_core::RuleSource::ModelChecks,
+            severity: Severity::Error,
+        }],
     }
-    // the rule set's own rules, as an IDS made of them
-    runs.extend(rules.own_ids().map(Some));
-    if runs.is_empty() {
-        runs.push(None);
-    }
-    let mut whole: Option<ValidationReport> = None;
-    for (k, ids_xml) in runs.into_iter().enumerate() {
-        let first = k == 0;
-        let rooms = rules.rooms.on.then(|| bim_validator_core::RoomOptions { door_width: f64::from(rules.rooms.door_width), door_height: f64::from(rules.rooms.door_height), threshold: f64::from(rules.rooms.threshold), ramp_run: f64::from(rules.rooms.ramp_run) });
-        let options = ValidationOptions { ids_xml, model_checks: first && rules.model_checks, ils: ils.clone().filter(|_| first), rooms: rooms.filter(|_| first) };
-        let report = bim_validator_core::validate_model(&bytes, &options, cancel)?;
-        match &mut whole {
-            None => whole = Some(report),
-            Some(all) => {
-                // the specifications of this IDS join; a failure of one fails the whole
-                if report.status == ValidationStatus::Failed || (report.status == ValidationStatus::NotCheckable && all.status == ValidationStatus::Passed) {
-                    all.status = report.status;
-                }
-                let at = all.specifications.iter().position(|s| s.source != bim_validator_core::RuleSource::Ids).unwrap_or(all.specifications.len());
-                all.specifications.splice(at..at, report.specifications);
-            }
-        }
-    }
-    whole.ok_or_else(|| "Nothing to check".to_string())
 }
 
 /// The quality of what was checked as a number from 0 to 100 and a letter (A from 90, B from 80,
@@ -422,7 +424,13 @@ pub(crate) fn check_file(path: &std::path::Path, rules: &RuleSet, cancel: &Atomi
 /// fails the report counting twice as much as a warning. None when nothing was checked.
 pub fn quality_score<'a>(specs: impl Iterator<Item = &'a SpecificationResult>) -> Option<(u8, char)> {
     let (mut sum, mut weight) = (0.0f64, 0.0f64);
-    for s in specs.filter(|s| s.status != ValidationStatus::NotCheckable) {
+    for s in specs {
+        if s.status == ValidationStatus::NotCheckable {
+            if s.source == bim_validator_core::RuleSource::ModelChecks && s.identifier.as_deref() == Some(FILE_CHECK_ERROR) {
+                return None;
+            }
+            continue;
+        }
         let w = if s.severity == Severity::Warning { 1.0 } else { 2.0 };
         let share = if s.applicable_count > 0 { s.passed_count as f64 / s.applicable_count as f64 } else if s.status == ValidationStatus::Passed { 1.0 } else { 0.0 };
         sum += w * share;

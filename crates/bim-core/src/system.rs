@@ -1112,7 +1112,7 @@ impl Line {
                     for i in 0..bays {
                         for j in 0..=rows {
                             let edge_row = j == 0 || j == rows;
-                            if f.whole && edge_row {
+                            if (f.whole && edge_row) || (j == 0 && f.own.is_some_and(|grid| grid.open_base)) {
                                 continue;
                             }
                             pieces.push(self.horizontal(f, size, up(j), line(i), line(i + 1))?);
@@ -2142,7 +2142,7 @@ mod tests {
         assert_eq!(parts(&same).unwrap().len(), parts(&plain).unwrap().len());
         assert!((volume(&same) - volume(&plain)).abs() < 1e-9);
         // a line moved, one taken away and one added: the members stand on them
-        let own = OwnGrid { along: vec![1.0, 4.5], up: vec![1.0, 2.0], panels: vec![(0, 0, BayPanel::Open), (1, 1, BayPanel::Solid)] };
+        let own = OwnGrid { open_base: false, along: vec![1.0, 4.5], up: vec![1.0, 2.0], panels: vec![(0, 0, BayPanel::Open), (1, 1, BayPanel::Solid)] };
         let made = parts(&SystemDef { grid: Some(own.clone()), ..plain.clone() }).unwrap();
         let members: Vec<_> = made.iter().filter(|p| p.class == "IfcMember").collect();
         let panels: Vec<_> = made.iter().filter(|p| p.class == "IfcPlate" || p.class == "IfcCovering").collect();

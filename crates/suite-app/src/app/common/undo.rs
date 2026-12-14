@@ -133,7 +133,7 @@ impl App {
     /// A move being made in edit mode or with a grip: the model changes at every move of the
     /// cursor, and is one step once it is put down.
     pub(crate) fn moving(&self) -> bool {
-        self.modeller.edit.as_ref().is_some_and(|e| e.grab.is_some()) || self.modeller.grab.is_some() || self.modeller.grid_drag.is_some()
+        self.modeller.edit.as_ref().is_some_and(|e| e.grab.is_some()) || self.modeller.grab.is_some() || self.modeller.grid_drag.is_some() || self.modeller.grid_edit.is_some()
     }
 
     /// After any message: when the modelled elements, the library or the drawing standard
@@ -164,7 +164,8 @@ impl App {
             return;
         }
         // a line drawn on a view, moved or removed: a step as a change of the model is
-        let drawn_changed = !self.document.drawn_is(&self.modeller.base.drawn);
+        let drawn_changed = !self.document.drawn_is(&self.modeller.base.drawn)
+            || self.document.dimensions_3d != self.modeller.base.dimensions_3d;
         if !self.modeller.touched && !setup_changed && !drawn_changed {
             // the levels changed without the model (a level of the form, a file added): no step,
             // and what later steps are measured against has them
@@ -177,7 +178,7 @@ impl App {
         let base = &self.modeller.base;
         let model_same = self.modeller.model == *base.model;
         let options_same = self.modeller.options == *base.options;
-        if model_same && options_same && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
+        if model_same && self.modeller.mesh_changes == base.mesh_changes && options_same && self.modeller.taken == base.taken && self.modeller.project_file == base.project_file && self.document.levels() == base.levels.as_slice() && !setup_changed && !drawn_changed {
             return;
         }
         // (a step that left the elements as they were shares them with the step before)
@@ -205,6 +206,7 @@ impl App {
         Step {
             model,
             taken: self.modeller.taken.clone(),
+            mesh_changes: self.modeller.mesh_changes.clone(),
             project_file: self.modeller.project_file.clone(),
             levels: Arc::new(self.document.levels().to_vec()),
             library: Some(Arc::new(self.library.clone())),
@@ -214,6 +216,7 @@ impl App {
                 Some(kept) if self.document.annotations_are(kept) => kept.clone(),
                 _ => Arc::new(self.document.annotations()),
             }),
+            dimensions_3d: self.document.dimensions_3d.clone(),
             drawn: if self.document.drawn_is(&self.modeller.base.drawn) { self.modeller.base.drawn.clone() } else { Arc::new(self.document.drawn()) },
             options: if self.modeller.options == *self.modeller.base.options { self.modeller.base.options.clone() } else { Arc::new(self.modeller.options.clone()) },
         }
@@ -258,7 +261,7 @@ impl App {
     /// A grid line drawn, as the Grid tool draws one: a change to save.
     pub fn modeller_insert_grid_for_test(&mut self) {
         let n = self.modeller.model.grids().len();
-        let grid = bim_core::GridDef { name: format!("T{n}"), start: glam::DVec2::new(n as f64, 0.0), end: glam::DVec2::new(n as f64, 5.0), locked: false };
+        let grid = bim_core::GridDef { name: format!("T{n}"), start: glam::DVec2::new(n as f64, 0.0), end: glam::DVec2::new(n as f64, 5.0), z_offsets: [0.; 2], locked: false };
         let _ = self.modeller.model.insert_grid(grid);
     }
 
@@ -281,7 +284,7 @@ impl App {
     pub fn unsaved(&self) -> bool {
         match &self.modeller.saved {
             Some(saved) => *saved != self.modelled_step(),
-            None => !self.modeller.model.is_empty() || !self.modeller.taken.is_empty(),
+            None => !self.modeller.model.is_empty() || !self.modeller.taken.is_empty() || !self.modeller.mesh_changes.is_empty(),
         }
     }
 
@@ -356,6 +359,7 @@ impl App {
         if self.document.levels() != step.levels.as_slice() {
             self.document.set_levels(step.levels.to_vec());
         }
+        self.document.dimensions_3d = step.dimensions_3d.clone();
         // what was drawn on the views as it stood
         if !self.document.drawn_is(&step.drawn) {
             self.document.set_drawn(&step.drawn);
@@ -366,7 +370,7 @@ impl App {
         if let Some(then) = step.annotations.as_ref().filter(|then| !self.document.annotations_are(then)) {
             self.document.set_annotations(then);
         }
-        self.show_files_without(step.taken.clone());
+        self.show_file_edits(step.taken.clone(), step.mesh_changes.clone());
         self.modeller.base = step;
         self.modeller.rebar_edit = None;
         self.modeller.edit = None;

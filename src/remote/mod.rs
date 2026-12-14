@@ -321,6 +321,14 @@ pub impl App {
             return Task::none();
         }
         match call.cmd.as_str() {
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            "validate_ifc" | "optimize_ifc" => {
+                std::thread::spawn(move || {
+                    let result = crate::desktop::headless::execute(&call.cmd, call.args.clone());
+                    call.answer(result);
+                });
+                return Task::none();
+            }
             "open_file" => return self.remote_open(call),
             "save_file" => return self.remote_save(call),
             "get_schedule" => {
@@ -472,7 +480,7 @@ pub impl App {
                 if self.cloud_picking() {
                     return self.edit_points_command(&json!({ "action": "pick_box", "from": a["from"], "to": a["to"], "add": a["add"] }));
                 }
-                if !self.drag_selects() {
+                if !self.drag_selects() && (!self.editing_mesh() || self.edit_follows_cursor()) {
                     return Err("a drag selects only in the Modeller with the Select tool on, or over a point cloud with Drag a box on: switch the tool that is on off first".into());
                 }
                 let add = a.get("add").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -482,7 +490,7 @@ pub impl App {
                     let _ = self.update(Message::Navigate(crate::viewport::Navigate::Box { x0, y0, x1, y1, width, height, done, add }));
                 }
                 let moved = self.modeller.model.grids() != grids_before.as_slice();
-                Ok(json!({ "moved_grid_lines": moved, "selected_elements": self.sel.items().len(), "picked_grid_lines": self.grids_picked() }))
+                Ok(json!({ "mesh_vertices": self.mesh_selection_count(), "moved_grid_lines": moved, "selected_elements": self.sel.items().len(), "picked_grid_lines": self.grids_picked() }))
             }
             "open_drawing" => {
                 // the project's own drawings: its floor plans, sections and elevations, and sheets
@@ -707,7 +715,12 @@ pub impl App {
         // beside the models open, as Add does, or in their place
         let add = call.args.get("add").and_then(Value::as_bool).unwrap_or(false) && self.model.is_some();
         let task = self.update(if add { Message::AddPicked(Some(crate::loaders::Source::File(path))) } else { Message::Open(path) });
-        self.remote.pending_load.push(call);
+        if let Status::Error(message) = &self.status {
+            // A linked project with no accessible sources fails before a load task exists.
+            call.answer(Err(message.clone()));
+        } else {
+            self.remote.pending_load.push(call);
+        }
         task
     }
 
@@ -772,6 +785,16 @@ pub impl App {
 
     fn remote_save(&mut self, call: RemoteCall) -> Task<Message> {
         match self.save_target(&call.args).and_then(|path| Self::save_schema_of(&call.args, &path).map(|schema| (path, schema))) {
+            Ok((path, _)) if path.to_string_lossy().to_ascii_lowercase().ends_with(crate::app::project_file::SUFFIX) => {
+                let started = std::time::Instant::now();
+                let result = self.write_project(&path, flag(&call.args, "overwrite").unwrap_or(false));
+                call.answer(result.map(|count| json!({
+                    "saved": path.display().to_string(), "models": count,
+                    "bytes": std::fs::metadata(&path).ok().map(|f| f.len()),
+                    "seconds": round(started.elapsed().as_secs_f32())
+                })));
+                Task::none()
+            }
             Ok((path, schema)) => {
                 self.save_schema = schema;
                 let task = self.start_save(path, flag(&call.args, "overwrite").unwrap_or(false));
@@ -1007,6 +1030,12 @@ pub impl App {
             "shown_schedule": self.active_schedule.and_then(|i| self.schedules.get(i).map(|s| s.name.clone())),
             "viewport": { "width": round(self.viewport_size.0), "height": round(self.viewport_size.1) },
             "measurements": self.measurements.iter().map(|m| m.label.clone()).collect::<Vec<_>>(),
+            "dimension_tool": self.measure.tool == Some(crate::measure::Tool::Dimension),
+            "dimension_references": if self.measure.tool == Some(crate::measure::Tool::Dimension) { self.measure.picks.len() } else { 0 },
+            "dimensions": self.scene_dimensions().map(|(_, d)| json!({
+                "start": d.start, "end": d.end, "offset": d.offset,
+                "length": glam::Vec3::from_array(d.start).distance(glam::Vec3::from_array(d.end)),
+            })).collect::<Vec<_>>(),
         })
     }
 
@@ -1609,7 +1638,6 @@ pub impl App {
         self.require_model()?;
         let (x, y) = (num(a, "x").ok_or("x is required")?, num(a, "y").ok_or("y is required")?);
         let (vx, vy) = self.to_viewport(x, y);
-        let hit = self.hit_at(vx, vy);
         let (w, h) = self.viewport_size;
         let selecting = flag(a, "select").unwrap_or(false);
         let selected_before = self.selection_json();
@@ -1622,11 +1650,44 @@ pub impl App {
                 return Ok(json!({ "hit": true, "mark": format!("{:?}", self.mark_pick), "messages": sent, "note": "a mark of the drawing shown was picked" }));
             }
         }
+        if self.measure.tool == Some(crate::measure::Tool::Dimension) && flag(a, "select").unwrap_or(false) {
+            let before = (self.measure.picks.len(), self.document.dimensions_3d.len());
+            let _ = self.update(Message::Navigate(crate::viewport::Navigate::Pick {
+                x: vx, y: vy, width: w, height: h, add: false,
+            }));
+            return Ok(json!({
+                "hit": before != (self.measure.picks.len(), self.document.dimensions_3d.len()),
+                "dimension_references": self.measure.picks.len(),
+                "placed": self.document.dimensions_3d.len() > before.1,
+            }));
+        }
+        if flag(a, "select").unwrap_or(false) && self.grid_name_hit(vx, vy, w, h).is_some() {
+            let _ = self.update(Message::Navigate(crate::viewport::Navigate::Pick {
+                x: vx, y: vy, width: w, height: h, add: false,
+            }));
+            return Ok(json!({ "hit": true, "grid_name": self.modeller.grid_name_edit.as_ref().map(|g| &g.value) }));
+        }
+        // Grid handles own the click even over a solid or empty space. Dispatch
+        // through the viewport before doing any ray or structural hit tests.
+        if self.modeller.grid_edit.is_some() && flag(a, "select").unwrap_or(false) {
+            let _ = self.update(Message::Navigate(crate::viewport::Navigate::Pick {
+                x: vx, y: vy, width: w, height: h, add: false,
+            }));
+            let edit = self.modeller.grid_edit.as_ref();
+            let count = edit.map_or(0, |e| e.selected.len());
+            return Ok(json!({
+                "hit": count > 0, "selected_grid_ends": count,
+                "moving": edit.is_some_and(|e| e.moving.is_some()),
+            }));
+        }
+        let hit = self.hit_at(vx, vy);
+        // Profile and line tools own the click even over a grid or a structural member.
+        let editing_lines = flag(a, "select").unwrap_or(false) && (self.modeller.sketch.is_some() || self.modeller.pair_edit.is_some());
         // a grid line drawn there (its bubble, or within 5 px of its line where it is seen), as a
         // click takes it first (unless it measures or places a plane)
         // a tool of the Modeller takes the click before a grid line does (see `App::pick`)
         let tool = self.modeller.transform.is_some() || self.modeller.grid_tool || self.modeller.tool.is_some() || self.modeller.edit.is_some();
-        let clicks = self.measure.tool.is_none() && !self.plane_picking && !(tool && flag(a, "select").unwrap_or(false));
+        let clicks = !editing_lines && self.measure.tool.is_none() && !self.plane_picking && !(tool && flag(a, "select").unwrap_or(false));
         let grid = self.grid_under(vx, vy, w, h, hit.as_ref().map(|h| h.point)).filter(|_| clicks);
         if let (Some(g), Some(model)) = (grid, self.model.clone()) {
             if flag(a, "select").unwrap_or(false) {
@@ -1636,7 +1697,7 @@ pub impl App {
             out["hit"] = json!(true);
             return Ok(out);
         }
-        let structural = self.pick_structural(vx, vy, w, h, hit.as_ref().map(|h| h.point));
+        let structural = if editing_lines { None } else { self.pick_structural(vx, vy, w, h, hit.as_ref().map(|h| h.point)) };
         if flag(a, "select").unwrap_or(false) {
             match &structural {
                 // what was found is selected, as a click would (no second pick)
@@ -1762,14 +1823,13 @@ pub impl App {
             return Ok(json!({ "sheet": self.active_doc_sheet, "zoom": self.sheet_zoom, "pan": self.sheet_pan }));
         }
         self.anim = None;
-        let max_pitch = 89.9f32.to_radians();
+        let yaw = num(a, "orbit_yaw_deg").unwrap_or_default().to_radians();
+        let pitch = num(a, "orbit_pitch_deg").unwrap_or_default().to_radians();
+        if yaw != 0. || pitch != 0. {
+            let pivot = self.orbit_anchor().unwrap_or(self.camera.target);
+            self.camera.turn_about(pivot, self.camera.yaw + yaw, self.camera.pitch + pitch);
+        }
         let c = &mut self.camera;
-        if let Some(d) = num(a, "orbit_yaw_deg") {
-            c.yaw += d.to_radians();
-        }
-        if let Some(d) = num(a, "orbit_pitch_deg") {
-            c.pitch = (c.pitch + d.to_radians()).clamp(-max_pitch, max_pitch);
-        }
         let forward = (c.target - c.eye()).normalize_or(Vec3::Y);
         let right = forward.cross(Vec3::Z).normalize_or(Vec3::X);
         let up = right.cross(forward);
@@ -2250,6 +2310,22 @@ mod tests {
     }
 
     #[test]
+    fn crossing_on_a_scaled_viewport_takes_the_shaft_but_a_window_requires_both_ends() {
+        let mut app = app();
+        app.modeller.in_modeller = true;
+        app.viewport_size = (800.,600.);
+        app.remote.shot_image = Some((1600,1200));
+        app.camera.set_preset(ViewPreset::Front);
+        app.camera.ortho = true;
+        app.camera.distance = 10.;
+        app.camera.target = Vec3::new(1.,0.5,1.5);
+        let hit = run(&mut app, "drag", json!({"from":[850,580],"to":[750,620]})).unwrap();
+        assert_eq!(hit["selected_elements"],1);
+        let hit = run(&mut app, "drag", json!({"from":[750,580],"to":[850,620]})).unwrap();
+        assert_eq!(hit["selected_elements"],0);
+    }
+
+    #[test]
     fn remote_hide_and_show_all() {
         let mut app = app();
         run(&mut app, "hide_elements", json!({ "ids": [7] })).expect("hide");
@@ -2662,6 +2738,12 @@ mod tests {
         assert_eq!(hit["grid"], json!("A"), "{hit}");
         assert_eq!((hit["start"].clone(), hit["end"].clone()), (json!([-5.0, 0.0, 0.0]), json!([5.0, 0.0, 0.0])));
         assert_eq!(app.picked_grid, None);
+        app.modeller.pair_edit = Some(crate::app::drawn_edit::PairEdit {
+            kind: crate::app::drawn_edit::PairKind::Trim, first: None, size: String::new(),
+        });
+        run(&mut app, "pick", json!({ "x": 400, "y": 302, "select": true })).unwrap();
+        assert_eq!(app.picked_grid, None, "a trim click goes to the drawing");
+        app.modeller.pair_edit = None;
         run(&mut app, "pick", json!({ "x": 400, "y": 302, "select": true })).unwrap();
         assert_eq!(app.picked_grid, Some(0));
         let state = run(&mut app, "get_state", json!({})).unwrap();

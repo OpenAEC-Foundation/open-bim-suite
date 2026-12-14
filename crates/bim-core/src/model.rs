@@ -671,6 +671,22 @@ impl Model {
     fn body_as_defined(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         let class = element.class();
         let part = |solid: Solid| Part { class, tile: element.tile, solid, material: None };
+        if let Some(form) = &element.fitted {
+            let mut solid = form.solid(&element.shape)?;
+            // Measured openings already belong to the contour. New openings cut across it.
+            if let Shape::Planar(p) = &element.shape {
+                if let (Some((outer, holes)), PlanarForm::Wall { start, end, base, height }) = (element.wall_profile.split_first(), &p.form) {
+                    // Clip the measured body without replacing its recesses or angled ends.
+                    let thickness = p.total_thickness() + 0.02;
+                    let (axes, length) = crate::element::wall_axes(*start, *end, *base, thickness)?;
+                    let profile = wall_section(outer, holes, DVec2::new(length, *height), [0.0; 2])?;
+                    let mask = Solid::extrude(&profile, &axes, thickness)?;
+                    solid = boolean(&solid, &mask, BooleanOp::Intersection)?;
+                }
+                cut_wall_openings(&mut solid, p)?;
+            }
+            return Ok(vec![part(solid)]);
+        }
         match &element.shape {
             // a door or a window: its frame, and its leaf or its pane of glass
             Shape::Point(p) => Ok(opening_solids(p)?
@@ -680,10 +696,10 @@ impl Model {
             Shape::Planar(p) => {
                 // a wall meeting other walls is cut to its corners; when that cannot be made, it is
                 // made as it is
-                let joined = crate::joins::wall_join(self, element).filter(|join| join.cuts()).and_then(|join| joined_parts(p, &join).ok());
+                let joined = crate::joins::wall_join(self, element).filter(|join| join.cuts()).and_then(|join| joined_parts(p, &element.wall_profile, &join).ok());
                 let parts = match joined {
                     Some(parts) => parts,
-                    None => planar_parts(p)?,
+                    None => profiled_parts(p, &element.wall_profile, [0.0; 2])?,
                 };
                 Ok(parts.into_iter().map(|(material, solid)| Part { material, ..part(solid) }).collect())
             }
@@ -923,10 +939,54 @@ fn take_out(parts: &[Part], tools: &[Solid]) -> Result<Vec<Part>, Refusal> {
 
 /// A wall's layers reaching past its ends, cut back to its footprint at its corners, with the
 /// walls that run through it taken out.
-fn joined_parts(p: &crate::element::PlanarDef, join: &crate::joins::WallJoin) -> Result<Vec<(Option<String>, Solid)>, Refusal> {
+/// Extrude a sketched elevation through the original layers, before cutting the joins.
+fn profiled_parts(p: &PlanarDef, rings: &[Vec<DVec2>], extend: [f64; 2]) -> Result<Vec<(Option<String>, Solid)>, Refusal> {
+    let (Some((outer, holes)), PlanarForm::Wall { start, end, base, height }) = (rings.split_first(), &p.form) else {
+        return if extend == [0.0; 2] { planar_parts(p) } else { crate::element::planar_parts_extended(p, extend) };
+    };
+    let thickness = p.total_thickness();
+    let (axes, length) = crate::element::wall_axes(*start, *end, *base, thickness)?;
+    let profile = wall_section(outer, holes, DVec2::new(length, *height), extend)?;
+    let mut parts = crate::element::extrude_layers(p, &[profile], axes)?;
+    for (_, solid) in &mut parts {
+        cut_wall_openings(solid, p)?;
+    }
+    Ok(parts)
+}
+
+
+
+fn wall_section(outer: &[DVec2], holes: &[Vec<DVec2>], size: DVec2, extend: [f64; 2]) -> Result<crate::Profile, Refusal> {
+    let outline = outer.iter().map(|v| {
+        let mut point = *v * size;
+        if v.x <= 1e-9 { point.x -= extend[0]; }
+        if v.x >= 1.0 - 1e-9 { point.x += extend[1]; }
+        point
+    }).collect();
+    let holes = holes.iter().map(|ring| ring.iter().map(|v| *v * size).collect()).collect();
+    crate::Profile::new(outline, holes)
+}
+
+fn cut_wall_openings(solid: &mut Solid, p: &PlanarDef) -> Result<(), Refusal> {
+    if let PlanarForm::Wall { start, end, base, .. } = p.form {
+        let u = (end - start).normalize();
+        for o in &p.openings {
+            let at = (start + u * (o.along + o.width * 0.5)).extend(base + o.sill);
+            let axes = crate::Axes::new(at, u.extend(0.), glam::DVec3::Z)?;
+            let profile = crate::Profile::rectangle(o.width, p.total_thickness() + 0.02)?;
+            let tool = Solid::extrude(&profile, &axes, o.height)?;
+            *solid = boolean(solid, &tool, BooleanOp::Difference)?;
+        }
+    }
+    Ok(())
+}
+
+/// A wall's layers reaching past its ends, cut back to its footprint at its corners, with the
+/// walls that run through it taken out.
+fn joined_parts(p: &crate::element::PlanarDef, rings: &[Vec<DVec2>], join: &crate::joins::WallJoin) -> Result<Vec<(Option<String>, Solid)>, Refusal> {
     let prism = if join.bands.is_empty() { None } else { Some(join.prism()?) };
     let slots: Vec<Solid> = join.slots.iter().map(|s| s.solid()).collect::<Result<_, _>>()?;
-    crate::element::planar_parts_extended(p, join.extend)?
+    profiled_parts(p, rings, join.extend)?
         .into_iter()
         .map(|(material, solid)| {
             let mut solid = match &prism {

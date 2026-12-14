@@ -4,7 +4,7 @@ pub mod layers;
 pub mod levels;
 pub mod views;
 pub mod view_props;
-pub(crate) mod navigation;
+pub mod navigation;
 pub mod walk;
 pub mod undo;
 pub mod bars;

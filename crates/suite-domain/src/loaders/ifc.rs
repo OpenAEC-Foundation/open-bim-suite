@@ -100,7 +100,7 @@ impl IfcLoader {
         let mut spatial_volume_ids = BTreeSet::new();
         let mut opening_ids = BTreeSet::new();
         // the layers of the elements with a material layer set, to show among their properties
-        let materials = element_materials(header, result.metadata.length_unit_scale.unwrap_or(1.0));
+        let materials = element_properties(header, result.metadata.length_unit_scale.unwrap_or(1.0));
         for mesh in result.meshes {
             if mesh.indices.is_empty() || mesh.positions.is_empty() {
                 continue;
@@ -144,6 +144,12 @@ impl IfcLoader {
             let id = u64::from(mesh.express_id);
             layer.elements.push((id, first, count));
             let mut props = mesh.properties.unwrap_or_default();
+            if let Some(value) = materials.external.get(&mesh.express_id) {
+                props.insert("IsExternal".into(), value.to_string());
+            }
+            if let Some(kind) = materials.slab_type.get(&mesh.express_id) {
+                props.insert("PredefinedType".into(), kind.clone());
+            }
             props.insert("IfcType".into(), mesh.ifc_type);
             props.insert("ExpressId".into(), mesh.express_id.to_string());
             if let Some(name) = mesh.name {
@@ -555,7 +561,9 @@ fn curve_ends(decoder: &mut ifc_lite_core::EntityDecoder, curve: u32) -> Option<
 }
 
 #[derive(Default)]
-struct ElementMaterials {
+struct ElementProperties {
+    external: std::collections::HashMap<u32, bool>,
+    slab_type: std::collections::HashMap<u32, String>,
     names: std::collections::HashMap<u32, String>,
     layers: std::collections::HashMap<u32, (Option<String>, Vec<(String, f64)>)>,
 }
@@ -580,13 +588,46 @@ fn assigned_names(decoder: &mut ifc_lite_core::EntityDecoder, id: u32) -> Option
     (!names.is_empty()).then(|| names.into_iter().collect::<Vec<_>>().join(", "))
 }
 
-fn element_materials(content: &[u8], scale: f64) -> ElementMaterials {
+fn element_properties(content: &[u8], scale: f64) -> ElementProperties {
     use ifc_lite_core::{decode_ifc_string, EntityDecoder, EntityScanner};
     let mut scanner = EntityScanner::new(content);
     let mut decoder = EntityDecoder::new(content);
-    let mut out = ElementMaterials::default();
+    let mut out = ElementProperties::default();
     let mut types = Vec::new();
-    while let Some((_, keyword, start, end)) = scanner.next_entity() {
+    // The classification rules need these attributes even when the tessellator
+    // returns only mesh metadata. Resolve references after scanning, in any STEP order.
+    let mut flags = BTreeMap::new();
+    let mut sets = Vec::new();
+    let mut assignments = Vec::new();
+    while let Some((id, keyword, start, end)) = scanner.next_entity() {
+        if keyword.eq_ignore_ascii_case("IFCSLAB") || keyword.eq_ignore_ascii_case("IFCSLABSTANDARDCASE") {
+            if let Ok(slab) = decoder.decode_at(start, end) {
+                if let Some(kind) = slab.get_enum(8) {
+                    out.slab_type.insert(id, kind.trim_matches('.').to_ascii_uppercase());
+                }
+            }
+            continue;
+        }
+        if keyword.eq_ignore_ascii_case("IFCPROPERTYSINGLEVALUE") {
+            if content[start..end].windows(10).any(|s| s.eq_ignore_ascii_case(b"IsExternal")) {
+                if let Ok(prop) = decoder.decode_at(start, end) {
+                    if prop.get_string(0).is_some_and(|s| s.eq_ignore_ascii_case("IsExternal")) {
+                        if let Some(value) = prop.get_bool(2) {
+                            flags.insert(id, value);
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if keyword.eq_ignore_ascii_case("IFCPROPERTYSET") {
+            sets.push((id, start, end));
+            continue;
+        }
+        if keyword.eq_ignore_ascii_case("IFCRELDEFINESBYPROPERTIES") {
+            assignments.push((start, end));
+            continue;
+        }
         if keyword.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE") {
             if let Ok(rel) = decoder.decode_at(start, end) {
                 if let (Some(ty), Some(ids)) = (rel.get_ref(5), rel.get_refs(4)) {
@@ -620,6 +661,23 @@ fn element_materials(content: &[u8], scale: f64) -> ElementMaterials {
             out.layers.insert(element, (name.clone(), layers.clone()));
         }
     }
+    if !flags.is_empty() {
+        let mut external = BTreeMap::new();
+        for (id, start, end) in sets {
+            let Ok(set) = decoder.decode_at(start, end) else { continue };
+            if let Some(value) = set.get_refs(4).unwrap_or_default().iter().find_map(|k| flags.get(k)) {
+                external.insert(id, *value);
+            }
+        }
+        for (start, end) in assignments {
+            let Ok(rel) = decoder.decode_at(start, end) else { continue };
+            if let Some(value) = rel.get_ref(5).and_then(|k| external.get(&k)) {
+                for id in rel.get_refs(4).unwrap_or_default() {
+                    out.external.insert(id, *value);
+                }
+            }
+        }
+    }
     for (id, ty) in types {
         if let Some(name) = out.names.get(&ty).cloned() { out.names.entry(id).or_insert(name); }
     }
@@ -644,8 +702,7 @@ pub const SITE_PLACEMENT_KEY: &str = "IFC site placement (metres)";
 pub const TRUE_NORTH_KEY: &str = "IFC true north (degrees)";
 
 /// Where the file puts its site and which way its north points, as project information: the
-/// place of the site (`IfcSite`: the offsets of its placement and of the ones it is relative to
-/// added, in metres, in the file's own coordinates; turns in the chain are not applied) and the
+/// place of the site in metres, including rotations in its parent placement chain, and the
 /// angle of true north (`IfcGeometricRepresentationContext`, degrees anticlockwise from the
 /// y axis). They tell which coordinate base a model is best placed by.
 fn placement_info(content: &[u8], scale: f64) -> Vec<(String, String)> {
@@ -657,7 +714,8 @@ fn placement_info(content: &[u8], scale: f64) -> Vec<(String, String)> {
     while let Some((_, keyword, start, end)) = scanner.next_entity() {
         if keyword.eq_ignore_ascii_case("IFCSITE") && !site {
             let Ok(entity) = decoder.decode_at(start, end) else { continue };
-            let Some(at) = entity.get_ref(5).and_then(|p| placement_offset(&mut decoder, p)) else { continue };
+            let Ok(Some(transform)) = ifc_lite_geometry::placement::resolve_object_placement(&entity, &mut decoder) else { continue };
+            let at = glam::DMat4::from_cols_slice(transform.as_slice()).w_axis;
             site = true;
             out.push((SITE_PLACEMENT_KEY.into(), format!("{}, {}, {}", at[0] * scale, at[1] * scale, at[2] * scale)));
         } else if keyword.eq_ignore_ascii_case("IFCGEOMETRICREPRESENTATIONCONTEXT") && !north {
@@ -671,23 +729,6 @@ fn placement_info(content: &[u8], scale: f64) -> Vec<(String, String)> {
         }
     }
     out
-}
-
-/// The offset of a local placement and of the placements it is relative to, added (file units).
-fn placement_offset(decoder: &mut ifc_lite_core::EntityDecoder, placement: u32) -> Option<[f64; 3]> {
-    let (mut at, mut next, mut hops) = ([0.0; 3], Some(placement), 0);
-    while let Some(id) = next.filter(|_| hops < 32) {
-        hops += 1;
-        let local = decoder.decode_by_id(id).ok()?;
-        let axes = decoder.decode_by_id(local.get_ref(1)?).ok()?;
-        let point = decoder.decode_by_id(axes.get_ref(0)?).ok()?;
-        let coordinates = point.get_list(0)?;
-        for (k, slot) in at.iter_mut().enumerate() {
-            *slot += coordinates.get(k).and_then(|v| v.as_float()).unwrap_or(0.0);
-        }
-        next = local.get_ref(0);
-    }
-    Some(at)
 }
 
 /// The Z of a local placement's own offset (`IfcLocalPlacement` → `IfcAxis2Placement3D` →
@@ -735,6 +776,11 @@ END-ISO-10303-21;";
         assert_eq!(info[1], (TRUE_NORTH_KEY.to_string(), "30.0000".to_string()));
         // a file in millimetres: the offsets are told in metres
         assert_eq!(placement_info(step, 0.001)[0].1, "0.016867, 0.023452, 0");
+        let rotated = std::str::from_utf8(step).unwrap().replace("#2=IFCAXIS2PLACEMENT3D(#1,$,$);",
+            "#10=IFCDIRECTION((0.,1.,0.));\n#11=IFCDIRECTION((0.,0.,1.));\n#2=IFCAXIS2PLACEMENT3D(#1,#11,#10);");
+        let rotated_info = placement_info(rotated.as_bytes(), 1.0);
+        let xyz: Vec<f64> = rotated_info[0].1.split(", ").map(|part| part.parse().unwrap()).collect();
+        assert!((xyz[0] + 22.452).abs() < 1e-8 && (xyz[1] - 15.867).abs() < 1e-8);
         assert!(placement_info(b"ISO-10303-21;\nDATA;\nENDSEC;", 1.0).is_empty());
     }
 
@@ -752,7 +798,7 @@ DATA;
 #8=IFCRELASSOCIATESMATERIAL('c',$,$,$,(#71),#7);
 ENDSEC;
 END-ISO-10303-21;";
-        let materials = element_materials(step, 1.0);
+        let materials = element_properties(step, 1.0);
         assert_eq!(materials.names[&70], "S355J2");
         assert_eq!(materials.names[&71], "S235");
     }
@@ -842,6 +888,26 @@ END-ISO-10303-21;";
             let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
             a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])
         }).sum::<f64>() / 6.0
+    }
+
+    #[test]
+    fn classification_properties_resolve_shared_sets_in_either_step_order() {
+        let data = b"ISO-10303-21;
+HEADER;
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCRELDEFINESBYPROPERTIES('0YvctVUKr0kugbFTf53O9N',$,$,$,(#11,#12),#2);
+#2=IFCPROPERTYSET('0YvctVUKr0kugbFTf53O9M',$,'Pset_WallCommon',$,(#3));
+#3=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);
+#4=IFCSLAB('0YvctVUKr0kugbFTf53O9B',$,$,$,$,$,$,$,.BASESLAB.);
+ENDSEC;
+END-ISO-10303-21;";
+        let props = super::element_properties(data, 1.0);
+        assert_eq!(props.external.get(&11), Some(&false));
+        assert_eq!(props.external.get(&12), Some(&false));
+        assert_eq!(props.slab_type[&4], "BASESLAB");
+        assert!(!props.external.contains_key(&4));
     }
 
     #[test]

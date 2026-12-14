@@ -6,8 +6,9 @@ use crate::app::{App, Message};
 use crate::document::{parse_elevation, Document, LevelError};
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, text, text_input};
-use iced::{Color, Element, Fill};
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{column, container, row, rule, scrollable, svg, text, text_input, Column};
+use iced::{Center, Color, Element, Fill, Padding};
 use openaec_ui::Language;
 use openaec_ui::design::a11y::{node as named, Node, Role};
 

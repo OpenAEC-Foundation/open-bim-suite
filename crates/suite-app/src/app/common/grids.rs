@@ -109,7 +109,23 @@ impl App {
         if self.active_plan.is_none() && self.active_view.is_some_and(|i| model.views.get(i).is_some_and(|v| v.kind == crate::model::ViewKind::ThreeD)) {
             return Vec::new();
         }
-        let as_is = |(i, g): (usize, &GridLine)| Datum { line: g.clone(), kind: DatumKind::Grid(i) };
+        let as_is = |(i, g): (usize, &GridLine)| {
+            let mut line = g.clone();
+            if let Some(preview) = self.modeller.grid_drag.as_ref().and_then(|d| d.preview.get(&i)) {
+                line.a[..2].copy_from_slice(&preview.start.as_vec2().to_array());
+                line.b[..2].copy_from_slice(&preview.end.as_vec2().to_array());
+            }
+            if let Some(edit) = &self.modeller.grid_edit {
+                if let Some(by) = edit.moving.as_ref().and_then(|m| m.delta()) {
+                    for (end, p) in [&mut line.a, &mut line.b].into_iter().enumerate() {
+                        if edit.selected.contains(&(i,end)) {
+                            *p = (glam::Vec3::from_array(*p) + by.as_vec3()).to_array();
+                        }
+                    }
+                }
+            }
+            Datum { line, kind: DatumKind::Grid(i) }
+        };
         let Some(view) = self.shown_view() else {
             let mut out: Vec<Datum> = grids.map(as_is).collect();
             out.extend(self.level_outlines());
@@ -414,7 +430,7 @@ impl App {
     }
 
     /// The picked grid's properties: its name, length, direction (degrees from x, 0 to 180),
-    /// elevation and ends (x, y in metres). For a grid line of the modelled project the length is
+    /// elevation and ends (x, y in millimetres). For a grid line of the modelled project the length is
     /// a field (it sets the length of every grid line picked), and the lock is shown, with the
     /// button that sets it and the switch for new grid lines.
     pub fn grid_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
@@ -422,11 +438,29 @@ impl App {
         let (a, b) = (Vec3::from_array(grid.a), Vec3::from_array(grid.b));
         let along = b - a;
         let direction = along.y.atan2(along.x).to_degrees().rem_euclid(180.0);
-        let end = |q: Vec3| format!("{:.3}; {:.3}", q.x, q.y);
+        let end = |q: Vec3| format!("{:.0}, {:.0} mm", q.x * 1000., q.y * 1000.);
         let row = |k: &str, v: String| prop_row(p, k.to_string(), v);
         let picked = self.picked_modelled_grids();
         let modelled = self.picked_modelled_grid().is_some();
         let mut rows = column![].spacing(5);
+        if let Some(edit) = &self.modeller.grid_edit {
+            rows = rows.push(row(l.text("Eindpunten", "Endpoints"), edit.selected.len().to_string()));
+            if let Some(by) = edit.moving.as_ref().and_then(|m| m.delta()) {
+                for (axis,d) in [("ΔX",by.x),("ΔY",by.y),("ΔZ",by.z)] {
+                    rows = rows.push(row(axis,format!("{:+.0} mm", d * 1000.)));
+                }
+            }
+            if let [(index,end)] = edit.selected.as_slice() {
+                let line = self.model.as_ref()?.project.grids.get(*index)?;
+                let pt = Vec3::from_array([line.a,line.b][*end]);
+                let by = edit.moving.as_ref().and_then(|m| m.delta()).unwrap_or_default();
+                rows = rows.push(row(l.text("Naam","Name"),line.name.clone()));
+                for (axis,d) in ["X","Y","Z"].into_iter().zip((pt.as_dvec3()+by).to_array()) {
+                    rows = rows.push(row(axis,format!("{:.0} mm", d * 1000.)));
+                }
+            }
+            return Some(rows.into());
+        }
         if self.grids_picked().len() > 1 {
             rows = rows.push(row(l.text("Geselecteerd", "Selected"), self.grids_picked().len().to_string()));
         }
@@ -451,7 +485,7 @@ impl App {
         }
         if modelled {
             // the length of every one picked: one field
-            let label = l.text("Lengte (m)", "Length (m)");
+            let label = l.text("Lengte (mm)", "Length (mm)");
             let value = self.grid_length_text();
             rows = rows.push(
                 iced::widget::row![
@@ -466,11 +500,11 @@ impl App {
                 .align_y(Center),
             );
         } else {
-            rows = rows.push(row(l.text("Lengte", "Length"), format!("{:.3} m", along.length())));
+            rows = rows.push(row(l.text("Lengte", "Length"), format!("{:.0} mm", along.length() * 1000.)));
         }
         rows = rows
             .push(row(l.text("Richting", "Direction"), format!("{direction:.1}°")))
-            .push(row(l.text("Hoogte", "Elevation"), format!("{:+.3} m", a.z)))
+            .push(row(l.text("Hoogte", "Elevation"), if a.z == b.z { format!("{:+.0} mm", a.z * 1000.) } else { format!("{:+.0} → {:+.0} mm", a.z * 1000., b.z * 1000.) }))
             .push(row(l.text("Begin", "Start"), end(a)))
             .push(row(l.text("Eind", "End"), end(b)));
         if modelled {

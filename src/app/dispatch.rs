@@ -41,9 +41,32 @@ pub impl App {
             return self.model_click(x, y, width, height);
         }
         if self.modeller.edit.is_some() {
+            if self.mesh_pick(x, y, width, height, add) { return; }
             return self.edit_click();
         }
         if let Some(tool) = self.measure.tool.filter(|_| !self.plane_picking) {
+            if tool == Tool::Dimension && !(self.annotates && self.modeller.in_modeller && self.can_walk()) {
+                return;
+            }
+            if self.measure.placing_dimension() {
+                let vp = self.camera.view_proj(width / height.max(1.));
+                if let Some(crate::measure::Measurement::Dimension { span, offset }) = self.measure.dimension_at(vp, x, y, width, height) {
+                    let dim = crate::document::Dimension3d {
+                        view: self.active_plan.as_deref().map(str::to_owned),
+                        start: span.p1.to_array(),
+                        end: span.p2.to_array(),
+                        offset: offset.to_array(),
+                        extensions: span.extensions.iter().map(|(a, b)| (a.to_array(), b.to_array())).collect(),
+                    };
+                    if !self.document.dimensions_3d.contains(&dim) {
+                        std::sync::Arc::make_mut(&mut self.document.dimensions_3d).push(dim);
+                    }
+                    self.measure.picks.clear();
+                    self.measure.hover = None;
+                    self.hover_request = None;
+                }
+                return;
+            }
             let screen = self.screen(width, height);
             let holds = self.hover_scene_holds() && self.measure.hover.as_ref().is_some_and(|h| h.holds_for(&screen, Vec2::new(x, y)));
             if !holds {

@@ -14,7 +14,8 @@ use crate::theme::Palette;
 use bim_core::element::PlanarForm;
 use bim_core::{ConnectionDef, ConnectionKind, Element, Opening, PlanarDef, ProfileDef, Shape};
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, text, text_input};
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{column, container, row, text, text_input};
 use iced::{Center, Element as Widget, Length};
 use openaec_ui::design::a11y;
 use openaec_ui::Language;
@@ -923,10 +924,16 @@ pub impl App {
         self.change_element(changed);
     }
 
+    /// The selected slab takes `role` (floor, roof or ceiling): the same planar element with
+    /// another IFC class, as one step.
+
+
     /// Puts `changed` in the place of the element with its id, if the kernel can make it; else
     /// keeps the element and shows why.
     /// The selected slab takes `role` (floor, roof or ceiling): the same planar element with
     /// another IFC class, as one step.
+
+
     fn set_slab_role(&mut self, role: bim_core::SlabRole) {
         let Some(e) = self.defined().cloned() else { return };
         let grid = self.modeller.model.grid;
@@ -1062,8 +1069,10 @@ pub impl App {
             let mut kinds = iced::widget::Row::new().spacing(4);
             for (of, name) in [(bim_core::SlabRole::Floor, l.text("Vloer", "Floor")), (bim_core::SlabRole::Roof, l.text("Dak", "Roof")), (bim_core::SlabRole::Ceiling, l.text("Plafond", "Ceiling"))] {
                 let on = *role == of;
-                let pick = button(text(name).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::SlabRole(of));
-                kinds = kinds.push(openaec_ui::design::a11y::named(pick, openaec_ui::design::a11y::Role::Button, name));
+                let choice = button(text(name).size(12)).padding([3, 10])
+                    .style(move |_, st| p.ribbon_button(on, st))
+                    .on_press(Message::SlabRole(of));
+                kinds = kinds.push(a11y::named(choice, a11y::Role::Button, name));
             }
             rows = rows.push(prop_row(p, l.text("Soort", "Kind").to_string(), String::new())).push(kinds);
         }
@@ -1189,6 +1198,8 @@ pub impl App {
                         ]
                         .spacing(6),
                     )
+                    // a butt that follows the first member's profile: to the web of an I-section
+                    .push(row![choice(l.text("Stomp op profiel", "Butt to profile"), ConnectionKind::ButtToProfile)].spacing(6))
                     // its type from the project's library: the recipe with its sizes
                     .push(self.join_type_picker(p, l, &c.kind))
                     .push(

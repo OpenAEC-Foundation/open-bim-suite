@@ -200,6 +200,10 @@ pub impl App {
 
     /// The command of key `key`, in the interface language `l`.
     fn model_key(&mut self, key: ModelKey, l: Language) {
+        if self.modeller.grid_edit.is_some() {
+            if matches!(key, ModelKey::Grab | ModelKey::Move) { self.grid_edit_key('g'); }
+            return;
+        }
         let tool = |t: ModelTool| Some((t, t.label(l)));
         match key {
             ModelKey::Select => self.select_tool(),
@@ -215,6 +219,15 @@ pub impl App {
             ModelKey::Grid => {
                 self.drop_grab();
                 self.toggle_grid_tool();
+            }
+            ModelKey::Trim => {
+                if let Some(sketch) = &self.modeller.sketch {
+                    if sketch.tool != super::sketch::SketchTool::Trim {
+                        self.sketch_key('t');
+                    }
+                } else {
+                    self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Trim);
+                }
             }
             ModelKey::Text => {
                 let _ = self.update(Message::NoteTool(!self.note_tool));
@@ -236,7 +249,7 @@ pub impl App {
                 let _ = self.update(Message::SectionTool(!self.section_tool));
             }
             ModelKey::Dimension => {
-                let _ = self.update(Message::DimensionTool(!self.dimension_tool));
+                let _ = self.update(Message::DimensionTool(true));
             }
             ModelKey::Grab if self.modeller.edit.is_some() => self.edit_key('g'),
             // outside edit mode G grabs the selection, which follows the cursor at once
@@ -276,7 +289,6 @@ pub impl App {
                     let _ = self.update(Message::LabelTool(Some(false)));
                 }
             }
-            ModelKey::Trim => self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Trim),
             ModelKey::Extend => self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Extend),
             ModelKey::Offset => self.toggle_offset(),
             ModelKey::JoinMitre => self.join_mitre_selected(l),

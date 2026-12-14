@@ -1247,6 +1247,9 @@ pub struct SystemDef {
 /// grid of its type.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct OwnGrid {
+    /// Omit the lower horizontal rail of a frame that opens down to the floor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_base: bool,
     /// The vertical lines between its ends: how far along from its start, ascending.
     #[serde(default)]
     pub along: Vec<f64>,
@@ -1278,7 +1281,7 @@ impl OwnGrid {
             let n = ((extent / pitch).round().clamp(1.0, 1e6)) as usize;
             (1..n).map(|k| extent * k as f64 / n as f64).collect::<Vec<_>>()
         };
-        Self { along: lines(length, spacing.x), up: lines(height, spacing.y), panels: Vec::new() }
+        Self { along: lines(length, spacing.x), up: lines(height, spacing.y), ..Self::default() }
     }
 
     /// What fills bay (`column`, `row`), when it is not glass.
@@ -1550,6 +1553,12 @@ pub struct Element {
     /// within its outline, is cut away (see `Model::body`). None: the wall is as high as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub under: Option<ElementId>,
+    /// End cuts and recesses in host coordinates, retained when the axis or size changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fitted: Option<crate::fitted::FittedForm>,
+    /// Elevation rings in fractions of wall length and height. Empty means rectangular.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wall_profile: Vec<Vec<DVec2>>,
     pub shape: Shape,
 }
 
@@ -1560,12 +1569,12 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, reinforcement_areas: Vec::new(), shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, fitted: None, wall_profile: Vec::new(), reinforcement_areas: Vec::new(), shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), reinforcement_areas: self.reinforcement_areas.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), reinforcement_areas: self.reinforcement_areas.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// Its definition in project coordinates.
@@ -1662,6 +1671,7 @@ impl Element {
 }
 
 impl Shape {
+    pub fn is_wall(&self) -> bool { matches!(self, Self::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) }
     /// A slab with another role (floor, roof, ceiling): the same planar element with another IFC
     /// class, nothing made again. `None` for anything but a slab.
     pub fn with_slab_role(&self, role: SlabRole) -> Option<Shape> {
@@ -1954,17 +1964,20 @@ pub fn planar_parts_extended(p: &PlanarDef, extend: [f64; 2]) -> Result<Vec<(Opt
     if let PlanarForm::Stair { .. } = &p.form {
         return Ok(planar_solids(p)?.into_iter().map(|solid| (None, solid)).collect());
     }
+    let thickness = p.total_thickness();
+    if !positive(thickness) {
+        return Err(Refusal::NotPositive);
+    }
+    let (profiles, axes) = planar_base(p, thickness, extend)?;
+    extrude_layers(p, &profiles, axes)
+}
+
+pub(crate) fn extrude_layers(p: &PlanarDef, profiles: &[Profile], axes: Axes) -> Result<Vec<(Option<String>, Solid)>, Refusal> {
+    let thickness = p.total_thickness();
     let Some(b) = &p.build_up else {
-        let thickness = p.total_thickness();
-        if !positive(thickness) {
-            return Err(Refusal::NotPositive);
-        }
-        let (profiles, axes) = planar_base(p, thickness, extend)?;
         return profiles.iter().map(|profile| Ok((None, Solid::extrude(profile, &axes, thickness)?))).collect();
     };
     b.check()?;
-    let thickness = b.thickness();
-    let (profiles, axes) = planar_base(p, thickness, extend)?;
     let mut parts = Vec::new();
     let mut from = 0.0;
     for layer in &b.layers {
@@ -1973,7 +1986,7 @@ pub fn planar_parts_extended(p: &PlanarDef, extend: [f64; 2]) -> Result<Vec<(Opt
             // a wall's layers from its exterior (its right face, at z = thickness) in; a slab's
             // from its top (at z = thickness) down
             let at = Axes::new(axes.origin + axes.z * (thickness - to), axes.x, axes.z)?;
-            for profile in &profiles {
+            for profile in profiles {
                 parts.push((Some(layer.material.clone()), Solid::extrude(profile, &at, layer.thickness)?));
             }
         }
@@ -2047,7 +2060,7 @@ fn planar_base(p: &PlanarDef, thickness: f64, extend: [f64; 2]) -> Result<(Vec<P
 
 /// The frame of a wall's elevation: at the axis start, `thickness / 2` to its left, at `base`;
 /// `x` along the axis, `y` up, `z` across to the right. And the axis length.
-fn wall_axes(start: DVec2, end: DVec2, base: f64, thickness: f64) -> Result<(Axes, f64), Refusal> {
+pub(crate) fn wall_axes(start: DVec2, end: DVec2, base: f64, thickness: f64) -> Result<(Axes, f64), Refusal> {
     let d = end - start;
     let length = d.length();
     if !positive(length) {

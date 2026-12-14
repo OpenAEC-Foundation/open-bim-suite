@@ -32,16 +32,15 @@ impl Rigid {
 /// The point of the layers in `range` whose place on screen (`screen`: `None` for a point that is
 /// not to be picked: hidden, cut away or behind the eye) lies nearest to `at`, within `radius`
 /// pixels. Of two at the same distance the first wins.
-pub fn nearest_on_screen(
-    layers: &[Layer],
+pub fn nearest_on_screen<'a>(
+    layers: impl IntoIterator<Item = &'a Layer>,
     range: Range<usize>,
     mut screen: impl FnMut(usize, [f32; 3]) -> Option<[f32; 2]>,
     at: [f32; 2],
     radius: f32,
 ) -> Option<[f32; 3]> {
     let mut best: Option<(f32, [f32; 3])> = None;
-    for l in range.start..range.end.min(layers.len()) {
-        let layer = &layers[l];
+    for (l, layer) in layers.into_iter().enumerate().take(range.end).skip(range.start) {
         if !layer.points {
             continue;
         }
@@ -59,13 +58,12 @@ pub fn nearest_on_screen(
 
 /// At most `most` points of the layers in `range`, taken at an even step: what the fine fit is
 /// given of a cloud that holds millions.
-pub fn sample(layers: &[Layer], range: Range<usize>, most: usize) -> Vec<[f64; 3]> {
-    let layers = &layers[range.start.min(layers.len())..range.end.min(layers.len())];
-    let total: usize = layers.iter().filter(|l| l.points).map(Layer::vertex_count).sum();
+pub fn sample<'a>(layers: impl IntoIterator<Item = &'a Layer>, range: Range<usize>, most: usize) -> Vec<[f64; 3]> {
+    let layers: Vec<_> = layers.into_iter().take(range.end).skip(range.start).filter(|l| l.points).collect();
+    let total: usize = layers.iter().map(|l| l.vertex_count()).sum();
     let step = total.div_ceil(most.max(1)).max(1);
     layers
-        .iter()
-        .filter(|l| l.points)
+        .into_iter()
         .flat_map(|l| l.positions.chunks_exact(3))
         .step_by(step)
         .map(|p| [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])

@@ -12,7 +12,8 @@ use crate::measure::hover::Screen;
 use crate::theme::Palette;
 use glam::{Vec2, Vec3};
 use iced::widget::canvas::{self, Frame, Path, Stroke};
-use iced::widget::{button, container, text, text_input, Row};
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{container, text, text_input, Row};
 use iced::{alignment, keyboard, mouse, Center, Color, Element, Point, Rectangle, Size};
 use openaec_ui::Language;
 use std::sync::Arc;
@@ -599,8 +600,9 @@ impl App {
         true
     }
 
-    pub(crate) fn reference_controls(&self, view: &str, index: usize, l: Language) -> Element<'static, Message> {
-        use iced::widget::{column, pick_list};
+    pub fn reference_controls(&self, view: &str, index: usize, l: Language) -> Element<'static, Message> {
+        use iced::widget::column;
+        use openaec_ui::design::a11y::menu::pick_list;
         let path: Arc<str> = Arc::from(view);
         let target = (path.clone(), index);
         let armed = self.reference_target.as_ref() == Some(&target);

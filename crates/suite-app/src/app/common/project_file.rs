@@ -28,6 +28,13 @@ pub const SUFFIX: &str = ".project.ifcx";
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Project {
     pub version: u32,
+    /// The active checks, classifications, selection sets, takeoffs and rule-based views.
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<crate::app::kinds::validator::rules::RuleSet>,
+    /// A BCF archive, including the viewpoints and pictures that belong to its topics.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bcf: String,
     #[serde(default, skip_serializing_if = "crate::app::kinds::validator::work_packages::Register::is_empty")]
     pub work_packages: crate::app::kinds::validator::work_packages::Register,
     /// The sensors of facility management and their readings.
@@ -260,6 +267,14 @@ impl App {
         let c = &self.camera;
         Project {
             version: 1,
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            rules: self.collab.rule_sets.get(self.collab.rule_set).cloned().map(|mut rules| {
+                for source in &mut rules.ids {
+                    *source = PathBuf::from(named(folder, source));
+                }
+                rules
+            }),
+            bcf: String::new(),
             work_packages,
             fm: self.fm.register.clone(),
             classes: self.project_classes(),
@@ -320,26 +335,38 @@ impl App {
         if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifcx")) {
             path.set_extension("ifcx");
         }
-        let folder = path.parent().map(PathBuf::from).unwrap_or_default();
-        let project = self.project_now(&folder);
-        let left_out = self.models.len().saturating_sub(project.models.len());
-        let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let written = std::fs::write(&path, project.write());
-        if written.is_ok() {
-            self.save_target = Some(crate::app::SaveTarget::Project(path.clone()));
-        }
-        let l = crate::app::generated_language();
-        let files = project.models.len().to_string();
-        self.status = match written {
-            Ok(()) if left_out > 0 => Status::Loaded(
-                l.text("Project {file} opgeslagen met {files} bestanden; {left_out} zonder eigen bestand zitten er niet in", "Saved project {file} with {files} files; {left_out} without a file of their own are not in it")
-                    .replace("{file}", &file)
-                    .replace("{files}", &files)
-                    .replace("{left_out}", &left_out.to_string()),
-            ),
-            Ok(()) => Status::Loaded(l.text("Project {file} opgeslagen met {files} bestanden", "Saved project {file} with {files} files").replace("{file}", &file).replace("{files}", &files)),
-            Err(e) => Status::Error(format!("{file}: {e}")),
+        self.status = match self.write_project(&path, true) {
+            Ok(count) => Status::Loaded(format!("Saved project {} with {count} files", path.display())),
+            Err(e) => Status::Error(e),
         };
+    }
+
+    /// Both the window and the control port save the same linked project. A partial set of
+    /// sources cannot reconstruct the scene and must not replace a previously saved project.
+    pub fn write_project(&mut self, path: &Path, replace: bool) -> Result<usize, String> {
+        let folder = path.parent().unwrap_or_else(|| Path::new(""));
+        #[allow(unused_mut)]
+        let mut project = self.project_now(folder);
+        if project.models.is_empty() || project.models.len() != self.models.len() {
+            return Err("Save each model to its own file before saving a federated project".into());
+        }
+        let target = std::fs::canonicalize(path).ok();
+        if self.models.iter().any(|entry| entry.model.path == path ||
+            target.as_ref().is_some_and(|p| std::fs::canonicalize(&entry.model.path).as_ref().ok() == Some(p))) {
+            return Err("Choose a project path separate from its source files".into());
+        }
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        if !self.collab.issues.topics.is_empty() {
+            use base64::Engine;
+            project.bcf = base64::engine::general_purpose::STANDARD.encode(self.collab.issues.write_as(self.collab.bcf3)?);
+        }
+        let text = project.write();
+        if text.is_empty() {
+            return Err("Could not encode the project".into());
+        }
+        crate::export::write_file(path, replace, |out| out.write_all(text.as_bytes())).map_err(|e| format!("{}: {e}", path.display()))?;
+        self.save_target = Some(crate::app::SaveTarget::Project(path.to_path_buf()));
+        Ok(project.models.len())
     }
 
     /// Opens the files of a project one after another; the set-up is put back when the last is in.
@@ -458,6 +485,44 @@ impl App {
         if let Some((normal, offset)) = project.plane {
             self.plane = Some(crate::section::SectionPlane { normal: Vec3::from_array(normal), offset });
         }
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        {
+            if let Some(mut rules) = project.rules {
+                for source in &mut rules.ids {
+                    *source = resolved(&folder, &source.to_string_lossy());
+                }
+                self.refresh_project_rules();
+                let index = self.collab.rule_sets.iter().position(|r| r == &rules).unwrap_or_else(|| {
+                    self.collab.rule_sets.push(rules);
+                    self.collab.rule_sets.len() - 1
+                });
+                self.collab.rule_set = index;
+                self.collab.classify.picked = 0;
+                self.project_classes_changed();
+            }
+            if !project.bcf.is_empty() {
+                use base64::Engine;
+                let archive = base64::engine::general_purpose::STANDARD.decode(&project.bcf)
+                    .map_err(|e| e.to_string()).and_then(|bytes| bim_bcf::issues::Issues::read(&bytes));
+                match archive {
+                    Ok(issues) => {
+                        if self.collab.issues.topics.is_empty() {
+                            self.collab.issues = issues;
+                            self.collab.issues_path = None;
+                            self.collab.topic = None;
+                        } else {
+                            let merged = self.collab.issues.merge(issues);
+                            self.collab.issues_changed |= merged.added + merged.updated > 0;
+                        }
+                    }
+                    Err(e) => {
+                        self.status = Status::Error(format!("Could not restore project issues: {e}"));
+                        return;
+                    }
+                }
+            }
+            self.refresh_project_rules();
+        }
         if !missing.is_empty() {
             self.status = Status::Error(format!("The project opened without {} of its files: {}", missing.len(), missing.join(", ")));
         }
@@ -506,6 +571,9 @@ mod tests {
     fn project() -> Project {
         Project {
             version: 1,
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            rules: None,
+            bcf: String::new(),
             work_packages: Default::default(),
             fm: Default::default(),
             classes: Classes { classifications: vec![serde_json::json!({ "name": "Ours", "classes": [] })], matrix: vec![serde_json::json!({ "a": "5*", "b": "2*" })], selection_sets: vec![serde_json::json!({ "name": "Fire walls" })], takeoffs: vec![serde_json::json!({ "name": "Walls" })], views: vec![serde_json::json!({ "name": "Structure" })] },
@@ -565,6 +633,40 @@ mod tests {
         // the project names a revision that is gone: the newest that fits opens, a source without a pattern stays missing
         let named = |path: &str, pattern: &str| Source { path: path.into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: pattern.into(), base: String::new() };
         let project = Project { version: 1, work_packages: Default::default(), fm: Default::default(), classes: Default::default(), models: vec![named("structure_rev0.ifc", "structure*.ifc"), named("architect_rev0.ifc", ""), named("structure_rev1.ifc", "")], camera: None, plane: None, cards: Vec::new() };
+        let (_, there, missing) = App::files(&folder.join("p.project.ifcx"), &project);
+        assert_eq!(there, vec![folder.join("structure_rev3.ifc"), folder.join("structure_rev1.ifc")]);
+        assert_eq!(missing, vec![folder.join("architect_rev0.ifc").to_string_lossy().into_owned()]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn file_name_patterns_fit_with_stars_and_question_marks_whatever_the_capitals() {
+        assert!(wildcard("structure*.ifc", "Structure_rev12.IFC"));
+        assert!(wildcard("*_W_R??.ifc", "Aloysiuslocatie_W_R26.ifc"));
+        assert!(wildcard("a*b*c", "aXXbYYc") && wildcard("*", "") && wildcard("", ""));
+        assert!(!wildcard("structure*.ifc", "structure_rev12.rvt"));
+        assert!(!wildcard("*_R??.ifc", "x_R2.ifc"));
+        assert!(!wildcard("a?", "a"));
+    }
+
+    #[test]
+    fn a_file_that_is_gone_is_stood_in_for_by_the_newest_one_that_fits_its_pattern() {
+        let folder = std::env::temp_dir().join(format!("o3v-pattern-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let write = |name: &str, seconds: u64| {
+            let file = std::fs::File::create(folder.join(name)).unwrap();
+            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + seconds)).unwrap();
+        };
+        write("structure_rev1.ifc", 0);
+        write("structure_rev3.ifc", 200);
+        write("structure_rev2.ifc", 100);
+        write("architect_rev9.ifc", 900);
+        assert_eq!(newest_match(&folder, "structure*.ifc"), Some(folder.join("structure_rev3.ifc")));
+        assert_eq!(newest_match(&folder, "services*.ifc"), None);
+        // the project names a revision that is gone: the newest that fits opens, a source without a pattern stays missing
+        let named = |path: &str, pattern: &str| Source { path: path.into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: pattern.into(), base: String::new() };
+        let project = Project { version: 1, models: vec![named("structure_rev0.ifc", "structure*.ifc"), named("architect_rev0.ifc", ""), named("structure_rev1.ifc", "")], ..Project::default() };
         let (_, there, missing) = App::files(&folder.join("p.project.ifcx"), &project);
         assert_eq!(there, vec![folder.join("structure_rev3.ifc"), folder.join("structure_rev1.ifc")]);
         assert_eq!(missing, vec![folder.join("architect_rev0.ifc").to_string_lossy().into_owned()]);

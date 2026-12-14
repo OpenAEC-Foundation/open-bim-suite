@@ -70,7 +70,7 @@ impl Feedback {
             "email": self.email.trim(),
             "category": FEEDBACK_KINDS[self.kind.min(2)].0,
             "message": self.wording(),
-            "appVersion": env!("CARGO_PKG_VERSION"),
+            "appVersion": env!("O3V_BUILD_VERSION"),
         });
         if !self.name.trim().is_empty() {
             out["fullname"] = self.name.trim().into();
@@ -85,7 +85,7 @@ impl Feedback {
 /// Sends feedback to the service; what went wrong as the service says it, else the status.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn send_feedback(payload: serde_json::Value) -> Result<(), String> {
-    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(20)).user_agent(concat!("OpenBIMSuite/", env!("CARGO_PKG_VERSION"))).build();
+    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(20)).user_agent(concat!("OpenBIMSuite/", env!("O3V_BUILD_VERSION"))).build();
     match agent.post(FEEDBACK_URL).set("Content-Type", "application/json").send_string(&payload.to_string()) {
         Ok(_) => Ok(()),
         Err(ureq::Error::Status(code, response)) => {

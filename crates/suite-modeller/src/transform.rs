@@ -29,7 +29,7 @@ pub enum Map {
 impl Map {
     /// The map the clicked `points` of a `kind` make; none while they do not say one (the two
     /// points of an axis in one place).
-    pub fn of(kind: TransformKind, points: &[DVec3]) -> Option<Map> {
+    fn of(kind: TransformKind, points: &[DVec3]) -> Option<Map> {
         match (kind, points) {
             (TransformKind::Move | TransformKind::Copy, [from, to]) => Some(Map::Shift(*to - *from)),
             (TransformKind::Rotate, [about, from, to]) => {
@@ -41,7 +41,7 @@ impl Map {
         }
     }
 
-    pub fn plan(&self, p: DVec2) -> DVec2 {
+    pub(crate) fn plan(&self, p: DVec2) -> DVec2 {
         match *self {
             Map::Shift(d) => p + d.truncate(),
             Map::Turn { about, angle } => about + DVec2::from_angle(angle).rotate(p - about),
@@ -174,6 +174,10 @@ pub impl App {
     /// Starts a move, copy, turn or mirror of the selected modelled elements, or stops the one
     /// under way when it is chosen again. Nothing selected: nothing to do.
     fn begin_transform(&mut self, kind: TransformKind) {
+        if self.editing_mesh() {
+            if kind == TransformKind::Move { self.edit_key('g'); }
+            return;
+        }
         if self.modeller.transform.as_ref().is_some_and(|t| t.kind == kind) {
             self.modeller.transform = None;
             return;
