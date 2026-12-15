@@ -24,6 +24,13 @@ pub enum DimensionReference {
     Grids,
 }
 
+#[derive(Debug, Default)]
+pub struct JoinGeometry {
+    pub unjoined: Vec<glam::Vec3>,
+    /// Connection, position, whether only visible on selection.
+    pub nodes: Vec<(ElementId, glam::Vec3, bool)>,
+}
+
 /// The modeller's state.
 #[derive(Debug, Clone, Default)]
 pub struct Modeller {
@@ -64,6 +71,9 @@ pub struct Modeller {
     pub points: Vec<DVec3>,
     /// The viewer model that shows the elements (its id), an entry of `App::models`.
     pub shown: Option<u64>,
+    /// World-space join geometry, shared until the next model rebuild. Camera,
+    /// active plan and selection are applied only when drawing.
+    pub join_geometry: Arc<std::sync::OnceLock<JoinGeometry>>,
     /// Why the last step was refused.
     pub refusal: Option<Refusal>,
     /// What joins made automatically are called, in the interface language.
@@ -795,6 +805,9 @@ pub enum ElementField {
     GridUp(usize),
     /// How many steps a stair has.
     Risers,
+    /// Bend centre radius as a profile factor, or the branch / transition length in metres.
+    BendFactor,
+    FittingLength,
     /// An end plate's thickness, its margin past the profile, its bolts' and holes' diameter, and
     /// how many bolts in each row.
     PlateThickness,
@@ -882,16 +895,19 @@ use openaec_ui::Language;
 pub enum CurtainTool {
     /// Adds a grid line where it is clicked; with Shift takes the nearest away.
     Line,
+    /// Release one grid member as a regular linear element.
+    Member,
     /// Steps the bay clicked through glass, closed and open.
     Panel,
 }
 
 impl CurtainTool {
-    pub const ALL: [CurtainTool; 2] = [CurtainTool::Line, CurtainTool::Panel];
+    pub const ALL: [CurtainTool; 3] = [CurtainTool::Line, CurtainTool::Panel, CurtainTool::Member];
 
     pub fn id(self) -> &'static str {
         match self {
             CurtainTool::Line => "model.curtain-line",
+            CurtainTool::Member => "model.curtain-member",
             CurtainTool::Panel => "model.curtain-panel",
         }
     }
@@ -899,6 +915,7 @@ impl CurtainTool {
     pub fn label(self, l: Language) -> &'static str {
         match self {
             CurtainTool::Line => l.text("Rasterlijn", "Grid line"),
+            CurtainTool::Member => l.text("Profiel losmaken", "Unpin member"),
             CurtainTool::Panel => l.text("Paneel", "Panel"),
         }
     }
@@ -906,6 +923,7 @@ impl CurtainTool {
     pub fn icon(self) -> &'static str {
         match self {
             CurtainTool::Line => "curtain.new",
+            CurtainTool::Member => "draw.line",
             CurtainTool::Panel => "draw.filled-area",
         }
     }
@@ -916,6 +934,7 @@ impl CurtainTool {
                 "Rasterlijn: klik op een vliesgevel (bij de voet of de kop: staand, bij een eind: liggend) · sleep een lijn om hem te verplaatsen · Shift + klik: lijn weghalen · Esc: stoppen",
                 "Grid line: click a curtain wall (near its foot or head: upright, near an end: level) · drag a line to move it · Shift + click: take a line away · Esc: stop",
             ),
+            CurtainTool::Member => l.text("Klik op een stijl of regel om het profiel los te maken", "Click a mullion or transom to unpin it and edit its profile"),
             CurtainTool::Panel => l.text("Paneel: klik een vak · glas, dicht, deur, open · Esc: stoppen", "Panel: click a bay · glass, closed, door, open · Esc: stop"),
         }
     }
@@ -1030,6 +1049,22 @@ impl Default for Snaps {
 }
 
 impl Snaps {
+    /// Free cursor tracking in drawing coordinates. Object snaps are resolved first.
+    pub fn track(self, from: Option<glam::DVec2>, at: glam::DVec2) -> (glam::DVec2, Option<Snap>) {
+        let at = if self.round { (at * 100.).round() / 100. } else { at };
+        let Some(from) = from else { return (at, None) };
+        let d = at - from;
+        if d.length_squared() < 1e-18 { return (at, None); }
+        let heading = d.y.atan2(d.x).to_degrees();
+        for (on, step, kind) in [(self.ortho, 90., Snap::Ortho), (self.polar, 45., Snap::Polar)] {
+            let angles = AngleSettings { step, from_last: false };
+            if on && (heading - angles.nearest(heading, None)).abs() < 4.0 {
+                return (angles.lock(from, at, None), Some(kind));
+            }
+        }
+        (at, None)
+    }
+
     fn slot(&mut self, snap: Snap) -> &mut bool {
         match snap {
             Snap::End => &mut self.end,
@@ -2137,7 +2172,10 @@ pub struct Mesh {
     pub corners: Vec<usize>,
     pub edges: Arc<Vec<[usize; 2]>>,
     pub mode: Mode,
+    pub sweep: Option<Arc<Sweep>>,
     pub anchor_pending: bool,
+    /// G on an imported object moves every vertex together and commits in one step.
+    pub whole: bool,
     /// Tab starts a move immediately after a non-empty box selection.
     pub boxed: bool,
 }
@@ -2147,6 +2185,17 @@ pub enum Mode {
     Vertex,
     Edge,
     Face,
+    Profile,
+    Depth,
+    Void,
+}
+
+/// Topological groups of a verified straight extrusion in viewport coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sweep {
+    pub normal: DVec3,
+    pub pairs: Vec<[usize;2]>,
+    pub loops: Vec<Vec<usize>>,
 }
 
 /// Window selection requires containment. Crossing uses the separating axes of
@@ -2189,7 +2238,7 @@ impl Mesh {
                 }
             }
         }
-        Some(Self { owner, source, file, initial: points.clone(), points, corners, edges: Arc::new(edges), mode: Mode::Vertex, anchor_pending: false, boxed: false })
+        Some(Self { owner, source, file, initial: points.clone(), points, corners, edges: Arc::new(edges), mode: Mode::Vertex, sweep: None, anchor_pending: false, whole: false, boxed: false })
     }
 
     pub fn moved(&self, source: &Model, angle: f64) -> Option<Vec<Vec3>> {

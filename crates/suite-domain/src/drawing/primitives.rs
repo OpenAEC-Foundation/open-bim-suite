@@ -200,7 +200,7 @@ impl Text2d {
 }
 
 /// A dimension between two points: its line `offset` to the left of `from` → `to`, with
-/// extension lines and a slash at each end, and `value` (metres, what it measures in the model)
+/// extension lines and a mark at each end, and `value` (metres, what it measures in the model)
 /// in whole millimetres beside it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dim2d {
@@ -232,7 +232,7 @@ impl Dim2d {
     }
 
     /// Its extension lines (from just off the points to just past its line), its dimension line
-    /// and its two slashes, as a sheet draws them.
+    /// and any linear end marks. Filled dots are emitted separately by strokes().
     pub fn lines(&self) -> Vec<[[f64; 2]; 2]> {
         let (Some((u, n)), Some((a, b))) = (self.axes(), self.line()) else { return Vec::new() };
         let paper = self.units_per_paper_metre;
@@ -1014,8 +1014,23 @@ mod tests {
     }
 
     #[test]
-    fn a_dimension_has_its_line_to_the_left_with_slashes_and_its_text_beside_it() {
-        let dim = Dim2d { first_witness: true, units_per_paper_metre: 100., witnesses: [[0.0, 0.0], [8.0, 0.0]], from: [0.0, 0.0], to: [8.0, 0.0], value: 8.0, offset: 0.6, text_height: 0.25, style: crate::document::DimensionStyle::standard() };
+    fn dimension_dots_are_standard_and_explicit_slashes_are_preserved() {
+        let mut dim = Dim2d { first_witness: true, units_per_paper_metre: 100., witnesses: [[0.0, 0.0], [8.0, 0.0]], from: [0.0, 0.0], to: [8.0, 0.0], value: 8.0, offset: 0.6, text_height: 0.25, style: crate::document::DimensionStyle::standard() };
+        use crate::document::{DimensionStyle, Tick};
+        assert_eq!(dim.style.tick, Tick::Dot);
+        assert_eq!(dim.lines().len(), 3);
+        let (doc, plan) = plan();
+        let mut drawing = view_drawing(&doc, &plan, &room(), &Rules::default()).unwrap();
+        drawing.dimensions = vec![dim.clone()];
+        let dots = |d: &Drawing2d| d.strokes(Pen::Dimension).into_iter()
+            .flat_map(|(_, _, lines)| lines).filter(|[a, b]| a == b).count();
+        assert_eq!(dots(&drawing), 2);
+        drawing.dimensions[0].first_witness = false;
+        assert_eq!(dots(&drawing), 1);
+        let style = |data| DimensionStyle::from_ifcx(&data).unwrap();
+        assert_eq!(style(serde_json::json!({"name":"Default"})).tick, Tick::Dot);
+        dim.style = style(serde_json::json!({"name":"Explicit","tick":"slash"}));
+        assert_eq!(dim.style.tick, Tick::Slash);
         let lines = dim.lines();
         // two extension lines, the dimension line, two slashes
         assert_eq!(lines.len(), 5);

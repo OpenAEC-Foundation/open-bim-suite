@@ -110,12 +110,9 @@ pub impl App {
             return None;
         }
         let (w, h) = self.viewport_size;
-        let grid = self.model.as_ref()?.project.grids.get(self.picked_grid?)?;
-        let center = crate::annotations::bubble_centres(
-            &self.camera.view_proj(self.aspect()),
-            (w, h),
-            grid,
-        )?[editor.end];
+        let picked=self.picked_grid?;
+        let datum=self.datums().into_iter().find(|d|matches!(d.kind,crate::annotations::DatumKind::Grid(i) if i==picked))?;
+        let center=datum.bubbles(&self.camera.view_proj(self.aspect()),(w,h))?[editor.end].0;
         let label = l.text("Stramiennaam", "Grid name");
         let field = text_input(label, &editor.value)
             .id(FIELD)

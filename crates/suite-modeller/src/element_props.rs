@@ -212,6 +212,9 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::System(s), F::GridAlong(i)) => s.grid.as_ref()?.along.get(i).copied(),
         (Shape::System(s), F::GridUp(i)) => s.grid.as_ref()?.up.get(i).copied(),
         (Shape::Connection(c), F::Bevel) => c.line.bevel,
+        (Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(e), .. }), F::BendFactor) => Some(e.radius),
+        (Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(e), .. }), F::FittingLength) => Some(e.length),
+        (Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(e), .. }), F::FittingLength) => Some(e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::FinPlate(e), .. }), f) => match f {
             F::PlateThickness => Some(e.thickness),
             F::PlateMargin => Some(e.edge),
@@ -342,6 +345,9 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
         (Shape::System(s), F::GridAlong(i)) => set(s.grid.as_mut()?.along.get_mut(i)?),
         (Shape::System(s), F::GridUp(i)) => set(s.grid.as_mut()?.up.get_mut(i)?),
         (Shape::Connection(c), F::Bevel) if v > 0.0 => c.line.bevel = Some(v),
+        (Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(e), .. }), F::BendFactor) => set(&mut e.radius),
+        (Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(e), .. }), F::FittingLength) => set(&mut e.length),
+        (Shape::Connection(ConnectionDef { kind: ConnectionKind::Transition(e), .. }), F::FittingLength) => set(&mut e.length),
         (Shape::Connection(ConnectionDef { kind: ConnectionKind::FinPlate(e), .. }), f) => match f {
             F::PlateThickness => set(&mut e.thickness),
             F::PlateMargin => set(&mut e.edge),
@@ -946,9 +952,9 @@ pub impl App {
 
     fn change_element(&mut self, changed: Element) {
         let id = changed.id;
-        match self.modeller.model.replace(changed) {
-            Ok(()) => {
-                self.joins_follow(&[id]);
+        match self.modeller.model.edit_connected(vec![changed], &[]) {
+            Ok(ids) => {
+                self.joins_follow(&ids);
                 self.show_modelled();
                 self.select_modelled(id);
             }
@@ -1127,14 +1133,20 @@ pub impl App {
             if c.kind != ConnectionKind::Cut {
                 let choice = |label: &str, kind: ConnectionKind| {
                     let on = std::mem::discriminant(&c.kind) == std::mem::discriminant(&kind);
-                    button(text(label.to_string()).size(12))
+                    a11y::named(button(text(label.to_string()).size(12))
                         .padding([3, 10])
                         .style(move |_, s| if on { p.primary_button(s) } else { p.row_button(s) })
-                        .on_press(Message::JoinKind(kind))
+                        .on_press(Message::JoinKind(kind)),a11y::Role::Button,label)
                 };
                 let name = |id: bim_core::ElementId| self.modeller.model.get(id).map_or_else(String::new, |e| e.name.clone());
                 let systems = [c.primary, c.secondary].iter().any(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::System));
                 let planars = c.members().all(|id| self.modeller.model.get(id).is_some_and(|e| e.base() == bim_core::BaseKind::Planar));
+                let linear=self.modeller.model.get(c.primary).and_then(|e|e.linear_kind());
+                if linear.is_some() {
+                    for (i,id) in c.members().enumerate() {
+                        rows=rows.push(prop_row(p, if i==0 {l.text("Hoofdelement","Primary").to_string()} else {format!("{} {i}",l.text("Aansluiting","Branch"))}, name(id)));
+                    }
+                }
                 rows = if planars && !c.others.is_empty() {
                     // three or more walls at one point: one runs through, or all are mitred
                     let rows = rows.push(row![choice(l.text("Eén loopt door", "One runs through"), ConnectionKind::Butt), choice(l.text("Alles verstek", "All mitred"), ConnectionKind::Mitre)].spacing(6));
@@ -1188,29 +1200,29 @@ pub impl App {
                     } else {
                         rows
                     }
+                } else if let Some(base)=linear.filter(|k|k.is_service()) {
+                    let role=base.service_role();
+                    let mut options=row![choice(l.text("T-stuk","Tee"), ConnectionKind::Tee(bim_core::join::Tee::of(role)))].spacing(4);
+                    if c.others.is_empty() {
+                        options=options.push(choice(l.text("Bocht","Bend"),ConnectionKind::Bend(bim_core::join::Bend::of(role))))
+                            .push(choice(l.text("Verloop","Transition"),ConnectionKind::Transition(bim_core::join::Transition::of(role))));
+                    }
+                    rows=rows.push(options).push(self.join_type_picker(p,l,&c.kind));
+                    match c.kind {
+                        ConnectionKind::Bend(_)=>rows.push(field(l.text("Radiusfactor","Radius factor"),F::BendFactor)),
+                        ConnectionKind::Tee(_)|ConnectionKind::Transition(_)=>rows.push(field(l.text("Lengte (m)","Fitting length (m)"),F::FittingLength)),
+                        _=>rows
+                    }
                 } else {
-                    rows.push(
-                        row![
-                            choice(l.text("Verstek", "Mitre"), ConnectionKind::Mitre),
-                            choice(l.text("Stomp", "Butt"), ConnectionKind::Butt),
-                            choice(l.text("Kopplaat", "End plate"), ConnectionKind::EndPlate(bim_core::join::EndPlate::default())),
-                            choice(l.text("Lip", "Fin plate"), ConnectionKind::FinPlate(bim_core::join::FinPlate::default())),
-                        ]
-                        .spacing(6),
-                    )
-                    // a butt that follows the first member's profile: to the web of an I-section
-                    .push(row![choice(l.text("Stomp op profiel", "Butt to profile"), ConnectionKind::ButtToProfile)].spacing(6))
-                    // its type from the project's library: the recipe with its sizes
-                    .push(self.join_type_picker(p, l, &c.kind))
-                    .push(
-                        row![
-                            choice(l.text("Stuik", "Splice"), ConnectionKind::Splice(bim_core::join::EndPlate::default())),
-                            choice(l.text("Voetplaat", "Base plate"), ConnectionKind::BasePlate(bim_core::join::BasePlate::default())),
-                        ]
-                        .spacing(6),
-                    )
-                    // a butt that follows the first member's profile: to the web of an I-section
-                    .push(row![choice(l.text("Stomp op profiel", "Butt to profile"), ConnectionKind::ButtToProfile)].spacing(6))
+                    rows=rows.push(row![choice(l.text("Kopplaat","End plate"),ConnectionKind::EndPlate(bim_core::join::EndPlate::default())),
+                        choice(l.text("Lip","Fin plate"),ConnectionKind::FinPlate(bim_core::join::FinPlate::default()))].spacing(4))
+                        .push(row![choice(l.text("Stomp","Butt"),ConnectionKind::Butt),choice(l.text("Stomp op profiel","Butt to profile"),ConnectionKind::ButtToProfile)].spacing(4))
+                        .push(self.join_type_picker(p,l,&c.kind));
+                    if c.others.is_empty() {
+                        rows.push(row![choice(l.text("Verstek","Mitre"),ConnectionKind::Mitre),
+                            choice(l.text("Stuik","Splice"),ConnectionKind::Splice(bim_core::join::EndPlate::default())),
+                            choice(l.text("Voetplaat","Base plate"),ConnectionKind::BasePlate(bim_core::join::BasePlate::default()))].spacing(4))
+                    } else {rows}
                 };
             }
             // what it is to the analysis model
@@ -1331,7 +1343,9 @@ pub impl App {
                         .push(row![text(format!("{} {}", l.text("Liggende rasterlijn", "Level grid line"), i + 1)).size(12).width(Length::Fill), small(l.text("Verwijderen", "Remove"), Message::RemoveGridLine(false, i))].align_y(Center))
                         .push(field(l.text("Boven de voet (m)", "Above its foot (m)"), F::GridUp(i)));
                 }
-                rows = rows.push(small(l.text("Gelijke vakken", "Equal bays"), Message::EqualGrid));
+                if own.released.is_empty() {
+                    rows = rows.push(small(l.text("Gelijke vakken", "Equal bays"), Message::EqualGrid));
+                }
             }
         }
         // a timber frame: the joints between its prefab units that were asked for

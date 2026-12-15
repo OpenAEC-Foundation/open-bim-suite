@@ -6624,6 +6624,7 @@ dependencies = [
  "serde_json",
  "suite-domain",
  "tempfile",
+ "ttf-parser",
  "ureq",
  "wasm-bindgen",
  "wasm-bindgen-futures",

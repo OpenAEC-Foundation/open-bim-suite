@@ -3,8 +3,16 @@ use super::*;
 
 impl Studio {
     pub fn update(&mut self, message: Msg) -> Task<Msg> {
-        // a message changes what the commands are
-        *self.commands_kept.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
+        // Camera motion leaves the command set intact. Invalidate on any
+        // other input and whenever navigation changes the projection.
+        use crate::viewport::Navigate;
+        let moving = matches!(&message, Msg::App(m) | Msg::Project(_, m) if matches!(m,
+            Message::Tick | Message::Navigate(Navigate::Orbit { .. } | Navigate::Pan { .. } | Navigate::Zoom { .. } | Navigate::Look { .. })
+        ));
+        let ortho = self.app.camera.ortho;
+        if !moving {
+            *self.commands_kept.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
+        }
         // the Viewer only looks at a view: its bar has no tools to dimension, write or cut
         self.app.set_viewer_mode(self.product().only_looks());
         self.app.fm.lang = self.l();
@@ -26,6 +34,9 @@ impl Studio {
             self.set_product(Product::Library);
         }
         let task = self.handle(message);
+        if moving && self.app.camera.ortho != ortho {
+            *self.commands_kept.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
+        }
         // embedded in a page: the view takes the theme the page gave it (`set_display`), not kept
         if self.embedded {
             let theme = match self.app.theme {
@@ -389,10 +400,12 @@ impl Studio {
                 if press.key == Key::Named(Named::Escape) {
                     if let Some(first) = self.keys.pending() {
                         self.keys.clear();
-                        // In a sketch T already ran, so Escape must also stop the tool.
-                        if first != 't' || self.app.modeller.sketch.is_none() {
-                            return Task::none();
-                        }
+                        // These commands have already started while their second
+                        // letter is still possible. One Escape must cancel them.
+                        let trim = first == 't' && self.app.modeller.sketch.is_some();
+                        let grab = first == 'g' && (self.app.modeller.grab.is_some() || self.app.edit_follows_cursor()
+                            || self.app.modeller.grid_edit.as_ref().is_some_and(|e| e.moving.is_some()));
+                        if !trim && !grab { return Task::none(); }
                     }
                     if self.dialog.is_some() {
                         return self.update(Msg::Dialog(None));
@@ -432,7 +445,7 @@ impl Studio {
                 }
                 // in edit mode G, X, Y, Z and A are its own keys
                 // while elements are grabbed (G), X, Y and Z hold the move and digits type its distance
-                let grabbing = self.app.modeller.grab.is_some();
+                let grabbing = self.app.modeller.grab.is_some() || self.app.moving_imported();
                 if self.dialog.is_none() && grabbing && !press.modifiers.control() && !press.modifiers.alt() {
                     // R right after the G that grabbed: GR, the grid tool
                     if self.keys.pending() == Some('g') && matches!(&press.key, Key::Character(c) if c.eq_ignore_ascii_case("r")) {
@@ -444,6 +457,7 @@ impl Studio {
                     }
                     if let Key::Character(c) = &press.key {
                         if let Some(c) = c.chars().next().filter(|c| "xyzXYZ".contains(*c) || crate::app::modeller::typed_move::DIGITS.contains(*c)) {
+                            self.keys.clear();
                             return self.update(Msg::App(Message::EditKey(c)));
                         }
                     }

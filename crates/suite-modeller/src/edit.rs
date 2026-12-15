@@ -127,7 +127,7 @@ pub impl App {
     fn editable(&self) -> Option<ElementId> {
         let [id] = self.selected_modelled()[..] else { return None };
         let e = self.modeller.model.get(id)?;
-        (!edit_points(&e.shape).0.is_empty()).then_some(id)
+        (!edit_points(&e.shape).0.is_empty() || self.modeller.model.movable_node(id).is_some()).then_some(id)
     }
 
     /// Whether Tab means edit mode now: in it, or with one modelled element selected.
@@ -214,12 +214,14 @@ pub impl App {
         if let Some(mesh) = &edit.mesh {
             let mut points = mesh.points.clone();
             if let Some(g) = &edit.grab {
-                for &i in &edit.picked { points[i] = g.from[i] + g.delta; }
+                let delta=super::mesh_edit::sweep::constrain(mesh,g.delta);
+                for &i in &edit.picked { points[i] = g.from[i] + delta; }
             }
             return Some((points, false));
         }
         let (e, shape) = self.edited()?;
         let (mut points, closed) = edit_points(&shape);
+        if let Some(p) = self.modeller.model.movable_node(e.id) {points.push(p);}
         if let Some(g) = &edit.grab {
             // up or down, a planar element or a system goes as a whole: it has one height
             let whole = g.axis == Some(Axis::Z) && matches!(e.base(), BaseKind::Planar | BaseKind::System);
@@ -271,6 +273,7 @@ pub impl App {
 
     /// Begins a move held at point `anchor` (a grip's middle past the element's points).
     fn begin_grab(&mut self, anchor: usize, by_key: bool) {
+        self.modeller.snap_mark = None;
         let Some((points, _)) = self.edit_points_now() else { return };
         let origin = points.get(anchor).copied().unwrap_or_else(|| points.iter().sum::<DVec3>() / points.len().max(1) as f64);
         if let Some(edit) = self.modeller.edit.as_mut() {
@@ -317,12 +320,11 @@ pub impl App {
             if let Some(mesh) = edit.mesh.as_mut() {
                 use super::mesh_edit::Mode;
                 let mode = match key {
-                    '1' => Mode::Vertex, '2' => Mode::Edge, '3' => Mode::Face, _ => mesh.mode,
+                    '1' => Mode::Vertex, '2' => Mode::Edge, '3' => Mode::Face, '4'=>Mode::Profile, '5'=>Mode::Depth, '6'=>Mode::Void, _ => mesh.mode,
                 };
-                if mode != mesh.mode {
-                    edit.picked.clear();
-                    mesh.mode = mode;
-                    mesh.boxed = false;
+                if matches!(key,'1'..='6') && !mesh.whole {
+                    super::mesh_edit::sweep::select(mesh,mode,&mut edit.picked);
+                    return;
                 }
             }
         }
@@ -351,7 +353,7 @@ pub impl App {
                     self.edit_type_again();
                 }
             }
-            'a' => {
+            'a' if edit.grab.is_none() => {
                 if let Some(n) = self.edit_points_now().map(|(points, _)| points.len()) {
                     if let Some(edit) = self.modeller.edit.as_mut() {
                         if let Some(mesh) = &mut edit.mesh { mesh.boxed = false; }
@@ -394,8 +396,9 @@ pub impl App {
 
     /// Esc in edit mode: drops a move under way, else leaves. False when not in edit mode.
     fn edit_escape(&mut self) -> bool {
+        self.modeller.snap_mark = None;
         let Some(edit) = self.modeller.edit.as_mut() else { return false };
-        if edit.grab.take().is_none() || edit.grips {
+        if edit.grab.take().is_none() || edit.grips || edit.mesh.as_ref().is_some_and(|m| m.whole) {
             self.modeller.edit = None;
         }
         true
@@ -417,6 +420,7 @@ pub impl App {
         let (nx, ny) = (2.0 * x / width - 1.0, 1.0 - 2.0 * y / height);
         let a = inv.project_point3(Vec3::new(nx, ny, 0.0)).as_dvec3();
         let dir = inv.project_point3(Vec3::new(nx, ny, 0.5)).as_dvec3() - a;
+        let mut mark = None;
         let target = if edit.mesh.is_some() {
             // Drag in the screen plane, or on an explicit axis. No scene-wide snap search.
             let axis = match g.axis { Some(Axis::X) => Some(DVec3::X), Some(Axis::Y) => Some(DVec3::Y), Some(Axis::Z) => Some(DVec3::Z), None => None };
@@ -445,23 +449,38 @@ pub impl App {
             // over the floor in a view from above; along the view in an elevation or a section,
             // where the point keeps its height
             let Some(p) = self.drag_plane_point(x, y, width, height, anchor) else { return };
-            let near = self
-                .snap_points_except(edit.element)
-                .into_iter()
-                .filter_map(|q| self.on_screen(q, width, height).map(|s| (q, (s.0 - x).hypot(s.1 - y))))
-                .filter(|(_, d)| *d <= 12.0)
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            let mut p = match near {
-                Some((q, _)) => DVec3::new(q.x, q.y, anchor.z),
-                None => DVec3::new((p.x / ROUND).round() * ROUND, (p.y / ROUND).round() * ROUND, anchor.z),
-            };
-            match g.axis {
-                Some(Axis::X) => p.y = anchor.y,
-                Some(Axis::Y) => p.x = anchor.x,
-                _ => {}
+            if g.from.len()==1 && g.axis.is_none() && self.modeller.model.movable_node(edit.element).is_some() {
+                let (point,kind)=self.snap_endpoint(p.with_z(anchor.z),(x,y),(width,height),Some(anchor),edit.element,true);
+                mark=kind;
+                point
+            } else if matches!(edit.picked[..], [0 | 1])
+                && g.from.len() == 2
+                && g.axis.is_none()
+                && self.modeller.model.get(edit.element).is_some_and(|e| matches!(&e.shape, Shape::System(s) if !s.lies()) || matches!(e.shape,Shape::Linear(_)))
+            {
+                let (point, kind) = self.snap_endpoint(p.with_z(anchor.z), (x, y), (width, height), Some(g.from[1 - edit.picked[0]]), edit.element, true);
+                mark = kind;
+                point
+            } else {
+                let near = self
+                    .snap_points_except(edit.element)
+                    .into_iter()
+                    .filter_map(|q| self.on_screen(q, width, height).map(|s| (q, (s.0 - x).hypot(s.1 - y))))
+                    .filter(|(_, d)| *d <= 12.0)
+                    .min_by(|a, b| a.1.total_cmp(&b.1));
+                let mut p = match near {
+                    Some((q, _)) => DVec3::new(q.x, q.y, anchor.z),
+                    None => DVec3::new((p.x / ROUND).round() * ROUND, (p.y / ROUND).round() * ROUND, anchor.z),
+                };
+                match g.axis {
+                    Some(Axis::X) => p.y = anchor.y,
+                    Some(Axis::Y) => p.x = anchor.x,
+                    _ => {}
+                }
+                p
             }
-            p
         };
+        self.modeller.snap_mark = mark;
         if let Some(g) = self.modeller.edit.as_mut().and_then(|e| e.grab.as_mut()) {
             g.delta = target - anchor;
         }
@@ -469,12 +488,20 @@ pub impl App {
 
     /// Puts a move down: the element takes the moved points, if the kernel can make it.
     fn put_down(&mut self) {
+        self.modeller.snap_mark = None;
         // a drag of a wall's top grip changes its height
         if self.put_height_down() {
             return;
         }
         let Some((points, _)) = self.edit_points_now() else { return };
         let moved = self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()).is_some_and(|g| g.delta != DVec3::ZERO);
+        if let Some(edit) = self.modeller.edit.as_ref().filter(|e| self.modeller.model.movable_node(e.element).is_some()) {
+            let (id,grips)=(edit.element,edit.grips);
+            let d=edit.grab.as_ref().map(|g|g.delta).unwrap_or_default();
+            if grips {self.modeller.edit=None;} else if let Some(e)=self.modeller.edit.as_mut(){e.grab=None;}
+            if moved {self.transform_elements(&[id],&crate::transform::Map::Shift(d),false);}
+            return;
+        }
         if self.modeller.edit.as_ref().is_some_and(|e| e.grips) {
             return self.put_grip_down(points, moved);
         }
@@ -482,8 +509,16 @@ pub impl App {
             edit.grab = None;
             if let Some(mesh) = &mut edit.mesh {
                 if moved { mesh.boxed = false; }
+                if !super::mesh_edit::sweep::valid(mesh,&points) {
+                    self.modeller.refusal=Some(bim_core::Refusal::Degenerate);
+                    return;
+                }
                 mesh.points = points;
+                if !super::mesh_edit::sweep::grouped(mesh.mode) && !mesh.whole {
+                    mesh.sweep=super::mesh_edit::sweep::detect(&mesh.points,&mesh.corners);
+                }
                 self.modeller.refusal = None;
+                if mesh.whole { self.finish_mesh(); }
                 return;
             }
         }
@@ -500,9 +535,9 @@ pub impl App {
         let Some(old) = self.edited().map(|(e, _)| e.clone()) else { return false };
         let (id, grid) = (old.id, self.modeller.model.grid);
         let element = old.reshaped(&grid, shape);
-        match self.modeller.model.replace(element) {
-            Ok(()) => {
-                self.joins_follow(&[id]);
+        match self.modeller.model.edit_connected(vec![element],&[]) {
+            Ok(changed) => {
+                self.joins_follow(&changed);
                 self.show_modelled();
                 self.select_modelled(id);
                 true
@@ -524,8 +559,9 @@ pub impl App {
             return Some(overlay);
         }
         let edit = self.modeller.edit.as_ref()?;
+        if edit.mesh.as_ref().is_some_and(|m| m.whole) { return None; }
         let (mut points, closed) = self.edit_points_now()?;
-        if edit.grips {
+        if edit.grips && points.len() > 1 {
             // a grip drag shows the grips where the move has them
             let centre = points.iter().sum::<DVec3>() / points.len().max(1) as f64;
             points.push(edit.grab.as_ref().filter(|_| edit.picked.len() == 2).map_or(centre, |g| g.origin + g.delta));

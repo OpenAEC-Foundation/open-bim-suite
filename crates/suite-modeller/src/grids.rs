@@ -375,7 +375,12 @@ pub impl App {
         for datum in self.datums() {
             let crate::annotations::DatumKind::Grid(g) = datum.kind else { continue };
             if !picked.contains(&g) || locked.contains(&g) { continue; }
-            for (end, p) in [datum.line.a,datum.line.b].into_iter().enumerate() {
+            let line=if datum.clipped.is_some() {
+                let Some(g)=self.model.as_ref().and_then(|m|m.project.grids.get(g)) else {continue};
+                g
+            } else {&datum.line};
+            for (end, p) in [line.a,line.b].into_iter().enumerate() {
+                if self.section_on && self.section.is_some_and(|b|!b.contains(glam::Vec3::from_array(p))) { continue; }
                 if let Some(at) = crate::annotations::project(&view, size, glam::Vec3::from_array(p)) {
                     handles.push((g, end, at));
                 }
@@ -575,7 +580,7 @@ pub impl App {
     fn grid_end_at(&self, shown: usize, x: f32, y: f32, width: f32, height: f32) -> Option<usize> {
         let view_proj = self.camera.view_proj(width / height);
         let datum = self.datums().into_iter().find(|d| matches!(d.kind, crate::annotations::DatumKind::Grid(g) if g == shown))?;
-        let ends = crate::annotations::bubbles(&view_proj, (width, height), &datum.line)?;
+        let ends = datum.bubbles(&view_proj, (width, height))?;
         ends.iter().position(|(c, radius)| c.distance(iced::Point::new(x, y)) <= radius.max(6.0))
     }
 
@@ -909,108 +914,6 @@ mod tests {
         // a diagonal one stays a unit vector, square to it
         let d = side(v(0.0, 0.0), v(4.0, 4.0), None);
         assert!((d.length() - 1.0).abs() < 1e-12 && d.dot(v(1.0, 1.0)).abs() < 1e-12);
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn viewport_click_confirms_grid_move_in_empty_space() {
-        let mut app = three_grid_lines();
-        app.set_picked_grids(vec![0]);
-        let _ = app.update(Message::EditProfile);
-        let click = |app: &mut crate::app::App, (x, y): (f32, f32)| {
-            let args = serde_json::json!({ "x": x, "y": y, "select": true });
-            let (call, reply) = crate::remote::RemoteCall::new("pick", args);
-            let _ = app.remote(call);
-            reply.try_recv().unwrap().unwrap()
-        };
-        let end = app.handles_shown().unwrap()[1].unwrap();
-        assert_eq!(click(&mut app, end)["selected_grid_ends"], 1);
-        for c in "gz1000".chars() { let _ = app.update(Message::EditKey(c)); }
-        assert!(app.modeller.grid_edit.as_ref().unwrap().moving.is_some());
-        assert_eq!(click(&mut app, (1., 1.))["moving"], false);
-        assert_eq!(app.modeller.model.grids()[0].z_offsets, [0., 1.]);
-    }
-
-    #[test]
-    fn tab_box_moves_only_the_enclosed_ends_and_preserves_height() {
-        use super::super::keys::ModelKey;
-        use crate::viewport::Navigate;
-        let mut app = three_grid_lines();
-        app.set_picked_grids(vec![0,1,2]);
-        let before = app.modeller.model.grids().to_vec();
-        let original = app.model.clone().unwrap();
-        let units = app.explode_index.clone().unwrap();
-        let _ = app.update(Message::EditProfile);
-        let hs = app.handles_shown().unwrap();
-        let (a,b) = (hs[1].unwrap(),hs[5].unwrap());
-        let (width,height) = app.viewport_size;
-        let _ = app.update(Message::Navigate(Navigate::Box {
-            x0:a.0.max(b.0)+14., y0:a.1-14., x1:a.0.min(b.0)-14., y1:b.1+14., width,height,done:true,add:false
-        }));
-        assert_eq!(app.modeller.grid_edit.as_ref().unwrap().selected.len(),2);
-        for (command,value) in [(ModelKey::Grab,"x1000"),(ModelKey::Move,"y-500,0"),(ModelKey::Grab,"z2000")] {
-            let _ = app.update(Message::ModelKey(command,openaec_ui::Language::English));
-            for c in value.chars() { let _ = app.update(Message::EditKey(c)); }
-            assert!(app.modeller.grid_edit.as_ref().unwrap().moving.is_some());
-            let _ = app.update(Message::MeasureFinish);
-        }
-        let now = app.modeller.model.grids().to_vec();
-        assert_eq!(original.id, app.model.as_ref().unwrap().id);
-        assert!(std::sync::Arc::ptr_eq(&units, app.explode_index.as_ref().unwrap()));
-        assert_ne!(original.project.grids,app.model.as_ref().unwrap().project.grids);
-        assert_eq!(now[1],before[1]);
-        for i in [0,2] {
-            assert_eq!(now[i].start,before[i].start);
-            assert_eq!(now[i].end,before[i].end + DVec2::new(1.,-0.5));
-            assert_eq!(now[i].z_offsets,[0.,2.]);
-        }
-        for c in "gx2000".chars() {let _ = app.update(Message::EditKey(c));}
-        let _ = app.update(Message::Escape);
-        assert!(app.modeller.grid_edit.is_some());
-        let _ = app.update(Message::EditProfile);
-        assert_eq!(app.modeller.model.grids(),now);
-        let bytes = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "grid.ifcx").unwrap();
-        let source = crate::loaders::Source::Bytes { name:"grid.ifcx".into(), data:std::sync::Arc::new(bytes) };
-        let mut back = crate::app::App::default();
-        back.set_model(std::sync::Arc::new(crate::loaders::load_with(&source,&crate::loaders::Progress::default()).unwrap()));
-        assert_eq!(back.modeller.model.grids(),now);
-    }
-
-    #[test]
-    fn tab_edits_the_selected_grid_ends_and_escape_restores_them() {
-        let mut app = three_grid_lines();
-        app.modeller.touched = true;
-        app.keep_model_history();
-        app.set_picked_grids(vec![0, 1]);
-        let before = app.modeller.model.grids().to_vec();
-        assert!(app.wants_tab());
-        let _ = app.update(Message::EditMode);
-        let handles = app.handles_shown().unwrap();
-        assert_eq!(handles.len(),4);
-        let p = handles[1].unwrap();
-        let (width, height) = app.viewport_size;
-        let move_end = |done| Message::Navigate(crate::viewport::Navigate::Box {
-            x0: p.0, y0: p.1, x1: p.0 + 5., y1: p.1 - 20., width, height, done, add: false,
-        });
-        let _ = app.update(move_end(false));
-        assert_eq!(app.modeller.model.grids(), before.as_slice());
-        assert!(app.handles_shown().unwrap()[1].unwrap().1 < p.1);
-        let _ = app.update(move_end(true));
-        let now = app.modeller.model.grids();
-        assert_eq!(now[0].start,before[0].start);
-        assert!(now[0].end.y > before[0].end.y);
-        assert_eq!(now[0].end.x,before[0].end.x);
-        assert_eq!(now[2],before[2]);
-        let _ = app.update(Message::Escape);
-        assert_eq!(app.modeller.model.grids(),before.as_slice());
-        assert!(app.modeller.grid_edit.is_none());
-        let _ = app.update(Message::EditMode);
-        drag(&mut app,p,(p.0,p.1-20.));
-        let _ = app.update(Message::EditMode);
-        assert!(app.modeller.grid_edit.is_none());
-        assert_ne!(app.modeller.model.grids(),before.as_slice());
-        let _ = app.update(Message::Undo);
-        assert_eq!(app.modeller.model.grids(), before.as_slice());
     }
 
     #[test]

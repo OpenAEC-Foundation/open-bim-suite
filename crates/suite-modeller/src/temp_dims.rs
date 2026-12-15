@@ -195,7 +195,7 @@ fn short_dimensions_leave_the_base_grip_free() {
     assert_ne!(first, place(&[first]));
 }
 
-/// The lines of the temporary dimensions drawn over the viewport, each with a tick at its ends.
+/// The lines of the temporary dimensions drawn over the viewport, each with a filled dot at its ends.
 pub struct TempDimMarks {
     pub lines: Vec<[Vec3; 2]>,
     /// Model to clip space.
@@ -233,12 +233,8 @@ impl canvas::Program<Message> for TempDimMarks {
         for [a, b] in &self.lines {
             let (Some(a), Some(b)) = (shown(*a), shown(*b)) else { continue };
             frame.stroke(&Path::line(a, b), stroke);
-            // a tick across each end
-            let (dx, dy) = (b.x - a.x, b.y - a.y);
-            let length = dx.hypot(dy).max(1e-3);
-            let (tx, ty) = (-dy / length * 5.0, dx / length * 5.0);
             for end in [a, b] {
-                frame.stroke(&Path::line(Point::new(end.x - tx, end.y - ty), Point::new(end.x + tx, end.y + ty)), stroke);
+                frame.fill(&Path::circle(end, crate::annotations::DIM_DOT_RADIUS), self.ink);
             }
         }
         vec![frame.into_geometry()]

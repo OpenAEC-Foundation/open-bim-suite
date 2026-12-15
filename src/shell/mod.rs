@@ -279,7 +279,7 @@ pub struct Studio {
     pub app: App,
     /// The commands as they stand while one view is built: a view asks for them a dozen times,
     /// and making the whole list each time took a good part of every frame.
-    commands_kept: std::sync::Mutex<Option<Vec<Command<Msg>>>>,
+    commands_kept: std::sync::Mutex<Option<std::sync::Arc<Vec<Command<Msg>>>>>,
     /// The Modeller's letters typed so far (one waiting for its pair).
     pub(crate) keys: crate::app::modeller::keys::KeySequence,
     movement_keys: Vec<(char, KeyPress, Instant)>,

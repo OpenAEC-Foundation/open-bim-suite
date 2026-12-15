@@ -186,7 +186,7 @@ pub impl App {
         let elements: Vec<ElementId> = self
             .selected_modelled()
             .into_iter()
-            .filter(|id| self.modeller.model.get(*id).is_some_and(|e| !matches!(e.shape_in_project(&grid), Shape::Connection(_))))
+            .filter(|id| self.modeller.model.get(*id).is_some_and(|e| !matches!(e.shape_in_project(&grid), Shape::Connection(_)) || (kind == TransformKind::Move && self.modeller.model.movable_node(*id).is_some())))
             .collect();
         // nothing of the model selected: the line or shape picked on the floor plan shown
         let drawn = if elements.is_empty() { self.drawn_picked() } else { None };
@@ -496,6 +496,35 @@ pub impl App {
     fn transform_elements(&mut self, elements: &[ElementId], map: &Map, copy: bool) -> Vec<ElementId> {
         let before = self.modeller.model.clone();
         let grid = self.modeller.model.grid;
+        if let (false, Map::Shift(by)) = (copy,map) {
+            let mut changed = Vec::new();
+            let mut nodes = Vec::new();
+            let mut picked = Vec::new();
+            for &id in elements {
+                let Some(e) = before.get(id) else { continue };
+                if before.movable_node(id).is_some() {
+                    nodes.push((id,*by));
+                } else if let Some(shape) = transformed(&e.shape_in_project(&grid),map) {
+                    changed.push(e.reshaped(&grid,shape));
+                } else {continue}
+                picked.push(id);
+            }
+            if picked.is_empty() {return picked}
+            match self.modeller.model.edit_connected(changed,&nodes) {
+                Ok(moved) => {
+                    self.modeller.refusal = None;
+                    self.joins_follow(&moved);
+                    self.show_modelled();
+                    self.select_modelled_all(&picked);
+                    return picked;
+                }
+                Err(reason) => {
+                    self.modeller.refusal = Some(reason);
+                    if self.modeller.grab.is_some() {self.show_modelled();self.select_modelled_all(&picked);}
+                    return Vec::new();
+                }
+            }
+        }
         let mut done = Vec::new();
         for &id in elements {
             let Some(e) = self.modeller.model.get(id).cloned() else { continue };

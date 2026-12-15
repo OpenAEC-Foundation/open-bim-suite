@@ -173,7 +173,6 @@ impl MeasureOverlay<'_> {
                 let (dx, dy) = (q.x - p.x, q.y - p.y);
                 let length = dx.hypot(dy);
                 if length < 1. { return None; }
-                let tick = iced::Vector::new((dx + dy) * 4. / length, (dy - dx) * 4. / length);
                 for &(s, t) in &span.extensions {
                     self.line(frame, pr, s, t, self.dashed());
                 }
@@ -186,7 +185,7 @@ impl MeasureOverlay<'_> {
                             frame.stroke(&Path::line(start + extra, end + extra), self.stroke(1.));
                         }
                     }
-                    frame.stroke(&Path::line(end - tick, end + tick), self.stroke(2.));
+                    frame.fill(&Path::circle(end, crate::annotations::DIM_DOT_RADIUS), self.ink);
                 }
                 frame.stroke(&Path::line(p, q), self.stroke(1.5));
             }

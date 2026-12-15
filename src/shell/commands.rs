@@ -226,21 +226,21 @@ impl Studio {
                 .icon(small("view.fit-selection"), large("view.fit-selection"))
                 .mode(app.selecting())
                 .enabled(app.modeller.shown.is_some()),
-            Command::new("model.butt", l.text("Stomp", "Butt"), go(Message::Connect(bim_core::ConnectionKind::Butt, l.text("Verbinding", "Connection"))))
+            Command::new("model.butt", if app.selected_node_kind().is_some() {l.text("Knoop", "Join node")} else {l.text("Stomp", "Butt")}, go(Message::Connect(bim_core::ConnectionKind::Butt, l.text("Verbinding", "Connection"))))
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
-                .enabled(app.selected_joinable()),
+                .enabled(app.selected_joinable() || app.selected_node_kind().is_some()),
             Command::new("model.butt-profile", l.text("Stomp op profiel", "Butt to profile"), go(Message::Connect(bim_core::ConnectionKind::ButtToProfile, l.text("Verbinding", "Connection"))))
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
-                .enabled(app.selected_linear() == 2),
+                .enabled(app.selected_node_kind().map_or_else(|| app.selected_linear()==2, |k| k.is_member())),
             Command::new("model.apart", l.text("Los", "Apart"), go(Message::Connect(bim_core::ConnectionKind::Apart, l.text("Verbinding", "Connection"))))
                 .icon(small("edit.clear-all"), large("edit.clear-all"))
                 .enabled(app.selected_joinable()),
             Command::new("model.end-plate", l.text("Kopplaat", "End plate"), go(Message::Connect(bim_core::ConnectionKind::EndPlate(bim_core::join::EndPlate::default()), l.text("Kopplaat", "End plate"))))
                 .icon(small("frame.combination"), large("frame.combination"))
-                .enabled(app.selected_linear() == 2),
+                .enabled(app.selected_node_kind().map_or_else(|| app.selected_linear()==2, |k| k.is_member())),
             Command::new("model.fin-plate", l.text("Lip", "Fin plate"), go(Message::Connect(bim_core::ConnectionKind::FinPlate(bim_core::join::FinPlate::default()), l.text("Lip", "Fin plate"))))
                 .icon(small("frame.combination"), large("frame.combination"))
-                .enabled(app.selected_linear() == 2),
+                .enabled(app.selected_node_kind().map_or_else(|| app.selected_linear()==2, |k| k.is_member())),
             Command::new("model.splice", l.text("Stuik", "Splice"), go(Message::Connect(bim_core::ConnectionKind::Splice(bim_core::join::EndPlate::default()), l.text("Stuik", "Splice"))))
                 .icon(small("frame.combination"), large("frame.combination"))
                 .enabled(app.selected_linear() == 2),
@@ -753,15 +753,16 @@ impl Studio {
         if kept.is_none() {
             // (made with the lock let go: the list asks for nothing of it)
             drop(kept);
+            let _timing = crate::frame_log::canvas("Commands");
             let made = self.commands();
             kept = self.commands_kept.lock().unwrap_or_else(|e| e.into_inner());
-            *kept = Some(made);
+            *kept = Some(std::sync::Arc::new(made));
         }
         kept.as_ref().and_then(|all| all.iter().find(|c| c.id == id)).cloned().unwrap_or_else(|| panic!("command {id}"))
     }
 
     /// The commands of the view being built, made once for it.
-    pub(super) fn commands_of_view(&self) -> Vec<Command<Msg>> {
+    pub(super) fn commands_of_view(&self) -> std::sync::Arc<Vec<Command<Msg>>> {
         let _ = self.command("file.open");
         self.commands_kept.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
     }

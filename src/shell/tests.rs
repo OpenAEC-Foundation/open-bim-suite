@@ -1563,6 +1563,29 @@ fn old_preferences_still_load() {
 }
 
 #[test]
+fn escape_cancels_an_imported_component_grab_while_gr_is_still_possible() {
+    use iced::keyboard::{key::Named, Key, Modifiers};
+    use crate::{model::{Layer, Model}, selection::Pickable};
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    studio.app.set_model(std::sync::Arc::new(Model::new("triangle.obj".into(), "OBJ", vec![Layer {
+        positions: vec![0., 0., 0., 4., 0., 0., 0., 4., 0.],
+        indices: vec![0, 1, 2],
+        ..Default::default()
+    }])));
+    studio.app.click(Some(Pickable::Layer(0)), false);
+    let press = |key| Msg::Key(KeyPress { key, modifiers: Modifiers::empty() });
+    for suffix in ["", "x1"] {
+        let _ = studio.update(press(Key::Character("g".into())));
+        assert!(studio.app.moving_imported());
+        for c in suffix.chars() { let _ = studio.update(press(Key::Character(c.to_string().into()))); }
+        let _ = studio.update(press(Key::Named(Named::Escape)));
+        assert!(studio.app.modeller.edit.is_none());
+        assert!(studio.app.modeller.mesh_changes.is_empty());
+    }
+}
+
+#[test]
 fn f8_switches_ortho_f10_polar_f3_the_snaps_of_objects_and_x_holds_the_line_while_drawing() {
     use crate::app::modeller::snaps::{AxisHold, Snap};
     use iced::keyboard::{key::Named, Key, Modifiers};

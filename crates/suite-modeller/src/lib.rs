@@ -151,11 +151,6 @@ const STOREY: f64 = 3.0;
 pub(crate) const SNAP_PIXELS: f32 = 12.0;
 /// The most lines whose crossings are looked for as snaps.
 pub(crate) const MOST_CROSSING_LINES: usize = 300;
-/// A second point within this angle of the first point's horizontal or vertical is put on it.
-const ORTHO_DEGREES: f64 = 4.0;
-/// Clicks off every snap are rounded to this (metres).
-const ROUND: f64 = 0.01;
-
 pub use crate::app::kinds::modeller::base::Modeller;
 
 pub use crate::app::kinds::modeller::base::Step;
@@ -443,7 +438,7 @@ pub impl App {
         // where two lines cross (the axes of walls and members, the edges of floors, the grid
         // lines): not for a model of so many lines that the pairs would be slow
         if snaps.intersection {
-            let lines = self.snap_lines();
+            let lines = self.snap_lines_except(except);
             if lines.len() <= MOST_CROSSING_LINES {
                 let z = self.work_plane().0;
                 for (k, (a, b)) in lines.iter().enumerate() {
@@ -534,22 +529,33 @@ pub impl App {
     /// The point of [`App::snapped`], and the kind of snap that took it there (none for a click
     /// that is where it is, rounded).
     fn snapped_as(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> (DVec3, Option<snaps::Snap>) {
+        let start = self.modeller.points.last().copied();
+        let constrain = !self.draws_a_rectangle();
+        self.snap_endpoint(p, (x, y), (width, height), start, ElementId(0), constrain)
+    }
+
+    /// Placement and endpoint editing share snap priorities. During a drag, the
+    /// opposite end anchors angular tracking and the original axis is excluded.
+    fn snap_endpoint(&self, p: DVec3, (x, y): (f32, f32), (width, height): (f32, f32), start: Option<DVec3>, except: ElementId, constrain: bool) -> (DVec3, Option<snaps::Snap>) {
+        let placing = except == ElementId(0);
+        let axis = self.modeller.axis_hold.filter(|_| placing);
+        let heading = self.modeller.last_heading.filter(|_| placing);
         // every snap off for this one click (F3): the point as it is
         if self.modeller.snaps_off_once {
             return (p, None);
         }
-        let (q, kind) = self.snapped_free(p, x, y, width, height);
+        let (q, kind) = self.snapped_free(p, (x, y), (width, height), start, except);
         // What holds the point to a direction from the last one, whatever it landed on (an end or
         // a line it snapped to is taken across onto it): X or Y typed (that axis), Shift held or
         // Ortho on (the angle steps, strictly, however far off the cursor is; Polar on lets its
         // own soft tracking do instead of Ortho), and Square only (along x or y). Not for what is
         // laid in the rectangle between two clicks.
         let snaps = self.modeller.snaps;
-        let Some(from) = self.modeller.points.last().map(|f| f.truncate()).filter(|_| !self.draws_a_rectangle()) else { return (q, kind) };
-        let held = if let Some(axis) = self.modeller.axis_hold {
+        let Some(from) = start.filter(|_| constrain).map(|f| f.truncate()) else { return (q, kind) };
+        let held = if let Some(axis) = axis {
             Some((axis.hold(from, q.truncate()), snaps::Snap::Ortho))
         } else if self.modifiers.shift() || (snaps.ortho && !snaps.polar) {
-            Some((self.modeller.angles.lock(from, q.truncate(), self.modeller.last_heading), snaps::Snap::Ortho))
+            Some((self.modeller.angles.lock(from, q.truncate(), heading), snaps::Snap::Ortho))
         } else if snaps.square {
             Some((snaps::squared(from, q.truncate()), snaps::Snap::Square))
         } else {
@@ -580,10 +586,10 @@ pub impl App {
     }
 
     /// The point of [`App::snapped_as`] before Square only holds it to an axis.
-    fn snapped_free(&self, p: DVec3, x: f32, y: f32, width: f32, height: f32) -> (DVec3, Option<snaps::Snap>) {
+    fn snapped_free(&self, p: DVec3, (x, y): (f32, f32), (width, height): (f32, f32), start: Option<DVec3>, except: ElementId) -> (DVec3, Option<snaps::Snap>) {
         // the nearest point within reach; of those about as near, the kind that goes first
         let near = snaps::best_snap(
-            self.snap_marks_except(ElementId(0))
+            self.snap_marks_except(except)
                 .into_iter()
                 .filter_map(|(q, kind)| self.on_screen(q, width, height).map(|s| (q, kind, (s.0 - x).hypot(s.1 - y))))
                 .filter(|(_, _, d)| *d <= SNAP_PIXELS),
@@ -594,9 +600,9 @@ pub impl App {
         let snaps = self.modeller.snaps;
         // the foot of the perpendicular from the last point to a line, when the cursor is near it
         if snaps.perpendicular {
-            if let Some(from) = self.modeller.points.last() {
+            if let Some(from) = start.as_ref() {
                 let foot = self
-                    .snap_lines()
+                    .snap_lines_except(except)
                     .into_iter()
                     .filter_map(|(a, b)| {
                         let d = b - a;
@@ -616,7 +622,7 @@ pub impl App {
         // the nearest point of a line under the cursor
         if snaps.line {
             let on_line = self
-                .snap_lines()
+                .snap_lines_except(except)
                 .into_iter()
                 .filter_map(|(a, b)| {
                     let d = b - a;
@@ -630,40 +636,103 @@ pub impl App {
                 return (c.extend(p.z), Some(snaps::Snap::Line));
             }
         }
-        let mut straight = None;
-        let round = |v: f64| if snaps.round { (v / ROUND).round() * ROUND } else { v };
-        let mut p = DVec3::new(round(p.x), round(p.y), p.z);
-        if let Some(first) = self.modeller.points.last().filter(|_| snaps.ortho) {
-            let d = p - *first;
-            let angle = d.y.atan2(d.x).to_degrees().rem_euclid(90.0);
-            if angle < ORTHO_DEGREES || angle > 90.0 - ORTHO_DEGREES {
-                if d.x.abs() >= d.y.abs() {
-                    p.y = first.y;
-                } else {
-                    p.x = first.x;
-                }
-                straight = Some(snaps::Snap::Ortho);
-            }
+        let (at, kind) = snaps.track(start.map(|v| v.truncate()), p.truncate());
+        (at.extend(p.z), kind)
+    }
+
+    /// Place the selected appliance type at explicit project coordinates.
+    fn place_service_points(&mut self, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        if !self.annotates || !self.modeller.in_modeller || self.active_doc_tab() != 0
+            || self.modeller.edit.is_some() || self.modeller.sketch.is_some() || !self.modeller.points.is_empty()
+        {
+            return Err("Open the Modeller 3D view and finish the current edit first".into());
         }
-        if straight.is_none() && snaps.polar {
-            if let Some(start) = self.modeller.points.last() {
-                let delta = (p - *start).truncate();
-                let heading = delta.y.atan2(delta.x);
-                let step = std::f64::consts::FRAC_PI_4;
-                let ray = (heading / step).round() * step;
-                if delta.length_squared() > 0.0 && (heading - ray).abs().to_degrees() < ORTHO_DEGREES {
-                    let direction = DVec2::new(ray.cos(), ray.sin());
-                    p = (start.truncate() + direction * delta.dot(direction)).extend(p.z);
-                    straight = Some(snaps::Snap::Polar);
-                }
-            }
+        let Some((ModelTool::Appliance, label)) = self.modeller.tool else {
+            return Err("Select Appliance in the MEP ribbon".into());
+        };
+        let points = args["points"].as_array().filter(|v| (1..=512).contains(&v.len())).ok_or("Expected 1 to 512 points")?;
+        let settings = self.modeller.placement.of(ModelTool::Appliance);
+        let role = match args.get("class").and_then(|v| v.as_str()) {
+            Some(class) => bim_core::PointRole::APPLIANCES.into_iter().find(|r| r.class() == class).ok_or("Unknown appliance class")?,
+            None => settings.appliance,
+        };
+        let size = serde_json::from_value::<[f64; 3]>(args["size"].clone()).map(DVec3::from_array).map_err(|_| "Expected size [width, depth, height]")?;
+        if size.min_element() <= 0.0 { return Err("All sizes must be positive".into()); }
+        let level = match args.get("level").and_then(|v| v.as_str()) {
+            Some(name) => Some(self.document.levels().iter().find(|l| l.name == name || l.path == name)
+                .ok_or_else(|| format!("Unknown level {name}"))?.path.clone()),
+            None => self.work_plane().2,
+        };
+        let mut next = self.modeller.model.clone();
+        let mut ids = Vec::new();
+        for (i, p) in points.iter().enumerate() {
+            let at = serde_json::from_value::<[f64; 3]>(p["at"].clone()).map(DVec3::from_array).map_err(|_| format!("Point {} needs at [x, y, z]", i+1))?;
+            let rotation = p["rotation"].as_f64().unwrap_or(0.0).to_radians();
+            let shape = Shape::Point(PointDef { at, rotation, size, opening: None, mirrored: false, role });
+            let mut element = Element::in_project(&next.grid, p["name"].as_str().unwrap_or(label), level.clone(), shape);
+            element.service = self.tool_service(ModelTool::Appliance);
+            ids.push(next.add(element).map_err(|r| format!("Point {}: {}", i+1, r.reason()))?.0);
         }
-        (p, straight)
+        self.modeller.model = next;
+        self.show_modelled();
+        Ok(serde_json::json!({"created": ids}))
+    }
+
+    /// Absolute 3D entry for the active services tool. A group is one edit:
+    /// validate every axis before publishing it, then resolve the connections
+    /// together so the result does not depend on the input order.
+    fn place_service_runs(&mut self, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        if !self.annotates || !self.modeller.in_modeller || self.active_doc_tab() != 0
+            || self.modeller.edit.is_some() || self.modeller.sketch.is_some() || !self.modeller.points.is_empty()
+        {
+            return Err("Open the Modeller 3D view and finish the current edit first".into());
+        }
+        let Some((tool @ ModelTool::Linear(kind), label)) = self.modeller.tool.filter(|(t, _)| matches!(t,ModelTool::Linear(k) if k.is_member() || k.is_service())) else {
+            return Err("Choose a beam, column, duct, pipe or cable tray".into());
+        };
+        let runs = args["runs"].as_array().filter(|v| (1..=512).contains(&v.len())).ok_or("Expected 1 to 512 runs")?;
+        let settings = self.modeller.placement.of(tool);
+        let service = self.tool_service(tool);
+        let mut next = self.modeller.model.clone();
+        let mut ids = Vec::new();
+        for (i, run) in runs.iter().enumerate() {
+            let point = |key: &str| -> Result<DVec3, String> {
+                serde_json::from_value::<[f64; 3]>(run[key].clone()).map(DVec3::from_array)
+                    .map_err(|_| format!("Run {} needs {} [x, y, z] in metres", i + 1, key))
+            };
+            let (start, end) = (point("start")?, point("end")?);
+            let dimension = |key: &str, fallback| match run.get(key) {
+                None => Ok(fallback),
+                Some(v) => v.as_f64().filter(|q| *q > 0.0).ok_or_else(|| format!("Invalid {key} on run {}", i+1)),
+            };
+            let width = dimension("width", settings.width)?;
+            let depth = dimension("depth", settings.depth)?;
+            let profile = if kind.is_member() { ProfileDef::Rectangle { width, height:depth } } else { service_profile(kind, settings.round, width, depth, None) };
+            let line = LinearDef { start, end, profile, roll: 0.0, role: kind.service_role() };
+            let level = match run.get("level").and_then(|v| v.as_str()) {
+                Some(name) => Some(self.document.levels().iter().find(|l| l.name == name || l.path == name)
+                    .ok_or_else(|| format!("Unknown level {name}"))?.path.clone()),
+                None => self.work_plane().2,
+            };
+            let name = run["name"].as_str().unwrap_or(label);
+            let mut element = Element::in_project(&next.grid, name, level, Shape::Linear(line));
+            element.service = service;
+            ids.push(next.add(element).map_err(|r| format!("Run {}: {}", i + 1, r.reason()))?);
+        }
+        let before: std::collections::HashSet<_> = next.iter().map(|e| e.id).collect();
+        self.modeller.model = next;
+        self.joins_follow(&ids);
+        self.show_modelled();
+        let fittings: Vec<_> = self.modeller.model.iter().filter(|e| !before.contains(&e.id) && matches!(e.shape, Shape::Connection(_))).map(|e| e.id.0).collect();
+        Ok(serde_json::json!({"created": ids.iter().map(|id| id.0).collect::<Vec<_>>(), "connections": fittings}))
     }
 
     /// Project a metric work-plane point onto the active viewport, then use the GUI placement path.
     fn place_model_point(&mut self, x: f64, y: f64, rotation: Option<f64>, mirrored: Option<bool>) -> Result<serde_json::Value, String> {
-        if !self.annotates || !self.modeller.in_modeller || self.active_doc_tab() != 0 { return Err("Open the Modeller 3D view first".into()) }
+        let plan = self.shown_view().is_some_and(|view| self.document.plan(view).is_some());
+        if !self.annotates || !self.modeller.in_modeller || (self.active_doc_tab() != 0 && !plan) {
+            return Err("Open the Modeller 3D view or a floor plan first".into());
+        }
         // a sketch that is open takes the point: of a floor's outline, in plan
         if let Some(sketch) = &self.modeller.sketch {
             if sketch.face.is_some() { return Err("The sketch open lies on a wall: its points are clicked in the viewport (pick)".into()) }
@@ -966,6 +1035,16 @@ pub impl App {
         self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() == bim_core::BaseKind::Linear)).count()
     }
 
+    /// The through member is picked first. End-to-end and planar tools keep
+    /// their two-member rules.
+    fn selected_node_kind(&self) -> Option<bim_core::LinearKind> {
+        let picked = self.selected_modelled();
+        if picked.len()<2 {return None}
+        let first = self.modeller.model.get(picked[0])?.linear_kind()?;
+        (picked.iter().all(|id|self.modeller.model.get(*id).and_then(|e|e.linear_kind()).is_some_and(|k|k.runs_with(first)))
+            && (first.is_service() || (first.is_member() && picked.len()>2))).then_some(first)
+    }
+
     /// Two linear members, two building systems or two walls can meet at a butt joint.
     fn selected_joinable(&self) -> bool {
         let picked = self.selected_modelled();
@@ -984,6 +1063,18 @@ pub impl App {
     /// Joins the two selected members, walls or systems: the first is the
     /// primary.
     fn connect_selected(&mut self, kind: ConnectionKind, name: &str) {
+        if let Some(base)=self.selected_node_kind().filter(|_| matches!(kind,ConnectionKind::Butt|ConnectionKind::ButtToProfile|ConnectionKind::EndPlate(_)|ConnectionKind::FinPlate(_))) {
+            let ids=self.selected_modelled();
+            let kind=if base.is_service() {
+                if kind!=ConnectionKind::Butt {self.modeller.refusal=Some(Refusal::NotLinear);return}
+                ConnectionKind::Tee(bim_core::join::Tee::of(base.service_role()))
+            } else {kind};
+            match self.modeller.model.connect_node(&ids,kind,name) {
+                Ok(id)=>{self.modeller.refusal=None;self.show_modelled();self.select_modelled(id);}
+                Err(reason)=>self.modeller.refusal=Some(reason),
+            }
+            return;
+        }
         // a join takes two linear elements, butt or apart also two building systems (the kernel
         // refuses a mixed pair); a cut any two with a body, the first cutting the second
         let fits = |e: &Element| match kind {
@@ -1048,6 +1139,7 @@ pub impl App {
         }
         let built = self.built_project(made, &levels);
         let built = Arc::new(built);
+        self.modeller.join_geometry = Default::default();
         let before = self.modeller.shown.replace(built.id);
         if self.models.is_empty() {
             if let Some(m) = self.model.clone().filter(|m| Some(m.id) != before) {

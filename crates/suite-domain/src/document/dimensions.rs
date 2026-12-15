@@ -4,11 +4,11 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tick {
     /// A diagonal stroke.
-    #[default]
     Slash,
     /// A filled arrow head.
     Arrow,
     /// A filled dot.
+    #[default]
     Dot,
     /// Nothing.
     None,
@@ -86,7 +86,7 @@ impl DimensionStyle {
 
     /// The style of a dimension that names none.
     pub fn standard() -> Self {
-        Self { name: Self::STANDARD.to_string(), size: NOTE_HEIGHT, font_family: None, font_size_pt: None, aligned_text: false, round_stations: false, tick: Tick::Slash, tick_size: 0.0012, extension: 0.0015, gap: 0.0015, unit: DimensionUnit::Millimetres, decimals: 0 }
+        Self { name: Self::STANDARD.to_string(), size: NOTE_HEIGHT, font_family: None, font_size_pt: None, aligned_text: false, round_stations: false, tick: Tick::default(), tick_size: 0.0012, extension: 0.0015, gap: 0.0015, unit: DimensionUnit::Millimetres, decimals: 0 }
     }
 
     pub fn paper_font_size(&self) -> f64 {

@@ -218,6 +218,7 @@ pub impl App {
             // GR: the G before it grabbed the selection, which goes back where it was
             ModelKey::Grid => {
                 self.drop_grab();
+                if self.moving_imported() { self.edit_escape(); }
                 self.toggle_grid_tool();
             }
             ModelKey::Trim => {

@@ -31,7 +31,7 @@ const BESIDE: f64 = 0.4;
 
 /// The grid of `s` as lines of its own: its own, else the equal one of its spacing.
 pub fn own_grid(s: &SystemDef) -> OwnGrid {
-    s.grid.clone().unwrap_or_else(|| OwnGrid::equal((s.end - s.start).length(), s.height, s.spacing))
+    bim_core::system::editable_grid(s)
 }
 
 /// Whether `s` is a curtain wall whose grid can be its own: upright, with members on a stacked
@@ -128,12 +128,14 @@ pub impl App {
                 match (upright, level) {
                     (Some((k, d)), level) if d <= TAKE && level.is_none_or(|(_, e)| d <= e) => {
                         own.along.remove(k);
+                        own.shift_slots(true, k, false);
                         // the bay to its right joins the one to its left
                         own.panels.retain(|(c, ..)| *c != k + 1);
                         own.panels.iter_mut().filter(|(c, ..)| *c > k + 1).for_each(|(c, ..)| *c -= 1);
                     }
                     (_, Some((k, d))) if d <= TAKE => {
                         own.up.remove(k);
+                        own.shift_slots(false, k, false);
                         own.panels.retain(|(_, r, _)| *r != k + 1);
                         own.panels.iter_mut().filter(|(_, r, _)| *r > k + 1).for_each(|(_, r, _)| *r -= 1);
                     }
@@ -145,11 +147,47 @@ pub impl App {
                 let upright = v.is_none_or(|v| near(&vs, v) <= near(&us, u));
                 if upright {
                     let k = insert(&mut own.along, round(u));
+                    own.shift_slots(true, k, true);
                     own.panels.iter_mut().filter(|(c, ..)| *c > k).for_each(|(c, ..)| *c += 1);
                 } else if let Some(v) = v {
                     let k = insert(&mut own.up, round(v));
+                    own.shift_slots(false, k, true);
                     own.panels.iter_mut().filter(|(_, r, _)| *r > k).for_each(|(_, r, _)| *r += 1);
                 }
+            }
+            CurtainTool::Member => {
+                let nearest = |stops: &[f64], at: f64| {
+                    stops.iter().enumerate().map(|(i, q)| (i, (at - q).abs())).min_by(|a, b| a.1.total_cmp(&b.1))
+                };
+                let Some((i, du)) = nearest(&us, u) else { return };
+                let horizontal = v.and_then(|z| nearest(&vs, z)).filter(|(_, dv)| *dv < du);
+                let (column, row, distance) = match horizontal {
+                    Some((j, dv)) => {
+                        let Some(bay) = us.windows(2).position(|w| w[0] <= u && u <= w[1]) else { return };
+                        (bay, Some(j), dv)
+                    }
+                    None => (i, None, du),
+                };
+                if distance > (s.member.x * 0.5 + 0.06).min(TAKE) { return; }
+                let Some(line) = bim_core::system::grid_linear(s, column, row) else { return };
+                own.released.push((column, row));
+                s.grid = Some(own);
+                let grid = self.modeller.model.grid;
+                let name = if row.is_some() { "Transom" } else { "Mullion" };
+                let member = bim_core::Element::in_project(&grid, name, e.level.clone(), Shape::Linear(line));
+                // Commit the host and the editable line as one change, or neither.
+                let mut next = self.modeller.model.clone();
+                match next.replace(e.reshaped(&grid, shape)).and_then(|_| next.add(member)) {
+                    Ok(member) => {
+                        self.modeller.model = next;
+                        self.modeller.curtain = None;
+                        self.joins_follow(&[id, member]);
+                        self.show_modelled();
+                        self.select_modelled(member);
+                    }
+                    Err(reason) => self.modeller.refusal = Some(reason),
+                }
+                return;
             }
             CurtainTool::Panel => {
                 let Some(v) = v else { return };
@@ -216,6 +254,7 @@ pub impl App {
             return;
         }
         lines.remove(index);
+        own.shift_slots(upright, index, false);
         if upright {
             own.panels.retain(|(c, ..)| *c != index + 1);
             own.panels.iter_mut().filter(|(c, ..)| *c > index + 1).for_each(|(c, ..)| *c -= 1);
@@ -233,6 +272,8 @@ pub impl App {
         let Some(e) = self.defined().cloned() else { return };
         let mut shape = e.shape_in_project(&self.modeller.model.grid);
         let Shape::System(s) = &mut shape else { return };
+        // Resetting the subdivision would recreate released members.
+        if s.grid.as_ref().is_some_and(|own| !own.released.is_empty()) { return; }
         s.grid = None;
         self.modeller.refusal = None;
         self.change_shape(&e, shape);

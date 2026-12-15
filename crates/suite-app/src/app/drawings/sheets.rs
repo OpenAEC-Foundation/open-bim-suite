@@ -665,13 +665,30 @@ impl canvas::Program<Message> for SheetDrawing {
                             for (q, from) in [(a, on(m.measured[0])), (b, on(m.measured[1]))] {
                                 path.move_to(from);
                                 path.line_to(q);
-                                if m.style.tick != Tick::None {
+                                if m.style.tick == Tick::Slash {
                                     path.move_to(Point::new(q.x - (ux + uy) * tick, q.y - (uy - ux) * tick));
                                     path.line_to(Point::new(q.x + (ux + uy) * tick, q.y + (uy - ux) * tick));
                                 }
                             }
                         });
                         frame.stroke(&lines, Stroke::default().with_color(ink).with_width(0.6));
+                        for (q, inward) in [(a, 1.0), (b, -1.0)] {
+                            match m.style.tick {
+                                Tick::Dot => frame.fill(&Path::circle(q, (tick / 2.0).max(1.0)), ink),
+                                Tick::Arrow => {
+                                    let back = q + iced::Vector::new(ux, uy) * (tick * inward);
+                                    let wing = iced::Vector::new(-uy, ux) * (tick * 0.27);
+                                    let head = Path::new(|path| {
+                                        path.move_to(q);
+                                        path.line_to(back + wing);
+                                        path.line_to(back - wing);
+                                        path.close();
+                                    });
+                                    frame.fill(&head, ink);
+                                }
+                                Tick::Slash | Tick::None => {}
+                            }
+                        }
                         let size = m.style.size as f32 * paper;
                         if size >= SMALLEST {
                             let length = (m.to[0] - m.from[0]).hypot(m.to[1] - m.from[1]) as f64;

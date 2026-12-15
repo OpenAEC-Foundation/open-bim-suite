@@ -1,9 +1,8 @@
 //! wgpu side of the viewport: the custom primitive drawn by iced's `shader` widget.
 //!
 //! The scene is drawn into an own 4x multisampled colour + depth target the size of the
-//! viewport, resolved, and then blitted into iced's frame at the widget bounds. Model geometry
-//! is uploaded once per model (keyed by `Model::id`); each frame only writes the uniforms, and
-//! the offsets of the exploded view when they change.
+//! viewport, resolved, and then blitted into iced's frame at the widget bounds.
+//! Mesh buffers are requested after visibility testing and reused across frames.
 //!
 //! Point clouds are drawn as squares of the size the settings give (2.5 pixels unless set), whatever their distance: each
 //! point is an instance of a four-vertex triangle strip that the vertex shader spreads round the
@@ -201,7 +200,10 @@ impl shader::Primitive for ScenePrimitive {
     }
 }
 
+mod residency;
+
 struct GpuLayer {
+    mesh: Option<residency::MeshBuffers>,
     /// [`Vertex`]es of a mesh, [`PointVertex`]es of a point cloud.
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -872,7 +874,7 @@ impl ScenePipeline {
             if layer.splats.is_some() {
                 // drawn by `GpuSplats`: nothing here
                 let empty = || device.create_buffer(&wgpu::BufferDescriptor { label: Some("o3v.layer.splats"), size: 4, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX, mapped_at_creation: false });
-                self.layers.push(GpuLayer { vertices: empty(), indices: empty(), index_count: 0, points: 0, features: None, solid: None, lines: None, chunks: Vec::new() });
+                self.layers.push(GpuLayer { mesh:None, vertices: empty(), indices: empty(), index_count: 0, points: 0, features: None, solid: None, lines: None, chunks: Vec::new() });
                 continue;
             }
             if layer.points {
@@ -880,66 +882,27 @@ impl ScenePipeline {
                 continue;
             }
             let units = explode.and_then(|e| e.vertex_units.get(l));
-            let vertices: Vec<Vertex> = (0..layer.vertex_count())
-                .map(|i| Vertex {
-                    position: [layer.positions[3 * i], layer.positions[3 * i + 1], layer.positions[3 * i + 2]],
-                    normal: layer
-                        .normals
-                        .get(3 * i..3 * i + 3)
-                        .map(|n| [n[0], n[1], n[2]])
-                        .unwrap_or([0.0; 3]),
-                    color: layer.colors.as_ref().and_then(|c| c.get(i).copied()).unwrap_or(base),
-                    unit: units.and_then(|u| u.get(i).copied()).unwrap_or(0),
-                })
-                .collect();
-            let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("o3v.layer.vertices"),
-                contents: bytemuck::cast_slice(&vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
             let chunked = chunks::chunked_with_units(layer, low, cell, units.map_or(&[], |u| u.as_slice()));
-            let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("o3v.layer.indices"),
-                contents: bytemuck::cast_slice(&chunked.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
-            let lines = (!layer.lines.is_empty()).then(|| {
-                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("o3v.layer.lines"),
-                    contents: bytemuck::cast_slice(&layer.lines),
-                    usage: wgpu::BufferUsages::INDEX,
-                });
-                (buffer, layer.lines.len() as u32)
-            });
             self.layers.push(GpuLayer {
-                vertices,
-                indices,
+                mesh: Some(residency::MeshBuffers { state: residency::Resident::Empty, source: Some(chunked.indices), origin: low, cell }),
+                vertices: residency::empty(device),
+                indices: residency::empty(device),
                 index_count: layer.indices.len() as u32,
                 points: 0,
                 features: None,
                 solid: None,
-                lines,
+                lines: None,
                 chunks: chunked.chunks,
             });
         }
     }
 
-    /// Builds the index buffers of the triangles that enclose volume, on first use (all layers at
-    /// once, a thread per layer).
-    fn ensure_solids(&mut self, device: &wgpu::Device) {
+    /// Cut faces need the whole of each visible shell, including its back faces.
+    fn ensure_solids(&mut self, device: &wgpu::Device, visible:&[bool]) {
         let Some(model) = self.model.clone() else { return };
-        if self.layers.iter().all(|l| l.solid.is_some()) {
-            return;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        let solids: Vec<Vec<u32>> = std::thread::scope(|scope| {
-            let jobs: Vec<_> = model.layers.iter().map(|l| scope.spawn(move || l.solid_indices())).collect();
-            jobs.into_iter().map(|j| j.join().unwrap_or_default()).collect()
-        });
-        // the browser has no threads
-        #[cfg(target_arch = "wasm32")]
-        let solids: Vec<Vec<u32>> = model.layers.iter().map(|l| l.solid_indices()).collect();
-        for (gpu, indices) in self.layers.iter_mut().zip(solids) {
+        for (i,(gpu,layer)) in self.layers.iter_mut().zip(&model.layers).enumerate() {
+            if !visible.get(i).copied().unwrap_or(true) || gpu.solid.is_some() || gpu.mesh.is_none() {continue}
+            let indices=layer.solid_indices();
             let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("o3v.layer.solid"),
                 contents: bytemuck::cast_slice(if indices.is_empty() { &[0u32, 0, 0][..] } else { &indices }),
@@ -1171,12 +1134,6 @@ impl ScenePipeline {
             self.looks_written = Some(primitive.looks.clone());
         }
         let settings = &primitive.settings;
-        if settings.mode != RenderMode::Solid {
-            self.ensure_edges(device, &primitive.visible);
-        }
-        if (settings.section.is_some() || settings.plane.is_some()) && settings.caps && settings.mode != RenderMode::Wireframe {
-            self.ensure_solids(device);
-        }
         if settings.grid {
             let world_bounds = settings
                 .bounds
@@ -1244,6 +1201,10 @@ impl ScenePipeline {
                 }
             }
         }
+        let caps=(settings.section.is_some() || settings.plane.is_some()) && settings.caps && settings.mode != RenderMode::Wireframe;
+        self.prepare_meshes(device,primitive,caps,*STATS);
+        if settings.mode != RenderMode::Solid { self.ensure_edges(device,&primitive.visible); }
+        if caps {self.ensure_solids(device,&primitive.visible);}
         if *STATS {
             let submitted: u64 = self.lit_draws.iter().chain(&self.glass_draws).map(|(_, a, b)| u64::from((b-a)/3)).sum();
             eprintln!("visibility enabled={enabled} submitted={submitted} occluded={skipped}");
@@ -1588,7 +1549,7 @@ fn upload_points(device: &wgpu::Device, layer: &crate::model::Layer, base: [u8; 
         usage: wgpu::BufferUsages::INDEX,
         mapped_at_creation: false,
     });
-    GpuLayer { vertices, indices, index_count: 0, points: n as u32, features: None, solid: None, lines: None, chunks: Vec::new() }
+    GpuLayer { mesh:None, vertices, indices, index_count: 0, points: n as u32, features: None, solid: None, lines: None, chunks: Vec::new() }
 }
 
 /// Units per row of the offsets texture; `OFFSETS_WIDTH` in scene.wgsl. With WebGL2's 2048 rows

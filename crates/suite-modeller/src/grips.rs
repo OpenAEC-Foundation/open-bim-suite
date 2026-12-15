@@ -59,7 +59,7 @@ pub impl App {
             return None;
         }
         let [id] = self.selected_modelled()[..] else { return None };
-        has_grips(self.modeller.model.get(id)?).then_some(id)
+        (has_grips(self.modeller.model.get(id)?) || self.modeller.model.movable_node(id).is_some()).then_some(id)
     }
 
     /// The grips of the selected element over the viewport: its ends, then its middle. A wall of
@@ -74,6 +74,11 @@ pub impl App {
             Some(id) => self.modeller.model.get(id)?.shape_in_project(&self.modeller.model.grid),
             None => self.source_gripped()?.shape,
         };
+        if let Some(node)=self.gripped().and_then(|id|self.modeller.model.movable_node(id)) {
+            return Some(EditOverlay { mesh:None, wall_edges:None, selected_sketch_line:None, picked:vec![false],
+                points:vec![node.as_vec3()],closed:false,lines:Some(Vec::new()),
+                view_proj:self.camera.view_proj(self.aspect())*self.model_matrix(),ink,fill });
+        }
         let (mut points, _) = edit_points(&shape);
         // a modelled wall or system seen from aside: the middle at half its height, then the grips
         // of its top and its foot
@@ -136,10 +141,20 @@ pub impl App {
         // a linear element has no walls to bring along: its fittings and runs follow as they do
         // after a typed change, by the joins
         let linear = matches!(shape, Shape::Linear(_));
+        if linear {
+            let grid=self.modeller.model.grid;
+            let Some(old)=self.modeller.model.get(id) else{return};
+            let changed=old.reshaped(&grid,changes.remove(0).1);
+            match self.modeller.model.edit_connected(vec![changed],&[]) {
+                Ok(ids)=>{self.modeller.refusal=None;self.joins_follow(&ids);self.show_modelled();self.select_modelled(id);}
+                Err(r)=>self.modeller.refusal=Some(r),
+            }
+            return;
+        }
         // only a drag of the middle (both ends by the same vector) takes the joined walls along; an
         // end dragged alone changes that element only, and the kernel recomputes the joins
         let whole = (0..2).all(|i| ((points[i] - before[i]) - (points[0] - before[0])).length() < 1e-9);
-        if !linear && whole {
+        if whole {
             changes.extend(self.followers(id, &shape, [before[0], before[1]], [points[0], points[1]]));
         }
         let kept = self.modeller.model.clone();
@@ -155,9 +170,7 @@ pub impl App {
             }
         }
         self.modeller.refusal = None;
-        if linear {
-            self.joins_follow(&[id]);
-        }
+
         self.show_modelled();
         self.select_modelled(id);
     }

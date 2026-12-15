@@ -8,8 +8,6 @@ impl Studio {
     }
 
     fn view_now(&self) -> Element<'_, Msg> {
-        // what the commands were for the view before says nothing of this one
-        *self.commands_kept.lock().unwrap_or_else(|e| e.into_inner()) = None;
         crate::app::set_ui_language(self.l());
         let look = self.look();
         let l = self.l();
@@ -200,6 +198,7 @@ impl Studio {
     }
 
     fn title_bar(&self, look: Look) -> Element<'_, Msg> {
+        let _timing = crate::frame_log::canvas("title_bar");
         // the Modeller changes the model, so taking a step back or forth is at hand there
         let modelling = self.product() == Product::Modeller;
         let ids: &[&str] = if self.product() == Product::Viewer { &["file.open"] } else if modelling { &["file.new", "file.open", "file.save", "edit.undo", "edit.redo"] } else { &["file.new", "file.open", "file.save"] };
@@ -330,7 +329,7 @@ impl Studio {
                 (l.text("Lijnvormig", "Linear"), vec![large("model.column"), large("model.beam")]),
                 // piles are linear elements; the zone they are driven in sets their levels
                 (l.text("Fundering", "Foundation"), vec![large("model.zone"), large("model.assign-zone")]),
-                (l.text("Systeem", "System"), vec![large("model.system"), smalls(&["model.curtain-line", "model.curtain-panel"])]),
+                (l.text("Systeem", "System"), vec![large("model.system"), smalls(&["model.curtain-line", "model.curtain-panel", "model.curtain-member"])]),
                 (l.text("Puntvormig", "Point"), vec![large("model.point")]),
                 // a door and a window are one button, the Frame; the stair is an object too
                 (l.text("Objecten", "Objects"), vec![large("model.frame"), large("model.stair")]),
@@ -476,6 +475,7 @@ impl Studio {
     }
 
     fn ribbon(&self, look: Look) -> Element<'_, Msg> {
+        let _timing = crate::frame_log::canvas("ribbon");
         // without the groups switched off in the settings
         let groups: Vec<(&'static str, Vec<RibbonPart>)> = self.ribbon_groups().into_iter().filter(|g| !self.prefs.ribbon_hidden.iter().any(|k| k == group_key(g))).collect();
         // drawn to fit the window: where the ribbon is wider, its groups show their small
@@ -651,6 +651,7 @@ impl Studio {
     }
 
     fn document_area(&self, look: Look) -> Element<'_, Msg> {
+        let _timing = crate::frame_log::canvas("document_area");
         let l = self.l();
         // the Planner is a web page in a frame over the whole workspace: no panels, no tabs. This
         // lies under the frame, and shows while the page is not there (a dialog, no web view)

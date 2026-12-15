@@ -118,6 +118,33 @@ pub mod tests {
     }
 
     #[test]
+    fn plan_line_tracks_polar_and_respects_the_snap_switches() {
+        let (mut app, plan) = plan_shown();
+        app.modeller.in_modeller = true;
+        let _ = app.update(Message::DrawTool(Some(DrawKind::Line)));
+        let segment = |app: &App, end| {
+            let marks = layer(app);
+            let mut state = MarksState::default();
+            let _ = press(&marks, &mut state, on_screen(app, [2., 1.]));
+            let action = press(&marks, &mut state, on_screen(app, end)).unwrap();
+            let Some(Message::AddShape(_, _, lines)) = action.into_inner().0 else { panic!("no line") };
+            lines[0]
+        };
+        app.modeller.snaps.polar = true;
+        let [a, b] = segment(&app, [4., 3.08]);
+        assert!(((b[0] - a[0]) - (b[1] - a[1])).abs() < 1e-6);
+        app.modeller.snaps.polar = false;
+        assert_eq!(segment(&app, [4., 1.6])[1][1], 1.);
+        app.modeller.snaps.ortho = false;
+        assert!((segment(&app, [4., 1.6])[1][1] - 1.6).abs() < 1e-6);
+        let _ = app.update(Message::AddLines(plan, vec![[[4., 2.], [6., 2.]]]));
+        app.modeller.snaps.line = false;
+        assert_eq!(segment(&app, [4.03, 2.02])[1], [4., 2.]);
+        app.modeller.snaps.end = false;
+        assert_ne!(segment(&app, [4.03, 2.02])[1], [4., 2.]);
+    }
+
+    #[test]
     fn a_drawing_tool_snaps_to_the_points_of_what_is_drawn() {
         let (mut app, plan) = plan_shown();
         let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, DrawKind::Line.shape_lines(&[[0.0, 0.0], [4.0, 0.0]])));

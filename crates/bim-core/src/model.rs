@@ -16,6 +16,8 @@ use crate::Refusal;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod nodes;
+
 /// A door or window stands in a wall when its foot lies within the wall and this far beside it (metres).
 const STANDS_IN: f64 = 0.01;
 /// And faces along it: the sine of the angle between them is at most this.
@@ -243,6 +245,7 @@ impl Model {
         if c.kind == ConnectionKind::Cut {
             return None;
         }
+        if let Some(at) = self.movable_node(id) { return Some(at); }
         if self.joins_systems(c) {
             return crate::system::connection_node(self, c);
         }
@@ -304,7 +307,7 @@ impl Model {
         }
         for e in self.elements.values() {
             match &e.shape {
-                Shape::Connection(c) if is_run(&c.primary) && is_run(&c.secondary) => links.extend([(e.id, c.primary), (e.id, c.secondary)]),
+                Shape::Connection(c) if is_run(&c.primary) && is_run(&c.secondary) => links.extend(c.members().map(|member| (e.id,member))),
                 Shape::Point(_) if anchor.is_none_or(LinearKind::is_service) => links.extend(self.connectors(e.id).into_iter().filter_map(|(_, run)| Some((e.id, run?)))),
                 _ => {}
             }
@@ -365,7 +368,9 @@ impl Model {
         let mut paired: std::collections::HashSet<(ElementId, ElementId)> = Default::default();
         for e in self.elements.values() {
             let Shape::Connection(c) = &e.shape else { continue };
-            paired.insert((c.primary.min(c.secondary), c.primary.max(c.secondary)));
+            for a in c.members() {
+                for b in c.members().filter(|b| *b > a) { paired.insert((a,b)); }
+            }
             if let Ok((members, result)) = self.join(c) {
                 for (k, end, _) in result.trims {
                     if let Some(&m) = members.get(k) {
@@ -401,6 +406,15 @@ impl Model {
                 // a fitting is of the service of its runs
                 joint.service = mine.or(theirs).filter(|_| kind.is_fitting());
                 if let Ok(joint) = self.add(joint) {
+                    // Both fittings may fit separately, yet their end cuts can
+                    // overlap on a short run. Keep the run and decline the last
+                    // fitting instead of losing the run on display and export.
+                    if kind.is_fitting() && [primary, secondary].into_iter().any(|member| {
+                        self.evaluate(member).map_or(true, |parts| parts.is_empty())
+                    }) {
+                        self.remove(joint);
+                        continue;
+                    }
                     added.push(joint);
                     paired.insert((primary.min(secondary), primary.max(secondary)));
                     taken.insert((*id, end));
@@ -426,7 +440,12 @@ impl Model {
         // two runs of different services are never joined
         let service = |id: ElementId| self.elements.get(&id).and_then(|e| e.service);
         let mine = service(id);
-        let apart = |o: ElementId| mine.is_some_and(|mine| service(o).is_some_and(|theirs| theirs != mine));
+        let my_kind = self.kind_of(id)?;
+        let apart = |o: ElementId| {
+            !serves(mine, service(o)) || self.kind_of(o).is_none_or(|kind| {
+                my_kind.is_service() && kind.is_service() && !my_kind.runs_with(kind)
+            })
+        };
         let others = linear.iter().zip(radii).filter(|((o, _), _)| *o != id && !paired.contains(&(id.min(*o), id.max(*o))) && !apart(*o));
         let mut side = None;
         for ((o, def), radius) in others {
@@ -766,8 +785,8 @@ impl Model {
         if c.primary == c.secondary {
             return Err(Refusal::SameMember);
         }
-        // only walls are joined three or more at a time
-        if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || !crate::joins::both_walls(self, c)) {
+        // Multiple members share a wall corner or a linear junction.
+        if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || (!crate::joins::both_walls(self, c) && self.kind_of(c.primary).is_none())) {
             return Err(Refusal::TwoMembers);
         }
         c.line.check()?;
@@ -791,7 +810,7 @@ impl Model {
         let offset = self.grid.offset(TileKey::default(), tile);
         for e in self.connections_of(id) {
             let Shape::Connection(c) = &e.shape else { continue };
-            if c.primary != id && c.secondary != id {
+            if !c.joins(id) {
                 continue;
             }
             let Ok((members, result)) = self.join(c) else { continue };
@@ -831,7 +850,7 @@ impl Model {
         if c.primary == c.secondary {
             return Err(Refusal::SameMember);
         }
-        if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || !crate::joins::both_walls(self, c)) {
+        if !c.others.is_empty() && (c.kind == ConnectionKind::Cut || (!crate::joins::both_walls(self, c) && self.kind_of(c.primary).is_none())) {
             return Err(Refusal::TwoMembers);
         }
         if c.kind == ConnectionKind::Cut {
@@ -871,6 +890,7 @@ impl Model {
                 return Ok((Vec::new(), JoinResult::default()));
             }
         };
+        if !c.others.is_empty() { return self.linear_node(c,kind); }
         let members = [Member::of(&self.member(c.primary)?)?, Member::of(&self.member(c.secondary)?)?];
         Ok((vec![c.primary, c.secondary], join::cuts(kind, &members)?))
     }
@@ -1611,6 +1631,26 @@ mod tests {
     }
 
     #[test]
+    fn automatic_fittings_do_not_join_unclassified_pipes_to_ducts() {
+        let mut m = Model::new(TileGrid::default());
+        let a = add(&mut m, duct(DVec3::ZERO, DVec3::X * 5.0));
+        let b = add(&mut m, pipe(DVec3::Y, DVec3::ZERO));
+        assert!(m.update_joins("Fitting", Some(&[a, b])).0.is_empty());
+    }
+
+    #[test]
+    fn two_end_cuts_cannot_consume_a_short_run() {
+        let mut m = Model::new(TileGrid::default());
+        let a = DVec3::X * 3.0;
+        let b = a + DVec3::Y * 0.6;
+        add(&mut m, duct(DVec3::ZERO, a));
+        let short = add(&mut m, duct(a, b));
+        add(&mut m, duct(b, b + DVec3::X * 3.0));
+        m.update_joins("Fitting", None);
+        assert!(!m.evaluate(short).unwrap().is_empty());
+    }
+
+    #[test]
     fn runs_of_different_services_are_not_joined_and_a_fitting_takes_its_runs_service() {
         use crate::element::Service;
         let mut m = Model::new(TileGrid::default());
@@ -1762,5 +1802,76 @@ mod tests {
         let mut alone = Model::new(TileGrid::default());
         let b = add(&mut alone, beam(DVec3::ZERO, DVec3::new(3.0, 0.0, 0.0)));
         assert_eq!(alone.network(b), vec![b]);
+    }
+
+    #[test]
+    fn one_steel_node_keeps_both_end_plates_and_moves_the_beam_ends() {
+        let mut m = Model::new(TileGrid::default());
+        let p = DVec3::Z * 2.5;
+        let main = add(&mut m, Shape::Linear(LinearDef { start:DVec3::ZERO, end:DVec3::Z*5., profile: ProfileDef::Rectangle {width:0.35,height:0.35},roll:0.,role:Default::default() }));
+        let a = add(&mut m, beam(p,p+DVec3::X*4.));
+        let b = add(&mut m, beam(p-DVec3::X*4.,p));
+        m.update_joins("Join",None);
+        let id=m.connect_node(&[main,a,b],ConnectionKind::EndPlate(join::EndPlate::default()),"Node").unwrap();
+        let count=m.evaluate(id).unwrap().len();
+        assert!(count>=4);
+        assert_eq!(m.connections_of(b).count(),1);
+        m.edit_connected(vec![],&[(id,DVec3::Z*0.25)]).unwrap();
+        assert_eq!(m.member(a).unwrap().start.z,2.75);
+        assert_eq!(m.member(b).unwrap().end.z,2.75);
+        assert_eq!(m.member(b).unwrap().start.z,2.5);
+        assert_eq!(m.evaluate(id).unwrap().len(),count);
+        let mut col=m.member(main).unwrap();
+        col.start+=DVec3::X;col.end+=DVec3::X;
+        let moved=m.get(main).unwrap().reshaped(&m.grid,Shape::Linear(col));
+        m.edit_connected(vec![moved],&[]).unwrap();
+        assert_eq!(m.member(a).unwrap().start.x,1.);
+        assert_eq!(m.member(b).unwrap().end.x,1.);
+        assert_eq!(m.connections_of(main).next().unwrap().id,id);
+    }
+
+    #[test]
+    fn a_split_main_and_two_branches_share_one_node_across_save_and_move() {
+        let mut m=Model::new(TileGrid::default());
+        let z=DVec3::Z*3.;
+        let runs=[-DVec3::X,DVec3::X,DVec3::Y,-DVec3::Y].map(|v|add(&mut m,duct(z,z+v*5.)));
+        m.update_joins("Fitting",None);
+        let kind=ConnectionKind::Tee(join::Tee::of(crate::LinearRole::Duct));
+        let id=m.connect_node(&runs,kind,"Cross").unwrap();
+        assert_eq!(m.network(id).len(),5);
+        assert_eq!(m.evaluate(id).unwrap().len(),2);
+        let mut m:Model=serde_json::from_slice(&serde_json::to_vec(&m).unwrap()).unwrap();
+        m.edit_connected(vec![],&[(id,DVec3::X)]).unwrap();
+        m.update_joins("Fitting",Some(&runs));
+        for r in runs {
+            assert_eq!(m.member(r).unwrap().start,z+DVec3::X);
+            assert_eq!(m.connections_of(r).count(),1);
+        }
+        m.edit_connected(vec![],&[(id,DVec3::Y*0.52)]).unwrap();
+        assert_eq!(m.member(runs[0]).unwrap().end.y,0.52);
+        assert_eq!(m.member(runs[1]).unwrap().end.y,0.52);
+        assert_eq!(m.evaluate(id).unwrap().len(),2);
+        let before=m.clone();
+        assert!(m.edit_connected(vec![],&[(id,DVec3::X*4.)]).is_err());
+        assert_eq!(m,before);
+        let wrong=add(&mut m,pipe(z+DVec3::X,z+DVec3::X+DVec3::Z));
+        let before=m.clone();
+        assert!(m.connect_node(&[runs[0],runs[1],wrong],kind,"Mixed").is_err());
+        assert_eq!(m,before);
+    }
+
+    #[test]
+    fn a_branch_slide_takes_the_other_branches_at_the_same_station() {
+        let mut m=Model::new(TileGrid::default());
+        let main=add(&mut m,pipe(-DVec3::X*5.,DVec3::X*5.));
+        let a=add(&mut m,pipe(DVec3::ZERO,DVec3::Y*3.));
+        let b=add(&mut m,pipe(DVec3::ZERO,-DVec3::Y*3.));
+        let id=m.connect_node(&[main,a,b],ConnectionKind::Tee(join::Tee::of(crate::LinearRole::Pipe)),"Node").unwrap();
+        let moved=m.get(a).unwrap().reshaped(&m.grid,pipe(DVec3::X,DVec3::X+DVec3::Y*3.));
+        m.edit_connected(vec![moved],&[]).unwrap();
+        assert_eq!(m.member(main).unwrap().start,-DVec3::X*5.);
+        assert_eq!(m.member(b).unwrap().start,DVec3::X);
+        assert_eq!(m.member(b).unwrap().end,-DVec3::Y*3.);
+        assert!(m.movable_node(id).unwrap().distance(DVec3::X)<1e-8);
     }
 }

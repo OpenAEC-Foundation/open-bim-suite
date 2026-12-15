@@ -91,6 +91,15 @@ pub impl App {
     /// The preview over the viewport: the faces of the element [`App::placing`] gives, the points
     /// clicked so far and the cursor's point. `None` when no tool is on or the cursor is away.
     fn placing_overlay(&self, ink: Color) -> Option<PlacingOverlay> {
+        if let Some(g) = self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()) {
+            let kind = self.modeller.snap_mark.filter(|_| g.typed.is_empty() && g.axis.is_none())?;
+            let k = crate::snaps::Snap::ALL.iter().position(|s| *s == kind)?;
+            return Some(PlacingOverlay {
+                faces: Vec::new(), points: Vec::new(), cursor: (g.origin + g.delta).as_vec3(),
+                view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(),
+                ink, mark: Some((kind, self.modeller.snap_words[k])), readout: None,
+            });
+        }
         if let Some(t) = self.modeller.transform.as_ref().filter(|_| self.copying() || self.transform_typing().is_some()) {
             let base = *t.points.first()?;
             let cursor = self.modeller.cursor?;

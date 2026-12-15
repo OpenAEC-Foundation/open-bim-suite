@@ -1260,6 +1260,10 @@ pub struct OwnGrid {
     /// foot), and what fills it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panels: Vec<(usize, usize, BayPanel)>,
+    /// Slots occupied by independent linear elements. A column with no
+    /// row is a full upright. A row is the rail in that bay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub released: Vec<(usize, Option<usize>)>,
 }
 
 /// What fills a bay of a curtain wall in place of its glass.
@@ -1275,6 +1279,23 @@ pub enum BayPanel {
 }
 
 impl OwnGrid {
+    /// Keep a released slot on its line when a grid stop is inserted or
+    /// removed. A split rail stays with the first bay, like its panel.
+    pub fn shift_slots(&mut self, upright: bool, index: usize, inserting: bool) {
+        let stop = index + 1;
+        self.released.retain_mut(|(column, row)| {
+            let at = if upright { column } else if let Some(r) = row { r } else { return true };
+            if inserting {
+                if *at >= stop { *at += 1; }
+            } else if *at == stop {
+                return false;
+            } else if *at > stop {
+                *at -= 1;
+            }
+            true
+        });
+    }
+
     /// The equal grid of a face `length` by `height` in bays about `spacing`, as lines of its own.
     pub fn equal(length: f64, height: f64, spacing: DVec2) -> Self {
         let lines = |extent: f64, pitch: f64| {
@@ -1438,7 +1459,7 @@ impl LineJoin {
 ///
 /// Its members are its primary, its secondary and its further members (`others`): a connection
 /// of three or more walls meeting at one point names them all, the primary running through where
-/// its finish is square. Every other kind takes two members. A connection read from a file
+/// its finish is square. Linear junctions name their spine first, then all branches at one station. A connection read from a file
 /// written before further members or line join properties existed reads with none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConnectionDef {
@@ -1933,6 +1954,9 @@ pub fn opening_solids(p: &PointDef) -> Result<Vec<(Solid, bool)>, Refusal> {
 /// The solids of a planar element, each through all its layers: one, or one per piece of a wall
 /// that openings through its whole height (or width) split.
 pub fn planar_solids(p: &PlanarDef) -> Result<Vec<Solid>, Refusal> {
+    if let Some(build_up) = &p.build_up {
+        build_up.check()?;
+    }
     let thickness = p.total_thickness();
     if !positive(thickness) {
         return Err(Refusal::NotPositive);
@@ -1963,6 +1987,9 @@ pub fn planar_parts_extended(p: &PlanarDef, extend: [f64; 2]) -> Result<Vec<(Opt
     // a stair is its treads, of one material
     if let PlanarForm::Stair { .. } = &p.form {
         return Ok(planar_solids(p)?.into_iter().map(|solid| (None, solid)).collect());
+    }
+    if let Some(build_up) = &p.build_up {
+        build_up.check()?;
     }
     let thickness = p.total_thickness();
     if !positive(thickness) {

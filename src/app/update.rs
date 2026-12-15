@@ -595,6 +595,13 @@ pub impl App {
             Message::ViewScale(scale) => self.set_view_scale(scale),
             Message::ViewKindEdit(open) => self.edit_view_kind(open),
             Message::Navigate(n) => {
+                if matches!(n, Navigate::Orbit { .. } | Navigate::Pan { .. } | Navigate::Look { .. } | Navigate::Zoom { .. })
+                    && self.active_doc_tab() == 0
+                {
+                    self.moving_camera = Some(Instant::now());
+                } else if matches!(n, Navigate::Release | Navigate::Pick { .. }) {
+                    self.moving_camera = None;
+                }
                 if !matches!(n, Navigate::Hover { .. } | Navigate::HoverOff | Navigate::Resized { .. } | Navigate::Context { .. }) {
                     self.context_menu = None;
                 }
@@ -1268,6 +1275,9 @@ pub impl App {
                 });
             }
             Message::Tick => {
+                if self.moving_camera.is_some_and(|t| t.elapsed().as_millis() >= 90) {
+                    self.moving_camera = None;
+                }
                 self.walk_frame(Instant::now());
                 if let Some((from, to, start)) = self.anim {
                     let t = (start.elapsed().as_secs_f32() / ANIM_SECONDS).min(1.0);
@@ -1512,6 +1522,7 @@ pub impl App {
     fn subscription(&self) -> Subscription<Message> {
         let ticks = if matches!(self.status, Status::Loading { .. } | Status::Saving { .. })
             || self.anim.is_some()
+            || self.moving_camera.is_some()
             || self.hover_request.is_some()
             || self.heads_stale()
             || self.walking.any()

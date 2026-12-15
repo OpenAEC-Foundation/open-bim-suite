@@ -132,6 +132,8 @@ pub struct App {
     pub selection: Vec<(usize, u32, u32)>,
     /// A running camera transition: from, to, start.
     pub anim: Option<(Camera, Camera, Instant)>,
+    /// Last interactive 3D motion. Full annotation detail returns at rest.
+    pub moving_camera: Option<Instant>,
     /// The section box (world); kept while switched off, so switching on restores it.
     pub section: Option<SectionBox>,
     pub section_on: bool,
@@ -514,6 +516,7 @@ impl Default for App {
             selection: Vec::new(),
             sel: Selection::default(),
             anim: None,
+            moving_camera: None,
             section: None,
             section_on: false,
             section_fill: true,

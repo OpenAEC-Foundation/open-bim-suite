@@ -82,6 +82,7 @@ pub fn apply(model: &mut Model, file: u64, changes: &Changes) {
     }
 }
 
+pub(crate) mod sweep;
 use crate::ext::modeller::*;
 pub use crate::app::kinds::modeller::mesh_edit::*;
 #[easy_ext::ext(MeshEditExt)]
@@ -137,7 +138,7 @@ pub impl App {
             for &i in &edit.picked { selected[i] = true; }
         }
         match mesh.mode {
-            Mode::Vertex => {
+            Mode::Vertex | Mode::Profile | Mode::Depth | Mode::Void => {
                 for (i, p) in screen.iter().enumerate() {
                     selected[i] |= p.is_some_and(|p| p.cmpge(lo).all() && p.cmple(hi).all());
                 }
@@ -164,6 +165,7 @@ pub impl App {
             }
         }
         edit.picked = selected.into_iter().enumerate().filter_map(|(i, yes)| yes.then_some(i)).collect();
+        sweep::expand(mesh,&mut edit.picked);
         mesh.boxed = !edit.picked.is_empty();
     }
 
@@ -173,9 +175,25 @@ pub impl App {
 
     fn open_mesh(&mut self) {
         let Some((shown, owner, source, file)) = self.imported_key() else { return };
-        let Some(mesh) = self.model.as_ref().and_then(|scene| Mesh::from_scene(scene, shown, owner, source, file)) else { return };
+        let Some(mut mesh) = self.model.as_ref().and_then(|scene| Mesh::from_scene(scene, shown, owner, source, file)) else { return };
+        mesh.sweep=sweep::detect(&mesh.points,&mesh.corners);
         self.select_tool();
         self.modeller.edit = Some(Edit { element: bim_core::ElementId(0), mesh: Some(Box::new(mesh)), picked: Vec::new(), grab: None, grips: false });
+    }
+
+    fn moving_imported(&self) -> bool {
+        self.modeller.edit.as_ref().and_then(|e| e.mesh.as_ref()).is_some_and(|m| m.whole)
+    }
+
+    fn grab_imported(&mut self) -> bool {
+        if self.modeller.edit.is_some() || self.modeller.sketch.is_some() { return false; }
+        self.open_mesh();
+        let Some(edit) = self.modeller.edit.as_mut() else { return false };
+        let Some(mesh) = edit.mesh.as_mut() else { return false };
+        mesh.whole = true;
+        edit.picked = (0..mesh.points.len()).collect();
+        self.begin_grab(0, true);
+        true
     }
 
     fn finish_mesh(&mut self) {
@@ -232,12 +250,17 @@ pub impl App {
         use iced::widget::{row, text};
         use openaec_ui::design::a11y::{node, Node, Role};
         let mesh = self.modeller.edit.as_ref()?.mesh.as_ref()?;
+        if mesh.whole { return None; }
         let mut bar = row![].spacing(4);
         for (mode, key, label) in [
             (Mode::Vertex, '1', l.text("Punt (1)", "Vertex (1)")),
             (Mode::Edge, '2', l.text("Rand (2)", "Edge (2)")),
             (Mode::Face, '3', l.text("Vlak (3)", "Face (3)")),
+            (Mode::Profile, '4', l.text("Profiel (4)", "Profile (4)")),
+            (Mode::Depth, '5', l.text("Extrusie (5)", "Sweep depth (5)")),
+            (Mode::Void, '6', l.text("Uitsparing (6)", "Void (6)")),
         ] {
+            if sweep::grouped(mode) && mesh.sweep.as_ref().is_none_or(|s|mode==Mode::Void && s.loops.len()<2) {continue}
             let on = mesh.mode == mode;
             let control = button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(Message::EditKey(key));
             bar = bar.push(node(control, Node::new(Role::ToggleButton, label).checked(on)));
@@ -301,6 +324,12 @@ pub impl App {
             depth = z;
             hit.clear();
             hit.extend_from_slice(t);
+            if sweep::grouped(mesh.mode) {
+                let k=(0..3).min_by(|&i,&j|mouse.distance_squared(pts[i].truncate())
+                    .total_cmp(&mouse.distance_squared(pts[j].truncate()))).unwrap();
+                hit=vec![t[k]];
+                continue;
+            }
             if mesh.mode == Mode::Face {
                 continue;
             }
@@ -316,6 +345,7 @@ pub impl App {
                 }
             }
         }
+        sweep::expand(mesh,&mut hit);
         let edit = self.modeller.edit.as_mut().unwrap();
         if !add && (hit.is_empty() || hit.iter().any(|i| !edit.picked.contains(i))) {
             edit.picked.clear();
@@ -376,6 +406,14 @@ pub impl App {
             let distance = if g.typed.is_empty() { format!("{:.3}", g.delta.length()) } else { g.typed.clone() };
             format!("G {axis}{distance} m")
         }).unwrap_or_default();
+        if mesh.whole { return Some(format!("{typed} · {action}")); }
+        if let Some(s)=&mesh.sweep {
+            let pair=s.pairs[0];
+            let depth=s.normal.dot(mesh.points[pair[1]]-mesh.points[pair[0]]);
+            return Some(format!("{} · {:.1} mm · {} {} · {} · {typed} {action}",
+                l.text("Extrusie","Extrusion"),depth*1000.,s.loops.len()-1,if s.loops.len()==2 {l.text("uitsparing","void")} else {l.text("uitsparingen","voids")},
+                match mesh.mode {Mode::Depth=>l.text("5 wisselt zijde","5 switches end"),Mode::Void=>l.text("6 volgende uitsparing","6 next void"),Mode::Profile=>l.text("Profielpunten","Profile pairs"),_=>"Mesh"}));
+        }
         Some(format!(
             "{} / {} {} · {} {} · {} {} · {typed} {action}",
             edit.picked.len(),

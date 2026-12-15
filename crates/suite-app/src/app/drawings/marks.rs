@@ -362,7 +362,12 @@ impl App {
             word: l.text("Doorsnede", "Section"),
             pick: self.mark_pick,
             more: self.lines_picked(),
-            square: self.modeller.snaps.square,
+            snaps: self.modeller.snaps,
+            tracking: (self.modeller.in_modeller && is_plan).then_some(self.modeller.angles),
+            shift: self.modifiers.shift(),
+            snap_grids: if is_plan && self.draw_tool.is_some() && self.modeller.snaps.grid {
+                self.view_datums(view).into_iter().map(|g| [g.a, g.b]).collect()
+            } else { Vec::new() },
             palette: p,
             on_paper: self.drawing_on_paper,
             // on paper the view draws its grid lines and levels itself; over the model the
@@ -894,8 +899,10 @@ pub struct ViewMarks {
     pub selected: Vec<u64>,
     /// The lines picked beside `pick`, each shape by its first line.
     pub more: Vec<usize>,
-    /// Square only: a line or a polyline runs along the drawing's x or y from its last point.
-    pub square: bool,
+    pub snaps: crate::app::kinds::modeller::snaps::Snaps,
+    pub tracking: Option<crate::app::kinds::modeller::snaps::AngleSettings>,
+    pub shift: bool,
+    pub snap_grids: Vec<[[f64; 2]; 2]>,
     /// The drawing tool that is on.
     pub drawing: Option<DrawKind>,
     /// How many of `lines` are the view's own (the first ones): those can be picked.
@@ -1236,20 +1243,33 @@ impl ViewMarks {
 
     /// Where a drawing tool's click lands: on an object snap of what is drawn there (see
     /// [`Osnap`]), `from` being the point clicked before; else on the point under the pointer.
-    pub(crate) fn draw_snap(&self, screen: &Screen, pointer: Point, from: Option<[f64; 2]>) -> Option<([f64; 2], Option<Osnap>)> {
-        let (q, kind) = match self.object_snap(screen, pointer, from) {
+    pub(crate) fn draw_snap(&self, screen: &Screen, pointer: Point, points: &[[f64; 2]]) -> Option<([f64; 2], Option<Osnap>)> {
+        use glam::DVec2;
+        let from = points.last().copied();
+        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline));
+        let (point, mark) = match self.object_snap(screen, pointer, from) {
             Some((q, kind)) => (q, Some(kind)),
+            None if self.tracking.is_some() => {
+                let at = DVec2::from(self.at(screen, pointer)?);
+                let (q, kind) = self.snaps.track(from.filter(|_| lined).map(DVec2::from), at);
+                (q.to_array(), kind.map(|_| Osnap::Tracking))
+            }
             None => (self.at(screen, pointer)?, None),
         };
-        // square only: a line or a polyline goes on along x or y from its last point
-        let lined = matches!(self.drawing, Some(DrawKind::Line | DrawKind::Polyline));
-        match from.filter(|_| self.square && lined) {
-            Some(from) => {
-                let to = crate::app::kinds::modeller::snaps::squared(glam::DVec2::from(from), glam::DVec2::from(q));
-                Some(([to.x, to.y], kind.filter(|_| to.distance(glam::DVec2::from(q)) < 1e-9)))
-            }
-            None => Some((q, kind)),
-        }
+        let Some(start) = from.filter(|_| lined).map(DVec2::from) else { return Some((point, mark)) };
+        let at = DVec2::from(point);
+        let held = if let Some(angles) = self.tracking.filter(|_| self.shift || (self.snaps.ortho && !self.snaps.polar)) {
+            let last = points.iter().rev().nth(1).map(|p| {
+                let d = start - DVec2::from(*p);
+                d.y.atan2(d.x).to_degrees()
+            });
+            angles.lock(start, at, last)
+        } else if self.snaps.square {
+            crate::app::kinds::modeller::snaps::squared(start, at)
+        } else {
+            return Some((point, mark));
+        };
+        Some((held.to_array(), mark.filter(|_| held.distance(at) < 1e-9).or(Some(Osnap::Tracking))))
     }
 
     /// The object snap under the pointer, as a drafting program has them: the nearest of the
@@ -1258,6 +1278,8 @@ impl ViewMarks {
     /// perpendicular from `from` on the line under the pointer; else the nearest point of that
     /// line. Of two as near, the one named first wins.
     pub fn object_snap(&self, screen: &Screen, pointer: Point, from: Option<[f64; 2]>) -> Option<([f64; 2], Osnap)> {
+        let s = self.snaps;
+        if !(s.end || s.middle || s.center || s.grid || s.line || s.intersection || s.perpendicular) { return None; }
         let reach = 2.0 * PICK;
         let own = self.own_lines.min(self.lines.len());
         // the view's own lines that are a round shape are no straight lines
@@ -1277,8 +1299,14 @@ impl ViewMarks {
         for g in &under {
             points.extend([(g[0], Osnap::End), (g[1], Osnap::End), ([(g[0][0] + g[1][0]) / 2.0, (g[0][1] + g[1][1]) / 2.0], Osnap::Middle)]);
         }
+        let ordinary = under.len();
+        under.extend(self.snap_grids.iter().copied().filter(|g| on_line(g).is_some_and(|d| d <= reach)));
+        for g in &under[ordinary..] {
+            points.extend([(g[0], Osnap::Grid), (g[1], Osnap::Grid)]);
+        }
         for (i, g) in under.iter().enumerate() {
-            for h in &under[i + 1..] {
+            for (j, h) in under.iter().enumerate().skip(i + 1) {
+                if !s.intersection && j < ordinary { continue; }
                 let (u, v) = ([g[1][0] - g[0][0], g[1][1] - g[0][1]], [h[1][0] - h[0][0], h[1][1] - h[0][1]]);
                 let det = u[0] * v[1] - u[1] * v[0];
                 if det.abs() < 1e-12 {
@@ -1317,13 +1345,19 @@ impl ViewMarks {
         }
         let nearest = points
             .into_iter()
+            .filter(|(_, kind)| match kind {
+                Osnap::End => s.end,
+                Osnap::Middle => s.middle,
+                Osnap::Centre | Osnap::Quadrant => s.center,
+                _ => true,
+            })
             .filter_map(|(q, kind)| Some((q, kind, away(q)?)))
             .filter(|(_, _, d)| *d <= reach)
             .min_by(|a, b| a.2.total_cmp(&b.2).then(a.1.cmp(&b.1)));
         if let Some((q, kind, _)) = nearest {
             return Some((q, kind));
         }
-        if let Some(centre) = centre_of_curve {
+        if let Some(centre) = centre_of_curve.filter(|_| s.center) {
             return Some((centre, Osnap::Centre));
         }
         // on a line, away from its points: square to it from the last point, else the nearest on it
@@ -1334,9 +1368,10 @@ impl ViewMarks {
             ((0.0..=1.0).contains(&t)).then(|| [g[0][0] + u[0] * t, g[0][1] + u[1] * t])
         };
         let line = under.iter().min_by(|a, b| on_line(a).unwrap_or(f32::MAX).total_cmp(&on_line(b).unwrap_or(f32::MAX)))?;
-        if let Some(square) = from.and_then(|q| foot(line, q)).filter(|q| away(*q).is_some_and(|d| d <= reach)) {
+        if let Some(square) = from.filter(|_| s.perpendicular).and_then(|q| foot(line, q)).filter(|q| away(*q).is_some_and(|d| d <= reach)) {
             return Some((square, Osnap::Square));
         }
+        if !s.line { return None; }
         foot(line, here).map(|q| (q, Osnap::Nearest))
     }
 
@@ -1389,6 +1424,8 @@ pub enum Osnap {
     Quadrant,
     Square,
     Nearest,
+    Grid,
+    Tracking,
 }
 
 /// The mean of points; the origin of none.
@@ -1420,7 +1457,13 @@ pub(crate) fn draw_osnap(frame: &mut Frame, c: Point, kind: Osnap, color: Color)
     let path = match kind {
         Osnap::End => Path::rectangle(at(-r, -r), Size::new(2.0 * r, 2.0 * r)),
         Osnap::Centre => Path::circle(c, r),
-        Osnap::Crossing => Path::new(|b| {
+        Osnap::Tracking => Path::new(|b| {
+            b.move_to(at(-r, 0.));
+            b.line_to(at(r, 0.));
+            b.move_to(at(0., -r));
+            b.line_to(at(0., r));
+        }),
+        Osnap::Crossing | Osnap::Grid => Path::new(|b| {
             b.move_to(at(-r, -r));
             b.line_to(at(r, r));
             b.move_to(at(-r, r));
@@ -1526,7 +1569,7 @@ impl canvas::Program<Message> for ViewMarks {
                     return Some(canvas::Action::publish(Message::MoveNote(self.view.clone(), k, [q[0] + grip[0], q[1] + grip[1]])).and_capture());
                 }
                 if self.busy() {
-                    let drawn = if self.drawing.is_some() { pointer.and_then(|p| self.draw_snap(&screen, p, state.points.last().copied())) } else { None };
+                    let drawn = if self.drawing.is_some() { pointer.and_then(|p| self.draw_snap(&screen, p, &state.points)) } else { None };
                     state.osnap = drawn.and_then(|(_, kind)| kind);
                     state.aim = pointer.and_then(|p| if self.drawing.is_some() { drawn.map(|(q, _)| q) } else if self.two_clicks() || self.levelling { self.snap(&screen, p) } else { self.at(&screen, p) });
                     return Some(canvas::Action::request_redraw());
@@ -1544,7 +1587,7 @@ impl canvas::Program<Message> for ViewMarks {
                     return Some(canvas::Action::publish(Message::InsertDimensionReference(self.view.clone(), i, self.snap(&screen, p)?)).and_capture());
                 }
                 if let Some(kind) = self.drawing {
-                    let (q, _) = self.draw_snap(&screen, p, state.points.last().copied())?;
+                    let (q, _) = self.draw_snap(&screen, p, &state.points)?;
                     // a polyline: a click on its last point ends it, one on its first closes it
                     if kind == DrawKind::Polyline {
                         let on = |a: [f64; 2]| self.px(&screen, a).zip(self.px(&screen, q)).is_some_and(|(a, b)| a.distance(b) <= 2.0 * PICK);
@@ -2004,7 +2047,8 @@ pub(crate) fn draw_datum(frame: &mut Frame, a: Point, b: Point, name: &str, leve
         label(frame, Point::new(end.x + 1.5 * px_per_mm, end.y), alignment::Horizontal::Left);
         return;
     }
-    let bubble = 4.0 * px_per_mm;
+    let font = crate::kept_canvas::text_size(2.5 * px_per_mm / 0.72);
+    let bubble = crate::annotations::grid_label_radius(4.0 * px_per_mm, font.0, name);
     for centre in [at(-bubble), at(length + bubble)] {
         let circle = Path::circle(centre, bubble);
         frame.fill(&circle, paper);

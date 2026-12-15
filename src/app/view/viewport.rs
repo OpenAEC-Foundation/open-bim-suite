@@ -47,7 +47,7 @@ pub impl App {
             datums
                 .iter()
                 .map(|d| match d.kind {
-                    crate::annotations::DatumKind::Grid(_) => {
+                    crate::annotations::DatumKind::Grid(_) if d.clipped.is_none() => {
                         let (a, b) = crate::annotations::extended(d.line.a, d.line.b);
                         [a, b]
                     }
@@ -277,6 +277,9 @@ pub impl App {
             let right = if cube.is_some() { 144.0 } else { 12.0 };
             container(over).padding(iced::Padding { right, ..iced::Padding::from(12) }).align_top(Fill).center_x(Fill)
         });
+        // Grid heads and dimensions follow the camera on every frame, including wheel zoom.
+        let moving = (self.moving_camera.is_some() || self.anim.is_some() || self.walking.any())
+            && self.active_doc_tab() == 0 && !profile_edit;
         let grids = (overlay.is_none() && !datums.is_empty()).then(|| {
                 canvas(crate::annotations::GridOverlay {
                     datums,
@@ -330,7 +333,7 @@ pub impl App {
         // a grip keeps its overlay
         let editing = self.edit_overlay(p.accent, p.surface).or_else(|| self.grip_overlay(p.accent, p.surface)).map(|o| canvas(o).width(Fill).height(Fill));
         let placing = self.placing_overlay(p.accent).filter(|_| overlay.is_none()).map(|o| canvas(o).width(Fill).height(Fill));
-        let joins = self.join_marks(p.accent, p.surface).filter(|_| overlay.is_none()).map(|m| canvas(m).width(Fill).height(Fill));
+        let joins = (self.modeller.in_modeller && !moving && overlay.is_none()).then(|| self.join_marks(p.accent, p.surface)).flatten().map(|m| canvas(m).width(Fill).height(Fill));
         // the temporary dimensions of the selected wall: their lines, and a field on each
         let temp_marks = self.temp_dim_marks(p.accent).filter(|_| overlay.is_none()).map(|m| canvas(m).width(Fill).height(Fill));
         let temp_fields = self.temp_dim_fields(p).filter(|_| overlay.is_none());
