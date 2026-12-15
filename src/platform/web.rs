@@ -151,6 +151,22 @@ pub fn asked() -> impl Stream<Item = Asked> {
     rx
 }
 
+/// Tells the page around this one which commands are on (a mode or a switch) and which cannot run
+/// now: `{state: {on: [id], off: [id]}}`.
+pub fn tell_state(on: &[String], off: &[String]) {
+    let Some(window) = web_sys::window() else { return };
+    let parent = js_sys::Reflect::get(&window, &"parent".into()).unwrap_or(JsValue::NULL);
+    let list = |ids: &[String]| ids.iter().map(|id| JsValue::from_str(id)).collect::<js_sys::Array>();
+    let state = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&state, &"on".into(), &list(on));
+    let _ = js_sys::Reflect::set(&state, &"off".into(), &list(off));
+    let told = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&told, &"state".into(), &state);
+    if let Ok(post) = js_sys::Reflect::get(&parent, &"postMessage".into()).and_then(|f| f.dyn_into::<js_sys::Function>().map_err(Into::into)) {
+        let _ = post.call2(&parent, &told, &"*".into());
+    }
+}
+
 /// Files that arrive from the page: the one in `?file=URL` at start, then every file dropped
 /// onto the page.
 pub fn files() -> impl Stream<Item = Message> {

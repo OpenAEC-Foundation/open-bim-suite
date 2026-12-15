@@ -24,6 +24,8 @@ impl Studio {
         let docs = self.docs_follow_product();
         let ifcx = self.ifcx_follow_product();
         self.keep_dev_session();
+        #[cfg(target_arch = "wasm32")]
+        self.tell_embedder();
         Task::batch([task, docs, ifcx])
     }
 

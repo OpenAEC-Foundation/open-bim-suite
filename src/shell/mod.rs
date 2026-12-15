@@ -308,6 +308,9 @@ pub struct Studio {
     dev: Option<DevSession>,
     /// Embedded in another page: only the 3D view and the panels asked for, without the shell.
     pub(crate) embedded: bool,
+    /// What the page around this one was told last: the commands that are on, and those that cannot run.
+    #[cfg(target_arch = "wasm32")]
+    told: (Vec<String>, Vec<String>),
 }
 
 /// The open projects of a dev build, kept for its next start: `scripts/dev.ps1` restarts the viewer
@@ -403,6 +406,8 @@ impl Studio {
             ribbon_tab: 0,
             dev: None,
             embedded: false,
+            #[cfg(target_arch = "wasm32")]
+            told: Default::default(),
         }
     }
 

@@ -21,6 +21,21 @@ impl Studio {
         self.prefs.right = false;
     }
 
+    /// Tells the page around this one what its buttons show, when that changed.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn tell_embedder(&mut self) {
+        if !self.embedded {
+            return;
+        }
+        let commands = self.commands();
+        let on = commands.iter().filter(|c| matches!(c.kind, openaec_ui::design::command::CommandKind::Toggle(true) | openaec_ui::design::command::CommandKind::Mode(true))).map(|c| c.id.to_string()).collect::<Vec<_>>();
+        let off = commands.iter().filter(|c| !c.enabled).map(|c| c.id.to_string()).collect::<Vec<_>>();
+        if self.told.0 != on || self.told.1 != off {
+            crate::web::tell_state(&on, &off);
+            self.told = (on, off);
+        }
+    }
+
     pub fn set_product(&mut self, product: Product) {
         if !self.products.contains(&product) {
             return;
