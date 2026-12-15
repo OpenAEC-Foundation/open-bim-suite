@@ -67,8 +67,12 @@ impl Loader for SmcLoader {
             .spawn(move || {
                 let started = std::time::Instant::now();
                 let data = match &source {
-                    Source::File(path) => read_progressive(std::io::BufReader::new(std::fs::File::open(path).map_err(|e| format!("Cannot read {}: {e}", source.name()))?), preview),
-                    Source::Bytes { data, .. } => read_progressive(std::io::Cursor::new(data.as_slice()), preview),
+                    Source::File(path) => {
+                        let file = std::fs::File::open(path).map_err(|e| format!("Cannot read {}: {e}", source.name()))?;
+                        let positional = file.try_clone().ok();
+                        read_progressive(std::io::BufReader::new(file), preview, positional)
+                    }
+                    Source::Bytes { data, .. } => read_progressive(std::io::Cursor::new(data.as_slice()), preview, None),
                 }?;
                 eprintln!("TIMING smc read {:?}", started.elapsed());
                 let (found, loaded) = std::thread::scope(|scope| {
@@ -110,10 +114,10 @@ fn deliver_issues(source: &Source, found: Issues) {
 /// the bare stream.
 #[cfg(test)]
 fn read<R: Read + Seek>(file: R) -> Result<Data, String> {
-    read_progressive(file, None)
+    read_progressive(file, None, None)
 }
 
-fn read_progressive<R: Read + Seek>(mut file: R, preview: Option<(FrameSlot, PathBuf)>) -> Result<Data, String> {
+fn read_progressive<R: Read + Seek>(mut file: R, preview: Option<(FrameSlot, PathBuf)>, _positional: Option<std::fs::File>) -> Result<Data, String> {
     let mut magic = [0u8; 2];
     file.read_exact(&mut magic).map_err(|e| e.to_string())?;
     file.rewind().map_err(|e| e.to_string())?;
@@ -125,6 +129,22 @@ fn read_progressive<R: Read + Seek>(mut file: R, preview: Option<(FrameSlot, Pat
     let mut entry = zip.by_index(largest).map_err(|e| e.to_string())?;
     if entry.size() < 8 * 1024 * 1024 {
         return smc_read::decode(&mut entry);
+    }
+    #[cfg(any(unix, windows))]
+    if entry.compressed_size() >= 128 * 1024 * 1024 && !entry.encrypted()
+        && entry.compression() == zip::CompressionMethod::Deflated
+    {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        if let (Some(file), Some(start), true) = (_positional, entry.data_start(), cores >= 4) {
+            let workers = (cores / 2).min(8);
+            let block = smc_read::deflate::Entry {
+                start, compressed: entry.compressed_size(), size: entry.size(), crc32: entry.crc32(),
+            };
+            // The original ZIP reader is idle while the workers read positional
+            // ranges from the same file. References stay in stream order.
+            eprintln!("TIMING smc parallel inflate with {workers} workers");
+            return block.decode(file, workers, preview.map(|(slot, path)| previews(slot, path)));
+        }
     }
     // Inflate on this thread while the reader decodes the preceding block. Bound
     // the queue so even a multi-gigabyte stream only adds a few MiB of buffering.

@@ -6,6 +6,7 @@ Run from the repository with python scripts/project_workflows.py BIN MODEL
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import sys
 import time
@@ -390,10 +391,9 @@ def metadata(w, models):
 
 
 
-def progressive(w, models):
+def progressive(w, models, max_open_seconds=None):
     """Cold-open a large coordination file and navigate the live preview."""
     path, = models
-    start = time.monotonic()
     wanted = None
     samples = []
 
@@ -425,17 +425,19 @@ def progressive(w, models):
                 print("Zoom and orbit", samples[-1], flush=True)
             else:
                 assert state["camera"] == wanted, (wanted, state["camera"])
-            time.sleep(0.35)
         return state if model.get("geometry_coverage") else None
 
+    start = time.monotonic()
     w.press("Open", "Button", path=path)
     state = wait_for(frame, 600)
-    elapsed = round(time.monotonic() - start, 3)
+    elapsed = time.monotonic() - start
     model = state["model"]
     source, = model["geometry_coverage"]
     counts = source["models"]
     timing = dict(seconds=elapsed, previews=samples, models=counts,
                   **{k: model[k] for k in ("elements", "triangles", "layers", "load_time_s")})
+    if max_open_seconds is not None:
+        timing.update(max_open_seconds=max_open_seconds, within_budget=elapsed <= max_open_seconds)
     print("Final scene", timing, flush=True)
     (w.output / "open.json").write_text(json.dumps(timing, indent=2), encoding="utf-8")
     layers = w.call("list_layers", limit=10000)["layers"]
@@ -450,15 +452,18 @@ def progressive(w, models):
     import re
     sources = {re.sub(r" \(part \d+/\d+\)$", "", l["name"]) for l in visible}
     print("Distinct visible source names", len(sources), flush=True)
-    assert len(visible) >= counts["total"]
+    assert len(sources) == counts["total"], (len(sources), counts)
     if counts["simplified_elements"]:
         labels = w.call("ui_controls", all=True, filter="Geometry checks are approximate")["controls"]
         assert labels and f'{counts["loaded"]}/{counts["total"]}' in labels[0]["name"]
+    if max_open_seconds is not None and elapsed > max_open_seconds:
+        raise AssertionError(f'Complete scene took {elapsed:.3f}s, limit {max_open_seconds:g}s')
 
 
 def run(tool, model, output):
     paths = [model] + [path.resolve(strict=True) for path in options.add]
-    workflows[options.workflow](Workflow(tool, output), paths)
+    kwargs = {} if options.max_open_seconds is None else {"max_open_seconds": options.max_open_seconds}
+    workflows[options.workflow](Workflow(tool, output), paths, **kwargs)
     (output / "passed.txt").write_text(options.workflow, encoding="utf-8")
 
 
@@ -467,6 +472,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--workflow", choices=workflows, default="federation")
     parser.add_argument("--add", action="append", type=Path, default=[])
+    parser.add_argument("--max-open-seconds", type=float)
     options, rest = parser.parse_known_args()
+    if options.max_open_seconds is not None and (
+        options.workflow != "progressive" or not math.isfinite(options.max_open_seconds) or options.max_open_seconds <= 0
+    ):
+        parser.error("--max-open-seconds requires --workflow progressive and a positive finite duration")
     sys.argv[1:] = rest
     main(run)

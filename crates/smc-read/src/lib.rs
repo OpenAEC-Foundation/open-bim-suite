@@ -1,4 +1,5 @@
 //! Coordination model stream decoding and triangulation, independent of the GUI.
+pub mod deflate;
 pub mod mesh;
 pub mod overview;
 pub mod properties;

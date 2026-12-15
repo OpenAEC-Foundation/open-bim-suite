@@ -265,6 +265,13 @@ the window. The navigation measurement includes the MCP round trip.
 Use `get_state.model.preview` to distinguish a temporary scene from a
 finished load. Only the finished scene reports geometry coverage.
 
+Pass `--max-open-seconds 8` with `--workflow progressive` to enforce the
+opening time from pressing Open until the window reports the finished
+scene. The timer includes navigation during loading. The check saves
+`open.json`, the layer inventory and screenshots before failing a missed
+deadline. Use a federation with distinct source names so that split GPU
+layers can be counted once per source. Use a fresh output directory per run.
+
 By default, federations above the triangle budget share detail across their
 sources. The loader clusters surface vertices within individual elements.
 Fine details and openings may be lost. Object identifiers, properties and
