@@ -843,6 +843,23 @@ impl ScenePipeline {
         // the heights of the model's clouds, for colouring them by height
         let heights = model.layers.iter().filter(|l| l.points && l.splats.is_none()).flat_map(|l| l.positions.chunks_exact(3).map(|p| p[2]));
         let (floor, top) = heights.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
+        let prepare = |i: usize| {
+            let layer = &model.layers[i];
+            let base = layer.color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+            let base = [base[0], base[1], base[2], 255];
+            let units: &[u32] = explode.and_then(|e| e.vertex_units.get(i)).map_or(&[], |u| u.as_slice());
+            let vertices: Vec<Vertex> = layer.positions.chunks_exact(3).enumerate().map(|(i, p)| Vertex {
+                position: [p[0], p[1], p[2]],
+                normal: layer.normals.get(3*i..3*i+3).map_or([0.;3], |n| [n[0], n[1], n[2]]),
+                color: layer.colors.as_ref().and_then(|c| c.get(i).copied()).unwrap_or(base),
+                unit: units.get(i).copied().unwrap_or(0),
+            }).collect();
+            let chunked = chunks::chunked_with_units(layer, low, cell, units);
+            (vertices, chunked)
+        };
+        let mut prepared = std::collections::BTreeMap::new();
+        let parallel = cfg!(not(target_arch = "wasm32")) && model.project.geometry_coverage.is_some_and(|c| c.simplified_elements > 0);
+        let upload_started = parallel.then(std::time::Instant::now);
         for (l, layer) in model.layers.iter().enumerate() {
             // A new scene id after an edit need not invalidate all reference buffers.
             // Chunk bounds are in model coordinates, independent of the grouping grid.
@@ -868,25 +885,27 @@ impl ScenePipeline {
                 self.layers.push(upload_points(device, layer, base, self.cloud_color, (floor, top)));
                 continue;
             }
-            let units = explode.and_then(|e| e.vertex_units.get(l));
-            let vertices: Vec<Vertex> = (0..layer.vertex_count())
-                .map(|i| Vertex {
-                    position: [layer.positions[3 * i], layer.positions[3 * i + 1], layer.positions[3 * i + 2]],
-                    normal: layer
-                        .normals
-                        .get(3 * i..3 * i + 3)
-                        .map(|n| [n[0], n[1], n[2]])
-                        .unwrap_or([0.0; 3]),
-                    color: layer.colors.as_ref().and_then(|c| c.get(i).copied()).unwrap_or(base),
-                    unit: units.and_then(|u| u.get(i).copied()).unwrap_or(0),
-                })
-                .collect();
+            // Pack independent source layers concurrently in bounded batches.
+            // Only the render thread touches the device, in source order.
+            if parallel && prepared.is_empty() {
+                let mut end = l;
+                let mut size = 0;
+                for layer in model.layers.iter().skip(l).take(6) {
+                    if end > l && size + layer.vertex_count() > 5_000_000 { break; }
+                    size += layer.vertex_count();
+                    end += 1;
+                }
+                std::thread::scope(|scope| {
+                    let jobs: Vec<_> = (l..end).map(|i| (i, scope.spawn(move || prepare(i)))).collect();
+                    for (i, job) in jobs { prepared.insert(i, job.join().expect("source mesh")); }
+                });
+            }
+            let (vertices, chunked) = prepared.remove(&l).unwrap_or_else(|| prepare(l));
             let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("o3v.layer.vertices"),
                 contents: bytemuck::cast_slice(&vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
-            let chunked = chunks::chunked_with_units(layer, low, cell, units.map_or(&[], Vec::as_slice));
             let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("o3v.layer.indices"),
                 contents: bytemuck::cast_slice(&chunked.indices),
@@ -911,6 +930,7 @@ impl ScenePipeline {
                 chunks: chunked.chunks,
             });
         }
+        if let Some(started) = upload_started { eprintln!("TIMING smc GPU preparation and upload {:?}", started.elapsed()); }
     }
 
     /// Builds the index buffers of the triangles that enclose volume, on first use (all layers at

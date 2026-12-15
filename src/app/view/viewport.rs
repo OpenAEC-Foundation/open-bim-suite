@@ -77,6 +77,7 @@ impl App {
             .height(Fill);
 
         let overlay: Option<Element<'_, Message>> = match (&self.model, &self.status) {
+            (Some(_), Status::Loading { .. }) if self.preview_fit.is_some() => None,
             (_, Status::Loading { file, since, progress }) => {
                 Some(center(loading_card(p, l, file, *since, progress)).into())
             }

@@ -102,6 +102,7 @@ impl App {
                 return self.open(loaders::Source::File(path), add);
             }
             Message::Loaded(Ok(model)) => {
+                let navigated = self.preview_fit.take().filter(|last| *last != self.camera).map(|_| self.camera);
                 let drawings = self.read_drawings(&model);
                 let (mut stack, restack) = std::mem::take(&mut self.loading_stack);
                 if !stack.last().is_some_and(loaders::composes) {
@@ -126,6 +127,10 @@ impl App {
                 } else {
                     self.set_model(model);
                 }
+                if let Some(mut camera) = navigated {
+                    camera.scene_radius = self.camera.scene_radius.max(camera.scene_radius);
+                    self.camera = camera;
+                }
                 self.layer_stack = (stack, Some(id));
                 self.adding_model = false;
                 // the first of several is in: the others are added after it
@@ -140,6 +145,13 @@ impl App {
                 return Task::batch([drawings, self.compute_schedules(), self.shot_after_delay(), register]);
             }
             Message::Loaded(Err(e)) => {
+                if self.preview_fit.take().is_some() {
+                    self.model = None;
+                    self.visible.clear();
+                    self.sel.clear();
+                    self.selection.clear();
+                    self.selected = None;
+                }
                 // a new revision that does not read leaves the model it was for as it is
                 self.replacing = None;
                 // one of several files does not read: the others still come
@@ -1111,6 +1123,21 @@ impl App {
                 });
             }
             Message::Tick => {
+                if let Status::Loading { progress, .. } = &self.status {
+                    let frame = progress.preview.as_ref().and_then(|slot| slot.try_lock().ok()?.take());
+                    if let Some(frame) = frame {
+                        let auto_fit = self.preview_fit.is_none_or(|last| last == self.camera);
+                        self.visible = vec![true; frame.layers.len()];
+                        self.model = Some(frame);
+                        if auto_fit {
+                            if self.preview_fit.is_none() {
+                                self.camera.set_preset(self.initial_view.unwrap_or(ViewPreset::Iso));
+                            }
+                            self.fit();
+                            self.preview_fit = Some(self.camera);
+                        }
+                    }
+                }
                 self.walk_frame(Instant::now());
                 if let Some((from, to, start)) = self.anim {
                     let t = (start.elapsed().as_secs_f32() / ANIM_SECONDS).min(1.0);

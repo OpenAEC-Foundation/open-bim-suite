@@ -336,6 +336,22 @@ impl<'a> Shapes<'a> {
         let mut loops: Vec<Vec<DVec3>> = Vec::new();
         while loop_at < sizes.len() {
             let count = per_face.get(face).copied().unwrap_or(1).max(1) as usize;
+            // The common case needs neither a heap allocation per face nor
+            // polygon triangulation for a single triangle or convex quad.
+            let n = sizes[loop_at] as usize;
+            if count == 1 && (n == 3 || n == 4) && next + n <= vertices.len() / 3 {
+                let mut corners = [DVec3::ZERO; 4];
+                for (i, dst) in corners[..n].iter_mut().enumerate() {
+                    *dst = point(next + i).unwrap();
+                }
+                if mirrored { corners[..n].reverse(); }
+                if simple_face(&corners[..n], color, out) {
+                    next += n;
+                    loop_at += 1;
+                    face += 1;
+                    continue;
+                }
+            }
             loops.clear();
             for size in sizes[loop_at..].iter().take(count) {
                 let size = (*size).max(0) as usize;
@@ -538,7 +554,8 @@ fn prism(loops: &[Vec<DVec2>], own: DMat4, from: DVec3, to: DVec3, at: DMat4, co
         for (low, high) in bottom.iter().zip(&top) {
             for i in 0..low.len() {
                 let j = (i + 1) % low.len();
-                polygon(&[vec![low[i], low[j], high[j], high[i]]], color, out);
+                let side = [low[i], low[j], high[j], high[i]];
+                if !simple_face(&side, color, out) { polygon(&[side.to_vec()], color, out); }
             }
         }
     }
@@ -1078,10 +1095,24 @@ fn face_loops(loops: &[Vec<DVec3>], color: [u8; 4], out: &mut Mesh) {
     }
 }
 
+fn simple_face(p: &[DVec3], color: [u8; 4], out: &mut Mesh) -> bool {
+    let n = (p[1] - p[0]).cross(p[2] - p[0]);
+    let Some(normal) = n.try_normalize() else { return false };
+    if p.len() == 4 && (0..4).any(|i| {
+        let j = (i+1)%4;
+        (p[j]-p[i]).cross(p[(j+1)%4]-p[j]).dot(n) <= 0.0
+    }) { return false; }
+    let a = out.corners(p, normal, color);
+    out.indices.extend([a,a+1,a+2]);
+    if p.len() == 4 { out.indices.extend([a,a+2,a+3]); }
+    true
+}
+
 /// A flat face with holes, as triangles.
 fn polygon(loops: &[Vec<DVec3>], color: [u8; 4], out: &mut Mesh) {
     let Some(outline) = loops.first().filter(|l| l.len() >= 3) else { return };
     let Some(normal) = newell(outline).try_normalize() else { return };
+    if outline.len() == 4 && loops.len() == 1 && simple_face(outline, color, out) { return; }
     if outline.len() == 3 && loops.len() == 1 {
         let first = out.corners(outline, normal, color);
         out.indices.extend([first, first + 1, first + 2]);
@@ -1145,7 +1176,9 @@ mod tests {
             V::Pt(d.points.len() as u32 - 1)
         };
         let list = |d: &mut Data, items: Vec<V>| {
-            d.lists.push(items.into_boxed_slice());
+            let start = d.items.len();
+            d.items.extend(items);
+            d.lists.push(start..d.items.len());
             V::List(d.lists.len() as u32 - 1)
         };
         let square = |d: &mut Data, half: f32| {
@@ -1155,7 +1188,8 @@ mod tests {
         let (outer, inner) = (square(&mut d, 1000.0), square(&mut d, 500.0));
         let holes = list(&mut d, vec![inner]);
         d.classes.push(Class::plain("ArbitraryProfile", vec![Field { ty: b'[', name: "innerCurves".into() }, Field { ty: b'[', name: "outerCurve".into() }]));
-        d.recs.push(Rec { class: 0, vals: vec![holes, outer].into_boxed_slice(), extras: Box::new([]) });
+        d.fields.extend([holes, outer]);
+        d.recs.push(Rec { class: 0, vals: 0..2, extras: Box::new([]) });
         let ends = [point(&mut d, [0.0, 0.0, 0.0]), point(&mut d, [0.0, 0.0, 3000.0])].to_vec();
         let route = list(&mut d, ends);
         let source = HashMap::new();

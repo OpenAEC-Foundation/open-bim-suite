@@ -202,12 +202,16 @@ pub enum Phase {
 /// Progress of one load, shared by the loader thread and the UI.
 #[derive(Debug)]
 pub struct Progress {
+    /// At most one pending frame. A slow viewport can skip intermediate frames.
+    pub preview: Option<Arc<Mutex<Option<Arc<Model>>>>>,
+    /// Prepared on the load worker while the preview is still interactive.
+    pub scene_index: Mutex<Option<(u64, Arc<crate::explode::ExplodeIndex>)>>,
     state: Mutex<(Phase, Instant)>,
 }
 
 impl Default for Progress {
     fn default() -> Self {
-        Self { state: Mutex::new((Phase::Read, Instant::now())) }
+        Self { preview: None, scene_index: Mutex::default(), state: Mutex::new((Phase::Read, Instant::now())) }
     }
 }
 
@@ -475,7 +479,13 @@ pub fn load_first(sources: &[Source], progress: &Progress) -> Result<Model, Stri
         _ => loader.load_stack(sources, progress),
     })??;
     progress.set(Phase::Scene);
-    let mut model = Model::new(source.model_path(), loader.name(), loaded.layers);
+    // Each SMC element is appended with a new vertex base. Avoid allocating
+    // and scanning ownership tables a second time for large federations.
+    let mut model = if loaded.project.geometry_coverage.is_some() && source.extension() == "smc" {
+        Model::from_disjoint(source.model_path(), loader.name(), loaded.layers)
+    } else {
+        Model::new(source.model_path(), loader.name(), loaded.layers)
+    };
     model.file_size = sources.iter().map(Source::len).sum();
     model.views = loaded.views;
     model.project = loaded.project;

@@ -117,7 +117,7 @@ pub struct ModelRec {
 #[derive(Clone, Debug)]
 pub struct Rec {
     pub class: u32,
-    pub vals: Box<[V]>,
+    pub(crate) vals: std::ops::Range<usize>,
     pub extras: Box<[V]>,
 }
 
@@ -210,7 +210,9 @@ pub struct Data {
     pub f32s: Vec<Vec<f32>>,
     pub i32s: Vec<Vec<i32>>,
     pub blobs: Vec<Vec<u8>>,
-    pub lists: Vec<Box<[V]>>,
+    pub(crate) lists: Vec<std::ops::Range<usize>>,
+    pub(crate) items: Vec<V>,
+    pub(crate) fields: Vec<V>,
     pub named: Vec<(V, V)>,
     pub props: Vec<(V, V)>,
     pub geos: Vec<Geo>,
@@ -235,7 +237,7 @@ impl Data {
 
     pub fn list(&self, v: V) -> &[V] {
         match v {
-            V::List(k) => self.lists.get(k as usize).map_or(&[], |l| &**l),
+            V::List(k) => self.lists.get(k as usize).map_or(&[], |l| &self.items[l.clone()]),
             _ => &[],
         }
     }
@@ -246,7 +248,7 @@ impl Data {
         for &c in &self.classes[rec.class as usize].chain {
             let c = &self.classes[c as usize];
             if &*c.short == class && c.flags & 0x06 == 0x02 {
-                return c.fields.iter().position(|f| &*f.name == field).and_then(|k| rec.vals.get(at + k)).copied().unwrap_or(V::Null);
+                return c.fields.iter().position(|f| &*f.name == field).and_then(|k| self.fields[rec.vals.clone()].get(at + k)).copied().unwrap_or(V::Null);
             }
             if c.flags & 0x06 == 0x02 {
                 at += c.fields.len();
@@ -261,7 +263,7 @@ impl Data {
         for &c in &self.classes[rec.class as usize].chain {
             let c = &self.classes[c as usize];
             if let Some(k) = c.fields.iter().position(|f| &*f.name == field).filter(|_| c.flags & 0x06 == 0x02) {
-                return rec.vals.get(at + k).copied().unwrap_or(V::Null);
+                return self.fields[rec.vals.clone()].get(at + k).copied().unwrap_or(V::Null);
             }
             if c.flags & 0x06 == 0x02 {
                 at += c.fields.len();
@@ -311,6 +313,8 @@ struct Part {
 
 const BASE: u32 = 0x7e_0000;
 
+pub type Preview = Box<dyn FnMut(&Data)>;
+
 pub struct Reader<R: Read> {
     input: R,
     buf: Vec<u8>,
@@ -328,11 +332,12 @@ pub struct Reader<R: Read> {
     /// Class names (last part) kept whole besides those the reader knows.
     pub keep: Vec<String>,
     pub data: Data,
+    pub on_elements: Option<Preview>,
 }
 
 impl<R: Read> Reader<R> {
     pub fn new(input: R) -> Self {
-        Reader { input, buf: vec![0; 1 << 20], at: 0, end: 0, read: 0, handles: Vec::new(), vals: Vec::new(), parts: Vec::new(), models: Vec::new(), last_block: [0; 8], watch: HashMap::new(), keep: Vec::new(), data: Data::default() }
+        Reader { input, on_elements: None, buf: vec![0; 1 << 20], at: 0, end: 0, read: 0, handles: Vec::new(), vals: Vec::new(), parts: Vec::new(), models: Vec::new(), last_block: [0; 8], watch: HashMap::new(), keep: Vec::new(), data: Data::default() }
     }
 
     /// Reads the whole stream. A stream that stops inside an object gives what was whole.
@@ -618,11 +623,16 @@ impl<R: Read> Reader<R> {
         let of = self.data.classes[class as usize].full.as_bytes().get(1).copied().unwrap_or(0);
         let v = match of {
             b'L' | b'[' => {
-                let mut items = Vec::with_capacity(n.min(1 << 16));
+                // Nested objects append their own lists first. Keep this array on
+                // the existing reader stack until its contents are contiguous.
+                let start = self.vals.len();
                 for _ in 0..n {
-                    items.push(self.content()?);
+                    let v = self.content()?;
+                    self.vals.push(v);
                 }
-                self.data.lists.push(items.into_boxed_slice());
+                let at = self.data.items.len();
+                self.data.items.extend(self.vals.drain(start..));
+                self.data.lists.push(at..self.data.items.len());
                 V::List(self.data.lists.len() as u32 - 1)
             }
             b'F' => {
@@ -782,26 +792,25 @@ impl<R: Read> Reader<R> {
             Role::List => {
                 let last = &self.parts[parts_at..];
                 // what the class wrote itself, else the list among its fields
-                let written: Vec<V> = last.iter().flat_map(|p| &self.vals[p.extras_at..p.end]).copied().filter(|v| *v != V::Block).collect();
-                let items = if !written.is_empty() {
-                    written
-                } else {
+                let at = self.data.items.len();
+                for part in last {
+                    self.data.items.extend(self.vals[part.extras_at..part.end].iter().copied().filter(|v| *v != V::Block));
+                }
+                if self.data.items.len() == at {
                     let inner = last.iter().flat_map(|p| &self.vals[p.fields_at..p.extras_at]).find(|v| matches!(v, V::List(_))).copied();
-                    let count = self.of(parts_at, "Vector", "elementCount");
-                    if let Some(inner) = inner {
-                        let items = self.data.list(inner);
-                        if let V::Int(n) = count {
+                    if let Some(V::List(index)) = inner {
+                        let range = self.data.lists[index as usize].clone();
+                        if let V::Int(n) = self.of(parts_at, "Vector", "elementCount") {
                             let end = n.max(0) as usize;
-                            if end < items.len() {
-                                self.data.lists.push(items[..end].into());
+                            if end < range.len() {
+                                self.data.lists.push(range.start..range.start + end);
                                 return V::List(self.data.lists.len() as u32 - 1);
                             }
                         }
-                        return inner;
+                        return V::List(index);
                     }
-                    Vec::new()
-                };
-                self.data.lists.push(items.into_boxed_slice());
+                }
+                self.data.lists.push(at..self.data.items.len());
                 V::List(self.data.lists.len() as u32 - 1)
             }
             Role::Property => {
@@ -882,6 +891,9 @@ impl<R: Read> Reader<R> {
                     own: own.into_boxed_slice(),
                 };
                 self.data.elems.push(elem);
+                if self.data.elems.len() % 512 == 0 {
+                    if let Some(report) = &mut self.on_elements { report(&self.data); }
+                }
                 V::Elem(self.data.elems.len() as u32 - 1)
             }
             Role::Model => {
@@ -891,9 +903,13 @@ impl<R: Read> Reader<R> {
             }
             Role::Rec => {
                 let parts = &self.parts[parts_at..];
-                let vals: Vec<V> = parts.iter().flat_map(|p| &self.vals[p.fields_at..p.extras_at]).copied().collect();
+                let start = self.data.fields.len();
+                for part in parts {
+                    self.data.fields.extend_from_slice(&self.vals[part.fields_at..part.extras_at]);
+                }
+                let vals = start..self.data.fields.len();
                 let extras: Vec<V> = parts.iter().flat_map(|p| &self.vals[p.extras_at..p.end]).copied().filter(|v| *v != V::Block).collect();
-                self.data.recs.push(Rec { class, vals: vals.into_boxed_slice(), extras: extras.into_boxed_slice() });
+                self.data.recs.push(Rec { class, vals, extras: extras.into_boxed_slice() });
                 V::Rec(self.data.recs.len() as u32 - 1)
             }
         }

@@ -236,6 +236,7 @@ window. The memory check needs the Python package `psutil`.
 
 ```powershell
 python scripts/project_workflows.py target/debug $smc --workflow coverage --output (Join-Path $results 'coverage')
+python scripts/project_workflows.py target/debug $smc --workflow progressive --output (Join-Path $results 'progressive')
 python scripts/project_workflows.py target/debug $smc --workflow large --output (Join-Path $results 'memory')
 ```
 
@@ -254,6 +255,25 @@ models, total models with geometry and omissions caused by the memory or
 triangle limit. A layer count can include separate space layers and cannot
 serve as a model count. For a partial-load test, set `O3V_SMC_TRIANGLES` for
 the test process to a budget that fits some of the source models.
+
+The **progressive** check needs a large SMC federation. It opens a fresh
+window, waits for real surface samples, zooms and orbits during loading and
+checks that the camera survives subsequent samples and the final handoff.
+It saves the preview, the resulting view, the fitted overview, layer inventory
+and timings. The first frame time measures the first preview reported by
+the window. The navigation measurement includes the MCP round trip.
+Use `get_state.model.preview` to distinguish a temporary scene from a
+finished load. Only the finished scene reports geometry coverage.
+
+By default, federations above the triangle budget share detail across their
+sources. The loader clusters surface vertices within individual elements.
+Fine details and openings may be lost. Object identifiers, properties and
+pick ranges remain per element. Check `simplified_elements` before using
+geometric results. A count of all source models does not establish full
+geometric accuracy. Use `O3V_SMC_MODELS` with comma-separated source
+name fragments to inspect selected models at their original detail. An
+explicit `O3V_SMC_TRIANGLES` keeps full-detail loading up to the requested
+budget and reports excluded models.
 
 The **large** check opens and closes the same project tab three times in a
 single application process. It records elapsed seconds and memory after

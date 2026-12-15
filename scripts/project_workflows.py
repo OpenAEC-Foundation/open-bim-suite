@@ -390,13 +390,79 @@ def metadata(w, models):
 
 
 
+def progressive(w, models):
+    """Cold-open a large coordination file and navigate the live preview."""
+    path, = models
+    start = time.monotonic()
+    wanted = None
+    samples = []
+
+    def shot(name):
+        out = w.output / (name + ".png")
+        w.call("screenshot", area="window", max_size=1400, save_to=str(out))
+        assert out.stat().st_size > 10000
+
+    def frame():
+        nonlocal wanted
+        state = w.state()
+        elapsed = round(time.monotonic() - start, 3)
+        if state["status"] == "error":
+            raise RuntimeError(state["message"])
+        model = state.get("model") or {}
+        if model.get("preview"):
+            assert state["status"] == "loading" and not model.get("geometry_coverage")
+            if not samples or samples[-1]["triangles"] != model["triangles"]:
+                samples.append(dict(seconds=elapsed, triangles=model["triangles"]))
+                print("Interactive preview", samples[-1], flush=True)
+            if wanted is None:
+                before = state["camera"]
+                sent = time.monotonic()
+                wanted = w.call("navigate", zoom=1.35, orbit_yaw_deg=8)
+                samples[-1]["navigation_ms"] = round((time.monotonic() - sent) * 1000, 1)
+                assert abs(wanted["distance"] * 1.35 - before["distance"]) < 0.01
+                assert w.state()["camera"] == wanted
+                shot("preview")
+                print("Zoom and orbit", samples[-1], flush=True)
+            else:
+                assert state["camera"] == wanted, (wanted, state["camera"])
+            time.sleep(0.35)
+        return state if model.get("geometry_coverage") else None
+
+    w.press("Open", "Button", path=path)
+    state = wait_for(frame, 600)
+    elapsed = round(time.monotonic() - start, 3)
+    model = state["model"]
+    source, = model["geometry_coverage"]
+    counts = source["models"]
+    timing = dict(seconds=elapsed, previews=samples, models=counts,
+                  **{k: model[k] for k in ("elements", "triangles", "layers", "load_time_s")})
+    print("Final scene", timing, flush=True)
+    (w.output / "open.json").write_text(json.dumps(timing, indent=2), encoding="utf-8")
+    layers = w.call("list_layers", limit=10000)["layers"]
+    (w.output / "layers.json").write_text(json.dumps(layers, indent=2), encoding="utf-8")
+    visible = [l for l in layers if l["visible"] and l["triangles"] and l["elements"]]
+    print("Visible nonempty layers", len(visible), flush=True)
+    shot("navigated")
+    w.call("zoom_to", target="model")
+    shot("overview")
+    assert len(samples) >= 2 and wanted == state["camera"]
+    assert not model["preview"] and counts["total"] == counts["loaded"] > 0
+    import re
+    sources = {re.sub(r" \(part \d+/\d+\)$", "", l["name"]) for l in visible}
+    print("Distinct visible source names", len(sources), flush=True)
+    assert len(visible) >= counts["total"]
+    if counts["simplified_elements"]:
+        labels = w.call("ui_controls", all=True, filter="Geometry checks are approximate")["controls"]
+        assert labels and f'{counts["loaded"]}/{counts["total"]}' in labels[0]["name"]
+
+
 def run(tool, model, output):
     paths = [model] + [path.resolve(strict=True) for path in options.add]
     workflows[options.workflow](Workflow(tool, output), paths)
     (output / "passed.txt").write_text(options.workflow, encoding="utf-8")
 
 
-workflows = {f.__name__: f for f in (federation, walls, classification, gis, large, coverage, metadata)}
+workflows = {f.__name__: f for f in (federation, walls, classification, gis, large, coverage, metadata, progressive)}
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--workflow", choices=workflows, default="federation")

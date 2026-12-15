@@ -5,11 +5,10 @@
 //! [`stream`]). It holds one model per source file (an IFC of a discipline or a supplier); each
 //! becomes a layer, its elements pickable with their properties. Shapes come from [`mesh`].
 //!
-//! Such a file can hold far more triangles than a window shows at once (a hospital or a town
-//! hall with all its suppliers: over a hundred million). The models are therefore taken from the
-//! lightest up until [`MOST_TRIANGLES`] is reached; the heaviest are left out and named on
-//! standard error. `O3V_SMC_TRIANGLES` sets another limit, `O3V_SMC_MODELS` (names, comma
-//! separated, a part of the source file's name) takes just those models.
+//! Large federations share a triangle budget across elements of all sources.
+//! An explicit O3V_SMC_TRIANGLES selects full meshes up to that limit.
+//! O3V_SMC_MODELS (comma separated parts of names) requests full detail for
+//! particular sources.
 //!
 //! The slides of the file's presentations are its issues: what the checker's user wrote up to
 //! send round, each with its title, state, camera, cut planes and picture. They are kept for
@@ -20,7 +19,9 @@
 use smc_read::{mesh, stream};
 
 use super::{Loaded, Loader, Phase, Progress, Source, DEFAULT_COLOR};
-use crate::model::Layer;
+use crate::model::{Layer, Model};
+use std::sync::Arc;
+type FrameSlot = Arc<Mutex<Option<Arc<Model>>>>;
 use bim_bcf::issues::{ClippingPlane, Comment, Issues, Lens, Topic, ViewCamera, Viewpoint};
 use std::collections::HashMap;
 use std::io::{Read, Seek};
@@ -57,6 +58,8 @@ impl Loader for SmcLoader {
     fn load_with(&self, source: &Source, progress: &Progress) -> Result<Loaded, String> {
         progress.set(Phase::Read);
         let source = source.clone();
+        let preview = progress.preview.clone().filter(|_| std::env::var_os("O3V_SMC_MODELS").is_none())
+            .map(|slot| (slot, source.model_path()));
         // objects lie deep in each other (a model, its classes, their elements, their shapes):
         // the reader follows them on a stack of its own
         std::thread::Builder::new()
@@ -64,8 +67,8 @@ impl Loader for SmcLoader {
             .spawn(move || {
                 let started = std::time::Instant::now();
                 let data = match &source {
-                    Source::File(path) => read(std::io::BufReader::new(std::fs::File::open(path).map_err(|e| format!("Cannot read {}: {e}", source.name()))?)),
-                    Source::Bytes { data, .. } => read(std::io::Cursor::new(data.as_slice())),
+                    Source::File(path) => read_progressive(std::io::BufReader::new(std::fs::File::open(path).map_err(|e| format!("Cannot read {}: {e}", source.name()))?), preview),
+                    Source::Bytes { data, .. } => read_progressive(std::io::Cursor::new(data.as_slice()), preview),
                 }?;
                 eprintln!("TIMING smc read {:?}", started.elapsed());
                 let (found, loaded) = std::thread::scope(|scope| {
@@ -75,8 +78,17 @@ impl Loader for SmcLoader {
                 });
                 let loaded = loaded?;
                 let release = std::time::Instant::now();
-                drop(data);
-                eprintln!("TIMING smc release {:?}, total {:?}", release.elapsed(), started.elapsed());
+                // Geometry and properties own their data. Let scene preparation
+                // overlap destruction of the large decoder tables.
+                if data.bytes >= 512 * 1024 * 1024 {
+                    let _ = std::thread::Builder::new().name("smc-release".into()).spawn(move || {
+                        drop(data);
+                        eprintln!("TIMING smc background release {:?}", release.elapsed());
+                    });
+                } else {
+                    drop(data);
+                }
+                eprintln!("TIMING smc release handoff {:?}, total {:?}", release.elapsed(), started.elapsed());
                 deliver_issues(&source, found);
                 Ok(loaded)
             })
@@ -96,7 +108,12 @@ fn deliver_issues(source: &Source, found: Issues) {
 
 /// Reads the stream of a file: the largest entry of the zip, or the file itself when it is
 /// the bare stream.
-fn read<R: Read + Seek>(mut file: R) -> Result<Data, String> {
+#[cfg(test)]
+fn read<R: Read + Seek>(file: R) -> Result<Data, String> {
+    read_progressive(file, None)
+}
+
+fn read_progressive<R: Read + Seek>(mut file: R, preview: Option<(FrameSlot, PathBuf)>) -> Result<Data, String> {
     let mut magic = [0u8; 2];
     file.read_exact(&mut magic).map_err(|e| e.to_string())?;
     file.rewind().map_err(|e| e.to_string())?;
@@ -115,7 +132,9 @@ fn read<R: Read + Seek>(mut file: R) -> Result<Data, String> {
     let parser = std::thread::Builder::new().stack_size(1 << 30)
         .spawn(move || {
             let start = std::time::Instant::now();
-            let result = smc_read::decode(&mut Blocks { reader, block: Default::default() });
+            let mut blocks = Blocks { reader, block: Default::default() };
+            let hook = preview.map(|(slot, path)| previews(slot, path));
+            let result = smc_read::decode_with_preview(&mut blocks, hook);
             eprintln!("TIMING smc decode including input waits {:?}", start.elapsed());
             result
         })
@@ -136,6 +155,44 @@ fn read<R: Read + Seek>(mut file: R) -> Result<Data, String> {
     let parsed = parser.join().map_err(|_| "The coordination stream could not be decoded")?;
     transfer.map_err(|e| e.to_string())?;
     parsed
+}
+
+/// Send cumulative samples of decoded geometry. No source elements are
+/// registered for validation until parsing and the full scene have succeeded.
+fn previews(slot: FrameSlot, path: PathBuf) -> stream::Preview {
+    let mut layer = Layer { name: "Loading preview".into(), color: DEFAULT_COLOR, colors: Some(Vec::new()), ..Layer::default() };
+    let mut mesh = mesh::Mesh::default();
+    let mut last = std::time::Instant::now();
+    let mut sample = last;
+    let mut emitted = 0;
+    let mut first = 0;
+    let start = last;
+    Box::new(move |data| {
+        if layer.triangle_count() >= 180_000 || sample.elapsed().as_millis() < 420 { return; }
+        sample = std::time::Instant::now();
+        // A mapping may not have been read yet. It joins the final mesh.
+        let empty = HashMap::new();
+        let mut shapes = mesh::Shapes::new(data, &empty);
+        let chunk = &data.elems[first..];
+        first = data.elems.len();
+        let before = layer.triangle_count();
+        for e in chunk.iter().step_by((chunk.len()/160).max(1)) {
+            if is_void(data,e) || is_space(data,e) || !(1..=512).contains(&shapes.weight(e)) { continue; }
+            mesh.clear();
+            shapes.element(e, &mut mesh);
+            if mesh.triangles() == 0 || mesh.triangles() > 1024 { continue; }
+            mesh.append_to(&mut layer.positions, &mut layer.normals, layer.colors.as_mut().unwrap(), &mut layer.indices, [184,184,189]);
+            if layer.triangle_count() >= before + 4500 { break; }
+        }
+        let count = layer.triangle_count();
+        if count == emitted || (emitted != 0 && count < 180_000 && last.elapsed().as_millis() < 1800) { return; }
+        let model = Model::new(path.clone(), "SMC preview", vec![layer.clone()]);
+        if !model.bounds.is_valid() { return; }
+        if let Ok(mut frame) = slot.lock() { *frame = Some(Arc::new(model)); }
+        eprintln!("TIMING smc preview {count} triangles at {:?}", start.elapsed());
+        emitted = count;
+        last = std::time::Instant::now();
+    })
 }
 
 struct Blocks {
@@ -171,8 +228,7 @@ fn is_space(data: &Data, e: &Elem) -> bool {
     data.text(e.ifc_type).is_some_and(|t| t.eq_ignore_ascii_case("IfcSpace"))
 }
 
-/// One layer per model (and one, switched off, for its spaces), from the lightest model up
-/// while the triangles fit. The models are made on all the processor's cores at once.
+/// One layer per model plus its normally hidden spaces. Process large sources first.
 fn layers(data: &Data) -> Result<Loaded, String> {
     let started = std::time::Instant::now();
     let source = mesh::sources(data);
@@ -180,14 +236,18 @@ fn layers(data: &Data) -> Result<Loaded, String> {
     let mut of_model: Vec<Vec<u32>> = vec![Vec::new(); data.models.len()];
     let mut weight = vec![0usize; data.models.len()];
     let mut weigher = mesh::Shapes::new(data, &source);
+    let mut distribution = [0usize; 513];
     for (k, e) in data.elems.iter().enumerate().filter(|(_, e)| !is_void(data, e)) {
         let heavy = weigher.weight(e);
         if heavy > 0 {
             of_model[e.model as usize].push(k as u32);
             weight[e.model as usize] += heavy;
+            distribution[heavy.min(512)] += 1;
         }
     }
-    let most = std::env::var("O3V_SMC_TRIANGLES").ok().and_then(|v| v.parse().ok()).unwrap_or(MOST_TRIANGLES);
+    drop(weigher);
+    let explicit = std::env::var("O3V_SMC_TRIANGLES").ok().and_then(|v| v.parse::<usize>().ok());
+    let most = explicit.unwrap_or(MOST_TRIANGLES);
     let wanted: Vec<String> = std::env::var("O3V_SMC_MODELS").map(|v| v.split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
     let mut order: Vec<usize> = (0..data.models.len()).filter(|&k| weight[k] > 0).collect();
     order.sort_by_key(|&k| weight[k]);
@@ -196,12 +256,23 @@ fn layers(data: &Data) -> Result<Loaded, String> {
     // what the system has free now: a model that would not fit is left out and named, instead of
     // the allocation failing
     let memory = crate::memory::Budget::free_now();
+    let sum = weight.iter().sum::<usize>();
+    let target = if explicit.is_none() && wanted.is_empty() && sum > most {
+        // Leave headroom for GPU staging, property strings, transient geometry
+        // and elements that cannot be reduced without losing the whole surface.
+        let limit = memory.left().map_or(14_000_000, |b| (b / 512) as usize).min(14_000_000);
+        let estimate = |cap: usize| distribution.iter().enumerate().map(|(n, count)| n.min(cap) * count).sum::<usize>();
+        let cap = (12..=512).rev().find(|&n| estimate(n) <= limit).unwrap_or(12);
+        eprintln!("TIMING smc overview {} sources, {} elements, {sum} estimated triangles, target {cap} per element", order.len(), distribution.iter().sum::<usize>());
+        Some(cap)
+    } else { None };
     let mut memory_skipped = Vec::new();
     let mut triangle_skipped = Vec::new();
     for &k in &order {
         let named = wanted.iter().any(|w| model_name(data, k).to_lowercase().contains(w));
-        let wished = (wanted.is_empty() && total + weight[k] <= most) || named;
-        if wished && !memory.take(crate::memory::mesh_bytes(weight[k] as u64)) {
+        let wished = target.is_some() || (wanted.is_empty() && total + weight[k] <= most) || named;
+        let estimate = target.map_or(weight[k], |cap| weight[k].min(of_model[k].len().saturating_mul(cap)));
+        if wished && !memory.take(crate::memory::mesh_bytes(estimate as u64)) {
             eprintln!("left out, not enough free memory: {} (about {} triangles)", model_name(data, k), weight[k]);
             memory_skipped.push(model_name(data, k));
         } else if wished {
@@ -220,6 +291,7 @@ fn layers(data: &Data) -> Result<Loaded, String> {
     // the heaviest first, so the threads end together; each takes the next model
     taken.sort_by_key(|&k| std::cmp::Reverse(weight[k]));
     let next = std::sync::atomic::AtomicUsize::new(0);
+    let simplified = std::sync::atomic::AtomicUsize::new(0);
     let made: Mutex<Vec<(usize, Vec<Layer>)>> = Mutex::new(Vec::new());
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 12).min(taken.len().max(1));
     std::thread::scope(|scope| {
@@ -228,7 +300,8 @@ fn layers(data: &Data) -> Result<Loaded, String> {
                 let mut shapes = mesh::Shapes::new(data, &source);
                 loop {
                     let Some(&model) = taken.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) else { break };
-                    let layers = model_layers(data, &mut shapes, model, &of_model[model]);
+                    let (layers, reduced) = model_layers(data, &mut shapes, model, &of_model[model], target);
+                    simplified.fetch_add(reduced, std::sync::atomic::Ordering::Relaxed);
                     made.lock().unwrap_or_else(|e| e.into_inner()).push((model, layers));
                 }
             });
@@ -244,6 +317,7 @@ fn layers(data: &Data) -> Result<Loaded, String> {
         total: order.len(),
         skipped_memory: memory_skipped.len(),
         skipped_triangles: triangle_skipped.len(),
+        simplified_elements: simplified.into_inner(),
     });
     project.info.push(("Models with geometry loaded".into(), format!("{count} of {}", order.len())));
     for (reason, omitted) in [("memory limit", memory_skipped), ("triangle limit", triangle_skipped)] {
@@ -256,7 +330,9 @@ fn layers(data: &Data) -> Result<Loaded, String> {
 }
 
 /// The layer of a model and the one of its spaces, from its elements.
-fn model_layers(data: &Data, shapes: &mut mesh::Shapes, model: usize, elements: &[u32]) -> Vec<Layer> {
+fn model_layers(data: &Data, shapes: &mut mesh::Shapes, model: usize, elements: &[u32], target: Option<usize>) -> (Vec<Layer>, usize) {
+    let mut overview = smc_read::overview::Overview::default();
+    let mut reduced = 0;
     let grey = DEFAULT_COLOR.map(|c| (c * 255.0).round() as u8);
     let name = model_name(data, model);
     let mut out: Vec<Layer> = Vec::new();
@@ -269,7 +345,15 @@ fn model_layers(data: &Data, shapes: &mut mesh::Shapes, model: usize, elements: 
         if mesh.triangles() == 0 {
             continue;
         }
+        if target.is_some_and(|cap| overview.reduce(&mut mesh, cap)) { reduced += 1; }
         let space = is_space(data, e);
+        // Split between elements, before a layer can exceed one GPU buffer.
+        // Otherwise the general splitter remaps millions of vertices that
+        // already have disjoint per-element indices.
+        if place[space as usize].is_some_and(|i| {
+            out[i].vertex_count() + mesh.positions.len()/3 > crate::model::MAX_PART_VERTICES
+                || out[i].triangle_count() + mesh.triangles() > crate::model::MAX_PART_TRIANGLES
+        }) { place[space as usize] = None; }
         let at = *place[space as usize].get_or_insert_with(|| {
             out.push(Layer { name: if space { format!("{name} (IfcSpace)") } else { name.clone() }, color: DEFAULT_COLOR, colors: Some(Vec::new()), hidden: space, ..Layer::default() });
             out.len() - 1
@@ -280,9 +364,17 @@ fn model_layers(data: &Data, shapes: &mut mesh::Shapes, model: usize, elements: 
         mesh.append_to(&mut layer.positions, &mut layer.normals, layer.colors.get_or_insert_with(Vec::new), &mut layer.indices, grey);
         let id = k as u64 + 1;
         layer.elements.push((id, first, count));
-        layer.props.push((id, props(data, e, &name)));
+        layer.props.push((id, smc_read::properties::props(data, e, &name)));
     }
-    out
+    for hidden in [false, true] {
+        let n = out.iter().filter(|l| l.hidden == hidden).count();
+        if n > 1 {
+            for (i, layer) in out.iter_mut().filter(|l| l.hidden == hidden).enumerate() {
+                layer.name.push_str(&format!(" (part {}/{n})", i+1));
+            }
+        }
+    }
+    (out, reduced)
 }
 
 /// A moment in milliseconds since 1970, as BCF writes its dates.
@@ -390,46 +482,6 @@ fn issues(data: &Data) -> Issues {
     }
     out.topics.sort_by_key(|t| t.index);
     out
-}
-
-/// What an element says of itself, as the flat object the properties panel shows.
-fn props(data: &Data, e: &Elem, model: &str) -> String {
-    let mut map = serde_json::Map::new();
-    let plain = |v: V| -> Option<serde_json::Value> {
-        match v {
-            V::Str(_) => data.text(v).filter(|s| !s.is_empty()).map(|s| s.into()),
-            V::Num(x) if x.is_finite() => Some((((x as f64) * 1e4).round() / 1e4).into()),
-            V::Int(n) => Some(n.into()),
-            V::Bool(b) => Some(b.into()),
-            _ => None,
-        }
-    };
-    for (key, v) in [("IfcType", e.ifc_type), ("Name", e.name), ("GlobalId", e.guid), ("ObjectType", e.object_type), ("Description", e.description), ("Tag", e.tag)] {
-        if let Some(value) = plain(v) {
-            map.insert(key.into(), value);
-        }
-    }
-    map.insert("Model".into(), model.into());
-    for &(class, field, v) in e.own.iter() {
-        if let (Some(value), Some(f)) = (plain(v), data.classes[class as usize].fields.get(field as usize)) {
-            map.entry(f.name.to_string()).or_insert(value);
-        }
-    }
-    // the sets of properties, each property as `Set.Property`
-    let V::Props(all) = e.psets else { return serde_json::Value::Object(map).to_string() };
-    for set in data.list(data.props[all as usize].1) {
-        let V::Props(k) = *set else { continue };
-        let (name, list) = data.props[k as usize];
-        let set_name = data.text(name).unwrap_or("");
-        for item in data.list(list) {
-            let V::Named(n) = *item else { continue };
-            let (key, v) = data.named[n as usize];
-            if let (Some(key), Some(value)) = (data.text(key), plain(v)) {
-                map.entry(if set_name.is_empty() { key.to_string() } else { format!("{set_name}.{key}") }).or_insert(value);
-            }
-        }
-    }
-    serde_json::Value::Object(map).to_string()
 }
 
 #[cfg(test)]

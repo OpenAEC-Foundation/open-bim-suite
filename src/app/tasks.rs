@@ -8,7 +8,16 @@ pub fn load_task(sources: Vec<loaders::Source>, progress: Arc<loaders::Progress>
             let (tx, rx) = iced::futures::channel::oneshot::channel();
             std::thread::spawn(move || {
                 // the model first: its drawings are read while it shows (`later`)
-                let _ = tx.send(loaders::load_first(&sources, &progress).map(Arc::new));
+                let loaded = loaders::load_first(&sources, &progress).map(Arc::new);
+                if let Ok(model) = &loaded {
+                    if progress.preview.is_some() && model.project.geometry_coverage.is_some() {
+                        let time = Instant::now();
+                        let index = Arc::new(ExplodeIndex::new(model));
+                        if let Ok(mut slot) = progress.scene_index.lock() { *slot = Some((model.id, index)); }
+                        eprintln!("TIMING smc scene index {:?}", time.elapsed());
+                    }
+                }
+                let _ = tx.send(loaded);
             });
             rx.await.unwrap_or_else(|_| Err("loader thread stopped".to_string()))
         },

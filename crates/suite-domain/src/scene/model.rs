@@ -272,6 +272,8 @@ pub struct GeometryCoverage {
     pub total: usize,
     pub skipped_memory: usize,
     pub skipped_triangles: usize,
+    /// Number of individual elements represented by reduced surface meshes.
+    pub simplified_elements: usize,
 }
 
 /// Project data besides geometry (Revit): project information, levels, phases, grids, rooms,
@@ -1154,10 +1156,19 @@ impl Model {
     }
 
     /// Builds a model from layers: drops empty layers and computes the bounds.
-    pub fn new(path: PathBuf, format: impl Into<String>, mut layers: Vec<Layer>) -> Self {
+    pub fn new(path: PathBuf, format: impl Into<String>, layers: Vec<Layer>) -> Self {
+        Self::from_layers(path, format, layers, false)
+    }
+
+    /// The caller has already given each element its own vertex range.
+    pub(crate) fn from_disjoint(path: PathBuf, format: impl Into<String>, layers: Vec<Layer>) -> Self {
+        Self::from_layers(path, format, layers, true)
+    }
+
+    fn from_layers(path: PathBuf, format: impl Into<String>, mut layers: Vec<Layer>, disjoint: bool) -> Self {
         let props: HashMap<u64, String> = layers.iter_mut().flat_map(|l| std::mem::take(&mut l.props)).collect();
         layers.retain(|l| (l.points || !l.indices.is_empty() || !l.lines.is_empty()) && !l.positions.is_empty());
-        layers.iter_mut().for_each(unshare_element_vertices);
+        if !disjoint { layers.iter_mut().for_each(unshare_element_vertices); }
         let layers: Vec<Layer> = layers
             .into_iter()
             .flat_map(|l| if l.points { split_points(l, MAX_PART_POINTS) } else { split_layer(l, MAX_PART_VERTICES, MAX_PART_TRIANGLES) })

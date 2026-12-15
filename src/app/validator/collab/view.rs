@@ -168,6 +168,11 @@ impl App {
             .spacing(6)
             .align_y(Alignment::Center);
             rows = rows.push(line);
+            if let Some(c) = entry.model.project.geometry_coverage.filter(|c| c.simplified_elements > 0) {
+                let note = format!("{}/{} models loaded. {} elements use reduced detail. Geometry checks are approximate.",
+                    c.loaded, c.total, c.simplified_elements);
+                rows = rows.push(named(text(note.clone()).size(12).color(Tone::Warning.color(look)), Node::new(Role::Label, note)));
+            }
             if let Some(c) = entry.model.project.geometry_coverage.filter(|c| c.loaded < c.total) {
                 let reason = match (c.skipped_memory > 0, c.skipped_triangles > 0) {
                     (true, true) => l.text("geheugen- en driehoekslimiet", "memory and triangle limits"),
@@ -516,7 +521,7 @@ impl App {
         let results = !state.checked.is_empty();
         let settings = !results || state.show_check_settings;
         let mut actions = row![
-            w::button(look, l.text("Model controleren", "Check model"), K::Primary, D::Compact, None, (!state.running).then(|| go(Event::Check))),
+            w::button(look, l.text("Model controleren", "Check model"), K::Primary, D::Compact, None, (!state.running && self.preview_fit.is_none()).then(|| go(Event::Check))),
         ].spacing(6);
         if results {
             let toggle = if settings { l.text("Resultaten tonen", "Show results") } else { l.text("Regels wijzigen", "Edit rules") };
@@ -848,7 +853,7 @@ impl App {
         }
         list = list.push(
             row![
-                w::button(look, l.text("Clashes zoeken", "Find clashes"), K::Primary, D::Compact, None, (!state.running).then(|| go(Event::Clash))),
+                w::button(look, l.text("Clashes zoeken", "Find clashes"), K::Primary, D::Compact, None, (!state.running && self.preview_fit.is_none()).then(|| go(Event::Clash))),
                 w::button(look, l.text("Nieuwe test", "New test"), K::Secondary, D::Compact, None, Some(go(Event::AddClashRule))),
                 w::button(look, l.text("Selectie clashen", "Clash selection"), K::Secondary, D::Compact, None, (!state.running && self.sel.items().iter().any(|i| matches!(i, Pickable::Element(_)))).then(|| go(Event::ClashSelection))),
             ]

@@ -67,6 +67,8 @@ pub struct App {
     /// The files of the load running now, and whether it replaces the last model (a restack).
     pub(in crate::app) loading_stack: (Vec<loaders::Source>, bool),
     pub visible: Vec<bool>,
+    /// Last automatically fitted preview. A navigation change takes precedence over future fits.
+    pub(crate) preview_fit: Option<Camera>,
     pub camera: Camera,
     pub mode: RenderMode,
     pub grid: bool,
@@ -457,6 +459,7 @@ impl Default for App {
             layer_stack: (Vec::new(), None),
             loading_stack: (Vec::new(), false),
             visible: Vec::new(),
+            preview_fit: None,
             camera: Camera::default(),
             mode: RenderMode::Solid,
             grid: true,

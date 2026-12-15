@@ -103,6 +103,10 @@ impl App {
             self.collab.dialog_open = false;
             self.collab.notice = None;
         }
+        if self.preview_fit.is_some() && matches!(event, Event::Check | Event::Clash | Event::Export(_) | Event::ExportTo(_, Some(_))) {
+            self.collab_note(Tone::Warning, "Wait for the model to finish loading before checking geometry or exporting a report.");
+            return Task::none();
+        }
         if self.collab.running && matches!(event, Event::Export(_) | Event::ExportTo(_, Some(_))) {
             self.collab_note(Tone::Info, l.text("Wacht tot de lopende taak klaar is.", "Wait for the current task to finish."));
             return Task::none();

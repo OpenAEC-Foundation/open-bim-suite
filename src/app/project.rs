@@ -156,8 +156,16 @@ impl App {
     }
 
     pub(in crate::app) fn set_scene(&mut self, model: Arc<Model>) {
-        // its edges are found ahead, so wireframe and hidden lines show at once
-        crate::viewport::render::precompute_edges(&model);
+        let prepared = match &self.status {
+            Status::Loading { progress, .. } => progress.scene_index.lock().ok()
+                .and_then(|mut slot| slot.take()).filter(|(id, _)| *id == model.id).map(|(_, index)| index),
+            _ => None,
+        };
+        // On very large overviews, generate feature edges on request. Welding
+        // all sources here competes with the GPU upload for memory and CPU.
+        if !model.project.geometry_coverage.is_some_and(|c| c.simplified_elements > 0) {
+            crate::viewport::render::precompute_edges(&model);
+        }
         // the views' tabs close: the 3D view's layers and undo come back first
         self.load_view(None);
         self.parked_histories.clear();
@@ -168,6 +176,9 @@ impl App {
             model.file_name(),
             model.load_time.as_secs_f32()
         ));
+        if let Some(c) = model.project.geometry_coverage.filter(|c| c.simplified_elements > 0) {
+            self.status = Status::Loaded(format!("{}/{} models loaded · Reduced detail · {}", c.loaded, c.total, model.file_name()));
+        }
         if let Some(c) = model.project.geometry_coverage.filter(|c| c.loaded < c.total) {
             self.status = Status::Loaded(format!("Partial geometry · {}/{} models loaded · {}", c.loaded, c.total, model.file_name()));
         }
@@ -213,7 +224,7 @@ impl App {
         self.measurements.clear();
         self.flip_up = false;
         self.layer_filter.clear();
-        self.explode_index = self.model.as_deref().map(|m| Arc::new(ExplodeIndex::new(m)));
+        self.explode_index = prepared.or_else(|| self.model.as_deref().map(|m| Arc::new(ExplodeIndex::new(m))));
         self.explode_on = false;
         self.explode = [0.0; 3];
         self.update_explode();
@@ -274,7 +285,11 @@ impl App {
         sources.push(source.clone());
         self.loading_stack = (sources.clone(), restack);
         self.adding_model = add;
-        let progress = Arc::new(loaders::Progress::default());
+        let mut progress = loaders::Progress::default();
+        if !add && self.model.is_none() && source.extension() == "smc" {
+            progress.preview = Some(Arc::default());
+        }
+        let progress = Arc::new(progress);
         self.status = Status::Loading { file: source.name(), since: Instant::now(), progress: progress.clone() };
         load_task(sources, progress)
     }

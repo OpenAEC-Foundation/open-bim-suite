@@ -6,6 +6,9 @@ impl App {
     pub(in crate::app) fn status_bar(&self, p: Palette) -> Element<'_, Message> {
         let (msg, color) = match &self.status {
             Status::Ready => ("Ready".to_string(), p.status_text),
+            Status::Loading { file, since, .. } if self.preview_fit.is_some() => {
+                (format!("Preview · Loading {file} · {:.0} s · Zoom and orbit available", since.elapsed().as_secs_f32()), p.accent)
+            }
             Status::Loading { file, since, .. } => {
                 (format!("Loading {file}… {:.0} s", since.elapsed().as_secs_f32()), p.accent)
             }

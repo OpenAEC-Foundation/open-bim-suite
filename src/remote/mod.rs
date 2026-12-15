@@ -877,13 +877,16 @@ impl App {
 
     fn model_json(&self) -> Value {
         let Some(m) = &self.model else { return Value::Null };
-        let elements: usize = element_layers(m).len();
+        // The SMC loader emits one property record per drawable element,
+        // including elements split between two GPU buffers.
+        let elements = if m.project.geometry_coverage.is_some() { m.props.len() } else { element_layers(m).len() };
         let mut out = json!({
             "file": m.path.display().to_string(),
             "format": m.format,
             "file_size_bytes": m.file_size,
             "load_time_s": round(m.load_time.as_secs_f32()),
             "layers": m.layers.len(),
+            "preview": self.preview_fit.is_some(),
             "vertices": m.vertex_count(),
             "triangles": m.triangle_count(),
             "points": m.point_count(),
