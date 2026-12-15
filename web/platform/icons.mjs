@@ -16,6 +16,8 @@ export const ICONS = [
   "object.hide", "object.show", "object.layers", "section.box", "section.clear", "measure.distance",
   "file.open", "file.import", "project.folder", "project.compare-reference", "panel.left", "panel.right", "panel.properties", "panel.model-tree", "panel.element-visibility",
   "ifc.validate", "ifc.compare-files", "validation.workspace", "team.add", "map.export-image", "pile.columns", "draw.dimension", "draw.text", "draw.coordinate", "panel.tags", "resource.level",
+  "file.save", "file.download", "tree.collapse", "tree.expand", "budget.add-item", "list.item-add", "view.list", "view.search", "report.generate", "report.calculation-block", "project.properties", "project.option-set", "report.table-block", "report.appendix-add", "extension.install-file",
+  "category.network", "edit.copy", "view.report-json",
   "ui.settings", "ui.help", "ui.refresh", "ui.close", "status.info", "status.success", "status.warning", "status.error", "status.pending",
 ];
 

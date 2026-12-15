@@ -1,3 +1,4 @@
+import { Group, Large, PageTools } from "../../Ribbon.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { withPlatform } from "../../project.js";
 import { CONDITIONS, conditionColour, nextMaintenance, openFaults, overdue, takeOver } from "./fm.js";
@@ -72,6 +73,17 @@ function Management({ project, editable, keep, run }) {
   const now = today();
   return (
     <section className="sheet fm">
+      <PageTools>
+        <Group name="Assets">
+          <Large icon="panel.model-tree" label="Read model" disabled={!editable || busy} onClick={take} />
+          <Large icon="file.save" label="Save" disabled={!editable || !changed} onClick={() => save()} />
+        </Group>
+        <Group name="Show">
+          <Large icon="view.list" label="All" on={kind === ""} onClick={() => setKind("")} />
+          <Large icon="view.grid" label="Space" on={kind === "Space"} onClick={() => setKind("Space")} />
+          <Large icon="ui.settings" label="Installation" on={kind === "Installation"} onClick={() => setKind("Installation")} />
+        </Group>
+      </PageTools>
       <h1>Open FM Studio</h1>
       <p className="lead">Building management on the model. The spaces and installations of the models are taken over as management objects, each linked to its element. Per object: its brand and type, how often it is maintained and when that was last done, its condition (NEN 2767, 1 to 6) and the faults reported on it.</p>
       {note && <p className="note">{note}</p>}

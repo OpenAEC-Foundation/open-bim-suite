@@ -325,6 +325,8 @@ impl App {
         let (dimensions, crop) = self.document.view_marks(view)?;
         // sections are drawn on floor plans, and shown there
         let is_plan = self.document.plan(view).is_some();
+        let rules = self.view_rules(view);
+        let style = &self.document.view_presentation(view)["drawingStyle"];
         Some(ViewMarks {
             view: Arc::from(view),
             frame,
@@ -352,7 +354,11 @@ impl App {
             sections: crate::drawing2d::plan_sections(&self.document, view),
             section_marks: crate::drawing2d::plan_section_marks(&self.document, view).into_iter().map(|(k, ..)| k).collect(),
             open_sections: self.document.sections().iter().enumerate().filter(|(_, s)| self.open_plans.iter().any(|p| p.path == s.path)).map(|(k, _)| k).collect(),
-            grid: self.view_rules(view).grid,
+            grid: rules.grid,
+            note_height: self.document.view_note_height(view),
+            // Preserve the usual screen weights until the view has explicit paper weights.
+            paper_weights: [style["cut_mm"].as_f64().map(|_| rules.cut.width), style["beyond_mm"].as_f64().map(|_| rules.beyond.width)],
+            hatch: style["hatched"].as_bool().unwrap_or(true),
             word: l.text("Doorsnede", "Section"),
             pick: self.mark_pick,
             more: self.lines_picked(),
@@ -881,6 +887,9 @@ pub struct ViewMarks {
     pub locked_grids: Vec<String>,
     /// How the view's kind of drawing draws those grid lines and levels.
     pub grid: bim_library::drawing::Drawn,
+    pub note_height: f64,
+    pub paper_weights: [Option<f64>; 2],
+    pub hatch: bool,
     /// The elements selected: what the view cuts of them shows as a whole in the accent colour.
     pub selected: Vec<u64>,
     /// The lines picked beside `pick`, each shape by its first line.
@@ -935,6 +944,8 @@ const GRIP: f32 = 10.0;
 /// The cut of a view as its tab shows it under its marks: the cut faces in their hatch and, on
 /// paper, the lines of the cut and of what is seen beyond it.
 pub(crate) struct CutUnder {
+    pub paper_weights: [Option<f64>; 2],
+    pub hatch: bool,
     pub frame: DrawingFrame,
     pub camera: crate::viewport::camera::Camera,
     pub scale: f64,
@@ -974,7 +985,7 @@ impl crate::kept_canvas::Drawing for CutUnder {
             [(x.x - o.x) / per_metre, (x.y - o.y) / per_metre, (y.x - o.x) / per_metre, (y.y - o.y) / per_metre].map(|v| (v * 1e4).round())
         });
         crate::kept_canvas::key(
-            &[self.scale as f32, self.ink.r, self.ink.g, self.ink.b],
+            &[self.scale as f32, self.ink.r, self.ink.g, self.ink.b, self.paper_weights[0].unwrap_or_default() as f32, self.paper_weights[1].unwrap_or_default() as f32, u8::from(self.hatch) as f32],
             &format!("{:?}{:?}{:?}{:?}{}{:?}{:?}", turn, self.frame, self.crop, self.cut.as_ref().map(|c| c.stamp.0), self.on_paper, (!self.camera.ortho).then_some(self.camera), self.fills),
         )
     }
@@ -1015,7 +1026,9 @@ impl crate::kept_canvas::Drawing for CutUnder {
             (Some(a), Some(b)) => a.distance(b),
             _ => 0.0,
         });
-        crate::app::hatch::draw_fills(frame, cut, self.crop, &|q| self.px(&screen, q), per_metre, if self.on_paper { None } else { Some(ink) });
+        if self.hatch {
+            crate::app::hatch::draw_fills(frame, cut, self.crop, &|q| self.px(&screen, q), per_metre, if self.on_paper { None } else { Some(ink) });
+        }
         // off paper the 3D view draws the lines, but not over fills laid on it
         if !self.on_paper && self.fills.is_empty() {
             return;
@@ -1039,10 +1052,13 @@ impl crate::kept_canvas::Drawing for CutUnder {
             frame.stroke(&path, Stroke::default().with_color(color).with_width(width));
         };
         let beyond = Color { a: 0.55, ..ink };
-        stroke(&cut.below, beyond, 0.5);
-        stroke(&cut.segments, ink, 1.1);
+        let px_per_mm = (per_metre * self.scale as f32 / 1000.0).max(2.0);
+        let [cut_px, beyond_px] = self.paper_weights.map(|pen| pen.map(|mm| (mm as f32 * px_per_mm).max(0.25)));
+        let (cut_px, beyond_px) = (cut_px.unwrap_or(1.1), beyond_px.unwrap_or(0.5));
+        stroke(&cut.below, beyond, beyond_px);
+        stroke(&cut.segments, ink, cut_px);
         for inked in &cut.inked {
-            let (plain, width) = if inked.cut { (ink, 1.1) } else { (beyond, 0.5) };
+            let (plain, width) = if inked.cut { (ink, cut_px) } else { (beyond, beyond_px) };
             let color = inked.ink.color.map_or(plain, |c| Color::from_rgb8(c[0], c[1], c[2]));
             stroke(&inked.lines, color, inked.ink.wide(width, inked.cut));
         }
@@ -1057,7 +1073,7 @@ impl ViewMarks {
         let paper_color = if dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE };
         // the cut in its hatch and its lines: a layer of its own under the marks, kept while the
         // view only moves or zooms
-        let under = CutUnder { frame: self.frame, camera: self.camera, scale: self.scale, crop: self.crop, cut: self.cut.clone(), fills: self.fills.clone(), on_paper: self.on_paper, ink: self.palette.text };
+        let under = CutUnder { paper_weights: self.paper_weights, hatch: self.hatch, frame: self.frame, camera: self.camera, scale: self.scale, crop: self.crop, cut: self.cut.clone(), fills: self.fills.clone(), on_paper: self.on_paper, ink: self.palette.text };
         let Some(image) = self.image.clone() else {
             let paper = self.on_paper.then_some(paper_color);
             return crate::clip::clip(iced::widget::stack![crate::kept_canvas::moved(under, paper), canvas(self).width(Fill).height(Fill)]);
@@ -1774,7 +1790,7 @@ impl canvas::Program<Message> for ViewMarks {
                     let at = draw_level_mark(&mut frame, c, size, ink);
                     draw_note(&mut frame, at, &bim_core::nap::level_label(aim[1], self.heights.0, self.heights.1), size, ink, Align::Left, 0.0);
                 }
-                (Some(wording), _) => draw_note(&mut frame, c, wording, self.note_size(&screen, aim, NOTE_SIZE), Color { a: 0.6, ..p.accent }, Align::Left, 0.0),
+                (Some(wording), _) => draw_note(&mut frame, c, wording, self.note_size(&screen, aim, self.note_height), Color { a: 0.6, ..p.accent }, Align::Left, 0.0),
                 (None, Some(from)) if self.cutting => self.draw_section(&mut frame, &screen, from, aim, String::new(), p.accent),
                 (None, Some(from)) => {
                     if let Some(a) = self.px(&screen, from) {

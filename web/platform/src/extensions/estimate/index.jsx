@@ -1,3 +1,4 @@
+import { Group, Large, PageTools } from "../../Ribbon.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { pdfText } from "../contractor/piles.js";
 import { linesOf, linesOfElement, modelQuantity, readEstimate, ruleElements, sum, withEstimate } from "./estimate.js";
@@ -113,13 +114,22 @@ function Estimate({ project, editable, keep, run }) {
   const chapters = useMemo(() => [...new Map(state.lines.map((l) => [l.chapter, l.chapterName])).entries()], [state.lines]);
   const linkedLines = state.lines.filter(has);
   const listed = state.lines.filter((l) => only === "" || (only === "linked" ? has(l) : only === "other" ? !has(l) : String(l.chapter) === only));
+  const source = useRef(null);
+  const save = () => { keep(withEstimate(project.source, state)); setChanged(false); };
   return (
     <section className="sheet estimate">
+      <PageTools>
+        <Group name="Estimate">
+          <Large icon="file.open" label="Choose PDF" disabled={!editable || busy || !files.length} onClick={() => source.current.showPicker ? source.current.showPicker() : source.current.focus()} />
+          <Large icon="report.calculation-block" label="Count elements" disabled={busy || !state.lines.length} onClick={count} />
+          <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
+        </Group>
+      </PageTools>
       <h1>Estimate</h1>
       <p className="lead">The cost estimate over the model. Each line is linked to the elements it pays for; beside the quantity of the estimate stands what the model has of them. A line that pays for nothing in the model says what it does pay for.</p>
       {note && <p className="note">{note}</p>}
       <div className="pi-actions">
-        <select value="" disabled={!editable || busy} onChange={(e) => e.target.value && read(e.target.value, e.target.selectedOptions[0].textContent)} aria-label="Estimate of the project">
+        <select ref={source} value="" disabled={!editable || busy} onChange={(e) => e.target.value && read(e.target.value, e.target.selectedOptions[0].textContent)} aria-label="Estimate of the project">
           <option value="">{files.length ? "Read an estimate of the project (PDF)…" : "No estimate among the documents"}</option>
           {files.map((f) => (
             <option key={f.url} value={f.url}>
@@ -131,7 +141,7 @@ function Estimate({ project, editable, keep, run }) {
           {busy ? "Reading…" : "Count the elements"}
         </button>
         {editable && (
-          <button className="pi-save" disabled={!changed} onClick={() => { keep(withEstimate(project.source, state)); setChanged(false); }}>
+          <button className="pi-save" disabled={!changed} onClick={save}>
             Save in the project file
           </button>
         )}

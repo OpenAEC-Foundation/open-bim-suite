@@ -1,3 +1,4 @@
+import { Group, Large, PageTools } from "./Ribbon.jsx";
 import React, { useEffect, useState } from "react";
 import { ACTOR_ROLES, readProcedures, withProcedures } from "./project.js";
 
@@ -36,8 +37,21 @@ export default function Procedures({ project, editable, keep }) {
   const subjects = [...project.models.map((m) => ({ key: `model:${m.path}`, label: m.name })), ...project.reports.map((r) => ({ key: `report:${r.id}`, label: r.title })), ...project.links.map((l) => ({ key: `document:${l.url}`, label: l.label }))];
   const label = (key) => subjects.find((s) => s.key === key)?.label ?? key;
 
+  const addProcedure = () => set({ procedures: [...procedures, { id: id(), name: "New procedure", purpose: "", steps: [step("First step", "Other")] }] });
+  const addPackage = () => set({ packages: [...packages, { id: id(), name: "New work package", procedure: procedures[0]?.id ?? "", step: procedures[0]?.steps[0]?.id ?? "", party: "", status: "Not started", due: "", about: [] }] });
+  const save = async () => {
+    await keep(withProcedures(project.source, state));
+    setChanged(false);
+  };
   return (
     <section className="sheet procedures">
+      <PageTools>
+        <Group name="Workflow">
+          <Large icon="list.item-add" label="Add procedure" disabled={!editable} onClick={addProcedure} />
+          <Large icon="budget.add-item" label="Add package" disabled={!editable} onClick={addPackage} />
+          <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
+        </Group>
+      </PageTools>
       <h1>Procedures</h1>
       <p className="lead">How the project works: the procedures (workflows of steps, each with who does it) and the work packages that follow them. Kept in the project file (IFCX).</p>
 
@@ -118,7 +132,7 @@ export default function Procedures({ project, editable, keep }) {
       ))}
       {editable && (
         <div className="opt-range">
-          <button className="add" onClick={() => set({ procedures: [...procedures, { id: id(), name: "New procedure", purpose: "", steps: [step("First step", "Other")] }] })}>
+          <button className="add" onClick={addProcedure}>
             Add procedure
           </button>
           <span>or start from</span>
@@ -232,16 +246,13 @@ export default function Procedures({ project, editable, keep }) {
       )}
       {editable && (
         <div className="pi-actions">
-          <button className="add" onClick={() => set({ packages: [...packages, { id: id(), name: "New work package", procedure: procedures[0]?.id ?? "", step: procedures[0]?.steps[0]?.id ?? "", party: "", status: "Not started", due: "", about: [] }] })}>
+          <button className="add" onClick={addPackage}>
             Add work package
           </button>
           <button
             className="pi-save"
             disabled={!changed}
-            onClick={async () => {
-              await keep(withProcedures(project.source, state));
-              setChanged(false);
-            }}
+            onClick={save}
           >
             Save in the project file
           </button>

@@ -425,6 +425,24 @@ impl Document {
         self.plan(path).map(|p| &p.presentation).or_else(|| self.section(path).map(|s| &s.presentation)).unwrap_or(&Value::Null)
     }
 
+    /// Store drawing overrides alongside the existing crop, symbols and source metadata.
+    pub fn set_view_presentation(&mut self, path: &str, value: Value) -> bool {
+        let target = if let Some(plan) = self.plans.iter_mut().find(|p| p.path == path) {
+            &mut plan.presentation
+        } else if let Some(section) = self.sections.iter_mut().find(|s| s.path == path) {
+            &mut section.presentation
+        } else {
+            return false;
+        };
+        *target = value;
+        true
+    }
+
+    pub fn view_note_height(&self, path: &str) -> f64 {
+        self.view_presentation(path)["drawingStyle"]["text_mm"].as_f64()
+            .filter(|n| (0.5..=50.0).contains(n)).map_or(NOTE_HEIGHT, |n| n / 1000.0)
+    }
+
     pub fn view_is_schedule(&self, path: &str) -> bool {
         self.view_drawing(path) == Some("pile-schedule") || self.view_presentation(path)["legend"].is_object()
     }

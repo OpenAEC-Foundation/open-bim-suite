@@ -11,5 +11,6 @@ import "./blueprint/StatusBar.css";
 import "./blueprint/ribbon/Ribbon.css";
 import App from "./App.jsx";
 import "./styles.css";
+import "./ProjectTree.css";
 
 createRoot(document.getElementById("root")).render(<App />);

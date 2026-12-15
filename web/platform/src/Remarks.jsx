@@ -28,13 +28,12 @@ async function markupsOf(url) {
   return out;
 }
 
-export default function Remarks({ project, editable, keep, run: send, ready, selection, user, onPdf, onNote, onSaid = onNote }) {
+export default function Remarks({ project, pins, setPins, editable, keep, run: send, ready, selection, user, onPdf, onNote, onSaid = onNote }) {
   // the viewer may not be there yet: then a command answers nothing
   const run = (cmd, args) => Promise.resolve(send(cmd, args));
   const [issues, setIssues] = useState(() => readIssues(project.source));
   const [open, setOpen] = useState(null);
   const [only, setOnly] = useState("");
-  const [pins, setPins] = useState(true);
   const [reply, setReply] = useState("");
   const [fresh, setFresh] = useState("");
   const [busy, setBusy] = useState(null);
@@ -80,7 +79,13 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
   useEffect(() => {
     if (!ready) return;
     const set = pins ? issues.map((i, k) => ({ i, k, at: placed[k] })).filter((r) => r.at && (only === "" || r.i.document === only)).map((r) => ({ at: r.at, number: String(r.k + 1), text: r.i.title, done: r.i.status === "Closed", open: r.i.guid === open })) : [];
-    run("remarks", set.length ? { set } : { clear: true }).then(() => setPinned(set.length)).catch(() => setPinned(0));
+    let current = true;
+    run("remarks", set.length ? { set } : { clear: true }).then(() => {
+      if (current) setPinned(set.length);
+    }).catch((error) => {
+      if (current) onNote(String(error.message ?? error));
+    });
+    return () => { current = false; };
   }, [ready, pins, issues, placed, open, only]);
   const goTo = (at) => run("set_camera", { eye: [at[0] + 6, at[1] - 6, at[2] + 6], target: at }).catch(() => null);
   const pick = (issue, k) => {

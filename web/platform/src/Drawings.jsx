@@ -1,3 +1,4 @@
+import { Branch } from "./ProjectTree.jsx";
 import React, { useEffect, useState } from "react";
 import { PLATFORM, PROJECT, withPlatform } from "./project.js";
 import { opensInPdfStudio } from "./PdfStudio.jsx";
@@ -15,16 +16,13 @@ const KINDS = [["plan", "Plans"], ["foundation", "Foundation"], ["pile plan", "P
 const kindOf = (d) => (KINDS.some(([k]) => k === d.kind) ? d.kind : "other");
 const number = (text) => Number(String(text).replace(",", "."));
 
-export default function Drawings({ project, run, ready, session, editable, keep, onNote, onSaid, title, folded, onPdf, filter }) {
+export default function Drawings({ tree, project, run, ready, session, editable, keep, onNote, onSaid, title, folded, onPdf, items }) {
   // of this session of the viewer: the underlay each drawing is (by its address), and the levels
   const [laid, setLaid] = useState({});
   const [levels, setLevels] = useState([]);
   const [open, setOpen] = useState(null);
   const [drafts, setDrafts] = useState({});
   const [busy, setBusy] = useState(null);
-  // the groups that are folded away: a party, or a kind of drawing of a party
-  const [folds, setFolds] = useState({});
-  const fold = (key) => setFolds((all) => ({ ...all, [key]: !all[key] }));
   // the version of a drawing that is laid, where it has more than one: by the drawing, the file
   const [picked, setPicked] = useState({});
   const fileOf = (url) => picked[url] ?? url;
@@ -33,7 +31,7 @@ export default function Drawings({ project, run, ready, session, editable, keep,
     setLevels([]);
     setDrafts({});
   }, [session]);
-  const drawings = project.links.filter((l) => /[.](pdf|dxf|dwg|ifccad)$/i.test(l.url) && (!filter || filter(l.label)));
+  const drawings = items.filter((l) => /[.](pdf|dxf|dwg|ifccad)$/i.test(l.url));
   if (drawings.length === 0 && !editable) return null;
   const saved = (url) => project.drawings.find((d) => d.file === url);
   const of = (url) => drafts[url] ?? { level: saved(url)?.level ?? "", scale: String(saved(url)?.scale ?? 100), x: saved(url)?.offset ? String(saved(url).offset[0]) : "", y: saved(url)?.offset ? String(saved(url).offset[1]) : "", z: String(saved(url)?.height ?? 0), rx: String(saved(url)?.turned?.[0] ?? 0), ry: String(saved(url)?.turned?.[1] ?? 0), rz: String(saved(url)?.turned?.[2] ?? 0), page: String(saved(url)?.page ?? 1) };
@@ -131,25 +129,23 @@ export default function Drawings({ project, run, ready, session, editable, keep,
     }
   };
 
+  if (tree.search.trim() && !drawings.length) return null;
   return (
     <>
       <div className="left-panel-toolbar">
-        {title ?? <span className="left-panel-title">Drawings in 3D</span>}
+        {title(drawings.length)}
       </div>
       <ul className={folded ? "models drawings folded" : "models drawings"}>
         {/* by whose they are, and under each party by kind of drawing */}
         {[...new Set(drawings.map((d) => d.party || ""))].sort((x, y) => (x === "" ? 1 : y === "" ? -1 : x.localeCompare(y))).map((party) => {
           const ofParty = drawings.filter((d) => (d.party || "") === party);
-          const partyKey = `p:${party}`;
+          const partyKey = `drawings:${party}`;
           return (
             <React.Fragment key={partyKey}>
               <li className="drawing-group">
-                <button className="doc-party" onClick={() => fold(partyKey)} aria-expanded={!folds[partyKey]}>
-                  <span className="fold-mark">{folds[partyKey] ? "▸" : "▾"}</span>
-                  {party === "Other" ? "Other documents" : party || "Not sorted yet"} ({ofParty.length})
-                </button>
+                <Branch tree={tree} id={partyKey} label={party === "Other" ? "Other documents" : party || "Not sorted yet"} count={ofParty.length} />
               </li>
-              {!folds[partyKey] &&
+              {!tree.closed(partyKey) &&
                 KINDS.map(([kind, name]) => {
                   const list = ofParty.filter((d) => kindOf(d) === kind);
                   if (list.length === 0) return null;
@@ -157,12 +153,9 @@ export default function Drawings({ project, run, ready, session, editable, keep,
                   return (
                     <React.Fragment key={key}>
                       <li className="drawing-group kind">
-                        <button className="doc-party" onClick={() => fold(key)} aria-expanded={!folds[key]}>
-                          <span className="fold-mark">{folds[key] ? "▸" : "▾"}</span>
-                          {name} ({list.length})
-                        </button>
+                        <Branch tree={tree} id={key} label={name} count={list.length} />
                       </li>
-                      {!folds[key] &&
+                      {!tree.closed(key) &&
                         list.map((d) => (
                       <li key={d.url} className={open === d.url ? "model open" : "model"}>
                         <div className="model-row">
@@ -273,7 +266,7 @@ export default function Drawings({ project, run, ready, session, editable, keep,
           );
         })}
       </ul>
-      {editable && !folded && (
+      {editable && !folded && !tree.search.trim() && (
         <label className="upload">
           Add drawing (PDF, DXF, DWG)…
           <input type="file" accept=".pdf,.dxf,.dwg" onChange={(e) => e.target.files[0] && upload(e.target.files[0])} />

@@ -1,3 +1,4 @@
+import { Group, Large, PageTools } from "../../Ribbon.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { withPlatform } from "../../project.js";
 import { addDays, daysBetween, elementsOf, span, stateOn, tasksOf } from "./planning.js";
@@ -87,9 +88,17 @@ function Planning({ project, editable, keep, run }) {
     keep(withPlatform(project.source, { planning4d: state }));
     setChanged(false);
   };
+  const upload = React.useRef(null);
   const days = span(state.tasks);
   return (
     <section className="sheet planning4d">
+      <PageTools>
+        <Group name="Planning">
+          <Large icon="file.import" label="Import file" disabled={!editable} title="Open a schedule (IFC or CSV)" onClick={() => upload.current?.click()} />
+          <Large icon="report.calculation-block" label="Count elements" disabled={!state.tasks.length} onClick={count} />
+          <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
+        </Group>
+      </PageTools>
       <h1>4D planning</h1>
       <p className="lead">The planning of the project over its model. Each task is linked to the elements it builds: by their ids (GlobalId, tag, number) or by a part of their name. On the tab Model the pane 4D then shows the model as it stands on a day of the planning.</p>
       {note && <p className="note">{note}</p>}
@@ -108,7 +117,7 @@ function Planning({ project, editable, keep, run }) {
         </label>
         <label className="upload">
           From this computer (IFC of Open Planner Studio, or CSV)…
-          <input type="file" accept=".ifc,.csv" disabled={!editable} onChange={(e) => e.target.files[0] && e.target.files[0].text().then((text) => read(e.target.files[0].name, text))} />
+          <input ref={upload} type="file" accept=".ifc,.csv" disabled={!editable} onChange={(e) => e.target.files[0] && e.target.files[0].text().then((text) => read(e.target.files[0].name, text))} />
         </label>
       </div>
       {state.tasks.length > 0 && (

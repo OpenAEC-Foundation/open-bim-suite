@@ -2591,6 +2591,31 @@ mod tests {
     }
 
     #[test]
+    fn platform_sheet_drop_and_view_format() {
+        let mut app = app();
+        app.set_viewer_mode(true);
+        app.document.add_level("Ground", 0.0).unwrap();
+        let made = run(&mut app, "drawings", json!({"action":"new_plan", "level":"Ground"})).unwrap();
+        let path = made["shown"]["path"].as_str().unwrap();
+        let styled = run(&mut app, "drawings", json!({"action":"format","view":path,"scale":100,"cut_mm":0.7,"text_mm":3.5,"hatched":false})).unwrap();
+        assert_eq!(styled["format"]["hatched"], false);
+        assert!(run(&mut app, "drawings", json!({"action":"format","view":path,"scale":0,"cut_mm":0.3})).is_err());
+        assert_eq!(app.view_rules(path).cut.width, 0.7);
+        let sheet = run(&mut app, "drawings", json!({"action":"new_sheet","name":"Layout"})).unwrap();
+        let target = sheet["shown"]["path"].as_str().unwrap();
+        let paper = app.document.sheet(target).unwrap().paper;
+        app.sheet_zoom = 1.5;
+        app.sheet_pan = [40., -20.];
+        let drop = |x| json!({"action":"place","sheet":target,"view":path,"screen":[x,280,800,600]});
+        assert!(run(&mut app, "drawings", drop(-10)).is_err());
+        let placed = run(&mut app, "drawings", drop(440)).unwrap();
+        assert_eq!(placed["sheets"][0]["views"][0]["scale"], 100.);
+        let at = app.document.sheet(target).unwrap().views[0].at;
+        assert!((at[0] - paper[0]/2.).abs() < 1e-6 && (at[1] - paper[1]/2.).abs() < 1e-6);
+        assert!(run(&mut app, "drawings", json!({"action":"format","scale":20})).is_err());
+    }
+
+    #[test]
     fn a_material_draws_its_pattern_on_the_layer_named_after_it() {
         let mut app = app();
         let layer = app.model.as_ref().unwrap().layers[0].name.clone();

@@ -1,3 +1,4 @@
+import { Group, Large, PageTools } from "./Ribbon.jsx";
 import React, { useEffect, useState } from "react";
 import { REPORT_KINDS, REPORT_PROGRAMS, REPORT_TOOLS, withReports } from "./project.js";
 import { STATUS } from "./store.js";
@@ -12,6 +13,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const STATES = Object.keys(STATUS);
 
 export default function Reports({ project, editable, keep, onPdf, onShow }) {
+  const uploadInput = React.useRef(null);
   const [reports, setReports] = useState(project.reports);
   const [changed, setChanged] = useState(false);
   const [open, setOpen] = useState(null);
@@ -55,9 +57,19 @@ export default function Reports({ project, editable, keep, onPdf, onShow }) {
     else if (tool.url) window.open(tool.url, "_blank", "noopener");
   };
   const shown = reports.find((r) => r.id === open);
+  const save = async () => {
+    await keep(withReports(project.source, reports));
+    setChanged(false);
+  };
   return (
     <section className="sheet reports">
       <div className="reports-list">
+        <PageTools>
+          <Group name="Reports">
+            <Large icon="report.appendix-add" label="Add PDF" disabled={!editable} onClick={() => uploadInput.current?.click()} />
+            <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
+          </Group>
+        </PageTools>
         <h1>Reports</h1>
         <p className="lead">The reports of the project: calculations, advice and checks, each with the program it was made with. Kept in the project file (IFCX); the files lie in the project's folder.</p>
         <table className="users">
@@ -136,7 +148,7 @@ export default function Reports({ project, editable, keep, onPdf, onShow }) {
           <div className="pi-actions">
             <label className="add">
               Add a report (PDF)…
-              <input type="file" accept=".pdf" hidden onChange={(e) => e.target.files[0] && upload(e.target.files[0])} />
+              <input ref={uploadInput} type="file" accept=".pdf" hidden onChange={(e) => e.target.files[0] && upload(e.target.files[0])} />
             </label>
             {loose.length > 0 && (
               <select
@@ -158,10 +170,7 @@ export default function Reports({ project, editable, keep, onPdf, onShow }) {
             <button
               className="pi-save"
               disabled={!changed}
-              onClick={async () => {
-                await keep(withReports(project.source, reports));
-                setChanged(false);
-              }}
+              onClick={save}
             >
               Save in the project file
             </button>

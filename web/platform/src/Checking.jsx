@@ -1,3 +1,4 @@
+import { Group, Large, PageTools } from "./Ribbon.jsx";
 import React, { useState } from "react";
 import { atLeast } from "./store.js";
 import { withReports } from "./project.js";
@@ -145,6 +146,13 @@ export default function Checking({ project, role, checks, setChecks, partyOf, ru
 
   return (
     <section className="sheet options checking">
+      <PageTools>
+        <Group name="Clash check">
+          <Large icon="panel.model-tree" label="Read models" disabled={!ready || busy} onClick={readModels} />
+          <Large icon="ifc.validate" label="Run check" disabled={!ready || busy || !pick.a || !pick.b} onClick={check} />
+          <Large icon="report.generate" label="Save report" disabled={!may || busy || !outcome?.pairs.length || !project} onClick={save} />
+        </Group>
+      </PageTools>
       <h1>Checking</h1>
       <p className="lead">The models of {project ? `${project.number} ${project.name}` : "the project"} checked against each other, and the procedure they are checked by.</p>
 

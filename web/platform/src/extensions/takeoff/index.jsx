@@ -1,3 +1,4 @@
+import { Group, Large, PageTools } from "../../Ribbon.jsx";
 import React, { useEffect, useState } from "react";
 import { withPlatform } from "../../project.js";
 import { measured, takeOff, toCsv } from "./takeoff.js";
@@ -66,8 +67,21 @@ function Takeoff({ project, editable, keep, run }) {
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
   const listed = (lines ?? []).filter((l) => !find || `${l.class} ${l.type}`.toLowerCase().includes(find.toLowerCase()));
+  const save = () => { keep(withPlatform(project.source, { takeoff: state })); setChanged(false); };
+  const addLine = () => setOwn([...state.own, { id: `o${Date.now()}`, name: "", quantity: 0, unit: "m", note: "" }]);
   return (
     <section className="sheet takeoff">
+      <PageTools>
+        <Group name="Quantities">
+          <Large icon="report.calculation-block" label="Read model" disabled={busy} onClick={read} />
+          <Large icon="list.item-add" label="Add line" disabled={!editable} onClick={addLine} />
+          <Large icon="measure.distance" label="Measurements" disabled={!editable} onClick={takeMeasurements} />
+        </Group>
+        <Group name="Project">
+          <Large icon="file.download" label="Export CSV" disabled={!lines && !state.own.length} onClick={download} />
+          <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
+        </Group>
+      </PageTools>
       <h1>Open Takeoff Studio</h1>
       <p className="lead">Quantities taken off the model: the elements of the models in the view by class and type, with their lengths, areas and volumes as the models say them. Add lines of your own for what the model does not hold: measured in the view, or typed in.</p>
       {note && <p className="note">{note}</p>}
@@ -118,14 +132,14 @@ function Takeoff({ project, editable, keep, run }) {
       {lines && <p className="lead small">{listed.length} lines of {lines.reduce((s, l) => s + l.count, 0)} elements. * a length taken from the element's box, where the model gives none.</p>}
       <h2>Own lines ({state.own.length})</h2>
       <div className="pi-actions">
-        <button className="add" disabled={!editable} onClick={() => setOwn([...state.own, { id: `o${Date.now()}`, name: "", quantity: 0, unit: "m", note: "" }])}>
+        <button className="add" disabled={!editable} onClick={addLine}>
           Add a line
         </button>
         <button className="add" disabled={!editable} onClick={takeMeasurements} title="Takes over what was measured in the model; the measurements stay drawn in 3D">
           Take over measurements
         </button>
         {editable && (
-          <button className="pi-save" disabled={!changed} onClick={() => { keep(withPlatform(project.source, { takeoff: state })); setChanged(false); }}>
+          <button className="pi-save" disabled={!changed} onClick={save}>
             Save in the project file
           </button>
         )}

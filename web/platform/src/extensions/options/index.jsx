@@ -1,3 +1,4 @@
+import { Group, Large, PageTools } from "../../Ribbon.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { readOptions, withOptions } from "../../project.js";
 
@@ -29,7 +30,7 @@ function Options({ project, editable, keep }) {
   const setType = (type) => set({ types: types.map((t) => (t.id === type.id ? type : t)) });
   const setPlot = (plot) => set({ plots: plots.map((p) => (p.id === plot.id ? plot : p)) });
   const typeOf = (plot) => types.find((t) => t.id === plot.type);
-  const branches = project.git?.enabled ? project.git.branches.map((b) => b.name) : [];
+  const gitFor = (type) => type.model ? project.models.find((m) => m.path === type.model)?.git : project.git;
 
   const addPlots = () => {
     const from = Number(range.from), to = Number(range.to);
@@ -56,8 +57,20 @@ function Options({ project, editable, keep }) {
     setTimeout(() => URL.revokeObjectURL(url), 500);
   };
 
+  const save = async () => {
+    await keep(withOptions(project.source, state));
+    setChanged(false);
+  };
+  const addType = () => set({ types: [...types, { id: id(), name: "New house type", model: "", options: [] }] });
   return (
     <section className="sheet options">
+      <PageTools>
+        <Group name="Options">
+          <Large icon="project.option-set" label="Add type" disabled={!editable} onClick={addType} />
+          <Large icon="file.download" label="Export CSV" disabled={!plots.length} onClick={csv} />
+          <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
+        </Group>
+      </PageTools>
       <h1>Options</h1>
       <p className="lead">
         The house types of the project, the options that can be chosen on each, and per build number the options chosen. Kept in the project file: every build number is a building of the project's site that inherits its house type.
@@ -96,13 +109,15 @@ function Options({ project, editable, keep }) {
                   <th>Option</th>
                   <th>Group</th>
                   <th>Description</th>
-                  <th>{project.git?.enabled ? "Branch (IFC-Git)" : "Branch"}</th>
+                  <th>{gitFor(t)?.enabled ? "Branch (IFC-Git)" : "Branch"}</th>
                   <th>Chosen</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
                 {t.options.map((o) => {
+                  const git = gitFor(t);
+                  const branches = git?.enabled ? (git.branches ?? []).map((b) => b.name) : [];
                   const setOption = (patch) => setType({ ...t, options: t.options.map((x) => (x.id === o.id ? { ...x, ...patch } : x)) });
                   return (
                     <tr key={o.id}>
@@ -119,12 +134,13 @@ function Options({ project, editable, keep }) {
                         {branches.length > 0 ? (
                           <select value={o.branch ?? ""} disabled={!editable} onChange={(e) => setOption({ branch: e.target.value })} aria-label="Branch">
                             <option value="">None</option>
+                            {o.branch && !branches.includes(o.branch) && <option disabled value={o.branch}>{o.branch} (unavailable)</option>}
                             {branches.map((b) => (
                               <option key={b}>{b}</option>
                             ))}
                           </select>
                         ) : (
-                          <span className="lead small">{project.git?.enabled ? "No branches yet" : "Not an IFC-Git project"}</span>
+                          <span className="lead small">{git?.enabled ? "No branches yet" : t.model ? "IFC-Git is off" : "Select a model"}</span>
                         )}
                       </td>
                       <td>{count(o)}</td>
@@ -149,7 +165,7 @@ function Options({ project, editable, keep }) {
         </div>
       ))}
       {editable && (
-        <button className="add" onClick={() => set({ types: [...types, { id: id(), name: "New house type", model: "", options: [] }] })}>
+        <button className="add" onClick={addType}>
           Add house type
         </button>
       )}
@@ -277,10 +293,7 @@ function Options({ project, editable, keep }) {
           <button
             className="pi-save"
             disabled={!changed}
-            onClick={async () => {
-              await keep(withOptions(project.source, state));
-              setChanged(false);
-            }}
+            onClick={save}
           >
             Save in the project file
           </button>

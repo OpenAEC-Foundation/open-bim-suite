@@ -1,3 +1,4 @@
+import { Group, Large, PageTools } from "./Ribbon.jsx";
 import React, { useEffect, useState } from "react";
 import { ACTOR_ROLES, saveProject, withDetails } from "./project.js";
 
@@ -111,8 +112,15 @@ export default function ProjectInfo({ project, editable, onSaved }) {
     }
     onSaved(file);
   };
+  const addParty = () => set({ parties: [...details.parties, organisation()] });
   return (
     <section className="sheet project-info">
+      <PageTools>
+        <Group name="Details">
+          <Large icon="team.add" label="Add party" disabled={!editable} onClick={addParty} />
+          <Large icon="file.save" label="Save" disabled={!editable || state !== "changed"} onClick={save} />
+        </Group>
+      </PageTools>
       <h1>Project</h1>
       <p className="lead">What the project is and who works on it. Kept in the project file (IFCX): the parties as actors, each with its people.</p>
       <div className="pi-grid">
@@ -137,7 +145,7 @@ export default function ProjectInfo({ project, editable, onSaved }) {
       ))}
       {editable && (
         <div className="pi-actions">
-          <button className="add" onClick={() => set({ parties: [...details.parties, organisation()] })}>
+          <button className="add" onClick={addParty}>
             Add party
           </button>
           <button className="pi-save" disabled={state !== "changed"} onClick={save}>
