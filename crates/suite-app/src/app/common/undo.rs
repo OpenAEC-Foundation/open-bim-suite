@@ -272,11 +272,17 @@ impl App {
     /// The modelled project as an IFCX file, for a copy kept against a crash: none when it has
     /// no work that is not saved.
     pub fn recovery_bytes(&self) -> Option<Vec<u8>> {
+        self.recovery_snapshot()?().ok()
+    }
+
+    /// Keep a consistent view of this revision without copying the scene's geometry.
+    pub fn recovery_snapshot(&self) -> Option<impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static> {
         if !self.unsaved() {
             return None;
         }
-        let model = self.model.as_ref()?;
-        crate::export::to_bytes(model, &self.document_now(), "recovery.ifcx").ok()
+        let model = self.model.clone()?;
+        let document = self.document_now();
+        Some(move || crate::export::to_bytes(&model, &document, "recovery.ifcx"))
     }
 
     /// Whether the modelled project has changes that were not saved: closing it would lose them.

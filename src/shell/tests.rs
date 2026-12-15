@@ -2154,10 +2154,12 @@ fn a_copy_of_the_work_not_saved_is_kept_and_what_a_crashed_run_left_is_offered()
     };
     // nothing not saved: no copy
     let _ = studio.update(Msg::Autosave);
+    studio.recovery_worker.take().unwrap().handle.join().unwrap();
     assert!(files(&dir).is_empty());
     // a grid line drawn: a copy of this run, an IFCX file the app reads back
     studio.app.modeller_insert_grid_for_test();
     let _ = studio.update(Msg::Autosave);
+    studio.recovery_worker.take().unwrap().handle.join().unwrap();
     let kept = files(&dir);
     assert_eq!(kept.len(), 1, "{kept:?}");
     assert!(kept[0].starts_with(&format!("{}-", std::process::id())) && kept[0].ends_with(".ifcx"), "{kept:?}");
@@ -2166,6 +2168,7 @@ fn a_copy_of_the_work_not_saved_is_kept_and_what_a_crashed_run_left_is_offered()
     // saved: the copy goes
     studio.app.saved_to_for_test(std::path::Path::new("project.ifcx"));
     let _ = studio.update(Msg::Autosave);
+    studio.recovery_worker.take().unwrap().handle.join().unwrap();
     assert!(files(&dir).is_empty());
     // a copy another run left (a crash) is offered: by its name, and only that one
     std::fs::write(dir.join("1-3-house.ifcx"), b"{}").unwrap();

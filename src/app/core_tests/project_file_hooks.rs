@@ -38,6 +38,27 @@ pub mod tests {
     }
 
     #[test]
+    fn linked_levels_are_loaded_data_and_real_edits_still_need_recovery() {
+        for edited in [false, true] {
+            let mut app = App::default();
+            let folder = std::env::temp_dir();
+            app.project_opening = Some(Opening { project: project(), folder: folder.clone(), missing: Vec::new() });
+            app.set_model(square(&folder.join("models/architect.ifc")));
+            if edited {
+                app.modeller_insert_grid_for_test();
+            }
+            let mut linked = square(&folder.join("frame.ifc"));
+            std::sync::Arc::get_mut(&mut linked).unwrap().project.levels.push(("Upper".into(), 3.0));
+            app.add_model(linked);
+            app.settle_project();
+            app.keep_model_history();
+            assert!(app.document.levels().iter().any(|l| l.name == "Upper"));
+            assert_eq!(app.unsaved(), edited);
+            assert_eq!(app.recovery_snapshot().is_some(), edited);
+        }
+    }
+
+    #[test]
     fn a_session_saved_as_a_project_is_set_up_again_as_it_was() {
         let folder = std::env::temp_dir().join(format!("o3v-project-{}", std::process::id()));
         let (a, b) = (folder.join("models").join("architect.ifc"), folder.join("structure.ifc"));

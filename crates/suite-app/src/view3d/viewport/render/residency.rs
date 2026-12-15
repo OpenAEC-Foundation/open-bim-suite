@@ -31,6 +31,15 @@ pub(super) struct MeshBuffers {
     pub cell: f32,
 }
 
+// Reuse geometry across camera changes. The allowance covers all visible mesh
+// buffers, not just the unused portion. Larger scenes still trim at rest.
+// Explicitly hidden layers are always evicted, even during navigation.
+const REUSE_BYTES: u64 = if cfg!(target_arch = "wasm32") { 96 << 20 } else { 768 << 20 };
+
+fn trim_at_rest(visible: bool, moving: bool, resident: u64) -> bool {
+    !visible || (!moving && resident > REUSE_BYTES)
+}
+
 fn merge(ranges: &mut Vec<(u32, u32)>) -> u32 {
     ranges.sort_unstable();
     let mut n = 0;
@@ -87,6 +96,10 @@ impl ScenePipeline {
         for &(l, a, b) in self.lit_draws.iter().chain(&self.glass_draws) {
             wanted[l as usize].push((a, b));
         }
+        let resident: u64 = self.layers.iter().enumerate()
+            .filter(|(l, gpu)| gpu.mesh.is_some() && primitive.visible.get(*l).copied().unwrap_or(true))
+            .map(|(_, gpu)| gpu.vertices.size() + gpu.indices.size())
+            .sum();
         let mut bytes = 0u64;
         let mut full_bytes = 0u64;
         let mut uploads = 0;
@@ -104,8 +117,9 @@ impl ScenePipeline {
             let full = layer.vertex_count() as u64 * std::mem::size_of::<Vertex>() as u64
                 + gpu.index_count as u64 * 4;
             full_bytes += full;
+            let trim = trim_at_rest(visible, primitive.moving, resident);
             if !fixed && n == 0 {
-                if !visible || !primitive.moving {
+                if trim {
                     if !matches!(mesh.state, Resident::Empty) {
                         gpu.vertices = empty(device);
                         gpu.indices = empty(device);
@@ -123,7 +137,7 @@ impl ScenePipeline {
             // Avoid rebuilding buffers for every orbit step. At rest shrink
             // when less than half of the cached triangle range is still used.
             let used = gpu.indices.size() / 4;
-            let shrink = !fixed && !primitive.moving && (n as u64) * 2 < used && full >= 65536;
+            let shrink = !fixed && trim && (n as u64) * 2 < used && full >= 65536;
             let ready = if fixed {
                 matches!(mesh.state, Resident::Full)
             } else {
@@ -161,7 +175,7 @@ impl ScenePipeline {
                 let (vertices, indices): (Vec<Vertex>, Vec<u32>) = if !fixed
                     && full >= 65536
                     && (n as u64) * 4 < (gpu.index_count as u64) * 3
-                    && (!primitive.moving || matches!(mesh.state, Resident::Empty))
+                    && (trim || matches!(mesh.state, Resident::Empty))
                 {
                     let (ids, indices, map) = packed(&source, ranges);
                     mesh.state = map;
@@ -215,6 +229,15 @@ impl ScenePipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn zoom_keeps_uploaded_layers_until_pressure_or_explicit_hide() {
+        assert!(!trim_at_rest(true, false, REUSE_BYTES));
+        assert!(trim_at_rest(true, false, REUSE_BYTES + 1));
+        assert!(!trim_at_rest(true, true, REUSE_BYTES + 1));
+        assert!(trim_at_rest(false, true, 0));
+        assert!(trim_at_rest(false, false, 0));
+    }
+
     #[test]
     fn partial_buffers_preserve_source_order_and_reuse_shared_vertices() {
         let mut ranges = vec![(9, 12), (0, 3), (0, 3), (3, 6)];

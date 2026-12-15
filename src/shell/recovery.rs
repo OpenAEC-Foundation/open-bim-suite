@@ -43,11 +43,24 @@ fn documents() -> Option<PathBuf> {
     Some(if documents.is_dir() { documents } else { home })
 }
 
-/// Writes `bytes` to `path` whole or not at all: into a file beside it, then renamed onto it.
-fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// One background writer at a time. Closing the window cancels publication
+/// without waiting for a large model to finish serialising.
+pub(super) struct Worker {
+    pub(super) handle: std::thread::JoinHandle<()>,
+    cancelled: std::sync::Arc<std::sync::Mutex<bool>>,
+}
+
+fn write_whole(path: &Path, bytes: &[u8], cancelled: &std::sync::Mutex<bool>) -> std::io::Result<()> {
     let part = path.with_extension("ifcx.part");
-    std::fs::write(&part, bytes)?;
-    std::fs::rename(&part, path)
+    let result = std::fs::write(&part, bytes).and_then(|()| {
+        let stop = cancelled.lock().unwrap_or_else(|e| e.into_inner());
+        if *stop {
+            return Ok(());
+        }
+        std::fs::rename(&part, path)
+    });
+    let _ = std::fs::remove_file(part);
+    result
 }
 
 impl Studio {
@@ -66,33 +79,50 @@ impl Studio {
     /// has none (any more).
     pub(super) fn autosave(&mut self) {
         let Some(dir) = self.recovery_dir() else { return };
-        let projects: Vec<(u64, &App)> = std::iter::once((self.project, &self.app)).chain(self.parked.iter().map(|(id, app)| (*id, app))).collect();
-        for (id, app) in projects {
-            let stem = app.model.as_ref().and_then(|m| m.path.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "model".into());
-            let path = Self::copy_path(&dir, id, &stem);
-            // a copy under another name (the file was saved as another) goes too
-            let mine = format!("{}-{id}-", std::process::id());
-            if let Ok(entries) = std::fs::read_dir(&dir) {
-                for old in entries.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| *p != path && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&mine))) {
-                    let _ = std::fs::remove_file(old);
+        if self.recovery_worker.as_ref().is_some_and(|job| !job.handle.is_finished()) {
+            return;
+        }
+        let snapshots: Vec<_> = std::iter::once((self.project, &self.app))
+            .chain(self.parked.iter().map(|(id, app)| (*id, app)))
+            .map(|(id, app)| {
+                let stem = app.model.as_ref().and_then(|m| m.path.file_stem()).and_then(|s| s.to_str()).unwrap_or("model");
+                (id, Self::copy_path(&dir, id, stem), app.recovery_snapshot())
+            }).collect();
+        let cancelled = std::sync::Arc::new(std::sync::Mutex::new(false));
+        let stop = cancelled.clone();
+        let handle = std::thread::spawn(move || {
+            for (id, path, snapshot) in snapshots {
+                if *stop.lock().unwrap_or_else(|e| e.into_inner()) {
+                    break;
                 }
-            }
-            match app.recovery_bytes() {
-                Some(bytes) => {
-                    let _ = std::fs::create_dir_all(&dir);
-                    if let Err(e) = write_whole(&path, &bytes) {
+                if let Some(encode) = snapshot {
+                    let result = encode().and_then(|bytes| {
+                        std::fs::create_dir_all(&dir).and_then(|()| write_whole(&path, &bytes, &stop)).map_err(|e| e.to_string())
+                    });
+                    if let Err(e) = result {
                         eprintln!("recovery copy {}: {e}", path.display());
+                        continue;
                     }
-                }
-                None => {
+                } else {
                     let _ = std::fs::remove_file(&path);
                 }
+                // Only retire a renamed backup once its successor is safe.
+                let mine = format!("{}-{id}-", std::process::id());
+                if let Ok(entries) = std::fs::read_dir(&dir) {
+                    for old in entries.flatten().map(|e| e.path()).filter(|p| *p != path && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&mine))) {
+                        let _ = std::fs::remove_file(old);
+                    }
+                }
             }
-        }
+        });
+        self.recovery_worker = Some(Worker { handle, cancelled });
     }
 
     /// Removes the copies of this run: the window closes with its work saved or thrown away.
     pub(super) fn clear_recovery(&self) {
+        if let Some(job) = &self.recovery_worker {
+            *job.cancelled.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        }
         let Some(dir) = self.recovery_dir() else { return };
         let mine = format!("{}-", std::process::id());
         if let Ok(entries) = std::fs::read_dir(&dir) {

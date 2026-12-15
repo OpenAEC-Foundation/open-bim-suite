@@ -1723,7 +1723,7 @@ fn layer_edges(model: &Model, i: usize) -> Arc<Vec<u32>> {
 
 /// Finds the feature edges of a model's layers ahead, on a thread of its own (in the browser
 /// they are found when first drawn).
-pub fn precompute_edges(model: &Arc<Model>) {
+pub fn precompute_edges(model: &Arc<Model>, pick: Option<Arc<std::sync::OnceLock<crate::app::PickIndex>>>) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let model = model.clone();
@@ -1731,13 +1731,16 @@ pub fn precompute_edges(model: &Arc<Model>) {
         let slots = edge_slots(&model);
         std::thread::spawn(move || {
             crate::units::work_in_background();
+            if let Some(slot) = pick {
+                slot.get_or_init(|| crate::app::PickIndex::new(&model));
+            }
             for (slot, layer) in slots.iter().zip(&model.layers) {
                 slot.get_or_init(|| Arc::new(if layer.points { Vec::new() } else { feature_edges(&layer.positions, &layer.indices, 25.0) }));
             }
         });
     }
     #[cfg(target_arch = "wasm32")]
-    let _ = model;
+    let _ = (model, pick);
 }
 
 /// Edges where the faces meet at more than `angle_deg`, plus open borders, as a line index
@@ -1759,6 +1762,8 @@ pub fn feature_edges(positions: &[f32], indices: &[u32], angle_deg: f32) -> Vec<
             *weld.entry(key).or_insert(next)
         })
         .collect();
+    // Release the position table before reserving the larger edge table.
+    drop(weld);
     // Edge (welded) -> first face normal, original endpoints, face count, crease flag
     struct Edge {
         normal: Vec3,

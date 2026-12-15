@@ -427,7 +427,7 @@ pub struct App {
     /// layers. When they change, it is looked up again.
     pub hover_scene: Option<HoverScene>,
     /// Boxes around blocks of triangles of the model, for the ray of a click or hover.
-    pub pick_index: Option<PickIndex>,
+    pub pick_index: Option<(u64, Arc<std::sync::OnceLock<PickIndex>>)>,
     /// The navigation under way: the point a drag orbits about, the depth it pans at, the
     /// point the wheel moves towards.
     pub nav: navigation::Navigation,

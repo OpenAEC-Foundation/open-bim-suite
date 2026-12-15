@@ -29,6 +29,29 @@ pub mod tests {
     }
 
     #[test]
+    fn wheel_zoom_is_reversible_and_fractional_steps_keep_the_cursor_anchor() {
+        for ortho in [false, true] {
+            let mut app = floor();
+            app.camera.ortho = ortho;
+            let start = app.camera;
+            let (origin, dir) = start.ray((0.18, -0.05), 1.25);
+            let aim = origin + dir * ((2.0 - origin.z) / dir.z);
+            let project = |c: crate::viewport::camera::Camera| c.view_proj(1.25).project_point3(aim).truncate();
+            let step = |app: &mut App, n| app.wheel_zoom(n, 590.0, 420.0, 1000.0, 800.0);
+            step(&mut app, 1.0);
+            let close = app.camera;
+            assert!(close.distance < start.distance * 0.8);
+            assert!(project(close).distance(project(start)) < 0.001);
+            step(&mut app, -1.0);
+            assert!(app.camera.eye().distance(start.eye()) < 0.01);
+            for _ in 0..4 {
+                step(&mut app, 0.25);
+            }
+            assert!(app.camera.eye().distance(close.eye()) < 0.01);
+        }
+    }
+
+    #[test]
     fn zooming_far_in_cuts_nothing_of_the_model_away() {
         // a small thing framed at a corner of the floor (as zooming to a selection does), looked
         // at nearly level: most of the floor then lies between the eye and it

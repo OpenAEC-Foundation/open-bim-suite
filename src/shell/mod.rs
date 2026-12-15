@@ -293,6 +293,8 @@ pub struct Studio {
     prefs_path: Option<PathBuf>,
     /// Where the copies against a crash go, when not beside the preferences (tests).
     recovery_dir_set: Option<PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    recovery_worker: Option<recovery::Worker>,
     /// The copies a crashed run left, offered at the start.
     recovered: Vec<PathBuf>,
     keymap_path: Option<PathBuf>,
@@ -420,6 +422,8 @@ impl Studio {
             prefs: Prefs::default(),
             prefs_path: None,
             recovery_dir_set: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            recovery_worker: None,
             recovered: Vec::new(),
             keymap_path: None,
             keymap: Keymap::default(),

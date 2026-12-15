@@ -185,7 +185,7 @@ pub struct State {
     /// The camera of the frame before, and whether this frame's is another: a moving view is
     /// drawn without what is too small to show, and once more in full when it stops.
     seen: Option<Camera>,
-    moving: bool,
+    settle_at: Option<Instant>,
     /// A hover was reported and not yet switched off.
     hovering: bool,
     /// The fingers on the viewport: id, position (in the viewport) and time of the last report.
@@ -237,13 +237,20 @@ where
         };
 
         match event {
-            Event::Window(iced::window::Event::RedrawRequested(_)) => {
-                let moved = state.seen.is_some_and(|seen| seen != self.camera);
+            Event::Window(iced::window::Event::RedrawRequested(now)) => {
+                // Wheel events often have several redraws between them. Keep
+                // the moving detail level through those gaps, then request a
+                // single full-detail frame even when the pointer is stationary.
+                if state.seen.is_some_and(|seen| seen != self.camera) {
+                    state.settle_at = Some(*now + Duration::from_millis(120));
+                }
                 state.seen = Some(self.camera);
-                state.moving = moved;
-                if moved && state.bounds == bounds && (state.hover.is_none() || !self.hover || state.drag.is_some()) {
-                    // one more frame after this one: the next while it moves, the full one after
-                    return Some(shader::Action::request_redraw());
+                if let Some(deadline) = state.settle_at {
+                    if *now >= deadline {
+                        state.settle_at = None;
+                    } else if state.bounds == bounds && (state.hover.is_none() || !self.hover || state.drag.is_some()) {
+                        return Some(shader::Action::request_redraw_at(deadline));
+                    }
                 }
                 if state.bounds == bounds {
                     // at most one hover a frame, however fast the mouse reports
@@ -452,7 +459,7 @@ where
             patterns: self.patterns.clone(),
             faces: self.faces.clone(),
             caps: self.caps.clone(),
-            moving: state.moving,
+            moving: state.settle_at.is_some(),
         }
     }
 

@@ -457,10 +457,11 @@ impl App {
         let shown = self.shown();
         let keep = |p: Vec3| shown(mm.transform_point3(p));
         // the blocks hold where the triangles are at rest, not pulled apart
-        if !self.explode_on && self.pick_index.as_ref().is_none_or(|ix| ix.model != model.id) {
-            self.pick_index = Some(PickIndex::new(model));
+        if !self.explode_on && self.pick_index.as_ref().is_none_or(|(id, _)| *id != model.id) {
+            self.pick_index = Some((model.id, Arc::default()));
         }
-        let index = self.pick_index.as_ref().filter(|_| !self.explode_on);
+        let index = self.pick_index.as_ref().filter(|_| !self.explode_on)
+            .map(|(_, slot)| slot.get_or_init(|| PickIndex::new(model)));
         // the exploded view moves the triangles: their offsets back in model space
         let back = mm.inverse();
         let shift = |l: usize, i: u32| back.transform_vector3(self.explode_offset(l, i));
