@@ -187,3 +187,35 @@ The tests use real GUI state, including the current English labels, bundled rule
 counts and the Planner sample data. Adjust those expectations if the inputs
 change. Reports, issue files and screenshots can contain project information.
 Keep the output outside the checkout.
+
+## Project regression checks
+
+Run each workflow with a fresh output directory. The two inputs used for these
+checks are the CLT and general IFC exports of project 2880, in that order.
+The federation and classification checks also accept zipped copies.
+
+```powershell
+foreach ($workflow in 'federation','classification','gis','walls') {
+    python scripts/project_workflows.py target/debug $clt --add $general --workflow $workflow --output (Join-Path $results $workflow)
+    if ($LASTEXITCODE) { throw "Workflow failed in $workflow" }
+}
+```
+
+- **Federation** edits all nine origin fields in Validator. Pass
+  `{"name":"Model moved (m) X","text":"21.735","submit":true}` to
+  `ui_type` to submit with Enter while that field still has focus. View stays
+  read-only. Reopening must preserve two separate placements of the same
+  source, visibility, issue and classification. Replacing or removing one
+  placement must leave its neighbours and source files intact.
+- **Classification** loads the NL-SfB example and the bundled IDS. In Checks,
+  use `ui_select` on **Findings by class**. This narrows the displayed
+  findings. Totals, issue creation and exports still cover the whole check.
+  Rechecking resets the filter. The test verifies the selected element and
+  source for each wall class, an empty class and both exported reports.
+- **GIS** requires network access. The test loads a map and refreshes the
+  surroundings twice. In `get_state`, `model.fit_bounds` is the box used by
+  Fit while `model.bounds` includes hidden sources. The test hides then
+  removes the GIS layers and checks that both original sources remain.
+- **Walls** draws two crossing walls in an empty model, changes their shared
+  height, edits an imported wall and checks volumes and node paths after
+  saving under different filenames. This workflow ignores the IFC inputs.

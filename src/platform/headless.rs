@@ -35,11 +35,8 @@ pub(crate) fn execute(cmd: &str, args: Value) -> Result<Value, String> {
     }
     let request: Request = serde_json::from_value(args).map_err(|e| e.to_string())?;
     let file = confine(&request.path)?;
-    if !file
-        .extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("ifc"))
-    {
-        return Err("Expected .ifc".into());
+    if !crate::app::collab::checkable_ifc(&file) {
+        return Err("Expected .ifc or .ifczip".into());
     }
     let ids = request
         .ids

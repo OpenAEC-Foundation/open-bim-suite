@@ -1,0 +1,248 @@
+"""GUI checks for model placement, classification, source identity and wall joins.
+
+Run from the repository with python scripts/project_workflows.py BIN MODEL
+--add OTHER --workflow federation. Each run uses its own English Suite profile.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+import time
+from uuid import UUID, uuid4
+
+from suite_workflows import Workflow
+from validator_gui import ROOT, main, wait_for
+
+
+def submit(w, name, value):
+    result = w.call("ui_type", name=name, text=str(value), submit=True)
+    assert result["answered"], (name, value)
+
+
+def entries(w):
+    return w.call("place_model")["models"]
+
+
+def federation(w, models):
+    first, second = models
+    before = [hashlib.sha256(path.read_bytes()).digest() for path in models]
+    w.opened(first)
+    w.opened(second, True)
+    w.press("Pick model " + second.name)
+    view = w.state()["camera"]["view_direction"]
+    for field, value in (("Zero point · Discipline", "Structure"), ("Zero point · Party", "Team 2"),
+                         ("Model moved (m) X", "21.735"), ("Model moved (m) Y", "-19.022"),
+                         ("Model moved (m) Z", 2), ("Model turned (°)", "12.5"),
+                         ("Zero point in model (m) X", 42), ("Zero point in model (m) Y", 3),
+                         ("Zero point in model (m) Z", -2)):
+        submit(w, field, value)
+    placed = entries(w)[1]
+    assert placed["moved"] == [21.735, -19.022, 2] and placed["turned"] == 12.5, placed
+    assert placed["zero"] == [42, 3, -2] and placed["party"] == "Team 2" and placed["discipline"] == "Structure"
+    assert w.state()["camera"]["view_direction"] == view
+    print("Committed all origin fields", placed, flush=True)
+
+    w.product_menu("View")
+    try:
+        w.call("place_model", action="set", model=1, moved=[5, 6, 7])
+    except RuntimeError as err:
+        assert "read-only" in str(err)
+    else:
+        raise AssertionError("Viewer changed placement")
+    assert entries(w)[1] == placed
+    w.product_menu("Validator")
+    w.press("Show " + second.name, "CheckBox")
+    w.opened(first, True)
+    w.call("place_model", action="set", model=2, moved=[5, 6, 7], turned=52)
+    saved = entries(w)
+    assert not saved[1]["visible"] and saved[2]["moved"] != saved[0]["moved"]
+    w.tab("Classification")
+    w.press("NL-SfB example")
+    w.press("New issue")
+    wait_for(lambda: w.issues() and w.issues()[0]["snapshot"])
+    w.type("Title", "Federation review")
+    topic = w.issues()[0]
+    path = w.output / "federation.project.ifcx"
+    w.press("File")
+    w.press("Save as federated project", "Link", path=path)
+    wait_for(lambda: path.exists() and path.stat().st_size)
+    data = json.loads(path.read_bytes())["data"][0]["attributes"]["openaec::project"]
+    assert len(data["models"]) == 3 and data["bcf"] and data["rules"]["classifications"]
+    for source, original in zip(data["models"], [first, second, first]):
+        assert (path.parent / source["path"]).resolve() == original
+    w.call("ui_key", key="Escape")
+    w.press("Remove issue")
+    w.call("collab_classification", action="remove", index=0)
+    w.call("open_file", path=str(path))
+    assert entries(w) == saved, entries(w)
+    assert w.issues() == [topic]
+    assert w.call("collab_classification", action="list")["classifications"][0]["name"] == "NL-SfB"
+    print("Three placements, hidden source, BCF and classification restored", flush=True)
+    copy = w.output / ("revision" + second.suffix)
+    copy.write_bytes(second.read_bytes())
+    w.call("place_model", action="replace", model=1, path=str(copy))
+    assert entries(w)[1] == dict(saved[1], file=copy.name), entries(w)
+    w.call("place_model", action="remove", model=2)
+    assert len(entries(w)) == 2 and entries(w)[0] == saved[0]
+    assert [hashlib.sha256(path.read_bytes()).digest() for path in models] == before
+    print("Revision and removal preserved the other placements and source files", flush=True)
+
+
+def walls(w, _):
+    w.product_menu("Modeller")
+    w.press("New")
+
+    def draw(start, end):
+        w.press("Wall")
+        for x, y in (start, end):
+            point = w.call("place_model_point", x=x, y=y)
+        for _ in range(2):
+            w.call("ui_key", key="Escape")
+        return point["created"][0]
+
+    def wall(id):
+        element = w.call("get_element", id=id)
+        assert element["closed"] and element["properties"]["Base element"] == "Planar"
+        return element
+
+    def volume(id):
+        return float(wall(id)["properties"]["Volume"].split()[0])
+
+    def nodes(path):
+        return [n for n in json.loads(path.read_bytes())["data"] if "openaec::element" in n.get("attributes", {})]
+
+    first = draw((0, 0), (10, 0))
+    second = draw((5, -2), (5, 3))
+    assert (volume(first), volume(second)) == (6, 2.88)
+    initial = w.export("Save", "crossing.ifcx")
+    paths = {n["path"] for n in nodes(initial)}
+    assert len(paths) == 2 and all(UUID(path) for path in paths)
+    print("Crossing wall volumes", volume(first), volume(second), flush=True)
+    w.select(second)
+    submit(w, "Height (m)", 1)
+    assert volume(second) == 0.96
+    edited = w.export("Save", "lower.ifcx")
+    assert {n["path"] for n in nodes(edited)} == paths
+    # Give the imported element a path unrelated to any generated id.
+    doc = json.loads(edited.read_bytes())
+    path = next(n["path"] for n in nodes(edited) if str(n["attributes"]["bsi::ifc::prop::id"]) == str(second))
+    custom = str(uuid4())
+    imported = w.output / "received.ifcx"
+    imported.write_text(json.dumps(doc).replace(path, custom), encoding="utf-8")
+    w.call("open_file", path=str(imported))
+    assert volume(second) == 0.96
+    w.select(second)
+    submit(w, "Height (m)", 2)
+    assert volume(second) == 1.92
+    final = w.export("Save", "renamed.ifcx")
+    assert {n["path"] for n in nodes(final)} == (paths - {path}) | {custom}
+    w.call("open_file", path=str(final))
+    assert volume(first) == 6 and volume(second) == 1.92
+    print("Edited wall retained its incoming path", custom, flush=True)
+
+
+def classification(w, models):
+    first, second = models
+    w.opened(first)
+    w.opened(second, True)
+    w.tab("Classification")
+    w.press("NL-SfB example")
+    w.tab("Checks")
+    w.press("Load IDS", path=ROOT / "assets/ids/NL_BIM_Basis_ILS_v2.ids")
+    w.check(2)
+
+    def rules():
+        return [c["name"] for c in w.view()["controls"] if c["name"].startswith("Rule: ")]
+
+    def reports(name):
+        return [m["report"]["specifications"] for m in json.loads(w.export("JSON", name).read_bytes())]
+
+    menu = "Findings by class"
+    all_rules = rules()
+    before = reports("all.json")
+    for index, (path, specs) in enumerate(zip(models, before, strict=True)):
+        gui_ids = [s for s in specs if s["source"] == "ids"]
+        assert len(gui_ids) == 12, (path, len(gui_ids))
+        out = w.output / f"headless-{index}.json"
+        w.call("validate_ifc", path=str(path), language="en",
+               ids=[str(ROOT / "assets/ids/NL_BIM_Basis_ILS_v2.ids")], reports=[str(out)])
+        headless = json.loads(out.read_bytes())[0]["report"]["specifications"]
+        assert [s for s in headless if s["source"] == "ids"] == gui_ids
+        print(path.name, len(gui_ids), "IDS specifications agree across GUI and headless", flush=True)
+    assert all_rules.count("Rule: BIM-ILS-3.6") == 2
+    for label, external, source in [("22 Binnenwanden", "false", first), ("21 Buitenwanden", "true", second)]:
+        w.choice(menu, "NL-SfB · " + label)
+        assert rules().count("Rule: BIM-ILS-3.6") == 1
+        props = w.finding("BIM-ILS-3.6")["properties"]
+        assert props["SourceModel"] == source.name and props["IsExternal"] == external, props
+        print(label, source.name, props["GlobalId"], flush=True)
+    w.choice(menu, "NL-SfB · 16 Funderingsconstructies")
+    assert not rules()
+    assert reports("filtered.json") == before
+    w.choice(menu, "All classes")
+    assert rules() == all_rules
+    w.choice(menu, "NL-SfB · 22 Binnenwanden")
+    w.check(2)
+    assert w.find(menu)["value"] == "All classes" and rules() == all_rules
+    print("Recheck restored", len(all_rules), "rows. Reports stayed complete.", flush=True)
+
+
+def gis(w, models):
+    first, second = models
+    w.opened(first)
+    w.opened(second, True)
+    sources = entries(w)
+    ref = w.state()["model"]["fit_bounds"]
+    w.product_menu("GIC")
+    w.type("Location", "Meester Postlaan 5, Maasland")
+    w.press("Search")
+    address = "Meester Postlaan 5, 3155BM Maasland"
+    wait_for(lambda: w.find(address))
+    w.press(address)
+    w.press("100 m")
+
+    def loaded(name):
+        buttons = [c for c in w.view()["controls"] if c["name"] == name]
+        return len(buttons) >= 2 and not buttons[-1].get("disabled")
+
+    for name, count in (("Load map", 3), ("Load surroundings", 5), ("Load surroundings", 5)):
+        w.press(name, nth=1)
+        time.sleep(0.35)
+        wait_for(lambda: loaded(name), 60)
+        assert len(entries(w)) == count, entries(w)
+        box = w.state()["model"]["fit_bounds"]
+        print(name, count, box, flush=True)
+        if count == 3:
+            assert all(abs(n) < 1 for n in box["center"][:2])
+            assert all(199 <= n <= 201 for n in box["size"][:2])
+    w.product_menu("Validator")
+    environment = entries(w)[2:]
+    for m in environment:
+        w.press("Show " + m["file"], "CheckBox")
+    w.tab("View")
+    w.press("Fit")
+    wait_for(lambda: w.state()["model"]["fit_bounds"] == ref)
+    assert w.state()["model"]["bounds"] != ref
+    w.tab("Collaborate")
+    for m in reversed(environment):
+        w.press("Pick model " + m["file"])
+        w.press("Remove · " + m["file"])
+    assert entries(w) == sources
+    print("Hidden sources excluded from Fit. Removed all three GIS layers.", flush=True)
+
+
+def run(tool, model, output):
+    paths = [model] + [path.resolve(strict=True) for path in options.add]
+    workflows[options.workflow](Workflow(tool, output), paths)
+    (output / "passed.txt").write_text(options.workflow, encoding="utf-8")
+
+
+workflows = {f.__name__: f for f in (federation, walls, classification, gis)}
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--workflow", choices=workflows, default="federation")
+    parser.add_argument("--add", action="append", type=Path, default=[])
+    options, rest = parser.parse_known_args()
+    sys.argv[1:] = rest
+    main(run)

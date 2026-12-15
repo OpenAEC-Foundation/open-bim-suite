@@ -185,6 +185,9 @@ pub struct State {
     pub isolate: bool,
     /// Whether the checks list only what does not pass.
     pub only_failed: bool,
+    /// Index into the class menu and the matching non-passing findings per file and rule.
+    /// The full report remains available to exporters.
+    finding_filter: Option<(usize, HashMap<(usize, usize), Vec<usize>>)>,
     /// What the lists to choose from offer, in the language of the interface, and the amounts of
     /// the clash tests as typed: the panel shows them as they are kept here.
     rule_names: Vec<Choice>,
@@ -295,6 +298,7 @@ impl Default for State {
             sides_for: None,
             isolate: false,
             only_failed: true,
+            finding_filter: None,
             rule_names: Vec::new(),
             statuses: Vec::new(),
             priorities: Vec::new(),
@@ -415,6 +419,7 @@ impl State {
             self.running = false;
         }
         self.checked.clear();
+        self.finding_filter = None;
         self.finding_group = None;
         self.finding_page = 0;
         self.open_spec = None;

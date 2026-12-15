@@ -1,6 +1,14 @@
 use super::*;
 use iced::widget::column;
 
+impl State {
+    pub(super) fn finding_classes(&self) -> impl Iterator<Item = (&crate::collab::rules::Classification, Option<usize>)> {
+        self.rules().into_iter().flat_map(|rules| &rules.classifications).flat_map(|scheme| {
+            (0..scheme.classes.len()).map(Some).chain([None]).map(move |class| (scheme, class))
+        })
+    }
+}
+
 pub(super) fn status_key(status: ValidationStatus) -> &'static str {
     match status {
         ValidationStatus::Passed => "passed",
@@ -602,7 +610,24 @@ impl App {
             .spacing(4)
             .wrap(),
         );
-        list = list.push(w::checkbox(look, l.text("Alleen afwijkingen en niet te controleren regels", "Only issues and uncheckable rules"), state.only_failed, Some(|on| go(Event::OnlyFailed(on)))));
+        let mut choices = vec![Choice(0, l.text("Alle klassen", "All classes").into())];
+        for (scheme, class) in state.finding_classes() {
+            let label = class.map_or_else(|| l.text("Niet ingedeeld", "Unclassified").to_string(), |i| scheme.classes[i].label());
+            choices.push(Choice(choices.len(), format!("{} · {label}", scheme.name)));
+        }
+        let filter = state.finding_filter.as_ref();
+        if choices.len() > 1 {
+            let label = l.text("Bevindingen per klasse", "Findings by class");
+            let selected = choices.get(filter.map_or(0, |f| f.0)).cloned();
+            let pick = openaec_ui::design::a11y::menu::pick_list(choices, selected, |v| go(Event::FindingClass(v.0)))
+                .label(label).width(Length::Fill).text_size(12).padding([4, 6]);
+            list = list.push(w::mono_label(look, label)).push(pick);
+        }
+        if filter.is_some() {
+            list = list.push(w::secondary(look, l.text("Alleen de lijst is gefilterd. Totalen, exports en issues gelden voor alle klassen.", "The list is filtered. Totals, exports and issues cover all classes.")));
+        } else {
+            list = list.push(w::checkbox(look, l.text("Alleen afwijkingen en niet te controleren regels", "Only issues and uncheckable rules"), state.only_failed, Some(|on| go(Event::OnlyFailed(on)))));
+        }
         for (c, checked) in state.checked.iter().enumerate() {
             let report = match &checked.report {
                 Ok(report) => report,
@@ -636,6 +661,8 @@ impl App {
                         .push(w::secondary(look, spec.reasons.join(" ")));
                     continue;
                 }
+                let hits = filter.and_then(|(_, rows)| rows.get(&(c, s)));
+                if filter.is_some() && hits.is_none() { continue; }
                 if state.only_failed && spec.status == ValidationStatus::Passed {
                     continue;
                 }
@@ -649,7 +676,9 @@ impl App {
                 let line = column![
                     w::body(look, title),
                     row![
-                        w::secondary(look, if spec.applicable_count == 0 && spec.source == bim_validator_core::RuleSource::Ids && spec.status != ValidationStatus::NotCheckable {
+                        w::secondary(look, if let Some(hits) = hits {
+                            format!("{} {}", hits.len(), l.text("bevindingen in deze klasse", "findings in this class"))
+                        } else if spec.applicable_count == 0 && spec.source == bim_validator_core::RuleSource::Ids && spec.status != ValidationStatus::NotCheckable {
                             l.text("Geen objecten gevonden", "No matching objects").to_string()
                         } else {
                             format!("{} / {} {}", spec.passed_count, spec.applicable_count, l.text("voldoen", "pass"))
@@ -668,7 +697,8 @@ impl App {
                     }
                     const PAGE: usize = 40;
                     let mut groups = std::collections::BTreeMap::new();
-                    for f in spec.findings.iter().filter(|f| f.status != ValidationStatus::Passed) {
+                    for (i, f) in spec.findings.iter().enumerate() {
+                        if f.status == ValidationStatus::Passed || hits.is_some_and(|indices| indices.binary_search(&i).is_err()) { continue; }
                         groups.entry((f.storey.as_ref(), &f.entity_type)).or_insert_with(Vec::new).push(f);
                     }
                     let grouped = groups.len() > 1;
@@ -703,7 +733,7 @@ impl App {
                 }
             }
             if !any {
-                list = list.push(w::secondary(look, if report.specifications.is_empty() { l.text("Geen controles uitgevoerd.", "No checks performed.") } else { l.text("Alle uitgevoerde controles voldoen.", "All completed checks passed.") }));
+                list = list.push(w::secondary(look, if filter.is_some() { l.text("Geen bevindingen in deze klasse.", "No findings in this class.") } else if report.specifications.is_empty() { l.text("Geen controles uitgevoerd.", "No checks performed.") } else { l.text("Alle uitgevoerde controles voldoen.", "All completed checks passed.") }));
             }
         }
         list.into()

@@ -112,6 +112,34 @@ fn a_bcf_from_another_party_is_taken_in_with_the_issues_here_and_one_is_sent_bac
 }
 
 #[test]
+fn ifczip_runs_the_same_ids_specifications_as_the_uncompressed_model() {
+    use std::io::Write;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let file = root.join("test-models/ifc-wall-opening.ifc");
+    let ids = root.join("assets/ids/NL_BIM_Basis_ILS_v2.ids");
+    let dir = std::env::temp_dir().join(format!("o3v-check-zip-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let archive = dir.join("box.IFCZIP");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
+    zip.start_file("nested/box.ifc", zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(&std::fs::read(&file).unwrap()).unwrap();
+    drop(zip.finish().unwrap());
+    let check = |path: &std::path::Path| {
+        let mut app = App::default();
+        app.set_model(Arc::new(crate::loaders::load(path).unwrap()));
+        let out = dir.join("result.json");
+        app.collab_check_to(Some("basic"), Some(&ids), &out, None).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+        data[0]["report"]["specifications"].as_array().unwrap().iter()
+            .filter(|s| s["source"] == "ids").cloned().collect::<Vec<_>>()
+    };
+    let expected = check(&file);
+    assert!(!expected.is_empty());
+    assert_eq!(check(&archive), expected);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_model_is_checked_without_a_window_and_the_report_and_the_issues_are_written() {
     let dir = std::env::temp_dir().join(format!("o3v-check-cli-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

@@ -107,6 +107,11 @@ impl Studio {
                                     }
                                 }
                                 send(iced_test::simulator::typewrite(text).collect());
+                                // A new call gets a fresh widget tree. Submit while this field still has focus.
+                                if args.get("submit").and_then(|v| v.as_bool()).unwrap_or(false) {
+                                    let enter = iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter);
+                                    send(iced_test::simulator::tap_key(enter, None).collect());
+                                }
                             }
                             "ui_key" => {
                                 let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("Enter");

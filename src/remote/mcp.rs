@@ -356,6 +356,7 @@ pub fn tools() -> Vec<Value> {
                 "name": { "type": "string" }, "role": { "type": "string" }, "nth": { "type": "integer" }, "index": { "type": "integer" },
                 "text": { "type": "string" },
                 "replace": { "type": "boolean", "description": "Clear the field first (default true)" },
+                "submit": { "type": "boolean", "description": "Press Enter in the same field after typing. Use this to apply model placement edits." },
                 "dry_run": { "type": "boolean" }
             }), &["text"], false),
         tool("ui_key", "Press a key in the window (Enter, Escape, Tab, Delete, Backspace, PageUp, PageDown, a letter or a digit), after clicking a control when one is named. With no control named, a key no field takes is the window's own: a shortcut, or a key of the Modeller (W wall, Tab edit mode or sketch, L R A T in a sketch, G X Y Z in edit mode). shift, ctrl: held with it.",
@@ -388,7 +389,7 @@ pub fn tools() -> Vec<Value> {
                 "user": { "type": "string", "description": "set: your name or e-mail, the author of what you make" }
             }), &["action"], false),
         #[cfg(feature = "validator")]
-        tool("validate_ifc", "Run the Validator without a window or graphics adapter. Independent of the open project. Returns failed rule count and summary. Reports and BCF are optional new files. PDF omits viewport screenshots.", json!({
+        tool("validate_ifc", "Run the Validator on an IFC or IFCZIP file without a window or graphics adapter. Independent of the open project. Returns failed rule count and summary. Reports and BCF are optional new files. PDF omits viewport screenshots.", json!({
             "path": {"type":"string"},
             "rules": {"type":"string"},
             "language": {"type":"string"},

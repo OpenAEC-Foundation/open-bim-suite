@@ -230,6 +230,7 @@ impl App {
     /// The classifications changed: the elements are sorted again, and what shows them is
     /// drawn again (the properties to choose from, the colours, a view by rules).
     pub(crate) fn classes_changed(&mut self) {
+        self.collab.clear_class_filter();
         self.collab.classify.generation += 1;
         self.collab.inform.forget_keys();
         let colour_by = self.collab.inform.colour_by.clone();

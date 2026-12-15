@@ -1,6 +1,14 @@
 use super::*;
 
 impl State {
+    pub(in crate::app) fn clear_class_filter(&mut self) {
+        if self.finding_filter.take().is_some() {
+            self.finding_group = None;
+            self.finding_page = 0;
+            self.open_spec = None;
+        }
+    }
+
     fn edit_issue(&mut self, guid: Option<String>, labels: &[String]) {
         if self.topic != guid {
             self.comment.clear();
@@ -17,6 +25,28 @@ impl State {
 }
 
 impl App {
+    // Resolve source ids within their own model once per menu change, outside the draw loop.
+    fn filter_findings(&self, index: usize) -> Option<(usize, HashMap<(usize, usize), Vec<usize>>)> {
+        let model = self.model.as_ref()?;
+        let (classification, class) = self.collab.finding_classes().nth(index.checked_sub(1)?)?;
+        let assigned = self.sorted_by(&classification.name)?;
+        let mut rows = HashMap::new();
+        for (c, file) in self.collab.checked.iter().enumerate() {
+            let Ok(report) = &file.report else { continue };
+            for (s, spec) in report.specifications.iter().enumerate() {
+                let mut hits = Vec::new();
+                for (i, finding) in spec.findings.iter().enumerate() {
+                    if finding.status == ValidationStatus::Passed { continue; }
+                    let key = crate::model::ElementKey { model: file.model as u32, source: u64::from(finding.express_id) };
+                    let actual = model.element_with_key(key).and_then(|id| assigned.get(&id)).map(|pair| pair.0);
+                    if actual == class { hits.push(i); }
+                }
+                if !hits.is_empty() { rows.insert((c, s), hits); }
+            }
+        }
+        Some((index, rows))
+    }
+
     // Drop the automatic cut when navigating to another result. Keep manual edits.
     fn leave_clash_view(&mut self) {
         self.collab.clash = None;
@@ -475,6 +505,12 @@ impl App {
             Event::Search(search) => self.collab.search = search,
             Event::ShowClosed(on) => self.collab.show_closed = on,
             Event::OnlyFailed(on) => self.collab.only_failed = on,
+            Event::FindingClass(index) => {
+                self.collab.open_spec = None;
+                self.collab.finding_group = None;
+                self.collab.finding_page = 0;
+                self.collab.finding_filter = self.filter_findings(index);
+            }
             Event::AddComment => {
                 let (author, draft) = (self.collab.author.clone(), std::mem::take(&mut self.collab.comment));
                 if draft.trim().is_empty() {
@@ -542,7 +578,7 @@ impl App {
                     .models
                     .iter()
                     .enumerate()
-                    .filter(|(_, e)| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")))
+                    .filter(|(_, e)| checkable_ifc(&e.model.path))
                     .map(|(k, e)| (k, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone()))
                     .collect();
                 self.collab.discard_checks();
@@ -585,6 +621,7 @@ impl App {
                         self.collab_note(Tone::Warning, l.text("Geen controleerbare modellen. Open een IFC-bestand.", "No models to check. Open an IFC file."));
                     }
                     self.collab.show_check_settings = checked.is_empty();
+                    self.collab.clear_class_filter();
                     self.collab.checked = checked;
                 }
             }

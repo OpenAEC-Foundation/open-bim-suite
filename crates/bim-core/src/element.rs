@@ -940,6 +940,15 @@ impl PlanarDef {
         self.build_up.as_ref().map_or(self.thickness, BuildUpDef::thickness)
     }
 
+    fn checked_thickness(&self) -> Result<f64, Refusal> {
+        // Report an empty build-up as such before considering its zero total.
+        if let Some(layers) = &self.build_up {
+            layers.check()?;
+        }
+        let thickness = self.total_thickness();
+        positive(thickness).then_some(thickness).ok_or(Refusal::NotPositive)
+    }
+
     /// It with build-up `build_up` (or none): its thickness becomes the build-up's.
     pub fn with_build_up(mut self, build_up: Option<BuildUpDef>) -> Self {
         if let Some(b) = &build_up {
@@ -1547,19 +1556,13 @@ pub fn opening_solids(p: &PointDef) -> Result<Vec<(Solid, bool)>, Refusal> {
 /// The solids of a planar element, each through all its layers: one, or one per piece of a wall
 /// that openings through its whole height (or width) split.
 pub fn planar_solids(p: &PlanarDef) -> Result<Vec<Solid>, Refusal> {
-    let thickness = p.total_thickness();
-    if !positive(thickness) {
-        return Err(Refusal::NotPositive);
-    }
+    let thickness = p.checked_thickness()?;
     if let PlanarForm::Stair { base, height, risers, shape, railing } = &p.form {
         let mut solids = stair_solids(thickness, *base, *height, *risers, shape)?;
         if *railing {
             solids.extend(stair_railing(*base, *height, *risers, shape)?);
         }
         return Ok(solids);
-    }
-    if let Some(b) = &p.build_up {
-        b.check()?;
     }
     let (profiles, axes) = planar_base(p, thickness, [0.0; 2])?;
     profiles.iter().map(|profile| Solid::extrude(profile, &axes, thickness)).collect()
@@ -1578,10 +1581,7 @@ pub fn planar_parts_extended(p: &PlanarDef, extend: [f64; 2]) -> Result<Vec<(Opt
     if let PlanarForm::Stair { .. } = &p.form {
         return Ok(planar_solids(p)?.into_iter().map(|solid| (None, solid)).collect());
     }
-    let thickness = p.total_thickness();
-    if !positive(thickness) {
-        return Err(Refusal::NotPositive);
-    }
+    let thickness = p.checked_thickness()?;
     let (profiles, axes) = planar_base(p, thickness, extend)?;
     extrude_layers(p, &profiles, axes)
 }
@@ -2030,6 +2030,8 @@ mod tests {
         let mut w = cavity_wall();
         w.build_up.as_mut().unwrap().layers.clear();
         assert_eq!(planar_parts(&w), Err(Refusal::NoLayers), "no layers at all");
+        assert_eq!(planar_solids(&w), Err(Refusal::NoLayers));
+        assert_eq!(planar_parts_extended(&w, [0.1, 0.1]), Err(Refusal::NoLayers));
     }
 
     #[test]

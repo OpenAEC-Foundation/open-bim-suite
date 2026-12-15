@@ -361,17 +361,30 @@ impl App {
         self.fm.register = project.fm;
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         { self.refresh_package_index(); self.update_units(); }
+        // The same source can occur several times with different placements. Match each
+        // occurrence once, reserving exact paths before a revision pattern can claim them.
+        let mut used = vec![false; self.models.len()];
+        let mut matches = vec![None; project.models.len()];
+        for exact in [true, false] {
+            for (source, slot) in project.models.iter().zip(&mut matches) {
+                if slot.is_some() || (!exact && source.pattern.is_empty()) { continue; }
+                let path = resolved(&folder, &source.path);
+                let found = self.models.iter().enumerate().position(|(i, entry)| {
+                    !used[i] && if exact {
+                        entry.model.path == path
+                    } else {
+                        entry.model.path.parent() == path.parent() && wildcard(&source.pattern, &entry.model.file_name())
+                    }
+                });
+                if let Some(i) = found {
+                    used[i] = true;
+                    *slot = Some(i);
+                }
+            }
+        }
         let mut moved = false;
-        for source in &project.models {
-            let path = resolved(&folder, &source.path);
-            // the file itself, else a newer revision of it: one of its folder that fits its pattern
-            let same = |entry: &crate::app::ModelEntry| entry.model.path == path;
-            let revision = |entry: &crate::app::ModelEntry| {
-                !source.pattern.is_empty()
-                    && entry.model.path.parent() == path.parent()
-                    && wildcard(&source.pattern, &entry.model.file_name())
-            };
-            let Some(at) = self.models.iter().position(same).or_else(|| self.models.iter().position(revision)) else { continue };
+        for (source, at) in project.models.iter().zip(matches) {
+            let Some(at) = at else { continue };
             let entry = &mut self.models[at];
             entry.placed.pattern = source.pattern.clone();
             entry.placed.base = source.base.clone();

@@ -57,7 +57,7 @@ impl App {
         }
         self.collab_now(None, None, Some("check"))?;
         if self.collab.checked.is_empty() {
-            return Err("nothing to check: the check reads IFC files (.ifc)".into());
+            return Err("nothing to check: open an .ifc or .ifczip file".into());
         }
         let (mut lines, mut failed) = (Vec::new(), 0);
         for c in &self.collab.checked {
@@ -128,10 +128,11 @@ impl App {
             Some("check") => {
                 let rules = self.collab.rules().cloned().ok_or("no rule set")?;
                 let cancel = AtomicBool::new(false);
-                let files = self.models.iter().enumerate().filter(|(_, e)| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")));
+                let files = self.models.iter().enumerate().filter(|(_, e)| checkable_ifc(&e.model.path));
                 let mut checked: Vec<Checked> = check_files(files.map(|(model, e)| (model, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone())).collect(), &rules, &cancel);
                 self.prepare_check_results(&mut checked, &rules);
                 self.collab.show_check_settings = checked.is_empty();
+                self.collab.finding_filter = None;
                 self.collab.checked = checked;
                 let failed = self.collab.checked.first().and_then(|c| c.report.as_ref().ok()).and_then(|r| r.specifications.iter().position(|s| s.status == ValidationStatus::Failed));
                 self.collab.open_spec = failed.map(|s| (0, s));

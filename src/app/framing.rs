@@ -25,10 +25,15 @@ impl App {
 
     /// `camera` framing the whole model.
     pub(in crate::app) fn fitted(&self, mut camera: Camera) -> Camera {
-        if let Some(b) = self.visible_model_bounds().or_else(|| self.framing_bounds()) {
+        if let Some(b) = self.fit_bounds() {
             camera.fit(&b, self.aspect());
         }
         camera
+    }
+
+    /// The box used by Fit, including its fallback when no source is visible.
+    pub(crate) fn fit_bounds(&self) -> Option<Bounds> {
+        self.visible_model_bounds().or_else(|| self.framing_bounds())
     }
 
     /// Fit visible source models in their scene positions. Use the source boxes so fitting

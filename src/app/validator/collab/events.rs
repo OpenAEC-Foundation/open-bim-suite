@@ -164,6 +164,7 @@ pub enum Event {
     Search(String),
     ShowClosed(bool),
     OnlyFailed(bool),
+    FindingClass(usize),
     RemoveTopic,
     /// Take away the dimensions and remarks of the viewpoint shown.
     ClearMarkup,

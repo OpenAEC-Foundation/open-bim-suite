@@ -893,6 +893,7 @@ impl App {
             "rooms": m.project.rooms.len(),
             "grids": m.project.grids.len(),
             "bounds": self.world_bounds().map(|b| jbounds(&b)),
+            "fit_bounds": self.fit_bounds().map(|b| jbounds(&b)),
             "units": "metres (Revit, SketchUp, glTF); OBJ, STL and PLY keep the file's own units",
             "up_axis": "Z",
         });
