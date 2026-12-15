@@ -329,6 +329,32 @@ pub impl App {
                 });
                 return Task::none();
             }
+            "load_map" | "load_surroundings" => {
+                let map = call.cmd == "load_map";
+                if self.gis_center().is_none() {
+                    call.answer(Err("Choose a GIS location or open a georeferenced model first".into()));
+                    return Task::none();
+                }
+                if (map && self.gis.map.working) || (!map && self.gis.fetching) {
+                    call.answer(Err("This GIS request is already running".into()));
+                    return Task::none();
+                }
+                let l = crate::app::generated_language();
+                let msg = if map {
+                    crate::app::GisMessage::Map(crate::app::MapMessage::Fetch(l))
+                } else {
+                    crate::app::GisMessage::Fetch(l)
+                };
+                let task = self.update(Message::Gis(msg));
+                if map && !self.gis.map.working {
+                    call.answer(Err("Check the map service and layer settings".into()));
+                } else if !map && !self.gis.fetching {
+                    call.answer(Err("Select at least one surroundings layer".into()));
+                } else {
+                    call.answer(Ok(json!({ "asked": if map { "map" } else { "surroundings" } })));
+                }
+                return task;
+            }
             "open_file" => return self.remote_open(call),
             "save_file" => return self.remote_save(call),
             "get_schedule" => {
@@ -406,17 +432,13 @@ pub impl App {
                 let _ = self.update(Message::ModelVisible(i, visible));
                 Ok(self.models_json())
             }
-            // what lies around the project, from the place the models have: the map under it, and
-            // the parcels and buildings around it (each answers at once; the services take a while)
-            "load_map" => {
-                let l = crate::app::generated_language();
-                let _ = self.update(Message::Gis(crate::app::GisMessage::Map(crate::app::MapMessage::Fetch(l))));
-                Ok(json!({ "asked": "map" }))
-            }
-            "load_surroundings" => {
-                let l = crate::app::generated_language();
-                let _ = self.update(Message::Gis(crate::app::GisMessage::Fetch(l)));
-                Ok(json!({ "asked": "surroundings" }))
+            "set_gis_location" => {
+                let query = a["coordinates"].as_str().ok_or("coordinates are required")?;
+                let rd = bim_gis::rd::typed(query).ok_or("Expected RD x y or latitude, longitude inside the grid")?;
+                if self.gis.searching { return Err("A location search is already running".into()); }
+                let _ = self.update(Message::Gis(crate::app::GisMessage::Query(query.into())));
+                let _ = self.update(Message::Gis(crate::app::GisMessage::Search));
+                Ok(json!({ "rd": [rd.x, rd.y], "distance_from_origin_m": self.gis_frame(rd).0.origin.distance(rd) }))
             }
             "apply_view" => self.remote_apply_view(a),
             "get_project_info" => self.project_info(a),
@@ -610,8 +632,13 @@ pub impl App {
             "set_camera" => self.set_camera(a),
             "navigate" => self.navigate(a),
             "zoom_to" => {
-                let b = self.target_bounds(a.get("target").unwrap_or(&Value::Null))?;
-                self.frame(&b);
+                if a["target"] == "visible" {
+                    self.require_model()?;
+                    self.fit();
+                } else {
+                    let b = self.target_bounds(a.get("target").unwrap_or(&Value::Null))?;
+                    self.frame(&b);
+                }
                 Ok(self.camera_json())
             }
             "set_display" => self.set_display(a),
@@ -1018,6 +1045,7 @@ pub impl App {
             "display": {
                 "mode": mode_name(self.mode),
                 "grid": self.grid,
+                "model_origins": self.show_model_origins,
                 "grid_lines": self.show_grids,
                 "flip_up": self.flip_up,
             },
@@ -1860,6 +1888,9 @@ pub impl App {
         if let Some(v) = flag(a, "grid") {
             self.grid = v;
         }
+        if let Some(v) = flag(a, "model_origins") {
+            self.show_model_origins = v;
+        }
         if let Some(v) = flag(a, "grid_lines") {
             self.show_grids = v;
         }
@@ -1896,6 +1927,7 @@ pub impl App {
         Ok(json!({
             "mode": mode_name(self.mode),
             "grid": self.grid,
+            "model_origins": self.show_model_origins,
             "grid_lines": self.show_grids,
             "grid_extension": crate::annotations::grid_extension(),
             "flip_up": self.flip_up,
@@ -2312,6 +2344,25 @@ mod tests {
     }
 
     #[test]
+    fn gis_requests_require_a_location_and_schedule_a_single_fetch() {
+        let mut app = app();
+        assert!(run(&mut app, "load_map", json!({})).is_err());
+        assert!(run(&mut app, "set_gis_location", json!({"coordinates":"bad"})).is_err());
+        let reply = run(&mut app, "set_gis_location", json!({"coordinates":"155000 463000"})).unwrap();
+        assert_eq!(reply["rd"], json!([155000.,463000.]));
+        app.gis.layers.fill(false);
+        assert!(run(&mut app, "load_surroundings", json!({})).is_err());
+        app.gis.layers[0] = true;
+        for cmd in ["load_map", "load_surroundings"] {
+            let (call, rx) = RemoteCall::new(cmd, json!({}));
+            let task = app.remote(call);
+            assert!(rx.try_recv().unwrap().is_ok());
+            assert!(task.units() > 0);
+            assert!(run(&mut app, cmd, json!({})).is_err());
+        }
+    }
+
+    #[test]
     fn crossing_on_a_scaled_viewport_takes_the_shaft_but_a_window_requires_both_ends() {
         let mut app = app();
         app.modeller.in_modeller = true;
@@ -2526,6 +2577,31 @@ mod tests {
     }
 
     #[test]
+    fn platform_sheet_drop_and_view_format() {
+        let mut app = app();
+        app.set_viewer_mode(true);
+        app.document.add_level("Ground", 0.0).unwrap();
+        let made = run(&mut app, "drawings", json!({"action":"new_plan", "level":"Ground"})).unwrap();
+        let path = made["shown"]["path"].as_str().unwrap();
+        let styled = run(&mut app, "drawings", json!({"action":"format","view":path,"scale":100,"cut_mm":0.7,"text_mm":3.5,"hatched":false})).unwrap();
+        assert_eq!(styled["format"]["hatched"], false);
+        assert!(run(&mut app, "drawings", json!({"action":"format","view":path,"scale":0,"cut_mm":0.3})).is_err());
+        assert_eq!(app.view_rules(path).cut.width, 0.7);
+        let sheet = run(&mut app, "drawings", json!({"action":"new_sheet","name":"Layout"})).unwrap();
+        let target = sheet["shown"]["path"].as_str().unwrap();
+        let paper = app.document.sheet(target).unwrap().paper;
+        app.sheet_zoom = 1.5;
+        app.sheet_pan = [40., -20.];
+        let drop = |x| json!({"action":"place","sheet":target,"view":path,"screen":[x,280,800,600]});
+        assert!(run(&mut app, "drawings", drop(-10)).is_err());
+        let placed = run(&mut app, "drawings", drop(440)).unwrap();
+        assert_eq!(placed["sheets"][0]["views"][0]["scale"], 100.);
+        let at = app.document.sheet(target).unwrap().views[0].at;
+        assert!((at[0] - paper[0]/2.).abs() < 1e-6 && (at[1] - paper[1]/2.).abs() < 1e-6);
+        assert!(run(&mut app, "drawings", json!({"action":"format","scale":20})).is_err());
+    }
+
+    #[test]
     fn views_and_sheets_are_made_and_only_a_2d_view_is_marked() {
         let mut app = app();
         app.set_viewer_mode(true);
@@ -2590,31 +2666,6 @@ mod tests {
         // taken over twice: nothing comes double
         let twice = run(&mut fresh, "drawings", json!({ "action": "import", "nodes": kept["nodes"] })).unwrap();
         assert_eq!(twice["plans"].as_array().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn platform_sheet_drop_and_view_format() {
-        let mut app = app();
-        app.set_viewer_mode(true);
-        app.document.add_level("Ground", 0.0).unwrap();
-        let made = run(&mut app, "drawings", json!({"action":"new_plan", "level":"Ground"})).unwrap();
-        let path = made["shown"]["path"].as_str().unwrap();
-        let styled = run(&mut app, "drawings", json!({"action":"format","view":path,"scale":100,"cut_mm":0.7,"text_mm":3.5,"hatched":false})).unwrap();
-        assert_eq!(styled["format"]["hatched"], false);
-        assert!(run(&mut app, "drawings", json!({"action":"format","view":path,"scale":0,"cut_mm":0.3})).is_err());
-        assert_eq!(app.view_rules(path).cut.width, 0.7);
-        let sheet = run(&mut app, "drawings", json!({"action":"new_sheet","name":"Layout"})).unwrap();
-        let target = sheet["shown"]["path"].as_str().unwrap();
-        let paper = app.document.sheet(target).unwrap().paper;
-        app.sheet_zoom = 1.5;
-        app.sheet_pan = [40., -20.];
-        let drop = |x| json!({"action":"place","sheet":target,"view":path,"screen":[x,280,800,600]});
-        assert!(run(&mut app, "drawings", drop(-10)).is_err());
-        let placed = run(&mut app, "drawings", drop(440)).unwrap();
-        assert_eq!(placed["sheets"][0]["views"][0]["scale"], 100.);
-        let at = app.document.sheet(target).unwrap().views[0].at;
-        assert!((at[0] - paper[0]/2.).abs() < 1e-6 && (at[1] - paper[1]/2.).abs() < 1e-6);
-        assert!(run(&mut app, "drawings", json!({"action":"format","scale":20})).is_err());
     }
 
     #[test]

@@ -379,7 +379,10 @@ impl App {
         if action == "list" {
             return Ok(json!({ "models": list(self) }));
         }
-        if !self.annotates {
+        // The embedded platform restores the project transform in memory.
+        // Its linked source documents stay read-only.
+        let project_transform = self.independent_links && action == "set" && a.get("zero").is_none() && a.get("pattern").is_none();
+        if !self.annotates && !project_transform {
             return Err("Model placement is read-only in the Viewer".into());
         }
         if self.models.is_empty() {

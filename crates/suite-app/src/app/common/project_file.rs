@@ -640,40 +640,6 @@ mod tests {
         assert_eq!(newest_match(&folder, "services*.ifc"), None);
         // the project names a revision that is gone: the newest that fits opens, a source without a pattern stays missing
         let named = |path: &str, pattern: &str| Source { path: path.into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: pattern.into(), base: String::new() };
-        let project = Project { version: 1, work_packages: Default::default(), fm: Default::default(), classes: Default::default(), models: vec![named("structure_rev0.ifc", "structure*.ifc"), named("architect_rev0.ifc", ""), named("structure_rev1.ifc", "")], camera: None, plane: None, cards: Vec::new() };
-        let (_, there, missing) = App::files(&folder.join("p.project.ifcx"), &project);
-        assert_eq!(there, vec![folder.join("structure_rev3.ifc"), folder.join("structure_rev1.ifc")]);
-        assert_eq!(missing, vec![folder.join("architect_rev0.ifc").to_string_lossy().into_owned()]);
-        let _ = std::fs::remove_dir_all(&folder);
-    }
-
-    #[test]
-    fn file_name_patterns_fit_with_stars_and_question_marks_whatever_the_capitals() {
-        assert!(wildcard("structure*.ifc", "Structure_rev12.IFC"));
-        assert!(wildcard("*_W_R??.ifc", "Aloysiuslocatie_W_R26.ifc"));
-        assert!(wildcard("a*b*c", "aXXbYYc") && wildcard("*", "") && wildcard("", ""));
-        assert!(!wildcard("structure*.ifc", "structure_rev12.rvt"));
-        assert!(!wildcard("*_R??.ifc", "x_R2.ifc"));
-        assert!(!wildcard("a?", "a"));
-    }
-
-    #[test]
-    fn a_file_that_is_gone_is_stood_in_for_by_the_newest_one_that_fits_its_pattern() {
-        let folder = std::env::temp_dir().join(format!("o3v-pattern-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        let write = |name: &str, seconds: u64| {
-            let file = std::fs::File::create(folder.join(name)).unwrap();
-            file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + seconds)).unwrap();
-        };
-        write("structure_rev1.ifc", 0);
-        write("structure_rev3.ifc", 200);
-        write("structure_rev2.ifc", 100);
-        write("architect_rev9.ifc", 900);
-        assert_eq!(newest_match(&folder, "structure*.ifc"), Some(folder.join("structure_rev3.ifc")));
-        assert_eq!(newest_match(&folder, "services*.ifc"), None);
-        // the project names a revision that is gone: the newest that fits opens, a source without a pattern stays missing
-        let named = |path: &str, pattern: &str| Source { path: path.into(), visible: true, moved: [0.0; 3], zero: [0.0; 3], turned: 0.0, discipline: String::new(), party: String::new(), pattern: pattern.into(), base: String::new() };
         let project = Project { version: 1, models: vec![named("structure_rev0.ifc", "structure*.ifc"), named("architect_rev0.ifc", ""), named("structure_rev1.ifc", "")], ..Project::default() };
         let (_, there, missing) = App::files(&folder.join("p.project.ifcx"), &project);
         assert_eq!(there, vec![folder.join("structure_rev3.ifc"), folder.join("structure_rev1.ifc")]);

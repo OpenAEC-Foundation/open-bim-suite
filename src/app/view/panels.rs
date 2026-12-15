@@ -328,7 +328,11 @@ pub impl App {
                 if self.annotates {
                     content = content.push(self.origin_section(p, l, entry));
                 } else {
-                    content = content.push(prop(l.text("Discipline", "Discipline"), entry.discipline.clone()))
+                    content = content.push(text(l.text(
+                        "Alleen-lezen. Bewerk de positie in Modeller.",
+                        "Read-only. Edit model placement in Modeller.",
+                    )).size(12).color(p.text_muted))
+                        .push(prop(l.text("Discipline", "Discipline"), entry.discipline.clone()))
                         .push(prop(l.text("Partij", "Party"), entry.party.clone()))
                         .push(prop(l.text("Model verplaatst (m)", "Model moved (m)"), format!("{:.3}", entry.placed.moved)))
                         .push(prop(l.text("Model gedraaid (°)", "Model turned (°)"), format!("{:.3}", entry.placed.turned)))

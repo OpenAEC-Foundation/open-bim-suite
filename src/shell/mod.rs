@@ -316,6 +316,8 @@ pub struct Studio {
     sized: bool,
     /// The window is open, and where the Planner's web frame was last laid in it (`None`: hidden).
     window_open: bool,
+    #[cfg(windows)]
+    native_window: Option<u64>,
     planner_shown: Option<[f32; 4]>,
     /// The tool beside the product, and where its frame was last laid.
     beside: Option<Product>,
@@ -339,6 +341,7 @@ pub struct Studio {
     /// the switch; the switch shows with two or more.
     edition: Edition,
     products: Vec<Product>,
+    beside_products: std::sync::OnceLock<Vec<Product>>,
     /// The ribbon's tab shown, of the product's [`Product::pages`].
     ribbon_tab: usize,
     /// The tab that was shown when the sketch tab opened, to go back to when the sketch closes.
@@ -433,6 +436,8 @@ impl Studio {
             height: 800.0,
             sized: false,
             window_open: false,
+            #[cfg(windows)]
+            native_window: None,
             planner_shown: None,
             beside: None,
             beside_shown: None,
@@ -445,6 +450,7 @@ impl Studio {
             ribbon_open: None,
             edition: Edition::Studio,
             products: Edition::Studio.products(),
+            beside_products: Default::default(),
             ribbon_tab: 0,
             ribbon_before_sketch: None,
             dev: None,
@@ -583,6 +589,8 @@ pub fn run(studio: Studio, icon: Option<iced::window::Icon>, antialiasing: bool)
             size: iced::Size::new(1280.0, 800.0),
             min_size: Some(iced::Size::new(960.0, 600.0)),
             decorations: false,
+            // A dedicated MCP instance can exercise the GUI without taking focus.
+            visible: std::env::var_os("O3V_MCP_BACKGROUND").is_none(),
             exit_on_close_request: false,
             icon,
             ..Default::default()

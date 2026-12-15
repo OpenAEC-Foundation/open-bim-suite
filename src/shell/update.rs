@@ -67,6 +67,22 @@ impl Studio {
                 return self.flush_taps();
             }
             Msg::App(message) => {
+                #[cfg(windows)]
+                if matches!(&message, Message::Remote(call) if call.cmd == "screenshot")
+                    || (matches!(message, Message::Tick) && crate::frame_log::spin())
+                {
+                    if let Some(raw) = self.native_window.filter(|_| std::env::var_os("O3V_MCP_BACKGROUND").is_some()) {
+                        // A hidden surface has no compositor clock. A screenshot starts a
+                        // bounded sample when the frame profiler is explicitly enabled.
+                        thread_local! { static SAMPLE: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) }; }
+                        if !matches!(message, Message::Tick) {
+                            SAMPLE.set(Some(std::time::Instant::now()));
+                            crate::dpi_drag::paint_background_frame(raw);
+                        } else if SAMPLE.get().is_some_and(|start| start.elapsed().as_secs() < 7) {
+                            crate::dpi_drag::paint_background_frame(raw);
+                        }
+                    }
+                }
                 if matches!(message, Message::WalkStop) { self.movement_keys.clear(); }
                 // exporting the sheets picked closes their dialog; the save dialog follows
                 if matches!(message, Message::SheetExport(crate::app::sheet_export::Event::Go)) {
@@ -567,6 +583,8 @@ impl Studio {
                 return self.update(Msg::App(Message::EditProfile));
             }
             Msg::Navigate(step) => return openaec_ui::keyboard::navigate(step),
+            Msg::TitlePress | Msg::ResizeEdge(_) | Msg::Maximize | Msg::Minimize
+                if std::env::var_os("O3V_MCP_BACKGROUND").is_some() => return Task::none(),
             Msg::TitlePress => {
                 let now = Instant::now();
                 let double = self.last_title_press.is_some_and(|t| now.duration_since(t) < Duration::from_millis(400));
@@ -574,6 +592,11 @@ impl Studio {
                 if double {
                     self.last_title_press = None;
                     return self.update(Msg::Maximize);
+                }
+                #[cfg(windows)]
+                if let Some(maximized) = self.native_window.and_then(crate::dpi_drag::drag_caption) {
+                    self.maximized = maximized;
+                    return Task::none();
                 }
                 return iced::window::latest().and_then(iced::window::drag);
             }
@@ -590,7 +613,10 @@ impl Studio {
             Msg::NativeWindow(_raw) => {
                 // between displays with a different scale the window keeps its size (`dpi_drag`)
                 #[cfg(windows)]
-                crate::dpi_drag::install(_raw);
+                {
+                    self.native_window = Some(_raw);
+                    crate::dpi_drag::install(_raw);
+                }
             }
             // the viewer changes no files, so closing needs no questions
             Msg::CloseWindow => {

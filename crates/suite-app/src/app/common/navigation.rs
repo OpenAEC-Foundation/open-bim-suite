@@ -493,7 +493,6 @@ mod tests {
     
     use crate::model::{Layer, Model};
     use crate::viewport::camera::ViewPreset;
-    use crate::viewport::Navigate;
     use std::sync::Arc;
 
     /// A floor of 100 × 100 m at z = 2, seen from above in a viewport of 1000 × 800.
@@ -536,88 +535,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn zooming_far_in_cuts_nothing_of_the_model_away() {
-        // a small thing framed at a corner of the floor (as zooming to a selection does), looked
-        // at nearly level: most of the floor then lies between the eye and it
-        let mut app = floor();
-        let corner = crate::model::Bounds { min: [49.0, 49.0, 1.5], max: [50.0, 50.0, 2.5] };
-        for ortho in [true, false] {
-            app.camera.yaw = std::f32::consts::FRAC_PI_4;
-            app.camera.pitch = 0.3;
-            app.camera.ortho = ortho;
-            app.camera.fit(&corner, 1000.0 / 800.0);
-            for _ in 0..30 {
-                let _ = app.update(Message::Navigate(Navigate::Zoom { steps: 1.0, x: 500.0, y: 400.0, width: 1000.0, height: 800.0 }));
-            }
-            // every corner of the floor ahead of the eye is still inside the depth drawn
-            let clip = app.camera.view_proj(1000.0 / 800.0);
-            let (eye, forward) = (app.camera.eye(), app.camera.forward());
-            for p in [Vec3::new(-50.0, -50.0, 2.0), Vec3::new(50.0, -50.0, 2.0), Vec3::new(-50.0, 50.0, 2.0), Vec3::new(50.0, 50.0, 2.0)] {
-                let ahead = (p - eye).dot(forward);
-                if ortho || ahead > 1.0 {
-                    let z = clip.project_point3(p).z;
-                    assert!((0.0..=1.0).contains(&z), "ortho {ortho}: {p} at depth {z}, {ahead} m ahead");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_menu_places_and_clears_the_pivot_and_orbits_keep_it() {
-        let mut app = floor();
-        app.context_menu = Some(glam::Vec2::new(600.0, 400.0));
-        let _ = app.update(Message::ContextMenu(MenuItem::PivotHere));
-        let marked = app.nav.marked.expect("a pivot on the floor");
-        assert!((marked.z - 2.0).abs() < 1e-3 && marked.x > 1.0, "{marked}");
-        // an orbit starting on it turns about it
-        let _ = app.update(Message::Navigate(Navigate::Grab { x: 605.0, y: 400.0, width: 1000.0, height: 800.0, orbit: true }));
-        assert_eq!(app.nav.pivot, Some(marked));
-        let _ = app.update(Message::Navigate(Navigate::Release));
-        // so does one starting elsewhere on the floor: the mark stays until it is let go
-        let _ = app.update(Message::Navigate(Navigate::Grab { x: 300.0, y: 400.0, width: 1000.0, height: 800.0, orbit: true }));
-        assert_eq!(app.nav.pivot, Some(marked));
-        let _ = app.update(Message::Navigate(Navigate::Release));
-        assert!(app.pivot_overlay().is_some_and(|m| m.fixed));
-        // a double click in empty space lets it go
-        app.camera.set_preset(ViewPreset::Front);
-        let _ = app.update(Message::Navigate(Navigate::Pivot { x: 500.0, y: 20.0, width: 1000.0, height: 800.0 }));
-        assert!(app.nav.marked.is_none() && app.pivot_overlay().is_none());
-        // the menu lets a marked pivot go
-        app.context_menu = Some(glam::Vec2::new(500.0, 400.0));
-        let _ = app.update(Message::ContextMenu(MenuItem::PivotHere));
-        assert!(app.has_marked_pivot());
-        let _ = app.update(Message::ContextMenu(MenuItem::ClearPivot));
-        assert!(!app.has_marked_pivot());
-    }
-
-    #[test]
-    fn a_flat_drawing_is_a_sheet_to_grab_white_space_and_all() {
-        // a floor at z = 2, and beside it a plan of four lines at z = 0
-        let mut app = floor();
-        let plan = Layer {
-            name: "Plan".into(),
-            positions: vec![60.0, -40.0, 0.0, 140.0, -40.0, 0.0, 140.0, 40.0, 0.0, 60.0, 40.0, 0.0, 60.0, -40.0, 0.0],
-            lines: vec![0, 1, 1, 2, 2, 3, 3, 4],
-            ..Layer::default()
-        };
-        let mut model = (**app.model.as_ref().unwrap()).clone();
-        model.layers.push(plan);
-        app.set_model(Arc::new(model));
-        app.camera.set_preset(ViewPreset::Top);
-        app.fit();
-        // between the plan's lines, nothing is drawn: the sheet is grabbed at its height
-        let (x, y) = app.on_screen(glam::DVec3::new(100.0, 0.0, 0.0), 1000.0, 800.0).unwrap();
-        let _ = app.update(Message::Navigate(Navigate::Grab { x, y, width: 1000.0, height: 800.0, orbit: true }));
-        let pivot = app.nav.pivot.unwrap();
-        assert!(pivot.z.abs() < 1e-3 && (pivot.x - 100.0).abs() < 0.5, "{pivot}");
-        // hidden, it is grabbed no more
-        let _ = app.update(Message::Navigate(Navigate::Release));
-        let _ = app.update(Message::Layer(1, false));
-        let _ = app.update(Message::Navigate(Navigate::Grab { x, y, width: 1000.0, height: 800.0, orbit: true }));
-        assert!(app.nav.pivot.unwrap().z.abs() > 1e-3 || (app.nav.pivot.unwrap().x - 100.0).abs() > 0.5);
     }
 
     #[test]

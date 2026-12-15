@@ -214,12 +214,19 @@ pub fn tools() -> Vec<Value> {
                 "pan_right": { "type": "number" }, "pan_up": { "type": "number" },
                 "move_forward": { "type": "number" }, "zoom": { "type": "number" }
             }), &[], false),
-        tool("zoom_to", "Frame the model, the selection or elements from the current direction.",
+        tool("list_models", "List the open models with their indices, file names and visibility.", json!({}), &[], true),
+        tool("set_model_visibility", "Show or hide a model by its index from list_models.",
+            json!({ "model": { "type": "integer", "minimum": 0 }, "visible": { "type": "boolean" } }), &["model", "visible"], false),
+        tool("set_gis_location", "Set the centre for subsequent GIS requests without moving existing models. Accepts RD x y or latitude, longitude.",
+            json!({ "coordinates": { "type": "string" } }), &["coordinates"], false),
+        tool("load_map", "Request the configured map around the chosen GIS location or model location. Loading is asynchronous.", json!({}), &[], false),
+        tool("load_surroundings", "Request the selected surroundings layers at the current GIS location. Loading is asynchronous.", json!({}), &[], false),
+        tool("zoom_to", "Frame the model, the selection or elements from the current direction. Use target 'visible' to fit only visible geometry.",
             json!({ "target": target_schema("What to frame") }), &[], false),
         tool("set_display", "Display settings: render mode (solid, wireframe, edges, hidden: hidden lines), ground grid, the model's grid lines, the dimensions between them in 3D, the levels in 3D with their marks, hiding the grid heads behind the model, flip up axis (for files with Y up), fill of cut faces.",
             json!({
                 "mode": { "type": "string", "enum": ["solid", "wireframe", "edges", "hidden"] },
-                "grid": { "type": "boolean" }, "grid_lines": { "type": "boolean" }, "grid_dimensions": { "type": "boolean" }, "levels_3d": { "type": "boolean" }, "grid_heads_hidden": { "type": "boolean" },
+                "model_origins": { "type": "boolean" }, "grid": { "type": "boolean" }, "grid_lines": { "type": "boolean" }, "grid_dimensions": { "type": "boolean" }, "levels_3d": { "type": "boolean" }, "grid_heads_hidden": { "type": "boolean" },
                 "flip_up": { "type": "boolean" }, "section_fill": { "type": "boolean" }
             }), &[], false),
         tool("explode", "The exploded view: pull the model apart per storey (Revit levels) or per element, by a percentage per axis, and switch it on or off. Frame it afterwards with zoom_to.",

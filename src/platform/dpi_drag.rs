@@ -16,6 +16,15 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{IsZoomed, SWP_NOMOVE, SWP_NOSIZE, WINDOWPOS, WM_DPICHANGED, WM_WINDOWPOSCHANGING};
 
+/// Hidden windows do not get automatic paint events. Request a frame for the
+/// suite's own screenshot without making the window visible or activating it.
+pub fn paint_background_frame(raw_id: u64) {
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_PAINT};
+    let hwnd = HWND(raw_id as usize as *mut core::ffi::c_void);
+    // SAFETY: this is the shell's own live window and the message has no payload.
+    let _ = unsafe { PostMessageW(hwnd, WM_PAINT, WPARAM(0), LPARAM(0)) };
+}
+
 thread_local! {
     /// The rectangle of the `WM_DPICHANGED` under way: left, top, width, height.
     static SUGGESTED: Cell<Option<(i32, i32, i32, i32)>> = const { Cell::new(None) };
@@ -28,6 +37,26 @@ pub fn install(raw_id: u64) {
     // SAFETY: `subclass` matches SUBCLASSPROC and forwards every message; a failure (not our
     // window, or the wrong thread) only leaves the window as it was
     let _ = unsafe { SetWindowSubclass(hwnd, Some(subclass), 1, 0) };
+}
+
+/// Start the system move loop on the title press itself. A deferred drag can
+/// arrive after the button was released. The caption message expects packed
+/// screen coordinates, including negative origins on secondary displays.
+pub fn drag_caption(raw_id: u64) -> Option<bool> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, HTCAPTION, SendMessageW, WM_CANCELMODE, WM_NCLBUTTONDOWN};
+
+    let hwnd = HWND(raw_id as usize as *mut core::ffi::c_void);
+    let mut point = POINT::default();
+    // SAFETY: this is the live shell window, on its own event thread.
+    // Cancel client mouse capture before handing the gesture to Windows.
+    unsafe {
+        GetCursorPos(&mut point).ok()?;
+        let pos = (point.x as u16 as u32) | ((point.y as u16 as u32) << 16);
+        let _ = SendMessageW(hwnd, WM_CANCELMODE, WPARAM(0), LPARAM(0));
+        let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(pos as isize));
+        Some(IsZoomed(hwnd).as_bool())
+    }
 }
 
 unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _id: usize, _data: usize) -> LRESULT {

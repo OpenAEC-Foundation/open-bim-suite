@@ -60,6 +60,10 @@ pub struct App {
     pub scene_stale: bool,
     /// What laying the added models on the first by their grids did, for the status bar.
     pub aligned: Vec<String>,
+    /// An embedded project manages each link (including IFCX) with its own visibility and placement.
+    pub independent_links: bool,
+    /// Whether to label the origins of linked models in the viewport.
+    pub show_model_origins: bool,
     /// The files of the last model when they layer over each other (IFCX) and that model: a
     /// file of the same kind added next composes with them into that model.
     pub layer_stack: (Vec<loaders::Source>, Option<u64>),
@@ -480,6 +484,8 @@ impl Default for App {
             project_opening: None,
             scene_stale: false,
             aligned: Vec::new(),
+            independent_links: false,
+            show_model_origins: true,
             layer_stack: (Vec::new(), None),
             loading_stack: (Vec::new(), false),
             visible: Vec::new(),

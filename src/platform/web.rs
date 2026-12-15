@@ -36,6 +36,7 @@ pub fn main_as(edition: crate::product::Edition) {
         // `?embed=1`: the view alone, for a page that brings its own interface (see [`listen_for_page`])
         if embedded() {
             studio.embedded = true;
+            studio.app.independent_links = studio.product() == crate::product::Product::Platform;
         }
         if let Err(e) = shell::run(studio, None, antialiasing) {
             web_sys::console::error_1(&format!("Open 3D Viewer: {e}").into());

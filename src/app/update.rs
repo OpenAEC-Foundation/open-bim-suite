@@ -110,7 +110,7 @@ pub impl App {
             Message::Loaded(Ok(model)) => {
                 let drawings = self.read_drawings(&model);
                 let (mut stack, restack) = std::mem::take(&mut self.loading_stack);
-                if !stack.last().is_some_and(loaders::composes) {
+                if self.independent_links || !stack.last().is_some_and(loaders::composes) {
                     stack.clear();
                 }
                 let id = model.id;

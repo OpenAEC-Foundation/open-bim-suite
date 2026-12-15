@@ -64,6 +64,10 @@ pub fn current(version: &str) -> io::Result<u16> {
         "locales",
         "assets",
         "vendor/openaec-ui",
+        "web/platform/src",
+        "web/platform/index.html",
+        "web/platform/package.json",
+        "web/platform/vite.config.js",
     ] {
         println!("cargo:rerun-if-changed={input}");
         hash_tree(Path::new(input), &mut hash)?;

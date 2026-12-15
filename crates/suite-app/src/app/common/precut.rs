@@ -263,7 +263,20 @@ mod tests {
     #[test]
     fn sheet_crops_share_geometry_but_keep_their_own_visibility_and_scale() {
         let mut app = App::default();
-        app.set_model(crate::app::layers::tests::room());
+        use crate::model::Layer;
+        let positions = vec![0.,0.,0., 8.,0.,0., 8.,5.,0., 0.,5.,0., 0.,0.,3., 8.,0.,3., 8.,5.,3., 0.,5.,3.];
+        let indices = vec![0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7];
+        let walls = Layer { name: "Walls".into(), positions, indices, elements: vec![(10, 0, 24)], ..Layer::default() };
+        let positions = vec![3.,2.,0., 5.,2.,0., 5.,3.,0., 3.,3.,0., 3.,2.,2., 5.,2.,2., 5.,3.,2., 3.,3.,2.];
+        let indices = vec![0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7];
+        let cupboard = Layer { name: "Furniture".into(), positions, indices, elements: vec![(20, 0, 24)], ..Layer::default() };
+        let mut model=crate::model::Model::new("room.ifc".into(),"IFC",vec![walls,cupboard]);
+        model.project.levels=vec![("00".into(),0.), ("01".into(),3.)];
+        // A cut only needs the model and its levels. Opening a document would
+        // also initialise product overlays outside this crate.
+        app.visible = vec![true; model.layers.len()];
+        app.document.recognise(&model);
+        app.model = Some(Arc::new(model));
         let level = app.document.levels()[0].path.clone();
         let paths: Vec<_> = (0..5).map(|_| app.document.add_plan(&level).unwrap()).collect();
         app.document.set_crop(&paths[1], Some(([1., 1.], [2., 2.])));
