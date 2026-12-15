@@ -168,6 +168,9 @@ impl App {
             model.file_name(),
             model.load_time.as_secs_f32()
         ));
+        if let Some(c) = model.project.geometry_coverage.filter(|c| c.loaded < c.total) {
+            self.status = Status::Loaded(format!("Partial geometry · {}/{} models loaded · {}", c.loaded, c.total, model.file_name()));
+        }
         self.document.recognise(&model);
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         self.collab_before_scene_change();

@@ -232,13 +232,90 @@ def gis(w, models):
     print("Hidden sources excluded from Fit. Removed all three GIS layers.", flush=True)
 
 
+def large(w, models):
+    import psutil
+    viewer, = [p for p in psutil.Process().children() if p.name() in ("open-3d-viewer.exe", "open-3d-viewer")]
+
+    def mib():
+        info = viewer.memory_info()
+        return round(getattr(info, "private", info.rss) / 2**20)
+
+    path, = models
+    samples = []
+    for i in range(3):
+        start = time.monotonic()
+        print("Opening", i + 1, "private MiB", mib(), flush=True)
+        w.press("Open", "Button", path=path)
+
+        def loaded():
+            active = w.state().get("model") or {}
+            return active if active.get("file") and Path(active["file"]) == path else None
+
+        scene = wait_for(loaded, 600)
+        size = {k: scene[k] for k in ("elements", "triangles", "layers")}
+        assert size["triangles"] > 0
+        elapsed = round(time.monotonic() - start, 2)
+        print("Loaded", size, elapsed, "s", flush=True)
+        time.sleep(5)
+        loaded_mib = mib()
+        assert len(entries(w)) == 1
+        w.press("Close " + path.name)
+        wait_for(lambda: not w.state().get("model"), 45)
+        # Graphics resources can be released several frames after the tab disappears.
+        closed = []
+        for _ in range(30):
+            time.sleep(1)
+            closed.append(mib())
+            if len(closed) >= 5 and max(closed[-4:]) - min(closed[-4:]) <= 8:
+                break
+        samples.append({"seconds": elapsed, "loaded_mib": loaded_mib, "closed_mib": closed[-1],
+                        "after_close_mib": closed, **size})
+        print(samples[-1], flush=True)
+        (w.output / "memory.json").write_text(json.dumps(samples, indent=2), encoding="utf-8")
+    for key in ("elements", "triangles", "layers"):
+        assert len({sample[key] for sample in samples}) == 1, (key, samples)
+
+
+def coverage(w, models):
+    path, = models
+    start = time.monotonic()
+    w.press("Open", "Button", path=path)
+
+    def opened():
+        state = w.state()
+        if state["status"] == "error":
+            raise RuntimeError(state["message"])
+        return state if (state.get("model") or {}).get("geometry_coverage") else None
+
+    state = wait_for(opened, 600)
+    elapsed = round(time.monotonic() - start, 3)
+    source, = state["model"]["geometry_coverage"]
+    timing = {key: state["model"][key] for key in ("elements", "triangles", "layers", "load_time_s")}
+    timing["seconds"] = elapsed
+    timing["models"] = source["models"]
+    (w.output / "open.json").write_text(json.dumps(timing, indent=2), encoding="utf-8")
+    print("Open to first loaded GUI state", timing, flush=True)
+    counts = source["models"]
+    print(source, state["message"], flush=True)
+    assert source["file"] == path.name and 0 < counts["loaded"] <= counts["total"]
+    partial = counts["loaded"] < counts["total"]
+    if counts["skipped_memory"] or counts["skipped_triangles"]:
+        assert partial
+    labels = w.call("ui_controls", all=True, filter="Checks cover loaded geometry only")["controls"]
+    assert bool(labels) == partial, labels
+    if partial:
+        fraction = f'{counts["loaded"]}/{counts["total"]}'
+        assert fraction in labels[0]["name"] and fraction in state["message"]
+        print(labels[0]["name"], flush=True)
+
+
 def run(tool, model, output):
     paths = [model] + [path.resolve(strict=True) for path in options.add]
     workflows[options.workflow](Workflow(tool, output), paths)
     (output / "passed.txt").write_text(options.workflow, encoding="utf-8")
 
 
-workflows = {f.__name__: f for f in (federation, walls, classification, gis)}
+workflows = {f.__name__: f for f in (federation, walls, classification, gis, large, coverage)}
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--workflow", choices=workflows, default="federation")

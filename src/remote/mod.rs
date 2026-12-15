@@ -897,6 +897,13 @@ impl App {
             "units": "metres (Revit, SketchUp, glTF); OBJ, STL and PLY keep the file's own units",
             "up_axis": "Z",
         });
+        let coverage: Vec<_> = self.models.iter().enumerate().filter_map(|(index, source)| {
+            let counts = source.model.project.geometry_coverage?;
+            Some(json!({"index": index, "file": source.model.file_name(), "models": counts}))
+        }).collect();
+        if !coverage.is_empty() {
+            out["geometry_coverage"] = Value::Array(coverage);
+        }
         if !m.structural.is_empty() {
             let count = |f: fn(&bim_structural::AnalysisModel) -> usize| m.structural.iter().map(|p| f(&p.doc)).sum::<usize>();
             out["structural"] = json!({

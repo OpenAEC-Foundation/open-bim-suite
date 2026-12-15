@@ -168,6 +168,21 @@ impl App {
             .spacing(6)
             .align_y(Alignment::Center);
             rows = rows.push(line);
+            if let Some(c) = entry.model.project.geometry_coverage.filter(|c| c.loaded < c.total) {
+                let reason = match (c.skipped_memory > 0, c.skipped_triangles > 0) {
+                    (true, true) => l.text("geheugen- en driehoekslimiet", "memory and triangle limits"),
+                    (true, false) => l.text("geheugenlimiet", "memory limit"),
+                    (false, true) => l.text("driehoekslimiet", "triangle limit"),
+                    _ => l.text("gedeeltelijk geladen", "partial load"),
+                };
+                let warning = format!("{}/{} {} ({reason}). {}", c.loaded, c.total,
+                    l.text("modellen geladen", "models loaded"),
+                    l.text("Controles gelden alleen voor geladen geometrie.", "Checks cover loaded geometry only."));
+                rows = rows.push(named(
+                    text(warning.clone()).size(12).color(Tone::Warning.color(look)),
+                    Node::new(Role::Label, warning),
+                ));
+            }
         }
         // many models: their list scrolls in a few rows, so the tabs under it stay in view
         models = if self.models.len() > 6 { models.push(scrollable(container(rows).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(128)) } else { models.push(rows) };

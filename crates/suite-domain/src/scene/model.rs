@@ -265,10 +265,21 @@ impl Origin {
 /// f32 display would lose millimetres.
 pub const ALIGN_LIMIT: f64 = 10_000.0;
 
+/// Geometry-bearing source models, counted before they are split into display layers.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct GeometryCoverage {
+    pub loaded: usize,
+    pub total: usize,
+    pub skipped_memory: usize,
+    pub skipped_triangles: usize,
+}
+
 /// Project data besides geometry (Revit): project information, levels, phases, grids, rooms,
 /// sheets.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectData {
+    /// Source models represented in the geometry of a coordination file.
+    pub geometry_coverage: Option<GeometryCoverage>,
     /// IFCX node paths of editable elements, keyed by their numeric kernel IDs.
     pub authored_paths: HashMap<u64, String>,
     /// How the file's browser can order its views (Revit): each of its organizations, with the

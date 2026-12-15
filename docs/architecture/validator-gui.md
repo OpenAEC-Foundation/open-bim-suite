@@ -219,3 +219,34 @@ foreach ($workflow in 'federation','classification','gis','walls') {
 - **Walls** draws two crossing walls in an empty model, changes their shared
   height, edits an imported wall and checks volumes and node paths after
   saving under different filenames. This workflow ignores the IFC inputs.
+
+For coordination files, run the following separately in a disposable English
+window. The memory check needs the Python package `psutil`.
+
+```powershell
+python scripts/project_workflows.py target/debug $smc --workflow coverage --output (Join-Path $results 'coverage')
+python scripts/project_workflows.py target/debug $smc --workflow large --output (Join-Path $results 'memory')
+```
+
+The **coverage** check starts a fresh process. For first-open timings run it
+three times with separate output directories and the same model. Each
+`open.json` contains the elapsed seconds from Open to the first loaded GUI
+state and the model's own load time. Compare the element, triangle and layer
+counts before comparing timings. No converted model is saved for reuse.
+The loader prints the time spent inflating the input, decoding, building
+meshes and releasing the decoded data. Inflation and decoding overlap, so
+use the combined read time when computing totals.
+
+The check compares the count shown in Validator with
+`get_state.model.geometry_coverage`. Each source has its own counts for loaded
+models, total models with geometry and omissions caused by the memory or
+triangle limit. A layer count can include separate space layers and cannot
+serve as a model count. For a partial-load test, set `O3V_SMC_TRIANGLES` for
+the test process to a budget that fits some of the source models.
+
+The **large** check opens and closes the same project tab three times in a
+single application process. It records elapsed seconds and memory after
+loading and closing in `memory.json`. Compare the three measurements after
+closing. They measure private memory on Windows and resident memory on
+platforms where the private counter is unavailable. The measurements are
+samples after a short settling period, so they exclude transient peaks.

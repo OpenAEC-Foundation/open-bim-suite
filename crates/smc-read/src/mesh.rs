@@ -28,6 +28,17 @@ impl Mesh {
         self.indices.len() / 3
     }
 
+    /// Append to a source layer in one pass, rebasing each local index once.
+    pub fn append_to(&self, positions: &mut Vec<f32>, normals: &mut Vec<f32>, colors: &mut Vec<[u8; 4]>, indices: &mut Vec<u32>, grey: [u8; 3]) {
+        let base = (positions.len() / 3) as u32;
+        positions.extend_from_slice(&self.positions);
+        normals.extend_from_slice(&self.normals);
+        colors.extend(self.colors.iter().map(|&[r, g, b, a]| {
+            if [r, g, b] == [184, 184, 189] { [grey[0], grey[1], grey[2], a] } else { [r, g, b, a] }
+        }));
+        indices.extend(self.indices.iter().map(|i| base + i));
+    }
+
     pub fn clear(&mut self) {
         self.positions.clear();
         self.normals.clear();
@@ -592,7 +603,10 @@ fn convex_pieces(loops: &[Vec<DVec2>]) -> Vec<Vec<DVec2>> {
             owner.insert((piece[s], piece[(s + 1) % piece.len()]), i);
         }
     }
-    let shared: Vec<(usize, usize)> = owner.keys().filter(|(a, b)| a < b && owner.contains_key(&(*b, *a))).copied().collect();
+    let mut shared: Vec<(usize, usize)> = owner.keys().filter(|(a, b)| a < b && owner.contains_key(&(*b, *a))).copied().collect();
+    // A merge changes which neighbouring pieces still form a convex polygon.
+    // Visit shared edges in vertex order so the same opening gets the same cuts on reload.
+    shared.sort_unstable();
     let mut alive = vec![true; pieces.len()];
     for (a, b) in shared {
         let (Some(&i), Some(&j)) = (owner.get(&(a, b)), owner.get(&(b, a))) else { continue };
@@ -1123,7 +1137,7 @@ mod tests {
 
     #[test]
     fn a_hollow_profile_drawn_along_a_line_is_material_round_a_hole() {
-        use crate::loaders::smc::stream::{Class, Field, Rec};
+        use crate::stream::{Class, Field, Rec};
         // a profile of 2 m square with a hole of 1 m square, both drawn the same way round, 3 m long
         let mut d = Data::default();
         let point = |d: &mut Data, p: [f32; 3]| {
@@ -1183,6 +1197,9 @@ mod tests {
         let hole = vec![DVec2::new(1.4, 0.4), DVec2::new(1.4, 0.6), DVec2::new(1.6, 0.6), DVec2::new(1.6, 0.4)];
         for loops in [vec![l.clone()], vec![l, hole]] {
             let pieces = convex_pieces(&loops);
+            for _ in 0..16 {
+                assert_eq!(convex_pieces(&loops), pieces);
+            }
             let area = |p: &Vec<DVec2>| (0..p.len()).map(|i| p[i].perp_dot(p[(i + 1) % p.len()])).sum::<f64>() / 2.0;
             let want = 3.0 - if loops.len() > 1 { 0.04 } else { 0.0 };
             assert!((pieces.iter().map(area).sum::<f64>() - want).abs() < 1e-9);
