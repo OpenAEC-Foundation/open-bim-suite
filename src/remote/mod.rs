@@ -996,6 +996,7 @@ impl App {
             "element": element,
             "elements": ids,
             "properties": element.map(|id| props_json(model.element_props(id))),
+            "project_metadata": element.and_then(|id| self.project_metadata(id)),
             "structural": structural,
             "bounds": self.selection_bounds().map(|b| jbounds(&b)),
         })
@@ -1325,6 +1326,7 @@ impl App {
             "id": crate::structural::id_json(id),
             "layers": layers,
             "properties": props_json(model.element_props(id)),
+            "project_metadata": self.project_metadata(id),
             "triangles": tris.len(),
             "bounds": jbounds(&b),
             "surface_area_m2": (area * 1e4).round() / 1e4,

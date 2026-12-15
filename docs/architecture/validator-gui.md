@@ -195,7 +195,7 @@ checks are the CLT and general IFC exports of project 2880, in that order.
 The federation and classification checks also accept zipped copies.
 
 ```powershell
-foreach ($workflow in 'federation','classification','gis','walls') {
+foreach ($workflow in 'federation','metadata','classification','gis','walls') {
     python scripts/project_workflows.py target/debug $clt --add $general --workflow $workflow --output (Join-Path $results $workflow)
     if ($LASTEXITCODE) { throw "Workflow failed in $workflow" }
 }
@@ -207,6 +207,17 @@ foreach ($workflow in 'federation','classification','gis','walls') {
   read-only. Reopening must preserve two separate placements of the same
   source, visibility, issue and classification. Replacing or removing one
   placement must leave its neighbours and source files intact.
+- **Metadata** selects a single linked object in Validator. In **Properties**
+  under **Project metadata**, enter a name and a value, then press **Apply**
+  or Enter in the value field. Use **File → Save as federated project** to
+  persist the fields in the project IFCX. Replace the existing link when a
+  revision arrives. Removing and adding a link creates a separate placement.
+  Each placement has its own fields keyed by stable object identity. The
+  project retains unmatched records in case the object returns. Duplicate
+  identifiers cannot receive metadata. View displays the fields read-only.
+  MCP exposes these fields under `project_metadata` in `get_element` and
+  `get_state.selection`. The test renumbers a wall and reuses its old
+  number for another identity, then verifies edits, removal and reopening.
 - **Classification** loads the NL-SfB example and the bundled IDS. In Checks,
   use `ui_select` on **Findings by class**. This narrows the displayed
   findings. Totals, issue creation and exports still cover the whole check.

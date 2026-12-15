@@ -29,6 +29,7 @@ pub enum Moves {
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    Metadata(super::linked_metadata::Action),
     /// A coordinate typed for the picked model: what it moves, the axis (0 x, 1 y, 2 z), the text.
     Typed(Moves, usize, String),
     /// Use what is typed (Enter).
@@ -333,6 +334,10 @@ fn shown(v: f64) -> String {
 
 impl App {
     pub(in crate::app) fn update_origin(&mut self, message: Message) -> Task<AppMessage> {
+        if let Message::Metadata(a) = message {
+            self.edit_metadata(a);
+            return Task::none();
+        }
         if let Message::Map(id, result) = message {
             if let Some(entry) = self.models.iter_mut().find(|entry| entry.model.id == id) {
                 entry.placed.map = match result {
@@ -381,7 +386,7 @@ impl App {
     fn typed_origin(&mut self, message: Message) {
         let Some(entry) = self.picked_model.and_then(|i| self.models.get_mut(i)) else { return };
         match message {
-            Message::Map(..) | Message::Base(..) | Message::Remove(..) => {}
+            Message::Metadata(_) | Message::Map(..) | Message::Base(..) | Message::Remove(..) => {}
             Message::Turn(typed) => entry.placed.typed_turn = Some(typed),
             Message::Label(which, typed) => entry.placed.typed_label[which.min(2)] = Some(typed),
             Message::Labelled(which) => {

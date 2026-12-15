@@ -309,13 +309,94 @@ def coverage(w, models):
         print(labels[0]["name"], flush=True)
 
 
+def metadata(w, models):
+    """Use the first wall in the CLT example to exercise object identity changes."""
+    import re
+    first, second = models
+    original = first.read_bytes()
+    guid = b"2nNh3yibf8Aw9uzCMEHyaN"
+    assert b"#90=IFCWALL('" + guid in original and b"#9999990" not in original
+    revision = w.output / "renumbered.ifc"
+    revision.write_bytes(re.sub(rb"#90(?!\d)", b"#9999990", original))
+    different = w.output / "reused-number.ifc"
+    different.write_bytes(original.replace(guid, guid[:-1] + b"Z"))
+
+    def check(number, expected):
+        w.select(number)
+        assert w.call("get_element", id=number)["project_metadata"] == expected
+        assert w.state()["selection"]["project_metadata"] == expected
+
+    def save_and_reopen(name):
+        path = w.output / (name + ".project.ifcx")
+        w.press("File")
+        w.press("Save as federated project", "Link", path=path)
+        wait_for(lambda: path.exists() and path.stat().st_size)
+        data = json.loads(path.read_bytes())["data"][0]["attributes"]["openaec::project"]
+        assert "metadata" not in data["models"][1]
+        w.call("ui_key", key="Escape")
+        w.call("open_file", path=str(path))
+        return data["models"][0].get("metadata")
+
+    w.opened(first)
+    w.opened(second, True)
+    check(90, None)
+    w.type("Metadata name", "Supplier")
+    submit(w, "Metadata value", "Building team")
+    check(90, {"Supplier": "Building team"})
+    w.press("Edit metadata Supplier")
+    w.type("Metadata value", "Team 2")
+    w.press("Apply metadata")
+    expected = {"Supplier": "Team 2"}
+    check(90, expected)
+    records = save_and_reopen("original")
+    assert records == {"GlobalId/" + guid.decode(): expected}
+    check(90, expected)
+    print("Metadata added, edited, saved and restored", flush=True)
+    w.opened(first, True)
+    copies = w.call("find_elements", where={"GlobalId": guid.decode()})["elements"]
+    assert len(copies) >= 2
+    for copy in copies:
+        if copy["id"] != 90:
+            check(copy["id"], None)
+    w.call("place_model", action="remove", model=2)
+    duplicate = w.output / "ambiguous.ifc"
+    other = next(g for g in re.findall(rb"IFCWALL\('([^']+)'", original) if g != guid)
+    duplicate.write_bytes(original.replace(other, guid))
+    w.call("place_model", action="replace", model=0, path=str(duplicate))
+    check(90, None)
+    assert not w.find("Remove metadata Supplier")
+    print("Independent links and duplicate identities verified", flush=True)
+    w.call("place_model", action="replace", model=0, path=str(different))
+    check(90, None)
+    assert save_and_reopen("intermediate") == records
+    w.call("place_model", action="replace", model=0, path=str(revision))
+    check(9999990, expected)
+    assert save_and_reopen("revision") == records
+    check(9999990, expected)
+    print("Reused number ignored, original identity restored after renumbering", flush=True)
+    w.product_menu("View")
+    check(9999990, expected)
+    names = {c["name"] for c in w.call("ui_controls", all=True)["controls"]}
+    assert "Supplier · Team 2" in names
+    assert names.isdisjoint({"Edit metadata Supplier", "Remove metadata Supplier", "Metadata name", "Apply metadata"})
+    w.product_menu("Validator")
+    check(9999990, expected)
+    w.press("Remove metadata Supplier")
+    check(9999990, None)
+    assert save_and_reopen("removed") is None
+    check(9999990, None)
+    assert original == first.read_bytes()
+    print("Read-only viewing and persistent removal verified", flush=True)
+
+
+
 def run(tool, model, output):
     paths = [model] + [path.resolve(strict=True) for path in options.add]
     workflows[options.workflow](Workflow(tool, output), paths)
     (output / "passed.txt").write_text(options.workflow, encoding="utf-8")
 
 
-workflows = {f.__name__: f for f in (federation, walls, classification, gis, large, coverage)}
+workflows = {f.__name__: f for f in (federation, walls, classification, gis, large, coverage, metadata)}
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--workflow", choices=workflows, default="federation")

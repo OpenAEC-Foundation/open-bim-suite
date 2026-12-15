@@ -384,6 +384,7 @@ impl App {
         let mut entry = ModelEntry::new(model, 0);
         entry.discipline = old.discipline.clone();
         entry.party = old.party.clone();
+        entry.metadata.records = old.metadata.records.clone();
         entry.placed = placed;
         entry.visible = visible;
         let now = entry.model.file_name();

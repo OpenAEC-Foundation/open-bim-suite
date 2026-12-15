@@ -8,6 +8,7 @@ pub(in crate::app) mod navigation;
 pub mod walk;
 pub(in crate::app) mod undo;
 pub(in crate::app) mod origin;
+pub(in crate::app) mod linked_metadata;
 pub(in crate::app) mod grids;
 pub(in crate::app) mod caps;
 pub mod fields;

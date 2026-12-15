@@ -1,6 +1,7 @@
 use super::*;
 
 pub struct ModelEntry {
+    pub(in crate::app) metadata: common::linked_metadata::State,
     pub model: Arc<Model>,
     pub visible: bool,
     pub layers: std::ops::Range<usize>,
@@ -16,7 +17,7 @@ impl ModelEntry {
     pub(in crate::app) fn new(model: Arc<Model>, first_layer: usize) -> Self {
         let layers = first_layer..first_layer + model.layers.len();
         let layer_visibility = model.layers.iter().map(|layer| !layer.hidden).collect();
-        Self { model, visible: true, layers, layer_visibility, placed: origin::Placed::default(), discipline: String::new(), party: String::new() }
+        Self { metadata: Default::default(), model, visible: true, layers, layer_visibility, placed: origin::Placed::default(), discipline: String::new(), party: String::new() }
     }
 }
 

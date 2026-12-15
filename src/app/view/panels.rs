@@ -402,6 +402,12 @@ impl App {
             content = content.push(section(l.text("Definitie", "Definition"))).push(container(rows).padding([2, 8])).push(rule::horizontal(1));
         }
 
+        if let Some((_, Some(id))) = self.selected {
+            if let Some(rows) = self.metadata_panel(id, p, l) {
+                content = content.push(section(l.text("Projectmetadata", "Project metadata"))).push(container(rows).padding([2, 8])).push(rule::horizontal(1));
+            }
+        }
+
         // the selection
         if let Some((li, element)) = self.selected {
             let mut props = element.map(|id| model.element_props(id)).unwrap_or_default();
