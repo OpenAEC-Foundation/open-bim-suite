@@ -112,6 +112,23 @@ impl Document {
         Some([origin.get(0)?.as_f64()?, origin.get(1)?.as_f64()?])
     }
 
+    /// Keep a fixed model origin on paper, even before a view has been cut.
+    pub fn set_view_layout(&mut self, path: &str, origin: [f64; 2], grids: bool, section_marks: bool) -> bool {
+        if !origin.iter().all(|v| v.is_finite()) { return false; }
+        let presentation = if let Some(v) = self.plans.iter_mut().find(|v| v.path == path) {
+            &mut v.presentation
+        } else if let Some(v) = self.sections.iter_mut().find(|v| v.path == path) {
+            &mut v.presentation
+        } else {
+            return false;
+        };
+        if !presentation.is_object() && !presentation.is_null() { return false; }
+        presentation["origin"] = serde_json::json!(origin);
+        presentation["grids"] = grids.into();
+        presentation["section_marks"] = section_marks.into();
+        true
+    }
+
     pub fn set_revision(&mut self, sheet: &str, index: usize, date: bool, value: String) {
         if let Some(entry) = self.sheets.iter_mut().find(|s| s.path == sheet).and_then(|s| s.revisions.get_mut(index)) {
             if date { entry.date = value; } else { entry.description = value; }

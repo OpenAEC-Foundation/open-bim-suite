@@ -527,7 +527,44 @@ pub struct Merged {
     pub unchanged: usize,
 }
 
+/// What differs between two states of the same project's issues, by issue id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Changes {
+    /// Issues that were not there before.
+    pub new: Vec<String>,
+    /// Issues that changed (an edit, a remark, a new status) and are not closed by it.
+    pub changed: Vec<String>,
+    /// Issues that were open before and are closed now.
+    pub closed: Vec<String>,
+    /// Issues that were there before and are not any more.
+    pub removed: Vec<String>,
+}
+
+impl Changes {
+    /// Nothing differs.
+    pub fn is_empty(&self) -> bool {
+        self.new.is_empty() && self.changed.is_empty() && self.closed.is_empty() && self.removed.is_empty()
+    }
+}
+
 impl Topic {
+    /// The status is the final one of BCF's own list (`Closed`), or its Dutch word.
+    pub fn is_closed(&self) -> bool {
+        let s = self.status.trim();
+        s.eq_ignore_ascii_case("closed") || s.eq_ignore_ascii_case("gesloten")
+    }
+
+    /// Whether anything a reader sees differs from `other` (the stored original files do not
+    /// count).
+    fn differs_from(&self, other: &Topic) -> bool {
+        let seen = |t: &Topic| {
+            let mut t = t.clone();
+            t.original = None;
+            t
+        };
+        seen(self) != seen(other)
+    }
+
     /// When the issue last changed: the latest of its own dates and those of its comments (ISO
     /// dates compare as text).
     pub fn stamp(&self) -> &str {
@@ -575,6 +612,27 @@ impl Issues {
             }
         }
         done
+    }
+
+    /// What is new, changed and closed here against an earlier state of the same issues, and
+    /// what has left; each in the order of the issues here (the removed in the earlier order).
+    pub fn changes_since(&self, earlier: &Issues) -> Changes {
+        let mut out = Changes::default();
+        for topic in &self.topics {
+            match earlier.topics.iter().find(|t| t.guid == topic.guid) {
+                None => out.new.push(topic.guid.clone()),
+                Some(before) if topic.differs_from(before) => {
+                    if topic.is_closed() && !before.is_closed() {
+                        out.closed.push(topic.guid.clone());
+                    } else {
+                        out.changed.push(topic.guid.clone());
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        out.removed = earlier.topics.iter().filter(|t| !self.topics.iter().any(|n| n.guid == t.guid)).map(|t| t.guid.clone()).collect();
+        out
     }
 
     /// The issues that pass `keep`, as an archive of their own to send: the project and version
@@ -723,6 +781,34 @@ impl Issues {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_changes_since_an_earlier_state_are_new_changed_and_closed() {
+        let mut earlier = Issues::new();
+        let mut kept = Topic::new("Duct", "an");
+        kept.modified_date = "2026-11-01T09:00:00Z".into();
+        let mut edited = Topic::new("Door", "an");
+        edited.modified_date = "2026-11-02T09:00:00Z".into();
+        let mut finished = Topic::new("Sprinkler", "an");
+        finished.status = "Open".into();
+        let gone = Topic::new("Gone", "an");
+        earlier.topics = vec![kept.clone(), edited.clone(), finished.clone(), gone.clone()];
+        let mut now = Issues::new();
+        let mut edited_now = edited.clone();
+        edited_now.modified_date = "2026-11-09T09:00:00Z".into();
+        edited_now.status = "Resolved".into();
+        let mut finished_now = finished.clone();
+        finished_now.status = "Closed".into();
+        finished_now.modified_date = "2026-11-10T09:00:00Z".into();
+        let fresh = Topic::new("Fresh", "bo");
+        now.topics = vec![kept.clone(), edited_now, finished_now, fresh.clone()];
+        let seen = now.changes_since(&earlier);
+        assert_eq!(seen.new, vec![fresh.guid.clone()]);
+        assert_eq!(seen.changed, vec![edited.guid.clone()]);
+        assert_eq!(seen.closed, vec![finished.guid.clone()]);
+        assert_eq!(seen.removed, vec![gone.guid.clone()]);
+        assert!(now.changes_since(&now).is_empty(), "the same state has no changes");
+    }
 
     #[test]
     fn taking_in_another_s_issues_keeps_what_was_done_here() {

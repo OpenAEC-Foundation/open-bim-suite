@@ -169,7 +169,7 @@ impl Modelled {
                 }
                 _ => None,
             },
-            Shape::Linear(l) if element.hairpin_leg.is_none() => {
+            Shape::Linear(l) if element.hairpin_leg().is_none() => {
                 let (axes, length) = bim_core::element::linear_axes(&l).ok()?;
                 let profile = l.profile.profile().ok()?;
                 Some(Extrusion { origin: axes.origin, x: axes.x, z: axes.z, outer: profile.outer().to_vec(), holes: profile.holes().to_vec(), depth: length })

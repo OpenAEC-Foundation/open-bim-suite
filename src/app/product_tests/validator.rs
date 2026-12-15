@@ -1,0 +1,1603 @@
+#![allow(dead_code)]
+//! Tests of the validator crate that drive `update` or the views, or need the hooks of the top, so they run here.
+
+pub mod panel {
+    #![allow(dead_code)]
+    use crate::app::kinds::validator::view::Choice;
+    use suite_validator::panel::*;
+    use crate::app::ext::*;
+    use crate::app::{App, Message};
+    use crate::collab::clash::{Kind};
+    use crate::collab::rules::{ClashRule, Selector};
+    use crate::model::Model;
+    use crate::selection::Pickable;
+    use bim_bcf::issues::{Issues, Topic};
+    use glam::{Vec3};
+    use openaec_ui::Language;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool};
+    use std::sync::Arc;
+
+
+    use crate::model::Layer;
+
+    /// Two boxes as elements 1 and 2 of one layer, the second sunk into the first.
+    pub(crate) fn two_blocks() -> Model {
+        blocks(&[(1u64, [0.0f32, 0.0, 0.0], [4.0f32, 0.2, 3.0]), (2, [1.0, -1.0, 1.0], [1.3, 1.0, 1.3])])
+    }
+
+    /// Boxes as elements of one layer: the first a wall, the others pipes.
+    pub(crate) fn blocks(boxes: &[(u64, [f32; 3], [f32; 3])]) -> Model {
+        let mut layer = Layer { name: "Walls".into(), color: [0.8; 3], positions: Vec::new(), normals: Vec::new(), colors: None, indices: Vec::new(), elements: Vec::new(), props: Vec::new(), hidden: false, points: false, lines: Vec::new(), line_elements: Vec::new(), splats: None, texturing: None };
+        for &(id, lo, hi) in boxes {
+            let first = layer.indices.len() as u32;
+            let base = (layer.positions.len() / 3) as u32;
+            for i in 0..8 {
+                layer.positions.extend([if i & 1 == 0 { lo[0] } else { hi[0] }, if i & 2 == 0 { lo[1] } else { hi[1] }, if i & 4 == 0 { lo[2] } else { hi[2] }]);
+                layer.normals.extend([0.0, 0.0, 1.0]);
+            }
+            for quad in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+                layer.indices.extend([quad[0], quad[1], quad[2], quad[0], quad[2], quad[3]].map(|i: u32| base + i));
+            }
+            layer.elements.push((id, first, 36));
+            let class = if id == 1 { "IfcWall" } else { "IfcPipeSegment" };
+            layer.props.push((id, format!("{{\"IfcType\":\"{class}\",\"Name\":\"E{id}\",\"GlobalId\":\"guid-{id}\"}}")));
+        }
+        Model::new(PathBuf::from("house.ifc"), "IFC", vec![layer])
+    }
+
+    fn row(rule: &str, a: u64, b: u64, at: [f32; 3]) -> ClashRow {
+        ClashRow { rule: rule.into(), a, b, a_name: format!("E{a}"), b_name: format!("E{b}"), kind: Kind::Crossing, at, distance: 0.01, decision: Decision::Open, group: 0, copy: false, key: String::new(), assigned: String::new(), note: String::new(), fresh: false, reach: Reach::Partly, nearest: None, severity: Default::default() }
+    }
+
+    #[test]
+    fn finding_frames_the_building_from_a_visible_side() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let model = app.model.clone().unwrap();
+        let before = app.fitted(app.camera);
+        let _ = app.collab_update(Event::Finding(0, 2));
+        let (_, camera, _) = app.anim.expect("finding starts a camera move");
+        assert_eq!(camera.target, before.target);
+        assert_eq!(camera.distance, before.distance);
+        assert!(app.hidden.is_empty());
+        let mesh = &model.layers[0];
+        let sample = mesh.indices[36..39].iter().map(|&i| {
+            let start = 3 * i as usize;
+            app.model_matrix().transform_point3(Vec3::from_slice(&mesh.positions[start..start + 3]))
+        }).sum::<Vec3>() / 3.0;
+        let projection = camera.view_proj(app.aspect());
+        let point = projection.project_point3(sample);
+        let (_, _, hit) = app.cast_from_view(&model, projection, point.x, point.y);
+        let (layer, triangle, _) = hit.expect("finding visible from chosen camera");
+        assert_eq!(model.layers[layer].element_at(triangle), Some(2));
+    }
+
+    #[test]
+    fn a_model_is_checked_without_a_window_and_the_report_and_the_issues_are_written() {
+        let dir = std::env::temp_dir().join(format!("o3v-check-cli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-models/ifc-wall-opening.ifc");
+        let mut app = App::default();
+        app.set_model(Arc::new(crate::loaders::load(&file).unwrap()));
+        let (lines, failed) = app.collab_check_to(Some("basic"), None, &dir.join("check.json"), Some(&dir.join("failed.bcf"))).unwrap();
+        assert!(lines[0].starts_with("ifc-wall-opening.ifc: "), "{lines:?}");
+        let report: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("check.json")).unwrap()).unwrap();
+        assert_eq!(report[0]["model"], "ifc-wall-opening.ifc");
+        // an issue per rule that failed, as BCF
+        assert_eq!(Issues::read(&std::fs::read(dir.join("failed.bcf")).unwrap()).unwrap().topics.len(), failed);
+        // the other kinds of report, and what is no report
+        assert!(app.collab_check_to(None, None, &dir.join("check.html"), None).is_ok());
+        assert!(std::fs::read_to_string(dir.join("check.html")).unwrap().contains("<html"));
+        assert!(app.collab_check_to(None, None, &dir.join("check.doc"), None).is_err());
+        assert!(app.collab_check_to(Some("no such set"), None, &dir.join("check.json"), None).unwrap_err().contains("Basic check"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_summary_of_a_check_is_set_against_the_check_before_in_the_app_and_from_a_file() {
+        let dir = std::env::temp_dir().join(format!("o3v-check-summary-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("test-models/ifc-wall-opening.ifc");
+        let open = || {
+            let mut app = App::default();
+            app.set_model(Arc::new(crate::loaders::load(&file).unwrap()));
+            app
+        };
+        let summary = |app: &mut App, name: &str| {
+            app.collab_check_to(Some("basic"), None, &dir.join(name), None).unwrap();
+            std::fs::read_to_string(dir.join(name)).unwrap()
+        };
+        // the first run has nothing to compare with
+        let mut app = open();
+        let first = summary(&mut app, "first.txt");
+        assert!(first.starts_with("Check summary ") && first.contains("ifc-wall-opening.ifc: ") && first.contains("No run before to compare with."), "{first}");
+        // the second run in the same app is set against the first: the same model, so nothing started or was solved
+        let second = summary(&mut app, "second.txt");
+        assert!(!second.contains("No run before") && !second.contains("Failing since") && !second.contains("Solved since"), "{second}");
+        // a new app takes the earlier run from the JSON file a check wrote, as the command line does with --since
+        summary(&mut app, "before.json");
+        let mut app = open();
+        app.collab_load_before(&dir.join("before.json")).unwrap();
+        let daily = summary(&mut app, "daily.txt");
+        assert!(!daily.contains("No run before") && !daily.contains("Solved since"), "{daily}");
+        // and in Dutch
+        app.collab.language = Language::Dutch;
+        let nl = summary(&mut app, "dutch.txt");
+        assert!(nl.starts_with("Samenvatting controle ") && nl.contains(" regels, "), "{nl}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_clash_is_looked_at_and_cut_where_it_clashes_and_its_issue_gets_a_picture() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        // the small block through the 4 m wall
+        assert!(!app.section_on);
+        let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [1.15, 0.1, 1.15])]));
+        assert_eq!(app.collab.clash, Some(0));
+        let section = app.section.expect("a section box");
+        assert!(section.max.x - section.min.x < 2.0, "around the block, not along the 4 m wall: {section:?}");
+        assert!([section.min.x, section.max.x].contains(&1.15) || [section.min.y, section.max.y].contains(&0.1), "its side towards the camera through the clash: {section:?}");
+        assert!(app.section_on);
+        // the issue made of it gets a picture of the clash, and the view comes back
+        let selected = app.sel.items().to_vec();
+        let topics = app.collab.issues.topics.len();
+        let _ = app.collab_update(Event::IssueFromClash(0));
+        assert_eq!(app.collab.issues.topics.len(), topics + 1);
+        assert!(app.collab.clash_shown.is_some() && app.sel.is_empty(), "the clash shown in its colours while the picture is taken");
+        app.viewport_size = (40.0, 30.0);
+        app.viewport_origin = (0.0, 0.0);
+        let shot = iced::window::Screenshot::new(vec![200u8; 40 * 30 * 4], iced::Size::new(40, 30), 1.0);
+        let _ = app.collab_update(Event::ClashShot(Arc::new(shot)));
+        let view = &app.collab.issues.topics[topics].viewpoints[0];
+        assert!(view.snapshot.as_ref().is_some_and(|(name, png)| name == "snapshot.png" && png.get(1..4) == Some(&b"PNG"[..])));
+        assert!(app.collab.clash_shown.is_none() && app.collab.clash_shots.is_empty());
+        assert_eq!(app.sel.items().to_vec(), selected);
+        assert_eq!(view.clipping_planes.len(), 6);
+        let saved = view.clone();
+        app.section_on = false;
+        app.section = None;
+        app.collab_show_viewpoint(&saved);
+        let restored = app.section.unwrap();
+        assert!(app.section_on && restored.min.abs_diff_eq(section.min, 0.0001) && restored.max.abs_diff_eq(section.max, 0.0001));
+    }
+
+    #[test]
+    fn whom_a_clash_is_for_and_what_is_said_of_it_last_to_the_next_run_and_go_with_its_issue() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [1.15, 0.1, 1.15])]));
+        let _ = app.collab_update(Event::ClashFor(0, Choice(0, "Jan".into())));
+        let _ = app.collab_update(Event::ClashNote(0, "Sparing verplaatsen".into()));
+        // the run says when it was made
+        let run = app.collab.rules().unwrap().clash_runs.last().cloned().unwrap();
+        assert_eq!(run.date.len(), 16, "{run:?}");
+        // found again by the next run, it is still Jan's, with what was said
+        app.collab_remember();
+        let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [1.15, 0.1, 1.15])]));
+        let clash = app.collab.clashes[0].clone();
+        assert_eq!((clash.assigned.as_str(), clash.note.as_str()), ("Jan", "Sparing verplaatsen"));
+        // and the issue made of it is his, and says it
+        let _ = app.collab_update(Event::IssueFromClash(0));
+        let topic = app.collab.issues.topics.last().unwrap();
+        assert_eq!(topic.assigned_to, "Jan");
+        assert!(topic.description.ends_with("Sparing verplaatsen"), "{}", topic.description);
+        // picked again, the same person lets it go
+        let _ = app.collab_update(Event::ClashFor(0, Choice(0, "Jan".into())));
+        assert!(app.collab.clashes[0].assigned.is_empty());
+    }
+
+    #[test]
+    fn a_group_opened_shows_its_first_clash() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [1.15, 0.1, 1.15])]));
+        let group = app.collab.clashes[0].group;
+        // the group closed and the view let go
+        let _ = app.collab_update(Event::PickGroup(group));
+        assert_eq!(app.collab.open_group, None);
+        app.collab.clash = None;
+        app.section = None;
+        app.section_on = false;
+        app.sel.clear();
+        // opened again: the two elements of its first clash picked, the box around it
+        let _ = app.collab_update(Event::PickGroup(group));
+        assert_eq!((app.collab.open_group, app.collab.clash), (Some(group), None));
+        assert_eq!(app.sel.len(), 2);
+        let section = app.section.expect("the box around the clash");
+        assert!(app.section_on && section.max.x - section.min.x < 2.0, "{section:?}");
+    }
+
+    #[test]
+    fn a_horizontal_clash_cuts_at_the_contact_elevation() {
+        let mut layers = two_blocks().layers;
+        for vertex in layers[0].positions.chunks_exact_mut(3) {
+            vertex[2] *= 0.1;
+        }
+        let mut app = App::default();
+        app.set_model(Arc::new(Model::new(PathBuf::from("floor.ifc"), "IFC", layers.iter().cloned().collect())));
+        let contact = [1.15, 0.1, 0.115];
+        let (cut, _, pitch) = app.collab_clash_cut(&row("t", 1, 2, contact)).unwrap();
+        assert!([cut.min.z, cut.max.z].contains(&contact[2]));
+        assert!(pitch.abs().to_degrees() > 60.0);
+    }
+
+    #[test]
+    fn a_group_decides_and_makes_one_issue_and_a_pair_two_tests_find_is_one_clash() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        // two tests that find the same pair: one clash, with the first
+        let model = app.model.clone().unwrap();
+        let models = vec![("house.ifc".to_string(), 0..1)];
+        let all = ClashRule { name: "all".into(), ..ClashRule::default() };
+        let walls = ClashRule { name: "walls".into(), a: Selector::classes(&["IfcWall"]), ..ClashRule::default() };
+        let found = run_clashes(&model, &models, &[all, walls], &AtomicBool::new(false));
+        assert_eq!(found.iter().map(|c| c.rule.as_str()).collect::<Vec<_>>(), ["all"]);
+        assert!(!found[0].copy);
+        app.collab.clashes = vec![row("t", 1, 2, [0.0; 3]), row("t", 1, 3, [0.5, 0.0, 0.0]), row("t", 4, 5, [9.0, 0.0, 0.0])];
+        let _ = app.collab_update(Event::GroupBy(GroupChoice(Grouping::Element, String::new())));
+        let _ = app.collab_update(Event::DecideGroup(0, Decision::Accepted));
+        assert_eq!(app.collab.clashes.iter().map(|c| c.decision).collect::<Vec<_>>(), [Decision::Accepted, Decision::Accepted, Decision::Open]);
+        let _ = app.collab_update(Event::DecideGroup(0, Decision::Open));
+        let before = app.collab.issues.topics.len();
+        let _ = app.collab_update(Event::IssuesFromClashes);
+        // one issue for the group of two, one for the clash on its own
+        assert_eq!(app.collab.issues.topics.len(), before + 2);
+        let group = &app.collab.issues.topics[before];
+        assert!(group.title.contains("(2 clashes)") && group.description.lines().count() == 2, "{} / {}", group.title, group.description);
+    }
+
+    #[test]
+    fn the_model_colours_by_a_property_keeps_sets_and_makes_a_takeoff() {
+        use suite_validator::inform::{Event as I, CLASS};
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Colours));
+        let class = app.collab.inform.keys.iter().find(|k| k.key == CLASS).cloned().unwrap();
+        let _ = app.collab_update(Event::Inform(I::ColourBy(class)));
+        let legend: Vec<(String, usize)> = app.collab.inform.legend.iter().map(|r| (r.value.clone(), r.ids.len())).collect();
+        assert_eq!(legend.len(), 2, "{legend:?}");
+        assert_eq!(app.collab.inform.painted.len(), 2);
+        assert!(app.unit_looks.iter().skip(1).any(|l| l[0] > 0.0), "the units take the colours");
+        // a value of the legend as a set, and the selection as another
+        let _ = app.collab_update(Event::Inform(I::LegendSet(0)));
+        let _ = app.collab_update(Event::Inform(I::LegendPick(1)));
+        let _ = app.collab_update(Event::Inform(I::SetName("Pick".into())));
+        let _ = app.collab_update(Event::Inform(I::SaveSet));
+        let sets = app.collab.rules().unwrap().selection_sets.clone();
+        assert_eq!(sets.len(), 2);
+        assert_eq!(app.set_elements(&sets[0]), app.collab.inform.legend[0].ids);
+        assert_eq!((sets[1].name.as_str(), app.set_elements(&sets[1])), ("Pick", app.collab.inform.legend[1].ids.clone()));
+        // off: as it was
+        let _ = app.collab_update(Event::Inform(I::ColourBy(app.collab.inform.keys[0].clone())));
+        assert!(app.collab.inform.painted.is_empty());
+        // a takeoff of all, by class: a row per class and a total of the two
+        let _ = app.collab_update(Event::Inform(I::TakeoffGroup(0, app.collab.inform.keys.iter().find(|k| k.key == CLASS).cloned().unwrap())));
+        let takeoff = app.collab.inform.draft.clone();
+        let table = app.takeoff_schedule(&takeoff).unwrap();
+        assert_eq!(table.rows.len(), 3);
+        let total = table.rows.last().unwrap();
+        assert!(total.total && total.cells[1].as_deref() == Some("2"), "{:?}", total.cells);
+        // the wall: 4 × 0.2 × 3 m, its side 12 m², its volume 2.4 m³
+        let wall = table.rows.iter().find(|r| r.cells[0].as_deref() == Some("IfcWall")).unwrap();
+        assert_eq!(wall.cells[2..].iter().map(|c| c.clone().unwrap()).collect::<Vec<_>>(), ["4.00", "12.00", "2.400"]);
+        let _ = app.collab_update(Event::Inform(I::MakeTakeoff));
+        assert!(app.schedules.iter().any(|s| s.computed && s.columns[0] == "Class"));
+    }
+
+    #[test]
+    fn the_report_holds_the_clashes_as_pdf_and_as_a_workbook() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let model = app.model.clone().unwrap();
+        let models = vec![("house.ifc".to_string(), 0..1)];
+        app.collab.clashes = run_clashes(&model, &models, &[ClashRule { name: "all".into(), ..ClashRule::default() }], &AtomicBool::new(false));
+        group_clashes(&mut app.collab.clashes, Grouping::Element);
+        use suite_validator::reports::Scope;
+        use crate::export::report::{Block, Jpeg};
+        // the group pictured: a picture of it, and its clash in a table under it
+        assert_eq!(app.report_pictured(), [0]);
+        let picture = Jpeg { bytes: vec![0xFF, 0xD8, 0xFF, 0xD9], width: 64, height: 48 };
+        let pictures = HashMap::from([(0, picture.clone())]);
+        let blocks = app.report_blocks(Scope::All, Language::English, &pictures, &HashMap::new());
+        assert!(blocks.iter().any(|b| matches!(b, Block::Picture { .. })));
+        assert!(blocks.iter().any(|b| matches!(b, Block::Table { rows, .. } if rows.iter().any(|r| r.cells.iter().any(|c| c == "E1 (IfcWall)")))));
+        let cover = app.report_cover(Scope::All, Language::English, Some(picture));
+        assert!(cover.title == "Check and clash report" && cover.facts.iter().any(|(k, v)| k == "Clashes" && v.starts_with("1 in 1")), "{cover:?}");
+        let pdf = crate::export::report::report_pdf(&cover, &app.report_title(Scope::All, Language::English), &app.report_date(), &blocks);
+        let text: String = pdf.iter().map(|&b| b as char).collect();
+        assert!(text.starts_with("%PDF-1.4") && text.contains("/Im2 ") && text.contains("/DCTDecode"));
+        let sheets = app.report_sheets(Language::English);
+        assert_eq!(sheets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Rules", "Findings", "Clash groups", "Clashes", "Issues"]);
+        assert_eq!(sheets[3].rows.len(), 1);
+        let book = crate::export::xlsx::workbook(&sheets.iter().collect::<Vec<_>>()).unwrap();
+        assert!(book.starts_with(b"PK"));
+    }
+
+    #[test]
+    fn a_second_run_keeps_the_decisions_and_tells_what_is_new_and_what_is_solved() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        // the first run: one clash, accepted
+        let mut first = vec![row("t", 1, 2, [0.0; 3])];
+        app.collab_take_clashes(&mut first);
+        assert!(!app.collab.compared && !first[0].fresh && first[0].key == "guid-1|guid-2", "{:?}", first[0].key);
+        app.collab.clashes = first;
+        let _ = app.collab_update(Event::Decide(0, Decision::Accepted));
+        // the second: that one again (the other way round) and one more
+        app.collab_remember();
+        let mut second = vec![row("t", 2, 1, [0.0; 3]), row("t", 1, 7, [1.0, 0.0, 0.0])];
+        app.collab_take_clashes(&mut second);
+        assert_eq!(second.iter().map(|c| (c.decision, c.fresh)).collect::<Vec<_>>(), [(Decision::Accepted, false), (Decision::Open, true)]);
+        assert!(app.collab.compared && app.collab.resolved.is_empty());
+        app.collab.clashes = second;
+        // the third finds only the new one: the first is solved
+        app.collab_remember();
+        let mut third = vec![row("t", 1, 7, [1.0, 0.0, 0.0])];
+        app.collab_take_clashes(&mut third);
+        assert_eq!((third[0].fresh, app.collab.resolved.len(), app.collab.resolved[0].a.as_str()), (false, 1, "E2"));
+        let runs = app.collab.rules().unwrap().clash_runs.clone();
+        assert_eq!(runs.iter().map(|r| (r.total, r.new, r.resolved, r.open)).collect::<Vec<_>>(), [(1, 0, 0, 1), (2, 1, 0, 1), (1, 0, 1, 1)]);
+    }
+
+    #[test]
+    fn the_remote_list_gives_the_real_gap_and_both_nearest_points_of_a_clearance_clash() {
+        // a wall and a pipe 50 mm off its face: not touching, so not 0
+        let mut app = App::default();
+        app.set_model(Arc::new(blocks(&[(1, [0.0, 0.0, 0.0], [4.0, 0.2, 3.0]), (2, [1.0, 0.25, 1.0], [1.3, 0.6, 1.3])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::ClashKindOf(0, crate::collab::rules::ClashKind::Clearance));
+        let _ = app.collab_update(Event::ClashAmount(0, "100".into()));
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 1, "{run}");
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        let first = &list["clashes"][0];
+        assert_eq!((first["kind"].as_str(), first["distance_mm"].as_f64()), (Some("Near"), Some(50.0)), "{first}");
+        let nearest = first["nearest"].as_array().expect("both points");
+        assert_eq!(nearest.len(), 2, "{first}");
+        assert_ne!(nearest[0], nearest[1], "a real gap has two different points: {first}");
+    }
+
+    #[test]
+    fn a_clearance_clash_shows_its_shortest_distance_in_the_view_and_the_issue() {
+        use crate::app::kinds::validator::rules::ClashKind;
+        // a wall and a pipe 50 mm off its face
+        let model = Arc::new(blocks(&[(1, [0.0, 0.0, 0.0], [4.0, 0.2, 3.0]), (2, [1.0, 0.25, 1.0], [1.3, 0.6, 1.3])]));
+        let models = vec![("house.ifc".to_string(), 0..1)];
+        let rule = ClashRule { name: "clearance".into(), a: Selector { only: vec![2], ..Selector::default() }, b: Selector { except: vec![2], ..Selector::default() }, kind: ClashKind::Clearance, clearance_mm: 100.0, ..ClashRule::default() };
+        let found = run_clashes(&model, &models, &[rule], &AtomicBool::new(false));
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].a, found[0].b, found[0].kind), (2, 1, Kind::Near));
+        let [p, q] = found[0].nearest.expect("the nearest points");
+        assert!((p[1] - 0.25).abs() < 1e-4 && (q[1] - 0.2).abs() < 1e-4, "{p:?} {q:?}");
+        assert!((Vec3::from_array(p).distance(Vec3::from_array(q)) - 0.05).abs() < 1e-4 && (found[0].distance - 0.05).abs() < 1e-4);
+        // picked, the 3D view draws the line between the two points in its own colour
+        let mut app = App::default();
+        app.set_model(model);
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::Clashed(app.collab.run, found));
+        assert_eq!(app.collab.clash, Some(0));
+        let marks = app.collab_marks_impl();
+        let across: Vec<_> = marks.iter().filter(|(_, color)| *color == [200, 30, 200, 255]).collect();
+        assert_eq!(across.len(), 1, "one line across the gap");
+        let [from, to] = across[0].0;
+        assert!((Vec3::from_array(from).distance(Vec3::from_array(to)) - 0.05).abs() < 1e-4, "{from:?} {to:?}");
+        // the issue carries it as a dimension line
+        let topics = app.collab.issues.topics.len();
+        let _ = app.collab_update(Event::IssueFromClash(0));
+        let view = &app.collab.issues.topics[topics].viewpoints[0];
+        assert_eq!(view.lines.len(), 1);
+        let (a, b) = view.lines[0];
+        assert!((glam::DVec3::from_array(a).distance(glam::DVec3::from_array(b)) - 0.05).abs() < 1e-4, "{a:?} {b:?}");
+        // a crossing clash has none
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::Clashed(app.collab.run, vec![row("t", 1, 2, [1.15, 0.1, 1.15])]));
+        assert!(app.collab_marks_impl().iter().all(|(_, color)| *color != [200, 30, 200, 255]));
+    }
+
+    #[test]
+    fn a_clash_scrapes_goes_partly_in_or_goes_through() {
+        let b = |lo: [f32; 3], hi: [f32; 3]| (Vec3::from_array(lo), Vec3::from_array(hi));
+        let wall = b([0.0, 0.0, 0.0], [5.0, 0.2, 3.0]);
+        // a pipe through the wall, one ending in it, one that only scrapes it
+        assert_eq!(Reach::of(Kind::Crossing, 0.05, b([1.0, -1.0, 1.0], [1.1, 1.0, 1.1]), wall), Reach::Through);
+        assert_eq!(Reach::of(Kind::Crossing, 0.05, b([1.0, -1.0, 1.0], [1.1, 0.1, 1.1]), wall), Reach::Partly);
+        assert_eq!(Reach::of(Kind::Crossing, 0.004, b([1.0, -1.0, 1.0], [1.1, 0.004, 1.1]), wall), Reach::Graze);
+        assert_eq!((Reach::of(Kind::Near, 0.03, wall, wall), Reach::of(Kind::Inside, 0.1, wall, wall)), (Reach::Near, Reach::Through));
+        assert!(Reach::Through > Reach::Partly && Reach::Partly > Reach::Graze);
+        // the keys step through the groups and decide on the one open
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        app.collab.clashes = vec![row("t", 1, 2, [0.0; 3]), row("t", 1, 3, [0.5, 0.0, 0.0]), row("t", 4, 5, [9.0, 0.0, 0.0])];
+        let _ = app.collab_update(Event::GroupBy(GroupChoice(Grouping::Element, String::new())));
+        let _ = app.collab_update(Event::Step(1));
+        assert_eq!(app.collab.open_group, Some(0));
+        let _ = app.collab_update(Event::DecidePicked(Decision::Accepted));
+        assert_eq!(app.collab.clashes.iter().map(|c| c.decision).collect::<Vec<_>>(), [Decision::Accepted, Decision::Accepted, Decision::Open]);
+        let _ = app.collab_update(Event::Step(1));
+        assert_eq!(app.collab.open_group, Some(1));
+        let _ = app.collab_update(Event::Step(-1));
+        assert_eq!(app.collab.open_group, Some(0));
+    }
+
+    #[test]
+    fn the_matrix_is_edited_in_the_panel() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::RuleSet(3));
+        let count = |app: &App| app.collab.rules().unwrap().disciplines.len();
+        let n = count(&app);
+        let _ = app.collab_update(Event::AddDiscipline);
+        assert_eq!(count(&app), n + 1);
+        let _ = app.collab_update(Event::DisciplineName(n, "Gevel".into()));
+        let _ = app.collab_update(Event::MatrixCell(n, 0));
+        let first = app.collab.rules().unwrap().disciplines[0].name.clone();
+        assert!(app.collab.rules().unwrap().in_matrix("Gevel", &first));
+        // renamed, its pairs go with it; removed, they go
+        let _ = app.collab_update(Event::DisciplineName(n, "Façade".into()));
+        assert!(app.collab.rules().unwrap().in_matrix("Façade", &first));
+        let _ = app.collab_update(Event::MatrixAmount("12,5".into()));
+        assert_eq!(app.collab.rules().unwrap().matrix_tolerance_mm, 12.5);
+        let _ = app.collab_update(Event::RemoveDiscipline(n));
+        assert!(!app.collab.rules().unwrap().matrix.iter().any(|p| p.contains(&"Façade".to_string())));
+    }
+
+    #[test]
+    fn a_column_of_the_matrix_is_picked_moved_and_widened_and_follows_a_rename() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::RuleSet(3));
+        let names = |app: &App| {
+            let rules = app.collab.rules().unwrap();
+            rules.matrix_layout().iter().map(|(k, _)| rules.disciplines[*k].name.clone()).collect::<Vec<_>>()
+        };
+        let before = names(&app);
+        let n = before.len();
+        assert!(n >= 2, "{before:?}");
+        // the last column picked and moved to the front; moving past the end does nothing
+        let _ = app.collab_update(Event::MatrixColumnPick(Some(n - 1)));
+        assert_eq!(app.collab.matrix_column, Some(n - 1));
+        assert_eq!(app.collab.matrix_column_width, "32");
+        let _ = app.collab_update(Event::MatrixColumnMove(1));
+        assert_eq!(names(&app), before);
+        for _ in 0..n {
+            let _ = app.collab_update(Event::MatrixColumnMove(-1));
+        }
+        let moved = names(&app);
+        assert_eq!((moved[0].clone(), moved[1..].to_vec()), (before[n - 1].clone(), before[..n - 1].to_vec()));
+        // its width, typed with a comma, and too wide a one is held at the most
+        let _ = app.collab_update(Event::MatrixColumnWidth("48,5".into()));
+        assert_eq!(app.collab.rules().unwrap().matrix_layout()[0].1, 48.5);
+        let _ = app.collab_update(Event::MatrixColumnWidth("900".into()));
+        assert_eq!(app.collab.rules().unwrap().matrix_layout()[0].1, 120.0);
+        // the pairs ticked stay with their disciplines, whatever the columns do
+        let ticked = app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]);
+        let _ = app.collab_update(Event::MatrixCell(n - 1, 0));
+        assert_eq!(app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]), !ticked);
+        let _ = app.collab_update(Event::MatrixCell(n - 1, 0));
+        let ticked = app.collab.rules().unwrap().in_matrix(&before[n - 1], &before[0]);
+        // a rename takes the column with it; removing the discipline takes it away
+        let _ = app.collab_update(Event::DisciplineName(n - 1, "Gevel".into()));
+        assert_eq!(names(&app)[0], "Gevel");
+        assert_eq!(app.collab.rules().unwrap().in_matrix("Gevel", &before[0]), ticked);
+        assert_eq!(app.collab.rules().unwrap().matrix_columns[0].discipline, "Gevel");
+        let _ = app.collab_update(Event::RemoveDiscipline(n - 1));
+        assert_eq!(names(&app), before[..n - 1].to_vec());
+        assert!(app.collab.matrix_column.is_none() && app.collab.rules().unwrap().matrix_columns.iter().all(|c| c.discipline != "Gevel"));
+        // the panel draws the matrix with the controls of the column picked, in the interface language
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::ShowTests(true));
+        let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+        let drawn = |app: &App, l: Language, wording: &str| crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.collab_body(look, l)).find(wording).is_ok();
+        assert!(!drawn(&app, Language::English, "Move left"), "nothing picked");
+        let _ = app.collab_update(Event::MatrixColumnPick(Some(0)));
+        assert!(drawn(&app, Language::English, "Move left") && drawn(&app, Language::English, "Width"));
+        assert!(drawn(&app, Language::Dutch, "Naar links") && drawn(&app, Language::Dutch, "Breedte"));
+    }
+
+    #[test]
+    fn a_group_of_clashes_is_given_to_someone_and_remarked_on_as_one_and_its_issue_carries_both() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        // two clashes that share element 1, and one apart
+        app.collab.clashes = vec![row("t", 1, 2, [0.0; 3]), row("t", 1, 3, [0.5, 0.0, 0.0]), row("t", 4, 5, [9.0, 0.0, 0.0])];
+        let _ = app.collab_update(Event::GroupBy(GroupChoice(Grouping::Element, String::new())));
+        let g = app.collab.clashes[0].group;
+        assert_eq!(app.collab.clashes[1].group, g);
+        assert_ne!(app.collab.clashes[2].group, g);
+        // the remark and the person go to every clash of the group, not to the other
+        let _ = app.collab_update(Event::GroupNote(g, "Move the duct 50 mm up".into()));
+        let _ = app.collab_update(Event::GroupFor(g, Choice(0, "Anna".into())));
+        let said = |app: &App| app.collab.clashes.iter().map(|c| (c.assigned.clone(), c.note.clone())).collect::<Vec<_>>();
+        assert_eq!(said(&app), [("Anna".into(), "Move the duct 50 mm up".into()), ("Anna".into(), "Move the duct 50 mm up".into()), (String::new(), String::new())]);
+        // one clash given to another: the group is no longer all for Anna, and picking her again gives it to her whole
+        let _ = app.collab_update(Event::ClashFor(1, Choice(1, "Bram".into())));
+        let _ = app.collab_update(Event::GroupFor(g, Choice(0, "Anna".into())));
+        assert_eq!(app.collab.clashes[1].assigned, "Anna");
+        // the issue of the group is for her and has the remark as a comment, once
+        let topics = app.collab.issues.topics.len();
+        let _ = app.collab_update(Event::IssueFromGroup(g));
+        let topic = &app.collab.issues.topics[topics];
+        assert_eq!(topic.assigned_to, "Anna");
+        assert_eq!(topic.comments.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["Move the duct 50 mm up"]);
+        // the open group shows the two fields
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::PickGroup(g));
+        assert_eq!(app.collab.open_group, Some(g));
+        let look = openaec_ui::design::Look::new(Default::default(), openaec_ui::design::WorkspaceSetting::Theme, openaec_ui::design::StatusbarSetting::Theme);
+        for (l, wording) in [(Language::English, "Group for"), (Language::Dutch, "Groep voor")] {
+            assert!(crate::app::test_ui_of(iced::Size::new(400.0, 1600.0), app.collab_body(look, l)).find(wording).is_ok(), "{wording}");
+        }
+    }
+
+    #[test]
+    fn the_selection_clashes_against_the_rest_and_a_side_is_chosen_from_the_model() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        // the sides: everything, the two groups, the layer and the two classes
+        let labels: Vec<String> = app.collab.sides.iter().map(|s| s.to_string()).collect();
+        assert_eq!(labels, ["Everything", "Structure", "Services", "Layer: Walls", "Class: IfcPipeSegment", "Class: IfcWall"]);
+        let pipes = app.collab.sides[4].clone();
+        let _ = app.collab_update(Event::ClashSide(0, true, pipes));
+        let rule = app.collab.rules().unwrap().clashes[0].clone();
+        assert_eq!((rule.name.as_str(), rule.a.classes.clone(), rule.within()), ("IfcPipeSegment × everything", vec!["IfcPipeSegment".to_string()], false));
+        // the pipe selected: it clashes with the wall, not with itself
+        let model = app.model.clone().unwrap();
+        let models = vec![("house.ifc".to_string(), 0..1)];
+        let only = ClashRule { name: "selection".into(), a: Selector { only: vec![2], ..Selector::default() }, b: Selector { except: vec![2], ..Selector::default() }, ..ClashRule::default() };
+        let found = run_clashes(&model, &models, &[only], &AtomicBool::new(false));
+        assert_eq!(found.iter().map(|c| (c.a, c.b)).collect::<Vec<_>>(), [(2, 1)]);
+        // nothing selected: the panel says so and runs nothing
+        let _ = app.collab_update(Event::ClashSelection);
+        assert!(!app.collab.running && app.collab.notice.is_some());
+    }
+
+    #[test]
+    fn an_above_test_is_set_in_the_editor_and_finds_the_pipe_over_the_wall_in_the_run_and_the_tools() {
+        let mut app = App::default();
+        // a wall 3 m high, and a pipe 0.2 m over its top
+        app.set_model(Arc::new(blocks(&[(1u64, [0.0f32, 0.0, 0.0], [4.0f32, 0.2, 3.0]), (2, [1.0, 0.0, 3.2], [1.3, 0.2, 3.4])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::ClashKindOf(0, crate::collab::rules::ClashKind::Above));
+        let _ = app.collab_update(Event::ClashAmount(0, "300".into()));
+        let rule = app.collab.rules().unwrap().clashes[0].clone();
+        assert_eq!((rule.kind, rule.clearance_mm), (crate::collab::rules::ClashKind::Above, 300.0));
+        // the run and the tools say the same: the pipe lies 200 mm above the wall
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 1, "{run}");
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        let first = &list["clashes"][0];
+        assert_eq!((first["kind"].as_str(), first["a"].as_u64(), first["b"].as_u64(), first["distance_mm"].as_f64()), (Some("Above"), Some(2), Some(1), Some(200.0)), "{first}");
+        let tests = app.collab_command("collab_rules", &serde_json::json!({ "action": "list" })).unwrap();
+        let test = &tests["rule_sets"][app.collab.rule_set]["clash_tests"][0];
+        assert_eq!((test["kind"].as_str(), test["clearance_mm"].as_f64()), (Some("Above"), Some(300.0)), "{test}");
+        // 150 mm is not far enough
+        let _ = app.collab_update(Event::ClashAmount(0, "150".into()));
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 0, "{run}");
+    }
+
+    #[test]
+    fn a_measure_test_is_set_in_the_editor_and_finds_the_elements_outside_its_bounds_in_the_run_and_the_tools() {
+        use crate::collab::rules::{ClashKind, Measure};
+        let mut app = App::default();
+        // a wall of 4 × 0.2 × 3 m (2.4 m³), and a pipe of 0.3 × 0.2 × 0.2 m (0.012 m³)
+        app.set_model(Arc::new(blocks(&[(1u64, [0.0f32, 0.0, 0.0], [4.0f32, 0.2, 3.0]), (2, [1.0, 0.0, 3.2], [1.3, 0.2, 3.4])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::ClashKindOf(0, ClashKind::Measure));
+        let _ = app.collab_update(Event::ClashMeasure(0, Measure::Volume));
+        let _ = app.collab_update(Event::ClashBound(0, false, "0,05".into()));
+        let rule = app.collab.rules().unwrap().clashes[0].clone();
+        assert_eq!((rule.kind, rule.measure, rule.bound_min, rule.bound_max), (ClashKind::Measure, Measure::Volume, 0.05, 0.0));
+        // what is typed stays as typed
+        app.collab.refresh();
+        assert_eq!(app.collab.bounds[0], ["0,05".to_string(), String::new()]);
+        // under 0.05 m³: the pipe, once, as the element on both sides
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 1, "{run}");
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        let first = &list["clashes"][0];
+        assert_eq!((first["a"].as_u64(), first["b"].as_u64(), first["kind"].as_str(), first["value"].as_str()), (Some(2), Some(2), Some("Measured(Volume)"), Some("volume 0.012 m³")), "{first}");
+        // no more than 2 m³: the wall; the height of 1 m at the most: the wall again, by its 3 m
+        let _ = app.collab_update(Event::ClashBound(0, false, String::new()));
+        let _ = app.collab_update(Event::ClashBound(0, true, "2".into()));
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 1);
+        let _ = app.collab_update(Event::ClashMeasure(0, Measure::Height));
+        let _ = app.collab_update(Event::ClashBound(0, true, "3,5".into()));
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 0, "nothing over 3.5 m: {run}");
+        let _ = app.collab_update(Event::ClashBound(0, true, "1".into()));
+        let _ = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        // the wall (3 m) and the pipe's 0.2 m is within; so only the wall
+        assert_eq!(list["clashes"].as_array().unwrap().iter().map(|c| c["a"].as_u64()).collect::<Vec<_>>(), [Some(1)], "{list}");
+        assert_eq!(list["clashes"][0]["value"].as_str(), Some("height 3.00 m"));
+        let tests = app.collab_command("collab_rules", &serde_json::json!({ "action": "list" })).unwrap();
+        let test = &tests["rule_sets"][app.collab.rule_set]["clash_tests"][0];
+        assert_eq!((test["kind"].as_str(), test["measure"].as_str(), test["bound_max"].as_f64()), (Some("Measure"), Some("height"), Some(1.0)), "{test}");
+    }
+
+    #[test]
+    fn a_must_rule_asks_each_room_for_so_many_detectors_in_the_editor_the_run_and_the_tools() {
+        use crate::collab::rules::{ClashKind, Measure};
+        let mut app = App::default();
+        // a room of 4 × 4 × 3 m (element 1, a wall as far as the file says), two pipes inside it and one outside
+        app.set_model(Arc::new(blocks(&[(1u64, [0.0f32, 0.0, 0.0], [4.0f32, 4.0, 3.0]), (2, [1.0, 1.0, 1.0], [1.2, 1.2, 1.2]), (3, [2.0, 2.0, 1.0], [2.2, 2.2, 1.2]), (4, [9.0, 9.0, 1.0], [9.2, 9.2, 1.2])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::ClashKindOf(0, ClashKind::Must));
+        {
+            let rule = &mut app.collab.rules_mut().unwrap().clashes[0];
+            rule.a = Selector::classes(&["IfcWall"]);
+            rule.b = Selector::classes(&["IfcPipe*"]);
+            // switching to a must-rule counts and asks for one at least
+            assert_eq!((rule.measure, rule.bound_min, rule.bound_max), (Measure::Count, 1.0, 0.0));
+        }
+        let run = |app: &mut App| app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap()["clashes"].as_u64().unwrap();
+        assert_eq!(run(&mut app), 0, "two inside, one asked");
+        // three at least: the room holds 2
+        let _ = app.collab_update(Event::ClashBound(0, false, "3".into()));
+        assert_eq!(run(&mut app), 1);
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        let first = &list["clashes"][0];
+        assert_eq!((first["a"].as_u64(), first["b"].as_u64(), first["kind"].as_str(), first["value"].as_str()), (Some(1), Some(1), Some("Counted(Count)"), Some("count 2")), "{first}");
+        // between 1 and 2: right; at most 1: too many
+        let _ = app.collab_update(Event::ClashBound(0, false, "1".into()));
+        let _ = app.collab_update(Event::ClashBound(0, true, "2".into()));
+        assert_eq!(run(&mut app), 0);
+        let _ = app.collab_update(Event::ClashBound(0, true, "1".into()));
+        assert_eq!(run(&mut app), 1);
+        // the sum of what is inside: 2 pipes of 0.2 × 0.2 × 0.2 m = 0.016 m³ (of at least 0.02)
+        let _ = app.collab_update(Event::ClashMeasure(0, Measure::Volume));
+        let _ = app.collab_update(Event::ClashBound(0, true, String::new()));
+        let _ = app.collab_update(Event::ClashBound(0, false, "0,02".into()));
+        assert_eq!(run(&mut app), 1);
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        assert_eq!(list["clashes"][0]["value"].as_str(), Some("volume 0.016 m³"), "{list}");
+        let tests = app.collab_command("collab_rules", &serde_json::json!({ "action": "list" })).unwrap();
+        let test = &tests["rule_sets"][app.collab.rule_set]["clash_tests"][0];
+        assert_eq!((test["kind"].as_str(), test["measure"].as_str()), (Some("Must"), Some("volume")), "{test}");
+        assert!((test["bound_min"].as_f64().unwrap() - 0.02).abs() < 1e-6, "{test}");
+    }
+
+    #[test]
+    fn a_test_takes_as_its_side_what_an_earlier_test_found() {
+        // a wall (1) with a pipe through it (2); a pipe over to the side of that one, nearer the wall than the other (5); two pipes far off, close to each other (3, 4)
+        let model = blocks(&[
+            (1u64, [0.0f32, 0.0, 0.0], [4.0f32, 0.2, 3.0]),
+            (2, [1.0, -1.0, 1.0], [1.3, 1.0, 1.3]),
+            (3, [10.0, 0.0, 0.0], [10.3, 1.0, 0.3]),
+            (4, [10.5, 0.0, 0.0], [10.8, 1.0, 0.3]),
+            (5, [1.1, -1.0, 2.0], [1.4, -0.5, 2.3]),
+        ]);
+        let models = vec![("house.ifc".to_string(), 0..1)];
+        let crossings = ClashRule { name: "crossings".into(), ..ClashRule::default() };
+        let near = |chained: bool| ClashRule {
+            name: "near".into(),
+            kind: crate::collab::rules::ClashKind::Clearance,
+            clearance_mm: 800.0,
+            a: Selector { found_by: if chained { "Crossings".into() } else { String::new() }, ..Selector::default() },
+            ..ClashRule::default()
+        };
+        let found = |rules: &[ClashRule]| {
+            let mut rows: Vec<(String, u64, u64)> = run_clashes(&model, &models, rules, &AtomicBool::new(false)).iter().map(|c| (c.rule.clone(), c.a.min(c.b), c.a.max(c.b))).collect();
+            rows.sort();
+            rows
+        };
+        let pair = |rule: &str, a, b| (rule.to_string(), a, b);
+        // without the chain the second test looks at every element, the two far pipes too
+        let free = found(&[crossings.clone(), near(false)]);
+        assert!(free.contains(&pair("near", 3, 4)), "{free:?}");
+        // chained: only the pairs with an element of the first test's clashes (the wall and the pipe through it)
+        let chained = found(&[crossings.clone(), near(true)]);
+        assert_eq!(chained, [pair("crossings", 1, 2), pair("near", 1, 5), pair("near", 2, 5)]);
+        // a test that comes before the one it names has nothing to take; so has a name that is none
+        assert!(found(&[near(true), crossings]).iter().all(|(rule, ..)| rule != "near"));
+    }
+
+    #[test]
+    fn a_side_is_taken_from_an_earlier_test_in_the_editor_and_the_run_and_the_tools_say_so() {
+        use crate::collab::rules::ClashKind;
+        let mut app = App::default();
+        app.set_model(Arc::new(blocks(&[(1u64, [0.0f32, 0.0, 0.0], [4.0f32, 0.2, 3.0]), (2, [1.0, -1.0, 1.0], [1.3, 1.0, 1.3]), (3, [10.0, 0.0, 0.0], [10.3, 1.0, 0.3]), (4, [10.5, 0.0, 0.0], [10.8, 1.0, 0.3])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let _ = app.collab_update(Event::AddClashRule);
+        let rules = app.collab.rules_mut().unwrap();
+        assert_eq!(rules.clashes.len(), 2);
+        rules.clashes[0].name = "crossings".into();
+        rules.clashes[1].kind = ClashKind::Clearance;
+        rules.clashes[1].clearance_mm = 500.0;
+        // the second test looks only at what the first found
+        let _ = app.collab_update(Event::ClashFoundBy(1, true, "crossings".into()));
+        let second = app.collab.rules().unwrap().clashes[1].clone();
+        assert_eq!(second.a.found_by, "crossings");
+        assert!(second.name.contains("↳ crossings"), "{}", second.name);
+        // keeping the side when another is picked
+        let side = app.collab.sides[0].clone();
+        let _ = app.collab_update(Event::ClashSide(1, true, side));
+        assert_eq!(app.collab.rules().unwrap().clashes[1].a.found_by, "crossings");
+        // the pipes 3 and 4 are near each other, but not what the first test found
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 1, "{run}");
+        let tests = app.collab_command("collab_rules", &serde_json::json!({ "action": "list" })).unwrap();
+        assert_eq!(tests["rule_sets"][app.collab.rule_set]["clash_tests"][1]["a"]["found_by"], "crossings");
+        // set free, it finds them too
+        let _ = app.collab_update(Event::ClashFoundBy(1, true, String::new()));
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        assert_eq!(run["clashes"], 2, "{run}");
+    }
+
+    #[test]
+    fn exceptions_leave_elements_out_of_a_test_with_and_or_and_not_in_the_editor_the_run_and_the_tools() {
+        let mut app = App::default();
+        // a wall (E1) with a pipe through it (E2)
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let run = |app: &mut App, except: &str| {
+            let _ = app.collab_update(Event::ClashExcept(0, except.into()));
+            app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap()["clashes"].as_u64().unwrap()
+        };
+        assert_eq!(run(&mut app, ""), 1);
+        // the pipes are left out
+        assert_eq!(run(&mut app, "class:IfcPipe*"), 0);
+        // the pipes except one called E2: that one stays in
+        assert_eq!(run(&mut app, "class:IfcPipe* & !name:E2"), 1);
+        // or: the walls, or what is called E2
+        assert_eq!(run(&mut app, "class:IfcSlab; name:E2"), 0);
+        assert_eq!(run(&mut app, "class:IfcSlab; name:E3"), 1);
+        // by a property
+        assert_eq!(run(&mut app, "property:GlobalId=guid-2"), 0);
+        // what cannot be read leaves nothing out
+        assert_eq!(run(&mut app, "colour:red"), 1);
+        let _ = app.collab_update(Event::ClashExcept(0, "class:IfcPipe*".into()));
+        let tests = app.collab_command("collab_rules", &serde_json::json!({ "action": "list" })).unwrap();
+        assert_eq!(tests["rule_sets"][app.collab.rule_set]["clash_tests"][0]["except"], "class:IfcPipe*");
+    }
+
+    #[test]
+    fn clashes_are_grouped_by_a_property_from_the_panel_and_the_tools() {
+        use crate::collab::rules::Selector;
+        let mut app = App::default();
+        // a wall (E1) and two pipes (E2, E3) through it
+        app.set_model(Arc::new(blocks(&[(1u64, [0.0f32, 0.0, 0.0], [6.0f32, 0.2, 3.0]), (2, [1.0, -1.0, 1.0], [1.3, 1.0, 1.3]), (3, [3.0, -1.0, 1.0], [3.3, 1.0, 1.3])])));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        {
+            let rule = &mut app.collab.rules_mut().unwrap().clashes[0];
+            rule.a = Selector::classes(&["IfcPipe*"]);
+            rule.b = Selector::classes(&["IfcWall*"]);
+        }
+        let run = app.collab_command("collab_clashes", &serde_json::json!({ "action": "run" })).unwrap();
+        // by element, the wall they share: one group
+        assert_eq!((run["clashes"].as_u64(), run["groups"].as_u64()), (Some(2), Some(1)), "{run}");
+        // by the Name of the first element: two
+        let grouped = app.collab_command("collab_clashes", &serde_json::json!({ "action": "group", "by": "property", "property": "Name" })).unwrap();
+        assert_eq!((grouped["clashes"].as_u64(), grouped["groups"].as_u64()), (Some(2), Some(2)), "{grouped}");
+        assert_eq!(app.collab.grouping, crate::app::kinds::validator::state::Grouping::Property);
+        let list = app.collab_command("collab_clashes", &serde_json::json!({ "action": "list" })).unwrap();
+        let values: Vec<_> = list["clashes"].as_array().unwrap().iter().map(|c| (c["a"].as_u64().unwrap(), c["group"].as_u64().unwrap(), c["group_value"].as_str().unwrap().to_string())).collect();
+        assert_eq!(values, [(2, 0, "E2".to_string()), (3, 1, "E3".to_string())], "{list}");
+        // by something both share: one group again, typed in the panel
+        let _ = app.collab_update(Event::GroupProperty("IfcType".into()));
+        assert_eq!(app.collab.clashes.iter().map(|c| c.group).collect::<Vec<_>>(), [0, 0]);
+        // the panel offers the way to group
+        assert!(app.collab.groupings.iter().any(|g| g.0 == crate::app::kinds::validator::state::Grouping::Property));
+    }
+
+    #[test]
+    fn what_is_measured_and_remarked_goes_with_an_issue_and_comes_back() {
+        use crate::measure::{geometry::Distance, Measurement};
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        app.measure.results = vec![
+            Measurement::Distance(Distance { p1: Vec3::new(0.0, 0.0, 0.0), p2: Vec3::new(3.0, 4.0, 0.0), extensions: Vec::new() }),
+            Measurement::Note { at: Vec3::new(1.0, 1.0, 2.0), text: "Te laag".into() },
+            Measurement::Mark { kind: crate::measure::MarkKind::Cloud, points: vec![Vec3::ZERO, Vec3::X, Vec3::Y] },
+        ];
+        let view = app.collab_viewpoint_now();
+        assert_eq!((view.lines.len(), view.notes.len()), (1, 1));
+        assert_eq!(view.notes[0].1, "Te laag");
+        let mut topic = Topic::new("Maat", "an");
+        topic.viewpoints.push(view);
+        app.collab.issues.topics.push(topic.clone());
+        // measured away, and the issue shown again: both stand where they stood
+        app.measure.results.clear();
+        let _ = app.collab_update(Event::Topic(Some(topic.guid.clone())));
+        let back = &app.measure.results;
+        assert_eq!(back.len(), 3);
+        assert!(matches!(&back[2], Measurement::Mark { kind: crate::measure::MarkKind::Cloud, points } if points.len() == 3), "{back:?}");
+        assert!(matches!(&back[0], Measurement::Distance(d) if d.p1.distance(Vec3::ZERO) < 1e-4 && d.p2.distance(Vec3::new(3.0, 4.0, 0.0)) < 1e-4), "{back:?}");
+        assert!(matches!(&back[1], Measurement::Note { at, text } if at.distance(Vec3::new(1.0, 1.0, 2.0)) < 1e-4 && text == "Te laag"), "{back:?}");
+        // an issue without any takes those of the issue before away
+        let plain = Topic::new("Zonder", "an");
+        app.collab.issues.topics.push(plain.clone());
+        let _ = app.collab_update(Event::Topic(Some(plain.guid.clone())));
+        assert!(app.measure.results.is_empty(), "{:?}", app.measure.results);
+        // and leaves what is measured by hand alone
+        app.measure.results.push(Measurement::Note { at: Vec3::ZERO, text: "hier".into() });
+        let _ = app.collab_update(Event::Topic(Some(plain.guid.clone())));
+        assert_eq!(app.measure.results.len(), 1);
+    }
+
+    #[test]
+    fn the_dimensions_of_an_issue_go_when_it_is_removed_or_other_issues_come_in() {
+        use crate::measure::{geometry::Distance, Measurement};
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let with_lines = |app: &mut App| {
+            app.measure.results = vec![Measurement::Distance(Distance { p1: Vec3::ZERO, p2: Vec3::new(1.2, 0.0, 0.0), extensions: Vec::new() })];
+            let mut topic = Topic::new("Maat", "an");
+            topic.viewpoints.push(app.collab_viewpoint_now());
+            app.measure.results.clear();
+            app.collab.issues.topics.push(topic.clone());
+            let _ = app.collab_update(Event::Topic(Some(topic.guid.clone())));
+            assert_eq!(app.measure.results.len(), 1);
+        };
+        // removed
+        with_lines(&mut app);
+        let _ = app.collab_update(Event::RemoveTopic);
+        assert!(app.measure.results.is_empty() && app.collab.issues.topics.is_empty());
+        // another BCF opened
+        with_lines(&mut app);
+        let dir = std::env::temp_dir().join(format!("o3v-markup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let other = dir.join("other.bcf");
+        std::fs::write(&other, Issues::default().write().unwrap()).unwrap();
+        let _ = app.collab_update(Event::Opened(File::Bcf, Some(other)));
+        assert!(app.measure.results.is_empty(), "{:?}", app.measure.results);
+        // by hand, with the button
+        with_lines(&mut app);
+        let _ = app.collab_update(Event::ClearMarkup);
+        assert!(app.measure.results.is_empty() && !app.collab.markup);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_takeoff_row_clicked_while_isolating_shows_its_elements_alone() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        app.schedules = vec![crate::model::Schedule {
+            name: "Takeoff".into(),
+            rows: vec![
+                crate::model::ScheduleRow { elements: vec![1], ..Default::default() },
+                crate::model::ScheduleRow { elements: vec![2], ..Default::default() },
+                crate::model::ScheduleRow { elements: vec![1, 2], total: true, ..Default::default() },
+            ],
+            computed: true,
+            ..Default::default()
+        }];
+        // not isolating: the row only selects
+        let _ = app.update(Message::ScheduleRow(0, 0));
+        assert_eq!(app.sel.items(), [Pickable::Element(1)]);
+        assert!(app.hidden.is_empty());
+        // isolating: the row alone, another row in its place
+        let _ = app.collab_update(Event::Isolate(true));
+        let _ = app.update(Message::ScheduleRow(0, 1));
+        assert_eq!(app.sel.items(), [Pickable::Element(2)]);
+        let alone = app.hidden.len();
+        assert!(alone > 0);
+        // with Ctrl the rows are taken together
+        app.modifiers = iced::keyboard::Modifiers::CTRL;
+        let _ = app.update(Message::ScheduleRow(0, 0));
+        assert_eq!(app.sel.len(), 2);
+        app.modifiers = iced::keyboard::Modifiers::default();
+        // the same row again shows everything
+        let _ = app.update(Message::ScheduleRow(0, 2));
+        let _ = app.update(Message::ScheduleRow(0, 2));
+        assert!(app.hidden.is_empty() && app.sel.is_empty());
+    }
+
+    #[test]
+    fn an_issue_of_the_view_goes_back_to_it() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        // look from the south, the pipe selected and the wall hidden
+        app.camera.yaw = 1.0;
+        app.camera.pitch = 0.3;
+        app.camera.distance = 9.0;
+        app.collab_select([2]);
+        let view = app.collab_viewpoint_now();
+        assert_eq!(view.selection, ["guid-2"]);
+        let (eye, yaw, pitch) = (app.camera.eye(), app.camera.yaw, app.camera.pitch);
+        let mut topic = Topic::new("Pipe", "an");
+        topic.viewpoints.push(view);
+        app.collab.issues.topics.push(topic.clone());
+        // elsewhere, nothing selected
+        app.camera.yaw = -2.0;
+        app.camera.distance = 30.0;
+        app.collab_select([]);
+        let _ = app.collab_update(Event::Topic(Some(topic.guid.clone())));
+        let to = app.anim.expect("the camera moves").1;
+        assert!((to.yaw - yaw).abs() < 1e-3 && (to.pitch - pitch).abs() < 1e-3, "{to:?}");
+        assert!(to.eye().distance(eye) < 1e-2, "{:?} {eye:?}", to.eye());
+        assert_eq!(app.sel.items(), [Pickable::Element(2)]);
+    }
+
+    #[test]
+    fn clashes_become_issues_that_select_both_elements() {
+        let mut app = App::default();
+        app.set_model(Arc::new(two_blocks()));
+        let _ = app.collab_update(Event::Tab(Tab::Clashes));
+        let models = vec![("house.ifc".to_string(), 0..1)];
+        let rules = app.collab.rules().unwrap().clashes.clone();
+        let rows = run_clashes(app.model.as_ref().unwrap(), &models, &rules, &AtomicBool::new(false));
+        let run = app.collab.run;
+        let _ = app.collab_update(Event::Clashed(run, rows));
+        assert_eq!(app.collab.clashes.len(), 1);
+        let _ = app.collab_update(Event::PickClash(0));
+        assert_eq!(app.sel.len(), 2);
+        let _ = app.collab_update(Event::IssuesFromClashes);
+        let topic = &app.collab.issues.topics[0];
+        assert_eq!((topic.kind.as_str(), topic.viewpoints[0].selection.len()), ("Clash", 2));
+        // written and read again: the same issue
+        let again = Issues::read(&app.collab.issues.write().unwrap()).unwrap();
+        assert_eq!(again.topics[0].viewpoints, topic.viewpoints);
+    }
+
+    #[test]
+    fn the_bcf_commands_follow_the_issues_and_the_version_and_the_picked_issue_goes_out_alone() {
+        use crate::product::PLANNED;
+        let planned = |id: &str| *PLANNED.iter().find(|p| p.id == id).unwrap_or_else(|| panic!("{id}"));
+        let mut app = App::default();
+        // no issues yet: taking BCF in and making an issue are possible, sending and saving are not
+        for id in ["bcf.save", "bcf.save-selection", "bcf.send", "bcf.report", "bcf.pdf"] {
+            assert!(!planned(id).enabled(&app.collab), "{id}");
+        }
+        for id in ["bcf.issue", "bcf.open", "bcf.v21", "bcf.v30", "bcf.open-only"] {
+            assert!(planned(id).enabled(&app.collab), "{id}");
+        }
+        let (duct, door) = (Topic::new("Duct", "an"), Topic::new("Door", "an"));
+        app.collab.issues.topics = vec![duct.clone(), door.clone()];
+        for id in ["bcf.save", "bcf.send", "bcf.report", "bcf.pdf"] {
+            assert!(planned(id).enabled(&app.collab), "{id}");
+        }
+        // sending part of them needs one picked in the list
+        assert!(!planned("bcf.save-selection").enabled(&app.collab));
+        let _ = app.collab_update(Event::Topic(Some(door.guid.clone())));
+        assert!(planned("bcf.save-selection").enabled(&app.collab));
+        // BCF 2.1 is written at first; a command per version, the one in use pressed in
+        assert_eq!((planned("bcf.v21").mode(&app.collab), planned("bcf.v30").mode(&app.collab)), (Some(true), Some(false)));
+        let _ = app.collab_update(planned("bcf.v30").event(&app.collab).unwrap());
+        assert!(app.collab.bcf3);
+        assert_eq!((planned("bcf.v21").mode(&app.collab), planned("bcf.v30").mode(&app.collab)), (Some(false), Some(true)));
+        // sending the open issues only is on at first, and the command switches it
+        assert_eq!(planned("bcf.open-only").mode(&app.collab), Some(true));
+        let _ = app.collab_update(planned("bcf.open-only").event(&app.collab).unwrap());
+        assert!(!app.collab.send_open);
+        assert_eq!(planned("bcf.open-only").mode(&app.collab), Some(false));
+        // the issue picked goes into a file of its own; what is here and where it was saved stay
+        let dir = std::env::temp_dir().join(format!("o3v-bcf-selection-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("one.bcf");
+        let _ = app.collab_update(Event::SaveSelectionTo(Some(file.clone())));
+        let back = Issues::read(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(back.topics.iter().map(|t| t.guid.clone()).collect::<Vec<_>>(), [door.guid.clone()]);
+        assert_eq!(app.collab.issues.topics.len(), 2);
+        assert!(app.collab.issues_path.is_none() && !app.collab.issues_changed);
+        // none picked, nothing to write
+        let _ = app.collab_update(Event::Topic(None));
+        let other = dir.join("none.bcf");
+        let _ = app.collab_update(Event::SaveSelectionTo(Some(other.clone())));
+        assert!(!other.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn what_changed_since_the_last_exchange_is_told_after_a_file_is_taken_in_and_after_a_sync() {
+        use crate::app::kinds::validator::share::Synced;
+        let mut app = App::default();
+        let mut kept = Topic::new("Duct", "an");
+        kept.modified_date = "2026-11-01T09:00:00Z".into();
+        let mut edited = Topic::new("Door", "an");
+        edited.modified_date = "2026-11-02T09:00:00Z".into();
+        let mut finished = Topic::new("Sprinkler", "an");
+        finished.status = "Open".into();
+        finished.modified_date = "2026-11-02T09:00:00Z".into();
+        let mut gone = Topic::new("Shaft", "an");
+        for topic in [&mut kept, &mut edited, &mut finished, &mut gone] {
+            topic.creation_date = "2026-11-01T09:00:00Z".into();
+        }
+        app.collab.issues.topics = vec![kept.clone(), edited.clone(), finished.clone(), gone.clone()];
+        assert!(app.collab.overview.is_none());
+        // a file brings one new issue, an answer to one and the closing of one
+        let mut edited_now = edited.clone();
+        edited_now.status = "Resolved".into();
+        edited_now.modified_date = "2026-11-09T09:00:00Z".into();
+        let mut finished_now = finished.clone();
+        finished_now.status = "Closed".into();
+        finished_now.modified_date = "2026-11-10T09:00:00Z".into();
+        let fresh = Topic::new("Fresh", "bo");
+        let mut theirs = Issues::new();
+        theirs.topics = vec![kept.clone(), edited_now, finished_now, fresh.clone()];
+        let dir = std::env::temp_dir().join(format!("o3v-bcf-overview-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("from-bo.bcf");
+        std::fs::write(&file, theirs.write().unwrap()).unwrap();
+        let _ = app.collab_update(Event::Opened(File::Bcf, Some(file)));
+        let seen = app.collab.overview.clone().expect("what the file changed is told");
+        let titles = |list: &[(String, String)]| list.iter().map(|(_, title)| title.clone()).collect::<Vec<_>>();
+        assert_eq!(seen.from, "from-bo.bcf");
+        assert_eq!((titles(&seen.new), titles(&seen.changed), titles(&seen.closed), titles(&seen.gone)), (vec!["Fresh".to_string()], vec!["Door".to_string()], vec!["Sprinkler".to_string()], Vec::new()));
+        assert_eq!(seen.new[0].0, fresh.guid);
+        assert_eq!(seen.total(), 3);
+        // the same file again changes nothing
+        let _ = app.collab_update(Event::Opened(File::Bcf, Some(dir.join("from-bo.bcf"))));
+        assert!(app.collab.overview.as_ref().is_some_and(|o| o.total() == 0));
+        // a sync brings the server's state: one more issue there, and one closed there
+        let mut server = app.collab.issues.clone();
+        let extra = Topic::new("Extra", "cy");
+        server.topics.push(extra.clone());
+        let shut = server.topics.iter_mut().find(|t| t.guid == kept.guid).unwrap();
+        shut.status = "Closed".into();
+        shut.modified_date = "2026-12-01T09:00:00Z".into();
+        app.collab.server.project_name = "Tower".into();
+        app.collab.running = true;
+        let _ = app.collab_update(Event::ServerSynced(Box::new(Ok((server, Synced { pulled: 2, ..Default::default() }, Default::default())))));
+        let seen = app.collab.overview.clone().expect("what the sync changed is told");
+        assert_eq!(seen.from, "Tower");
+        assert_eq!((titles(&seen.new), titles(&seen.changed), titles(&seen.closed), titles(&seen.gone)), (vec!["Extra".to_string()], Vec::new(), vec!["Duct".to_string()], Vec::new()));
+        // a sync with the shared folder takes away what another removed there: it is told as gone
+        let share = dir.join("share");
+        std::fs::create_dir_all(share.join("issues")).unwrap();
+        std::fs::write(share.join("issues").join(format!("{}.deleted", gone.guid)), b"").unwrap();
+        app.collab.share_folder = Some(share);
+        let _ = app.collab_update(Event::Sync);
+        let seen = app.collab.overview.clone().expect("what the folder changed is told");
+        assert_eq!(seen.from, "share");
+        assert_eq!((titles(&seen.new), titles(&seen.gone)), (Vec::new(), vec!["Shaft".to_string()]));
+        assert_eq!(seen.gone[0].0, gone.guid);
+        // the overview is put away by hand, and an issue of it is picked from it
+        let _ = app.collab_update(Event::Topic(Some(extra.guid.clone())));
+        assert_eq!(app.collab.topic.as_deref(), Some(extra.guid.as_str()));
+        let _ = app.collab_update(Event::ChangesClose);
+        assert!(app.collab.overview.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_server_commands_follow_the_connection_and_the_setup_shows_the_fields_of_the_pane() {
+        use crate::product::PLANNED;
+        let planned = |id: &str| *PLANNED.iter().find(|p| p.id == id).unwrap_or_else(|| panic!("{id}"));
+        let mut app = App::default();
+        // not the server of the person who runs the test
+        app.collab.server = Default::default();
+        let ids = ["bcf.server-setup", "bcf.server-connect", "bcf.server-sync", "bcf.server-off"];
+        let enabled = |app: &App| ids.map(|id| planned(id).enabled(&app.collab));
+        assert_eq!(enabled(&app), [true, false, false, false]);
+        // an address typed: connecting is possible, and letting go
+        let _ = app.collab_update(Event::Server(0, "https://bcf.example".into()));
+        assert_eq!(enabled(&app), [true, true, false, true]);
+        // a project chosen: syncing too
+        app.collab.server.project = "p1".into();
+        assert_eq!(enabled(&app), [true, true, true, true]);
+        // while something runs, nothing starts a second call
+        app.collab.running = true;
+        assert_eq!(enabled(&app), [true, false, false, true]);
+        // each sets off the event of the pane's own button before
+        assert!(matches!(planned("bcf.server-connect").event(&app.collab), Some(Event::ServerConnect)));
+        assert!(matches!(planned("bcf.server-sync").event(&app.collab), Some(Event::ServerSync)));
+        assert!(matches!(planned("bcf.server-off").event(&app.collab), Some(Event::ServerOff)));
+        // the setup shows the address and the token in the pane, and the command is pressed in
+        assert_eq!(planned("bcf.server-setup").mode(&app.collab), Some(false));
+        let _ = app.collab_update(planned("bcf.server-setup").event(&app.collab).unwrap());
+        assert!(app.collab.setup_open);
+        assert_eq!(planned("bcf.server-setup").mode(&app.collab), Some(true));
+        let _ = app.collab_update(planned("bcf.server-setup").event(&app.collab).unwrap());
+        assert!(!app.collab.setup_open);
+    }
+}
+
+pub mod classify {
+    #![allow(dead_code)]
+    use suite_validator::classify::*;
+    use crate::app::ext::*;
+    use crate::app::{App};
+    use crate::collab::rules::{ClassDef, ClassPair, ClassRule, Classification, Condition, RuleSet, Selector, Severity};
+    use crate::selection::Pickable;
+    use std::sync::Arc;
+
+
+
+    fn app() -> App {
+        let mut app = App::default();
+        app.set_model(Arc::new(super::panel::two_blocks()));
+        app.collab.rule_sets.push(RuleSet::default());
+        app
+    }
+
+    /// Two classes: walls by class, the rest by the name the elements have.
+    fn ours() -> Classification {
+        Classification {
+            name: "Ours".into(),
+            classes: vec![
+                ClassDef { code: "21".into(), name: "Walls".into(), colour: Some([200, 80, 60]), rules: vec![ClassRule { take: Selector::classes(&["IfcWall*"]), ..ClassRule::default() }] },
+                ClassDef { code: "5-".into(), name: "Services".into(), colour: None, rules: vec![ClassRule { conditions: vec![Condition { property: "Name".into(), value: "x|e2".into() }], ..ClassRule::default() }] },
+                ClassDef { code: "99".into(), name: "Never".into(), colour: None, rules: vec![ClassRule { conditions: vec![Condition { property: "Name".into(), value: "nothing".into() }], ..ClassRule::default() }] },
+            ],
+        }
+    }
+
+    #[test]
+    fn every_element_goes_in_the_first_class_that_takes_it_and_reads_as_a_property() {
+        let mut app = app();
+        app.collab.rules_mut().unwrap().classifications.push(ours());
+        let key = key_of("Ours");
+        assert_eq!(app.class_value(1, &key).as_deref(), Some("21 Walls"));
+        assert_eq!(app.class_value(2, &key).as_deref(), Some("5- Services"));
+        let model = app.model.clone().unwrap();
+        assert_eq!(app.inform_value(&model, 2, 0, &key).as_deref(), Some("5- Services"), "a property like any other");
+        // the classes moved: the services' rule now comes first for the pipe only, the wall stays
+        app.collab.rules_mut().unwrap().classifications[0].classes[1].rules[0].conditions[0].value = "nothing".into();
+        app.classes_changed();
+        assert_eq!(app.class_value(2, &key), None, "sorted again after a change");
+        // it shows among the properties to colour and count by
+        app.inform_refresh();
+        assert!(app.collab.inform.keys.iter().any(|k| k.key == key));
+    }
+
+    #[test]
+    fn the_classifications_of_a_project_are_kept_in_its_file_and_apply_when_it_opens() {
+        use crate::app::project_file::{Opening, Project};
+        let folder = std::env::temp_dir().join("o3v-classes");
+        let mut app = app();
+        {
+            let rules = app.collab.rules_mut().unwrap();
+            rules.classifications.push(ours());
+            rules.class_matrix.push(ClassPair { classification: "Ours".into(), a: "5*".into(), b: "2*".into(), severity: Severity::Critical, accept: true, ..ClassPair::default() });
+        }
+        let text = app.project_now(&folder).write();
+        assert!(text.contains("\"Services\""), "the classes are in the project file itself");
+        let project = Project::read(&text).expect("a project");
+        assert_eq!((project.classes.classifications.len(), project.classes.matrix.len()), (1, 1));
+        // opened where the rule set in use has none: they are there, and the elements are sorted by them
+        let mut again = self::app();
+        let key = key_of("Ours");
+        assert_eq!(again.class_value(1, &key), None);
+        again.project_opening = Some(Opening { project: project.clone(), folder: folder.clone(), missing: Vec::new() });
+        again.settle_project();
+        let rules = again.collab.rules().unwrap();
+        assert_eq!(rules.classifications, vec![ours()]);
+        assert_eq!((rules.class_matrix[0].a.as_str(), rules.class_matrix[0].severity, rules.class_matrix[0].accept), ("5*", Severity::Critical, true));
+        assert_eq!(again.class_value(1, &key).as_deref(), Some("21 Walls"));
+        assert_eq!(again.class_value(2, &key).as_deref(), Some("5- Services"));
+        // opened again over what is there: replaced by name, nothing doubled; a rule changed in the project wins
+        let mut changed = project.clone();
+        changed.classes.classifications[0]["classes"][1]["code"] = "5x".into();
+        again.project_opening = Some(Opening { project: changed, folder: folder.clone(), missing: Vec::new() });
+        again.settle_project();
+        let rules = again.collab.rules().unwrap();
+        assert_eq!((rules.classifications.len(), rules.class_matrix.len(), rules.classifications[0].classes[1].code.as_str()), (1, 1, "5x"));
+        assert_eq!(again.class_value(2, &key).as_deref(), Some("5x Services"), "sorted again");
+        let listed = again.classify_command(&serde_json::json!({ "action": "list" })).unwrap();
+        assert_eq!(listed["kept_in_project"], serde_json::json!({ "classifications": 1, "pairs": 1 }));
+        // An embedded rule set is available on opening, alongside the built-in ones.
+        let mut late = App::default();
+        late.set_model(Arc::new(super::panel::two_blocks()));
+        late.project_opening = Some(Opening { project, folder, missing: Vec::new() });
+        late.settle_project();
+        assert!(late.collab.classify.pending.is_none());
+        assert_eq!(late.collab.rules().unwrap().classifications, vec![ours()]);
+        assert_eq!(late.class_value(1, &key).as_deref(), Some("21 Walls"));
+        let count = late.collab.rule_sets.len();
+        late.collab.refresh();
+        assert_eq!(late.collab.rule_sets.len(), count);
+        assert!(late.collab.rule_sets.len() > 1, "the rule sets the app comes with");
+        assert_eq!(late.collab.rules().unwrap().classifications, vec![ours()]);
+        assert!(late.collab.classify.pending.is_none());
+        assert_eq!(late.class_value(1, &key).as_deref(), Some("21 Walls"));
+    }
+
+    #[test]
+    fn the_selection_sets_takeoffs_and_rule_views_of_a_project_are_kept_in_its_file_and_apply_when_it_opens() {
+        use crate::app::kinds::validator::rules::{RuleView, SelectionSet, Takeoff};
+        use crate::app::project_file::{Opening, Project};
+        let folder = std::env::temp_dir().join("o3v-project-sets");
+        let mut app = app();
+        let set = |name: &str, value: &str| SelectionSet { name: name.into(), property: "Name".into(), value: value.into(), keys: Vec::new() };
+        {
+            let rules = app.collab.rules_mut().unwrap();
+            rules.selection_sets.push(set("Fire walls", "fire*"));
+            rules.takeoffs.push(Takeoff { name: "Walls by level".into(), group_by: vec!["level".into()], ..Takeoff::default() });
+            rules.views.push(RuleView { name: "Structure only".into(), ..RuleView::default() });
+        }
+        let text = app.project_now(&folder).write();
+        let project = Project::read(&text).expect("a project");
+        assert_eq!((project.classes.selection_sets.len(), project.classes.takeoffs.len(), project.classes.views.len()), (1, 1, 1));
+        // opened where the rule set has none of them: they are there
+        let mut again = self::app();
+        again.project_opening = Some(Opening { project: project.clone(), folder: folder.clone(), missing: Vec::new() });
+        again.settle_project();
+        let rules = again.collab.rules().unwrap();
+        assert_eq!((rules.selection_sets.clone(), rules.takeoffs[0].name.as_str(), rules.views[0].name.as_str()), (vec![set("Fire walls", "fire*")], "Walls by level", "Structure only"));
+        // opened again over what is there: one of the same name is replaced, none is doubled
+        let mut changed = project;
+        changed.classes.selection_sets[0]["value"] = "fire-rated*".into();
+        again.project_opening = Some(Opening { project: changed, folder, missing: Vec::new() });
+        again.settle_project();
+        let rules = again.collab.rules().unwrap();
+        assert_eq!((rules.selection_sets.len(), rules.selection_sets[0].value.as_str(), rules.takeoffs.len(), rules.views.len()), (1, "fire-rated*", 1, 1));
+    }
+
+    #[test]
+    fn colouring_by_a_classification_takes_its_class_colours_and_keeps_the_unclassified_apart() {
+        let mut app = app();
+        let mut c = ours();
+        c.classes[1].rules[0].conditions[0].value = "nothing".into();
+        app.collab.rules_mut().unwrap().classifications.push(c);
+        let _ = app.classify_handle(Event::ColourBy);
+        let legend = &app.collab.inform.legend;
+        assert_eq!(legend[0].value, "21 Walls");
+        assert_eq!(legend[0].color, [200, 80, 60]);
+        assert_eq!(legend.last().unwrap().ids, vec![2], "the pipe, in no class");
+    }
+
+    #[test]
+    fn a_pair_of_classes_is_a_clash_test_with_its_weight_and_agreement_and_its_issue_carries_the_classes() {
+        let mut app = app();
+        {
+            let rules = app.collab.rules_mut().unwrap();
+            rules.classifications.push(ours());
+            rules.class_matrix.push(ClassPair { classification: "Ours".into(), a: "5*".into(), b: "2*".into(), severity: Severity::Critical, ..ClassPair::default() });
+            // a pair one of whose sides takes nothing makes no test
+            rules.class_matrix.push(ClassPair { classification: "Ours".into(), a: "99".into(), b: "2*".into(), ..ClassPair::default() });
+        }
+        let tests = app.class_clash_tests(&app.collab.rules().unwrap().clone());
+        assert_eq!(tests.len(), 1);
+        assert_eq!((tests[0].a.only.as_slice(), tests[0].b.only.as_slice()), (&[2u64][..], &[1u64][..]));
+        // run with the rule set: the pipe sunk into the wall is a critical clash of the pair
+        app.collab_now(None, None, Some("clash")).unwrap();
+        let row = app.collab.clashes.iter().find(|c| c.rule == "Ours: 5* × 2*").expect("the pair's clash").clone();
+        assert_eq!((row.severity, row.decision), (Severity::Critical, suite_validator::panel::Decision::Open));
+        // its issue: critical, with the classes of both as labels
+        let k = app.collab.clashes.iter().position(|c| c.rule == row.rule).unwrap();
+        let _ = app.collab_update(suite_validator::panel::Event::IssueFromClash(k));
+        let topic = app.collab.issues.topics.last().unwrap();
+        assert_eq!(topic.priority, "Critical");
+        assert!(topic.labels.contains(&"5- Services".to_string()) && topic.labels.contains(&"21 Walls".to_string()), "{:?}", topic.labels);
+        // agreed at once: the next run finds it agreed to
+        app.collab.rules_mut().unwrap().class_matrix[0].accept = true;
+        app.collab.rules_mut().unwrap().clash_memory.clear();
+        app.collab.clashes.clear();
+        app.collab_now(None, None, Some("clash")).unwrap();
+        let row = app.collab.clashes.iter().find(|c| c.rule == "Ours: 5* × 2*").unwrap();
+        assert_eq!(row.decision, suite_validator::panel::Decision::Accepted);
+    }
+
+    #[test]
+    fn classes_are_edited_selected_and_a_report_counts_them_per_model() {
+        let mut app = app();
+        let _ = app.classify_handle(Event::Example);
+        assert_eq!(app.collab.rules().unwrap().classifications[0].name, "NL-SfB");
+        let report = app.classify_command(&serde_json::json!({ "action": "report", "index": 0 })).unwrap();
+        let walls = report["classes"].as_array().unwrap().iter().find(|c| c["code"] == "22").unwrap().clone();
+        assert_eq!(walls["elements"], 1, "{report}");
+        assert_eq!(report["unclassified"], 0, "the pipe is a service: {report}");
+        // a second NL-SfB gets a name of its own
+        let _ = app.classify_handle(Event::Example);
+        assert_eq!(app.collab.rules().unwrap().classifications[1].name, "NL-SfB 2");
+        // the elements of a class selected
+        let _ = app.classify_handle(Event::Pick(0));
+        let c = app.collab.rules().unwrap().classifications[0].classes.iter().position(|c| c.code == "22").unwrap();
+        let _ = app.classify_handle(Event::Select(Some(c)));
+        assert_eq!(app.sel.items(), [Pickable::Element(1)]);
+        // a class moved up and down, and removed
+        let _ = app.classify_handle(Event::MoveClass(c, -1));
+        assert_eq!(app.collab.rules().unwrap().classifications[0].classes[c - 1].code, "22");
+        let _ = app.classify_handle(Event::RemoveClass(c - 1));
+        assert!(app.collab.rules().unwrap().classifications[0].classes.iter().all(|k| k.code != "22"));
+        assert_eq!(app.class_value(1, &key_of("NL-SfB")), None, "the wall in no class now");
+    }
+}
+
+pub mod rule_views {
+    #![allow(dead_code)]
+    use suite_validator::rule_views::*;
+    use crate::app::ext::*;
+    use crate::app::{App};
+    use crate::collab::rules::{Others, RuleView, ViewRule};
+    use openaec_ui::Language;
+    use std::sync::Arc;
+
+
+    use crate::collab::rules::{RuleSet, Selector};
+
+    fn with_rules(app: &mut App) -> &mut RuleSet {
+        app.collab.rule_sets.push(RuleSet::default());
+        app.collab.rule_set = app.collab.rule_sets.len() - 1;
+        app.collab.rules_mut().unwrap()
+    }
+
+    #[test]
+    fn a_view_colours_hides_and_leaves_the_rest_see_through() {
+        let mut app = App::default();
+        app.set_model(Arc::new(super::panel::two_blocks()));
+        // element 1 is a wall, 2 a pipe
+        let view = RuleView {
+            name: "Walls red".into(),
+            rules: vec![
+                ViewRule { take: Selector::classes(&["IfcWall*"]), colour: Some([214, 40, 40]), transparency: 25, ..ViewRule::default() },
+                ViewRule { take: Selector::classes(&["IfcPipe*"]), hide: true, ..ViewRule::default() },
+            ],
+            others: Others::SeeThrough,
+        };
+        let taken = app.view_rules_taking(&view);
+        assert_eq!(taken.get(&1), Some(&0));
+        assert_eq!(taken.get(&2), Some(&1));
+        with_rules(&mut app).views.push(view);
+        let _ = app.rule_views_handle(Event::Show(Some(0)));
+        let index = app.explode_index.clone().expect("units");
+        let unit = |id: u64| index.element_unit(id).unwrap();
+        let looks = app.unit_looks.clone();
+        assert_eq!(looks[unit(1)][0] as u32, (214u32 << 16 | 40 << 8 | 40) + 1, "the wall red");
+        assert!((looks[unit(1)][2] - 0.25).abs() < 1e-6, "a quarter see-through");
+        assert_ne!(app.units[unit(2)][3] as u8 & crate::units::UNIT_HIDDEN, 0, "the pipe hidden");
+        // the same view again: off, the model as it is
+        let _ = app.rule_views_handle(Event::Show(Some(0)));
+        assert!(app.unit_looks.iter().all(|l| *l == [0.0; 4]));
+        assert_eq!(app.units[unit(2)][3] as u8 & crate::units::UNIT_HIDDEN, 0);
+    }
+
+    #[test]
+    fn a_rule_takes_by_property_value_and_the_first_rule_wins() {
+        let mut app = App::default();
+        app.set_model(Arc::new(super::panel::two_blocks()));
+        let view = RuleView {
+            rules: vec![
+                ViewRule { property: "Name".into(), value: "E2*".into(), colour: Some([40, 110, 210]), ..ViewRule::default() },
+                ViewRule { colour: Some([150, 150, 150]), ..ViewRule::default() },
+            ],
+            ..RuleView::default()
+        };
+        let taken = app.view_rules_taking(&view);
+        assert_eq!((taken.get(&2), taken.get(&1)), (Some(&0), Some(&1)), "{taken:?}");
+    }
+
+    #[test]
+    fn a_view_is_edited_kept_and_shown_from_the_rule_set() {
+        let mut app = App::default();
+        app.set_model(Arc::new(super::panel::two_blocks()));
+        let _ = with_rules(&mut app);
+        let _ = app.rule_views_handle(Event::Edit(None));
+        assert!(app.collab.views.view.is_some(), "a draft shows as it is edited");
+        let _ = app.rule_views_handle(Event::Name("Structure".into()));
+        let _ = app.rule_views_handle(Event::AddRule);
+        let _ = app.rule_views_handle(Event::RuleHide(1, shows(Language::English)[1].clone()));
+        let _ = app.rule_views_handle(Event::Keep);
+        let kept = &app.collab.rules().unwrap().views;
+        assert_eq!(kept.len(), 1);
+        assert_eq!((kept[0].name.as_str(), kept[0].rules.len(), kept[0].rules[1].hide), ("Structure", 2, true));
+        assert_eq!(app.collab.views.shown, Some(0));
+        // removed while shown: off
+        let _ = app.rule_views_handle(Event::Remove(0));
+        assert!(app.collab.views.view.is_none() && app.collab.rules().unwrap().views.is_empty());
+        // the remote saves one as JSON and shows it
+        let saved = app.rule_views_command(&serde_json::json!({ "action": "save", "view": { "name": "Pipes", "rules": [{ "take": { "classes": ["IfcPipe*"] }, "colour": [40, 110, 210] }], "others": "hidden" } })).unwrap();
+        assert_eq!(saved["index"], 0);
+        let shown = app.rule_views_command(&serde_json::json!({ "action": "show", "index": 0 })).unwrap();
+        assert_eq!(shown["elements_per_rule"], serde_json::json!([1]));
+    }
+}
+
+pub mod packages {
+    #![allow(dead_code)]
+    use suite_validator::panel::*;
+    use crate::app::{App};
+    use crate::model::Model;
+    use crate::selection::Pickable;
+    use std::sync::Arc;
+    use suite_validator::panel::packages::*;
+    use crate::app::ext::*;
+    use suite_validator::inform::{MATERIAL};
+    use crate::app::kinds::validator::work_packages::{Stage};
+    use crate::collab::rules::{Others};
+    use std::collections::HashSet;
+
+
+    use crate::app::project_file::{Opening, Project};
+
+    use crate::model::ElementKey;
+
+    use std::path::Path;
+
+    fn delivery(path: &Path, second_steel: bool) -> Arc<Model> {
+        let mut model = super::panel::two_blocks();
+        model.path = path.into();
+        for (id, material) in [
+            (1, "S355J2"),
+            (2, if second_steel { "Staal" } else { "Beton" }),
+        ] {
+            // the second by a property of the file's own name
+            let props = if id == 1 { serde_json::json!({"GlobalId":format!("guid-{id}"),"Material":material,"Name":format!("Part {id}")}) } else { serde_json::json!({"GlobalId":format!("guid-{id}"),"Pset_Pieters.Materiaal":material,"Name":format!("Part {id}")}) };
+            model.props.insert(id, props.to_string());
+        }
+        Arc::new(model)
+    }
+
+    #[test]
+    fn a_group_of_all_the_steel_lies_over_the_view_goes_into_the_package_and_is_bought_by_type() {
+        let mut app = App::default();
+        app.set_model(delivery(&std::env::temp_dir().join("group-test").join("design.ifc"), false));
+        let _ = app.collab_update(Event::Tab(Tab::Packages));
+        let _ = app.package_action(Action::Name("Staalconstructie".into()));
+        let _ = app.package_action(Action::Create);
+        // all the steel: the part of S355, not the one of concrete
+        let _ = app.package_action(Action::GroupSteel);
+        let group = app.work_packages.packages[0].group.clone();
+        assert_eq!(group.property, MATERIAL);
+        assert_eq!(app.group_elements(&group), [1]);
+        // over the view: the steel in amber, the rest see-through
+        let _ = app.package_action(Action::GroupShow);
+        let view = app.collab.views.view.clone().expect("the filter over the view");
+        assert_eq!(view.others, Others::SeeThrough);
+        assert_eq!(app.view_rules_taking(&view).keys().copied().collect::<Vec<_>>(), [1]);
+        // a value typed narrows it, and the view follows
+        let _ = app.package_action(Action::GroupValue("beton".into()));
+        let view = app.collab.views.view.clone().unwrap();
+        assert_eq!(app.view_rules_taking(&view).keys().copied().collect::<Vec<_>>(), [2]);
+        // one that takes nothing shows nothing in amber
+        let _ = app.package_action(Action::GroupValue("hout".into()));
+        let view = app.collab.views.view.clone().unwrap();
+        assert!(app.view_rules_taking(&view).is_empty());
+        let _ = app.package_action(Action::GroupSteel);
+        // into the package, once
+        let _ = app.package_action(Action::GroupAdd);
+        let _ = app.package_action(Action::GroupAdd);
+        assert_eq!(app.work_packages.packages[0].members.len(), 1);
+        // off again
+        let _ = app.package_action(Action::GroupShow);
+        assert!(app.collab.views.view.is_none());
+        // kept as a view of the rule set, once by its name
+        app.collab.rule_set = 0;
+        let _ = app.package_action(Action::GroupKeep);
+        let _ = app.package_action(Action::GroupKeep);
+        let views = &app.collab.rules().unwrap().views;
+        assert_eq!(views.iter().filter(|v| v.name == "Staalconstructie").count(), 1);
+        // its quantities by type, to buy it by
+        let _ = app.package_action(Action::Quantities);
+        let table = app.schedules.iter().find(|s| s.name.starts_with("Staalconstructie")).expect("the quantities");
+        assert_eq!(table.rows.last().map(|r| r.elements.clone()), Some(vec![1]));
+    }
+
+    #[test]
+    fn review_delivery_across_models_and_switch_only_the_linked_parts() {
+        let folder = std::env::temp_dir().join("package-test");
+        let a = folder.join("design.ifc");
+        let b = folder.join("supplier.ifc");
+        let mut app = App::default();
+        app.set_model(delivery(&a, false));
+        let _ = app.collab_update(Event::Tab(Tab::Packages));
+        let _ = app.package_action(Action::Name("Staal".into()));
+        let _ = app.package_action(Action::Create);
+        let _ = app.package_action(Action::Steel(true));
+        assert_eq!(app.collab.packages.candidates, [1]);
+        assert!(app.work_packages.packages[0].members.is_empty());
+        app.collab_select([1, 2]);
+        let _ = app.package_action(Action::AddSelection);
+        app.collab_select([1]);
+        let _ = app.package_action(Action::Supersede);
+        app.add_model(delivery(&b, false));
+        let new = app
+            .model
+            .as_ref()
+            .unwrap()
+            .element_with_key(ElementKey {
+                model: 1,
+                source: 1,
+            })
+            .unwrap();
+        assert_eq!(app.collab.packages.candidates, [new]);
+        assert_eq!(app.work_packages.packages[0].members.len(), 2);
+        let _ = app.package_action(Action::Preview(new));
+        assert_eq!(app.sel.items(), &[Pickable::Element(new)]);
+        let _ = app.package_action(Action::Confirm(new));
+        let _ = app.package_action(Action::Confirm(new));
+        let _ = app.package_action(Action::Replace);
+        assert_eq!(app.collab.packages.hidden, HashSet::from([new]));
+        let _ = app.package_action(Action::Status(Stage::Final));
+        assert_eq!(app.collab.packages.hidden, HashSet::from([1]));
+        assert_eq!(app.work_packages.packages[0].members.len(), 3);
+        let units = app.explode_index.as_ref().unwrap();
+        for (id, hidden) in [(1, true), (2, false), (new, false)] {
+            assert_eq!(
+                app.units[units.element_unit(id).unwrap()][3] as u8 & crate::units::UNIT_HIDDEN
+                    != 0,
+                hidden
+            );
+        }
+        let project = Project::read(&app.project_now(&folder).write()).unwrap();
+        let mut again = App::default();
+        again.set_model(delivery(&a, false));
+        again.add_model(delivery(&b, true));
+        again.project_opening = Some(Opening {
+            project,
+            folder,
+            missing: vec![],
+        });
+        again.settle_project();
+        assert_eq!(again.work_packages, app.work_packages);
+        assert_eq!(again.collab.packages.hidden, HashSet::from([1]));
+        let fresh = again
+            .model
+            .as_ref()
+            .unwrap()
+            .element_with_key(ElementKey {
+                model: 1,
+                source: 2,
+            })
+            .unwrap();
+        assert_eq!(again.collab.packages.candidates, [fresh]);
+        let _ = again.package_action(Action::Status(Stage::Review));
+        assert_eq!(again.collab.packages.hidden, HashSet::from([new]));
+    }
+}
+
+pub mod timing {
+    #![allow(dead_code)]
+    use crate::app::{App, Message};
+    use crate::model::Model;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use web_time::Instant;
+
+
+    /// Where the time goes when models are added one after the other (`O3V_MODELS_DIR`: a folder
+    /// of IFC files; skipped without it): `cargo test --lib timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "reads a folder of models"]
+    fn adding_models_one_after_the_other() {
+        let Some(dir) = std::env::var_os("O3V_MODELS_DIR").map(PathBuf::from) else { return };
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).unwrap().filter_map(|e| Some(e.ok()?.path())).filter(|p| p.to_string_lossy().ends_with("-IFC4.ifc")).collect();
+        files.sort();
+        files.truncate(std::env::var("O3V_MODELS").ok().and_then(|n| n.parse().ok()).unwrap_or(10));
+        let mut app = App::default();
+        let mut total = std::time::Duration::ZERO;
+        for file in &files {
+            let t = Instant::now();
+            let model = Arc::new(crate::loaders::load(file).unwrap());
+            let read = t.elapsed();
+            let mut sources: Vec<Arc<Model>> = app.models.iter().map(|e| e.model.clone()).collect();
+            if sources.is_empty() {
+                sources.extend(app.model.clone());
+            }
+            sources.push(model.clone());
+            let t = Instant::now();
+            let combined = Model::combine(&sources);
+            let combine = t.elapsed();
+            let t = Instant::now();
+            let _ = crate::explode::ExplodeIndex::new(&combined);
+            let index = t.elapsed();
+            let t = Instant::now();
+            app.add_model(model);
+            let add = t.elapsed();
+            total += read + add;
+            eprintln!("{:>5.2} read {:>5.2} combine {:>5.2} explode index {:>5.2} add_model (all)  {} triangles  {}", read.as_secs_f32(), combine.as_secs_f32(), index.as_secs_f32(), add.as_secs_f32(), combined.triangle_count(), file.file_name().unwrap().to_string_lossy());
+        }
+        // the same files added at once: read one after the other, the scene built once
+        let mut at_once = App::default();
+        let t = Instant::now();
+        let sources: Vec<crate::loaders::Source> = files.iter().cloned().map(crate::loaders::Source::File).collect();
+        let mut message = Some(Message::AddSeveral(sources[1..].to_vec()));
+        at_once.set_model(Arc::new(crate::loaders::load(&files[0]).unwrap()));
+        let _ = at_once.update(message.take().unwrap());
+        while at_once.adding_model {
+            let next = at_once.loading_stack.0.last().cloned().unwrap();
+            let crate::loaders::Source::File(path) = next else { break };
+            let _ = at_once.update(Message::Loaded(crate::loaders::load(&path).map(Arc::new)));
+        }
+        eprintln!("one after the other: {:.1} s; at once: {:.1} s, {} models, {} triangles", total.as_secs_f32(), t.elapsed().as_secs_f32(), at_once.models.len(), at_once.model.as_ref().map_or(0, |m| m.triangle_count()));
+        assert_eq!(at_once.models.len(), files.len());
+        assert_eq!(at_once.model.as_ref().map(|m| m.triangle_count()), app.model.as_ref().map(|m| m.triangle_count()));
+    }
+}

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+# the viewer built for the web and the sample models: made by build-viewer.sh
+public/viewer/
+public/models/
+# one's own projects, for trying the page: made by local-projects.mjs
+public/projects/
+public/tools/

@@ -5,9 +5,11 @@
 //!
 //! Headless: no GUI or GPU, so the MCP server and a later BIM kernel crate can use it as it is.
 
+mod annotation_types;
 mod dimensions;
 mod drawn;
 mod ifcx;
+mod labels;
 mod levels;
 mod notes;
 mod sheets;
@@ -19,9 +21,11 @@ mod tests;
 mod view_ops;
 mod views;
 
+pub use annotation_types::*;
 pub use dimensions::*;
 pub use drawn::*;
 pub use ifcx::*;
+pub use labels::*;
 pub use levels::*;
 pub use notes::*;
 pub use sheets::*;
@@ -35,11 +39,23 @@ use crate::units::UnitKeySet;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+/// An aligned dimension in one 3D view, in world metres. An unnamed view
+/// denotes the main 3D tab.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Dimension3d {
+    pub view: Option<String>,
+    pub start: [f32; 3],
+    pub end: [f32; 3],
+    pub offset: [f32; 3],
+    pub extensions: Vec<([f32; 3], [f32; 3])>,
+}
+
 /// The project document.
 #[derive(Debug, Clone, Default)]
 pub struct Document {
     /// Highest issued pile number, including piles since removed.
     pub pile_high_water: u64,
+    pub dimensions_3d: Arc<Vec<Dimension3d>>,
     /// Low to high; equal elevations by name.
     levels: Vec<Level>,
     /// Floor plans, in the order they were made.
@@ -54,8 +70,17 @@ pub struct Document {
     pub project_address: String,
     /// How dimensions look; a dimension names one by its place here.
     dimension_styles: DimensionStyles,
+    /// The kinds of label the document has made (see [`LabelType::defaults`] for those it has anyway).
+    label_types: Vec<LabelType>,
+    /// The types of the texts, lines, sections and grid lines of the drawings (see [`AnnotationTypes`]).
+    annotation_types: AnnotationTypes,
     /// Levels and views made so far, for the paths of new ones.
     added: u64,
+    /// Where the project's zero level (peil) lies above NAP, in metres; `None` while the project
+    /// does not say.
+    reference_height: Option<f64>,
+    /// How a level and a level mark show their height.
+    level_basis: bim_core::LevelBasis,
 }
 
 impl Document {
@@ -96,7 +121,13 @@ impl Document {
         self.levels = levels;
         self.sort();
         self.drop_orphan_plans();
+        // where the zero lies against NAP, as the file's site says
+        let site = model.project.info.iter().find(|(key, _)| key == SITE_REFERENCE_KEY).and_then(|(_, v)| v.trim().parse::<f64>().ok());
+        if let Some(height) = site.filter(|h| h.is_finite()) {
+            self.reference_height = Some(micrometres(height));
+        }
         self.adopt_ifcx_with(&model.project.drawings, &|view| crate::export::ifcx::hidden_in(model, view));
+        self.retext_level_marks();
     }
 
     fn sort(&mut self) {

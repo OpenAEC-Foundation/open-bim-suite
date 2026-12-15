@@ -1,14 +1,20 @@
+use crate::app::ext::*;
 use super::*;
 
-impl App {
-    pub fn update(&mut self, message: Message) -> Task<Message> {
-        if !self.annotates && !message.allowed_in_viewer() { return Task::none(); }
+#[easy_ext::ext(UpdateExt)]
+pub impl App {
+    fn run_update(&mut self, message: Message) -> Task<Message> {
+        if !self.annotates && !message.allowed_in_viewer() && !(self.marks_drawings && message.marks_a_drawing()) { return Task::none(); }
         let before = changes_visibility(&message).then(|| self.view_state());
         let shown = before.is_some() || matches!(message, Message::Undo | Message::Redo);
         // typing in one field of a Library editor is one step to take back
         self.step_typing = self.typing_of(&message);
         self.look_at_setup();
+        self.remember_command(&message);
         let task = self.handle(message);
+        if self.modeller.grid_name_edit.is_some() && (!self.selecting() || !self.can_walk() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
+            self.modeller.grid_name_edit = None;
+        }
         self.keep_reach();
         if let Some(before) = before.filter(|b| *b != self.view_state()) {
             self.history.record(before);
@@ -60,7 +66,7 @@ impl App {
         Some(edges_task(model, layers))
     }
 
-    pub(in crate::app) fn handle(&mut self, message: Message) -> Task<Message> {
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::OpenDialog => return pick_model_task(false),
             Message::OpenFolderDialog => return pick_folder_task(),
@@ -104,7 +110,7 @@ impl App {
             Message::Loaded(Ok(model)) => {
                 let drawings = self.read_drawings(&model);
                 let (mut stack, restack) = std::mem::take(&mut self.loading_stack);
-                if !stack.last().is_some_and(loaders::composes) {
+                if self.independent_links || !stack.last().is_some_and(loaders::composes) {
                     stack.clear();
                 }
                 let id = model.id;
@@ -135,9 +141,15 @@ impl App {
                 }
                 self.settle_project();
                 self.remote_loaded();
+                self.open_window_drawing();
                 // the register of the project folder, so the elements say which documents are about them
                 let register = self.docs_register();
-                return Task::batch([drawings, self.compute_schedules(), self.shot_after_delay(), register]);
+                // what the Pointcloud product reads of a cloud when it is in
+                #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+                let cloud = self.cloud_loaded();
+                #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
+                let cloud = Task::none();
+                return Task::batch([drawings, self.compute_schedules(), self.shot_after_delay(), register, cloud]);
             }
             Message::Loaded(Err(e)) => {
                 // a new revision that does not read leaves the model it was for as it is
@@ -168,7 +180,25 @@ impl App {
                 self.new_model(level);
             }
             Message::Reinforcement(action) => self.rebar_action(action),
+            Message::TraceDialog => return self.trace_dialog(),
+            Message::TraceRead(data) => {
+                self.status = match self.trace_reference(&data) {
+                    Ok(summary) => Status::Loaded(summary),
+                    Err(message) => Status::Error(message),
+                };
+            }
+            Message::DrawingSetDialog => return self.drawing_set_dialog(),
+            Message::DrawingSetRead(bytes) => {
+                if let Err(e) = self.import_drawing_set(&bytes) {
+                    self.status = Status::Error(e);
+                }
+            }
+            Message::StairDialog(action, l) => return self.stair_dialog(action, l),
+            Message::StairReady(project, l) => self.stair_ready(&project, l),
+            Message::StairFailed(e) => self.status = Status::Error(e),
+            Message::StairSaved(name) => self.status = Status::Loaded(name),
             Message::ModelTool(tool) => self.start_model_tool(tool),
+            Message::LinearTool(kind, round) => self.linear_tool(kind, round, true),
             Message::GridTool => self.toggle_grid_tool(),
             Message::RebarTool(tool) => self.toggle_rebar_tool(tool),
             Message::ExtraRemove(k) => self.remove_extra(k),
@@ -177,22 +207,41 @@ impl App {
             Message::ModelKey(key, l) => self.model_key(key, l),
             Message::LevelEdit(message) => self.level_edit_message(message),
             Message::Browser(message) => self.browser_message(message),
+            // a save of a project kept in Git came back: it ends as any save does
+            Message::Explorer(crate::app::kinds::modeller::explorer::ExplorerMessage::Options(crate::app::kinds::modeller::options::OptionsMessage::Saved(result))) => return self.design_saved(result),
             Message::Explorer(message) => self.explorer_message(message),
             Message::Top(message) => self.top_message(message),
             Message::Connect(kind, name) => self.connect_selected(kind, name),
             Message::Transform(kind) => self.begin_transform(kind),
             Message::EditMode => self.toggle_edit(),
+            Message::EditProfile => self.toggle_profile(),
+            Message::MeshCancel => {
+                if self.modeller.edit.as_ref().is_some_and(|e| e.mesh.is_some()) {
+                    self.modeller.edit = None;
+                    self.modeller.refusal = None;
+                }
+            }
+            Message::MeshPress { x, y, width, height, add } => self.mesh_press(x,y,width,height,add),
             Message::Edit(event) => self.edit_event(event),
             Message::EditKey(key) => self.edit_key(key),
             Message::Cursor3dHome => self.cursor3d_home(),
             Message::SketchCancel => self.cancel_sketch(),
-            Message::TempDim(message) => self.temp_dim_message(message),
+            Message::SketchTool(tool) => self.sketch_set_tool(tool),
+            Message::SketchEdit => self.edit_sketch_of_selected(),
+            Message::TempDim(message) => return self.temp_dim_message(message),
             Message::ElementField(field, typed) => self.type_element_field(field, typed),
             Message::ElementFieldDone => self.modeller.typing = None,
             Message::ToolDigit(c) => {
                 self.tool_digit(c);
             }
-            Message::GridSeries(message) => self.series_message(message),
+            Message::GridSeries(message) => {
+                // the plus opens the field with the cursor in it: the spacings are typed at once
+                let opens = matches!(message, crate::app::kinds::modeller::grids::SeriesMessage::Toggle) && self.modeller.grid_series.is_none();
+                self.series_message(message);
+                if opens {
+                    return iced::widget::operation::focus(suite_modeller::grids::SERIES_FIELD);
+                }
+            }
             Message::GridSelectAll => {
                 self.select_all_grids();
             }
@@ -200,28 +249,58 @@ impl App {
                 self.toggle_grid_lock();
             }
             Message::GridLockNew(on) => self.modeller.lock_new_grids = on,
+            Message::GridNameTyped(value) => self.type_grid_name(value),
+            Message::GridNameApply => return self.apply_grid_name_edit(),
             Message::GridLength(typed) => self.modeller.grid_length = Some(typed),
             Message::GridLengthDone => self.apply_grid_length(),
+            Message::GridName(typed) => self.modeller.grid_name = Some(typed),
+            Message::GridNameDone => self.apply_grid_name(),
             Message::CurtainTool(tool) => self.toggle_curtain_tool(tool),
             Message::RemoveGridLine(upright, index) => self.remove_grid_line(upright, index),
             Message::EqualGrid => self.equal_grid(),
             Message::SelectNetwork => self.select_network(),
             Message::StairSketch => self.toggle_stair_sketch(),
             Message::RoofTool(name) => self.start_roof_tool(name),
+            Message::ZoneTool => self.start_zone_tool(),
+            Message::PileZone(zone) => self.set_pile_zone(zone),
+            Message::PileLock(on) => self.lock_pile_to_zone(on),
+            Message::AssignToZone => self.assign_selected_to_zone(),
             Message::SketchSlope(typed) => self.sketch_slope_typed(typed),
             Message::TurnTyped(typed) => self.modeller.turn_typed = typed,
             Message::TurnApply => self.turn_by_typed(),
             Message::SnapToggle(snap) => self.modeller.snaps.toggle(snap),
+            Message::AngleStep(step) => {
+                self.modeller.angles.step = step;
+                self.modeller.angle_text = None;
+            }
+            Message::AngleStepText(text) => {
+                if let Some(step) = crate::app::modeller::snaps::parse_step(&text) {
+                    self.modeller.angles.step = step;
+                }
+                self.modeller.angle_text = Some(text);
+            }
+            Message::AngleFromLast => self.modeller.angles.from_last = !self.modeller.angles.from_last,
+            Message::SnapsOffOnce => self.modeller.snaps_off_once = !self.modeller.snaps_off_once,
+            Message::SnapsMaster => self.toggle_snaps_master(),
+            Message::RepeatCommand => {
+                self.repeat_last_command();
+            }
+            Message::ToolAxis(c) => self.tool_axis(c),
+            Message::ToolTab => {
+                self.tool_tab();
+            }
             Message::SpaceName(typed) => self.type_space_name(typed),
             Message::SpaceNameDone => self.modeller.space_typing = None,
             Message::Place(message) => self.place_message(message),
+            Message::TypeSelect(message) => self.type_select_message(message),
             Message::AddOpening(door) => self.add_opening(door),
             Message::PlacePileLegend(sheet, name) => self.place_pile_legend(&sheet, name),
             Message::NewPileSchedule(level, name) => self.new_pile_schedule_view(&level, name),
-            Message::DesignatePiles => self.designate_members(false),
-            Message::DesignateReinforcement => self.designate_members(true),
+            Message::DesignatePiles => self.designate_piles(),
             Message::ElementDrawing(l) => self.element_drawing(l),
             Message::Reinforce(on) => self.reinforce(on),
+            Message::SlabRole(role) => self.set_slab_role(role),
+            Message::AttachTop(on) => self.attach_top(on),
             Message::RemoveOpening(index) => self.remove_opening(index),
             Message::ResetOpeningFraming(index) => self.reset_opening_framing(index),
             Message::AddBreak => self.add_break(),
@@ -236,6 +315,12 @@ impl App {
             }
             Message::JoinKind(kind) => self.set_join_kind(kind),
             Message::SwapJoin => self.swap_join(),
+            Message::JoinFinish(finish) => self.set_join_finish(finish),
+            Message::JoinPlanes(name) => self.join_planes(name),
+            Message::JoinWallsThrough(name) => self.join_walls(true, name),
+            Message::JoinWallsMitre(name) => self.join_walls(false, name),
+            Message::JoinThrough(id) => self.join_through(id),
+            Message::JoinOnWeb(on) => self.set_join_on_web(on),
             Message::PickJoin(id) => self.select_modelled(id),
             Message::SaveDialog => {
                 let Some(model) = &self.model else { return Task::none() };
@@ -331,7 +416,7 @@ impl App {
                 self.status = match result {
                     Ok((path, secs)) => {
                         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        Status::Loaded(format!("Saved {file} in {secs:.2} s"))
+                        Status::Loaded(crate::app::generated_language().text("{file} opgeslagen in {secs} s", "Saved {file} in {secs} s").replace("{file}", &file).replace("{secs}", &crate::app::seconds_text(secs)))
                     }
                     Err(e) => Status::Error(e),
                 };
@@ -378,14 +463,17 @@ impl App {
             }
             Message::Theme(t) => self.theme = t,
             Message::Tab(t) => self.tab = t,
-            Message::Preset(p) => {
+            // a plan, a section or an elevation looks one way: the views of the cube leave it so
+            Message::Preset(p) if !self.fixed_view() => {
                 let (yaw, pitch) = p.orientation();
                 self.turn_to(yaw, pitch);
             }
+            Message::Preset(_) => {}
             Message::Cube(CubeEvent::Orbit { dx, dy }) => {
                 self.anim = None;
-                self.camera.orbit(dx, dy);
+                self.orbit_pixels(dx, dy);
             }
+            Message::Cube(CubeEvent::OrbitEnd) => self.release(),
             Message::Cube(CubeEvent::Snap(target)) => match target {
                 CubeTarget::Face(p) => {
                     let (yaw, pitch) = p.orientation();
@@ -441,6 +529,8 @@ impl App {
                     self.selection_changed();
                     self.set_structural_selection(Vec::new());
                     self.restore_model_visibility();
+                    // the patterns of what shows now come first
+                    self.refresh_surface_patterns();
                     self.cut_all_again();
                 }
             }
@@ -476,10 +566,42 @@ impl App {
                 if self.document.set_pile_legend_field(&path, &field, value) { self.tag_plans(); }
             }
             Message::ViewFieldDone => self.view_typing = None,
+            Message::ViewDiscipline(value) => {
+                if let Some(path) = self.properties_view() {
+                    if self.document.set_view_discipline(&path, value) {
+                        self.refresh_discipline(&path);
+                    }
+                }
+            }
             Message::ViewKind(key) => self.set_view_kind(&key),
+            Message::ViewDrawingSet(set) => {
+                if let Some(path) = self.properties_view() {
+                    let mode = self.document.view_annotation(&path).mode;
+                    self.follow_drawing_set(&path, set.as_deref(), mode);
+                }
+            }
+            Message::ViewAnnotateMode(mode) => {
+                if let Some(path) = self.properties_view() {
+                    let set = self.document.view_annotation(&path).set;
+                    self.follow_drawing_set(&path, set.as_deref(), mode);
+                }
+            }
+            Message::ViewAnnotateNow => {
+                if let Some(path) = self.properties_view() {
+                    self.apply_drawing_set(&path);
+                    self.tag_plans();
+                }
+            }
             Message::ViewScale(scale) => self.set_view_scale(scale),
             Message::ViewKindEdit(open) => self.edit_view_kind(open),
             Message::Navigate(n) => {
+                if matches!(n, Navigate::Orbit { .. } | Navigate::Pan { .. } | Navigate::Look { .. } | Navigate::Zoom { .. })
+                    && self.active_doc_tab() == 0
+                {
+                    self.moving_camera = Some(Instant::now());
+                } else if matches!(n, Navigate::Release | Navigate::Pick { .. }) {
+                    self.moving_camera = None;
+                }
                 if !matches!(n, Navigate::Hover { .. } | Navigate::HoverOff | Navigate::Resized { .. } | Navigate::Context { .. }) {
                     self.context_menu = None;
                 }
@@ -521,21 +643,45 @@ impl App {
                     self.viewport_origin = (x, y);
                     self.viewport_size = (width, height);
                 }
-                Navigate::Pick { x, y, width, height, add } => self.pick(x, y, width, height, add),
+                Navigate::Pick { x, y, width, height, add } if self.grid_end_pick(x,y,width,height,add) => {}
+                Navigate::Pick { x, y, width, height, add } => {
+                    self.modeller.grid_name_edit = None;
+                    if !add {
+                        if let Some((index, end)) = self.grid_name_hit(x, y, width, height) {
+                            return self.start_grid_name(index, end);
+                        }
+                    }
+                    self.pick(x, y, width, height, add);
+                }
+                Navigate::Context { .. } if self.sketch_right_click() => {}
+                Navigate::Context { .. } if self.measure.tool == Some(Tool::Dimension) => {
+                    self.measure.toggle(Tool::Dimension);
+                    self.hover_request = None;
+                }
+                Navigate::Context { .. } if self.right_click_ends_command() => {}
                 Navigate::Context { x, y, width, height } => self.context_click(x, y, width, height),
                 Navigate::Cursor3d { x, y, width, height } => self.place_cursor3d(x, y, width, height),
                 // with the Grid line tool on, a drag moves the line of a curtain wall it began on
+                Navigate::Box { x0, y0, x1, y1, width, height, done, add } if self.editing_mesh() => {
+                    let rect = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+                    self.box_select = (!done).then_some(rect);
+                    if done { self.mesh_select_box(rect, width, height, add); }
+                }
                 Navigate::Box { x0, y0, x1, y1, width, height, done, .. } if self.curtain_drag((x0, y0), (x1, y1), width, height, done) => {}
                 // a drag that starts on a picked grid line moves the picked grid lines
                 Navigate::Box { x0, y0, x1, y1, width, height, done, .. } if self.drag_grids((x0, y0), (x1, y1), width, height, done) => {}
+                // with the cloud's Drag a box tool on, a drag picks the points in it
+                #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+                Navigate::Box { x0, y0, x1, y1, width, height, done, add } if self.cloud_picking() => self.pick_points_box(Vec2::new(x0, y0), Vec2::new(x1, y1), (width, height), done, add),
                 Navigate::Box { x0, y0, x1, y1, width, height, done, add } => {
                     let rect = (Vec2::new(x0, y0), Vec2::new(x1, y1));
                     self.box_select = (!done).then_some(rect);
-                    if done {
+                    if done && !self.grid_end_box(rect,width,height,add) {
                         self.select_box(rect, width, height, add);
                     }
                 }
                 Navigate::Hover { x, y, width, height } if self.rebar_hover(x, y, width, height) || self.rebar_area_hover(x, y, width, height) => {}
+                Navigate::Hover { x, y, width, height } if self.grid_move_hover(x,y,width,height) => {}
                 Navigate::Hover { x, y, width, height } if self.grab_hover(x, y, width, height) => {}
                 Navigate::Hover { x, y, width, height } if self.sketch_hover(x, y, width, height) => {}
                 Navigate::Hover { x, y, width, height } if self.edit_hover(x, y, width, height) => {}
@@ -597,6 +743,8 @@ impl App {
             Message::ToggleGrids => {
                 self.show_grids = !self.show_grids;
                 if !self.show_grids {
+                    self.modeller.grid_edit = None;
+                    self.modeller.grid_drag = None;
                     self.picked_grid = None;
                 }
             }
@@ -646,6 +794,8 @@ impl App {
                     form.elevation = elevation;
                 }
             }
+            Message::ReferenceHeight(text) => self.set_reference_text(text),
+            Message::LevelBasis(basis) => self.document.set_level_basis(basis),
             Message::AddLevel => self.add_level(),
             Message::CancelLevel => self.level_form = None,
             Message::RemoveLevel(path) => {
@@ -687,12 +837,26 @@ impl App {
             Message::FillSheets(names) => self.fill_sheets(names),
             Message::OpenDocSheet(sheet) => self.open_doc_sheet(&sheet),
             Message::ShowBooklet => self.show_booklet(),
-            Message::ExportBooklet => return self.export_booklet(),
+            Message::ExportBooklet => return self.export_booklet(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            Message::ExportBookletTo(path, overwrite) => return self.export_booklet(Some((path, overwrite))),
+            #[cfg(not(target_arch = "wasm32"))]
+            Message::ExportStairTo(path, overwrite) => {
+                let Some(project) = self.stair_project() else { return Task::none() };
+                return Task::perform(async move {
+                    crate::export::write_file(&path, overwrite, |out| {
+                        serde_json::to_writer_pretty(out, &project).map_err(std::io::Error::other)
+                    }).map(|_| path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+                }, |result| match result {
+                    Ok(name) => Message::StairSaved(name),
+                    Err(error) => Message::StairFailed(error.to_string()),
+                });
+            }
             Message::SheetExport(event) => return self.sheet_export_handle(event),
             Message::SheetsExported(None) => {}
             Message::SheetsExported(Some(result)) => {
                 self.status = match result {
-                    Ok((folder, count, secs)) => Status::Loaded(format!("Exported {count} sheets to {} in {secs:.2} s", folder.display())),
+                    Ok((folder, count, secs)) => Status::Loaded(crate::app::generated_language().text("{count} bladen geëxporteerd naar {folder} in {secs} s", "Exported {count} sheets to {folder} in {secs} s").replace("{count}", &count.to_string()).replace("{folder}", &folder.display().to_string()).replace("{secs}", &crate::app::seconds_text(secs))),
                     Err(e) => Status::Error(e),
                 };
             }
@@ -705,8 +869,28 @@ impl App {
             Message::MoveOnSheet(sheet, i, at) => {
                 self.document.put_placed(&sheet, i, at);
             }
+            Message::DimensionTool(on) if self.modeller.in_modeller && self.can_walk() => {
+                if on {
+                    if self.modeller.edit.is_some() || self.modeller.grid_edit.is_some() || self.modeller.sketch.is_some() { return Task::none(); }
+                    self.select_tool();
+                    self.measure.toggle(Tool::Dimension);
+                    self.moving_model = None;
+                    self.plane_picking = false;
+                    if self.explode_on {
+                        self.explode_on = false;
+                        self.update_explode();
+                    }
+                } else if self.measure.tool == Some(Tool::Dimension) {
+                    self.measure.toggle(Tool::Dimension);
+                }
+                self.hover_request = None;
+            }
             Message::DimensionTool(on) => {
+                if self.measure.tool == Some(Tool::Dimension) {
+                    self.measure.toggle(Tool::Dimension);
+                }
                 self.dimension_tool = on;
+                self.modeller.dimension_chain = None;
                 if on {
                     self.section_tool = false;
                     self.note_tool = false;
@@ -727,6 +911,7 @@ impl App {
             }
             Message::NoteTool(on) => {
                 self.level_tool = false;
+                self.coordinate_tool = false;
                 self.note_tool = on;
                 if on {
                     self.section_tool = false;
@@ -737,6 +922,23 @@ impl App {
                 }
                 self.pick_on_sheet(None);
                 self.mark_pick = None;
+            }
+            Message::LabelTool(mode) => {
+                // the same mode again switches it off
+                self.label_tool = mode.filter(|m| self.label_tool != Some(*m));
+                if self.label_tool.is_some() {
+                    self.note_tool = false;
+                    self.dimension_tool = false;
+                    self.section_tool = false;
+                    self.draw_tool = None;
+                    self.mark_pick = None;
+                }
+            }
+            Message::LabelType(name) => self.label_type = name,
+            Message::LabelAt(view, at) => {
+                if let Some(all) = self.label_tool {
+                    self.label_at(&view, at, all);
+                }
             }
             Message::NoteText(wording) => self.note_text_changed(wording),
             Message::DrawTool(kind) => {
@@ -787,7 +989,7 @@ impl App {
             }
             Message::ArmDimensionReference(target) => self.reference_target = target,
             Message::InsertDimensionReference(view, index, at) => {
-                let anchor = self.document.plan(&view).and_then(|_| self.anchor_at(at));
+                let (at, anchor) = self.hold_reference(&view, at);
                 self.document.insert_dimension_reference(&view, index, at, anchor);
                 self.reference_target = None;
             }
@@ -867,13 +1069,16 @@ impl App {
                 self.status = match result {
                     Ok((path, secs)) => {
                         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        Status::Loaded(format!("Exported {file} in {secs:.2} s"))
+                        Status::Loaded(crate::app::generated_language().text("{file} geëxporteerd in {secs} s", "Exported {file} in {secs} s").replace("{file}", &file).replace("{secs}", &crate::app::seconds_text(secs)))
                     }
                     Err(e) => Status::Error(e),
                 };
             }
             // in Docs Backspace goes to the folder above, as in a file manager
             Message::DeletePicked if self.docs.shown => return self.docs_update(DocsMessage::Up),
+            Message::DeletePicked if self.modeller.grid_edit.is_some() => {
+                if let Some(m) = self.modeller.grid_edit.as_mut().and_then(|e| e.moving.as_mut()) { m.typed.pop(); }
+            }
             Message::DeletePicked => {
                 if self.tool_backspace() {
                     // a length typed for what a tool draws: its last character goes
@@ -933,8 +1138,20 @@ impl App {
                 if self.document.add_dimension(&plan, from, to) {
                     // in the Modeller its ends hold on to the elements they were clicked on
                     self.anchor_last_dimension(&plan);
+                    // the tool goes on with its next clicks as more references of this dimension
+                    if self.dimension_tool && self.shown_view() == Some(&*plan) {
+                        let last = self.document.view_marks(&plan).map_or(0, |(d, _)| d.len()).saturating_sub(1);
+                        self.modeller.dimension_chain = Some((plan.clone(), last));
+                    }
                 }
             }
+            Message::DimensionReference(choice) => self.modeller.dimension_reference = choice,
+            Message::EndDimensionChain => self.modeller.dimension_chain = None,
+            Message::SetSectionLine(index, from, to) => self.set_section_line_at(index, from, to),
+            Message::SectionDepth(text) => self.modeller.section_depth = Some(text),
+            Message::SectionDepthApply => self.apply_section_depth(),
+            Message::FlipSection(index) => self.flip_section_at(index),
+            Message::OpenSection(index) => self.open_section_at(index),
             Message::DimensionValue(text) => self.modeller.dimension_value = Some(text),
             Message::DimensionValueApply => self.apply_dimension_value(),
             Message::SelectTab(i) => return self.select_tab(i),
@@ -980,6 +1197,7 @@ impl App {
             Message::IfcView(view) => return self.ifc_show_view(view),
             Message::IfcScroll(view, v) => return self.ifc_scrolled(view, v),
             Message::IfcPick(node) => self.ifc_pick(node),
+            Message::IfcCards(event) => self.ifc_cards_event(event),
             Message::IfcToggle(key) => self.ifc_toggle(key),
             Message::IfcRelation(relation) => return self.ifc_relation(relation),
             Message::IfcQuery(query) => return self.ifc_query(query),
@@ -1057,6 +1275,9 @@ impl App {
                 });
             }
             Message::Tick => {
+                if self.moving_camera.is_some_and(|t| t.elapsed().as_millis() >= 90) {
+                    self.moving_camera = None;
+                }
                 self.walk_frame(Instant::now());
                 if let Some((from, to, start)) = self.anim {
                     let t = (start.elapsed().as_secs_f32() / ANIM_SECONDS).min(1.0);
@@ -1164,16 +1385,22 @@ impl App {
                 }
             }
             // Enter while a distance is typed in a move puts the move down
+            Message::MeasureFinish if self.modeller.grid_name_edit.is_some() => return self.apply_grid_name_edit(),
             Message::MeasureFinish if self.tool_enter() => {}
             Message::MeasureFinish if self.modeller.rebar_edit.is_some() => self.rebar_action(reinforcement::Action::Finish),
-            Message::MeasureFinish if self.modeller.sketch.is_some() => self.finish_sketch(),
+            Message::MeasureFinish if self.modeller.grid_edit.is_some() => { self.finish_grid_move(); }
+            Message::MeasureFinish if self.confirm_profile_move() => {}
+            Message::MeasureFinish if self.modeller.sketch.is_some() => self.sketch_enter(),
             Message::MeasureFinish if self.modeller.tool.is_some() => self.set_model_tool(None),
             // in Docs Enter opens the picked file
             Message::MeasureFinish if self.docs.shown => return self.docs_update(DocsMessage::Enter),
             Message::MeasureFinish if self.put_grab_down() => {}
             Message::MeasureFinish if self.edit_enter() => {}
+            Message::MeasureFinish if self.edit_follows_cursor() => self.put_down(),
             // Enter while Rotate waits for its centre: about the 3D cursor
             Message::MeasureFinish if self.rotate_about_cursor3d() => {}
+            // Enter with no command running: the last one again
+            Message::MeasureFinish if self.repeat_last_command() => {}
             Message::MeasureFinish => self.measure.finish(),
             Message::StructuralGrid(built) => return self.structural_grid_built(built),
             Message::MeasureEdges(edges) => {
@@ -1188,6 +1415,11 @@ impl App {
                 }
             }
             Message::MeasureNote(text) => self.measure.note = text,
+            Message::DeleteDimension3d(i) => {
+                if self.document.dimensions_3d.get(i).is_some_and(|d| d.view == self.active_plan) {
+                    Arc::make_mut(&mut self.document.dimensions_3d).remove(i);
+                }
+            }
             Message::MeasureDelete(i) => {
                 if i < self.measure.results.len() {
                     self.measure.results.remove(i);
@@ -1235,9 +1467,11 @@ impl App {
             Message::Escape if self.modeller.grab.is_some() => {
                 self.drop_grab();
             }
+            Message::Escape if self.modeller.grid_name_edit.is_some() => self.modeller.grid_name_edit = None,
             Message::Escape if self.modeller.temp_dim.is_some() => {
                 self.temp_dim_escape();
             }
+            Message::Escape if self.modeller.grid_edit.is_some() => self.cancel_grid_ends(),
             Message::Escape if self.modeller.sketch.is_some() => {
                 self.sketch_escape();
             }
@@ -1264,6 +1498,11 @@ impl App {
                     self.modeller.refusal = None;
                 }
             }
+            Message::Escape if self.measure.tool == Some(Tool::Dimension) && self.context_menu.is_none() => {
+                self.measure.escape();
+                self.measure.hover = None;
+                self.hover_request = None;
+            }
             // in the Modeller a tool still on goes, back to Select, before the selection does
             Message::Escape if self.modeller.in_modeller && self.context_menu.is_none() && self.modeller_escape() => {}
             Message::Escape => {
@@ -1280,9 +1519,10 @@ impl App {
         Task::none()
     }
 
-    pub fn subscription(&self) -> Subscription<Message> {
+    fn subscription(&self) -> Subscription<Message> {
         let ticks = if matches!(self.status, Status::Loading { .. } | Status::Saving { .. })
             || self.anim.is_some()
+            || self.moving_camera.is_some()
             || self.hover_request.is_some()
             || self.heads_stale()
             || self.walking.any()
@@ -1333,7 +1573,7 @@ impl App {
         };
         // a walking key is let go wherever the keyboard is, and all of them when the window
         // loses it (its release would go elsewhere)
-        let walking = if self.walking.any() {
+        let walking = if self.walking.any() || self.modeller.in_modeller {
             event::listen_with(|event, _, _| match event {
                 iced::Event::Keyboard(keyboard::Event::KeyReleased { key: keyboard::Key::Character(c), .. }) => {
                     c.chars().next().and_then(|c| Message::walk(c, false, false))
@@ -1350,6 +1590,16 @@ impl App {
 
 /// The messages that change what is shown, and so go into the undo history when they do.
 fn changes_visibility(message: &Message) -> bool {
+    // a step on the points of a cloud is one to take back with the rest
+    #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+    if matches!(message, Message::Pointcloud(crate::app::pointcloud::Event::Delete | crate::app::pointcloud::Event::Shift | crate::app::pointcloud::Event::Scale | crate::app::pointcloud::Event::RegisterApply)) {
+        return true;
+    }
+    // and so is the fine fit that comes back to lay a cloud over another
+    #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+    if matches!(message, Message::Pointcloud(crate::app::pointcloud::Event::Done(Ok(crate::app::pointcloud::Done::Refined(..))))) {
+        return true;
+    }
     matches!(
         message,
         Message::Layer(..)

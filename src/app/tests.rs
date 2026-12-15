@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::ext::*;
 
 /// The interface of `app` at `size` in a test, laid out and drawn on the CPU (tiny-skia).
 ///
@@ -338,6 +339,22 @@ fn named_square(name: &str, id: u64, x: f32) -> Arc<Model> {
 }
 
 #[test]
+fn a_hidden_or_detached_distant_model_does_not_change_the_fit() {
+    use serde_json::json;
+    let mut app = App::default();
+    app.set_model(named_square("building", 7, 0.0));
+    let target = app.camera.target;
+    app.add_model(named_square("map", 8, 65000.0));
+    let _ = app.update(Message::ModelVisible(1, false));
+    app.fit();
+    assert!(app.camera.target.distance(target) < 0.01);
+    app.place_model_command(&json!({"action":"remove","model":1})).unwrap();
+    assert_eq!(app.models.len(), 1);
+    assert_eq!(app.visible.len(), 1);
+    assert!(app.place_model_command(&json!({"action":"remove","model":0})).is_err());
+}
+
+#[test]
 fn a_picked_model_moves_by_two_points_its_zero_point_along() {
     let mut app = App::default();
     app.set_model(named_square("architect", 7, 0.0));
@@ -415,6 +432,62 @@ fn the_remote_lists_places_and_aligns_the_models() {
     assert!(app.place_model_command(&json!({ "action": "set", "model": 5 })).is_err());
 }
 
+/// A square of a file whose world origin and information (site placement, map conversion) are given.
+fn square_in_the_world(name: &str, id: u64, anchor: glam::DVec3, info: &[(&str, &str)]) -> Arc<Model> {
+    let mut model = Arc::try_unwrap(named_square(name, id, 0.0)).ok().expect("a fresh model");
+    model.origins = vec![crate::model::Origin { anchor: Some(anchor), shift: glam::DVec3::ZERO }];
+    model.project.info = info.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    Arc::new(model)
+}
+
+#[test]
+fn a_coordinate_base_places_each_model_by_its_internal_origin_site_or_map_point() {
+    use glam::DVec3;
+    use serde_json::json;
+    let mut app = App::default();
+    app.set_model(square_in_the_world("architect", 7, DVec3::new(100.0, 200.0, 0.0), &[
+        ("IFC site placement (metres)", "1, 2, 0"), ("Georeference eastings, northings (m)", "155000.000, 463000.000"), ("Georeference height (m)", "0.000"),
+    ]));
+    app.add_model(square_in_the_world("structure", 8, DVec3::new(110.0, 205.0, 0.0), &[
+        ("IFC site placement (metres)", "4, 5, 0"), ("IFC true north (degrees)", "30.0000"), ("Georeference eastings, northings (m)", "155010.500, 463005.000"), ("Georeference height (m)", "1.000"),
+    ]));
+    // as loaded, meshes lie by their internal origins
+    assert_eq!(app.models[1].placed.moved, DVec3::ZERO);
+    assert_eq!(app.model.as_ref().unwrap().origins[1].shift, DVec3::ZERO);
+    // by the world: the second file puts its origin 10, 5 from the first's
+    assert!(app.set_base(1, origin::Base::World).unwrap().contains("structure.rvt placed by world"));
+    assert_eq!(app.models[1].placed.moved, DVec3::new(10.0, 5.0, 0.0));
+    assert_eq!(app.model.as_ref().unwrap().origins[1].shift, DVec3::new(10.0, 5.0, 0.0));
+    // internal origins on one spot again: worked out from the file, not from the move before
+    app.set_base(1, origin::Base::Internal).unwrap();
+    assert_eq!(app.models[1].placed.moved, DVec3::ZERO);
+    // the site placements on one spot: the second's site comes where the first's origin lies
+    app.set_base(1, origin::Base::Site).unwrap();
+    assert_eq!(app.models[1].placed.moved, DVec3::new(106.0, 200.0, 0.0));
+    assert_eq!(app.models[1].placed.base, "site");
+    // the map points: the second lies 10.5, 5, 1 from the first as its map conversion says
+    app.set_base(1, origin::Base::Map).unwrap();
+    assert_eq!(app.models[1].placed.moved, DVec3::new(10.5, 5.0, 1.0));
+    // a typed move is no base any more; the file's own coordinates are the base 'as loaded'
+    app.set_base(1, origin::Base::Loaded).unwrap();
+    assert_eq!((app.models[1].placed.moved, app.models[1].placed.base.as_str()), (DVec3::ZERO, ""));
+    // the remote reports what the files hold and places by a base
+    let listed = app.place_model_command(&json!({ "action": "list" })).unwrap();
+    assert_eq!(listed["models"][1]["file_holds"]["site_placement"], json!([4.0, 5.0, 0.0]));
+    assert_eq!(listed["models"][1]["file_holds"]["true_north"], json!(30.0));
+    assert_eq!(listed["models"][0]["file_holds"]["true_north"], json!(null));
+    let placed = app.place_model_command(&json!({ "action": "base", "model": "structure.rvt", "base": "world" })).unwrap();
+    assert_eq!(placed["models"][1]["moved"], json!([10.0, 5.0, 0.0]));
+    assert_eq!(placed["models"][1]["base"], "world");
+    assert!(app.place_model_command(&json!({ "action": "base", "model": 1, "base": "nowhere" })).is_err());
+    let typed = app.place_model_command(&json!({ "action": "set", "model": 1, "moved": [1.0, 0.0, 0.0] })).unwrap();
+    assert_eq!(typed["models"][1]["base"], "", "a move typed after is no base");
+    // a file without a map conversion says so
+    let mut bare = App::default();
+    bare.set_model(named_square("architect", 7, 0.0));
+    assert!(bare.set_base(0, origin::Base::Map).unwrap_err().contains("no map conversion"));
+}
+
 #[test]
 fn a_new_revision_takes_the_place_and_turn_of_the_model_it_replaces() {
     let mut app = App::default();
@@ -431,6 +504,34 @@ fn a_new_revision_takes_the_place_and_turn_of_the_model_it_replaces() {
     assert_eq!(app.models[1].layers, 1..2);
     let Status::Loaded(said) = &app.status else { panic!("{:?}", app.status) };
     assert!(said.contains("replaced by structure_rev2.rvt"), "{said}");
+}
+
+#[test]
+fn a_new_revision_keeps_who_made_the_model_and_says_what_changed_from_the_old_one() {
+    use crate::model::Layer;
+    // a square per element, each with its GlobalId: the file numbers differ between the revisions
+    let revision = |name: &str, items: &[(u64, &str, f32)]| {
+        let mut layer = Layer { name: "Walls".into(), ..Layer::default() };
+        for (k, (id, guid, x)) in items.iter().enumerate() {
+            let base = (k * 4) as u32;
+            layer.positions.extend([*x, 0.0, 0.0, x + 1.0, 0.0, 0.0, x + 1.0, 1.0, 0.0, *x, 1.0, 0.0]);
+            layer.elements.push((*id, layer.indices.len() as u32, 6));
+            layer.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+            layer.props.push((*id, format!(r#"{{"GlobalId":"{guid}"}}"#)));
+        }
+        Arc::new(Model::new(PathBuf::from(format!("{name}.rvt")), "Revit", vec![layer]))
+    };
+    let mut app = App::default();
+    app.set_model(named_square("architect", 7, 0.0));
+    app.add_model(revision("structure", &[(1, "wall", 0.0), (2, "slab", 3.0), (3, "beam", 6.0)]));
+    app.models[1].discipline = "Structure".into();
+    app.models[1].party = "Engineer BV".into();
+    app.models[1].placed.pattern = "structure*.rvt".into();
+    app.replace_model(1, revision("structure_rev2", &[(11, "wall", 0.0), (12, "slab", 4.0), (14, "column", 9.0)]));
+    let entry = &app.models[1];
+    assert_eq!((entry.discipline.as_str(), entry.party.as_str(), entry.placed.pattern.as_str()), ("Structure", "Engineer BV", "structure*.rvt"), "who made it and which revisions fit stay");
+    let Status::Loaded(said) = &app.status else { panic!("{:?}", app.status) };
+    assert!(said.contains("1 new, 1 gone, 1 changed, 1 the same"), "{said}");
 }
 
 #[test]
@@ -877,6 +978,40 @@ fn selected_units_carry_the_selected_flag() {
 }
 
 #[test]
+fn orbit_holds_the_selection_on_screen_and_restores_the_marked_pivot() {
+    for ortho in [false, true] {
+        let mut app = App::default();
+        app.set_model(two_squares());
+        app.viewport_size = (1000., 800.);
+        app.camera.ortho = ortho;
+        app.camera.target = Vec3::new(1.2, 0.1, 0.);
+        app.camera.distance = 6.;
+        let mark = Vec3::new(0.3, 0.3, 0.);
+        app.nav.marked = Some(mark);
+        for (id, x) in [(20, 2.5), (10, 1.5)] {
+            app.click(Some(Pickable::Element(id)), id == 10);
+            let pivot = Vec3::new(x, 0.5, 0.);
+            let screen = |app: &App| app.camera.view_proj(1.25).project_point3(pivot).truncate();
+            let start = screen(&app);
+            let eye = app.camera.eye();
+            let _ = app.update(Message::Navigate(Navigate::Grab { x: 30., y: 40., width: 1000., height: 800., orbit: true }));
+            assert_eq!(app.pivot_overlay().unwrap().at, pivot);
+            for _ in 0..6 {
+                let _ = app.update(Message::Navigate(Navigate::Orbit { dx: 55., dy: -9. }));
+                assert!(screen(&app).distance(start) < 1e-4);
+            }
+            assert!(eye.distance(app.camera.eye()) > 1.);
+            let _ = app.update(Message::Navigate(Navigate::Release));
+            let _ = app.update(Message::Cube(CubeEvent::Orbit { dx: 50., dy: 20. }));
+            assert!(screen(&app).distance(start) < 1e-4);
+            let _ = app.update(Message::Cube(CubeEvent::OrbitEnd));
+        }
+        app.click(None, false);
+        assert_eq!(app.orbit_anchor(), Some(mark));
+    }
+}
+
+#[test]
 fn the_exploded_view_is_picked_and_framed_where_it_is_drawn() {
     let mut app = App::default();
     app.set_model(two_squares());
@@ -914,6 +1049,66 @@ fn explode_controls_send_messages() {
     ui.click("Reset").expect("Reset button");
     let messages: Vec<Message> = ui.into_messages().collect();
     assert!(matches!(messages[..], [Message::ExplodeMode(ExplodeMode::Elements), Message::ResetExplode]), "{messages:?}");
+}
+
+#[test]
+fn dimension_in_3d_uses_two_snaps_then_an_offset_in_empty_space() {
+    use crate::model::Layer;
+    let layer = Layer {
+        name: "Plate".into(),
+        positions: vec![0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        ..Layer::default()
+    };
+    let mut app = App::default();
+    app.set_model(Arc::new(Model::new(PathBuf::from("x.obj"), "OBJ", vec![layer])));
+    app.camera.set_preset(ViewPreset::Top);
+    app.fit();
+    let (w, h) = app.viewport_size;
+    let vp = app.camera.view_proj(w / h);
+    let screen = |p: Vec3| {
+        let n = vp.project_point3(p);
+        ((n.x + 1.0) * 0.5 * w, (1.0 - n.y) * 0.5 * h)
+    };
+
+    app.modeller.in_modeller = true;
+    let _ = app.update(Message::DimensionTool(true));
+    let pick = |app: &mut App, (x, y)| {
+        let _ = app.update(Message::Navigate(Navigate::Pick { x, y, width: w, height: h, add: false }));
+    };
+    let (ax, ay) = screen(Vec3::ZERO);
+    let a = (ax - 2., ay + 2.);
+    let b = screen(Vec3::new(1.99, 0.01, 0.));
+    {
+        pick(&mut app, a);
+        pick(&mut app, a);
+        assert_eq!(app.measure.picks.len(), 1);
+        pick(&mut app, b);
+        assert!(app.measure.placing_dimension() && app.measure.results.is_empty());
+        assert!(app.hover_request.is_some());
+        let _ = app.update(Message::Escape);
+        assert!(app.measure.picks.is_empty() && app.measure.tool == Some(Tool::Dimension));
+    }
+    pick(&mut app, a);
+    pick(&mut app, b);
+    let (x, y) = screen(Vec3::new(1., -0.25, 0.));
+    let _ = app.update(Message::Navigate(Navigate::Hover { x, y, width: w, height: h }));
+    let preview = app.measure.dimension_at(vp, x, y, w, h).unwrap();
+    pick(&mut app, (x, y));
+    let _ = app.update(Message::Escape);
+    assert!(app.measure.tool.is_none());
+    let [saved] = app.document.dimensions_3d.as_slice() else { panic!("expected one placed dimension") };
+    let dim = crate::measure::Measurement::from_dimension(saved);
+    assert!((dim.value().1 - 2.).abs() < 1e-5);
+    assert!(dim.anchor().distance(preview.anchor()) < 1e-5);
+    assert!(dim.anchor().distance(Vec3::new(1., -0.25, 0.)) < 0.002);
+    let placed = app.document.dimensions_3d.clone();
+    let _ = app.update(Message::Undo);
+    assert!(app.document.dimensions_3d.is_empty());
+    let _ = app.update(Message::Redo);
+    assert_eq!(app.document.dimensions_3d, placed);
+    let _ = app.update(Message::DeleteDimension3d(0));
+    assert!(app.document.dimensions_3d.is_empty());
 }
 
 #[test]

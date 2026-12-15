@@ -324,3 +324,24 @@ fn timing_of_each_specification() {
         println!("{:7.2} s  {} ({} applicable, {} findings)", started.elapsed().as_secs_f32(), spec.name, r.applicable_count, r.findings.len());
     }
 }
+
+#[test]
+fn ids_values_and_multiple_sources_survive_reporting() {
+    let bytes = model("#1=IFCWALL('guid',$,'Wrong',$,$,$,$,$,.NOTDEFINED.);");
+    let xml = ids(WALL, NAME, 1, "unbounded");
+    assert_eq!(ids_summary(&xml).unwrap().1, 1);
+    assert!(ids_summary("<ids>").is_err());
+    let other = xml.replace("Regression", "Other");
+    let result = validate_documents(&bytes, &ValidationOptions::default(), &[xml, other], &std::sync::atomic::AtomicBool::new(false)).unwrap();
+    let specs: Vec<_> = result.specifications.iter().filter(|s| s.source == RuleSource::Ids).collect();
+    assert_eq!(specs.len(), 2);
+    assert!(specs[1].name.contains("Other"));
+    let cmp = specs[0].findings[0].comparison.as_ref().unwrap();
+    assert_eq!(cmp.field, "Name");
+    assert_eq!(cmp.expected, "Wall");
+    assert_eq!(cmp.actual.as_deref(), Some("Wrong"));
+    let html = reports_html([("A", &result), ("B", &result)], ReportLanguage::Dutch);
+    assert_eq!(html.matches("<!DOCTYPE").count(), 1);
+    assert!(html.contains("model-1-rule-0"));
+    assert!(html.contains("Gevonden Wrong"));
+}

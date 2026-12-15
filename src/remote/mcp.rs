@@ -82,7 +82,7 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str], rea
 
 /// The tools, under their names without a prefix (the viewer's command names).
 pub fn tools() -> Vec<Value> {
-    let mut save = tool("save_file", "Save the open model as IFCX (IFC5, the viewer's project file with the model, its levels and drawings) or, with a .ifc path, as IFC 4 (IFC 4x3 with schema IFC4X3, as File > Export IFC 4x3 does), as File > Save as does, and wait until it is written. Without a path it goes next to the open file, with the same name and .ifcx; an open .ifcx is not replaced but saved beside it as <name>-viewer.ifcx, as the viewer's file is a re-export (triangles and the properties it shows). A file that exists is only replaced with overwrite: true. Returns the path written.",
+    let mut save = tool("save_file", "Use a .project.ifcx path to save a linked federation, keeping source files separate. Other .ifcx paths merge the open models. Save the open model as IFCX (IFC5, the viewer's project file with the model, its levels and drawings) or, with a .ifc path, as IFC 4 (IFC 4x3 with schema IFC4X3, as File > Export IFC 4x3 does), as File > Save as does, and wait until it is written. Without a path it goes next to the open file, with the same name and .ifcx; an open .ifcx is not replaced but saved beside it as <name>-viewer.ifcx, as the viewer's file is a re-export (triangles and the properties it shows). A file that exists is only replaced with overwrite: true. Returns the path written.",
         json!({
             "path": { "type": "string", "description": "Where to save: absolute, or relative to the work folder (OPENAEC_MAP) when there is one; the extension picks the format (.ifcx or .ifc). Default: next to the open file, as .ifcx (<name>-viewer.ifcx when the open file is an IFCX)" },
             "overwrite": { "type": "boolean", "description": "Replace the file when it exists (default false)" },
@@ -133,6 +133,8 @@ pub fn tools() -> Vec<Value> {
                 "sheet": { "type": ["integer", "string"], "description": "Index, sheet number or name" },
                 "show": { "type": "boolean", "description": "Open the sheet in the window" }
             }), &["sheet"], false),
+        tool("clash_pairs", "Whether the elements of each pair really run through each other, from their triangles: per pair whether the surfaces cross, whether one lies wholly inside the other, how deep (m) and where. Faces lying against each other are no clash. Find candidate pairs first from the bounds find_elements gives with details.",
+            json!({ "pairs": { "type": "array", "items": { "type": "array", "items": { "type": ["integer", "string"] }, "minItems": 2, "maxItems": 2 }, "description": "Pairs of element ids, at most 2000" } }), &["pairs"], true),
         tool("find_elements", "Find BIM elements by their properties (category, family, type, level, name, ... as the properties panel shows them). Matching is case-insensitive and on 'contains'. With group_by, returns counts per value instead (e.g. walls per level).",
             paging(json!({
                 "text": { "type": "string", "description": "Any property value contains this (or the element id)" },
@@ -206,18 +208,25 @@ pub fn tools() -> Vec<Value> {
                 "distance": { "type": "number" }, "fov_deg": { "type": "number" },
                 "projection": { "type": "string", "enum": ["perspective", "orthographic"] }
             }), &[], false),
-        tool("navigate", "Move the camera relative to where it is, as dragging and the wheel do: orbit around the target (degrees), pan (metres, screen right/up), move forward (metres) and zoom (factor, 2 = twice as close). With a sheet open in its tab, zooms that sheet (factor) and pans it (pixels) instead.",
+        tool("navigate", "Move the camera relative to where it is, as dragging and the wheel do: orbit around the selection, marked pivot or camera target (degrees), pan (metres, screen right/up), move forward (metres) and zoom (factor, 2 = twice as close). With a sheet open in its tab, zooms that sheet (factor) and pans it (pixels) instead.",
             json!({
                 "orbit_yaw_deg": { "type": "number" }, "orbit_pitch_deg": { "type": "number" },
                 "pan_right": { "type": "number" }, "pan_up": { "type": "number" },
                 "move_forward": { "type": "number" }, "zoom": { "type": "number" }
             }), &[], false),
-        tool("zoom_to", "Frame the model, the selection or elements from the current direction.",
+        tool("list_models", "List the open models with their indices, file names and visibility.", json!({}), &[], true),
+        tool("set_model_visibility", "Show or hide a model by its index from list_models.",
+            json!({ "model": { "type": "integer", "minimum": 0 }, "visible": { "type": "boolean" } }), &["model", "visible"], false),
+        tool("set_gis_location", "Set the centre for subsequent GIS requests without moving existing models. Accepts RD x y or latitude, longitude.",
+            json!({ "coordinates": { "type": "string" } }), &["coordinates"], false),
+        tool("load_map", "Request the configured map around the chosen GIS location or model location. Loading is asynchronous.", json!({}), &[], false),
+        tool("load_surroundings", "Request the selected surroundings layers at the current GIS location. Loading is asynchronous.", json!({}), &[], false),
+        tool("zoom_to", "Frame the model, the selection or elements from the current direction. Use target 'visible' to fit only visible geometry.",
             json!({ "target": target_schema("What to frame") }), &[], false),
         tool("set_display", "Display settings: render mode (solid, wireframe, edges, hidden: hidden lines), ground grid, the model's grid lines, the dimensions between them in 3D, the levels in 3D with their marks, hiding the grid heads behind the model, flip up axis (for files with Y up), fill of cut faces.",
             json!({
                 "mode": { "type": "string", "enum": ["solid", "wireframe", "edges", "hidden"] },
-                "grid": { "type": "boolean" }, "grid_lines": { "type": "boolean" }, "grid_dimensions": { "type": "boolean" }, "levels_3d": { "type": "boolean" }, "grid_heads_hidden": { "type": "boolean" },
+                "model_origins": { "type": "boolean" }, "grid": { "type": "boolean" }, "grid_lines": { "type": "boolean" }, "grid_dimensions": { "type": "boolean" }, "levels_3d": { "type": "boolean" }, "grid_heads_hidden": { "type": "boolean" },
                 "flip_up": { "type": "boolean" }, "section_fill": { "type": "boolean" }
             }), &[], false),
         tool("explode", "The exploded view: pull the model apart per storey (Revit levels) or per element, by a percentage per axis, and switch it on or off. Frame it afterwards with zoom_to.",
@@ -255,9 +264,37 @@ pub fn tools() -> Vec<Value> {
                 "path": { "type": "string", "description": "One PDF of all the sheets" },
                 "folder": { "type": "string", "description": "A file per sheet in this folder" }
             }), &[], false),
-        tool("place_model", "Where the open models lie, each moved, turned about Z and with its zero point as the project keeps them (the files are not changed). list gives each model's place; set gives a model (index or file name) a move [x, y, z] (metres), a turn (degrees, anticlockwise from above, about its zero point) or a zero point; align turns and moves it so two of its points land on two others (pairs: [{from: [x,y,z], to: [x,y,z]}, {from, to}], in the coordinates the viewport and measure_distance use); replace puts a new revision of its file (path) in its place, moved and turned as before.",
+        tool("analysis", "What of a structural analysis model's results is drawn. Sets, where given: force (the internal force whose line is drawn: N, Vy, Vz, Mx, My, Mz or none), set (the result set, by its place), case (the load case whose loads are drawn, by its place; null for none), deformed, reactions and supports (true or false), scale, and envelope (none, all, uls or sls: the highest and lowest force line and the largest reactions over those combinations). Answers with what is drawn now and what there is: the result sets, the load cases, and the combinations with their factors.",
             json!({
-                "action": { "type": "string", "enum": ["list", "set", "align", "replace"] },
+                "force": { "type": "string" },
+                "set": { "type": "integer" },
+                "case": { "type": ["integer", "null"] },
+                "deformed": { "type": "boolean" },
+                "reactions": { "type": "boolean" },
+                "supports": { "type": "boolean" },
+                "scale": { "type": "number" }
+            }), &[], false),
+        tool("underlays", "The drawings laid on the levels (DWG, DXF, IFCCAD or PDF), drawn as lines in the 3D view and in the floor plans. list gives the levels and the underlays; add reads a drawing (path) and lays it on a level (name or path; the lowest without); set gives one (index; the last without) a level, a scale (model metres per metre of the drawing: 100 for a PDF at 1:100), an offset [x, y] in metres for its origin, or shown true/false; remove takes it away.",
+            json!({
+                "action": { "type": "string", "enum": ["list", "add", "set", "remove"] },
+                "path": { "type": "string" },
+                "index": { "type": "integer" },
+                "level": { "type": "string" },
+                "scale": { "type": "number" },
+                "offset": { "type": "array", "items": { "type": "number" } },
+                "shown": { "type": "boolean" }
+            }), &[], false),
+        tool("drawings", "The 2D views and the sheets of the window, and the tools that mark a 2D view. action list (default) gives the levels, the floor plans, the sections, the sheets with the views on them, what is shown (3d, plan, section or sheet) and the tool that is on. new_plan (level: its name or path) makes a floor plan of a level and shows it; new_section (from, to: [x, y] in metres of the model) a section between two points; new_sheet (name) a sheet; format changes the open plan or section (scale denominator including placed copies, cut_mm, beyond_mm, text_mm for new notes, hatched, grids). place (sheet, view; optional screen [x,y,width,height] in logical pixels of the open sheet canvas; arrange: false keeps the places) puts a view on a sheet; arrange (sheet) lays its views out; open (name) shows a view or a sheet; show_3d goes back to the 3D view; remove (name) takes a view or a sheet away. tool (tool: none, dimension, text, tag, tag_all, coordinate or level; text: the wording of a text; tag_type) switches a tool on for the clicks in the view: dimensions and texts on a 2D view or a sheet, tags and coordinates on a floor plan, level marks on a section. No tool goes on while the 3D view shows. tag (at: [x, y] in metres of the model; all: every element of that class on the storey; tag_type) puts a tag by the element at that point of the floor plan that shows, an element of a model that was read too, and says how many it made (tagged) and what they say (says). export gives the views, the sheets and what marks them as the nodes an IFCX file keeps them in (nodes); import (nodes) takes them over again, except the views the window has already: a floor plan finds its level by name, so the models come first. write (format: pdf, svg, dxf, dwg, png or ifccad; name: a view or a sheet to show first) gives the sheet or the view that shows as a file: its name and its bytes in base64 (file).", json!({ "action": { "type": "string" }, "nodes": { "type": "array", "items": { "type": "object" } }, "format": { "type": "string" }, "level": { "type": "string" }, "name": { "type": "string" }, "from": { "type": "array", "items": { "type": "number" } }, "to": { "type": "array", "items": { "type": "number" } }, "sheet": { "type": "string" }, "view": { "type": "string" }, "arrange": { "type": "boolean" }, "screen": { "type": "array", "items": { "type": "number" } }, "scale": { "type": "number" }, "cut_mm": { "type": "number" }, "beyond_mm": { "type": "number" }, "text_mm": { "type": "number" }, "hatched": { "type": "boolean" }, "grids": { "type": "boolean" }, "tool": { "type": "string" }, "text": { "type": "string" }, "tag_type": { "type": "string" }, "at": { "type": "array", "items": { "type": "number" } }, "all": { "type": "boolean" } }), &[], false),
+        tool("surface_patterns", "The patterns materials show on their surfaces in the 3D view, as lines on the model: the joints of brickwork, the boards of a cladding. set is an object from the name of a material to its pattern, { line: [r, g, b], grids: [{ angle (radians), origin: [x, y], shift, offset, dashes }] } in metres on the surface, as a Revit file has the surface patterns of its materials; it replaces the patterns. A layer of the model takes the pattern of the material it is named after. clear takes the patterns away, on: false hides them. The answer says which materials drew on which layers, how many lines, whether they were cut off at the most the view draws, and the names of the layers of the model.", json!({ "set": { "type": "object" }, "clear": { "type": "boolean" }, "on": { "type": "boolean" } }), &[], false),
+        tool("remarks", "Pins remarks in the 3D view, each at its place in the model with its number and the start of its text: set is the list that replaces the pins ({ at: [x, y, z], number, text, done, open }; done draws it faint, open larger with more of its text), clear: true takes them away; without either the pins are listed.", json!({ "set": { "type": "array", "items": { "type": "object", "properties": { "at": { "type": "array", "items": { "type": "number" } }, "number": { "type": "string" }, "text": { "type": "string" }, "done": { "type": "boolean" }, "open": { "type": "boolean" } }, "required": ["at"] } }, "clear": { "type": "boolean" } }), &[], false),
+        tool("color_elements", "Draws elements in colours of their own, as when a value over them is shown in a gradient: colors is a list of { ids, color: [r, g, b] } (0 to 255) and replaces what was painted before; ghost ({ keep: [ids], opacity }, the selection without keep) draws everything but those elements faint, so they stand out while the rest stays in sight; reset: true alone gives every element its own colours back.", json!({ "colors": { "type": "array", "items": { "type": "object", "properties": { "ids": { "type": "array", "items": { "type": "integer" } }, "color": { "type": "array", "items": { "type": "number" } } }, "required": ["ids", "color"] } }, "ghost": { "type": "object", "properties": { "keep": { "type": "array", "items": { "type": "integer" } }, "opacity": { "type": "number" } } }, "reset": { "type": "boolean" } }), &[], false),
+        tool("model_opacity", "How see-through an open model is drawn (with layer, a part of a layer name: only those layers of it): opacity from 1 (solid) down to 0.05, so that what lies in or under it shows through (a subsurface under a building). Without an opacity: what each model has.",
+            json!({ "model": { "type": ["integer", "string"], "description": "Index or file name" }, "opacity": { "type": "number", "description": "1 solid, down to 0.05" } }), &[], false),
+        tool("place_model", "Where the open models lie, each moved, turned about Z and with its zero point as the project keeps them (the files are not changed). list gives each model's place; set gives a model (index or file name) a move [x, y, z] (metres), a turn (degrees, anticlockwise from above, about its zero point) or a zero point; align turns and moves it so two of its points land on two others (pairs: [{from: [x,y,z], to: [x,y,z]}, {from, to}], in the coordinates the viewport and measure_distance use); base chooses an origin (loaded, internal, world, site or map). remove detaches one external model from a federation, keeping its source file. Set pattern to match revisions by file name. replace puts a new revision of its file (path) in its place, moved and turned as before.",
+            json!({
+                "action": { "type": "string", "enum": ["list", "set", "base", "align", "replace", "remove"] },
+                "base": { "type": "string", "enum": ["loaded", "internal", "world", "site", "map"] },
+                "pattern": { "type": "string" },
                 "model": { "type": ["integer", "string"], "description": "Index from list, or file name" },
                 "moved": { "type": "array", "items": { "type": "number" } },
                 "turned": { "type": "number" },
@@ -276,20 +313,34 @@ pub fn tools() -> Vec<Value> {
         // the Modeller's viewport gestures
         tool("sketch_line", "The Modeller: pick a line of the sketch that is open by its place (0 for the first line drawn), as a click on it with the Pick tool does. With slope, a line of a roof's outline gets that angle in degrees; 0 takes its slope away (a gable, or one of the sides of a single plane).",
             json!({"index":{"type":"integer"},"slope":{"type":"number","description":"Degrees, 0 to 85; 0: no slope"}}), &["index"], false),
-        tool("place_model_point", "Click the active Modeller tool on its work plane at x and y in metres. The point must be visible in the viewport. Uses the same snaps, placement settings and undo as the window. Returns the snapped point, snap kind and newly created element IDs. A point no snap moved is taken exactly as given. While a floor's sketch is open the point goes to the sketch tool that is on (Line, Rectangle, Circle, Arc), not rounded; finish the sketch with the control 'Finish sketch'. With the Door or Window tool, give rotation: the door or window stands with the middle of its foot at the point, its width running that way, and cuts the walls it stands in. A door is hinged at the start of its width and opens to the left of the way it runs; mirrored: true hinges it at the end.",
+        tool("place_service_points", "Place appliances in the Modeller 3D view with the MEP Appliance tool. Each location is the centre of its bottom face in metres, rotation about Z in degrees. Optionally select an IFC appliance class and a storey.",
+            json!({"level":{"type":"string"},"class":{"type":"string"},"size":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+                "points":{"type":"array","minItems":1,"maxItems":512,"items":{"type":"object","required":["at"],"properties":{
+                    "at":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"rotation":{"type":"number"},"name":{"type":"string"}
+                }}}}), &["points","size"], false),
+        tool("place_service_runs", "Enter 3D axes in metres using the active Modeller beam, column or MEP tool. Structural axes use rectangular sections. Service runs share the tool's service and round/rectangular setting. Width is the diameter for round sections. Use common endpoints at axis intersections for automatic fittings. Returns native element and connection IDs.",
+            json!({"runs":{"type":"array","minItems":1,"maxItems":512,"items":{"type":"object","required":["start","end"],"properties":{
+                "start":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+                "end":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+                "width":{"type":"number","exclusiveMinimum":0},"depth":{"type":"number","exclusiveMinimum":0},
+                "name":{"type":"string"},"level":{"type":"string"}
+            }}}}), &["runs"], false),
+        tool("place_model_point", "Click the active Modeller tool on its work plane at x and y in metres. The point must be visible in the viewport. Uses the same snaps, placement settings and undo as the window. Returns the snapped point, snap kind and newly created element IDs. A point no snap moved is taken exactly as given. While a floor's sketch is open the point goes to the sketch tool that is on (Line, Rectangle, Circle, Arc), not rounded; finish the sketch with the control 'Finish sketch'. With the Door or Window tool, give rotation: the door or window stands with the middle of its foot at the point, its width running that way, and cuts the walls it stands in. A door is hinged at the start of its width and opens to the left of the way it runs; mirrored: true hinges it at the end. With the Grid tool on, the first point starts a grid line and the second ends it (a grid line is drawn in the plan, too).",
             json!({"x":{"type":"number"},"y":{"type":"number"},"rotation":{"type":"number","description":"Door and Window: the way the width runs, in degrees from the x axis"},"mirrored":{"type":"boolean","description":"Door: hinged at the end of its width and not at its start"}}), &["x","y"], false),
+        tool("modeller_options", "The Modeller: the design options and variants of the modelled project. action list (default) gives the options (id, name, group, elements, takes_away), the variants, the variant shown, the option edited, whether the project is kept in Git and what the variant shown holds (elements, wall and slab volume in m3). add_option (name, group: options of one group exclude each other), add_variant (name, options: their ids), assign (ids, option: its id, none for the base), take_away (option, ids, removed: false gives them back), edit (option: new elements go into it; none for the base), activate (variant: its name; none for the base alone), git (on: keep the project in Git; every save then writes a file per option and variant and commits them), delete_option (option), delete_variant (variant), quantities (variant), housing_demo (a terraced house with a dormer, two extensions of one group and a garage, in the variants Basis, Comfort and Maximaal).",
+            json!({"action":{"type":"string","enum":["list","add_option","add_variant","assign","take_away","edit","activate","git","delete_option","delete_variant","quantities","housing_demo"]},"name":{"type":"string"},"group":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"ids":{"type":"array","items":{"type":"integer"}},"option":{"type":"string"},"variant":{"type":"string"},"removed":{"type":"boolean"},"on":{"type":"boolean"}}), &[], false),
         tool("place_cursor", "The Modeller: put the 3D cursor under a pixel of the last viewport screenshot, as Shift + the right button does. It lands on a point of an element near it, else on the level worked on.",
             json!({ "x": { "type": "number" }, "y": { "type": "number" } }), &["x", "y"], false),
         tool("click_drawing", "The Modeller: click on the drawing shown (a floor plan, a section or an elevation) at pixels of the last viewport screenshot, one after the other, as the mouse does. With a tool of the Annotate or Project tab on (ui_press its button first) the clicks place what it places: two for a section or a dimension, two for a line, a rectangle or a circle, one for a text; without a tool a click picks a dimension, a text or a section line.",
             json!({ "points": { "type": "array", "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }, "minItems": 1, "description": "The clicks in order, each [x, y]" } }), &["points"], false),
         tool("export_drawing", "Write the drawing of the sheet or view shown in the active tab to a file, as its Export button does: the format is the path's extension (pdf, svg, dxf, dwg, png or ifccad).",
             json!({ "path": { "type": "string", "description": "Where to write it (absolute)" } }), &["path"], false),
-        tool("tool_type", "The Modeller: the Type list of the tool that is on (Wall, Slab, Column, Beam, Curtain wall: the building systems, timber and steel frames among them). Without a type it lists the types with their ids and names and tells which is picked; with one (an id or a name, exact, else the first that contains it) it picks that type, as choosing it in the list does. ui_press cannot open a list, so this is how a type is chosen.",
+        tool("tool_type", "The Modeller: the Type list of the tool that is on (Wall, Slab, Column, Beam, Curtain wall: the building systems, timber and steel frames among them). Without a type it lists the types with their ids and names and tells which is picked; with one (an id or a name, exact, else the first that contains it) it picks that type, as choosing it in the list does. Use ui_select for the list in the GUI.",
             json!({
                 "type": { "type": "string", "description": "The type to pick: its id or its name" },
                 "language": { "type": "string", "description": "The language of the names: en, nl, de or fr" }
             }), &[], false),
-        tool("tool_option", "The Modeller: the other lists of the strip of the tool that is on: the material of a wall, a floor or a roof (its type is then the one of that material alone, as thick as the Thickness field says, and its cut is hatched as the material; '-' for none), the service of a duct, pipe, cable tray or appliance (supply air, heating supply, cold water, ...; '-' for none) and the kind of an appliance (radiator, boiler, pump, ...). Without a value it gives the lists with what they offer and what is picked; with a list and a value (a name in English or as shown, any case) it picks that, as choosing it in the list does. ui_press cannot open a list, so this is how one is chosen.",
+        tool("tool_option", "The Modeller: the other lists of the strip of the tool that is on: the material of a wall, a floor or a roof (its type is then the one of that material alone, as thick as the Thickness field says, and its cut is hatched as the material; '-' for none), the service of a duct, pipe, cable tray or appliance (supply air, heating supply, cold water, ...; '-' for none) and the kind of an appliance (radiator, boiler, pump, ...). Without a value it gives the lists with what they offer and what is picked; with a list and a value (a name in English or as shown, any case) it picks that, as choosing it in the list does. Use ui_select for a list in the GUI.",
             json!({
                 "list": { "type": "string", "enum": ["material", "service", "kind"], "description": "The list to pick in" },
                 "value": { "type": "string", "description": "What to pick: its name" },
@@ -310,7 +361,9 @@ pub fn tools() -> Vec<Value> {
             json!({ "sheet": { "type": "string" }, "view": { "type": "string" } }), &["sheet", "view"], false),
         tool("hover", "Rest the pointer on a pixel of the last viewport screenshot, as moving the mouse there does: a tool's preview runs to it, and elements grabbed with G follow it.",
             json!({ "x": { "type": "number" }, "y": { "type": "number" } }), &["x", "y"], false),
-        tool("drag", "The Modeller, with the Select tool on: drag with the left button from one pixel of the last viewport screenshot to another, as the mouse does. It draws a selection box (to the right: what lies in it whole; to the left: what it touches too) over elements and grid lines, or, when it starts on a picked grid line, moves the picked grid lines. Tells what is selected after it and whether grid lines moved.",
+        tool("right_click", "Press the right button on a pixel of the last viewport screenshot, as the mouse does: in the Modeller it ends the command that runs (a tool, a chain of walls, a move or copy, a sketch's line) or makes the element of a sketch outline that closes; with nothing running it opens the menu. Tells whether the menu opened.",
+            json!({ "x": { "type": "number" }, "y": { "type": "number" } }), &["x", "y"], false),
+        tool("drag", "The Modeller, with Select or mesh editing active: drag with the left button from one pixel of the last viewport screenshot to another, as the mouse does. It draws a selection box (to the right: what lies in it whole; to the left: what it touches too) over elements, grid lines or mesh vertices, edges and faces. In mesh editing mesh_vertices counts the selected vertices. A drag starting on a picked grid line moves the picked grid lines. Tells what is selected after it and whether grid lines moved.",
             json!({
                 "from": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
                 "to": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
@@ -321,14 +374,38 @@ pub fn tools() -> Vec<Value> {
                 "from": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
                 "to": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
             }), &[], false),
+        tool("edit_points", "The Pointcloud product: pick, delete, move and scale the points of the open point cloud, as its right pane does, every step to take back with undo (the last eight). The points are those the 3D view draws; the file is left as it is. 'picking' switches the Drag a box tool on or off; with it on, 'pick_box' picks the points in a rectangle between two pixels of the last viewport screenshot (as 'drag' does), 'pick_class' the points of a class or scan, 'pick_all' and 'pick_none' all or none; 'delete' takes the picked points out; 'move' and 'scale' change the picked points, or all points when none is picked. Returns how many points are picked and how many there are.",
+            json!({
+                "action": { "type": "string", "enum": ["picking", "pick_box", "pick_class", "pick_all", "pick_none", "delete", "move", "scale"] },
+                "on": { "type": "boolean", "description": "picking: switch on (true) or off (false); default: toggle" },
+                "from": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "pick_box: one corner, in pixels of the last viewport screenshot" },
+                "to": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "pick_box: the opposite corner" },
+                "add": { "type": "boolean", "description": "pick_box: add to what is picked (Shift)" },
+                "class": { "type": "string", "description": "pick_class: the name of a class or scan, such as Ground or Building" },
+                "by": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "move: metres along x, y and z" },
+                "factor": { "type": "number", "description": "scale: the factor, above 0, about the centre of the picked points" }
+            }), &["action"], false),
         // the window itself, as a person drives it
-        tool("ui_controls", "The controls the window shows now (buttons, tabs, fields, checkboxes, lists), each with its index, role, accessible name, value, state (disabled, checked, selected) and bounds in window pixels. Use the names or indices with ui_press and ui_type to drive the window as a person would.",
+        tool("ui_controls", "The controls the window shows now (buttons, tabs, fields, checkboxes, lists), each with its index, role, accessible name, value, state (disabled, checked, selected) and bounds in window pixels. Use names or indices with ui_press and ui_type. In the Validator, validator gives models, checked_models, ids, running, reporting and notice. Wait until running is false and check notice after exporting.",
             json!({
                 "filter": { "type": "string", "description": "Only controls whose name contains this, or whose role is this (e.g. button)" },
                 "all": { "type": "boolean", "description": "Also areas and labels, not only controls" }
             }), &[], true),
-        tool("ui_press", "Click a control of the window, as a mouse click does: the click goes through the widget, which sends what it sends (or nothing when it does not answer). Returns the messages it sent; 'answered': false means the control did nothing. A button that opens a file dialog opens it in the window.",
+        tool("ui_select", "Inspect or choose a dropdown in the active GUI. Use an index from ui_controls or the control name. Omit option and option_index to list labels in display order. Use exactly one to choose. The control object describes the state before selection. Refresh ui_controls to see the resulting state.",
             json!({
+                "name": { "type": "string" },
+                "index": { "type": "integer", "minimum": 0 },
+                "nth": { "type": "integer", "minimum": 0 },
+                "option": { "type": "string", "description": "Exact label ignoring case" },
+                "option_index": { "type": "integer", "minimum": 0, "description": "Zero-based option position" },
+                "dry_run": { "type": "boolean", "description": "Return the action without applying it" }
+            }), &[], false),
+        tool("ui_press", "Click a control of the window, as a mouse click does: the click goes through the widget, which sends what it sends (or nothing when it does not answer). Returns the messages it sent; 'answered': false means the control did nothing. Without file_path a file dialog opens normally. Poll ui_controls.validator for status after a Validator action.",
+            json!({
+                "option": { "type": "string", "description": "For a dropdown, the option label as returned by ui_select" },
+                "option_index": { "type": "integer", "minimum": 0 },
+                "file_path": { "type": "string", "description": "Supply the local file chosen for Open/Add model or Validator IDS, rules, BCF and report buttons. The clicked button determines the file type." },
+                "overwrite": { "type": "boolean", "description": "Allow replacing an existing output file with file_path (default false)." },
                 "name": { "type": "string", "description": "The control's accessible name, as ui_controls lists it (exact, else contains; any case)" },
                 "at": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "In place of a control: a point of the window to click, [x, y] in the pixels ui_controls gives bounds in (its size). For what a panel shows that ui_controls does not list. ui_type and ui_key take it too." },
                 "role": { "type": "string", "description": "Only controls of this role (Button, Tab, CheckBox, TextField, ComboBox, Switch, ...)" },
@@ -343,7 +420,7 @@ pub fn tools() -> Vec<Value> {
                 "replace": { "type": "boolean", "description": "Clear the field first (default true)" },
                 "dry_run": { "type": "boolean" }
             }), &["text"], false),
-        tool("ui_key", "Press a key in the window (Enter, Escape, Tab, Delete, Backspace, PageUp, PageDown, a letter or a digit), after clicking a control when one is named. With no control named, a key no field takes is the window's own: a shortcut, or a key of the Modeller (W wall, Tab edit mode or sketch, L R A T in a sketch, G X Y Z in edit mode). shift, ctrl: held with it.",
+        tool("ui_key", "Press a key in the window (Enter, Escape, Tab, Delete, Backspace, PageUp, PageDown, F1 to F12, a letter or a digit), after clicking a control when one is named. With no control named, a key no field takes is the window's own: a shortcut, or a key of the Modeller (W wall, Tab edit mode or sketch, L R A T in a sketch, G X Y Z in edit mode). shift, ctrl: held with it.",
             json!({ "key": { "type": "string" }, "name": { "type": "string" }, "index": { "type": "integer" }, "shift": { "type": "boolean" }, "ctrl": { "type": "boolean" }, "dry_run": { "type": "boolean" } }), &["key"], false),
         // the BIM Validator
         tool("collab_state", "The BIM Validator: who you are (the author of issues), the rule set in use and those to choose from, the number of issues and open issues, the BCF file, the issue shown, checked models, clashes, the team that issues can be assigned to and the open models.", json!({}), &[], true),
@@ -364,7 +441,7 @@ pub fn tools() -> Vec<Value> {
             }), &["action"], false),
         tool("collab_bcf", "BCF files to and from the other parties. open takes in a .bcfzip / .bcf (BCF 2.0, 2.1 or 3.0): with no issues yet it is the project's issues, else its issues are merged in (new ones added; of one both have the later change stands, with the comments of both) and the answer says how many were new and updated. save writes all issues as BCF 2.1 (or 3.0 with version). send writes the issues for a party (open ones only unless open_only is false) and notes it in the list of exchanges.",
             json!({ "action": { "type": "string", "enum": ["open", "save", "send"] }, "path": { "type": "string" }, "version": { "type": "string", "enum": ["2.1", "3.0"] }, "party": { "type": "string", "description": "send: whom it goes to; open: whom it comes from" }, "open_only": { "type": "boolean" } }), &["action", "path"], false),
-        tool("collab_rules", "Rule sets: list them (checks and clash tests), select one (NL BIM Basis ILS, RVB BIM-norm 1.1, basic check, coordination of structure and services, or one opened), open or save a rule set file (.rules.json), load an IDS into it, or set the built-in model checks, the BIM basis ILS profile and who you are.",
+        tool("collab_rules", "Rule sets: list them (checks and clash tests, each with all its fields: kind hard, clearance, sight, frame, above, measure or must; measure with bound_min and bound_max; except; a side taking what an earlier test found with a.found_by), select one (NL BIM Basis ILS, RVB BIM-norm 1.1, basic check, coordination of structure and services, or one opened), open or save a rule set file (.rules.json), load an IDS into it, or set the built-in model checks, the BIM basis ILS profile and who you are.",
             json!({
                 "action": { "type": "string", "enum": ["list", "select", "open", "save", "load_ids", "set"] },
                 "rule_set": { "type": ["integer", "string"], "description": "select: index or name" },
@@ -372,6 +449,20 @@ pub fn tools() -> Vec<Value> {
                 "model_checks": { "type": "boolean" }, "ils": { "type": "boolean" },
                 "user": { "type": "string", "description": "set: your name or e-mail, the author of what you make" }
             }), &["action"], false),
+        #[cfg(feature = "validator")]
+        tool("validate_ifc", "Run the Validator without a window or graphics adapter. Independent of the open project. Returns failed rule count and summary. Reports and BCF are optional new files. PDF omits viewport screenshots.", json!({
+            "path": {"type":"string"},
+            "rules": {"type":"string"},
+            "language": {"type":"string"},
+            "ids": {"type":"array","items":{"type":"string"}},
+            "reports": {"type":"array","items":{"type":"string"},"description":"New output paths (.json, .html, .csv, .xlsx, .pdf)"},
+            "issues": {"type":"string","description":"New .bcf or .bcfzip path"}
+        }), &["path"], false),
+        #[cfg(feature = "validator")]
+        tool("optimize_ifc", "Write a new compact .ifc or a lossless .ifczip from a local .ifc source without opening a window. Returns both sizes in bytes.", json!({
+            "path": {"type":"string"},
+            "output": {"type":"string"}
+        }), &["path","output"], false),
         tool("collab_check", "Check the open IFC models on the rule set in use (IDS, model checks, BIM basis ILS, rooms/doors/escape routes/fire when on) and wait for the outcome: per model and per rule passed, failed or not checkable, with counts.", json!({}), &[], false),
         tool("collab_server", "The project's issues on a BCF server (the open BCF API of buildingSMART, 2.1 or 3.0). set names the server (base: its address up to /bcf, token: the person's bearer token, project: its id or name, the first when left out) and brings the issues here and there to the same; sync does that again; off lets the server go. Topics, comments and viewpoints with their pictures go both ways; of an issue both changed the last change stands.",
             json!({ "action": { "type": "string", "enum": ["set", "sync", "off"] }, "base": { "type": "string" }, "token": { "type": "string" }, "project": { "type": "string" } }), &[], false),
@@ -394,7 +485,7 @@ pub fn tools() -> Vec<Value> {
                 "index": { "type": "integer" },
                 "view": { "type": "object", "description": "{name, rules: [{take, property, value, hide, colour, transparency}], others}" }
             }), &[], false),
-        tool("collab_classification", "The project's classifications by rules, kept in the rule set: each class (code, name, colour) takes the elements of its rules (take: {classes: [\"IfcWall*\"], models, layers}, conditions: [{property, value}] all holding; values with * ? and | between choices, any case); the first class that takes an element wins. An element's class is the property @classification:<name>, for collab_colours, collab_takeoff, collab_sets and collab_views. list, example (adds NL-SfB), save one (with index: in its place), remove, colour the model by one, report (elements per class per model, and the first that no class takes). The matrix of classes: matrix lists its pairs, pair saves one ({classification, a: \"5*\", b: \"2*\", tolerance_mm, severity: critical|moderate|low, accept, on}; with index: in its place), pair_remove; its pairs run as clash tests with collab_clashes.",
+        tool("collab_classification", "The project's classifications by rules, kept in the rule set: each class (code, name, colour) takes the elements of its rules (take: {classes: [\"IfcWall*\"], models, layers}, conditions: [{property, value}] all holding; values with * ? and | between choices, any case); the first class that takes an element wins. An element's class is the property @classification:<name>, for collab_colours, collab_takeoff, collab_sets and collab_views. list (also how many classifications and pairs the project file keeps: all of the rule set in use, written with the project and put back when it opens), example (adds NL-SfB), save one (with index: in its place), remove, colour the model by one, report (elements per class per model, and the first that no class takes). The matrix of classes: matrix lists its pairs, pair saves one ({classification, a: \"5*\", b: \"2*\", tolerance_mm, severity: critical|moderate|low, accept, on}; with index: in its place), pair_remove; its pairs run as clash tests with collab_clashes.",
             json!({
                 "action": { "type": "string", "enum": ["list", "example", "save", "remove", "colour", "report", "matrix", "pair", "pair_remove"] },
                 "index": { "type": "integer" },
@@ -408,11 +499,12 @@ pub fn tools() -> Vec<Value> {
                 "property": { "type": "string" }, "value": { "type": "string" },
                 "group_by": { "type": "array", "items": { "type": "string" } }
             }), &[], false),
-        tool("collab_clashes", "Clash tests: run those of the rule set (its list and its discipline matrix) on the open models and wait for them, list the clashes found, group them (by the element they share or by place), open a group, pick one (select both elements and frame where they clash), cut a section box around one (section), decide on one (accepted, rejected, open), make an issue of one or of all (one per group), each with a picture of its clashes.",
+        tool("collab_clashes", "Clash tests: run those of the rule set (its list and its discipline matrix) on the open models and wait for them, list the clashes found (a clearance clash with its two nearest points, nearest: [[x,y,z],[x,y,z]], and its distance_mm), group them (by the element they share, by place or by a property of the first element), open a group, pick one (select both elements and frame where they clash), cut a section box around one (section), decide on one (accepted, rejected, open), make an issue of one or of all (one per group), each with a picture of its clashes.",
             json!({
                 "action": { "type": "string", "enum": ["run", "list", "group", "open_group", "pick", "section", "decide", "issue", "issues"] },
                 "index": { "type": "integer" },
-                "by": { "type": "string", "enum": ["off", "element", "place"], "description": "group: how the clashes are grouped" },
+                "by": { "type": "string", "enum": ["off", "element", "place", "property"], "description": "group: how the clashes are grouped; by property, with property: the name of the property of the first element of a clash" },
+                "property": { "type": "string", "description": "group by property: the property to group by; list then gives each clash its group_value" },
                 "group": { "type": "integer", "description": "open_group: the group's number, as list gives it" },
                 "decision": { "type": "string", "enum": ["open", "accepted", "rejected"] },
                 "selection": { "type": "boolean", "description": "run: the selected elements against the rest" },
@@ -420,8 +512,8 @@ pub fn tools() -> Vec<Value> {
             }), &["action"], false),
         tool("collab_compare", "Compare two versions of a model open together (by their place among the open models): elements added, removed and changed (properties, place or size), known by their GlobalId.",
             json!({ "old": { "type": "integer" }, "new": { "type": "integer" } }), &[], false),
-        tool("collab_export", "Save a report: the issues as a page with pictures (issues), the check as HTML, CSV or JSON, the clashes as CSV, or as PDF in the house style: the checks, the clashes (each group with a picture of the view on it) and the issues with their pictures (pdf; it answers at once and is written when its pictures are taken: wait until collab_state says report false), the issues alone (issues_pdf), or all as an Excel workbook (xlsx: rules, findings, clash groups, clashes, issues).",
-            json!({ "kind": { "type": "string", "enum": ["issues", "html", "csv", "json", "clashes", "pdf", "issues_pdf", "xlsx"] }, "path": { "type": "string" } }), &["path"], false),
+        tool("collab_export", "Save a report: the issues as a page with pictures (issues), the check as HTML, CSV or JSON, a short summary of the check as text with what changed since the check before (summary), the clashes as CSV, or as PDF in the house style: the checks, the clashes (each group with a picture of the view on it) and the issues with their pictures (pdf; it answers at once and is written when its pictures are taken: wait until collab_state says report false), the issues alone (issues_pdf), or all as an Excel workbook (xlsx: rules, findings, clash groups, clashes, issues).",
+            json!({ "kind": { "type": "string", "enum": ["issues", "html", "csv", "json", "clashes", "pdf", "issues_pdf", "xlsx", "summary"] }, "path": { "type": "string" } }), &["path"], false),
     ]
 }
 
@@ -457,7 +549,7 @@ pub fn tool_list(prefixed: bool) -> Vec<Value> {
 
 /// How long a command may take: opening and saving a large model takes minutes.
 pub fn timeout_of(command: &str) -> Duration {
-    Duration::from_secs(if matches!(command, "open_file" | "save_file" | "collab_check" | "collab_clashes" | "collab_compare" | "collab_takeoff" | "collab_cloud") { 900 } else { 60 })
+    Duration::from_secs(if matches!(command, "open_file" | "save_file" | "validate_ifc" | "optimize_ifc" | "collab_check" | "collab_clashes" | "collab_compare" | "collab_takeoff" | "collab_cloud") { 900 } else { 60 })
 }
 
 /// How a tool call reaches the viewer: command, arguments, time-out; the viewer's answer.

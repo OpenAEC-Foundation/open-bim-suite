@@ -46,6 +46,9 @@ use serde_json::{json, Map, Value};
 pub const MATERIAL: &str = "openaec::material";
 /// The attribute of the node that says the level of detail a library's drawings show at.
 pub const DETAIL: &str = "openaec::detail";
+
+/// The attribute of the node that holds the ties of a project library's types to the general library.
+pub const LINKS: &str = "openaec::links";
 /// The attribute of a type node with its build-up.
 pub const BUILDUP: &str = "openaec::buildup";
 /// The attribute of a type node with its linear type.
@@ -222,6 +225,10 @@ pub fn nodes(library: &Library) -> Vec<Value> {
     }
     // the aspects last: each a node with its item's path, composed onto the item's own
     nodes.extend(library.aspects.iter().map(crate::aspect::Aspect::node));
+    // the ties of its types to the general library they came from, where it has any
+    if !library.links.is_empty() {
+        nodes.push(json!({"path": uuid("openaec-library/links"), "attributes": {LINKS: library.links_to_ifcx()}}));
+    }
     nodes
 }
 
@@ -404,6 +411,9 @@ pub fn read(file: &Value) -> Result<Library, LibraryError> {
     }
     // an aspect on a node that is no item of the library (a material without the library's own
     // data is one) is left out
+    if let Some(links) = composed.values().find_map(|attributes| attributes.get(LINKS)) {
+        library.adopt_links(links);
+    }
     let items = library.item_paths();
     for a in aspects.into_iter().filter(|a| items.contains(&a.item)) {
         library.set_aspect(a)?;

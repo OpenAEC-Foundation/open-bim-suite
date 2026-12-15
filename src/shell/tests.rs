@@ -1,3 +1,4 @@
+use crate::app::ext::*;
 use super::*;
 use super::update::url_opener;
 use super::view::{desktop_only_text, formats_hint, hint_text, one_line};
@@ -129,6 +130,24 @@ fn one_open_model_has_its_tab_already() {
     let _ = studio.update(Msg::Project(a, Message::Loaded(Ok(triangle("a.rvt")))));
     let names = accessibility(&studio).summary();
     assert!(names.iter().any(|n| n.contains("a.rvt")), "{names:?}");
+}
+
+#[test]
+fn a_dev_build_starts_in_english_even_with_saved_dutch_preferences() {
+    let dir = std::env::temp_dir().join(format!("o3v-dev-language-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let prefs = dir.join("preferences.json");
+    std::fs::write(&prefs, br#"{"language":"Dutch"}"#).unwrap();
+    let start = || Studio::new(App::default()).with_settings_in(dir.clone());
+    assert_eq!(start().prefs.language, Language::Dutch);
+    let mut dev = start().with_dev_session(dir.join("session.txt"), None);
+    assert_eq!(dev.prefs.language, Language::English);
+    dev.set_look(None, Some(Language::Dutch));
+    assert_eq!(dev.prefs.language, Language::Dutch);
+    assert_eq!(start().with_dev_session(dir.join("session.txt"), None).prefs.language, Language::English);
+    assert_eq!(Prefs::load(&prefs).language, Language::Dutch);
+    std::fs::remove_file(prefs).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }
 
 #[test]
@@ -577,6 +596,21 @@ fn no_two_commands_share_a_shortcut() {
 }
 
 #[test]
+fn clear_all_also_clears_a_saved_measurement_on_its_own() {
+    let mut studio = Studio::new(App::default());
+    let enabled = |s: &Studio| s.commands().into_iter().find(|c| c.id == "measure.clear").unwrap().enabled;
+    assert!(!enabled(&studio));
+    studio.app.measurements.push(crate::annotations::Measurement {
+        points: vec![glam::Vec3::ZERO, glam::Vec3::X],
+        label: "1 m".into(),
+    });
+    assert!(enabled(&studio));
+    let _ = studio.update(Msg::App(Message::MeasureClear));
+    assert!(studio.app.measurements.is_empty());
+    assert!(!enabled(&studio));
+}
+
+#[test]
 fn every_ribbon_and_title_command_exists() {
     let studio = Studio::new(App::default());
     let _ = studio.view();
@@ -683,8 +717,8 @@ fn an_extension_switched_off_leaves_the_switch_and_comes_back() {
     let _ = studio.update(Msg::Extension(Product::Gis, false));
     assert!(!studio.products.contains(&Product::Gis) && !studio.extension_on(Product::Gis));
     assert_eq!(studio.product(), Product::Viewer);
-    let tabs: Vec<String> = accessibility(&studio).summary().into_iter().filter(|n| n.starts_with("Tab: ")).collect();
-    assert!(!tabs.contains(&"Tab: GIC".to_string()) && tabs.contains(&"Tab: Docs".to_string()), "{tabs:?}");
+    // the list of the switch offers what is on
+    assert!(studio.products.contains(&Product::Docs));
     // the manager still lists it, and switching it on puts it back where it stood
     assert!(studio.extensions().contains(&Product::Gis));
     let _ = studio.update(Msg::Extension(Product::Gis, true));
@@ -767,8 +801,12 @@ fn the_modellers_project_and_annotate_tabs_open_levels_views_and_marks() {
     assert_eq!(studio.app.views_picker, None);
     let _ = studio.update(studio.command("project.library").message);
     assert_eq!(studio.app.explorer_tab, ExplorerTab::Library);
-    // dimensions, texts and sections need a floor plan (or a sheet) shown
-    for id in ["annotate.dimension", "annotate.standard-dimensions", "annotate.text", "annotate.section"] {
+    assert!(studio.command("annotate.dimension").enabled);
+    let _ = studio.update(studio.command("annotate.dimension").message);
+    assert_eq!(studio.app.measure.tool, Some(crate::measure::Tool::Dimension));
+    let _ = studio.update(studio.command("annotate.dimension").message);
+    assert!(studio.app.measure.tool.is_none());
+    for id in ["annotate.standard-dimensions", "annotate.text", "annotate.section"] {
         assert!(!studio.command(id).enabled, "{id} without a plan");
     }
     let level: std::sync::Arc<str> = studio.app.document.levels()[0].path.as_str().into();
@@ -817,13 +855,28 @@ fn model_group_with(studio: &Studio, id: &str) -> Vec<&'static str> {
 }
 
 #[test]
+fn hairpins_use_the_selected_wall_from_the_ribbon_without_a_property_button() {
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    studio.app.select_modelled(bim_core::ElementId(2));
+    let names = accessibility(&studio).summary();
+    assert!(!names.iter().any(|n| n == "Button: Draw hairpin area"));
+    let action = studio.command("model.rebar-hairpins").message;
+    assert!(matches!(action, Msg::App(Message::Reinforcement(crate::app::reinforcement::Action::Hairpins(bim_core::ElementId(2))))));
+    let _ = studio.update(action);
+    assert!(studio.app.modeller.rebar_edit.is_some());
+}
+
+#[test]
 fn the_grid_buttons_pick_all_grid_lines_and_lock_the_picked_ones() {
     let mut app = App::default();
     app.add_demo_building();
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     // the Grid tool, picking all and locking, and the Level tool are together on the Model tab; the Project tab has them too
-    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "grid.select-all", "grid.lock", "project.level"]);
+    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "grid.select-all", "grid.lock", "project.level", "project.trace"]);
     let project = studio.ribbon_groups_of(RibbonPage::Project);
     let group = project.iter().find(|g| g.1.iter().any(|p| matches!(p, RibbonPart::Large("project.grid")))).expect("a Grid group on the Project tab");
     let ids: Vec<&str> = group.1.iter().flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
@@ -887,7 +940,7 @@ fn project_folder(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn the_planner_lays_its_web_frame_over_the_workspace_and_hides_it_elsewhere() {
-    use openaec_ui::design::shell::{RIBBON, RIBBON_TABS, STATUSBAR, TITLEBAR};
+    use openaec_ui::design::shell::{RIBBON_TABS, STATUSBAR, TITLEBAR};
     let mut studio = Studio::new(App::default());
     // a web frame in the window: on Windows, for now
     assert_eq!(studio.products.contains(&Product::Planner), cfg!(windows));
@@ -906,7 +959,8 @@ fn the_planner_lays_its_web_frame_over_the_workspace_and_hides_it_elsewhere() {
     studio.window_open = true;
     let _ = studio.update(Msg::Sized(iced::Size::new(1400.0, 900.0)));
     // (but for the window's left and right edge, where a press resizes the window)
-    let (top, scale, edge) = (TITLEBAR + RIBBON_TABS + RIBBON, studio.prefs.scale() as f32, crate::resize_frame::EDGE);
+    // (the app keeps its tabs only: the page has its own ribbon)
+    let (top, scale, edge) = (TITLEBAR + RIBBON_TABS, studio.prefs.scale() as f32, crate::resize_frame::EDGE);
     assert_eq!(studio.planner_area(), Some([edge * scale, top * scale, (1400.0 - 2.0 * edge) * scale, (900.0 - top - STATUSBAR) * scale]));
     // a maximized window has no edges to drag
     studio.maximized = true;
@@ -921,13 +975,12 @@ fn the_planner_lays_its_web_frame_over_the_workspace_and_hides_it_elsewhere() {
     assert_eq!(studio.planner_area(), Some([edge * 1.5, top * 1.5, (800.0 - 2.0 * edge) * 1.5, (500.0 - top - STATUSBAR) * 1.5]));
     studio.prefs.scale = scale as f64;
     let _ = studio.update(Msg::Sized(iced::Size::new(1000.0, 700.0)));
-    // the pointer on the status bar: a tip there opens above it, and the frame makes room
+    // the page keeps its place wherever the pointer is: moving it for a tip made it jump
     let full = studio.planner_area().expect("frame");
     let _ = studio.update(Msg::PlannerPointer(Some(iced::Point::new(900.0, 695.0))));
-    assert_eq!(studio.planner_area().map(|[_, y, _, h]| (y, h)), Some((full[1], full[3] - PLANNER_TIP * scale)));
-    // on the ribbon: the tip of a large button hangs a little below it
+    assert_eq!(studio.planner_area(), Some(full));
     let _ = studio.update(Msg::PlannerPointer(Some(iced::Point::new(60.0, 100.0))));
-    assert_eq!(studio.planner_area().map(|[_, y, _, h]| (y, h)), Some((full[1] + PLANNER_RIBBON_TIP * scale, full[3] - PLANNER_RIBBON_TIP * scale)));
+    assert_eq!(studio.planner_area(), Some(full));
     // on the title bar its tips end above the workspace, and over the page the app sees no pointer
     let _ = studio.update(Msg::PlannerPointer(Some(iced::Point::new(60.0, 10.0))));
     assert_eq!(studio.planner_area(), Some(full));
@@ -961,6 +1014,75 @@ fn the_planner_lays_its_web_frame_over_the_workspace_and_hides_it_elsewhere() {
 }
 
 #[test]
+fn geotechniek_studio_is_a_product_on_the_switch_with_its_page_in_the_web_frame() {
+    let mut studio = Studio::new(App::default());
+    // a web frame in the window, as the Planner: on Windows, for now
+    assert_eq!(studio.products.contains(&Product::Geotechnics), cfg!(windows));
+    if !Product::Geotechnics.built() {
+        return;
+    }
+    let _ = studio.update(Msg::Product(Product::Geotechnics));
+    assert_eq!((studio.product(), studio.ribbon_page()), (Product::Geotechnics, RibbonPage::GeoStudio));
+    // its page: the web version on this computer, unless the environment names another
+    let tool = super::products::web_tool(Product::Geotechnics).expect("a web tool");
+    assert_eq!(studio.frame_url(), super::products::tool_url(tool));
+    assert!(studio.frame_url().is_some(), "its repository here, else its web version on the web");
+    // the page has its own ribbon: the app keeps its tabs only
+    assert!(studio.page_is_interface());
+    // its repository on this computer, when it is beside this one
+    if let Some(folder) = super::products::tool_folder(tool) {
+        assert!(folder.join("package.json").is_file());
+        if std::env::var("O3V_GEOTECHNICS_URL").is_err() {
+            assert_eq!(studio.frame_url().as_deref(), Some("http://localhost:3020/"));
+        }
+    }
+    // no window yet: no frame; under it the page names the program and opens it outside
+    assert_eq!(studio.planner_area(), None);
+    {
+        let mut ui = iced_test::simulator(studio.view());
+        assert!(ui.find("Open Geotechniek Studio").is_ok() && ui.find("Open in browser").is_ok());
+    }
+    // with a window the frame is the workspace, and it hides for every other product
+    studio.window_open = true;
+    let _ = studio.update(Msg::Sized(iced::Size::new(1400.0, 900.0)));
+    assert!(studio.planner_area().is_some());
+    // the menu of the product switch opens over the workspace: the frame hides while it is open,
+    // and comes back when it closes or a product is chosen
+    let _ = studio.update(Msg::ProductMenu(true));
+    assert_eq!(studio.planner_area(), None);
+    let _ = studio.update(Msg::ProductMenu(false));
+    assert!(studio.planner_area().is_some());
+    let _ = studio.update(Msg::ProductMenu(true));
+    let _ = studio.update(Msg::Product(Product::Geotechnics));
+    assert!(studio.planner_area().is_some());
+    // the switch says what it is
+    assert!(iced_test::simulator(studio.view()).find("Active tool").is_ok());
+    // a tool beside it: each page has a half of the workspace
+    let whole = studio.planner_area().expect("frame");
+    assert!(studio.beside_choices().contains(&super::products::Beside(Some(Product::Calc))));
+    let _ = studio.update(Msg::Beside(Some(Product::Calc)));
+    let scale = studio.prefs.scale() as f32;
+    let (left, right) = (studio.planner_area().expect("left"), studio.beside_area().expect("right"));
+    assert_eq!((left[0], left[1], left[3]), (whole[0], whole[1], whole[3]));
+    assert_eq!(left[0] + left[2], 1400.0 * scale / 2.0);
+    assert_eq!((right[0], right[1], right[3]), (1400.0 * scale / 2.0, whole[1], whole[3]));
+    assert!(iced_test::simulator(studio.view()).find("Beside").is_ok());
+    // beside a product the app draws, the tool has the right half under the ribbon and the
+    // product the left; the tool is not offered beside itself
+    let _ = studio.update(Msg::Product(Product::Viewer));
+    assert_eq!(studio.planner_area(), None);
+    let beside = studio.beside_area().expect("beside the viewer");
+    assert_eq!(beside[0], 1400.0 * scale / 2.0);
+    assert!(beside[1] > whole[1], "under the ribbon of the viewer");
+    let _ = studio.update(Msg::Product(Product::Calc));
+    assert_eq!((studio.beside(), studio.beside_area()), (None, None));
+    assert!(studio.planner_area().is_some());
+    let _ = studio.update(Msg::Beside(None));
+    let _ = studio.update(Msg::Product(Product::Viewer));
+    assert_eq!(studio.planner_area(), None);
+}
+
+#[test]
 fn docs_is_a_product_with_its_ribbon_its_page_and_the_folders_in_the_left_pane() {
     let root = project_folder("product");
     let mut studio = Studio::new(App::default());
@@ -968,10 +1090,9 @@ fn docs_is_a_product_with_its_ribbon_its_page_and_the_folders_in_the_left_pane()
     assert_eq!((studio.product(), studio.ribbon_page()), (Product::Docs, RibbonPage::Docs));
     assert!(studio.app.docs.open && studio.app.docs.shown, "its page shows");
     // it is on the switch once: a product there is, is no product to come; it stands where it
-    // was announced, after the Modeller (GIS and the Planner came after it)
-    assert!(Product::ALL.iter().all(|p| !SOON.contains(&p.label())), "{SOON:?}");
+    // was announced, after the Modeller (GIS, the Planner and the platform came after it)
     assert_eq!(Product::ALL[Product::Modeller.index() + 1], Product::Docs);
-    assert_eq!(Product::ALL.last(), Some(&Product::Planner));
+    assert_eq!(Product::ALL.last(), Some(&Product::Platform));
     // no project folder yet: the page asks for one
     assert!(iced_test::simulator(studio.view()).find("Choose project folder…").is_ok());
     // with one: its folders are the left pane, its files the page
@@ -1016,11 +1137,13 @@ fn the_switch_at_the_top_right_shows_each_product_with_its_own_ribbon() {
     let mut studio = Studio::new(App::default());
     assert_eq!(studio.product(), Product::Viewer);
     let tabs = |studio: &Studio| -> Vec<String> { accessibility(studio).summary().into_iter().filter(|n| n.starts_with("Tab: ")).collect() };
-    // the switch names the three products; the Viewer's ribbon has one tab, without modelling
+    // the switch is one list with the product shown on it, and offers every product that is on;
+    // the Viewer's ribbon has one tab, without modelling
     let shown = tabs(&studio);
-    for product in studio.extensions() {
-        assert!(shown.contains(&format!("Tab: {}", product.label())), "{shown:?}");
-    }
+    assert_eq!(studio.products, studio.extensions());
+    let all = accessibility(&studio).summary();
+    assert!(all.iter().any(|n| n.to_lowercase().contains("combo") && n.contains(Product::Viewer.label())), "{all:?}");
+    assert!(!shown.contains(&format!("Tab: {}", Product::Modeller.label())), "no row of product tabs: {shown:?}");
     assert!(shown.contains(&"Tab: Home".to_string()) && !shown.contains(&"Tab: Model".to_string()), "{shown:?}");
     let _ = studio.update(Msg::Product(Product::Modeller));
     assert_eq!((studio.product(), studio.ribbon_page()), (Product::Modeller, RibbonPage::Model));
@@ -1034,12 +1157,162 @@ fn the_switch_at_the_top_right_shows_each_product_with_its_own_ribbon() {
     let _ = studio.update(Msg::Product(Product::Validator));
     assert_eq!(studio.ribbon_page(), RibbonPage::Collaborate);
     assert_eq!(studio.left_panel(studio.look()).0, "Collaboration");
-    // the commands to come are there but do nothing yet; the switch marks the product shown
+    // every command of the Validator is there; those that work on issues wait for the first one
     let commands = studio.default_commands();
+    let needs_issues = ["bcf.save", "bcf.save-selection", "bcf.send", "bcf.report", "bcf.pdf", "bcf.server-connect", "bcf.server-sync", "bcf.server-off"];
     for planned in PLANNED {
-        assert!(commands.iter().any(|c| c.id == planned.id && c.enabled), "{}", planned.id);
+        assert!(commands.iter().any(|c| c.id == planned.id && (c.enabled || needs_issues.contains(&planned.id))), "{}", planned.id);
     }
     assert!(commands.iter().any(|c| c.id == Product::Validator.command() && c.kind == openaec_ui::design::command::CommandKind::Mode(true)));
+}
+
+/// The ids of the commands on a ribbon tab, in the order of its groups.
+fn ribbon_ids(studio: &Studio, page: RibbonPage) -> Vec<&'static str> {
+    studio
+        .ribbon_groups_of(page)
+        .into_iter()
+        .flat_map(|(_, parts)| parts)
+        .flat_map(|part| match part {
+            RibbonPart::Large(id) => vec![id],
+            RibbonPart::Smalls(ids) => ids,
+        })
+        .collect()
+}
+
+#[test]
+fn the_bcf_tab_holds_the_issue_commands_and_the_collaborate_tab_no_longer_offers_them() {
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Product(Product::Validator));
+    assert_eq!(Product::Validator.pages(), [RibbonPage::Collaborate, RibbonPage::Bcf, RibbonPage::View]);
+    // the tab is shown, named BCF, and choosing it shows the issues in the pane
+    assert!(accessibility(&studio).summary().contains(&"Tab: BCF".to_string()));
+    let _ = studio.update(Msg::RibbonTab(1));
+    assert_eq!(studio.ribbon_page(), RibbonPage::Bcf);
+    assert_eq!(studio.app.collab.tab, crate::app::kinds::validator::state::Tab::Issues);
+    let bcf = ribbon_ids(&studio, RibbonPage::Bcf);
+    for id in ["bcf.issue", "bcf.open", "bcf.save", "bcf.save-selection", "bcf.v21", "bcf.v30", "bcf.send", "bcf.open-only", "bcf.report", "bcf.pdf"] {
+        assert!(bcf.contains(&id), "{id} on the BCF tab: {bcf:?}");
+    }
+    // nothing about BCF is left on the Collaborate tab, and the other commands stay
+    let collaborate = ribbon_ids(&studio, RibbonPage::Collaborate);
+    assert!(collaborate.iter().all(|id| !id.starts_with("bcf.") && !matches!(*id, "collaborate.issue" | "collaborate.bcf-import" | "collaborate.bcf-export")), "{collaborate:?}");
+    for id in ["collaborate.check", "collaborate.ids", "collaborate.report", "collaborate.clash", "collaborate.rules-open", "collaborate.rules-save"] {
+        assert!(collaborate.contains(&id), "{id}: {collaborate:?}");
+    }
+    // every command on the tab exists, once, and the old ids are gone
+    let commands = studio.default_commands();
+    for id in &bcf {
+        assert_eq!(commands.iter().filter(|c| c.id == *id).count(), 1, "{id}");
+    }
+    assert!(!commands.iter().any(|c| matches!(c.id, "collaborate.issue" | "collaborate.bcf-import" | "collaborate.bcf-export")));
+}
+
+#[test]
+fn a_shortcut_or_hidden_group_kept_under_an_old_command_id_follows_the_command_to_the_bcf_tab() {
+    assert_eq!(crate::product::current_command_id("collaborate.bcf-import"), "bcf.open");
+    assert_eq!(crate::product::current_command_id("collaborate.bcf-export"), "bcf.save");
+    assert_eq!(crate::product::current_command_id("collaborate.issue"), "bcf.issue");
+    // the others keep theirs
+    assert_eq!(crate::product::current_command_id("collaborate.check"), "collaborate.check");
+    assert_eq!(crate::product::current_command_id("file.open"), "file.open");
+    let dir = std::env::temp_dir().join(format!("o3v-bcf-ids-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("shortcuts.json"), r#"{"collaborate.bcf-import": "ctrl+shift+b", "collaborate.check": null}"#).unwrap();
+    std::fs::write(dir.join("preferences.json"), r#"{"ribbon_hidden": ["collaborate.issue", "collaborate.check"]}"#).unwrap();
+    let studio = Studio::new(App::default()).with_settings_in(dir.clone());
+    assert!(studio.keymap.is_changed("bcf.open") && !studio.keymap.is_changed("collaborate.bcf-import"));
+    assert!(studio.keymap.is_changed("collaborate.check"));
+    assert_eq!(studio.prefs.ribbon_hidden, ["bcf.issue", "collaborate.check"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_pane_of_the_bcf_tab_tells_what_changed_and_an_issue_of_it_can_be_picked() {
+    use crate::app::kinds::validator::events::Overview;
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Product(Product::Validator));
+    let _ = studio.update(Msg::RibbonTab(1));
+    let fresh = bim_bcf::issues::Topic::new("Fresh duct", "bo");
+    let shut = bim_bcf::issues::Topic::new("Sprinkler", "bo");
+    studio.app.collab.issues.topics = vec![fresh.clone(), shut.clone()];
+    // nothing taken in yet: no overview
+    assert!(!accessibility(&studio).summary().iter().any(|n| n.contains("Fresh duct") && n.contains("New")));
+    studio.app.collab.overview = Some(Overview {
+        from: "from-bo.bcf".into(),
+        date: "2026-12-03T09:00:00Z".into(),
+        new: vec![(fresh.guid.clone(), "Fresh duct".into())],
+        changed: Vec::new(),
+        closed: vec![(shut.guid.clone(), "Sprinkler".into())],
+        gone: vec![("g".into(), "Shaft".into())],
+    });
+    let summary = accessibility(&studio).summary();
+    for line in ["Group: Changes since the last exchange: from-bo.bcf", "Button: New: Fresh duct", "Button: Closed: Sprinkler", "Row: Gone: Shaft", "Button: Close the overview"] {
+        assert!(summary.contains(&line.to_string()), "{line} in {summary:?}");
+    }
+    assert!(!summary.iter().any(|n| n.starts_with("Button: Changed")), "{summary:?}");
+    // in Dutch
+    studio.prefs.language = Language::Dutch;
+    let summary = accessibility(&studio).summary();
+    assert!(summary.contains(&"Group: Veranderd sinds de vorige uitwisseling: from-bo.bcf".to_string()) && summary.contains(&"Row: Verdwenen: Shaft".to_string()), "{summary:?}");
+    // choosing one of them picks the issue in the list
+    let _ = studio.update(Msg::App(Message::Collab(crate::app::kinds::validator::events::Event::Topic(Some(fresh.guid.clone())))));
+    assert_eq!(studio.app.collab.topic.as_deref(), Some(fresh.guid.as_str()));
+}
+
+#[test]
+fn the_issue_list_narrows_to_a_status_and_to_who_it_is_assigned_to() {
+    use crate::app::kinds::validator::events::Event;
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Product(Product::Validator));
+    let _ = studio.update(Msg::RibbonTab(1));
+    let mut topics = Vec::new();
+    for (title, status, whom) in [("Duct clash", "Open", "ann"), ("Stair width", "Resolved", "bob"), ("Door swing", "Open", "bob")] {
+        let mut topic = bim_bcf::issues::Topic::new(title, "bo");
+        topic.status = status.into();
+        topic.assigned_to = whom.into();
+        topics.push(topic);
+    }
+    studio.app.collab.issues.topics = topics;
+    let rows = |studio: &Studio| -> Vec<String> { accessibility(studio).summary().into_iter().filter_map(|n| n.strip_prefix("Row: Issue: ").map(str::to_string)).collect() };
+    assert_eq!(rows(&studio), ["Duct clash", "Stair width", "Door swing"]);
+    let say = |studio: &mut Studio, event: Event| {
+        let _ = studio.update(Msg::App(Message::Collab(event)));
+    };
+    say(&mut studio, Event::FilterStatus("Open".into()));
+    assert_eq!(rows(&studio), ["Duct clash", "Door swing"]);
+    say(&mut studio, Event::FilterAssignee("bob".into()));
+    assert_eq!(rows(&studio), ["Door swing"]);
+    // each filter lifts again by itself
+    say(&mut studio, Event::FilterStatus(String::new()));
+    assert_eq!(rows(&studio), ["Stair width", "Door swing"]);
+    say(&mut studio, Event::FilterAssignee(String::new()));
+    assert_eq!(rows(&studio).len(), 3);
+    // what the two lists to choose from hold: all first, then each status and each assignee
+    let names = |list: &[crate::app::kinds::validator::view::Choice]| list.iter().map(|c| c.1.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&studio.app.collab.filter_statuses)[..2], ["All statuses", "Open"]);
+    assert_eq!(names(&studio.app.collab.filter_people), ["Everyone", "ann", "bob"]);
+}
+
+#[test]
+fn the_pane_leaves_connecting_and_syncing_to_the_bcf_tab_and_keeps_the_fields() {
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Product(Product::Validator));
+    let _ = studio.update(Msg::RibbonTab(1));
+    studio.app.collab.server = Default::default();
+    studio.app.collab.setup_open = true;
+    let summary = accessibility(&studio).summary();
+    // the sharing through a folder is still set up in the pane
+    assert!(summary.contains(&"Button: Choose folder".to_string()), "{summary:?}");
+    // connecting and syncing are in the ribbon once; the pane no longer holds them
+    let count = |what: &str| summary.iter().filter(|s| s.as_str() == what).count();
+    assert_eq!(count("Button: Connect"), 1, "{summary:?}");
+    assert_eq!(count("Button: Sync"), 1, "{summary:?}");
+    assert_eq!(count("Button: Stop"), 0, "{summary:?}");
+    // the commands are on the tab
+    let bcf = ribbon_ids(&studio, RibbonPage::Bcf);
+    for id in ["bcf.server-setup", "bcf.server-connect", "bcf.server-sync", "bcf.server-off"] {
+        assert!(bcf.contains(&id), "{id}: {bcf:?}");
+    }
 }
 
 #[test]
@@ -1051,7 +1324,7 @@ fn leaving_the_modeller_ends_its_tool_in_every_project() {
     let _ = studio.update(Msg::App(Message::ModelTool(Some((ModelTool::Wall, "Wall")))));
     // a second project with a tool on, then back to the first
     let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
-    let _ = studio.update(Msg::App(Message::ModelTool(Some((ModelTool::Beam, "Beam")))));
+    let _ = studio.update(Msg::App(Message::ModelTool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")))));
     assert_eq!(studio.tabs.len(), 2);
     let _ = studio.update(Msg::SelectProject(0));
     assert!(studio.app.modeller.tool.is_some());
@@ -1096,6 +1369,19 @@ fn ifcx_is_a_product_of_its_own_and_shows_the_project_as_ifcx() {
 }
 
 #[test]
+fn the_product_chooser_stays_a_menu_at_every_width() {
+    let mut studio = Studio::new(App::default());
+    studio.products = vec![Product::Viewer, Product::Modeller];
+    studio.set_product(Product::Modeller);
+    for width in [800.0, 1280.0, 1920.0, 3840.0] {
+        studio.width = width;
+        let names = accessibility(&studio).summary();
+        assert!(names.iter().any(|n| n == "ComboBox: Modeller"), "{width}: {names:?}");
+        assert!(!names.iter().any(|n| n == "Tab: Modeller"));
+    }
+}
+
+#[test]
 fn a_build_of_one_product_shows_it_without_the_switch() {
     let mut studio = Studio::new(App::default());
     studio.products = vec![Product::Modeller];
@@ -1130,7 +1416,9 @@ fn tab_on_a_modelled_element_opens_edit_mode_and_its_keys_are_its_own() {
     let mut app = App::default();
     app.add_demo_building();
     let mut studio = Studio::new(app);
-    studio.app.select_modelled(bim_core::ElementId(2));
+    // a column: Tab on a floor or a wall opens its sketch, on any other element its points
+    let column = studio.app.modeller.model.iter().find(|e| matches!(e.shape, bim_core::Shape::Linear(_))).map(|e| e.id).expect("the demo building has a column or a beam");
+    studio.app.select_modelled(column);
     let before = studio.app.modeller.model.clone();
     let _ = studio.update(Msg::Navigate(Navigation::Next));
     let _ = studio.update(Msg::App(Message::DeletePicked));
@@ -1142,9 +1430,9 @@ fn tab_on_a_modelled_element_opens_edit_mode_and_its_keys_are_its_own() {
     // nothing selected: Tab moves the focus, edit mode stays shut
     let _ = studio.update(Msg::Navigate(Navigation::Next));
     assert!(studio.app.modeller.edit.is_none());
-    studio.app.select_modelled(bim_core::ElementId(2));
+    studio.app.select_modelled(column);
     let _ = studio.update(Msg::Navigate(Navigation::Next));
-    assert!(studio.app.modeller.edit.is_some(), "Tab opens edit mode");
+    assert!(studio.app.modeller.edit.is_some(), "Tab edits the points of a linear element");
     // G is edit mode's, not the grid's
     let grid = studio.app.grid;
     let _ = studio.update(Msg::Key(KeyPress { key: Key::Character("a".into()), modifiers: Modifiers::empty() }));
@@ -1185,6 +1473,56 @@ fn w_a_s_d_walk_in_the_validator_and_in_the_modeller_while_looking_around() {
 }
 
 #[test]
+fn tapping_di_uses_dimensions_in_the_model_and_on_paper() {
+    use iced::keyboard::{Key, Modifiers};
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let di = |studio: &mut Studio| {
+        let down = |key: &str| Msg::KeyDown(KeyPress { key: Key::Character(key.into()), modifiers: Modifiers::empty() });
+        let _ = studio.update(down("d"));
+        let _ = studio.update(Msg::App(Message::walk('d', false, false).unwrap()));
+        let _ = studio.update(down("i"));
+        assert!(!studio.app.is_walking() && !studio.app.modeller.grid_tool && studio.app.modeller.tool.is_none());
+    };
+    di(&mut studio);
+    assert_eq!(studio.app.measure.tool, Some(crate::measure::Tool::Dimension));
+    let _ = studio.update(Msg::App(Message::Escape));
+    let level = studio.app.document.levels()[0].path.as_str().into();
+    let _ = studio.update(Msg::App(Message::NewPlan(level)));
+    di(&mut studio);
+    assert!(studio.app.dimension_tool && studio.app.measure.tool.is_none());
+}
+
+#[test]
+fn held_wasd_moves_in_3d_and_tapping_wa_still_draws_a_wall() {
+    use iced::keyboard::{Key, Modifiers};
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let down = |key: char| Msg::KeyDown(KeyPress { key: Key::Character(key.to_string().into()), modifiers: Modifiers::empty() });
+    let up = |key: char| Msg::App(Message::walk(key, false, false).unwrap());
+    for key in "wasd".chars() {
+        let _ = studio.update(down(key));
+        studio.start_movement(Instant::now() + Duration::from_millis(170));
+        assert!(studio.app.is_walking());
+        let _ = studio.update(up(key));
+        assert!(!studio.app.is_walking());
+        assert!(studio.app.modeller.tool.is_none());
+    }
+    let _ = studio.update(down('w'));
+    let _ = studio.update(Msg::App(Message::WalkStop));
+    assert!(studio.movement_keys.is_empty());
+    for key in ['w', 'a'] {
+        let _ = studio.update(down(key));
+        let _ = studio.update(up(key));
+    }
+    assert!(matches!(studio.app.modeller.tool, Some((crate::app::modeller::ModelTool::Wall, _))));
+}
+
+#[test]
 fn a_splitter_drag_follows_the_cursor_within_bounds() {
     let mut studio = Studio::new(App::default());
     let start = studio.prefs.left_width;
@@ -1222,4 +1560,639 @@ fn old_preferences_still_load() {
     let old = r#"{"theme":"Forge","language":"Dutch","scale":1.25,"explorer_visible":false}"#;
     let prefs: Prefs = serde_json::from_str(old).unwrap();
     assert_eq!((prefs.theme(), prefs.language, prefs.scale()), (ThemeId::Light, Language::Dutch, 1.25));
+}
+
+#[test]
+fn escape_cancels_an_imported_component_grab_while_gr_is_still_possible() {
+    use iced::keyboard::{key::Named, Key, Modifiers};
+    use crate::{model::{Layer, Model}, selection::Pickable};
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    studio.app.set_model(std::sync::Arc::new(Model::new("triangle.obj".into(), "OBJ", vec![Layer {
+        positions: vec![0., 0., 0., 4., 0., 0., 0., 4., 0.],
+        indices: vec![0, 1, 2],
+        ..Default::default()
+    }])));
+    studio.app.click(Some(Pickable::Layer(0)), false);
+    let press = |key| Msg::Key(KeyPress { key, modifiers: Modifiers::empty() });
+    for suffix in ["", "x1"] {
+        let _ = studio.update(press(Key::Character("g".into())));
+        assert!(studio.app.moving_imported());
+        for c in suffix.chars() { let _ = studio.update(press(Key::Character(c.to_string().into()))); }
+        let _ = studio.update(press(Key::Named(Named::Escape)));
+        assert!(studio.app.modeller.edit.is_none());
+        assert!(studio.app.modeller.mesh_changes.is_empty());
+    }
+}
+
+#[test]
+fn f8_switches_ortho_f10_polar_f3_the_snaps_of_objects_and_x_holds_the_line_while_drawing() {
+    use crate::app::modeller::snaps::{AxisHold, Snap};
+    use iced::keyboard::{key::Named, Key, Modifiers};
+    let named = |n: Named| Msg::Key(KeyPress { key: Key::Named(n), modifiers: Modifiers::empty() });
+    let press = |c: &str| Msg::Key(KeyPress { key: Key::Character(c.into()), modifiers: Modifiers::empty() });
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    studio.app.new_model("Level 0");
+    assert!(studio.app.modeller.snaps.ortho);
+    let _ = studio.update(named(Named::F8));
+    assert!(!studio.app.modeller.snaps.ortho, "F8 switches Ortho off");
+    let _ = studio.update(named(Named::F8));
+    assert!(studio.app.modeller.snaps.ortho);
+    assert!(!studio.app.modeller.snaps.polar);
+    let _ = studio.update(named(Named::F10));
+    assert!(studio.app.modeller.snaps.polar, "F10 switches polar tracking on");
+    let _ = studio.update(named(Named::F10));
+    assert!(!studio.app.modeller.snaps.polar);
+    let _ = studio.update(named(Named::F3));
+    assert!(!studio.app.modeller.snaps.end && !studio.app.modeller.snaps.grid, "F3 puts the snaps of objects off");
+    let _ = studio.update(named(Named::F3));
+    assert!(studio.app.modeller.snaps.end && studio.app.modeller.snaps.grid, "and back on");
+    // X holds the line only while a tool draws
+    let _ = studio.update(press("x"));
+    assert!(studio.app.modeller.axis_hold.is_none());
+    studio.app.set_model_tool(Some((suite_modeller::ModelTool::Wall, "Wall")));
+    studio.app.modeller.points.push(glam::DVec3::ZERO);
+    let _ = studio.update(press("x"));
+    assert_eq!(studio.app.modeller.axis_hold, Some(AxisHold::X));
+    assert!(studio.app.modeller.snaps.is(Snap::Ortho));
+    // < starts the angle after a length
+    let _ = studio.update(press("3"));
+    let _ = studio.update(Msg::Key(KeyPress { key: Key::Character("<".into()), modifiers: Modifiers::SHIFT }));
+    assert_eq!(studio.app.modeller.length_typed, "3<");
+}
+
+/// Every command that is defined can be reached: from a ribbon group of some product, by a
+/// shortcut, or from a control the views name by its id (the backstage, panels, status bar).
+#[test]
+fn every_defined_command_is_reachable() {
+    let mut studio = Studio::new(App::default());
+    let mut on_ribbon: std::collections::HashSet<&'static str> = std::collections::HashSet::new();
+    for product in Product::ALL {
+        studio.set_product(product);
+        for page in product.pages() {
+            for (_, parts) in studio.ribbon_groups_of(*page) {
+                for part in parts {
+                    match part {
+                        RibbonPart::Large(id) => {
+                            on_ribbon.insert(id);
+                        }
+                        RibbonPart::Smalls(ids) => on_ribbon.extend(ids),
+                    }
+                }
+            }
+        }
+    }
+    // the shell's own views name commands too: a literal id in them is a control
+    let views = [include_str!("view.rs"), include_str!("mod.rs"), include_str!("products.rs"), include_str!("projects.rs"), include_str!("ui_control.rs"), include_str!("update.rs"), include_str!("feedback.rs")].concat();
+    let mut unreachable = Vec::new();
+    for command in studio.commands() {
+        let named = views.contains(&format!("\"{}\"", command.id));
+        // by design not on a ribbon: the backstage's own rows, the product tabs made from a
+        // list, and the door and window that the Frame button replaces
+        let elsewhere = ["file.save-project", "file.export-step", "file.export-ifc4x3", "model.door", "model.window"].contains(&command.id) || command.id.starts_with("product.");
+        if !on_ribbon.contains(command.id) && command.shortcut_label().is_none() && !named && !elsewhere {
+            unreachable.push(command.id);
+        }
+    }
+    assert!(unreachable.is_empty(), "commands on no ribbon group, shortcut or control: {unreachable:?}");
+}
+
+/// The kinds of a clash rule are one pick list that fits the right pane, not a row of seven
+/// buttons that runs out of width.
+#[test]
+fn the_kind_of_a_clash_rule_is_a_pick_list_that_fits_the_pane() {
+    use suite_validator::panel::{Event, Tab};
+    use crate::app::ext::*;
+    for (language, name) in [(Language::Dutch, "Soort regel"), (Language::English, "Rule kind")] {
+        for width in [1280.0, 900.0] {
+            let mut app = App::default();
+            let _ = app.collab_update(Event::Tab(Tab::Clashes));
+            let _ = app.collab_update(Event::AddClashRule);
+            let mut studio = Studio::new(app);
+            studio.prefs.language = language;
+            studio.width = width;
+            studio.set_product(Product::Validator);
+            let found = accessibility(&studio);
+            let kinds: Vec<_> = found.nodes.iter().filter(|f| f.node.name.ends_with(name)).collect();
+            assert!(!kinds.is_empty(), "{language:?} {width}: {:?}", found.summary());
+            for kind in kinds {
+                let bounds = kind.bounds;
+                assert!(bounds.width >= 80.0 && bounds.x >= 0.0 && bounds.x + bounds.width <= width, "{language:?} {width}: {bounds:?}");
+            }
+            assert!(!found.summary().iter().any(|n| n.ends_with(" Moet") || n.ends_with(" Must")), "no row of kind buttons");
+        }
+    }
+}
+
+/// With peil and NAP both shown, a level row keeps its buttons their width: the height has a
+/// line of its own.
+#[test]
+fn a_level_row_with_peil_and_nap_keeps_its_buttons_whole() {
+    use crate::app::ExplorerTab;
+    for language in [Language::Dutch, Language::English] {
+        let mut app = App::default();
+        app.add_demo_building();
+        app.document.set_reference_height(Some(1.5)).unwrap();
+        app.document.set_level_basis(bim_core::LevelBasis::Both);
+        app.explorer_tab = ExplorerTab::Levels;
+        let mut studio = Studio::new(app);
+        studio.prefs.language = language;
+        studio.prefs.left = true;
+        studio.set_product(Product::Modeller);
+        let mut ui = iced_test::simulator(studio.view());
+        let underlay = ui.find(language.text("Onderlegger", "Underlay")).expect("the underlay button").visible_bounds().unwrap_or_default();
+        // the list runs from the highest level down: the first button is the highest level's
+        let top = studio.app.document.levels().last().unwrap().elevation;
+        let height = ui.find(format!("{} m", studio.app.document.level_label(top)).as_str()).expect("the height of the highest level").visible_bounds().unwrap_or_default();
+        assert!(underlay.width > 0.0 && height.width > 0.0, "{language:?}: {underlay:?} {height:?}");
+        // below it and not beside it, where the two ran out of width
+        assert!(underlay.y >= height.y + height.height - 1.0, "{language:?}: {underlay:?} {height:?}");
+    }
+}
+
+/// A long status message is cut to the room the bar has beside the version and the snaps, and
+/// says all of it in a tooltip; a short one is left alone.
+#[test]
+fn a_long_status_message_is_one_line_with_the_whole_text_in_a_tooltip() {
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::Dutch;
+    studio.set_product(Product::Modeller);
+    studio.width = 1280.0;
+    studio.app.status = Status::Error(bim_core::options::OptionsRefusal::ViewOnly.reason().to_string());
+    let (line, full) = studio.status_line();
+    let full = full.expect("cut");
+    assert_eq!(full, studio.status_text());
+    assert!(line.ends_with('…') && line.chars().count() < full.chars().count(), "{line}");
+    // 11 px text, about 6.5 px a character, beside the version, the snaps and the lamp
+    assert!(line.chars().count() as f32 * 6.5 < 1280.0 - 640.0 - 150.0, "{line}");
+    studio.app.status = Status::Ready;
+    assert_eq!(studio.status_line(), ("Gereed".to_string(), None));
+}
+
+#[test]
+fn what_the_app_says_about_a_file_and_its_tab_is_in_the_language_of_the_window() {
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::Dutch;
+    // the shell tells the app the language, as every update and view does
+    crate::app::set_ui_language(studio.prefs.language);
+    studio.app.set_scene(std::sync::Arc::new(crate::model::Model::new(PathBuf::from("box.obj"), "OBJ", Vec::new())));
+    let said = studio.status_text();
+    assert!(said.starts_with("box.obj geladen in "), "{said}");
+    assert!(said.ends_with(" s") && said.contains(','), "a decimal comma: {said}");
+    assert_eq!(Studio::shown_model_name("3 models", Language::Dutch), "3 modellen");
+    assert_eq!(Studio::shown_model_name("3 models", Language::English), "3 models");
+    assert_eq!(Studio::shown_model_name("huis.ifc", Language::Dutch), "huis.ifc");
+    studio.prefs.language = Language::English;
+    crate::app::set_ui_language(Language::English);
+    studio.app.set_scene(std::sync::Arc::new(crate::model::Model::new(PathBuf::from("box.obj"), "OBJ", Vec::new())));
+    assert!(studio.status_text().starts_with("Loaded box.obj in "));
+}
+
+#[test]
+fn the_foundation_group_draws_a_driving_zone() {
+    let mut app = App::default();
+    app.new_model("Ground");
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    assert_eq!(model_group_with(&studio, "model.zone"), ["model.zone", "model.assign-zone"]);
+    let group = studio.ribbon_groups_of(RibbonPage::Model).into_iter().find(|g| g.1.iter().any(|p| matches!(p, RibbonPart::Large("model.zone")))).unwrap().0;
+    assert_eq!(group, studio.l().text("Fundering", "Foundation"));
+    assert!(studio.command("model.zone").enabled);
+    // the button opens the zone's sketch, with no tool strip; pressed again it closes it
+    let press = |studio: &mut Studio| {
+        let _ = studio.update(studio.command("model.zone").message);
+    };
+    press(&mut studio);
+    assert!(studio.app.modeller.sketch.as_ref().is_some_and(|s| s.zone));
+    assert!(studio.app.modeller.tool.is_none());
+    assert!(studio.command("model.zone").kind == openaec_ui::design::command::CommandKind::Mode(true));
+    press(&mut studio);
+    assert!(studio.app.modeller.sketch.is_none());
+}
+
+#[test]
+fn piles_and_one_zone_selected_are_assigned_to_the_zone_from_the_foundation_group() {
+    use bim_core::pile::{DrivingZone, ZoneLink};
+    use bim_core::{Element, LinearDef, ProfileDef, Shape};
+    use glam::{DVec2, DVec3};
+    let mut app = App::default();
+    app.new_model("Ground");
+    let pile = |app: &mut App, x: f64| {
+        let l = LinearDef { role: Default::default(), start: DVec3::new(x, 0.0, -18.93), end: DVec3::new(x, 0.0, -0.93), profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0 };
+        let mut e = Element::in_project(&app.modeller.model.grid, "Pile", None, Shape::Linear(l));
+        e.kind_data.pile_data_mut();
+        app.modeller.model.add(e).unwrap()
+    };
+    let (p, q) = (pile(&mut app, 0.0), pile(&mut app, 2.0));
+    let outline = vec![DVec2::new(-1.0, -1.0), DVec2::new(6.0, -1.0), DVec2::new(6.0, 2.0), DVec2::new(-1.0, 2.0)];
+    let zone = DrivingZone { driving_level: Some(-0.5), tip_level: Some(-16.0), cone_resistance: None }.element(&app.modeller.model.grid, "Zone A", None, outline, 0.25);
+    let zone = app.modeller.model.add(zone).unwrap();
+    app.show_modelled();
+    app.settle_modelled();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    assert_eq!(model_group_with(&studio, "model.assign-zone"), ["model.zone", "model.assign-zone"]);
+    // (the buttons are made again after a change of the selection)
+    let fresh = |studio: &mut Studio| *studio.commands_kept.lock().unwrap() = None;
+    // piles alone, or a zone alone, have nothing to assign
+    studio.app.select_modelled_all(&[p, q]);
+    fresh(&mut studio);
+    assert!(!studio.command("model.assign-zone").enabled);
+    studio.app.select_modelled(zone);
+    fresh(&mut studio);
+    assert!(!studio.command("model.assign-zone").enabled);
+    // two piles and the zone: the button assigns the piles; they keep their values until locked
+    studio.app.select_modelled_all(&[p, q, zone]);
+    fresh(&mut studio);
+    assert!(studio.command("model.assign-zone").enabled);
+    let _ = studio.update(studio.command("model.assign-zone").message);
+    let m = &studio.app.modeller.model;
+    assert_eq!(m.pile_values(p).unwrap().zone, Some(ZoneLink { zone, locked: false }));
+    assert_eq!(m.pile_values(q).unwrap().zone, Some(ZoneLink { zone, locked: false }));
+    assert_eq!(m.pile_values(p).unwrap().levels.head, -0.93);
+    assert_eq!(m.piles_of_zone(zone).len(), 2);
+    // one step takes both back
+    let _ = studio.update(Msg::App(Message::Undo));
+    assert!(studio.app.modeller.model.piles_of_zone(zone).is_empty());
+}
+
+/// The button that registers a column as a pile and the checkbox that locks a pile to its zone are
+/// controls like the others: a screen reader gets a name for each.
+#[test]
+fn the_pile_controls_of_the_properties_have_a_name() {
+    use bim_core::pile::DrivingZone;
+    use bim_core::{Element, LinearDef, ProfileDef, Shape};
+    use glam::{DVec2, DVec3};
+    let mut app = App::default();
+    app.new_model("Ground");
+    // (a column that ends below the level is taken for a pile, so the column stands above it)
+    let linear = |app: &mut App, x: f64, z: f64| {
+        let l = LinearDef { role: Default::default(), start: DVec3::new(x, 0.0, z), end: DVec3::new(x, 0.0, z + 3.0), profile: ProfileDef::Circle { diameter: 0.3 }, roll: 0.0 };
+        Element::in_project(&app.modeller.model.grid, "Member", None, Shape::Linear(l))
+    };
+    let column = {
+        let e = linear(&mut app, 4.0, 1.0);
+        app.modeller.model.add(e).unwrap()
+    };
+    let pile = {
+        let mut e = linear(&mut app, 0.0, -3.0);
+        e.kind_data.pile_data_mut();
+        app.modeller.model.add(e).unwrap()
+    };
+    let outline = vec![DVec2::new(-1.0, -1.0), DVec2::new(2.0, -1.0), DVec2::new(2.0, 2.0), DVec2::new(-1.0, 2.0)];
+    let zone = DrivingZone { driving_level: Some(-0.5), tip_level: Some(-16.0), cone_resistance: None }.element(&app.modeller.model.grid, "Zone A", None, outline, 0.25);
+    let zone = app.modeller.model.add(zone).unwrap();
+    app.modeller.model.assign_to_zone(pile, zone, false).unwrap();
+    app.show_modelled();
+    app.settle_modelled();
+    let mut studio = Studio::new(app);
+    studio.prefs.language = Language::English;
+    studio.set_product(Product::Modeller);
+    studio.prefs.right = true;
+    studio.app.select_modelled(column);
+    let names = accessibility(&studio).summary();
+    assert!(names.contains(&"Button: Register as pile".to_string()), "{names:?}");
+    studio.app.select_modelled(pile);
+    let names = accessibility(&studio).summary();
+    assert!(names.contains(&"CheckBox: Locked to zone".to_string()), "{names:?}");
+    // in Dutch they are named in Dutch
+    studio.prefs.language = Language::Dutch;
+    studio.app.select_modelled(column);
+    assert!(accessibility(&studio).summary().contains(&"Button: Opnemen in paalstaat".to_string()));
+}
+
+/// The wall tool with its first point set: digits typed on the keyboard make the preview that long
+/// at once, Enter places exactly that wall, and one undo takes it away.
+#[test]
+fn a_length_typed_with_the_wall_tool_shows_in_the_preview_and_enter_places_it_in_one_step() {
+    use crate::app::modeller::ModelTool;
+    use iced::keyboard::{Key, Modifiers};
+    let key = |k: Key| Msg::Key(KeyPress { key: k, modifiers: Modifiers::empty() });
+    let mut app = App::default();
+    app.new_model("Level 0");
+    app.viewport_size = (1000.0, 800.0);
+    app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+    app.camera.ortho = true;
+    app.camera.target = glam::Vec3::ZERO;
+    app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
+    app.modeller.in_modeller = true;
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    studio.app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+    let (sx, sy) = studio.app.on_screen(glam::DVec3::new(1.0, 1.0, 0.0), 1000.0, 800.0).unwrap();
+    let _ = studio.update(Msg::App(Message::Navigate(crate::viewport::Navigate::Pick { x: sx, y: sy, width: 1000.0, height: 800.0, add: false })));
+    // the cursor lies in +x, a metre from the first point
+    studio.app.modeller.cursor = Some(glam::DVec3::new(2.0, 1.0, 0.0));
+    let width = |app: &App| {
+        let o = app.placing_overlay(iced::Color::BLACK).unwrap();
+        let all: Vec<glam::Vec3> = o.faces.iter().flatten().flatten().copied().collect();
+        all.iter().map(|p| p.x).fold(f32::MIN, f32::max) - all.iter().map(|p| p.x).fold(f32::MAX, f32::min)
+    };
+    assert!((width(&studio.app) - 1.0).abs() < 1e-4);
+    for c in "3500".chars() {
+        let _ = studio.update(key(Key::Character(c.to_string().into())));
+    }
+    assert!((width(&studio.app) - 3.5).abs() < 1e-4, "the preview is as long as what was typed: {}", width(&studio.app));
+    // a digit taken back with Backspace
+    let _ = studio.update(Msg::App(Message::DeletePicked));
+    assert!((width(&studio.app) - 0.35).abs() < 1e-4, "{}", width(&studio.app));
+    let _ = studio.update(key(Key::Character("0".into())));
+    let before = studio.app.modeller.model.iter().count();
+    let _ = studio.update(Msg::App(Message::MeasureFinish));
+    assert_eq!(studio.app.modeller.model.iter().count(), before + 1);
+    let wall = studio.app.modeller.model.iter().last().unwrap().shape_in_project(&studio.app.modeller.model.grid);
+    match wall {
+        bim_core::Shape::Planar(bim_core::PlanarDef { form: bim_core::element::PlanarForm::Wall { start, end, .. }, .. }) => {
+            assert!(((end - start).length() - 3.5).abs() < 1e-9 && (end - start).y.abs() < 1e-9, "{start} {end}");
+        }
+        other => panic!("{other:?}"),
+    }
+    // the chain goes on clean, and one undo takes the wall away
+    assert!(studio.app.modeller.length_typed.is_empty());
+    let _ = studio.update(Msg::App(Message::Undo));
+    assert_eq!(studio.app.modeller.model.iter().count(), before);
+}
+
+/// The tooltip of a command of the Modeller names the letters that give it: its pairs, then its
+/// letter alone. Elsewhere those letters mean nothing, so nothing is said.
+#[test]
+fn the_tooltips_of_the_modeller_name_the_letters_of_their_commands() {
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    let description = |studio: &Studio, id: &str| studio.command(id).description();
+    assert!(description(&studio, "model.wall").ends_with("(WA, W)"), "{}", description(&studio, "model.wall"));
+    assert!(description(&studio, "model.copy").ends_with("(CO)"), "{}", description(&studio, "model.copy"));
+    assert!(description(&studio, "annotate.level").ends_with("(LV)"));
+    assert!(description(&studio, "edit.offset").ends_with("(OF)"));
+    assert!(description(&studio, "camera.fit").ends_with("(ZA)"));
+    // a command without letters keeps its own text
+    assert_eq!(description(&studio, "file.new"), studio.command("file.new").label);
+    let mut viewer = Studio::new(App::default());
+    viewer.set_product(Product::Viewer);
+    assert!(!description(&viewer, "model.wall").contains("(WA"));
+}
+
+/// Two letters typed at once are a command (WA the wall), Esc ends it, and the space bar runs it
+/// again; a letter that waits for its pair is dropped by Esc.
+#[test]
+fn two_letters_start_a_command_esc_ends_it_and_space_runs_it_again() {
+    use iced::keyboard::{key::Named, Key, Modifiers};
+    let named = |n: Named| Msg::Key(KeyPress { key: Key::Named(n), modifiers: Modifiers::empty() });
+    let press = |c: &str| Msg::Key(KeyPress { key: Key::Character(c.into()), modifiers: Modifiers::empty() });
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    studio.app.new_model("Level 0");
+    let tool = |studio: &Studio| studio.app.modeller.tool.map(|t| t.0);
+    let _ = studio.update(press("w"));
+    let _ = studio.update(press("a"));
+    assert_eq!(tool(&studio), Some(suite_modeller::ModelTool::Wall));
+    let _ = studio.update(named(Named::Escape));
+    assert_eq!(tool(&studio), None);
+    let _ = studio.update(named(Named::Space));
+    assert_eq!(tool(&studio), Some(suite_modeller::ModelTool::Wall));
+    // Space with the tool on does not start another
+    let _ = studio.update(named(Named::Space));
+    assert_eq!(tool(&studio), Some(suite_modeller::ModelTool::Wall));
+    // a letter waiting for its pair goes with Esc, and the tool stays
+    let _ = studio.update(press("l"));
+    assert_eq!(studio.keys.pending(), Some('l'));
+    let _ = studio.update(named(Named::Escape));
+    assert_eq!(studio.keys.pending(), None);
+    assert_eq!(tool(&studio), Some(suite_modeller::ModelTool::Wall));
+}
+
+#[test]
+fn h_hides_the_selection_and_shift_h_shows_all_again_in_the_modeller_while_shift_i_isolates_it() {
+    use iced::keyboard::{Key, Modifiers};
+    let key = |c: &str, shift: bool| Msg::Key(KeyPress { key: Key::Character(c.into()), modifiers: if shift { Modifiers::SHIFT } else { Modifiers::empty() } });
+    let mut app = App::default();
+    app.add_demo_building();
+    app.select_modelled(bim_core::ElementId(2));
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    assert!(studio.app.hidden.is_empty());
+    // H: the selected wall goes
+    let _ = studio.update(key("h", false));
+    let _ = studio.update(Msg::KeyWindow);
+    assert!(!studio.app.hidden.is_empty(), "H hides the selection");
+    let hidden = studio.app.hidden.len();
+    // Shift+H: all of it back (it did not hide once more)
+    let _ = studio.update(key("H", true));
+    assert!(studio.app.hidden.is_empty(), "Shift+H shows all");
+    // I alone is the grid tool; Shift+I isolates: every unit but the selected one is hidden
+    studio.app.select_modelled(bim_core::ElementId(2));
+    let _ = studio.update(key("I", true));
+    assert!(studio.app.hidden.len() > hidden, "Shift+I hides all but the selection");
+    assert!(!studio.app.modeller.grid_tool, "and starts no grid tool");
+    let _ = studio.update(key("H", true));
+    let _ = studio.update(key("i", false));
+    assert!(studio.app.modeller.grid_tool, "I alone is still the grid tool");
+}
+
+/// The sketch's tools, Finish and Cancel are the buttons of a ribbon tab of their own while a
+/// sketch is open, not a bar over the view; they end up where Tab, Esc and the two-letter keys do.
+#[test]
+fn the_sketch_tools_are_a_ribbon_tab_of_their_own_while_a_sketch_is_open() {
+    use suite_modeller::sketch::SketchTool;
+    use openaec_ui::design::command::CommandKind;
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let ids_of = |studio: &Studio, page: RibbonPage| -> Vec<&'static str> {
+        studio.ribbon_groups_of(page).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
+    };
+    // no sketch: no tab, and the tools are off
+    assert!(!studio.ribbon_pages().contains(&RibbonPage::Sketch));
+    assert_eq!(studio.ribbon_page(), RibbonPage::Model);
+    assert!(!studio.command("sketch.line").enabled && !studio.command("sketch.finish").enabled);
+    // the Roof button opens a sketch: the tab is there and shown, with every tool and the two
+    // ends, all of them large buttons
+    let _ = studio.update(studio.command("model.roof").message);
+    assert!(studio.app.modeller.sketch.is_some());
+    assert_eq!(studio.ribbon_pages().last(), Some(&RibbonPage::Sketch));
+    assert_eq!(studio.ribbon_page(), RibbonPage::Sketch, "the tab is selected when the sketch opens");
+    let ids = ids_of(&studio, RibbonPage::Sketch);
+    for id in ["sketch.pick", "sketch.line", "sketch.arc", "sketch.circle", "sketch.ellipse", "sketch.spline", "sketch.rectangle", "sketch.trace", "sketch.trim", "sketch.copy", "sketch.finish", "sketch.cancel"] {
+        assert!(ids.contains(&id) && studio.command(id).enabled, "{id}: {ids:?}");
+    }
+    assert!(studio.ribbon_groups_of(RibbonPage::Sketch).iter().flat_map(|g| g.1.iter()).all(|p| matches!(p, RibbonPart::Large(_))));
+    // the tools are no longer a group of the Model tab
+    assert!(ids_of(&studio, RibbonPage::Model).iter().all(|id| !id.starts_with("sketch.")));
+    // a stair's climb line is a tool of a stair's sketch alone
+    assert!(!ids.contains(&"sketch.path"));
+    // the tool that is on shows so; a press changes it
+    assert!(studio.command("sketch.line").kind == CommandKind::Mode(true));
+    let _ = studio.update(studio.command("sketch.rectangle").message);
+    assert_eq!(studio.app.modeller.sketch.as_ref().map(|s| s.tool), Some(SketchTool::Rectangle));
+    assert!(studio.command("sketch.rectangle").kind == CommandKind::Mode(true) && studio.command("sketch.line").kind == CommandKind::Mode(false));
+    let _ = studio.update(studio.command("sketch.spline").message);
+    assert_eq!(studio.app.modeller.sketch.as_ref().map(|s| s.tool), Some(SketchTool::Spline));
+    // another tab can be chosen meanwhile; the sketch stays, and so does the tab
+    let _ = studio.update(Msg::RibbonTab(1));
+    assert_eq!(studio.ribbon_page(), RibbonPage::Draw);
+    assert!(studio.ribbon_pages().contains(&RibbonPage::Sketch));
+    // Finish asks the sketch to end as Tab does: an empty sketch says why it cannot
+    let _ = studio.update(studio.command("sketch.finish").message);
+    assert!(studio.app.modeller.sketch.as_ref().is_some_and(|s| s.error.is_some()));
+    // Cancel ends the sketch, the tab goes with it, and the tab chosen last stays
+    let _ = studio.update(studio.command("sketch.cancel").message);
+    assert!(studio.app.modeller.sketch.is_none());
+    assert!(!studio.ribbon_pages().contains(&RibbonPage::Sketch));
+    assert_eq!(studio.ribbon_page(), RibbonPage::Draw);
+    // opened and left on the Sketch tab, the tab that was shown before comes back
+    let _ = studio.update(Msg::RibbonTab(0));
+    let _ = studio.update(studio.command("model.roof").message);
+    assert_eq!(studio.ribbon_page(), RibbonPage::Sketch);
+    let _ = studio.update(studio.command("sketch.cancel").message);
+    assert_eq!(studio.ribbon_page(), RibbonPage::Model);
+    // a stair's sketch has the climb line too
+    studio.app.set_model_tool(Some((suite_modeller::ModelTool::Stair, "Stair")));
+    studio.app.toggle_stair_sketch();
+    assert!(ids_of(&studio, RibbonPage::Sketch).contains(&"sketch.path") && studio.command("sketch.path").enabled);
+}
+
+#[test]
+fn a_selected_floor_has_an_edit_sketch_button_that_opens_its_outline_as_a_sketch() {
+    use openaec_ui::design::command::CommandKind;
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let group_of = |studio: &Studio| -> Vec<&'static str> {
+        studio.ribbon_groups_of(RibbonPage::Model).iter().filter(|g| g.0 == studio.l().text("Schets", "Sketch")).flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
+    };
+    let tab_of = |studio: &Studio| -> Vec<&'static str> {
+        studio.ribbon_groups_of(RibbonPage::Sketch).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
+    };
+    // nothing selected: no such button, and the command is off
+    assert!(!group_of(&studio).contains(&"sketch.edit") && !studio.command("sketch.edit").enabled);
+    // a floor selected: the group is there with the button, which is on
+    let floor = studio.app.modeller.model.iter().find(|e| e.class() == "IfcSlab").map(|e| e.id).expect("the demo building has a floor");
+    studio.app.select_modelled(floor);
+    let _ = studio.update(Msg::RibbonFold(None));
+    assert!(group_of(&studio).contains(&"sketch.edit") && studio.command("sketch.edit").enabled);
+    // a press opens the floor's outline as a sketch: the button goes, and the Sketch tab has the tools
+    let _ = studio.update(studio.command("sketch.edit").message);
+    assert_eq!(studio.app.modeller.sketch.as_ref().map(|s| s.element), Some(Some(floor)));
+    assert!(!group_of(&studio).contains(&"sketch.edit"));
+    let ids = tab_of(&studio);
+    assert!(ids.contains(&"sketch.ellipse") && ids.contains(&"sketch.finish"), "{ids:?}");
+    // the Ellipse tool is one of them
+    let _ = studio.update(studio.command("sketch.ellipse").message);
+    assert_eq!(studio.app.modeller.sketch.as_ref().map(|s| s.tool), Some(suite_modeller::sketch::SketchTool::Ellipse));
+    assert!(studio.command("sketch.ellipse").kind == CommandKind::Mode(true));
+}
+
+#[test]
+fn tab_on_a_floor_opens_the_sketch_tab_and_a_tool_is_two_letters_typed_in_it() {
+    use iced::keyboard::{Key, Modifiers};
+    use openaec_ui::keyboard::Navigation;
+    use suite_modeller::sketch::SketchTool;
+    let press = |c: &str| Msg::Key(KeyPress { key: Key::Character(c.into()), modifiers: Modifiers::empty() });
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let floor = studio.app.modeller.model.iter().find(|e| e.class() == "IfcSlab").map(|e| e.id).expect("the demo building has a floor");
+    studio.app.select_modelled(floor);
+    let _ = studio.update(Msg::Navigate(Navigation::Next));
+    assert!(studio.app.modeller.sketch.is_some());
+    assert_eq!(studio.ribbon_page(), RibbonPage::Sketch, "the Sketch tab opens with the sketch");
+    let state = |studio: &Studio| studio.app.modeller.sketch.as_ref().map(|s| (s.tool, s.pending));
+    // T alone waits; T and R together are Trim
+    let _ = studio.update(press("t"));
+    assert_eq!(state(&studio), Some((SketchTool::Pick, Some('t'))));
+    let _ = studio.update(press("r"));
+    assert_eq!(state(&studio), Some((SketchTool::Trim, None)));
+    // Esc lets a waiting letter go and leaves the sketch open
+    let _ = studio.update(press("l"));
+    assert_eq!(state(&studio), Some((SketchTool::Trim, Some('l'))));
+    let _ = studio.update(Msg::Key(KeyPress { key: Key::Named(iced::keyboard::key::Named::Escape), modifiers: Modifiers::empty() }));
+    assert_eq!(state(&studio), Some((SketchTool::Trim, None)));
+    // the two letters of the other tools, in capitals too
+    for (pair, tool) in [("li", SketchTool::Line), ("sp", SketchTool::Spline), ("PK", SketchTool::Trace)] {
+        for c in pair.chars() {
+            let _ = studio.update(press(&c.to_string()));
+        }
+        assert_eq!(state(&studio).map(|s| s.0), Some(tool), "{pair}");
+    }
+    // Tab finishes the sketch: the tab goes and the tab that was shown comes back
+    let _ = studio.update(Msg::Navigate(Navigation::Next));
+    assert!(studio.app.modeller.sketch.is_none());
+    assert_eq!(studio.ribbon_page(), RibbonPage::Model);
+}
+
+#[test]
+fn new_or_open_over_work_not_saved_goes_to_a_tab_of_its_own() {
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    // a grid line drawn and not saved: the next new model opens beside it, and the work stays
+    studio.app.modeller_insert_grid_for_test();
+    let tabs = studio.tabs.len();
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    assert_eq!(studio.tabs.len(), tabs + 1);
+    assert!(studio.parked.iter().any(|(_, app)| app.unsaved()), "the work not saved is in its own tab still");
+    assert!(!studio.app.unsaved());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_copy_of_the_work_not_saved_is_kept_and_what_a_crashed_run_left_is_offered() {
+    let dir = std::env::temp_dir().join(format!("o3v-recovery-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut studio = Studio::new(App::default());
+    studio.recovery_dir_set = Some(dir.clone());
+    studio.set_product(Product::Modeller);
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    let files = |dir: &std::path::Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).map(|e| e.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        names.sort();
+        names
+    };
+    // nothing not saved: no copy
+    let _ = studio.update(Msg::Autosave);
+    assert!(files(&dir).is_empty());
+    // a grid line drawn: a copy of this run, an IFCX file the app reads back
+    studio.app.modeller_insert_grid_for_test();
+    let _ = studio.update(Msg::Autosave);
+    let kept = files(&dir);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].starts_with(&format!("{}-", std::process::id())) && kept[0].ends_with(".ifcx"), "{kept:?}");
+    let text = std::fs::read_to_string(dir.join(&kept[0])).unwrap();
+    assert!(text.contains("ifcx") || text.contains("IFCX") || text.starts_with('{'), "an IFCX file");
+    // saved: the copy goes
+    studio.app.saved_to_for_test(std::path::Path::new("project.ifcx"));
+    let _ = studio.update(Msg::Autosave);
+    assert!(files(&dir).is_empty());
+    // a copy another run left (a crash) is offered: by its name, and only that one
+    std::fs::write(dir.join("1-3-house.ifcx"), b"{}").unwrap();
+    std::fs::write(dir.join(format!("{}-9-mine.ifcx", std::process::id())), b"{}").unwrap();
+    let left = super::recovery::left_over(&dir, std::time::Duration::ZERO);
+    assert_eq!(left.len(), 1);
+    assert_eq!(super::recovery::name_of(&left[0]), "house");
+    // thrown away: it goes
+    studio.recovered = left;
+    studio.dialog = Some(Dialog::Recover);
+    let _ = studio.update(Msg::Recover(false));
+    assert!(studio.dialog.is_none() && !dir.join("1-3-house.ifcx").exists());
+    // closing the window removes the copies of this run
+    let _ = studio.update(Msg::CloseAnyway(None));
+    assert!(files(&dir).is_empty(), "{:?}", files(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The page around the embedded viewer lays a drawing under the model: the viewer, which changes
+/// no model, takes the drawing that was read.
+#[test]
+fn the_viewer_takes_a_drawing_laid_under_the_model() {
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Viewer);
+    let level = std::sync::Arc::<str>::from(studio.app.document.levels()[0].path.as_str());
+    let _ = studio.update(Msg::App(Message::UnderlayRead(level, "plan.dxf".into(), Ok((vec![[[1.0, 1.0], [7.0, 1.0]]], 0)))));
+    assert_eq!(studio.app.underlays.len(), 1);
 }

@@ -2,6 +2,8 @@
 //! view and saved views.
 
 pub mod camera;
+pub mod chunks;
+pub mod occlusion;
 pub mod caps;
 pub mod explode;
 pub mod section;

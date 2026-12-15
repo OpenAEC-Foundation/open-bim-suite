@@ -12,6 +12,10 @@ pub struct Level {
     pub added: bool,
 }
 
+/// The key under which a model's project information holds where the site's reference height
+/// lies: the height of the project's zero level above NAP, in metres (`IfcSite.RefElevation`).
+pub const SITE_REFERENCE_KEY: &str = "Site reference elevation (m)";
+
 /// Why a level was not added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LevelError {
@@ -75,6 +79,53 @@ impl Document {
         self.levels.retain(|l| !(l.added && l.path == path));
         self.drop_orphan_plans();
         self.levels.len() < before
+    }
+
+    /// The height of the project's zero level above NAP, in metres; `None` while the project does
+    /// not say.
+    pub fn reference_height(&self) -> Option<f64> {
+        self.reference_height
+    }
+
+    /// Says where the project's zero level lies above NAP (`None`: it does not say). The level
+    /// marks say their heights anew. A height that is not a number is refused.
+    pub fn set_reference_height(&mut self, height: Option<f64>) -> Result<(), LevelError> {
+        if height.is_some_and(|h| !h.is_finite()) {
+            return Err(LevelError::BadElevation);
+        }
+        self.reference_height = height.map(micrometres);
+        self.retext_level_marks();
+        Ok(())
+    }
+
+    /// How levels and level marks show their height.
+    pub fn level_basis(&self) -> bim_core::LevelBasis {
+        self.level_basis
+    }
+
+    /// Shows heights relative to the project zero, to NAP or both; the level marks say theirs anew.
+    pub fn set_level_basis(&mut self, basis: bim_core::LevelBasis) {
+        self.level_basis = basis;
+        self.retext_level_marks();
+    }
+
+    /// A height relative to the project zero as text, on the basis chosen.
+    pub fn level_label(&self, z: f64) -> String {
+        bim_core::nap::level_label(z, self.reference_height, self.level_basis)
+    }
+
+    /// Every level mark says its height as the document shows heights now.
+    pub(super) fn retext_level_marks(&mut self) {
+        let texts: Vec<(usize, usize, String)> = self
+            .sections
+            .iter()
+            .enumerate()
+            .flat_map(|(s, section)| section.notes.iter().enumerate().filter(|(_, n)| n.level).map(move |(n, note)| (s, n, note.at[1])))
+            .map(|(s, n, z)| (s, n, self.level_label(z)))
+            .collect();
+        for (s, n, text) in texts {
+            self.sections[s].notes[n].text = text;
+        }
     }
 
     /// The level at `path`.

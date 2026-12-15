@@ -14,6 +14,7 @@
 use crate::profile::{Profile, ProfileDef};
 use crate::solid::{Axes, Plane, Solid};
 use crate::tile::{TileGrid, TileKey};
+use bim_library::meeting::Meeting;
 use crate::{positive, Refusal, LINEAR_TOLERANCE};
 use glam::{DVec2, DVec3};
 use serde::{Deserialize, Serialize};
@@ -198,16 +199,6 @@ impl LinearRole {
         self != LinearRole::Member
     }
 
-    /// The IFC class of a run in this role; none for a member, whose class follows from its axis.
-    pub fn segment_class(self) -> Option<&'static str> {
-        match self {
-            LinearRole::Member => None,
-            LinearRole::Duct => Some("IfcDuctSegment"),
-            LinearRole::Pipe => Some("IfcPipeSegment"),
-            LinearRole::CableTray => Some("IfcCableCarrierSegment"),
-        }
-    }
-
     /// The IFC class of a fitting between two runs in this role.
     pub fn fitting_class(self) -> &'static str {
         match self {
@@ -216,6 +207,264 @@ impl LinearRole {
             LinearRole::Pipe => "IfcPipeFitting",
             LinearRole::CableTray => "IfcCableCarrierFitting",
         }
+    }
+}
+
+/// What a linear element is: the one option on the one linear element. A beam, a column, a duct,
+/// a pipe, a cable tray, a pile and a reinforcing bar are all a profile along a line; this says
+/// which of them it is, and with it which parameters it has and what it may be joined to.
+///
+/// [`Element::linear_kind`] is the only place the kind is read from the fields of an element
+/// (`role`, its [`crate::LinearData`] and the axis). Code that has to decide what a
+/// linear element may do asks the kind (`takes_grade`, `takes_fall`, ...), never the IFC class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LinearKind {
+    Beam,
+    Column,
+    Member,
+    Duct,
+    Pipe,
+    CableTray,
+    Pile,
+    ReinforcingBar,
+}
+
+/// What a meeting of two linear elements becomes, per way of meeting (see
+/// [`LinearKind::join_rules`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JoinRules {
+    /// Two ends meet at an angle.
+    pub end_to_end: Make,
+    /// An end meets the side of the other, which runs through.
+    pub end_to_side: Make,
+    /// Two ends meet in one straight line and their profiles differ; none when it needs nothing.
+    pub in_line: Option<Make>,
+}
+
+/// What is made of a meeting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Make {
+    /// A mitre between two of one profile, a butt between two that differ.
+    MitreOrButt,
+    Butt,
+    Bend,
+    Tee,
+    Transition,
+}
+
+impl Make {
+    /// The connection, for two profiles that are `like` or not, of linear elements stored with
+    /// `role` (a fitting carries it).
+    pub fn connection(self, like: bool, role: LinearRole) -> ConnectionKind {
+        match self {
+            Make::MitreOrButt if like => ConnectionKind::Mitre,
+            Make::MitreOrButt | Make::Butt => ConnectionKind::Butt,
+            Make::Bend => ConnectionKind::Bend(crate::join::Bend::of(role)),
+            Make::Tee => ConnectionKind::Tee(crate::join::Tee::of(role)),
+            Make::Transition => ConnectionKind::Transition(crate::join::Transition::of(role)),
+        }
+    }
+}
+
+impl LinearKind {
+    pub const ALL: [LinearKind; 8] = [
+        LinearKind::Beam,
+        LinearKind::Column,
+        LinearKind::Member,
+        LinearKind::Duct,
+        LinearKind::Pipe,
+        LinearKind::CableTray,
+        LinearKind::Pile,
+        LinearKind::ReinforcingBar,
+    ];
+
+    /// The kind of a member running along `axis`: a column within 1 degree of the vertical, a
+    /// beam within 1 degree of the horizontal, otherwise a member.
+    pub fn of_axis(axis: DVec3) -> LinearKind {
+        let Some(a) = axis.try_normalize() else { return LinearKind::Member };
+        if a.z.abs() >= 1f64.to_radians().cos() {
+            LinearKind::Column
+        } else if a.z.abs() <= 1f64.to_radians().sin() {
+            LinearKind::Beam
+        } else {
+            LinearKind::Member
+        }
+    }
+
+    /// The kind of a run of a building service; none for a member, whose kind follows its axis.
+    pub fn of_service(role: LinearRole) -> Option<LinearKind> {
+        match role {
+            LinearRole::Member => None,
+            LinearRole::Duct => Some(LinearKind::Duct),
+            LinearRole::Pipe => Some(LinearKind::Pipe),
+            LinearRole::CableTray => Some(LinearKind::CableTray),
+        }
+    }
+
+    /// Its IFC class (IFC4.3), the output vocabulary of the kind.
+    pub fn ifc_class(self) -> &'static str {
+        match self {
+            LinearKind::Beam => "IfcBeam",
+            LinearKind::Column => "IfcColumn",
+            LinearKind::Member => "IfcMember",
+            LinearKind::Duct => "IfcDuctSegment",
+            LinearKind::Pipe => "IfcPipeSegment",
+            LinearKind::CableTray => "IfcCableCarrierSegment",
+            LinearKind::Pile => "IfcPile",
+            LinearKind::ReinforcingBar => "IfcReinforcingBar",
+        }
+    }
+
+    /// The role it is stored with: a run of a service its own, every other kind a member.
+    pub fn service_role(self) -> LinearRole {
+        match self {
+            LinearKind::Duct => LinearRole::Duct,
+            LinearKind::Pipe => LinearRole::Pipe,
+            LinearKind::CableTray => LinearRole::CableTray,
+            _ => LinearRole::Member,
+        }
+    }
+
+    /// What two linear elements become where they meet, `self` being the one whose end it is and
+    /// `other` the one it meets: the one rule table of connections, whatever the kinds. Two of
+    /// one service kind get fittings; every other pair is joined as members are.
+    pub fn join_rules(self, other: LinearKind) -> JoinRules {
+        if self.is_service() && self == other {
+            JoinRules { end_to_end: Make::Bend, end_to_side: Make::Tee, in_line: Some(Make::Transition) }
+        } else {
+            JoinRules { end_to_end: Make::MitreOrButt, end_to_side: Make::Butt, in_line: None }
+        }
+    }
+
+    /// Whether elements of this kind and of `other` that touch are parts of one connected run: a
+    /// frame of beams, columns and members is one, a run of ducts another, and a duct and a pipe
+    /// never are.
+    pub fn runs_with(self, other: LinearKind) -> bool {
+        self == other || (self.is_member() && other.is_member())
+    }
+
+    /// Whether it is a run of a building service (it has a service, fittings and a fall).
+    pub fn is_service(self) -> bool {
+        matches!(self, LinearKind::Duct | LinearKind::Pipe | LinearKind::CableTray)
+    }
+
+    /// Whether a run of it that starts above or below the end of another of its kind gets a
+    /// riser of its own profile between them, and a run over a connector one to it: a duct, a
+    /// pipe or a cable tray does; a beam at another height does not (a column is placed).
+    pub fn has_risers(self) -> bool {
+        self.is_service()
+    }
+
+    /// Whether it is a structural member: a beam, a column or another member.
+    pub fn is_member(self) -> bool {
+        matches!(self, LinearKind::Beam | LinearKind::Column | LinearKind::Member)
+    }
+
+    /// Whether its section is round: a pipe's always, a duct's when the round section is chosen
+    /// (`chosen`), no other kind's.
+    pub fn is_round(self, chosen: bool) -> bool {
+        self == LinearKind::Pipe || (self == LinearKind::Duct && chosen)
+    }
+
+    /// Whether the section, round or rectangular, is a choice of the kind: a duct's.
+    pub fn has_section_choice(self) -> bool {
+        self == LinearKind::Duct
+    }
+
+    /// Whether it has a strength class (a steel grade, a concrete class, a timber class).
+    pub fn takes_grade(self) -> bool {
+        self.is_member() || self == LinearKind::Pile
+    }
+
+    /// Whether it falls along its run (a pipe does, for its drainage).
+    pub fn takes_fall(self) -> bool {
+        self == LinearKind::Pipe
+    }
+
+    /// Whether it may carry reinforcement of its own (bars and stirrups in a concrete member).
+    pub fn may_carry_reinforcement(self) -> bool {
+        self.takes_grade()
+    }
+
+    /// Whether it may be registered as a pile: only a column stands upright on the ground as a
+    /// pile does.
+    pub fn may_register_as_pile(self) -> bool {
+        self == LinearKind::Column
+    }
+
+    /// Whether it may be made a reinforcing bar by hand: a member of the structure, not a run of
+    /// a service and not what already is a pile or a bar.
+    pub fn may_become_reinforcing_bar(self) -> bool {
+        self.is_member()
+    }
+
+    /// Whether the edit mode gives it grips on its ends and sides. A reinforcing bar has its own
+    /// way of being changed (its reinforcement).
+    pub fn has_grips(self) -> bool {
+        self != LinearKind::ReinforcingBar
+    }
+
+    /// Whether it can be a row of the pile schedule when it ends on the ground: a pile always, a
+    /// column that ends there.
+    pub fn is_pile_candidate(self) -> bool {
+        matches!(self, LinearKind::Pile | LinearKind::Column)
+    }
+
+    /// The carrier of the service types a run of this kind takes; none for a member.
+    pub fn carrier(self) -> Option<bim_library::service::Carrier> {
+        use bim_library::service::Carrier;
+        match self {
+            LinearKind::Duct => Some(Carrier::Duct),
+            LinearKind::Pipe => Some(Carrier::Pipe),
+            LinearKind::CableTray => Some(Carrier::CableTray),
+            _ => None,
+        }
+    }
+
+    /// The library's role of the type this kind takes; none for a reinforcing bar, which has no
+    /// type of the library.
+    pub fn library_role(self) -> Option<bim_library::LinearRole> {
+        use bim_library::LinearRole as R;
+        Some(match self {
+            LinearKind::Beam => R::Beam,
+            LinearKind::Column => R::Column,
+            LinearKind::Member => R::Member,
+            LinearKind::Duct => R::Duct,
+            LinearKind::Pipe => R::Pipe,
+            LinearKind::CableTray => R::CableTray,
+            LinearKind::Pile => R::Pile,
+            LinearKind::ReinforcingBar => return None,
+        })
+    }
+}
+
+/// The kind a type of the library makes. The library's mullion and skirting are members of the
+/// kernel: they have no kind of their own (yet).
+impl From<bim_library::LinearRole> for LinearKind {
+    fn from(role: bim_library::LinearRole) -> LinearKind {
+        use bim_library::LinearRole as R;
+        match role {
+            R::Beam => LinearKind::Beam,
+            R::Column => LinearKind::Column,
+            R::Member | R::Mullion | R::Skirting => LinearKind::Member,
+            R::Duct => LinearKind::Duct,
+            R::Pipe => LinearKind::Pipe,
+            R::CableTray => LinearKind::CableTray,
+            R::Pile => LinearKind::Pile,
+        }
+    }
+}
+
+impl LinearRole {
+    /// The library's role of a run of a service; none for a member, which has no fittings.
+    pub fn library_role(self) -> Option<bim_library::LinearRole> {
+        LinearKind::of_service(self).and_then(LinearKind::library_role)
+    }
+
+    /// The role a run is stored with that a library role names: a service its own, any other
+    /// role a member.
+    pub fn of_library(role: bim_library::LinearRole) -> LinearRole {
+        LinearKind::from(role).service_role()
     }
 }
 
@@ -786,7 +1035,7 @@ fn hull(points: &[DVec2]) -> Vec<DVec2> {
     let mut sorted = points.to_vec();
     sorted.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     sorted.dedup_by(|a, b| a.distance(*b) <= LINEAR_TOLERANCE);
-    let mut chain = |points: &mut dyn Iterator<Item = DVec2>| {
+    let chain = |points: &mut dyn Iterator<Item = DVec2>| {
         let mut out: Vec<DVec2> = Vec::new();
         for p in points {
             while out.len() >= 2 && (out[out.len() - 1] - out[out.len() - 2]).perp_dot(p - out[out.len() - 1]) <= LINEAR_TOLERANCE * LINEAR_TOLERANCE {
@@ -998,6 +1247,9 @@ pub struct SystemDef {
 /// grid of its type.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct OwnGrid {
+    /// Omit the lower horizontal rail of a frame that opens down to the floor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_base: bool,
     /// The vertical lines between its ends: how far along from its start, ascending.
     #[serde(default)]
     pub along: Vec<f64>,
@@ -1008,6 +1260,10 @@ pub struct OwnGrid {
     /// foot), and what fills it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panels: Vec<(usize, usize, BayPanel)>,
+    /// Slots occupied by independent linear elements. A column with no
+    /// row is a full upright. A row is the rail in that bay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub released: Vec<(usize, Option<usize>)>,
 }
 
 /// What fills a bay of a curtain wall in place of its glass.
@@ -1023,13 +1279,30 @@ pub enum BayPanel {
 }
 
 impl OwnGrid {
+    /// Keep a released slot on its line when a grid stop is inserted or
+    /// removed. A split rail stays with the first bay, like its panel.
+    pub fn shift_slots(&mut self, upright: bool, index: usize, inserting: bool) {
+        let stop = index + 1;
+        self.released.retain_mut(|(column, row)| {
+            let at = if upright { column } else if let Some(r) = row { r } else { return true };
+            if inserting {
+                if *at >= stop { *at += 1; }
+            } else if *at == stop {
+                return false;
+            } else if *at > stop {
+                *at -= 1;
+            }
+            true
+        });
+    }
+
     /// The equal grid of a face `length` by `height` in bays about `spacing`, as lines of its own.
     pub fn equal(length: f64, height: f64, spacing: DVec2) -> Self {
         let lines = |extent: f64, pitch: f64| {
             let n = ((extent / pitch).round().clamp(1.0, 1e6)) as usize;
             (1..n).map(|k| extent * k as f64 / n as f64).collect::<Vec<_>>()
         };
-        Self { along: lines(length, spacing.x), up: lines(height, spacing.y), panels: Vec::new() }
+        Self { along: lines(length, spacing.x), up: lines(height, spacing.y), ..Self::default() }
     }
 
     /// What fills bay (`column`, `row`), when it is not glass.
@@ -1054,6 +1327,10 @@ pub enum ConnectionKind {
     Butt,
     /// Both members are cut by the plane that halves the angle between them.
     Mitre,
+    /// The secondary member runs on to the deepest face of the primary that its section meets
+    /// (an I-section's web) and is cut around the rest of the primary's outline: the butt that
+    /// follows the first member's profile (see [`crate::join::JoinKind::ButtToProfile`]).
+    ButtToProfile,
     /// The primary element cuts its body out of the secondary one (a beam through a wall, a duct
     /// through a slab). Any two elements with a body; the secondary keeps what is left.
     Cut,
@@ -1096,7 +1373,21 @@ impl ConnectionKind {
     /// Whether it is a fitting between service runs (a bend, a tee, a transition): a body of its
     /// own in the run, where a butt or a mitre is only the way two members are cut.
     pub fn is_fitting(&self) -> bool {
-        matches!(self, ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_))
+        self.meeting().is_some_and(Meeting::is_fitting)
+    }
+
+    /// How it joins its members where that is a butt, a mitre or a fitting; none for the others
+    /// (the plates, a cut, members kept apart).
+    pub fn meeting(&self) -> Option<Meeting> {
+        match self {
+            ConnectionKind::Butt => Some(Meeting::Butt),
+            ConnectionKind::Mitre => Some(Meeting::Mitre),
+            ConnectionKind::ButtToProfile => Some(Meeting::ButtToProfile),
+            ConnectionKind::Bend(_) => Some(Meeting::Bend),
+            ConnectionKind::Tee(_) => Some(Meeting::Tee),
+            ConnectionKind::Transition(_) => Some(Meeting::Transition),
+            _ => None,
+        }
     }
 
     /// What a steel connection is to the analysis model: a fin plate is a hinge, an end plate
@@ -1111,14 +1402,106 @@ impl ConnectionKind {
     }
 }
 
-/// A connection between two elements: two linear ones joined (butt, mitre), any two with a body
-/// where one cuts the other, or two framed building systems where they meet at an edge (a corner
-/// or a T junction): butt, the primary running through at a corner, or apart.
+/// How a planar element's edge is finished where it meets another along a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeFinish {
+    /// The connection's primary runs through; the other stops square at its face.
+    Square,
+    /// Both are cut along the plane through their inner and their outer corner (for two of one
+    /// thickness, the plane that halves the angle between them).
+    Mitre,
+    /// The mitre with its outer corner cut off square to it, at the bevel distance from the
+    /// joint ([`LineJoin::bevel`]; by default the thicker element's thickness).
+    Bevel,
+}
+
+/// The properties of a join where planar elements meet along a line (two walls, a wall and a
+/// slab, two slabs), beside its kind. All are optional: a plain line join follows its kind.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct LineJoin {
+    /// How the edges are finished. None: by the kind, square for a butt (its primary runs
+    /// through), a mitre for every other (bevelled where the corner is too sharp for one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<EdgeFinish>,
+    /// How far from the joint a bevel cuts the mitre off, along it towards its outer corner
+    /// (metres, above zero), for a bevel asked for and for a corner too sharp for a mitre alike.
+    /// None: the thicker element's thickness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bevel: Option<f64>,
+}
+
+impl LineJoin {
+    /// Whether it says nothing beyond the kind (and so is not written).
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The bevel distance for elements whose thicker one is `thicker` thick: the one set, else
+    /// that thickness.
+    pub fn bevel_distance(&self, thicker: f64) -> f64 {
+        self.bevel.unwrap_or(thicker)
+    }
+
+    /// Whether what it sets can be: a bevel distance set is above zero.
+    pub fn check(&self) -> Result<(), crate::Refusal> {
+        match self.bevel {
+            Some(d) if !(d.is_finite() && d > crate::LINEAR_TOLERANCE) => Err(crate::Refusal::NotPositive),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// A connection between elements: two linear ones joined (butt, mitre), any two with a body where
+/// one cuts the other, planar elements where they meet along a line (two walls, a wall and a
+/// slab, two slabs: see [`LineJoin`]), or two framed building systems where they meet at an edge
+/// (a corner or a T junction): butt, the primary running through at a corner, or apart.
+///
+/// Its members are its primary, its secondary and its further members (`others`): a connection
+/// of three or more walls meeting at one point names them all, the primary running through where
+/// its finish is square. Linear junctions name their spine first, then all branches at one station. A connection read from a file
+/// written before further members or line join properties existed reads with none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConnectionDef {
     pub kind: ConnectionKind,
     pub primary: ElementId,
     pub secondary: ElementId,
+    /// Its members after the primary and the secondary, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<ElementId>,
+    /// How planar elements meeting along a line are finished there; plain for others.
+    #[serde(default, skip_serializing_if = "LineJoin::is_plain")]
+    pub line: LineJoin,
+}
+
+impl ConnectionDef {
+    /// A connection of `kind` between `primary` and `secondary`, with plain properties.
+    pub fn new(kind: ConnectionKind, primary: ElementId, secondary: ElementId) -> Self {
+        Self { kind, primary, secondary, others: Vec::new(), line: LineJoin::default() }
+    }
+
+    /// A connection of `kind` between all of `members` (the first is the primary, the second
+    /// the secondary); `None` for fewer than two.
+    pub fn of(kind: ConnectionKind, members: &[ElementId]) -> Option<Self> {
+        let [primary, secondary, others @ ..] = members else { return None };
+        Some(Self { others: others.to_vec(), ..Self::new(kind, *primary, *secondary) })
+    }
+
+    /// Its members: the primary, the secondary and the others, in order.
+    pub fn members(&self) -> impl Iterator<Item = ElementId> + '_ {
+        [self.primary, self.secondary].into_iter().chain(self.others.iter().copied())
+    }
+
+    /// Whether element `id` is one of its members.
+    pub fn joins(&self, id: ElementId) -> bool {
+        self.members().any(|m| m == id)
+    }
+
+    /// How the edges of planar elements it joins are finished: as its properties say, else
+    /// square for a butt and a mitre for every other kind.
+    pub fn finish(&self) -> EdgeFinish {
+        self.line.finish.unwrap_or(if self.kind == ConnectionKind::Butt { EdgeFinish::Square } else { EdgeFinish::Mitre })
+    }
 }
 
 /// An element's definition, by base element.
@@ -1159,17 +1542,15 @@ pub struct Element {
     /// concrete class (C30/37), a timber class (C24).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grade: Option<String>,
-    /// Issued pile mark, retained through changes of shape or position.
+    /// What a linear element has of its kind: a pile's number, mark, type and zone, a reinforcing
+    /// bar's leg (see [`LinearData`]). A file holds them as loose fields of the element.
+    #[serde(flatten)]
+    pub kind_data: crate::kind_data::LinearData,
+    /// Set on a slab that is a driving zone: what it gives the piles locked to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pile_number: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pile_mark: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub reinforcing_bar: bool,
+    pub zone: Option<crate::pile::DrivingZone>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reinforcement_areas: Vec<crate::reinforcement::Area>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hairpin_leg: Option<f64>,
     /// The reinforcement of a concrete member with a rectangular section, when it is given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reinforcement: Option<crate::reinforcement::Reinforcement>,
@@ -1185,6 +1566,20 @@ pub struct Element {
     pub service: Option<Service>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_type: Option<String>,
+    /// The object type of the library (by its id) a door, a window, an object or a stair is of,
+    /// when it is of one: its size is then the type's. An earlier file has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub object_type: Option<String>,
+    /// The roof or floor whose underside a wall reaches up to: what of the wall lies above it,
+    /// within its outline, is cut away (see `Model::body`). None: the wall is as high as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub under: Option<ElementId>,
+    /// End cuts and recesses in host coordinates, retained when the axis or size changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fitted: Option<crate::fitted::FittedForm>,
+    /// Elevation rings in fractions of wall length and height. Empty means rectangular.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wall_profile: Vec<Vec<DVec2>>,
     pub shape: Shape,
 }
 
@@ -1195,12 +1590,12 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, reinforcement: None, nets: None, extras: Vec::new(), pile_number: None, pile_mark: None, reinforcing_bar: false, reinforcement_areas: Vec::new(), hairpin_leg: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, fitted: None, wall_profile: Vec::new(), reinforcement_areas: Vec::new(), shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, pile_number: self.pile_number, pile_mark: self.pile_mark.clone(), hairpin_leg: self.hairpin_leg, reinforcement_areas: self.reinforcement_areas.clone(), reinforcing_bar: self.reinforcing_bar, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), reinforcement_areas: self.reinforcement_areas.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// Its definition in project coordinates.
@@ -1215,15 +1610,53 @@ impl Element {
         self.shape.base()
     }
 
+    /// What a linear element is, read from its fields in one place: a pile (a number or a type
+    /// of its own), a reinforcing bar, a run of a service by its role, otherwise a column, a beam
+    /// or a member by the way its axis runs. None for every other base element.
+    pub fn linear_kind(&self) -> Option<LinearKind> {
+        let Shape::Linear(l) = &self.shape else { return None };
+        Some(self.kind_data.kind().unwrap_or_else(|| LinearKind::of_service(l.role).unwrap_or_else(|| LinearKind::of_axis(l.end - l.start))))
+    }
+
+    /// A pile's own data: its number, mark, type, cone resistance profile and zone; none for what
+    /// is no pile.
+    pub fn pile(&self) -> Option<&crate::kind_data::PileInfo> {
+        self.kind_data.pile()
+    }
+
+    /// The issued pile number, when it has one (zero asks for the next on refresh).
+    pub fn pile_number(&self) -> Option<u64> {
+        self.pile()?.number
+    }
+
+    /// The pile mark, when it has one.
+    pub fn pile_mark(&self) -> Option<&str> {
+        self.pile()?.mark.as_deref()
+    }
+
+    /// What a pile has besides its number: its type, cone resistance profile and zone.
+    pub fn pile_data(&self) -> Option<&crate::pile::PileData> {
+        self.pile()?.data.as_ref()
+    }
+
+    /// A reinforcing bar's own data; none for what is no bar.
+    pub fn bar(&self) -> Option<&crate::kind_data::BarInfo> {
+        self.kind_data.bar()
+    }
+
+    /// The leg of a hairpin, when it is one.
+    pub fn hairpin_leg(&self) -> Option<f64> {
+        self.bar()?.hairpin_leg
+    }
+
     /// Its IFC class (IFC4.3 names, ADR-0010).
     pub fn class(&self) -> &'static str {
         match &self.shape {
             Shape::Point(PointDef { opening: Some(OpeningKind::Door), .. }) => "IfcDoor",
             Shape::Point(PointDef { opening: Some(OpeningKind::Window), .. }) => "IfcWindow",
             Shape::Point(p) => p.role.class(),
-            Shape::Linear(_) if self.pile_number.is_some() => "IfcPile",
-            Shape::Linear(_) if self.reinforcing_bar => "IfcReinforcingBar",
-            Shape::Linear(l) => l.role.segment_class().unwrap_or_else(|| linear_class(l.end - l.start)),
+            Shape::Linear(_) => self.linear_kind().map_or("IfcMember", LinearKind::ifc_class),
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) if self.zone.is_some() => "IfcSpatialZone",
             Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => "IfcWall",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Roof, .. }, .. }) => "IfcRoof",
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: SlabRole::Ceiling, .. }, .. }) => "IfcCovering",
@@ -1259,6 +1692,18 @@ impl Element {
 }
 
 impl Shape {
+    pub fn is_wall(&self) -> bool { matches!(self, Self::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) }
+    /// A slab with another role (floor, roof, ceiling): the same planar element with another IFC
+    /// class, nothing made again. `None` for anything but a slab.
+    pub fn with_slab_role(&self, role: SlabRole) -> Option<Shape> {
+        let Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) = self else { return None };
+        let mut shape = self.clone();
+        if let Shape::Planar(PlanarDef { form: PlanarForm::Slab { role: has, .. }, .. }) = &mut shape {
+            *has = role;
+        }
+        Some(shape)
+    }
+
     /// Its base element.
     pub fn base(&self) -> BaseKind {
         match self {
@@ -1322,18 +1767,9 @@ impl Shape {
     }
 }
 
-/// The IFC class of a linear element running along `axis`: a column within 1° of the vertical, a
-/// beam within 1° of the horizontal, otherwise a member.
+/// The IFC class of a linear member running along `axis` (see [`LinearKind::of_axis`]).
 pub fn linear_class(axis: DVec3) -> &'static str {
-    let Some(a) = axis.try_normalize() else { return "IfcMember" };
-    let sin_1 = 1f64.to_radians().sin();
-    if a.z.abs() >= 1f64.to_radians().cos() {
-        "IfcColumn"
-    } else if a.z.abs() <= sin_1 {
-        "IfcBeam"
-    } else {
-        "IfcMember"
-    }
+    LinearKind::of_axis(axis).ifc_class()
 }
 
 /// A solid of an element and the IFC class of what it is (a curtain wall's members and panels have
@@ -1518,6 +1954,9 @@ pub fn opening_solids(p: &PointDef) -> Result<Vec<(Solid, bool)>, Refusal> {
 /// The solids of a planar element, each through all its layers: one, or one per piece of a wall
 /// that openings through its whole height (or width) split.
 pub fn planar_solids(p: &PlanarDef) -> Result<Vec<Solid>, Refusal> {
+    if let Some(build_up) = &p.build_up {
+        build_up.check()?;
+    }
     let thickness = p.total_thickness();
     if !positive(thickness) {
         return Err(Refusal::NotPositive);
@@ -1549,17 +1988,23 @@ pub fn planar_parts_extended(p: &PlanarDef, extend: [f64; 2]) -> Result<Vec<(Opt
     if let PlanarForm::Stair { .. } = &p.form {
         return Ok(planar_solids(p)?.into_iter().map(|solid| (None, solid)).collect());
     }
+    if let Some(build_up) = &p.build_up {
+        build_up.check()?;
+    }
+    let thickness = p.total_thickness();
+    if !positive(thickness) {
+        return Err(Refusal::NotPositive);
+    }
+    let (profiles, axes) = planar_base(p, thickness, extend)?;
+    extrude_layers(p, &profiles, axes)
+}
+
+pub(crate) fn extrude_layers(p: &PlanarDef, profiles: &[Profile], axes: Axes) -> Result<Vec<(Option<String>, Solid)>, Refusal> {
+    let thickness = p.total_thickness();
     let Some(b) = &p.build_up else {
-        let thickness = p.total_thickness();
-        if !positive(thickness) {
-            return Err(Refusal::NotPositive);
-        }
-        let (profiles, axes) = planar_base(p, thickness, extend)?;
         return profiles.iter().map(|profile| Ok((None, Solid::extrude(profile, &axes, thickness)?))).collect();
     };
     b.check()?;
-    let thickness = b.thickness();
-    let (profiles, axes) = planar_base(p, thickness, extend)?;
     let mut parts = Vec::new();
     let mut from = 0.0;
     for layer in &b.layers {
@@ -1568,7 +2013,7 @@ pub fn planar_parts_extended(p: &PlanarDef, extend: [f64; 2]) -> Result<Vec<(Opt
             // a wall's layers from its exterior (its right face, at z = thickness) in; a slab's
             // from its top (at z = thickness) down
             let at = Axes::new(axes.origin + axes.z * (thickness - to), axes.x, axes.z)?;
-            for profile in &profiles {
+            for profile in profiles {
                 parts.push((Some(layer.material.clone()), Solid::extrude(profile, &at, layer.thickness)?));
             }
         }
@@ -1642,7 +2087,7 @@ fn planar_base(p: &PlanarDef, thickness: f64, extend: [f64; 2]) -> Result<(Vec<P
 
 /// The frame of a wall's elevation: at the axis start, `thickness / 2` to its left, at `base`;
 /// `x` along the axis, `y` up, `z` across to the right. And the axis length.
-fn wall_axes(start: DVec2, end: DVec2, base: f64, thickness: f64) -> Result<(Axes, f64), Refusal> {
+pub(crate) fn wall_axes(start: DVec2, end: DVec2, base: f64, thickness: f64) -> Result<(Axes, f64), Refusal> {
     let d = end - start;
     let length = d.length();
     if !positive(length) {
@@ -1779,6 +2224,148 @@ pub fn system_parts(s: &SystemDef) -> Result<Vec<PartSolid>, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A door as an earlier file wrote it: no object type in it.
+    const OLD_DOOR: &str = r#"{"id":7,"name":"Door","tile":{"x":0,"y":0},"shape":{"point":{"at":[1.0,0.0,0.0],"size":[0.93,0.1,2.315],"opening":"door"}}}"#;
+
+    #[test]
+    fn an_element_of_an_earlier_file_has_no_object_type_and_writes_none() {
+        let old: Element = serde_json::from_str(OLD_DOOR).unwrap();
+        assert_eq!(old.object_type, None);
+        // read and written again, it is as it was: no object type is written for none
+        let written = serde_json::to_string(&old).unwrap();
+        assert!(!written.contains("object_type"), "{written}");
+        assert_eq!(serde_json::from_str::<Element>(&written).unwrap(), old);
+        // set, it is written, and read back
+        let typed = Element { object_type: Some("object.door".into()), ..old };
+        let written = serde_json::to_string(&typed).unwrap();
+        assert!(written.contains(r#""object_type":"object.door""#), "{written}");
+        assert_eq!(serde_json::from_str::<Element>(&written).unwrap(), typed);
+    }
+
+    #[test]
+    fn a_reshaped_element_keeps_its_object_type() {
+        let mut door: Element = serde_json::from_str(OLD_DOOR).unwrap();
+        door.object_type = Some("object.door".into());
+        let shape = door.shape.clone();
+        assert_eq!(door.reshaped(&TileGrid::default(), shape).object_type.as_deref(), Some("object.door"));
+    }
+
+    fn linear(start: DVec3, end: DVec3, role: LinearRole) -> Element {
+        Element::in_project(&TileGrid::default(), "L", None, Shape::Linear(LinearDef { start, end, profile: ProfileDef::Circle { diameter: 0.2 }, roll: 0.0, role }))
+    }
+
+    #[test]
+    fn the_kind_of_a_linear_element_follows_its_fields_in_one_order() {
+        let up = (DVec3::ZERO, DVec3::new(0.0, 0.0, 3.0));
+        let flat = (DVec3::ZERO, DVec3::new(4.0, 0.0, 0.0));
+        let slanted = (DVec3::ZERO, DVec3::new(3.0, 0.0, 3.0));
+        let kind = |e: &Element| e.linear_kind();
+        assert_eq!(kind(&linear(up.0, up.1, LinearRole::Member)), Some(LinearKind::Column));
+        assert_eq!(kind(&linear(flat.0, flat.1, LinearRole::Member)), Some(LinearKind::Beam));
+        assert_eq!(kind(&linear(slanted.0, slanted.1, LinearRole::Member)), Some(LinearKind::Member));
+        assert_eq!(kind(&linear(DVec3::ZERO, DVec3::ZERO, LinearRole::Member)), Some(LinearKind::Member));
+        // a service by its role, whichever way it runs
+        assert_eq!(kind(&linear(up.0, up.1, LinearRole::Duct)), Some(LinearKind::Duct));
+        assert_eq!(kind(&linear(flat.0, flat.1, LinearRole::Pipe)), Some(LinearKind::Pipe));
+        assert_eq!(kind(&linear(flat.0, flat.1, LinearRole::CableTray)), Some(LinearKind::CableTray));
+        // a bar before the role and the axis
+        let mut bar = linear(up.0, up.1, LinearRole::Member);
+        bar.kind_data = crate::kind_data::LinearData::Bar(Default::default());
+        assert_eq!(kind(&bar), Some(LinearKind::ReinforcingBar));
+        let mut pile = bar.clone();
+        pile.kind_data.pile_mut().number = Some(3);
+        assert_eq!(kind(&pile), Some(LinearKind::Pile));
+        let mut typed = linear(flat.0, flat.1, LinearRole::Pipe);
+        typed.kind_data.pile_data_mut();
+        assert_eq!(kind(&typed), Some(LinearKind::Pile));
+        // what is no linear element has none
+        assert_eq!(kind(&Element::in_project(&TileGrid::default(), "W", None, Shape::Planar(wall(Vec::new())))), None);
+    }
+
+    #[test]
+    fn the_class_of_a_linear_element_is_the_class_of_its_kind() {
+        let up = DVec3::new(0.0, 0.0, 3.0);
+        for (e, class) in [
+            (linear(DVec3::ZERO, up, LinearRole::Member), "IfcColumn"),
+            (linear(DVec3::ZERO, DVec3::X, LinearRole::Member), "IfcBeam"),
+            (linear(DVec3::ZERO, DVec3::new(1.0, 0.0, 1.0), LinearRole::Member), "IfcMember"),
+            (linear(DVec3::ZERO, DVec3::X, LinearRole::Duct), "IfcDuctSegment"),
+            (linear(DVec3::ZERO, DVec3::X, LinearRole::Pipe), "IfcPipeSegment"),
+            (linear(DVec3::ZERO, DVec3::X, LinearRole::CableTray), "IfcCableCarrierSegment"),
+        ] {
+            assert_eq!(e.class(), class);
+            assert_eq!(e.linear_kind().map(LinearKind::ifc_class), Some(class));
+        }
+    }
+
+    #[test]
+    fn what_a_kind_may_do_is_asked_of_the_kind() {
+        use LinearKind as K;
+        let with = |f: fn(K) -> bool| K::ALL.into_iter().filter(|k| f(*k)).collect::<Vec<_>>();
+        assert_eq!(with(K::is_service), [K::Duct, K::Pipe, K::CableTray]);
+        assert_eq!(with(K::takes_fall), [K::Pipe]);
+        assert_eq!(with(K::takes_grade), [K::Beam, K::Column, K::Member, K::Pile]);
+        assert_eq!(with(K::may_carry_reinforcement), [K::Beam, K::Column, K::Member, K::Pile]);
+        assert_eq!(with(K::may_register_as_pile), [K::Column]);
+        assert_eq!(with(K::may_become_reinforcing_bar), [K::Beam, K::Column, K::Member]);
+        assert_eq!(with(K::has_grips).len(), 7);
+        assert!(!K::ReinforcingBar.has_grips());
+        assert_eq!(with(K::is_pile_candidate), [K::Column, K::Pile]);
+    }
+
+    #[test]
+    fn the_library_and_the_kernel_name_a_kind_the_same_way() {
+        use bim_library::LinearRole as R;
+        use LinearKind as K;
+        // every kind with a type of the library comes back as itself
+        for kind in K::ALL.into_iter().filter(|k| *k != K::ReinforcingBar) {
+            let role = kind.library_role().expect("a role");
+            assert_eq!(K::from(role), kind);
+            assert_eq!(role.ifc().0, kind.ifc_class(), "{kind:?}: the library and the kernel agree on the class");
+        }
+        assert_eq!(K::ReinforcingBar.library_role(), None);
+        // a role of the library without a kind of its own is a member, but keeps its class there
+        assert_eq!((K::from(R::Mullion), K::from(R::Skirting)), (K::Member, K::Member));
+        // every role of the library maps, and the services map back to the role they are stored with
+        for role in R::ALL {
+            assert_eq!(LinearRole::of_library(role).library_role(), if K::from(role).is_service() { Some(role) } else { None });
+        }
+        for role in [LinearRole::Duct, LinearRole::Pipe, LinearRole::CableTray] {
+            assert_eq!(LinearRole::of_library(role.library_role().unwrap()), role);
+            assert_eq!(LinearKind::of_service(role).unwrap().service_role(), role);
+        }
+        assert_eq!(LinearRole::Member.library_role(), None);
+    }
+
+    #[test]
+    fn the_names_of_roles_in_saved_files_stay_as_written() {
+        // the kernel's role in the project file: snake_case, a member left out
+        let names: Vec<String> = [LinearRole::Member, LinearRole::Duct, LinearRole::Pipe, LinearRole::CableTray].iter().map(|r| serde_json::to_string(r).unwrap()).collect();
+        assert_eq!(names, ["\"member\"", "\"duct\"", "\"pipe\"", "\"cable_tray\""]);
+        let tray = linear(DVec3::ZERO, DVec3::X, LinearRole::CableTray);
+        assert!(serde_json::to_string(&tray).unwrap().contains("\"role\":\"cable_tray\""));
+        assert!(!serde_json::to_string(&linear(DVec3::ZERO, DVec3::X, LinearRole::Member)).unwrap().contains("\"role\""));
+        let back: Element = serde_json::from_str(&serde_json::to_string(&tray).unwrap()).unwrap();
+        assert_eq!(back, tray);
+        // the library's role in its files: kebab-case
+        let names: Vec<String> = bim_library::LinearRole::ALL.iter().map(|r| serde_json::to_string(r).unwrap()).collect();
+        assert_eq!(names, ["\"column\"", "\"beam\"", "\"member\"", "\"mullion\"", "\"skirting\"", "\"pipe\"", "\"duct\"", "\"cable-tray\"", "\"pile\""]);
+    }
+
+    #[test]
+    fn a_floor_made_a_roof_is_the_same_planar_element_with_another_class() {
+        let floor = Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline: vec![DVec2::ZERO, DVec2::new(4.0, 0.0), DVec2::new(4.0, 3.0), DVec2::new(0.0, 3.0)], holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: SlabRole::Floor, slope: None }, thickness: 0.2, openings: Vec::new(), build_up: None });
+        let class = |s: &Shape| Element::in_project(&TileGrid::default(), "Slab", None, s.clone()).class();
+        assert_eq!(class(&floor), "IfcSlab");
+        let roof = floor.with_slab_role(SlabRole::Roof).expect("a slab");
+        let ceiling = floor.with_slab_role(SlabRole::Ceiling).expect("a slab");
+        assert_eq!((class(&roof), class(&ceiling)), ("IfcRoof", "IfcCovering"));
+        // nothing else of it changed: it is not made again
+        assert_eq!(roof.with_slab_role(SlabRole::Floor), Some(floor.clone()));
+        // a wall is no slab
+        assert_eq!(Shape::Planar(wall(Vec::new())).with_slab_role(SlabRole::Roof), None);
+    }
 
     fn wall(openings: Vec<Opening>) -> PlanarDef {
         PlanarDef { form: PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::new(5.0, 0.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings, build_up: None }
@@ -2178,7 +2765,7 @@ mod tests {
         for (ring, slope) in &hip {
             let slope = slope.unwrap();
             let (a, b) = (ring[slope.edge], ring[(slope.edge + 1) % ring.len()]);
-            assert!(rect.iter().zip(rect.iter().cycle().skip(1)).any(|(c, d)| (a.distance(*c) < 1e-9 && b.distance(*d) < 1e-9)), "{ring:?} {slope:?}");
+            assert!(rect.iter().zip(rect.iter().cycle().skip(1)).any(|(c, d)| a.distance(*c) < 1e-9 && b.distance(*d) < 1e-9), "{ring:?} {slope:?}");
             let slab = PlanarDef { form: PlanarForm::Slab { outline: ring.clone(), holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: SlabRole::Roof, slope: Some(slope) }, thickness: 0.2, openings: Vec::new(), build_up: None };
             assert!(planar_solids(&slab).unwrap().iter().all(|s| s.check().is_ok()));
         }

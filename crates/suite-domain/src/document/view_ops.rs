@@ -32,7 +32,7 @@ impl Document {
         }
         self.added += 1;
         let path = uuid(&format!("plan/{}/{level}", self.added));
-        self.plans.push(PlanView { orthophoto: None, path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, layers: LayerSwitches::new(), hidden: Arc::default() });
+        self.plans.push(PlanView { orthophoto: None, path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
         Some(path)
     }
 
@@ -85,8 +85,57 @@ impl Document {
         }
         self.added += 1;
         let path = uuid(&format!("section/{}/{name}", self.added));
-        self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), shapes: Vec::new(), fills: Vec::new(), crop: None, layers: LayerSwitches::new(), hidden: Arc::default() });
+        self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), line_types: Vec::new(), ty: None, shapes: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
         Some(path)
+    }
+
+    /// Gives section or elevation `path` the line `from` → `to` (at least 10 cm long), keeping how
+    /// far it looks and what is drawn on it. False for a line too short or not finite, or a path
+    /// that is no section.
+    pub fn set_section_line(&mut self, path: &str, from: [f64; 2], to: [f64; 2]) -> bool {
+        if !from.iter().chain(&to).all(|v| v.is_finite()) || (to[0] - from[0]).hypot(to[1] - from[1]) < 0.1 {
+            return false;
+        }
+        let Some(s) = self.sections.iter_mut().find(|s| s.path == path) else { return false };
+        (s.from, s.to) = (from, to);
+        true
+    }
+
+    /// Gives section or elevation `path` the depth it looks beyond its line (metres, above zero).
+    pub fn set_section_depth(&mut self, path: &str, depth: f64) -> bool {
+        if !(depth.is_finite() && depth > 0.0) {
+            return false;
+        }
+        let Some(s) = self.sections.iter_mut().find(|s| s.path == path) else { return false };
+        s.depth = depth;
+        true
+    }
+
+    /// Makes section or elevation `path` look the other way: its line runs the other way, so it
+    /// looks to the other side. What is drawn on it (dimensions, texts, lines, fills, its crop)
+    /// is mirrored with it, as the drawing is, so it stays where it was on what it is about.
+    pub fn flip_section(&mut self, path: &str) -> bool {
+        let Some(s) = self.sections.iter_mut().find(|s| s.path == path) else { return false };
+        let length = (s.to[0] - s.from[0]).hypot(s.to[1] - s.from[1]);
+        std::mem::swap(&mut s.from, &mut s.to);
+        let m = |q: [f64; 2]| [length - q[0], q[1]];
+        for d in &mut s.dimensions {
+            d.mirror_u(length);
+        }
+        for n in &mut s.notes {
+            n.at = m(n.at);
+        }
+        for l in &mut s.lines {
+            *l = [m(l[0]), m(l[1])];
+        }
+        for f in &mut s.fills {
+            f.loops.iter_mut().flatten().for_each(|q| *q = m(*q));
+        }
+        s.crop = s.crop.map(|(lo, hi)| {
+            let (a, b) = (m(lo), m(hi));
+            ([a[0].min(b[0]), a[1].min(b[1])], [a[0].max(b[0]), a[1].max(b[1])])
+        });
+        true
     }
 
     /// The next free section name: `<word> A`, `<word> B`, ..
@@ -129,7 +178,7 @@ impl Document {
         }
         self.added += 1;
         let path = uuid(&format!("view3d/{}/{name}", self.added));
-        self.views_3d.push(View3d { path: path.clone(), name, camera, section, layers, hidden, analysis: None });
+        self.views_3d.push(View3d { path: path.clone(), name, camera, section, layers, hidden, discipline: None, analysis: None });
         path
     }
 
@@ -168,7 +217,7 @@ impl Document {
     }
 
     /// Whether a view other than the one at `path` has the name `name` (case does not count).
-    fn view_name_taken(&self, name: &str, path: &str) -> bool {
+    pub fn view_name_taken(&self, name: &str, path: &str) -> bool {
         let plans = self.plans.iter().map(|p| (&p.path, &p.name));
         let sections = self.sections.iter().map(|s| (&s.path, &s.name));
         let views_3d = self.views_3d.iter().map(|v| (&v.path, &v.name));
@@ -264,6 +313,27 @@ impl Document {
         }
     }
 
+    pub fn view_discipline(&self, path: &str) -> Option<bim_library::drawing::Discipline> {
+        self.plan(path).and_then(|v| v.discipline)
+            .or_else(|| self.section(path).and_then(|v| v.discipline))
+            .or_else(|| self.view_3d(path).and_then(|v| v.discipline))
+    }
+
+    pub fn set_view_discipline(&mut self, path: &str, value: Option<bim_library::drawing::Discipline>) -> bool {
+        let slot = if let Some(v) = self.plans.iter_mut().find(|v| v.path == path) {
+            &mut v.discipline
+        } else if let Some(v) = self.sections.iter_mut().find(|v| v.path == path) {
+            &mut v.discipline
+        } else if let Some(v) = self.views_3d.iter_mut().find(|v| v.path == path) {
+            &mut v.discipline
+        } else {
+            return false;
+        };
+        if *slot == value { return false; }
+        *slot = value;
+        true
+    }
+
     /// A view's own layers (a plan's, a section's, an elevation's or a 3D view's).
     pub fn view_layers(&self, path: &str) -> Option<&LayerSwitches> {
         self.own(path).map(|(_, layers, _)| layers)
@@ -311,6 +381,9 @@ impl Document {
             p.corner_labels = false;
             p.office_symbol_lines = 0;
             (p.tags, p.symbols) = of(p);
+            // what its colour scheme says stays
+            let legend = p.scheme_notes.clone();
+            p.tags.extend(legend);
             p.append_sounding_marks();
         }
     }
@@ -319,11 +392,55 @@ impl Document {
     pub fn view_fills(&self, path: &str) -> impl Iterator<Item = &Fill> {
         let plan = self.plan(path);
         let authored = plan.map(|p| p.fills.as_slice()).or_else(|| self.section(path).map(|s| s.fills.as_slice())).unwrap_or_default();
-        authored.iter().chain(plan.into_iter().flat_map(|p| &p.symbol_fills))
+        authored.iter().chain(plan.into_iter().flat_map(|p| p.scheme_fills.iter().chain(&p.symbol_fills)))
+    }
+
+    /// The colour scheme of a floor plan: what its rooms or areas are filled by.
+    pub fn colour_scheme(&self, path: &str) -> Option<crate::drawing::colour_fill::Scheme> {
+        crate::drawing::colour_fill::Scheme::read(&self.plan(path)?.presentation)
+    }
+
+    /// Gives a floor plan a colour scheme, or takes it away (`None`); false when it is no plan or
+    /// has that scheme already. Until the plan is cut again it keeps what the one before made.
+    pub fn set_colour_scheme(&mut self, path: &str, scheme: Option<crate::drawing::colour_fill::Scheme>) -> bool {
+        if self.colour_scheme(path) == scheme {
+            return false;
+        }
+        let Some(plan) = self.plans.iter_mut().find(|p| p.path == path) else { return false };
+        crate::drawing::colour_fill::Scheme::write(scheme.as_ref(), &mut plan.presentation);
+        true
+    }
+
+    /// Sets what a plan's colour scheme fills and says (see `PlanView::scheme_fills`).
+    pub fn set_scheme_result(&mut self, path: &str, fills: Vec<Fill>, notes: Vec<Note>) {
+        let Some(plan) = self.plans.iter_mut().find(|p| p.path == path) else { return };
+        let old = std::mem::take(&mut plan.scheme_notes);
+        plan.tags.retain(|n| !old.contains(n));
+        plan.tags.extend(notes.iter().cloned());
+        plan.scheme_fills = fills;
+        plan.scheme_notes = notes;
     }
 
     pub fn view_presentation(&self, path: &str) -> &Value {
         self.plan(path).map(|p| &p.presentation).or_else(|| self.section(path).map(|s| &s.presentation)).unwrap_or(&Value::Null)
+    }
+
+    /// Store drawing overrides alongside the existing crop, symbols and source metadata.
+    pub fn set_view_presentation(&mut self, path: &str, value: Value) -> bool {
+        let target = if let Some(plan) = self.plans.iter_mut().find(|p| p.path == path) {
+            &mut plan.presentation
+        } else if let Some(section) = self.sections.iter_mut().find(|s| s.path == path) {
+            &mut section.presentation
+        } else {
+            return false;
+        };
+        *target = value;
+        true
+    }
+
+    pub fn view_note_height(&self, path: &str) -> f64 {
+        self.view_presentation(path)["drawingStyle"]["text_mm"].as_f64()
+            .filter(|n| (0.5..=50.0).contains(n)).map_or(NOTE_HEIGHT, |n| n / 1000.0)
     }
 
     pub fn view_is_schedule(&self, path: &str) -> bool {

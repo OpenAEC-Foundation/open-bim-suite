@@ -446,7 +446,7 @@ fn dimension_chain_edits_keep_order_anchors_and_independent_totals_on_reopen() {
     let mut doc = Document::from_model(&model);
     let plan = doc.add_plan(&doc.levels()[0].path.clone()).unwrap();
     assert!(doc.add_dimension_chain(&plan, &[[0.,0.], [2.,0.], [6.,0.]]));
-    let anchor = Some(Anchor { element: 15, point: 0, offset: [0.,0.], lost: false });
+    let anchor = Some(Anchor { element: 15, point: 0, offset: [0.,0.], lost: false, side: 0, grid: false });
     assert!(doc.insert_dimension_reference(&plan, 0, [3.,1.], anchor));
     assert!(!doc.insert_dimension_reference(&plan, 0, [3.,2.], None));
     assert!(doc.remove_dimension_reference(&plan, 0, 1));
@@ -584,7 +584,7 @@ fn views_keep_their_notes_and_save_them_in_ifcx() {
     assert!(!document.set_note_text(&plan, 1, ""), "a note keeps a text");
     assert!(!document.move_note(&plan, 7, [0.0, 0.0]));
     let notes = document.view_notes(&plan).unwrap();
-    assert_eq!(notes, [Note { at: [1.0, 2.0], text: "Kitchen".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false }, Note { at: [5.0, 2.5], text: "Hall 2".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false }]);
+    assert_eq!(notes, [Note { at: [1.0, 2.0], text: "Kitchen".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None }, Note { at: [5.0, 2.5], text: "Hall 2".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None }]);
     assert!(document.remove_note(&plan, 0));
     assert!(!document.remove_note(&plan, 3));
     // saved with the drawings and taken over again
@@ -592,8 +592,8 @@ fn views_keep_their_notes_and_save_them_in_ifcx() {
         document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
     let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
     again.adopt_ifcx(&nodes);
-    assert_eq!(again.view_notes(&plan).unwrap(), [Note { at: [5.0, 2.5], text: "Hall 2".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false }]);
-    assert_eq!(again.view_notes(&section).unwrap(), [Note { at: [0.5, 3.0], text: "Roof +3.000".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false }]);
+    assert_eq!(again.view_notes(&plan).unwrap(), [Note { at: [5.0, 2.5], text: "Hall 2".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None }]);
+    assert_eq!(again.view_notes(&section).unwrap(), [Note { at: [0.5, 3.0], text: "Roof +3.000".into(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None }]);
 }
 
 #[test]
@@ -608,12 +608,18 @@ fn a_views_own_layers_are_saved_in_ifcx() {
     assert!(!document.set_view_layers(&plan, switches.clone()), "nothing changed");
     assert!(document.set_view_layers(&section, LayerSwitches::from([("IfcRoof".to_string(), false)])));
     assert!(!document.set_view_layers("no view", switches.clone()));
+    use bim_library::drawing::Discipline;
+    assert!(document.set_view_discipline(&plan, Some(Discipline::Architecture)));
+    assert!(document.set_view_discipline(&section, Some(Discipline::Structure)));
+    assert!(!document.set_view_discipline(&section, Some(Discipline::Structure)));
     let nodes: Vec<(String, Value)> =
         document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
     let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
     again.adopt_ifcx(&nodes);
     assert_eq!(again.view_layers(&plan), Some(&switches));
     assert_eq!(again.view_layers(&section), Some(&LayerSwitches::from([("IfcRoof".to_string(), false)])));
+    assert_eq!(again.view_discipline(&plan), Some(Discipline::Architecture));
+    assert_eq!(again.view_discipline(&section), Some(Discipline::Structure));
 }
 
 #[test]
@@ -661,4 +667,56 @@ fn levels_are_ifcx_storey_nodes() {
     assert_eq!(attributes["bsi::ifc::prop::Name"], "01");
     assert_eq!(attributes["bsi::ifc::prop::Elevation"], 3.25);
     assert_eq!(attributes["usd::xformop"]["transform"][3], json!([0.0, 0.0, 3.25, 1.0]));
+}
+
+#[test]
+fn an_anchor_to_a_wall_face_or_a_grid_line_keeps_its_kind_in_the_file() {
+    let face = Anchor { element: 15, point: 1, offset: [0.5, 0.1], lost: false, side: -1, grid: false };
+    let grid = Anchor { element: 2, point: 0, offset: [1.0, 0.0], lost: false, side: 0, grid: true };
+    let plain = Anchor { element: 15, point: 0, offset: [0.0, 0.0], lost: false, side: 0, grid: false };
+    for anchor in [face, grid, plain] {
+        assert_eq!(Anchor::from_ifcx(&anchor.to_ifcx()), Some(anchor));
+    }
+    // an anchor of an older file has four numbers: neither a face nor a grid line
+    assert_eq!(Anchor::from_ifcx(&plain.to_ifcx()).map(|a| (a.side, a.grid)), Some((0, false)));
+    assert_eq!(plain.to_ifcx().as_array().map(Vec::len), Some(4));
+}
+
+#[test]
+fn a_sections_line_depth_and_direction_can_be_changed() {
+    let mut doc = Document::from_model(&model_with(&[("00", 0.0)]));
+    let s = doc.add_section("Section A", [0., 0.], [4., 0.], 10.).unwrap();
+    assert!(doc.set_section_depth(&s, 6.0));
+    assert_eq!(doc.section(&s).unwrap().depth, 6.0);
+    assert!(!doc.set_section_depth(&s, 0.0) && !doc.set_section_depth(&s, f64::NAN) && !doc.set_section_depth("none", 3.0));
+    // turned to run north from (1, 1): its u now runs up the plan
+    assert!(doc.set_section_line(&s, [1., 1.], [1., 5.]));
+    assert_eq!(doc.section(&s).unwrap().axes().0, [0., 1.]);
+    assert!(!doc.set_section_line(&s, [1., 1.], [1., 1.05]), "a line under 10 cm is refused");
+    assert_eq!((doc.section(&s).unwrap().from, doc.section(&s).unwrap().depth), ([1., 1.], 6.0));
+}
+
+#[test]
+fn a_section_that_looks_the_other_way_keeps_what_is_drawn_on_it_in_place() {
+    let mut doc = Document::from_model(&model_with(&[("00", 0.0)]));
+    // a line 4 m long: u runs 0 to 4
+    let s = doc.add_section("Section A", [1., 1.], [1., 5.], 10.).unwrap();
+    assert!(doc.add_dimension(&s, [0.5, 1.0], [3.0, 2.0]));
+    assert!(doc.add_note(&s, [1.0, 2.0], "A"));
+    assert!(doc.flip_section(&s));
+    let section = doc.section(&s).unwrap();
+    // it runs the other way now, so it looks the other way
+    assert_eq!((section.from, section.to), ([1., 5.], [1., 1.]));
+    assert_eq!(section.axes().1, [1., 0.], "it looks east now, it looked west");
+    // u counts from the other end: 0.5 is 3.5, 3 is 1, and the dimension stays the same length
+    let d = &section.dimensions[0];
+    assert_eq!((d.from, d.to), ([1.0, 2.0], [3.5, 1.0]));
+    assert!((d.length() - 2.5_f64.hypot(1.0)).abs() < 1e-9);
+    assert_eq!(section.notes[0].at, [3.0, 2.0]);
+    // flipped again, everything is where it was
+    assert!(doc.flip_section(&s));
+    let d = &doc.section(&s).unwrap().dimensions[0];
+    assert_eq!((d.from, d.to), ([0.5, 1.0], [3.0, 2.0]));
+    assert_eq!(doc.section(&s).unwrap().notes[0].at, [1.0, 2.0]);
+    assert!(!doc.flip_section("none"));
 }

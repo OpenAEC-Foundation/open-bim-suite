@@ -1,0 +1,54 @@
+//! Data types of the remote product that the core holds (the app's state and messages).
+//! They live here, below the product, so the core does not depend on it; the product
+//! re-exports them at their old paths.
+
+pub mod base {
+use serde_json::Value;
+use std::sync::{mpsc, Arc, Mutex};
+
+/// Remote control state kept in the app.
+#[derive(Debug, Default)]
+pub struct RemoteState {
+    /// Listen for commands (the window; not the headless paths).
+    pub enabled: bool,
+    /// `open_file` calls waiting for the model.
+    pub pending_load: Vec<RemoteCall>,
+    /// `screenshot` calls waiting for the capture.
+    pub pending_shots: Vec<RemoteCall>,
+    /// `save_file` calls waiting until the file is written.
+    pub pending_save: Vec<RemoteCall>,
+    /// Size of the last viewport screenshot handed out: screen coordinates in commands are in its
+    /// pixels.
+    pub shot_image: Option<(u32, u32)>,
+}
+
+/// A command from a client and the way back for its answer.
+#[derive(Clone)]
+pub struct RemoteCall {
+    pub cmd: String,
+    pub args: Value,
+    reply: Arc<Mutex<Option<mpsc::Sender<Answer>>>>,
+}
+
+impl RemoteCall {
+    pub fn new(cmd: &str, args: Value) -> (Self, mpsc::Receiver<Answer>) {
+        let (tx, rx) = mpsc::channel();
+        (Self { cmd: cmd.to_string(), args, reply: Arc::new(Mutex::new(Some(tx))) }, rx)
+    }
+
+    /// Answers once; later answers are dropped.
+    pub fn answer(&self, answer: Answer) {
+        if let Some(tx) = self.reply.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = tx.send(answer);
+        }
+    }
+}
+
+impl std::fmt::Debug for RemoteCall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "RemoteCall({} {})", self.cmd, self.args)
+    }
+}
+
+pub type Answer = Result<Value, String>;
+}

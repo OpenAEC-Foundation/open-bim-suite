@@ -65,6 +65,10 @@ pub struct Library {
     /// their hatches. At 200 what is cut is an outline alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<crate::detail::Detail>,
+    /// The ties of its types to the general library they were taken from ([`crate::link`]);
+    /// none in a project from before them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<crate::link::Link>,
 }
 
 /// Names made unique: " (2)", " (3)" after a name given before, in order.
@@ -112,7 +116,7 @@ impl Library {
     /// linear types and system types. The steel profiles are a catalogue
     /// ([`profile::steel_profiles`]) a project takes types from, not starter types.
     pub fn starter() -> Self {
-        Self { materials: [material::starter(), material::common()].concat(), buildups: buildup::starter(), linear_types: profile::starter(), system_types: system::starter(), codes: nlsfb::starter(), object_types: object::starter(), connection_types: connection::starter(), service_types: service::starter(), cover_types: service::covers(), hatch_standards: standard::starter(), drawing_sets: annotate::starter(), view_templates: template::starter(), aspects: Vec::new(), detail: None }
+        Self { materials: [material::starter(), material::common()].concat(), buildups: buildup::starter(), linear_types: profile::starter(), system_types: system::starter(), codes: nlsfb::starter(), object_types: object::starter(), connection_types: connection::starter(), service_types: service::starter(), cover_types: service::covers(), hatch_standards: standard::starter(), drawing_sets: annotate::starter(), view_templates: template::starter(), aspects: Vec::new(), detail: None, links: Vec::new() }
     }
 
     pub fn material(&self, key: &str) -> Option<&Material> {
@@ -505,6 +509,39 @@ impl Library {
         Ok(())
     }
 
+    /// A library of drawing set `key` alone: what an office gives back to the library the set
+    /// came from.
+    pub fn only_drawing_set(&self, key: &str) -> Option<Library> {
+        Some(Library { drawing_sets: vec![self.drawing_set(key)?.clone()], ..Library::default() })
+    }
+
+    /// A library of view template `key` alone.
+    pub fn only_view_template(&self, key: &str) -> Option<Library> {
+        Some(Library { view_templates: vec![self.view_template(key)?.clone()], ..Library::default() })
+    }
+
+    /// Puts a drawing set in the place of the one with its key, or adds it: what taking a changed
+    /// set back into the library it came from does ([`Library::merge`] leaves what it has). Refused
+    /// when it does not hold together.
+    pub fn replace_drawing_set(&mut self, set: DrawingSet) -> Result<(), LibraryError> {
+        set.check()?;
+        match self.drawing_sets.iter_mut().find(|s| s.key == set.key) {
+            Some(had) => *had = set,
+            None => self.drawing_sets.push(set),
+        }
+        Ok(())
+    }
+
+    /// Puts a view template in the place of the one with its key, or adds it.
+    pub fn replace_view_template(&mut self, template: ViewTemplate) -> Result<(), LibraryError> {
+        template.check()?;
+        match self.view_templates.iter_mut().find(|t| t.key == template.key) {
+            Some(had) => *had = template,
+            None => self.view_templates.push(template),
+        }
+        Ok(())
+    }
+
     /// The code `code` of the library.
     pub fn code(&self, code: &str) -> Option<&Code> {
         self.codes.iter().find(|c| c.code == code)
@@ -698,6 +735,45 @@ mod tests {
     use super::*;
     use crate::buildup::Layer;
     use crate::material::{HatchKind, Names};
+
+    #[test]
+    fn a_changed_set_or_template_is_given_back_as_a_library_of_its_own() {
+        let office = Library::starter();
+        let key = office.drawing_sets[0].key.clone();
+        let template = office.view_templates[0].key.clone();
+        // a drawing set of the project, changed
+        let mut project = Library::starter();
+        project.drawing_set_mut(&key).unwrap().scale = Some(50);
+        let given = project.only_drawing_set(&key).expect("the set");
+        assert_eq!((given.drawing_sets.len(), given.materials.len(), given.view_templates.len()), (1, 0, 0));
+        assert!(project.only_drawing_set("no-such").is_none() && project.only_view_template("no-such").is_none());
+        // it travels as a file and is read back the same
+        let file = crate::ifcx::file(&given, "test", "test", "2026-12-03T00:00:00Z");
+        let read = crate::ifcx::read(&file).expect("a file with a drawing set");
+        assert_eq!(read.drawing_sets, given.drawing_sets);
+        // merging leaves what the library has; taking it back replaces it
+        let mut home = Library::starter();
+        assert_eq!(home.merge(&read), 0);
+        assert_ne!(home.drawing_set(&key).unwrap().scale, Some(50));
+        home.replace_drawing_set(read.drawing_sets[0].clone()).unwrap();
+        assert_eq!((home.drawing_set(&key).unwrap().scale, home.drawing_sets.len()), (Some(50), office.drawing_sets.len()));
+        // a set the library lacks is added; one that does not hold together is refused
+        let mut bare = Library::default();
+        bare.replace_drawing_set(read.drawing_sets[0].clone()).unwrap();
+        assert_eq!(bare.drawing_sets.len(), 1);
+        let mut broken = read.drawing_sets[0].clone();
+        broken.key = String::new();
+        assert!(bare.replace_drawing_set(broken).is_err());
+        // a view template the same way
+        let mut changed = office.view_template(&template).unwrap().clone();
+        changed.scale = 20;
+        let mut home = Library::starter();
+        home.replace_view_template(changed.clone()).unwrap();
+        assert_eq!((home.view_template(&template).unwrap().scale, home.view_templates.len()), (20, office.view_templates.len()));
+        let only = home.only_view_template(&template).unwrap();
+        let read = crate::ifcx::read(&crate::ifcx::file(&only, "test", "test", "2026-12-03T00:00:00Z")).expect("a file with a view template");
+        assert_eq!(read.view_templates, vec![changed]);
+    }
 
     #[test]
     fn the_starter_library_checks() {

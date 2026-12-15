@@ -77,17 +77,6 @@ fn head(path: &str) -> &str {
     path.split('/').next().unwrap_or(path)
 }
 
-/// Whether an `openaec::element` attribute holds elements this suite modelled (one, or an array
-/// of the element and its connections). IFCX Explorer writes a description under the same name
-/// (its category, materials, storey): that node is drawn from its mesh as any other.
-fn modelled(definition: &Value) -> bool {
-    let element = |v: &Value| serde_json::from_value::<bim_core::Element>(v.clone()).is_ok();
-    match definition {
-        Value::Array(all) => !all.is_empty() && all.iter().all(element),
-        one => element(one),
-    }
-}
-
 /// An IFCX file as `ifcx-core` reads it: its header, imports and nodes (`data`).
 type File = ifcx_core::IfcxDocument;
 
@@ -406,6 +395,7 @@ fn to_rgba(c: [f32; 4]) -> [u8; 4] {
 
 struct Element {
     id: u64,
+    layer: Option<(bool, String)>,
     class: String,
     props: String,
 }
@@ -421,8 +411,12 @@ struct Scene {
     levels: Vec<(String, f32)>,
     /// The path of each storey's node, by the storey's name.
     level_paths: Vec<(String, String)>,
-    /// The definitions of elements this viewer modelled (`openaec::element`).
+    authored_paths: HashMap<u64, String>,
+    /// The definitions of elements this viewer modelled (`openaec::obs::modelElement`, or the
+    /// legacy `openaec::element`).
     definitions: Vec<Value>,
+    /// The reference height of the site (`IfcSite`): where the project's zero lies above NAP.
+    site_elevation: Option<f64>,
 }
 
 impl Scene {
@@ -433,7 +427,12 @@ impl Scene {
         }
         // a modelled element: its definitions (its own and its connections') come back, its mesh is
         // made from them again
-        if let Some(definition) = node.attribute("openaec::element").filter(|d| modelled(d)) {
+        if let Some(definition) = crate::export::ifcx::model_element(|name| node.attribute(name)) {
+            // The first definition belongs to this node. Further definitions are its connections.
+            let element = definition.as_array().and_then(|items| items.first()).unwrap_or(definition);
+            if let (Some(id), Some(path)) = (element.get("id").and_then(Value::as_u64), &node.source) {
+                self.authored_paths.insert(id, path.clone());
+            }
             match definition {
                 Value::Array(all) => self.definitions.extend(all.iter().cloned()),
                 one => self.definitions.push(one.clone()),
@@ -461,9 +460,17 @@ impl Scene {
                     }
                     self.levels.push(level);
                 }
+                if class.eq_ignore_ascii_case("IfcSite") && self.site_elevation.is_none() {
+                    let height = node.attribute(crate::export::ifcx::SITE_ELEVATION).and_then(|v| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()));
+                    self.site_elevation = height.filter(|h| h.is_finite());
+                }
                 self.next_id += 1;
                 self.elements += 1;
-                own = Element { id: self.next_id, props: properties(node, name, &class, tree), class };
+                let layer = node.attribute("o3v::layer").and_then(|value| {
+                    let name = value.get("name")?.as_str()?.trim();
+                    (!name.is_empty()).then(|| (value["hidden"].as_bool().unwrap_or(false), name.to_string()))
+                });
+                own = Element { layer, id: self.next_id, props: properties(node, name, &class, tree), class };
                 Some(&own)
             }
             None => element,
@@ -498,14 +505,17 @@ impl Scene {
             Some(e) => e,
             None => {
                 self.next_id += 1;
-                fallback = Element { id: self.next_id, class: "Unclassified".into(), props: properties(node, name, "", tree) };
+                fallback = Element { layer: None, id: self.next_id, class: "Unclassified".into(), props: properties(node, name, "", tree) };
                 &fallback
             }
         };
         let rgba = to_rgba(color.unwrap_or([DEFAULT_COLOR[0], DEFAULT_COLOR[1], DEFAULT_COLOR[2], 1.0]));
-        let hidden = helper(&element.class);
-        let layer = self.layers.entry((hidden, element.class.clone())).or_insert_with(|| Layer {
-            name: if hidden { format!("Helpers: {}", element.class) } else { element.class.clone() },
+        let (hidden, name) = element.layer.clone().unwrap_or_else(|| {
+            let hidden = helper(&element.class);
+            (hidden, if hidden { format!("Helpers: {}", element.class) } else { element.class.clone() })
+        });
+        let layer = self.layers.entry((hidden, name.clone())).or_insert_with(|| Layer {
+            name,
             color: [rgba[0], rgba[1], rgba[2]].map(|v| v as f32 / 255.0),
             colors: Some(Vec::new()),
             hidden,
@@ -623,7 +633,7 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
         return Err("IFCX: every node is held by another (a cycle); nothing to draw".into());
     }
     let mut composer = Composer { flat: &flat, deep, memo: HashMap::new(), busy: HashSet::new() };
-    let mut scene = Scene { layers: BTreeMap::new(), clouds: BTreeMap::new(), written: HashSet::new(), next_id: 0, elements: 0, levels: Vec::new(), level_paths: Vec::new(), definitions: Vec::new() };
+    let mut scene = Scene { layers: BTreeMap::new(), clouds: BTreeMap::new(), written: HashSet::new(), next_id: 0, elements: 0, levels: Vec::new(), level_paths: Vec::new(), authored_paths: HashMap::new(), definitions: Vec::new(), site_elevation: None };
     for root in roots {
         let node = composer.compose(root);
         scene.walk(&node, root, root, DMat4::IDENTITY, None, None, 0);
@@ -658,6 +668,9 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
     let remote: usize = files.iter().flat_map(|r| &r.file.imports).filter(|i| i.uri.contains("://")).count();
     if remote > 0 {
         info.push(("IFCX imports not read (web)".into(), remote.to_string()));
+    }
+    if let Some(height) = scene.site_elevation {
+        info.push((crate::document::SITE_REFERENCE_KEY.into(), format!("{height:.3}")));
     }
     if layers.is_empty() && definitions.is_empty() {
         return Err("IFCX: no meshes found".into());
@@ -702,13 +715,23 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
     if let Some(rooms) = flat.values().find_map(|node| node.attributes.get(crate::export::ifcx::ROOMS)) {
         definitions.push(serde_json::json!({ crate::export::ifcx::ROOMS: (**rooms).clone() }));
     }
-    let project = ProjectData { info, levels, level_paths, drawings, elements: definitions, ..ProjectData::default() };
+    // its design options and variants, and whether the files composed are those of a variant or
+    // of a design option of such a project (by path, so the same file each time)
+    let mut paths: Vec<&String> = flat.keys().collect();
+    paths.sort();
+    for key in [crate::export::ifcx::OPTIONS, crate::export::ifcx::OPTION_LAYER, crate::export::ifcx::VARIANT] {
+        if let Some(value) = paths.iter().find_map(|path| flat[*path].attributes.get(key).filter(|v| !v.is_null())) {
+            definitions.push(serde_json::json!({ key: (**value).clone() }));
+        }
+    }
+    let project = ProjectData { info, levels, level_paths, drawings, authored_paths: scene.authored_paths, elements: definitions, ..ProjectData::default() };
     Ok(Loaded { structural: Vec::new(), origin: None, layers, views: Vec::new(), project })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::export::ifcx::modelled;
     use std::sync::Arc;
 
     /// A building with a brick wall (a box 4 x 0.2 x 3 m moved 2 m along x, its material

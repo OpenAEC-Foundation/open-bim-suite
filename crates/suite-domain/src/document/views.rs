@@ -147,8 +147,13 @@ pub struct PlanView {
     pub dimensions: Vec<Dimension>,
     /// Its texts, shown wherever it is placed.
     pub notes: Vec<Note>,
+    /// Its labels: each holds on to an element and says what its type asks of it.
+    pub labels: Vec<Label>,
     /// The lines drawn on it that are no model: the shapes and leaders of its tags (x, y, metres).
     pub lines: Vec<[[f64; 2]; 2]>,
+    /// The line type each of those lines holds, by its place; a line past the end holds the
+    /// standard type.
+    pub line_types: Vec<Option<String>>,
     /// Which runs of those lines are one shape each (a rectangle, a circle).
     pub shapes: Vec<Shape>,
     /// What the modelled project says on it by itself, made again after every change of the
@@ -164,6 +169,11 @@ pub struct PlanView {
     pub corner_labels: bool,
     pub office_symbol_lines: usize,
     pub symbol_fills: Vec<Fill>,
+    /// What its colour scheme (kept in its presentation) fills and says, made again from the model
+    /// whenever the view is cut: a fill per room or area, and the notes of the legend; the notes
+    /// also stand at the end of `tags`.
+    pub scheme_fills: Vec<Fill>,
+    pub scheme_notes: Vec<Note>,
     /// And the lines it draws by itself: the swings of its doors.
     pub symbols: Vec<[[f64; 2]; 2]>,
     /// The regions drawn on it in one colour that are no model, under its lines.
@@ -173,6 +183,7 @@ pub struct PlanView {
     pub crop: Option<([f64; 2], [f64; 2])>,
     /// Its own layers: those it shows otherwise than the model.
     pub layers: LayerSwitches,
+    pub discipline: Option<bim_library::drawing::Discipline>,
     /// The elements hidden in it with Hide or Isolate.
     pub hidden: Arc<UnitKeySet>,
 }
@@ -256,6 +267,10 @@ pub struct SectionView {
     pub notes: Vec<Note>,
     /// The lines drawn on it that are no model: the shapes and leaders of its tags (u, v).
     pub lines: Vec<[[f64; 2]; 2]>,
+    /// The line type each of those lines holds (see [`PlanView::line_types`]).
+    pub line_types: Vec<Option<String>>,
+    /// The section type it holds, by name; none: it is of the type whose values it has, if any.
+    pub ty: Option<String>,
     /// Which runs of those lines are one shape each (a rectangle, a circle).
     pub shapes: Vec<Shape>,
     /// The regions drawn on it in one colour that are no model, under its lines.
@@ -264,6 +279,7 @@ pub struct SectionView {
     pub crop: Option<([f64; 2], [f64; 2])>,
     /// Its own layers: those it shows otherwise than the model.
     pub layers: LayerSwitches,
+    pub discipline: Option<bim_library::drawing::Discipline>,
     /// The elements hidden in it with Hide or Isolate.
     pub hidden: Arc<UnitKeySet>,
 }
@@ -311,6 +327,7 @@ pub struct View3d {
     pub section: Option<ViewBox>,
     /// Its own layers: those it shows otherwise than the model.
     pub layers: LayerSwitches,
+    pub discipline: Option<bim_library::drawing::Discipline>,
     /// The elements hidden in it with Hide or Isolate.
     pub hidden: Arc<UnitKeySet>,
     /// What it shows of the loads and results of a structural analysis model.

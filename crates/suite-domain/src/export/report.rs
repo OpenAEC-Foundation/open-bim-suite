@@ -11,7 +11,6 @@
 
 use super::pdf::{literal, num_to, utf16};
 use super::pdf_font::{deflate, font, push_font, win_ansi_char, Font};
-use std::io::Write as _;
 use std::sync::OnceLock;
 
 /// How a row came out, as its mark shows it.

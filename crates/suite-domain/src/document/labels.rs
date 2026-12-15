@@ -1,0 +1,457 @@
+use super::*;
+
+/// What a label shows of its element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LabelField {
+    /// The element's name (its type name).
+    Name,
+    /// Its IFC class, as "IfcBeam".
+    Class,
+    /// The profile of a bar-like member: "HEA 200".
+    Profile,
+    /// The strength class of what it is made of.
+    Grade,
+    /// Its issued mark (a pile's), else nothing.
+    Mark,
+    /// The name of its level.
+    Level,
+    /// Its length, in metres.
+    Length,
+    /// Its height, in metres.
+    Height,
+    /// Its thickness, in millimetres.
+    Thickness,
+    /// A fixed text ("d=").
+    Text(String),
+}
+
+impl LabelField {
+    /// The fields that read the element (a fixed text reads nothing).
+    pub const ALL: [LabelField; 9] = [Self::Name, Self::Class, Self::Profile, Self::Grade, Self::Mark, Self::Level, Self::Length, Self::Height, Self::Thickness];
+
+    /// How the file names it: its word, a fixed text as `text:` and the text.
+    pub fn key(&self) -> String {
+        match self {
+            Self::Name => "name".into(),
+            Self::Class => "class".into(),
+            Self::Profile => "profile".into(),
+            Self::Grade => "grade".into(),
+            Self::Mark => "mark".into(),
+            Self::Level => "level".into(),
+            Self::Length => "length".into(),
+            Self::Height => "height".into(),
+            Self::Thickness => "thickness".into(),
+            Self::Text(text) => format!("text:{text}"),
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        if let Some(text) = key.strip_prefix("text:") {
+            return Some(Self::Text(text.to_string()));
+        }
+        Self::ALL.into_iter().find(|f| f.key() == key)
+    }
+}
+
+/// How a kind of label looks and what it says: its fields in order with what stands between
+/// them, a prefix and a suffix, how large its letters are, whether it has a frame, whether it
+/// has a leader to its element, and whether it stands along a linear element (above its line)
+/// or beside the element's place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabelType {
+    pub name: String,
+    pub fields: Vec<LabelField>,
+    pub separator: String,
+    pub prefix: String,
+    pub suffix: String,
+    /// The height of its letters on paper (metres).
+    pub size: f64,
+    pub frame: bool,
+    pub leader: bool,
+    pub along: bool,
+}
+
+impl LabelType {
+    /// What the label says when `value` gives the fields; a field without a value is left out,
+    /// and a label with no value at all says nothing.
+    pub fn text(&self, value: impl Fn(LabelField) -> Option<String>) -> String {
+        let parts: Vec<String> = self.fields.iter().filter_map(|f| value(f.clone())).filter(|v| !v.is_empty()).collect();
+        if parts.is_empty() {
+            return String::new();
+        }
+        format!("{}{}{}", self.prefix, parts.join(&self.separator), self.suffix)
+    }
+
+    /// The label types a document has before it is given others.
+    pub fn defaults() -> Vec<LabelType> {
+        let t = |name: &str, fields: &[LabelField], along: bool, frame: bool| LabelType {
+            name: name.into(), fields: fields.to_vec(), separator: " ".into(), prefix: String::new(), suffix: String::new(), size: NOTE_HEIGHT, frame, leader: false, along,
+        };
+        vec![
+            t("Profile", &[LabelField::Profile, LabelField::Grade], true, false),
+            t("Name and level", &[LabelField::Name, LabelField::Level], false, false),
+            t("Mark", &[LabelField::Mark], false, true),
+        ]
+    }
+
+    pub(super) fn to_ifcx(&self) -> Value {
+        json!({"name": self.name, "fields": self.fields.iter().map(LabelField::key).collect::<Vec<_>>(), "separator": self.separator, "prefix": self.prefix, "suffix": self.suffix,
+            "size": self.size, "frame": self.frame, "leader": self.leader, "along": self.along})
+    }
+
+    pub(super) fn from_ifcx(v: &Value) -> Option<Self> {
+        let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+        let flag = |k: &str| v.get(k).and_then(Value::as_bool).unwrap_or(false);
+        let name = text("name");
+        (!name.trim().is_empty()).then(|| Self {
+            name,
+            fields: v.get("fields").and_then(Value::as_array).into_iter().flatten().filter_map(|f| LabelField::from_key(f.as_str()?)).collect(),
+            separator: text("separator"),
+            prefix: text("prefix"),
+            suffix: text("suffix"),
+            size: v.get("size").and_then(Value::as_f64).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(NOTE_HEIGHT),
+            frame: flag("frame"),
+            leader: flag("leader"),
+            along: flag("along"),
+        })
+    }
+}
+
+/// A label on a view: it holds on to one element and says what its type asks of it, so it
+/// follows the element when that moves or changes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Label {
+    /// The id of the modelled element it labels; of an element that was read (`read`), its id in
+    /// the models as they are shown now.
+    pub element: u64,
+    /// The element of a model that was read (an IFC or Revit file), when it labels such a one.
+    pub read: Option<ReadElement>,
+    /// The name of its [`LabelType`].
+    pub ty: String,
+    /// How far it was moved from where its type puts it (model metres, x and y).
+    pub offset: [f64; 2],
+    /// How it was turned (radians), when it was; else the way its type puts it.
+    pub angle: Option<f64>,
+    /// Whether it was given a leader (or had that taken off), when it was; else as its type has it.
+    pub leader: Option<bool>,
+    /// What it said when its element was last seen: what a label whose element is gone keeps saying.
+    pub last: String,
+    /// The key of the rule of a drawing set that placed it; none: it was placed by hand.
+    pub rule: Option<String>,
+    /// How far the rules moved it off its element's place so that it reads well (model metres),
+    /// apart from `offset`, which is the user's own.
+    pub nudge: [f64; 2],
+}
+
+/// How a view follows a drawing set: which set, and when its rules are applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AnnotateMode {
+    /// Again after every change of the model.
+    Auto,
+    /// Only when the user asks.
+    #[default]
+    Manual,
+    /// At the next change, then by hand from then on.
+    Once,
+}
+
+impl AnnotateMode {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Manual => "manual",
+            Self::Once => "once",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        [Self::Auto, Self::Manual, Self::Once].into_iter().find(|m| m.key() == key)
+    }
+}
+
+/// The drawing set a view follows, and what the user took off by hand: a label the rules placed
+/// and the user deleted is not placed again.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ViewAnnotation {
+    /// The key of the drawing set of the library; none: the view follows none.
+    pub set: Option<String>,
+    pub mode: AnnotateMode,
+    /// The labels the user deleted: the element and the name of the label type.
+    pub dismissed: Vec<(u64, String)>,
+}
+
+impl Label {
+    /// Whether the user changed it by hand (moved, turned, or gave it a leader): what the rules
+    /// then leave as it is.
+    pub fn touched(&self) -> bool {
+        self.rule.is_none() || self.offset != [0.0, 0.0] || self.angle.is_some() || self.leader.is_some()
+    }
+}
+
+/// An element of a model that was read from a file: the file's name and the element's id in it,
+/// which stay the same whichever other models are shown with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadElement {
+    pub model: String,
+    pub source: u64,
+}
+
+impl Label {
+    pub(super) fn to_ifcx(&self) -> Value {
+        let mut v = json!({"element": self.element, "type": self.ty, "last": self.last});
+        if let Some(read) = &self.read {
+            v["read"] = json!({"model": read.model, "source": read.source});
+        }
+        if self.offset != [0.0, 0.0] {
+            v["offset"] = json!(self.offset);
+        }
+        if let Some(a) = self.angle {
+            v["angle"] = a.into();
+        }
+        if let Some(l) = self.leader {
+            v["leader"] = l.into();
+        }
+        if let Some(rule) = &self.rule {
+            v["rule"] = rule.clone().into();
+        }
+        if self.nudge != [0.0, 0.0] {
+            v["nudge"] = json!(self.nudge);
+        }
+        v
+    }
+
+    pub(super) fn from_ifcx(v: &Value) -> Option<Self> {
+        let pair = |v: Option<&Value>| Some([v?.get(0)?.as_f64()?, v?.get(1)?.as_f64()?]).filter(|p| p.iter().all(|x| x.is_finite()));
+        Some(Self {
+            element: v.get("element")?.as_u64()?,
+            read: v.get("read").and_then(|r| Some(ReadElement { model: r.get("model")?.as_str()?.to_string(), source: r.get("source")?.as_u64()? })),
+            ty: v.get("type")?.as_str()?.to_string(),
+            offset: pair(v.get("offset")).unwrap_or([0.0, 0.0]),
+            angle: v.get("angle").and_then(Value::as_f64).filter(|a| a.is_finite()),
+            leader: v.get("leader").and_then(Value::as_bool),
+            last: v.get("last").and_then(Value::as_str).unwrap_or_default().to_string(),
+            rule: v.get("rule").and_then(Value::as_str).map(str::to_string),
+            nudge: pair(v.get("nudge")).unwrap_or([0.0, 0.0]),
+        })
+    }
+}
+
+impl Document {
+    /// The label types: those the document has, and the defaults it has not given another of the
+    /// same name.
+    pub fn label_types(&self) -> Vec<LabelType> {
+        let mut all = self.label_types.clone();
+        all.extend(LabelType::defaults().into_iter().filter(|d| !self.label_types.iter().any(|t| t.name == d.name)));
+        all
+    }
+
+    pub fn label_type(&self, name: &str) -> Option<LabelType> {
+        self.label_types().into_iter().find(|t| t.name == name)
+    }
+
+    /// Makes a label type of the document, or changes the one of its name.
+    pub fn set_label_type(&mut self, ty: LabelType) {
+        match self.label_types.iter().position(|t| t.name == ty.name) {
+            Some(k) => self.label_types[k] = ty,
+            None => self.label_types.push(ty),
+        }
+    }
+
+    /// The labels of a floor plan.
+    pub fn view_labels(&self, view: &str) -> &[Label] {
+        self.plan(view).map_or(&[], |p| &p.labels[..])
+    }
+
+    /// Labels `element` on floor plan `view` with the label type `ty`; false when there is no such
+    /// plan or type, or the element already has a label of that type there.
+    pub fn add_label(&mut self, view: &str, element: u64, ty: &str) -> bool {
+        if self.label_type(ty).is_none() {
+            return false;
+        }
+        let Some(plan) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
+        if plan.labels.iter().any(|l| l.read.is_none() && l.element == element && l.ty == ty) {
+            return false;
+        }
+        plan.labels.push(Label { element, read: None, ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, last: String::new(), rule: None, nudge: [0.0, 0.0] });
+        true
+    }
+
+    /// Labels the read element `read` (`element` in the models as shown) on floor plan `view`
+    /// with label type `ty`; false when there is no such plan or type, or it has such a label
+    /// there already.
+    pub fn add_read_label(&mut self, view: &str, element: u64, read: ReadElement, ty: &str) -> bool {
+        if self.label_type(ty).is_none() {
+            return false;
+        }
+        let Some(plan) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
+        if plan.labels.iter().any(|l| l.read.as_ref() == Some(&read) && l.ty == ty) {
+            return false;
+        }
+        plan.labels.push(Label { element, read: Some(read), ty: ty.into(), offset: [0.0, 0.0], angle: None, leader: None, last: String::new(), rule: None, nudge: [0.0, 0.0] });
+        true
+    }
+
+    /// Labels `element` on floor plan `view` as rule `rule` of a drawing set says; false when
+    /// there is no such plan or type, the element has such a label there already, or the user
+    /// took that label off before.
+    pub fn add_rule_label(&mut self, view: &str, element: u64, ty: &str, rule: &str) -> bool {
+        if self.view_annotation(view).dismissed.iter().any(|(e, t)| *e == element && t == ty) || !self.add_label(view, element, ty) {
+            return false;
+        }
+        if let Some(label) = self.plans.iter_mut().find(|p| p.path == view).and_then(|p| p.labels.last_mut()) {
+            label.rule = Some(rule.to_string());
+        }
+        true
+    }
+
+    /// The drawing set a floor plan follows and what was taken off it; the default for a plan
+    /// that follows none.
+    pub fn view_annotation(&self, view: &str) -> ViewAnnotation {
+        let Some(p) = self.plan(view) else { return ViewAnnotation::default() };
+        let a = &p.presentation["annotation"];
+        ViewAnnotation {
+            set: a["set"].as_str().map(str::to_string),
+            mode: a["mode"].as_str().and_then(AnnotateMode::from_key).unwrap_or_default(),
+            dismissed: a["dismissed"].as_array().into_iter().flatten().filter_map(|d| Some((d.get(0)?.as_u64()?, d.get(1)?.as_str()?.to_string()))).collect(),
+        }
+    }
+
+    /// Sets the drawing set a floor plan follows; false when there is no such plan.
+    pub fn set_view_annotation(&mut self, view: &str, annotation: &ViewAnnotation) -> bool {
+        let Some(p) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
+        if annotation == &ViewAnnotation::default() {
+            if let Some(obj) = p.presentation.as_object_mut() {
+                obj.remove("annotation");
+            }
+            return true;
+        }
+        let mut a = json!({"mode": annotation.mode.key()});
+        if let Some(set) = &annotation.set {
+            a["set"] = set.clone().into();
+        }
+        if !annotation.dismissed.is_empty() {
+            a["dismissed"] = annotation.dismissed.iter().map(|(e, t)| json!([e, t])).collect();
+        }
+        p.presentation["annotation"] = a;
+        true
+    }
+
+    /// Takes label `index` off floor plan `view`.
+    pub fn remove_label(&mut self, view: &str, index: usize) -> bool {
+        let Some(plan) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
+        if index >= plan.labels.len() {
+            return false;
+        }
+        let gone = plan.labels.remove(index);
+        // a label the rules placed stays off: the next application does not bring it back
+        if gone.rule.is_some() {
+            let mut annotation = self.view_annotation(view);
+            annotation.dismissed.push((gone.element, gone.ty));
+            self.set_view_annotation(view, &annotation);
+        }
+        true
+    }
+
+    /// Adds to what every floor plan says and draws by itself (after [`Self::set_plan_tags`]) what
+    /// its labels say and draw: `of` makes that for a plan, and may change its labels.
+    pub fn add_plan_label_tags(&mut self, mut of: impl FnMut(&mut PlanView) -> (Vec<Note>, Vec<[[f64; 2]; 2]>)) {
+        for p in &mut self.plans {
+            if p.labels.is_empty() {
+                continue;
+            }
+            let (notes, lines) = of(p);
+            p.tags.extend(notes);
+            p.symbols.extend(lines);
+        }
+    }
+
+    /// The labels of a floor plan, to change.
+    pub fn view_labels_mut(&mut self, view: &str) -> Option<&mut Vec<Label>> {
+        self.plans.iter_mut().find(|p| p.path == view).map(|p| &mut p.labels)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_label_type_says_its_fields_between_a_prefix_and_a_suffix_and_leaves_out_what_is_missing() {
+        let ty = LabelType { name: "T".into(), fields: vec![LabelField::Profile, LabelField::Grade, LabelField::Mark], separator: " / ".into(), prefix: "<".into(), suffix: ">".into(), size: NOTE_HEIGHT, frame: false, leader: false, along: true };
+        let said = ty.text(|f| match f {
+            LabelField::Profile => Some("HEA 200".into()),
+            LabelField::Grade => Some("S235".into()),
+            _ => None,
+        });
+        assert_eq!(said, "<HEA 200 / S235>");
+        assert_eq!(ty.text(|_| None), "", "nothing to say, nothing said");
+    }
+
+    #[test]
+    fn a_label_a_rule_placed_is_marked_and_taken_off_it_stays_off() {
+        let mut doc = Document::default();
+        doc.add_level("Level 1", 0.0).expect("a level");
+        let level = doc.levels()[0].path.clone();
+        let plan = doc.add_plan(&level).expect("a plan");
+        assert!(doc.add_rule_label(&plan, 7, "Profile", "beams"));
+        assert_eq!(doc.view_labels(&plan)[0].rule.as_deref(), Some("beams"));
+        assert!(!doc.view_labels(&plan)[0].touched(), "a rule's label as placed is nobody's work yet");
+        doc.view_labels_mut(&plan).unwrap()[0].offset = [0.5, 0.0];
+        assert!(doc.view_labels(&plan)[0].touched(), "moved by hand");
+        // deleted by hand: the rule does not bring it back
+        assert!(doc.remove_label(&plan, 0));
+        assert!(!doc.add_rule_label(&plan, 7, "Profile", "beams"));
+        assert_eq!(doc.view_annotation(&plan).dismissed, [(7, "Profile".to_string())]);
+        // a label made by hand is the user's
+        assert!(doc.add_label(&plan, 7, "Profile"));
+        assert!(doc.view_labels(&plan)[0].touched());
+    }
+
+    #[test]
+    fn the_drawing_set_a_view_follows_and_what_was_taken_off_come_back_from_the_file() {
+        let mut doc = Document::default();
+        doc.add_level("Level 1", 0.0).expect("a level");
+        let level = doc.levels()[0].path.clone();
+        let plan = doc.add_plan(&level).expect("a plan");
+        assert_eq!(doc.view_annotation(&plan), ViewAnnotation::default());
+        let follows = ViewAnnotation { set: Some("structural-plan-100".into()), mode: AnnotateMode::Once, dismissed: vec![(3, "Mark".into())] };
+        assert!(doc.set_view_annotation(&plan, &follows));
+        assert!(doc.add_rule_label(&plan, 8, "Profile", "beams"));
+        doc.view_labels_mut(&plan).unwrap()[0].nudge = [0.0, 0.25];
+        let nodes: Vec<(String, Value)> = doc.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+        let mut back = Document::default();
+        back.add_level("Level 1", 0.0).expect("a level");
+        back.adopt_ifcx(&nodes);
+        assert_eq!(back.view_annotation(&plan), follows);
+        assert_eq!(back.view_labels(&plan), doc.view_labels(&plan));
+        // following none leaves nothing in the file
+        assert!(doc.set_view_annotation(&plan, &ViewAnnotation::default()));
+        assert_eq!(doc.view_annotation(&plan), ViewAnnotation::default());
+    }
+
+    #[test]
+    fn labels_and_their_types_come_back_from_the_file() {
+        let mut doc = Document::default();
+        doc.add_level("Level 1", 0.0).expect("a level");
+        let level = doc.levels()[0].path.clone();
+        let plan = doc.add_plan(&level).expect("a plan");
+        assert!(doc.add_label(&plan, 7, "Profile"));
+        assert!(!doc.add_label(&plan, 7, "Profile"), "once per element and type");
+        assert!(!doc.add_label(&plan, 7, "Nonesuch"));
+        {
+            let l = &mut doc.view_labels_mut(&plan).unwrap()[0];
+            l.offset = [0.5, -0.25];
+            l.angle = Some(1.5);
+            l.leader = Some(true);
+            l.last = "HEA 200 S235".into();
+        }
+        doc.set_label_type(LabelType { name: "Mark".into(), fields: vec![LabelField::Mark, LabelField::Level], separator: "-".into(), prefix: "(".into(), suffix: ")".into(), size: 0.003, frame: true, leader: true, along: false });
+        let nodes: Vec<(String, Value)> = doc.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+        let mut back = Document::default();
+        back.add_level("Level 1", 0.0).expect("a level");
+        back.adopt_ifcx(&nodes);
+        assert_eq!(back.view_labels(&plan), doc.view_labels(&plan));
+        assert_eq!(back.label_type("Mark"), doc.label_type("Mark"), "the document's type wins over the default");
+        assert_eq!(back.label_type("Profile"), LabelType::defaults().into_iter().find(|t| t.name == "Profile"));
+    }
+}

@@ -200,7 +200,7 @@ impl Text2d {
 }
 
 /// A dimension between two points: its line `offset` to the left of `from` → `to`, with
-/// extension lines and a slash at each end, and `value` (metres, what it measures in the model)
+/// extension lines and a mark at each end, and `value` (metres, what it measures in the model)
 /// in whole millimetres beside it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dim2d {
@@ -232,7 +232,7 @@ impl Dim2d {
     }
 
     /// Its extension lines (from just off the points to just past its line), its dimension line
-    /// and its two slashes, as a sheet draws them.
+    /// and any linear end marks. Filled dots are emitted separately by strokes().
     pub fn lines(&self) -> Vec<[[f64; 2]; 2]> {
         let (Some((u, n)), Some((a, b))) = (self.axes(), self.line()) else { return Vec::new() };
         let paper = self.units_per_paper_metre;
@@ -322,7 +322,8 @@ impl Drawing2d {
     /// Draws grid lines and levels as the view's tab shows them: a grid with a bubble and its name
     /// past both ends, a level with its name and height past both ends.
     /// The lines as `grid` draws them: its width, its dashes on paper at every scale, its colour.
-    pub fn datums(&mut self, datums: &[Datum2], grid: &Drawn) {
+    /// A level says its height as `label` gives it (the document's: peil, NAP or both).
+    pub fn datums(&mut self, datums: &[Datum2], grid: &Drawn, label: &dyn Fn(f64) -> String) {
         let unit = 1.0 / self.paper_per_unit();
         let (r, h) = (BUBBLE * unit, TEXT * unit);
         for d in datums {
@@ -348,7 +349,7 @@ impl Drawing2d {
                     }
                 }
                 Some(z) => {
-                    let label = format!("{} {z:+.3}", d.name);
+                    let label = format!("{} {}", d.name, label(z));
                     let gap = h * 0.6;
                     let (right, left) = (add(d.b, u, gap), add(d.a, [-u[0], -u[1]], gap));
                     self.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Grids, at: [right[0], right[1] - h / 2.0], height: h, text: label.clone(), align: Align::Left, angle: 0.0 });
@@ -508,11 +509,16 @@ impl Drawing2d {
         self.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Text, at, height, text: text.into(), align, angle });
     }
 
-    fn view_details(&mut self, doc: &Document, view: &str, to: &dyn Fn([f64; 2]) -> [f64; 2]) {
+    /// The regions of a view filled in one colour that are no model: drawn first, so the cut faces'
+    /// colours and every line of the view lie over them.
+    fn view_fills(&mut self, doc: &Document, view: &str, to: &dyn Fn([f64; 2]) -> [f64; 2]) {
         for mut polygon in view_polygons(doc, view) {
             polygon.points.iter_mut().for_each(|q| *q = to(*q));
             self.polygons.push(polygon);
         }
+    }
+
+    fn view_details(&mut self, doc: &Document, view: &str, to: &dyn Fn([f64; 2]) -> [f64; 2]) {
         let crop = doc.view_marks(view).and_then(|(_, crop)| crop);
         let pens = doc.detail_pens(view);
         let lines = doc.view_lines(view).iter().chain(doc.view_symbols(view));
@@ -687,13 +693,18 @@ pub fn clip(a: [f64; 2], b: [f64; 2], lo: [f64; 2], hi: [f64; 2]) -> Option<([f6
 
 /// Visible section references of a plan, clipped to its view window before placement.
 pub fn plan_sections(doc: &Document, path: &str) -> Vec<(String, [f64; 2], [f64; 2])> {
+    plan_section_marks(doc, path).into_iter().map(|(_, mark, a, b)| (mark, a, b)).collect()
+}
+
+/// The same, each with the place of its section among the document's sections.
+pub fn plan_section_marks(doc: &Document, path: &str) -> Vec<(usize, String, [f64; 2], [f64; 2])> {
     let Some(plan) = doc.plan(path) else { return Vec::new() };
     let marks = &plan.presentation["section_marks"];
     let sections = marks.as_array();
     let show = marks.as_bool().or_else(|| sections.map(|_| true))
         .unwrap_or_else(|| plan.drawing.as_deref() != Some("pile-plan") && !doc.view_is_schedule(path));
     if !show { return Vec::new(); }
-    doc.sections().iter().filter_map(|s| {
+    doc.sections().iter().enumerate().filter_map(|(k, s)| {
         if sections.is_some_and(|paths| !paths.iter().any(|p| p.as_str() == Some(s.path.as_str()))) {
             return None;
         }
@@ -701,7 +712,7 @@ pub fn plan_sections(doc: &Document, path: &str) -> Vec<(String, [f64; 2], [f64;
             Some((lo, hi)) => clip(s.from, s.to, lo, hi)?,
             None => (s.from, s.to),
         };
-        (a != b).then(|| (s.mark(), a,b))
+        (a != b).then(|| (k, s.mark(), a,b))
     }).collect()
 }
 
@@ -727,6 +738,7 @@ pub fn view_drawing(doc: &Document, path: &str, cut: &Cut, rules: &Rules) -> Opt
     let (dimensions, notes, crop) = marks(doc, path);
     let mut d = Drawing2d { polygons: Vec::new(), images: Vec::new(), name, space: Space::Model { scale }, paper: None, lines: Vec::new(), texts: Vec::new(), dimensions: Vec::new() };
     if let Some(photo) = doc.plan(path).and_then(|p| p.orthophoto.as_ref()) { d.images.extend(photo.image.placed(crop, |q| q)); }
+    d.view_fills(doc, path, &|q| q);
     d.view(Some(cut), crop, (dimensions, &notes), doc, &|q| q, scale, scale, rules);
     d.view_details(doc, path, &|q| q);
     Some(d)
@@ -769,12 +781,13 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
         };
         let drawn = c.as_ref().is_some_and(|c| crate::drawing::drawn(c).next().is_some());
         let rules = rules(&v.plan, v.scale);
+        d.view_fills(doc, &v.plan, &to);
         d.view(c.as_deref().filter(|_| drawn), crop, (dimensions, &notes), doc, &to, 1.0, v.scale, &rules);
         // the lines drawn on the view that are no model, and those the model draws by itself
         d.view_details(doc, &v.plan, &to);
         // its grid lines and levels, as its own tab shows them
         let placed: Vec<Datum2> = datums(&v.plan).into_iter().map(|m| Datum2 { a: to(m.a), b: to(m.b), ..m }).collect();
-        d.datums(&placed, &rules.grid);
+        d.datums(&placed, &rules.grid, &|z| doc.level_label(z));
         if doc.view_has_sheet_caption(&v.plan) && (!drawn || crop.is_some()) {
             d.rectangle(Pen::Frame, lo, hi);
         }
@@ -837,6 +850,7 @@ pub fn model_sheet_drawing(doc: &Document, sheet: &crate::model::Sheet, cut: &dy
             [at[0] + (dx * cx + dy * cy) * ratio, at[1] + (dy * cx - dx * cy) * ratio]
         };
         let per_metre = if ratio > 0.0 { 1.0 / ratio } else { SHEET_SCALE };
+        d.view_fills(doc, path, &to);
         d.view(c.as_deref(), crop, (dimensions, &notes), doc, &to, 1.0, per_metre, &Rules::default());
         d.view_details(doc, path, &to);
         // its title, where the sheet has it
@@ -950,6 +964,25 @@ mod tests {
     }
 
     #[test]
+    fn the_fills_of_a_view_lie_under_every_line_and_the_cut_colours_in_every_export() {
+        let (mut doc, plan) = plan();
+        // a room of the colour scheme reaching to the middle of a wall, over the wall's grey
+        let square = |x: f32, y: f32, side: f32| vec![[x, y], [x + side, y], [x + side, y + side], [x, y + side]];
+        let wall = crate::drawing::Fill { loops: vec![square(3.0, 1.0, 0.4)], look: Some(([192; 3], [0; 3])), ..Default::default() };
+        let cut = Cut { fills: vec![wall], ..room() };
+        let room_loop = vec![vec![[0.0, 0.0], [8.0, 0.0], [8.0, 5.0], [0.0, 5.0]]];
+        doc.set_scheme_result(&plan, vec![crate::document::Fill { loops: room_loop, color: [18, 52, 86] }], Vec::new());
+        let d = view_drawing(&doc, &plan, &cut, &Rules { hatched: true, ..Rules::default() }).unwrap();
+        let first_of = |rgb: [u8; 3]| d.polygons.iter().position(|p| p.color == rgb).expect("drawn");
+        let last_of = |rgb: [u8; 3]| d.polygons.iter().rposition(|p| p.color == rgb).expect("drawn");
+        assert!(last_of([18, 52, 86]) < first_of([192; 3]), "the scheme's fill is drawn first, under the cut faces' colour");
+        // an SVG paints in the order of the drawing: the fills, then the lines
+        let svg = crate::export::svg::svg(&d);
+        let (fill, grey, lines) = (svg.find("#123456").unwrap(), svg.find("#c0c0c0").unwrap(), svg.find("<path").unwrap());
+        assert!(fill < grey && grey < lines, "fill {fill}, wall {grey}, lines {lines}");
+    }
+
+    #[test]
     fn a_chain_draws_each_projected_interval_and_an_optional_separate_total() {
         let (mut doc, plan) = plan();
         assert!(doc.insert_dimension_reference(&plan, 0, [3.,1.], None));
@@ -981,8 +1014,23 @@ mod tests {
     }
 
     #[test]
-    fn a_dimension_has_its_line_to_the_left_with_slashes_and_its_text_beside_it() {
-        let dim = Dim2d { first_witness: true, units_per_paper_metre: 100., witnesses: [[0.0, 0.0], [8.0, 0.0]], from: [0.0, 0.0], to: [8.0, 0.0], value: 8.0, offset: 0.6, text_height: 0.25, style: crate::document::DimensionStyle::standard() };
+    fn dimension_dots_are_standard_and_explicit_slashes_are_preserved() {
+        let mut dim = Dim2d { first_witness: true, units_per_paper_metre: 100., witnesses: [[0.0, 0.0], [8.0, 0.0]], from: [0.0, 0.0], to: [8.0, 0.0], value: 8.0, offset: 0.6, text_height: 0.25, style: crate::document::DimensionStyle::standard() };
+        use crate::document::{DimensionStyle, Tick};
+        assert_eq!(dim.style.tick, Tick::Dot);
+        assert_eq!(dim.lines().len(), 3);
+        let (doc, plan) = plan();
+        let mut drawing = view_drawing(&doc, &plan, &room(), &Rules::default()).unwrap();
+        drawing.dimensions = vec![dim.clone()];
+        let dots = |d: &Drawing2d| d.strokes(Pen::Dimension).into_iter()
+            .flat_map(|(_, _, lines)| lines).filter(|[a, b]| a == b).count();
+        assert_eq!(dots(&drawing), 2);
+        drawing.dimensions[0].first_witness = false;
+        assert_eq!(dots(&drawing), 1);
+        let style = |data| DimensionStyle::from_ifcx(&data).unwrap();
+        assert_eq!(style(serde_json::json!({"name":"Default"})).tick, Tick::Dot);
+        dim.style = style(serde_json::json!({"name":"Explicit","tick":"slash"}));
+        assert_eq!(dim.style.tick, Tick::Slash);
         let lines = dim.lines();
         // two extension lines, the dimension line, two slashes
         assert_eq!(lines.len(), 5);
@@ -1129,6 +1177,25 @@ mod tests {
     }
 
     #[test]
+    fn the_level_of_an_exported_view_says_its_height_on_the_basis_the_document_shows() {
+        let (mut doc, plan) = plan();
+        let sheet = doc.add_sheet("Plattegronden");
+        doc.place_plan(&sheet, &plan).unwrap();
+        let level = |doc: &Document| {
+            let datum = || vec![Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [1.0, 3.0], level: Some(3.0) }];
+            let d = sheet_drawing(doc, &sheet, &|_| None, &|_| datum(), &|_, _| Rules::default()).unwrap();
+            d.texts.iter().filter(|t| t.text.starts_with("01 ")).map(|t| t.text.clone()).collect::<Vec<_>>()
+        };
+        // the peil until the document knows where NAP lies
+        assert_eq!(level(&doc), ["01 +3.000", "01 +3.000"]);
+        doc.set_reference_height(Some(1.25)).unwrap();
+        doc.set_level_basis(bim_core::LevelBasis::Both);
+        assert_eq!(level(&doc), ["01 +3.000 = NAP +4.250", "01 +3.000 = NAP +4.250"]);
+        doc.set_level_basis(bim_core::LevelBasis::Nap);
+        assert_eq!(level(&doc), ["01 NAP +4.250", "01 NAP +4.250"]);
+    }
+
+    #[test]
     fn lines_are_drawn_as_their_line_style_says() {
         let (doc, plan) = plan();
         // a cut of two cut lines round a corner, one edge beyond and one hidden
@@ -1164,12 +1231,12 @@ mod tests {
         // grid lines in their own style: the width and colour of the bubbles too, and no dashes
         // for a continuous one
         let mut with = d.clone();
-        with.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0) }], &line(0.35, &[], Some([0, 150, 0])));
+        with.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0) }], &line(0.35, &[], Some([0, 150, 0])), &|z| format!("{z:+.3}"));
         let grids: Vec<&Line2d> = with.lines.iter().filter(|l| l.pen == Pen::Grids).collect();
         assert!(grids.len() == 1 && grids[0].width == 0.35 && grids[0].color == Some([0, 150, 0]) && grids[0].b == [0.0, 6.0], "{grids:?}");
         // a pattern that cannot be drawn (no length at all) draws the line whole
         let mut odd = d.clone();
-        odd.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0) }], &line(0.35, &[0.0, 0.0], None));
+        odd.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0) }], &line(0.35, &[0.0, 0.0], None), &|z| format!("{z:+.3}"));
         assert_eq!(odd.lines.iter().filter(|l| l.pen == Pen::Grids).count(), 1);
     }
 
@@ -1186,7 +1253,7 @@ mod tests {
         d.datums(&[
             Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: None },
             Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [9.0, 3.0], level: Some(3.0) },
-        ], &Rules::default().grid);
+        ], &Rules::default().grid, &|z| format!("{z:+.3}"));
         let grid_lines = d.lines.iter().filter(|l| l.pen == Pen::Grids).count();
         // the two lines, and a round bubble at both ends of the grid
         assert!(grid_lines >= 2 + 2 * 16, "{grid_lines}");

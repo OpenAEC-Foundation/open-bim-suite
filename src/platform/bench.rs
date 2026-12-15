@@ -159,6 +159,7 @@ pub fn synthetic(n: usize) -> crate::model::Model {
 }
 
 pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
+    crate::app::wiring::install();
     let model = Arc::new(scenario(file)?);
     println!(
         "{}: {} layers, {} vertices, {} triangles, {} points, loaded in {:.2} s",
@@ -255,6 +256,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
                 structural_shown: None,
                 datum: None,
                 overlay: Default::default(),
+                patterns: Default::default(),
                 faces: Default::default(),
                 caps: Default::default(),
                 moving: std::env::var_os("O3V_BENCH_STILL").is_none(),
@@ -415,6 +417,7 @@ pub fn run(file: &Path, frames: u32, throughput: bool) -> Result<(), String> {
                 structural_shown: None,
                 datum: None,
                 overlay: Default::default(),
+                patterns: Default::default(),
                 faces: Default::default(),
                 caps: Default::default(),
                 moving: std::env::var_os("O3V_BENCH_STILL").is_none(),
@@ -701,6 +704,7 @@ mod tests {
             structural_shown: None,
             datum: None,
             overlay: Default::default(),
+            patterns: Default::default(),
             faces: Default::default(),
             caps: Default::default(),
             moving: false,
@@ -866,6 +870,7 @@ mod tests {
                 structural_shown: None,
                 datum: None,
                 overlay: Default::default(),
+                patterns: Default::default(),
                 faces: Default::default(),
                 caps: Default::default(),
                 moving: false,

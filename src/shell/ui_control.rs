@@ -1,5 +1,10 @@
 use super::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod files;
+#[cfg(not(target_arch = "wasm32"))]
+mod menus;
+
 impl Studio {
     /// The window's controls, as a remote client sees them (see [`crate::ui_control`]).
     #[cfg(not(target_arch = "wasm32"))]
@@ -21,8 +26,12 @@ impl Studio {
             return iced::window::latest().and_then(iced::window::size).map(move |size| Msg::SizedFor(size, call.clone()));
         }
         let size = self.layout_size();
-        let found = self.ui_controls();
-        let args = call.args.clone();
+        let mut args = call.args.clone();
+        if call.cmd == "ui_select" && args.is_object() {
+            args["role"] = json!("ComboBox");
+        }
+        let unnamed = args.get("name").is_none() && args.get("index").is_none();
+        let found = if unnamed && call.cmd == "ui_key" { Vec::new() } else { self.ui_controls() };
         let answer: Result<serde_json::Value, String> = match call.cmd.as_str() {
             "ui_controls" => {
                 let filter = args.get("filter").and_then(|v| v.as_str()).map(str::to_lowercase);
@@ -34,17 +43,38 @@ impl Studio {
                     .filter(|(_, f)| filter.as_deref().is_none_or(|q| f.node.name.to_lowercase().contains(q) || format!("{:?}", f.node.role).to_lowercase() == q))
                     .map(|(k, f)| ui::describe(k, f))
                     .collect();
-                Ok(json!({ "size": [size.width, size.height], "product": self.product().key(), "count": list.len(), "controls": list }))
+                let mut view = json!({ "size": [size.width, size.height], "product": self.product().key(), "count": list.len(), "controls": list });
+                #[cfg(feature = "validator")]
+                if self.product() == Product::Validator {
+                    let s = &self.app.collab;
+                    view["validator"] = json!({
+                        "running": s.running, "reporting": s.report_job.is_some(),
+                        "models": self.app.models.len(), "checked_models": s.checked.len(),
+                        "ids": s.rules().map(|r| r.ids.iter().map(|p| crate::collab::rules::ids_name(p)).collect::<Vec<_>>()),
+                        "notice": s.notice.as_ref().map(|(tone, msg)| json!({"tone": format!("{tone:?}"), "message": msg}))
+                    });
+                }
+                Ok(view)
             }
-            "ui_press" | "ui_type" | "ui_key" => {
+            "ui_select" | "ui_press" | "ui_type" | "ui_key" => {
                 let dry = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
                 // a point of the window in place of a control: what lies there is clicked, named or not
                 let point = args.get("at").and_then(|v| v.as_array()).filter(|a| a.len() == 2).and_then(|a| Some(iced::Point::new(a[0].as_f64()? as f32, a[1].as_f64()? as f32)));
-                let unnamed = args.get("name").is_none() && args.get("index").is_none();
                 let target = if unnamed && (call.cmd == "ui_key" || point.is_some()) { None } else { Some(ui::find(&found, &args)) };
                 match target {
                     Some(Err(e)) => Err(e),
                     Some(Ok((_, f))) if f.node.state.disabled => Err(format!("'{}' is disabled", f.node.name)),
+                    Some(Ok((index, item))) if call.cmd == "ui_select" || (call.cmd == "ui_press" && item.menu.is_some()) => {
+                        match self.choose_menu(&found, index, &args) {
+                            Ok((result, messages)) => {
+                                let tasks: Vec<_> = messages.into_iter().map(|m| self.update(m)).collect();
+                                call.answer(Ok(result));
+                                return Task::batch(tasks);
+                            }
+                            Err(e) => Err(e),
+                        }
+                    }
+                    _ if call.cmd == "ui_select" || args.get("option").is_some() || args.get("option_index").is_some() => Err("choose a menu by name or index".into()),
                     target => {
                         let what = match &target {
                             Some(Ok((k, f))) => ui::describe(*k, f),
@@ -55,12 +85,15 @@ impl Studio {
                         // the click, on a copy of the window laid out at `size`, on the control
                         // within `bounds`
                         let run = |size: iced::Size, bounds: Option<iced::Rectangle>| -> Vec<Msg> {
-                            let settings = iced::Settings { fonts: [crate::INTER_REGULAR, crate::INTER_SEMIBOLD].into_iter().chain(fonts::FILES.iter().copied()).map(std::borrow::Cow::Borrowed).collect(), default_font: fonts::BODY, ..Default::default() };
-                            let mut sim = iced_test::Simulator::with_size(settings, size, self.view());
-                            if let Some(at) = bounds.and_then(|b| ui::aim(b, size)).or(point) {
-                                sim.point_at(at);
-                                let _ = sim.simulate(iced_test::simulator::click());
-                            }
+                            let mut renderer = ui::renderer();
+                            let mut interface = iced_test::runtime::UserInterface::build(self.view(), size, Default::default(), &mut renderer);
+                            let mut messages = Vec::new();
+                            let at = bounds.and_then(|b| ui::aim(b, size)).or(point);
+                            let cursor = at.map_or(iced::mouse::Cursor::Unavailable, iced::mouse::Cursor::Available);
+                            let mut send = |events: Vec<iced::Event>| {
+                                let _ = interface.update(&events, cursor, &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+                            };
+                            if at.is_some() { send(iced_test::simulator::click().collect()); }
                         match call.cmd.as_str() {
                             "ui_type" => {
                                 let text = args.get("text").and_then(|v| v.as_str()).unwrap_or_default();
@@ -69,35 +102,32 @@ impl Studio {
                                     let old = target.as_ref().and_then(|t| t.as_ref().ok()).and_then(|(_, f)| f.node.value.as_ref()).map_or(64, |v| v.chars().count() + 2);
                                     for named in [iced::keyboard::key::Named::Backspace, iced::keyboard::key::Named::Delete] {
                                         for _ in 0..old {
-                                            let _ = sim.simulate(iced_test::simulator::tap_key(iced::keyboard::Key::Named(named), None));
+                                            send(iced_test::simulator::tap_key(iced::keyboard::Key::Named(named), None).collect());
                                         }
                                     }
                                 }
-                                let _ = sim.typewrite(text);
+                                send(iced_test::simulator::typewrite(text).collect());
                             }
                             "ui_key" => {
                                 let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("Enter");
-                                use iced::keyboard::key::Named;
-                                let named = match key.to_ascii_lowercase().as_str() {
-                                    "enter" | "return" => Some(Named::Enter),
-                                    "escape" | "esc" => Some(Named::Escape),
-                                    "tab" => Some(Named::Tab),
-                                    "delete" => Some(Named::Delete),
-                                    "backspace" => Some(Named::Backspace),
-                                    _ => None,
-                                };
+                                let named = named_key(key);
                                 let key = named.map_or_else(|| iced::keyboard::Key::Character(key.to_lowercase().into()), iced::keyboard::Key::Named);
-                                let _ = sim.simulate(iced_test::simulator::tap_key(key, None));
+                                send(iced_test::simulator::tap_key(key, None).collect());
                             }
                             _ => {}
                         }
-                            sim.into_messages().collect()
+                            messages
                         };
                         let first = match &target {
                             Some(Ok((_, f))) => Some(f.bounds),
                             _ => None,
                         };
-                        let mut messages = run(size, first);
+                        // An untargeted key goes to the live window. A fresh copy of the
+                        // widget tree has no focused field and needlessly lays out the
+                        // entire project for each digit. Explicit targets still receive
+                        // the click and key through their own widgets.
+                        let window_key = call.cmd == "ui_key" && target.is_none() && point.is_none();
+                        let mut messages = if window_key { Vec::new() } else { run(size, first) };
                         // a control at the very edge of the window lies under the border the window
                         // is resized by: the click on it is not a pull at that border, and the
                         // control is clicked where it shows whole (see below)
@@ -106,7 +136,7 @@ impl Studio {
                         }
                         // a key no control took, with none named: the window's own key, as the
                         // keyboard sends it (a shortcut, a key of the Modeller, Tab)
-                        if messages.is_empty() && call.cmd == "ui_key" && target.is_none() && point.is_none() {
+                        if window_key {
                             use iced::keyboard::key::Named;
                             use iced::keyboard::{Key, Modifiers};
                             let key = args.get("key").and_then(|v| v.as_str()).unwrap_or("Enter");
@@ -114,16 +144,7 @@ impl Studio {
                             let mut modifiers = Modifiers::empty();
                             modifiers.set(Modifiers::SHIFT, held("shift"));
                             modifiers.set(Modifiers::CTRL, held("ctrl"));
-                            let named = match key.to_ascii_lowercase().as_str() {
-                                "enter" | "return" => Some(Named::Enter),
-                                "escape" | "esc" => Some(Named::Escape),
-                                "tab" => Some(Named::Tab),
-                                "delete" => Some(Named::Delete),
-                                "backspace" => Some(Named::Backspace),
-                                "pageup" => Some(Named::PageUp),
-                                "pagedown" => Some(Named::PageDown),
-                                _ => None,
-                            };
+                            let named = named_key(key);
                             messages = match named {
                                 Some(Named::Tab) => vec![Msg::Navigate(openaec_ui::keyboard::Navigation::Next)],
                                 // Enter and Delete are also the app's own keys (its subscription), beside the
@@ -151,6 +172,16 @@ impl Studio {
                                 }
                             }
                         }
+                        if let Some(path) = args.get("file_path") {
+                            match files::choose(&mut messages, path, args["overwrite"].as_bool() == Some(true)) {
+                                Ok(Some(schema)) if !dry => self.app.save_schema = schema,
+                                Ok(_) => {}
+                                Err(e) => {
+                                    call.answer(Err(e));
+                                    return Task::none();
+                                }
+                            }
+                        }
                         let said: Vec<String> = messages.iter().map(|m| format!("{m:?}").chars().take(240).collect()).collect();
                         let answered = !messages.is_empty();
                         if dry {
@@ -167,5 +198,53 @@ impl Studio {
         };
         call.answer(answer);
         Task::none()
+    }
+}
+
+/// A key typed by its name (`ui_key`): the keys that are no character, F1 to F12 among them.
+pub(super) fn named_key(name: &str) -> Option<iced::keyboard::key::Named> {
+    use iced::keyboard::key::Named;
+    Some(match name.to_ascii_lowercase().as_str() {
+        "enter" | "return" => Named::Enter,
+        "escape" | "esc" => Named::Escape,
+        "tab" => Named::Tab,
+        "space" | " " => Named::Space,
+        "delete" | "del" => Named::Delete,
+        "backspace" => Named::Backspace,
+        "pageup" => Named::PageUp,
+        "pagedown" => Named::PageDown,
+        "f1" => Named::F1,
+        "f2" => Named::F2,
+        "f3" => Named::F3,
+        "f4" => Named::F4,
+        "f5" => Named::F5,
+        "f6" => Named::F6,
+        "f7" => Named::F7,
+        "f8" => Named::F8,
+        "f9" => Named::F9,
+        "f10" => Named::F10,
+        "f11" => Named::F11,
+        "f12" => Named::F12,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named_key;
+    use iced::keyboard::key::Named;
+
+    #[test]
+    fn the_function_keys_are_named_keys_not_characters() {
+        let expected = [Named::F1, Named::F2, Named::F3, Named::F4, Named::F5, Named::F6, Named::F7, Named::F8, Named::F9, Named::F10, Named::F11, Named::F12];
+        for (k, named) in expected.into_iter().enumerate() {
+            assert_eq!(named_key(&format!("F{}", k + 1)), Some(named));
+            assert_eq!(named_key(&format!("f{}", k + 1)), Some(named));
+        }
+        assert_eq!(named_key("PageDown"), Some(Named::PageDown));
+        // the space bar repeats the last command of the Modeller: it is a named key, not a character
+        assert_eq!((named_key("space"), named_key("Space"), named_key(" ")), (Some(Named::Space), Some(Named::Space), Some(Named::Space)));
+        // a letter or a digit is a character, and F13 is none of the keys
+        assert_eq!((named_key("w"), named_key("3"), named_key("F13")), (None, None, None));
     }
 }

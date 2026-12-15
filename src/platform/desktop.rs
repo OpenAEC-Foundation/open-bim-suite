@@ -18,7 +18,8 @@
 //!   open-3d-viewer FILE --render OUT.png   (a still rendered by Blender)
 //!   open-3d-viewer FILE.ifcx --element-drawings FOLDER [--drawing-format pdf|dxf|dwg|svg|png|ifccad]
 //!                  (a drawing of every prefab unit of the project's timber frames, without a window)
-//!   open-3d-viewer FILE.ifc --check OUT.html|json|csv [--ids FILE.ids] [--rules NAME] [--issues OUT.bcf]
+//!   open-3d-viewer FILE.ifc --headless [--check OUT.html|json|csv|pdf|xlsx]... [--ids FILE.ids]... [--rules NAME] [--issues OUT.bcf]
+//!   open-3d-viewer FILE.ifc --optimize-ifc OUT.ifc|ifczip
 //!                  (the BIM Validator without a window: the report, and an issue per failed rule;
 //!                  ends with code 1 when a rule failed)
 //!
@@ -26,17 +27,24 @@
 //! OPENAEC_TAAL, OPENAEC_THEMA, OPENAEC_OPEN (file to open), and OPENAEC_MCP_POORT with
 //! OPENAEC_MCP_GEHEIM (and optionally OPENAEC_MCP_ADRES) for the MCP endpoint over HTTP.
 
+use crate::app::ext::*;
 use crate::app::{self, App, Message};
 use crate::viewport::camera::ViewPreset;
 use crate::viewport::render::RenderMode;
-use crate::{bench, explode, export, gpu, loaders, managed, shell, INTER_REGULAR, INTER_SEMIBOLD};
+use crate::{bench, explode, export, gpu, loaders, managed, shell};
 use openaec_ui::design::ThemeId;
 use openaec_ui::Language;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[cfg(feature="validator")]
+#[path="headless.rs"]
+pub(crate) mod headless;
+
 #[derive(Default)]
 struct Args {
+    headless: bool,
+    optimize: Option<PathBuf>,
     file: Option<PathBuf>,
     theme: Option<ThemeId>,
     language: Option<Language>,
@@ -66,7 +74,7 @@ struct Args {
     /// For `--screenshot` of the Validator: a BCF file to open, an IDS to check on, and what
     /// to run and show (`issues`, `check`, `clash`).
     bcf: Option<PathBuf>,
-    ids: Option<PathBuf>,
+    ids: Vec<PathBuf>,
     collab: Option<String>,
     /// Docs on this project folder, and the file in it to pick (its path in the folder).
     docs: Option<PathBuf>,
@@ -113,9 +121,11 @@ struct Args {
     drawing_format: Option<String>,
     /// `--check`: the report to write; with the rule set to check on and the BCF file for the
     /// issues of what failed.
-    check: Option<PathBuf>,
+    check: Vec<PathBuf>,
     rules: Option<String>,
     issues: Option<PathBuf>,
+    /// `--since`: the JSON report of an earlier check, for the summary (`--check OUT.txt`) to set this one against.
+    since: Option<PathBuf>,
     /// `--schema`: the IFC schema `--save-as` writes a `.ifc` in (IFC 4 when not given).
     schema: export::IfcSchema,
     /// Exploded view for `--screenshot`: percent per axis, and the mode.
@@ -155,7 +165,9 @@ fn parse_args() -> Result<Args, String> {
             }
             "--pick" => args.pick = Some(value()?.parse().map_err(|_| "--pick takes an element id")?),
             "--bcf" => args.bcf = Some(PathBuf::from(value()?)),
-            "--ids" => args.ids = Some(PathBuf::from(value()?)),
+            "--ids" => args.ids.push(PathBuf::from(value()?)),
+            "--headless" => args.headless = true,
+            "--optimize-ifc" => args.optimize = Some(PathBuf::from(value()?)),
             "--collab" => args.collab = Some(value()?),
             "--docs" => args.docs = Some(PathBuf::from(value()?)),
             "--doc" => args.doc = Some(value()?),
@@ -221,9 +233,10 @@ fn parse_args() -> Result<Args, String> {
             "--film-seconds" => args.film_seconds = Some(value()?.parse().map_err(|_| "--film-seconds N")?),
             "--element-drawings" => args.element_drawings = Some(PathBuf::from(value()?)),
             "--drawing-format" => args.drawing_format = Some(value()?),
-            "--check" => args.check = Some(PathBuf::from(value()?)),
+            "--check" => args.check.push(PathBuf::from(value()?)),
             "--rules" => args.rules = Some(value()?),
             "--issues" => args.issues = Some(PathBuf::from(value()?)),
+            "--since" => args.since = Some(PathBuf::from(value()?)),
             "--schema" => {
                 let v = value()?;
                 args.schema = export::IfcSchema::parse(&v).ok_or_else(|| format!("--schema IFC4|IFC4X3, not {v}"))?;
@@ -266,6 +279,12 @@ pub fn main() {
 /// The desktop app as `edition`: the Studio (`open-3d-viewer`) or one product alone
 /// (`open-bim-modeller`, `open-bim-validator`).
 pub fn main_as(edition: crate::product::Edition) {
+    crate::app::wiring::install();
+    #[cfg(feature = "validator")]
+    if let Some(command) = std::env::args_os().nth(1).and_then(|a| a.to_str()?.strip_prefix("--headless-json=" ).map(str::to_owned)) {
+        crate::managed::fix_work_folder(false);
+        headless::finish(serde_json::from_reader(std::io::stdin().lock()).map_err(|e|e.to_string()).and_then(|args|headless::execute(&command,args)));
+    }
     let args = match parse_args() {
         Ok(a) => Args { edition, ..a },
         Err(e) => {
@@ -273,6 +292,18 @@ pub fn main_as(edition: crate::product::Edition) {
             std::process::exit(2);
         }
     };
+    if args.headless || args.optimize.is_some() {
+        #[cfg(feature="validator")]
+        {
+            crate::managed::fix_work_folder(false);
+            headless::finish(headless::cli(&args));
+        }
+        #[cfg(not(feature="validator"))]
+        {
+            eprintln!("this build has no BIM Validator");
+            std::process::exit(2);
+        }
+    }
     keep_crashes();
     let code = if let Some(file) = &args.bench {
         bench::run(file, args.frames.unwrap_or(300), args.throughput)
@@ -284,12 +315,10 @@ pub fn main_as(edition: crate::product::Edition) {
         render_still(&args, out)
     } else if let Some(out) = &args.element_drawings {
         element_drawings(&args, out)
-    } else if let Some(out) = &args.check {
+    } else if let Some(out) = args.check.first() {
         check(&args, out)
     } else if let Some(out) = &args.screenshot {
         screenshot(&args, out)
-    } else if args.window_screenshot.is_some() {
-        run_app_standalone(args).map_err(|e| e.to_string())
     } else {
         run_app(args).map_err(|e| e.to_string())
     };
@@ -311,7 +340,7 @@ fn keep_crashes() {
             if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.log")) {
                 let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
                 let thread = std::thread::current();
-                let _ = writeln!(log, "[{at}] {} {}: thread {:?}: {info}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"), thread.name().unwrap_or("unnamed"));
+                let _ = writeln!(log, "[{at}] {} {}: thread {:?}: {info}", env!("CARGO_PKG_NAME"), env!("O3V_BUILD_VERSION"), thread.name().unwrap_or("unnamed"));
                 let _ = writeln!(log, "{}", std::backtrace::Backtrace::force_capture());
             }
         }
@@ -376,7 +405,10 @@ fn check(args: &Args, out: &std::path::Path) -> Result<(), String> {
         app.collab.language = language;
     }
     app.set_model(Arc::new(loaders::load(file)?));
-    let (lines, failed) = app.collab_check_to(args.rules.as_deref(), args.ids.as_deref(), out, args.issues.as_deref())?;
+    if let Some(since) = &args.since {
+        app.collab_load_before(since)?;
+    }
+    let (lines, failed) = app.collab_check_many(args.rules.as_deref(), &args.ids, &args.check, args.issues.as_deref(), true)?;
     for line in lines {
         println!("{line}");
     }
@@ -433,6 +465,10 @@ fn run_app(args: Args) -> iced::Result {
     let mut app = initial_state(&args);
     app.initial_view = args.view;
     app.background_cuts = true;
+    // `--window-screenshot`: the studio's own window, as `--language`, `--product`, `--page` and
+    // `--drawing` make it, captured once the model is shown
+    app.window_shot = args.window_screenshot.clone();
+    app.window_drawing = args.drawing.clone().filter(|n| n.as_str() != "all");
     // remote control for AI agents (open-3d-viewer-mcp); O3V_REMOTE=0 or --no-remote switch it off
     app.remote.enabled = !args.no_remote && std::env::var("O3V_REMOTE").as_deref() != Ok("0");
     // the work folder, as an absolute path before the app moves into it; with the HTTP endpoint
@@ -502,37 +538,6 @@ fn stop_on_sigterm() {
     if let Err(e) = std::thread::Builder::new().name("sigterm".into()).spawn(stop) {
         eprintln!("SIGTERM: {e}");
     }
-}
-
-/// The earlier stand-alone window (own ribbon and panels); kept for `--window-screenshot`.
-#[allow(dead_code)]
-fn run_app_standalone(args: Args) -> iced::Result {
-    let file = args.file.clone();
-    let boot = move || {
-        let mut app = initial_state(&args);
-        app.initial_view = args.view;
-        app.background_cuts = true;
-        app.window_shot = args.window_screenshot.clone();
-        let task = match &file {
-            Some(path) => iced::Task::done(Message::Open(path.clone())),
-            None => app.shot_after_delay(),
-        };
-        (app, task)
-    };
-    iced::application(boot, App::update, App::view)
-        .title(App::title)
-        .theme(App::theme)
-        .subscription(App::subscription)
-        .font(INTER_REGULAR)
-        .font(INTER_SEMIBOLD)
-        .default_font(app::FONT)
-        .antialiasing(true)
-        .window(iced::window::Settings {
-            size: iced::Size::new(1440.0, 900.0),
-            icon: window_icon(),
-            ..Default::default()
-        })
-        .run()
 }
 
 /// Renders one frame of the whole window headlessly (wgpu offscreen) and writes a PNG.
@@ -699,7 +704,7 @@ fn screenshot(args: &Args, out: &std::path::Path) -> Result<(), String> {
         studio.app.collab.language = language;
     }
     #[cfg(feature = "validator")]
-    studio.app.collab_now(args.bcf.as_deref(), args.ids.as_deref(), args.collab.as_deref())?;
+    studio.app.collab_now(args.bcf.as_deref(), args.ids.last().map(PathBuf::as_path), args.collab.as_deref())?;
     // `--sheet all` and `--drawing all`: every sheet and every plan, section and elevation of the
     // file, each in an image of its own (OUT-sheet-03.png); the one being drawn is named first,
     // so a drawing that stops the app is known

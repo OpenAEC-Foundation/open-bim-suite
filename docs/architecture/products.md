@@ -21,7 +21,7 @@ that is several products, each with its own build and its own interface:
   `pointcloud` on the desktop; the interface of that app is not taken over. Every job reads the
   cloud's own file, not the thinned points of the view, and works in the coordinates of that
   file; a mesh is added to the project as a model over the cloud, in a copy moved to where the
-  view draws the cloud. The code is `src/app/pointcloud/`.
+  view draws the cloud. The code is `crates/suite-pointcloud/`.
 
 Not three repositories, not three apps glued together: one `App`, one window, one project. The
 switch at the top right of the window moves between the three; each shows its own ribbon, panels
@@ -48,11 +48,11 @@ other products should not offer). Until then the product decides only what its i
 | `crates/suite-domain/src/export/{ifc,ifcx,ifcx_structure}.rs`, `src/app/common/ifc.rs` (IFC tab) | ✓ | ✓ | ✓ | shared |
 | `src/app/common/{schedules,grids}.rs`, `src/app/drawings/marks.rs`, `src/view3d/annotations.rs` | ✓ | ✓ | ✓ | shared |
 | `crates/bim-structural`, `crates/suite-domain/src/structural/`, `src/app/common/structural.rs` | show | show, later edit | show | shared |
-| `crates/bim-core`, `src/app/modeller/`: the kernel and the modelling tools | – | ✓ | – | **Modeller**; first module behind `modeller` |
+| `crates/bim-core`, `crates/suite-modeller`: the kernel and the modelling tools | – | ✓ | – | **Modeller**; first module behind `modeller` |
 | validator and BCF crates of the draft validator branch | – | – | ✓ | **Validator**, behind `validator` |
 | `crates/suite-domain/src/view3d/explode.rs`: exploded view | ✓ | – | ✓ | shared |
-| `src/app/library/mod.rs`: Library, the libraries a project draws on (general, country, company, project) | – | – | – | **Library**, a product of its own on the switch in every build (alpha): a first setup that shows what each source holds in 2D and 3D |
-| `crates/bim-docs`, `src/app/docs/mod.rs`: Docs, the documents of the project folder (desktop) | link | link | link | **Docs**, a product of its own on the switch in every desktop build; the other products only list the documents of a selected element, and a click on one goes to Docs |
+| `crates/suite-library/`: Library, the libraries a project draws on (general, country, company, project) | – | – | – | **Library**, a product of its own on the switch in every build (alpha): a first setup that shows what each source holds in 2D and 3D |
+| `crates/bim-docs`, `crates/suite-docs/`: Docs, the documents of the project folder (desktop) | link | link | link | **Docs**, a product of its own on the switch in every desktop build; the other products only list the documents of a selected element, and a click on one goes to Docs |
 | `src/remote/mod.rs`, `src/remote/mcp.rs`, `open-3d-viewer-mcp` | ✓ | ✓ | ✓ | shared; tools per product later |
 | `src/platform/{desktop,web,gpu,managed,bench}.rs`, `crates/suite-domain/src/managed.rs` | ✓ | ✓ | ✓ | shared platform code |
 

@@ -1,11 +1,17 @@
 use super::*;
+use openaec_ui::design::a11y::action::button;
 use super::column;
 
-impl App {
+#[easy_ext::ext(ViewportExt)]
+pub impl App {
     // ---- viewport -------------------------------------------------------------------------
 
     /// The 3D viewport with its overlays; the shell's workspace.
-    pub fn viewport_view(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn viewport_view(&self, p: Palette, l: Language) -> Element<'_, Message> {
+        self.viewport_with_ribbon(p, l, false)
+    }
+
+    fn viewport_with_ribbon(&self, p: Palette, l: Language, sketch_ribbon: bool) -> Element<'_, Message> {
         // a picture for a report or an issue: the model alone, without the cube, the grids, the
         // handles and the hints
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
@@ -41,7 +47,7 @@ impl App {
             datums
                 .iter()
                 .map(|d| match d.kind {
-                    crate::annotations::DatumKind::Grid(_) => {
+                    crate::annotations::DatumKind::Grid(_) if d.clipped.is_none() => {
                         let (a, b) = crate::annotations::extended(d.line.a, d.line.b);
                         [a, b]
                     }
@@ -49,6 +55,7 @@ impl App {
                 })
                 .collect::<Vec<_>>(),
         );
+        let profile_edit = self.editing_mesh() || self.modeller.sketch.is_some() || self.modeller.grid_edit.is_some();
         let scene = shader(Viewport3D {
             model: self.model.as_ref(),
             visible: &self.visible,
@@ -57,17 +64,18 @@ impl App {
             explode: self.explode_index.as_ref(),
             offsets: &self.units,
             looks: &self.unit_looks,
-            drag_selects: self.drag_selects(),
+            drag_selects: self.drag_selects() || self.cloud_picking(),
             cursor3d: self.has_cursor3d(),
             buttons: self.mouse_buttons,
-            hover: (self.measure.tool.is_some() || self.structural_hover_on() || self.edit_follows_cursor() || self.modeller.sketch.is_some() || self.modeller.grab.is_some() || self.modeller.tool.is_some() || self.modeller.grid_tool || self.copying() || self.modeller.rebar_edit.is_some() || self.modeller.rebar_on.is_some()) && !self.plane_picking,
-            crosshair: (self.measure.tool.is_some() && !self.plane_picking) || (self.shown_view().is_some() && (self.dimension_tool || self.note_tool)),
+            hover: (self.modeller.grid_edit.as_ref().is_some_and(|e| e.moving.is_some()) || self.measure.tool.is_some() || self.structural_hover_on() || self.edit_follows_cursor() || self.modeller.sketch.is_some() || self.modeller.grab.is_some() || self.modeller.tool.is_some() || self.modeller.grid_tool || self.copying() || self.modeller.rebar_edit.is_some() || self.modeller.rebar_on.is_some()) && !self.plane_picking,
+            crosshair: profile_edit || (self.measure.tool.is_some() && !self.plane_picking) || (self.shown_view().is_some() && (self.dimension_tool || self.note_tool)),
             structural_selected: &self.structural.selected_marks,
             structural_hovered: &self.structural.hovered_marks,
             structural_shown: self.structural.shown_marks.as_ref(),
             datum: Some(segments),
             overlay: self.overlay_lines.clone(),
-            faces: self.overlay_faces.clone(),
+            patterns: self.surface_pattern_lines.clone(),
+            faces: self.mesh_preview().unwrap_or_else(|| self.overlay_faces.clone()),
             caps: self.cut_faces.clone(),
         })
             .width(Fill)
@@ -117,7 +125,7 @@ impl App {
             // solid with its edges is shaded too
             let shown = if self.mode == RenderMode::SolidEdges { RenderMode::Solid } else { self.mode };
             let picked = styles.iter().find(|s| s.0 == shown).copied();
-            let pick = iced::widget::pick_list(styles, picked, |s: Look| Message::Mode(s.0)).text_size(11).padding([2, 6]).width(STYLE_WIDTH);
+            let pick = openaec_ui::design::a11y::menu::pick_list(styles, picked, |s: Look| Message::Mode(s.0)).label("3D").text_size(11).padding([2, 6]).width(STYLE_WIDTH);
             let mut controls = iced::widget::column![pick].spacing(3).align_x(iced::Alignment::End);
             if let Some(scale) = self.shown_view().and_then(|path| self.document.view_scale(path)) {
                 controls = controls.push(text(format!("1:{scale}")).size(12).color(p.text));
@@ -148,6 +156,8 @@ impl App {
             Some(hint)
         } else if let Some(hint) = self.sketch_hint(l) {
             Some(hint)
+        } else if let Some(hint) = self.mesh_hint(l) {
+            Some(hint)
         } else if let Some((edit, element)) = editing {
             let hint = match &edit.grab {
                 Some(g) if g.by_key => l.text("Klik: neerzetten · X, Y, Z: as · Esc: annuleren", "Click: put down · X, Y, Z: axis · Esc: cancel"),
@@ -163,7 +173,7 @@ impl App {
                 edit::Axis::Z => " · Z",
             });
             Some(match self.modeller.refusal {
-                Some(refusal) => format!("{}: {} · {}", element.name, l.translate(refusal.reason()), hint),
+                Some(refusal) => format!("{}: {} · {}", element.name, refusal_text(refusal, l), hint),
                 None => {
                     // the distance typed for the move, where one is
                     let typed = self.typed_distance().map_or_else(String::new, |t| format!(" · {t} m"));
@@ -175,8 +185,8 @@ impl App {
         } else if let Some(t) = &self.modeller.transform {
             let hint = t.kind.hint(l, t.points.len());
             Some(match self.modeller.refusal {
-                Some(refusal) => format!("{}: {} · {}", t.kind.label(l), l.translate(refusal.reason()), hint),
-                None => format!("{}: {}", t.kind.label(l), hint),
+                Some(refusal) => format!("{}: {} · {}", t.kind.label(l), refusal_text(refusal, l), hint),
+                None => format!("{}: {}{}", t.kind.label(l), hint, self.copy_grids_hint(l)),
             })
         } else if let Some(hint) = self.offset_hint(l).or_else(|| self.pair_hint(l)) {
             Some(hint)
@@ -185,21 +195,21 @@ impl App {
         } else if let Some(tool) = self.modeller.rebar_tool {
             let (word, hint) = (tool.label(l), tool.hint(l, self.modeller.rebar_on.is_some()));
             Some(match self.modeller.refusal {
-                Some(refusal) => format!("{word}: {} · {hint}", l.translate(refusal.reason())),
+                Some(refusal) => format!("{word}: {} · {hint}", refusal_text(refusal, l)),
                 None => format!("{word}: {hint}"),
             })
         } else if let Some((tool, _)) = self.modeller.tool {
             let hint = tool.hint(l, self.modeller.points.len());
             Some(match self.modeller.refusal {
-                Some(refusal) => format!("{}: {} · {}", tool.label(l), l.translate(refusal.reason()), hint),
+                Some(refusal) => format!("{}: {} · {}", tool.label(l), refusal_text(refusal, l), hint),
                 None => format!("{}: {}", tool.label(l), hint),
             })
         } else if let Some(refusal) = self.modeller.refusal {
-            Some(l.translate(refusal.reason()).to_string())
+            Some(refusal_text(refusal, l).to_string())
         } else {
             self.measure.tool.map(|tool| {
                 format!("{}: {} · Esc: {}", tool.label(l), tool.hint(l, self.measure.picks.len()), l.text("stoppen", "stop"))
-            }).or_else(|| self.select_hint(l))
+            }).or_else(|| self.unjoined_hint(l)).or_else(|| self.select_hint(l))
         };
         // what a click would take, found in this view (not one the camera left)
         let view_proj = self.camera.view_proj(self.aspect());
@@ -222,9 +232,11 @@ impl App {
         // hidden while the model is taken apart: they belong to the model as it is
         let measures = (overlay.is_none()
             && !self.explode_on
-            && (!self.measure.results.is_empty() || !self.measure.picks.is_empty() || hover.is_some() || !dots.is_empty()))
+            && (self.scene_dimensions().next().is_some() || !self.measure.results.is_empty() || !self.measure.picks.is_empty() || hover.is_some() || !dots.is_empty()))
         .then(|| {
             canvas(crate::measure::overlay::MeasureOverlay {
+                dimensions: self.scene_dimensions().map(|(_, dim)| crate::measure::Measurement::from_dimension(dim))
+                    .chain(self.hover_request.and_then(|(x, y, w, h)| self.measure.dimension_at(view_proj, x, y, w, h))).collect(),
                 results: &self.measure.results,
                 picks: &self.measure.picks,
                 hover,
@@ -240,8 +252,10 @@ impl App {
             .width(Fill)
             .height(Fill)
         });
-        // the sketch's drawing tools as a toolbar under the banner, over the view
-        let mut sketch_tools = self.sketch_bar(p, l);
+        // Keep the floating sketch tools in standalone and folded layouts.
+        let mut sketch_tools = self.mesh_bar(p, l).or_else(|| {
+            if sketch_ribbon { None } else { self.sketch_bar(p, l) }
+        });
         let picking = banner.filter(|_| overlay.is_none()).map(|banner| {
             let mut over = iced::widget::Column::new().spacing(6).align_x(iced::Alignment::Center).push(
                 container(text(banner).size(12).color(Color::WHITE))
@@ -260,8 +274,12 @@ impl App {
                     ..Default::default()
                 }));
             }
-            container(over).padding(12).align_top(Fill).center_x(Fill)
+            let right = if cube.is_some() { 144.0 } else { 12.0 };
+            container(over).padding(iced::Padding { right, ..iced::Padding::from(12) }).align_top(Fill).center_x(Fill)
         });
+        // Grid heads and dimensions follow the camera on every frame, including wheel zoom.
+        let moving = (self.moving_camera.is_some() || self.anim.is_some() || self.walking.any())
+            && self.active_doc_tab() == 0 && !profile_edit;
         let grids = (overlay.is_none() && !datums.is_empty()).then(|| {
                 canvas(crate::annotations::GridOverlay {
                     datums,
@@ -269,6 +287,8 @@ impl App {
                     fill: p.surface,
                     ink: p.text_secondary,
                     picked: self.grids_picked(),
+                    edit_ends: self.modeller.grid_edit.is_some(),
+                    selected_ends: self.modeller.grid_edit.as_ref().map(|e| e.selected.clone()).unwrap_or_default(),
                     locked: self.locked_shown_grids(),
                     accent: p.accent,
                     seen: if self.shown_view().is_none() { self.heads_seen.1.clone() } else { Vec::new() },
@@ -280,7 +300,7 @@ impl App {
                 .height(Fill)
             });
         // the zero point of each model, over everything it could hide behind
-        let zero_points = (overlay.is_none() && !clean).then(|| self.zero_points()).filter(|marks| !marks.is_empty()).map(|marks| {
+        let zero_points = (self.show_model_origins && overlay.is_none() && !clean).then(|| self.zero_points().into_iter().chain(self.project_origin_mark(l)).collect::<Vec<_>>()).filter(|marks| !marks.is_empty()).map(|marks| {
             canvas(origin::ZeroPoints { marks, view_proj: self.camera.view_proj(self.aspect()), ink: p.text, fill: p.surface, accent: p.accent })
                 .width(Fill)
                 .height(Fill)
@@ -301,6 +321,11 @@ impl App {
             .width(Fill)
             .height(Fill)
         });
+        let remarks = (!self.remarks.is_empty() && overlay.is_none()).then(|| {
+            canvas(crate::annotations::RemarkOverlay { items: &self.remarks, view_proj: self.camera.view_proj(self.aspect()), ink: p.accent, fill: p.surface, text: p.text })
+                .width(Fill)
+                .height(Fill)
+        });
         let boxed = self.box_select.map(|(from, to)| canvas(crate::viewport::box_select::BoxOverlay { from, to }).width(Fill).height(Fill));
         let marks = marks.filter(|_| overlay.is_none()).map(|m| m.widget());
         let menu = self.context_menu.filter(|_| overlay.is_none()).map(|at| self.context_menu_view(p, l, at));
@@ -308,7 +333,7 @@ impl App {
         // a grip keeps its overlay
         let editing = self.edit_overlay(p.accent, p.surface).or_else(|| self.grip_overlay(p.accent, p.surface)).map(|o| canvas(o).width(Fill).height(Fill));
         let placing = self.placing_overlay(p.accent).filter(|_| overlay.is_none()).map(|o| canvas(o).width(Fill).height(Fill));
-        let joins = self.join_marks(p.accent, p.surface).filter(|_| overlay.is_none()).map(|m| canvas(m).width(Fill).height(Fill));
+        let joins = (self.modeller.in_modeller && !moving && overlay.is_none()).then(|| self.join_marks(p.accent, p.surface)).flatten().map(|m| canvas(m).width(Fill).height(Fill));
         // the temporary dimensions of the selected wall: their lines, and a field on each
         let temp_marks = self.temp_dim_marks(p.accent).filter(|_| overlay.is_none()).map(|m| canvas(m).width(Fill).height(Fill));
         let temp_fields = self.temp_dim_fields(p).filter(|_| overlay.is_none());
@@ -317,7 +342,9 @@ impl App {
         let cursor3d = self.cursor3d_overlay().filter(|_| overlay.is_none()).map(|m| canvas(m).width(Fill).height(Fill));
         let pivot = self.pivot_overlay().filter(|_| overlay.is_none()).map(|m| canvas(m).width(Fill).height(Fill));
         let crosshair = self.crosshair_overlay().map(|m| canvas(m).width(Fill).height(Fill));
-        stack![scene, hint]
+        // The labels and join marks below the grips can disappear on press.
+        // Keep them in a separate stack so the edit canvas retains its drag state.
+        let under_grips = stack![scene, hint]
             .push(grids)
             .push(view_labels)
             .push(zero_points)
@@ -325,6 +352,7 @@ impl App {
             .push(plane)
             .push(measures)
             .push(measurements)
+            .push(remarks)
             .push(marks)
             // what the Modeller works with lies over a view drawn as on a sheet too, so elements
             // are picked, gripped and moved there as in the 3D view
@@ -335,10 +363,13 @@ impl App {
             .push(placing)
             .push(joins)
             .push(temp_marks)
+            .width(Fill)
+            .height(Fill);
+        stack![under_grips]
             .push(editing)
             .push(temp_fields)
+            .push(self.grid_name_field(l).filter(|_| overlay.is_none()))
             .push(self.grid_series_overlay(p, l).filter(|_| overlay.is_none()))
-            .push(self.turn_overlay(p, l).filter(|_| overlay.is_none()))
             .push(boxed)
             .push(picking)
             .push(cube)

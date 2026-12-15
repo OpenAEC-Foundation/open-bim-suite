@@ -77,7 +77,7 @@ the DynLex code is not ported.
 - Modelled elements show as a model of their own, on layers per IFC class. They are selected,
   hidden and measured like any element, and Delete removes them.
 - Saving as IFCX writes each modelled element with its IFC class, its mesh and its definition
-  (`openaec::element`, with the tile). A connection has no body and so no node: its definition
+  (`openaec::obs::modelElement`, formerly `openaec::element`, with the tile). A connection has no body and so no node: its definition
   travels with its primary member. Reading the file back gives the definitions back instead of
   the meshes, as editable elements.
 

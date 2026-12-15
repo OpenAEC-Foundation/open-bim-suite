@@ -1,8 +1,10 @@
 //! Access to the open project from the read-only Viewer.
+use crate::app::ext::*;
 use crate::app::{App, Message};
 
-impl App {
-    pub(crate) fn set_viewer_mode(&mut self, viewer: bool) {
+#[easy_ext::ext(ViewerExt)]
+pub impl App {
+    fn set_viewer_mode(&mut self, viewer: bool) {
         if viewer && self.annotates {
             self.drop_grab();
             self.select_tool();
@@ -10,6 +12,7 @@ impl App {
             if let Some(mut sketch) = self.modeller.sketch.take() {
                 sketch.held = None;
                 self.modeller.parked_sketch = Some(sketch);
+                self.update_units();
             }
             self.modeller.offset = None;
             self.modeller.pair_edit = None;
@@ -22,9 +25,10 @@ impl App {
     }
 }
 
-impl Message {
+#[easy_ext::ext(MessageViewerExt)]
+pub impl Message {
     /// Allow inspection and presentation. New authoring commands stay out of the Viewer by default.
-    pub(crate) fn allowed_in_viewer(&self) -> bool {
+    fn allowed_in_viewer(&self) -> bool {
         use Message::*;
         matches!(self,
             OpenDialog | OpenFolderDialog | AddDialog | Open(_) | Dropped(_) | Picked(_) | AddPicked(_) | AddSeveral(_) | Loaded(_) |
@@ -39,14 +43,29 @@ impl Message {
             AnalysisScaleDone | ToggleGridHeadsHidden | ToggleGridDims | ToggleLevels3d | ToggleFrontCut | ExportMenu(_) | ExportDrawing(_) | SheetExport(_) | SheetsExported(_) |
             Exported(_) | SelectTab(_) | CloseTab(_) | OpenSheet(_) | OpenDraft(_) | PickDraft(_) | ShowSheet(_) | CloseSheet(_) |
             SheetView(_) | OpenSchedule(_) | ShowSchedule(_) | CloseSchedule(_) | ExportSchedules | ScheduleRow(..) |
-            ScheduleScroll(_) | Schedules(..) | Drawings(..) | CutAhead(..) | CutFaces(..) | OpenIfc | CloseIfc | IfcView(_) |
+            ScheduleScroll(_) | Schedules(..) | Drawings(..) | CutAhead(..) | CutFaces(..) | OpenIfc | CloseIfc | IfcView(_) | IfcCards(_) |
             IfcScroll(..) | IfcPick(_) | IfcToggle(_) | IfcRelation(_) | IfcQuery(_) | IfcNext(_) | ToggleSection | ResetSection |
             SectionToSelection | ToggleSectionFill | Section(_) | SectionSlider(..) | SectionTurn(_) | TogglePlane | FlipPlane |
             PlaneMove(_) | PlaneSlider(_) | ToggleExplode | ExplodeMode(_) | Explode(..) | ResetExplode | Measure(_) |
             MeasureFinish | MeasureEdges(_) | StructuralGrid(_) | MeasureDelete(_) | MeasureNote(_) | MeasureClear |
             MeasureLength(_) | MeasureArea(_) | MeasureVolume(_) | MeasureDecimals(..) | Undo | Redo | SelectWhere(..) |
             SelectLayerOfSelection | HideSelection | IsolateSelection | ShowAllElements | ContextMenu(_) | CloseContextMenu |
-            Escape | Pressed(_) | Tick | TakeShot | Shot(_) | Remote(_) | RemoteShot(_) | ClearMeasurements
+            Escape | Pressed(_) | Tick | TakeShot | Shot(_) | Remote(_) | RemoteShot(_) | ClearMeasurements |
+            // a drawing the page around the viewer lays under the model
+            UnderlayRead(..)
+        )
+    }
+
+    /// Making and marking the 2D views and sheets of the window: what the command `drawings`
+    /// allows in the read-only viewer too, once it was called.
+    fn marks_a_drawing(&self) -> bool {
+        use Message::*;
+        matches!(self,
+            NewPlan(_) | NewPlanOf(..) | RemovePlan(_) | NewSection(..) | RemoveSection(_) | NewSheet(_) | RemoveSheet(_) | ArrangeSheet(_) |
+            PlaceOnSheet(..) | MoveOnSheet(..) | DropOnSheet(..) | GrabView(_) | LetGoView | CropPlan(..) |
+            DimensionTool(_) | AddDimension(..) | FlipDimension | EndDimensionChain | DimensionValue(_) | DimensionValueApply |
+            NoteTool(_) | NoteText(_) | AddNote(..) | MoveNote(..) | LevelTool(_) | AddLevelMark(..) |
+            LabelTool(_) | LabelType(_) | LabelAt(..)
         )
     }
 }
