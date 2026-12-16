@@ -21,7 +21,7 @@ const ORIGIN = window.location.origin;
 export const opensInPdfStudio = (url) => typeof url === "string" && /^[/]projects[/].+[.]pdf$/i.test(decodeURI(url));
 
 // Read-only installations can also show reports without the optional editor.
-function PdfReader({ url }) {
+function PdfReader({ url, startPage }) {
   const [doc, setDoc] = useState(null);
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
@@ -37,7 +37,10 @@ function PdfReader({ url }) {
       pdf.GlobalWorkerOptions.workerSrc = worker.default;
       task = pdf.getDocument({ url, isEvalSupported: false });
       const result = await task.promise;
-      if (live) setDoc(result);
+      if (live) {
+        setPage(Number.isInteger(startPage) ? Math.min(result.numPages, Math.max(1, startPage)) : 1);
+        setDoc(result);
+      }
     })().catch((e) => live && setError(e.message));
     return () => {
       live = false;
@@ -87,7 +90,7 @@ function PdfReader({ url }) {
 
 export default function PdfStudio({ file, files, editable, onClose, onNote, onSaved, onRevision, by }) {
   const frame = useRef(null);
-  const [reader, setReader] = useState(false);
+  const [reader, setReader] = useState(Number.isInteger(file.page));
   React.useLayoutEffect(() => {
     try {
       const key = "opds:pdfEditorPreferences";
@@ -211,7 +214,7 @@ export default function PdfStudio({ file, files, editable, onClose, onNote, onSa
         </a>
         <button onClick={onClose}>Close</button>
       </header>
-      {reader ? <PdfReader url={file.url} /> : (
+      {reader ? <PdfReader url={file.url} startPage={file.page} /> : (
         <iframe ref={frame} src={src} title={`Open PDF Studio: ${file.label}`} allow="clipboard-read; clipboard-write; fullscreen"
           onError={() => setReader(true)}
           onLoad={() => {

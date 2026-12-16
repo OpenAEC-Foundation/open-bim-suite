@@ -5,6 +5,7 @@ import LayerVisibility from "./LayerVisibility.jsx";
 import { initiallyShown, readProject, readProjects, saveProject, withDocumentParty, withDocumentRevision, withPlacement, withPlatform, withReports } from "./project.js";
 import { Extensions, readExtensions, BUILT_IN } from "./extensions.jsx";
 import ProjectInfo from "./ProjectInfo.jsx";
+import Communication from "./Communication.jsx";
 import Reports from "./Reports.jsx";
 import Procedures from "./Procedures.jsx";
 import Drawings from "./Drawings.jsx";
@@ -55,6 +56,17 @@ export default function App() {
   const [ribbonTarget, setRibbonTarget] = useState(null);
   const [formatTarget, setFormatTarget] = useState(null);
   const [page, setPage] = useState("model");
+  const [discussion, setDiscussion] = useState({});
+  const [viewerStarted, setViewerStarted] = useState(false);
+  // A direct link to a discussion or an offer needs no site geometry.
+  // Once opened, the site stays mounted to preserve its camera.
+  useEffect(() => {
+    if (projectId && page !== "communication" && page !== "ext:options:options") setViewerStarted(true);
+  }, [projectId, page]);
+  const discuss = (scope = {}) => {
+    setDiscussion(scope);
+    setPage("communication");
+  };
   const [users, setUsers] = useStored("obp.users.en", DEFAULT_USERS);
   const [userId, setUserId] = useStored("obp.user", DEFAULT_USERS[0].id);
   const [parties, setParties] = useStored("obp.parties.en", {});
@@ -181,7 +193,11 @@ export default function App() {
       .catch(() => readProjects("/sample"))
       .then((list) => {
         setProjects(list);
-        pickProject(list.find((p) => p.id === lastProject()) ?? list[0]);
+        const route = new URLSearchParams(location.search);
+        const requested = list.find((p) => p.id === route.get("project"));
+        pickProject(requested ?? list.find((p) => p.id === lastProject()) ?? list[0]);
+        if (requested && route.get("tab") === "communication") setPage("communication");
+        if (requested?.extensions.includes("options") && route.get("tab") === "options") setPage("ext:options:options");
       })
       .catch((e) => setFailed(String(e.message ?? e)));
   }, []);
@@ -202,6 +218,8 @@ export default function App() {
 
   function pickProject(p) {
     if (!p) return;
+    setDiscussion({});
+    setPage("model");
     setProjectId(p.id);
     tree.setSearch("");
     try {
@@ -380,7 +398,7 @@ export default function App() {
       link.close();
       viewer.current = null;
     };
-  }, [projectId, restart]);
+  }, [projectId, restart, viewerStarted]);
 
   const pickVersion = (m, version) => {
     setVersionOf((v) => ({ ...v, [m.id]: version }));
@@ -756,7 +774,7 @@ export default function App() {
       </div>
       <div className="workspace" ref={workspace}>
       <div className="tool-a" style={split ? { flex: `0 0 ${splitAt}%` } : undefined}>
-      <Ribbon toolsRef={setRibbonTarget} tab={page === "checking" ? "procedures" : page === "reports" || page === optionsTab?.page ? "project" : page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "project", name: "Project" }, { id: "procedures", name: "Procedures and checks" }, { id: "ifcx", name: "IFCX" }, ...extensionTabs.filter((t) => t !== optionsTab).map((t) => ({ id: t.page, name: t.name })), ...(atLeast(role, "beheerder") ? [{ id: "extensions", name: "Extensions" }, { id: "admin", name: "Admin" }] : [])]}>
+      <Ribbon toolsRef={setRibbonTarget} tab={page === "checking" ? "procedures" : page === "reports" ? "project" : page} onTab={(tab) => tab === "communication" ? discuss() : setPage(tab)} tabs={[{ id: "model", name: "Model" }, { id: "project", name: "Project" }, { id: "procedures", name: "Procedures and checks" }, { id: "ifcx", name: "IFCX" }, { id: "communication", name: "Communication" }, ...extensionTabs.map((t) => ({ id: t.page, name: t.name })), ...(atLeast(role, "beheerder") ? [{ id: "extensions", name: "Extensions" }, { id: "admin", name: "Admin" }] : [])]}>
         {page === "model" && (
           <>
             {in2d && drawing.format && <Group name="Format"><div ref={setFormatTarget} /></Group>}
@@ -832,7 +850,7 @@ export default function App() {
             </Group>
             {optionsTab && (
               <Group name="Project">
-                <Large icon="ui.settings" label="Options" title="The options of the project: what can be chosen per build number" onClick={() => setPage(optionsTab.page)} />
+                <Large icon="ui.settings" label="Buyer options" title="Browse options by build number" onClick={() => setPage(optionsTab.page)} />
               </Group>
             )}
           </>
@@ -846,7 +864,7 @@ export default function App() {
         {page === "project" && project && (
           <Group name="Project">
             <Large icon="report.table-block" label="Reports" onClick={() => setPage("reports")} />
-            {optionsTab && <Large icon="project.option-set" label="Options" onClick={() => setPage(optionsTab.page)} />}
+            {optionsTab && <Large icon="project.option-set" label="Buyer options" onClick={() => setPage(optionsTab.page)} />}
           </Group>
         )}
         {(page === "procedures" || page === "checking") && (
@@ -1062,7 +1080,7 @@ export default function App() {
         {dragging && <div className="drag-shield" />}
         {/* the viewer stays in the page under the other tabs, so it keeps what it shows */}
         <main className="main-view view" hidden={page !== "model"}>
-          {project ? <iframe ref={frame} key={`${projectId}/${restart}`} src={VIEWER} title="Model" allow="fullscreen" /> : <div className="empty">Choose a project</div>}
+          {project && viewerStarted ? <iframe ref={frame} key={`${projectId}/${restart}`} src={VIEWER} title="Model" allow="fullscreen" /> : <div className="empty">Choose a project</div>}
           {visibility && (
             <div className="visibility" role="dialog" aria-label="Visibility">
               <header>
@@ -1260,10 +1278,12 @@ export default function App() {
           <ProjectInfo
             project={project}
             editable={atLeast(role, "beheerder")}
-            onSaved={(file) => setProjects((all) => all.map((p) => (p.id === project.id ? (update ? update(p) : readProject(JSON.stringify(file), p.file)) : p)))}
+            onSaved={(file) => setProjects((all) => all.map((p) => (p.id === project.id ? readProject(JSON.stringify(file), p.file) : p)))}
           />
         )}
-        {extensionTab && project && extensionTab.render({ project, editable: contributes, keep, run, role })}
+        {page === "communication" && project && <Communication key={project.id} initial={discussion} project={project}
+          user={user?.name ?? ""} editable={contributes} keep={keep} openPdf={setPdf} />}
+        {extensionTab && project && extensionTab.render({ project, editable: contributes, keep, run, role, discuss, openPdf: setPdf })}
         {page === "extensions" && <Extensions project={project} extensions={extensions} editable={atLeast(role, "beheerder")} onInstall={(id, on) => keep(withPlatform(project.source, { extensions: on ? [...new Set([...project.extensions, id])] : project.extensions.filter((x) => x !== id) }))} />}
         {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} onPdf={setPdf} onShow={showElements} />}
         {page === "procedures" && project && <Procedures project={project} editable={contributes} keep={keep} />}
@@ -1279,7 +1299,7 @@ export default function App() {
           <div className={dragging ? "pane-resize tool-split on" : "pane-resize tool-split"} onMouseDown={dragSplit} onDoubleClick={() => setSplitAt(50)} title="Drag to give the model or the other tool more of the page; double click for half each" role="separator" aria-orientation="vertical" />
           <div className="tool-b">
             {pdf && project ? (
-              <PdfStudio key={pdf.url} file={pdf} files={project.links} editable={contributes} by={user.name} onRevision={(path, revision) => keep(withDocumentRevision(project.source, path, revision))} onClose={() => setPdf(null)} onNote={setNote} onSaid={said} />
+              <PdfStudio key={pdf.url + "#" + (pdf.page || "")} file={pdf} files={project.links} editable={contributes} by={user.name} onRevision={(path, revision) => keep(withDocumentRevision(project.source, path, revision))} onClose={() => setPdf(null)} onNote={setNote} onSaid={said} />
             ) : (
             <>
             <Ribbon tab="tool" onTab={() => {}} tabs={[{ id: "tool", name: report.label }]}>
@@ -1309,12 +1329,12 @@ export default function App() {
       <div className="status-bar">
         <div className="status-bar-left">
           <div className="status-item">
-            <span className="status-item-label">{note && !note.info ? "Error" : busy ? "Loading…" : ready ? "Ready" : "The viewer starts…"}</span>
+            <span className="status-item-label">{note && !note.info ? "Error" : busy ? "Loading…" : ready || !viewerStarted ? "Ready" : "The viewer starts…"}</span>
           </div>
           <div className="status-separator" />
           <div className="status-item">
-            <span className="status-item-label">Models shown:</span>
-            <span className="status-item-value">{shown.length}</span>
+            <span className="status-item-label">{viewerStarted ? "Models shown:" : "Models linked:"}</span>
+            <span className="status-item-value">{viewerStarted ? shown.length : project?.models.length ?? 0}</span>
           </div>
           <div className="status-separator" />
           <div className="status-item">
@@ -1324,7 +1344,7 @@ export default function App() {
         </div>
         <div className="status-bar-right">
           <div className="status-item">
-            <span className="status-item-label">View only</span>
+            <span className="status-item-label">{contributes && (page === "communication" || page === optionsTab?.page) ? "Project editing" : "View only"}</span>
           </div>
         </div>
       </div>
