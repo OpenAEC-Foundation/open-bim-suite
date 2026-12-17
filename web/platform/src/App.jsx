@@ -5,6 +5,7 @@ import LayerVisibility from "./LayerVisibility.jsx";
 import { initiallyShown, readProject, readProjects, saveProject, withDocumentParty, withDocumentRevision, withPlacement, withPlatform, withReports } from "./project.js";
 import { Extensions, readExtensions, BUILT_IN } from "./extensions.jsx";
 import ProjectInfo from "./ProjectInfo.jsx";
+import { useSupercloud } from "./Supercloud.jsx";
 import Communication from "./Communication.jsx";
 import Reports from "./Reports.jsx";
 import Procedures from "./Procedures.jsx";
@@ -75,6 +76,7 @@ export default function App() {
   const [checks, setChecks] = useStored("obp.checks.en", { auto: true, list: DEFAULT_CHECKS });
   const [theme, setTheme] = useStored("obp.theme", "light");
   const project = useMemo(() => projects?.find((p) => p.id === projectId) ?? null, [projects, projectId]);
+  const sync = useSupercloud(project);
   const tree = useProjectTree(project?.links);
   const { closed, search } = tree;
   const title = (id, name, count) => <Branch tree={tree} id={id} label={name} count={count} root />;
@@ -1281,9 +1283,9 @@ export default function App() {
             onSaved={(file) => setProjects((all) => all.map((p) => (p.id === project.id ? readProject(JSON.stringify(file), p.file) : p)))}
           />
         )}
-        {page === "communication" && project && <Communication key={project.id} initial={discussion} project={project}
+        {page === "communication" && project && <Communication key={project.id} initial={discussion} project={project} sync={sync}
           user={user?.name ?? ""} editable={contributes} keep={keep} openPdf={setPdf} />}
-        {extensionTab && project && extensionTab.render({ project, editable: contributes, keep, run, role, discuss, openPdf: setPdf })}
+        {extensionTab && project && extensionTab.render({ project, sync, editable: contributes, keep, run, role, discuss, openPdf: setPdf })}
         {page === "extensions" && <Extensions project={project} extensions={extensions} editable={atLeast(role, "beheerder")} onInstall={(id, on) => keep(withPlatform(project.source, { extensions: on ? [...new Set([...project.extensions, id])] : project.extensions.filter((x) => x !== id) }))} />}
         {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} onPdf={setPdf} onShow={showElements} />}
         {page === "procedures" && project && <Procedures project={project} editable={contributes} keep={keep} />}

@@ -38,3 +38,8 @@
   .buyer-detail { border-left: none; border-top: 1px solid var(--theme-border); }
   .opt-type { grid-template-columns: 1fr; }
 }
+.cloud-info { font-size: 13px; color: var(--theme-text-secondary); margin: 8px 0 12px; }
+.cloud-info strong { color: var(--theme-text); margin-right: 6px; }
+details.cloud-info { border: 1px solid var(--theme-border); border-radius: 6px; padding: 10px 14px; max-height: 200px; overflow: auto; }
+.cloud-info summary { cursor: pointer; font-weight: 600; }
+.cloud-info p { white-space: pre-wrap; overflow-wrap: anywhere; }

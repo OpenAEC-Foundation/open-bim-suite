@@ -1,13 +1,16 @@
 import React, { useMemo, useRef, useState } from "react";
+import { SyncStatus } from "./Supercloud.jsx";
+import { overlay } from "./supercloud.js";
 import { Group, Large, PageTools } from "./Ribbon.jsx";
 import { guid, readCommunication, replied, STATUSES, withCommunication } from "./remarks.js";
 import { readOptions } from "./project.js";
 import { appliesTo, catalogue, filterTopics } from "./extensions/options/catalogue.js";
 import "./Communication.css";
 
-export default function Communication({ project, editable, keep, user, initial, openPdf }) {
-  const { types, plots } = useMemo(() => readOptions(project.source), [project.source]);
-  const issues = useMemo(() => readCommunication(project.source), [project.source]);
+export default function Communication({ project, sync, editable, keep, user, initial, openPdf }) {
+  const local = useMemo(() => readCommunication(project.source), [project.source]);
+  const live = useMemo(() => overlay(readOptions(project.source), local, sync), [project.source, local, sync?.portal, sync?.archive]);
+  const { types, plots, issues } = live;
   const rows = useMemo(() => catalogue(types, plots, issues), [types, plots, issues]);
   const [plot, setPlot] = useState(initial.plot ?? "");
   const [option, setOption] = useState(initial.option ?? "");
@@ -26,7 +29,7 @@ export default function Communication({ project, editable, keep, user, initial, 
     busy(true);
     try {
       const { importMail } = await import("./mail.js");
-      const { next, errors, added, duplicates } = await importMail(issues, files, { plot, option });
+      const { next, errors, added, duplicates } = await importMail(local, files, { plot, option });
       if (added) {
         await keep(withCommunication(project.source, next));
         search("");
@@ -57,10 +60,10 @@ export default function Communication({ project, editable, keep, user, initial, 
     if (!description || (compose && !title)) return;
     const date = new Date().toISOString();
     const thread = compose ? guid() : current.guid;
-    const next = compose ? [...issues, {
+    const next = compose ? [...local, {
       guid: thread, title, type: "Discussion", author: user, date, description,
       buyer: { plot, option }, document: data.get("attachment") || "", comments: [],
-    }] : replied(issues, thread, user, description, date);
+    }] : replied(local, thread, user, description, date);
     busy(true);
     try {
       await keep(withCommunication(project.source, next));
@@ -80,6 +83,7 @@ export default function Communication({ project, editable, keep, user, initial, 
       <Large label="All discussions" icon="report.table-block" onClick={() => { setPlot(""); setOption(""); search(""); filter(""); showKind(""); write(false); }} />
     </Group></PageTools>
     <h1>Communication</h1>
+    <SyncStatus sync={sync} live={live} />
     <input type="file" ref={input} hidden multiple accept=".eml,message/rfc822" aria-label="Import email files" onChange={importFiles} />
     {notice && <p role="status">{notice}</p>}
     <div className="buyer-tools">
@@ -130,7 +134,8 @@ export default function Communication({ project, editable, keep, user, initial, 
             <p>{c.comment ?? c.description}</p>
           </div>)}
         </> : <><h2>No messages yet</h2>{editable && <button onClick={() => write(true)}>Start a discussion</button>}</>}
-        {editable && (compose || current) && <form key={compose ? "new" : current.guid} onSubmit={submit}>
+        {current?.cloud && !compose && <p>Supercloud · Read only</p>}
+        {editable && (compose || (current && !current.cloud)) && <form key={compose ? "new" : current.guid} onSubmit={submit}>
           {compose && <>
             <input name="subject" required aria-label="Subject" placeholder="Subject" />
             <select name="attachment" aria-label="Project document">
@@ -140,7 +145,7 @@ export default function Communication({ project, editable, keep, user, initial, 
           </>}
           <textarea name="message" aria-label="Message" required rows={4} placeholder={compose ? "Write a project message" : "Write a reply"} />
           <div className="buyer-tools">
-            <button type="submit" className="primary" disabled={saving}>{compose ? "Save discussion" : "Save reply"}</button>
+            <button type="submit" className="primary" disabled={saving}>{compose ? "Save discussion" : sync ? "Save local reply" : "Save reply"}</button>
             {compose && <button type="button" disabled={saving} onClick={() => write(false)}>Cancel</button>}
           </div>
         </form>}

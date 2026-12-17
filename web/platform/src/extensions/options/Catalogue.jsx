@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { CloudChoices } from "../../Supercloud.jsx";
 import { connect, openLink } from "../../viewer.js";
 import { appliesTo, filterTopics, matchesText } from "./catalogue.js";
 
@@ -25,7 +26,7 @@ function Preview({ file }) {
   </div>;
 }
 
-export default function Catalogue({ issues, openPdf, project, rows, plots, types, discuss, disabled, toggle, editable }) {
+export default function Catalogue({ issues, sync, choices, openPdf, project, rows, plots, types, discuss, disabled, toggle, editable }) {
   const [query, search] = useState("");
   const [number, choose] = useState("");
   const [group, filter] = useState("");
@@ -40,6 +41,7 @@ export default function Catalogue({ issues, openPdf, project, rows, plots, types
     list.current?.scrollTo(0, 0);
   }, [number, typeId, group, query, recorded]);
   const plot = plots.find((p) => p.id === number);
+  const submitted = new Set(choices.filter((c) => !plot || c.plot === plot.id).flatMap((c) => c.matches));
   const related = plot ? filterTopics(issues, { plot: plot.id, query: "" }) : [];
   const visible = rows.filter(({ type, option }) => appliesTo(type, option, plot)
     && (!recorded || (plot ? option.recorded?.[plot.id] : Object.keys(option.recorded ?? {}).length))
@@ -47,7 +49,9 @@ export default function Catalogue({ issues, openPdf, project, rows, plots, types
     && matchesText([type.name, option.name, option.code, option.description, option.group], query));
   const current = visible.find(({ option }) => option.id === selected) ?? visible[0];
   const option = current?.option;
-  const source = project.links.find((l) => l.path === option?.document);
+  const source = sync && /^[a-f0-9]{20}\.(pdf|ifc)$/.test(option?.asset)
+    ? { url: sync.base + option.asset, path: option.asset, label: option.name }
+    : project.links.find((l) => l.path === option?.document);
   const records = plot ? plots.filter((p) => p === plot) : plots;
   const quantities = records.filter((p) => option?.recorded?.[p.id]).map((p) => p.number + " × " + option.recorded[p.id]);
   const model = source && /\.ifcx?$/i.test(source.path);
@@ -74,13 +78,14 @@ export default function Catalogue({ issues, openPdf, project, rows, plots, types
         {groups.map((g) => <option key={g}>{g}</option>)}
       </select>
     </div>
+    <CloudChoices choices={choices} plot={plot} />
     <div className="buyer-grid">
       <div className="buyer-list" ref={list}>
         <b>{visible.length} of {rows.length} options</b>
         {visible.slice(0, limit).map((row) => <button key={row.option.id} aria-pressed={option === row.option} onClick={() => select(row.option.id)}>
           <small>{[row.option.group, row.type.name].filter(Boolean).join(" · ")}</small>
           <strong>{[row.option.code, row.option.name].filter(Boolean).join(" · ")}</strong>
-          <small>{plot ? (row.chosen.includes(plot.number) ? "Selected" : "Not selected") : row.chosen.length + " selected"} · {row.topics} {row.topics === 1 ? "discussion" : "discussions"}</small>
+          <small>{submitted.has(row.option.id) && "Supercloud choice · "}{plot ? (row.chosen.includes(plot.number) ? "Selected locally" : "No local selection") : row.chosen.length + " selected"} · {row.topics} {row.topics === 1 ? "discussion" : "discussions"}</small>
         </button>)}
         {visible.length > limit && <button onClick={() => setLimit(limit + 60)}>Show more options</button>}
         {!visible.length && <p>{rows.length ? "No matching options." : "Use Manage options to add house types and choices."}</p>}
@@ -88,13 +93,15 @@ export default function Catalogue({ issues, openPdf, project, rows, plots, types
       {current && <article className="buyer-detail">
         <small>{[option.code, option.group].filter(Boolean).join(" · ")}</small>
         <h2>{option.name}</h2>
+        {option.archived && <p>Archived · Missing from the latest list</p>}
+        {submitted.has(option.id) && <p className="buyer-record">Included in a Supercloud choice</p>}
         <p>{option.description}</p>
         {!!quantities.length && <p className="buyer-record"><strong>Checklist · {quantities.join(", ")}</strong><br />
           Includes requests, offers and orders. Confirmation status is not specified.</p>}
         {option.price != null && <p>{option.price}</p>}
         <p>{current.type.name} · Build numbers · {plotChoices(current).map((p) => p.number).join(", ") || "Unassigned"}</p>
         <div className="buyer-tools">
-          {plot && <label><input type="checkbox" disabled={!editable} checked={plot.options.includes(option.id)} onChange={() => toggle(plot, option.id)} /> Selected for {plot.number}</label>}
+          {plot && <label><input type="checkbox" disabled={!editable || option.archived} checked={plot.options.includes(option.id)} onChange={() => toggle(plot, option.id)} /> {sync ? "Local selection for" : "Selected for"} {plot.number}</label>}
           <button disabled={disabled} title={disabled ? "Save changes before opening discussions" : undefined}
             onClick={() => discuss({ option: option.id, plot: plot?.id || "" })}>Option discussion ({plot ? related.filter((i) => i.buyer?.option === option.id).length : current.topics})</button>
           {source && /[.]pdf$/i.test(source.path) && <button onClick={() => openPdf({ ...source, page: option.page })}>

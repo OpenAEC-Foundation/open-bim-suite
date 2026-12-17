@@ -1,4 +1,6 @@
 import { Group, Large, PageTools } from "../../Ribbon.jsx";
+import { SyncStatus } from "../../Supercloud.jsx";
+import { overlay } from "../../supercloud.js";
 import Catalogue from "./Catalogue.jsx";
 import { appliesTo, catalogue } from "./catalogue.js";
 import { readCommunication } from "../../remarks.js";
@@ -16,7 +18,7 @@ import { readOptions, withOptions } from "../../project.js";
 
 const id = () => (crypto.randomUUID ? crypto.randomUUID() : `o-${Date.now()}-${Math.round(Math.random() * 1e6)}`);
 
-function Options({ project, editable, keep, discuss, openPdf }) {
+function Options({ project, sync, editable, keep, discuss, openPdf }) {
   const [manage, setManage] = useState(false);
   const [state, setState] = useState(() => readOptions(project.source));
   const [changed, setChanged] = useState(false);
@@ -51,7 +53,8 @@ function Options({ project, editable, keep, discuss, openPdf }) {
   // the columns of the table: every option of every type, by type
   const columns = useMemo(() => types.flatMap((t) => t.options.map((o) => ({ type: t, option: o }))), [types]);
   const issues = useMemo(() => readCommunication(project.source), [project.source]);
-  const rows = useMemo(() => catalogue(types, plots, issues), [types, plots, issues]);
+  const live = useMemo(() => overlay(state, issues, sync), [state, issues, sync?.portal, sync?.archive]);
+  const rows = useMemo(() => catalogue(live.types, plots, live.issues), [live, plots]);
   const count = (option) => plots.filter((p) => p.options.includes(option.id)).length;
   const byType = columns.length > 200;
   const shownPlots = plots.filter((p) => byType || !filter || p.type === filter);
@@ -88,7 +91,8 @@ function Options({ project, editable, keep, discuss, openPdf }) {
         </Group>
       </PageTools>
       <h1>Buyer options{changed && <small> · Unsaved changes</small>}</h1>
-      {!manage ? <Catalogue issues={issues} openPdf={openPdf} project={project} rows={rows} plots={plots} types={types} discuss={discuss}
+      <SyncStatus sync={sync} live={live} />
+      {!manage ? <Catalogue issues={live.issues} choices={live.choices} sync={sync} openPdf={openPdf} project={project} rows={rows} plots={plots} types={live.types} discuss={discuss}
         disabled={changed} editable={editable} toggle={toggle} /> : <>
       <p className="lead">
         The house types of the project, the options that can be chosen on each, and per build number the options chosen. Kept in the project file: every build number is a building of the project's site that inherits its house type.
