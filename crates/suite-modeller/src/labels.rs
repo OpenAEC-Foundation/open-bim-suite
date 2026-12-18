@@ -572,7 +572,10 @@ pub impl App {
         self.document.add_plan_label_tags(|plan: &mut PlanView| {
             let scale = plan.scale;
             let (mut notes, mut lines) = (Vec::new(), Vec::new());
-            for label in &mut plan.labels {
+            // the labels of elements that were read, drawn after the others: what each says and
+            // where its element stands
+            let mut of_read: Vec<(usize, String, DVec2, Option<DVec2>)> = Vec::new();
+            for (k, label) in plan.labels.iter_mut().enumerate() {
                 let Some(ty) = types.iter().find(|t| t.name == label.ty) else { continue };
                 // of an element that was read: what its properties and its shape say; not drawn
                 // while its model is not among those shown
@@ -588,9 +591,7 @@ pub impl App {
                         text = [LabelField::Name, LabelField::Class].into_iter().find_map(|f| read_field_value(&props, size, f)).unwrap_or_default();
                     }
                     label.last.clone_from(&text);
-                    let (note, mut drawn) = draw_label(label, ty, Some(text), Some((middle, along)), scale, DVec2::ZERO);
-                    notes.extend(note);
-                    lines.append(&mut drawn);
+                    of_read.push((k, text, middle, along));
                     continue;
                 }
                 let element = model.get(ElementId(label.element));
@@ -603,9 +604,53 @@ pub impl App {
                 notes.extend(note);
                 lines.append(&mut drawn);
             }
+            let (read_notes, mut read_lines) = draw_read_labels(&mut plan.labels, &of_read, &types, &notes, scale);
+            notes.extend(read_notes);
+            lines.append(&mut read_lines);
             (notes, lines)
         });
     }
+}
+
+/// Draws the labels of elements that were read (`of_read`: the label's place in `labels`, what
+/// it says, where its element stands and which way that runs), each clear of the texts that
+/// stand already (`standing`) and of the labels before it: one that would lie over another is
+/// moved aside and points at its element with a leader. A label the user moved, turned or gave a
+/// leader stays as it is, and the others keep clear of it.
+fn draw_read_labels(labels: &mut [Label], of_read: &[(usize, String, DVec2, Option<DVec2>)], types: &[LabelType], standing: &[Note], scale: f64) -> (Vec<Note>, Vec<[[f64; 2]; 2]>) {
+    use crate::annotate::{nudge_clear, Boxed};
+    let boxed = |note: &Note| Boxed::of_text(DVec2::from(note.at), note.text.chars().count(), note.size, scale, note.angle);
+    let own = |label: &Label| label.offset != [0.0, 0.0] || label.angle.is_some() || label.leader.is_some();
+    let ty_of = |label: &Label| types.iter().find(|t| t.name == label.ty);
+    let mut taken: Vec<Boxed> = standing.iter().map(boxed).collect();
+    // the user's own first: they stand where they were put
+    for (k, text, middle, along) in of_read.iter().filter(|r| own(&labels[r.0])) {
+        let Some(ty) = ty_of(&labels[*k]) else { continue };
+        taken.extend(draw_label(&labels[*k], ty, Some(text.clone()), Some((*middle, *along)), scale, DVec2::ZERO).0.as_ref().map(boxed));
+    }
+    let (mut notes, mut lines) = (Vec::new(), Vec::new());
+    for (k, text, middle, along) in of_read {
+        let Some(ty) = ty_of(&labels[*k]).cloned() else { continue };
+        let label = &mut labels[*k];
+        let mut drawn = label.clone();
+        if !own(label) {
+            // where it would stand by itself, and how far from there it finds a clear place
+            drawn.nudge = [0.0, 0.0];
+            let Some(bare) = draw_label(&drawn, &ty, Some(text.clone()), Some((*middle, *along)), scale, DVec2::ZERO).0 else { continue };
+            let by = nudge_clear(boxed(&bare), &taken, &[]);
+            label.nudge = by.to_array();
+            drawn.nudge = label.nudge;
+            // moved off its element: a leader says whose it is
+            drawn.leader = (by != DVec2::ZERO).then_some(true);
+        }
+        let (note, mut leader) = draw_label(&drawn, &ty, Some(text.clone()), Some((*middle, *along)), scale, DVec2::ZERO);
+        if !own(label) {
+            taken.extend(note.as_ref().map(boxed));
+        }
+        notes.extend(note);
+        lines.append(&mut leader);
+    }
+    (notes, lines)
 }
 
 #[cfg(test)]
@@ -646,6 +691,32 @@ mod tests {
         let column: Vec<_> = [0.0, 0.3].into_iter().flat_map(|x| [0.0, 0.3].into_iter().flat_map(move |y| [0.0, 3.0].into_iter().map(move |z| glam::Vec3::new(x, y, z)))).collect();
         assert_eq!(read_place(&column).map(|p| p.1), Some(None));
         assert_eq!(read_place(&[]), None);
+    }
+
+    #[test]
+    fn labels_of_read_elements_on_one_spot_move_apart_and_point_at_their_element() {
+        let types = vec![ty(false, false, false)];
+        let read = |k: u64| Label { read: Some(ReadElement { model: "a.ifc".into(), source: k }), element: k, ..label() };
+        let mut labels = vec![read(1), read(2), Label { offset: [0.0, 0.3], ..read(3) }];
+        let spot = DVec2::new(5.0, 5.0);
+        let of_read: Vec<_> = (0..3).map(|k| (k, format!("PLAAT {k}"), spot, None)).collect();
+        let (notes, lines) = draw_read_labels(&mut labels, &of_read, &types, &[], 100.0);
+        assert_eq!(notes.len(), 3);
+        let boxes: Vec<_> = notes.iter().map(|n| crate::annotate::Boxed::of_text(DVec2::from(n.at), n.text.chars().count(), n.size, 100.0, n.angle)).collect();
+        for a in 0..3 {
+            for b in a + 1..3 {
+                assert!(!boxes[a].overlaps(&boxes[b]), "{a} lies over {b}: {:?}", (notes[a].at, notes[b].at));
+            }
+        }
+        // the one the user moved stays where it was put; the others gave way, and each that
+        // moved has a leader to the element
+        assert_eq!(labels[2].nudge, [0.0, 0.0]);
+        let moved = labels.iter().filter(|l| l.nudge != [0.0, 0.0]).count();
+        assert!(moved >= 1 && lines.len() == moved, "{moved} moved, {} leaders", lines.len());
+        assert!(lines.iter().all(|l| l[1] == spot.to_array()));
+        // drawn again, they stand as they stood
+        let again = draw_read_labels(&mut labels, &of_read, &types, &[], 100.0).0;
+        assert_eq!(again.iter().map(|n| n.at).collect::<Vec<_>>(), notes.iter().map(|n| n.at).collect::<Vec<_>>());
     }
 
     fn label() -> Label {

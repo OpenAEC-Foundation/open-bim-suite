@@ -36,6 +36,8 @@ pub fn main_as(edition: crate::product::Edition) {
         // `?embed=1`: the view alone, for a page that brings its own interface (see [`listen_for_page`])
         if embedded() {
             studio.embedded = true;
+            // the models of the page are each their own: none layers over the one before
+            studio.app.models_apart = true;
         }
         if let Err(e) = shell::run(studio, None, antialiasing) {
             web_sys::console::error_1(&format!("Open 3D Viewer: {e}").into());
@@ -210,6 +212,8 @@ fn listen_for_page(tx: mpsc::UnboundedSender<Message>) {
         if cmd == "open_urls" {
             let urls: Vec<String> = asked["args"]["urls"].as_array().map(|list| list.iter().filter_map(|u| u.as_str().map(String::from)).collect()).unwrap_or_default();
             let add = asked["args"]["add"].as_bool().unwrap_or(false);
+            let placed = asked["args"].get("placed").cloned();
+            let hidden = asked["args"].get("hidden").cloned().unwrap_or(Value::Null);
             let mut tx = commands.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 let mut sources = Vec::new();
@@ -222,6 +226,10 @@ fn listen_for_page(tx: mpsc::UnboundedSender<Message>) {
                 let count = sources.len();
                 if !sources.is_empty() {
                     let message = if add {
+                        // where each stands, when the page says so: at its place as the scene is built
+                        if let Some(placed) = placed.filter(|p| p.is_array()) {
+                            let _ = ask(&tx, "place_model", json!({ "action": "next", "placed": placed, "hidden": hidden })).await;
+                        }
                         Message::AddSeveral(sources)
                     } else {
                         let first = sources.remove(0);

@@ -28,13 +28,12 @@ async function markupsOf(url) {
   return out;
 }
 
-export default function Remarks({ project, editable, keep, run: send, ready, selection, user, onPdf, onNote, onSaid = onNote }) {
+export default function Remarks({ project, editable, keep, run: send, ready, selection, user, onPdf, onNote, onSaid = onNote, pins = true, setPins = () => {} }) {
   // the viewer may not be there yet: then a command answers nothing
   const run = (cmd, args) => Promise.resolve(send(cmd, args));
   const [issues, setIssues] = useState(() => readIssues(project.source));
   const [open, setOpen] = useState(null);
   const [only, setOnly] = useState("");
-  const [pins, setPins] = useState(true);
   const [reply, setReply] = useState("");
   const [fresh, setFresh] = useState("");
   const [busy, setBusy] = useState(null);

@@ -68,13 +68,29 @@ impl App {
     /// What fitting the view frames (world space): the model, without a few small things that
     /// stand far from the rest of it at rest (`ExplodeIndex::framed`). They stay in the model;
     /// zooming to them shows them.
-    fn framing_bounds(&self) -> Option<Bounds> {
+    /// What the layers that are switched on cover (world space); none when every layer is on,
+    /// or none is.
+    pub fn shown_layer_bounds(&self) -> Option<Bounds> {
+        if self.layer_bounds.len() != self.visible.len() || self.visible.iter().all(|on| *on) {
+            return None;
+        }
+        let mut b = Bounds::empty();
+        for layer in self.layer_bounds.iter().zip(&self.visible).filter(|(layer, on)| **on && layer.is_valid()).map(|(layer, _)| layer) {
+            b.extend(layer.min);
+            b.extend(layer.max);
+        }
+        b.is_valid().then(|| transform_bounds(&b, &self.model_matrix()))
+    }
+
+    pub fn framing_bounds(&self) -> Option<Bounds> {
         let at_rest = self.explode_bounds.is_none();
         let current = |i: &&Arc<ExplodeIndex>| self.model.as_ref().is_some_and(|m| i.rest() == m.bounds);
         let framed = match self.explode_index.as_ref().filter(|_| at_rest).filter(current).and_then(|i| i.framed()) {
             Some(framed) => Some(transform_bounds(&framed, &self.model_matrix())),
             None => self.world_bounds(),
         };
+        // with layers or whole models switched off: what is in sight, not what is only read
+        let framed = if at_rest { self.shown_layer_bounds().or(framed) } else { framed };
         // the grid lines shown too, with their bubbles: a model just begun may hold only them
         let grids = self.model.as_ref().filter(|_| self.grids_shown()).map(|m| m.project.grids.as_slice()).unwrap_or_default();
         if grids.is_empty() {
@@ -91,11 +107,14 @@ impl App {
     }
 
     /// The model's bounds in world space (after the up-axis override), as drawn: pulled apart
-    /// by the exploded view.
+    /// by the exploded view, and without what is switched off.
     pub fn world_bounds(&self) -> Option<Bounds> {
         let model = self.model.as_ref()?;
         // an empty model (one to model in) has no bounds yet
-        self.explode_bounds.or_else(|| model.bounds.is_valid().then(|| transform_bounds(&model.bounds, &self.model_matrix())))
+        // with layers or whole models switched off: what is in sight. A model that is only read
+        // (a page reads its small models ahead) or that the user hid does not stretch the views,
+        // the section box, the levels or the grids to where it lies.
+        self.explode_bounds.or_else(|| self.shown_layer_bounds()).or_else(|| model.bounds.is_valid().then(|| transform_bounds(&model.bounds, &self.model_matrix())))
     }
 
     /// The offset (world) of vertex `i` of layer `l` in the exploded view.

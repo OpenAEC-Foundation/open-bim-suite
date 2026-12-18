@@ -501,6 +501,8 @@ pub impl App {
                     // the patterns of what shows now come first
                     self.refresh_surface_patterns();
                     self.cut_all_again();
+                    // a model that comes in sight may reach further than what was framed
+                    self.keep_reach();
                 }
             }
             Message::AllLayers(v) => {

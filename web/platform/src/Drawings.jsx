@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { useStored } from "./store.js";
 import { PLATFORM, PROJECT, withPlatform } from "./project.js";
 import { opensInPdfStudio } from "./PdfStudio.jsx";
 
@@ -15,7 +16,38 @@ const KINDS = [["plan", "Plans"], ["foundation", "Foundation"], ["pile plan", "P
 const kindOf = (d) => (KINDS.some(([k]) => k === d.kind) ? d.kind : "other");
 const number = (text) => Number(String(text).replace(",", "."));
 
-export default function Drawings({ project, run, ready, session, editable, keep, onNote, onSaid, title, folded, onPdf, filter }) {
+export default function Drawings({ project, run, ready, session, editable, keep, onNote, onSaid, title, folded, onPdf, filter, onBox }) {
+  // a drawing that is switched on cuts the model at its height, so it lies on top of what is left
+  const [cuts, setCuts] = useStored("obp.drawings.cut", true);
+  // the drawing the model is cut at now
+  const cutAt = useRef(null);
+  const uncut = async () => {
+    if (cutAt.current === null) return;
+    cutAt.current = null;
+    await Promise.resolve(run("section_box", { enabled: false })).catch(() => {});
+    onBox?.(false);
+  };
+  // cuts the model just above drawing `file` (the underlay `index`): a flat drawing only, one
+  // that stands upright (a section, an elevation) is seen from its side as it is
+  const cut = async (file, index) => {
+    if (!cuts) return;
+    try {
+      const listed = await run("underlays", { action: "list" });
+      const mine = listed?.underlays?.[index];
+      if (!mine || (mine.turned ?? []).slice(0, 2).some((degrees) => Math.abs(degrees) > 0.5)) return;
+      const level = (listed.levels ?? []).find((l) => l.path === mine.level || l.name === mine.level);
+      const height = (level?.elevation ?? 0) + (mine.height ?? 0);
+      await run("section_box", { enabled: true, fit: "shown" });
+      // (two centimetres over it: the drawing itself stays whole)
+      await run("section_box", { max: [null, null, height + 0.02] });
+      cutAt.current = file;
+      onBox?.(true);
+    } catch {
+      // the drawing lies under everything of the model: nothing is left to cut
+      cutAt.current = file;
+      await uncut();
+    }
+  };
   // of this session of the viewer: the underlay each drawing is (by its address), and the levels
   const [laid, setLaid] = useState({});
   const [levels, setLevels] = useState([]);
@@ -86,12 +118,15 @@ export default function Drawings({ project, run, ready, session, editable, keep,
         const mine = answer.underlays?.[answer.index];
         setLevels(answer.levels ?? []);
         setLaid((all) => ({ ...all, [file]: { index: answer.index, shown: true } }));
+        await cut(file, answer.index);
         // where the viewer laid it (in the middle of the model, without a place of its own)
         if (mine) setDrafts((all) => ({ ...all, [url]: { ...of(url), x: String(Math.round(mine.offset[0] * 1000) / 1000), y: String(Math.round(mine.offset[1] * 1000) / 1000), level: mine.level } }));
       } else {
         const next = !laid[file].shown;
         await run("underlays", { action: "set", index: laid[file].index, shown: next, ...(next ? values(url) : {}) });
         setLaid((all) => ({ ...all, [file]: { ...all[file], shown: next } }));
+        if (next) await cut(file, laid[file].index);
+        else if (cutAt.current === file) await uncut();
       }
     } catch (e) {
       onNote(`The drawing could not be laid in the model: ${e.message ?? e}`);
@@ -135,6 +170,17 @@ export default function Drawings({ project, run, ready, session, editable, keep,
     <>
       <div className="left-panel-toolbar">
         {title ?? <span className="left-panel-title">Drawings in 3D</span>}
+        <label className="bar-tick" title="A drawing that is switched on cuts the model at its height, so the drawing lies on top of what is left of the model. A click on the name of a drawing that shows cuts the model at that one.">
+          <input
+            type="checkbox"
+            checked={cuts}
+            onChange={(e) => {
+              setCuts(e.target.checked);
+              if (!e.target.checked) uncut();
+            }}
+          />
+          Cut model
+        </label>
       </div>
       <ul className={folded ? "models drawings folded" : "models drawings"}>
         {/* by whose they are, and under each party by kind of drawing */}
@@ -167,7 +213,16 @@ export default function Drawings({ project, run, ready, session, editable, keep,
                       <li key={d.url} className={open === d.url ? "model open" : "model"}>
                         <div className="model-row">
                           <input type="checkbox" checked={shown(d.url)} disabled={!ready || busy === d.url} onChange={() => toggle(d.url)} aria-label={`Show ${d.label} in the model`} />
-                          <button className="model-name" onClick={() => setOpen(open === d.url ? null : d.url)} title={`${d.label}: lay it in the model, on a level`}>
+                          <button
+                            className="model-name"
+                            onClick={() => {
+                              setOpen(open === d.url ? null : d.url);
+                              // of the drawings that show, the one clicked is the one the model is cut at
+                              const file = fileOf(d.url);
+                              if (laid[file]?.shown && cutAt.current !== file) cut(file, laid[file].index);
+                            }}
+                            title={`${d.label}: lay it in the model, on a level`}
+                          >
                             {d.label}
                           </button>
                           {saved(d.url) && <span className="version-chip" title="Its place is kept in the project file">1:{saved(d.url).scale}</span>}

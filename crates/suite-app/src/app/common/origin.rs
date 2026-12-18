@@ -371,6 +371,18 @@ impl App {
         if action == "list" {
             return Ok(json!({ "models": list(self) }));
         }
+        let point = |v: Option<&serde_json::Value>| -> Option<DVec3> {
+            let p: Vec<f64> = v?.as_array()?.iter().filter_map(|x| x.as_f64()).collect();
+            (p.len() == 3).then(|| DVec3::new(p[0], p[1], p[2]))
+        };
+        // where the models that are added next stand: at their place when the scene is built
+        if action == "next" {
+            let placed = a.get("placed").and_then(|v| v.as_array()).ok_or("placed is a list: { moved: [x, y, z], turned } or null per model that follows")?;
+            self.placing_added = placed.iter().map(|p| Some((point(p.get("moved"))?, p.get("turned").and_then(|v| v.as_f64()).unwrap_or(0.0)))).collect();
+            // (hidden: true per model that starts switched off)
+            self.hiding_added = a.get("hidden").and_then(|v| v.as_array()).into_iter().flatten().map(|h| h.as_bool().unwrap_or(false)).collect();
+            return Ok(json!({ "next": self.placing_added.len() }));
+        }
         if self.models.is_empty() {
             // one model shown alone is not yet among the models: it becomes the first
             if let Some(shown) = self.model.clone() {
@@ -383,13 +395,10 @@ impl App {
             _ if self.models.len() == 1 => 0,
             _ => return Err("give the model: its index or file name (place_model list shows them)".into()),
         };
-        let point = |v: Option<&serde_json::Value>| -> Option<DVec3> {
-            let p: Vec<f64> = v?.as_array()?.iter().filter_map(|x| x.as_f64()).collect();
-            (p.len() == 3).then(|| DVec3::new(p[0], p[1], p[2]))
-        };
         let said = match action {
             "set" => {
                 let entry = &mut self.models[i];
+                let before = (entry.placed.moved, entry.placed.turned, entry.placed.zero);
                 if let Some(moved) = point(a.get("moved")) {
                     entry.placed.moved = moved;
                 }
@@ -406,7 +415,10 @@ impl App {
                     entry.placed.base.clear();
                 }
                 let name = entry.model.file_name();
-                self.replace_models();
+                // (a model that stands there already is not built into the scene again)
+                if before != (entry.placed.moved, entry.placed.turned, entry.placed.zero) {
+                    self.replace_models();
+                }
                 format!("{name} placed")
             }
             "base" => {
@@ -433,7 +445,7 @@ impl App {
                     other => format!("{other:?}"),
                 }
             }
-            other => return Err(format!("place_model: unknown action {other} (list, set, base, align, replace)")),
+            other => return Err(format!("place_model: unknown action {other} (list, next, set, base, align, replace)")),
         };
         Ok(json!({ "said": said, "models": list(self) }))
     }

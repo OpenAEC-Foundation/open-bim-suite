@@ -1348,9 +1348,12 @@ pub impl App {
     fn target_bounds(&self, target: &Value) -> Result<Bounds, String> {
         let model = self.require_model()?;
         let ids: Vec<u64> = match target {
-            Value::Null => return self.world_bounds().ok_or("no model".into()),
-            Value::String(s) if s == "model" => return self.world_bounds().ok_or("no model".into()),
+            // the model as it is in sight: with layers or models switched off, what is left of it
+            Value::Null => return self.shown_layer_bounds().or_else(|| self.world_bounds()).ok_or("no model".into()),
+            Value::String(s) if s == "model" => return self.shown_layer_bounds().or_else(|| self.world_bounds()).ok_or("no model".into()),
             Value::String(s) if s == "selection" => return self.selection_bounds().ok_or("nothing is selected".into()),
+            // what is in sight: the model without the layers and models that are switched off
+            Value::String(s) if s == "shown" => return self.framing_bounds().ok_or("no model".into()),
             Value::Array(a) => a.iter().filter_map(id_of).collect(),
             v => vec![id_of(v).ok_or("target: \"model\", \"selection\", an element id or a list of ids")?],
         };

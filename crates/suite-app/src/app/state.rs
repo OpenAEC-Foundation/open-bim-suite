@@ -63,6 +63,20 @@ pub struct App {
     /// The files of the last model when they layer over each other (IFCX) and that model: a
     /// file of the same kind added next composes with them into that model.
     pub layer_stack: (Vec<loaders::Source>, Option<u64>),
+    /// Every file that is added is a model of its own, an IFCX file after another too: the page
+    /// around an embedded viewer switches its models on and off one by one, and a file that
+    /// layered over the one before would be read together with it again.
+    pub models_apart: bool,
+    /// Where the models that are added next stand (moved, and turned in degrees), in the order
+    /// they come; one without a place (`None`) is laid on the first by its grids as always. So a
+    /// model with a place of its own is at it when the scene is built, and not moved after.
+    pub placing_added: std::collections::VecDeque<Option<(glam::DVec3, f64)>>,
+    /// Whether the models that are added next start switched off, in the order they come: a page
+    /// reads the small models of a project ahead, so that switching one on shows it at once.
+    pub hiding_added: std::collections::VecDeque<bool>,
+    /// What each layer of the scene covers (as the file has it, before the up axis is turned):
+    /// found once when the scene is set, for framing what is in sight when layers are off.
+    pub layer_bounds: Arc<Vec<crate::model::Bounds>>,
     /// The files of the load running now, and whether it replaces the last model (a restack).
     pub loading_stack: (Vec<loaders::Source>, bool),
     pub visible: Vec<bool>,
@@ -479,6 +493,10 @@ impl Default for App {
             scene_stale: false,
             aligned: Vec::new(),
             layer_stack: (Vec::new(), None),
+            models_apart: false,
+            placing_added: Default::default(),
+            hiding_added: Default::default(),
+            layer_bounds: Default::default(),
             loading_stack: (Vec::new(), false),
             visible: Vec::new(),
             camera: Camera::default(),

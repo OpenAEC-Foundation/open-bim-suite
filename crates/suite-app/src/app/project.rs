@@ -67,8 +67,22 @@ impl App {
         }
         let first = self.models.last().map_or(0, |entry| entry.layers.end);
         self.models.push(ModelEntry::new(model, first));
-        self.align_added();
+        self.place_added();
         self.combine_models();
+    }
+
+    /// Puts the model added last where it was said to stand (`placing_added`), else lays it on
+    /// the first by their grids.
+    fn place_added(&mut self) {
+        match (self.placing_added.pop_front().flatten(), self.models.last_mut()) {
+            (Some((moved, turned)), Some(added)) => (added.placed.moved, added.placed.turned) = (moved, turned),
+            _ => self.align_added(),
+        }
+        if self.hiding_added.pop_front() == Some(true) {
+            if let Some(added) = self.models.last_mut() {
+                added.visible = false;
+            }
+        }
     }
 
     /// Lays the model added last on the first by the grids they share (see [`crate::align`]): the
@@ -102,8 +116,16 @@ impl App {
         let sources: Vec<_> = self.models.iter().map(|entry| entry.model.clone()).collect();
         let moves: Vec<glam::DVec3> = self.models.iter().map(|entry| entry.placed.moved).collect();
         let turns: Vec<f64> = self.models.iter().map(|entry| entry.placed.turned).collect();
+        // around a page that switches its models on one by one, the view stays where it looks: a
+        // model that is added (or read ahead, switched off) does not send it back to the whole
+        let looks = (self.models_apart && self.model.is_some()).then_some(self.camera);
         self.set_scene(Arc::new(Model::combine_labelled(&sources, &moves, &turns, &self.model_labels())));
         self.restore_model_visibility();
+        if let Some(camera) = looks {
+            self.anim = None;
+            self.camera = camera;
+            self.keep_reach();
+        }
         if !self.aligned.is_empty() {
             let said = std::mem::take(&mut self.aligned).join(" · ");
             if let Status::Loaded(loaded) = &mut self.status {
@@ -128,7 +150,7 @@ impl App {
         }
         let first = self.models.last().map_or(0, |entry| entry.layers.end);
         self.models.push(ModelEntry::new(model, first));
-        self.align_added();
+        self.place_added();
         self.scene_stale = true;
     }
 
@@ -176,6 +198,11 @@ impl App {
             generated_language().text("{file} geladen in {secs} s", "Loaded {file} in {secs} s").replace("{file}", &file).replace("{secs}", &secs),
         );
         self.document.recognise(&model);
+        self.layer_bounds = Arc::new(model.layers.iter().map(|layer| {
+            let mut b = crate::model::Bounds::empty();
+            layer.positions.chunks_exact(3).for_each(|p| b.extend([p[0], p[1], p[2]]));
+            b
+        }).collect());
         self.model = Some(model);
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         {
@@ -280,7 +307,7 @@ impl App {
         // an IFCX file added to an IFCX model layers over it: the files load again as one model
         let last = self.models.last().map(|entry| entry.model.id).or(self.model.as_ref().map(|m| m.id));
         let composes = loaders::composes(&source);
-        let restack = add && composes && !self.layer_stack.0.is_empty() && last.is_some() && last == self.layer_stack.1;
+        let restack = add && composes && !self.models_apart && !self.layer_stack.0.is_empty() && last.is_some() && last == self.layer_stack.1;
         let mut sources = if restack { self.layer_stack.0.clone() } else { Vec::new() };
         sources.push(source.clone());
         self.loading_stack = (sources.clone(), restack);

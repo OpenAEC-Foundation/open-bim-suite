@@ -1391,6 +1391,33 @@ impl Model {
 /// already names a source keeps it. The discipline and the party of the model, when it has them,
 /// go with it.
 fn with_source(json: &str, source: &str, label: Option<&(String, String)>) -> String {
+    let wanted = [("SourceModel", Some(source)), ("Discipline", label.map(|l| l.0.as_str()).filter(|v| !v.trim().is_empty())), ("Party", label.map(|l| l.1.as_str()).filter(|v| !v.trim().is_empty()))];
+    // nearly every element has none of these yet: they are written after what it has, without
+    // reading the whole of it (a scene is built again with every model that is added, and
+    // reading the properties of every element each time is what took longest)
+    let body = json.trim_end();
+    if body.starts_with('{') && body.ends_with('}') && !wanted.iter().any(|(key, value)| value.is_some() && json.contains(&format!("\"{key}\""))) {
+        let mut out = String::with_capacity(body.len() + source.len() + 64);
+        out.push_str(&body[..body.len() - 1]);
+        let mut empty = out[1..].trim().is_empty();
+        for (key, value) in wanted {
+            let Some(value) = value else { continue };
+            if !empty {
+                out.push(',');
+            }
+            empty = false;
+            out.push_str(&serde_json::Value::from(key).to_string());
+            out.push(':');
+            out.push_str(&serde_json::Value::from(value).to_string());
+        }
+        out.push('}');
+        return out;
+    }
+    with_source_read(json, source, label)
+}
+
+/// As [`with_source`], reading the properties: for an element that names one of them already.
+fn with_source_read(json: &str, source: &str, label: Option<&(String, String)>) -> String {
     let Ok(mut map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(json) else { return json.to_string() };
     map.entry("SourceModel").or_insert_with(|| source.into());
     for (key, value) in [("Discipline", label.map(|l| l.0.as_str())), ("Party", label.map(|l| l.1.as_str()))] {
@@ -1630,6 +1657,23 @@ pub fn smooth_normals(positions: &[f32], indices: &[u32]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_source_of_an_element_is_written_after_what_it_has() {
+        let label = ("Structure".to_string(), "Engineer \"A\"".to_string());
+        let read = |json: &str| serde_json::from_str::<serde_json::Value>(json).unwrap();
+        // written without reading the properties, it is what reading them gives
+        for json in [r#"{"Name":"LIGGER","IfcType":"IfcBeam"}"#, "{}", "{ }", r#"{"Name":"a } b"} "#, r#"{"Note":"its SourceModel is unknown"}"#] {
+            for label in [None, Some(&label)] {
+                assert_eq!(read(&with_source(json, "a \"b\".ifc", label)), read(&with_source_read(json, "a \"b\".ifc", label)), "{json}");
+            }
+        }
+        assert_eq!(with_source(r#"{"Name":"LIGGER"}"#, "a.ifc", None), r#"{"Name":"LIGGER","SourceModel":"a.ifc"}"#);
+        // an element that names its source keeps it, and so its party
+        assert_eq!(read(&with_source(r#"{"SourceModel":"first.ifc","Party":"B"}"#, "a.ifc", Some(&label))), read(r#"{"SourceModel":"first.ifc","Party":"B","Discipline":"Structure"}"#));
+        // what is no object stays as it is
+        assert_eq!(with_source("[1]", "a.ifc", None), "[1]");
+    }
 
     /// A model of one square, element `id`, at x.
     fn square(name: &str, id: u64, x: f32) -> std::sync::Arc<Model> {

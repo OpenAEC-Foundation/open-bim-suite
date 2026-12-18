@@ -9,6 +9,7 @@ import Drawings from "./Drawings.jsx";
 import Analysis from "./Analysis.jsx";
 import BcfReports from "./Bcf.jsx";
 import Remarks from "./Remarks.jsx";
+import Layers from "./Layers.jsx";
 import Views2d, { NO_DRAWING } from "./Views2d.jsx";
 import { readIssues } from "./remarks.js";
 import { readOptions, readSurfacePatterns } from "./project.js";
@@ -111,7 +112,8 @@ export default function App() {
   const [search, setSearch] = useState("");
   const hit = (text) => search.trim() === "" || String(text).toLowerCase().includes(search.trim().toLowerCase());
   // the screen of what shows in the view (the switches of the view and the layers of the models)
-  const [visibility, setVisibility] = useState(false);
+  // whether the remarks stand as pins in the 3D view
+  const [pins, setPins] = useStored("obp.pins", true);
   // how wide the project pane is, dragged by its edge and kept
   const [leftWidth, setLeftWidth] = useStored("obp.left-width", 280);
   const [dragging, setDragging] = useState(false);
@@ -163,6 +165,16 @@ export default function App() {
   const frame = useRef(null);
   const viewer = useRef(null);
   const loaded = useRef([]);
+  // what is asked of the models of the viewer goes one after the other: the models the page reads
+  // ahead and the ones the user switches on are added in the order they are asked
+  const turns = useRef(Promise.resolve());
+  const inTurn = (work) => (turns.current = turns.current.then(work, work));
+  // a model small enough to read ahead (megabytes, as its line says): the large ones wait until asked
+  const AHEAD_MB = 5;
+  const megabytes = (m) => {
+    const said = /([\d.,]+)\s*MB/.exec(m.discipline ?? "")?.[1];
+    return said ? Number(said.replace(",", ".")) : Infinity;
+  };
   const show = (patch) => {
     setDisplay((d) => ({ ...d, ...patch }));
     viewer.current?.run("set_display", patch).catch(() => {});
@@ -299,9 +311,10 @@ export default function App() {
   };
   // waits until the viewer holds `count` models (they load one after the other); a file the
   // viewer cannot open is told
-  const settle = async (count) => {
-    for (let k = 0; k < 600; k++) {
-      await new Promise((r) => setTimeout(r, 300));
+  const settle = async (count, lists = true) => {
+    for (let k = 0; k < 2400; k++) {
+      // a small model is there within a few hundredths of a second: looked at often at first
+      await new Promise((r) => setTimeout(r, k < 40 ? 25 : k < 100 ? 100 : 300));
       const state = await run("get_state").catch(() => null);
       if (state?.status === "error") {
         setNote(`The viewer cannot open this file in the browser: ${state.message}`);
@@ -310,7 +323,7 @@ export default function App() {
       const have = await run("list_models").catch(() => null);
       if (state && state.status !== "loading" && (have?.models?.length ?? 0) >= count) break;
     }
-    await refresh();
+    if (lists) await refresh();
   };
 
   // the viewer in its frame: started again for another project or another version
@@ -341,6 +354,19 @@ export default function App() {
           setNote(String(e.message ?? e));
         }
         setBusy(false);
+        // the small models of the project are read ahead, switched off and at their places, all
+        // in one go: switching one on then only shows it
+        inTurn(async () => {
+          const ahead = project.models.filter((m) => !loaded.current.includes(m.id) && megabytes(m) <= AHEAD_MB);
+          if (ahead.length === 0 || viewer.current !== link) return;
+          try {
+            await link.run("open_urls", { urls: ahead.map((m) => versionShown(m).file), add: true, placed: ahead.map((m) => (m.placement ? { moved: m.placement.moved, turned: m.placement.turned } : null)), hidden: ahead.map(() => true) });
+            loaded.current = [...loaded.current, ...ahead.map((m) => m.id)];
+            await settle(loaded.current.length);
+          } catch {
+            // not read ahead: each is read when it is switched on
+          }
+        });
       },
       onSelection: setSelection,
     });
@@ -352,10 +378,13 @@ export default function App() {
   }, [projectId, restart]);
 
   // models switched on or off: added the first time, shown or hidden after that
-  const setModels = async (models, on) => {
+  const setModels = (models, on) => {
     const ids = models.map((m) => m.id);
     setShown((now) => (on ? [...new Set([...now, ...ids])] : now.filter((id) => !ids.includes(id))));
-    if (!ready) return;
+    if (!ready) return Promise.resolve();
+    return inTurn(() => switchModels(models, on));
+  };
+  const switchModels = async (models, on) => {
     setBusy(true);
     setNote(null);
     try {
@@ -363,10 +392,13 @@ export default function App() {
         const at = loaded.current.indexOf(m.id);
         if (at >= 0) await run("set_model_visibility", { model: at, visible: on });
         else if (on) {
-          await run("open_urls", { urls: [versionShown(m).file], add: loaded.current.length > 0 });
+          // a model that is added comes with its place, so the scene is built once
+          const added = loaded.current.length > 0;
+          await run("open_urls", { urls: [versionShown(m).file], add: added, ...(added ? { placed: [m.placement ? { moved: m.placement.moved, turned: m.placement.turned } : null] } : {}) });
           loaded.current = [...loaded.current, m.id];
-          await settle(loaded.current.length);
-          await placeAll([m]);
+          // (the lists are read once, after the last of them)
+          await settle(loaded.current.length, false);
+          if (!added) await placeAll([m]);
         }
       }
       await refresh();
@@ -500,6 +532,8 @@ export default function App() {
     }
     return [...byModel.entries()];
   }, [layers, inViewer, project]);
+  // the layers of the models that are switched on (a model read ahead has none to show yet)
+  const layersShown = useMemo(() => layerGroups.filter(([, list]) => inViewer.find((m) => list[0].index >= m.first_layer && list[0].index < m.first_layer + m.layers)?.visible !== false), [layerGroups, inViewer]);
   const toggleLayer = async (layer) => {
     await run("set_layer_visibility", { layers: [layer.index], visible: !layer.visible }).catch(() => {});
     refresh();
@@ -705,11 +739,11 @@ export default function App() {
             <Group name="Show">
               <Large
                 icon="object.hide"
-                label="Visibility"
-                title="What shows in the view: grid lines, dimensions, levels, the ground grid, edges, and the layers of each model"
+                label="Layers"
+                title="What shows in the view, in the pane on the right: the remarks, the grids and their dimensions, the levels, and the layers of all models or of each"
                 disabled={!ready}
                 onClick={() => {
-                  setVisibility((open) => !open);
+                  setPane("layers");
                   refresh();
                 }}
               />
@@ -1002,7 +1036,7 @@ export default function App() {
                   ))}
                 </ul>
                 <BcfReports project={project} run={run} ready={ready && !busy} title={title("bcf", "BCF reports")} folded={sections.bcf} filter={hit} onNote={setNote} onSaid={said} onShow={() => setPage("model")} />
-                <Drawings project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} onSaid={said} filter={hit} title={title("drawings", "Drawings in 3D")} folded={Boolean(sections.drawings)} onPdf={setPdf} />
+                <Drawings project={project} run={run} ready={ready && !busy} session={`${projectId}/${restart}`} editable={contributes} keep={keep} onNote={setNote} onSaid={said} filter={hit} title={title("drawings", "Drawings in 3D")} folded={Boolean(sections.drawings)} onPdf={setPdf} onBox={setBoxed} />
                 {project.links?.length > 0 && (
                   <>
                     <div className="left-panel-toolbar">
@@ -1093,87 +1127,6 @@ export default function App() {
         {/* the viewer stays in the page under the other tabs, so it keeps what it shows */}
         <main className="main-view view" hidden={page !== "model"}>
           {project ? <iframe ref={frame} key={`${projectId}/${restart}`} src={VIEWER} title="Model" allow="fullscreen" /> : <div className="empty">Choose a project</div>}
-          {visibility && (
-            <div className="visibility" role="dialog" aria-label="Visibility">
-              <header>
-                <span>Visibility</span>
-                <button onClick={() => setVisibility(false)}>Close</button>
-              </header>
-              <div className="visibility-body">
-                <section>
-                  <h3>In the view</h3>
-                  <Tick label="Grid lines" checked={display.grid_lines} disabled={!ready} onChange={(v) => show({ grid_lines: v })} />
-                  <Tick label="Grid dimensions" checked={display.grid_dimensions} disabled={!ready} onChange={(v) => show({ grid_dimensions: v })} />
-                  <Tick label="Levels in 3D" checked={display.levels_3d} disabled={!ready} onChange={(v) => show({ levels_3d: v })} />
-                  <Tick label="Ground grid" checked={display.grid} disabled={!ready} onChange={(v) => show({ grid: v })} />
-                  <Tick label="Edges" checked={display.mode === "edges"} disabled={!ready} onChange={(v) => show({ mode: v ? "edges" : "solid" })} />
-                  <Tick label={patterned ? `Surface patterns (${patterned.patterned?.length ?? 0} materials)` : "Surface patterns"} checked={patterns} disabled={!ready || Object.keys(surfacePatterns).length === 0} onChange={setPatterns} />
-                  <label className="ribbon-number" title="How far the grid lines run past their ends to their bubbles (metres)">
-                    <span>Grid extension</span>
-                    <input type="number" min="0" max="50" step="0.5" value={display.grid_extension} disabled={!ready} onChange={(e) => show({ grid_extension: Math.max(0, Number(e.target.value) || 0) })} />
-                    <span>m</span>
-                  </label>
-                </section>
-                {layerGroups.length === 0 && <p className="hint">No model loaded yet.</p>}
-                {layerGroups.map(([model, list]) => {
-                  const all = list.every((l) => l.visible);
-                  const entry = inViewer.find((m) => list[0].index >= m.first_layer && list[0].index < m.first_layer + m.layers);
-                  const seeThrough = async (value) => {
-                    if (!entry) return;
-                    await run("model_opacity", { model: entry.index, opacity: value }).catch(() => {});
-                    refresh();
-                  };
-                  return (
-                    <section key={model}>
-                      <h3>
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={all}
-                            onChange={async () => {
-                              await run("set_layer_visibility", { layers: list.map((l) => l.index), visible: !all }).catch(() => {});
-                              refresh();
-                            }}
-                            aria-label={`All layers of ${model}`}
-                          />
-                          {model} ({list.length} layers)
-                        </label>
-                      </h3>
-                      {entry && (
-                        <label className="see-through" title="Draws the model see-through, so that what lies in or under it shows: a subsurface under a building">
-                          <span>See-through</span>
-                          <input
-                            type="range"
-                            min="0.1"
-                            max="1"
-                            step="0.05"
-                            value={opacity[entry.file] ?? 1}
-                            onChange={(e) => setOpacity((o) => ({ ...o, [entry.file]: Number(e.target.value) }))}
-                            onPointerUp={(e) => seeThrough(Number(e.currentTarget.value))}
-                            onKeyUp={(e) => seeThrough(Number(e.currentTarget.value))}
-                            aria-label={`How solid ${model} is drawn`}
-                          />
-                          <span className="n">{Math.round((opacity[entry.file] ?? 1) * 100)}%</span>
-                        </label>
-                      )}
-                      <ul className="layers">
-                        {list.map((layer) => (
-                          <li key={layer.index}>
-                            <label>
-                              <input type="checkbox" checked={layer.visible} onChange={() => toggleLayer(layer)} />
-                              <span className="swatch" style={{ background: layer.color }} />
-                              <span className="name">{layer.name.includes(" / ") ? layer.name.split(" / ").slice(1).join(" / ") : layer.name}</span>
-                              <span className="n">{layer.elements}</span>
-                            </label>
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  );
-                })}
-              </div>
-            </div>
-          )}
           {note && (
             <div className={note.info ? "note info" : "note"} onClick={() => setNote(null)} title="Click to close">
               {note.info ?? note}
@@ -1194,7 +1147,7 @@ export default function App() {
                   refresh();
                 }}
               >
-                Parts
+                Layers
               </button>
               <button className={pane === "filters" ? "on" : ""} onClick={() => setPane("filters")} title="What of the models shows: by kind of work and by party, and the colours of a value">
                 Filters{filters.works.length + filters.parties.length + (filters.colour ? 1 : 0) > 0 ? " •" : ""}
@@ -1225,7 +1178,7 @@ export default function App() {
             {/* the remarks stay in the page under the other tabs, so their pins stay in the 3D view */}
             {project && (
               <div hidden={pane !== "remarks"}>
-                <Remarks project={project} editable={contributes} keep={keep} run={run} ready={ready && !busy} selection={selection} user={user?.name ?? ""} onPdf={setPdf} onNote={setNote} onSaid={said} />
+                <Remarks project={project} editable={contributes} keep={keep} run={run} ready={ready && !busy} selection={selection} user={user?.name ?? ""} onPdf={setPdf} onNote={setNote} onSaid={said} pins={pins} setPins={setPins} />
               </div>
             )}
             {extensionPanes.map((p) => pane === p.pane && project && <React.Fragment key={p.pane}>{p.render({ project, editable: contributes, keep, run, ready: ready && !busy, selection })}</React.Fragment>)}
@@ -1315,26 +1268,7 @@ export default function App() {
                 </>
               ))}
             {pane === "layers" && (
-              <div className="layers">
-                {layerGroups.length === 0 && <p className="hint">No model loaded yet.</p>}
-                {layerGroups.map(([model, list]) => (
-                  <section key={model}>
-                    <h3>{model}</h3>
-                    <ul>
-                      {list.map((layer) => (
-                        <li key={layer.index}>
-                          <label>
-                            <input type="checkbox" checked={layer.visible} onChange={() => toggleLayer(layer)} />
-                            <span className="swatch" style={{ background: layer.color }} />
-                            <span className="name">{layer.name.includes(" / ") ? layer.name.split(" / ").slice(1).join(" / ") : layer.name}</span>
-                            <span className="n">{layer.elements}</span>
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                ))}
-              </div>
+              <Layers groups={layersShown} nameOf={shortName} inViewer={inViewer} run={run} refresh={refresh} ready={ready} display={display} show={show} patterns={patterns} setPatterns={setPatterns} patternCount={patterned?.patterned?.length ?? null} hasPatterns={Object.keys(surfacePatterns).length > 0} pins={pins} setPins={setPins} remarks={remarkCount} opacity={opacity} setOpacity={setOpacity} />
             )}
           </aside>
         )}
