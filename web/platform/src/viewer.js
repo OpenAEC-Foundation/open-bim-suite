@@ -7,8 +7,9 @@ import { werkplek } from "./werkplek.js";
 // In the werkplek the viewer may fetch nothing itself: it asks this page for the bytes of a model
 // (`files=page`), which reads them as every other fetch of the page.
 export const VIEWER = `./viewer/index.html?embed=1&product=platform${werkplek ? "&files=page" : ""}`;
-// a page in a sandboxed frame has no origin of its own ("null"), nor has its viewer
-const TARGET = window.location.origin === "null" ? "*" : window.location.origin;
+// a page in a sandboxed frame has no origin of its own ("null"), nor has its viewer; its address
+// still names the site (location.origin), its origin (self.origin) does not
+const TARGET = self.origin === "null" ? "*" : self.origin;
 
 // A file the viewer asks for, given to it with its bytes handed over.
 async function serve(frame, { want, url }) {
@@ -98,9 +99,7 @@ export function connect(frame, { onReady, onSelection }) {
   const waiting = new Map();
 
   const listen = (event) => {
-    if (event.source !== frame.contentWindow) return;
-    if (event.data?.o3v === 1 && event.data.want != null) return serve(frame, event.data);
-    if (typeof event.data !== "string") return;
+    if (event.source !== frame.contentWindow || typeof event.data !== "string") return;
     let message;
     try {
       message = JSON.parse(event.data);
@@ -108,6 +107,8 @@ export function connect(frame, { onReady, onSelection }) {
       return;
     }
     if (!message || message.o3v !== 1) return;
+    // the viewer asks for the bytes of a file (`files=page`): the answer is an object, its bytes handed over
+    if (message.want != null) return serve(frame, message);
     if (message.event === "ready") onReady?.();
     else if (message.event === "selection") onSelection?.(message.selection);
     else if (waiting.has(message.id)) {

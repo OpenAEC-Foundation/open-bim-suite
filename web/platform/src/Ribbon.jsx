@@ -4,12 +4,15 @@ import RibbonTab from "./blueprint/ribbon/RibbonTab";
 import RibbonGroup from "./blueprint/ribbon/RibbonGroup";
 import RibbonButton from "./blueprint/ribbon/RibbonButton";
 import RibbonButtonStack from "./blueprint/ribbon/RibbonButtonStack";
+import { werkplek } from "./werkplek.js";
 
 // The ribbon of the page: the Blueprint's (its tabs with the frame that slides to the tab shown,
 // its groups and its buttons), with the tabs and the content this page gives it. The icons are
 // the OpenAEC B2 icons, from public/icons/platform.svg (icons.mjs makes it).
 
-const SPRITE = `${import.meta.env.BASE_URL}icons/platform.svg`;
+// In the werkplek the sprite is in the page itself (see werkplek.js): a sandboxed page may not use
+// the icons of another document, not even one of its own files.
+const SPRITE = werkplek ? "" : `${import.meta.env.BASE_URL}icons/platform.svg`;
 
 /** A B2 icon as markup for a ribbon button: both sizes, the ribbon's styles show the right one. */
 export function b2(id) {

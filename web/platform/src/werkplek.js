@@ -80,4 +80,16 @@ export function werkplekFetch(kanaal, eigen) {
   };
 }
 
-if (werkplek) window.fetch = werkplekFetch(werkplek, window.fetch.bind(window));
+if (werkplek) {
+  const eigen = window.fetch.bind(window);
+  window.fetch = werkplekFetch(werkplek, eigen);
+  // The icons: a page with no origin of its own may not take symbols from another document
+  // (<use href="icons/platform.svg#...">), so the sprite goes into the page (Ribbon.jsx).
+  eigen(new URL("icons/platform.svg", document.baseURI))
+    .then((r) => (r.ok ? r.text() : ""))
+    .then((svg) => {
+      const sprite = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
+      if (sprite?.localName === "svg") document.body.prepend(document.importNode(sprite, true));
+    })
+    .catch(() => {});
+}
