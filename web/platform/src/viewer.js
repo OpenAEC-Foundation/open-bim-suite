@@ -2,6 +2,27 @@
 // Commands are those of the suite's remote control (select, set_view, zoom_to, get_element, ...);
 // each is posted to the frame as JSON text and answered by its id. The viewer tells of itself when
 // it is ready and when what is selected changes.
+import { werkplek } from "./werkplek.js";
+
+// In the werkplek the viewer may fetch nothing itself: it asks this page for the bytes of a model
+// (`files=page`), which reads them as every other fetch of the page.
+export const VIEWER = `./viewer/index.html?embed=1&product=platform${werkplek ? "&files=page" : ""}`;
+// a page in a sandboxed frame has no origin of its own ("null"), nor has its viewer
+const TARGET = window.location.origin === "null" ? "*" : window.location.origin;
+
+// A file the viewer asks for, given to it with its bytes handed over.
+async function serve(frame, { want, url }) {
+  let answer;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const bytes = await response.arrayBuffer();
+    answer = [{ o3v: 1, file: want, bytes }, [bytes]];
+  } catch (e) {
+    answer = [{ o3v: 1, file: want, error: String(e?.message ?? e) }, []];
+  }
+  frame.contentWindow?.postMessage(answer[0], TARGET, answer[1]);
+}
 
 // open_urls acknowledges the queue, not the result of reading the file.
 // Only reserve a checkbox's model index when the viewer has actually added it.
@@ -77,7 +98,9 @@ export function connect(frame, { onReady, onSelection }) {
   const waiting = new Map();
 
   const listen = (event) => {
-    if (event.source !== frame.contentWindow || typeof event.data !== "string") return;
+    if (event.source !== frame.contentWindow) return;
+    if (event.data?.o3v === 1 && event.data.want != null) return serve(frame, event.data);
+    if (typeof event.data !== "string") return;
     let message;
     try {
       message = JSON.parse(event.data);
@@ -102,7 +125,7 @@ export function connect(frame, { onReady, onSelection }) {
       const id = next++;
       return new Promise((resolve, reject) => {
         waiting.set(id, { resolve, reject });
-        frame.contentWindow?.postMessage(JSON.stringify({ o3v: 1, id, cmd, args }), window.location.origin);
+        frame.contentWindow?.postMessage(JSON.stringify({ o3v: 1, id, cmd, args }), TARGET);
       });
     },
     close() {

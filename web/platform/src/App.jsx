@@ -1,6 +1,6 @@
 import { Branch, Documents, TreeHeader, TreeIcon, useProjectTree } from "./ProjectTree.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { connect, openLink, linkIndices, showLink, shownLinks, listLayers, groupLayers } from "./viewer.js";
+import { VIEWER, connect, openLink, linkIndices, showLink, shownLinks, listLayers, groupLayers } from "./viewer.js";
 import LayerVisibility from "./LayerVisibility.jsx";
 import { initiallyShown, readProject, readProjects, saveProject, withDocumentParty, withDocumentRevision, withPlacement, withPlatform, withReports } from "./project.js";
 import { Extensions, readExtensions, BUILT_IN } from "./extensions.jsx";
@@ -34,7 +34,6 @@ import Ribbon, { RibbonTarget, Group, Large, Small, Tick, Column, Icon } from ".
 
 // The themes of the Blueprint (design 0.4).
 const THEMES = [["light", "Light"], ["dark", "Dark"], ["blueprint", "Blueprint"], ["high-contrast-dark", "High contrast dark"], ["high-contrast-light", "High contrast light"]];
-const VIEWER = "/viewer/index.html?embed=1&product=platform";
 const FILES = ".ifc,.ifcx,.ifczip,.rvt,.skp,.e57,.las,.laz,.ply,.samjson,.ifcfemresults,.geojson";
 // The connections to be calculated, by the group their marker names (chosen from the forces of
 // the analysis model): a word of the group, what it is, and the class of its dot (the colours the
@@ -192,7 +191,7 @@ export default function App() {
     // one's own projects when this computer has them (local-projects.mjs), else the sample one;
     // each is a project file of the suite (see project.js)
     readProjects("/projects")
-      .catch(() => readProjects("/sample"))
+      .catch(() => readProjects("sample"))
       .then((list) => {
         setProjects(list);
         const route = new URLSearchParams(location.search);

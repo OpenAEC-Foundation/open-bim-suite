@@ -104,15 +104,19 @@ fn url_param(name: &str) -> Option<String> {
     params.get(name).filter(|f| !f.is_empty())
 }
 
-/// Downloads a model file.
+/// Downloads a model file, or asks the page for it when the page serves the files.
 async fn fetch(url: &str) -> Result<Source, String> {
-    let fail = |e: JsValue| format!("Cannot open {url}: {}", e.as_string().unwrap_or_else(|| format!("{e:?}")));
-    let window = web_sys::window().ok_or("no window")?;
-    let response: web_sys::Response = JsFuture::from(window.fetch_with_str(url)).await.map_err(fail)?.unchecked_into();
-    if !response.ok() {
-        return Err(format!("Cannot open {url}: HTTP {}", response.status()));
-    }
-    let buffer = JsFuture::from(response.array_buffer().map_err(fail)?).await.map_err(fail)?;
+    let buffer = if page_serves_files() {
+        ask_page_for_file(url).await.map_err(|e| format!("Cannot open {url}: {e}"))?.into()
+    } else {
+        let fail = |e: JsValue| format!("Cannot open {url}: {}", e.as_string().unwrap_or_else(|| format!("{e:?}")));
+        let window = web_sys::window().ok_or("no window")?;
+        let response: web_sys::Response = JsFuture::from(window.fetch_with_str(url)).await.map_err(fail)?.unchecked_into();
+        if !response.ok() {
+            return Err(format!("Cannot open {url}: HTTP {}", response.status()));
+        }
+        JsFuture::from(response.array_buffer().map_err(fail)?).await.map_err(fail)?
+    };
     // the name as it is written, not as an address spells it (%20 for a space)
     let name = url.rsplit('/').next().unwrap_or(url).split(['?', '#']).next().unwrap_or_default();
     let name = js_sys::decode_uri_component(name).ok().and_then(|n| n.as_string()).unwrap_or_else(|| name.to_string());
@@ -149,6 +153,46 @@ fn embedded() -> bool {
     url_param("embed").is_some_and(|v| v != "0")
 }
 
+/// Whether the page holding the frame serves the model files (`?embed=1&files=page`): a viewer in
+/// a sandboxed frame may not fetch them itself.
+fn page_serves_files() -> bool {
+    embedded() && url_param("files").as_deref() == Some("page")
+}
+
+type FileAnswer = Result<js_sys::ArrayBuffer, String>;
+
+thread_local! {
+    /// The files asked of the page and not yet given, by number; and the last number given out.
+    static ASKED: std::cell::RefCell<(u32, std::collections::HashMap<u32, iced::futures::channel::oneshot::Sender<FileAnswer>>)> = Default::default();
+}
+
+/// Asks the page for the bytes behind `url`: `{"o3v": 1, "want": n, "url": ..}` (JSON text); the
+/// page answers with the object `{o3v: 1, file: n, bytes: ArrayBuffer}`, or with `error`.
+async fn ask_page_for_file(url: &str) -> FileAnswer {
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    let n = ASKED.with(|asked| {
+        let mut asked = asked.borrow_mut();
+        asked.0 += 1;
+        let n = asked.0;
+        asked.1.insert(n, tx);
+        n
+    });
+    post_to_page(&serde_json::json!({ "o3v": 1, "want": n, "url": url }));
+    rx.await.unwrap_or_else(|_| Err("the page did not answer".to_string()))
+}
+
+/// A file the page gives for one asked of it.
+fn file_from_page(data: &JsValue) {
+    let get = |key: &str| js_sys::Reflect::get(data, &key.into()).ok().filter(|v| !v.is_undefined());
+    let Some(n) = get("o3v").and(get("file")).and_then(|n| n.as_f64()) else { return };
+    let Some(tx) = ASKED.with(|asked| asked.borrow_mut().1.remove(&(n as u32))) else { return };
+    let answer = match get("bytes").and_then(|b| b.dyn_into::<js_sys::ArrayBuffer>().ok()) {
+        Some(bytes) => Ok(bytes),
+        None => Err(get("error").and_then(|e| e.as_string()).unwrap_or_else(|| "no file".to_string())),
+    };
+    let _ = tx.send(answer);
+}
+
 /// Sends `message` (JSON text) to the page the viewer is embedded in.
 fn post_to_page(message: &serde_json::Value) {
     let Some(window) = web_sys::window() else { return };
@@ -164,6 +208,8 @@ fn post_to_page(message: &serde_json::Value) {
 ///   to the frame; the command runs as one from the remote control does ([`App::remote`]) and the
 ///   answer goes back as `{"o3v": 1, "id": n, "ok": true, "result": ..}` or with `"error"`.
 ///   Only the page that holds the frame is listened to.
+/// - **A file.** With `?files=page` the viewer fetches no model itself but asks the page for its
+///   bytes ([`ask_page_for_file`]).
 /// - **The selection.** Whenever what is selected changes, the page gets
 ///   `{"o3v": 1, "event": "selection", "selection": ..}`; once at the start too, with
 ///   `"event": "ready"` before it.
@@ -203,7 +249,9 @@ fn listen_for_page(tx: mpsc::UnboundedSender<Message>) {
         if source.is_none() || source != parent {
             return;
         }
-        let Some(text) = js_sys::Reflect::get(&event, &"data".into()).ok().and_then(|d| d.as_string()) else { return };
+        let Some(data) = js_sys::Reflect::get(&event, &"data".into()).ok() else { return };
+        // a file asked of the page comes as an object, with its bytes handed over
+        let Some(text) = data.as_string() else { return file_from_page(&data) };
         let Ok(asked) = serde_json::from_str::<Value>(&text) else { return };
         let (Some(_), Some(cmd)) = (asked.get("o3v"), asked.get("cmd").and_then(Value::as_str)) else { return };
         let id = asked.get("id").cloned().unwrap_or(Value::Null);

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CloudChoices } from "../../Supercloud.jsx";
-import { connect, openLink } from "../../viewer.js";
+import { VIEWER, connect, openLink } from "../../viewer.js";
 import { appliesTo, filterTopics, matchesText } from "./catalogue.js";
 
 function Preview({ file }) {
@@ -22,7 +22,7 @@ function Preview({ file }) {
   }, [file]);
   return <div className="buyer-preview">
     {message && <p role="status">{message}</p>}
-    <iframe ref={frame} title="Option preview" src="/viewer/index.html?embed=1&product=platform" />
+    <iframe ref={frame} title="Option preview" src={VIEWER} />
   </div>;
 }
 

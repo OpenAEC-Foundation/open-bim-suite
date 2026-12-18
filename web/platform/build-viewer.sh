@@ -14,6 +14,7 @@ fi
 mkdir -p "$here/public/viewer" "$here/public/models"
 wasm-bindgen --target web --no-typescript --out-dir "$here/public/viewer" target/wasm32-unknown-unknown/release/open-3d-viewer.wasm
 cp "$here/viewer.html" "$here/public/viewer/index.html"
+cp "$here/viewer-start.js" "$here/public/viewer/start.js"
 cp test-models/ifc-wall-opening.ifc test-models/ifc-shared-space-layer.ifc "$here/public/models/"
 # the house of the proof, where it is at hand
 if [ -f "${O3V_SAMPLE_HOUSE:-}" ]; then
