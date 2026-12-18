@@ -9,10 +9,11 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 cd "$root"
 if [ "${1:-}" != "--skip-cargo" ]; then
-  cargo build --release --target wasm32-unknown-unknown --bin open-3d-viewer -j 4
+  cargo build --release --locked --target wasm32-unknown-unknown --bin open-3d-viewer -j 4
 fi
+target="${CARGO_TARGET_DIR:-target}"
 mkdir -p "$here/public/viewer" "$here/public/models"
-wasm-bindgen --target web --no-typescript --out-dir "$here/public/viewer" target/wasm32-unknown-unknown/release/open-3d-viewer.wasm
+wasm-bindgen --target web --no-typescript --out-dir "$here/public/viewer" "$target/wasm32-unknown-unknown/release/open-3d-viewer.wasm"
 cp "$here/viewer.html" "$here/public/viewer/index.html"
 cp "$here/viewer-start.js" "$here/public/viewer/start.js"
 cp test-models/ifc-wall-opening.ifc test-models/ifc-shared-space-layer.ifc "$here/public/models/"
