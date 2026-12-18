@@ -63,7 +63,10 @@ const keepsProjects = () => ({
 
 // The platform page. The viewer (the suite built for the web) is served as static files from
 // public/viewer/, the sample models from public/models/ (see README.md).
+// Its addresses are relative (`base`), so that it also runs from a folder of its own, as in the
+// werkplek of a SuperCloud environment (see src/werkplek.js).
 export default defineConfig({
+  base: "./",
   plugins: [react(), keepsProjects()],
   server: { port: 5180, strictPort: true },
 });

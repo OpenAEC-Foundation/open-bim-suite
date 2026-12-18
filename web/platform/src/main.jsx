@@ -1,3 +1,5 @@
+// first: in the werkplek the projects are fetched through it
+import "./werkplek.js";
 import React from "react";
 import { createRoot } from "react-dom/client";
 // The look of every OpenAEC tool: fonts, tokens and themes of the Blueprint (design 0.4), and the
