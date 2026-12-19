@@ -18,7 +18,7 @@ const BUSY = [34, 160, 80];
 async function elementsShown(run) {
   const all = [];
   for (let offset = 0; offset < 300000; offset += 1000) {
-    const list = (await run("find_elements", { details: true, limit: 1000, offset }))?.elements ?? [];
+    const list = (await run("find_elements", { details: true, limit: 1000, offset, shown: true }))?.elements ?? [];
     for (const e of list) {
       const p = e.properties ?? {};
       const ids = [p.GlobalId, p.Tag, p.tag, p.Id, p.ExpressId, p["openaec::pile::number"], e.id].filter((v) => v !== undefined && v !== "").map((v) => String(v).toLowerCase());

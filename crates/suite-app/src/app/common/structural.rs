@@ -361,7 +361,7 @@ impl App {
     /// Per source model of `model` (an index into its origins) whether its structural objects
     /// show: not while its model is switched off in the models list, nor after "Hide all". The
     /// loads and results of an analysis model follow this too.
-    pub(crate) fn structural_models_on(&self, model: &crate::model::Model) -> Vec<bool> {
+    pub fn structural_models_on(&self, model: &crate::model::Model) -> Vec<bool> {
         let mut on = vec![!self.structural.all_hidden; model.origins.len().max(1)];
         let mut first = 0;
         for entry in &self.models {

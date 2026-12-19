@@ -14,7 +14,7 @@ const n = (v, digits = 2) => (v ? v.toLocaleString("en", { minimumFractionDigits
 async function elementsShown(run) {
   const all = [];
   for (let offset = 0; offset < 300000; offset += 1000) {
-    const list = (await run("find_elements", { details: true, limit: 1000, offset }))?.elements ?? [];
+    const list = (await run("find_elements", { details: true, limit: 1000, offset, shown: true }))?.elements ?? [];
     all.push(...list);
     if (list.length < 1000) break;
   }

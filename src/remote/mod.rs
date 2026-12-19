@@ -1187,6 +1187,9 @@ pub impl App {
         // a time: a whole model is read in a few calls instead of one call per element
         let details = a.get("details").and_then(Value::as_bool).unwrap_or(false);
         let (offset, limit) = page(a, 50, if details { 1000 } else { 100 });
+        // shown: only what is in sight, without the layers and the models that are switched off
+        let shown = a.get("shown").and_then(Value::as_bool).unwrap_or(false);
+        let in_sight = |l: usize| self.visible.get(l).copied().unwrap_or(true);
 
         // elements with triangles (listed under their first layer), then structural objects
         // drawn from their document (listed under their analysis model)
@@ -1206,6 +1209,9 @@ pub impl App {
             if !layer.is_empty() && !layers.iter().any(|&l| model.layers[l].name.to_lowercase().contains(&layer)) {
                 continue;
             }
+            if shown && !layers.iter().any(|&l| in_sight(l)) {
+                continue;
+            }
             let mut props = model.element_props(id);
             if !props.iter().any(|(k, _)| k == "category") {
                 props.push(("category".into(), model.layers[layers[0]].name.clone()));
@@ -1214,8 +1220,13 @@ pub impl App {
                 matches.push((id, Listed::Layer(layers[0]), props));
             }
         }
+        // (of the analysis models, those that are switched on)
+        let analysis_on = shown.then(|| self.structural_models_on(&model));
         for item in structural {
             if !layer.is_empty() && !format!("structural: {}", item.doc().name.to_lowercase()).contains(&layer) {
+                continue;
+            }
+            if analysis_on.as_ref().is_some_and(|on| !on.get(item.part.model as usize).copied().unwrap_or(true)) {
                 continue;
             }
             // a structural object's category is its class: test it before building properties

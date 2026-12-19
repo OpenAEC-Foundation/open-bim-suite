@@ -37,7 +37,7 @@ export const WORK_VIEWS = [
 async function elementsShown(run) {
   const all = [];
   for (let offset = 0; offset < 300000; offset += 1000) {
-    const answer = await run("find_elements", { details: true, limit: 1000, offset });
+    const answer = await run("find_elements", { details: true, limit: 1000, offset, shown: true });
     const list = answer?.elements ?? [];
     for (const e of list) {
       const p = e.properties ?? {};

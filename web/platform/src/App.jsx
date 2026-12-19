@@ -10,6 +10,7 @@ import Analysis from "./Analysis.jsx";
 import BcfReports from "./Bcf.jsx";
 import Remarks from "./Remarks.jsx";
 import Layers from "./Layers.jsx";
+import Schedules from "./Schedules.jsx";
 import Views2d, { NO_DRAWING } from "./Views2d.jsx";
 import { readIssues } from "./remarks.js";
 import { readOptions, readSurfacePatterns } from "./project.js";
@@ -724,7 +725,7 @@ export default function App() {
       </div>
       <div className="workspace" ref={workspace}>
       <div className="tool-a" style={split ? { flex: `0 0 ${splitAt}%` } : undefined}>
-      <Ribbon tab={page === "checking" ? "procedures" : page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "project", name: "Project" }, { id: "procedures", name: "Procedures and checks" }, { id: "ifcx", name: "IFCX" }, ...extensionTabs.filter((t) => t !== optionsTab).map((t) => ({ id: t.page, name: t.name })), ...(atLeast(role, "beheerder") ? [{ id: "extensions", name: "Extensions" }, { id: "admin", name: "Admin" }] : [])]}>
+      <Ribbon tab={page === "checking" ? "procedures" : page} onTab={setPage} tabs={[{ id: "model", name: "Model" }, { id: "project", name: "Project" }, { id: "schedules", name: "Schedules" }, { id: "procedures", name: "Procedures and checks" }, { id: "ifcx", name: "IFCX" }, ...extensionTabs.filter((t) => t !== optionsTab).map((t) => ({ id: t.page, name: t.name })), ...(atLeast(role, "beheerder") ? [{ id: "extensions", name: "Extensions" }, { id: "admin", name: "Admin" }] : [])]}>
         {page === "model" && (
           <>
             <Group name="Camera">
@@ -1285,6 +1286,7 @@ export default function App() {
         {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} onPdf={setPdf} onShow={showElements} />}
         {page === "procedures" && project && <Procedures project={project} editable={contributes} keep={keep} />}
         {page === "ifcx" && <Ifcx project={project} />}
+        {project && <Schedules active={page === "schedules"} project={project} editable={contributes} keep={keep} run={run} ready={ready && !busy} shownModels={inViewer.filter((m) => m.visible !== false).map((m) => m.file).join("|")} onShow={() => setPage("model")} />}
         {page === "checking" && <Checking project={project} role={role} checks={checks} setChecks={setChecks} partyOf={partyOf} run={run} ready={ready && !busy} keep={keep} onShow={() => setPage("model")} />}
         {page === "admin" && <Admin users={users} setUsers={setUsers} current={user} />}
       </div>

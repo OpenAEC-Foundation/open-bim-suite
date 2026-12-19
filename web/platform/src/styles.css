@@ -633,3 +633,53 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .layers-pane .see-through input[type="range"] { flex: 1; min-width: 0; max-width: none; }
 .platform-right { width: 330px; }
 .platform-right .tabs button { padding: 4px 6px; font-size: 12px; }
+
+/* the schedules: the list of the project beside the one that is picked, its settings over its table */
+.sheet.schedules { display: flex; gap: 24px; align-items: flex-start; }
+.sheet.schedules > * { max-width: none; }
+.schedules-list { flex: 0 0 240px; position: sticky; top: 0; }
+.schedules-list ul { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 2px; }
+.schedules-list li { display: flex; align-items: center; border-radius: 8px; }
+.schedules-list li.on { background: var(--theme-accent-soft); }
+.schedules-list li > button:first-child { flex: 1; min-width: 0; padding: 6px 10px; border: 0; background: none; color: var(--theme-text); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.schedules-list li.on > button:first-child { color: var(--theme-accent-tint); font-weight: 600; }
+.schedules-list li:not(.on):hover { background: var(--theme-hover); }
+.schedules-list .x, .schedule-line .x { width: 24px; height: 24px; padding: 0; border: 0; background: none; color: var(--theme-text-secondary); cursor: pointer; }
+.schedules-list select { width: 100%; height: 30px; padding: 0 8px; border: 1px solid var(--theme-border); border-radius: 8px; background: var(--theme-bg); color: var(--theme-text); }
+.schedule-main { flex: 1; min-width: 0; display: grid; gap: 12px; }
+.schedule-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.schedule-name { flex: 1 1 240px; min-width: 160px; height: 34px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--theme-text); font-size: 20px; font-weight: 600; }
+.schedule-name:hover:not(:disabled), .schedule-name:focus { border-color: var(--theme-border); background: var(--theme-bg); }
+.schedule-facts { color: var(--theme-text-secondary); font-size: var(--oa-size-label); white-space: nowrap; }
+.schedule-settings { border: 1px solid var(--theme-border-subtle, var(--theme-border)); border-radius: 10px; background: var(--theme-bg); overflow: hidden; }
+.schedule-steps { display: flex; gap: 2px; padding: 6px 8px 0; background: var(--theme-bg-lighter); border-bottom: 1px solid var(--theme-border-subtle, var(--theme-border)); }
+.schedule-steps button { padding: 6px 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--theme-text-secondary); font-weight: 600; font-size: 12.5px; cursor: pointer; }
+.schedule-steps button.on { color: var(--theme-accent-tint); border-bottom-color: var(--theme-accent); }
+.schedule-step { padding: 10px 14px 14px; display: grid; gap: 8px; justify-items: start; }
+.schedule-step .lead.small { margin: 0; }
+.schedule-classes { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px 18px; width: 100%; max-height: 190px; overflow-y: auto; }
+.schedule-classes label, .schedule-tick { display: flex; align-items: center; gap: 7px; min-height: 24px; cursor: pointer; }
+.schedule-classes label span:nth-child(2) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.schedule-classes label.absent { opacity: 0.55; }
+.schedule-classes .n { color: var(--theme-text-secondary); font-size: var(--oa-size-label); font-family: var(--oa-font-numbers); }
+.schedule-step input[type="checkbox"] { margin: 0; accent-color: var(--theme-accent); }
+.schedule-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.schedule-line select, .schedule-line input:not([type="checkbox"]), .schedule-step > select { height: 28px; padding: 0 8px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-bg); color: var(--theme-text); }
+.schedule-line input.short { width: 58px; }
+.schedule-line > button:not(.x) { width: 28px; height: 28px; padding: 0; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-bg); color: var(--theme-text); cursor: pointer; }
+.schedule-line > button:disabled { opacity: 0.4; cursor: default; }
+.schedule-column { min-width: 150px; font-weight: 600; }
+.schedule-table { border: 1px solid var(--theme-border-subtle, var(--theme-border)); border-radius: 10px; background: var(--theme-bg); overflow: auto; max-height: calc(100vh - 260px); }
+.schedule-table table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.schedule-table th { position: sticky; top: 0; z-index: 1; padding: 7px 10px; background: var(--theme-bg-lighter); border-bottom: 1px solid var(--theme-border); color: var(--theme-accent-tint); font-size: var(--oa-size-label); font-weight: 600; text-align: left; white-space: nowrap; }
+.schedule-table th small { color: var(--theme-text-secondary); font-weight: 400; }
+.schedule-table td { padding: 3px 10px; border-bottom: 1px solid var(--theme-border-subtle, var(--theme-border)); }
+.schedule-table .num { text-align: right; font-family: var(--oa-font-numbers, inherit); white-space: nowrap; }
+.schedule-table tr.group td { padding-top: 8px; background: var(--theme-bg-lighter); font-weight: 600; }
+.schedule-table tr.subtotal td { font-weight: 600; color: var(--theme-text-secondary); border-bottom: 1px solid var(--theme-border); }
+.schedule-table tfoot td { position: sticky; bottom: 0; padding: 7px 10px; background: var(--theme-bg-lighter); border-top: 1px solid var(--theme-border); font-weight: 700; }
+.schedule-table td:last-child { width: 44px; text-align: right; }
+.schedule-table td button { min-height: 22px; padding: 0 7px; border: 1px solid var(--theme-border); border-radius: 5px; background: var(--theme-bg); color: var(--theme-text); font-size: 11.5px; cursor: pointer; }
+.schedule-table td button:hover { border-color: var(--theme-accent); }
+.schedule-table td.none { padding: 18px; color: var(--theme-text-secondary); text-align: center; }
+.sheet.schedules[hidden] { display: none; }

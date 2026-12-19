@@ -14,7 +14,7 @@ const mm = (m) => Math.round(m * 1000);
 export async function loadPoints(run) {
   const rows = [];
   for (let offset = 0; offset < 300000; offset += 1000) {
-    const list = (await run("find_elements", { details: true, limit: 1000, offset }))?.elements ?? [];
+    const list = (await run("find_elements", { details: true, limit: 1000, offset, shown: true }))?.elements ?? [];
     for (const e of list) {
       const p = e.properties ?? {};
       const [number, load] = [p["openaec::pile::number"], Number(p["openaec::pile::designLoadKn"])];

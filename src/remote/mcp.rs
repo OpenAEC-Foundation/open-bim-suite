@@ -135,7 +135,7 @@ pub fn tools() -> Vec<Value> {
             }), &["sheet"], false),
         tool("clash_pairs", "Whether the elements of each pair really run through each other, from their triangles: per pair whether the surfaces cross, whether one lies wholly inside the other, how deep (m) and where. Faces lying against each other are no clash. Find candidate pairs first from the bounds find_elements gives with details.",
             json!({ "pairs": { "type": "array", "items": { "type": "array", "items": { "type": ["integer", "string"] }, "minItems": 2, "maxItems": 2 }, "description": "Pairs of element ids, at most 2000" } }), &["pairs"], true),
-        tool("find_elements", "Find BIM elements by their properties (category, family, type, level, name, ... as the properties panel shows them). Matching is case-insensitive and on 'contains'. With group_by, returns counts per value instead (e.g. walls per level).",
+        tool("find_elements", "Find BIM elements by their properties (category, family, type, level, name, ... as the properties panel shows them). Matching is case-insensitive and on 'contains'. With group_by, returns counts per value instead (e.g. walls per level). With shown: true only the elements in sight are found, without those of layers and models that are switched off.",
             paging(json!({
                 "text": { "type": "string", "description": "Any property value contains this (or the element id)" },
                 "where": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Property conditions, e.g. {\"category\": \"Doors\", \"level\": \"Level 1\"}" },

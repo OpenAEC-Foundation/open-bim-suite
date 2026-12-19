@@ -20,7 +20,7 @@ const id = () => (crypto.randomUUID ? crypto.randomUUID() : `k-${Date.now()}-${M
 async function elementsShown(run, alone) {
   const all = [];
   for (let offset = 0; offset < 200000; offset += 1000) {
-    const answer = await run("find_elements", { details: true, limit: 1000, offset });
+    const answer = await run("find_elements", { details: true, limit: 1000, offset, shown: true });
     const list = answer?.elements ?? [];
     all.push(...list.filter((e) => e.bounds?.min).map((e) => ({ id: e.id, name: String(e.properties?.Name ?? ""), type: String(e.properties?.IfcType ?? e.properties?.category ?? ""), globalId: String(e.properties?.GlobalId ?? ""), model: String(e.properties?.SourceModel ?? alone), min: e.bounds.min, max: e.bounds.max })));
     if (list.length < 1000) break;
