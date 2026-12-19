@@ -19,3 +19,14 @@ viewer tells the page when it is ready and when the selection changes.
 
 The page is on http://localhost:5180. The projects of the proof are in `public/projects.json`; on
 the platform they come from the server.
+
+## Tools beside the model
+
+A tool of the suite of its own runs in a frame beside the model, from `public/tools/` (not in the
+repository: built from the tool's own repository).
+
+- **Open Planner Studio** for the 4D planning, in `public/tools/planner-studio/`: its build for a
+  site with base `/tools/planner-studio/` (`vite build --mode platform --base /tools/planner-studio/`
+  in its repository, then copy `dist-platform/`). The page gives it its storage
+  (`window.openaecHost`, see `src/planner.js`): it opens and saves the planning files among the
+  documents of the project, and a planning it saves is taken over as the tasks of the 4D planning.

@@ -29,7 +29,7 @@ async function elementsShown(run) {
   return all;
 }
 
-function Planning({ project, editable, keep, run }) {
+function Planning({ project, editable, keep, run, openPlanner }) {
   const [state, setState] = useState(() => saved(project));
   const [changed, setChanged] = useState(false);
   const [note, setNote] = useState(null);
@@ -106,6 +106,15 @@ function Planning({ project, editable, keep, run }) {
             ))}
           </select>
         </label>
+        {openPlanner && (
+          <button
+            className="add"
+            title="Opens Open Planner Studio beside the model, on this planning (an empty one without). What it saves goes into the project; its tasks are taken over here at once, with the links of the tasks that are still there."
+            onClick={() => openPlanner(files.find((f) => decodeURIComponent(f.url.split("/").pop()) === state.source)?.url ?? null)}
+          >
+            {state.source ? "Edit in Open Planner Studio" : "New planning in Open Planner Studio"}
+          </button>
+        )}
         <label className="upload">
           From this computer (IFC of Open Planner Studio, or CSV)…
           <input type="file" accept=".ifc,.csv" disabled={!editable} onChange={(e) => e.target.files[0] && e.target.files[0].text().then((text) => read(e.target.files[0].name, text))} />

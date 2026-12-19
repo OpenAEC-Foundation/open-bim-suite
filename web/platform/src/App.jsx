@@ -10,6 +10,8 @@ import Analysis from "./Analysis.jsx";
 import BcfReports from "./Bcf.jsx";
 import Remarks from "./Remarks.jsx";
 import Layers from "./Layers.jsx";
+import { PLANNER_STUDIO, PLANNING_FILE, plannerCsv, plannerStorage } from "./planner.js";
+import { tasksOf } from "./extensions/planning4d/planning.js";
 import Schedules from "./Schedules.jsx";
 import Views2d, { NO_DRAWING } from "./Views2d.jsx";
 import { readIssues } from "./remarks.js";
@@ -248,6 +250,68 @@ export default function App() {
       setTimeout(() => URL.revokeObjectURL(url), 500);
     }
     setProjects((all) => all.map((p) => (p.id === project.id ? readProject(JSON.stringify(file), p.file) : p)));
+  };
+  // the project and how it is kept, as they are now: for what outlives a turn of the page (the
+  // storage a tool beside the model saves through)
+  const now = useRef({ project: null, keep: null });
+  now.current = { project, keep };
+  // Open Planner Studio beside the model, on a planning of the project (or an empty one). It opens
+  // and saves through the page; a planning it saves is a document of the project, and its tasks
+  // are those of the 4D planning at once, with the links of the tasks that are still there.
+  const openPlanner = (fileUrl) => {
+    if (!project) return;
+    const folder = project.file.replace(/[.]project[.]ifcx$/, "");
+    const nameOf = (url) => decodeURIComponent(String(url).split("/").pop());
+    const planned = project.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"]?.planning4d ?? { source: "", tasks: [] };
+    // a 4D planning that is no file of the planner (a list of tasks of another program) is
+    // handed over as the list the planner reads whole, so its names and durations come along
+    const listed = planned.tasks.length > 0 && !/[.]ifc$/i.test(planned.source) ? { id: "4d:tasks", name: `${planned.source.replace(/[.][a-z0-9]+$/i, "") || "Planning"}.csv` } : null;
+    const opened = listed ? planned.source : fileUrl ? nameOf(fileUrl) : "";
+    const storage = plannerStorage({
+      files: async () => [...(listed ? [listed] : []), ...(now.current.project?.links ?? []).filter((l) => PLANNING_FILE.test(l.url)).map((l) => ({ id: l.url, name: nameOf(l.url) }))],
+      read: async (id) => {
+        if (listed && id === listed.id) return new TextEncoder().encode(plannerCsv(planned.tasks));
+        const answer = await fetch(id, { cache: "no-store" });
+        return answer.ok ? new Uint8Array(await answer.arrayBuffer()) : null;
+      },
+      write: async (name, bytes, given) => {
+        // (the list of tasks is no file of the project: what is saved of it is a new file)
+        const id = listed && given === listed.id ? undefined : given;
+        const clean = id ? nameOf(id) : name.replace(/[\\/:*?"<>|]+/g, "_");
+        const url = id ?? `${folder}/${encodeURIComponent(clean)}`;
+        const answer = await fetch(url, { method: "PUT", body: bytes });
+        if (!answer.ok) throw new Error(`The project's folder does not take this file (HTTP ${answer.status}); save the planning as IFC.`);
+        const p = now.current.project;
+        const platform = p.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"] ?? {};
+        const patch = {};
+        const path = `${folder.split("/").pop()}/${clean}`;
+        if (!p.links.some((l) => nameOf(l.url) === clean)) patch.documents = [...(platform.documents ?? []), { label: clean.replace(/[.][a-z0-9]+$/i, ""), path, party: "" }];
+        // the tasks of the 4D planning follow the file they were read from, and the one it was saved as
+        const planning = platform.planning4d ?? { source: "", tasks: [], links: {} };
+        let tasks = [];
+        if (/[.](ifc|csv)$/i.test(clean) && ["", clean, opened].includes(planning.source)) {
+          tasks = tasksOf(clean, new TextDecoder().decode(bytes));
+          if (tasks.length > 0) patch.planning4d = { source: clean, tasks, links: Object.fromEntries(Object.entries(planning.links ?? {}).filter(([no]) => tasks.some((t) => t.no === no))) };
+        }
+        if (Object.keys(patch).length > 0) await now.current.keep(withPlatform(p.source, patch));
+        said(`${clean} saved in the project${patch.planning4d ? `: ${tasks.length} tasks in the 4D planning` : ""}.`);
+        return url;
+      },
+    });
+    const first = listed?.id ?? fileUrl;
+    window.openaecHost = { storage, ...(first ? { initialFileId: first } : {}) };
+    setPdf(null);
+    setReport({ label: "Open Planner Studio", url: PLANNER_STUDIO, tool: "planner", key: `${first ?? "new"}/${Date.now()}` });
+    setPage("model");
+  };
+  // the page offers its storage only while the planner is open beside the model
+  useEffect(() => {
+    if (report?.tool !== "planner") delete window.openaecHost;
+  }, [report]);
+  // the planning the 4D planning was read from, when it is a document of the project
+  const planningUrl = () => {
+    const source = project?.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"]?.planning4d?.source ?? "";
+    return project?.links.find((l) => source !== "" && decodeURIComponent(l.url.split("/").pop()) === source)?.url ?? null;
   };
   // a report and the elements of the models it is about (a calculation of a pile cap and that
   // pile cap): linked by the GlobalId of the element, shown from either side
@@ -796,6 +860,7 @@ export default function App() {
               ))}
             </Group>
             <Group name="Tools">
+              {project?.extensions.includes("planning4d") && <Large icon="resource.level" label="Planner" title="Opens Open Planner Studio beside the model, on the planning of the 4D planning (an empty one without). What it saves goes into the project, and its tasks are those of the 4D planning at once." disabled={!project} onClick={() => openPlanner(planningUrl())} />}
               <Large icon="pile.columns" label="Pile plan" title="Opens Open Pile Plan Studio beside the model, with the load points, CPTs and foundation advice of this project to read into it" disabled={!project} onClick={() => setReport({ label: "Open Pile Plan Studio", url: PILE_PLAN_STUDIO, tool: "pileplan" })} />
             </Group>
             {optionsTab && (
@@ -1281,7 +1346,7 @@ export default function App() {
             onSaved={(file) => setProjects((all) => all.map((p) => (p.id === project.id ? readProject(JSON.stringify(file), p.file) : p)))}
           />
         )}
-        {extensionTab && project && extensionTab.render({ project, editable: contributes, keep, run, role })}
+        {extensionTab && project && extensionTab.render({ project, editable: contributes, keep, run, role, openPlanner })}
         {page === "extensions" && <Extensions project={project} extensions={extensions} editable={atLeast(role, "beheerder")} onInstall={(id, on) => keep(withPlatform(project.source, { extensions: on ? [...new Set([...project.extensions, id])] : project.extensions.filter((x) => x !== id) }))} />}
         {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} onPdf={setPdf} onShow={showElements} />}
         {page === "procedures" && project && <Procedures project={project} editable={contributes} keep={keep} />}
@@ -1315,7 +1380,7 @@ export default function App() {
                 </Group>
               )}
             </Ribbon>
-            <div className="tool-body">{report.cpt ? <CptViewer cpt={report.cpt} /> : <iframe src={report.url} title={report.label} />}</div>
+            <div className="tool-body">{report.cpt ? <CptViewer cpt={report.cpt} /> : <iframe key={report.key ?? report.url} src={report.url} title={report.label} allow="clipboard-read; clipboard-write; fullscreen" />}</div>
             </>
             )}
           </div>
