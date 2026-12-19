@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { withPlatform } from "../../project.js";
-import { addDays, daysBetween, elementsOf, span, stateOn, tasksOf } from "./planning.js";
+import { withModel, withPlatform } from "../../project.js";
+import { KINDS, addDays, daysBetween, elementsOf, sequence as sequenceOf, sequenceFrom, span, stateOn, tasksOf } from "./planning.js";
 
 // The extension 4D planning: the planning of the project over its model. The tasks come from
 // the planning file (IFC as Open Planner Studio saves it, or a CSV: number, name, start, finish);
@@ -11,7 +11,19 @@ import { addDays, daysBetween, elementsOf, span, stateOn, tasksOf } from "./plan
 // The tab keeps the tasks and their links (`openaec::platform.planning4d` in the project file);
 // the pane beside the model has the day, as a slider that can play.
 
-const saved = (project) => project.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"]?.planning4d ?? { source: "", tasks: [], links: {} };
+const platformOf = (project) => project.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"] ?? {};
+const saved = (project) => ({ source: "", tasks: [], links: {}, kinds: {}, ...(platformOf(project).planning4d ?? {}) });
+// the cages a project reinforces its footing beams with, until it says its own (mm): a beam takes
+// the cage of its width, else the first
+const CAGES = [
+  { name: "A", width: 400, top: [4, 12], bottom: [4, 12], flank: [2, 8], stirrups: [8, 250] },
+  { name: "B", width: 250, top: [3, 12], bottom: [3, 12], flank: [2, 8], stirrups: [8, 250] },
+];
+const cagesOf = (project) => platformOf(project).cages ?? CAGES;
+const AIDS = "Construction aids.ifcx";
+// the words a model's piles and footings are known by (class, name or layer; a minus: not those)
+const WORDS = { piles: "ifcpile, funderingspaal, -bestaand", footings: "ifcfooting, funderingsbalk, balk_beton, -bestaand" };
+const wordsOf = (project) => ({ ...WORDS, ...(platformOf(project).aids ?? {}) });
 const BUSY = [34, 160, 80];
 
 /** Every element of the view as the links read it: its ids and its name, in small letters. */
@@ -22,7 +34,7 @@ async function elementsShown(run) {
     for (const e of list) {
       const p = e.properties ?? {};
       const ids = [p.GlobalId, p.Tag, p.tag, p.Id, p.ExpressId, p["openaec::pile::number"], e.id].filter((v) => v !== undefined && v !== "").map((v) => String(v).toLowerCase());
-      all.push({ id: e.id, ids, name: String(p.Name ?? p.name ?? "").toLowerCase(), globalId: String(p.GlobalId ?? p.Id ?? "") });
+      all.push({ id: e.id, ids, name: String(p.Name ?? p.name ?? "").toLowerCase(), cls: String(p.IfcType ?? p.Class ?? "").toLowerCase(), globalId: String(p.GlobalId ?? p.Id ?? "") });
     }
     if (list.length < 1000) break;
   }
@@ -34,8 +46,14 @@ function Planning({ project, editable, keep, run, openPlanner }) {
   const [changed, setChanged] = useState(false);
   const [note, setNote] = useState(null);
   const [counts, setCounts] = useState(null);
+  const [cages, setCages] = useState(() => cagesOf(project));
+  const [known, setKnown] = useState(() => wordsOf(project));
+  const [from, setFrom] = useState("");
+  const [making, setMaking] = useState(false);
   useEffect(() => {
     setState(saved(project));
+    setCages(cagesOf(project));
+    setKnown(wordsOf(project));
     setChanged(false);
   }, [project.id, project.source]);
   const set = (patch) => {
@@ -84,8 +102,38 @@ function Planning({ project, editable, keep, run, openPlanner }) {
     }
   };
   const save = () => {
-    keep(withPlatform(project.source, { planning4d: state }));
+    keep(withPlatform(project.source, { planning4d: state, cages, aids: known }));
     setChanged(false);
+  };
+  const cage = (k, patch) => {
+    setCages((all) => all.map((c, n) => (n === k ? { ...c, ...patch } : c)));
+    setChanged(true);
+  };
+  const figure = (text) => Math.max(0, Math.round(Number(String(text).replace(",", ".")) || 0));
+  // the aids of the foundation in sight, made by the viewer as a model and kept among the models
+  const makeAids = async () => {
+    setMaking(true);
+    setNote(null);
+    try {
+      const made = await run("construction_aids", { cages, name: AIDS, piles: known.piles, footings: known.footings });
+      const folder = project.file.replace(/[.]project[.]ifcx$/, "");
+      const answer = await fetch(`${folder}/${encodeURIComponent(AIDS)}`, { method: "PUT", body: made.text });
+      if (!answer.ok) throw new Error(`the project's folder does not take the file (HTTP ${answer.status})`);
+      const megabytes = (made.text.length / 1048576).toFixed(1).replace(".", ",");
+      await keep(withPlatform(withModel(project.source, `${folder.split("/").pop()}/${AIDS}`, "Construction aids", `IFCX · ${megabytes} MB · made from the foundation`, "Contractor", "made from the piles and footings in the view"), { planning4d: state, cages, aids: known }));
+      setChanged(false);
+      setNote(`Made from ${made.piles} piles and ${made.footings} footings: ${made.overlengths} pile overlengths, ${made.starters} sets of starter bars, ${made.cages} cages (${made.bars} bars) and ${made.formworks} formworks. The model Construction aids is among the models now: switch it on there (reload the page first when it was on already).`);
+    } catch (e) {
+      setNote(`The construction aids could not be made: ${e.message ?? e}`);
+    }
+    setMaking(false);
+  };
+  // the steps of building, as a planning of its own from a first day
+  const sequence = () => {
+    const start = /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : span(state.tasks)?.from ?? new Date().toISOString().slice(0, 10);
+    set({ source: "Construction sequence", ...sequenceFrom(start, sequenceOf(known.piles, known.footings)) });
+    setCounts(null);
+    setNote("The construction sequence is set up: its steps one after the other, each linked to the classes of the model and to the construction aids. Change the days in Open Planner Studio, the links here.");
   };
   const days = span(state.tasks);
   return (
@@ -120,6 +168,80 @@ function Planning({ project, editable, keep, run, openPlanner }) {
           <input type="file" accept=".ifc,.csv" disabled={!editable} onChange={(e) => e.target.files[0] && e.target.files[0].text().then((text) => read(e.target.files[0].name, text))} />
         </label>
       </div>
+      <h2>Construction sequence</h2>
+      <p className="lead small">
+        The steps of building in their order: piling, cutting the pile heads, the reinforcement cages, the formwork, pouring, striking, the sewer, the floors, the walls and the roof. What a model does not have of them is made from its foundation: the length the piles are driven over their heads, their starter bars, the cage of every footing beam and the formwork around every footing.
+      </p>
+      <div className="p4-known">
+        {[["piles", "Piles are known by"], ["footings", "Footings are known by"]].map(([key, label]) => (
+          <label key={key} className="field" title="Words of the class, the name or the layer of an element, with commas between; a minus before a word: not those (the existing ones)">
+            <span>{label}</span>
+            <input value={known[key]} disabled={!editable} onChange={(e) => { setKnown((k) => ({ ...k, [key]: e.target.value })); setChanged(true); }} aria-label={label} />
+          </label>
+        ))}
+      </div>
+      <table className="users p4-cages">
+        <thead>
+          <tr>
+            <th>Cage</th>
+            <th title="The width of the beam it is for (mm); a beam of another width takes the first cage">Beam width</th>
+            <th title="How many bars, and their diameter (mm)">Top</th>
+            <th>Bottom</th>
+            <th title="Along the flanks, both together">Flank</th>
+            <th title="Diameter and spacing (mm)">Stirrups</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {cages.map((c, k) => (
+            <tr key={k}>
+              <td>
+                <input value={c.name} disabled={!editable} onChange={(e) => cage(k, { name: e.target.value })} aria-label="Name of the cage" />
+              </td>
+              <td>
+                <input value={c.width} disabled={!editable} onChange={(e) => cage(k, { width: figure(e.target.value) })} aria-label={`Beam width of cage ${c.name}`} />
+              </td>
+              {["top", "bottom", "flank"].map((part) => (
+                <td key={part} className="p4-pair">
+                  <input value={c[part][0]} disabled={!editable} onChange={(e) => cage(k, { [part]: [figure(e.target.value), c[part][1]] })} aria-label={`Bars at the ${part} of cage ${c.name}`} />
+                  <span>ø</span>
+                  <input value={c[part][1]} disabled={!editable} onChange={(e) => cage(k, { [part]: [c[part][0], figure(e.target.value)] })} aria-label={`Diameter at the ${part} of cage ${c.name}`} />
+                </td>
+              ))}
+              <td className="p4-pair">
+                <span>ø</span>
+                <input value={c.stirrups[0]} disabled={!editable} onChange={(e) => cage(k, { stirrups: [figure(e.target.value), c.stirrups[1]] })} aria-label={`Stirrup diameter of cage ${c.name}`} />
+                <span>-</span>
+                <input value={c.stirrups[1]} disabled={!editable} onChange={(e) => cage(k, { stirrups: [c.stirrups[0], figure(e.target.value)] })} aria-label={`Stirrup spacing of cage ${c.name}`} />
+              </td>
+              <td>
+                {editable && (
+                  <button disabled={cages.length === 1} onClick={() => { setCages((all) => all.filter((_, n) => n !== k)); setChanged(true); }}>
+                    Remove
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {editable && (
+        <div className="pi-actions">
+          <button className="add" onClick={() => { setCages((all) => [...all, { ...CAGES[0], name: String.fromCharCode(65 + all.length) }]); setChanged(true); }}>
+            Add cage
+          </button>
+          <button className="add" disabled={making} onClick={makeAids} title="Makes the pile overlengths, the starter bars, the cages and the formwork of the piles and footings that show in the view, as the model Construction aids of the project">
+            {making ? "Making…" : "Make the construction aids"}
+          </button>
+          <label className="field">
+            <span>First day</span>
+            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="First day of the construction sequence" />
+          </label>
+          <button className="add" onClick={sequence} title={state.tasks.length > 0 ? "Puts the steps of the construction sequence in the place of the tasks there are now; saved only when you save" : "Sets up the steps of the construction sequence as the planning"}>
+            {state.tasks.length > 0 ? "Replace the planning by the sequence" : "Set up the sequence"}
+          </button>
+        </div>
+      )}
       {state.tasks.length > 0 && (
         <>
           <p className="lead small">
@@ -143,7 +265,8 @@ function Planning({ project, editable, keep, run, openPlanner }) {
                 <th>Task</th>
                 <th>Start</th>
                 <th>Finish</th>
-                <th>Elements: ids or parts of names, with commas between</th>
+                <th title="Builds: its elements are there from this task on. Temporary: only while it runs (a truck, a crane). Removes: its elements go when it is done (the pile overlength, the formwork).">Does</th>
+                <th>Elements: ids, classes or parts of names, with commas between</th>
                 <th>In the view</th>
                 <th />
               </tr>
@@ -155,6 +278,15 @@ function Planning({ project, editable, keep, run, openPlanner }) {
                   <td>{t.name}</td>
                   <td>{t.start}</td>
                   <td>{t.finish}</td>
+                  <td>
+                    <select value={state.kinds?.[t.no] ?? "build"} disabled={!editable} onChange={(e) => set({ kinds: { ...(state.kinds ?? {}), [t.no]: e.target.value } })} aria-label={`What task ${t.no} does`}>
+                      {KINDS.map(([kind, name]) => (
+                        <option key={kind} value={kind}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
                   <td>
                     <input value={state.links[t.no] ?? ""} disabled={!editable} onChange={(e) => link(t.no, e.target.value)} aria-label={`Elements of task ${t.no}`} placeholder="Paal, 1yXSvwKHj2CQUiJHT82Zq_, …" />
                   </td>
@@ -176,7 +308,7 @@ function Planning({ project, editable, keep, run, openPlanner }) {
 
 /** The pane beside the model: the day of the planning, and the model as it stands then. */
 function Day({ project, run, ready }) {
-  const { tasks, links } = saved(project);
+  const { tasks, links, kinds } = saved(project);
   const days = useMemo(() => span(tasks), [project.source]);
   const length = days ? daysBetween(days.from, days.to) : 0;
   const [at, setAt] = useState(null);
@@ -191,9 +323,11 @@ function Day({ project, run, ready }) {
     busy.current = true;
     try {
       elements.current ??= await elementsShown(run);
-      const state = stateOn(addDays(days.from, n), tasks, links, elements.current);
+      const state = stateOn(addDays(days.from, n), tasks, links, elements.current, kinds);
       await run("show_all_elements");
-      if (state.later.length > 0) await run("hide_elements", { ids: state.later }).catch(() => null);
+      // what comes later is not there yet, what was only for a while or was removed not any more
+      const away = [...state.later, ...state.gone];
+      if (away.length > 0) await run("hide_elements", { ids: away }).catch(() => null);
       await run("color_elements", state.busy.length > 0 ? { colors: [{ ids: state.busy, color: BUSY }] } : { reset: true }).catch(() => null);
       await run("select", { clear: true }).catch(() => null);
       setShown({ n, built: state.built.length, busy: state.busy.length, later: state.later.length });

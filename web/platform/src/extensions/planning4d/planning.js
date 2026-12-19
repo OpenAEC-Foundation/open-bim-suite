@@ -62,30 +62,104 @@ export const words = (link) => String(link ?? "").split(/[,;\n]/).map((w) => w.t
 
 /**
  * The elements of a task: those whose id is one of the words (GlobalId, tag, id in the file, id in
- * the view), or whose name holds a word. `elements` are `{ id, ids: [..], name }`.
+ * the view), whose class is one, or whose name holds one. A word with a minus before it takes
+ * out the elements it finds. `elements` are `{ id, ids: [..], name, cls }`.
  */
 export function elementsOf(link, elements) {
   const list = words(link).map((w) => w.toLowerCase());
-  if (list.length === 0) return [];
-  return elements.filter((e) => list.some((w) => e.ids.includes(w) || e.name.includes(w))).map((e) => e.id);
+  const [take, leave] = [list.filter((w) => !w.startsWith("-")), list.filter((w) => w.startsWith("-")).map((w) => w.slice(1).trim()).filter(Boolean)];
+  if (take.length === 0) return [];
+  const found = (e, w) => e.ids.includes(w) || e.name.includes(w) || e.cls === w;
+  return elements.filter((e) => take.some((w) => found(e, w)) && !leave.some((w) => found(e, w))).map((e) => e.id);
 }
+
+/** What a task does with its elements. */
+export const KINDS = [
+  ["build", "Builds"],
+  ["temporary", "Temporary"],
+  ["remove", "Removes"],
+];
 
 /**
  * What of the linked elements shows on `date`: built (their task is done), in progress (their task
- * runs), not yet (their task has not started). An element of more tasks follows the one that
- * builds it first: built once that one is done.
+ * runs), not yet (their task has not started), or gone again. An element of more tasks follows the
+ * one that builds it first: built once that one is done.
+ *
+ * `kinds` says per task what it does (`build` without): a `temporary` task has its elements
+ * only while it runs (a formwork that is struck with it, a truck, a crane); a task that
+ * `remove`s takes its elements away: they are there until it starts (from the first day, or
+ * from the task that builds them), in progress while it runs, and gone when it is done.
  */
-export function stateOn(date, tasks, links, elements) {
-  const first = new Map();
+export function stateOn(date, tasks, links, elements, kinds = {}) {
+  const made = new Map();
+  const removed = new Map();
   for (const task of tasks) {
+    const into = kinds[task.no] === "remove" ? removed : made;
     for (const id of elementsOf(links[task.no], elements)) {
-      const now = first.get(id);
-      if (!now || task.start < now.start) first.set(id, task);
+      const now = into.get(id);
+      if (!now || task.start < now.start) into.set(id, task);
     }
   }
-  const state = { built: [], busy: [], later: [] };
-  for (const [id, task] of first) (date >= task.finish ? state.built : date >= task.start ? state.busy : state.later).push(id);
+  const state = { built: [], busy: [], later: [], gone: [] };
+  for (const id of new Set([...made.keys(), ...removed.keys()])) {
+    const [by, off] = [made.get(id), removed.get(id)];
+    if (off && date >= off.finish) state.gone.push(id);
+    else if (off && date >= off.start) state.busy.push(id);
+    else if (!by) state.built.push(id);
+    else if (date < by.start) state.later.push(id);
+    else if (date < by.finish) state.busy.push(id);
+    else (kinds[by.no] === "temporary" ? state.gone : state.built).push(id);
+  }
   return state;
+}
+
+/** The day `n` working days (Monday to Friday) after `date`, counting `date` when it is one. */
+export function afterWorkingDays(date, n) {
+  let t = Date.parse(`${date}T00:00:00Z`);
+  const works = () => ![0, 6].includes(new Date(t).getUTCDay());
+  while (!works()) t += 86400000;
+  for (let left = n; left > 0; ) {
+    t += 86400000;
+    if (works()) left -= 1;
+  }
+  return new Date(t).toISOString().slice(0, 10);
+}
+
+/**
+ * The steps of building a foundation and what stands on it, in their order, each with its
+ * working days, what it does and what it is linked to: the classes of the model, and the aids
+ * made of the piles and footings (`construction_aids` of the viewer) by a part of their names.
+ */
+export const sequence = (piles = "ifcpile", footings = "ifcfooting") => [
+  { name: "Piling", days: 10, link: `${piles}, pile overlength, starter bars` },
+  { name: "Cutting the pile heads", days: 3, kind: "remove", link: "pile overlength" },
+  { name: "Reinforcement cages", days: 5, link: "cage " },
+  { name: "Formwork", days: 4, link: "formwork" },
+  { name: "Pouring the foundation", days: 2, link: footings },
+  { name: "Striking the formwork", days: 2, kind: "remove", link: "formwork" },
+  { name: "Sewer under the floor", days: 5, link: "ifcpipesegment, ifcpipefitting, ifcflowsegment, ifcflowfitting" },
+  { name: "Laying the floors", days: 5, link: "ifcslab, -funderingspaal, -pile" },
+  { name: "Walls and frame", days: 15, link: "ifcwall, ifcwallstandardcase, ifccurtainwall, ifccolumn, ifcbeam, ifcmember, ifcplate" },
+  { name: "Roof", days: 10, link: "ifcroof" },
+  { name: "Finishes and services", days: 20, link: "ifcdoor, ifcwindow, ifccovering, ifcstair, ifcrailing, ifcflowterminal, ifcenergyconversiondevice, ifcbuildingelementproxy, ifcfurnishingelement" },
+];
+export const SEQUENCE = sequence();
+
+/** The sequence as a planning from `start`: tasks one after the other, their links and kinds. */
+export function sequenceFrom(start, steps = SEQUENCE) {
+  const tasks = [];
+  const links = {};
+  const kinds = {};
+  let at = afterWorkingDays(start, 0);
+  steps.forEach((step, k) => {
+    const no = String(k + 1);
+    const finish = afterWorkingDays(at, step.days - 1);
+    tasks.push({ no, name: step.name, start: at, finish: afterWorkingDays(finish, 1), milestone: false });
+    links[no] = step.link;
+    if (step.kind) kinds[no] = step.kind;
+    at = afterWorkingDays(finish, 1);
+  });
+  return { tasks, links, kinds };
 }
 
 /** The first and the last day of a planning. */
