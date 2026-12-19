@@ -12,7 +12,7 @@ import { KINDS, addDays, daysBetween, elementsOf, sequence as sequenceOf, sequen
 // the pane beside the model has the day, as a slider that can play.
 
 const platformOf = (project) => project.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"] ?? {};
-const saved = (project) => ({ source: "", tasks: [], links: {}, kinds: {}, ...(platformOf(project).planning4d ?? {}) });
+const saved = (project) => ({ source: "", tasks: [], links: {}, kinds: {}, uses: {}, ...(platformOf(project).planning4d ?? {}) });
 // the cages a project reinforces its footing beams with, until it says its own (mm): a beam takes
 // the cage of its width, else the first
 const CAGES = [
@@ -65,7 +65,8 @@ function Planning({ project, editable, keep, run, openPlanner }) {
     const tasks = tasksOf(name, content);
     if (tasks.length === 0) return setNote(`No tasks with a start and a finish in ${name}.`);
     // the links of tasks that are still there stay
-    set({ source: name, tasks, links: Object.fromEntries(Object.entries(state.links).filter(([no]) => tasks.some((t) => t.no === no))) });
+    const kept = (of) => Object.fromEntries(Object.entries(of ?? {}).filter(([no]) => tasks.some((t) => t.no === no)));
+    set({ source: name, tasks, links: kept(state.links), kinds: kept(state.kinds), uses: kept(state.uses) });
     setNote(`${tasks.length} tasks read from ${name}.`);
   };
   const fromProject = async (url) => {
@@ -122,7 +123,7 @@ function Planning({ project, editable, keep, run, openPlanner }) {
       const megabytes = (made.text.length / 1048576).toFixed(1).replace(".", ",");
       await keep(withPlatform(withModel(project.source, `${folder.split("/").pop()}/${AIDS}`, "Construction aids", `IFCX · ${megabytes} MB · made from the foundation`, "Contractor", "made from the piles and footings in the view"), { planning4d: state, cages, aids: known }));
       setChanged(false);
-      setNote(`Made from ${made.piles} piles and ${made.footings} footings: ${made.overlengths} pile overlengths, ${made.starters} sets of starter bars, ${made.cages} cages (${made.bars} bars) and ${made.formworks} formworks. The model Construction aids is among the models now: switch it on there (reload the page first when it was on already).`);
+      setNote(`Made from ${made.piles} piles and ${made.footings} footings: ${made.overlengths} pile overlengths, ${made.starters} sets of starter bars, ${made.cages} cages (${made.bars} bars), ${made.formworks} formworks and ${made.machines ?? 0} machines of the site beside the foundation. The model Construction aids is among the models now: switch it on there (reload the page first when it was on already).`);
     } catch (e) {
       setNote(`The construction aids could not be made: ${e.message ?? e}`);
     }
@@ -133,7 +134,7 @@ function Planning({ project, editable, keep, run, openPlanner }) {
     const start = /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : span(state.tasks)?.from ?? new Date().toISOString().slice(0, 10);
     set({ source: "Construction sequence", ...sequenceFrom(start, sequenceOf(known.piles, known.footings)) });
     setCounts(null);
-    setNote("The construction sequence is set up: its steps one after the other, each linked to the classes of the model and to the construction aids. Change the days in Open Planner Studio, the links here.");
+    setNote("The construction sequence is set up: its steps one after the other, each linked to the classes of the model and to the construction aids, with the equipment it works with. Change the days in Open Planner Studio, the links here.");
   };
   const days = span(state.tasks);
   return (
@@ -170,7 +171,7 @@ function Planning({ project, editable, keep, run, openPlanner }) {
       </div>
       <h2>Construction sequence</h2>
       <p className="lead small">
-        The steps of building in their order: piling, cutting the pile heads, the reinforcement cages, the formwork, pouring, striking, the sewer, the floors, the walls and the roof. What a model does not have of them is made from its foundation: the length the piles are driven over their heads, their starter bars, the cage of every footing beam and the formwork around every footing.
+        The steps of building in their order: piling, cutting the pile heads, the reinforcement cages, the formwork, pouring, striking, the sewer, the floors, the walls and the roof, each with the equipment it works with: the pile rig, the trucks, the truck mixer and the pump, the crane. What a model does not have of them is made from its foundation: the length the piles are driven over their heads, their starter bars, the cage of every footing beam and the formwork around every footing.
       </p>
       <div className="p4-known">
         {[["piles", "Piles are known by"], ["footings", "Footings are known by"]].map(([key, label]) => (
@@ -230,7 +231,7 @@ function Planning({ project, editable, keep, run, openPlanner }) {
           <button className="add" onClick={() => { setCages((all) => [...all, { ...CAGES[0], name: String.fromCharCode(65 + all.length) }]); setChanged(true); }}>
             Add cage
           </button>
-          <button className="add" disabled={making} onClick={makeAids} title="Makes the pile overlengths, the starter bars, the cages and the formwork of the piles and footings that show in the view, as the model Construction aids of the project">
+          <button className="add" disabled={making} onClick={makeAids} title="Makes the pile overlengths, the starter bars, the cages and the formwork of the piles and footings that show in the view, and the equipment of the site beside them (pile rig, excavator, trucks, truck mixer, concrete pump, mobile crane), as the model Construction aids of the project">
             {making ? "Making…" : "Make the construction aids"}
           </button>
           <label className="field">
@@ -267,6 +268,7 @@ function Planning({ project, editable, keep, run, openPlanner }) {
                 <th>Finish</th>
                 <th title="Builds: its elements are there from this task on. Temporary: only while it runs (a truck, a crane). Removes: its elements go when it is done (the pile overlength, the formwork).">Does</th>
                 <th>Elements: ids, classes or parts of names, with commas between</th>
+                <th title="What the task works with: the pile rig, a truck, the crane. It stands on the site only while a task that uses it runs. By a part of its name, with commas between.">Works with</th>
                 <th>In the view</th>
                 <th />
               </tr>
@@ -290,6 +292,9 @@ function Planning({ project, editable, keep, run, openPlanner }) {
                   <td>
                     <input value={state.links[t.no] ?? ""} disabled={!editable} onChange={(e) => link(t.no, e.target.value)} aria-label={`Elements of task ${t.no}`} placeholder="Paal, 1yXSvwKHj2CQUiJHT82Zq_, …" />
                   </td>
+                  <td>
+                    <input value={state.uses?.[t.no] ?? ""} disabled={!editable} onChange={(e) => set({ uses: { ...(state.uses ?? {}), [t.no]: e.target.value } })} aria-label={`Equipment of task ${t.no}`} placeholder="Mobile crane, …" />
+                  </td>
                   <td>{counts ? counts[t.no] : ""}</td>
                   <td>
                     <button disabled={!editable} onClick={() => takeSelection(t.no)} title="Adds the elements that are selected in the model to this task">
@@ -308,7 +313,7 @@ function Planning({ project, editable, keep, run, openPlanner }) {
 
 /** The pane beside the model: the day of the planning, and the model as it stands then. */
 function Day({ project, run, ready }) {
-  const { tasks, links, kinds } = saved(project);
+  const { tasks, links, kinds, uses } = saved(project);
   const days = useMemo(() => span(tasks), [project.source]);
   const length = days ? daysBetween(days.from, days.to) : 0;
   const [at, setAt] = useState(null);
@@ -323,14 +328,14 @@ function Day({ project, run, ready }) {
     busy.current = true;
     try {
       elements.current ??= await elementsShown(run);
-      const state = stateOn(addDays(days.from, n), tasks, links, elements.current, kinds);
+      const state = stateOn(addDays(days.from, n), tasks, links, elements.current, kinds, uses);
       await run("show_all_elements");
       // what comes later is not there yet, what was only for a while or was removed not any more
       const away = [...state.later, ...state.gone];
       if (away.length > 0) await run("hide_elements", { ids: away }).catch(() => null);
       await run("color_elements", state.busy.length > 0 ? { colors: [{ ids: state.busy, color: BUSY }] } : { reset: true }).catch(() => null);
       await run("select", { clear: true }).catch(() => null);
-      setShown({ n, built: state.built.length, busy: state.busy.length, later: state.later.length });
+      setShown({ n, built: state.built.length, busy: state.busy.length, later: state.later.length, machines: new Set(elements.current.filter((e) => state.used.includes(e.id)).map((e) => e.name)) });
     } finally {
       busy.current = false;
     }
@@ -373,6 +378,11 @@ function Day({ project, run, ready }) {
       {shown && (
         <p className="lead small">
           Built {shown.built} · being built {shown.busy} · later {shown.later}
+        </p>
+      )}
+      {shown?.machines?.size > 0 && (
+        <p className="lead small" title="The equipment the running tasks work with">
+          On site: {[...shown.machines].join(", ")}
         </p>
       )}
       {running.length > 0 && (

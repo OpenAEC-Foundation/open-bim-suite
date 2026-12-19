@@ -153,19 +153,19 @@ pub fn cage_bars(b: &Boxed, cage: &Cage, cover: f32) -> Vec<Bar> {
 
 /// A mesh in the making: corners and the triangles between them.
 #[derive(Debug, Clone, Default)]
-struct Mesh {
+pub(super) struct Mesh {
     positions: Vec<f32>,
     indices: Vec<u32>,
 }
 
 impl Mesh {
-    fn point(&mut self, p: Vec3) -> u32 {
+    pub(super) fn point(&mut self, p: Vec3) -> u32 {
         self.positions.extend(p.to_array());
         (self.positions.len() / 3 - 1) as u32
     }
 
     /// A prism of `sides` sides around the line from `a` to `b`, closed at its ends.
-    fn rod(&mut self, a: Vec3, b: Vec3, radius: f32, sides: u32) {
+    pub(super) fn rod(&mut self, a: Vec3, b: Vec3, radius: f32, sides: u32) {
         let Some(dir) = (b - a).try_normalize() else { return };
         let u = dir.any_orthonormal_vector();
         let v = dir.cross(u);
@@ -179,7 +179,7 @@ impl Mesh {
         }
     }
 
-    fn bar(&mut self, bar: &Bar) {
+    pub(super) fn bar(&mut self, bar: &Bar) {
         let n = bar.path.len();
         for k in 0..if bar.closed { n } else { n.saturating_sub(1) } {
             self.rod(bar.path[k], bar.path[(k + 1) % n], bar.diameter / 2.0, 6);
@@ -187,7 +187,7 @@ impl Mesh {
     }
 
     /// A block: its middle and half its size along three directions square to each other.
-    fn block(&mut self, middle: Vec3, x: Vec3, y: Vec3, z: Vec3) {
+    pub(super) fn block(&mut self, middle: Vec3, x: Vec3, y: Vec3, z: Vec3) {
         let c: Vec<u32> = (0..8).map(|k| self.point(middle + if k & 1 == 0 { -x } else { x } + if k & 2 == 0 { -y } else { y } + if k & 4 == 0 { -z } else { z })).collect();
         for f in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
             self.indices.extend([c[f[0]], c[f[1]], c[f[2]], c[f[0]], c[f[2]], c[f[3]]]);
@@ -196,18 +196,18 @@ impl Mesh {
 }
 
 /// The layers of what is made, each with its elements; [`aids`] fills them.
-struct Made {
-    layer: Layer,
+pub(super) struct Made {
+    pub(super) layer: Layer,
     next: u64,
 }
 
 impl Made {
-    fn new(name: &str, color: [f32; 3], first: u64) -> Self {
+    pub(super) fn new(name: &str, color: [f32; 3], first: u64) -> Self {
         Made { layer: Layer { name: name.into(), color, ..Layer::default() }, next: first }
     }
 
     /// An element of this layer: its mesh and what it says of itself.
-    fn element(&mut self, mesh: Mesh, props: serde_json::Value) {
+    pub(super) fn element(&mut self, mesh: Mesh, props: serde_json::Value) {
         if mesh.indices.is_empty() {
             return;
         }
@@ -220,6 +220,14 @@ impl Made {
         self.layer.elements.push((self.next, first, indices.len() as u32));
         self.layer.props.push((self.next, props.to_string()));
         self.next += 1;
+    }
+
+    /// An element in a colour of its own, whatever the colour of the layer.
+    pub(super) fn coloured(&mut self, mesh: Mesh, props: serde_json::Value, colour: [f32; 3]) {
+        self.element(mesh, props);
+        let [r, g, b] = colour.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let corners = self.layer.positions.len() / 3;
+        self.layer.colors.get_or_insert_with(Vec::new).resize(corners, [r, g, b, 255]);
     }
 }
 

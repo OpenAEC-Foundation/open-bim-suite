@@ -13,10 +13,11 @@ const elements = [{ id: 1, ids: ["guid-a", "1"], name: "paal 1" }, { id: 2, ids:
 same(elementsOf("Paal", elements), [1, 2], "by name");
 same(elementsOf("GUID-C, guid-a", elements), [1, 3], "by id");
 const links = { 1: "paal", 2: "balk, guid-b" };
-same(stateOn("2027-02-28", csv, links, elements), { built: [], busy: [], later: [1, 2, 3], gone: [] }, "before");
-same(stateOn("2027-03-03", csv, links, elements), { built: [], busy: [1, 2], later: [3], gone: [] }, "piling");
-same(stateOn("2027-03-10", csv, links, elements), { built: [1, 2], busy: [3], later: [], gone: [] }, "beams");
-same(stateOn("2027-03-19", csv, links, elements), { built: [1, 2, 3], busy: [], later: [], gone: [] }, "done");
+const four = (s) => ({ built: s.built, busy: s.busy, later: s.later, gone: s.gone });
+same(four(stateOn("2027-02-28", csv, links, elements)), { built: [], busy: [], later: [1, 2, 3], gone: [] }, "before");
+same(four(stateOn("2027-03-03", csv, links, elements)), { built: [], busy: [1, 2], later: [3], gone: [] }, "piling");
+same(four(stateOn("2027-03-10", csv, links, elements)), { built: [1, 2], busy: [3], later: [], gone: [] }, "beams");
+same(four(stateOn("2027-03-19", csv, links, elements)), { built: [1, 2, 3], busy: [], later: [], gone: [] }, "done");
 same([span(csv), addDays("2027-03-01", 30), daysBetween("2027-03-01", "2027-03-31")], [{ from: "2027-03-01", to: "2027-03-19" }, "2027-03-31", 30], "days");
 if (process.argv[2]) { const real = tasksOfIfc(readFileSync(process.argv[2], "latin1")); console.log(real.length, "tasks", JSON.stringify(span(real)), JSON.stringify(real[1])); }
 // a class of the model links too; a task that removes, and one whose elements are there only while it runs
@@ -32,4 +33,10 @@ same(stateOn('2027-03-01', [steps[1]], { 2: 'pile overlength' }, site, { 2: 'rem
 same([afterWorkingDays('2027-03-06', 0), afterWorkingDays('2027-03-05', 1), afterWorkingDays('2027-03-01', 4)], ['2027-03-08', '2027-03-08', '2027-03-05'], 'working days on');
 const seq = sequenceFrom('2027-03-01');
 same([seq.tasks[0].start, seq.tasks[0].finish, seq.tasks[1].start, seq.kinds['2'], seq.kinds['1'], seq.tasks.length], ['2027-03-01', '2027-03-15', '2027-03-15', 'remove', undefined, 11], 'the sequence');
+// what a task works with stands there only while it runs, and comes back with a later task
+const yard = [...site, { id: 6, ids: ['6'], name: 'mobile crane', cls: 'ifcvehicle' }, { id: 7, ids: ['7'], name: 'pile rig', cls: 'ifcvehicle' }];
+const withs = { 1: 'pile rig', 3: 'mobile crane', 4: 'crane' };
+const used = (d) => { const s = stateOn(d, steps, does, yard, kinds, withs); return [s.used, s.later.filter((i) => i > 5), s.gone.filter((i) => i > 5)].map((l) => l.sort().join('')).join('|'); };
+same([used('2027-03-02'), used('2027-03-07'), used('2027-03-11'), used('2027-03-14'), used('2027-03-15'), used('2027-03-20')], ['7|6|', '|6|7', '6||7', '||67', '6||7', '||67'], 'equipment');
+same([seq.uses['1'], seq.uses['5'], seq.uses['11']], ['pile rig, truck with piles', 'truck mixer, concrete pump', undefined], 'the equipment of the sequence');
 console.log("planning ok");

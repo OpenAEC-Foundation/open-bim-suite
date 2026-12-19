@@ -2550,7 +2550,7 @@ mod tests {
         let mut app = App::default();
         app.set_model(Arc::new(Model::new(std::path::PathBuf::from("foundation.ifc"), "IFC", vec![layer])));
         let cages = json!([{ "name": "A", "width": 400, "top": [4, 12], "bottom": [4, 12], "flank": [2, 8], "stirrups": [8, 250] }]);
-        let made = run(&mut app, "construction_aids", json!({ "cages": cages, "name": "Aids.ifcx" })).unwrap();
+        let made = run(&mut app, "construction_aids", json!({ "cages": cages, "name": "Aids.ifcx", "equipment": false })).unwrap();
         assert_eq!((made["piles"].as_u64(), made["footings"].as_u64(), made["cages"].as_u64(), made["bars"].as_u64(), made["formworks"].as_u64()), (Some(1), Some(1), Some(1), Some(34), Some(1)));
         // what comes back is a file the suite reads: four layers, an element each, named after its host
         let source = crate::loaders::Source::Bytes { name: "Aids.ifcx".into(), data: Arc::new(made["text"].as_str().unwrap().as_bytes().to_vec()) };
@@ -2559,6 +2559,15 @@ mod tests {
         assert_eq!(elements, 4, "{:?}", again.layers.iter().map(|l| (&l.name, l.elements.len())).collect::<Vec<_>>());
         let names: Vec<String> = again.props.values().filter_map(|p| serde_json::from_str::<Value>(p).ok()?.get("Name")?.as_str().map(String::from)).collect();
         for wanted in ["Pile overlength \u{b7} Pile 1", "Starter bars \u{b7} Pile 1", "Cage A \u{b7} Beam 1", "Formwork \u{b7} Beam 1"] {
+            assert!(names.iter().any(|n| n == wanted), "{wanted} not among {names:?}");
+        }
+        // with the equipment of the site: the machines beside the foundation, in their own colours
+        let site = run(&mut app, "construction_aids", json!({ "cages": cages, "name": "Aids.ifcx" })).unwrap();
+        assert_eq!(site["machines"].as_u64(), Some(9));
+        let source = crate::loaders::Source::Bytes { name: "Aids.ifcx".into(), data: Arc::new(site["text"].as_str().unwrap().as_bytes().to_vec()) };
+        let again = crate::loaders::load_stack(&[source], &crate::loaders::Progress::default()).expect("the file opens");
+        let names: Vec<String> = again.props.values().filter_map(|p| serde_json::from_str::<Value>(p).ok()?.get("Name")?.as_str().map(String::from)).collect();
+        for wanted in ["Pile rig", "Truck mixer", "Mobile crane"] {
             assert!(names.iter().any(|n| n == wanted), "{wanted} not among {names:?}");
         }
         // a model that calls its piles and beams otherwise: by the words it is told, less what is said not to be one

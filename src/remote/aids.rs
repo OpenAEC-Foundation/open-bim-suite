@@ -1,11 +1,13 @@
 //! The command `construction_aids`: what building the foundation needs beside the foundation
 //! itself, made from the piles and the footings in sight as a model of its own (see
 //! `suite_domain::scene::stages`): the length the piles are driven over their heads, their
-//! starter bars, the cages of the footing beams and the formwork. The model comes back as the
+//! starter bars, the cages of the footing beams and the formwork, and the equipment of the site
+//! beside it (`suite_domain::scene::equipment`). The model comes back as the
 //! text of an IFCX file, for whoever asked to keep among the models of the project.
 
 use crate::app::App;
 use serde_json::{json, Value};
+use suite_domain::scene::equipment::equipment;
 use suite_domain::scene::stages::{aids, Cage, Host, Settings};
 
 type Answer = Result<Value, String>;
@@ -56,6 +58,8 @@ fn is(said: &str, words: &[String]) -> bool {
 /// `piles` and `footings` are the words an element is known by as one or the other, in its
 /// class, its name or its layer (a minus before a word: not those); without them the classes
 /// IfcPile and IfcFooting and the usual words for them.
+/// With `equipment: false` the machines of the site (the pile rig, the trucks, the pump, the
+/// crane) are left out.
 /// Answers with `text` (the IFCX file) and how many of each aid were made.
 pub fn command(app: &App, a: &Value) -> Answer {
     let model = app.model.clone().ok_or("no model is open")?;
@@ -99,7 +103,14 @@ pub fn command(app: &App, a: &Value) -> Answer {
     if hosts.is_empty() {
         return Err("no piles or footings in sight: switch on the model that has the foundation, or say by which words its piles and footings are known".into());
     }
-    let (layers, counts) = aids(&hosts, &cages, settings);
+    let (mut layers, counts) = aids(&hosts, &cages, settings);
+    let mut machines = 0;
+    if a.get("equipment").and_then(Value::as_bool).unwrap_or(true) {
+        if let Some((layer, count)) = equipment(&hosts) {
+            layers.push(layer);
+            machines = count;
+        }
+    }
     let name = a.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty()).unwrap_or("Construction aids.ifcx");
     let made = crate::model::Model::new(std::path::PathBuf::from(name), "Construction aids", layers);
     let mut document = crate::document::Document::default();
@@ -108,7 +119,7 @@ pub fn command(app: &App, a: &Value) -> Answer {
     Ok(json!({
         "name": name, "text": text,
         "piles": hosts.iter().filter(|h| h.pile).count(), "footings": hosts.iter().filter(|h| !h.pile).count(),
-        "overlengths": counts.overlengths, "starters": counts.starters, "cages": counts.cages, "bars": counts.bars, "formworks": counts.formworks,
+        "overlengths": counts.overlengths, "starters": counts.starters, "cages": counts.cages, "bars": counts.bars, "formworks": counts.formworks, "machines": machines,
         "triangles": made.triangle_count(),
     }))
 }

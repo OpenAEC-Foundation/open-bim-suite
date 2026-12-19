@@ -89,10 +89,16 @@ export const KINDS = [
  * only while it runs (a formwork that is struck with it, a truck, a crane); a task that
  * `remove`s takes its elements away: they are there until it starts (from the first day, or
  * from the task that builds them), in progress while it runs, and gone when it is done.
+ *
+ * `uses` says per task what it works with (the pile rig, a truck, the crane): those elements are
+ * there only while a task that uses them runs, in their own colours (`used`); a machine of more
+ * tasks comes back with each of them.
  */
-export function stateOn(date, tasks, links, elements, kinds = {}) {
+export function stateOn(date, tasks, links, elements, kinds = {}, uses = {}) {
   const made = new Map();
   const removed = new Map();
+  const working = new Map();
+  for (const task of tasks) for (const id of elementsOf(uses[task.no], elements)) working.set(id, [...(working.get(id) ?? []), task]);
   for (const task of tasks) {
     const into = kinds[task.no] === "remove" ? removed : made;
     for (const id of elementsOf(links[task.no], elements)) {
@@ -100,8 +106,13 @@ export function stateOn(date, tasks, links, elements, kinds = {}) {
       if (!now || task.start < now.start) into.set(id, task);
     }
   }
-  const state = { built: [], busy: [], later: [], gone: [] };
+  const state = { built: [], busy: [], later: [], gone: [], used: [] };
+  for (const [id, by] of working) {
+    if (by.some((t) => t.start <= date && date < t.finish)) state.used.push(id);
+    else (by.every((t) => date < t.start) ? state.later : state.gone).push(id);
+  }
   for (const id of new Set([...made.keys(), ...removed.keys()])) {
+    if (working.has(id)) continue;
     const [by, off] = [made.get(id), removed.get(id)];
     if (off && date >= off.finish) state.gone.push(id);
     else if (off && date >= off.start) state.busy.push(id);
@@ -131,25 +142,26 @@ export function afterWorkingDays(date, n) {
  * made of the piles and footings (`construction_aids` of the viewer) by a part of their names.
  */
 export const sequence = (piles = "ifcpile", footings = "ifcfooting") => [
-  { name: "Piling", days: 10, link: `${piles}, pile overlength, starter bars` },
-  { name: "Cutting the pile heads", days: 3, kind: "remove", link: "pile overlength" },
-  { name: "Reinforcement cages", days: 5, link: "cage " },
-  { name: "Formwork", days: 4, link: "formwork" },
-  { name: "Pouring the foundation", days: 2, link: footings },
-  { name: "Striking the formwork", days: 2, kind: "remove", link: "formwork" },
-  { name: "Sewer under the floor", days: 5, link: "ifcpipesegment, ifcpipefitting, ifcflowsegment, ifcflowfitting" },
-  { name: "Laying the floors", days: 5, link: "ifcslab, -funderingspaal, -pile" },
-  { name: "Walls and frame", days: 15, link: "ifcwall, ifcwallstandardcase, ifccurtainwall, ifccolumn, ifcbeam, ifcmember, ifcplate" },
-  { name: "Roof", days: 10, link: "ifcroof" },
+  { name: "Piling", days: 10, link: `${piles}, pile overlength, starter bars`, uses: "pile rig, truck with piles" },
+  { name: "Cutting the pile heads", days: 3, kind: "remove", link: "pile overlength", uses: "excavator" },
+  { name: "Reinforcement cages", days: 5, link: "cage ", uses: "truck with cages, mobile crane" },
+  { name: "Formwork", days: 4, link: "formwork", uses: "truck with formwork" },
+  { name: "Pouring the foundation", days: 2, link: footings, uses: "truck mixer, concrete pump" },
+  { name: "Striking the formwork", days: 2, kind: "remove", link: "formwork", uses: "truck with formwork" },
+  { name: "Sewer under the floor", days: 5, link: "ifcpipesegment, ifcpipefitting, ifcflowsegment, ifcflowfitting", uses: "excavator" },
+  { name: "Laying the floors", days: 5, link: "ifcslab, -funderingspaal, -pile", uses: "truck with floor slabs, mobile crane" },
+  { name: "Walls and frame", days: 15, link: "ifcwall, ifcwallstandardcase, ifccurtainwall, ifccolumn, ifcbeam, ifcmember, ifcplate", uses: "mobile crane" },
+  { name: "Roof", days: 10, link: "ifcroof", uses: "mobile crane" },
   { name: "Finishes and services", days: 20, link: "ifcdoor, ifcwindow, ifccovering, ifcstair, ifcrailing, ifcflowterminal, ifcenergyconversiondevice, ifcbuildingelementproxy, ifcfurnishingelement" },
 ];
 export const SEQUENCE = sequence();
 
-/** The sequence as a planning from `start`: tasks one after the other, their links and kinds. */
+/** The sequence as a planning from `start`: tasks one after the other, their links, kinds and equipment. */
 export function sequenceFrom(start, steps = SEQUENCE) {
   const tasks = [];
   const links = {};
   const kinds = {};
+  const uses = {};
   let at = afterWorkingDays(start, 0);
   steps.forEach((step, k) => {
     const no = String(k + 1);
@@ -157,9 +169,10 @@ export function sequenceFrom(start, steps = SEQUENCE) {
     tasks.push({ no, name: step.name, start: at, finish: afterWorkingDays(finish, 1), milestone: false });
     links[no] = step.link;
     if (step.kind) kinds[no] = step.kind;
+    if (step.uses) uses[no] = step.uses;
     at = afterWorkingDays(finish, 1);
   });
-  return { tasks, links, kinds };
+  return { tasks, links, kinds, uses };
 }
 
 /** The first and the last day of a planning. */

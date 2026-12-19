@@ -18,5 +18,6 @@ pub mod drawn;
 pub mod pick;
 pub mod pattern;
 pub mod surface_pattern;
+pub mod equipment;
 pub mod stages;
 pub mod revision;
