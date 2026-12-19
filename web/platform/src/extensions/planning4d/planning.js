@@ -148,11 +148,11 @@ export const sequence = (piles = "ifcpile", footings = "ifcfooting") => [
   { name: "Formwork", days: 4, link: "formwork", uses: "truck with formwork" },
   { name: "Pouring the foundation", days: 2, link: footings, uses: "truck mixer, concrete pump" },
   { name: "Striking the formwork", days: 2, kind: "remove", link: "formwork", uses: "truck with formwork" },
-  { name: "Sewer under the floor", days: 5, link: "ifcpipesegment, ifcpipefitting, ifcflowsegment, ifcflowfitting", uses: "excavator" },
+  { name: "Sewer under the floor", days: 5, link: "sewer pipe", uses: "excavator" },
   { name: "Laying the floors", days: 5, link: "ifcslab, -funderingspaal, -pile", uses: "truck with floor slabs, mobile crane" },
   { name: "Walls and frame", days: 15, link: "ifcwall, ifcwallstandardcase, ifccurtainwall, ifccolumn, ifcbeam, ifcmember, ifcplate", uses: "mobile crane" },
   { name: "Roof", days: 10, link: "ifcroof", uses: "mobile crane" },
-  { name: "Finishes and services", days: 20, link: "ifcdoor, ifcwindow, ifccovering, ifcstair, ifcrailing, ifcflowterminal, ifcenergyconversiondevice, ifcbuildingelementproxy, ifcfurnishingelement" },
+  { name: "Finishes and services", days: 20, link: "ifcdoor, ifcwindow, ifccovering, ifcstair, ifcrailing, drain pipe, ifcpipesegment, ifcpipefitting, ifcductsegment, ifcductfitting, ifcflowsegment, ifcflowfitting, ifcsanitaryterminal, ifcflowterminal, ifcenergyconversiondevice, ifcbuildingelementproxy, ifcfurnishingelement" },
 ];
 export const SEQUENCE = sequence();
 
@@ -173,6 +173,15 @@ export function sequenceFrom(start, steps = SEQUENCE) {
     at = afterWorkingDays(finish, 1);
   });
   return { tasks, links, kinds, uses };
+}
+
+/** The machines of a site, by the names the viewer makes them under (`construction_aids`). */
+export const MACHINES = ["Pile rig", "Excavator", "Truck with piles", "Mobile crane", "Truck with cages", "Truck with formwork", "Truck mixer", "Concrete pump", "Truck with floor slabs"];
+
+/** Where the ray of a click (`origin`, `direction`) meets the level `z`: [x, y], or null when it does not. */
+export function onLevel(origin, direction, z) {
+  const t = (z - origin[2]) / direction[2];
+  return Number.isFinite(t) && t > 0 ? [origin[0] + direction[0] * t, origin[1] + direction[1] * t] : null;
 }
 
 /** The first and the last day of a planning. */

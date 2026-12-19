@@ -385,6 +385,18 @@ pub impl App {
             "get_state" => Ok(self.state_json()),
             // what is selected alone: what a page around the view asks often
             "get_selection" => Ok(json!({ "selection": self.selection_json() })),
+            // the last click in the view: its number (one more with every click), the ray under it
+            // and where that ray meets the level `z` (0 without): for whoever asked to put
+            // something down where the user points
+            "clicked" => Ok(match self.clicked {
+                Some((n, origin, dir)) => {
+                    let z = a.get("z").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                    let t = (z - origin.z) / dir.z;
+                    let on_level = (dir.z.abs() > 1e-6 && t > 0.0).then(|| (origin + dir * t).to_array());
+                    json!({ "n": n, "origin": origin.to_array(), "direction": dir.to_array(), "on_level": on_level })
+                }
+                None => json!({ "n": 0 }),
+            }),
             "list_layers" => self.list_layers(a),
             "set_layer_visibility" => self.set_layer_visibility(a),
             "list_views" => self.list_views(a),
@@ -2564,6 +2576,12 @@ mod tests {
         // with the equipment of the site: the machines beside the foundation, in their own colours
         let site = run(&mut app, "construction_aids", json!({ "cages": cages, "name": "Aids.ifcx" })).unwrap();
         assert_eq!(site["machines"].as_u64(), Some(9));
+        // the machines alone, one of them where it is said to stand
+        let alone = run(&mut app, "construction_aids", json!({ "aids": false, "machines": { "Truck mixer": { "at": [50.0, 60.0], "turned": 90 } } })).unwrap();
+        assert_eq!((alone["cages"].as_u64(), alone["machines"].as_u64(), alone["ground"].as_f64().map(|g| (g * 10.0).round())), (Some(0), Some(9), Some(-4.0)));
+        let mixer = alone["stands"].as_array().unwrap().iter().find(|s| s["name"] == "Truck mixer").unwrap();
+        assert_eq!((mixer["at"][0].as_f64(), mixer["at"][1].as_f64(), mixer["turned"].as_f64()), (Some(50.0), Some(60.0), Some(90.0)));
+        assert!(run(&mut app, "construction_aids", json!({ "aids": false, "equipment": false })).is_err());
         let source = crate::loaders::Source::Bytes { name: "Aids.ifcx".into(), data: Arc::new(site["text"].as_str().unwrap().as_bytes().to_vec()) };
         let again = crate::loaders::load_stack(&[source], &crate::loaders::Progress::default()).expect("the file opens");
         let names: Vec<String> = again.props.values().filter_map(|p| serde_json::from_str::<Value>(p).ok()?.get("Name")?.as_str().map(String::from)).collect();
@@ -2576,6 +2594,8 @@ mod tests {
         // with nothing of a foundation in sight there is nothing to make
         let _ = run(&mut app, "set_layer_visibility", json!({ "layers": [0], "visible": false }));
         assert!(run(&mut app, "construction_aids", json!({})).unwrap_err().contains("no piles or footings"));
+        // the machines alone do not need it in sight
+        assert_eq!(run(&mut app, "construction_aids", json!({ "aids": false })).unwrap()["machines"].as_u64(), Some(9));
     }
 
     #[test]

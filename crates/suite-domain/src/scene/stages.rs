@@ -88,11 +88,16 @@ pub fn boxed(points: &[Vec3]) -> Option<Boxed> {
         xy += d.x * d.y;
         yy += d.y * d.y;
     }
-    let along = Vec2::from_angle((0.5 * (2.0 * xy).atan2(xx - yy)) as f32);
+    Some(boxed_along(points, Vec2::from_angle((0.5 * (2.0 * xy).atan2(xx - yy)) as f32)))
+}
+
+/// The box around `points` (not none), turned the way `along` runs.
+pub fn boxed_along(points: &[Vec3], along: Vec2) -> Boxed {
+    let flat: Vec<Vec2> = points.iter().map(|p| p.truncate()).collect();
     let reach = |axis: Vec2| flat.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.dot(axis)), hi.max(p.dot(axis))));
     let ((a0, a1), (c0, c1)) = (reach(along), reach(along.perp()));
     let (low, high) = points.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.z), hi.max(p.z)));
-    Some(Boxed { centre: along * ((a0 + a1) / 2.0) + along.perp() * ((c0 + c1) / 2.0), along, length: a1 - a0, width: c1 - c0, low, high })
+    Boxed { centre: along * ((a0 + a1) / 2.0) + along.perp() * ((c0 + c1) / 2.0), along, length: a1 - a0, width: c1 - c0, low, high }
 }
 
 /// The cage of a beam `width` wide: the one of that width (within 30 mm), else the first.

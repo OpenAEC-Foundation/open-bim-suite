@@ -1,6 +1,6 @@
 // The check of the planning of the 4D extension: node tools/planning.check.mjs [an IFC planning]
 import { readFileSync } from "node:fs";
-import { addDays, afterWorkingDays, daysBetween, elementsOf, sequenceFrom, span, stateOn, tasksOfCsv, tasksOfIfc } from "../src/extensions/planning4d/planning.js";
+import { MACHINES, onLevel, addDays, afterWorkingDays, daysBetween, elementsOf, sequenceFrom, span, stateOn, tasksOfCsv, tasksOfIfc } from "../src/extensions/planning4d/planning.js";
 const ifc = `#42=IFCTASKTIME('Set up site Time',.PREDICTED.,$,.WORKTIME.,'P0Y0M5D','2027-03-01T07:00:00','2027-03-05T07:00:00','2027-03-01T07:00:00','2027-03-05T07:00:00','2027-03-01T07:00:00','2027-03-05T07:00:00','P0Y0M0D','P0Y0M0D',.T.,$,$,$,$,$,$);
 #45=IFCTASK('2$_OnxxWXKReDgID84Bxzu',#6,'Set up site, fence',$,$,'1.1',$,$,$,.F.,$,#42,.LOGISTIC.);
 #46=IFCTASK('3$_OnxxWXKReDgID84Bxzu',#6,'No time',$,$,'1.2',$,$,$,.F.,$,$,.LOGISTIC.);`;
@@ -39,4 +39,7 @@ const withs = { 1: 'pile rig', 3: 'mobile crane', 4: 'crane' };
 const used = (d) => { const s = stateOn(d, steps, does, yard, kinds, withs); return [s.used, s.later.filter((i) => i > 5), s.gone.filter((i) => i > 5)].map((l) => l.sort().join('')).join('|'); };
 same([used('2027-03-02'), used('2027-03-07'), used('2027-03-11'), used('2027-03-14'), used('2027-03-15'), used('2027-03-20')], ['7|6|', '|6|7', '6||7', '||67', '6||7', '||67'], 'equipment');
 same([seq.uses['1'], seq.uses['5'], seq.uses['11']], ['pile rig, truck with piles', 'truck mixer, concrete pump', undefined], 'the equipment of the sequence');
+same([seq.links['7'], /drain pipe/.test(seq.links['11']), MACHINES.length], ['sewer pipe', true, 9], 'the sewer is a step of its own');
+// a click from above meets the level of the site; one that looks up does not
+same([onLevel([10, 20, 30], [0.1, 0, -1], -0.5), onLevel([0, 0, 5], [0, 1, 0.2], 0)], [[13.05, 20], null], 'a click on the ground');
 console.log("planning ok");

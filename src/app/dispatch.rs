@@ -7,6 +7,8 @@ pub impl App {
     fn pick(&mut self, x: f32, y: f32, width: f32, height: f32, add: bool) {
         let Some(model) = self.model.clone() else { return };
         let (width, height) = (width.max(1.0), height.max(1.0));
+        let (origin, dir) = self.screen(width, height).ray(Vec2::new(x, y));
+        self.clicked = Some((self.clicked.map_or(1, |c| c.0 + 1), origin, dir));
         // a click puts grabbed elements down
         if self.put_grab_down() {
             return;

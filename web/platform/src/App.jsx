@@ -449,6 +449,33 @@ export default function App() {
     if (!ready) return Promise.resolve();
     return inTurn(() => switchModels(models, on));
   };
+  // a model whose file was made anew (the construction aids, the equipment of the site): the
+  // copy the viewer holds is switched off and the new file added in its place, switched on
+  const made = useRef(0);
+  const reloadModel = (path) =>
+    inTurn(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+      const m = (now.current.project?.models ?? []).find((x) => x.path === path);
+      if (!m || !viewer.current) return;
+      setBusy(true);
+      try {
+        const at = loaded.current.indexOf(m.id);
+        if (at >= 0) {
+          await run("set_model_visibility", { model: at, visible: false });
+          loaded.current = loaded.current.map((id, k) => (k === at ? `stale-${(made.current += 1)}` : id));
+        }
+        const added = loaded.current.length > 0;
+        const file = versionShown(m).file;
+        await run("open_urls", { urls: [`${file}${file.includes("?") ? "&" : "?"}made=${Date.now()}`], add: added, ...(added ? { placed: [m.placement ? { moved: m.placement.moved, turned: m.placement.turned } : null] } : {}) });
+        loaded.current = [...loaded.current, m.id];
+        await settle(loaded.current.length, false);
+        setShown((ids) => [...new Set([...ids, m.id])]);
+        await refresh();
+      } catch (e) {
+        setNote(String(e.message ?? e));
+      }
+      setBusy(false);
+    });
   const switchModels = async (models, on) => {
     setBusy(true);
     setNote(null);
@@ -1247,7 +1274,7 @@ export default function App() {
                 <Remarks project={project} editable={contributes} keep={keep} run={run} ready={ready && !busy} selection={selection} user={user?.name ?? ""} onPdf={setPdf} onNote={setNote} onSaid={said} pins={pins} setPins={setPins} />
               </div>
             )}
-            {extensionPanes.map((p) => pane === p.pane && project && <React.Fragment key={p.pane}>{p.render({ project, editable: contributes, keep, run, ready: ready && !busy, selection })}</React.Fragment>)}
+            {extensionPanes.map((p) => pane === p.pane && project && <React.Fragment key={p.pane}>{p.render({ project, editable: contributes, keep, run, ready: ready && !busy, selection, reloadModel })}</React.Fragment>)}
             {pane === "analysis" && analysis && <Analysis analysis={analysis} set={analyse} />}
             {pane === "calc" && (
               <div className="calc">
@@ -1346,7 +1373,7 @@ export default function App() {
             onSaved={(file) => setProjects((all) => all.map((p) => (p.id === project.id ? readProject(JSON.stringify(file), p.file) : p)))}
           />
         )}
-        {extensionTab && project && extensionTab.render({ project, editable: contributes, keep, run, role, openPlanner })}
+        {extensionTab && project && extensionTab.render({ project, editable: contributes, keep, run, role, openPlanner, reloadModel })}
         {page === "extensions" && <Extensions project={project} extensions={extensions} editable={atLeast(role, "beheerder")} onInstall={(id, on) => keep(withPlatform(project.source, { extensions: on ? [...new Set([...project.extensions, id])] : project.extensions.filter((x) => x !== id) }))} />}
         {page === "reports" && project && <Reports project={project} editable={contributes} keep={keep} onPdf={setPdf} onShow={showElements} />}
         {page === "procedures" && project && <Procedures project={project} editable={contributes} keep={keep} />}

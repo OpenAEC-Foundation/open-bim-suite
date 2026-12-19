@@ -9,9 +9,10 @@
 //! - **Where it stands** follows the foundation: the box around all its piles and footings
 //!   (`stages::boxed`), the machines outside it at the level of its top.
 
-use super::stages::{boxed, cage_bars, Boxed, Cage, Host, Made, Mesh};
+use super::stages::{boxed, boxed_along, cage_bars, Boxed, Cage, Host, Made, Mesh};
 use crate::model::Layer;
 use glam::{Vec2, Vec3};
+use std::collections::HashMap;
 
 const YELLOW: [f32; 3] = [0.95, 0.74, 0.1];
 const DARK: [f32; 3] = [0.16, 0.16, 0.18];
@@ -174,73 +175,120 @@ fn pump(at: Vec3, ahead: Vec2) -> Machine {
     m
 }
 
-/// The machines beside the foundation of `hosts`, as a layer: an element per machine and
-/// colour. Without hosts there is no site to stand on.
-pub fn equipment(hosts: &[Host]) -> Option<(Layer, usize)> {
-    let all: Vec<Vec3> = hosts.iter().flat_map(|h| h.points.iter().copied()).collect();
-    let site = boxed(&all)?;
-    let (along, across) = (site.along, site.along.perp());
-    let stand = |a: f32, c: f32| (site.centre + along * a + across * c).extend(site.high);
-    let (half, edge) = (site.length / 2.0, site.width / 2.0);
-    let mut machines: Vec<Machine> = Vec::new();
-    // the side the machines work from: the rig and the excavator face the work, the others
-    // stand along it with the work to their left
-    let mut a = -half;
-    let mut next = |length: f32| {
-        let middle = a + length / 2.0;
-        a += length + 2.0;
-        middle
-    };
-    machines.push(pile_rig(stand(next(4.0), -edge - 6.0), across));
-    machines.push(excavator(stand(next(3.0), -edge - 8.0), across));
-    let mut piles = truck(stand(next(16.0), -edge - 5.25), along, 16.0);
-    for (row, ys) in [&[-0.75f32, -0.25, 0.25, 0.75][..], &[-0.5, 0.0, 0.5]].into_iter().enumerate() {
-        let z = 1.15 + 0.3 * row as f32;
-        ys.iter().for_each(|y| piles.block(CONCRETE, [-7.7, y - 0.15, z], [5.3, y + 0.15, z + 0.3]));
-    }
-    machines.push(piles);
-    machines.push(crane(stand(next(12.0), -edge - 6.0), along));
-    // the other side: the trucks of the foundation and the floors
-    let mut a = half;
-    let mut next = |length: f32| {
-        let middle = a - length / 2.0;
-        a -= length + 2.0;
-        middle
-    };
-    let c = edge + 5.25;
-    let mut cages = truck(stand(next(9.0), c), -along, 9.0);
-    let standard = Cage { name: String::new(), width: 0.4, top: (4, 0.012), bottom: (4, 0.012), flank: (2, 0.008), stirrups: (0.008, 0.25) };
-    for y in [-0.7f32, 0.0, 0.7] {
-        let middle = cages.p([-1.2, y, 0.0]);
-        let lying = Boxed { centre: middle.truncate(), along: -along, length: 6.0, width: 0.4, low: middle.z + 1.15, high: middle.z + 1.75 };
-        let mesh = cages.part(RUST);
-        cage_bars(&lying, &standard, 0.0).iter().for_each(|bar| mesh.bar(bar));
-    }
-    machines.push(cages);
-    let mut formwork = truck(stand(next(9.0), c), -along, 9.0);
-    formwork.block(WOOD, [-4.2, -1.1, 1.15], [1.8, 1.1, 1.75]);
-    machines.push(formwork);
-    let mut mixer = truck(stand(next(9.0), c), -along, 9.0);
-    mixer.rod(WHITE, &[[-3.7, 0.0, 2.9], [1.7, 0.0, 2.25]], 1.15, 14);
-    mixer.block(DARK, [-4.7, -0.5, 2.6], [-3.9, 0.5, 3.6]);
-    machines.push(mixer);
-    machines.push(pump(stand(next(10.0), c), -along));
-    let mut slabs = truck(stand(next(9.0), c), -along, 9.0);
-    for k in 0..3 {
-        let z = 1.23 + 0.28 * k as f32;
-        slabs.block(CONCRETE, [-4.1, -1.2, z], [1.7, 1.2, z + 0.2]);
-        [-3.0f32, 0.6].iter().for_each(|x| slabs.block(WOOD, [x - 0.05, -1.2, z - 0.08], [x + 0.05, 1.2, z]));
-    }
-    machines.push(slabs);
+/// Where a machine stands when the project says so: its middle seen from above (none: where it
+/// stands of itself) and how far it is turned from the way it stands of itself (degrees).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Place {
+    pub at: Option<Vec2>,
+    pub turned: f32,
+}
 
-    let mut made = Made::new("Site equipment", YELLOW, 400_000);
-    let count = machines.len();
-    for (machine, (name, step)) in machines.into_iter().zip(MACHINES) {
-        for (colour, mesh) in machine.parts {
-            made.coloured(mesh, serde_json::json!({ "Name": name, "IfcType": "IfcVehicle", "Stage": "Equipment", "UsedFor": step }), colour);
+/// Where a machine was put: its name, its middle and its turn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stand {
+    pub name: &'static str,
+    pub at: Vec2,
+    pub turned: f32,
+}
+
+/// The machine `k` of [`MACHINES`] at `at`, heading `ahead`.
+fn machine(k: usize, at: Vec3, ahead: Vec2) -> Machine {
+    match k {
+        0 => pile_rig(at, ahead),
+        1 => excavator(at, ahead),
+        2 => {
+            let mut piles = truck(at, ahead, 16.0);
+            for (row, ys) in [&[-0.75f32, -0.25, 0.25, 0.75][..], &[-0.5, 0.0, 0.5]].into_iter().enumerate() {
+                let z = 1.15 + 0.3 * row as f32;
+                ys.iter().for_each(|y| piles.block(CONCRETE, [-7.7, y - 0.15, z], [5.3, y + 0.15, z + 0.3]));
+            }
+            piles
+        }
+        3 => crane(at, ahead),
+        4 => {
+            let mut cages = truck(at, ahead, 9.0);
+            let standard = Cage { name: String::new(), width: 0.4, top: (4, 0.012), bottom: (4, 0.012), flank: (2, 0.008), stirrups: (0.008, 0.25) };
+            for y in [-0.7f32, 0.0, 0.7] {
+                let middle = cages.p([-1.2, y, 0.0]);
+                let lying = Boxed { centre: middle.truncate(), along: cages.ahead.truncate(), length: 6.0, width: 0.4, low: middle.z + 1.15, high: middle.z + 1.75 };
+                let mesh = cages.part(RUST);
+                cage_bars(&lying, &standard, 0.0).iter().for_each(|bar| mesh.bar(bar));
+            }
+            cages
+        }
+        5 => {
+            let mut formwork = truck(at, ahead, 9.0);
+            formwork.block(WOOD, [-4.2, -1.1, 1.15], [1.8, 1.1, 1.75]);
+            formwork
+        }
+        6 => {
+            let mut mixer = truck(at, ahead, 9.0);
+            mixer.rod(WHITE, &[[-3.7, 0.0, 2.9], [1.7, 0.0, 2.25]], 1.15, 14);
+            mixer.block(DARK, [-4.7, -0.5, 2.6], [-3.9, 0.5, 3.6]);
+            mixer
+        }
+        7 => pump(at, ahead),
+        _ => {
+            let mut slabs = truck(at, ahead, 9.0);
+            for k in 0..3 {
+                let z = 1.23 + 0.28 * k as f32;
+                slabs.block(CONCRETE, [-4.1, -1.2, z], [1.7, 1.2, z + 0.2]);
+                [-3.0f32, 0.6].iter().for_each(|x| slabs.block(WOOD, [x - 0.05, -1.2, z - 0.08], [x + 0.05, 1.2, z]));
+            }
+            slabs
         }
     }
-    Some((made.layer, count))
+}
+
+/// The machines beside the foundation of `hosts`, as a layer: an element per machine and
+/// colour. A machine stands where `places` says (by its name), else in its row beside the
+/// foundation. Without hosts there is no site to stand on. With the layer: where each machine
+/// was put, and the level they stand on.
+pub fn equipment(hosts: &[Host], places: &HashMap<String, Place>) -> Option<(Layer, Vec<Stand>, f32)> {
+    let all: Vec<Vec3> = hosts.iter().flat_map(|h| h.points.iter().copied()).collect();
+    // the site runs the way most of its footing beams do, by their length, square to it counted
+    // too (the way the building stands), not the way a cloud of piles happens to spread or one
+    // beam askew runs; its long side is the one the rows stand along
+    let beams: Vec<Boxed> = hosts.iter().filter(|h| !h.pile).filter_map(|h| boxed(&h.points)).filter(|b| b.length > 2.0 * b.width).collect();
+    let with = |way: Vec2| -> f32 { beams.iter().filter(|b| { let c = b.along.dot(way).abs(); c > 0.996 || c < 0.087 }).map(|b| b.length).sum() };
+    let most = beams.iter().max_by(|a, b| with(a.along).total_cmp(&with(b.along))).copied();
+    let site = match most {
+        Some(beam) if !all.is_empty() => {
+            let site = boxed_along(&all, beam.along);
+            if site.width > site.length { boxed_along(&all, beam.along.perp()) } else { site }
+        }
+        _ => boxed(&all)?,
+    };
+    let (along, across) = (site.along, site.along.perp());
+    let stand = |a: f32, c: f32| site.centre + along * a + across * c;
+    let (half, edge) = (site.length / 2.0, site.width / 2.0);
+    // one side: the rig and the excavator face the work, the others stand along it with the work
+    // to their left; the other side: the trucks of the foundation and the floors
+    let near = [(4.0, 6.0, across), (3.0, 8.0, across), (16.0, 5.25, along), (12.0, 6.0, along)];
+    let far = [9.0f32, 9.0, 9.0, 10.0, 9.0];
+    let mut own: Vec<(Vec2, Vec2)> = Vec::new();
+    let mut a = -half;
+    for (length, off, ahead) in near {
+        own.push((stand(a + length / 2.0, -edge - off), ahead));
+        a += length + 2.0;
+    }
+    let mut a = half;
+    for length in far {
+        own.push((stand(a - length / 2.0, edge + 5.25), -along));
+        a -= length + 2.0;
+    }
+    let mut made = Made::new("Site equipment", YELLOW, 400_000);
+    let mut stands = Vec::new();
+    for (k, ((name, step), (at, ahead))) in MACHINES.into_iter().zip(own).enumerate() {
+        let place = places.get(name).copied().unwrap_or_default();
+        let at = place.at.unwrap_or(at);
+        let ahead = Vec2::from_angle(place.turned.to_radians()).rotate(ahead);
+        for (colour, mesh) in machine(k, at.extend(site.high), ahead).parts {
+            made.coloured(mesh, serde_json::json!({ "Name": name, "IfcType": "IfcVehicle", "Stage": "Equipment", "UsedFor": step }), colour);
+        }
+        stands.push(Stand { name, at, turned: place.turned });
+    }
+    Some((made.layer, stands, site.high))
 }
 
 #[cfg(test)]
@@ -256,8 +304,9 @@ mod tests {
     fn the_machines_stand_beside_the_foundation_on_its_level() {
         // a foundation of 30 x 10 m, its top 0.4 m under zero
         let hosts = [host(false, [0.0, 0.0, -1.0], [30.0, 0.4, -0.4]), host(false, [0.0, 9.6, -1.0], [30.0, 10.0, -0.4]), host(true, [5.0, 0.1, -18.0], [5.2, 0.3, -1.0])];
-        let (layer, count) = equipment(&hosts).expect("a site");
-        assert_eq!(count, MACHINES.len());
+        let (layer, stands, ground) = equipment(&hosts, &HashMap::new()).expect("a site");
+        let count = stands.len();
+        assert_eq!((count, ground), (MACHINES.len(), -0.4));
         let names: Vec<String> = layer.props.iter().filter_map(|(_, p)| serde_json::from_str::<serde_json::Value>(p).ok()?["Name"].as_str().map(String::from)).collect();
         for (name, _) in MACHINES {
             assert!(names.iter().any(|n| n == name), "{name} not among {names:?}");
@@ -272,7 +321,21 @@ mod tests {
         assert!((low + 0.4).abs() < 1e-4, "{low}");
         let inside = layer.positions.chunks_exact(3).filter(|p| p[2] < 1.6 && p[0] > 0.0 && p[0] < 30.0 && p[1] > 0.0 && p[1] < 10.0).count();
         assert_eq!(inside, 0);
+        // a machine the project puts elsewhere stands there, turned as it says; the others stay
+        let rig = stands[0].clone();
+        let places = HashMap::from([("Pile rig".to_string(), Place { at: Some(Vec2::new(-40.0, -40.0)), turned: 90.0 })]);
+        let (moved, again, _) = equipment(&hosts, &places).expect("a site");
+        assert_eq!((again[0].at, again[0].turned, &again[1..]), (Vec2::new(-40.0, -40.0), 90.0, &stands[1..]));
+        assert!(rig.at.distance(again[0].at) > 30.0);
+        let around = moved.positions.chunks_exact(3).filter(|p| (Vec2::new(p[0], p[1]) - Vec2::new(-40.0, -40.0)).length() < 6.0).count();
+        assert!(around > 100, "{around}");
+        // an L of piles spreads askew, and one long beam runs askew; the rows follow what most
+        // beams do, here along x and y
+        let slant = Host { name: "s".into(), key: "s".into(), pile: false, points: (0..8).map(|k| Vec3::new(if k & 1 == 0 { 0.0 } else { 20.0 }, if k & 1 == 0 { 0.0 } else { 20.0 }, if k & 4 == 0 { -1.0 } else { -0.4 }) + Vec3::new(-0.2, 0.2, 0.0) * if k & 2 == 0 { -1.0 } else { 1.0 }).collect() };
+        let askew = [slant, host(false, [0.0, 0.0, -1.0], [30.0, 0.4, -0.4]), host(false, [0.0, 0.0, -1.0], [0.4, 20.0, -0.4]), host(true, [0.0, 20.0, -9.0], [0.3, 20.3, -1.0]), host(true, [29.0, 0.0, -9.0], [29.3, 0.3, -1.0]), host(true, [0.0, 0.0, -9.0], [0.3, 0.3, -1.0])];
+        let (_, rows, _) = equipment(&askew, &HashMap::new()).expect("a site");
+        assert!((rows[2].at.y - rows[3].at.y).abs() < 1.0 && (rows[4].at.y - rows[8].at.y).abs() < 1e-3, "{rows:?}");
         // no site, no equipment
-        assert!(equipment(&[]).is_none());
+        assert!(equipment(&[], &HashMap::new()).is_none());
     }
 }

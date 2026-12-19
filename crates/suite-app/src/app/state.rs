@@ -67,6 +67,10 @@ pub struct App {
     /// around an embedded viewer switches its models on and off one by one, and a file that
     /// layered over the one before would be read together with it again.
     pub models_apart: bool,
+    /// The last click in the 3D view: its number (one more with every click) and the ray under
+    /// it (a point and a direction, as the view shows the models). A page around the viewer
+    /// asks for it to put something down where the user points.
+    pub clicked: Option<(u64, glam::Vec3, glam::Vec3)>,
     /// Where the models that are added next stand (moved, and turned in degrees), in the order
     /// they come; one without a place (`None`) is laid on the first by its grids as always. So a
     /// model with a place of its own is at it when the scene is built, and not moved after.
@@ -494,6 +498,7 @@ impl Default for App {
             aligned: Vec::new(),
             layer_stack: (Vec::new(), None),
             models_apart: false,
+            clicked: None,
             placing_added: Default::default(),
             hiding_added: Default::default(),
             layer_bounds: Default::default(),

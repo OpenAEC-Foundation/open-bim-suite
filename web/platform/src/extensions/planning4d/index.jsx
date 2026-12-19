@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { withModel, withPlatform } from "../../project.js";
-import { KINDS, addDays, daysBetween, elementsOf, sequence as sequenceOf, sequenceFrom, span, stateOn, tasksOf } from "./planning.js";
+import { KINDS, MACHINES, onLevel, addDays, daysBetween, elementsOf, sequence as sequenceOf, sequenceFrom, span, stateOn, tasksOf } from "./planning.js";
 
 // The extension 4D planning: the planning of the project over its model. The tasks come from
 // the planning file (IFC as Open Planner Studio saves it, or a CSV: number, name, start, finish);
@@ -21,6 +21,19 @@ const CAGES = [
 ];
 const cagesOf = (project) => platformOf(project).cages ?? CAGES;
 const AIDS = "Construction aids.ifcx";
+const EQUIPMENT = "Site equipment.ifcx";
+// where the machines of the site stand, when the project put them elsewhere than in their rows
+const equipmentOf = (project) => ({ ground: 0, places: {}, ...(platformOf(project).equipment ?? {}) });
+const folderOf = (project) => project.file.replace(/[.]project[.]ifcx$/, "");
+
+/** Makes the machines of the site anew, as the model Site equipment of the project, each where `places` says. */
+async function makeEquipment(project, run, known, places) {
+  const made = await run("construction_aids", { aids: false, name: EQUIPMENT, piles: known.piles, footings: known.footings, machines: places });
+  const folder = folderOf(project);
+  const answer = await fetch(`${folder}/${encodeURIComponent(EQUIPMENT)}`, { method: "PUT", body: made.text });
+  if (!answer.ok) throw new Error(`the project's folder does not take the file (HTTP ${answer.status})`);
+  return { made, path: `${folder.split("/").pop()}/${EQUIPMENT}`, megabytes: (made.text.length / 1048576).toFixed(1).replace(".", ",") };
+}
 // the words a model's piles and footings are known by (class, name or layer; a minus: not those)
 const WORDS = { piles: "ifcpile, funderingspaal, -bestaand", footings: "ifcfooting, funderingsbalk, balk_beton, -bestaand" };
 const wordsOf = (project) => ({ ...WORDS, ...(platformOf(project).aids ?? {}) });
@@ -41,7 +54,7 @@ async function elementsShown(run) {
   return all;
 }
 
-function Planning({ project, editable, keep, run, openPlanner }) {
+function Planning({ project, editable, keep, run, openPlanner, reloadModel }) {
   const [state, setState] = useState(() => saved(project));
   const [changed, setChanged] = useState(false);
   const [note, setNote] = useState(null);
@@ -116,14 +129,19 @@ function Planning({ project, editable, keep, run, openPlanner }) {
     setMaking(true);
     setNote(null);
     try {
-      const made = await run("construction_aids", { cages, name: AIDS, piles: known.piles, footings: known.footings });
-      const folder = project.file.replace(/[.]project[.]ifcx$/, "");
+      const made = await run("construction_aids", { cages, name: AIDS, piles: known.piles, footings: known.footings, equipment: false });
+      const site = equipmentOf(project);
+      const machines = await makeEquipment(project, run, known, site.places);
+      const folder = folderOf(project);
       const answer = await fetch(`${folder}/${encodeURIComponent(AIDS)}`, { method: "PUT", body: made.text });
       if (!answer.ok) throw new Error(`the project's folder does not take the file (HTTP ${answer.status})`);
       const megabytes = (made.text.length / 1048576).toFixed(1).replace(".", ",");
-      await keep(withPlatform(withModel(project.source, `${folder.split("/").pop()}/${AIDS}`, "Construction aids", `IFCX · ${megabytes} MB · made from the foundation`, "Contractor", "made from the piles and footings in the view"), { planning4d: state, cages, aids: known }));
+      const withAids = withModel(project.source, `${folder.split("/").pop()}/${AIDS}`, "Construction aids", `IFCX · ${megabytes} MB · made from the foundation`, "Contractor", "made from the piles and footings in the view");
+      await keep(withPlatform(withModel(withAids, machines.path, "Site equipment", `IFCX · ${machines.megabytes} MB · made beside the foundation`, "Contractor", "the machines of the site, beside the foundation in the view"), { planning4d: state, cages, aids: known, equipment: { ...site, ground: machines.made.ground ?? 0 } }));
       setChanged(false);
-      setNote(`Made from ${made.piles} piles and ${made.footings} footings: ${made.overlengths} pile overlengths, ${made.starters} sets of starter bars, ${made.cages} cages (${made.bars} bars), ${made.formworks} formworks and ${made.machines ?? 0} machines of the site beside the foundation. The model Construction aids is among the models now: switch it on there (reload the page first when it was on already).`);
+      await reloadModel?.(`${folder.split("/").pop()}/${AIDS}`);
+      await reloadModel?.(machines.path);
+      setNote(`Made from ${made.piles} piles and ${made.footings} footings: ${made.overlengths} pile overlengths, ${made.starters} sets of starter bars, ${made.cages} cages (${made.bars} bars), ${made.formworks} formworks; and ${machines.made.machines} machines of the site beside the foundation. The models Construction aids and Site equipment are among the models and switched on; the pane 4D beside the model puts a machine elsewhere.`);
     } catch (e) {
       setNote(`The construction aids could not be made: ${e.message ?? e}`);
     }
@@ -312,8 +330,63 @@ function Planning({ project, editable, keep, run, openPlanner }) {
 }
 
 /** The pane beside the model: the day of the planning, and the model as it stands then. */
-function Day({ project, run, ready }) {
+function Day({ project, run, ready, editable, keep, reloadModel }) {
   const { tasks, links, kinds, uses } = saved(project);
+  const site = equipmentOf(project);
+  const hasEquipment = (platformOf(project).models ?? []).some((m) => String(m.path).endsWith(EQUIPMENT));
+  const [moving, setMoving] = useState(null);
+  const [said, setSaid] = useState(null);
+  const asked = useRef(0);
+  // the machines made anew with `places`, kept in the project and shown in the place of the old
+  const put = async (places) => {
+    setSaid("Putting the machine there…");
+    try {
+      const made = await makeEquipment(project, run, wordsOf(project), places);
+      await keep(withPlatform(project.source, { equipment: { ground: made.made.ground ?? site.ground, places } }));
+      elements.current = null;
+      await reloadModel?.(made.path);
+      setSaid(null);
+    } catch (e) {
+      setSaid(`The machine could not be moved: ${e.message ?? e}`);
+    }
+  };
+  // moving: the next click in the model says where the machine stands, on the level of the site
+  const move = async (name) => {
+    const turn = (asked.current += 1);
+    setMoving(name);
+    setSaid(null);
+    const before = (await run("clicked").catch(() => null))?.n ?? 0;
+    for (let k = 0; k < 600 && asked.current === turn; k++) {
+      await new Promise((r) => setTimeout(r, 200));
+      const click = await run("clicked").catch(() => null);
+      if (!click || click.n === before) continue;
+      const at = onLevel(click.origin, click.direction, site.ground);
+      setMoving(null);
+      if (!at) return setSaid("That click does not meet the ground: look at the site from above and click again.");
+      return put({ ...site.places, [name]: { ...(site.places[name] ?? { turned: 0 }), at } });
+    }
+    if (asked.current === turn) setMoving(null);
+  };
+  const turn = (name) => put({ ...site.places, [name]: { ...(site.places[name] ?? {}), turned: (((site.places[name]?.turned ?? 0) + 90) % 360) } });
+  const back = (name) => put(Object.fromEntries(Object.entries(site.places).filter(([n]) => n !== name)));
+  const equipment = editable && hasEquipment && (
+    <details className="p4-equipment">
+      <summary>Site equipment</summary>
+      <p className="lead small">{moving ? `Click in the model where the ${moving.toLowerCase()} must stand.` : said ?? "Move puts a machine where you click next in the model; Turn turns it a quarter."}</p>
+      <ul>
+        {MACHINES.map((name) => (
+          <li key={name} className={moving === name ? "on" : ""}>
+            <span>{name}</span>
+            <button disabled={!ready} onClick={() => (moving === name ? (asked.current += 1, setMoving(null)) : move(name))}>{moving === name ? "Cancel" : "Move"}</button>
+            <button disabled={!ready || Boolean(moving)} onClick={() => turn(name)} title="Turns the machine a quarter to the left">Turn</button>
+            {site.places[name] && (
+              <button disabled={!ready || Boolean(moving)} onClick={() => back(name)} title="Back to its place in the row beside the foundation">Reset</button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
   const days = useMemo(() => span(tasks), [project.source]);
   const length = days ? daysBetween(days.from, days.to) : 0;
   const [at, setAt] = useState(null);
@@ -356,7 +429,12 @@ function Day({ project, run, ready }) {
     const timer = setInterval(() => setAt((n) => (n === null ? 0 : n >= length ? (setPlaying(false), n) : Math.min(n + 7, length))), 1000);
     return () => clearInterval(timer);
   }, [playing, length]);
-  if (!days) return <p className="hint">No planning yet: read one on the tab 4D planning and link its tasks to elements.</p>;
+  if (!days) return (
+    <>
+      <p className="hint">No planning yet: read one on the tab 4D planning and link its tasks to elements.</p>
+      {equipment}
+    </>
+  );
   const date = at === null ? null : addDays(days.from, at);
   const running = date ? tasks.filter((t) => t.start <= date && date < t.finish && !t.milestone) : [];
   return (
@@ -394,6 +472,7 @@ function Day({ project, run, ready }) {
           ))}
         </ul>
       )}
+      {equipment}
     </div>
   );
 }

@@ -684,6 +684,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .schedule-table td.none { padding: 18px; color: var(--theme-text-secondary); text-align: center; }
 .sheet.schedules[hidden] { display: none; }
 
+.p4-equipment { margin-top: 12px; }
+.p4-equipment summary { cursor: pointer; font-weight: 600; }
+.p4-equipment ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.p4-equipment li { display: flex; gap: 4px; align-items: center; }
+.p4-equipment li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p4-equipment li.on span { color: var(--theme-accent-tint); font-weight: 600; }
+.p4-equipment li button { padding: 2px 8px; }
 /* the cages of the construction sequence: a pair of small fields per kind of bar */
 .p4-cages { max-width: 860px; }
 .p4-cages input { min-width: 0; }
