@@ -33,6 +33,7 @@ pub mod predicates;
 pub mod profile;
 pub mod reinforcement;
 pub mod fitted;
+pub mod frame_joints;
 pub mod surface;
 pub mod studio;
 pub mod solid;
