@@ -4188,6 +4188,34 @@ pub mod sketch {
     }
 
     #[test]
+    fn shift_holds_a_line_of_the_sketch_straight_on_from_its_last_point() {
+        let (mut app, _) = floor();
+        let _ = app.update(Message::EditMode);
+        let lines = |app: &App| app.modeller.sketch.as_ref().unwrap().segments.len();
+        let before = lines(&app);
+        type_keys(&mut app, "li");
+        // without Shift a line goes where it is clicked, askew as it may be
+        click(&mut app, 1.0, 1.0);
+        click(&mut app, 3.0, 1.4);
+        let s = *app.modeller.sketch.as_ref().unwrap().segments.last().unwrap();
+        assert!(lines(&app) == before + 1 && (s.b - glam::DVec2::new(3.0, 1.4)).length() < 1e-9, "{s:?}");
+        // with Shift held the next one runs level from there, as far as the cursor is along it,
+        // and the one after it plumb
+        let _ = app.update(Message::Modifiers(iced::keyboard::Modifiers::SHIFT));
+        click(&mut app, 5.0, 1.9);
+        let s = *app.modeller.sketch.as_ref().unwrap().segments.last().unwrap();
+        assert!((s.a - glam::DVec2::new(3.0, 1.4)).length() < 1e-9 && (s.b - glam::DVec2::new(5.0, 1.4)).length() < 1e-9, "{s:?}");
+        click(&mut app, 5.6, 5.0);
+        let s = *app.modeller.sketch.as_ref().unwrap().segments.last().unwrap();
+        assert!(lines(&app) == before + 3 && (s.b - glam::DVec2::new(5.0, 5.0)).length() < 1e-9, "{s:?}");
+        // released, it is free again
+        let _ = app.update(Message::Modifiers(iced::keyboard::Modifiers::empty()));
+        click(&mut app, 8.0, 6.5);
+        let s = *app.modeller.sketch.as_ref().unwrap().segments.last().unwrap();
+        assert!(lines(&app) == before + 4 && (s.b - glam::DVec2::new(8.0, 6.5)).length() < 1e-9, "{s:?}");
+    }
+
+    #[test]
     fn a_rectangle_drawn_on_a_floor_and_trimmed_becomes_its_outline() {
         let (mut app, id) = floor();
         let _ = app.update(Message::EditMode);

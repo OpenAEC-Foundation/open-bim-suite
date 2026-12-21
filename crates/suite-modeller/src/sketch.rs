@@ -1065,7 +1065,8 @@ pub impl App {
     }
 
     /// Where a click at viewport point (x, y) lands in the sketch: on a point of the sketch or of
-    /// another element near the cursor, else on the sketch's plane, rounded.
+    /// another element near the cursor, else on the sketch's plane, rounded; and with Shift
+    /// held, straight on from the last point of the line being drawn.
     fn sketch_point(&self, x: f32, y: f32, width: f32, height: f32, but: Option<DVec2>) -> Option<DVec2> {
         let sketch = self.modeller.sketch.as_ref()?;
         let own = sketch.points().into_iter().filter(|p| but.is_none_or(|b| b.distance(*p) > MEET));
@@ -1089,15 +1090,21 @@ pub impl App {
                 }
             }
         }?;
-        // square only: a line, and a stair's climb line, run along x or y from their last point
+        // What holds a line, and a stair's climb line, to a direction from their last point,
+        // whatever the point landed on: Shift held (the angle steps, strictly, as it holds a
+        // tool's clicks), in a floor's sketch and in a wall's face alike, where the steps are
+        // level and plumb; and square only (along x or y, in plan). Ortho alone does not: an
+        // outline is as often cut askew as not.
         let from = match sketch.tool {
             SketchTool::Line => sketch.first,
             SketchTool::Path => sketch.path.last().copied(),
             _ => None,
         };
-        Some(match from.filter(|_| self.modeller.snaps.square && but.is_none() && sketch.face.is_none()) {
-            Some(from) => super::snaps::squared(from, free),
-            None => free,
+        let snaps = self.modeller.snaps;
+        Some(match from.filter(|_| but.is_none()) {
+            Some(from) if self.modifiers.shift() => self.modeller.angles.lock(from, free, None),
+            Some(from) if snaps.square && sketch.face.is_none() => super::snaps::squared(from, free),
+            _ => free,
         })
     }
 
