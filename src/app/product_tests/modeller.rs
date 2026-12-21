@@ -524,6 +524,20 @@ pub mod dim_refs {
     }
 
     #[test]
+    fn the_lines_a_floor_plan_draws_are_lines_to_land_on() {
+        use suite_modeller::snaps::SnapsExt;
+        // what the plan cuts is drawn as lines, whatever file it is of: each is there to land on
+        let (app, _) = plan_open();
+        let cut: Vec<_> = app.face_outlines_except(ElementId(0)).into_iter().filter(|(ring, _, _)| ring.len() == 2).collect();
+        assert!(!cut.is_empty(), "the lines of the cut");
+        let half = thickness_of(&app, 1) / 2.0;
+        assert!(cut.iter().any(|(ring, _, _)| ring.iter().all(|p| (p.y - half).abs() < 1e-4)), "the face of the first wall as the plan draws it");
+        // no plan shown: only the elements themselves
+        let (app, _) = dimensioned();
+        assert!(app.face_outlines_except(ElementId(0)).iter().all(|(ring, _, _)| ring.len() != 2));
+    }
+
+    #[test]
     fn a_dimension_clicked_beside_a_grid_line_or_a_face_lands_on_it() {
         let (mut app, plan) = plan_open();
         app.modeller.model.add_grid(DVec2::new(1.0, -1.0), DVec2::new(1.0, 4.0)).unwrap();

@@ -136,6 +136,14 @@ pub impl App {
                 Shape::Connection(_) => {}
             }
         }
+        // what the floor plan shown draws: a wall of a file open beside the project (a Revit or
+        // an IFC file) has no axis here, but the plan cuts it, and the lines of that cut are its
+        // faces. Each is a line to land on, with its ends and its middle.
+        if let Some(cut) = self.shown_view().filter(|v| self.document.plan(v).is_some()).and_then(|v| self.cuts.get(v)) {
+            let z = self.work_plane().0;
+            let point = |q: &[f32; 2]| DVec2::new(q[0] as f64, q[1] as f64);
+            rings.extend(crate::drawing::drawn(cut).map(|[a, b]| (point(a), point(b))).filter(|(a, b)| a.distance_squared(*b) > 1e-8).map(|(a, b)| (vec![a, b], z, z)));
+        }
         rings
     }
 
