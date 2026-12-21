@@ -1236,6 +1236,7 @@ pub impl App {
             Message::ShowSchedule(i) => return self.show_schedule(i),
             Message::CloseSchedule(i) => return self.close_schedule(i),
             Message::ExportSchedules => return self.export_schedules(),
+            Message::ExportBars => return self.export_bars(),
             Message::ScheduleRow(s, r) => self.select_row(s, r),
             Message::ScheduleScroll(v) => return self.scrolled(v),
             Message::OpenIfc => return self.open_ifc(),

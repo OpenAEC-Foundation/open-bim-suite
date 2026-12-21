@@ -340,6 +340,28 @@ pub impl crate::app::App {
         }
     }
 
+    /// The bars of the whole model as a bending shop orders them: every bar as it is bent and
+    /// cut (see `bim_core::reinforcement::detailing`), equal bars of all elements under one
+    /// mark. Empty when nothing is reinforced.
+    fn bending_marks(&self) -> Vec<bim_core::reinforcement::detailing::Mark> {
+        use bim_core::reinforcement::detailing::{marks, Detailing};
+        let rules = Detailing::default();
+        let model = &self.modeller.model;
+        let bars: Vec<_> = model.iter().filter_map(|e| crate::element_props::bars_of(model, e)?.ok()).flatten().flat_map(|row| row.pieces(&rules)).collect();
+        marks(&bars)
+    }
+
+    /// The bending schedule as a file a bending machine reads (the BVBS exchange format), named
+    /// after the project; none when nothing is reinforced.
+    fn bar_exchange_impl(&self) -> Option<String> {
+        let schedule = self.bending_marks();
+        if schedule.is_empty() {
+            return None;
+        }
+        let project = self.model.as_ref().and_then(|m| m.path.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "project".into());
+        Some(bim_core::reinforcement::detailing::bvbs(&project, "1", "B500B", &schedule))
+    }
+
     /// The mark of the first row `id` has in the bar schedule: its rows are marked on from it.
     fn first_mark_impl(&self, id: bim_core::ElementId) -> usize {
         let model = &self.modeller.model;
@@ -377,19 +399,25 @@ pub impl crate::app::App {
                     BarShape::Hairpin(a, b) => (words[18], Some((a, b))),
                 };
                 let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
-                let cells = [
-                    Some(e.name.clone()),
-                    Some(mark.to_string()),
-                    Some(kind.to_string()),
-                    Some(mm(bar.diameter)),
-                    Some(bar.count.to_string()),
-                    Some(form.to_string()),
-                    legs.map(|(a, _)| mm(a)),
-                    legs.map(|(_, b)| mm(b)),
-                    Some(mm(bar.length)),
-                    Some(format!("{:.1}", bar.weight())),
-                ];
-                rows.push(crate::model::ScheduleRow { cells: cells.into_iter().collect(), elements: if alone { vec![e.id.0] } else { Vec::new() }, ..Default::default() });
+                // the bar as the shop makes it: cut to the length of its centre line round its
+                // bends, and one longer than the stock as the pieces that lap (3a, 3b, …)
+                let pieces = bar.pieces(&bim_core::reinforcement::detailing::Detailing::default());
+                for (k, (piece, count)) in pieces.iter().enumerate() {
+                    let marked = if pieces.len() > 1 { format!("{mark}{}", (b'a' + (k as u8).min(25)) as char) } else { mark.to_string() };
+                    let cells = [
+                        Some(e.name.clone()),
+                        Some(marked),
+                        Some(kind.to_string()),
+                        Some(mm(bar.diameter)),
+                        Some(count.to_string()),
+                        Some(form.to_string()),
+                        legs.map(|(a, _)| mm(a)),
+                        legs.map(|(_, b)| mm(b)),
+                        Some(mm(piece.length())),
+                        Some(format!("{:.1}", piece.weight() * f64::from(*count))),
+                    ];
+                    rows.push(crate::model::ScheduleRow { cells: cells.into_iter().collect(), elements: if alone { vec![e.id.0] } else { Vec::new() }, ..Default::default() });
+                }
             }
         }
         let named = std::mem::replace(&mut self.modeller.bar_schedule, words[0].to_string());

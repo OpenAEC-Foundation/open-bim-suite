@@ -3933,7 +3933,7 @@ pub mod rebar {
         // 2.94 of line takes 20 hairpins: a row of the schedule, and in the model three rods each
         let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
         let last: Vec<String> = listed.rows.last().unwrap().cells[1..9].iter().map(|c| c.clone().unwrap_or_default()).collect();
-        assert_eq!(last, ["5", "extra", "8", "20", "hairpin", "600", "146", "1346"]);
+        assert_eq!(last, ["5", "extra", "8", "20", "hairpin", "600", "146", "1321"]);
         // the drawing names them at the line
         app.select_modelled(slab);
         let _ = app.update(Message::ElementDrawing(Language::English));
@@ -5808,8 +5808,26 @@ pub mod structure {
         let cells: Vec<Vec<String>> = listed.rows.iter().map(|r| r.cells.iter().map(|c| c.clone().unwrap_or_default()).collect()).collect();
         assert_eq!(cells[0], ["Beam 1", "1", "top", "12", "2", "straight", "", "", "5940", "10.5"]);
         assert_eq!(cells[1][..9], ["Beam 1", "2", "bottom", "16", "3", "straight", "", "", "5940"]);
-        assert_eq!(cells[2][..9], ["Beam 1", "3", "stirrup", "8", "40", "stirrup", "232", "432", "1488"]);
+        // a stirrup is cut to the length of its centre line round its five bends
+        assert_eq!(cells[2][..9], ["Beam 1", "3", "stirrup", "8", "40", "stirrup", "232", "432", "1468"]);
         assert_eq!(listed.rows[0].elements, vec![id.0]);
+        // for the bending shop: a line a mark, the thickest bars first
+        let exchange = app.bar_exchange().expect("the bending schedule");
+        let lines: Vec<&str> = exchange.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].contains("@p1@l5940@n3@") && lines[0].contains("@d16@gB500B@") && lines[2].contains("@p3@l1468@n40@") && lines[2].contains("@Gl80@w135@l240@w90@l440@w90@l240@w90@l440@w135@l80@w0@C"), "{exchange}");
+        // a beam longer than the bars are delivered in: its bars are pieces that lap (4a, 4b)
+        let long = app.add_element("Long", app.work_plane().2, Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, 8.0, 3.0), end: DVec3::new(20.0, 8.0, 3.0), profile: ProfileDef::Rectangle { width: 0.3, height: 0.5 }, roll: 0.0 })).unwrap();
+        select(&mut app, long);
+        let _ = app.update(Message::Reinforce(true));
+        let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
+        let of_long: Vec<Vec<String>> = listed.rows.iter().filter(|r| r.elements == vec![long.0]).map(|r| r.cells[1..5].iter().chain(&r.cells[8..9]).map(|c| c.clone().unwrap_or_default()).collect()).collect();
+        // top bars Ø12, held poorly: a lap of 1.5 × 613 mm, in whole centimetres 920
+        assert_eq!(of_long[..2], [["4a", "top", "12", "2", "12000"], ["4b", "top", "12", "2", "8860"]], "{of_long:?}");
+        assert!(of_long[2][0] == "5a" && of_long[4][..2] == ["6", "stirrup"], "{of_long:?}");
+        select(&mut app, long);
+        let _ = app.update(Message::Reinforce(false));
+        assert!(app.modeller.model.get(long).unwrap().reinforcement.is_none());
         // an I section takes none
         select(&mut app, steel);
         let _ = app.update(Message::Reinforce(true));

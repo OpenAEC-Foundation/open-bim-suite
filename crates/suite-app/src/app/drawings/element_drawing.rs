@@ -319,7 +319,9 @@ impl App {
             lines.push(format!("{}: {:.3} m³", l.text("Volume", "Volume"), frame.volume));
         }
         if let Some(Ok(bars)) = crate::app::common::bars::bars_of(&self.modeller.model, e) {
-            let weight: f64 = bars.iter().map(|b| b.weight()).sum();
+            // as the bending shop makes them: cut to their centre lines, long ones in pieces that lap
+            let rules = bim_core::reinforcement::detailing::Detailing::default();
+            let weight: f64 = bars.iter().flat_map(|b| b.pieces(&rules)).map(|(piece, count)| piece.weight() * f64::from(count)).sum();
             let what = match (&e.reinforcement, &e.nets) {
                 (Some(r), _) => crate::app::common::bars::bars_text(r),
                 (_, Some(n)) => crate::app::common::bars::nets_text(n, l.text("onder", "bottom"), l.text("boven", "top")),
@@ -337,7 +339,11 @@ impl App {
                     BarShape::Hairpin(a, b) => format!("{} {} × {}", l.text("haarspeld", "hairpin"), mm(a), mm(b)),
                     BarShape::Straight => l.text("recht", "straight").to_string(),
                 };
-                lines.push(format!("({}) {} Ø{} L = {} {form}", mark + k, bar.count, mm(bar.diameter), mm(bar.length)));
+                let pieces = bar.pieces(&rules);
+                for (p, (piece, count)) in pieces.iter().enumerate() {
+                    let marked = if pieces.len() > 1 { format!("{}{}", mark + k, (b'a' + (p as u8).min(25)) as char) } else { (mark + k).to_string() };
+                    lines.push(format!("({marked}) {count} Ø{} L = {} {form}", mm(bar.diameter), mm(piece.length())));
+                }
             }
         }
         lines

@@ -364,6 +364,8 @@ pub enum Message {
     CloseSchedule(usize),
     /// Writes the schedules to an Excel workbook, asked where.
     ExportSchedules,
+    /// Writes the bending schedule as a file for the bending machine, asked where.
+    ExportBars,
     /// Select the elements of a schedule row: schedule, row.
     ScheduleRow(usize, usize),
     ScheduleScroll(scrollable::Viewport),

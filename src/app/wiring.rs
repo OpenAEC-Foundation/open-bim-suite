@@ -15,6 +15,7 @@ pub(crate) fn hooks() -> Hooks {
         dimension_value_field: App::dimension_value_field_impl,
         drawn_picked: App::drawn_picked_impl,
         first_mark: App::first_mark_impl,
+        bar_exchange: App::bar_exchange_impl,
         level_added: App::level_added_impl,
         rebar_signs: App::rebar_signs_impl,
         selected_modelled: App::selected_modelled_impl,

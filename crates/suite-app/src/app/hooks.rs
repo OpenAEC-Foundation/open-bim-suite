@@ -25,6 +25,8 @@ pub struct Hooks {
     pub drawn_picked: fn(&App) -> Option<(std::sync::Arc<str>, std::ops::Range<usize>)>,
     /// Provided by the Modeller; see [`App::first_mark`].
     pub first_mark: fn(&App, bim_core::ElementId) -> usize,
+    /// Provided by the Modeller; see [`App::bar_exchange`].
+    pub bar_exchange: fn(&App) -> Option<String>,
     /// Provided by the Modeller; see [`App::level_added`].
     pub level_added: fn(&mut App, &str),
     /// Provided by the Modeller; see [`App::rebar_signs`].
@@ -170,6 +172,12 @@ impl App {
     /// work plane say nothing.
     pub fn drawn_picked(&self) -> Option<(std::sync::Arc<str>, std::ops::Range<usize>)> {
         (hooks().drawn_picked)(self)
+    }
+
+    /// The bending schedule of the model as a file a bending machine reads (the BVBS exchange
+    /// format): equal bars of all elements under one mark. None when nothing is reinforced.
+    pub fn bar_exchange(&self) -> Option<String> {
+        (hooks().bar_exchange)(self)
     }
 
     /// The mark of the first row `id` has in the bar schedule: its rows are marked on from it.

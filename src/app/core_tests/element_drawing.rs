@@ -82,7 +82,7 @@ pub mod tests {
         assert!(high[0] > right);
         let text: Vec<&str> = view.notes.iter().map(|n| n.text.as_str()).collect();
         assert_eq!(&text[..3], ["(1) 2Ø12", "(3) Ø8-150", "(2) 3Ø16"]);
-        assert!(text.contains(&"(3) 40 Ø8 L = 1488 stirrup 232 × 432") && view.name.starts_with("Reinforcement drawing"), "{text:?}");
+        assert!(text.contains(&"(3) 40 Ø8 L = 1468 stirrup 232 × 432") && view.name.starts_with("Reinforcement drawing"), "{text:?}");
         assert!(text.contains(&"Reinforcement: 2Ø12 + 3Ø16, Ø8-150"), "{text:?}");
         // without reinforcement: no lines of its own
         app.select_modelled(id);

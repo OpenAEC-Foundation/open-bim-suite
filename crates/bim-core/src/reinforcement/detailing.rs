@@ -18,7 +18,7 @@
 //! - **From a calculation.** [`practical`] turns the steel a calculation asks for (mm² per
 //!   metre) into bars a fixer lays: a diameter and a spacing.
 
-use super::STEEL_DENSITY;
+use super::{BarKind, BarRow, BarShape, HOOK_DIAMETERS, STEEL_DENSITY};
 use glam::DVec2;
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -310,6 +310,17 @@ pub fn totals(schedule: &[Mark]) -> Vec<(f64, f64, f64)> {
     out
 }
 
+/// What a schedule comes to, for an estimate: the steel in all (kg), the steel in a cubic metre
+/// of the `concrete` it lies in (kg/m³; none without a volume), and the mean diameter of its
+/// bars by their length (metres; none without bars).
+pub fn quantities(schedule: &[Mark], concrete: f64) -> (f64, Option<f64>, Option<f64>) {
+    let order = totals(schedule);
+    let weight: f64 = order.iter().map(|row| row.2).sum();
+    let length: f64 = order.iter().map(|row| row.1).sum();
+    let mean = (length > 0.0).then(|| order.iter().map(|row| row.0 * row.1).sum::<f64>() / length);
+    (weight, (concrete > 0.0).then(|| weight / concrete), mean)
+}
+
 /// A schedule as the lines of a BVBS exchange file (BF2D, a bar bent in one plane): per mark its
 /// project and drawing, its number, the length it is cut to, how many, the weight of one, its
 /// diameter, its steel grade and its mandrel, then its legs and bends, and a checksum. Lengths
@@ -399,6 +410,53 @@ pub fn net_and_extra(everywhere: f64, at_most: f64) -> Option<(Laid, Option<Laid
     Some((net, extra))
 }
 
+/// What the bars of a project are detailed with: the concrete they lie in, their steel, the
+/// length they are delivered in, and the part of the bars lapped at one place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Detailing {
+    /// The cylinder strength of the concrete and the yield strength of the steel (N/mm²).
+    pub fck: f64,
+    pub fyk: f64,
+    pub stock: f64,
+    /// 0 to 1: all bars lapped at one place (1) asks for the longest lap.
+    pub lapped: f64,
+}
+
+impl Default for Detailing {
+    /// C30/37, B500, 12 m, every bar lapped at one place.
+    fn default() -> Self {
+        Self { fck: 30.0, fyk: 500.0, stock: STOCK_LENGTH, lapped: 1.0 }
+    }
+}
+
+impl BarRow {
+    /// The bar of this row as it is bent: a straight one as long as the row says, a stirrup
+    /// round its two sizes with its hooks, a hairpin as a U with its two legs.
+    pub fn bent(&self) -> Bent {
+        let d = self.diameter;
+        match self.shape {
+            BarShape::Straight => Bent::straight(self.length, d),
+            // (the row gives a stirrup on its centre line, a schedule its outside)
+            BarShape::Stirrup(w, h) => Bent::stirrup(w + d, h + d, HOOK_DIAMETERS * d, d),
+            BarShape::Hairpin(leg, apart) => Bent::u(leg, apart + d, leg, d),
+        }
+    }
+
+    /// The bars this row is made of, each with how many: the bar itself, or, a straight one
+    /// longer than the stock, the pieces it is cut into, lapping as `rules` ask (a bar in the
+    /// top of an element or drawn besides the usual ones is taken to be held poorly, which
+    /// asks for a longer lap).
+    pub fn pieces(&self, rules: &Detailing) -> Vec<(Bent, u32)> {
+        if self.shape != BarShape::Straight || self.length <= rules.stock + 1e-9 {
+            return vec![(self.bent(), self.count)];
+        }
+        let bond = if matches!(self.kind, BarKind::Bottom | BarKind::NetBottom) { Bond::Good } else { Bond::Poor };
+        // (a lap in whole centimetres, as it is drawn and laid)
+        let lap = (lap_length(self.diameter, rules.fyk, rules.fck, bond, rules.lapped) * 100.0).ceil() / 100.0;
+        straight_rows(&[(self.length, self.count)], self.diameter, rules.stock, lap)
+    }
+}
+
 /// Straight runs of bars (each: how long, and how many beside each other) as the bars a schedule
 /// lists: a run longer than the stock is cut into pieces that lap over `lap`, so its pieces are
 /// counted once for every bar of the run. Runs that cannot be made are left out.
@@ -427,6 +485,30 @@ pub fn count_along(length: f64, spacing: f64, cover: f64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_row_of_a_member_or_a_net_is_the_bar_a_shop_bends_and_long_ones_are_lapped() {
+        let rules = Detailing::default();
+        // a stirrup of 232 by 432 on its centre line, Ø8: 240 by 440 outside, hooks of 80
+        let stirrup = BarRow { kind: BarKind::Stirrup, diameter: 0.008, count: 20, length: 0.0, shape: BarShape::Stirrup(0.232, 0.432) };
+        let bent = stirrup.bent();
+        assert!(bent.name() == ShapeName::Stirrup && near(bent.legs[1], 0.24, 1e-9) && near(bent.legs[2], 0.44, 1e-9) && near(bent.legs[0], 0.08, 1e-9), "{bent:?}");
+        assert_eq!(stirrup.pieces(&rules), [(bent, 20)]);
+        // a hairpin with legs of 600, 230 apart on its centre line
+        let hairpin = BarRow { kind: BarKind::Extra, diameter: 0.012, count: 5, length: 0.0, shape: BarShape::Hairpin(0.6, 0.218) };
+        assert!(hairpin.bent().name() == ShapeName::U && near(hairpin.bent().legs[1], 0.23, 1e-9));
+        // a bottom bar of 9 m is one bar; one of 20 m is two that lap
+        let short = BarRow { kind: BarKind::NetBottom, diameter: 0.012, count: 30, length: 9.0, shape: BarShape::Straight };
+        assert_eq!(short.pieces(&rules), [(Bent::straight(9.0, 0.012), 30)]);
+        let long = BarRow { length: 20.0, ..short };
+        let made = long.pieces(&rules);
+        // Ø12 in C30/37, all lapped at one place: 1.5 × 429 mm, in whole centimetres 0.65
+        assert_eq!(made.len(), 2);
+        assert!(near(made[0].0.length(), 12.0, 1e-9) && near(made[1].0.length(), 20.0 - 12.0 + 0.65, 1e-9) && made.iter().all(|(_, n)| *n == 30), "{made:?}");
+        // the same bar in the top net laps longer
+        let top = BarRow { kind: BarKind::NetTop, ..long }.pieces(&rules);
+        assert!(top[1].0.length() > made[1].0.length());
+    }
 
     #[test]
     fn a_field_of_long_bars_and_its_edge_bars_come_into_the_schedule() {
@@ -540,6 +622,16 @@ mod tests {
         assert_eq!(order.len(), 2);
         assert!(near(order[0].0, 0.012, 1e-9) && near(order[0].1, 2.0 * 4.0 + 15.0 * 3.0, 1e-9));
         assert!(near(order[0].2, 53.0 * 0.888, 0.05), "{}", order[0].2);
+    }
+
+    #[test]
+    fn a_schedule_comes_to_a_weight_a_weight_per_cubic_metre_and_a_mean_diameter() {
+        // 100 m of Ø12 and 100 m of Ø20 in 2 m³ of concrete
+        let schedule = marks(&[(Bent::straight(10.0, 0.012), 10), (Bent::straight(10.0, 0.020), 10)]);
+        let (weight, per_m3, mean) = quantities(&schedule, 2.0);
+        assert!(near(weight, 88.8 + 246.6, 0.1), "{weight}");
+        assert!(near(per_m3.unwrap(), weight / 2.0, 1e-9) && near(mean.unwrap(), 0.016, 1e-9));
+        assert_eq!(quantities(&[], 0.0), (0.0, None, None));
     }
 
     #[test]
