@@ -83,7 +83,7 @@ impl Document {
             children.insert(format!("plan {}", i + 1), p.path.clone().into());
             let fills = |all: &[Fill]| all.iter().map(Fill::to_ifcx).collect::<Vec<_>>();
             let view = json!({
-                "name": p.name, "kind": p.kind.key(), "level": level, "cut": p.cut, "depth": p.depth, "scale": p.scale, "crop": rect(p.crop), "dimension_format": 2, "dimensions": dims(&p.dimensions), "notes": notes(&p.notes), "lines": p.lines, "fills": fills(&p.fills), "layers": p.layers,
+                "name": p.name, "kind": p.kind.key(), "level": level, "cut": p.cut, "depth": p.depth, "scale": p.scale, "crop": rect(p.crop), "dimension_format": 2, "dimensions": dims(&p.dimensions), "notes": notes(&p.notes), "lines": p.lines, "fills": fills(&p.fills), "layers": p.layers, "discipline": p.discipline,
             });
             let mut view = shaped(view, &p.shapes);
             if p.line_types.iter().any(Option::is_some) { view["line_types"] = json!(p.line_types); }
@@ -99,7 +99,7 @@ impl Document {
             children.insert(format!("section {}", i + 1), s.path.clone().into());
             let fills = |all: &[Fill]| all.iter().map(Fill::to_ifcx).collect::<Vec<_>>();
             let view = json!({
-                "name": s.name, "kind": s.kind.key(), "from": s.from, "to": s.to, "depth": s.depth, "scale": s.scale, "crop": rect(s.crop), "dimensions": dims(&s.dimensions), "notes": notes(&s.notes), "lines": s.lines, "fills": fills(&s.fills), "layers": s.layers,
+                "name": s.name, "kind": s.kind.key(), "from": s.from, "to": s.to, "depth": s.depth, "scale": s.scale, "crop": rect(s.crop), "dimensions": dims(&s.dimensions), "notes": notes(&s.notes), "lines": s.lines, "fills": fills(&s.fills), "layers": s.layers, "discipline": s.discipline,
             });
             let mut view = shaped(view, &s.shapes);
             if s.line_types.iter().any(Option::is_some) { view["line_types"] = json!(s.line_types); }
@@ -112,7 +112,7 @@ impl Document {
             let c = &v.camera;
             let section = v.section.map_or(Value::Null, |b| json!({"min": b.min, "max": b.max, "turn": b.turn, "pivot": b.pivot}));
             let mut view = json!({
-                "name": v.name, "camera": {"eye": c.eye, "target": c.target, "perspective": c.perspective, "fov": c.fov}, "box": section, "layers": v.layers,
+                "name": v.name, "camera": {"eye": c.eye, "target": c.target, "perspective": c.perspective, "fov": c.fov}, "box": section, "layers": v.layers, "discipline": v.discipline,
             });
             if let Some(shown) = &v.analysis {
                 view["analysis"] = shown.to_json();
@@ -130,8 +130,8 @@ impl Document {
             if let Some(presentation) = &s.presentation { sheet["presentation"] = presentation.as_ref().clone(); }
             nodes.push(json!({"path": s.path, "attributes": {"o3v::sheet": sheet}}));
         }
-        if !nodes.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || !self.annotation_types.is_plain() || self.level_basis != bim_core::LevelBasis::Peil {
-            let mut root = json!({"version": 1, "pile_high_water": self.pile_high_water, "project_fields": self.project_fields, "project_address": self.project_address, "dimension_styles": self.dimension_styles.0.iter().map(DimensionStyle::to_ifcx).collect::<Vec<_>>()});
+        if !nodes.is_empty() || !self.dimensions_3d.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || !self.annotation_types.is_plain() || self.level_basis != bim_core::LevelBasis::Peil {
+            let mut root = json!({"version": 1, "dimensions_3d": self.dimensions_3d.as_slice(), "pile_high_water": self.pile_high_water, "project_fields": self.project_fields, "project_address": self.project_address, "dimension_styles": self.dimension_styles.0.iter().map(DimensionStyle::to_ifcx).collect::<Vec<_>>()});
             if !self.label_types.is_empty() {
                 root["label_types"] = self.label_types.iter().map(LabelType::to_ifcx).collect::<Vec<_>>().into();
             }
@@ -171,6 +171,15 @@ impl Document {
             if let Ok(values) = serde_json::from_value::<TitleFields>(fields.clone()) {
                 for (field, value) in values {
                     self.project_fields.entry(field).or_insert(value);
+                }
+            }
+        }
+        for list in nodes.iter().filter_map(|(_, a)| a.get("o3v::drawings")?.get("dimensions_3d")?.as_array()) {
+            for item in list {
+                if let Ok(dim) = serde_json::from_value::<Dimension3d>(item.clone()) {
+                    if dim.start != dim.end && !self.dimensions_3d.contains(&dim) {
+                        Arc::make_mut(&mut self.dimensions_3d).push(dim);
+                    }
                 }
             }
         }
@@ -291,6 +300,7 @@ impl Document {
                     fills: Fill::from_ifcx(p.get("fills")),
                     crop: rect(p.get("crop")),
                     layers: layers(p.get("layers")),
+                    discipline: p.get("discipline").and_then(|d| serde_json::from_value(d.clone()).ok()),
                     hidden: hidden(p),
                 };
                 if p.get("dimension_format").is_none() {
@@ -323,6 +333,7 @@ impl Document {
                     fills: Fill::from_ifcx(s.get("fills")),
                     crop: rect(s.get("crop")),
                     layers: layers(s.get("layers")),
+                    discipline: s.get("discipline").and_then(|d| serde_json::from_value(d.clone()).ok()),
                     hidden: hidden(s),
                 });
             } else if let Some(v) = attributes.get("o3v::view::3d") {
@@ -340,6 +351,7 @@ impl Document {
                     camera: Camera3d { eye, target, perspective, fov },
                     section,
                     layers: layers(v.get("layers")),
+                    discipline: v.get("discipline").and_then(|d| serde_json::from_value(d.clone()).ok()),
                     hidden: hidden(v),
                     analysis: v.get("analysis").and_then(crate::structural::diagrams::Shown::from_json),
                 });

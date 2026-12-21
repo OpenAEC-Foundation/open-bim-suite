@@ -43,7 +43,7 @@ impl App {
         }
         let mut points = std::mem::take(&mut self.cloud.points);
         let model = Arc::make_mut(&mut scene);
-        let result = edit(&mut model.layers, &mut points);
+        let result = model.layers.edit_slice(|layers| edit(layers, &mut points));
         model.id = crate::model::fresh_id();
         let mut bounds = Bounds::empty();
         for p in model.layers.iter().flat_map(|l| l.positions.chunks_exact(3)) {
@@ -70,7 +70,7 @@ impl App {
     pub fn replace_cloud_layers(&mut self, file: &std::path::Path, layers: Vec<Layer>) -> bool {
         let Some(i) = self.models.iter().position(|e| e.model.path == file) else { return false };
         let mut model = (*self.models[i].model).clone();
-        model.layers = layers;
+        model.layers = layers.into();
         model.id = crate::model::fresh_id();
         let mut bounds = Bounds::empty();
         for p in model.layers.iter().flat_map(|l| l.positions.chunks_exact(3)) {

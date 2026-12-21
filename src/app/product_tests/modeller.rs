@@ -238,6 +238,33 @@ pub mod curtain {
     }
 
     #[test]
+    fn curtain_members_become_regular_lines_without_duplicate_solids() {
+        let (mut app, id) = wall();
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+        let count = |app: &App| app.modeller.model.evaluate(id).unwrap().iter().filter(|p| p.class == "IfcMember").count();
+        let n = count(&app);
+        let _ = app.update(Message::CurtainTool(CurtainTool::Member));
+        face_click(&mut app, 1.5, 0.6, false);
+        assert_eq!(count(&app), n - 1);
+        let first = app.selected_modelled()[0];
+        let linear = |app: &App, id| {
+            let Shape::Linear(line) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
+            line
+        };
+        let upright = linear(&app, first);
+        assert!((upright.start.x - 1.5).abs() < 1e-6 && upright.end.z > upright.start.z);
+        let _ = app.update(Message::CurtainTool(CurtainTool::Member));
+        face_click(&mut app, 0.7, 1.5, false);
+        assert_eq!(count(&app), n - 2);
+        let rail = linear(&app, app.selected_modelled()[0]);
+        assert!((rail.end.x - 1.5).abs() < 1e-6 && (rail.start.z - 1.5).abs() < 1e-6);
+        let grid = system(&app, id).grid.unwrap();
+        assert_eq!(grid.released, vec![(1, None), (0, Some(1))]);
+        let encoded = serde_json::to_string(&grid).unwrap();
+        assert_eq!(serde_json::from_str::<bim_core::OwnGrid>(&encoded).unwrap(), grid);
+    }
+
+    #[test]
     fn grid_lines_are_added_taken_away_and_typed_and_a_bay_gets_a_panel_of_its_own() {
         let (mut app, id) = wall();
         assert_eq!(system(&app, id).grid, None);
@@ -743,6 +770,49 @@ pub mod edit {
     use suite_modeller::ModelTool;
 
     use crate::viewport::Navigate;
+
+    pub(super) fn check_tab_navigation(app: &App) {
+        use iced::{Size, Point, mouse, keyboard};
+        use crate::app::ext::*;
+        use iced_test::runtime::UserInterface;
+        let size = Size::new(1000., 800.);
+        let mut renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(iced::Font::DEFAULT, iced::Pixels(12.)));
+        let view = app.viewport_view(app.theme.palette(), openaec_ui::Language::English);
+        let mut ui = UserInterface::build(view, size, Default::default(), &mut renderer);
+        let mut messages = Vec::new();
+        if app.edit_follows_cursor() || app.modeller.sketch.is_some() {
+            let position = Point::new(480.,355.);
+            let redraw = || iced::Event::Window(iced::window::Event::RedrawRequested(iced::time::Instant::now()));
+            let events = [redraw(), iced::Event::Mouse(mouse::Event::CursorMoved { position }), redraw()];
+            let _ = ui.update(&events, mouse::Cursor::Available(position), &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+            assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Hover { .. }))), "preview blocked: {messages:?}");
+        }
+        let mut send = |event, x| {
+            let cursor = mouse::Cursor::Available(Point::new(x, 355.));
+            let _ = ui.update(&[iced::Event::Mouse(event)], cursor, &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+        };
+        send(mouse::Event::WheelScrolled { delta: mouse::ScrollDelta::Lines { x: 0., y: 1. } }, 480.);
+        send(mouse::Event::ButtonPressed(mouse::Button::Middle), 480.);
+        for x in [490., 500., 510.] {
+            send(mouse::Event::CursorMoved { position: Point::new(x, 355.) }, x);
+        }
+        send(mouse::Event::ButtonReleased(mouse::Button::Middle), 510.);
+        assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Zoom { .. }))), "wheel blocked: {messages:?}");
+        assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Pan { .. }))), "middle drag must pan: {messages:?}");
+        messages.clear();
+        let cursor = mouse::Cursor::Available(Point::new(520., 355.));
+        let events = [
+            iced::Event::Keyboard(keyboard::Event::ModifiersChanged(keyboard::Modifiers::SHIFT)),
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)),
+        ];
+        let _ = ui.update(&events, cursor, &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+        for x in [540.,560.,580.] {
+            let position = Point::new(x,355.);
+            let event = iced::Event::Mouse(mouse::Event::CursorMoved { position });
+            let _ = ui.update(&[event], mouse::Cursor::Available(position), &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+        }
+        assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Orbit { .. }))), "Shift + middle must orbit: {messages:?}");
+    }
 
     /// A new model seen from the top, 10 px per metre, the origin in the middle of 1000 × 800.
     pub fn modelling() -> App {
@@ -1658,6 +1728,108 @@ pub mod grids {
         (c.x, c.y)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn viewport_click_confirms_grid_move_in_empty_space() {
+        let mut app = three_grid_lines();
+        app.set_picked_grids(vec![0]);
+        let _ = app.update(Message::EditProfile);
+        let click = |app: &mut crate::app::App, (x, y): (f32, f32)| {
+            let args = serde_json::json!({ "x": x, "y": y, "select": true });
+            let (call, reply) = crate::remote::RemoteCall::new("pick", args);
+            let _ = app.update(Message::Remote(call));
+            reply.try_recv().unwrap().unwrap()
+        };
+        let end = app.handles_shown().unwrap()[1].unwrap();
+        assert_eq!(click(&mut app, end)["selected_grid_ends"], 1);
+        for c in "gz1000".chars() { let _ = app.update(Message::EditKey(c)); }
+        assert!(app.modeller.grid_edit.as_ref().unwrap().moving.is_some());
+        assert_eq!(click(&mut app, (1., 1.))["moving"], false);
+        assert_eq!(app.modeller.model.grids()[0].z_offsets, [0., 1.]);
+    }
+
+    #[test]
+    fn tab_box_moves_only_the_enclosed_ends_and_preserves_height() {
+        use suite_modeller::keys::ModelKey;
+        use crate::viewport::Navigate;
+        let mut app = three_grid_lines();
+        app.set_picked_grids(vec![0,1,2]);
+        let before = app.modeller.model.grids().to_vec();
+        let original = app.model.clone().unwrap();
+        let units = app.explode_index.clone().unwrap();
+        let _ = app.update(Message::EditProfile);
+        let hs = app.handles_shown().unwrap();
+        let (a,b) = (hs[1].unwrap(),hs[5].unwrap());
+        let (width,height) = app.viewport_size;
+        let _ = app.update(Message::Navigate(Navigate::Box {
+            x0:a.0.max(b.0)+14., y0:a.1-14., x1:a.0.min(b.0)-14., y1:b.1+14., width,height,done:true,add:false
+        }));
+        assert_eq!(app.modeller.grid_edit.as_ref().unwrap().selected.len(),2);
+        for (command,value) in [(ModelKey::Grab,"x1000"),(ModelKey::Move,"y-500,0"),(ModelKey::Grab,"z2000")] {
+            let _ = app.update(Message::ModelKey(command,openaec_ui::Language::English));
+            for c in value.chars() { let _ = app.update(Message::EditKey(c)); }
+            assert!(app.modeller.grid_edit.as_ref().unwrap().moving.is_some());
+            let _ = app.update(Message::MeasureFinish);
+        }
+        let now = app.modeller.model.grids().to_vec();
+        assert_eq!(original.id, app.model.as_ref().unwrap().id);
+        assert!(std::sync::Arc::ptr_eq(&units, app.explode_index.as_ref().unwrap()));
+        assert_ne!(original.project.grids,app.model.as_ref().unwrap().project.grids);
+        assert_eq!(now[1],before[1]);
+        for i in [0,2] {
+            assert_eq!(now[i].start,before[i].start);
+            assert_eq!(now[i].end,before[i].end + DVec2::new(1.,-0.5));
+            assert_eq!(now[i].z_offsets,[0.,2.]);
+        }
+        for c in "gx2000".chars() {let _ = app.update(Message::EditKey(c));}
+        let _ = app.update(Message::Escape);
+        assert!(app.modeller.grid_edit.is_some());
+        let _ = app.update(Message::EditProfile);
+        assert_eq!(app.modeller.model.grids(),now);
+        let bytes = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "grid.ifcx").unwrap();
+        let source = crate::loaders::Source::Bytes { name:"grid.ifcx".into(), data:std::sync::Arc::new(bytes) };
+        let mut back = crate::app::App::default();
+        back.set_model(std::sync::Arc::new(crate::loaders::load_with(&source,&crate::loaders::Progress::default()).unwrap()));
+        assert_eq!(back.modeller.model.grids(),now);
+    }
+
+    #[test]
+    fn tab_edits_the_selected_grid_ends_and_escape_restores_them() {
+        let mut app = three_grid_lines();
+        app.modeller.touched = true;
+        app.keep_model_history();
+        app.set_picked_grids(vec![0, 1]);
+        let before = app.modeller.model.grids().to_vec();
+        assert!(app.wants_tab());
+        let _ = app.update(Message::EditMode);
+        let handles = app.handles_shown().unwrap();
+        assert_eq!(handles.len(),4);
+        let p = handles[1].unwrap();
+        let (width, height) = app.viewport_size;
+        let move_end = |done| Message::Navigate(crate::viewport::Navigate::Box {
+            x0: p.0, y0: p.1, x1: p.0 + 5., y1: p.1 - 20., width, height, done, add: false,
+        });
+        let _ = app.update(move_end(false));
+        assert_eq!(app.modeller.model.grids(), before.as_slice());
+        assert!(app.handles_shown().unwrap()[1].unwrap().1 < p.1);
+        let _ = app.update(move_end(true));
+        let now = app.modeller.model.grids();
+        assert_eq!(now[0].start,before[0].start);
+        assert!(now[0].end.y > before[0].end.y);
+        assert_eq!(now[0].end.x,before[0].end.x);
+        assert_eq!(now[2],before[2]);
+        let _ = app.update(Message::Escape);
+        assert_eq!(app.modeller.model.grids(),before.as_slice());
+        assert!(app.modeller.grid_edit.is_none());
+        let _ = app.update(Message::EditMode);
+        drag(&mut app,p,(p.0,p.1-20.));
+        let _ = app.update(Message::EditMode);
+        assert!(app.modeller.grid_edit.is_none());
+        assert_ne!(app.modeller.model.grids(),before.as_slice());
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.grids(), before.as_slice());
+    }
+
     #[test]
     fn a_series_typed_beside_a_picked_grid_line_adds_parallel_lines_with_the_next_names() {
         use super::modeller_lib::modelling;
@@ -1858,8 +2030,8 @@ pub mod grids {
         let _ = app.update(Message::GridSelectAll);
         // they differ in length (9, 5, 9): the field shows nothing until one is typed
         assert_eq!(app.grid_length_text(), "");
-        let _ = app.update(Message::GridLength("12".into()));
-        assert_eq!(app.grid_length_text(), "12", "what is typed shows as typed");
+        let _ = app.update(Message::GridLength("12000".into()));
+        assert_eq!(app.grid_length_text(), "12000", "what is typed shows as typed");
         let _ = app.update(Message::GridLengthDone);
         let ends: Vec<(DVec2, DVec2)> = app.modeller.model.grids().iter().map(|g| (g.start, g.end)).collect();
         assert_eq!(
@@ -1867,12 +2039,12 @@ pub mod grids {
             [(DVec2::new(2.0, -1.0), DVec2::new(2.0, 11.0)), (DVec2::new(5.0, -1.0), DVec2::new(5.0, 11.0)), (DVec2::new(8.0, -1.0), DVec2::new(8.0, 11.0))],
             "the starts stay, the ends go to 12 m"
         );
-        assert_eq!(app.grid_length_text(), "12.000", "they have one length now");
+        assert_eq!(app.grid_length_text(), "12000", "they have one length now");
         assert_eq!(app.picked_modelled_grids(), [0, 1, 2], "they stay picked");
         let _ = app.update(Message::Undo);
         assert_eq!(app.modeller.model.grids()[1].end, DVec2::new(5.0, 4.0), "one step back");
         // a comma is a decimal point, and a length of nothing is refused
-        let _ = app.update(Message::GridLength("6,5".into()));
+        let _ = app.update(Message::GridLength("6500,0".into()));
         let _ = app.update(Message::GridLengthDone);
         assert_eq!(app.modeller.model.grids()[1].end, DVec2::new(5.0, 5.5));
         let _ = app.update(Message::GridLength("0".into()));
@@ -1955,7 +2127,7 @@ pub mod grids {
         assert!(app.box_select.is_none());
         // a length typed leaves it too
         let _ = app.update(Message::GridSelectAll);
-        let _ = app.update(Message::GridLength("20".into()));
+        let _ = app.update(Message::GridLength("20000".into()));
         let _ = app.update(Message::GridLengthDone);
         let tops: Vec<f64> = app.modeller.model.grids().iter().map(|g| g.end.y).collect();
         assert_eq!(tops, [19.0, 4.0, 19.0]);
@@ -2214,6 +2386,47 @@ pub mod grids {
         let _ = app.update(Message::Undo);
         assert_eq!(names(&app), ["1", "2"], "the rename is a step of its own");
     }
+
+    #[test]
+    fn selected_grid_bubble_renames_only_its_line_and_respects_locks() {
+        use crate::app::Message;
+        use crate::viewport::Navigate;
+        let mut app = three_grid_lines();
+        app.pick_grid(None);
+        let click = |app: &mut crate::app::App, end| {
+            let (width, height) = app.viewport_size;
+            let (x, y) = bubble(app, 0, end);
+            let _ = app.update(Message::Navigate(Navigate::Pick { x, y, width, height, add: false }));
+        };
+        let original = app.modeller.model.grids().to_vec();
+        click(&mut app, 0);
+        assert!(app.modeller.grid_name_edit.is_none());
+        click(&mut app, 1);
+        assert_eq!(app.modeller.grid_name_edit.as_ref().unwrap().value, original[0].name);
+        for bad in [String::from(" "), original[1].name.clone()] {
+            let _ = app.update(Message::GridNameTyped(bad));
+            let _ = app.update(Message::GridNameApply);
+            assert!(app.modeller.grid_name_edit.is_some());
+            assert_eq!(app.modeller.model.grids(), original);
+        }
+        let _ = app.update(Message::GridNameTyped("  A-12  ".into()));
+        let _ = app.update(Message::GridNameApply);
+        assert!(app.modeller.grid_name_edit.is_none());
+        assert_eq!(app.modeller.model.grids()[0].name, "A-12");
+        assert_eq!(app.model.as_ref().unwrap().project.grids[0].name, "A-12");
+        assert_eq!(&app.modeller.model.grids()[1..], &original[1..]);
+        click(&mut app, 0);
+        let _ = app.update(Message::GridNameTyped("100".into()));
+        let _ = app.update(Message::Escape);
+        assert_eq!(app.modeller.model.grids()[0].name, "A-12");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.grids(), original);
+        app.pick_grid(Some(0));
+        app.modeller.model.lock_grid(0, true).unwrap();
+        click(&mut app, 1);
+        assert!(app.modeller.grid_name_edit.is_none());
+        assert!(matches!(app.modeller.refusal, Some(bim_core::Refusal::Locked)));
+    }
 }
 
 pub mod grips {
@@ -2337,6 +2550,40 @@ pub mod grips {
         app.select_modelled(id);
         let _ = app.update(Message::Reinforce(true));
         assert!(app.modeller.model.get(id).unwrap().reinforcement.is_some());
+    }
+
+    #[test]
+    fn curtain_grip_tracks_the_fixed_end_and_ignores_its_old_axis() {
+        let mut app = modelling();
+        app.modeller.in_modeller = true;
+        app.set_model_tool(Some((ModelTool::System, "Curtain wall")));
+        click(&mut app, 0., 0.);
+        click(&mut app, 8., 0.);
+        app.set_model_tool(None);
+        app.select_modelled(ElementId(1));
+        app.modeller.snaps.polar = true;
+        app.modeller.snaps.ortho = false;
+        let _ = app.update(Message::Edit(EditEvent::Press { index: 1, add: false }));
+        let (x, y) = app.on_screen(DVec3::new(6., 6.1, 0.), 1000., 800.).unwrap();
+        let _ = app.update(Message::Edit(EditEvent::Drag { x, y, width: 1000., height: 800. }));
+        let preview = app.placing_overlay(Color::BLACK).unwrap();
+        assert_eq!(preview.mark.unwrap().0, suite_modeller::snaps::Snap::Polar);
+        assert!((preview.cursor.x - preview.cursor.y).abs() < 1e-5);
+        let _ = app.update(Message::Edit(EditEvent::Release));
+        let (a, b) = ends(&app, 1);
+        assert_eq!(a, DVec2::ZERO);
+        assert!(b.distance(DVec2::splat(6.05)) < 0.001);
+        assert!(app.modeller.snap_mark.is_none());
+        app.modeller.snaps.polar = false;
+        app.modeller.snaps.ortho = true;
+        app.modeller.snaps.grid = false;
+        drag(&mut app, 0, 3.0, 3.1);
+        let (a, fixed) = ends(&app, 1);
+        assert_eq!(fixed, b);
+        assert!(a.distance(DVec2::new(3., 3.1)) > 0.01);
+        app.modeller.snaps.ortho = false;
+        drag(&mut app, 0, 3.0, 3.1);
+        assert!(ends(&app, 1).0.distance(DVec2::new(3., 3.1)) < 0.001);
     }
 
     #[test]
@@ -3324,6 +3571,30 @@ pub mod placement {
         // a column keeps to heights above 0
         assert!(with_typed(ModelTool::Linear(bim_core::LinearKind::Column), &Settings::default_for(ModelTool::Linear(bim_core::LinearKind::Column)), PlaceField::Height, "-1").is_none());
     }
+
+    #[test]
+    fn create_similar_starts_a_fresh_wall_with_the_selected_offset() {
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        place(&mut app, PlaceMessage::Field(PlaceField::Width, "0.14".into()));
+        place(&mut app, PlaceMessage::Field(PlaceField::Offset, "-0.27".into()));
+        place(&mut app, PlaceMessage::Field(PlaceField::Height, "3.59".into()));
+        click(&mut app, 0., 0.);
+        click(&mut app, 5., 0.);
+        let first = wall(&app, 1);
+        place(&mut app, PlaceMessage::Field(PlaceField::Offset, "0".into()));
+        app.select_modelled(ElementId(1));
+        app.create_similar(Language::English);
+        assert!(app.modeller.points.is_empty());
+        click(&mut app, 0., 4.);
+        assert_eq!(app.modeller.model.iter().count(), 1);
+        click(&mut app, 5., 4.);
+        let second = wall(&app, 2);
+        assert_eq!(wall(&app, 1), first);
+        assert_eq!(second.thickness, first.thickness);
+        assert_eq!(ends(&second).2, ends(&first).2);
+        assert_eq!(ends(&second).3, ends(&first).3);
+    }
 }
 
 pub mod placing {
@@ -3748,6 +4019,24 @@ pub mod shape_handles {
         // which a level's move then leaves alone
         app.set_level(&first, "Level 1", 3.2).unwrap();
         assert!((height_of(&app, id) - 3.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn base_drag_keeps_top_constraint_and_is_undoable() {
+        let (mut app, id) = wall_selected();
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+        let _ = app.document.add_level("Upper", 3.2);
+        drag_top(&mut app, 3.2);
+        let constraint = app.modeller.model.get(id).unwrap().top.clone();
+        let p = app.handles_shown().unwrap()[BASE_GRIP].unwrap();
+        assert_eq!(app.drag_handle(p, (p.0, p.1 + 6.0)), Some(BASE_GRIP));
+        let e = app.modeller.model.get(id).unwrap();
+        let (base, height) = stands(&e.shape_in_project(&app.modeller.model.grid)).unwrap();
+        assert!((base + 0.6).abs() < 1e-6 && (base + height - 3.2).abs() < 1e-6);
+        assert!(constraint.is_some());
+        assert_eq!(e.top, constraint);
+        let _ = app.update(Message::Undo);
+        assert!((height_of(&app, id) - 3.2).abs() < 1e-6);
     }
 }
 
@@ -4228,10 +4517,10 @@ pub mod sketch {
             sketch.place(p(1.5, 0.9));
             sketch.place(p(2.5, 2.1));
         }
-        // a sloped top is a profile the wall of the kernel has not: told, the sketch stays
-        app.modeller.sketch.as_mut().unwrap().segments[1..3].clone_from_slice(&[seg((4.0, 0.0), (4.0, 2.0)), seg((4.0, 2.0), (0.0, 3.0))]);
+        // A gap keeps the profile open for correction.
+        app.modeller.sketch.as_mut().unwrap().segments[1..3].clone_from_slice(&[seg((4.0, 0.0), (4.0, 2.0)), seg((4.0, 2.1), (0.0, 3.0))]);
         let _ = app.update(Message::EditMode);
-        assert_eq!(app.modeller.sketch.as_ref().and_then(|s| s.error), Some(SketchError::WallProfile));
+        assert_eq!(app.modeller.sketch.as_ref().and_then(|s| s.error), Some(SketchError::Gap));
         app.modeller.sketch.as_mut().unwrap().segments[1..3].clone_from_slice(&[seg((4.0, 0.0), (4.0, 3.0)), seg((4.0, 3.0), (0.0, 3.0))]);
         let _ = app.update(Message::EditMode);
         assert!(app.modeller.sketch.is_none() && app.modeller.refusal.is_none(), "{:?}", app.modeller.refusal);
@@ -4436,12 +4725,12 @@ pub mod sketch {
             sketch.place(p(1.5, 0.9));
             sketch.place(p(2.5, 2.1));
         }
-        // a notch cut off a corner is no wall of the kernel: told, the sketch stays and the wall is as it was
+        // A gap keeps the profile open for correction.
         let before = app.modeller.model.clone();
         let saved = app.modeller.sketch.as_ref().unwrap().segments.clone();
-        app.modeller.sketch.as_mut().unwrap().segments[1..3].clone_from_slice(&[seg((5.0, 0.0), (5.0, 2.0)), seg((5.0, 2.0), (0.0, 2.5))]);
+        app.modeller.sketch.as_mut().unwrap().segments[1..3].clone_from_slice(&[seg((5.0, 0.0), (5.0, 2.0)), seg((5.0, 2.1), (0.0, 2.5))]);
         let _ = app.update(Message::EditMode);
-        assert_eq!(app.modeller.sketch.as_ref().and_then(|s| s.error), Some(SketchError::WallProfile));
+        assert_eq!(app.modeller.sketch.as_ref().and_then(|s| s.error), Some(SketchError::Gap));
         assert_eq!(app.modeller.model, before);
         app.modeller.sketch.as_mut().unwrap().segments = saved;
         let _ = app.update(Message::EditMode);
@@ -4741,6 +5030,169 @@ pub mod sketch {
         assert_eq!(made, [4.0, 4.0, 4.0, 4.0, 16.0, 16.0, 16.0, 16.0], "{:?}", app.modeller.refusal);
         let _ = app.update(Message::Undo);
         assert!(roofs(&app).is_empty(), "one step");
+    }
+
+    #[test]
+    fn g_moves_a_picked_profile_line_and_a_single_corner_with_numeric_preview() {
+        let (mut app, id) = floor();
+        let _ = app.update(Message::EditProfile);
+        click(&mut app, 4., 1.5);
+        for c in "gx0,5".chars() { let _ = app.update(Message::EditKey(c)); }
+        let profile = |a:&App| a.modeller.sketch.as_ref().unwrap().segments.clone();
+        assert_eq!(profile(&app)[1].a.x, 4.5);
+        assert_eq!(profile(&app)[1].b.x, 4.5);
+        assert_eq!(profile(&app)[2].a.x, 4.5);
+        let _ = app.update(Message::Escape);
+        assert_eq!(profile(&app)[1].b.x, 4.);
+        let _ = app.update(Message::Edit(EditEvent::Press { index:0,add:false }));
+        let _ = app.update(Message::Edit(EditEvent::Release));
+        for c in "gy-0.58".chars() { let _ = app.update(Message::EditKey(c)); }
+        let _ = app.update(Message::DeletePicked);
+        let _ = app.update(Message::MeasureFinish);
+        assert_eq!(profile(&app)[0].a.y, -0.5);
+        assert_eq!(profile(&app)[0].b.y, 0.);
+        let _ = app.update(Message::EditProfile);
+        assert!(slab_of(&app,id).0.contains(&DVec2::new(0.,-0.5)));
+    }
+
+    #[test]
+    fn tab_navigation_on_floor() {
+        let (mut app, _) = floor();
+        let _ = app.update(Message::EditProfile);
+        assert!(app.modeller.sketch.is_some());
+        super::edit::check_tab_navigation(&app);
+    }
+
+    #[test]
+    fn wall_edge_drag_keeps_neighbours_connected_and_can_be_cancelled() {
+        let mut app = modelling();
+        let form = PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::X * 4., base: 1., height: 3. };
+        let id = app.add_element("Wall", None, Shape::Planar(PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        app.select_modelled(id);
+        let _ = app.update(Message::EditProfile);
+        let overlay = app.sketch_overlay(Color::BLACK, Color::WHITE).unwrap();
+        assert_eq!(overlay.wall_edges.unwrap().len(), 4);
+        let press = EditEvent::Press { index: overlay.points.len() + 2, add: false };
+        let original = app.modeller.sketch.as_ref().unwrap().segments.clone();
+        app.sketch_event(press);
+        let sketch = app.modeller.sketch.as_mut().unwrap();
+        sketch.drag_grip(DVec2::new(1.7, 3.5));
+        sketch.drag_grip(DVec2::new(2.1, 3.25));
+        assert_eq!(sketch.segments[0], original[0]);
+        assert_eq!(sketch.segments[2].a, DVec2::new(4., 3.25));
+        assert_eq!(sketch.segments[2].b, DVec2::new(0., 3.25));
+        assert!(loops(&sketch.segments).is_ok());
+        app.sketch_escape();
+        app.sketch_event(EditEvent::Release);
+        assert_eq!(app.modeller.sketch.as_ref().unwrap().segments, original);
+        app.sketch_event(press);
+        app.modeller.sketch.as_mut().unwrap().drag_grip(DVec2::new(2., 3.5));
+        app.sketch_event(EditEvent::Release);
+        assert!(!app.profile_moving());
+        assert_eq!(app.modeller.sketch.as_ref().unwrap().segments[2].a.y, 3.5);
+        app.sketch_event(EditEvent::Press { index: 2, add: false });
+        let sketch = app.modeller.sketch.as_mut().unwrap();
+        sketch.drag_grip(DVec2::new(0., 3.5));
+        sketch.drag_grip(DVec2::new(3., 3.5));
+        assert_eq!(sketch.segments[2], Segment::line(DVec2::new(3., 3.5), DVec2::new(0., 3.5)));
+        app.sketch_event(EditEvent::Release);
+        app.sketch_key('l');
+        app.sketch_key('i');
+        assert!(app.sketch_overlay(Color::BLACK, Color::WHITE).unwrap().wall_edges.unwrap().is_empty());
+    }
+
+    #[test]
+    fn tab_edits_the_elevation_and_the_same_wall_reopens_in_ifcx() {
+        let mut app = modelling();
+        let form = PlanarForm::Wall { start: DVec2::ZERO, end: DVec2::X * 4.0, base: 1.0, height: 3.0 };
+        let id = app.add_element("Wall", None, Shape::Planar(PlanarDef { form, thickness: 0.2, openings: Vec::new(), build_up: None })).unwrap();
+        app.select_modelled(id);
+        let _ = app.update(Message::EditProfile);
+        let sketch = app.modeller.sketch.as_mut().unwrap();
+        assert_eq!(sketch.lift(DVec2::new(4.0, 3.0)), DVec3::new(4.0, 0.0, 4.0));
+        sketch.segments[1].b.y = 2.0;
+        sketch.segments[2].a.y = 2.0;
+        sketch.segments.extend(rectangle(DVec2::new(1.0, 0.5), DVec2::new(2.0, 1.5)));
+        let _ = app.update(Message::EditProfile);
+        assert!(app.modeller.sketch.is_none(), "{:?}", app.modeller.refusal);
+        let volume = app.modeller.model.evaluate(id).unwrap()[0].solid.volume();
+        assert!((volume - 1.8).abs() < 1e-6, "{volume}");
+        let bytes = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "wall.ifcx").unwrap();
+        let source = crate::loaders::Source::Bytes { name: "wall.ifcx".into(), data: std::sync::Arc::new(bytes) };
+        let mut back = modelling();
+        back.set_model(std::sync::Arc::new(crate::loaders::load_with(&source, &crate::loaders::Progress::default()).unwrap()));
+        back.select_modelled(id);
+        let _ = back.update(Message::EditProfile);
+        assert_eq!(back.modeller.sketch.as_ref().unwrap().segments.len(), 8);
+        let _ = back.update(Message::Escape);
+        let wall = back.modeller.model.get(id).unwrap();
+        assert_eq!(wall.wall_profile.len(), 1, "only the sloped outline belongs to the profile");
+        let Shape::Planar(planar) = wall.shape_in_project(&back.modeller.model.grid) else { panic!() };
+        assert_eq!(planar.openings.len(), 1, "the rectangular opening stays editable after import");
+        let opening = planar.openings[0];
+        assert_eq!((opening.along, opening.sill, opening.width, opening.height), (1., 0.5, 1., 1.));
+        let restored = back.modeller.model.evaluate(id).unwrap()[0].solid.volume();
+        assert!((restored - volume).abs() < 1e-6);
+    }
+
+    #[test]
+    fn tab_follows_the_roof_plane_and_preserves_its_slope() {
+        let (mut app, id) = floor();
+        let mut host = app.modeller.model.get(id).unwrap().clone();
+        let Shape::Planar(PlanarDef { form: PlanarForm::Slab { role, slope, .. }, .. }) = &mut host.shape else { panic!() };
+        *role = bim_core::SlabRole::Roof;
+        *slope = Some(bim_core::Slope { edge: 0, angle: PI / 4.0 });
+        app.modeller.model.replace(host).unwrap();
+        app.show_modelled();
+        app.select_modelled(id);
+        let _ = app.update(Message::EditProfile);
+        assert!(app.sketch_hint(Language::English).unwrap().contains("roof"));
+        let overlay = app.sketch_overlay(Color::BLACK, Color::WHITE).unwrap();
+        assert!((overlay.points[2].z - 3.0).abs() < 1e-5);
+        let sketch = app.modeller.sketch.as_mut().unwrap();
+        sketch.segments[1].b.x = 5.0;
+        sketch.segments[2].a.x = 5.0;
+        let _ = app.update(Message::EditProfile);
+        assert_eq!(slab_of(&app, id).0[2].x, 5.0);
+        let _ = app.update(Message::EditProfile);
+        assert!(app.modeller.sketch.as_ref().unwrap().rise.is_some());
+    }
+
+    #[test]
+    fn tr_trims_a_profile_without_switching_to_rectangle_and_starts_plan_trim() {
+        use crate::product::Product;
+        use crate::shell::{Msg, Studio};
+        use iced::keyboard::{Key, Modifiers, key::Named};
+        use openaec_ui::keyboard::KeyPress;
+        let (app, floor) = floor();
+        let mut studio = Studio::new(app);
+        studio.set_product(Product::Modeller);
+        studio.app.select_modelled(floor);
+        let _ = studio.update(Msg::App(Message::EditProfile));
+        let press = |s: &mut Studio, key| {
+            let _ = s.update(Msg::Key(KeyPress { key, modifiers: Modifiers::empty() }));
+        };
+        let tool = |s: &Studio| s.app.modeller.sketch.as_ref().unwrap().tool;
+        press(&mut studio, Key::Character("T".into()));
+        assert_eq!(studio.app.modeller.sketch.as_ref().unwrap().pending, Some('t'));
+        press(&mut studio, Key::Character("r".into()));
+        assert_eq!(tool(&studio), SketchTool::Trim);
+        click(&mut studio.app, 2., 0.);
+        assert_eq!(studio.app.modeller.sketch.as_ref().unwrap().segments.len(), 3);
+        press(&mut studio, Key::Named(Named::Escape));
+        press(&mut studio, Key::Character("t".into()));
+        press(&mut studio, Key::Named(Named::Escape));
+        assert_eq!(tool(&studio), SketchTool::Pick);
+        press(&mut studio, Key::Character("r".into()));
+        press(&mut studio, Key::Character("c".into()));
+        assert_eq!(tool(&studio), SketchTool::Rectangle);
+        let _ = studio.update(Msg::App(Message::SketchCancel));
+        let level = std::sync::Arc::<str>::from(studio.app.document.levels()[0].path.as_str());
+        let _ = studio.update(Msg::App(Message::NewPlan(level)));
+        for key in ["t", "r"] {
+            press(&mut studio, Key::Character(key.into()));
+        }
+        assert_eq!(studio.app.modeller.pair_edit.as_ref().unwrap().kind, crate::app::drawn_edit::PairKind::Trim);
     }
 }
 
@@ -5576,6 +6028,139 @@ pub mod take_over {
         let scene = app.model.clone().unwrap();
         assert!(scene.element_with_key(ElementKey { model: 0, source: 7 }).is_some());
         assert!(app.modeller.project_file.is_none());
+    }
+
+    #[test]
+    fn repeated_edits_share_static_layers_but_refresh_bounds_and_pick_ids() {
+        use crate::explode::ExplodeIndex;
+        use crate::model::EditProperties;
+        let mut cache = EditProperties::default();
+        let source = frame();
+        let mut sources = [source.clone(), frame()];
+        let a = Model::combine_edited(&sources, &[], &[], &[], &mut cache);
+        let ia = ExplodeIndex::new(&a);
+        let mut edited = source.without_elements(&Default::default());
+        let original = source.layers[1].positions[0];
+        edited.layers[1].positions[0] = 70.;
+        assert_eq!(source.layers[1].positions[0], original);
+        sources[0] = Arc::new(edited);
+        let b = Model::combine_edited(&sources, &[], &[], &[], &mut cache);
+        let ib = ExplodeIndex::rebuild(&b, Some((&a, &ia)));
+        for i in 0..a.layers.len() {
+            assert_eq!(a.layers.shared_with(i, &b.layers), i != 1);
+            assert_eq!(Arc::ptr_eq(&ia.vertex_units[i], &ib.vertex_units[i]), i != 1);
+        }
+        assert_eq!(b.bounds.max[0], 70.);
+        assert_ne!(a.bounds.max[0], 70.);
+        assert_eq!(ib.vertex_units, ExplodeIndex::new(&b).vertex_units);
+        // Keep the second source but change how the first numbers its elements.
+        let mut changed = source.as_ref().clone();
+        changed.layers[0].elements[0].0 = 99;
+        sources[0] = Arc::new(changed);
+        let moves = [DVec3::ZERO, DVec3::Y];
+        let turns = [0., 90.];
+        for (m, t) in [(&[][..], &[][..]), (&moves[..], &turns[..])] {
+            let fresh = Model::combine_labelled(&sources, m, t, &[]);
+            let cached = Model::combine_edited(&sources, m, t, &[], &mut cache);
+            let reuse = ExplodeIndex::rebuild(&cached, Some((&b, &ib)));
+            let full = ExplodeIndex::new(&fresh);
+            assert_eq!(reuse.vertex_units, full.vertex_units);
+            assert_eq!(cached.bounds.min, fresh.bounds.min);
+            assert_eq!(cached.bounds.max, fresh.bounds.max);
+            for (old, new) in fresh.layers.iter().zip(&cached.layers) {
+                assert_eq!(old.elements, new.elements);
+                assert_eq!(old.positions, new.positions);
+            }
+        }
+    }
+
+    #[test]
+    fn tab_on_a_plain_mesh_layer_moves_its_vertices_too() {
+        let mut layer = boxed(5, [0.0; 3], [1.0; 3]);
+        layer.elements.clear();
+        layer.props.clear();
+        let mut app = App::default();
+        app.set_model(Arc::new(Model::new(PathBuf::from("box.obj"), "OBJ", vec![layer])));
+        app.modeller.in_modeller = true;
+        app.click(Some(Pickable::Layer(0)), false);
+        assert!(app.wants_tab());
+        let _ = app.update(Message::EditProfile);
+        assert!(app.editing_mesh());
+        super::edit::check_tab_navigation(&app);
+        for c in "ag".chars() { let _ = app.update(Message::EditKey(c)); }
+        assert!(app.edit_follows_cursor());
+        super::edit::check_tab_navigation(&app);
+        for c in "x2".chars() { let _ = app.update(Message::EditKey(c)); }
+        let _ = app.update(Message::MeasureFinish);
+        let _ = app.update(Message::EditProfile);
+        let l = &app.models[0].model.layers[0];
+        assert!(l.indices.iter().all(|i| l.positions[3 * *i as usize] >= 2.0));
+    }
+
+    #[test]
+    fn tab_edits_imported_geometry_and_undo_restores_the_original_file() {
+        let mut app = App::default();
+        let original = frame();
+        app.set_model(original.clone());
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+        app.camera.ortho = true;
+        app.modeller.in_modeller = true;
+        select(&mut app, 23);
+        assert!(app.wants_tab());
+        let _ = app.update(Message::EditProfile);
+        let overlay = app.edit_overlay(Color::BLACK, Color::WHITE).unwrap();
+        assert_eq!(overlay.points.len(), 8);
+        assert_eq!(overlay.mesh.unwrap().0.len(), 18);
+        let (sx,sy) = app.on_screen(DVec3::new(4.0, 1.0, 0.0), 1000.0, 800.0).unwrap();
+        for (mode, count) in [('3', 3), ('2', 2)] {
+            let _ = app.update(Message::EditKey(mode));
+            assert!(app.mesh_pick(sx,sy,1000.0,800.0,false));
+            assert_eq!(app.modeller.edit.as_ref().unwrap().picked.len(), count);
+        }
+        let _ = app.update(Message::EditKey('1'));
+        let _ = app.update(Message::EditKey('a'));
+        for c in "gz1".chars() { let _ = app.update(Message::EditKey(c)); }
+        let _ = app.update(Message::MeasureFinish);
+        assert_eq!(app.edit_overlay(Color::BLACK, Color::WHITE).unwrap().points[0].z, 0.8);
+        assert_eq!(app.mesh_preview().unwrap().len(), 12);
+        let _ = app.update(Message::Escape);
+        assert!(app.modeller.mesh_changes.is_empty());
+        select(&mut app, 23);
+        let _ = app.update(Message::EditProfile);
+        for c in "agz1".chars() { let _ = app.update(Message::EditKey(c)); }
+        let _ = app.update(Message::MeasureFinish);
+        let _ = app.update(Message::EditProfile);
+        let top = |app: &App, source| {
+            let model = app.model.as_ref().unwrap();
+            model.element_bounds(model.element_with_key(ElementKey { model: 0, source }).unwrap()).unwrap().max[2]
+        };
+        assert_eq!(top(&app, 23), 1.0);
+        assert_eq!(top(&app, 21), 3.0);
+        assert_eq!(original.element_bounds(23).unwrap().max[2], 0.0);
+        assert!(app.unsaved());
+        let _ = app.update(Message::Undo);
+        assert_eq!(top(&app, 23), 0.0);
+        let _ = app.update(Message::Redo);
+        assert_eq!(top(&app, 23), 1.0);
+        let bytes = crate::export::to_bytes(app.model.as_ref().unwrap(), &app.document, "frame.ifcx").unwrap();
+        let source = crate::loaders::Source::Bytes { name: "frame.ifcx".into(), data: Arc::new(bytes) };
+        let loaded = crate::loaders::load_with(&source, &crate::loaders::Progress::default()).unwrap();
+        assert!(loaded.layers.iter().flat_map(|l| &l.elements).any(|(id, _, _)| loaded.element_bounds(*id).is_some_and(|b| (b.max[2] - 1.0).abs() < 1e-5)));
+    }
+
+    #[test]
+    fn create_similar_reads_a_reference_wall_without_removing_it() {
+        for id in [7, 8] {
+            let mut app = opened();
+            select(&mut app, id);
+            app.create_similar(openaec_ui::Language::English);
+            let (tool, settings) = app.tool_settings().unwrap();
+            assert_eq!(tool, crate::app::modeller::ModelTool::Wall);
+            assert!((settings.width - 0.3).abs() < 1e-5);
+            assert_eq!(settings.height, Some(3.0));
+            assert!(app.modeller.taken.is_empty());
+            assert!(!app.model.as_ref().unwrap().element_ranges(id).is_empty());
+        }
     }
 }
 
@@ -6724,6 +7309,31 @@ pub mod modeller_lib {
         app.select_modelled(far);
         let _ = app.update(Message::DeletePicked);
         assert!(!app.modeller.kept.shown.contains_key(&far));
+    }
+
+    #[test]
+    fn service_entry_is_atomic_and_uses_the_same_joins_as_the_ribbon() {
+        let mut app = modelling();
+        app.modeller.in_modeller = true;
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Duct), "Duct")));
+        let mut data = serde_json::json!({"runs":[
+            {"start":[0,0,2.7],"end":[5,0,2.7],"width":0.3},
+            {"start":[5,0,2.7],"end":[5,0,2.7],"width":0.3}
+        ]});
+        assert!(app.place_service_runs(&data).is_err());
+        assert_eq!(app.modeller.model.iter().count(), 0);
+        data["runs"][1]["end"] = serde_json::json!([5,0,6.1]);
+        app.annotates = false;
+        assert!(app.place_service_runs(&data).is_err());
+        app.annotates = true;
+        let result = app.place_service_runs(&data).unwrap();
+        assert_eq!(result["connections"].as_array().unwrap().len(), 1);
+        assert_eq!(app.modeller.model.iter().filter(|e| e.class() == "IfcDuctSegment").count(), 2);
+        app.set_model_tool(Some((ModelTool::Appliance, "Appliance")));
+        app.place_service_points(&serde_json::json!({
+            "class":"IfcLightFixture","size":[0.6,0.6,0.015],"points":[{"at":[1,1,2.635]}]
+        })).unwrap();
+        assert!(app.modeller.model.iter().any(|e| e.class() == "IfcLightFixture"));
     }
 
     #[test]
@@ -8889,6 +9499,22 @@ pub mod join_finishes {
     }
 
     #[test]
+    fn join_marks_reuse_geometry_until_the_next_edit() {
+        let (mut app, _, b) = sharp_corner();
+        let marks = |app: &App| app.join_marks(iced::Color::BLACK, iced::Color::WHITE);
+        assert_eq!(marks(&app).unwrap().unjoined.len(), 1);
+        let cached = app.modeller.join_geometry.clone();
+        assert!(cached.get().is_some());
+        app.camera.yaw += 0.3;
+        app.select_modelled(b);
+        assert_eq!(marks(&app).unwrap().unjoined.len(), 1);
+        assert!(std::sync::Arc::ptr_eq(&cached, &app.modeller.join_geometry));
+        assert!(app.delete_modelled());
+        assert!(!std::sync::Arc::ptr_eq(&cached, &app.modeller.join_geometry));
+        assert!(marks(&app).is_none());
+    }
+
+    #[test]
     fn a_corner_left_unjoined_is_marked_and_said_as_a_refusal_is() {
         let (mut app, a, b) = sharp_corner();
         // the kernel tells it, and the pane says so
@@ -10283,4 +10909,262 @@ pub mod labels {
         assert!(said[0].0.contains(" d= ") && said[0].0.chars().last().is_some_and(|c| c.is_ascii_digit()), "{said:?}");
     }
 
+}
+
+pub mod drawing_set {
+    use crate::app::{App, ext::*};
+    use bim_library::drawing::Discipline;
+    use crate::app::core_tests::layers::tests::room;
+    use serde_json::json;
+
+    #[test]
+    fn discipline_register_rejects_partial_sets_and_centres_views() {
+        let mut app = App::default();
+        app.set_model(room());
+        let mut data = json!({
+            "project":"Example", "number":"01", "client":"Client",
+            "grids":[{"name":"A", "start":[0,-1], "end":[0,6]}],
+            "sheets":[{"number":"P1","title":"Plan","paper_mm":[420,297],
+                "views":[{"name":"Floor","kind":"floor","level":"00","discipline":"architecture",
+                "crop":[[0,0],[8,5]],"centre_mm":[180,150],"scale":50}]}]
+        });
+        let mut invalid = data["sheets"][0].clone();
+        invalid["number"] = "P2".into();
+        invalid["views"][0]["name"] = "Other".into();
+        invalid["views"][0]["level"] = "missing".into();
+        data["sheets"].as_array_mut().unwrap().push(invalid);
+        assert!(app.import_drawing_set(data.to_string().as_bytes()).is_err());
+        assert!(app.document.sheets().is_empty() && app.document.plans().is_empty());
+        assert!(app.modeller.model.grids().is_empty());
+        data["sheets"].as_array_mut().unwrap().pop();
+        app.import_drawing_set(data.to_string().as_bytes()).unwrap();
+        let sheet = &app.document.sheets()[0];
+        let path = &sheet.views[0].plan;
+        assert_eq!(
+            app.document.view_discipline(path),
+            Some(Discipline::Architecture)
+        );
+        assert_eq!(app.document.view_origin(path), Some([4., 2.5]));
+        assert_eq!(sheet.views[0].at, [0.18, 0.15]);
+        assert_eq!(app.modeller.model.grids()[0].name, "A");
+        assert!(app.import_drawing_set(data.to_string().as_bytes()).is_err());
+        assert_eq!(app.document.sheets().len(), 1);
+    }
+}
+
+pub mod trace {
+    use crate::app::{App, ext::*};
+    use bim_core::{Shape,element::PlanarForm};
+    use crate::app::Message;
+    use std::sync::Arc;
+    use serde_json::{json, Value};
+
+    fn sample() -> (App, Value) {
+        let mut app = App::default();
+        let mut room = crate::app::core_tests::layers::tests::room();
+        let model = Arc::get_mut(&mut room).unwrap();
+        model.path = "sample.ifc".into();
+        model
+            .props
+            .insert(10, json!({"GlobalId":"wall"}).to_string());
+        model
+            .props
+            .insert(20, json!({"GlobalId":"other"}).to_string());
+        app.set_model(room);
+        app.modeller.in_modeller = true;
+        let item = json!({"name":"Wall","level":"00","refs":["wall"],
+            "bounds":[[0,0,0],[8,5,3]],"sketch":{"kind":"wall","start":[0,2.5],"end":[8,2.5],
+            "base":0,"height":3,"thickness":0.1}});
+        (app, item)
+    }
+
+    fn data(items: Value) -> Vec<u8> {
+        serde_json::to_vec(&json!({"source":"sample.ifc","items":items})).unwrap()
+    }
+
+    #[test]
+    fn trace_keeps_unmatched_geometry_and_can_be_undone() {
+        let (mut app, item) = sample();
+        let mut stale = item.clone();
+        stale["refs"] = json!(["other"]);
+        let _ = app.update(Message::TraceRead(data(json!([item, stale]))));
+        assert_eq!(app.modeller.model.iter().count(), 1);
+        assert!(app.models[0].model.element_ranges(10).is_empty());
+        assert!(!app.models[0].model.element_ranges(20).is_empty());
+        assert_eq!(app.modeller.taken.len(), 1);
+        let _ = app.update(Message::Undo);
+        assert!(app.modeller.taken.is_empty());
+        assert_eq!(app.modeller.model.iter().count(), 0);
+    }
+
+    #[test]
+    fn separate_floor_islands_share_a_source_but_keep_their_own_sketches() {
+        let (mut app, mut item) = sample();
+        item["sketch"] = json!({"kind":"floor","top":3,"thickness":0.2,"contours":[
+            {"outline":[[0,0],[4,0],[4,5],[0,5]],"holes":[[[1,1],[1,2],[2,2],[2,1]]]},
+            {"outline":[[6,0],[8,0],[8,5],[6,5]]}
+        ]});
+        app.trace_reference(&data(json!([item]))).unwrap();
+        assert_eq!(app.modeller.model.iter().count(), 2);
+        assert_eq!(app.modeller.taken.len(), 1);
+    }
+
+    #[test]
+    fn measured_wall_stretches_with_the_axis_and_refuses_an_open_shell() {
+        let (mut app, mut item) = sample();
+        item["sketch"]["thickness"] = json!(5);
+        // A triangular prism, with one end sloping from the base to the head.
+        item["fitted"] = json!({
+            "vertices":[[0,0,0],[1,0,0],[0,0,1],[0,1,0],[1,1,0],[0,1,1]],
+            "triangles":[[0,1,2],[3,5,4],[0,3,4],[0,4,1],[1,4,5],[1,5,2],[2,5,3],[2,3,0]]
+        });
+        let mut bad = item.clone();
+        bad["fitted"]["triangles"].as_array_mut().unwrap().pop();
+        assert!(app.trace_reference(&data(json!([bad]))).is_err());
+        assert!(app.modeller.taken.is_empty());
+        app.trace_reference(&data(json!([item]))).unwrap();
+        let model = &mut app.modeller.model;
+        let element = model.iter().next().unwrap().clone();
+        let mut next = element.shape_in_project(&model.grid);
+        if let Shape::Planar(p) = &mut next {
+            p.thickness = 2.;
+            if let PlanarForm::Wall { end, .. } = &mut p.form {
+                end.x = 12.;
+            }
+        }
+        model.replace(element.reshaped(&model.grid, next)).unwrap();
+        let solid = &model.evaluate(element.id).unwrap()[0].solid;
+        assert!((solid.volume() - 36.).abs() < 1e-6);
+    }
+
+    #[test]
+    fn conflicting_sources_abort_the_entire_batch() {
+        let (mut app, item) = sample();
+        assert!(app.trace_reference(&data(json!([item, item]))).is_err());
+        assert!(app.modeller.taken.is_empty());
+        assert_eq!(app.modeller.model.iter().count(), 0);
+        app.modeller.in_modeller = false;
+        assert!(app.trace_reference(&data(json!([item]))).is_err());
+        assert!(app.modeller.taken.is_empty());
+    }
+}
+
+pub mod mesh_edit {
+    use crate::app::{App, ext::*};
+    use crate::{model::Model,selection::Pickable};
+    use glam::DVec3;
+    use std::sync::Arc;
+    use crate::app::Message;
+    use iced::{mouse, widget::canvas::Program, Color, Point, Rectangle, Size};
+
+    #[test]
+    fn g_on_an_imported_component_is_a_single_reversible_move() {
+        let layer = crate::model::Layer {
+            positions: vec![0., 0., 0., 4., 0., 0., 0., 4., 0.],
+            indices: vec![0, 1, 2],
+            ..Default::default()
+        };
+        let mut app = App::default();
+        app.set_model(Arc::new(Model::new("triangle.obj".into(), "OBJ", vec![layer])));
+        app.click(Some(Pickable::Layer(0)), false);
+        assert!(!app.begin_grab_objects());
+        app.modeller.in_modeller = true;
+        assert!(app.begin_grab_objects());
+        for key in "z1".chars() { let _ = app.update(Message::EditKey(key)); }
+        let (preview, _) = app.edit_points_now().unwrap();
+        assert!(preview.iter().all(|p| p.z == 1.));
+        let _ = app.update(Message::Escape);
+        assert!(app.modeller.edit.is_none());
+        assert!(app.modeller.mesh_changes.is_empty());
+        assert!(app.begin_grab_objects());
+        for key in "x-1.5".chars() { let _ = app.update(Message::EditKey(key)); }
+        let _ = app.update(Message::MeasureFinish);
+        assert!(app.modeller.edit.is_none());
+        assert_eq!(app.modeller.mesh_changes.len(), 1);
+        app.open_mesh();
+        assert_eq!(app.edit_points_now().unwrap().0, [
+            DVec3::new(-1.5, 0., 0.), DVec3::new(2.5, 0., 0.), DVec3::new(-1.5, 4., 0.)
+        ]);
+        app.edit_escape();
+        let _ = app.update(Message::Undo);
+        assert!(app.modeller.mesh_changes.is_empty());
+    }
+
+    #[test]
+    fn dragging_in_mesh_edit_then_tab_moves_only_the_boxed_corner() {
+        let layer = crate::model::Layer {
+            positions: vec![0., 0., 0., 4., 0., 0., 0., 4., 0.],
+            indices: vec![0, 1, 2],
+            ..Default::default()
+        };
+        let mut app = App::default();
+        app.set_model(Arc::new(Model::new("triangle.obj".into(), "OBJ", vec![layer])));
+        app.modeller.in_modeller = true;
+        app.viewport_size = (1000., 800.);
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+        app.camera.ortho = true;
+        app.fit();
+        app.click(Some(Pickable::Layer(0)), false);
+        let _ = app.update(Message::EditProfile);
+        let (x, y) = app.on_screen(DVec3::ZERO, 1000., 800.).unwrap();
+        let start = Point::new(x + 24., y + 24.);
+        let end = Point::new(x - 24., y - 24.);
+        let mut state = Default::default();
+        for (event, at) in [
+            (mouse::Event::ButtonPressed(mouse::Button::Left), start),
+            (mouse::Event::CursorMoved { position: end }, end),
+            (mouse::Event::ButtonReleased(mouse::Button::Left), end),
+        ] {
+            let overlay = app.edit_overlay(Color::BLACK, Color::WHITE).unwrap();
+            let bounds = Rectangle::new(Point::ORIGIN, Size::new(1000., 800.));
+            let action = overlay.update(&mut state, &iced::Event::Mouse(event), bounds, mouse::Cursor::Available(at)).unwrap();
+            if let Some(message) = action.into_inner().0 { let _ = app.update(message); }
+        }
+        assert_eq!(app.mesh_selection_count(), 1);
+        assert!(app.mesh_box_ready());
+        let _ = app.update(Message::EditProfile);
+        assert!(app.edit_follows_cursor());
+        for key in "z1".chars() { let _ = app.update(Message::EditKey(key)); }
+        let _ = app.update(Message::MeasureFinish);
+        let (points, _) = app.edit_points_now().unwrap();
+        assert_eq!(points, [DVec3::Z, DVec3::X * 4., DVec3::Y * 4.]);
+        assert!(!app.mesh_box_ready());
+        let _ = app.update(Message::EditProfile);
+        assert!(!app.editing_mesh());
+    }
+}
+
+pub mod stair_studio {
+    use crate::app::ext::*;
+    use suite_modeller::stair_studio::straight;
+    use openaec_ui::Language;
+    use serde_json::json;
+    use super::modeller_lib::{click, modelling};
+
+    #[test]
+    fn straight_stair_round_trip_keeps_dimensions_and_appears_in_browser() {
+        let mut app = modelling();
+        let project =
+            json!({"units":"mm","stair":{"type":"straight","width":880,"going":220,"risers":16,"floorHeight":3000,"railSide":"none"}});
+        app.stair_ready(&project, Language::English);
+        click(&mut app, 0., 0.);
+        click(&mut app, 0., 5.);
+        let id = app.modeller.model.iter().next().unwrap().id;
+        assert_eq!(app.component_counts(), [("IfcStair", 1)]);
+        app.select_modelled(id);
+        let saved = app.stair_project().unwrap();
+        let s = straight(&saved, Language::English).unwrap();
+        assert_eq!((s.width, s.depth, s.height, s.sill, s.railing), (0.88, 0.22, Some(3.), 16., false));
+    }
+
+    #[test]
+    fn refuses_unsupported_layouts_and_units() {
+        let mut project = json!({"units":"mm","stair":{"type":"straight","width":900,"going":250,"floorHeight":3000,"risers":16}});
+        assert!(straight(&project, Language::English).is_ok());
+        project["stair"]["type"] = json!("quarter");
+        assert!(straight(&project, Language::English).is_err());
+        project["stair"]["type"] = json!("straight");
+        project["units"] = json!("m");
+        assert!(straight(&project, Language::English).is_err());
+    }
 }

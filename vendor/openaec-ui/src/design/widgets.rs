@@ -484,14 +484,35 @@ where
     T: ToString + PartialEq + Clone + 'a,
     M: Clone + 'a,
 {
+    select_inner(look, "", options, selected, on_select, density, menu)
+}
+
+pub fn select_named<'a, T: ToString + PartialEq + Clone + 'a, M: Clone + 'a>(
+    look: Look,
+    name: impl Into<String>,
+    options: &'a [T],
+    selected: Option<T>,
+    on_select: impl Fn(T) -> M + 'a,
+    density: Density,
+) -> Element<'a, M> {
+    select_inner(look, name, options, selected, on_select, density, None)
+}
+
+fn select_inner<'a, T: ToString + PartialEq + Clone + 'a, M: Clone + 'a>(
+    look: Look,
+    name: impl Into<String>,
+    options: impl std::borrow::Borrow<[T]> + 'a,
+    selected: Option<T>,
+    on_select: impl Fn(T) -> M + 'a,
+    density: Density,
+    menu: Option<(M, M)>,
+) -> Element<'a, M> {
+    let choices = options.borrow().to_vec();
     let c = look.color;
     let pad_y = (density.height() - 16.0) / 2.0;
-    let enabled = true;
-    let mut node = Node::new(Role::ComboBox, "");
-    if let Some(value) = &selected {
-        node = node.value(value.to_string());
-    }
-    let control = pick_list(options, selected, on_select)
+    let on_select: std::rc::Rc<dyn Fn(T) -> M> = std::rc::Rc::new(on_select);
+    let send = on_select.clone();
+    let control = pick_list(options, selected.clone(), move |t| send(t))
         .width(Length::Fill)
         .text_size(look.text.body)
         .font(fonts::BODY)
@@ -524,7 +545,7 @@ where
         Some((opened, closed)) => control.on_open(opened).on_close(closed),
         None => control,
     };
-    a11y::node(focusable(look, control, enabled, radius::MEDIUM), node)
+    a11y::menu::attach(focusable(look, control, true, radius::MEDIUM), name.into(), choices, selected, on_select)
 }
 
 // ---------- Choices ----------
@@ -1170,6 +1191,20 @@ pub fn document_tabs<'a, M: Clone + 'a>(
     on_close: impl Fn(usize) -> M,
     on_menu: impl Fn(usize) -> M,
 ) -> Element<'a, M> {
+    document_tabs_in(look, tabs, active, close_icon, on_select, on_close, on_menu, crate::Language::default())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn document_tabs_in<'a, M: Clone + 'a>(
+    look: Look,
+    tabs: &[DocumentTab<'a>],
+    active: usize,
+    close_icon: &'static str,
+    on_select: impl Fn(usize) -> M,
+    on_close: impl Fn(usize) -> M,
+    on_menu: impl Fn(usize) -> M,
+    language: crate::Language,
+) -> Element<'a, M> {
     let c = look.color;
     let mut line = row![].spacing(4).padding(Padding { top: 6.0, right: 8.0, bottom: 0.0, left: 8.0 }).height(Length::Fill);
     for (i, tab) in tabs.iter().enumerate() {
@@ -1204,7 +1239,7 @@ pub fn document_tabs<'a, M: Clone + 'a>(
                     shadow: Shadow::default(),
                 }), true, radius::SMALL),
             Role::Button,
-            format!("{full_title} sluiten"),
+            if language == crate::Language::Dutch { format!("{full_title} sluiten") } else { format!("Close {full_title}") },
         ));
         }
         let workspace = c.workspace;

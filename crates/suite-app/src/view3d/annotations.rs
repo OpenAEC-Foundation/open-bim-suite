@@ -76,6 +76,8 @@ pub enum DatumKind {
 /// section upright where it crosses it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Datum {
+    /// An already extended and clipped grid. True on a side cut by the box.
+    pub clipped: Option<[bool; 2]>,
     pub line: GridLine,
     pub kind: DatumKind,
 }
@@ -89,6 +91,8 @@ pub struct GridOverlay {
     pub ink: Color,
     /// The picked grids (of the model), drawn over in light blue.
     pub picked: Vec<usize>,
+    pub edit_ends: bool,
+    pub selected_ends: Vec<(usize,usize)>,
     /// The locked grids (of the model): drawn in amber with a padlock at each bubble.
     pub locked: Vec<usize>,
     pub accent: Color,
@@ -103,7 +107,7 @@ pub struct GridOverlay {
     pub levels_seen: Vec<[bool; 2]>,
 }
 
-fn project(view_proj: &Mat4, size: (f32, f32), world: Vec3) -> Option<Point> {
+pub fn project(view_proj: &Mat4, size: (f32, f32), world: Vec3) -> Option<Point> {
     project_w(view_proj, size, world).map(|(p, _)| p)
 }
 
@@ -169,7 +173,7 @@ pub fn grid_at(view_proj: &Mat4, size: (f32, f32), datums: &[Datum], cursor: Poi
         let (wa, wb) = (Vec3::from_array(grid.a), Vec3::from_array(grid.b));
         let (Some((a, za)), Some((b, zb))) = (project_w(view_proj, size, wa), project_w(view_proj, size, wb)) else { continue };
         // (a small bubble is still picked within a few pixels of it)
-        let bubble = bubbles(view_proj, size, grid).and_then(|ends| ends.iter().filter(|(c, r)| c.distance(cursor) <= r.max(PICK)).map(|(c, _)| c.distance(cursor)).min_by(f32::total_cmp));
+        let bubble = datum.bubbles(view_proj, size).and_then(|ends| ends.iter().filter(|(c, r)| c.distance(cursor) <= r.max(PICK)).map(|(c, _)| c.distance(cursor)).min_by(f32::total_cmp));
         let rank = match bubble {
             Some(d) => (0, d),
             None => {
@@ -227,19 +231,72 @@ pub fn bubble_radius(view_proj: &Mat4, size: (f32, f32), p: Vec3) -> Option<f32>
     Some(shown.max(MIN_RADIUS))
 }
 
+/// Width in em of the same medium face used on the canvas. Measure once per
+/// axis, independent of perspective and the different scale at either end.
+fn grid_text_width(name: &str) -> f32 {
+    static FACE: std::sync::LazyLock<Option<ttf_parser::Face<'static>>> =
+        std::sync::LazyLock::new(|| ttf_parser::Face::parse(openaec_ui::fonts::FILES[1], 0).ok());
+    let Some(face) = FACE.as_ref() else { return name.chars().count() as f32 };
+    let em = f32::from(face.units_per_em());
+    name.chars().map(|ch| {
+        face.glyph_index(ch).and_then(|id| face.glyph_hor_advance(id))
+            .map_or(1.0, |advance| f32::from(advance) / em)
+    }).sum()
+}
+
+/// Allow for the corners of the label and a margin inside the circular stroke.
+pub(crate) fn grid_label_radius(base: f32, font: f32, name: &str) -> f32 {
+    let width = grid_text_width(name);
+    base.max(font * (0.5 * width.hypot(1.0) + 0.22))
+}
+
+#[derive(Clone, Copy)]
+struct GridHead {
+    centre: Point,
+    radius: f32,
+    font: f32,
+}
+
 /// The two bubbles of a grid line on screen: the centre and the radius of each.
 pub fn bubbles(view_proj: &Mat4, size: (f32, f32), grid: &GridLine) -> Option<[(Point, f32); 2]> {
-    let (ea, eb) = extended(grid.a, grid.b);
+    Some(grid_heads(view_proj, size, grid, None)?.map(|h| (h.centre, h.radius)))
+}
+
+impl Datum {
+    pub fn bubbles(&self, vp: &Mat4, size: (f32, f32)) -> Option<[(Point, f32); 2]> {
+        Some(grid_heads(vp, size, &self.line, self.clipped)?.map(|h| (h.centre, h.radius)))
+    }
+}
+
+fn grid_heads(vp: &Mat4, size: (f32, f32), grid: &GridLine, clipped: Option<[bool; 2]>) -> Option<[GridHead; 2]> {
+    let (ea, eb) = if clipped.is_some() { (grid.a, grid.b) } else { extended(grid.a, grid.b) };
     let (ea, eb) = (Vec3::from_array(ea), Vec3::from_array(eb));
-    let a = project(view_proj, size, ea)?;
-    let b = project(view_proj, size, eb)?;
+    let a = project(vp, size, ea)?;
+    let b = project(vp, size, eb)?;
     let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let len = (dx * dx + dy * dy).sqrt();
+    let len = dx.hypot(dy);
     if len < 1.0 {
         return None;
     }
-    let (ra, rb) = (bubble_radius(view_proj, size, ea)?, bubble_radius(view_proj, size, eb)?);
-    Some([(Point::new(a.x - dx / len * ra, a.y - dy / len * ra), ra), (Point::new(b.x + dx / len * rb, b.y + dy / len * rb), rb)])
+    let text_scale = if grid.name.chars().nth(2).is_some() { 0.8 } else { 1.0 };
+    let scale = grid_label_radius(1.0, text_scale, &grid.name);
+    let sides = clipped.unwrap_or_default();
+    let head = |at: Point, base: f32, direction: f32, cut: bool| {
+        // Ease the extra width in before the text becomes legible. Never
+        // enlarge the font along with the circle or the label grows out of it.
+        let blend = ((base - MIN_RADIUS) / (NAMED_FROM - MIN_RADIUS)).clamp(0.0, 1.0);
+        let radius = base * (1.0 + blend * (scale - 1.0));
+        let offset = direction * if cut { -radius } else { radius };
+        GridHead {
+            centre: Point::new(at.x + dx / len * offset, at.y + dy / len * offset),
+            radius,
+            font: if base >= NAMED_FROM { base * text_scale } else { 0.0 },
+        }
+    };
+    let first = head(a, bubble_radius(vp, size, ea)?, -1.0, sides[0]);
+    let last = head(b, bubble_radius(vp, size, eb)?, 1.0, sides[1]);
+    let occupied = |h: GridHead, cut: bool| if cut { 2.0 * h.radius } else { 0.0 };
+    (len >= occupied(first, sides[0]) + occupied(last, sides[1])).then_some([first, last])
 }
 
 /// Which levels, at these heights on screen (y down), are named: from the top down, each one at
@@ -328,7 +385,7 @@ impl<Message> canvas::Program<Message> for GridOverlay {
                 draw_level_head(&mut frame, b, out, &datum.line.name, elevation, named, self.ink, self.fill);
             }
         }
-        // the dimensions between the grids: a thin line, a tick at each end, the distance on it
+        // the dimensions between the grids: a thin line, a filled dot at each end, the distance on it
         for (k, dim) in self.dims.iter().enumerate() {
             if self.dims_seen.get(k) == Some(&false) {
                 continue;
@@ -342,9 +399,7 @@ impl<Message> canvas::Program<Message> for GridOverlay {
             let stroke = canvas::Stroke::default().with_color(self.ink).with_width(1.0);
             frame.stroke(&Path::line(a, b), stroke);
             for p in [a, b] {
-                // a tick across the line, slanted as on a drawing
-                let (tx, ty) = ((ux - uy) * 4.0, (uy + ux) * 4.0);
-                frame.stroke(&Path::line(Point::new(p.x - tx, p.y - ty), Point::new(p.x + tx, p.y + ty)), stroke.with_width(1.5));
+                frame.fill(&Path::circle(p, DIM_DOT_RADIUS), self.ink);
             }
             let mid = Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
             let width = 6.0 * dim.label.chars().count() as f32 + 6.0;
@@ -378,7 +433,7 @@ impl<Message> canvas::Program<Message> for GridOverlay {
         for datum in order {
             let grid = &datum.line;
             let picked = is_picked(datum);
-            let Some(ends) = bubbles(&self.view_proj, size, grid) else { continue };
+            let Some(ends) = grid_heads(&self.view_proj, size, grid, datum.clipped) else { continue };
             let locked = matches!(datum.kind, DatumKind::Grid(g) if self.locked.contains(&g));
             let (ink, width) = if picked {
                 (PICKED, 2.5)
@@ -389,15 +444,25 @@ impl<Message> canvas::Program<Message> for GridOverlay {
             };
             if picked {
                 // its whole line as drawn, over what hides it
-                let (ea, eb) = extended(grid.a, grid.b);
+                let (ea,eb)=if datum.clipped.is_some(){(grid.a,grid.b)}else{extended(grid.a,grid.b)};
                 let a = project(&self.view_proj, size, Vec3::from_array(ea));
                 let b = project(&self.view_proj, size, Vec3::from_array(eb));
                 if let (Some(a), Some(b)) = (a, b) {
                     frame.stroke(&Path::line(a, b), canvas::Stroke::default().with_color(ink).with_width(width));
                 }
             }
+            if self.edit_ends && picked && !locked {
+                for (index,end) in [grid.a, grid.b].into_iter().enumerate() {
+                    if let Some(at) = project(&self.view_proj, size, Vec3::from_array(end)) {
+                        let handle = Path::rectangle(Point::new(at.x-5.,at.y-5.), iced::Size::new(10.,10.));
+                        let active = matches!(datum.kind, DatumKind::Grid(g) if self.selected_ends.contains(&(g,index)));
+                        frame.fill(&handle, if active { PICKED } else { self.fill });
+                        frame.stroke(&handle, canvas::Stroke::default().with_color(PICKED).with_width(2.));
+                    }
+                }
+            }
             let hidden = |end: usize| !picked && matches!(datum.kind, DatumKind::Grid(g) if self.seen.get(g).is_some_and(|s| !s[end]));
-            for (end, (c, radius)) in ends.into_iter().enumerate() {
+            for (end, GridHead { centre: c, radius, font }) in ends.into_iter().enumerate() {
                 if hidden(end) {
                     continue;
                 }
@@ -407,7 +472,7 @@ impl<Message> canvas::Program<Message> for GridOverlay {
                 let circle = Path::circle(c, radius);
                 frame.fill(&circle, self.fill);
                 frame.stroke(&circle, canvas::Stroke::default().with_color(ink).with_width(width.min(radius / 3.0).max(0.6)));
-                if radius < NAMED_FROM {
+                if font == 0.0 {
                     continue;
                 }
                 frame.fill_text(canvas::Text {
@@ -415,7 +480,7 @@ impl<Message> canvas::Program<Message> for GridOverlay {
                     position: c,
                     align_x: alignment::Horizontal::Center.into(),
                     align_y: alignment::Vertical::Center,
-                    size: iced::Pixels(radius * if grid.name.chars().count() > 2 { 0.8 } else { 1.0 }),
+                    size: iced::Pixels(font),
                     color: ink,
                     font: openaec_ui::fonts::MEDIUM,
                     ..canvas::Text::default()
@@ -506,6 +571,9 @@ impl<Message> canvas::Program<Message> for MeasureOverlay<'_> {
 
 /// How far above its line the figure of a grid dimension stands (pixels, to its middle).
 const DIM_TEXT_ABOVE: f32 = 8.0;
+
+/// Radius in logical screen pixels for dimension ends in the 3D viewport.
+pub const DIM_DOT_RADIUS: f32 = 3.0;
 
 /// How the figure of a dimension stands on a line that runs `along` on the screen (a unit
 /// vector, y down): the angle it is turned by, so it runs along the line and reads from the left
@@ -719,8 +787,8 @@ mod tests {
         cam.distance = 50.0;
         let vp = cam.view_proj(1.0);
         let size = (800.0, 800.0);
-        let level = |name: &str, y: f32, e: f64| Datum { line: GridLine { name: name.into(), a: [-10.0, y, 0.0], b: [10.0, y, 0.0] }, kind: DatumKind::Level(e) };
-        let datums = [level("0", 0.0, 0.0), level("1", 6.0, 3.0), Datum { line: GridLine { name: "A".into(), a: [0.0, -10.0, 0.0], b: [0.0, 10.0, 0.0] }, kind: DatumKind::Grid(0) }];
+        let level = |name: &str, y: f32, e: f64| Datum { clipped: None, line: GridLine { name: name.into(), a: [-10.0, y, 0.0], b: [10.0, y, 0.0] }, kind: DatumKind::Level(e) };
+        let datums = [level("0", 0.0, 0.0), level("1", 6.0, 3.0), Datum { clipped: None, line: GridLine { name: "A".into(), a: [0.0, -10.0, 0.0], b: [0.0, 10.0, 0.0] }, kind: DatumKind::Grid(0) }];
         let at = |x: f32, y: f32| project(&vp, size, Vec3::new(x, y, 0.0)).unwrap();
         let all = |_: Vec3| true;
         assert_eq!(level_at(&vp, size, &datums, at(-5.0, 6.0), all), Some(3.0));
@@ -730,6 +798,29 @@ mod tests {
         // a grid line is not a level
         assert_eq!(level_at(&vp, size, &datums, at(0.0, -5.0), all), None);
         assert_eq!(level_at(&vp, size, &datums, at(-5.0, 6.0), |_| false), None);
+    }
+
+    #[test]
+    fn long_grid_labels_fit_and_the_outer_edge_is_pickable() {
+        let mut cam = crate::viewport::camera::Camera::default();
+        cam.set_preset(crate::viewport::camera::ViewPreset::Top);
+        cam.target = Vec3::ZERO;
+        cam.distance = 30.0;
+        let vp = cam.view_proj(1.0);
+        let size = (800.0, 800.0);
+        let mut line = GridLine { name: "A".into(), a: [-6.0, 0.0, 0.0], b: [6.0, 0.0, 0.0] };
+        let base = bubbles(&vp, size, &line).unwrap()[0].1;
+        assert!(grid_text_width("WWW") > grid_text_width("111"));
+        for name in ["1.2-04", "1.2-05", "1.2-06", "WEST-12345"] {
+            line.name = name.into();
+            let datum = Datum { line: line.clone(), kind: DatumKind::Grid(7), clipped: None };
+            for h in grid_heads(&vp, size, &line, None).unwrap() {
+                assert!(h.radius > base && h.font > 0.0 && h.font <= base);
+                assert!(h.radius > h.font * (0.5 * grid_text_width(name) + 0.15));
+                let edge = Point::new(h.centre.x, h.centre.y + h.radius - 0.5);
+                assert_eq!(grid_at(&vp, size, std::slice::from_ref(&datum), edge, |_| false), Some(7));
+            }
+        }
     }
 
     /// A click picks a grid in one of its bubbles (always: they are drawn on top) or near its
@@ -746,9 +837,9 @@ mod tests {
             GridLine { name: "A".into(), a: [-10.0, 0.0, 0.0], b: [10.0, 0.0, 0.0] },
             GridLine { name: "1".into(), a: [0.0, -10.0, 0.0], b: [0.0, 10.0, 0.0] },
         ];
-        let mut grids: Vec<Datum> = lines.iter().cloned().enumerate().map(|(i, line)| Datum { line, kind: DatumKind::Grid(i) }).collect();
+        let mut grids: Vec<Datum> = lines.iter().cloned().enumerate().map(|(i, line)| Datum { clipped: None, line, kind: DatumKind::Grid(i) }).collect();
         // a level is not picked
-        grids.push(Datum { line: GridLine { name: "00".into(), a: [-10.0, 4.0, 0.0], b: [10.0, 4.0, 0.0] }, kind: DatumKind::Level(0.0) });
+        grids.push(Datum { clipped: None, line: GridLine { name: "00".into(), a: [-10.0, 4.0, 0.0], b: [10.0, 4.0, 0.0] }, kind: DatumKind::Level(0.0) });
         let at = |x: f32, y: f32| project(&vp, size, Vec3::new(x, y, 0.0)).unwrap();
         let near = |p: Point, dx: f32, dy: f32| Point::new(p.x + dx, p.y + dy);
         let all = |_: Vec3| true;

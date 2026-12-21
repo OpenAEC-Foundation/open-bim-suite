@@ -1,3 +1,4 @@
+import { Group, Large, PageTools } from "../../Ribbon.jsx";
 import React, { useEffect, useMemo, useState } from "react";
 import { withModel, withPlatform } from "../../project.js";
 import { drivingOrder, orderedModel, pdfText, pilesOf, proposeMatch, readSpecification, typesOf } from "./piles.js";
@@ -118,8 +119,23 @@ function Contractor({ project, editable, keep, run }) {
   };
 
   const number = (text) => Number(String(text).replace(",", "."));
+  const save = async () => {
+    await keep(withPlatform(project.source, { contractor: state }));
+    setChanged(false);
+  };
+  const addLine = () => setOrder({ lines: [...order.lines, { ident: "", count: 0, width: 250, depth: 250, length: 20, strands: 4, strand: 9.3 }] });
   return (
     <section className="sheet options contractor">
+      <PageTools>
+        <Group name="Piles">
+          <Large icon="pile.columns" label="Read piles" disabled={busy || !run} onClick={readPiles} />
+          <Large icon="list.item-add" label="Add line" disabled={!editable} onClick={addLine} />
+          <Large icon="view.grid" label="Make model" disabled={!editable || busy || !matched.length} onClick={makeModel} />
+        </Group>
+        <Group name="Project">
+          <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
+        </Group>
+      </PageTools>
       <h1>Contractor</h1>
       <p className="lead">The work that is put out, trade by trade: who gets it, the models it is taken from, the documents that come back and their check, and the checklist before the order goes out. Kept in the project file.</p>
 
@@ -281,7 +297,7 @@ function Contractor({ project, editable, keep, run }) {
           Read the piles of the models shown
         </button>
         {editable && (
-          <button className="add" onClick={() => setOrder({ lines: [...order.lines, { ident: "", count: 0, width: 250, depth: 250, length: 20, strands: 4, strand: 9.3 }] })}>
+          <button className="add" onClick={addLine}>
             Add a line
           </button>
         )}
@@ -376,10 +392,7 @@ function Contractor({ project, editable, keep, run }) {
           <button
             className="pi-save"
             disabled={!changed}
-            onClick={async () => {
-              await keep(withPlatform(project.source, { contractor: state }));
-              setChanged(false);
-            }}
+            onClick={save}
           >
             Save in the project file
           </button>

@@ -15,7 +15,7 @@ use iced::widget::canvas::{self, Frame, Path, Stroke};
 use iced::widget::text::Wrapping;
 use iced::widget::{column, row, text, text_input};
 use iced::{alignment, mouse, Center, Color, Element, Length, Point, Rectangle, Task, Vector};
-use openaec_ui::Language;
+use openaec_ui::{design::a11y, Language};
 use std::sync::Arc;
 
 /// What a typed place moves.
@@ -43,6 +43,7 @@ pub enum Message {
     Labelled(usize),
     /// Place the picked model by a coordinate base.
     Base(Base),
+    Remove(usize),
     /// The map of a model (by its id) came, as RGBA rows, or why not.
     Map(u64, Result<Arc<Vec<u8>>, String>),
 }
@@ -146,12 +147,18 @@ pub fn true_north(info: &[(String, String)]) -> Option<f64> {
 /// point of the first model that has one: the map points are taken against it. `anchors` are
 /// the world origins of the model and of the first model that has one. A translation only: the
 /// turn of a model stays as it is.
-pub(crate) fn base_move(base: Base, shift: DVec3, own: &[(String, String)], reference: Option<DVec3>, anchors: Option<(DVec3, DVec3)>) -> Result<DVec3, String> {
+pub(crate) fn base_move(base: Base, shift: DVec3, turned: f64, own: &[(String, String)], reference: Option<DVec3>, anchors: Option<(DVec3, DVec3)>) -> Result<DVec3, String> {
     match base {
         Base::Loaded => Ok(DVec3::ZERO),
         Base::Internal => Ok(-shift),
         Base::World => anchors.map(|(own, first)| own - first - shift).ok_or_else(|| "The file holds no world origin".to_string()),
-        Base::Site => site_point(own).map(|site| -shift - site).ok_or_else(|| "The file holds no site placement".to_string()),
+        Base::Site => {
+            let site = site_point(own).ok_or("The file holds no site placement")?;
+            // The IFC reader already subtracted its world anchor from all vertices.
+            // Turn the remaining local site offset about that same pivot before aligning.
+            let local = site - anchors.map_or(DVec3::ZERO, |(anchor, _)| anchor);
+            Ok(-shift - glam::DQuat::from_rotation_z(turned.to_radians()) * local)
+        }
         Base::Map => {
             let own = map_point(own).ok_or("The file holds no map conversion")?;
             Ok(own - reference.unwrap_or(own) - shift)
@@ -216,7 +223,7 @@ impl App {
         let reference = self.models.iter().filter(|e| !self.is_map_layer(&e.model)).find_map(|e| map_point(&e.model.project.info));
         let anchor = |e: &ModelEntry| e.model.origins.iter().find_map(|o| o.anchor);
         let anchors = anchor(entry).zip(self.models.iter().find_map(anchor));
-        let moved = base_move(base, shift, &entry.model.project.info, reference, anchors)?;
+        let moved = base_move(base, shift, entry.placed.turned, &entry.model.project.info, reference, anchors)?;
         let entry = &mut self.models[i];
         entry.placed.moved = moved;
         entry.placed.base = if base == Base::Loaded { String::new() } else { base.key().to_string() };
@@ -361,6 +368,7 @@ impl App {
         let list = |app: &App| -> serde_json::Value {
             json!(app.models.iter().enumerate().map(|(k, e)| json!({
                 "index": k, "file": e.model.file_name(), "visible": e.visible,
+                "discipline": e.discipline, "party": e.party,
                 "moved": e.placed.moved.to_array(), "turned": e.placed.turned, "zero": e.placed.zero.to_array(),
                 "pattern": e.placed.pattern, "base": e.placed.base,
                 // what the file holds, to choose a coordinate base by
@@ -383,6 +391,12 @@ impl App {
             self.hiding_added = a.get("hidden").and_then(|v| v.as_array()).into_iter().flatten().map(|h| h.as_bool().unwrap_or(false)).collect();
             return Ok(json!({ "next": self.placing_added.len() }));
         }
+        // The embedded platform restores the project transform in memory.
+        // Its linked source documents stay read-only.
+        let project_transform = self.independent_links && action == "set" && a.get("zero").is_none() && a.get("pattern").is_none();
+        if !self.annotates && !project_transform {
+            return Err("Model placement is read-only in the Viewer".into());
+        }
         if self.models.is_empty() {
             // one model shown alone is not yet among the models: it becomes the first
             if let Some(shown) = self.model.clone() {
@@ -396,6 +410,7 @@ impl App {
             _ => return Err("give the model: its index or file name (place_model list shows them)".into()),
         };
         let said = match action {
+            "remove" => self.remove_session_model(i)?,
             "set" => {
                 let entry = &mut self.models[i];
                 let before = (entry.placed.moved, entry.placed.turned, entry.placed.zero);
@@ -445,7 +460,7 @@ impl App {
                     other => format!("{other:?}"),
                 }
             }
-            other => return Err(format!("place_model: unknown action {other} (list, next, set, base, align, replace)")),
+            other => return Err(format!("place_model: unknown action {other} (list, next, set, base, align, replace, remove)")),
         };
         Ok(json!({ "said": said, "models": list(self) }))
     }
@@ -471,6 +486,12 @@ impl App {
                     Ok(pixels) => Map::Ready(iced::widget::image::Handle::from_rgba(crate::app::common::origin_map::SIZE.0, crate::app::common::origin_map::SIZE.1, pixels.as_ref().clone())),
                     Err(why) => Map::Failed(why),
                 };
+            }
+            return Task::none();
+        }
+        if let Message::Remove(i) = message {
+            if let Err(why) = self.remove_session_model(i) {
+                self.status = crate::app::Status::Error(why);
             }
             return Task::none();
         }
@@ -507,7 +528,7 @@ impl App {
     fn typed_origin(&mut self, message: Message) {
         let Some(entry) = self.picked_model.and_then(|i| self.models.get_mut(i)) else { return };
         match message {
-            Message::Map(..) | Message::Base(..) => {}
+            Message::Map(..) | Message::Base(..) | Message::Remove(..) => {}
             Message::Turn(typed) => entry.placed.typed_turn = Some(typed),
             Message::Label(which, typed) => entry.placed.typed_label[which.min(2)] = Some(typed),
             Message::Labelled(which) => {
@@ -557,6 +578,24 @@ impl App {
         }
     }
 
+    /// Detach one external source, keeping the open project and its editable model.
+    fn remove_session_model(&mut self, i: usize) -> Result<String, String> {
+        let entry = self.models.get(i).ok_or("Unknown model")?;
+        if self.models.len() < 2 || self.modeller.shown == Some(entry.model.id) {
+            return Err("Only an additional source can be removed from the project".into());
+        }
+        let removed = self.models.remove(i);
+        self.gis.fetched.retain(|&id| id != removed.model.id);
+        self.reindex_model_layers();
+        self.picked_model = None;
+        self.moving_model = None;
+        self.align_pairs = false;
+        self.closed_models.clear();
+        self.replace_models();
+        self.fit();
+        Ok(format!("Removed {}", removed.model.file_name()))
+    }
+
     /// Combines the models again, each at the place it was moved to; one model that was not
     /// moved shows as it was loaded.
     pub fn replace_models(&mut self) {
@@ -595,22 +634,23 @@ impl App {
     /// The rows of the right pane for the picked model: where it is moved to and where its zero
     /// point lies in it, each typed in and used on Enter.
     pub fn origin_section(&self, p: Palette, l: Language, entry: &ModelEntry) -> Element<'_, AppMessage> {
-        let fields = |moves: Moves, at: DVec3| {
+        let fields = |label: &str, moves: Moves, at: DVec3| {
             let mut fields = row![].spacing(4).width(Length::FillPortion(3));
             for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
                 let value = entry.placed.typed[moves as usize][axis].clone().unwrap_or_else(|| shown(at[axis]));
-                fields = fields.push(
+                fields = fields.push(a11y::node(
                     text_input(name, &value)
                         .on_input(move |typed| AppMessage::Origin(Message::Typed(moves, axis, typed)))
                         .on_submit(AppMessage::Origin(Message::Done(moves)))
                         .size(12)
                         .padding([2, 4]),
-                );
+                    a11y::Node::new(a11y::Role::TextField, format!("{label} {name}")).value(value),
+                ));
             }
             fields
         };
         let line = |label: &str, moves: Moves, at: DVec3| {
-            row![text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), fields(moves, at)]
+            row![text(label.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)), fields(label, moves, at)]
                 .spacing(8)
                 .align_y(Center)
         };
@@ -619,16 +659,16 @@ impl App {
             let typed = entry.placed.typed_label[which].clone().unwrap_or_else(|| value.to_string());
             row![
                 text(name.to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
-                row![openaec_ui::design::a11y::named(
+                row![a11y::node(
                     text_input(name, &typed).on_input(move |typed| AppMessage::Origin(Message::Label(which, typed))).on_submit(AppMessage::Origin(Message::Labelled(which))).size(12).padding([2, 4]),
-                    openaec_ui::design::a11y::Role::Label,
-                    name,
+                    a11y::Node::new(a11y::Role::TextField, format!("{} · {name}", l.text("Nulpunt", "Zero point"))).value(typed),
                 )]
                 .width(Length::FillPortion(3)),
             ]
             .spacing(8)
             .align_y(Center)
         };
+        let turn = entry.placed.typed_turn.clone().unwrap_or_else(|| shown(entry.placed.turned));
         let mut rows = column![
             label(l.text("Discipline", "Discipline"), 0, &entry.discipline),
             label(l.text("Partij", "Party"), 1, &entry.party),
@@ -636,10 +676,9 @@ impl App {
             line(l.text("Model verplaatst (m)", "Model moved (m)"), Moves::Model, entry.placed.moved),
             row![
                 text(l.text("Model gedraaid (°)", "Model turned (°)").to_string()).size(12).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph).width(Length::FillPortion(2)),
-                row![openaec_ui::design::a11y::named(
-                    text_input("°", &entry.placed.typed_turn.clone().unwrap_or_else(|| shown(entry.placed.turned))).on_input(|typed| AppMessage::Origin(Message::Turn(typed))).on_submit(AppMessage::Origin(Message::Turned)).size(12).padding([2, 4]),
-                    openaec_ui::design::a11y::Role::Label,
-                    l.text("Model gedraaid (°)", "Model turned (°)"),
+                row![a11y::node(
+                    text_input("°", &turn).on_input(|typed| AppMessage::Origin(Message::Turn(typed))).on_submit(AppMessage::Origin(Message::Turned)).size(12).padding([2, 4]),
+                    a11y::Node::new(a11y::Role::TextField, l.text("Model gedraaid (°)", "Model turned (°)")).value(turn),
                 )]
                 .width(Length::FillPortion(3)),
             ]
@@ -653,7 +692,10 @@ impl App {
         // aligning by two pairs of them, which turns it as well
         let moving = self.moving_model.is_some() && !self.align_pairs;
         let aligning = self.moving_model.is_some() && self.align_pairs;
-        let button = |label: &str, on: bool, message: AppMessage| iced::widget::button(text(label.to_string()).size(12)).padding([3, 10]).style(move |_, status| p.ribbon_button(on, status)).on_press(message);
+        let button = |label: &str, on: bool, message: AppMessage| {
+            let control = iced::widget::button(text(label.to_string()).size(12)).padding([3, 10]).style(move |_, status| p.ribbon_button(on, status)).on_press(message);
+            a11y::named(control, a11y::Role::Button, label)
+        };
         rows = rows.push(
             row![
                 button(if moving { l.text("Verplaatsen…", "Moving…") } else { l.text("Verplaats met twee punten", "Move by two points") }, moving, AppMessage::MoveModelByPoints),
@@ -681,7 +723,7 @@ impl App {
             Base::Map => l.text("Kaartconversie", "Map conversion"),
         };
         rows = rows.push(text(l.text("Coördinatenbasis", "Coordinate base").to_string()).size(12).color(p.text_secondary));
-        rows = rows.push(row(Base::ALL.map(|b| button(base_label(b), b == chosen, AppMessage::Origin(Message::Base(b))).into())).spacing(4).wrap());
+        rows = rows.push(row(Base::ALL.map(|b| button(base_label(b), b == chosen, AppMessage::Origin(Message::Base(b))))).spacing(4).wrap());
         let info = &entry.model.project.info;
         let mut holds = Vec::new();
         if let Some(s) = site_point(info) {
@@ -702,6 +744,10 @@ impl App {
                 .spacing(4),
         )
         .push(text(l.text("Vervangt het bestand door een nieuwe versie; plaats en draaiing blijven.", "Replaces the file by a new version; its place and turn stay.").to_string()).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph));
+        if let Some(i) = self.picked_model.filter(|_| self.models.len() > 1 && self.modeller.shown != Some(entry.model.id)) {
+            let remove = format!("{} · {}", l.text("Verwijderen", "Remove"), entry.model.file_name());
+            rows = rows.push(button(&remove, false, AppMessage::Origin(Message::Remove(i))));
+        }
         // the map of where its file says it lies
         let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
         match &entry.placed.map {
@@ -882,17 +928,20 @@ mod tests {
         let shift = DVec3::new(3.0, 4.0, 0.0);
         let reference = Some(DVec3::new(155000.0, 463000.0, 0.0));
         let anchors = Some((DVec3::new(110.0, 205.0, 0.0), DVec3::new(100.0, 200.0, 0.0)));
-        assert_eq!(base_move(Base::Loaded, shift, &own, reference, anchors), Ok(DVec3::ZERO));
-        assert_eq!(base_move(Base::Internal, shift, &own, reference, anchors), Ok(DVec3::new(-3.0, -4.0, 0.0)));
+        assert_eq!(base_move(Base::Loaded, shift, 0.0, &own, reference, anchors), Ok(DVec3::ZERO));
+        assert_eq!(base_move(Base::Internal, shift, 0.0, &own, reference, anchors), Ok(DVec3::new(-3.0, -4.0, 0.0)));
         // the files' world origins lie 10, 5 apart; 3, 4 of it is there already
-        assert_eq!(base_move(Base::World, shift, &own, reference, anchors), Ok(DVec3::new(7.0, 1.0, 0.0)));
-        assert!(base_move(Base::World, shift, &own, reference, None).unwrap_err().contains("world origin"));
-        let site = base_move(Base::Site, shift, &own, reference, anchors).unwrap();
-        assert!(site.distance(DVec3::new(-18.867, -27.452, 0.0)) < 1e-9, "{site:?}");
-        assert_eq!(base_move(Base::Map, shift, &own, reference, anchors), Ok(DVec3::new(-2.5, -3.75, 1.0)));
+        assert_eq!(base_move(Base::World, shift, 0.0, &own, reference, anchors), Ok(DVec3::new(7.0, 1.0, 0.0)));
+        assert!(base_move(Base::World, shift, 0.0, &own, reference, None).unwrap_err().contains("world origin"));
+        let site = base_move(Base::Site, shift, 0.0, &own, reference, anchors).unwrap();
+        assert!(site.distance(DVec3::new(91.133, 177.548, 0.0)) < 1e-9, "{site:?}");
+        let site_anchor = DVec3::new(15.867, 23.452, 0.0);
+        let aligned = base_move(Base::Site, shift, 15.0, &own, reference, Some((site_anchor, DVec3::ZERO))).unwrap();
+        assert_eq!(aligned, -shift);
+        assert_eq!(base_move(Base::Map, shift, 0.0, &own, reference, anchors), Ok(DVec3::new(-2.5, -3.75, 1.0)));
         // a file without what the base needs says so
-        assert!(base_move(Base::Site, shift, &[], reference, anchors).unwrap_err().contains("site placement"));
-        assert!(base_move(Base::Map, shift, &[], reference, anchors).unwrap_err().contains("map conversion"));
+        assert!(base_move(Base::Site, shift, 0.0, &[], reference, anchors).unwrap_err().contains("site placement"));
+        assert!(base_move(Base::Map, shift, 0.0, &[], reference, anchors).unwrap_err().contains("map conversion"));
         assert_eq!((Base::parse("site"), Base::parse("Map"), Base::parse("x")), (Some(Base::Site), Some(Base::Map), None));
         assert_eq!(Base::parse("world"), Some(Base::World));
     }

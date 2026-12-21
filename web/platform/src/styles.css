@@ -22,10 +22,6 @@ h3 { font-size: var(--oa-size-label); color: var(--theme-text-secondary); font-w
 /* the panels beside the view */
 .platform-left { width: 280px; }
 .left-panel.no-transition { transition: none; }
-.pane-search { position: relative; padding: 6px 10px 2px; }
-.pane-search input { width: 100%; height: 28px; padding: 0 26px 0 10px; border: 1px solid var(--theme-border); border-radius: 14px; background: var(--theme-bg-lighter); color: var(--theme-text); }
-.pane-search input:focus { outline: none; border-color: var(--theme-accent); background: var(--theme-bg); }
-.pane-search button { position: absolute; right: 16px; top: 9px; border: 0; background: none; color: var(--theme-text-secondary); font-size: 14px; }
 .pane-resize { flex: none; width: 5px; margin-left: -3px; cursor: col-resize; z-index: 3; background: transparent; }
 .pane-resize:hover, .pane-resize.on { background: var(--theme-accent); }
 .drag-shield { position: fixed; inset: 0; z-index: 50; cursor: col-resize; }
@@ -39,7 +35,6 @@ h3 { font-size: var(--oa-size-label); color: var(--theme-text-secondary); font-w
 .visibility h3 { margin: 4px 0 2px; }
 .visibility h3 label { display: flex; align-items: center; gap: 6px; }
 .platform-right { width: 300px; }
-.platform-left .left-panel-body { padding-bottom: 8px; }
 .platform-right { padding: 0 10px 8px; overflow-y: auto; }
 
 .project { width: 100%; display: grid; grid-template: "number name" "number client" / 44px 1fr; column-gap: 8px; text-align: left; padding: 4px 10px; background: none; border: 0; border-left: 2px solid transparent; }
@@ -181,9 +176,6 @@ input.group-name:focus { outline: 1px solid var(--theme-accent); background: var
 .calc .what { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .drawings .place { grid-template-columns: repeat(2, 1fr); margin-top: 4px; }
 .place-actions a { align-self: center; color: var(--theme-accent-tint); font-size: var(--oa-size-label); }
-.fold-title { display: flex; align-items: center; gap: 4px; background: none; border: 0; padding: 0; cursor: pointer; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; }
-.fold-title:hover { color: var(--theme-accent-tint); }
-.fold-mark { width: 16px; font-size: 14px; line-height: 1; }
 .folded { display: none; }
 .links li { display: flex; align-items: center; gap: 6px; }
 .links li a { flex: 1; min-width: 0; }
@@ -252,9 +244,7 @@ input.group-name:focus { outline: 1px solid var(--theme-accent); background: var
 .el-report button:first-child { flex: 1; text-align: left; padding: 3px 8px; border: 1px solid var(--theme-accent); border-radius: 3px; background: var(--theme-accent-soft); color: var(--theme-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .el-report .x { border: 0; background: none; color: var(--theme-text-secondary); }
 .el-reports select { height: 22px; border: 1px solid var(--theme-border); border-radius: 3px; background: var(--theme-bg); color: var(--theme-text-secondary); }
-.doc-party { display: flex; align-items: center; gap: 4px; width: 100%; padding: 2px 10px; border: 0; background: var(--theme-bg-lighter); color: var(--theme-text-secondary); font-size: var(--oa-size-label); text-align: left; }
 .doc-party:hover { color: var(--theme-text); }
-.doc-move { flex: none; width: 18px; height: 18px; padding: 0; border: 1px solid var(--theme-border-subtle); border-radius: 3px; background: var(--theme-bg); color: var(--theme-text-secondary); }
 /* the extension Contractor */
 .con-head { display: grid; grid-template-columns: 150px 1fr 220px 170px auto auto; gap: 10px; align-items: end; }
 .con-body { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(260px, 1fr) minmax(360px, 2fr); gap: 16px; margin-top: 10px; }
@@ -323,17 +313,6 @@ input.group-name:focus { outline: 1px solid var(--theme-accent); background: var
 .dot.calc-braced { color: #9e29a3; background: currentColor; }
 .dot.calc-unique { color: #2691c9; background: currentColor; }
 
-/* the IFCX file as a tree */
-.tree, .tree ul { padding-left: 14px; }
-.tree { padding-left: 0; font-family: var(--oa-font-mono); font-size: var(--oa-size-label); }
-.tree-row { display: flex; align-items: baseline; gap: 6px; min-height: 19px; }
-.tree-row .fold { width: 12px; flex: none; display: inline-block; }
-.tree-key { color: var(--theme-text); white-space: nowrap; }
-.tree-count { color: var(--theme-text-secondary); white-space: nowrap; }
-.tree-value { color: var(--theme-accent-tint); overflow-wrap: anywhere; }
-.tree-node.linked > .tree-row .tree-key { font-weight: 600; }
-.tree-note { color: var(--theme-text-secondary); padding-left: 18px; }
-
 /* ---------- The look of a web page ----------
    The page runs in a browser: its controls are those of the web. Rounded, with room around them
    and a soft shadow where something lies over something else; the tabs a row of pills, the action
@@ -395,7 +374,6 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .links li { padding: 2px 10px; margin: 0 4px; border-radius: var(--web-radius-small); }
 .links li:hover { background: var(--theme-hover); }
 .links { padding: 2px 0; }
-.doc-party { border-radius: var(--web-radius-small); margin: 2px 4px; width: calc(100% - 8px); padding: 3px 8px; }
 .upload { border-radius: var(--web-radius-small); padding: 4px 10px; }
 .upload:hover { border-color: var(--theme-accent); color: var(--theme-text); }
 .platform-right .tabs button { border-radius: 999px; padding: 3px 12px; margin: 6px 2px; border: 0; }
@@ -483,21 +461,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
    Room around what is listed, type of a size to read, rounded rows that answer the pointer, and
    every part of the project a block of its own with its title. */
 .platform-left, .platform-right { background: var(--theme-bg-lighter); font-size: 13px; }
-.platform-left .left-panel-body { padding: 8px 10px 14px; display: flex; flex-direction: column; gap: 2px; }
-.platform-left > .left-panel-toolbar { padding: 12px 14px 4px; background: none; border: 0; }
-.platform-left > .left-panel-toolbar .left-panel-title { font-size: 15px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--theme-text); }
-.platform-left .left-panel-body .left-panel-toolbar { margin-top: 10px; padding: 8px 10px 6px; border: 1px solid var(--theme-border-subtle, var(--theme-border)); border-bottom: 0; border-radius: 10px 10px 0 0; background: var(--theme-bg); }
-.platform-left .left-panel-body .left-panel-toolbar + ul, .platform-left .left-panel-body .left-panel-toolbar + .models, .platform-left .left-panel-body .left-panel-toolbar ~ ul:not(.folded) { background: var(--theme-bg); }
-.platform-left .left-panel-body > ul { margin: 0; padding: 4px 6px 8px; border: 1px solid var(--theme-border-subtle, var(--theme-border)); border-top: 0; border-radius: 0 0 10px 10px; background: var(--theme-bg); list-style: none; }
-.platform-left .left-panel-body > ul.folded { padding: 0; height: 6px; overflow: hidden; }
-.platform-left .left-panel-title, .platform-left .fold-title { font-size: 12.5px; font-weight: 650; letter-spacing: 0.2px; text-transform: none; color: var(--theme-text); }
-.platform-left .pane-search input { height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--theme-border); background: var(--theme-bg); font-size: 13px; }
-.platform-left .pane-search input:focus { outline: 2px solid var(--theme-accent-soft); border-color: var(--theme-accent); }
-.platform-left .project-pick select { height: 34px; border-radius: 8px; font-size: 13.5px; font-weight: 600; }
 .platform-left .model-row, .platform-left .viewlist li, .platform-left .links li, .platform-left .drawings li { min-height: 28px; height: auto; border-radius: 6px; padding: 1px 4px; }
 .platform-left .model-row:hover, .platform-left .links li:hover, .platform-left .viewlist li:hover { background: var(--theme-hover); }
 .platform-left .links a, .platform-left .model-name { font-size: 13px; }
-.platform-left .doc-party { margin: 6px 0 2px; padding: 4px 8px; border-radius: 6px; background: var(--theme-bg-lighter); font-size: 12px; font-weight: 600; color: var(--theme-text-secondary); }
 .platform-right .tabs { height: 38px; margin: 0; padding: 0 8px; gap: 4px; align-items: center; background: none; border-bottom: 1px solid var(--theme-border-subtle, var(--theme-border)); overflow-x: auto; scrollbar-width: none; }
 .platform-right .tabs button { padding: 5px 12px; border: 0; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .platform-right .tabs button:hover { background: var(--theme-hover); }
@@ -550,6 +516,19 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .remarks-pane .bcf-body { margin-left: 30px; }
 
 /* 2D views and sheets in the project pane */
+.view-format { display: flex; align-items: center; gap: 12px; height: 100%; padding: 3px 4px; }
+.view-format > div { display: grid; gap: 5px; }
+.view-format label { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 12px; }
+.view-format select { margin-left: auto; width: 82px; height: 25px; padding: 0 3px; border: 1px solid var(--theme-border); border-radius: 4px; background: var(--theme-bg); color: var(--theme-text); }
+.views2d .view-source[data-movable="true"] { cursor: grab; touch-action: none; user-select: none; }
+.views2d .view-source[data-movable="true"]:active { cursor: grabbing; }
+.platform-left .views2d .sheet.drop-here { background: var(--theme-accent-soft); outline: 2px solid var(--theme-accent); }
+.sheet-drop-zone { position: fixed; z-index: 20; outline: 2px dashed var(--theme-accent); outline-offset: -3px; cursor: crosshair; }
+.view-ghost { position: fixed; z-index: 21; pointer-events: none; transform: translate(14px, 14px); background: var(--theme-bg); color: var(--theme-text); padding: 5px 9px; font-size: 12px; border: 1px solid var(--theme-border); border-radius: 4px; box-shadow: var(--web-shadow); }
+.view-ghost.valid { color: var(--theme-accent-tint); background: var(--theme-accent-soft); border-color: var(--theme-accent); }
+.drop-center { position: absolute; top: -15px; left: -15px; }
+.drop-center::before, .drop-center::after { content: ""; position: absolute; background: var(--theme-accent); width: 22px; height: 2px; left: -11px; top: -1px; }
+.drop-center::after { transform: rotate(90deg); }
 .views2d { padding: 0 8px 8px; }
 .views2d.folded { display: none; }
 .views2d-new { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
@@ -568,7 +547,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .views2d-export { width: 100%; height: 26px; margin-top: 6px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-bg); color: var(--theme-text); font-size: 12px; }
 
 /* the tabs of the right pane: all in sight, on a second row when one does not hold them */
-.platform-right .tabs { height: auto; min-height: 38px; flex-wrap: wrap; padding: 4px 6px; gap: 2px; overflow-x: visible; }
+.platform-right .tabs { flex: none; height: auto; min-height: 38px; flex-wrap: wrap; padding: 4px 6px; gap: 2px; overflow-x: visible; }
 .platform-right .tabs button { padding: 4px 7px; margin: 0; }
 /* what an extension says of what it did: in its page, where it is read, and no error */
 .sheet p.note { position: static; margin: 8px 0; padding: 6px 10px; color: var(--theme-text); border-color: var(--theme-border); box-shadow: none; background: var(--theme-bg-lighter); }
@@ -588,12 +567,14 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .estimate-lines td:last-child button { min-height: 24px; min-width: 28px; padding: 0 7px; margin-left: 2px; }
 .estimate-lines td .pays { display: flex; gap: 4px; }
 .estimate-lines td .pays input { min-width: 120px; margin: 0; }
-/* the branches of an IFC-Git project: inside the panel, the button after the name whole */
-.platform-left .git { min-width: 0; overflow: hidden; flex: none; }
-.platform-left .git .field select { flex: 1; min-width: 0; }
-.platform-left .git-new { flex-wrap: wrap; }
-.platform-left .git-new input { flex: 1 1 110px; }
-.platform-left .git-new button { flex: none; white-space: nowrap; }
+.model-properties { padding: 12px 4px; min-width: 0; overflow-wrap: anywhere; }
+.model-properties h3 { margin: 0 0 8px; font-size: 14px; line-height: 1.4; }
+.model-properties .git { margin-top: 12px; padding: 12px 2px; gap: 10px; border-top: 1px solid var(--theme-border); grid-template-columns: minmax(0, 1fr); }
+.model-properties .git-on { font-weight: 600; color: var(--theme-text); gap: 8px; }
+.model-properties .field select { min-width: 0; }
+.model-properties .git-new { flex-wrap: wrap; }
+.model-properties .git-new input { flex: 1 1 100%; }
+.model-properties .git-new button { white-space: nowrap; }
 /* a tool beside the model: the panels of the model give way, so the view keeps its room */
 .tool-a { container-type: inline-size; }
 @container (max-width: 980px) {
@@ -703,3 +684,104 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--theme-accent);
 .p4-known { display: grid; gap: 6px; max-width: 860px; margin-bottom: 10px; }
 .p4-known .field span { flex: 0 0 170px; }
 .p4-known .field input { flex: 1; height: 28px; padding: 0 8px; border: 1px solid var(--theme-border); border-radius: 6px; background: var(--theme-bg); color: var(--theme-text); }
+/* Keep the model controls together and give the name all remaining space. */
+.platform-left .models { container-type: inline-size; }
+.platform-left .models .model-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 5px;
+  margin: 0 2px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+.platform-left .models .version-chip { padding: 0 2px; }
+.platform-left .models .model-name { font-size: 12.5px; line-height: 1.4; }
+@container (max-width: 250px) {
+  .platform-left .models .model-row { column-gap: 3px; margin: 0; padding-inline: 3px; }
+  .platform-left .models .model-name { font-size: 12px; }
+}
+.platform-right > .layer-visibility { overflow-y: auto; min-height: 0; scrollbar-width: thin; }
+.issue-visibility { flex: none; padding: 6px 5px; border-bottom: 1px solid var(--theme-border-subtle); }
+.issue-visibility .ribbon-tick { min-height: 26px; font-size: 13px; cursor: pointer; }
+.layer-visibility { min-width: 0; padding: 8px 0; }
+.layer-visibility .layer-search {
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  background: var(--theme-bg);
+  color: var(--theme-text);
+  border: 1px solid var(--theme-border);
+  border-radius: 8px;
+  font: inherit;
+}
+.layer-visibility .layer-search:focus { outline: 2px solid var(--theme-accent-soft); border-color: var(--theme-accent); }
+.layer-visibility section { margin: 10px 0; min-width: 0; }
+.layer-visibility .layer-heading, .layer-visibility .layers label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 3px 5px;
+  min-height: 26px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+.layer-visibility .layer-heading { background: var(--theme-bg-lighter); font-weight: 600; }
+.layer-visibility .layer-heading .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.layer-visibility input[type="checkbox"] { margin: 0; flex: none; accent-color: var(--theme-accent); }
+.layer-visibility .layers { margin: 2px 0; padding: 0; list-style: none; min-width: 0; }
+.layer-visibility .layers label:hover, .layer-visibility .layer-heading:hover { background: var(--theme-hover); }
+.layer-visibility .n { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--theme-text-secondary); }
+
+.page-tools { display: contents; }
+.tool-a .ribbon-group { flex-shrink: 0; }
+
+.ribbon-container .ribbon-tabs { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; height: auto; min-height: 28px; }
+.ribbon-container .ribbon-tab { flex-shrink: 0; white-space: nowrap; }
+
+/* Platform's light palette keeps navigation distinct from the white tool surface. */
+:root[data-oa-theme="light"] {
+  --platform-header: #292a32;
+  --platform-header-text: #f0f1f5;
+  --platform-header-hover: #42454e;
+  --theme-bg: #f5f6f8;
+  --theme-text: #282b34;
+  --theme-text-secondary: #606879;
+  --theme-border: #dbdee4;
+  --theme-border-subtle: #ebedf1;
+  --theme-accent: #dd790e;
+  --theme-accent-tint: #9e4800;
+  --theme-accent-soft: #fff1df;
+  --theme-ribbon-group-label: var(--theme-text-secondary);
+  --theme-ribbon-group-separator: var(--theme-border);
+  --theme-ribbon-btn-active-bg: var(--theme-accent-soft);
+  --theme-ribbon-btn-active-text: var(--theme-accent-tint);
+  --theme-ribbon-icon-active: var(--theme-accent-tint);
+}
+[data-oa-theme="light"] :is(.titlebar, .ribbon-tabs) {
+  background-color: var(--platform-header);
+  border-bottom-color: var(--platform-header);
+  color: var(--platform-header-text);
+}
+[data-oa-theme="light"] :is(.titlebar-app, .titlebar-title, .ribbon-tab) { color: var(--platform-header-text); }
+[data-oa-theme="light"] .titlebar-icon { color: #ffb761; }
+[data-oa-theme="light"] .titlebar .who select {
+  color-scheme: dark;
+  background: var(--platform-header);
+  color: var(--platform-header-text);
+  border-color: #828692;
+}
+[data-oa-theme="light"] .titlebar .who select:hover,
+[data-oa-theme="light"] .ribbon-tab:not(.active):hover {
+  background: var(--platform-header-hover);
+}
+[data-oa-theme="light"] .ribbon-container { --theme-bg: var(--theme-bg-lighter); }
+[data-oa-theme="light"] .ribbon-tab.active {
+  background: var(--theme-bg);
+  color: var(--theme-text);
+  box-shadow: inset 0 3px var(--theme-accent);
+}
+[data-oa-theme="light"] .ribbon-tab-border { border-color: transparent; }
+[data-oa-theme="light"] .ribbon-tab-gap { background: transparent; }

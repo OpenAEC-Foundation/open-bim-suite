@@ -12,6 +12,9 @@ pub impl App {
         self.look_at_setup();
         self.remember_command(&message);
         let task = self.handle(message);
+        if self.modeller.grid_name_edit.is_some() && (!self.selecting() || !self.can_walk() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
+            self.modeller.grid_name_edit = None;
+        }
         self.keep_reach();
         if let Some(before) = before.filter(|b| *b != self.view_state()) {
             self.history.record(before);
@@ -107,7 +110,7 @@ pub impl App {
             Message::Loaded(Ok(model)) => {
                 let drawings = self.read_drawings(&model);
                 let (mut stack, restack) = std::mem::take(&mut self.loading_stack);
-                if !stack.last().is_some_and(loaders::composes) {
+                if self.independent_links || !stack.last().is_some_and(loaders::composes) {
                     stack.clear();
                 }
                 let id = model.id;
@@ -177,6 +180,23 @@ pub impl App {
                 self.new_model(level);
             }
             Message::Reinforcement(action) => self.rebar_action(action),
+            Message::TraceDialog => return self.trace_dialog(),
+            Message::TraceRead(data) => {
+                self.status = match self.trace_reference(&data) {
+                    Ok(summary) => Status::Loaded(summary),
+                    Err(message) => Status::Error(message),
+                };
+            }
+            Message::DrawingSetDialog => return self.drawing_set_dialog(),
+            Message::DrawingSetRead(bytes) => {
+                if let Err(e) = self.import_drawing_set(&bytes) {
+                    self.status = Status::Error(e);
+                }
+            }
+            Message::StairDialog(action, l) => return self.stair_dialog(action, l),
+            Message::StairReady(project, l) => self.stair_ready(&project, l),
+            Message::StairFailed(e) => self.status = Status::Error(e),
+            Message::StairSaved(name) => self.status = Status::Loaded(name),
             Message::ModelTool(tool) => self.start_model_tool(tool),
             Message::LinearTool(kind, round) => self.linear_tool(kind, round, true),
             Message::GridTool => self.toggle_grid_tool(),
@@ -194,13 +214,21 @@ pub impl App {
             Message::Connect(kind, name) => self.connect_selected(kind, name),
             Message::Transform(kind) => self.begin_transform(kind),
             Message::EditMode => self.toggle_edit(),
+            Message::EditProfile => self.toggle_profile(),
+            Message::MeshCancel => {
+                if self.modeller.edit.as_ref().is_some_and(|e| e.mesh.is_some()) {
+                    self.modeller.edit = None;
+                    self.modeller.refusal = None;
+                }
+            }
+            Message::MeshPress { x, y, width, height, add } => self.mesh_press(x,y,width,height,add),
             Message::Edit(event) => self.edit_event(event),
             Message::EditKey(key) => self.edit_key(key),
             Message::Cursor3dHome => self.cursor3d_home(),
             Message::SketchCancel => self.cancel_sketch(),
             Message::SketchTool(tool) => self.sketch_set_tool(tool),
             Message::SketchEdit => self.edit_sketch_of_selected(),
-            Message::TempDim(message) => self.temp_dim_message(message),
+            Message::TempDim(message) => return self.temp_dim_message(message),
             Message::ElementField(field, typed) => self.type_element_field(field, typed),
             Message::ElementFieldDone => self.modeller.typing = None,
             Message::ToolDigit(c) => {
@@ -221,6 +249,8 @@ pub impl App {
                 self.toggle_grid_lock();
             }
             Message::GridLockNew(on) => self.modeller.lock_new_grids = on,
+            Message::GridNameTyped(value) => self.type_grid_name(value),
+            Message::GridNameApply => return self.apply_grid_name_edit(),
             Message::GridLength(typed) => self.modeller.grid_length = Some(typed),
             Message::GridLengthDone => self.apply_grid_length(),
             Message::GridName(typed) => self.modeller.grid_name = Some(typed),
@@ -441,8 +471,9 @@ pub impl App {
             Message::Preset(_) => {}
             Message::Cube(CubeEvent::Orbit { dx, dy }) => {
                 self.anim = None;
-                self.camera.orbit(dx, dy);
+                self.orbit_pixels(dx, dy);
             }
+            Message::Cube(CubeEvent::OrbitEnd) => self.release(),
             Message::Cube(CubeEvent::Snap(target)) => match target {
                 CubeTarget::Face(p) => {
                     let (yaw, pitch) = p.orientation();
@@ -537,6 +568,13 @@ pub impl App {
                 if self.document.set_pile_legend_field(&path, &field, value) { self.tag_plans(); }
             }
             Message::ViewFieldDone => self.view_typing = None,
+            Message::ViewDiscipline(value) => {
+                if let Some(path) = self.properties_view() {
+                    if self.document.set_view_discipline(&path, value) {
+                        self.refresh_discipline(&path);
+                    }
+                }
+            }
             Message::ViewKind(key) => self.set_view_kind(&key),
             Message::ViewDrawingSet(set) => {
                 if let Some(path) = self.properties_view() {
@@ -559,6 +597,13 @@ pub impl App {
             Message::ViewScale(scale) => self.set_view_scale(scale),
             Message::ViewKindEdit(open) => self.edit_view_kind(open),
             Message::Navigate(n) => {
+                if matches!(n, Navigate::Orbit { .. } | Navigate::Pan { .. } | Navigate::Look { .. } | Navigate::Zoom { .. })
+                    && self.active_doc_tab() == 0
+                {
+                    self.moving_camera = Some(Instant::now());
+                } else if matches!(n, Navigate::Release | Navigate::Pick { .. }) {
+                    self.moving_camera = None;
+                }
                 if !matches!(n, Navigate::Hover { .. } | Navigate::HoverOff | Navigate::Resized { .. } | Navigate::Context { .. }) {
                     self.context_menu = None;
                 }
@@ -600,12 +645,30 @@ pub impl App {
                     self.viewport_origin = (x, y);
                     self.viewport_size = (width, height);
                 }
-                Navigate::Pick { x, y, width, height, add } => self.pick(x, y, width, height, add),
+                Navigate::Pick { x, y, width, height, add } if self.grid_end_pick(x,y,width,height,add) => {}
+                Navigate::Pick { x, y, width, height, add } => {
+                    self.modeller.grid_name_edit = None;
+                    if !add {
+                        if let Some((index, end)) = self.grid_name_hit(x, y, width, height) {
+                            return self.start_grid_name(index, end);
+                        }
+                    }
+                    self.pick(x, y, width, height, add);
+                }
                 Navigate::Context { .. } if self.sketch_right_click() => {}
+                Navigate::Context { .. } if self.measure.tool == Some(Tool::Dimension) => {
+                    self.measure.toggle(Tool::Dimension);
+                    self.hover_request = None;
+                }
                 Navigate::Context { .. } if self.right_click_ends_command() => {}
                 Navigate::Context { x, y, width, height } => self.context_click(x, y, width, height),
                 Navigate::Cursor3d { x, y, width, height } => self.place_cursor3d(x, y, width, height),
                 // with the Grid line tool on, a drag moves the line of a curtain wall it began on
+                Navigate::Box { x0, y0, x1, y1, width, height, done, add } if self.editing_mesh() => {
+                    let rect = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+                    self.box_select = (!done).then_some(rect);
+                    if done { self.mesh_select_box(rect, width, height, add); }
+                }
                 Navigate::Box { x0, y0, x1, y1, width, height, done, .. } if self.curtain_drag((x0, y0), (x1, y1), width, height, done) => {}
                 // a drag that starts on a picked grid line moves the picked grid lines
                 Navigate::Box { x0, y0, x1, y1, width, height, done, .. } if self.drag_grids((x0, y0), (x1, y1), width, height, done) => {}
@@ -615,11 +678,12 @@ pub impl App {
                 Navigate::Box { x0, y0, x1, y1, width, height, done, add } => {
                     let rect = (Vec2::new(x0, y0), Vec2::new(x1, y1));
                     self.box_select = (!done).then_some(rect);
-                    if done {
+                    if done && !self.grid_end_box(rect,width,height,add) {
                         self.select_box(rect, width, height, add);
                     }
                 }
                 Navigate::Hover { x, y, width, height } if self.rebar_hover(x, y, width, height) || self.rebar_area_hover(x, y, width, height) => {}
+                Navigate::Hover { x, y, width, height } if self.grid_move_hover(x,y,width,height) => {}
                 Navigate::Hover { x, y, width, height } if self.grab_hover(x, y, width, height) => {}
                 Navigate::Hover { x, y, width, height } if self.sketch_hover(x, y, width, height) => {}
                 Navigate::Hover { x, y, width, height } if self.edit_hover(x, y, width, height) => {}
@@ -681,6 +745,8 @@ pub impl App {
             Message::ToggleGrids => {
                 self.show_grids = !self.show_grids;
                 if !self.show_grids {
+                    self.modeller.grid_edit = None;
+                    self.modeller.grid_drag = None;
                     self.picked_grid = None;
                 }
             }
@@ -773,7 +839,21 @@ pub impl App {
             Message::FillSheets(names) => self.fill_sheets(names),
             Message::OpenDocSheet(sheet) => self.open_doc_sheet(&sheet),
             Message::ShowBooklet => self.show_booklet(),
-            Message::ExportBooklet => return self.export_booklet(),
+            Message::ExportBooklet => return self.export_booklet(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            Message::ExportBookletTo(path, overwrite) => return self.export_booklet(Some((path, overwrite))),
+            #[cfg(not(target_arch = "wasm32"))]
+            Message::ExportStairTo(path, overwrite) => {
+                let Some(project) = self.stair_project() else { return Task::none() };
+                return Task::perform(async move {
+                    crate::export::write_file(&path, overwrite, |out| {
+                        serde_json::to_writer_pretty(out, &project).map_err(std::io::Error::other)
+                    }).map(|_| path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+                }, |result| match result {
+                    Ok(name) => Message::StairSaved(name),
+                    Err(error) => Message::StairFailed(error.to_string()),
+                });
+            }
             Message::SheetExport(event) => return self.sheet_export_handle(event),
             Message::SheetsExported(None) => {}
             Message::SheetsExported(Some(result)) => {
@@ -791,7 +871,26 @@ pub impl App {
             Message::MoveOnSheet(sheet, i, at) => {
                 self.document.put_placed(&sheet, i, at);
             }
+            Message::DimensionTool(on) if self.modeller.in_modeller && self.can_walk() => {
+                if on {
+                    if self.modeller.edit.is_some() || self.modeller.grid_edit.is_some() || self.modeller.sketch.is_some() { return Task::none(); }
+                    self.select_tool();
+                    self.measure.toggle(Tool::Dimension);
+                    self.moving_model = None;
+                    self.plane_picking = false;
+                    if self.explode_on {
+                        self.explode_on = false;
+                        self.update_explode();
+                    }
+                } else if self.measure.tool == Some(Tool::Dimension) {
+                    self.measure.toggle(Tool::Dimension);
+                }
+                self.hover_request = None;
+            }
             Message::DimensionTool(on) => {
+                if self.measure.tool == Some(Tool::Dimension) {
+                    self.measure.toggle(Tool::Dimension);
+                }
                 self.dimension_tool = on;
                 self.modeller.dimension_chain = None;
                 if on {
@@ -979,6 +1078,9 @@ pub impl App {
             }
             // in Docs Backspace goes to the folder above, as in a file manager
             Message::DeletePicked if self.docs.shown => return self.docs_update(DocsMessage::Up),
+            Message::DeletePicked if self.modeller.grid_edit.is_some() => {
+                if let Some(m) = self.modeller.grid_edit.as_mut().and_then(|e| e.moving.as_mut()) { m.typed.pop(); }
+            }
             Message::DeletePicked => {
                 if self.tool_backspace() {
                     // a length typed for what a tool draws: its last character goes
@@ -1175,6 +1277,9 @@ pub impl App {
                 });
             }
             Message::Tick => {
+                if self.moving_camera.is_some_and(|t| t.elapsed().as_millis() >= 90) {
+                    self.moving_camera = None;
+                }
                 self.walk_frame(Instant::now());
                 if let Some((from, to, start)) = self.anim {
                     let t = (start.elapsed().as_secs_f32() / ANIM_SECONDS).min(1.0);
@@ -1282,14 +1387,18 @@ pub impl App {
                 }
             }
             // Enter while a distance is typed in a move puts the move down
+            Message::MeasureFinish if self.modeller.grid_name_edit.is_some() => return self.apply_grid_name_edit(),
             Message::MeasureFinish if self.tool_enter() => {}
             Message::MeasureFinish if self.modeller.rebar_edit.is_some() => self.rebar_action(reinforcement::Action::Finish),
+            Message::MeasureFinish if self.modeller.grid_edit.is_some() => { self.finish_grid_move(); }
+            Message::MeasureFinish if self.confirm_profile_move() => {}
             Message::MeasureFinish if self.modeller.sketch.is_some() => self.sketch_enter(),
             Message::MeasureFinish if self.modeller.tool.is_some() => self.set_model_tool(None),
             // in Docs Enter opens the picked file
             Message::MeasureFinish if self.docs.shown => return self.docs_update(DocsMessage::Enter),
             Message::MeasureFinish if self.put_grab_down() => {}
             Message::MeasureFinish if self.edit_enter() => {}
+            Message::MeasureFinish if self.edit_follows_cursor() => self.put_down(),
             // Enter while Rotate waits for its centre: about the 3D cursor
             Message::MeasureFinish if self.rotate_about_cursor3d() => {}
             // Enter with no command running: the last one again
@@ -1308,6 +1417,11 @@ pub impl App {
                 }
             }
             Message::MeasureNote(text) => self.measure.note = text,
+            Message::DeleteDimension3d(i) => {
+                if self.document.dimensions_3d.get(i).is_some_and(|d| d.view == self.active_plan) {
+                    Arc::make_mut(&mut self.document.dimensions_3d).remove(i);
+                }
+            }
             Message::MeasureDelete(i) => {
                 if i < self.measure.results.len() {
                     self.measure.results.remove(i);
@@ -1355,9 +1469,11 @@ pub impl App {
             Message::Escape if self.modeller.grab.is_some() => {
                 self.drop_grab();
             }
+            Message::Escape if self.modeller.grid_name_edit.is_some() => self.modeller.grid_name_edit = None,
             Message::Escape if self.modeller.temp_dim.is_some() => {
                 self.temp_dim_escape();
             }
+            Message::Escape if self.modeller.grid_edit.is_some() => self.cancel_grid_ends(),
             Message::Escape if self.modeller.sketch.is_some() => {
                 self.sketch_escape();
             }
@@ -1384,6 +1500,11 @@ pub impl App {
                     self.modeller.refusal = None;
                 }
             }
+            Message::Escape if self.measure.tool == Some(Tool::Dimension) && self.context_menu.is_none() => {
+                self.measure.escape();
+                self.measure.hover = None;
+                self.hover_request = None;
+            }
             // in the Modeller a tool still on goes, back to Select, before the selection does
             Message::Escape if self.modeller.in_modeller && self.context_menu.is_none() && self.modeller_escape() => {}
             Message::Escape => {
@@ -1403,6 +1524,7 @@ pub impl App {
     fn subscription(&self) -> Subscription<Message> {
         let ticks = if matches!(self.status, Status::Loading { .. } | Status::Saving { .. })
             || self.anim.is_some()
+            || self.moving_camera.is_some()
             || self.hover_request.is_some()
             || self.heads_stale()
             || self.walking.any()
@@ -1453,7 +1575,7 @@ pub impl App {
         };
         // a walking key is let go wherever the keyboard is, and all of them when the window
         // loses it (its release would go elsewhere)
-        let walking = if self.walking.any() {
+        let walking = if self.walking.any() || self.modeller.in_modeller {
             event::listen_with(|event, _, _| match event {
                 iced::Event::Keyboard(keyboard::Event::KeyReleased { key: keyboard::Key::Character(c), .. }) => {
                     c.chars().next().and_then(|c| Message::walk(c, false, false))

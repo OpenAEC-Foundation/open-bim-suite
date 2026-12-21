@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 // A CPT (cone penetration test) of a subsurface model: what Open Geotechniek Studio writes on a
 // borehole of its export to the platform. The viewer gives the attributes of the selected element
@@ -130,10 +130,18 @@ export async function cptsOfModel(url) {
  */
 export function CptList({ files, run, ready }) {
   const [cpts, setCpts] = useState([]);
+  const cache = useRef(new Map());
   const key = files.join("|");
   useEffect(() => {
     let live = true;
-    Promise.all(files.map((file) => cptsOfModel(file).then((list) => list.map((c) => ({ ...c, file }))))).then((all) => live && setCpts(all.flat()));
+    // Only keep the small list of names, never the full model JSON.
+    const lists = files.map((file) => {
+      if (!cache.current.has(file)) {
+        cache.current.set(file, cptsOfModel(file).then((list) => list.map((c) => ({ ...c, file }))));
+      }
+      return cache.current.get(file);
+    });
+    Promise.all(lists).then((all) => live && setCpts(all.flat()));
     return () => {
       live = false;
     };

@@ -200,6 +200,49 @@ pub struct Source {
 
 #[easy_ext::ext(TakeOverExt)]
 pub impl App {
+    /// Read the dimensions of a straight wall without consuming its reference.
+    fn reference_wall_shape(&self) -> Option<Shape> {
+        let [Pickable::Element(id)] = self.sel.items()[..] else { return None };
+        let scene = self.model.as_ref()?;
+        let ranges = scene.element_ranges(id);
+        let wall = |s: &str| s.split('/').next_back().unwrap_or("").trim().to_ascii_lowercase();
+        let is_wall = |s: &str| matches!(wall(s).as_str(), "wall" | "walls" | "ifcwall" | "ifcwallstandardcase") || wall(s).starts_with("a-wall-");
+        if !scene.element_props(id).iter().any(|(k,v)| matches!(k.as_str(), "class" | "IfcType" | "IfcClass" | "category" | "SourceLayer") && is_wall(v))
+            && !ranges.iter().any(|r| is_wall(&scene.layers[r.0].name)) { return None; }
+        let mut points = Vec::new();
+        let mut longest = DVec2::ZERO;
+        for (i, start, count) in ranges {
+            let l = &scene.layers[i];
+            for tri in l.indices[start as usize..(start + count) as usize].chunks_exact(3) {
+                let vs = [0,1,2].map(|j| glam::Vec3::from_slice(&l.positions[3*tri[j] as usize..]).as_dvec3());
+                points.extend(vs);
+                // Ignore diagonals of cap triangles when finding the wall direction.
+                if (vs[1].z-vs[0].z).abs().max((vs[2].z-vs[0].z).abs()) < 1e-5 { continue; }
+                for j in 0..3 {
+                    let edge = vs[(j+1)%3] - vs[j];
+                    if edge.z.abs() < 1e-5 && edge.truncate().length_squared() > longest.length_squared() {
+                        longest = edge.truncate();
+                    }
+                }
+            }
+        }
+        let u = longest.try_normalize()?;
+        let mut lo = DVec3::splat(f64::INFINITY);
+        let mut hi = -lo;
+        for v in points {
+            let p = DVec3::new(u.dot(v.truncate()),u.perp_dot(v.truncate()),v.z);
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        let size = hi-lo;
+        if size.y < 0.001 || size.y >= size.x || size.z <= 0. {return None;}
+        let mm = |x: f64| (x*10000.).round()/10000.;
+        Some(Shape::Planar(PlanarDef {
+            form: PlanarForm::Wall {start: DVec2::ZERO, end: size.x*u, base: mm(lo.z), height: mm(size.z)},
+            thickness: mm(size.y), openings: vec![], build_up: None,
+        }))
+    }
+
     /// The selected wall of an opened file that a grip would take over: in the Modeller, selected
     /// alone, outside edit mode and with no tool on.
     fn source_gripped(&self) -> Option<Source> {
@@ -250,13 +293,26 @@ pub impl App {
     /// back is shown as it was opened. The scene is put together again by the next
     /// [`App::show_modelled`].
     fn show_files_without_impl(&mut self, taken: Arc<Vec<(u64, u64)>>) {
-        if *taken != *self.modeller.taken {
+        self.show_file_edits(taken, self.modeller.mesh_changes.clone());
+    }
+
+    fn show_file_edits_impl(&mut self, taken: Arc<Vec<(u64, u64)>>, changes: super::mesh_edit::Changes) {
+        if *taken != *self.modeller.taken || *changes != *self.modeller.mesh_changes {
             let files: Vec<(u64, Arc<Model>, u64)> = self.modeller.files.iter().map(|(id, (original, shown))| (*id, original.clone(), *shown)).collect();
             for (id, original, shown) in files {
                 let gone = |list: &[(u64, u64)]| list.iter().filter(|t| t.0 == id).map(|t| t.1).collect::<std::collections::HashSet<u64>>();
                 let ids = gone(&taken);
-                let Some(k) = self.models.iter().position(|e| e.model.id == shown).filter(|_| ids != gone(&self.modeller.taken)) else { continue };
-                let model = if ids.is_empty() { original.clone() } else { Arc::new(original.without_elements(&ids)) };
+                let edited = changes.keys().any(|k| k.0 == id);
+                let before = self.modeller.mesh_changes.keys().any(|k| k.0 == id);
+                let Some(k) = self.models.iter().position(|e| e.model.id == shown) else { continue };
+                if !edited && !before && ids == gone(&self.modeller.taken) { continue; }
+                let model = if ids.is_empty() && !edited {
+                    original.clone()
+                } else {
+                    let mut file = original.without_elements(&ids);
+                    if edited { super::mesh_edit::apply(&mut file, id, &changes); }
+                    Arc::new(file)
+                };
                 self.modeller.files.insert(id, (original, model.id));
                 let file = std::mem::replace(&mut self.models[k], ModelEntry::new(model, 0));
                 // its layers keep their switches by name (a layer that emptied is gone), and it
@@ -264,6 +320,7 @@ pub impl App {
                 let switched: std::collections::HashMap<&str, bool> = file.model.layers.iter().map(|l| l.name.as_str()).zip(file.layer_visibility.iter().copied()).collect();
                 let entry = &mut self.models[k];
                 (entry.visible, entry.placed) = (file.visible, file.placed);
+                (entry.discipline, entry.party) = (file.discipline, file.party);
                 for (layer, shown) in entry.model.layers.iter().zip(entry.layer_visibility.iter_mut()) {
                     if let Some(&s) = switched.get(layer.name.as_str()) {
                         *shown = s;
@@ -272,6 +329,7 @@ pub impl App {
             }
         }
         self.modeller.taken = taken;
+        self.modeller.mesh_changes = changes;
     }
 
     /// Takes wall `source` over: models it, takes the file's mesh of it out of the scene and

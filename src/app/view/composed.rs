@@ -214,6 +214,10 @@ pub impl App {
     /// The workspace: the shown sheet, or the viewport with the table of the shown schedule
     /// under it.
     fn workspace_view(&self, p: Palette, l: Language) -> Element<'_, Message> {
+        self.workspace_with_ribbon(p, l, false)
+    }
+
+    fn workspace_with_ribbon(&self, p: Palette, l: Language, sketch_ribbon: bool) -> Element<'_, Message> {
         // Docs: the project folder fills the workspace, also without a model
         if self.docs.shown {
             return self.docs_page(p, l);
@@ -228,7 +232,7 @@ pub impl App {
             // the sheet alone: its export is in the right pane
             return self.sheet_view_element(p, l, sheet);
         }
-        let viewport = self.viewport_view(p, l);
+        let viewport = self.viewport_with_ribbon(p, l, sketch_ribbon);
         // nothing stands over the viewport: what a view or a tool offers is in the right pane
         // the IFCX page: the file fills the workspace
         if self.ifc.shown && self.ifc.full && self.ifc.structure.is_some() {

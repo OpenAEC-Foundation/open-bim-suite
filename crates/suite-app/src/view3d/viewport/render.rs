@@ -1,9 +1,8 @@
 //! wgpu side of the viewport: the custom primitive drawn by iced's `shader` widget.
 //!
 //! The scene is drawn into an own 4x multisampled colour + depth target the size of the
-//! viewport, resolved, and then blitted into iced's frame at the widget bounds. Model geometry
-//! is uploaded once per model (keyed by `Model::id`); each frame only writes the uniforms, and
-//! the offsets of the exploded view when they change.
+//! viewport, resolved, and then blitted into iced's frame at the widget bounds.
+//! Mesh buffers are requested after visibility testing and reused across frames.
 //!
 //! Point clouds are drawn as squares of the size the settings give (2.5 pixels unless set), whatever their distance: each
 //! point is an instance of a four-vertex triangle strip that the vertex shader spreads round the
@@ -201,7 +200,10 @@ impl shader::Primitive for ScenePrimitive {
     }
 }
 
+mod residency;
+
 struct GpuLayer {
+    mesh: Option<residency::MeshBuffers>,
     /// [`Vertex`]es of a mesh, [`PointVertex`]es of a point cloud.
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -273,6 +275,7 @@ pub struct ScenePipeline {
     see_through: bool,
     targets: Option<Targets>,
     model_id: u64,
+    uploaded_units: Option<Arc<ExplodeIndex>>,
     /// How the points of the uploaded model are coloured.
     cloud_color: crate::cloud_color::CloudColor,
     model: Option<Arc<Model>>,
@@ -740,6 +743,7 @@ impl ScenePipeline {
             see_through: false,
             targets: None,
             model_id: 0,
+            uploaded_units: None,
             cloud_color: Default::default(),
             model: None,
             layers: Vec::new(),
@@ -823,14 +827,16 @@ impl ScenePipeline {
         self.edge_group = uniform_group(device, &self.uniform_layout, &self.edge_uniforms, &self.offsets, &self.looks);
     }
 
-    fn upload_model(&mut self, device: &wgpu::Device, model: Option<&Arc<Model>>, explode: Option<&ExplodeIndex>) {
+    fn upload_model(&mut self, device: &wgpu::Device, model: Option<&Arc<Model>>, units: Option<&Arc<ExplodeIndex>>) {
+        let explode = units.map(Arc::as_ref);
         let id = model.map_or(0, |m| m.id);
         if id == self.model_id {
             return;
         }
         self.model_id = id;
-        self.model = model.cloned();
-        self.layers.clear();
+        let previous = std::mem::replace(&mut self.model, model.cloned());
+        let previous_units = std::mem::replace(&mut self.uploaded_units, units.cloned());
+        let mut buffers = std::mem::take(&mut self.layers).into_iter();
         self.gpu_structural = None;
         self.structural_marked = Default::default();
         self.resize_offsets(device, explode.map_or(1, ExplodeIndex::len));
@@ -850,12 +856,25 @@ impl ScenePipeline {
         let heights = model.layers.iter().filter(|l| l.points && l.splats.is_none()).flat_map(|l| l.positions.chunks_exact(3).map(|p| p[2]));
         let (floor, top) = heights.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
         for (l, layer) in model.layers.iter().enumerate() {
+            // A new scene id after an edit need not invalidate all reference buffers.
+            // Chunk bounds are in model coordinates, independent of the grouping grid.
+            if let Some(buffer) = buffers.next() {
+                let unchanged = previous.as_ref().is_some_and(|old| {
+                    (!layer.points && layer.splats.is_none() && old.layers.shared_with(l, &model.layers))
+                        || old.layers.get(l).is_some_and(|prior| same_mesh_buffers(prior, layer))
+                });
+                if unchanged && previous_units.as_ref().and_then(|e| e.vertex_units.get(l))
+                    == explode.and_then(|e| e.vertex_units.get(l)) {
+                    self.layers.push(buffer);
+                    continue;
+                }
+            }
             let base = layer.color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
             let base = [base[0], base[1], base[2], 255];
             if layer.splats.is_some() {
                 // drawn by `GpuSplats`: nothing here
                 let empty = || device.create_buffer(&wgpu::BufferDescriptor { label: Some("o3v.layer.splats"), size: 4, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX, mapped_at_creation: false });
-                self.layers.push(GpuLayer { vertices: empty(), indices: empty(), index_count: 0, points: 0, features: None, solid: None, lines: None, chunks: Vec::new() });
+                self.layers.push(GpuLayer { mesh:None, vertices: empty(), indices: empty(), index_count: 0, points: 0, features: None, solid: None, lines: None, chunks: Vec::new() });
                 continue;
             }
             if layer.points {
@@ -863,66 +882,27 @@ impl ScenePipeline {
                 continue;
             }
             let units = explode.and_then(|e| e.vertex_units.get(l));
-            let vertices: Vec<Vertex> = (0..layer.vertex_count())
-                .map(|i| Vertex {
-                    position: [layer.positions[3 * i], layer.positions[3 * i + 1], layer.positions[3 * i + 2]],
-                    normal: layer
-                        .normals
-                        .get(3 * i..3 * i + 3)
-                        .map(|n| [n[0], n[1], n[2]])
-                        .unwrap_or([0.0; 3]),
-                    color: layer.colors.as_ref().and_then(|c| c.get(i).copied()).unwrap_or(base),
-                    unit: units.and_then(|u| u.get(i).copied()).unwrap_or(0),
-                })
-                .collect();
-            let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("o3v.layer.vertices"),
-                contents: bytemuck::cast_slice(&vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-            let chunked = chunks::chunked(layer, low, cell);
-            let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("o3v.layer.indices"),
-                contents: bytemuck::cast_slice(&chunked.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
-            let lines = (!layer.lines.is_empty()).then(|| {
-                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("o3v.layer.lines"),
-                    contents: bytemuck::cast_slice(&layer.lines),
-                    usage: wgpu::BufferUsages::INDEX,
-                });
-                (buffer, layer.lines.len() as u32)
-            });
+            let chunked = chunks::chunked_with_units(layer, low, cell, units.map_or(&[], |u| u.as_slice()));
             self.layers.push(GpuLayer {
-                vertices,
-                indices,
+                mesh: Some(residency::MeshBuffers { state: residency::Resident::Empty, source: Some(chunked.indices), origin: low, cell }),
+                vertices: residency::empty(device),
+                indices: residency::empty(device),
                 index_count: layer.indices.len() as u32,
                 points: 0,
                 features: None,
                 solid: None,
-                lines,
+                lines: None,
                 chunks: chunked.chunks,
             });
         }
     }
 
-    /// Builds the index buffers of the triangles that enclose volume, on first use (all layers at
-    /// once, a thread per layer).
-    fn ensure_solids(&mut self, device: &wgpu::Device) {
+    /// Cut faces need the whole of each visible shell, including its back faces.
+    fn ensure_solids(&mut self, device: &wgpu::Device, visible:&[bool]) {
         let Some(model) = self.model.clone() else { return };
-        if self.layers.iter().all(|l| l.solid.is_some()) {
-            return;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        let solids: Vec<Vec<u32>> = std::thread::scope(|scope| {
-            let jobs: Vec<_> = model.layers.iter().map(|l| scope.spawn(move || l.solid_indices())).collect();
-            jobs.into_iter().map(|j| j.join().unwrap_or_default()).collect()
-        });
-        // the browser has no threads
-        #[cfg(target_arch = "wasm32")]
-        let solids: Vec<Vec<u32>> = model.layers.iter().map(|l| l.solid_indices()).collect();
-        for (gpu, indices) in self.layers.iter_mut().zip(solids) {
+        for (i,(gpu,layer)) in self.layers.iter_mut().zip(&model.layers).enumerate() {
+            if !visible.get(i).copied().unwrap_or(true) || gpu.solid.is_some() || gpu.mesh.is_none() {continue}
+            let indices=layer.solid_indices();
             let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("o3v.layer.solid"),
                 contents: bytemuck::cast_slice(if indices.is_empty() { &[0u32, 0, 0][..] } else { &indices }),
@@ -1094,7 +1074,10 @@ impl ScenePipeline {
         self.ensure_targets(device, (w, h));
         // the ambient shadows: in the shaded styles, read from the depth of the model
         let shaded = matches!(primitive.settings.mode, RenderMode::Solid | RenderMode::SolidEdges);
-        self.shadows = primitive.settings.ambient && shaded && primitive.model.is_some();
+        // The viewport requests a full frame at rest. Avoid a second geometry pass
+        // and the screen-space shadow filter while navigating dense scenes.
+        self.shadows = primitive.settings.ambient && shaded
+            && primitive.model.as_ref().is_some_and(|m| !primitive.moving || m.triangle_count() < 250_000);
         // the depth shading of the clouds, where the model has one
         self.dome = primitive.settings.cloud_depth && primitive.model.as_ref().is_some_and(|m| m.layers.iter().any(|l| l.points && l.splats.is_none()));
         {
@@ -1121,7 +1104,7 @@ impl ScenePipeline {
                 self.model_id = 0;
             }
         }
-        self.upload_model(device, primitive.model.as_ref(), primitive.explode.as_deref());
+        self.upload_model(device, primitive.model.as_ref(), primitive.explode.as_ref());
         self.splats.upload(device, queue, &self.splat_pipeline, primitive.model.as_ref());
         {
             let camera = &primitive.camera;
@@ -1151,12 +1134,6 @@ impl ScenePipeline {
             self.looks_written = Some(primitive.looks.clone());
         }
         let settings = &primitive.settings;
-        if settings.mode != RenderMode::Solid {
-            self.ensure_edges(device, &primitive.visible);
-        }
-        if (settings.section.is_some() || settings.plane.is_some()) && settings.caps && settings.mode != RenderMode::Wireframe {
-            self.ensure_solids(device);
-        }
         if settings.grid {
             let world_bounds = settings
                 .bounds
@@ -1193,17 +1170,44 @@ impl ScenePipeline {
             all: self.moved,
             still: !primitive.moving,
         };
+        // The visibility proof uses this frame's geometry only. Cuts, per-unit
+        // transparency and explosion invalidate that proof. Keep their usual path.
+        static DISABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("O3V_NO_OCCLUSION").is_some());
+        static STATS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("O3V_CULL_STATS").is_some());
+        let mut mask = suite_domain::view3d::occlusion::Occlusion::default();
+        let enabled = !*DISABLED && !self.moved && !self.see_through
+            && settings.section.is_none() && settings.plane.is_none()
+            && settings.mode != RenderMode::Wireframe
+            && primitive.model.as_ref().is_some_and(|m| m.triangle_count() >= 50_000);
+        if enabled {
+            for (i, layer) in self.layers.iter().enumerate() {
+                if primitive.visible.get(i).copied().unwrap_or(true) {
+                    for face in layer.chunks.iter().flat_map(|c| &c.faces) {
+                        mask.consider(face, sight.clip, &primitive.offsets);
+                    }
+                }
+            }
+        }
+        let mut skipped = 0;
         self.lit_draws.clear();
         self.glass_draws.clear();
         for (l, layer) in self.layers.iter().enumerate() {
             if primitive.visible.get(l).copied().unwrap_or(true) && layer.index_count > 0 {
-                chunks::draws(&layer.chunks, &sight, false, l as u32, &mut self.lit_draws);
-                chunks::draws(&layer.chunks, &sight, true, l as u32, &mut self.glass_draws);
+                skipped += chunks::visible_draws(&layer.chunks, &sight, false, l as u32, &mut self.lit_draws, &mask);
+                skipped += chunks::visible_draws(&layer.chunks, &sight, true, l as u32, &mut self.glass_draws, &mask);
                 // a unit made see-through by the view: its opaque surfaces blend in the glass pass
                 if self.see_through {
                     chunks::draws(&layer.chunks, &sight, false, l as u32, &mut self.glass_draws);
                 }
             }
+        }
+        let caps=(settings.section.is_some() || settings.plane.is_some()) && settings.caps && settings.mode != RenderMode::Wireframe;
+        self.prepare_meshes(device,primitive,caps,*STATS);
+        if settings.mode != RenderMode::Solid { self.ensure_edges(device,&primitive.visible); }
+        if caps {self.ensure_solids(device,&primitive.visible);}
+        if *STATS {
+            let submitted: u64 = self.lit_draws.iter().chain(&self.glass_draws).map(|(_, a, b)| u64::from((b-a)/3)).sum();
+            eprintln!("visibility enabled={enabled} submitted={submitted} occluded={skipped}");
         }
         // the edges darker than their colour; black in hidden lines
         let wire_scale = match settings.mode {
@@ -1545,7 +1549,7 @@ fn upload_points(device: &wgpu::Device, layer: &crate::model::Layer, base: [u8; 
         usage: wgpu::BufferUsages::INDEX,
         mapped_at_creation: false,
     });
-    GpuLayer { vertices, indices, index_count: 0, points: n as u32, features: None, solid: None, lines: None, chunks: Vec::new() }
+    GpuLayer { mesh:None, vertices, indices, index_count: 0, points: n as u32, features: None, solid: None, lines: None, chunks: Vec::new() }
 }
 
 /// Units per row of the offsets texture; `OFFSETS_WIDTH` in scene.wgsl. With WebGL2's 2048 rows
@@ -1703,6 +1707,14 @@ fn edge_slots(model: &Model) -> Vec<LayerEdges> {
 
 /// The feature edges of layer `i` of `model`: as found ahead, else found now (waiting for the
 /// thread that is at it).
+fn same_mesh_buffers(a: &crate::model::Layer, b: &crate::model::Layer) -> bool {
+    !a.points && !b.points && a.splats.is_none() && b.splats.is_none()
+        && a.color == b.color && a.elements == b.elements && a.indices == b.indices
+        && a.lines == b.lines && a.colors == b.colors
+        && bytemuck::cast_slice::<f32, u8>(&a.positions) == bytemuck::cast_slice::<f32, u8>(&b.positions)
+        && bytemuck::cast_slice::<f32, u8>(&a.normals) == bytemuck::cast_slice::<f32, u8>(&b.normals)
+}
+
 fn layer_edges(model: &Model, i: usize) -> Arc<Vec<u32>> {
     let Some(slot) = edge_slots(model).get(i).cloned() else { return Arc::default() };
     let layer = &model.layers[i];
@@ -1832,6 +1844,18 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn gpu_reuse_requires_the_same_geometry_and_ranges() {
+        let a = crate::model::Layer { positions: vec![0., 0., 0.], elements: vec![(1,0,3)], ..Default::default() };
+        let mut b = a.clone();
+        assert!(same_mesh_buffers(&a,&b));
+        b.positions[0] = 0.1;
+        assert!(!same_mesh_buffers(&a,&b));
+        b.positions[0] = 0.;
+        b.elements.clear();
+        assert!(!same_mesh_buffers(&a,&b));
+    }
 
     #[test]
     fn quad_diagonal_is_not_a_feature_edge() {

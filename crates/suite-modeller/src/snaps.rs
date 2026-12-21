@@ -19,9 +19,13 @@ pub impl App {
     /// The lines a click can land on (in plan): the axes of walls, members and curtain walls, the
     /// edges of slabs and the grid lines.
     fn snap_lines(&self) -> Vec<(DVec2, DVec2)> {
+        self.snap_lines_except(bim_core::ElementId(0))
+    }
+
+    fn snap_lines_except(&self, except: bim_core::ElementId) -> Vec<(DVec2, DVec2)> {
         let grid = self.modeller.model.grid;
         let mut lines = Vec::new();
-        for e in self.modeller.model.iter() {
+        for e in self.modeller.model.iter().filter(|e| e.id != except) {
             match e.shape_in_project(&grid) {
                 Shape::Linear(l) => lines.push((l.start.truncate(), l.end.truncate())),
                 Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => lines.push((start, end)),

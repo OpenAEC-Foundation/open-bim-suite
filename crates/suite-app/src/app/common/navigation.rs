@@ -1,6 +1,5 @@
-//! Navigation about the point under the cursor, as BIM Vision and xeokit do it (issue #324): a
-//! drag orbits about the surface point where it began, shown with a small axis cross while it
-//! turns, or pans at that point's depth so what was grabbed follows the cursor; the wheel moves
+//! In 3D an orbit keeps the selection steady, then falls back to a marked pivot or the
+//! surface under the pointer. Panning uses the depth under the pointer. The wheel moves
 //! towards the point under the cursor at a speed that follows how far away it is, not the size of
 //! the model, and still gets through a surface close by.
 //!
@@ -139,11 +138,39 @@ impl App {
         self.active_plan.as_deref().is_some_and(|p| self.document.view_3d(p).is_none())
     }
 
-    /// A drag starts at (x, y) in a viewport of width × height: to orbit (about the point there)
-    /// or to pan (at its depth).
+    /// The centre of the selection in world space, including structural items and grids.
+    fn selection_pivot(&self) -> Option<Vec3> {
+        if self.drawing_view_shown() { return None; }
+        if self.picked_grid.is_some() {
+            let grids = &self.model.as_ref()?.project.grids;
+            let mut bounds = crate::model::Bounds::empty();
+            for index in self.grids_picked() {
+                if let Some(line) = grids.get(index) {
+                    bounds.extend(line.a);
+                    bounds.extend(line.b);
+                }
+            }
+            return bounds.is_valid().then(|| Vec3::from_array(bounds.center()));
+        }
+        self.selection_bounds().map(|b| Vec3::from_array(b.center()))
+    }
+
+    pub fn orbit_anchor(&self) -> Option<Vec3> {
+        self.selection_pivot().or(self.nav.marked)
+    }
+
+    /// Resolve the pivot once per gesture. Panning still uses the depth under the pointer.
     pub fn grab(&mut self, x: f32, y: f32, width: f32, height: f32, orbit: bool) {
         self.anim = None;
         let (width, height) = (width.max(1.0), height.max(1.0));
+        if orbit && !self.drawing_view_shown() {
+            if let Some(pivot) = self.orbit_anchor() {
+                self.nav.pivot = Some(pivot);
+                self.nav.pan = None;
+                self.nav.wheel = None;
+                return;
+            }
+        }
         let hit = self.surface_at(x, y, width, height);
         let point = hit.unwrap_or_else(|| {
             let (origin, dir) = self.camera.ray((2.0 * x / width - 1.0, 1.0 - 2.0 * y / height), width / height);
@@ -152,7 +179,7 @@ impl App {
         let depth = (point - self.camera.eye()).dot(self.camera.forward());
         // not nearer than a few times the near plane (issue #324, B)
         self.nav.pan = Some((depth.max(self.camera.near() * 5.0), if hit.is_some() { 1.0 } else { 0.5 }));
-        self.nav.pivot = (orbit && !self.drawing_view_shown()).then_some(self.nav.marked.unwrap_or(point));
+        self.nav.pivot = (orbit && !self.drawing_view_shown()).then_some(point);
         self.nav.wheel = None;
     }
 
@@ -236,7 +263,14 @@ impl App {
             return self.pan_drag(dx, dy, self.viewport_size.1.max(1.0));
         }
         self.anim = None;
-        let (dx, dy) = (dx * self.turn_scale(), dy * self.turn_scale());
+        self.orbit_pixels(dx * self.turn_scale(), dy * self.turn_scale());
+    }
+
+    pub fn orbit_pixels(&mut self, dx: f32, dy: f32) {
+        // The view cube has no surface grab event. Lock its pivot on the first delta.
+        if self.nav.pivot.is_none() {
+            self.nav.pivot = self.orbit_anchor();
+        }
         match self.nav.pivot {
             Some(pivot) => self.camera.orbit_about(pivot, dx, dy),
             None => self.camera.orbit(dx, dy),
@@ -354,9 +388,7 @@ pub(crate) fn ray_box(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<(
     (far >= near.max(0.0)).then_some((near, far))
 }
 
-/// The point a drag orbits about, drawn over the viewport: short arms along the world axes (X
-/// red, Y green, Z blue). While a drag orbits about its own point, three thin lines as in CAD; a
-/// fixed pivot stands out more, with a dot and haloed arms, as it stays when the drag ends.
+/// The orbit anchor, with a centre distinct from the modelling cursor.
 pub struct PivotMark {
     pub at: Vec3,
     pub camera: Camera,
@@ -366,6 +398,48 @@ pub struct PivotMark {
 
 /// How long an arm of the pivot mark is (logical pixels) when it lies across the view.
 pub(crate) const ARM: f32 = 30.0;
+/// Project a small tripod in model space. Its radius is measured in logical pixels
+/// at the anchor depth. Projecting the endpoints preserves foreshortening.
+fn tripod(matrix: glam::Mat4, at: Vec3, size: iced::Size, radius: f32) -> Option<(Point, [(Point, Color, f32); 3])> {
+    let clip = matrix * at.extend(1.);
+    if !clip.is_finite() || clip.w <= 0. || clip.z < 0. || clip.z > clip.w { return None; }
+    let project = |v: glam::Vec4| Point::new(
+        (1. + v.x / v.w) * size.width * 0.5,
+        (1. - v.y / v.w) * size.height * 0.5,
+    );
+    let middle = project(clip);
+    let scale = 2. * radius * clip.w / (size.height.max(1.) * matrix.row(1).truncate().length());
+    let mut arms = [
+        (Vec3::X, Color::from_rgb8(221, 51, 52)),
+        (Vec3::Y, Color::from_rgb8(17, 157, 83)),
+        (Vec3::Z, Color::from_rgb8(32, 112, 232)),
+    ].map(|(axis, color)| {
+        let delta = matrix * (axis * scale).extend(0.);
+        let tip = clip + delta;
+        let end = if tip.w > 0. { project(tip) } else { middle };
+        (end, color, delta.z)
+    });
+    arms.sort_by(|a, b| b.2.total_cmp(&a.2));
+    Some((middle, arms))
+}
+
+/// Draw over the scene with a contrasting rim on both light and dark surfaces.
+pub fn draw_tripod(frame: &mut Frame, matrix: glam::Mat4, at: Vec3, radius: f32) -> Option<Point> {
+    let (middle, arms) = tripod(matrix, at, frame.size(), radius)?;
+    let ink = Color::from_rgb8(28, 35, 48);
+    for (tip, color, _) in arms {
+        if middle.distance(tip) < 7. { continue; }
+        let arm = Path::line(middle, tip);
+        for (tint, width) in [(Color::WHITE, 5.), (color, 2.6)] {
+            frame.stroke(&arm, canvas::Stroke::default().with_color(tint).with_width(width));
+        }
+        frame.fill(&Path::circle(tip, 5.3), Color::WHITE);
+        frame.fill(&Path::circle(tip, 4.2), ink);
+        frame.fill(&Path::circle(tip, 3.5), color);
+        frame.fill(&Path::circle(Point::new(tip.x - 1., tip.y - 1.), 1.), Color::WHITE);
+    }
+    Some(middle)
+}
 
 impl<M> canvas::Program<M> for PivotMark {
     type State = ();
@@ -374,31 +448,11 @@ impl<M> canvas::Program<M> for PivotMark {
         let _timed = crate::frame_log::canvas("PivotMark");
         let mut frame = Frame::new(renderer, bounds.size());
         let view_proj = self.camera.view_proj(bounds.width / bounds.height.max(1.0));
-        let screen = |p: Vec3| {
-            let c = view_proj.project_point3(p);
-            (0.0..=1.0).contains(&c.z).then(|| Point::new((c.x + 1.0) / 2.0 * bounds.width, (1.0 - c.y) / 2.0 * bounds.height))
-        };
-        let Some(middle) = screen(self.at) else { return vec![frame.into_geometry()] };
-        // an arm of ARM pixels at the pivot's depth, shorter as it points towards the eye
-        let depth = if self.camera.ortho { self.camera.distance } else { (self.at - self.camera.eye()).dot(self.camera.forward()) };
-        let length = 2.0 * depth.max(self.camera.near()) * (self.camera.fov_y * 0.5).tan() / bounds.height.max(1.0) * ARM;
-        let axes = [(Vec3::X, Color::from_rgb8(220, 50, 50)), (Vec3::Y, Color::from_rgb8(50, 170, 70)), (Vec3::Z, Color::from_rgb8(50, 110, 230))];
-        for (axis, colour) in axes {
-            if let Some(end) = screen(self.at + axis * length) {
-                let arm = Path::line(middle, end);
-                if !self.fixed {
-                    frame.stroke(&arm, canvas::Stroke::default().with_color(colour).with_width(1.0));
-                    continue;
-                }
-                frame.stroke(&arm, canvas::Stroke::default().with_color(Color::from_rgba8(255, 255, 255, 0.8)).with_width(4.0));
-                frame.stroke(&arm, canvas::Stroke::default().with_color(colour).with_width(2.0));
-            }
+        if let Some(middle) = draw_tripod(&mut frame, view_proj, self.at, 32.) {
+            frame.fill(&Path::circle(middle, 7.), Color::WHITE);
+            frame.fill(&Path::circle(middle, 5.5), Color::from_rgb8(28, 35, 48));
+            frame.fill(&Path::circle(middle, 3.5), if self.fixed { Color::WHITE } else { Color::from_rgb8(255, 158, 30) });
         }
-        if !self.fixed {
-            return vec![frame.into_geometry()];
-        }
-        frame.fill(&Path::circle(middle, 4.0), Color::WHITE);
-        frame.stroke(&Path::circle(middle, 4.0), canvas::Stroke::default().with_color(Color::from_rgb8(30, 30, 30)).with_width(1.5));
         vec![frame.into_geometry()]
     }
 }
@@ -438,9 +492,50 @@ mod tests {
     use super::*;
     
     use crate::model::{Layer, Model};
-    
-    
-    
+    use crate::viewport::camera::ViewPreset;
+    use std::sync::Arc;
+
+    /// A floor of 100 × 100 m at z = 2, seen from above in a viewport of 1000 × 800.
+    fn floor() -> App {
+        let layer = Layer {
+            name: "Floors".into(),
+            positions: vec![-50.0, -50.0, 2.0, 50.0, -50.0, 2.0, 50.0, 50.0, 2.0, -50.0, 50.0, 2.0],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            elements: vec![(1, 0, 6)],
+            ..Layer::default()
+        };
+        let mut app = App::default();
+        app.set_model(Arc::new(Model::new("floor.obj".into(), "OBJ", vec![layer])));
+        app.viewport_size = (1000.0, 800.0);
+        app.camera.set_preset(ViewPreset::Top);
+        app.fit();
+        app
+    }
+
+    #[test]
+    fn cursor_arms_turn_with_the_view_and_keep_their_size_on_zoom() {
+        let mut camera = floor().camera;
+        camera.target = Vec3::ZERO;
+        let size = iced::Size::new(1000., 800.);
+        for ortho in [true, false] {
+            camera.ortho = ortho;
+            for distance in [3., 1000.] {
+                camera.distance = distance;
+                for yaw in [0., 1.2, 3.5] {
+                    camera.yaw = yaw;
+                    camera.pitch = 0.35;
+                    let matrix = camera.view_proj(1.25);
+                    let (p, tips) = tripod(matrix, Vec3::ZERO, size, 36.).unwrap();
+                    assert!(p.distance(Point::new(500., 400.)) < 0.01);
+                    assert!(tips.iter().all(|(tip, _, _)| p.distance(*tip) < 38.));
+                    let blue = tips.iter().find(|(_, c, _)| c.b > c.r && c.b > c.g).unwrap().0;
+                    assert!(blue.y < p.y - 32. && (blue.x - p.x).abs() < 0.01);
+                    let red = tips.iter().find(|(_, c, _)| c.r > c.g && c.r > c.b).unwrap().0;
+                    assert!(((red.x - p.x) + 36. * yaw.sin()).abs() < 1.);
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_lone_line_or_a_slanted_one_makes_no_sheet() {

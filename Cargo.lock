@@ -6624,6 +6624,7 @@ dependencies = [
  "serde_json",
  "suite-domain",
  "tempfile",
+ "ttf-parser",
  "ureq",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -6774,6 +6775,7 @@ dependencies = [
 name = "suite-modeller"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "bim-core",
  "bim-library",
  "earcutr",
@@ -6782,6 +6784,7 @@ dependencies = [
  "iced",
  "openaec-ui",
  "rfd",
+ "serde",
  "serde_json",
  "suite-app",
  "web-time",
@@ -6837,6 +6840,7 @@ dependencies = [
  "serde_json",
  "suite-app",
  "ureq",
+ "zip 9.3.0",
 ]
 
 [[package]]

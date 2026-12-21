@@ -238,6 +238,7 @@ impl Graph {
         reason: String,
     ) -> crate::Finding {
         crate::Finding {
+            comparison: None,
             express_id: n.id,
             global_id: self.attr(n, "GlobalId").and_then(text),
             entity_type: n.kind.clone(),

@@ -21,10 +21,10 @@ impl Selection {
     /// The points of `layers` for which `screen` gives where they lie on screen (`None`: not to
     /// be picked, behind the eye, hidden or cut away), inside the rectangle between `from` and
     /// `to` (any two opposite corners).
-    pub fn in_box(layers: &[Layer], mut screen: impl FnMut(usize, [f32; 3]) -> Option<[f32; 2]>, from: [f32; 2], to: [f32; 2]) -> Self {
+    pub fn in_box<'a>(layers: impl IntoIterator<Item = &'a Layer>, mut screen: impl FnMut(usize, [f32; 3]) -> Option<[f32; 2]>, from: [f32; 2], to: [f32; 2]) -> Self {
         let (low, high) = ([from[0].min(to[0]), from[1].min(to[1])], [from[0].max(to[0]), from[1].max(to[1])]);
         let mut found = Self::default();
-        for (l, layer) in layers.iter().enumerate().filter(|(_, layer)| layer.points) {
+        for (l, layer) in layers.into_iter().enumerate().filter(|(_, layer)| layer.points) {
             let hits: Vec<u32> = layer
                 .positions
                 .chunks_exact(3)
@@ -40,20 +40,20 @@ impl Selection {
     }
 
     /// Every point of the layers named `class` (and its parts: "Ground (part 2/3)").
-    pub fn of_class(layers: &[Layer], class: &str) -> Self {
+    pub fn of_class<'a>(layers: impl IntoIterator<Item = &'a Layer>, class: &str) -> Self {
         Self::of_layers(layers, |layer| class_of(&layer.name) == class)
     }
 
     /// Every point of every layer of points.
-    pub fn of_cloud(layers: &[Layer]) -> Self {
+    pub fn of_cloud<'a>(layers: impl IntoIterator<Item = &'a Layer>) -> Self {
         Self::of_layers(layers, |_| true)
     }
 
     /// Every point of the layers of points whose place in `layers` lies in `range`: the cloud of one
     /// model of a scene of several.
-    pub fn of_range(layers: &[Layer], range: std::ops::Range<usize>) -> Self {
+    pub fn of_range<'a>(layers: impl IntoIterator<Item = &'a Layer>, range: std::ops::Range<usize>) -> Self {
         let layers = layers
-            .iter()
+            .into_iter()
             .enumerate()
             .filter(|(l, layer)| range.contains(l) && layer.points && !layer.positions.is_empty())
             .map(|(l, layer)| (l, (0..layer.vertex_count() as u32).collect()))
@@ -61,9 +61,9 @@ impl Selection {
         Self { layers }
     }
 
-    fn of_layers(layers: &[Layer], wanted: impl Fn(&Layer) -> bool) -> Self {
+    fn of_layers<'a>(layers: impl IntoIterator<Item = &'a Layer>, wanted: impl Fn(&Layer) -> bool) -> Self {
         let layers = layers
-            .iter()
+            .into_iter()
             .enumerate()
             .filter(|(_, layer)| layer.points && !layer.positions.is_empty() && wanted(layer))
             .map(|(l, layer)| (l, (0..layer.vertex_count() as u32).collect()))
@@ -184,9 +184,9 @@ fn class_of(name: &str) -> &str {
 }
 
 /// The classes (or scans) of the point layers: the name without a part, and how many points.
-pub fn classes(layers: &[Layer]) -> Vec<(String, usize)> {
+pub fn classes<'a>(layers: impl IntoIterator<Item = &'a Layer>) -> Vec<(String, usize)> {
     let mut found: Vec<(String, usize)> = Vec::new();
-    for layer in layers.iter().filter(|layer| layer.points && !layer.positions.is_empty()) {
+    for layer in layers.into_iter().filter(|layer| layer.points && !layer.positions.is_empty()) {
         let class = class_of(&layer.name);
         match found.iter_mut().find(|(name, _)| name == class) {
             Some((_, n)) => *n += layer.vertex_count(),

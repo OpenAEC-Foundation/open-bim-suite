@@ -38,6 +38,7 @@ pub fn main_as(edition: crate::product::Edition) {
             studio.embedded = true;
             // the models of the page are each their own: none layers over the one before
             studio.app.models_apart = true;
+            studio.app.independent_links = studio.product() == crate::product::Product::Platform;
         }
         if let Err(e) = shell::run(studio, None, antialiasing) {
             web_sys::console::error_1(&format!("Open 3D Viewer: {e}").into());

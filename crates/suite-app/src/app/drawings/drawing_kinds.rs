@@ -61,7 +61,13 @@ impl App {
     /// How view `path` is drawn at `scale` (1 to this), as a sheet places it: a pen that is
     /// narrower at a smaller scale draws it so there.
     pub fn view_rules_at(&self, path: &str, scale: f64) -> Rules {
-        self.view_kind(path).map_or_else(Rules::default, |kind| Rules::of(&self.standard, kind, scale))
+        let mut rules = self.view_kind(path).map_or_else(Rules::default, |kind| Rules::of(&self.standard, kind, scale));
+        let style = &self.document.view_presentation(path)["drawingStyle"];
+        let width = |key: &str, default| style[key].as_f64().filter(|mm| (0.01..=5.0).contains(mm)).unwrap_or(default);
+        rules.cut.width = width("cut_mm", rules.cut.width);
+        rules.beyond.width = width("beyond_mm", rules.beyond.width);
+        rules.hatched = style["hatched"].as_bool().unwrap_or(rules.hatched);
+        rules
     }
 
     /// The scales view `path` is offered: those of its kind, the usual one first.

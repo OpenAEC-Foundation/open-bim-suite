@@ -21,6 +21,8 @@ pointcloud = ["suite-app/pointcloud"]
 planner = ["suite-app/planner"]
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
+base64 = "0.22"
 # The core of the application: the state, the messages and the views this product adds to
 suite-app = { path = "../suite-app", default-features = false }
 iced = { version = "0.14", default-features = false }

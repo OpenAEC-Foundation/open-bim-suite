@@ -30,3 +30,14 @@ repository: built from the tool's own repository).
   in its repository, then copy `dist-platform/`). The page gives it its storage
   (`window.openaecHost`, see `src/planner.js`): it opens and saves the planning files among the
   documents of the project, and a planning it saves is taken over as the tasks of the 4D planning.
+
+## PDF reports
+
+For the full editor, run the following command in the web client of Open PDF Studio.
+Use an absolute path to the dedicated generated folder in this checkout.
+
+    npm run build:hosted -- --base /tools/pdf-studio/ --outDir <checkout>/web/platform/public/tools/pdf-studio
+
+Then run `npm run build` in `web/platform`. Include `dist/tools/pdf-studio/` with the
+platform files in the local installer. Without the editor, reports open in the built-in
+read-only PDF preview. Project documents belong in the local project folder.

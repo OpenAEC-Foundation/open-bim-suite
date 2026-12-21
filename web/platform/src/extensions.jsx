@@ -1,3 +1,4 @@
+import { Group, Large, PageTools } from "./Ribbon.jsx";
 // Extensions of the platform: what a company adds to it for its own way of working. An extension
 // is a module that gives its id, its name, who made it, what it does, and the tabs it adds to the
 // page; each tab draws itself from what the page hands it: the project, the right to change it,
@@ -43,9 +44,17 @@ export async function readExtensions() {
 
 /** The page of the extensions: what there is, and which this project uses. */
 export function Extensions({ project, extensions, editable, onInstall }) {
+  const [filter, setFilter] = React.useState("All");
   const installed = new Set(project?.extensions ?? []);
   return (
     <section className="sheet">
+      <PageTools>
+        <Group name="Extensions">
+          <Large icon="view.list" label="All" on={filter === "All"} onClick={() => setFilter("All")} />
+          <Large icon="status.success" label="Installed" on={filter === "Installed"} onClick={() => setFilter("Installed")} />
+          <Large icon="extension.install-file" label="Available" on={filter === "Available"} onClick={() => setFilter("Available")} />
+        </Group>
+      </PageTools>
       <h1>Extensions</h1>
       <p className="lead">What is added to the platform for this project. An extension that is installed is named in the project file, so everyone who opens the project has it.</p>
       <table className="users">
@@ -58,7 +67,7 @@ export function Extensions({ project, extensions, editable, onInstall }) {
           </tr>
         </thead>
         <tbody>
-          {extensions.map((e) => (
+          {extensions.filter((e) => filter === "All" || installed.has(e.id) === (filter === "Installed")).map((e) => (
             <tr key={e.id}>
               <td>
                 <strong>{e.name}</strong>

@@ -165,10 +165,10 @@ pub fn element_paths(model: &Model) -> HashMap<(usize, u64), String> {
     // first the paths the file already gave
     let mut kept: HashMap<u64, String> = HashMap::new();
     for &(li, id) in nodes.iter().filter(|n| n.1 != u64::MAX) {
-        let given = model.props.get(&id).and_then(|json| serde_json::from_str::<Value>(json).ok()).and_then(|props| {
+        let given = model.project.authored_paths.get(&id).cloned().or_else(|| model.props.get(&id).and_then(|json| serde_json::from_str::<Value>(json).ok()).and_then(|props| {
             props.get("Path")?;
             props.get("Id")?.as_str().filter(|p| !p.is_empty()).map(str::to_string)
-        });
+        }));
         let Some(given) = given else { continue };
         // an element drawn on several layers has its first node there; the others derive from it
         let path = if kept.contains_key(&id) { uuid(&format!("{given}/layer/{li}")) } else { given.clone() };
@@ -318,6 +318,12 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
             for (key, value) in props.iter().filter(|(k, _)| !OWN_KEYS.contains(&k.as_str())) {
                 attributes.insert(format!("bsi::ifc::prop::{key}"), value.clone().into());
             }
+            // The view's layer switches use the original display name, independent of IFC class.
+            attributes.insert("o3v::layer".into(), json!({"name": layer.name, "hidden": layer.hidden}));
+            if let Some(source) = prop("SourceModel") {
+                let name = layer.name.strip_prefix(&format!("{source} / ")).unwrap_or(&layer.name);
+                attributes.entry("bsi::ifc::prop::SourceLayer").or_insert_with(|| Value::from(name));
+            }
             // its NL-SfB code as IFCX has it, not as a property
             if let Some(code) = prop(super::ifc::NLSFB).filter(|code| bim_library::nlsfb::valid(code)) {
                 attributes.insert(bim_library::nlsfb::CLASS.into(), bim_library::nlsfb::class_value(code));
@@ -404,7 +410,9 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
             project_children.insert("Building".into(), building.clone().into());
         }
     }
+    let base = levels.iter().map(|l| l.elevation).reduce(f64::min).unwrap_or_default() as f32;
     for (i, grid) in model.project.grids.iter().enumerate() {
+        let z_offsets = [grid.a, grid.b].map(|p| (f64::from(p[2] - base) * 1e4).round() / 1e4);
         let path = uuid(&format!("{file_name}/grid/{i}"));
         // to a tenth of a millimetre: the scene keeps them in single precision
         let end = |p: [f32; 3]| json!([(f64::from(p[0]) * 1e4).round() / 1e4, (f64::from(p[1]) * 1e4).round() / 1e4]);
@@ -415,7 +423,7 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
             key = format!("Grid {} ({n})", grid.name);
         }
         project_children.insert(key, path.clone().into());
-        data.push(json!({"path": path, "attributes": {"bsi::ifc::class": {"code": "IfcGridAxis"}, "bsi::ifc::prop::Name": grid.name, GRID: {"name": grid.name, "start": end(grid.a), "end": end(grid.b)}}}));
+        data.push(json!({"path": path, "attributes": {"bsi::ifc::class": {"code": "IfcGridAxis"}, "bsi::ifc::prop::Name": grid.name, GRID: {"name": grid.name, "start": end(grid.a), "end": end(grid.b), "z_offsets": z_offsets}}}));
     }
     // the library of a modelled project: its materials and types, as a library file holds them
     data.extend(model.project.types.iter().cloned());
@@ -494,14 +502,23 @@ pub fn hidden_in(model: &Model, view: &Value) -> UnitKeySet {
         let props: Value = serde_json::from_str(model.props.get(&id)?).ok()?;
         Some(props.get("Id")?.as_str()?.to_string())
     };
-    units
+    let mut hidden: UnitKeySet = units
         .into_iter()
         .filter(|(_, id)| {
             let named = id.and_then(path_of).is_some_and(|p| named.contains(p.as_str()));
             named != shown
         })
         .map(|(key, _)| key)
-        .collect()
+        .collect();
+    // The loader returns authored definitions before the Modeller rebuilds their meshes.
+    // In a mixed file that rebuilt model follows the imported geometry.
+    let index = u32::from(model.layers.iter().any(|layer| !layer.indices.is_empty()));
+    for (&id, path) in &model.project.authored_paths {
+        if named.contains(path.as_str()) != shown {
+            hidden.insert(UnitKey::Element(crate::model::ElementKey { model: index, source: id }));
+        }
+    }
+    hidden
 }
 
 /// Now, as `YYYY-MM-DDTHH:MM:SSZ`.
@@ -583,6 +600,8 @@ mod tests {
         let mut bytes = Vec::new();
         write(&model, &document, "house.ifcx", &mut bytes).unwrap();
         let back = reopen(bytes);
+        assert_eq!(back.layers.len(), 1);
+        assert_eq!(back.layers[0].name, "Walls");
         // the geometry where it was, by element, with class, name and properties
         assert_eq!(back.triangle_count(), model.triangle_count());
         for (got, want) in back.bounds.min.iter().chain(&back.bounds.max).zip(model.bounds.min.iter().chain(&model.bounds.max)) {

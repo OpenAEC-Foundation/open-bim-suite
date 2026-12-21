@@ -49,7 +49,7 @@ use std::path::PathBuf;
 use web_time::{Duration, Instant};
 
 /// Version: OpenAEC calendar versioning (year.ISO week.patch).
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("O3V_BUILD_VERSION");
 /// The version the window shows: a dev build's own number (the year, the week and the count of
 /// dev builds that week, as `scripts/dev-number.ps1` gives it while it is built), else the
 /// release's. Updates are still looked for by [`VERSION`].
@@ -221,6 +221,8 @@ pub enum Msg {
     SelectTab(usize),
     CloseTab(usize),
     Key(KeyPress),
+    /// Physical presses can be held, unlike an individual shortcut sent by automation.
+    KeyDown(KeyPress),
     Navigate(Navigation),
     TitlePress,
     /// The window's width (logical pixels), for the compact layout.
@@ -277,9 +279,10 @@ pub struct Studio {
     pub app: App,
     /// The commands as they stand while one view is built: a view asks for them a dozen times,
     /// and making the whole list each time took a good part of every frame.
-    commands_kept: std::sync::Mutex<Option<Vec<Command<Msg>>>>,
+    commands_kept: std::sync::Mutex<Option<std::sync::Arc<Vec<Command<Msg>>>>>,
     /// The Modeller's letters typed so far (one waiting for its pair).
     pub(crate) keys: crate::app::modeller::keys::KeySequence,
+    movement_keys: Vec<(char, KeyPress, Instant)>,
     /// Its id, the other open projects with theirs, and the order of the project tabs.
     project: u64,
     parked: Vec<(u64, App)>,
@@ -313,6 +316,8 @@ pub struct Studio {
     sized: bool,
     /// The window is open, and where the Planner's web frame was last laid in it (`None`: hidden).
     window_open: bool,
+    #[cfg(windows)]
+    native_window: Option<u64>,
     planner_shown: Option<[f32; 4]>,
     /// The tool beside the product, and where its frame was last laid.
     beside: Option<Product>,
@@ -336,6 +341,7 @@ pub struct Studio {
     /// the switch; the switch shows with two or more.
     edition: Edition,
     products: Vec<Product>,
+    beside_products: std::sync::OnceLock<Vec<Product>>,
     /// The ribbon's tab shown, of the product's [`Product::pages`].
     ribbon_tab: usize,
     /// The tab that was shown when the sketch tab opened, to go back to when the sketch closes.
@@ -404,6 +410,7 @@ impl Studio {
         app.set_viewer_mode(Prefs::default().product.only_looks());
         Self {
             keys: Default::default(),
+            movement_keys: Vec::new(),
             app,
             commands_kept: std::sync::Mutex::new(None),
             project: 0,
@@ -429,6 +436,8 @@ impl Studio {
             height: 800.0,
             sized: false,
             window_open: false,
+            #[cfg(windows)]
+            native_window: None,
             planner_shown: None,
             beside: None,
             beside_shown: None,
@@ -441,6 +450,7 @@ impl Studio {
             ribbon_open: None,
             edition: Edition::Studio,
             products: Edition::Studio.products(),
+            beside_products: Default::default(),
             ribbon_tab: 0,
             ribbon_before_sketch: None,
             dev: None,
@@ -450,6 +460,9 @@ impl Studio {
     /// A dev build: keeps its open projects in `path` and, without a file of its own to open,
     /// opens the ones kept there by the build before.
     pub fn with_dev_session(mut self, path: PathBuf, label: Option<String>) -> Self {
+        // Use the same UI language across dev restarts, even with older preferences.
+        // An explicit --language is applied afterwards for translation checks.
+        self.prefs.language = Language::English;
         let mut dev = DevSession { path, written: String::new(), to_open: Vec::new(), tab: None, opened: Vec::new(), label };
         if self.app.pending_open.is_none() {
             if let Ok(text) = std::fs::read_to_string(&dev.path) {
@@ -576,6 +589,8 @@ pub fn run(studio: Studio, icon: Option<iced::window::Icon>, antialiasing: bool)
             size: iced::Size::new(1280.0, 800.0),
             min_size: Some(iced::Size::new(960.0, 600.0)),
             decorations: false,
+            // A dedicated MCP instance can exercise the GUI without taking focus.
+            visible: std::env::var_os("O3V_MCP_BACKGROUND").is_none(),
             exit_on_close_request: false,
             icon,
             ..Default::default()

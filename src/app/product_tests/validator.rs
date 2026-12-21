@@ -222,7 +222,7 @@ pub mod panel {
             vertex[2] *= 0.1;
         }
         let mut app = App::default();
-        app.set_model(Arc::new(Model::new(PathBuf::from("floor.ifc"), "IFC", layers)));
+        app.set_model(Arc::new(Model::new(PathBuf::from("floor.ifc"), "IFC", layers.iter().cloned().collect())));
         let contact = [1.15, 0.1, 0.115];
         let (cut, _, pitch) = app.collab_clash_cut(&row("t", 1, 2, contact)).unwrap();
         assert!([cut.min.z, cut.max.z].contains(&contact[2]));
@@ -1182,13 +1182,17 @@ pub mod classify {
         assert_eq!(again.class_value(2, &key).as_deref(), Some("5x Services"), "sorted again");
         let listed = again.classify_command(&serde_json::json!({ "action": "list" })).unwrap();
         assert_eq!(listed["kept_in_project"], serde_json::json!({ "classifications": 1, "pairs": 1 }));
-        // a project opened before the rule sets are read waits for them, and the built-in ones stay
+        // An embedded rule set is available on opening, alongside the built-in ones.
         let mut late = App::default();
         late.set_model(Arc::new(super::panel::two_blocks()));
         late.project_opening = Some(Opening { project, folder, missing: Vec::new() });
         late.settle_project();
-        assert!(late.collab.rule_sets.is_empty() && late.collab.classify.pending.is_some());
+        assert!(late.collab.classify.pending.is_none());
+        assert_eq!(late.collab.rules().unwrap().classifications, vec![ours()]);
+        assert_eq!(late.class_value(1, &key).as_deref(), Some("21 Walls"));
+        let count = late.collab.rule_sets.len();
         late.collab.refresh();
+        assert_eq!(late.collab.rule_sets.len(), count);
         assert!(late.collab.rule_sets.len() > 1, "the rule sets the app comes with");
         assert_eq!(late.collab.rules().unwrap().classifications, vec![ours()]);
         assert!(late.collab.classify.pending.is_none());

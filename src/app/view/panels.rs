@@ -1,4 +1,5 @@
 use super::*;
+use openaec_ui::design::a11y::action::button;
 use super::column;
 
 #[easy_ext::ext(PanelsExt)]
@@ -31,7 +32,7 @@ pub impl App {
         let mut body = column![].spacing(1);
 
         let plus = svg(icons::handle(icons::ADD)).width(16).height(16).style(move |_, _| svg::Style { color: Some(p.text_secondary) });
-        let add = button(container(plus).center(26)).width(26).height(26).padding(0)
+        let add = button(container(plus).center(26)).label(l.text("Model toevoegen", "Add model")).width(26).height(26).padding(0)
             .style(move |_, status| p.ribbon_button(false, status)).on_press(Message::AddDialog);
         body = body.push(container(row![
             text(l.text("Modellen", "Models")).size(12).font(FONT_BOLD).width(Fill),
@@ -54,7 +55,7 @@ pub impl App {
 
             let eye = svg(icons::handle(if shown { icons::EYE } else { icons::EYE_OFF })).width(16).height(16)
                 .style(move |_, _| svg::Style { color: Some(if shown { p.text_secondary } else { p.text_muted }) });
-            let eye = button(container(eye).center(22)).width(22).height(22).padding(0)
+            let eye = button(container(eye).center(22)).label(format!("{} {}", l.text("Zichtbaarheid", "Visibility"), own.file_name())).width(22).height(22).padding(0)
                 .style(move |_, status| p.row_button(status)).on_press(Message::ModelVisible(i, !shown));
             let arrow = {
                 use openaec_ui::icons::Icon;
@@ -123,7 +124,7 @@ pub impl App {
                         Some(k) => choices.iter().find(|c| c.1 == orders[k].name).cloned(),
                         None => choices.first().cloned(),
                     };
-                    let pick = iced::widget::pick_list(choices, picked, |c: OrderChoice| Message::ViewOrder(Some(c.1))).text_size(11).padding([2, 6]).width(Fill);
+                    let pick = openaec_ui::design::a11y::menu::pick_list(choices, picked, |c: OrderChoice| Message::ViewOrder(Some(c.1))).text_size(11).padding([2, 6]).width(Fill);
                     let row = row![text(l.text("Ordenen", "Order")).size(11).color(p.text_secondary), pick].spacing(6).align_y(Center);
                     inner = inner.push(container(row).padding(Padding { top: 2.0, right: 4.0, bottom: 4.0, left: 14.0 }).width(Fill));
                 }
@@ -322,6 +323,23 @@ pub impl App {
             if let Some(rows) = self.options_panel(p, l) {
                 content = content.push(section(if self.modeller.options_ui.shown { l.text("Project", "Project") } else { l.text("Ontwerpopties", "Design options") })).push(rows).push(rule::horizontal(1));
             }
+            if let Some(entry) = picked_entry {
+                content = content.push(section(l.text("Nulpunt", "Zero point")));
+                if self.annotates {
+                    content = content.push(self.origin_section(p, l, entry));
+                } else {
+                    content = content.push(text(l.text(
+                        "Alleen-lezen. Bewerk de positie in Modeller.",
+                        "Read-only. Edit model placement in Modeller.",
+                    )).size(12).color(p.text_muted))
+                        .push(prop(l.text("Discipline", "Discipline"), entry.discipline.clone()))
+                        .push(prop(l.text("Partij", "Party"), entry.party.clone()))
+                        .push(prop(l.text("Model verplaatst (m)", "Model moved (m)"), format!("{:.3}", entry.placed.moved)))
+                        .push(prop(l.text("Model gedraaid (°)", "Model turned (°)"), format!("{:.3}", entry.placed.turned)))
+                        .push(prop(l.text("Nulpunt in model (m)", "Zero point in model (m)"), format!("{:.3}", entry.placed.zero)));
+                }
+                content = content.push(rule::horizontal(1));
+            }
             if picked && !pd.info.is_empty() {
                 content = content.push(section(l.text("Project", "Project")));
                 for (k, v) in &pd.info {
@@ -335,9 +353,6 @@ pub impl App {
                     content = content.push(prop(label, info_value(v, l)));
                 }
                 content = content.push(rule::horizontal(1));
-            }
-            if let Some(entry) = picked_entry {
-                content = content.push(section(l.text("Nulpunt", "Zero point"))).push(self.origin_section(p, l, entry)).push(rule::horizontal(1));
             }
             // the levels are not listed here: they have their own tab in the explorer
             if picked && !pd.phases.is_empty() {
@@ -387,6 +402,20 @@ pub impl App {
         // the sheet shown: its paper and views, or what is picked on it
         if let Some(rows) = self.sheet_properties(p, l) {
             content = content.push(section(l.text("Blad", "Sheet"))).push(rows).push(rule::horizontal(1));
+        }
+
+        if let Some(edit) = self.modeller.edit.as_ref().filter(|e| e.mesh.is_some()) {
+            if let Some(mesh) = &edit.mesh {
+                content = content.push(section(l.text("Geometrie", "Geometry")))
+                    .push(prop(l.text("Punten", "Vertices"), mesh.points.len().to_string()))
+                    .push(prop(l.text("Randen", "Edges"), mesh.edges.len().to_string()))
+                    .push(prop(l.text("Driehoeken", "Triangles"), mesh.triangles().to_string()));
+                if let [i] = edit.picked[..] {
+                    let at = mesh.points[i] + edit.grab.as_ref().map_or(glam::DVec3::ZERO, |g| g.delta);
+                    content = content.push(prop("X / Y / Z (m)", format!("{:.3} / {:.3} / {:.3}", at.x, at.y, at.z)));
+                }
+                content = content.push(rule::horizontal(1));
+            }
         }
 
         // a modelled element's definition, typed in
@@ -447,6 +476,7 @@ pub impl App {
                 let pick = button(svg(icons::handle(crate::b2::small("view.fit-selection"))).width(12).height(12))
                     .padding(2)
                     .style(move |_, s| p.row_button(s))
+                    .label(format!("{} {label}", l.text("Selecteer op", "Select by")))
                     .on_press(Message::SelectWhere(k.clone(), v.clone()));
                 let pick = iced::widget::tooltip(
                     pick,
@@ -480,7 +510,7 @@ pub impl App {
         }
 
         // the measurements
-        if self.measure.tool.is_some() || !self.measure.results.is_empty() {
+        if self.measure.tool.is_some() || !self.measure.results.is_empty() || self.scene_dimensions().next().is_some() {
             content = content.push(self.measurements_body(p, l)).push(rule::horizontal(1));
         }
 
@@ -622,7 +652,15 @@ pub impl App {
         if m.tool == Some(Tool::Note) {
             body = body.push(text_input(l.text("Tekst van de opmerking", "Text of the note"), &m.note).on_input(Message::MeasureNote).size(12).padding(5));
         }
-        if m.results.is_empty() {
+        for (i, dim) in self.scene_dimensions() {
+            let result = crate::measure::Measurement::from_dimension(dim);
+            body = body.push(row![
+                text(result.title(l)).size(12).color(p.text_secondary).width(Fill),
+                text(result.label(units, l)).size(12).font(FONT_BOLD).color(p.text),
+                chip("×".into(), false, self.annotates.then_some(Message::DeleteDimension3d(i))),
+            ].spacing(6).align_y(Center));
+        }
+        if m.results.is_empty() && self.scene_dimensions().next().is_none() {
             body = body.push(
                 text(l.text("Nog geen metingen", "No measurements yet")).size(12).color(p.text_muted),
             );

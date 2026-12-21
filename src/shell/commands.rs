@@ -11,6 +11,10 @@ impl Studio {
         let has_grids = app.model.as_ref().is_some_and(|m| !m.project.grids.is_empty());
         let key = |c: char| Shortcut { key: ShortcutKey::Char(c), ctrl: false, shift: false, alt: false };
         let go = |m: Message| Msg::App(m);
+        let hairpins = match app.hairpin_wall() {
+            Some(wall) => Message::Reinforcement(crate::app::reinforcement::Action::Hairpins(wall)),
+            None => Message::RebarTool(crate::app::rebar::RebarTool::Hairpins),
+        };
         let mut list = vec![
             // an empty project to model in, with a first level; beside a model it opens in a tab of its own
             Command::new("file.new", l.text("Nieuw", "New"), go(Message::NewModel(l.text("Niveau 0", "Level 0")))).icon(small("file.new"), large("file.new")).shortcut(Shortcut::ctrl('n')),
@@ -214,7 +218,7 @@ impl Studio {
                 .enabled(!app.measurements.is_empty()),
             Command::new("measure.clear", l.text("Alles wissen", "Clear all"), go(Message::MeasureClear))
                 .icon(small("edit.clear-all"), large("edit.clear-all"))
-                .enabled(!app.measure.results.is_empty()),
+                .enabled(!app.measure.results.is_empty() || !app.measurements.is_empty() || !app.measure.picks.is_empty()),
             Command::new("app.settings", l.text("Instellingen…", "Settings…"), Msg::Dialog(Some(Dialog::Settings))).icon(small("ui.settings"), large("ui.settings")).shortcut(Shortcut::ctrl(',')).dialog(),
             Command::new("model.new", l.text("Nieuw model", "New model"), go(Message::NewModel(l.text("Niveau 0", "Level 0")))).icon(small("object.add"), large("object.add")),
             // the Select tool of the Modeller: on when no other tool is
@@ -222,21 +226,21 @@ impl Studio {
                 .icon(small("view.fit-selection"), large("view.fit-selection"))
                 .mode(app.selecting())
                 .enabled(app.modeller.shown.is_some()),
-            Command::new("model.butt", l.text("Stomp", "Butt"), go(Message::Connect(bim_core::ConnectionKind::Butt, l.text("Verbinding", "Connection"))))
+            Command::new("model.butt", if app.selected_node_kind().is_some() {l.text("Knoop", "Join node")} else {l.text("Stomp", "Butt")}, go(Message::Connect(bim_core::ConnectionKind::Butt, l.text("Verbinding", "Connection"))))
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
-                .enabled(app.selected_joinable()),
+                .enabled(app.selected_joinable() || app.selected_node_kind().is_some()),
             Command::new("model.butt-profile", l.text("Stomp op profiel", "Butt to profile"), go(Message::Connect(bim_core::ConnectionKind::ButtToProfile, l.text("Verbinding", "Connection"))))
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
-                .enabled(app.selected_linear() == 2),
+                .enabled(app.selected_node_kind().map_or_else(|| app.selected_linear()==2, |k| k.is_member())),
             Command::new("model.apart", l.text("Los", "Apart"), go(Message::Connect(bim_core::ConnectionKind::Apart, l.text("Verbinding", "Connection"))))
                 .icon(small("edit.clear-all"), large("edit.clear-all"))
                 .enabled(app.selected_joinable()),
             Command::new("model.end-plate", l.text("Kopplaat", "End plate"), go(Message::Connect(bim_core::ConnectionKind::EndPlate(bim_core::join::EndPlate::default()), l.text("Kopplaat", "End plate"))))
                 .icon(small("frame.combination"), large("frame.combination"))
-                .enabled(app.selected_linear() == 2),
+                .enabled(app.selected_node_kind().map_or_else(|| app.selected_linear()==2, |k| k.is_member())),
             Command::new("model.fin-plate", l.text("Lip", "Fin plate"), go(Message::Connect(bim_core::ConnectionKind::FinPlate(bim_core::join::FinPlate::default()), l.text("Lip", "Fin plate"))))
                 .icon(small("frame.combination"), large("frame.combination"))
-                .enabled(app.selected_linear() == 2),
+                .enabled(app.selected_node_kind().map_or_else(|| app.selected_linear()==2, |k| k.is_member())),
             Command::new("model.splice", l.text("Stuik", "Splice"), go(Message::Connect(bim_core::ConnectionKind::Splice(bim_core::join::EndPlate::default()), l.text("Stuik", "Splice"))))
                 .icon(small("frame.combination"), large("frame.combination"))
                 .enabled(app.selected_linear() == 2),
@@ -257,7 +261,7 @@ impl Studio {
                 .icon(small("draw.line"), large("draw.line"))
                 .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Bars))
                 .enabled(app.modeller.shown.is_some()),
-            Command::new("model.rebar-hairpins", l.text("Haarspelden", "Hairpins"), go(Message::RebarTool(crate::app::rebar::RebarTool::Hairpins)))
+            Command::new("model.rebar-hairpins", l.text("Haarspelden", "Hairpins"), go(hairpins))
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
                 .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Hairpins))
                 .enabled(app.modeller.shown.is_some()),
@@ -386,7 +390,11 @@ impl Studio {
             Command::new(kind.id(), kind.label(l), go(Message::Transform(kind)))
                 .icon(small(kind.icon()), large(kind.icon()))
                 .toggle(app.modeller.transform.as_ref().is_some_and(|t| t.kind == kind))
-                .enabled(kind != crate::app::transform::TransformKind::Align || !app.selected_modelled().is_empty() || app.modeller.transform.is_some() || app.drawn_picked().is_some() || (kind != crate::app::transform::TransformKind::Align && !app.picked_modelled_grids().is_empty()))
+                .enabled(if app.editing_mesh() {
+                    kind == crate::app::transform::TransformKind::Move && app.mesh_selection_count() > 0 && !app.edit_follows_cursor()
+                } else {
+                    !app.selected_modelled().is_empty() || app.modeller.transform.is_some() || app.drawn_picked().is_some() || (kind != crate::app::transform::TransformKind::Align && !app.picked_modelled_grids().is_empty())
+                })
         }));
         // the Edit tools of the Draw tab, on the line or shape picked on a floor plan
         list.push(
@@ -467,11 +475,13 @@ impl Studio {
         );
         // dimensions, texts and sections in the floor plan or on the sheet shown
         let (annotatable, sections) = app.annotatable();
+        let in_scene = app.modeller.in_modeller && app.can_walk();
+        let dimension_on = if in_scene { app.measure.tool == Some(Tool::Dimension) } else { app.dimension_tool && annotatable };
         list.push(
-            Command::new("annotate.dimension", l.text("Maatvoering", "Dimension"), go(Message::DimensionTool(!app.dimension_tool)))
+            Command::new("annotate.dimension", l.text("Maatvoering", "Dimension"), go(Message::DimensionTool(!dimension_on)))
                 .icon(small("draw.dimension"), large("draw.dimension"))
-                .toggle(app.dimension_tool && annotatable)
-                .enabled(annotatable),
+                .toggle(dimension_on)
+                .enabled(annotatable || (in_scene && app.modeller.edit.is_none() && app.modeller.grid_edit.is_none() && app.modeller.sketch.is_none())),
         );
         // the standard dimensions of the drawing view shown
         let plan_shown = app.shown_drawing();
@@ -520,6 +530,20 @@ impl Studio {
             let on = app.modeller.tool.is_some_and(|t| t.0 == tool);
             list.push(Command::new(tool.id(), tool.label(l), go(Message::ModelTool(Some((tool, tool.label(l)))))).icon(small(tool.icon()), large(tool.icon())).mode(on).enabled(loaded));
         }
+        {
+            list.push(Command::new("project.trace", l.text("Referentie overnemen", "Trace reference"), go(Message::TraceDialog))
+                .icon(small("file.import"), large("file.import")).enabled(loaded).dialog());
+            list.push(Command::new("project.register", l.text("Tekeningenlijst inlezen", "Import drawing set"), go(Message::DrawingSetDialog))
+                .icon(small("file.import"), large("file.import")).enabled(loaded).dialog());
+            use crate::app::modeller::stair_studio::Action;
+            for (id, label, action, icon, enabled) in [
+                ("stair.place", l.text("Steektrap plaatsen", "Place straight stair"), Action::Place, "file.open", loaded),
+                ("stair.detail", l.text("Detailmodel toevoegen", "Add stair detail"), Action::Detail, "file.import", loaded && !cfg!(target_arch = "wasm32")),
+                ("stair.export", l.text("Steektrap exporteren", "Export straight stair"), Action::Export, "file.save-as", app.stair_project().is_some()),
+            ] {
+                list.push(Command::new(id, label, go(Message::StairDialog(action, l))).icon(small(icon), large(icon)).enabled(enabled).dialog());
+            }
+        }
         // the one linear tool, started as the kind of each command
         for preset in crate::app::modeller::ModelTool::LINEAR {
             let tool = crate::app::modeller::ModelTool::Linear(preset.kind);
@@ -540,6 +564,7 @@ impl Studio {
         }
         for tool in Tool::ALL {
             let (id, icon) = match tool {
+                Tool::Dimension => ("annotate.dimension", "draw.dimension"),
                 Tool::Distance => ("measure.distance", "measure.distance"),
                 Tool::Angle => ("measure.angle", "measure.angle"),
                 Tool::Area => ("measure.area", "measure.area"),
@@ -728,15 +753,16 @@ impl Studio {
         if kept.is_none() {
             // (made with the lock let go: the list asks for nothing of it)
             drop(kept);
+            let _timing = crate::frame_log::canvas("Commands");
             let made = self.commands();
             kept = self.commands_kept.lock().unwrap_or_else(|e| e.into_inner());
-            *kept = Some(made);
+            *kept = Some(std::sync::Arc::new(made));
         }
         kept.as_ref().and_then(|all| all.iter().find(|c| c.id == id)).cloned().unwrap_or_else(|| panic!("command {id}"))
     }
 
     /// The commands of the view being built, made once for it.
-    pub(super) fn commands_of_view(&self) -> Vec<Command<Msg>> {
+    pub(super) fn commands_of_view(&self) -> std::sync::Arc<Vec<Command<Msg>>> {
         let _ = self.command("file.open");
         self.commands_kept.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
     }

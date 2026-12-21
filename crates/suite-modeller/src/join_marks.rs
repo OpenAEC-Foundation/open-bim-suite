@@ -38,24 +38,38 @@ pub struct JoinMarks {
 pub impl App {
     /// The marks of the modelled joins; none while a tool or edit mode is on.
     fn join_marks(&self, ink: Color, fill: Color) -> Option<JoinMarks> {
+        if self.models.iter().any(|entry| Some(entry.model.id) == self.modeller.shown && !entry.visible) {
+            return None;
+        }
+        let geometry = self.modeller.join_geometry.get_or_init(|| {
+            let mut geometry = crate::app::kinds::modeller::base::JoinGeometry::default();
+            geometry.unjoined = self.unjoined_corners();
+            geometry.nodes = self.modeller.model.iter().filter_map(|e| {
+                let Shape::Connection(c) = &e.shape else { return None };
+                let at = self.modeller.model.join_node(e.id).or_else(|| self.planar_join_node(e))?;
+                Some((e.id, at.as_vec3(), c.kind.is_fitting()))
+            }).collect();
+            geometry
+        });
         let view_proj = self.camera.view_proj(self.aspect()) * self.model_matrix();
-        // a corner left unjoined shows while a tool is on too, as a refusal does
-        let unjoined = self.unjoined_corners();
-        if self.modeller.tool.is_some() || self.modeller.edit.is_some() {
+        let range = self.shown_view().and_then(|view| self.document.plan(view)).and_then(|plan| self.document.plan_range(plan));
+        let section = self.section.filter(|_| self.section_on);
+        let matrix = self.model_matrix();
+        let within = |p: Vec3| range.is_none_or(|(low, high)| (low..=high).contains(&f64::from(p.z)))
+            && section.is_none_or(|b| b.contains(matrix.transform_point3(p)));
+        let walls_visible = self.models.iter().find(|e| Some(e.model.id) == self.modeller.shown)
+            .is_none_or(|entry| entry.model.layers.iter().enumerate().any(|(i, layer)| {
+                layer.name == "IfcWall" && self.visible.get(entry.layers.start + i).copied().unwrap_or(true)
+            }));
+        let unjoined: Vec<_> = geometry.unjoined.iter().copied().filter(|p| walls_visible && within(*p)).collect();
+        if self.modeller.tool.is_some() || self.modeller.edit.is_some() || geometry.nodes.is_empty() {
             return (!unjoined.is_empty()).then(|| JoinMarks { marks: Vec::new(), unjoined, view_proj, ink, fill });
         }
         let picked = self.selected_modelled();
-        // over a floor plan: the joins of what the plan shows, not those of every storey
-        let range = self.shown_view().and_then(|view| self.document.plan(view)).and_then(|plan| self.document.plan_range(plan));
-        let within = |p: Vec3| range.is_none_or(|(low, high)| (low..=high).contains(&f64::from(p.z)));
-        let marks: Vec<(ElementId, Vec3, bool)> = self
-            .modeller
-            .model
-            .iter()
-            .filter(|e| picked.contains(&e.id) || !matches!(&e.shape, bim_core::Shape::Connection(c) if c.kind.is_fitting()))
-            .filter_map(|e| Some((e.id, self.modeller.model.join_node(e.id).or_else(|| self.planar_join_node(e))?.as_vec3(), picked.contains(&e.id))))
-            .filter(|(_, at, _)| within(*at))
-            .collect();
+        let marks: Vec<_> = geometry.nodes.iter().filter_map(|&(id, at, fitting)| {
+            let selected = picked.contains(&id);
+            (within(at) && (selected || !fitting)).then_some((id, at, selected))
+        }).collect();
         (!marks.is_empty() || !unjoined.is_empty()).then(|| JoinMarks { marks, unjoined, view_proj, ink, fill })
     }
 

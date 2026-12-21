@@ -21,22 +21,59 @@ use openaec_ui::Language;
 /// faces, never under them.
 pub const IN_FRONT: f32 = 0.05;
 
-/// How far past the bubbles of the grid lines the chain of their dimensions lies, and how far
-/// beyond the chain the dimension over all of them (metres): clear of the bubbles and of each
-/// other, so every figure can be read.
-pub const DIMS_PAST_BUBBLES: f32 = 1.2;
-pub const TOTAL_PAST_CHAIN: f32 = 1.6;
-
-/// How far before the ends the grid lines begin at their chain of dimensions lies: past the
-/// stretch the lines are drawn on and past their bubbles.
-pub fn dimension_reach() -> f32 {
-    crate::annotations::grid_extension() + 2.0 * crate::annotations::BUBBLE + DIMS_PAST_BUBBLES
+/// Dimension rows run across the common span of parallel grid lines, inside
+/// their heads. The overall row stays nearest the bubbles, with the chain
+/// towards the building. Compress the offsets for very short grid lines.
+fn dimension_rows(dir: glam::Vec2, lines: &[usize], grids: &[GridLine], extension:f32) -> Option<(f32, f32)> {
+    let mut start = f32::NEG_INFINITY;
+    let mut end = f32::INFINITY;
+    for &i in lines {
+        let grid = &grids[i];
+        let a = glam::Vec2::new(grid.a[0], grid.a[1]).dot(dir);
+        let b = glam::Vec2::new(grid.b[0], grid.b[1]).dot(dir);
+        start = start.max(a.min(b) - extension);
+        end = end.min(a.max(b) + extension);
+    }
+    let span = end - start;
+    if span <= 0.001 {
+        return None;
+    }
+    let total = start + 0.6_f32.min(span * 0.2);
+    let chain = total + 1.0_f32.min(span * 0.3);
+    Some((chain, total))
 }
 
-/// The distances between the grid lines that run the same way: a chain past their first ends
-/// and their bubbles, from each line to the next, and beyond it the distance from the first to
-/// the last. In millimetres, as a drawing has them.
+/// The distances between parallel grid lines in millimetres.
 pub fn grid_dimensions(grids: &[GridLine]) -> Vec<crate::annotations::Measurement> {
+    grid_rows(grids,crate::annotations::grid_extension())
+}
+
+/// Clip a finite extended segment in the local frame of the rotated box.
+/// Keep the original datum index so selection still resolves to the model.
+fn clip_grid(mut d: Datum, section:crate::section::SectionBox)->Option<Datum>{
+    let (a,b)=crate::annotations::extended(d.line.a,d.line.b);
+    let (a,b)=(Vec3::from_array(a),Vec3::from_array(b));
+    let p=section.to_local(a);
+    let v=section.to_local(b)-p;
+    let (mut lo,mut hi)=(0.0_f32,1.0_f32);
+    for i in 0..3 {
+        if v[i].abs()<1e-7 {
+            if p[i]<section.min[i] || p[i]>section.max[i] {return None}
+        }else{
+            let u=(section.min[i]-p[i])/v[i];
+            let w=(section.max[i]-p[i])/v[i];
+            lo=lo.max(u.min(w));
+            hi=hi.min(u.max(w));
+            if lo>=hi {return None}
+        }
+    }
+    d.line.a=a.lerp(b,lo).to_array();
+    d.line.b=a.lerp(b,hi).to_array();
+    d.clipped=Some([lo>0.,hi<1.]);
+    Some(d)
+}
+
+fn grid_rows(grids:&[GridLine],extension:f32)->Vec<crate::annotations::Measurement>{
     use glam::Vec2;
     // the lines by the way they run, either way round
     let way = |g: &GridLine| {
@@ -60,11 +97,9 @@ pub fn grid_dimensions(grids: &[GridLine]) -> Vec<crate::annotations::Measuremen
         let across = |i: usize| Vec2::new(grids[i].a[0], grids[i].a[1]).dot(n);
         lines.sort_by(|&i, &j| across(i).total_cmp(&across(j)));
         let z = lines.iter().map(|&i| grids[i].a[2].min(grids[i].b[2])).fold(f32::MAX, f32::min);
-        // past the ends the lines begin at
-        let begin = lines.iter().flat_map(|&i| [grids[i].a, grids[i].b]).map(|p| Vec2::new(p[0], p[1]).dot(dir)).fold(f32::MAX, f32::min);
+        let Some((chain, total)) = dimension_rows(dir, &lines, grids,extension) else { continue };
         let at = |along: f32, i: usize| (dir * along + n * across(i)).extend(z);
         let label = |d: f32| format!("{:.0}", d * 1000.0);
-        let (chain, total) = (begin - dimension_reach(), begin - dimension_reach() - TOTAL_PAST_CHAIN);
         for pair in lines.windows(2) {
             let d = across(pair[1]) - across(pair[0]);
             if d > 0.001 {
@@ -109,9 +144,28 @@ impl App {
         if self.active_plan.is_none() && self.active_view.is_some_and(|i| model.views.get(i).is_some_and(|v| v.kind == crate::model::ViewKind::ThreeD)) {
             return Vec::new();
         }
-        let as_is = |(i, g): (usize, &GridLine)| Datum { line: g.clone(), kind: DatumKind::Grid(i) };
+        let as_is = |(i, g): (usize, &GridLine)| {
+            let mut line = g.clone();
+            if let Some(preview) = self.modeller.grid_drag.as_ref().and_then(|d| d.preview.get(&i)) {
+                line.a[..2].copy_from_slice(&preview.start.as_vec2().to_array());
+                line.b[..2].copy_from_slice(&preview.end.as_vec2().to_array());
+            }
+            if let Some(edit) = &self.modeller.grid_edit {
+                if let Some(by) = edit.moving.as_ref().and_then(|m| m.delta()) {
+                    for (end, p) in [&mut line.a, &mut line.b].into_iter().enumerate() {
+                        if edit.selected.contains(&(i,end)) {
+                            *p = (glam::Vec3::from_array(*p) + by.as_vec3()).to_array();
+                        }
+                    }
+                }
+            }
+            Datum { clipped: None, line, kind: DatumKind::Grid(i) }
+        };
         let Some(view) = self.shown_view() else {
-            let mut out: Vec<Datum> = grids.map(as_is).collect();
+            let section=self.section.filter(|_|self.section_on);
+            let mut out: Vec<Datum> = grids.map(as_is).filter_map(|d|match section {
+                Some(b)=>clip_grid(d,b),None=>Some(d)
+            }).collect();
             out.extend(self.level_outlines());
             return out;
         };
@@ -154,7 +208,7 @@ impl App {
         let mut out = Vec::new();
         for level in self.document.levels() {
             let z = level.elevation as f32;
-            let line = |a: [f32; 2], b: [f32; 2], kind| Datum { line: GridLine { name: level.name.clone(), a: [a[0], a[1], z], b: [b[0], b[1], z] }, kind };
+            let line = |a: [f32; 2], b: [f32; 2], kind| Datum { clipped: None, line: GridLine { name: level.name.clone(), a: [a[0], a[1], z], b: [b[0], b[1], z] }, kind };
             out.push(line([x0, y0], [x1, y0], DatumKind::Level(level.elevation)));
             out.push(line([x0, y1], [x1, y1], DatumKind::Level(level.elevation)));
             out.push(line([x0, y0], [x0, y1], DatumKind::Outline));
@@ -166,6 +220,10 @@ impl App {
     /// The distances between the grid lines, for the 3D view, when they are asked for.
     pub fn grid_dimensions(&self) -> Vec<crate::annotations::Measurement> {
         match self.model.as_ref().filter(|_| self.grid_dims && self.grids_shown() && self.shown_view().is_none()) {
+            Some(_) if self.section_on && self.section.is_some() => {
+                let shown:Vec<_>=self.datums().into_iter().filter(|d|matches!(d.kind,DatumKind::Grid(_))).map(|d|d.line).collect();
+                grid_rows(&shown,0.)
+            }
             Some(model) => {
                 let off = self.grids_off();
                 if off.is_empty() {
@@ -185,6 +243,10 @@ impl App {
         let model = self.model.as_ref().filter(|m| self.grid_heads_hidden && (self.grids_shown() || self.levels_3d) && self.shown_view().is_none() && !self.explode_on && (!m.project.grids.is_empty() || self.levels_3d))?;
         // what is drawn is part of it: the dimensions and the levels switch on and off
         let drawn = self.visible.iter().filter(|v| **v).count() * 4 + usize::from(self.grid_dims) * 2 + usize::from(self.levels_3d);
+        let drawn=self.section.filter(|_|self.section_on).map_or(drawn,|b|{
+            b.min.to_array().into_iter().chain(b.max.to_array()).chain(b.pivot.to_array()).chain([b.turn])
+                .fold(drawn,|key,x|key.rotate_left(7) ^ x.to_bits() as usize)
+        });
         Some((self.camera, model.id, self.viewport_size, std::sync::Arc::as_ptr(&self.hidden) as usize, drawn))
     }
 
@@ -223,8 +285,12 @@ impl App {
             let Some((point, _)) = crate::app::face_at(&model.layers[l], t, origin - s, dir) else { return true };
             (mm.transform_point3(point + s) - eye).dot(forward) >= (world - eye).dot(forward) - margin
         };
-        let grids: Vec<[Vec3; 2]> = if self.grids_shown() { model.project.grids.iter().map(|g| [Vec3::from_array(g.a), Vec3::from_array(g.b)]).collect() } else { Vec::new() };
-        let seen: Vec<[bool; 2]> = grids.iter().map(|ends| ends.map(|p| seen_at(self, p))).collect();
+        let mut seen=vec![[false;2];model.project.grids.len()];
+        for d in self.datums() {
+            if let DatumKind::Grid(i)=d.kind {
+                seen[i]=[d.line.a,d.line.b].map(|p|seen_at(self,Vec3::from_array(p)));
+            }
+        }
         // a dimension by its middle, a level's marks by the ends of its line
         let dims: Vec<Vec3> = self.grid_dimensions().iter().filter_map(|d| Some((*d.points.first()? + *d.points.last()?) / 2.0)).collect();
         let dims_seen = dims.into_iter().map(|p| seen_at(self, p)).collect();
@@ -268,10 +334,10 @@ impl App {
             if !(-1e-3..=1.0 + 1e-3).contains(&t) || u < u0 || u > u1 {
                 continue;
             }
-            out.push(Datum { line: GridLine { name: g.name.clone(), a: at(u, v0), b: at(u, v1) }, kind: DatumKind::Grid(i) });
+            out.push(Datum { clipped: None, line: GridLine { name: g.name.clone(), a: at(u, v0), b: at(u, v1) }, kind: DatumKind::Grid(i) });
         }
         for level in levels.iter().filter(|l| (v0 - 1e-6..=v1 + 1e-6).contains(&l.elevation)) {
-            out.push(Datum { line: GridLine { name: level.name.clone(), a: at(u0, level.elevation), b: at(u1, level.elevation) }, kind: DatumKind::Level(level.elevation) });
+            out.push(Datum { clipped: None, line: GridLine { name: level.name.clone(), a: at(u0, level.elevation), b: at(u1, level.elevation) }, kind: DatumKind::Level(level.elevation) });
         }
         out
     }
@@ -311,7 +377,7 @@ impl App {
     pub fn modelled_grid_lines(&self) -> Vec<GridLine> {
         let z = self.document.levels().iter().map(|l| l.elevation).fold(f64::INFINITY, f64::min);
         let z = if z.is_finite() { z as f32 } else { 0.0 };
-        self.modeller.model.grids().iter().map(|g| GridLine { name: g.name.clone(), a: [g.start.x as f32, g.start.y as f32, z], b: [g.end.x as f32, g.end.y as f32, z] }).collect()
+        self.modeller.model.grids().iter().map(|g| GridLine { name: g.name.clone(), a: [g.start.x as f32, g.start.y as f32, z + g.z_offsets[0] as f32], b: [g.end.x as f32, g.end.y as f32, z + g.z_offsets[1] as f32] }).collect()
     }
 
     /// Which modelled grid line the grid line picked in the viewport is; `None` when none is
@@ -388,7 +454,7 @@ impl App {
         }
         let lengths: Vec<f64> = self.picked_modelled_grids().iter().filter_map(|&i| self.modeller.model.grids().get(i)).map(|g| (g.end - g.start).length()).collect();
         match lengths.first() {
-            Some(first) if lengths.iter().all(|l| (l - first).abs() < 0.0005) => format!("{first:.3}"),
+            Some(first) if lengths.iter().all(|l| (l - first).abs() < 0.0005) => format!("{:.3}", first * 1000.).trim_end_matches('0').trim_end_matches('.').to_owned(),
             _ => String::new(),
         }
     }
@@ -414,7 +480,7 @@ impl App {
     }
 
     /// The picked grid's properties: its name, length, direction (degrees from x, 0 to 180),
-    /// elevation and ends (x, y in metres). For a grid line of the modelled project the length is
+    /// elevation and ends (x, y in millimetres). For a grid line of the modelled project the length is
     /// a field (it sets the length of every grid line picked), and the lock is shown, with the
     /// button that sets it and the switch for new grid lines.
     pub fn grid_properties(&self, p: Palette, l: Language) -> Option<Element<'static, Message>> {
@@ -422,11 +488,29 @@ impl App {
         let (a, b) = (Vec3::from_array(grid.a), Vec3::from_array(grid.b));
         let along = b - a;
         let direction = along.y.atan2(along.x).to_degrees().rem_euclid(180.0);
-        let end = |q: Vec3| format!("{:.3}; {:.3}", q.x, q.y);
+        let end = |q: Vec3| format!("{:.0}, {:.0} mm", q.x * 1000., q.y * 1000.);
         let row = |k: &str, v: String| prop_row(p, k.to_string(), v);
         let picked = self.picked_modelled_grids();
         let modelled = self.picked_modelled_grid().is_some();
         let mut rows = column![].spacing(5);
+        if let Some(edit) = &self.modeller.grid_edit {
+            rows = rows.push(row(l.text("Eindpunten", "Endpoints"), edit.selected.len().to_string()));
+            if let Some(by) = edit.moving.as_ref().and_then(|m| m.delta()) {
+                for (axis,d) in [("ΔX",by.x),("ΔY",by.y),("ΔZ",by.z)] {
+                    rows = rows.push(row(axis,format!("{:+.0} mm", d * 1000.)));
+                }
+            }
+            if let [(index,end)] = edit.selected.as_slice() {
+                let line = self.model.as_ref()?.project.grids.get(*index)?;
+                let pt = Vec3::from_array([line.a,line.b][*end]);
+                let by = edit.moving.as_ref().and_then(|m| m.delta()).unwrap_or_default();
+                rows = rows.push(row(l.text("Naam","Name"),line.name.clone()));
+                for (axis,d) in ["X","Y","Z"].into_iter().zip((pt.as_dvec3()+by).to_array()) {
+                    rows = rows.push(row(axis,format!("{:.0} mm", d * 1000.)));
+                }
+            }
+            return Some(rows.into());
+        }
         if self.grids_picked().len() > 1 {
             rows = rows.push(row(l.text("Geselecteerd", "Selected"), self.grids_picked().len().to_string()));
         }
@@ -451,7 +535,7 @@ impl App {
         }
         if modelled {
             // the length of every one picked: one field
-            let label = l.text("Lengte (m)", "Length (m)");
+            let label = l.text("Lengte (mm)", "Length (mm)");
             let value = self.grid_length_text();
             rows = rows.push(
                 iced::widget::row![
@@ -466,11 +550,11 @@ impl App {
                 .align_y(Center),
             );
         } else {
-            rows = rows.push(row(l.text("Lengte", "Length"), format!("{:.3} m", along.length())));
+            rows = rows.push(row(l.text("Lengte", "Length"), format!("{:.0} mm", along.length() * 1000.)));
         }
         rows = rows
             .push(row(l.text("Richting", "Direction"), format!("{direction:.1}°")))
-            .push(row(l.text("Hoogte", "Elevation"), format!("{:+.3} m", a.z)))
+            .push(row(l.text("Hoogte", "Elevation"), if a.z == b.z { format!("{:+.0} mm", a.z * 1000.) } else { format!("{:+.0} → {:+.0} mm", a.z * 1000., b.z * 1000.) }))
             .push(row(l.text("Begin", "Start"), end(a)))
             .push(row(l.text("Eind", "End"), end(b)));
         if modelled {
@@ -491,5 +575,29 @@ impl App {
                 .push(press(l.text("Nieuwe stramienen vergrendelen", "Lock new grid lines"), self.modeller.lock_new_grids, Message::GridLockNew(!self.modeller.lock_new_grids)));
         }
         Some(rows.into())
+    }
+}
+
+#[cfg(test)]
+mod box_grids {
+    use super::*;
+    use crate::section::SectionBox;
+
+    #[test]
+    fn box_clips_crossings_in_local_coordinates_and_keeps_model_indices() {
+        let b=SectionBox{min:Vec3::new(-2.,-3.,-1.),max:Vec3::new(2.,3.,1.),turn:0.61,pivot:Vec3::new(4.,2.,0.)};
+        let datum=|x:f32,z:f32|Datum{kind:DatumKind::Grid(5),clipped:None,line:GridLine{name:"A".into(),
+            a:b.to_world(Vec3::new(x,-10.,z)).to_array(),b:b.to_world(Vec3::new(x,10.,z)).to_array()}};
+        assert!(clip_grid(datum(4.,0.),b).is_none());
+        assert!(clip_grid(datum(1.,2.),b).is_none());
+        let d=clip_grid(datum(1.,0.),b).unwrap();
+        assert_eq!(d.kind,DatumKind::Grid(5));
+        assert_eq!(d.clipped,Some([true,true]));
+        assert!((b.to_local(Vec3::from_array(d.line.a)).y+3.).abs()<1e-5);
+        assert!((b.to_local(Vec3::from_array(d.line.b)).y-3.).abs()<1e-5);
+        let lines=[-1.,0.,1.,12.].into_iter().filter_map(|x|clip_grid(datum(x,0.),b).map(|d|d.line)).collect::<Vec<_>>();
+        let dims=grid_rows(&lines,0.);
+        assert_eq!(dims.len(),3);
+        assert!(dims.iter().flat_map(|m|&m.points).all(|p|b.contains(*p)));
     }
 }

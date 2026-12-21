@@ -217,6 +217,11 @@ try {
                 # another program may run the copy (a second viewer, a screenshot): then the build is
                 # there but the viewer cannot be replaced; keep watching instead of stopping
                 try {
+                    # GNU builds link the web frame loader beside the executable.
+                    $loader = Join-Path (Split-Path -Parent $builtExe) 'WebView2Loader.dll'
+                    if (Test-Path -LiteralPath $loader -PathType Leaf) {
+                        Copy-Item -LiteralPath $loader -Destination $runFolder -Force -ErrorAction Stop
+                    }
                     Copy-Item -LiteralPath $builtExe -Destination $viewerExe -Force -ErrorAction Stop
                 } catch {
                     Write-DevStatus 'error' "Built, but $viewerExe is in use by another program; close it to see the new build."

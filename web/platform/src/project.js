@@ -68,7 +68,8 @@ export function withModel(file, path, name, discipline, party, note) {
     if (!linked) return n;
     const platform = n.attributes[PLATFORM] ?? {};
     const models = [...(linked.models ?? []).filter((m) => m.path !== path), { path, visible: true, discipline, party }];
-    const described = [...(platform.models ?? (linked.models ?? []).map((m) => ({ path: m.path }))).filter((m) => m.path !== path), { path, name, versions: [{ version: "A", date: today, status: "Draft", path, note }] }];
+    const existing = platform.models?.find((m) => m.path === path);
+    const described = [...(platform.models ?? (linked.models ?? []).map((m) => ({ path: m.path }))).filter((m) => m.path !== path), { ...existing, path, name, versions: [{ version: "A", date: today, status: "Draft", path, note }] }];
     return { ...n, attributes: { ...n.attributes, [PROJECT]: { ...linked, models }, [PLATFORM]: { ...platform, models: described } } };
   });
   return { ...file, data };
@@ -94,6 +95,13 @@ export const DOCUMENT_PARTIES = ["Architect", "Structural engineer", "MEP engine
 export function withDocumentParty(file, path, party) {
   const platform = (file.data ?? []).find((n) => n.attributes?.[PROJECT])?.attributes?.[PLATFORM] ?? {};
   return withPlatform(file, { documents: (platform.documents ?? []).map((d) => (d.path === path ? { ...d, party } : d)) });
+}
+
+/** Legacy project settings remain the default until a model has its own settings. */
+export function withModelGit(file, path, git) {
+  const attributes = file.data.find((node) => node.attributes?.[PROJECT]).attributes;
+  const models = attributes[PLATFORM]?.models ?? (attributes[PROJECT].models ?? []).map((m) => ({ path: m.path }));
+  return withPlatform(file, { models: models.map((model) => model.path === path ? { ...model, git } : model) });
 }
 
 /** The project file with the place of one of its models: moved [x, y, z] in metres, turned in degrees. */
@@ -244,10 +252,16 @@ export function readProject(text, base) {
     const source = linked.get(m.path) ?? {};
     const name = m.name ?? m.path.split("/").pop();
     const versions = (m.versions ?? [{ version: "A", date: "", status: "Concept", path: m.path, note: "" }]).map((v) => ({ ...v, file: url(v.path) }));
-    return { id: slug(m.path), path: m.path, name, discipline: source.discipline ?? "", party: source.party || "Unknown", versions, links: [], placement: m.placement ?? null };
+    return { id: slug(m.path), path: m.path, name, visible: source.visible, discipline: source.discipline ?? "", party: source.party || "Unknown", versions, links: [], placement: m.placement ?? null, git: m.git ?? platform.git ?? null };
   });
   const id = slug(base.split("/").pop().replace(/\.project\.ifcx$/, ""));
   return { id, file: base, source: file, number: platform.number ?? "", name: platform.name ?? id, client: platform.client ?? "", location: platform.location ?? "", description: platform.description ?? "", parties: readParties(file), reports: readReports(file), drawings: platform.drawings ?? [], extensions: platform.extensions ?? [], git: platform.git ?? { enabled: false, current: "main", branches: [] }, models, links: (platform.documents ?? []).map((d) => ({ label: d.label, url: url(d.path), path: d.path, party: d.party ?? "", revisions: (d.revisions ?? []).map((r) => ({ ...r, url: url(r.path) })), versions: (d.versions ?? []).map((v) => ({ ...v, url: url(v.path) })), number: d.number ?? "", kind: d.kind ?? "" })) };
+}
+
+// A project with no visibility settings predates saved model ticks.
+export function initiallyShown(models) {
+  const saved = models.some((m) => typeof m.visible === "boolean");
+  return (saved ? models.filter((m) => m.visible === true) : models.slice(0, 1)).map((m) => m.id);
 }
 
 /** The projects of a folder: its index names the project files. */

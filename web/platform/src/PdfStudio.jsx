@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { revisionLetter } from "./project.js";
 
 // A PDF of the project opened in Open PDF Studio, in a frame over the view. The page is the host
@@ -20,9 +20,87 @@ const ORIGIN = window.location.origin;
 /** Whether an address is a PDF of a project of this platform. */
 export const opensInPdfStudio = (url) => typeof url === "string" && /^[/]projects[/].+[.]pdf$/i.test(decodeURI(url));
 
+// Read-only installations can also show reports without the optional editor.
+function PdfReader({ url }) {
+  const [doc, setDoc] = useState(null);
+  const [error, setError] = useState("");
+  const [page, setPage] = useState(1);
+  const [zoom, setZoom] = useState(1);
+  const canvas = useRef(null);
+  useEffect(() => {
+    let task;
+    let live = true;
+    (async () => {
+      const pdf = await import("pdfjs-dist");
+      const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
+      if (!live) return;
+      pdf.GlobalWorkerOptions.workerSrc = worker.default;
+      task = pdf.getDocument({ url, isEvalSupported: false });
+      const result = await task.promise;
+      if (live) setDoc(result);
+    })().catch((e) => live && setError(e.message));
+    return () => {
+      live = false;
+      task?.destroy();
+    };
+  }, [url]);
+
+  useEffect(() => {
+    if (!doc) return;
+    let live = true;
+    let render;
+    doc.getPage(page).then((sheet) => {
+      if (!live) return;
+      const el = canvas.current;
+      const size = sheet.getViewport({ scale: 1 });
+      const scale = Math.min(2400 / size.width, 3200 / size.height);
+      const viewport = sheet.getViewport({ scale });
+      el.width = Math.ceil(viewport.width);
+      el.height = Math.ceil(viewport.height);
+      render = sheet.render({ canvasContext: el.getContext("2d"), viewport });
+      return render.promise;
+    }).catch((e) => live && setError(e.message));
+    return () => {
+      live = false;
+      render?.cancel();
+    };
+  }, [doc, page]);
+
+  if (error) return <p role="alert">Could not open this PDF. {error}</p>;
+  if (!doc) return <p role="status">Opening PDF…</p>;
+  return (
+    <>
+      <header>
+        <button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+        <span>Page {page} / {doc.numPages}</span>
+        <button disabled={page === doc.numPages} onClick={() => setPage(page + 1)}>Next</button>
+        <button aria-label="Zoom out" disabled={zoom <= 0.5} onClick={() => setZoom(zoom - 0.25)}>−</button>
+        <button onClick={() => setZoom(1)}>Fit width</button>
+        <button aria-label="Zoom in" disabled={zoom >= 4} onClick={() => setZoom(zoom + 0.25)}>+</button>
+      </header>
+      <div style={{ flex: 1, overflow: "auto" }} key={page}>
+        <canvas ref={canvas} aria-label={`Page ${page}`} style={{ display: "block", width: `${zoom * 100}%`, margin: "auto" }} />
+      </div>
+    </>
+  );
+}
+
 export default function PdfStudio({ file, files, editable, onClose, onNote, onSaved, onRevision, by }) {
   const frame = useRef(null);
+  const [reader, setReader] = useState(false);
+  React.useLayoutEffect(() => {
+    try {
+      const key = "opds:pdfEditorPreferences";
+      if (!localStorage.getItem(key)) {
+        localStorage.setItem(key, JSON.stringify({ language: "en", symbolPaletteVisible: false, propertiesPanelVisible: false }));
+      }
+    } catch {
+      // The embedded reader also works without persistent browser storage.
+    }
+  }, []);
   useEffect(() => {
+    if (reader) return;
+    const fallback = window.setTimeout(() => setReader(true), 15000);
     const name = (url) => decodeURIComponent(url.split("/").pop());
     const known = (url) => opensInPdfStudio(url) && !decodeURI(url).includes("..");
     let version = 1;
@@ -33,6 +111,7 @@ export default function PdfStudio({ file, files, editable, onClose, onNote, onSa
         case "hallo":
           return { soorten: [] };
         case "open": {
+          window.clearTimeout(fallback);
           const url = data.bestand ?? file.url;
           if (!known(url)) throw Object.assign(new Error("Not a PDF of this project"), { code: "onbekend_bestand" });
           const response = await fetch(url, { cache: "no-store" });
@@ -91,10 +170,10 @@ export default function PdfStudio({ file, files, editable, onClose, onNote, onSa
       event.source.postMessage(reply, ORIGIN, bytes instanceof ArrayBuffer ? [bytes] : []);
     };
     window.addEventListener("message", listen);
-    // a drawing opened from the platform gets the room: the left panel of PDF Studio (its tool
-    // sets, thumbnails and the like) starts folded away. The frame is of this site, so the page
-    // presses its fold button once the panel is there; the user opens it again when wanted.
+    // Leave room for the first page in the narrow split pane. Do this only once,
+    // after the editor has loaded the PDF, so subsequent zoom choices stick.
     let tries = 0;
+    let fitTimer;
     const folding = window.setInterval(() => {
       tries += 1;
       let panel = null;
@@ -104,27 +183,47 @@ export default function PdfStudio({ file, files, editable, onClose, onNote, onSa
         // a frame of another site: left as it is
         tries = 1000;
       }
-      if (panel) {
-        if (!panel.classList.contains("collapsed")) frame.current.contentDocument.getElementById("left-panel-toggle")?.click();
+      const doc = panel?.ownerDocument;
+      const fit = doc?.getElementById("fit-page-ribbon");
+      if (fit && !fit.disabled && doc.getElementById("pdf-canvas")?.width) {
+        if (!panel.classList.contains("collapsed")) doc.getElementById("left-panel-toggle")?.click();
+        doc.querySelector("#prop-panel-header .prop-panel-collapse-btn")?.click();
+        doc.querySelector(".sp-close-btn")?.click();
+        // Wait for the side panels to finish collapsing before measuring the page.
+        fitTimer = window.setTimeout(() => fit.click(), 400);
         window.clearInterval(folding);
       } else if (tries > 120) window.clearInterval(folding);
     }, 250);
     return () => {
       window.removeEventListener("message", listen);
       window.clearInterval(folding);
+      window.clearTimeout(fitTimer);
+      window.clearTimeout(fallback);
     };
-  }, [file.url, editable]);
+  }, [file.url, editable, reader]);
   const src = `${PDF_STUDIO}#ouder=${encodeURIComponent(window.location.origin)}&app=pdf&bestand=${encodeURIComponent(file.url)}`;
   return (
     <div className="report pdf-studio">
       <header>
-        <span>{file.label} · Open PDF Studio</span>
+        <span>{file.label} · {reader ? "PDF preview" : "Open PDF Studio"}</span>
         <a href={file.url} target="_blank" rel="noreferrer">
           Open the file in a tab
         </a>
         <button onClick={onClose}>Close</button>
       </header>
-      <iframe ref={frame} key={file.url} src={src} title={`Open PDF Studio: ${file.label}`} allow="clipboard-read; clipboard-write; fullscreen" />
+      {reader ? <PdfReader url={file.url} /> : (
+        <iframe ref={frame} src={src} title={`Open PDF Studio: ${file.label}`} allow="clipboard-read; clipboard-write; fullscreen"
+          onError={() => setReader(true)}
+          onLoad={() => {
+            // A missing hosted build may return a blank page or the site's home page.
+            try {
+              if (!frame.current?.contentDocument?.querySelector("script")) setReader(true);
+            } catch {
+              setReader(true);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

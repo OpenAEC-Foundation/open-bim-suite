@@ -39,11 +39,23 @@ use crate::units::UnitKeySet;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+/// An aligned dimension in one 3D view, in world metres. An unnamed view
+/// denotes the main 3D tab.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Dimension3d {
+    pub view: Option<String>,
+    pub start: [f32; 3],
+    pub end: [f32; 3],
+    pub offset: [f32; 3],
+    pub extensions: Vec<([f32; 3], [f32; 3])>,
+}
+
 /// The project document.
 #[derive(Debug, Clone, Default)]
 pub struct Document {
     /// Highest issued pile number, including piles since removed.
     pub pile_high_water: u64,
+    pub dimensions_3d: Arc<Vec<Dimension3d>>,
     /// Low to high; equal elevations by name.
     levels: Vec<Level>,
     /// Floor plans, in the order they were made.

@@ -19,6 +19,7 @@ const MAX_FILL_TRIANGLES: usize = 20_000;
 const MAX_HOVER_FILL_TRIANGLES: usize = 2_000;
 
 pub struct MeasureOverlay<'a> {
+    pub dimensions: Vec<Measurement>,
     pub results: &'a [Measurement],
     pub picks: &'a [Snap],
     /// What a click would pick, and the tool it is for.
@@ -166,6 +167,28 @@ impl MeasureOverlay<'_> {
     /// Draws `m` without its label, and gives where its label belongs and what it says.
     fn measurement(&self, frame: &mut Frame, pr: &Projector, m: &Measurement) -> Option<(Point, String)> {
         match m {
+            Measurement::Dimension { span, offset } => {
+                let (a, b) = (span.p1 + *offset, span.p2 + *offset);
+                let (p, q) = (pr.point(a)?, pr.point(b)?);
+                let (dx, dy) = (q.x - p.x, q.y - p.y);
+                let length = dx.hypot(dy);
+                if length < 1. { return None; }
+                for &(s, t) in &span.extensions {
+                    self.line(frame, pr, s, t, self.dashed());
+                }
+                for (base, end) in [(span.p1, p), (span.p2, q)] {
+                    if let Some(start) = pr.point(base) {
+                        let v = end - start;
+                        let n = v.x.hypot(v.y);
+                        if n > 3. {
+                            let extra = iced::Vector::new(3. * v.x / n, 3. * v.y / n);
+                            frame.stroke(&Path::line(start + extra, end + extra), self.stroke(1.));
+                        }
+                    }
+                    frame.fill(&Path::circle(end, crate::annotations::DIM_DOT_RADIUS), self.ink);
+                }
+                frame.stroke(&Path::line(p, q), self.stroke(1.5));
+            }
             Measurement::Distance(d) => {
                 for &(a, b) in &d.extensions {
                     self.line(frame, pr, a, b, self.dashed());
@@ -312,7 +335,7 @@ fn spread_labels(labels: &[(Point, Size)]) -> Vec<Option<Point>> {
 /// The tool's next result with `hover` as its last pick, drawn as a preview.
 fn preview(tool: Option<Tool>, picks: &[Snap], hover: &Hover) -> Option<Measurement> {
     match (tool?, picks) {
-        (Tool::Distance, [first]) => Some(Measurement::Distance(geometry::perpendicular(&first.entity, &hover.snap.entity))),
+        (Tool::Dimension | Tool::Distance, [first]) => Some(Measurement::Distance(geometry::perpendicular(&first.entity, &hover.snap.entity))),
         _ => None,
     }
 }
@@ -428,7 +451,7 @@ impl<Message> canvas::Program<Message> for MeasureOverlay<'_> {
             self.model_dot(&mut frame, &pr, *at, text, *color);
         }
         // the lines first, then the labels over them, each where it stands clear of the others
-        let labels: Vec<(Point, String)> = self.results.iter().filter_map(|m| self.measurement(&mut frame, &pr, m)).collect();
+        let labels: Vec<(Point, String)> = self.results.iter().chain(self.dimensions.iter()).filter_map(|m| self.measurement(&mut frame, &pr, m)).collect();
         let size = 12.0;
         let placed = spread_labels(&labels.iter().map(|(at, text)| (*at, tag_size(text, size))).collect::<Vec<_>>());
         for ((anchor, text), at) in labels.into_iter().zip(placed) {
@@ -441,7 +464,7 @@ impl<Message> canvas::Program<Message> for MeasureOverlay<'_> {
         }
         // the polygon in progress
         let points: Vec<Vec3> = self.picks.iter().map(|s| s.entity.pick()).collect();
-        if points.len() >= 2 {
+        if self.tool != Some(Tool::Dimension) && points.len() >= 2 {
             if let Some(path) = pr.path(&points, false) {
                 frame.stroke(&path, self.dashed());
             }

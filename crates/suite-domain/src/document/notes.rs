@@ -71,8 +71,9 @@ impl Document {
         if text.is_empty() || !at.iter().all(|v| v.is_finite()) {
             return false;
         }
+        let size = self.view_note_height(view);
         let Some(notes) = self.notes_mut(view) else { return false };
-        notes.push(Note { at, text: text.to_string(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None });
+        notes.push(Note { at, text: text.to_string(), size, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None });
         true
     }
 

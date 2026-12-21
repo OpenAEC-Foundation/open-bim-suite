@@ -107,7 +107,7 @@ impl App {
     }
 
     /// The discipline and the party of each open model, in the order of the models.
-    pub(crate) fn model_labels(&self) -> Vec<(String, String)> {
+    pub fn model_labels(&self) -> Vec<(String, String)> {
         self.models.iter().map(|entry| (entry.discipline.clone(), entry.party.clone())).collect()
     }
 
@@ -203,12 +203,11 @@ impl App {
             layer.positions.chunks_exact(3).for_each(|p| b.extend([p[0], p[1], p[2]]));
             b
         }).collect());
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        self.collab_before_scene_change();
         self.model = Some(model);
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-        {
-            self.collab.model_changed();
-            self.refresh_package_index();
-        }
+        self.refresh_package_index();
         self.section = None;
         self.section_on = false;
         self.plane = None;
@@ -307,7 +306,7 @@ impl App {
         // an IFCX file added to an IFCX model layers over it: the files load again as one model
         let last = self.models.last().map(|entry| entry.model.id).or(self.model.as_ref().map(|m| m.id));
         let composes = loaders::composes(&source);
-        let restack = add && composes && !self.models_apart && !self.layer_stack.0.is_empty() && last.is_some() && last == self.layer_stack.1;
+        let restack = !self.independent_links && !self.models_apart && self.project_opening.is_none() && add && composes && !self.layer_stack.0.is_empty() && last.is_some() && last == self.layer_stack.1;
         let mut sources = if restack { self.layer_stack.0.clone() } else { Vec::new() };
         sources.push(source.clone());
         self.loading_stack = (sources.clone(), restack);
@@ -353,6 +352,7 @@ impl App {
         // the scene's frame: the points are in the view's, which may be turned up
         let by = self.model_matrix().inverse().transform_vector3(to - from).as_dvec3();
         let Some(entry) = self.models.get_mut(i) else { return };
+        entry.placed.base.clear();
         entry.placed.moved += by;
         let name = entry.model.file_name();
         self.replace_models();
@@ -395,6 +395,7 @@ impl App {
         let (moved, turned) = origin::aligned_by_pairs(entry.placed.moved, entry.placed.turned, pivot, [scene(first.0), scene(second.0)], [scene(first.1), scene(second.1)])
             .ok_or("The two points of a pair lie on top of each other in plan: pick points further apart")?;
         let Some(entry) = self.models.get_mut(i) else { return Err(format!("no model {i}")) };
+        entry.placed.base.clear();
         entry.placed.moved = moved;
         entry.placed.turned = turned;
         let name = entry.model.file_name();
@@ -402,29 +403,35 @@ impl App {
         Ok(format!("{name} aligned: moved {:.3}, {:.3}, {:.3} m, turned {turned:.3}°", moved.x, moved.y, moved.z))
     }
 
-    /// Puts `model`, a new revision of model `i`'s file, in its place: shown or not, moved and
-    /// turned as the one it replaces, by the same party, with what changed from it said.
-    pub fn replace_model(&mut self, i: usize, model: Arc<Model>) {
-        let Some(old) = self.models.get(i) else { return self.add_model(model) };
-        let (mut placed, visible, was) = (old.placed.clone(), old.visible, old.model.file_name());
-        let (discipline, party) = (old.discipline.clone(), old.party.clone());
-        let changes = crate::scene::revision::compare(&old.model, &model);
-        placed.map = origin::Map::None;
-        let mut entry = ModelEntry::new(model, 0);
-        entry.placed = placed;
-        entry.visible = visible;
-        entry.discipline = discipline;
-        entry.party = party;
-        let now = entry.model.file_name();
-        self.models[i] = entry;
-        // the layers of the models after it shift by what the new revision has more or less
+    pub fn reindex_model_layers(&mut self) {
         let mut first = 0;
         for e in &mut self.models {
             e.layers = first..first + e.model.layers.len();
             first = e.layers.end;
         }
+    }
+
+    /// Puts `model`, a new revision of model `i`'s file, in its place: shown or not, moved and
+    /// turned as the one it replaces.
+    pub fn replace_model(&mut self, i: usize, model: Arc<Model>) {
+        let Some(old) = self.models.get(i) else { return self.add_model(model) };
+        let (mut placed, visible, was) = (old.placed.clone(), old.visible, old.model.file_name());
+        let changes = crate::scene::revision::compare(&old.model, &model);
+        placed.map = origin::Map::None;
+        let mut entry = ModelEntry::new(model, 0);
+        entry.discipline = old.discipline.clone();
+        entry.party = old.party.clone();
+        entry.placed = placed;
+        entry.visible = visible;
+        let now = entry.model.file_name();
+        self.models[i] = entry;
+        // the layers of the models after it shift by what the new revision has more or less
+        self.reindex_model_layers();
         self.combine_models();
         self.picked_model = Some(i);
-        self.status = Status::Loaded(format!("{was} replaced by {now}: its place and turn kept; {} new, {} gone, {} changed, {} the same", changes.added.len(), changes.removed.len(), changes.changed.len(), changes.same));
+        self.status = Status::Loaded(format!(
+            "{was} replaced by {now}: {} new, {} gone, {} changed, {} the same, {} unmatched",
+            changes.added.len(), changes.removed.len(), changes.changed.len(), changes.same, changes.unmatched
+        ));
     }
 }

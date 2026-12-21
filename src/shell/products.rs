@@ -60,6 +60,10 @@ impl Studio {
         } else if product != Product::Modeller && self.app.explorer_tab == browser {
             self.app.explorer_tab = model;
         }
+        if product != Product::Modeller { self.app.modeller.grid_name = None; }
+        if product != Product::Modeller && self.app.measure.tool == Some(crate::measure::Tool::Dimension) {
+            self.app.measure.toggle(crate::measure::Tool::Dimension);
+        }
         self.prefs.product = product;
         self.app.modeller.in_modeller = product == Product::Modeller;
         self.backstage = false;
@@ -158,6 +162,7 @@ impl Studio {
     /// off makes way for the first that is on.
     pub(super) fn apply_extensions(&mut self) {
         let shown = self.product();
+        self.beside_products.take();
         self.products = self.extensions().into_iter().filter(|p| self.extension_on(*p)).collect();
         if !self.products.contains(&shown) {
             if let Some(first) = self.products.first().copied() {
@@ -266,7 +271,11 @@ impl Studio {
 
     /// The tools that can stand beside the product: the web tools of this build that have a page.
     pub fn beside_choices(&self) -> Vec<Beside> {
-        std::iter::once(Beside(None)).chain(self.products.iter().copied().filter(|&p| p != self.product() && Self::url_of(p).is_some()).map(|p| Beside(Some(p)))).collect()
+        // URL discovery probes installation folders. Keep it off the redraw path.
+        let available = self.beside_products.get_or_init(|| {
+            self.products.iter().copied().filter(|&p| Self::url_of(p).is_some()).collect()
+        });
+        std::iter::once(Beside(None)).chain(available.iter().copied().filter(|&p| p != self.product()).map(|p| Beside(Some(p)))).collect()
     }
 
     /// Where the frame of the tool beside the product lies: the right half of the workspace.

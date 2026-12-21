@@ -14,7 +14,8 @@ use iced::alignment;
 use iced::keyboard;
 use iced::mouse;
 use iced::widget::canvas::{self, Frame, Path, Stroke};
-use iced::widget::{button, canvas as canvas_widget, container, row, text, Row};
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{canvas as canvas_widget, container, row, text, Row};
 use iced::{Center, Color, Element, Fill, Point, Rectangle, Size};
 use openaec_ui::Language;
 use std::sync::Arc;
@@ -272,9 +273,7 @@ impl App {
     pub fn cut_placed_plans(&mut self, sheet: &str) {
         let Some(sheet) = self.document.sheet(sheet) else { return };
         let plans: Vec<String> = sheet.views.iter().map(|v| v.plan.clone()).collect();
-        for plan in plans {
-            self.cut_view(&plan);
-        }
+        self.cut_sheet_views(plans);
     }
 
     /// Cuts a view when it is not cut yet: a floor plan at its cut height, a section or

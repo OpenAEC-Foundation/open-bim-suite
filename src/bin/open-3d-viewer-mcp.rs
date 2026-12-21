@@ -76,6 +76,20 @@ impl Viewer {
 
     /// Sends a command and waits for its answer; reconnects once when the viewer was restarted.
     fn call(&mut self, cmd: &str, args: &Value, timeout: Duration) -> Result<Value, String> {
+        #[cfg(feature = "validator")]
+        if matches!(cmd, "validate_ifc" | "optimize_ifc") {
+            use std::process::{Command, Stdio};
+            let mut child = Command::new(viewer_exe().ok_or("Set O3V_VIEWER to the Suite executable")?)
+                .arg(format!("--headless-json={cmd}"))
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().map_err(|e|e.to_string())?;
+            let sent = serde_json::to_writer(child.stdin.take().unwrap(),args);
+            let result = child.wait_with_output().map_err(|e|e.to_string())?;
+            sent.map_err(|e|e.to_string())?;
+            let reply: Value = serde_json::from_slice(&result.stdout)
+                .map_err(|_|format!("headless process returned no JSON ({})", result.status))?;
+            if let Some(error) = reply["error"].as_str(){return Err(error.into());}
+            return Ok(reply);
+        }
         for attempt in 0..2 {
             self.connect()?;
             let (reader, writer, token) = self.conn.as_mut().expect("connected");

@@ -194,8 +194,16 @@ impl Camera {
     /// turn about it by the same rotation, so the view never jumps towards the pivot when it lies
     /// off the middle of the screen (issue #324, A).
     pub fn orbit_about(&mut self, pivot: Vec3, dx: f32, dy: f32) {
+        let mut to = *self;
+        to.orbit(dx, dy);
+        self.turn_about(pivot, to.yaw, to.pitch);
+    }
+
+    /// Set the camera angles in radians while preserving the projected pivot.
+    pub fn turn_about(&mut self, pivot: Vec3, yaw: f32, pitch: f32) {
         let before = *self;
-        self.orbit(dx, dy);
+        self.yaw = yaw;
+        self.pitch = pitch.clamp(-MAX_PITCH, MAX_PITCH);
         // turned up about the camera's right, then about the world's Z
         let d0 = -before.forward();
         let tilt = Quat::from_axis_angle(d0.cross(Vec3::Z).normalize_or(Vec3::X), self.pitch - before.pitch);

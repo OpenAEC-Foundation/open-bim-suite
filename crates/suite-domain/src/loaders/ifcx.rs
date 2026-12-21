@@ -395,6 +395,7 @@ fn to_rgba(c: [f32; 4]) -> [u8; 4] {
 
 struct Element {
     id: u64,
+    layer: Option<(bool, String)>,
     class: String,
     props: String,
 }
@@ -410,6 +411,7 @@ struct Scene {
     levels: Vec<(String, f32)>,
     /// The path of each storey's node, by the storey's name.
     level_paths: Vec<(String, String)>,
+    authored_paths: HashMap<u64, String>,
     /// The definitions of elements this viewer modelled (`openaec::obs::modelElement`, or the
     /// legacy `openaec::element`).
     definitions: Vec<Value>,
@@ -426,6 +428,11 @@ impl Scene {
         // a modelled element: its definitions (its own and its connections') come back, its mesh is
         // made from them again
         if let Some(definition) = crate::export::ifcx::model_element(|name| node.attribute(name)) {
+            // The first definition belongs to this node. Further definitions are its connections.
+            let element = definition.as_array().and_then(|items| items.first()).unwrap_or(definition);
+            if let (Some(id), Some(path)) = (element.get("id").and_then(Value::as_u64), &node.source) {
+                self.authored_paths.insert(id, path.clone());
+            }
             match definition {
                 Value::Array(all) => self.definitions.extend(all.iter().cloned()),
                 one => self.definitions.push(one.clone()),
@@ -459,7 +466,11 @@ impl Scene {
                 }
                 self.next_id += 1;
                 self.elements += 1;
-                own = Element { id: self.next_id, props: properties(node, name, &class, tree), class };
+                let layer = node.attribute("o3v::layer").and_then(|value| {
+                    let name = value.get("name")?.as_str()?.trim();
+                    (!name.is_empty()).then(|| (value["hidden"].as_bool().unwrap_or(false), name.to_string()))
+                });
+                own = Element { layer, id: self.next_id, props: properties(node, name, &class, tree), class };
                 Some(&own)
             }
             None => element,
@@ -494,14 +505,17 @@ impl Scene {
             Some(e) => e,
             None => {
                 self.next_id += 1;
-                fallback = Element { id: self.next_id, class: "Unclassified".into(), props: properties(node, name, "", tree) };
+                fallback = Element { layer: None, id: self.next_id, class: "Unclassified".into(), props: properties(node, name, "", tree) };
                 &fallback
             }
         };
         let rgba = to_rgba(color.unwrap_or([DEFAULT_COLOR[0], DEFAULT_COLOR[1], DEFAULT_COLOR[2], 1.0]));
-        let hidden = helper(&element.class);
-        let layer = self.layers.entry((hidden, element.class.clone())).or_insert_with(|| Layer {
-            name: if hidden { format!("Helpers: {}", element.class) } else { element.class.clone() },
+        let (hidden, name) = element.layer.clone().unwrap_or_else(|| {
+            let hidden = helper(&element.class);
+            (hidden, if hidden { format!("Helpers: {}", element.class) } else { element.class.clone() })
+        });
+        let layer = self.layers.entry((hidden, name.clone())).or_insert_with(|| Layer {
+            name,
             color: [rgba[0], rgba[1], rgba[2]].map(|v| v as f32 / 255.0),
             colors: Some(Vec::new()),
             hidden,
@@ -619,7 +633,7 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
         return Err("IFCX: every node is held by another (a cycle); nothing to draw".into());
     }
     let mut composer = Composer { flat: &flat, deep, memo: HashMap::new(), busy: HashSet::new() };
-    let mut scene = Scene { layers: BTreeMap::new(), clouds: BTreeMap::new(), written: HashSet::new(), next_id: 0, elements: 0, levels: Vec::new(), level_paths: Vec::new(), definitions: Vec::new(), site_elevation: None };
+    let mut scene = Scene { layers: BTreeMap::new(), clouds: BTreeMap::new(), written: HashSet::new(), next_id: 0, elements: 0, levels: Vec::new(), level_paths: Vec::new(), authored_paths: HashMap::new(), definitions: Vec::new(), site_elevation: None };
     for root in roots {
         let node = composer.compose(root);
         scene.walk(&node, root, root, DMat4::IDENTITY, None, None, 0);
@@ -710,7 +724,7 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
             definitions.push(serde_json::json!({ key: (**value).clone() }));
         }
     }
-    let project = ProjectData { info, levels, level_paths, drawings, elements: definitions, ..ProjectData::default() };
+    let project = ProjectData { info, levels, level_paths, drawings, authored_paths: scene.authored_paths, elements: definitions, ..ProjectData::default() };
     Ok(Loaded { structural: Vec::new(), origin: None, layers, views: Vec::new(), project })
 }
 

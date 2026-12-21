@@ -24,9 +24,19 @@ pub enum DimensionReference {
     Grids,
 }
 
+#[derive(Debug, Default)]
+pub struct JoinGeometry {
+    pub unjoined: Vec<glam::Vec3>,
+    /// Connection, position, whether only visible on selection.
+    pub nodes: Vec<(ElementId, glam::Vec3, bool)>,
+}
+
 /// The modeller's state.
 #[derive(Debug, Clone, Default)]
 pub struct Modeller {
+    pub authored_paths: std::collections::HashMap<u64, String>,
+    pub grid_edit: Option<super::point_move::GridEdit>,
+    pub grid_name_edit: Option<super::grid_name::GridName>,
     /// The modelled elements.
     pub model: bim_core::Model,
     pub rebar_edit: Option<crate::app::kinds::modeller::reinforcement::Editor>,
@@ -61,6 +71,9 @@ pub struct Modeller {
     pub points: Vec<DVec3>,
     /// The viewer model that shows the elements (its id), an entry of `App::models`.
     pub shown: Option<u64>,
+    /// World-space join geometry, shared until the next model rebuild. Camera,
+    /// active plan and selection are applied only when drawing.
+    pub join_geometry: Arc<std::sync::OnceLock<JoinGeometry>>,
     /// Why the last step was refused.
     pub refusal: Option<Refusal>,
     /// What joins made automatically are called, in the interface language.
@@ -181,6 +194,7 @@ pub struct Modeller {
     /// The walls taken over from opened files: the file (the id of its model as it was opened)
     /// and the wall's id in it (see `crate::app::take_over`).
     pub taken: Arc<Vec<(u64, u64)>>,
+    pub mesh_changes: super::mesh_edit::Changes,
     /// The opened files a wall was taken over from, by the id of their model as it was opened:
     /// that model, and the id of the model shown in its place (it without the walls taken over).
     pub files: std::collections::HashMap<u64, (Arc<Model>, u64)>,
@@ -425,6 +439,7 @@ impl ModelTool {
 /// (a material's colour, a type's name) changed.
 #[derive(Debug, Clone, Default)]
 pub struct Kept {
+    pub properties: crate::model::EditProperties,
     pub model: Option<bim_core::Model>,
     pub levels: Vec<(String, String)>,
     pub library: Option<bim_library::Library>,
@@ -439,8 +454,10 @@ pub struct Kept {
 /// opened files, and the IFCX document the project became when it took over its first wall.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Step {
+    pub dimensions_3d: Arc<Vec<crate::document::Dimension3d>>,
     pub model: Arc<bim_core::Model>,
     pub taken: Arc<Vec<(u64, u64)>>,
+    pub mesh_changes: super::mesh_edit::Changes,
     pub project_file: Option<PathBuf>,
     /// The levels of the document: a level moves with what stands on it and reaches up to it.
     pub levels: Arc<Vec<crate::document::Level>>,
@@ -631,6 +648,7 @@ pub enum EditEvent {
 /// Edit mode on a modelled element.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Edit {
+    pub mesh: Option<Box<super::mesh_edit::Mesh>>,
     pub element: ElementId,
     /// The picked points (indices into [`edit_points`]).
     pub picked: Vec<usize>,
@@ -671,6 +689,7 @@ use glam::{DVec2, DVec3};
 /// What a temporary dimension's field says.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TempDimMessage {
+    Select(usize),
     /// Dimension `0` has this text typed in its field.
     Typed(usize, String),
     /// Enter: the value typed moves the wall.
@@ -786,6 +805,9 @@ pub enum ElementField {
     GridUp(usize),
     /// How many steps a stair has.
     Risers,
+    /// Bend centre radius as a profile factor, or the branch / transition length in metres.
+    BendFactor,
+    FittingLength,
     /// An end plate's thickness, its margin past the profile, its bolts' and holes' diameter, and
     /// how many bolts in each row.
     PlateThickness,
@@ -853,7 +875,8 @@ pub struct GridDrag {
     /// The one the drag took hold of: it is the one that lands on a wall's line.
     pub held: usize,
     /// The grid lines that follow (the locked ones among the picked are not here).
-    pub indices: Vec<usize>,
+    pub indices: Vec<(usize, usize)>,
+    pub preview: std::collections::HashMap<usize, bim_core::GridDef>,
     /// All the grid lines picked, locked or not: they stay picked while the others follow.
     pub picked: Vec<usize>,
     pub before: Vec<bim_core::GridDef>,
@@ -872,16 +895,19 @@ use openaec_ui::Language;
 pub enum CurtainTool {
     /// Adds a grid line where it is clicked; with Shift takes the nearest away.
     Line,
+    /// Release one grid member as a regular linear element.
+    Member,
     /// Steps the bay clicked through glass, closed and open.
     Panel,
 }
 
 impl CurtainTool {
-    pub const ALL: [CurtainTool; 2] = [CurtainTool::Line, CurtainTool::Panel];
+    pub const ALL: [CurtainTool; 3] = [CurtainTool::Line, CurtainTool::Panel, CurtainTool::Member];
 
     pub fn id(self) -> &'static str {
         match self {
             CurtainTool::Line => "model.curtain-line",
+            CurtainTool::Member => "model.curtain-member",
             CurtainTool::Panel => "model.curtain-panel",
         }
     }
@@ -889,6 +915,7 @@ impl CurtainTool {
     pub fn label(self, l: Language) -> &'static str {
         match self {
             CurtainTool::Line => l.text("Rasterlijn", "Grid line"),
+            CurtainTool::Member => l.text("Profiel losmaken", "Unpin member"),
             CurtainTool::Panel => l.text("Paneel", "Panel"),
         }
     }
@@ -896,6 +923,7 @@ impl CurtainTool {
     pub fn icon(self) -> &'static str {
         match self {
             CurtainTool::Line => "curtain.new",
+            CurtainTool::Member => "draw.line",
             CurtainTool::Panel => "draw.filled-area",
         }
     }
@@ -906,6 +934,7 @@ impl CurtainTool {
                 "Rasterlijn: klik op een vliesgevel (bij de voet of de kop: staand, bij een eind: liggend) · sleep een lijn om hem te verplaatsen · Shift + klik: lijn weghalen · Esc: stoppen",
                 "Grid line: click a curtain wall (near its foot or head: upright, near an end: level) · drag a line to move it · Shift + click: take a line away · Esc: stop",
             ),
+            CurtainTool::Member => l.text("Klik op een stijl of regel om het profiel los te maken", "Click a mullion or transom to unpin it and edit its profile"),
             CurtainTool::Panel => l.text("Paneel: klik een vak · glas, dicht, deur, open · Esc: stoppen", "Panel: click a bay · glass, closed, door, open · Esc: stop"),
         }
     }
@@ -1020,6 +1049,22 @@ impl Default for Snaps {
 }
 
 impl Snaps {
+    /// Free cursor tracking in drawing coordinates. Object snaps are resolved first.
+    pub fn track(self, from: Option<glam::DVec2>, at: glam::DVec2) -> (glam::DVec2, Option<Snap>) {
+        let at = if self.round { (at * 100.).round() / 100. } else { at };
+        let Some(from) = from else { return (at, None) };
+        let d = at - from;
+        if d.length_squared() < 1e-18 { return (at, None); }
+        let heading = d.y.atan2(d.x).to_degrees();
+        for (on, step, kind) in [(self.ortho, 90., Snap::Ortho), (self.polar, 45., Snap::Polar)] {
+            let angles = AngleSettings { step, from_last: false };
+            if on && (heading - angles.nearest(heading, None)).abs() < 4.0 {
+                return (angles.lock(from, at, None), Some(kind));
+            }
+        }
+        (at, None)
+    }
+
     fn slot(&mut self, snap: Snap) -> &mut bool {
         match snap {
             Snap::End => &mut self.end,
@@ -1867,9 +1912,25 @@ use bim_core::ElementId;
 use glam::{DVec2, DVec3};
 use openaec_ui::Language;
 
+#[derive(Debug, Clone)]
+pub struct ProfileMove {
+    pub motion: super::point_move::PointMove,
+    pub drag: ProfileDrag,
+}
+
+/// Always move from the original profile. Snapping onto another corner and
+/// dragging away again must not pull the other corner along with it.
+#[derive(Debug, Clone)]
+pub struct ProfileDrag {
+    pub before: Vec<Segment>,
+    pub targets: [DVec2; 2],
+}
 /// The sketch of a floor's outline, open.
 #[derive(Debug, Clone)]
 pub struct Sketch {
+    pub vertex: Option<DVec2>,
+    pub moving: Option<ProfileMove>,
+    pub rise: Option<(DVec2,DVec2)>,
     /// The floor whose outline it is; none for a new floor, made when the sketch is finished.
     pub element: Option<ElementId>,
     /// A new floor's name and level, as the Slab tool gives them.
@@ -1899,7 +1960,7 @@ pub struct Sketch {
     /// With Pick lines: the line a click takes where the cursor rests, lit before the click.
     pub tracing: Option<Segment>,
     /// The point being dragged, where it is now.
-    pub held: Option<DVec2>,
+    pub held: Option<ProfileDrag>,
     /// Why Tab could not finish it.
     pub error: Option<SketchError>,
     /// The first letter of a two-letter command, typed and waiting for its second (LI, TR ...).
@@ -1915,7 +1976,7 @@ impl Sketch {
     pub fn lift(&self, p: DVec2) -> DVec3 {
         match self.face {
             Some(f) => f.origin + f.along * p.x + DVec3::Z * p.y,
-            None => p.extend(self.top),
+            None => p.extend(self.top + self.rise.map_or(0.0, |(origin, gradient)| (p - origin).dot(gradient))),
         }
     }
 }
@@ -2080,5 +2141,239 @@ pub struct LinearLink {
     pub role: LinearRole,
     pub name: String,
     pub profile: ProfileShape,
+}
+}
+
+
+pub mod mesh_edit {
+use crate::model::Model;
+use crate::selection::Pickable;
+use glam::{DVec3, Vec3};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+pub type Changes = Arc<HashMap<(u64, Pickable), Arc<Vec<Vec3>>>>;
+
+pub fn ranges(model: &Model, target: Pickable) -> Vec<(usize, u32, u32)> {
+    match target {
+        Pickable::Element(id) => model.element_ranges(id),
+        Pickable::Layer(i) => {
+            model.layers.get(i).filter(|l| l.elements.is_empty() && !l.indices.is_empty()).map(|l| vec![(i, 0, l.indices.len() as u32)]).unwrap_or_default()
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mesh {
+    pub owner: usize,
+    pub source: Pickable,
+    pub file: u64,
+    pub points: Vec<DVec3>,
+    pub initial: Vec<DVec3>,
+    pub corners: Vec<usize>,
+    pub edges: Arc<Vec<[usize; 2]>>,
+    pub mode: Mode,
+    pub sweep: Option<Arc<Sweep>>,
+    pub anchor_pending: bool,
+    /// G on an imported object moves every vertex together and commits in one step.
+    pub whole: bool,
+    /// Tab starts a move immediately after a non-empty box selection.
+    pub boxed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Vertex,
+    Edge,
+    Face,
+    Profile,
+    Depth,
+    Void,
+}
+
+/// Topological groups of a verified straight extrusion in viewport coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sweep {
+    pub normal: DVec3,
+    pub pairs: Vec<[usize;2]>,
+    pub loops: Vec<Vec<usize>>,
+}
+
+/// Window selection requires containment. Crossing uses the separating axes of
+/// both polygons, so a rectangle entirely inside a triangle counts as well.
+impl Mesh {
+    pub fn triangles(&self) -> usize {
+        self.corners.len() / 3
+    }
+
+    pub fn from_scene(scene: &Model, shown: Pickable, owner: usize, source: Pickable, file: u64) -> Option<Self> {
+        let mut points = Vec::new();
+        let mut lookup = HashMap::new();
+        let mut corners = Vec::new();
+        for (layer, start, count) in ranges(scene, shown) {
+            let layer = &scene.layers[layer];
+            for index in layer.indices.get(start as usize..(start + count) as usize)? {
+                let v = Vec3::from_slice(layer.positions.get(*index as usize * 3..)?.get(..3)?);
+                if !v.is_finite() {
+                    return None;
+                }
+                // A hard edge often duplicates the same position with different normals.
+                let bits = v.to_array().map(|x| if x == 0.0 { 0 } else { x.to_bits() });
+                corners.push(*lookup.entry(bits).or_insert_with(|| {
+                    points.push(v.as_dvec3());
+                    points.len() - 1
+                }));
+            }
+        }
+        if corners.is_empty() || corners.len() % 3 != 0 {
+            return None;
+        }
+        let mut seen = HashSet::new();
+        let mut edges = Vec::new();
+        for t in corners.chunks_exact(3) {
+            for i in 0..3 {
+                let (a, b) = (t[i], t[(i + 1) % 3]);
+                let edge = [a.min(b), a.max(b)];
+                if a != b && seen.insert(edge) {
+                    edges.push(edge);
+                }
+            }
+        }
+        Some(Self { owner, source, file, initial: points.clone(), points, corners, edges: Arc::new(edges), mode: Mode::Vertex, sweep: None, anchor_pending: false, whole: false, boxed: false })
+    }
+
+    pub fn moved(&self, source: &Model, angle: f64) -> Option<Vec<Vec3>> {
+        let undo_turn = glam::DQuat::from_rotation_z(-angle.to_radians());
+        let delta: Vec<_> = self.points.iter().zip(&self.initial).map(|(p, q)| undo_turn * (*p - *q)).collect();
+        let mut moved = Vec::with_capacity(self.corners.len());
+        for (layer, start, count) in ranges(source, self.source) {
+            let layer = &source.layers[layer];
+            for &i in &layer.indices[start as usize..(start + count) as usize] {
+                let original = Vec3::from_slice(&layer.positions[3 * i as usize..]);
+                let d = delta[*self.corners.get(moved.len())?];
+                let p = (original.as_dvec3() + d).as_vec3();
+                if !p.is_finite() {
+                    return None;
+                }
+                moved.push(p);
+            }
+        }
+        if moved.len() != self.corners.len() {
+            return None;
+        }
+        for (tri, ids) in moved.chunks_exact(3).zip(self.corners.chunks_exact(3)) {
+            if ids.iter().any(|&i| delta[i] != DVec3::ZERO) && (tri[1] - tri[0]).cross(tri[2] - tri[0]).length_squared() <= 1e-22 {
+                return None;
+            }
+        }
+        Some(moved)
+    }
+}
+}
+
+
+pub mod grid_name {
+#[derive(Debug, Clone)]
+pub struct GridName {
+    pub index: usize,
+    pub end: usize,
+    pub original: String,
+    pub value: String,
+    pub invalid: bool,
+}
+}
+
+
+pub mod point_move {
+use super::edit::Axis;
+
+use glam::{DVec2, DVec3};
+use openaec_ui::Language;
+
+#[derive(Clone, Debug, Default)]
+pub struct GridEdit {
+    pub before: Vec<(usize, bim_core::GridDef)>,
+    pub selected: Vec<(usize, usize)>, // displayed grid and endpoint
+    pub moving: Option<PointMove>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PointMove {
+    /// Grid inputs use millimetres. Cursor vectors and model geometry stay in metres.
+    pub millimetres: bool,
+    pub axis: Option<Axis>,
+    pub typed: String,
+    pub origin: Option<DVec2>,
+    pub cursor: DVec3,
+}
+
+impl PointMove {
+    pub fn key(&mut self, key: char) {
+        let axis = match key.to_ascii_lowercase() {
+            'x' => Axis::X,
+            'y' => Axis::Y,
+            'z' => Axis::Z,
+            '-' if self.typed.is_empty() => return self.typed.push(key),
+            '.' | ',' if !self.typed.contains(['.', ',']) => return self.typed.push(key),
+            c if c.is_ascii_digit() => return self.typed.push(c),
+            _ => return,
+        };
+        self.axis = (self.axis != Some(axis)).then_some(axis);
+    }
+
+    pub fn delta(&self) -> Option<DVec3> {
+        let dir = match self.axis {
+            Some(Axis::X) => DVec3::X,
+            Some(Axis::Y) => DVec3::Y,
+            Some(Axis::Z) => DVec3::Z,
+            None if self.typed.is_empty() => return Some(self.cursor),
+            None => self.cursor.try_normalize()?,
+        };
+        let d = if self.typed.is_empty() {
+            self.cursor.dot(dir)
+        } else {
+            let distance = crate::document::parse_elevation(&self.typed)?;
+            if self.millimetres { distance / 1000. } else { distance }
+        };
+        Some(dir * d)
+    }
+
+    pub fn hint(&self, l: Language) -> String {
+        let axis = self
+            .axis
+            .map_or_else(|| "X/Y/Z".to_owned(), |a| format!("{a:?}"));
+        let unit = if self.millimetres { "mm" } else { "m" };
+        let distance = if self.typed.is_empty() {
+            let d = self.delta().unwrap_or_default();
+            if self.millimetres {
+                let v = match self.axis {
+                    Some(Axis::X) => d.x,
+                    Some(Axis::Y) => d.y,
+                    Some(Axis::Z) => d.z,
+                    None => d.length(),
+                };
+                format!("{:.0}", v * 1000.)
+            } else {
+                format!("{:.3}", d.length())
+            }
+        } else {
+            self.typed.clone()
+        };
+        format!(
+            "G · {axis} · {distance} {unit} · {}",
+            l.text("Enter bevestigen · Esc terug", "Enter confirm · Esc cancel")
+        )
+    }
+}
+
+
+}
+
+
+pub mod stair_studio {
+#[derive(Debug, Clone, Copy)]
+pub enum Action {
+    Place,
+    Detail,
+    Export,
 }
 }

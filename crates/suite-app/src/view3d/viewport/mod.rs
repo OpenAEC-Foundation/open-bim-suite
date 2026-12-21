@@ -17,7 +17,7 @@
 pub mod box_select;
 pub use suite_domain::view3d::camera;
 mod cursor_lock;
-pub mod chunks;
+pub use suite_domain::view3d::chunks;
 pub mod render;
 pub mod splats;
 pub mod structural;

@@ -21,6 +21,7 @@ pointcloud = ["suite-app/pointcloud"]
 planner = ["suite-app/planner"]
 
 [dependencies]
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # The core of the application: the state, the messages and the views this product adds to
 suite-app = { path = "../suite-app", default-features = false, features = ["validator"] }
 iced = { version = "0.14", default-features = false, features = ["thread-pool"] }

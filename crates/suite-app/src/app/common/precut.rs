@@ -12,8 +12,8 @@ use iced::Task;
 use std::sync::Arc;
 
 /// What a view cuts through.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum CutKind {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::app) enum CutKind {
     Section { from: [f64; 2], to: [f64; 2], depth: f64 },
     Plan { kind: PlanKind, low: f64, high: f64 },
 }
@@ -37,6 +37,20 @@ pub(crate) struct CutJob {
 }
 
 impl CutJob {
+    // A crop, title and annotations are applied after cutting. Compare the resolved
+    // inputs within one sheet request only, where model and index are shared.
+    fn same_cut(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.scale == other.scale
+            && Arc::ptr_eq(&self.model, &other.model)
+            && self.layers == other.layers && self.units == other.units
+            && self.halftone == other.halftone && self.axes == other.axes
+            && self.signs == other.signs && match (&self.looks, &other.looks) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
+
     /// The cut, with its cut faces hatched.
     pub fn run(self) -> Cut {
         let mut cut = self.cut();
@@ -136,6 +150,42 @@ fn workers() -> usize {
 }
 
 impl App {
+    /// Resolve a sheet once per distinct cut. Keep the parallel working set small
+    /// because each projection builds a temporary index over the geometry.
+    pub(in crate::app) fn cut_sheet_views(&mut self, paths: Vec<String>) {
+        let mut jobs: Vec<(CutJob, Vec<String>)> = Vec::new();
+        for path in paths {
+            if self.cuts.contains_key(&path) { continue; }
+            let Some(job) = self.cut_job(&path) else { continue };
+            if let Some((_, group)) = jobs.iter_mut().find(|(other, _)| job.same_cut(other)) {
+                group.push(path);
+            } else {
+                jobs.push((job, vec![path]));
+            }
+        }
+        let limit = if cfg!(target_arch = "wasm32") { 1 } else { workers().min(4) };
+        while !jobs.is_empty() {
+            let count = jobs.len().min(limit);
+            let mut batch = jobs.drain(..count);
+            let (job, paths) = batch.next().unwrap();
+            let mut keep = |paths: Vec<String>, cut: Cut| {
+                let cut = Arc::new(cut);
+                for path in paths { self.cuts.insert(path, cut.clone()); }
+            };
+            if count == 1 {
+                keep(paths, job.run());
+                continue;
+            }
+            std::thread::scope(|scope| {
+                let pending: Vec<_> = batch.map(|(job, paths)| (paths, scope.spawn(move || job.run()))).collect();
+                keep(paths, job.run());
+                for (paths, task) in pending {
+                    keep(paths, task.join().unwrap());
+                }
+            });
+        }
+    }
+
     /// Queues the views of every drawing of the file to be cut ahead, in the order of the
     /// drawings, and starts cutting.
     pub(in crate::app) fn cut_ahead(&mut self) -> Task<Message> {
@@ -209,6 +259,41 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sheet_crops_share_geometry_but_keep_their_own_visibility_and_scale() {
+        let mut app = App::default();
+        use crate::model::Layer;
+        let positions = vec![0.,0.,0., 8.,0.,0., 8.,5.,0., 0.,5.,0., 0.,0.,3., 8.,0.,3., 8.,5.,3., 0.,5.,3.];
+        let indices = vec![0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7];
+        let walls = Layer { name: "Walls".into(), positions, indices, elements: vec![(10, 0, 24)], ..Layer::default() };
+        let positions = vec![3.,2.,0., 5.,2.,0., 5.,3.,0., 3.,3.,0., 3.,2.,2., 5.,2.,2., 5.,3.,2., 3.,3.,2.];
+        let indices = vec![0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7];
+        let cupboard = Layer { name: "Furniture".into(), positions, indices, elements: vec![(20, 0, 24)], ..Layer::default() };
+        let mut model=crate::model::Model::new("room.ifc".into(),"IFC",vec![walls,cupboard]);
+        model.project.levels=vec![("00".into(),0.), ("01".into(),3.)];
+        // A cut only needs the model and its levels. Opening a document would
+        // also initialise product overlays outside this crate.
+        app.visible = vec![true; model.layers.len()];
+        app.document.recognise(&model);
+        app.model = Some(Arc::new(model));
+        let level = app.document.levels()[0].path.clone();
+        let paths: Vec<_> = (0..5).map(|_| app.document.add_plan(&level).unwrap()).collect();
+        app.document.set_crop(&paths[1], Some(([1., 1.], [2., 2.])));
+        app.document.set_view_layers(&paths[2], [("Furniture".into(), false)].into());
+        app.document.set_view_scale(&paths[3], 5.);
+        app.document.set_cut(&paths[4], 2.4);
+        app.cut_sheet_views(paths.clone());
+        assert!(Arc::ptr_eq(&app.cuts[&paths[0]], &app.cuts[&paths[1]]));
+        for path in &paths[2..] {
+            assert!(!Arc::ptr_eq(&app.cuts[&paths[0]], &app.cuts[path]));
+        }
+        let original = app.cuts[&paths[0]].clone();
+        app.document.set_cut(&paths[1], 2.8);
+        app.cut_again(&paths[1]);
+        assert!(Arc::ptr_eq(&app.cuts[&paths[0]], &original));
+        assert!(!Arc::ptr_eq(&app.cuts[&paths[1]], &original));
+    }
 
     /// A view cut ahead is kept; one that was started before what views show changed is cut again.
     #[test]

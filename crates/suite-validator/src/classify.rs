@@ -611,7 +611,7 @@ pub impl App {
                     {
                         // a colour of the class's own (one read from a file) under the list, as its code
                         let own = class.colour.filter(|_| colour_now.is_none()).map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}"));
-                        let mut choice = column![container(w::select(look, colour_list, colour_now, move |p: Pick<Option<[u8; 3]>>| go(Event::Colour(c, p)), D::Compact)).width(Length::Fill)].spacing(1).width(Length::Fill);
+                        let mut choice = column![container(w::select_named(look, l.text("Kleur", "Colour"), colour_list, colour_now, move |p: Pick<Option<[u8; 3]>>| go(Event::Colour(c, p)), D::Compact)).width(Length::Fill)].spacing(1).width(Length::Fill);
                         if let Some(own) = own {
                             choice = choice.push(w::secondary(look, own));
                         }
@@ -628,7 +628,7 @@ pub impl App {
             let keys = &self.collab.inform.keys;
             for (r, rule) in class.rules.iter().enumerate() {
                 let side = sides.iter().find(|s| s.selector == rule.take).cloned();
-                let mut choice = column![container(w::select(look, sides, side.clone(), move |s: Side| go(Event::RuleSide(c, r, s)), D::Compact)).width(Length::Fill)].spacing(1).width(Length::Fill);
+                let mut choice = column![container(w::select_named(look, l.text("Elementen", "Elements"), sides, side.clone(), move |s: Side| go(Event::RuleSide(c, r, s)), D::Compact)).width(Length::Fill)].spacing(1).width(Length::Fill);
                 if side.is_none() {
                     choice = choice.push(w::secondary(look, rule.take.summary(l.text("alles", "everything"))));
                 }
@@ -640,7 +640,7 @@ pub impl App {
                     let now = keys.iter().find(|key| key.key == condition.property).cloned();
                     // a property these models do not have stays, said under the list
                     let missing = now.is_none() && !condition.property.is_empty();
-                    let mut property = column![container(w::select(look, keys.as_slice(), now, move |key: Key| go(Event::ConditionKey(c, r, k, key)), D::Compact)).width(Length::Fill)].spacing(1).width(Length::FillPortion(3));
+                    let mut property = column![container(w::select_named(look, l.text("Eigenschap", "Property"), keys.as_slice(), now, move |key: Key| go(Event::ConditionKey(c, r, k, key)), D::Compact)).width(Length::Fill)].spacing(1).width(Length::FillPortion(3));
                     if missing {
                         property = property.push(w::secondary(look, condition.property.clone()));
                     }
@@ -704,12 +704,12 @@ pub impl App {
                         container(w::text_field(look, "5*", &pair.a, Some(move |t: String| go(Event::PairA(k, t))), D::Compact, None)).width(Length::FillPortion(2)),
                         w::secondary(look, "×"),
                         container(w::text_field(look, "2*", &pair.b, Some(move |t: String| go(Event::PairB(k, t))), D::Compact, None)).width(Length::FillPortion(2)),
-                        container(w::select(look, lists.tolerances.as_slice(), tolerance, move |p: Pick<u32>| go(Event::PairTolerance(k, p)), D::Compact)).width(Length::FillPortion(2)),
+                        container(w::select_named(look, l.text("Tolerantie", "Tolerance"), lists.tolerances.as_slice(), tolerance, move |p: Pick<u32>| go(Event::PairTolerance(k, p)), D::Compact)).width(Length::FillPortion(2)),
                     ]
                     .spacing(4)
                     .align_y(Alignment::Center),
                     row![
-                        container(w::select(look, lists.severities.as_slice(), severity, move |p: Pick<Severity>| go(Event::PairSeverity(k, p)), D::Compact)).width(Length::FillPortion(2)),
+                        container(w::select_named(look, l.text("Ernst", "Severity"), lists.severities.as_slice(), severity, move |p: Pick<Severity>| go(Event::PairSeverity(k, p)), D::Compact)).width(Length::FillPortion(2)),
                         named(w::checkbox(look, l.text("Meteen akkoord", "Agreed at once"), pair.accept, Some(move |on| go(Event::PairAccept(k, on)))), Node::new(Role::CheckBox, l.text("Meteen akkoord", "Agreed at once")).checked(pair.accept)),
                         named(w::checkbox(look, l.text("Aan", "On"), pair.on, Some(move |on| go(Event::PairOn(k, on)))), Node::new(Role::CheckBox, l.text("Aan", "On")).checked(pair.on)),
                         Space::new().width(Length::Fill),

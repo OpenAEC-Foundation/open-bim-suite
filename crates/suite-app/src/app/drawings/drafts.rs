@@ -10,7 +10,8 @@ use iced::alignment;
 use iced::mouse;
 use iced::widget::canvas::{self, Frame, Path, Stroke};
 use iced::widget::text::Wrapping;
-use iced::widget::{button, canvas as canvas_widget, container, text, Column};
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{canvas as canvas_widget, container, text, Column};
 use iced::{Color, Element, Fill, Padding, Point, Rectangle, Size, Task, Vector};
 use openaec_ui::Language;
 

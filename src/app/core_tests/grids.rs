@@ -37,12 +37,19 @@ pub mod tests {
         let dims = grid_dimensions(&grids);
         let labels: Vec<&str> = dims.iter().map(|d| d.label.as_str()).collect();
         assert_eq!(labels, ["3600", "5400", "9000", "6000"]);
-        // the chain lies past the ends the lines begin at, the whole further out
-        // clear of the stretch the lines are drawn on and of their bubbles, the whole clear of the chain
-        let (reach, further) = (crate::app::common::grids::dimension_reach(), crate::app::common::grids::TOTAL_PAST_CHAIN);
-        assert!(reach >= crate::annotations::grid_extension() + 2.0 * crate::annotations::BUBBLE + 1.0 && further >= 1.5, "{reach} {further}");
-        assert!(dims[0].points.iter().all(|p| (p.y + reach).abs() < 1e-4) && dims[2].points.iter().all(|p| (p.y + reach + further).abs() < 1e-4), "{dims:?}");
-        assert!(dims[3].points.iter().all(|p| (p.x + 1.0 + reach).abs() < 1e-4), "{:?}", dims[3]);
+        let extension = crate::annotations::grid_extension();
+        let chain = dims[0].points[0].y;
+        let total = dims[2].points[0].y;
+        assert!(-extension < total && total < chain && chain < 10.0 + extension);
+        assert!(dims[..2].iter().flat_map(|d| &d.points).all(|p| p.y == chain));
+        assert!(dims[3].points.iter().all(|p| p.x > -1.0 - extension && p.x < 10.0 + extension));
+
+        // Reversed, staggered ends still put both rows on every drawn grid.
+        let mut staggered = grids[..3].to_vec();
+        staggered[1].b[1] = 4.0;
+        let rows = grid_dimensions(&staggered);
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().flat_map(|d| &d.points).all(|p| p.y > 4.0 - extension && p.y < 10.0 + extension));
         assert!(grid_dimensions(&grids[..1]).is_empty());
     }
     use crate::model::{GridLine, Layer, Model};
@@ -112,7 +119,7 @@ pub mod tests {
         click(&mut app, Vec3::new(-5.0, 0.0, 0.0), 3.0);
         assert_eq!(app.picked_grid, Some(0));
         assert!(!app.has_selection());
-        for shown in ["GRID", "A", "20.000 m", "0.0°", "+0.000 m"] {
+        for shown in ["GRID", "A", "20000 mm", "0.0°", "+0 mm"] {
             assert!(shows(&app, shown), "{shown}");
         }
         // the slab in front of the line takes the click there

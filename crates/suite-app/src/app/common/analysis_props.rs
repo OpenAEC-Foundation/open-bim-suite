@@ -13,7 +13,8 @@ use crate::app::{App, Message, Palette};
 use crate::structural::diagrams::{Change, DeformedAs, Envelope, Force, Part, ReactionsAs, Style, Values};
 use bim_structural::{AnalysisModel, ResultFor};
 use iced::widget::text::Wrapping;
-use iced::widget::{checkbox, column, container, pick_list, row, slider, text, text_input};
+use openaec_ui::design::a11y::menu::pick_list;
+use iced::widget::{checkbox, column, container, row, slider, text, text_input};
 use iced::{Center, Element, Length};
 use openaec_ui::Language;
 

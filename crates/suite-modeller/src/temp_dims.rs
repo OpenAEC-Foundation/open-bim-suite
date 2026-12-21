@@ -35,6 +35,10 @@ pub use crate::app::kinds::modeller::temp_dims::TempDim;
 
 pub use crate::app::kinds::modeller::temp_dims::TempDimMessage;
 
+fn dimension_id(index: usize) -> iced::widget::Id {
+    iced::widget::Id::from(format!("temporary-dimension-{index}"))
+}
+
 /// The axis of a wall or a standing system in plan, and its base; `None` for anything else.
 fn axis(shape: &Shape) -> Option<(DVec2, DVec2, f64)> {
     match shape {
@@ -101,14 +105,18 @@ pub impl App {
         let (points, _) = edit_points(&shape);
         let moved: Vec<DVec3> = points.iter().map(|p| *p + step).collect();
         // as the middle grip dragged that far: the walls joined to it follow
-        self.modeller.edit = Some(Edit { element, picked: vec![0, 1], grab: None, grips: true });
+        self.modeller.edit = Some(Edit { element, mesh: None, picked: vec![0, 1], grab: None, grips: true });
         self.put_grip_down(moved, step != DVec3::ZERO);
         true
     }
 
     /// A temporary dimension's field was typed in, or Enter pressed there.
-    fn temp_dim_message(&mut self, message: TempDimMessage) {
+    fn temp_dim_message(&mut self, message: TempDimMessage) -> iced::Task<Message> {
         match message {
+            TempDimMessage::Select(index) => {
+                let id = dimension_id(index);
+                return iced::widget::operation::focus(id.clone()).chain(iced::widget::operation::select_all(id));
+            }
             TempDimMessage::Typed(index, text) => self.modeller.temp_dim = Some((index, text)),
             TempDimMessage::Apply(index) => {
                 let typed = self.modeller.temp_dim.take().filter(|(i, _)| *i == index);
@@ -117,6 +125,7 @@ pub impl App {
                 }
             }
         }
+        iced::Task::none()
     }
 
     /// Esc while a value is typed: what was typed goes. False when nothing was.
@@ -141,24 +150,52 @@ pub impl App {
         }
         let (width, height) = self.viewport_size;
         let mut layers = stack![].width(Fill).height(Fill);
+        let grips: Vec<_> = self.handles_shown().unwrap_or_default().into_iter().flatten().collect();
+        let mut fields = Vec::new();
         for (i, d) in dims.iter().enumerate() {
             let Some((x, y)) = self.on_screen((d.from + d.to) / 2.0, width.max(1.0), height.max(1.0)) else { continue };
             let typed = self.modeller.temp_dim.as_ref().filter(|(k, _)| *k == i).map(|(_, text)| text.clone());
             let value = typed.unwrap_or_else(|| format!("{:.3}", d.distance));
             let field = text_input("", &value)
+                .id(dimension_id(i))
                 .on_input(move |text| Message::TempDim(TempDimMessage::Typed(i, text)))
                 .on_submit(Message::TempDim(TempDimMessage::Apply(i)))
                 .size(12)
                 .padding([2, 6])
                 .width(FIELD);
-            let at = Padding { left: (x - FIELD / 2.0).clamp(0.0, (width - FIELD).max(0.0)), top: (y - 11.0).clamp(0.0, (height - 22.0).max(0.0)), ..Padding::ZERO };
-            layers = layers.push(container(field).padding(at));
+            let Some((left, top)) = field_position(x, y, width, height, &grips, &fields) else { continue };
+            // The input places its caret on press. Select after that native action.
+            let field = iced::widget::mouse_area(field).on_release(Message::TempDim(TempDimMessage::Select(i)));
+            fields.push((left, top));
+            layers = layers.push(container(field).padding(Padding { left, top, ..Padding::ZERO }));
         }
         Some(layers.into())
     }
 }
 
-/// The lines of the temporary dimensions drawn over the viewport, each with a tick at its ends.
+/// A short dimension often projects right onto the base grip. Leave room for
+/// the entire mouse target, even when two distances share the same screen point.
+fn field_position(x: f32, y: f32, width: f32, height: f32, grips: &[(f32, f32)], fields: &[(f32, f32)]) -> Option<(f32, f32)> {
+    let offsets = [(0., 0.), (0., 30.), (0., -30.), (56., 0.), (-56., 0.), (0., 60.), (0., -60.)];
+    offsets.into_iter().find_map(|(dx, dy)| {
+        let left = (x + dx - FIELD / 2.0).clamp(0.0, (width - FIELD).max(0.0));
+        let top = (y + dy - 11.0).clamp(0.0, (height - 22.0).max(0.0));
+        let clear = grips.iter().all(|&(gx, gy)| gx < left - 11. || gx > left + FIELD + 11. || gy < top - 11. || gy > top + 33.);
+        let separate = fields.iter().all(|&(a, b)| (a - left).abs() >= FIELD + 2. || (b - top).abs() >= 24.);
+        (clear && separate).then_some((left, top))
+    })
+}
+
+#[test]
+fn short_dimensions_leave_the_base_grip_free() {
+    let grips = [(400., 400.), (400., 370.)];
+    let place = |fields: &[(f32, f32)]| field_position(400., 400., 800., 600., &grips, fields).unwrap();
+    let first = place(&[]);
+    assert_eq!(first, (368., 419.));
+    assert_ne!(first, place(&[first]));
+}
+
+/// The lines of the temporary dimensions drawn over the viewport, each with a filled dot at its ends.
 pub struct TempDimMarks {
     pub lines: Vec<[Vec3; 2]>,
     /// Model to clip space.
@@ -166,8 +203,24 @@ pub struct TempDimMarks {
     pub ink: Color,
 }
 
-impl<M> canvas::Program<M> for TempDimMarks {
+impl canvas::Program<Message> for TempDimMarks {
     type State = ();
+
+    fn update(&self, _: &mut (), event: &iced::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<Message>> {
+        if !matches!(event, iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))) {
+            return None;
+        }
+        let at = cursor.position_in(bounds)?;
+        let hit = self.lines.iter().enumerate().filter_map(|(i, [a, b])| {
+            let project = |p| crate::edit::project(&self.view_proj, bounds.size(), p);
+            let (a, b) = (project(*a)?, project(*b)?);
+            let d = b - a;
+            let along = ((at.x - a.x) * d.x + (at.y - a.y) * d.y) / (d.x*d.x + d.y*d.y).max(0.001);
+            let distance = at.distance(a + d * along.clamp(0.0, 1.0));
+            (distance <= 4.0).then_some((i, distance))
+        }).min_by(|a, b| a.1.total_cmp(&b.1))?;
+        Some(canvas::Action::publish(Message::TempDim(TempDimMessage::Select(hit.0))).and_capture())
+    }
 
     fn draw(&self, _state: &(), renderer: &iced::Renderer, _theme: &iced::Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let _timed = crate::frame_log::canvas("TempDimMarks");
@@ -180,12 +233,8 @@ impl<M> canvas::Program<M> for TempDimMarks {
         for [a, b] in &self.lines {
             let (Some(a), Some(b)) = (shown(*a), shown(*b)) else { continue };
             frame.stroke(&Path::line(a, b), stroke);
-            // a tick across each end
-            let (dx, dy) = (b.x - a.x, b.y - a.y);
-            let length = dx.hypot(dy).max(1e-3);
-            let (tx, ty) = (-dy / length * 5.0, dx / length * 5.0);
             for end in [a, b] {
-                frame.stroke(&Path::line(Point::new(end.x - tx, end.y - ty), Point::new(end.x + tx, end.y + ty)), stroke);
+                frame.fill(&Path::circle(end, crate::annotations::DIM_DOT_RADIUS), self.ink);
             }
         }
         vec![frame.into_geometry()]

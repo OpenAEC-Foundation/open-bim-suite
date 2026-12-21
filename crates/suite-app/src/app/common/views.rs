@@ -11,7 +11,8 @@ use crate::section::SectionBox;
 use crate::theme::Palette;
 use crate::viewport::camera::Camera;
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, scrollable, svg, text, Column};
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{column, container, row, scrollable, svg, text, Column};
 use iced::{Center, Element, Fill, Padding, Task};
 use openaec_ui::Language;
 use std::sync::Arc;
@@ -327,6 +328,11 @@ impl App {
     pub fn load_view(&mut self, target: Option<String>) {
         if self.active_plan == target {
             return;
+        }
+        self.modeller.grid_name = None;
+        if self.measure.tool == Some(crate::measure::Tool::Dimension) {
+            self.measure.toggle(crate::measure::Tool::Dimension);
+            self.hover_request = None;
         }
         let slot = self.view_slot();
         match self.active_plan.clone() {

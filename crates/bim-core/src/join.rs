@@ -651,8 +651,13 @@ fn tee(first: &Member, second: &Member, t: &Tee, result: &mut JoinResult) -> Res
         return Err(Refusal::TooShortForFitting);
     }
     result.trims.push((1, which, stop));
-    // the branch: the second's profile between the face and the stop
-    let inner = Plane { point: face.point, normal: face.normal };
+    // A tangent plane leaves the sides of a branch floating off a round
+    // main. Extend the socket to the axis plane for a closed visual joint.
+    let rim=first.profile.outer();
+    let radius=first.radius();
+    let round=rim.len()>=8 && rim.iter().all(|p| (p.length()-radius).abs()<radius*1e-5);
+    let point=if round {face.point + face.normal*radius} else {face.point};
+    let inner = Plane { point, normal: face.normal };
     let outer = Plane { point: stop.point, normal: -stop.normal };
     let solid = match which {
         MemberEnd::Start => Solid::sweep_between(&second.profile, &second.axes, inner, outer),

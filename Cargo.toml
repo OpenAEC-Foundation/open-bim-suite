@@ -288,6 +288,14 @@ opt-level = 2
 [profile.dev.package.bim-core]
 opt-level = 2
 
+# Spatial queries and rebuilding the combined scene run on the edit path.
+[profile.dev.package.suite-domain]
+opt-level = 2
+
+# Model checks traverse the full IFC graph, including geometry records.
+[profile.dev.package.bim-validator-core]
+opt-level = 2
+
 [dev-dependencies]
 # Fills in the hooks of the core before the first test starts
 ctor = "0.10"

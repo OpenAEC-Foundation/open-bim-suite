@@ -30,17 +30,16 @@ pub use crate::app::kinds::modeller::grab::ObjectGrab;
 
 #[easy_ext::ext(GrabExt)]
 pub impl App {
-    /// G: the selected modelled elements are grabbed. False when none is selected (or only
-    /// connections, which have no place of their own).
+    /// Grab selected elements and movable connection nodes together.
     fn begin_grab_objects(&mut self) -> bool {
         let grid = self.modeller.model.grid;
         let elements: Vec<ElementId> = self
             .selected_modelled()
             .into_iter()
-            .filter(|id| self.modeller.model.get(*id).is_some_and(|e| !matches!(e.shape_in_project(&grid), Shape::Connection(_))))
+            .filter(|id| self.modeller.model.get(*id).is_some_and(|e| !matches!(e.shape_in_project(&grid), Shape::Connection(_)) || self.modeller.model.movable_node(*id).is_some()))
             .collect();
         if elements.is_empty() {
-            return false;
+            return self.grab_imported();
         }
         if self.modeller.tool.is_some() {
             self.set_model_tool(None);
@@ -90,8 +89,15 @@ pub impl App {
         // the plane the move runs in passes through the first element grabbed (from above: its
         // level; from the side: its distance from the view)
         let grid = self.modeller.model.grid;
-        let through = grab.origin.or_else(|| grab.before.get(*grab.elements.first()?)?.shape_in_project(&grid).placement()).unwrap_or(DVec3::ZERO);
+        let through = grab.origin.or_else(|| grab.before.movable_node(*grab.elements.first()?).or_else(||grab.before.get(*grab.elements.first()?)?.shape_in_project(&grid).placement())).unwrap_or(DVec3::ZERO);
         let Some(p) = self.drag_plane_point(x, y, width.max(1.0), height.max(1.0), through) else { return true };
+        let p = if let ([id], Some(from), None) = (&grab.elements[..],grab.origin,grab.axis) {
+            if grab.before.movable_node(*id).is_some() || grab.before.get(*id).is_some_and(|e| e.linear_kind().is_some()) {
+                let (point,mark)=self.snap_endpoint(p,(x,y),(width,height),Some(from),*id,true);
+                self.modeller.snap_mark=mark;
+                point
+            } else {p}
+        } else {p};
         let Some(grab) = self.modeller.grab.as_mut() else { return true };
         let origin = *grab.origin.get_or_insert(p);
         let round = |v: f64| (v / ROUND).round() * ROUND;
@@ -102,6 +108,7 @@ pub impl App {
             Some(Axis::Z) => (delta.x, delta.y) = (0.0, 0.0),
             None => {}
         }
+        if self.modeller.snap_mark.is_some() && grab.axis.is_none() {delta=p-origin;}
         if delta != grab.delta {
             grab.delta = delta;
             self.show_grabbed();
@@ -167,6 +174,7 @@ pub impl App {
     /// no grab is under way.
     fn put_grab_down(&mut self) -> bool {
         let Some(grab) = self.modeller.grab.take() else { return false };
+        self.modeller.snap_mark = None;
         // what the kernel refused left the model as it was; else it is the move, one step
         self.modeller.touched = true;
         if let [one] = grab.elements[..] {
@@ -182,6 +190,7 @@ pub impl App {
         grab.delta = DVec3::ZERO;
         self.show_grabbed();
         self.modeller.grab = None;
+        self.modeller.snap_mark = None;
         self.modeller.refusal = None;
         true
     }

@@ -22,6 +22,7 @@ pointcloud = ["dep:pointcloud-core", "suite-domain/pointcloud"]
 planner = ["suite-domain/planner"]
 
 [dependencies]
+ttf-parser = "0.25"
 # Everything below the interface: scene, document, drawings, readers and writers
 suite-domain = { path = "../suite-domain", default-features = false }
 base64 = "0.22"

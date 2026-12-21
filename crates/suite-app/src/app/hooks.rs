@@ -38,6 +38,13 @@ pub struct Hooks {
     /// Provided by the Modeller; see [`App::show_modelled`].
     pub show_modelled: fn(&mut App),
     /// Provided by the Modeller; see [`App::show_files_without`].
+    pub show_file_edits: fn(&mut App, Arc<Vec<(u64, u64)>>, crate::app::kinds::modeller::mesh_edit::Changes),
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub collab_before_scene_change: fn(&mut App),
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub project_classes_changed: fn(&mut App),
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub refresh_project_rules: fn(&mut App),
     pub show_files_without: fn(&mut App, Arc<Vec<(u64, u64)>>),
     /// Provided by the Modeller; see [`App::tag_plans`].
     pub tag_plans: fn(&mut App),
@@ -217,6 +224,13 @@ impl App {
     /// file, the wall), and keeps `taken` as what is taken over now. A file whose walls are all
     /// back is shown as it was opened. The scene is put together again by the next
     /// [`App::show_modelled`].
+    pub fn show_file_edits(&mut self, taken: Arc<Vec<(u64, u64)>>, changes: crate::app::kinds::modeller::mesh_edit::Changes) { (hooks().show_file_edits)(self, taken, changes) }
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub fn collab_before_scene_change(&mut self) { (hooks().collab_before_scene_change)(self) }
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub fn project_classes_changed(&mut self) { (hooks().project_classes_changed)(self) }
+    #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+    pub fn refresh_project_rules(&mut self) { (hooks().refresh_project_rules)(self) }
     pub fn show_files_without(&mut self, taken: Arc<Vec<(u64, u64)>>) {
         (hooks().show_files_without)(self, taken)
     }

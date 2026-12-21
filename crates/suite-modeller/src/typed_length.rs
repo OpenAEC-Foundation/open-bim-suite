@@ -176,6 +176,11 @@ pub impl App {
         }
     }
 
+    /// Keep the snapped pointer as the direction while the preview follows each digit.
+    fn drawing_end(&self, cursor: Option<DVec3>) -> Option<DVec3> {
+        self.typed_end().or(cursor)
+    }
+
     /// Enter: the end goes the typed length from the first point, the way the cursor points
     /// (along x when the cursor is on the first point). False when nothing is typed.
     fn tool_enter(&mut self) -> bool {

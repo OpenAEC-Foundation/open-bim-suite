@@ -3,6 +3,75 @@
 // each is posted to the frame as JSON text and answered by its id. The viewer tells of itself when
 // it is ready and when what is selected changes.
 
+// open_urls acknowledges the queue, not the result of reading the file.
+// Only reserve a checkbox's model index when the viewer has actually added it.
+export async function openLink(link, file, index) {
+  await link.run("open_urls", { urls: [file], add: index > 0 });
+  const until = Date.now() + 180000;
+  let idle = 0;
+  while (Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const state = await link.run("get_state");
+    if (state.status === "error") throw new Error(state.message || "Could not read the file");
+    if (state.status === "loading") {
+      idle = 0;
+      continue;
+    }
+    const { models } = await link.run("list_models");
+    // A project with authored geometry can produce a source and an extra
+    // geometry entry in one load. Both belong to the same project checkbox.
+    const added = models.slice(index);
+    if (added.length && added.every((m, i) => m.index === index + i)) return added.map((m) => m.index);
+    if (++idle >= 10) throw new Error("The viewer did not add a separate model");
+  }
+  throw new Error("Timed out opening the model");
+}
+
+// The native and embedded viewers cap each page at 200 layers.
+export async function listLayers(link) {
+  const layers = [];
+  for (;;) {
+    const page = await link.run("list_layers", { offset: layers.length, limit: 200 });
+    if (!page.layers.length && page.truncated) throw new Error("Incomplete layer list");
+    layers.push(...page.layers);
+    if (!page.truncated) return layers;
+  }
+}
+
+// Indices belong to the viewer. Keep separate entries even when their file
+// names coincide, and leave switched-off models under the project tree's control.
+export function groupLayers(models, layers) {
+  const byIndex = new Map(layers.map((layer) => [layer.index, layer]));
+  return models.filter((model) => model.visible).map((model) => {
+    const items = [];
+    for (let i = model.first_layer; i < model.first_layer + model.layers; i++) {
+      if (byIndex.has(i)) items.push(byIndex.get(i));
+    }
+    return { model, items };
+  }).filter(({ items }) => items.length);
+}
+
+export function linkIndices(owners, id) {
+  return owners.flatMap((owner, index) => owner === id ? [index] : []);
+}
+
+// Check the actual state after each group change, including partial failures.
+export async function showLink(link, owners, id, visible) {
+  const indices = linkIndices(owners, id);
+  if (!indices.length) throw new Error("The model is not loaded");
+  let models;
+  for (const model of indices) {
+    ({ models } = await link.run("set_model_visibility", { model, visible }));
+  }
+  if (indices.some((index) => models?.[index]?.visible !== visible)) {
+    throw new Error("Model visibility was not applied");
+  }
+}
+
+export function shownLinks(owners, models) {
+  return [...new Set(models.filter((m) => m.visible).map((m) => owners[m.index]).filter((id) => id != null))];
+}
+
 export function connect(frame, { onReady, onSelection }) {
   let next = 1;
   const waiting = new Map();

@@ -285,7 +285,7 @@ fn two_clouds() -> (App, std::path::PathBuf, std::path::PathBuf, Vec<[f32; 3]>) 
 
 fn cloud_points(app: &App, file: &std::path::Path) -> Vec<[f32; 3]> {
     let range = app.models.iter().find(|e| e.model.path == file).unwrap().layers.clone();
-    app.model.as_ref().unwrap().layers[range].iter().flat_map(|l| l.positions.chunks_exact(3).map(|p| [p[0], p[1], p[2]])).collect()
+    app.model.as_ref().unwrap().layers.iter().skip(range.start).take(range.len()).flat_map(|l| l.positions.chunks_exact(3).map(|p| [p[0], p[1], p[2]])).collect()
 }
 
 fn click(app: &mut App, at: [f32; 3]) {

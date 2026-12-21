@@ -10,6 +10,8 @@ pub mod tests {
     fn project() -> Project {
         Project {
             version: 1,
+            rules: None,
+            bcf: String::new(),
             work_packages: Default::default(),
             fm: Default::default(),
             classes: Default::default(),
@@ -119,6 +121,7 @@ pub mod tests {
         let said = |language: openaec_ui::Language| {
             crate::app::set_ui_language(language);
             let mut app = App::default();
+            app.set_model(square(&folder.join("model.ifc")));
             app.save_project(folder.join("huis.ifcx"));
             match app.status {
                 crate::app::Status::Loaded(text) => text,

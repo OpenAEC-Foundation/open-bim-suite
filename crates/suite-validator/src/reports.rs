@@ -143,6 +143,7 @@ pub impl App {
     /// The title of a report.
     fn report_title(&self, scope: Scope, l: Language) -> String {
         match scope {
+            Scope::All if !self.collab.checked.is_empty() && self.collab.clashes.is_empty() => l.text("Modelcontrole", "Model check"),
             Scope::All => l.text("Controle- en clashrapport", "Check and clash report"),
             Scope::Issues => l.text("Issuerapport", "Issue report"),
         }
@@ -157,8 +158,14 @@ pub impl App {
         let mut facts = vec![(l.text("Modellen", "Models").to_string(), models.join(", "))];
         if scope == Scope::All {
             facts.push((l.text("Regelset", "Rule set").to_string(), self.collab.rules().map(|r| r.name.clone()).unwrap_or_default()));
-            let groups = self.report_groups().len();
-            facts.push((l.text("Clashes", "Clashes").to_string(), format!("{} {} {groups} {}", self.collab.clashes.len(), l.text("in", "in"), l.text("groepen", "groups"))));
+            if self.collab.clashes.is_empty() {
+                if let Some(report) = self.collab.checked.iter().filter_map(|c| c.report.as_ref().ok()).find(|r| !r.ids_title.is_empty()) {
+                    facts.push(("IDS".to_owned(), report.ids_title.clone()));
+                }
+            } else {
+                let groups = self.report_groups().len();
+                facts.push((l.text("Clashes", "Clashes").to_string(), format!("{} {} {groups} {}", self.collab.clashes.len(), l.text("in", "in"), l.text("groepen", "groups"))));
+            }
         }
         facts.push((l.text("Issues", "Issues").to_string(), format!("{} · {} {}", self.collab.issues.topics.len(), self.collab.open_issues(), l.text("open", "open"))));
         facts.push((l.text("Opgesteld door", "Made by").to_string(), self.collab.author.clone()));
@@ -172,7 +179,9 @@ pub impl App {
         if scope == Scope::All {
             self.report_summary(l, &mut blocks);
             self.report_checks(l, &mut blocks);
-            self.report_clashes(l, pictures, &mut blocks);
+            if !self.collab.clashes.is_empty() || self.collab.checked.is_empty() {
+                self.report_clashes(l, pictures, &mut blocks);
+            }
         }
         // the scan against the model, when they were compared
         if let Some(s) = self.collab.cloud.summary.as_ref().filter(|_| scope == Scope::All) {
@@ -239,6 +248,9 @@ pub impl App {
                     continue;
                 }
             };
+            if !report.ids_title.is_empty() {
+                blocks.push(Block::Note(format!("IDS · {}", report.ids_title)));
+            }
             if let Some(m) = &report.model {
                 blocks.push(Block::Note(format!(
                     "{} {} · {} {} · {} {}",
@@ -263,17 +275,18 @@ pub impl App {
                 headings: vec![l.text("Uitkomst", "Outcome").into(), l.text("Code", "Code").into(), l.text("Regel", "Rule").into(), l.text("Voldoet", "Pass").into()],
                 rows,
             });
-            for s in report.specifications.iter().filter(|s| s.status == S::Failed) {
+            for s in report.specifications.iter().filter(|s| s.status != S::Passed) {
                 blocks.push(Block::Subheading(format!("{} · {}", s.identifier.clone().unwrap_or_default(), s.name)));
                 if !s.reasons.is_empty() {
                     blocks.push(Block::Note(s.reasons.join(" ")));
                 }
-                let failed: Vec<_> = s.findings.iter().filter(|f| f.status == S::Failed).collect();
+                let failed: Vec<_> = s.findings.iter().filter(|f| f.status != S::Passed).collect();
+                if failed.is_empty() { continue; }
                 let rows = failed
                     .iter()
                     .take(IN_PDF)
                     .map(|f| Row {
-                        cells: vec![f.name.clone().unwrap_or_else(|| format!("#{}", f.express_id)), f.entity_type.clone(), f.storey.clone().unwrap_or_default(), f.reason.clone()],
+                        cells: vec![f.name.clone().unwrap_or_else(|| format!("#{}", f.express_id)), f.entity_type.clone(), f.storey.clone().unwrap_or_default(), f.explanation(l == Language::Dutch)],
                         mark: Some(mark(s.status, s.severity)),
                     })
                     .collect();
@@ -409,16 +422,20 @@ pub impl App {
             let Ok(report) = &c.report else { continue };
             for s in &report.specifications {
                 rules.push(vec![c.name.clone(), s.identifier.clone().unwrap_or_default(), s.name.clone(), outcome(s.status, s.severity, l).into(), s.passed_count.to_string(), s.failed_count.to_string(), s.applicable_count.to_string(), s.reasons.join(" ")]);
-                for f in s.findings.iter().filter(|f| f.status == S::Failed) {
+                for f in s.findings.iter().filter(|f| f.status != S::Passed) {
                     findings.push(vec![
                         c.name.clone(),
                         s.identifier.clone().unwrap_or_default(),
-                        outcome(s.status, s.severity, l).into(),
+                        outcome(f.status, s.severity, l).into(),
                         f.name.clone().unwrap_or_default(),
                         f.entity_type.clone(),
                         f.storey.clone().unwrap_or_default(),
                         f.global_id.clone().unwrap_or_default(),
-                        f.reason.clone(),
+                        f.explanation(l == Language::Dutch),
+                        f.express_id.to_string(),
+                        f.comparison.as_ref().map(|v| v.field.clone()).unwrap_or_default(),
+                        f.comparison.as_ref().map(|v| v.expected.clone()).unwrap_or_default(),
+                        f.comparison.as_ref().and_then(|v| v.actual.clone()).unwrap_or_default(),
                     ]);
                 }
             }
@@ -452,7 +469,7 @@ pub impl App {
             .collect();
         vec![
             sheet(l.text("Regels", "Rules"), vec![l.text("Model", "Model"), l.text("Code", "Code"), l.text("Regel", "Rule"), l.text("Uitkomst", "Outcome"), l.text("Geslaagd", "Passed"), l.text("Afgekeurd", "Failed"), l.text("Getoetst", "Checked"), l.text("Opmerking", "Note")], rules),
-            sheet(l.text("Bevindingen", "Findings"), vec![l.text("Model", "Model"), l.text("Code", "Code"), l.text("Uitkomst", "Outcome"), l.text("Element", "Element"), l.text("Klasse", "Class"), l.text("Bouwlaag", "Storey"), "GlobalId", l.text("Waarom", "Why")], findings),
+            sheet(l.text("Bevindingen", "Findings"), vec![l.text("Model", "Model"), l.text("Code", "Code"), l.text("Uitkomst", "Outcome"), l.text("Element", "Element"), l.text("Klasse", "Class"), l.text("Bouwlaag", "Storey"), "GlobalId", l.text("Waarom", "Why"), "ExpressId", l.text("Kenmerk", "Field"), l.text("Vereist", "Expected"), l.text("Gevonden", "Actual")], findings),
             sheet(l.text("Clashgroepen", "Clash groups"), vec![l.text("Test", "Test"), l.text("Groep", "Group"), l.text("Wat", "What"), l.text("Aantal", "Count"), l.text("Diepst (mm)", "Deepest (mm)"), l.text("Open", "Open"), l.text("Akkoord", "Accepted"), l.text("Afgewezen", "Rejected")], groups),
             sheet(l.text("Clashes", "Clashes"), vec![l.text("Test", "Test"), l.text("Groep", "Group"), l.text("Hoe", "How"), l.text("Besluit", "Decision"), "A", "B", "GlobalId A", "GlobalId B", "x", "y", "z"], clashes),
             sheet(

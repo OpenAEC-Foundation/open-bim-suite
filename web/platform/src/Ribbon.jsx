@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import RibbonTab from "./blueprint/ribbon/RibbonTab";
 import RibbonGroup from "./blueprint/ribbon/RibbonGroup";
 import RibbonButton from "./blueprint/ribbon/RibbonButton";
@@ -42,8 +43,19 @@ export function Tick({ label, checked, disabled, onChange }) {
   );
 }
 
-export default function Ribbon({ tabs, tab, onTab, children }) {
+// Keep each command with the page that owns its data and permissions.
+export const RibbonTarget = React.createContext(null);
+export function PageTools({ children }) {
+  const target = React.useContext(RibbonTarget);
+  return target ? createPortal(children, target) : null;
+}
+
+export default function Ribbon({ tabs, tab, onTab, children, toolsRef }) {
   const tabsRef = useRef(null);
+  const panel = useRef(null);
+  React.useLayoutEffect(() => {
+    panel.current.scrollLeft = 0;
+  }, [tab]);
   const borderRef = useRef(null);
   const gapRef = useRef(null);
   // the frame around the tab shown, as the Blueprint's ribbon draws it
@@ -57,16 +69,20 @@ export default function Ribbon({ tabs, tab, onTab, children }) {
     }
     const outer = tabsEl.getBoundingClientRect();
     const box = active.getBoundingClientRect();
-    Object.assign(borderEl.style, { opacity: "1", left: `${box.left - outer.left}px`, top: `${box.top - outer.top}px`, width: `${box.width}px`, height: `${box.height}px` });
-    Object.assign(gapEl.style, { opacity: "1", left: `${box.left - outer.left + 1}px`, width: `${box.width - 2}px` });
+    Object.assign(borderEl.style, { opacity: "1", left: `${tabsEl.scrollLeft + box.left - outer.left}px`, top: `${box.top - outer.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+    Object.assign(gapEl.style, { opacity: "1", left: `${tabsEl.scrollLeft + box.left - outer.left + 1}px`, width: `${box.width - 2}px` });
   }, []);
   useEffect(() => {
+    const active = tabsRef.current?.querySelector(".ribbon-tab.active");
+    active?.scrollIntoView({ block: "nearest", inline: "nearest" });
     highlight();
-    requestAnimationFrame(highlight);
+    const frame = requestAnimationFrame(highlight);
+    return () => cancelAnimationFrame(frame);
   }, [tab, tabs.length, highlight]);
   useEffect(() => {
-    window.addEventListener("resize", highlight);
-    return () => window.removeEventListener("resize", highlight);
+    const resize = new ResizeObserver(highlight);
+    resize.observe(tabsRef.current);
+    return () => resize.disconnect();
   }, [highlight]);
 
   return (
@@ -79,9 +95,12 @@ export default function Ribbon({ tabs, tab, onTab, children }) {
         <div className="ribbon-tab-gap" ref={gapRef} />
       </div>
       <div className="ribbon-content-wrapper">
-        <div className="ribbon-content-panel">
+        <div className="ribbon-content-panel" ref={panel}>
           <div className="ribbon-content">
-            <div className="ribbon-groups">{children}</div>
+            <div className="ribbon-groups">
+              {children}
+              {toolsRef && <div className="page-tools" ref={toolsRef} />}
+            </div>
           </div>
         </div>
       </div>

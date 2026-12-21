@@ -1,3 +1,4 @@
+import { TreeIcon } from "./ProjectTree.jsx";
 import React, { useEffect, useState } from "react";
 import { readBcf } from "./bcf.js";
 
@@ -53,7 +54,7 @@ export default function BcfReports({ project, run, ready, title, folded, filter,
           return (
             <li key={file.url} className={open === file.url ? "bcf-file open" : "bcf-file"}>
               <button className="bcf-name" onClick={() => read(file)} aria-expanded={open === file.url} title={file.label}>
-                <span className="fold-mark">{open === file.url ? "▾" : "▸"}</span>
+                <TreeIcon name="arrow" />
                 <span className="name">{file.label}</span>
                 {list && <span className="count">{list.length}</span>}
               </button>

@@ -83,6 +83,13 @@ impl App {
         self.sel.items().iter().copied().chain(structural).map(|i| self.item_key(i))
     }
 
+    pub fn scene_dimensions(&self) -> impl Iterator<Item = (usize, &crate::document::Dimension3d)> {
+        let scene = self.can_walk();
+        self.document.dimensions_3d.iter().enumerate().filter(move |(_, d)| scene && d.view.as_deref() == self.active_plan.as_deref())
+    }
+
+
+
     /// Selects the element of triangle `t` of layer `l` (the whole layer without elements), or
     /// nothing.
     /// A click on `hit` (None: empty space). Without `add` it selects only `hit`, so empty space
@@ -105,6 +112,8 @@ impl App {
     /// of the units.
     pub fn selection_changed(&mut self) {
         // a grid is picked alone
+        self.modeller.grid_edit = None;
+        self.modeller.grid_drag = None;
         self.picked_grid = None;
         // the Modeller's explorer shows what is selected
         self.explorer_follow_selection();
@@ -465,7 +474,18 @@ impl App {
 
     /// What a measure click at (x, y) would take.
     pub fn measure_hover(&mut self, model: &Model, x: f32, y: f32, width: f32, height: f32) -> Option<Hover> {
-        let (origin, dir, hit) = self.cast(model, x, y, width, height);
+        let mut ray = self.cast(model, x, y, width, height);
+        let outside = ray.2.is_none();
+        if outside && self.measure.tool == Some(Tool::Dimension) {
+            // A corner or silhouette is often just outside the triangle. Find
+            // a nearby visible surface, but snap against the actual cursor.
+            let r = crate::measure::SNAP_PX * 0.7;
+            for (dx, dy) in [(r, 0.), (-r, 0.), (0., r), (0., -r), (r, r), (-r, r), (r, -r), (-r, -r)] {
+                ray = self.cast(model, x + dx, y + dy, width, height);
+                if ray.2.is_some() { break; }
+            }
+        }
+        let (origin, dir, hit) = ray;
         let (l, t, s) = hit?;
         // the point on the triangle as it is (the exploded view is off while measuring)
         let (point, _) = face_at(&model.layers[l], t, origin - s, dir)?;
@@ -473,11 +493,14 @@ impl App {
         let pointer = Pointer { screen: self.screen(width, height), cursor: Vec2::new(x, y), shown: &shown };
         self.hover_scene = Some(self.hover_scene());
         self.measure.hover_at(model, l, t, point, &self.model_matrix(), &pointer)
+            .filter(|h| !outside || h.kind != crate::measure::hover::SnapKind::Face)
     }
 
     /// Looks up what the cursor rests on for the measure tool. The next lookup waits twice as long
     /// as the last one took, so a large model keeps responding (the frame ticks come back for it).
     pub fn update_hover(&mut self) {
+        // Positioning the offset only needs the cursor, never a mesh hit.
+        if self.measure.placing_dimension() { return; }
         let Some((x, y, width, height)) = self.hover_request else { return };
         let Some(model) = self.model.clone().filter(|_| self.measure.tool.is_some() && !self.plane_picking) else {
             self.hover_request = None;

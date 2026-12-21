@@ -19,7 +19,8 @@ use bim_gis::pdok::Bounds;
 use bim_gis::{Frame, Rd};
 use glam::DVec3;
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, row, text, text_input};
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{column, row, text, text_input};
 use iced::{Center, Element, Task};
 use openaec_ui::Language;
 use std::path::PathBuf;
@@ -193,11 +194,7 @@ pub impl App {
     fn take_map(&mut self, done: Done) {
         let first_model = self.models.is_empty();
         let georeferenced = self.georeferenced();
-        self.gis.fetched.push(done.model.id);
-        self.add_model(done.model.clone());
-        if let Some(entry) = self.models.last_mut() {
-            entry.placed.moved = georeferenced.map_or(DVec3::ZERO, |(_, to_scene)| to_scene);
-        }
+        self.put_gis_layer(done.model.clone(), georeferenced.map_or(DVec3::ZERO, |(_, to_scene)| to_scene));
         if georeferenced.is_none() {
             self.gis.zero = Some(done.frame.origin);
         }
@@ -227,19 +224,20 @@ pub impl App {
         rows = rows.push(sources);
         if state.source == Source::Own {
             let field = |hint: &'static str, value: &str, name: &'static str, to: fn(String) -> Message| {
-                openaec_ui::design::a11y::named(text_input(hint, value).on_input(move |typed| AppMessage::Gis(crate::gis::Message::Map(to(typed)))).size(12).padding([3, 6]), openaec_ui::design::a11y::Role::Label, name)
+                openaec_ui::design::a11y::named(text_input(hint, value).on_input(move |typed| AppMessage::Gis(crate::gis::Message::Map(to(typed)))).size(12).padding([3, 6]), openaec_ui::design::a11y::Role::TextField, name)
             };
             rows = rows
                 .push(field(l.text("Adres van de WMS-dienst (https://…)", "Address of the WMS service (https://…)"), &state.url, l.text("Adres van de kaartdienst", "Address of the map service"), Message::Url))
                 .push(field(l.text("Naam van de laag", "Name of the layer"), &state.layer, l.text("Laag van de kaartdienst", "Layer of the map service"), Message::LayerName));
         }
         let ready = self.gis_center().is_some() && !state.working;
-        rows = rows.push(
+        rows = rows.push(openaec_ui::design::a11y::node(
             button(text(if state.working { l.text("Kaart wordt opgehaald…", "Fetching the map…") } else { l.text("Kaart laden", "Load map") }).size(12))
                 .padding([4, 12])
                 .style(move |_, s| p.primary_button(s))
                 .on_press_maybe(ready.then_some(send(Message::Fetch(l)))),
-        );
+            openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::Button, l.text("Kaart laden", "Load map")).disabled(!ready),
+        ));
         match &state.note {
             Some(Note::Loaded(pixel)) => rows = rows.push(note(format!("{} {:.2} m", l.text("Geladen; een beeldpunt is", "Loaded; a pixel is"), pixel))),
             Some(Note::Failed(why)) => rows = rows.push(note(why.clone())),

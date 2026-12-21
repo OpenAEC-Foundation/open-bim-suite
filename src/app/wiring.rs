@@ -1,5 +1,7 @@
 //! Fills in the hooks of the core with the methods of the products.
 
+#[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+use suite_validator::panel::SceneChangeExt;
 use super::hooks::{self, Hooks};
 use crate::app::ext::*;
 use crate::app::App;
@@ -19,6 +21,13 @@ pub(crate) fn hooks() -> Hooks {
         select_modelled: App::select_modelled_impl,
         set_model_tool: App::set_model_tool_impl,
         show_modelled: App::show_modelled_impl,
+        show_file_edits: App::show_file_edits_impl,
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        collab_before_scene_change: App::collab_before_scene_change_impl,
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        project_classes_changed: App::classes_changed,
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        refresh_project_rules: |a| a.collab.refresh(),
         show_files_without: App::show_files_without_impl,
         tag_plans: App::tag_plans_impl,
         work_plane: App::work_plane_impl,

@@ -86,6 +86,7 @@ pub impl App {
     fn cloud_redraw(&mut self) {
         let camera = self.camera;
         let tab = self.collab.tab;
+        self.collab.redrawing_cloud = true;
         if self.models.len() > 1 {
             self.rebuild_scene();
         } else if let Some(model) = self.models.first().map(|e| e.model.clone()) {
@@ -94,7 +95,7 @@ pub impl App {
         self.camera = camera;
         self.anim = None;
         self.collab.tab = tab;
-        self.collab.same_model();
+        self.collab.redrawing_cloud = false;
     }
 
     fn cloud_handle(&mut self, event: Event) -> Task<Message> {

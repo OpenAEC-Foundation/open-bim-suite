@@ -32,6 +32,7 @@ pub mod pile;
 pub mod predicates;
 pub mod profile;
 pub mod reinforcement;
+pub mod fitted;
 pub mod solid;
 pub mod system;
 pub mod tile;

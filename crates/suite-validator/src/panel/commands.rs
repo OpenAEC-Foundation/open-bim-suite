@@ -30,6 +30,7 @@ pub impl App {
 
     fn collab_pdf_remote(&mut self, a: &serde_json::Value) -> (Result<serde_json::Value, String>, Task<Message>) {
         let Some(path) = a.get("path").and_then(|v| v.as_str()).map(PathBuf::from) else { return (Err("give the path".into()), Task::none()) };
+        if self.collab.running { return (Err("another operation is running".into()), Task::none()); }
         let kind = if a.get("kind").and_then(|v| v.as_str()) == Some("issues_pdf") { Report::IssuesPdf } else { Report::Pdf };
         self.collab.refresh();
         let task = self.collab_handle(Event::ExportTo(kind, Some(path.clone())));
@@ -37,13 +38,15 @@ pub impl App {
         (Ok(serde_json::json!({ "started": true, "path": path.display().to_string(), "pictures": pictures, "note": "the report is written when its pictures are taken; ask collab_state until report is false" })), task)
     }
 
-    /// Opens a BCF file, adds an IDS and runs a check or the clash tests, all at once and
-    /// before returning: for a picture of the window without one (`--screenshot`).
     /// Checks the open IFC models without a window, for the command line: on the rule set named
     /// (else the one in use), with `ids` added to it, and writes the report to `out` (by its
-    /// extension: `.html`, `.json` or `.csv`) and, when asked, an issue per failed rule to
+    /// extension) and, when asked, an issue per failed rule to
     /// `issues` as BCF. Returns a line per model and the number of rules that failed.
     fn collab_check_to(&mut self, rules: Option<&str>, ids: Option<&std::path::Path>, out: &std::path::Path, issues: Option<&std::path::Path>) -> Result<(Vec<String>, usize), String> {
+        self.collab_check_many(rules, &ids.into_iter().map(PathBuf::from).collect::<Vec<_>>(), &[out.to_path_buf()], issues, true)
+    }
+
+    fn collab_check_many(&mut self, rules: Option<&str>, ids: &[PathBuf], outputs: &[PathBuf], issues: Option<&std::path::Path>, overwrite: bool) -> Result<(Vec<String>, usize), String> {
         self.collab.refresh();
         if let Some(name) = rules {
             let k = self.collab.rule_sets.iter().position(|r| r.name.to_lowercase().contains(&name.to_lowercase())).ok_or_else(|| {
@@ -51,14 +54,10 @@ pub impl App {
             })?;
             let _ = self.collab_update(Event::RuleSet(k));
         }
-        let kind = match out.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
-            Some("html" | "htm") => Report::Html,
-            Some("json") => Report::Json,
-            Some("csv") => Report::Csv,
-            Some("txt") => Report::Summary,
-            _ => return Err("the report is .html, .json, .csv or .txt (the summary)".into()),
-        };
-        self.collab_now(None, ids, Some("check"))?;
+        for path in ids {
+            self.collab_now(None, Some(path), None)?;
+        }
+        self.collab_now(None, None, Some("check"))?;
         if self.collab.checked.is_empty() {
             return Err("nothing to check: the check reads IFC files (.ifc)".into());
         }
@@ -66,6 +65,9 @@ pub impl App {
         for c in &self.collab.checked {
             match &c.report {
                 Ok(report) => {
+                    if let Some(error) = report.specifications.iter().find(|s| s.source == bim_validator_core::RuleSource::ModelChecks && s.identifier.as_deref() == Some(FILE_CHECK_ERROR)) {
+                        return Err(format!("{}: {}", c.name, error.reasons.join(" ")));
+                    }
                     let count = |status: ValidationStatus| report.specifications.iter().filter(|s| s.status == status).count();
                     failed += count(ValidationStatus::Failed);
                     lines.push(format!("{}: {} rules, {} passed, {} failed", c.name, report.specifications.len(), count(ValidationStatus::Passed), count(ValidationStatus::Failed)));
@@ -73,10 +75,34 @@ pub impl App {
                 Err(e) => return Err(format!("{}: {e}", c.name)),
             }
         }
-        std::fs::write(out, self.collab_text_report(kind, self.collab.language)).map_err(|e| format!("{}: {e}", out.display()))?;
+        let l = self.collab.language;
+        let write = |path: &std::path::Path, bytes: Vec<u8>| {
+            use std::io::Write;
+            if overwrite {
+                std::fs::write(path, bytes)
+            } else {
+                std::fs::File::create_new(path)?.write_all(&bytes)
+            }
+        };
+        for out in outputs {
+            let bytes = match out.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+                Some("html" | "htm") => self.collab_text_report(Report::Html, l).into_bytes(),
+                Some("json") => self.collab_text_report(Report::Json, l).into_bytes(),
+                Some("txt") => self.collab_text_report(Report::Summary, l).into_bytes(),
+                Some("csv") => self.collab_text_report(Report::Csv, l).into_bytes(),
+                Some("xlsx") => crate::export::xlsx::workbook(&self.report_sheets(l).iter().collect::<Vec<_>>()).map_err(|e| e.to_string())?,
+                Some("pdf") => {
+                    let scope = crate::reports::Scope::All;
+                    let blocks = self.report_blocks(scope, l, &HashMap::new(), &HashMap::new());
+                    crate::export::report::report_pdf(&self.report_cover(scope, l, None), &self.report_title(scope, l), &self.report_date(), &blocks)
+                }
+                _ => return Err("the report is .html, .json, .csv, .xlsx or .pdf".into()),
+            };
+            write(out, bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+        }
         if let Some(path) = issues {
             let _ = self.collab_update(Event::IssuesFromChecks);
-            self.collab.issues.write_as(self.collab.bcf3).and_then(|bytes| std::fs::write(path, bytes).map_err(|e| e.to_string())).map_err(|e| format!("{}: {e}", path.display()))?;
+            self.collab.issues.write_as(self.collab.bcf3).and_then(|bytes| write(path, bytes).map_err(|e| e.to_string())).map_err(|e| format!("{}: {e}", path.display()))?;
             lines.push(format!("{} issues in {}", self.collab.issues.topics.len(), path.display()));
         }
         Ok((lines, failed))
@@ -95,6 +121,9 @@ pub impl App {
         }
         if let Some(path) = ids {
             let _ = self.collab_update(Event::Opened(File::Ids, Some(path.to_path_buf())));
+            if let Some((Tone::Error, e)) = &self.collab.notice {
+                return Err(e.clone());
+            }
         }
         match run {
             Some("check") => {
@@ -103,7 +132,8 @@ pub impl App {
                 let cancel = AtomicBool::new(false);
                 let files = self.models.iter().enumerate().filter(|(_, e)| e.model.path.extension().is_some_and(|x| x.eq_ignore_ascii_case("ifc")));
                 let mut checked: Vec<Checked> = check_files(files.map(|(model, e)| (model, e.model.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), e.model.path.clone())).collect(), &rules, &cancel);
-                self.collab.routes = self.shape_checks(&mut checked, &rules);
+                self.prepare_check_results(&mut checked, &rules);
+                self.collab.show_check_settings = checked.is_empty();
                 self.collab.checked = checked;
                 let failed = self.collab.checked.first().and_then(|c| c.report.as_ref().ok()).and_then(|r| r.specifications.iter().position(|s| s.status == ValidationStatus::Failed));
                 self.collab.open_spec = failed.map(|s| (0, s));
@@ -373,6 +403,7 @@ pub impl App {
                 }
                 "load_ids" => {
                     let _ = self.collab_handle(Event::Opened(File::Ids, Some(text("path").map(PathBuf::from).ok_or("give the .ids path")?)));
+                    if let Some((Tone::Error, e)) = &self.collab.notice { return Err(e.clone()); }
                     Ok(json!({ "ids": self.collab.rules().map(|r| r.ids.iter().map(|p| crate::collab::rules::ids_name(p)).collect::<Vec<_>>()) }))
                 }
                 "set" => {
@@ -487,6 +518,7 @@ pub impl App {
                 }
             }
             "collab_export" => {
+                if self.collab.running { return Err("another operation is running".into()); }
                 let path = text("path").map(PathBuf::from).ok_or("give the path")?;
                 let kind = match text("kind").as_deref().unwrap_or("issues") {
                     "html" | "report" => Report::Html,
@@ -498,6 +530,9 @@ pub impl App {
                     "xlsx" | "excel" => Report::Xlsx,
                     _ => Report::IssuesHtml,
                 };
+                if matches!(kind, Report::Html | Report::Csv | Report::Json) && self.collab.checked.is_empty() {
+                    return Err("run a model check before exporting".into());
+                }
                 let _ = self.collab_handle(Event::ExportTo(kind, Some(path.clone())));
                 match &self.collab.notice {
                     Some((Tone::Error, e)) => Err(e.clone()),

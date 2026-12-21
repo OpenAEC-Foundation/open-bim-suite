@@ -19,7 +19,8 @@ use crate::document::{PlanKind, SectionKind};
 use crate::selection::Pickable;
 use crate::theme::Palette;
 use iced::widget::text::Wrapping;
-use iced::widget::{button, column, container, row, scrollable, text, Column};
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{column, container, row, scrollable, text, Column};
 use iced::{Center, Element, Fill, Padding};
 use openaec_ui::Language;
 use std::sync::Arc;
@@ -35,6 +36,7 @@ pub(crate) fn class_label(class: &str, l: Language) -> &'static str {
         "IfcCovering" => l.text("Plafonds", "Ceilings"),
         "IfcDoor" => l.text("Deuren", "Doors"),
         "IfcWindow" => l.text("Ramen", "Windows"),
+        "IfcStair" => l.text("Trappen", "Stairs"),
         "IfcColumn" => l.text("Kolommen", "Columns"),
         "IfcBeam" => l.text("Balken", "Beams"),
         "IfcMember" => l.text("Staven", "Members"),
@@ -45,7 +47,7 @@ pub(crate) fn class_label(class: &str, l: Language) -> &'static str {
 }
 
 /// The order of the kinds in the list.
-pub(crate) const CLASSES: [&str; 13] = ["IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcColumn", "IfcBeam", "IfcMember", "IfcCurtainWall", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements"];
+pub(super) const CLASSES: [&str; 14] = ["IfcWall", "IfcSlab", "IfcRoof", "IfcCovering", "IfcDoor", "IfcWindow", "IfcStair", "IfcColumn", "IfcBeam", "IfcMember", "IfcCurtainWall", "IfcBuildingElementProxy", "IfcElementAssembly", "IfcRelConnectsElements"];
 
 #[easy_ext::ext(BrowserExt)]
 pub impl App {

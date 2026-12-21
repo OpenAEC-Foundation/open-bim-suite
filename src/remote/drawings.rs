@@ -58,6 +58,74 @@ fn tool(app: &App) -> &'static str {
     }
 }
 
+fn view_format(app: &App, path: &str) -> Value {
+    let rules = app.view_rules(path);
+    json!({
+        "scale": app.document.view_scale(path),
+        "cut_mm": rules.cut.width, "beyond_mm": rules.beyond.width,
+        "text_mm": app.document.view_note_height(path) * 1000.,
+        "hatched": rules.hatched, "grids": app.document.view_presentation(path)["grids"] != false,
+    })
+}
+
+fn format_view(app: &mut App, args: &Value) -> Result<(), String> {
+    let path = app.shown_view().ok_or("Open a plan or section first")?.to_owned();
+    if word(args, "view").is_some_and(|v| v != path) {
+        return Err("The active view changed".into());
+    }
+    let mut presentation = app.document.view_presentation(&path).clone();
+    if !(presentation.is_null() || presentation.is_object()) {
+        return Err("Unsupported view presentation".into());
+    }
+    let mut style = presentation["drawingStyle"].clone();
+    if style.is_null() { style = json!({}); }
+    if !style.is_object() { return Err("Unsupported drawing style".into()); }
+    for (key, min, max) in [("cut_mm", 0.01, 5.), ("beyond_mm", 0.01, 5.), ("text_mm", 0.5, 50.)] {
+        if let Some(value) = args.get(key) {
+            let mm = value.as_f64().filter(|v| (min..=max).contains(v)).ok_or_else(|| format!("Invalid {key}"))?;
+            style[key] = json!(mm);
+        }
+    }
+    if let Some(value) = args.get("hatched") {
+        style["hatched"] = json!(value.as_bool().ok_or("hatched must be a boolean")?);
+    }
+    if let Some(value) = args.get("grids") {
+        presentation["grids"] = json!(value.as_bool().ok_or("grids must be a boolean")?);
+    }
+    if let Some(value) = args.get("scale") {
+        let scale = value.as_f64().filter(|v| (1.0..=10000.).contains(v)).ok_or("Invalid scale")?;
+        app.document.set_view_scale(&path, scale);
+        // Keep the viewport centred when its drawing changes scale.
+        let placements: Vec<_> = app.document.sheets().iter().flat_map(|sheet| {
+            sheet.views.iter().enumerate().filter(|(_, v)| v.plan == path)
+                .map(move |(i, _)| (sheet.path.clone(), i))
+        }).collect();
+        for (sheet, i) in placements { app.scale_placed_view(&sheet, i, scale); }
+    }
+    if style != json!({}) { presentation["drawingStyle"] = style; }
+    app.document.set_view_presentation(&path, presentation);
+    Ok(())
+}
+
+/// Use the sheet canvas transform, including the current paper zoom and pan.
+fn drop_point(app: &App, sheet: &str, screen: &Value) -> Result<[f64; 2], String> {
+    if app.active_doc_sheet.as_deref() != Some(sheet) {
+        return Err("Open the target sheet first".into());
+    }
+    let [x, y, w, h]: [f32; 4] = serde_json::from_value(screen.clone()).map_err(|_| "Expected [x, y, width, height]")?;
+    if !(w > 0. && h > 0. && (0.0..=w).contains(&x) && (0.0..=h).contains(&y)) {
+        return Err("Drop inside the sheet viewport".into());
+    }
+    let paper = app.document.sheet(sheet).ok_or("Unknown sheet")?.paper;
+    let size = iced::Size::new(w, h);
+    let fit = crate::app::drawings::paper::Fit::of(paper, size).navigated(size, app.sheet_zoom, app.sheet_pan);
+    let at = fit.paper(iced::Point::new(x, y));
+    if !(0..2).all(|i| (0.0..=paper[i]).contains(&at[i])) {
+        return Err("Drop the view inside the paper".into());
+    }
+    Ok(at)
+}
+
 fn listed(app: &App) -> Value {
     let shown = app.shown_view().map(str::to_string);
     let sheet = app.active_doc_sheet.clone();
@@ -66,12 +134,13 @@ fn listed(app: &App) -> Value {
         "levels": app.document.levels().iter().map(|l| json!({ "name": l.name, "path": l.path, "elevation": l.elevation })).collect::<Vec<_>>(),
         "plans": app.document.plans().iter().map(|p| json!({ "name": p.name, "path": p.path })).collect::<Vec<_>>(),
         "sections": app.document.sections().iter().map(|s| json!({ "name": s.name, "path": s.path })).collect::<Vec<_>>(),
-        "sheets": app.document.sheets().iter().map(|s| json!({ "name": s.title, "path": s.path, "views": s.views.iter().map(|v| json!({ "view": name_of(&v.plan), "scale": v.scale })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+        "sheets": app.document.sheets().iter().map(|s| json!({ "name": s.title, "path": s.path, "views": s.views.iter().map(|v| json!({ "view": name_of(&v.plan), "path": v.plan, "scale": v.scale, "at": v.at })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
         "shown": match (&sheet, &shown) {
             (Some(path), _) => json!({ "kind": "sheet", "name": name_of(path), "path": path }),
             (None, Some(path)) => json!({ "kind": if app.document.plan(path).is_some() { "plan" } else { "section" }, "name": name_of(path), "path": path }),
             _ => json!({ "kind": "3d" }),
         },
+        "format": shown.as_deref().filter(|_| sheet.is_none()).map(|path| view_format(app, path)),
         "tool": tool(app),
         "tools": TOOLS,
         // a tag says what an element is: one made in the Modeller, or one of a model that was read
@@ -184,15 +253,22 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
             tools_off(app);
             let _ = app.select_tab(0);
         }
+        "format" => format_view(app, a)?,
         "place" => {
             let (sheet, sheet_path) = named(&sheets(app), word(a, "sheet").ok_or("sheet is required")?, "sheet")?;
             let (view, view_path) = named(&views(app), word(a, "view").ok_or("view is required")?, "view")?;
             let before = app.document.sheet(&sheet_path).map_or(0, |s| s.views.len());
-            let _ = app.update(Message::PlaceOnSheet(sheet_path.as_str().into(), view_path.as_str().into()));
+            if let Some(screen) = a.get("screen") {
+                let at = drop_point(app, &sheet_path, screen)?;
+                tools_off(app);
+                let _ = app.update(Message::DropOnSheet(view_path.as_str().into(), at));
+            } else {
+                let _ = app.update(Message::PlaceOnSheet(sheet_path.as_str().into(), view_path.as_str().into()));
+            }
             if app.document.sheet(&sheet_path).map_or(0, |s| s.views.len()) <= before {
                 return Err(format!("'{view}' was not placed on '{sheet}'"));
             }
-            if flag(a, "arrange").unwrap_or(true) {
+            if a.get("screen").is_none() && flag(a, "arrange").unwrap_or(true) {
                 let _ = app.update(Message::ArrangeSheet(sheet_path.as_str().into()));
             }
         }
@@ -264,7 +340,7 @@ pub fn command(app: &mut App, a: &Value) -> Answer {
             out["says"] = json!(labels[before.min(labels.len())..].iter().take(20).map(|l| l.last.clone()).collect::<Vec<_>>());
             return Ok(out);
         }
-        other => return Err(format!("unknown action '{other}': list, export, import, write, new_plan, new_section, new_sheet, open, show_3d, place, arrange, remove, tool or tag")),
+        other => return Err(format!("unknown action '{other}': list, export, import, write, new_plan, new_section, new_sheet, open, show_3d, format, place, arrange, remove, tool or tag")),
     }
     Ok(listed(app))
 }

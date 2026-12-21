@@ -454,6 +454,8 @@ pub impl App {
             Vec::new()
         };
         Some(EditOverlay {
+            wall_edges: None,
+            mesh: None,
             picked: vec![false; points.len()],
             points,
             closed: !e.drawing,

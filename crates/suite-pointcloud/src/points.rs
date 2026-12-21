@@ -97,7 +97,7 @@ pub impl App {
         self.edit_cloud(|layers, points| {
             std::mem::take(&mut points.painted).restore(layers);
             // without a pick, the whole cloud is what changes
-            let target = if points.picked.is_empty() { Selection::of_cloud(layers) } else { points.picked.clone() };
+            let target = if points.picked.is_empty() { Selection::of_cloud(&*layers) } else { points.picked.clone() };
             let count = step(&mut points.edits, layers, &target);
             if count > 0 && !keeps_pick {
                 points.picked = Selection::default();

@@ -133,6 +133,24 @@ fn one_open_model_has_its_tab_already() {
 }
 
 #[test]
+fn a_dev_build_starts_in_english_even_with_saved_dutch_preferences() {
+    let dir = std::env::temp_dir().join(format!("o3v-dev-language-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let prefs = dir.join("preferences.json");
+    std::fs::write(&prefs, br#"{"language":"Dutch"}"#).unwrap();
+    let start = || Studio::new(App::default()).with_settings_in(dir.clone());
+    assert_eq!(start().prefs.language, Language::Dutch);
+    let mut dev = start().with_dev_session(dir.join("session.txt"), None);
+    assert_eq!(dev.prefs.language, Language::English);
+    dev.set_look(None, Some(Language::Dutch));
+    assert_eq!(dev.prefs.language, Language::Dutch);
+    assert_eq!(start().with_dev_session(dir.join("session.txt"), None).prefs.language, Language::English);
+    assert_eq!(Prefs::load(&prefs).language, Language::Dutch);
+    std::fs::remove_file(prefs).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
 fn a_dev_build_opens_the_projects_the_build_before_had_open() {
     let dir = std::env::temp_dir().join(format!("o3v-dev-session-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -578,6 +596,21 @@ fn no_two_commands_share_a_shortcut() {
 }
 
 #[test]
+fn clear_all_also_clears_a_saved_measurement_on_its_own() {
+    let mut studio = Studio::new(App::default());
+    let enabled = |s: &Studio| s.commands().into_iter().find(|c| c.id == "measure.clear").unwrap().enabled;
+    assert!(!enabled(&studio));
+    studio.app.measurements.push(crate::annotations::Measurement {
+        points: vec![glam::Vec3::ZERO, glam::Vec3::X],
+        label: "1 m".into(),
+    });
+    assert!(enabled(&studio));
+    let _ = studio.update(Msg::App(Message::MeasureClear));
+    assert!(studio.app.measurements.is_empty());
+    assert!(!enabled(&studio));
+}
+
+#[test]
 fn every_ribbon_and_title_command_exists() {
     let studio = Studio::new(App::default());
     let _ = studio.view();
@@ -768,8 +801,12 @@ fn the_modellers_project_and_annotate_tabs_open_levels_views_and_marks() {
     assert_eq!(studio.app.views_picker, None);
     let _ = studio.update(studio.command("project.library").message);
     assert_eq!(studio.app.explorer_tab, ExplorerTab::Library);
-    // dimensions, texts and sections need a floor plan (or a sheet) shown
-    for id in ["annotate.dimension", "annotate.standard-dimensions", "annotate.text", "annotate.section"] {
+    assert!(studio.command("annotate.dimension").enabled);
+    let _ = studio.update(studio.command("annotate.dimension").message);
+    assert_eq!(studio.app.measure.tool, Some(crate::measure::Tool::Dimension));
+    let _ = studio.update(studio.command("annotate.dimension").message);
+    assert!(studio.app.measure.tool.is_none());
+    for id in ["annotate.standard-dimensions", "annotate.text", "annotate.section"] {
         assert!(!studio.command(id).enabled, "{id} without a plan");
     }
     let level: std::sync::Arc<str> = studio.app.document.levels()[0].path.as_str().into();
@@ -818,13 +855,28 @@ fn model_group_with(studio: &Studio, id: &str) -> Vec<&'static str> {
 }
 
 #[test]
+fn hairpins_use_the_selected_wall_from_the_ribbon_without_a_property_button() {
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    studio.app.select_modelled(bim_core::ElementId(2));
+    let names = accessibility(&studio).summary();
+    assert!(!names.iter().any(|n| n == "Button: Draw hairpin area"));
+    let action = studio.command("model.rebar-hairpins").message;
+    assert!(matches!(action, Msg::App(Message::Reinforcement(crate::app::reinforcement::Action::Hairpins(bim_core::ElementId(2))))));
+    let _ = studio.update(action);
+    assert!(studio.app.modeller.rebar_edit.is_some());
+}
+
+#[test]
 fn the_grid_buttons_pick_all_grid_lines_and_lock_the_picked_ones() {
     let mut app = App::default();
     app.add_demo_building();
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     // the Grid tool, picking all and locking, and the Level tool are together on the Model tab; the Project tab has them too
-    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "grid.select-all", "grid.lock", "project.level"]);
+    assert_eq!(model_group_with(&studio, "project.grid"), ["project.grid", "grid.select-all", "grid.lock", "project.level", "project.trace"]);
     let project = studio.ribbon_groups_of(RibbonPage::Project);
     let group = project.iter().find(|g| g.1.iter().any(|p| matches!(p, RibbonPart::Large("project.grid")))).expect("a Grid group on the Project tab");
     let ids: Vec<&str> = group.1.iter().flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
@@ -1317,6 +1369,19 @@ fn ifcx_is_a_product_of_its_own_and_shows_the_project_as_ifcx() {
 }
 
 #[test]
+fn the_product_chooser_stays_a_menu_at_every_width() {
+    let mut studio = Studio::new(App::default());
+    studio.products = vec![Product::Viewer, Product::Modeller];
+    studio.set_product(Product::Modeller);
+    for width in [800.0, 1280.0, 1920.0, 3840.0] {
+        studio.width = width;
+        let names = accessibility(&studio).summary();
+        assert!(names.iter().any(|n| n == "ComboBox: Modeller"), "{width}: {names:?}");
+        assert!(!names.iter().any(|n| n == "Tab: Modeller"));
+    }
+}
+
+#[test]
 fn a_build_of_one_product_shows_it_without_the_switch() {
     let mut studio = Studio::new(App::default());
     studio.products = vec![Product::Modeller];
@@ -1367,7 +1432,7 @@ fn tab_on_a_modelled_element_opens_edit_mode_and_its_keys_are_its_own() {
     assert!(studio.app.modeller.edit.is_none());
     studio.app.select_modelled(column);
     let _ = studio.update(Msg::Navigate(Navigation::Next));
-    assert!(studio.app.modeller.edit.is_some(), "Tab opens edit mode");
+    assert!(studio.app.modeller.edit.is_some(), "Tab edits the points of a linear element");
     // G is edit mode's, not the grid's
     let grid = studio.app.grid;
     let _ = studio.update(Msg::Key(KeyPress { key: Key::Character("a".into()), modifiers: Modifiers::empty() }));
@@ -1408,6 +1473,56 @@ fn w_a_s_d_walk_in_the_validator_and_in_the_modeller_while_looking_around() {
 }
 
 #[test]
+fn tapping_di_uses_dimensions_in_the_model_and_on_paper() {
+    use iced::keyboard::{Key, Modifiers};
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let di = |studio: &mut Studio| {
+        let down = |key: &str| Msg::KeyDown(KeyPress { key: Key::Character(key.into()), modifiers: Modifiers::empty() });
+        let _ = studio.update(down("d"));
+        let _ = studio.update(Msg::App(Message::walk('d', false, false).unwrap()));
+        let _ = studio.update(down("i"));
+        assert!(!studio.app.is_walking() && !studio.app.modeller.grid_tool && studio.app.modeller.tool.is_none());
+    };
+    di(&mut studio);
+    assert_eq!(studio.app.measure.tool, Some(crate::measure::Tool::Dimension));
+    let _ = studio.update(Msg::App(Message::Escape));
+    let level = studio.app.document.levels()[0].path.as_str().into();
+    let _ = studio.update(Msg::App(Message::NewPlan(level)));
+    di(&mut studio);
+    assert!(studio.app.dimension_tool && studio.app.measure.tool.is_none());
+}
+
+#[test]
+fn held_wasd_moves_in_3d_and_tapping_wa_still_draws_a_wall() {
+    use iced::keyboard::{Key, Modifiers};
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    let down = |key: char| Msg::KeyDown(KeyPress { key: Key::Character(key.to_string().into()), modifiers: Modifiers::empty() });
+    let up = |key: char| Msg::App(Message::walk(key, false, false).unwrap());
+    for key in "wasd".chars() {
+        let _ = studio.update(down(key));
+        studio.start_movement(Instant::now() + Duration::from_millis(170));
+        assert!(studio.app.is_walking());
+        let _ = studio.update(up(key));
+        assert!(!studio.app.is_walking());
+        assert!(studio.app.modeller.tool.is_none());
+    }
+    let _ = studio.update(down('w'));
+    let _ = studio.update(Msg::App(Message::WalkStop));
+    assert!(studio.movement_keys.is_empty());
+    for key in ['w', 'a'] {
+        let _ = studio.update(down(key));
+        let _ = studio.update(up(key));
+    }
+    assert!(matches!(studio.app.modeller.tool, Some((crate::app::modeller::ModelTool::Wall, _))));
+}
+
+#[test]
 fn a_splitter_drag_follows_the_cursor_within_bounds() {
     let mut studio = Studio::new(App::default());
     let start = studio.prefs.left_width;
@@ -1445,6 +1560,29 @@ fn old_preferences_still_load() {
     let old = r#"{"theme":"Forge","language":"Dutch","scale":1.25,"explorer_visible":false}"#;
     let prefs: Prefs = serde_json::from_str(old).unwrap();
     assert_eq!((prefs.theme(), prefs.language, prefs.scale()), (ThemeId::Light, Language::Dutch, 1.25));
+}
+
+#[test]
+fn escape_cancels_an_imported_component_grab_while_gr_is_still_possible() {
+    use iced::keyboard::{key::Named, Key, Modifiers};
+    use crate::{model::{Layer, Model}, selection::Pickable};
+    let mut studio = Studio::new(App::default());
+    studio.set_product(Product::Modeller);
+    studio.app.set_model(std::sync::Arc::new(Model::new("triangle.obj".into(), "OBJ", vec![Layer {
+        positions: vec![0., 0., 0., 4., 0., 0., 0., 4., 0.],
+        indices: vec![0, 1, 2],
+        ..Default::default()
+    }])));
+    studio.app.click(Some(Pickable::Layer(0)), false);
+    let press = |key| Msg::Key(KeyPress { key, modifiers: Modifiers::empty() });
+    for suffix in ["", "x1"] {
+        let _ = studio.update(press(Key::Character("g".into())));
+        assert!(studio.app.moving_imported());
+        for c in suffix.chars() { let _ = studio.update(press(Key::Character(c.to_string().into()))); }
+        let _ = studio.update(press(Key::Named(Named::Escape)));
+        assert!(studio.app.modeller.edit.is_none());
+        assert!(studio.app.modeller.mesh_changes.is_empty());
+    }
 }
 
 #[test]

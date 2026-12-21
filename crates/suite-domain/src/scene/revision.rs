@@ -3,7 +3,7 @@
 //! one revision to the next, its `GlobalId` does not).
 
 use super::model::Model;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// What differs between an old revision of a model and a new one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -33,11 +33,11 @@ const LOCAL: [&str; 4] = ["ExpressId", "SourceModel", "Discipline", "Party"];
 
 /// What identifies an element's content: its properties and the shape of its triangles (the
 /// corners to the millimetre, whatever the order of the vertices).
-fn signature(model: &Model, id: u64) -> (String, Vec<[i64; 9]>) {
+fn signature(model: &Model, ranges: &Ranges, id: u64) -> (String, Vec<[i64; 9]>) {
     let props: BTreeMap<String, String> = model.element_props(id).into_iter().filter(|(k, _)| !LOCAL.contains(&k.as_str())).collect();
     let props = props.into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("\n");
     let mut triangles = Vec::new();
-    for (layer, first, count) in model.element_ranges(id) {
+    for &(layer, first, count) in &ranges[&id] {
         let layer = &model.layers[layer];
         let corner = |i: u32| {
             let at = i as usize * 3;
@@ -69,14 +69,28 @@ fn by_global_id(model: &Model) -> (BTreeMap<String, u64>, usize) {
     (found, without)
 }
 
+// Index once per revision. Scanning the complete model for each matched ID is quadratic.
+type Ranges = HashMap<u64, Vec<(usize, u32, u32)>>;
+
+fn index(model: &Model) -> Ranges {
+    let mut ranges = Ranges::new();
+    for (layer, part) in model.layers.iter().enumerate() {
+        for &(id, first, count) in &part.elements {
+            ranges.entry(id).or_default().push((layer, first, count));
+        }
+    }
+    ranges
+}
+
 /// What changed from `old` to `new`.
 pub fn compare(old: &Model, new: &Model) -> Comparison {
     let ((before, lost_before), (after, lost_after)) = (by_global_id(old), by_global_id(new));
+    let (old_ranges, new_ranges) = (index(old), index(new));
     let mut out = Comparison { unmatched: lost_before + lost_after, ..Comparison::default() };
     for (guid, &id) in &after {
         match before.get(guid) {
             None => out.added.push(guid.clone()),
-            Some(&was) if signature(old, was) == signature(new, id) => out.same += 1,
+            Some(&was) if signature(old, &old_ranges, was) == signature(new, &new_ranges, id) => out.same += 1,
             Some(_) => out.changed.push(guid.clone()),
         }
     }

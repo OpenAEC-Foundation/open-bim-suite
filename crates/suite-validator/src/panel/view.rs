@@ -102,8 +102,8 @@ pub impl App {
         let count = |n: usize| if n == 0 { String::new() } else { format!(" {n}") };
         let failed: usize = state.checked.iter().filter_map(|c| c.report.as_ref().ok()).flat_map(|r| &r.specifications).filter(|s| s.status == ValidationStatus::Failed).count();
         let tabs = row![
-            tab(Tab::Issues, format!("{}{}", l.text("Issues", "Issues"), count(state.open_issues()))),
             tab(Tab::Checks, format!("{}{}", l.text("Controles", "Checks"), count(failed))),
+            tab(Tab::Issues, format!("{}{}", l.text("Issues", "Issues"), count(state.open_issues()))),
             tab(Tab::Clashes, format!("{}{}", l.text("Clashes", "Clashes"), count(state.clashes.iter().filter(|c| c.decision != Decision::Accepted).count()))),
             tab(Tab::Packages, l.text("Werkpakketten", "Work packages").to_string()),
             tab(Tab::Compare, l.text("Vergelijken", "Compare").to_string()),
@@ -154,9 +154,11 @@ pub impl App {
             w::divider(look),
             tabs,
             w::divider(look),
-            row![w::secondary(look, l.text("Jij", "You")), container(w::text_field(look, l.text("Naam of e-mail", "Name or e-mail"), &state.author, Some(|t| go(Event::User(t))), D::Compact, None)).width(Length::Fill)].spacing(6).align_y(Alignment::Center),
         ]
         .spacing(6);
+        if state.tab != Tab::Checks {
+            body = body.push(row![w::secondary(look, l.text("Jij", "You")), container(w::text_field(look, l.text("Naam of e-mail", "Name or e-mail"), &state.author, Some(|t| go(Event::User(t))), D::Compact, None)).width(Length::Fill)].spacing(6).align_y(Alignment::Center));
+        }
         if let Some((tone, message)) = &state.notice {
             // a notice of its own: what it says can take several lines in a narrow panel
             let (edge, fill) = (tone.color(look), tone.tint(look));
@@ -171,7 +173,7 @@ pub impl App {
         body = body.push(w::switch(look, l.text("Isoleren: alleen tonen wat je aanklikt", "Isolate: show only what you click"), state.isolate, Some(|on| go(Event::Isolate(on)))));
         if state.running {
             body = body.push(
-                row![w::secondary(look, l.text("Bezig…", "Working…")).width(Length::Fill), w::button(look, l.text("Stoppen", "Stop"), K::Quiet, D::Compact, None, Some(go(Event::Cancel)))].align_y(Alignment::Center),
+                row![w::secondary(look, if state.checking { l.text("Modelcontrole loopt…", "Checking models…") } else { l.text("Bezig…", "Working…") }).width(Length::Fill), w::button(look, l.text("Stoppen", "Stop"), K::Quiet, D::Compact, None, Some(go(Event::Cancel)))].align_y(Alignment::Center),
             );
         }
         let content: Element<'_, Message> = match state.tab {
@@ -194,7 +196,7 @@ pub impl App {
         column![
             w::mono_label(look, l.text("Regelset", "Rule set")),
             row![
-                container(w::select(look, &state.rule_names, state.rule_names.get(state.rule_set).cloned(), |c: Choice| go(Event::RuleSet(c.0)), D::Compact)).width(Length::Fill),
+                container(w::select_named(look, l.text("Regelset", "Rule set"), &state.rule_names, state.rule_names.get(state.rule_set).cloned(), |c: Choice| go(Event::RuleSet(c.0)), D::Compact)).width(Length::Fill),
                 w::button(look, l.text("Openen", "Open"), K::Quiet, D::Compact, None, Some(go(Event::Open(File::Rules)))),
                 w::button(look, l.text("Opslaan", "Save"), K::Quiet, D::Compact, None, Some(go(Event::SaveRules))),
             ]
@@ -219,18 +221,19 @@ pub impl App {
                 format!("↑ {} · {} issues", e.file, e.issues)
             };
             let whom = if e.party.is_empty() { e.date.chars().take(10).collect::<String>() } else { format!("{} · {}", e.party, e.date.chars().take(10).collect::<String>()) };
-            list = list.push(named(column![text(what).size(12), w::secondary(look, whom)].spacing(1), Node::new(Role::Row, format!("{} {}", if e.incoming { "BCF in" } else { "BCF out" }, e.file))));
+            list = list.push(named(column![text(what).size(12), w::secondary(look, whom)].spacing(1), Node::new(Role::Label, format!("{} {}", if e.incoming { "BCF in" } else { "BCF out" }, e.file))));
         }
         // what the last file taken in or sync changed in the issues
         if let Some(seen) = &state.overview {
             list = list.push(self.collab_overview(look, l, seen));
         }
-        list = list.push(
+        list = list.push(named(
             button(row![text(if state.setup_open { "▾" } else { "▸" }).size(12).color(p.text_secondary), w::secondary(look, l.text("Delen en huisstijl", "Sharing and house style"))].spacing(6).align_y(Alignment::Center))
                 .padding([2, 0])
                 .style(move |_, st| p.ribbon_button(false, st))
                 .on_press(go(Event::Setup(!state.setup_open))),
-        );
+            Node::new(Role::Button, l.text("Delen en huisstijl", "Sharing and house style")).expanded(state.setup_open),
+        ));
         if state.setup_open || state.share_folder.is_some() || state.server.ready() {
         // the project shared through a folder
         list = list.push(match &state.share_folder {
@@ -429,13 +432,13 @@ pub impl App {
             w::text_field(look, l.text("Titel", "Title"), &topic.title, Some(|t| go(Event::Title(t))), D::Compact, None),
             w::text_field(look, l.text("Omschrijving", "Description"), &topic.description, Some(|t| go(Event::Description(t))), D::Compact, None),
             row![
-                column![w::mono_label(look, l.text("Status", "Status")), w::select(look, &state.statuses, status, |s: Label| go(Event::Status(s.0)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
-                column![w::mono_label(look, l.text("Prioriteit", "Priority")), w::select(look, &state.priorities, priority, |s: Label| go(Event::Priority(s.0)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+                column![w::mono_label(look, l.text("Status", "Status")), w::select_named(look, l.text("Status", "Status"), &state.statuses, status, |s: Label| go(Event::Status(s.0)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+                column![w::mono_label(look, l.text("Prioriteit", "Priority")), w::select_named(look, l.text("Prioriteit", "Priority"), &state.priorities, priority, |s: Label| go(Event::Priority(s.0)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
             ]
             .spacing(8),
             row![
                 container(w::text_field(look, l.text("Toegewezen aan", "Assigned to"), &topic.assigned_to, Some(|t| go(Event::Assigned(t))), D::Compact, None)).width(Length::FillPortion(3)),
-                container(w::select(look, &state.team, None::<Choice>, |c: Choice| go(Event::AssignTo(c)), D::Compact)).width(Length::FillPortion(2)),
+                container(w::select_named(look, l.text("Toewijzen aan", "Assign to"), &state.team, None::<Choice>, |c: Choice| go(Event::AssignTo(c)), D::Compact)).width(Length::FillPortion(2)),
             ]
             .spacing(4)
             .align_y(Alignment::Center),
@@ -501,7 +504,44 @@ pub impl App {
 
     fn collab_checks<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         let state = &self.collab;
-        let p = self.theme.palette();
+        let mut list = column![].spacing(6);
+        if self.model.is_none() {
+            return list.push(w::heading(look, l.text("Model controleren", "Check model"), 14.0))
+                .push(w::secondary(look, l.text("Open een IFC-bestand en kies Model controleren. De basiscontrole staat al klaar.", "Open an IFC file and choose Check model. The basic checks are ready.")))
+                .push(w::button(look, l.text("Model openen", "Open model"), K::Primary, D::Compact, None, Some(Message::OpenDialog))).into();
+        }
+        let name = state.rules().map_or("", |r| r.name.as_str());
+        if state.checking {
+            return list.push(w::heading(look, name, 13.0))
+                .push(w::secondary(look, l.text("Je kunt het model tijdens de controle blijven bekijken. De resultaten verschijnen hier.", "You can keep viewing the model. Results will appear here."))).into();
+        }
+        let results = !state.checked.is_empty();
+        let settings = !results || state.show_check_settings;
+        let mut actions = row![
+            w::button(look, l.text("Model controleren", "Check model"), K::Primary, D::Compact, None, (!state.running).then(|| go(Event::Check))),
+        ].spacing(6);
+        if results {
+            let toggle = if settings { l.text("Resultaten tonen", "Show results") } else { l.text("Regels wijzigen", "Edit rules") };
+            actions = actions.push(w::button(look, toggle, K::Secondary, D::Compact, None, Some(go(Event::ShowCheckSettings(!settings)))));
+        } else {
+            actions = actions.push(w::button(look, l.text("IDS laden", "Load IDS"), K::Secondary, D::Compact, None, Some(go(Event::Open(File::Ids)))));
+        }
+        actions = actions.push(w::button(look, l.text("IFC optimaliseren", "Optimize IFC"), K::Secondary, D::Compact, None,
+            self.optimizer_source().map(|_| go(Event::Optimize))));
+        list = list.push(actions.wrap());
+        if settings {
+            list = list.push(self.check_settings(look, l));
+            if results {
+                list = list.push(w::button(look, l.text("IDS laden", "Load IDS"), K::Secondary, D::Compact, None, Some(go(Event::Open(File::Ids)))));
+            }
+            return list.into();
+        }
+        list = list.push(w::heading(look, format!("{} · {name}", l.text("Resultaten", "Results")), 13.0));
+        self.check_results(look, l, list)
+    }
+
+    fn check_settings<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
+        let state = &self.collab;
         let mut list = column![self.collab_rule_set(look, l)].spacing(6);
         if let Some(rules) = state.rules() {
             list = list.push(w::checkbox(look, l.text("Modelcontroles", "Model checks"), rules.model_checks, Some(|on| go(Event::ModelChecks(on)))));
@@ -524,7 +564,8 @@ pub impl App {
                 list = list.push(
                     column![
                         row![
-                            w::checkbox(look, "", rule.on, Some(move |on| go(Event::InfoRuleOn(k, on)))),
+                            named(w::checkbox(look, "", rule.on, Some(move |on| go(Event::InfoRuleOn(k, on)))),
+                                Node::new(Role::CheckBox, format!("{} {}", l.text("Eigen regel", "Custom rule"), k + 1)).checked(rule.on)),
                             field(0, l.text("Naam van de regel", "Name of the rule"), &rule.name, 5),
                             w::button(look, l.text("Weg", "Remove"), K::Quiet, D::Compact, None, Some(go(Event::RemoveInfoRule(k)))),
                         ]
@@ -544,17 +585,12 @@ pub impl App {
                 list = list.push(row![w::body(look, format!("IDS · {name}")).width(Length::Fill), w::button(look, l.text("Weg", "Remove"), K::Quiet, D::Compact, None, Some(go(Event::RemoveIds(k))))].align_y(Alignment::Center));
             }
         }
-        list = list.push(
-            row![
-                w::button(look, l.text("Model controleren", "Check model"), K::Primary, D::Compact, None, (!state.running).then(|| go(Event::Check))),
-                w::button(look, l.text("IDS laden", "Load IDS"), K::Secondary, D::Compact, None, Some(go(Event::Open(File::Ids)))),
-            ]
-            .spacing(6)
-            .wrap(),
-        );
-        if state.checked.is_empty() {
-            return list.push(w::secondary(look, l.text("Nog niet gecontroleerd. De controle leest de IFC-bestanden van de geopende modellen.", "Not checked yet. The check reads the IFC files of the open models."))).into();
-        }
+        list.into()
+    }
+
+    fn check_results<'a>(&'a self, look: Look, l: Language, mut list: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
+        let state = &self.collab;
+        let p = self.theme.palette();
         // how the rules came out, over all models
         let specs = || state.checked.iter().filter_map(|c| c.report.as_ref().ok()).flat_map(|r| &r.specifications);
         let count = |f: &dyn Fn(&SpecificationResult) -> bool| specs().filter(|s| f(s)).count();
@@ -564,7 +600,8 @@ pub impl App {
         let passed = count(&|s| s.status == ValidationStatus::Passed);
         let mut summary = row![].spacing(4);
         // the models' quality as one number: how much of what was checked passes
-        if let Some((score, letter)) = quality_score(specs()) {
+        let incomplete = state.checked.iter().any(|file| file.report.is_err());
+        if let Some((score, letter)) = (!incomplete).then(|| quality_score(specs())).flatten() {
             summary = summary.push(site::chip(look, &format!("{} {score} · {letter}", l.text("Kwaliteit", "Quality")), Some(if score >= 80 { Tone::Success } else if score >= 60 { Tone::Warning } else { Tone::Error })));
         }
         for (n, label, tone) in [
@@ -591,16 +628,21 @@ pub impl App {
             .spacing(4)
             .wrap(),
         );
-        list = list.push(w::checkbox(look, l.text("Alleen wat niet voldoet", "Only what does not pass"), state.only_failed, Some(|on| go(Event::OnlyFailed(on)))));
+        list = list.push(w::checkbox(look, l.text("Alleen afwijkingen en niet te controleren regels", "Only issues and uncheckable rules"), state.only_failed, Some(|on| go(Event::OnlyFailed(on)))));
         for (c, checked) in state.checked.iter().enumerate() {
             let report = match &checked.report {
                 Ok(report) => report,
                 Err(e) => {
-                    list = list.push(w::heading(look, checked.name.clone(), 13.0)).push(w::secondary(look, e.clone()));
+                    list = list.push(w::heading(look, checked.name.clone(), 13.0))
+                        .push(site::chip(look, l.text("Controle mislukt", "Check failed"), Some(Tone::Error)))
+                        .push(w::secondary(look, e.clone()));
                     continue;
                 }
             };
             list = list.push(w::heading(look, checked.name.clone(), 13.0));
+            if !report.ids_title.is_empty() {
+                list = list.push(w::secondary(look, format!("IDS · {}", report.ids_title)));
+            }
             if let Some(m) = &report.model {
                 list = list.push(w::secondary(
                     look,
@@ -609,7 +651,18 @@ pub impl App {
             }
             let mut any = false;
             for (s, spec) in report.specifications.iter().enumerate() {
-                if state.only_failed && spec.status != ValidationStatus::Failed {
+                if spec.source == bim_validator_core::RuleSource::ModelChecks && spec.identifier.as_deref() == Some(FILE_CHECK_ERROR) {
+                    any = true;
+                    list = list.push(site::chip(look, l.text("Bestandscontrole mislukt", "File check failed"), Some(Tone::Error)))
+                        .push(w::body(look, if report.specifications.len() > 1 {
+                            l.text("Alleen de 3D-geometrie is gecontroleerd. Controleer het bronbestand en de regelset.", "Only the 3D geometry was checked. Review the source file and the rule set.")
+                        } else {
+                            l.text("Geen controle uitgevoerd. Controleer het bronbestand en de regelset.", "No checks completed. Review the source file and the rule set.")
+                        }))
+                        .push(w::secondary(look, spec.reasons.join(" ")));
+                    continue;
+                }
+                if state.only_failed && spec.status == ValidationStatus::Passed {
                     continue;
                 }
                 any = true;
@@ -623,7 +676,11 @@ pub impl App {
                 let line = column![
                     w::body(look, title),
                     row![
-                        w::secondary(look, format!("{} / {} {}", spec.passed_count, spec.applicable_count, l.text("voldoen", "pass"))).width(Length::Fill),
+                        w::secondary(look, if spec.applicable_count == 0 && spec.source == bim_validator_core::RuleSource::Ids && spec.status != ValidationStatus::NotCheckable {
+                            l.text("Geen objecten gevonden", "No matching objects").to_string()
+                        } else {
+                            format!("{} / {} {}", spec.passed_count, spec.applicable_count, l.text("voldoen", "pass"))
+                        }).width(Length::Fill),
                         site::chip(look, spec_text(spec, l), spec_tone(spec.status, spec.severity)),
                     ]
                     .spacing(6)
@@ -636,21 +693,44 @@ pub impl App {
                     for reason in &spec.reasons {
                         findings = findings.push(w::secondary(look, reason.clone()));
                     }
-                    let failed = spec.findings.iter().filter(|f| f.status != ValidationStatus::Passed);
-                    for f in failed.clone().take(SHOWN) {
-                        let name = f.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| format!("#{}", f.express_id));
-                        let line = column![w::body(look, format!("{name} ({})", f.entity_type)), w::secondary(look, f.reason.clone())].spacing(1);
-                        findings = findings.push(named(button(line).width(Length::Fill).padding([3, 6]).style(move |_, st| p.ribbon_button(false, st)).on_press(go(Event::Finding(c, f.express_id))), Node::new(Role::Row, format!("{}: {name}", l.text("Element", "Element")))));
+                    const PAGE: usize = 40;
+                    let mut groups = std::collections::BTreeMap::new();
+                    for f in spec.findings.iter().filter(|f| f.status != ValidationStatus::Passed) {
+                        groups.entry((f.storey.as_ref(), &f.entity_type)).or_insert_with(Vec::new).push(f);
                     }
-                    let more = failed.count().saturating_sub(SHOWN);
-                    if more > 0 {
-                        findings = findings.push(w::secondary(look, format!("+ {more} {}", l.text("meer, zie het rapport", "more, see the report"))));
+                    let grouped = groups.len() > 1;
+                    for ((storey, class), rows) in groups {
+                        let group = (storey.cloned(), class.clone());
+                        if grouped {
+                            let selected = state.finding_group.as_ref() == Some(&group);
+                            let name = format!("{} · {class} ({})", storey.map_or(l.text("Zonder bouwlaag", "No storey"), String::as_str), rows.len());
+                            let line = w::body(look, format!("{} {name}", if selected { "−" } else { "+" }));
+                            findings = findings.push(named(button(line).width(Length::Fill).padding([4, 6]).style(move |_, st| p.ribbon_button(selected, st))
+                                .on_press(go(Event::FindingGroup((!selected).then_some(group)))), Node::new(Role::Row, name).expanded(selected)));
+                            if !selected { continue; }
+                        }
+                        let pages = rows.len().div_ceil(PAGE);
+                        let page = state.finding_page.min(pages - 1);
+                        if pages > 1 {
+                            findings = findings.push(row![
+                                w::button(look, l.text("Vorige", "Previous"), K::Quiet, D::Compact, None, page.checked_sub(1).map(|i| go(Event::FindingPage(i)))),
+                                w::secondary(look, format!("{} / {pages}", page + 1)),
+                                w::button(look, l.text("Volgende", "Next"), K::Quiet, D::Compact, None, (page + 1 < pages).then(|| go(Event::FindingPage(page + 1)))),
+                            ].spacing(4).align_y(Alignment::Center));
+                        }
+                        for f in rows.into_iter().skip(page * PAGE).take(PAGE) {
+                            let name = f.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| format!("#{}", f.express_id));
+                            let reason = f.explanation(l == Language::Dutch);
+                            let line = column![w::body(look, format!("{name} ({class})")), w::secondary(look, reason.clone())].spacing(1);
+                            findings = findings.push(named(button(line).width(Length::Fill).padding([3, 6]).style(move |_, st| p.ribbon_button(false, st)).on_press(go(Event::Finding(c, f.express_id))),
+                                Node::new(Role::Row, format!("{}: {name}", l.text("Element", "Element"))).value(reason)));
+                        }
                     }
                     list = list.push(container(findings).padding(iced::Padding { left: 10.0, ..iced::Padding::ZERO }));
                 }
             }
             if !any {
-                list = list.push(w::secondary(look, l.text("Niets dat niet voldoet.", "Nothing that does not pass.")));
+                list = list.push(w::secondary(look, if report.specifications.is_empty() { l.text("Geen controles uitgevoerd.", "No checks performed.") } else { l.text("Alle uitgevoerde controles voldoen.", "All completed checks passed.") }));
             }
         }
         list.into()
@@ -682,7 +762,7 @@ pub impl App {
                                 let now = if first { &rule.a } else { &rule.b };
                                 let picked = state.sides.iter().find(|s| &s.selector == now).cloned();
                                 let known = picked.is_some();
-                                let list: Element<'a, Message> = w::select(look, &state.sides, picked, move |s: Side| go(Event::ClashSide(k, first, s)), D::Compact);
+                                let list: Element<'a, Message> = w::select_named(look, if first { l.text("Eerste groep", "First group") } else { l.text("Tweede groep", "Second group") }, &state.sides, picked, move |s: Side| go(Event::ClashSide(k, first, s)), D::Compact);
                                 let mut col = column![container(list).width(Length::Fill)].spacing(1).width(Length::FillPortion(1));
                                 if !known {
                                     col = col.push(w::secondary(look, now.summary(everything)));
@@ -844,7 +924,7 @@ pub impl App {
             );
             let whom = state.team.iter().find(|c| c.1 == clash.assigned).cloned();
             card = card
-                .push(w::property_row(look, l.text("Voor", "For"), w::select(look, &state.team, whom, move |c: Choice| go(Event::ClashFor(k, c)), D::Compact)))
+                .push(w::property_row(look, l.text("Voor", "For"), w::select_named(look, l.text("Voor", "For"), &state.team, whom, move |c: Choice| go(Event::ClashFor(k, c)), D::Compact)))
                 .push(w::text_field(look, l.text("Opmerking", "Remark"), &clash.note, Some(move |t: String| go(Event::ClashNote(k, t))), D::Compact, None));
             list = list.push(container(card).padding(8).width(Length::Fill).style(move |_| site::card_style(look, true)));
         }
@@ -892,7 +972,7 @@ pub impl App {
                 let fill = if std::ptr::eq(*r, *last.last().unwrap_or(r)) { p.accent } else { p.text_muted };
                 bars = bars.push(named(
                     container(Space::new().width(10).height(h)).style(move |_| container::Style { background: Some(iced::Background::Color(fill)), ..Default::default() }),
-                    Node::new(Role::Row, format!("{}: {} {}", r.date, r.open, l.text("open", "open"))),
+                    Node::new(Role::Label, format!("{}: {} {}", r.date, r.open, l.text("open", "open"))),
                 ));
             }
             let (first, latest) = (last[0], last[last.len() - 1]);
@@ -921,7 +1001,7 @@ pub impl App {
         }
         let grouped = state.groupings.iter().find(|c| c.0 == state.grouping).cloned();
         let accepted = state.clashes.iter().filter(|c| c.decision == Decision::Accepted).count();
-        let mut options = row![container(w::select(look, &state.groupings, grouped, |c| go(Event::GroupBy(c)), D::Compact)).width(150)].spacing(8).align_y(Alignment::Center);
+        let mut options = row![container(w::select_named(look, l.text("Clashes groeperen", "Group clashes"), &state.groupings, grouped, |c| go(Event::GroupBy(c)), D::Compact)).width(150)].spacing(8).align_y(Alignment::Center);
         if state.grouping == Grouping::Property {
             options = options.push(container(w::text_field(look, l.text("eigenschap, bijv. Systeem", "property, e.g. System"), &state.group_property, Some(|t| go(Event::GroupProperty(t))), D::Compact, None)).width(150));
         }
@@ -1113,7 +1193,7 @@ pub impl App {
         let mut out = column![w::heading(look, l.text("Disciplinematrix", "Discipline matrix"), 13.0)].spacing(4);
         for (k, d) in rules.disciplines.iter().enumerate() {
             let picked = state.sides.iter().find(|s| s.selector == d.take).cloned();
-            let mut side = column![container(w::select(look, &state.sides, picked.clone(), move |s: Side| go(Event::DisciplineSide(k, s)), D::Compact)).width(Length::Fill)].spacing(1).width(Length::FillPortion(3));
+            let mut side = column![container(w::select_named(look, l.text("Discipline", "Discipline"), &state.sides, picked.clone(), move |s: Side| go(Event::DisciplineSide(k, s)), D::Compact)).width(Length::Fill)].spacing(1).width(Length::FillPortion(3));
             if picked.is_none() {
                 side = side.push(w::secondary(look, d.take.summary(l.text("alles", "everything"))));
             }
@@ -1208,8 +1288,8 @@ pub impl App {
         let (old, new) = state.compare_pair;
         list = list.push(
             column![
-                column![w::mono_label(look, l.text("Oud", "Old")), w::select(look, &state.model_names, state.model_names.get(old).cloned(), |c: Choice| go(Event::CompareOld(c)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
-                column![w::mono_label(look, l.text("Nieuw", "New")), w::select(look, &state.model_names, state.model_names.get(new).cloned(), |c: Choice| go(Event::CompareNew(c)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+                column![w::mono_label(look, l.text("Oud", "Old")), w::select_named(look, l.text("Oud", "Old"), &state.model_names, state.model_names.get(old).cloned(), |c: Choice| go(Event::CompareOld(c)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
+                column![w::mono_label(look, l.text("Nieuw", "New")), w::select_named(look, l.text("Nieuw", "New"), &state.model_names, state.model_names.get(new).cloned(), |c: Choice| go(Event::CompareNew(c)), D::Compact)].spacing(2).width(Length::FillPortion(1)),
             ]
             .spacing(8),
         );

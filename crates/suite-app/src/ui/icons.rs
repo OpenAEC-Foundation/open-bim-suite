@@ -12,6 +12,10 @@ macro_rules! icon {
     };
 }
 
+pub const PICK: &str = icon!(r#"<path d="M5 3l15 10-7 1-4 7z" fill="black" fill-opacity=".12"/>"#);
+pub const PICK_LINES: &str = icon!(r#"<path d="M3 16L16 3M5 20L20 5" stroke-dasharray="3 3"/><path d="M3 16L16 3M12 12l10 4-5 1-1 5z"/>"#);
+pub const FINISH: &str = icon!(r#"<path d="M4 13l5 5L20 6" stroke-width="2.6"/>"#);
+pub const CANCEL: &str = icon!(r#"<path d="M5 5l14 14M19 5L5 19" stroke-width="2.4"/>"#);
 pub const OPEN: &str = icon!(r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6M9 14l3 3 3-3"/>"#);
 pub const ADD: &str = icon!(r#"<path d="M12 4v16M4 12h16"/>"#);
 pub const SAVE_AS: &str = icon!(r#"<path d="M5 3h10l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h7V3"/><rect x="7" y="13" width="10" height="8" rx="1"/>"#);

@@ -160,4 +160,4 @@ pub fn group_clashes_with(rows: &mut Vec<ClashRow>, by: Grouping, property: &dyn
 pub use crate::app::kinds::validator::state::Checked;
 
 pub use crate::app::kinds::validator::state::Side;
-
+
