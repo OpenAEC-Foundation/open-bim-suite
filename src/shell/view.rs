@@ -323,6 +323,11 @@ impl Studio {
             // the title bar, as in other BIM modellers.
             RibbonPage::Model => vec![
                 (l.text("Selecteren", "Select"), vec![large("model.select")]),
+                // the changes come right after selecting, where they show in a narrow window too: move,
+                // copy, the array and the rest are what is done with what was just selected
+                // (with the tools of two lines and the offset, which work on the plan shown: the
+                // changes have one heading on this tab, as they have one row of letters)
+                (l.text("Wijzigen", "Modify"), vec![large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "edit.offset"]), smalls(&["edit.trim", "edit.extend"]), smalls(&["model.array", "model.array-radial"]), large("model.delete")]),
                 // what the building is set out on: its grid lines and its levels
                 (l.text("Referenties", "Datums"), vec![large("project.grid"), smalls(&["grid.select-all", "grid.lock"]), large("project.level"), large("project.trace")]),
                 (l.text("Vlak", "Planar"), vec![large("model.wall"), large("model.slab"), large("model.roof")]),
@@ -336,9 +341,6 @@ impl Studio {
                 (l.text("Snel plaatsen","Quick place"), vec![smalls(&["studio.quick-stair", "studio.quick-frame"]),smalls(&["stair.place", "stair.detail", "stair.export"])]),
                 (l.text("Verbinding", "Connection"), vec![smalls(&["model.butt", "model.mitre", "model.cut"]), smalls(&["model.end-plate", "model.butt-profile", "model.apart"]), smalls(&["model.fin-plate", "model.splice", "model.base-plate"]), smalls(&["model.join-planes", "model.walls-through", "model.walls-mitre"])]),
                 (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), smalls(&["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins", "model.rebar-hairpin-area"])]),
-                // (with the tools of two lines and the offset, which work on the plan shown: the
-                // changes have one heading on this tab, as they have one row of letters)
-                (l.text("Wijzigen", "Modify"), vec![large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "edit.offset"]), smalls(&["edit.trim", "edit.extend"]), smalls(&["model.array", "model.array-radial"]), large("model.delete")]),
             ],
             // building services, by discipline as other BIM modellers have them: air, water and
             // power. Where two runs of one kind meet, their fitting (a bend, a tee) is a connection
