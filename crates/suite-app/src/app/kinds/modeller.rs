@@ -1804,6 +1804,9 @@ pub enum ModelKey {
     Offset,
     /// TW: the two walls or beams selected joined with a mitre.
     JoinMitre,
+    /// WF and SD: the view as a wireframe, or shaded.
+    Wireframe,
+    Shaded,
 }
 }
 

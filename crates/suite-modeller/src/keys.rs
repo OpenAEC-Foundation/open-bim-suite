@@ -64,6 +64,19 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("ex", ModelKey::Extend),
     ("of", ModelKey::Offset),
     ("tw", ModelKey::JoinMitre),
+    // the reference modeller's other letters for what is here already: ZF and ZE fit the
+    // model as ZA does, DM mirrors as MM does (the axis is drawn either way), DL draws a
+    // line on the view, MD goes back to selecting and CM places an object
+    ("zf", ModelKey::ZoomAll),
+    ("ze", ModelKey::ZoomAll),
+    ("dm", ModelKey::Mirror),
+    ("dl", ModelKey::DrawLine),
+    ("md", ModelKey::Select),
+    ("cm", ModelKey::Object),
+    // the view's style. (HH, HI, HR and HL are left out: H alone hides at once, and a pair on
+    // H would make it wait for a second letter.)
+    ("wf", ModelKey::Wireframe),
+    ("sd", ModelKey::Shaded),
 ];
 
 /// The letters that start a pair and still run at once: their command alone does no harm before
@@ -183,6 +196,28 @@ mod tests {
         assert_eq!(k.expire(t + Duration::from_millis(500)), None);
         assert_eq!(k.expire(t + Duration::from_millis(760)), Some(ModelKey::Wall));
         assert_eq!(k.pending(), None);
+    }
+
+    #[test]
+    fn the_reference_modellers_other_letters_give_what_is_there_already() {
+        let t = Instant::now();
+        let mut k = KeySequence::default();
+        let mut pair = |a: char, b: char| {
+            k.press(a, t);
+            k.press(b, t + Duration::from_millis(100)).last().copied()
+        };
+        // fitting, mirroring about a drawn axis, a line on the view, selecting, an object
+        assert_eq!((pair('z', 'f'), pair('z', 'e'), pair('d', 'm')), (Some(ModelKey::ZoomAll), Some(ModelKey::ZoomAll), Some(ModelKey::Mirror)));
+        assert_eq!((pair('d', 'l'), pair('m', 'd'), pair('c', 'm')), (Some(ModelKey::DrawLine), Some(ModelKey::Select), Some(ModelKey::Object)));
+        // the view's style
+        assert_eq!((pair('w', 'f'), pair('s', 'd')), (Some(ModelKey::Wireframe), Some(ModelKey::Shaded)));
+        // no two commands on one pair
+        for (i, (p, _)) in PAIRS.iter().enumerate() {
+            assert!(PAIRS[i + 1..].iter().all(|(q, _)| q != p), "{p} twice");
+        }
+        // H alone is still the app's own (it hides) and runs at once: no pair starts with it
+        let mut k = KeySequence::default();
+        assert_eq!(k.steps('h', t), vec![Step::Letter('h')]);
     }
 
     #[test]

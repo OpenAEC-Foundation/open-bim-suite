@@ -1936,7 +1936,8 @@ fn the_tooltips_of_the_modeller_name_the_letters_of_their_commands() {
     assert!(description(&studio, "model.copy").ends_with("(CO)"), "{}", description(&studio, "model.copy"));
     assert!(description(&studio, "annotate.level").ends_with("(LV)"));
     assert!(description(&studio, "edit.offset").ends_with("(OF)"));
-    assert!(description(&studio, "camera.fit").ends_with("(ZA)"));
+    assert!(description(&studio, "camera.fit").ends_with("(ZA, ZF, ZE)"), "{}", description(&studio, "camera.fit"));
+    assert!(description(&studio, "model.mirror").ends_with("(MM, DM)"), "{}", description(&studio, "model.mirror"));
     // a command without letters keeps its own text
     assert_eq!(description(&studio, "file.new"), studio.command("file.new").label);
     let mut viewer = Studio::new(App::default());

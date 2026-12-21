@@ -48,6 +48,8 @@ pub impl ModelKey {
             ModelKey::Extend => crate::app::drawn_edit::PairKind::Extend.label(l),
             ModelKey::Offset => l.text("Offset", "Offset"),
             ModelKey::JoinMitre => l.text("Verstek verbinden", "Join with a mitre"),
+            ModelKey::Wireframe => l.text("Draadmodel", "Wireframe"),
+            ModelKey::Shaded => l.text("Gearceerd", "Shaded"),
         }
     }
 }
@@ -87,6 +89,8 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Trim => "edit.trim",
         ModelKey::Extend => "edit.extend",
         ModelKey::Offset => "edit.offset",
+        ModelKey::Wireframe => "view.wireframe",
+        ModelKey::Shaded => "view.solid",
         ModelKey::CreateSimilar | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::JoinMitre => return None,
     })
 }
@@ -125,7 +129,10 @@ pub fn key_list<'a, M: 'a>(look: openaec_ui::design::Look, l: Language) -> iced:
 /// Whether the command a key gives is one Enter and Space run again: a tool or an edit, not a
 /// move through the view or the selection.
 pub fn repeatable(key: ModelKey) -> bool {
-    !matches!(key, ModelKey::Select | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::ZoomAll | ModelKey::Delete)
+    !matches!(
+        key,
+        ModelKey::Select | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::ZoomAll | ModelKey::Delete | ModelKey::Wireframe | ModelKey::Shaded
+    )
 }
 
 #[easy_ext::ext(KeyActionsExt)]
@@ -278,6 +285,13 @@ pub impl App {
             ModelKey::LevelDown => self.step_level(false),
             ModelKey::ZoomAll => {
                 let _ = self.update(Message::Fit);
+            }
+            // what the view's own commands do, on the letters of the reference modeller
+            ModelKey::Wireframe => {
+                let _ = self.update(Message::Mode(suite_app::viewport::render::RenderMode::Wireframe));
+            }
+            ModelKey::Shaded => {
+                let _ = self.update(Message::Mode(suite_app::viewport::render::RenderMode::Solid));
             }
             // the tools of the drawing shown: they work on a plan or a sheet, and do nothing else
             ModelKey::LevelMark => {
