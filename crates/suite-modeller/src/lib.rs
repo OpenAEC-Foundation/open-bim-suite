@@ -1185,6 +1185,31 @@ pub impl App {
         self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() != bim_core::BaseKind::Connection)).count()
     }
 
+    /// Joins the steel frame of the model: every place two steel members meet without a
+    /// connection gets the one that fits there, sized from their profiles, in one step. The
+    /// status line says how many of each were made and how many the model refused.
+    fn connect_frame(&mut self) {
+        use bim_core::frame_joints::Meeting;
+        let done = self.modeller.model.connect_frame();
+        if done.made.is_empty() && done.refused.is_empty() {
+            self.status = crate::app::Status::Loaded("No steel members meet without a connection: nothing to join".to_string());
+            return;
+        }
+        self.modeller.refusal = done.refused.first().map(|(_, why)| *why);
+        self.show_modelled();
+        let count = |name: &str| done.made.iter().filter(|(_, m)| m.name() == name).count();
+        let mut said: Vec<String> = [Meeting::OnFlange, Meeting::OnWeb, Meeting::InLine, Meeting::Foot]
+            .into_iter()
+            .map(|m| (count(m.name()), m.name().to_lowercase()))
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, name)| format!("{n} {name}{}", if n == 1 { "" } else { "s" }))
+            .collect();
+        if !done.refused.is_empty() {
+            said.push(format!("{} could not be made", done.refused.len()));
+        }
+        self.status = crate::app::Status::Loaded(format!("Steel frame joined: {}", said.join(", ")));
+    }
+
     /// Joins the two selected members, walls or systems: the first is the
     /// primary.
     fn connect_selected(&mut self, kind: ConnectionKind, name: &str) {

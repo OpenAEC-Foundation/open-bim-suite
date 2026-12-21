@@ -63,6 +63,9 @@ pub struct Proposal {
     pub kind: ConnectionKind,
     pub meeting: Meeting,
     pub at: DVec3,
+    /// The plain join (a butt, a mitre) the two have already, which the connection takes the
+    /// place of: a model drawn member by member joins its members so as they are drawn.
+    pub replaces: Option<ElementId>,
 }
 
 /// The sizes of a steel section a connection is sized by (metres): its depth, its width, its web
@@ -210,9 +213,18 @@ fn steel_members(model: &Model) -> Vec<Steel> {
         .collect()
 }
 
-/// Whether a connection of the model joins `a` and `b` already (a cut is no join).
+/// The join of the model between `a` and `b`, if there is one (a cut is no join), and whether it
+/// is a plain one that only trims them (a butt, a mitre): that one a steel connection replaces.
+fn joint(model: &Model, a: ElementId, b: ElementId) -> Option<(ElementId, bool)> {
+    model.connections_of(a).find_map(|e| match &e.shape {
+        Shape::Connection(c) if c.kind != ConnectionKind::Cut && c.joins(b) => Some((e.id, c.others.is_empty() && matches!(c.kind, ConnectionKind::Butt | ConnectionKind::Mitre | ConnectionKind::ButtToProfile))),
+        _ => None,
+    })
+}
+
+/// Whether a connection that is more than a plain join joins `a` and `b` already.
 fn joined(model: &Model, a: ElementId, b: ElementId) -> bool {
-    model.connections_of(a).any(|e| matches!(&e.shape, Shape::Connection(c) if c.kind != ConnectionKind::Cut && c.joins(b)))
+    joint(model, a, b).is_some_and(|(_, plain)| !plain)
 }
 
 /// The connections the steel members of `model` ask for, where none joins them yet: every
@@ -248,16 +260,16 @@ pub fn propose(model: &Model) -> Vec<Proposal> {
                         _ => fin_plate(s.section).map(ConnectionKind::FinPlate),
                     };
                     let Some(kind) = kind else { continue };
-                    Proposal { primary: p.id, secondary: s.id, kind, meeting, at: q }
+                    Proposal { primary: p.id, secondary: s.id, kind, meeting, at: q, replaces: None }
                 } else if steel.iter().any(|t| t.id != p.id && t.id != s.id && { let (along, off) = t.nearest(q); off <= t.reach() && along.min(1.0 - along) * t.member.length > AT_END }) {
                     // two ends at a member that runs through there: each is joined to that one
                     continue;
                 } else if parallel {
-                    Proposal { primary: p.id.min(s.id), secondary: p.id.max(s.id), kind: ConnectionKind::Splice(end_plate(s.section)), meeting: Meeting::InLine, at: q }
+                    Proposal { primary: p.id.min(s.id), secondary: p.id.max(s.id), kind: ConnectionKind::Splice(end_plate(s.section)), meeting: Meeting::InLine, at: q, replaces: None }
                 } else {
                     // a corner: the column runs through, the other ends on it
                     let (through, ending) = if s.upright() && !p.upright() { (s, p) } else { (p, s) };
-                    Proposal { primary: through.id, secondary: ending.id, kind: ConnectionKind::EndPlate(end_plate(ending.section)), meeting: Meeting::Knee, at: q }
+                    Proposal { primary: through.id, secondary: ending.id, kind: ConnectionKind::EndPlate(end_plate(ending.section)), meeting: Meeting::Knee, at: q, replaces: None }
                 };
                 proposals.push(proposal);
             }
@@ -280,8 +292,11 @@ pub fn propose(model: &Model) -> Vec<Proposal> {
             }
         });
         if let Some(under) = under {
-            proposals.push(Proposal { primary: under.id, secondary: column.id, kind: ConnectionKind::BasePlate(base_plate(column.section)), meeting: Meeting::Foot, at: foot });
+            proposals.push(Proposal { primary: under.id, secondary: column.id, kind: ConnectionKind::BasePlate(base_plate(column.section)), meeting: Meeting::Foot, at: foot, replaces: None });
         }
+    }
+    for proposal in &mut proposals {
+        proposal.replaces = joint(model, proposal.primary, proposal.secondary).map(|(id, _)| id);
     }
     proposals
 }
@@ -313,7 +328,17 @@ impl Model {
             let level = self.get(proposal.secondary).and_then(|e| e.level.clone()).or_else(|| steel_members(self).into_iter().find(|s| s.id == proposal.primary).and_then(|s| s.level));
             let grid = self.grid;
             let connection = Shape::Connection(ConnectionDef::new(proposal.kind, proposal.primary, proposal.secondary));
-            match self.add(Element::in_project(&grid, proposal.meeting.name(), level, connection)) {
+            // a plain join between the two becomes the connection: the same element, renamed
+            let made = match proposal.replaces.and_then(|id| self.get(id).cloned()) {
+                Some(mut plain) => {
+                    plain.shape = connection;
+                    plain.name = proposal.meeting.name().to_string();
+                    let id = plain.id;
+                    self.replace(plain).map(|()| id)
+                }
+                None => self.add(Element::in_project(&grid, proposal.meeting.name(), level, connection)),
+            };
+            match made {
                 Ok(id) => done.made.push((id, proposal.meeting)),
                 Err(why) => done.refused.push((proposal, why)),
             }
@@ -441,6 +466,23 @@ mod tests {
         assert!(propose(&m).is_empty());
         let again = m.connect_frame();
         assert!(again.made.is_empty());
+    }
+
+    #[test]
+    fn a_plain_join_becomes_the_connection_and_one_kept_apart_stays_apart() {
+        let (mut m, [_, a, b, _, first, second, ..]) = portal();
+        // as a model drawn member by member has them: the beam butts on the column
+        let butt = add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Butt, a, first)));
+        // and two the user keeps apart
+        add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Apart, b, second)));
+        let before = m.len();
+        let done = m.connect_frame();
+        assert!(done.refused.is_empty(), "{:?}", done.refused);
+        // the butt is the end plate now, the same element; the pair kept apart got none
+        assert!(done.made.contains(&(butt, Meeting::Knee)));
+        assert!(matches!(&m.get(butt).unwrap().shape, Shape::Connection(c) if matches!(c.kind, ConnectionKind::EndPlate(_))));
+        assert_eq!(m.get(butt).unwrap().name, "End plate");
+        assert_eq!((done.made.len(), m.len()), (8, before + 7));
     }
 
     #[test]

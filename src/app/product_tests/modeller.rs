@@ -10100,6 +10100,34 @@ pub mod join_finishes {
     }
 
     #[test]
+    fn connect_frame_joins_the_steel_members_that_meet_in_one_step() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let steel = |start: [f64; 3], end: [f64; 3], profile: &str, roll: f64| Shape::Linear(LinearDef { start: DVec3::from(start), end: DVec3::from(end), profile: ProfileDef::steel(profile).unwrap(), roll, role: Default::default() });
+        let column = app.add_element("Column", None, steel([0.0, 0.0, 0.0], [0.0, 0.0, 4.0], "HEA 200", std::f64::consts::FRAC_PI_2)).unwrap();
+        let beam = app.add_element("Beam", None, steel([0.0, 0.0, 3.0], [5.0, 0.0, 3.0], "IPE 300", 0.0)).unwrap();
+        let _secondary = app.add_element("Secondary", None, steel([2.5, 0.0, 3.0], [2.5, 4.0, 3.0], "IPE 200", 0.0)).unwrap();
+        app.keep_model_history();
+        let before = app.modeller.model.len();
+        let _ = app.update(Message::ConnectFrame);
+        let kinds: Vec<ConnectionKind> = joins(&app).into_iter().map(|id| line_of(&app, id).0).collect();
+        assert_eq!(kinds.iter().filter(|k| matches!(k, ConnectionKind::EndPlate(_))).count(), 1, "{kinds:?}");
+        assert_eq!(kinds.iter().filter(|k| matches!(k, ConnectionKind::FinPlate(_))).count(), 1, "{kinds:?}");
+        // the end plate joins the column and the beam, and says so in the status line
+        assert!(app.modeller.model.connections_of(column).any(|e| matches!(&e.shape, Shape::Connection(c) if c.joins(beam) && matches!(c.kind, ConnectionKind::EndPlate(_)))));
+        assert!(matches!(&app.status, crate::app::Status::Loaded(said) if said.contains("1 end plate") && said.contains("1 fin plate")), "{:?}", app.status);
+        assert!(app.modeller.refusal.is_none());
+        // asked again there is nothing to join, and one undo takes all of it back
+        let joined = app.modeller.model.clone();
+        let _ = app.update(Message::ConnectFrame);
+        assert_eq!(app.modeller.model, joined);
+        app.keep_model_history();
+        let _ = app.update(Message::Undo);
+        assert!(joins(&app).iter().all(|id| !matches!(line_of(&app, *id).0, ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_))));
+        assert!(app.modeller.model.len() <= before);
+    }
+
+    #[test]
     fn an_end_plate_goes_against_the_web_of_an_i_section_when_asked() {
         let (mut app, column, beam) = i_column_and_beam();
         app.select_modelled_all(&[column, beam]);
