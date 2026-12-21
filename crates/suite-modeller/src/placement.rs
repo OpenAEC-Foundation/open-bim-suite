@@ -247,7 +247,7 @@ pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'s
         ModelTool::Stair => vec![width, height, (F::Sill, l.text("Aantal optreden", "Risers")), (F::Depth, l.text("Aantrede", "Going")), base],
         ModelTool::Linear(kind) => match reference(kind) {
             Reference::Stands => vec![width, depth, height, base],
-            Reference::Top => vec![width, (F::Depth, l.text("Profielhoogte", "Profile height")), (F::Height, l.text("Bovenkant", "Top height"))],
+            Reference::Top => vec![width, (F::Depth, l.text("Profielhoogte", "Profile height")), (F::Height, l.text("Bovenkant", "Top height")), (F::Offset, l.text("Stijging", "Rise"))],
             Reference::Centre => {
                 // a round section has a diameter only; a kind that falls (a pipe) a fall as well
                 let mut rows = if kind.is_round(round) { vec![(F::Width, l.text("Diameter", "Diameter"))] } else { vec![width, (F::Depth, l.text("Hoogte", "Height"))] };

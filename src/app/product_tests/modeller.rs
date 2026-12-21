@@ -3626,6 +3626,29 @@ pub mod placement {
         assert!(with_typed(ModelTool::Linear(bim_core::LinearKind::Column), &Settings::default_for(ModelTool::Linear(bim_core::LinearKind::Column)), PlaceField::Height, "-1").is_none());
     }
 
+    /// A brace or a rafter: its end lies higher (or lower) than its start by the rise typed.
+    #[test]
+    fn a_beam_with_a_rise_slopes_up_to_its_end() {
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));
+        place(&mut app, PlaceMessage::Field(PlaceField::Depth, "0.2".into()));
+        place(&mut app, PlaceMessage::Field(PlaceField::Height, "0.5".into()));
+        place(&mut app, PlaceMessage::Field(PlaceField::Offset, "3.2".into()));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        let beam = app.modeller.model.iter().last().unwrap();
+        let Shape::Linear(l) = beam.shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert!((l.start.z - 0.4).abs() < 1e-9 && (l.end.z - 3.6).abs() < 1e-9 && (l.end.x - 4.0).abs() < 1e-9, "{l:?}");
+        // without a rise it lies level, as it did
+        place(&mut app, PlaceMessage::Field(PlaceField::Offset, "0".into()));
+        place(&mut app, PlaceMessage::Chain(false));
+        click(&mut app, 0.0, 2.0);
+        click(&mut app, 4.0, 2.0);
+        let level = app.modeller.model.iter().last().unwrap();
+        let Shape::Linear(l) = level.shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert!((l.end.z - l.start.z).abs() < 1e-9, "{l:?}");
+    }
+
     #[test]
     fn create_similar_starts_a_fresh_wall_with_the_selected_offset() {
         let mut app = modelling();

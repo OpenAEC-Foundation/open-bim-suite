@@ -1546,11 +1546,12 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
                     let base = z + s.offset;
                     (a.truncate().extend(base), a.truncate().extend(base + up_to(base)))
                 }
-                // its top lies at the top of the storey, or at the height typed above its level
+                // its top lies at the top of the storey, or at the height typed above its level;
+                // its rise takes its end up from there (a rafter, a brace) or down
                 Reference::Top => {
                     let half = profile.profile().map_or(s.depth / 2.0, |p| p.outer().iter().map(|q| q.y).fold(0.0, f64::max));
                     let up = DVec3::Z * (z + s.height.unwrap_or(storey) - half - a.z);
-                    (a + up, b + up)
+                    (a + up, b + up + DVec3::Z * s.offset)
                 }
                 // its rise takes its end up (a slope; a riser when both clicks are one point) and
                 // a kind that falls drops as it runs: 1 in `sill`
