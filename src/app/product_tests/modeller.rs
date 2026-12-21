@@ -7587,6 +7587,48 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn a_wall_lands_on_the_faces_and_corners_of_another_element() {
+        let wall_start = |app: &App| {
+            let grid = app.modeller.model.grid;
+            app.modeller.model.iter().find_map(|e| match e.shape_in_project(&grid) {
+                Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, .. }, .. }) => Some(start),
+                _ => None,
+            }).expect("a wall")
+        };
+        // an object 8 by 8 about the origin, and a square column 6 by 6 at (20, 0): large, so that
+        // a face, its middle and its corners are well apart on the screen
+        let with = || {
+            let mut app = modelling();
+            let block = bim_core::PointDef { at: DVec3::ZERO, rotation: 0.0, size: DVec3::new(8.0, 8.0, 2.0), opening: None, mirrored: false, role: Default::default() };
+            app.add_element("Block", None, Shape::Point(block)).unwrap();
+            let column = bim_core::LinearDef { start: DVec3::new(20.0, 0.0, 0.0), end: DVec3::new(20.0, 0.0, 3.0), profile: bim_core::ProfileDef::Rectangle { width: 6.0, height: 6.0 }, roll: 0.0, role: Default::default() };
+            app.add_element("Column", None, Shape::Linear(column)).unwrap();
+            app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+            app
+        };
+        // near the block's east face, well away from its middle and its corners: on that face
+        let mut app = with();
+        click(&mut app, 4.07, 2.0);
+        click(&mut app, 9.0, 2.0);
+        assert!(wall_start(&app).distance(glam::DVec2::new(4.0, 2.0)) < 1e-4, "{}", wall_start(&app));
+        // near its corner: on the corner
+        let mut app = with();
+        click(&mut app, 4.06, 3.94);
+        click(&mut app, 9.0, 4.0);
+        assert!(wall_start(&app).distance(glam::DVec2::new(4.0, 4.0)) < 1e-6, "{}", wall_start(&app));
+        // near the column's west face: on that face, not on its centre three metres away
+        let mut app = with();
+        click(&mut app, 16.94, 1.5);
+        click(&mut app, 12.0, 1.5);
+        assert!(wall_start(&app).distance(glam::DVec2::new(17.0, 1.5)) < 1e-4, "{}", wall_start(&app));
+        // and at its centre the centre is still what a click takes
+        let mut app = with();
+        click(&mut app, 20.05, 0.04);
+        click(&mut app, 30.0, 0.0);
+        assert!(wall_start(&app).distance(glam::DVec2::new(20.0, 0.0)) < 1e-6, "{}", wall_start(&app));
+    }
+
+    #[test]
     fn a_wall_lands_on_the_grid_line_of_a_file_open_beside_the_project() {
         let wall_start = |app: &App| match app.modeller.model.iter().next().unwrap().shape_in_project(&app.modeller.model.grid) {
             Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, .. }, .. }) => start,

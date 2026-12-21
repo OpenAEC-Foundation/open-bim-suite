@@ -1,7 +1,8 @@
 //! What a click of a tool lands on, each kind switched on or off at the right of the status bar:
 //! the ends and corners of elements, the middles of their lines, the grid lines' ends and
 //! crossings, the nearest point on a line, straight on from the last point, and whole
-//! centimetres.
+//! centimetres. The faces of the elements are lines and corners to land on as their axes are: a
+//! wall drawn, moved or copied meets the side of another wall, of a column or of a stair.
 
 use crate::app::App;
 use bim_core::element::PlanarForm;
@@ -45,6 +46,75 @@ pub impl App {
             }
         }
         lines.extend(self.shown_grid_segments());
+        lines.retain(|(a, b)| (*b - *a).length_squared() > 1e-12);
+        lines
+    }
+
+    /// The faces of the elements as a click can land on them, in plan: the outline of each as a
+    /// closed ring. Both sides and both ends of a wall and of a standing system (as thick as
+    /// all its layers), the outline of a column's profile (the rectangle that holds it when it
+    /// is round or has many corners), both sides and both ends of a beam, a duct or a pipe, the
+    /// sides of every flight of a stair, and the footprint of an object. A floor's edges are
+    /// lines to land on already. Not those of element `except`.
+    fn face_outlines_except(&self, except: bim_core::ElementId) -> Vec<Vec<DVec2>> {
+        let grid = self.modeller.model.grid;
+        let mut rings: Vec<Vec<DVec2>> = Vec::new();
+        // the rectangle from `a` to `b` that reaches `lo` to its right and `hi` to its left
+        let band = |a: DVec2, b: DVec2, lo: f64, hi: f64| -> Option<Vec<DVec2>> {
+            let left = (b - a).try_normalize()?.perp();
+            (hi - lo > 1e-9).then(|| vec![a + left * lo, b + left * lo, b + left * hi, a + left * hi])
+        };
+        for e in self.modeller.model.iter().filter(|e| e.id != except) {
+            match e.shape_in_project(&grid) {
+                Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => {
+                    let half = p.total_thickness() / 2.0;
+                    rings.extend(band(start, end, -half, half));
+                }
+                Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape, .. }, .. }) => match shape {
+                    bim_core::StairShape::Run { path, width } => rings.extend(path.windows(2).filter_map(|w| band(w[0], w[1], -width / 2.0, width / 2.0))),
+                    bim_core::StairShape::Outline { outline, .. } => rings.push(outline),
+                },
+                Shape::Planar(_) => {}
+                // a standing system: from the face of its innermost layer to that of its outermost
+                // (a layer's offset is to the exterior, which is to the right of its line)
+                Shape::System(s) if !s.lies() => {
+                    let own = s.member.y.max(s.panel) / 2.0;
+                    let (inner, outer) = s.system_type.iter().flat_map(|t| &t.layers).fold((-own, own), |(lo, hi), l| (lo.min(l.offset - l.depth() / 2.0), hi.max(l.offset + l.depth() / 2.0)));
+                    rings.extend(band(s.start, s.end, -outer, -inner));
+                }
+                Shape::System(_) => {}
+                Shape::Linear(l) => {
+                    let (Ok((axes, _)), Ok(profile)) = (bim_core::element::linear_axes(&l), l.profile.profile()) else { continue };
+                    let outer = profile.outer();
+                    let (lo, hi) = outer.iter().fold((DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+                    let plan = |p: DVec2| (axes.origin + axes.x * p.x + axes.y * p.y).truncate();
+                    if (l.end - l.start).truncate().length() < 1e-9 {
+                        // upright: its profile as it stands
+                        let simple = outer.len() <= 16;
+                        rings.push(if simple { outer.iter().map(|p| plan(*p)).collect() } else { [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)].map(plan).to_vec() });
+                    } else {
+                        // along its line: as wide as its profile is across it (its x lies level)
+                        rings.extend(band(l.start.truncate(), l.end.truncate(), lo.x.min(-hi.x), hi.x.max(-lo.x)));
+                    }
+                }
+                Shape::Point(p) => {
+                    let (sin, cos) = p.rotation.sin_cos();
+                    let (along, across) = (DVec2::new(cos, sin), DVec2::new(-sin, cos));
+                    let (w, d) = (p.size.x / 2.0, p.size.y / 2.0);
+                    if w > 1e-9 && d > 1e-9 {
+                        let at = p.at.truncate();
+                        rings.push(vec![at - along * w - across * d, at + along * w - across * d, at + along * w + across * d, at - along * w + across * d]);
+                    }
+                }
+                Shape::Connection(_) => {}
+            }
+        }
+        rings
+    }
+
+    /// The sides of [`SnapsExt::face_outlines_except`] as lines to land on.
+    fn face_lines_except(&self, except: bim_core::ElementId) -> Vec<(DVec2, DVec2)> {
+        let mut lines: Vec<(DVec2, DVec2)> = self.face_outlines_except(except).iter().flat_map(|ring| (0..ring.len()).map(|k| (ring[k], ring[(k + 1) % ring.len()])).collect::<Vec<_>>()).collect();
         lines.retain(|(a, b)| (*b - *a).length_squared() > 1e-12);
         lines
     }
