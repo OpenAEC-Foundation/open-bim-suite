@@ -5815,7 +5815,7 @@ pub mod structure {
         let exchange = app.bar_exchange().expect("the bending schedule");
         let lines: Vec<&str> = exchange.lines().collect();
         assert_eq!(lines.len(), 3);
-        assert!(lines[0].contains("@p1@l5940@n3@") && lines[0].contains("@d16@gB500B@") && lines[2].contains("@p3@l1468@n40@") && lines[2].contains("@Gl80@w135@l240@w90@l440@w90@l240@w90@l440@w135@l80@w0@C"), "{exchange}");
+        assert!(lines[0].contains("@p1@l5940@n3@") && lines[0].contains("@d16@gB500B@") && lines[2].contains("@p3@l1520@n40@") && lines[2].contains("@Gl80@w135@l240@w90@l440@w90@l240@w90@l440@w135@l80@w0@C"), "{exchange}");
         // a beam longer than the bars are delivered in: its bars are pieces that lap (4a, 4b)
         let long = app.add_element("Long", app.work_plane().2, Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(0.0, 8.0, 3.0), end: DVec3::new(20.0, 8.0, 3.0), profile: ProfileDef::Rectangle { width: 0.3, height: 0.5 }, roll: 0.0 })).unwrap();
         select(&mut app, long);
@@ -5825,6 +5825,18 @@ pub mod structure {
         // top bars Ø12, held poorly: a lap of 1.5 × 613 mm, in whole centimetres 920
         assert_eq!(of_long[..2], [["4a", "top", "12", "2", "12000"], ["4b", "top", "12", "2", "8860"]], "{of_long:?}");
         assert!(of_long[2][0] == "5a" && of_long[4][..2] == ["6", "stirrup"], "{of_long:?}");
+        // the rules of the project: bars delivered 16 m long, a quarter of them lapped at one place
+        let rules = app.document.bar_rules();
+        let _ = app.update(Message::BarRules(bim_core::reinforcement::detailing::Detailing { stock: 16.0, lapped: 0.25, ..rules }));
+        let listed = app.schedules.iter().find(|s| s.name == "Bar schedule").unwrap();
+        let top: Vec<String> = listed.rows.iter().filter(|r| r.elements == vec![long.0]).take(2).map(|r| r.cells[8].clone().unwrap_or_default()).collect();
+        // a lap of 613 mm, in whole centimetres 620: 16 m and 19.94 - 16 + 0.62
+        assert_eq!(top, ["16000", "4560"]);
+        // they are kept with the file, and rules that cannot be are not taken
+        assert!(serde_json::to_string(&app.document.ifcx_drawing_nodes()).unwrap().contains(r#""bar_rules":{"fck":30.0,"fyk":500.0,"lapped":0.25,"stock":16.0}"#));
+        let _ = app.update(Message::BarRules(bim_core::reinforcement::detailing::Detailing { stock: 0.0, ..rules }));
+        assert_eq!(app.document.bar_rules().stock, 16.0);
+        let _ = app.update(Message::BarRules(rules));
         select(&mut app, long);
         let _ = app.update(Message::Reinforce(false));
         assert!(app.modeller.model.get(long).unwrap().reinforcement.is_none());

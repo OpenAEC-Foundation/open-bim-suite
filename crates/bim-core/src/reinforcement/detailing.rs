@@ -13,8 +13,8 @@
 //! - **Stock.** A bar longer than the stock length is made of pieces that lap.
 //! - **Schedule.** Equal bars get one mark ([`marks`]); the totals per diameter are the order.
 //! - **Exchange.** [`bvbs`] writes the schedule as BF2D lines of the BVBS exchange format
-//!   (guideline 2.0), which bending machines read. Written after the published format; it has
-//!   not been read into a machine yet.
+//!   (guideline 3.1), which bending machines read. The tests write the guideline's own example
+//!   lines, checksum and all; a file has not been read into a machine yet.
 //! - **From a calculation.** [`practical`] turns the steel a calculation asks for (mm² per
 //!   metre) into bars a fixer lays: a diameter and a spacing.
 
@@ -321,25 +321,35 @@ pub fn quantities(schedule: &[Mark], concrete: f64) -> (f64, Option<f64>, Option
     (weight, (concrete > 0.0).then(|| weight / concrete), mean)
 }
 
+/// The checksum that closes a BVBS record: `text` is the record up to and with the `C` of its
+/// checksum block; 96 less the sum of its characters modulo 32.
+pub fn checksum(text: &str) -> u32 {
+    96 - text.bytes().map(u32::from).sum::<u32>() % 32
+}
+
 /// A schedule as the lines of a BVBS exchange file (BF2D, a bar bent in one plane): per mark its
-/// project and drawing, its number, the length it is cut to, how many, the weight of one, its
-/// diameter, its steel grade and its mandrel, then its legs and bends, and a checksum. Lengths
-/// in whole millimetres, the lines ended as the format asks (CR LF).
-pub fn bvbs(project: &str, drawing: &str, grade: &str, schedule: &[Mark]) -> String {
+/// project, its drawing and that drawing's revision, its number, its length, how many, the
+/// weight of one, its diameter, its steel grade and its mandrel, then its legs (outside sizes)
+/// and bends, and a checksum. The length is the sum of the legs, as the guideline's examples
+/// give it: what a bar is cut to, round its bends, the shop works out from the legs. Lengths in
+/// whole millimetres, the lines ended as the format asks (CR LF).
+pub fn bvbs(project: &str, drawing: &str, revision: &str, grade: &str, schedule: &[Mark]) -> String {
     // the format's separator may not stand in a name
     let plain = |text: &str| text.replace(['@', '\r', '\n'], " ");
     let mm = |metres: f64| (metres * 1000.0).round() as i64;
     let mut out = String::new();
     for mark in schedule {
         let bar = &mark.bar;
+        let legs: f64 = bar.legs.iter().sum();
         let mut line = format!(
-            "BF2D@Hj{}@r{}@i@p{}@l{}@n{}@e{:.3}@d{}@g{}@s{}@v@G",
+            "BF2D@Hj{}@r{}@i{}@p{}@l{}@n{}@e{:.3}@d{}@g{}@s{}@v@G",
             plain(project),
             plain(drawing),
+            plain(revision),
             mark.number,
-            mm(bar.length()),
+            mm(legs),
             mark.count,
-            bar.weight(),
+            PI * bar.diameter * bar.diameter / 4.0 * legs * STEEL_DENSITY,
             mm(bar.diameter),
             plain(grade),
             mm(mandrel(bar.diameter)),
@@ -348,10 +358,8 @@ pub fn bvbs(project: &str, drawing: &str, grade: &str, schedule: &[Mark]) -> Str
             let bend = bar.bends.get(k).copied().unwrap_or(0.0);
             line += &format!("l{}@w{}@", mm(*leg), bend.round() as i64);
         }
-        // the checksum: 96 less the sum of every character up to and with its own letter, modulo 32
         line.push('C');
-        let sum: u32 = line.bytes().map(u32::from).sum();
-        line += &format!("{}@\r\n", 96 - sum % 32);
+        line += &format!("{}@\r\n", checksum(&line));
         out += &line;
     }
     out
@@ -483,6 +491,20 @@ pub struct Detailing {
     pub stock: f64,
     /// 0 to 1: all bars lapped at one place (1) asks for the longest lap.
     pub lapped: f64,
+}
+
+impl Detailing {
+    /// These rules in concrete of strength class `grade` ("C35/45": its cylinder strength);
+    /// as they are where the class is none or cannot be read.
+    pub fn in_concrete(self, grade: Option<&str>) -> Self {
+        let read = grade.and_then(|g| g.trim().strip_prefix(['C', 'c'])?.split('/').next()?.trim().parse::<f64>().ok()).filter(|fck| *fck >= 12.0 && *fck <= 100.0);
+        Self { fck: read.unwrap_or(self.fck), ..self }
+    }
+
+    /// The steel as an order names it: "B500B".
+    pub fn steel(&self) -> String {
+        format!("B{:.0}B", self.fyk)
+    }
 }
 
 impl Default for Detailing {
@@ -719,12 +741,38 @@ mod tests {
     }
 
     #[test]
+    fn the_examples_of_the_guideline_are_written_as_the_guideline_prints_them() {
+        // the worked example of the checksum
+        assert_eq!(checksum("abcde@C"), 78);
+        let written = |bar: Bent| bvbs("TestPDF", "417", "a", "B500A", &[Mark { number: 1, bar, count: 10 }]);
+        // example 1: an L of 400 and 600
+        assert_eq!(written(Bent::l(0.4, 0.6, 0.012)), "BF2D@HjTestPDF@r417@ia@p1@l1000@n10@e0.888@d12@gB500A@s48@v@Gl400@w90@l600@w0@C72@\r\n");
+        // example 2: a bar of 600 with a hook of 180° and 100 at both ends
+        let hooks = Bent::straight(0.6, 0.012).hooked(Some((180.0, 0.1)), Some((180.0, 0.1)));
+        assert_eq!(written(hooks), "BF2D@HjTestPDF@r417@ia@p1@l800@n10@e0.710@d12@gB500A@s48@v@Gl100@w180@l600@w180@l100@w0@C71@\r\n");
+        // example 3: up, along, a crank of 45° down and back
+        let cranked = Bent { diameter: 0.012, legs: vec![0.1, 0.3, 0.424, 0.3, 0.1], bends: vec![90.0, 45.0, -45.0, -90.0] };
+        assert_eq!(written(cranked), "BF2D@HjTestPDF@r417@ia@p1@l1224@n10@e1.087@d12@gB500A@s48@v@Gl100@w90@l300@w45@l424@w-45@l300@w-90@l100@w0@C82@\r\n");
+    }
+
+    #[test]
+    fn the_rules_take_the_concrete_of_an_element_and_name_the_steel() {
+        let rules = Detailing::default();
+        assert_eq!(rules.in_concrete(Some("C35/45")).fck, 35.0);
+        assert_eq!((rules.in_concrete(Some("S355")).fck, rules.in_concrete(None).fck, rules.in_concrete(Some("C5/6")).fck), (30.0, 30.0, 30.0));
+        assert_eq!(rules.steel(), "B500B");
+        // stronger concrete holds a bar better: a shorter lap
+        let row = BarRow { kind: BarKind::NetBottom, diameter: 0.016, count: 1, length: 20.0, shape: BarShape::Straight };
+        assert!(row.pieces(&rules.in_concrete(Some("C45/55")))[1].0.length() < row.pieces(&rules)[1].0.length());
+    }
+
+    #[test]
     fn a_schedule_is_written_as_lines_a_bending_machine_reads() {
         let schedule = marks(&[(Bent::l(0.5, 0.3, 0.012), 8)]);
-        let file = bvbs("Project@1", "W-01", "B500B", &schedule);
+        let file = bvbs("Project@1", "W-01", "", "B500B", &schedule);
         assert!(file.ends_with("@\r\n") && file.lines().count() == 1);
         // the separator in a name is taken out; one leg after the other, each with its bend
-        assert!(file.starts_with("BF2D@HjProject 1@rW-01@i@p1@l775@n8@e0.688@d12@gB500B@s48@v@Gl500@w90@l300@w0@C"), "{file}");
+        assert!(file.starts_with("BF2D@HjProject 1@rW-01@i@p1@l800@n8@e0.710@d12@gB500B@s48@v@Gl500@w90@l300@w0@C"), "{file}");
         // the checksum closes the line: with it, the characters up to and with its letter sum to 96 modulo 32
         let (body, sum) = file.trim_end().trim_end_matches('@').rsplit_once('C').unwrap();
         let counted: u32 = body.bytes().map(u32::from).sum::<u32>() + u32::from(b'C');

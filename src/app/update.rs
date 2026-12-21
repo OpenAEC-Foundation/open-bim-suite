@@ -1237,6 +1237,12 @@ pub impl App {
             Message::CloseSchedule(i) => return self.close_schedule(i),
             Message::ExportSchedules => return self.export_schedules(),
             Message::ExportBars => return self.export_bars(),
+            Message::BarRules(rules) => {
+                // the schedule says its bars anew: other laps, other pieces
+                if self.document.set_bar_rules(rules) {
+                    self.list_bars();
+                }
+            }
             Message::ScheduleRow(s, r) => self.select_row(s, r),
             Message::ScheduleScroll(v) => return self.scrolled(v),
             Message::OpenIfc => return self.open_ifc(),

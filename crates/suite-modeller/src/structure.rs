@@ -344,11 +344,14 @@ pub impl crate::app::App {
     /// cut (see `bim_core::reinforcement::detailing`), equal bars of all elements under one
     /// mark. Empty when nothing is reinforced.
     fn bending_marks(&self) -> Vec<bim_core::reinforcement::detailing::Mark> {
-        use bim_core::reinforcement::detailing::{marks, Detailing};
-        let rules = Detailing::default();
+        let rules = self.document.bar_rules();
         let model = &self.modeller.model;
-        let bars: Vec<_> = model.iter().filter_map(|e| crate::element_props::bars_of(model, e)?.ok()).flatten().flat_map(|row| row.pieces(&rules)).collect();
-        marks(&bars)
+        let bars: Vec<_> = model
+            .iter()
+            .filter_map(|e| Some((rules.in_concrete(e.grade.as_deref()), crate::element_props::bars_of(model, e)?.ok()?)))
+            .flat_map(|(rules, rows)| rows.into_iter().flat_map(move |row| row.pieces(&rules)))
+            .collect();
+        bim_core::reinforcement::detailing::marks(&bars)
     }
 
     /// The bending schedule as a file a bending machine reads (the BVBS exchange format), named
@@ -359,7 +362,7 @@ pub impl crate::app::App {
             return None;
         }
         let project = self.model.as_ref().and_then(|m| m.path.file_stem().map(|s| s.to_string_lossy().into_owned())).unwrap_or_else(|| "project".into());
-        Some(bim_core::reinforcement::detailing::bvbs(&project, "1", "B500B", &schedule))
+        Some(bim_core::reinforcement::detailing::bvbs(&project, "1", "", &self.document.bar_rules().steel(), &schedule))
     }
 
     /// The mark of the first row `id` has in the bar schedule: its rows are marked on from it.
@@ -401,7 +404,8 @@ pub impl crate::app::App {
                 let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
                 // the bar as the shop makes it: cut to the length of its centre line round its
                 // bends, and one longer than the stock as the pieces that lap (3a, 3b, …)
-                let pieces = bar.pieces(&bim_core::reinforcement::detailing::Detailing::default());
+                // (by the rules of the project, in the concrete of the element itself when it names one)
+                let pieces = bar.pieces(&self.document.bar_rules().in_concrete(e.grade.as_deref()));
                 for (k, (piece, count)) in pieces.iter().enumerate() {
                     let marked = if pieces.len() > 1 { format!("{mark}{}", (b'a' + (k as u8).min(25)) as char) } else { mark.to_string() };
                     let cells = [

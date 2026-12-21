@@ -320,7 +320,7 @@ impl App {
         }
         if let Some(Ok(bars)) = crate::app::common::bars::bars_of(&self.modeller.model, e) {
             // as the bending shop makes them: cut to their centre lines, long ones in pieces that lap
-            let rules = bim_core::reinforcement::detailing::Detailing::default();
+            let rules = self.document.bar_rules().in_concrete(e.grade.as_deref());
             let weight: f64 = bars.iter().flat_map(|b| b.pieces(&rules)).map(|(piece, count)| piece.weight() * f64::from(count)).sum();
             let what = match (&e.reinforcement, &e.nets) {
                 (Some(r), _) => crate::app::common::bars::bars_text(r),

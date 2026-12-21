@@ -392,7 +392,7 @@ pub impl App {
         }
         // a schedule's table shows: the export of the schedules
         if self.schedule_export_shown() {
-            content = content.push(section(l.text("Staten", "Schedules"))).push(self.schedule_export_control(p)).push(rule::horizontal(1));
+            content = content.push(section(l.text("Staten", "Schedules"))).push(self.schedule_export_control(p, l)).push(rule::horizontal(1));
         }
         // the view shown: how it shows, what a tool on waits for, or what is picked on it
         if let Some(rows) = self.view_mark_properties(p, l) {

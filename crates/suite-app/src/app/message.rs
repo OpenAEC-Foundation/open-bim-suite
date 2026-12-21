@@ -366,6 +366,8 @@ pub enum Message {
     ExportSchedules,
     /// Writes the bending schedule as a file for the bending machine, asked where.
     ExportBars,
+    /// Details the reinforcement of the project with these rules (concrete, stock length, laps).
+    BarRules(bim_core::reinforcement::detailing::Detailing),
     /// Select the elements of a schedule row: schedule, row.
     ScheduleRow(usize, usize),
     ScheduleScroll(scrollable::Viewport),

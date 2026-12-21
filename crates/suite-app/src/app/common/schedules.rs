@@ -343,7 +343,7 @@ impl App {
 
     /// The export of every schedule of the file to an Excel workbook, a sheet each: for the
     /// right pane, so no button stands over the table.
-    pub fn schedule_export_control(&self, p: Palette) -> Element<'_, Message> {
+    pub fn schedule_export_control(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let excel = button(text("Excel").size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::ExportSchedules);
         // with reinforcement in the model: its bending schedule for the bending machine
         let bars = self.bar_exchange().is_some().then(|| button(text("BVBS").size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::ExportBars));
@@ -351,7 +351,33 @@ impl App {
         if let Some(bars) = bars {
             controls = controls.push(bars);
         }
-        container(controls).padding([2, 8]).into()
+        let mut all = iced::widget::Column::new().spacing(6).push(controls);
+        if self.bar_exchange().is_some() {
+            // what the bars are detailed with: a choice a row, the one in force marked
+            let rules = self.document.bar_rules();
+            let choice = move |label: String, on: bool, to: bim_core::reinforcement::detailing::Detailing| button(text(label).size(11)).padding([3, 8]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::BarRules(to));
+            let named = |name: &'static str| text(name).size(11).color(p.text_secondary);
+            let mut concrete = iced::widget::Row::new().spacing(4);
+            for fck in [20.0, 25.0, 30.0, 35.0, 45.0] {
+                concrete = concrete.push(choice(format!("C{fck:.0}"), rules.fck == fck, bim_core::reinforcement::detailing::Detailing { fck, ..rules }));
+            }
+            let mut stock = iced::widget::Row::new().spacing(4);
+            for length in [6.0, 12.0, 14.0, 16.0] {
+                stock = stock.push(choice(format!("{length:.0} m"), rules.stock == length, bim_core::reinforcement::detailing::Detailing { stock: length, ..rules }));
+            }
+            let mut lapped = iced::widget::Row::new().spacing(4);
+            for (share, label) in [(0.25, "25%"), (1.0 / 3.0, "33%"), (0.5, "50%"), (1.0, "100%")] {
+                lapped = lapped.push(choice(label.to_string(), (rules.lapped - share).abs() < 1e-9, bim_core::reinforcement::detailing::Detailing { lapped: share, ..rules }));
+            }
+            all = all
+                .push(named(l.text("Beton, waar een element geen klasse noemt", "Concrete, where an element names no class")))
+                .push(concrete)
+                .push(named(l.text("Handelslengte", "Stock length")))
+                .push(stock)
+                .push(named(l.text("Staven op één plek gelast", "Bars lapped at one place")))
+                .push(lapped);
+        }
+        container(all).padding([2, 8]).into()
     }
 
     /// The rows scrolled: remembers which are in sight and moves the headings along.

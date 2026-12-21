@@ -83,6 +83,9 @@ pub struct Document {
     reference_height: Option<f64>,
     /// How a level and a level mark show their height.
     level_basis: bim_core::LevelBasis,
+    /// What the reinforcement of the project is detailed with: the concrete of an element that
+    /// names none, the steel, the length bars are delivered in, and the part lapped at one place.
+    bar_rules: bim_core::reinforcement::detailing::Detailing,
 }
 
 impl Document {
