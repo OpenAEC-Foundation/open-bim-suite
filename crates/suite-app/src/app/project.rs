@@ -123,7 +123,8 @@ impl App {
         // around a page that switches its models on one by one, the view stays where it looks: a
         // model that is added (or read ahead, switched off) does not send it back to the whole
         let looks = (self.models_apart && self.model.is_some()).then_some(self.camera);
-        self.set_scene(Arc::new(Model::combine_labelled(&sources, &moves, &turns, &self.model_labels())));
+        let scene = self.compose_files(&sources, &moves, &turns);
+        self.set_scene(Arc::new(scene));
         self.restore_model_visibility();
         if let Some(camera) = looks {
             self.anim = None;
@@ -139,6 +140,17 @@ impl App {
                 loaded.push_str(" · ");
                 loaded.push_str(&said);
             }
+        }
+    }
+
+    /// Use the same placement cache for linking, deferred drawings and edits.
+    /// A source with a changed transform or id mapping gets fresh geometry.
+    pub(crate) fn compose_files(&mut self, sources: &[Arc<Model>], moves: &[glam::DVec3], turns: &[f64]) -> Model {
+        let labels = self.model_labels();
+        if self.modeller.in_modeller {
+            Model::combine_edited(sources, moves, turns, &labels, &mut self.modeller.kept.properties)
+        } else {
+            Model::combine_labelled(sources, moves, turns, &labels)
         }
     }
 
@@ -217,7 +229,7 @@ impl App {
         }).collect());
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         self.collab_before_scene_change();
-        self.model = Some(model);
+        let previous = self.model.replace(model);
         #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
         self.refresh_package_index();
         self.section = None;
@@ -256,7 +268,10 @@ impl App {
         self.measurements.clear();
         self.flip_up = false;
         self.layer_filter.clear();
-        self.explode_index = self.model.as_deref().map(|m| Arc::new(ExplodeIndex::new(m)));
+        // Linked models keep each unchanged layer's vertex-to-element index.
+        let reuse = previous.as_deref().filter(|_| self.modeller.in_modeller && self.models.len() > 1)
+            .zip(self.explode_index.as_deref());
+        self.explode_index = self.model.as_deref().map(|m| Arc::new(ExplodeIndex::rebuild(m, reuse)));
         self.refresh_surface_patterns();
         self.retag_read_labels();
         self.explode_on = false;

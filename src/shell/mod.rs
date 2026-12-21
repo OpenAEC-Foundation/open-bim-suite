@@ -5,6 +5,7 @@
 //! list for buttons, menus and shortcuts. The viewer (`App`) fills the workspace and the panels.
 
 mod commands;
+mod design_studio;
 mod feedback;
 mod prefs;
 mod products;
@@ -255,6 +256,11 @@ pub enum Msg {
     ToolStarted(Result<bool, String>),
     /// What a page in a web frame asked of the app (JSON).
     PageAsked(String),
+    /// Open a linked design editor for the current model.
+    DesignStudio(&'static str),
+    ServiceRun(bim_core::Service),
+    OpenRuns,
+    DesignReturn(design_studio::Return),
     /// The tool shown beside the product, in the right half of the workspace (`None`: none).
     Beside(Option<Product>),
     /// The page of the Planner's web frame opens in the system's browser.
@@ -321,6 +327,8 @@ pub struct Studio {
     #[cfg(windows)]
     native_window: Option<u64>,
     planner_shown: Option<[f32; 4]>,
+    /// Active editor processes keyed by project and discipline.
+    studio_links: Vec<(u64, &'static str)>,
     /// The tool beside the product, and where its frame was last laid.
     beside: Option<Product>,
     beside_shown: Option<[f32; 4]>,
@@ -443,6 +451,7 @@ impl Studio {
             #[cfg(windows)]
             native_window: None,
             planner_shown: None,
+            studio_links: Vec::new(),
             beside: None,
             beside_shown: None,
             planner_failed: None,

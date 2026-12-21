@@ -795,6 +795,10 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
             section_mark(&mut d, to(a), to(b), label, &rules.section);
         }
         if !doc.placed_view_has_title(v) { continue; }
+        if let Some((pos, note)) = doc.placed_caption(v) {
+            d.text(pos, note.size, note.text, Align::Left);
+            continue;
+        }
         let name = doc.view_name(&v.plan).unwrap_or_default().to_string();
         d.text([lo[0], lo[1] - 0.009], 0.003, name, Align::Left);
         d.text([lo[0], lo[1] - 0.0135], 0.0022, format!("1:{}", v.scale), Align::Left);

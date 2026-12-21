@@ -12,12 +12,14 @@
 use super::Writer;
 use crate::document::{uuid, Document};
 use crate::model::Model;
+use crate::scene::members;
 use crate::units::{UnitKey, UnitKeySet};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::path::Path;
 
+pub const COMPONENTS: &str = "openaec::componentData";
 pub struct IfcxWriter;
 
 impl Writer for IfcxWriter {
@@ -52,6 +54,8 @@ pub const MODEL_ELEMENT: &str = "openaec::obs::modelElement";
 /// The name [`MODEL_ELEMENT`] replaces: still read, never written.
 pub const LEGACY_ELEMENT: &str = "openaec::element";
 
+/// The axis, layers and openings of a source wall before adoption.
+pub const SOURCE_WALL: &str = "openaec::sourceWall";
 /// The attribute of a wall's node that says how it is built: its axis, base and height, with
 /// units and the frame they are in. Written beside [`MODEL_ELEMENT`] for readers that do not know
 /// the suite's model; the suite rebuilds an element from its model element alone.
@@ -204,16 +208,18 @@ pub fn element_paths(model: &Model) -> HashMap<(usize, u64), String> {
 /// The mesh of the triangles `indices` of `layer`: their own vertices numbered from 0, the faces
 /// over them, and the mean colour of the vertices where the layer colours them.
 #[allow(clippy::type_complexity)]
-fn mesh_of(layer: &crate::model::Layer, indices: &[u32]) -> (Vec<[f32; 3]>, Vec<u32>, Option<[f64; 4]>) {
+fn mesh_of(layer: &crate::model::Layer, indices: &[u32]) -> (Vec<[f32; 3]>, Vec<u32>, Option<[f64; 4]>, Vec<[u8; 4]>) {
     let mut number: HashMap<u32, u32> = HashMap::new();
     let mut points: Vec<[f32; 3]> = Vec::new();
     let mut faces: Vec<u32> = Vec::with_capacity(indices.len());
     let mut colour = [0u64; 4];
+    let mut colours = Vec::new();
     for &k in indices {
         let n = *number.entry(k).or_insert_with(|| {
             let p = &layer.positions[k as usize * 3..k as usize * 3 + 3];
             points.push([p[0], p[1], p[2]]);
             if let Some(c) = layer.colors.as_ref().and_then(|c| c.get(k as usize)) {
+                colours.push(*c);
                 (0..4).for_each(|i| colour[i] += c[i] as u64);
             }
             points.len() as u32 - 1
@@ -222,11 +228,25 @@ fn mesh_of(layer: &crate::model::Layer, indices: &[u32]) -> (Vec<[f32; 3]>, Vec<
     }
     let n = number.len().max(1) as f64;
     let colour = layer.colors.is_some().then(|| colour.map(|c| c as f64 / n / 255.0));
-    (points, faces, colour)
+    if colours.len() != points.len() || colours.windows(2).all(|pair| pair[0] == pair[1]) {
+        colours.clear();
+    }
+    (points, faces, colour, colours)
+}
+
+fn mesh_data(points: Vec<[f32; 3]>, indices: Vec<u32>, colours: Vec<[u8; 4]>) -> Value {
+    let mut mesh = json!({"points":points, "faceVertexIndices":indices});
+    if !colours.is_empty() {
+        mesh["openaec::vertexRGBA8"] = json!(colours);
+    }
+    mesh
 }
 
 /// Writes the model and its document as an IFCX file named `file_name`.
 pub fn write(model: &Model, document: &Document, file_name: &str, out: &mut impl Write) -> io::Result<()> {
+    if super::source::is_archive(Path::new(file_name)) {
+        return Err(io::Error::other("Use a new .ifcx name for the editable project"));
+    }
     serde_json::to_writer(&mut *out, &write_value(model, document, file_name, false)).map_err(io::Error::other)
 }
 
@@ -297,17 +317,19 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
                 props.extend(nap);
             }
             let prop = |key: &str| props.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty());
-            let class = prop("IfcType").or(prop("Class")).or(prop("class")).filter(|c| c.starts_with("Ifc")).unwrap_or("IfcBuildingElementProxy").to_string();
+            let source = if prop(DEFINITION).is_none() { members::SourceType::read(&props) } else { None };
+            let class = source.as_ref().and_then(members::SourceType::class).or(prop("IfcType")).or(prop("Class")).or(prop("class")).filter(|c| c.starts_with("Ifc")).unwrap_or("IfcBuildingElementProxy").to_string();
             let name = prop("Name").or(prop("name")).map(str::to_string).unwrap_or_else(|| layer.name.clone());
             // its own vertices, numbered from 0, and its lowest point
-            let (points, faces, colour) = mesh_of(layer, indices);
+            let (points, faces, colour, colours) = mesh_of(layer, indices);
             if points.is_empty() {
                 continue;
             }
             let base = points.iter().map(|p| p[2]).fold(f32::INFINITY, f32::min) as f64;
             // its storey: the level it names, else the highest at or below its lowest point
-            let storey = prop("level")
-                .and_then(|l| levels.iter().position(|level| level.name == l))
+            let storey = prop("Id").or_else(|| prop("ExpressId")).and_then(|id| model.project.spatial_containment.get(id))
+                .and_then(|path| levels.iter().position(|level| &level.path == path))
+                .or_else(|| prop("level").and_then(|l| levels.iter().position(|level| level.name == l)))
                 .or_else(|| levels.iter().rposition(|level| level.elevation <= base + 0.01));
             let lift = storey.map_or(0.0, |s| levels[s].elevation) as f32;
             let lifted = |points: Vec<[f32; 3]>| -> Vec<[f32; 3]> { points.into_iter().map(|p| [p[0], p[1], p[2] - lift]).collect() };
@@ -315,8 +337,19 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
             let mut attributes = Map::new();
             attributes.insert("bsi::ifc::class".into(), json!({"code": class}));
             attributes.insert("bsi::ifc::prop::Name".into(), name.clone().into());
-            for (key, value) in props.iter().filter(|(k, _)| !OWN_KEYS.contains(&k.as_str())) {
+            for (key, value) in props.iter().filter(|(k, _)| !OWN_KEYS.contains(&k.as_str()) && k != members::SWEEP) {
                 attributes.insert(format!("bsi::ifc::prop::{key}"), value.clone().into());
+            }
+            if let Some(wall) = model.project.walls.get(&id) {
+                attributes.insert(SOURCE_WALL.into(), json!(wall));
+            }
+            if let Some(source) = source {
+                let key = uuid(&serde_json::json!([class, source.category, source.family, source.symbol, source.name]).to_string());
+                attributes.insert(members::SOURCE_TYPE.into(), json!({"key": key, "category":source.category,
+                    "family":source.family, "name":source.name, "symbol":source.symbol, "material":source.material}));
+                if let Some((sweep, fitted)) = members::from_range(layer, indices, &source) {
+                    attributes.insert(members::SWEEP.into(), json!({"unit":"m","frame":"project","definition":sweep,"fitted":fitted}));
+                }
             }
             // The view's layer switches use the original display name, independent of IFC class.
             attributes.insert("o3v::layer".into(), json!({"name": layer.name, "hidden": layer.hidden}));
@@ -347,7 +380,7 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
             let mut units = Map::new();
             for a in model.project.assemblies_of(li, id).filter(|a| a.first >= first && a.first + a.count <= first + count) {
                 let Some(own) = layer.indices.get(a.first as usize..(a.first + a.count) as usize) else { continue };
-                let (points, faces, colour) = mesh_of(layer, own);
+                let (points, faces, colour, colours) = mesh_of(layer, own);
                 if points.is_empty() {
                     continue;
                 }
@@ -360,12 +393,12 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
                     "bsi::ifc::prop::Length": format!("{:.3} m", a.length),
                     "bsi::ifc::prop::Parts": a.parts.to_string(),
                     "bsi::ifc::presentation::diffuseColor": [rgba[0], rgba[1], rgba[2]],
-                    "usd::usdgeom::mesh": {"points": lifted(points), "faceVertexIndices": faces},
+                    "usd::usdgeom::mesh": mesh_data(lifted(points), faces, colours),
                 }}));
                 units.insert(a.mark.clone(), unit.into());
             }
             if units.is_empty() {
-                attributes.insert("usd::usdgeom::mesh".into(), json!({"points": lifted(points), "faceVertexIndices": faces}));
+                attributes.insert("usd::usdgeom::mesh".into(), mesh_data(lifted(points), faces, colours));
                 data.push(json!({"path": path, "attributes": attributes}));
             } else {
                 data.push(json!({"path": path, "children": units, "attributes": attributes}));
@@ -385,30 +418,37 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
         node["children"] = Value::Object(children);
         data.push(node);
     }
-    for level in levels {
-        let mut key = level.name.clone();
-        let mut n = 1;
-        while building_children.contains_key(&key) {
-            n += 1;
-            key = format!("{} ({n})", level.name);
-        }
-        building_children.insert(key, level.path.clone().into());
-    }
-    data.push(json!({"path": building, "children": building_children, "attributes": {"bsi::ifc::class": {"code": "IfcBuilding"}, "bsi::ifc::prop::Name": "Building"}}));
-    // the grid lines, under the project: each its name and its ends in plan (`openaec::grid`),
-    // from which the reader gives them back to the modelled project
+    // Keep distinct branches even when buildings share the same storey names.
     let mut project_children = Map::new();
-    // where the project's zero lies against NAP: the site's reference height, the site then
-    // holding the building
-    match document.reference_height() {
-        Some(height) => {
-            let site = uuid(&format!("{file_name}/site"));
-            data.push(json!({"path": site, "children": {"Building": building.clone()}, "attributes": {"bsi::ifc::class": {"code": "IfcSite"}, "bsi::ifc::prop::Name": "Site", SITE_ELEVATION: height}}));
-            project_children.insert("Site".into(), site.into());
-        }
-        None => {
-            project_children.insert("Building".into(), building.clone().into());
-        }
+    let mut buildings = std::collections::BTreeMap::new();
+    let mut sites = std::collections::BTreeMap::new();
+    let default_site = document.reference_height().map(|_| (uuid(&format!("{file_name}/site")), "Site".to_string()));
+    let needs_default = levels.is_empty() || !building_children.is_empty();
+    let mut by_level = |level: Option<&crate::document::Level>| {
+        let branch = level.and_then(|l| model.project.level_branches.get(&l.path));
+        let site = branch.and_then(|b| b.site.clone()).or_else(|| default_site.clone());
+        let (path,name) = branch.and_then(|b| b.building.clone()).unwrap_or_else(|| {
+            let path = site.as_ref().map(|s| uuid(&format!("{}/building",s.0))).unwrap_or_else(||building.clone());
+            (path, "Building".to_string())
+        });
+        let (_,_,children) = buildings.entry(path).or_insert_with(|| (name, site, Map::new()));
+        if let Some(l) = level { add_child(children,l.name.clone(),l.path.clone()); }
+        else { children.extend(std::mem::take(&mut building_children)); }
+    };
+    if needs_default { by_level(None); }
+    for level in levels { by_level(Some(level)); }
+    for (path,(name,site,children)) in buildings {
+        data.push(json!({"path":path,"children":children,"attributes":{"bsi::ifc::class":{"code":"IfcBuilding"},"bsi::ifc::prop::Name":name}}));
+        if let Some((id,caption)) = site {
+            let (_,children) = sites.entry(id).or_insert_with(||(caption,Map::new()));
+            add_child(children,name,path);
+        } else { add_child(&mut project_children,name,path); }
+    }
+    for (path,(name,children)) in sites {
+        let mut attrs = json!({"bsi::ifc::class":{"code":"IfcSite"},"bsi::ifc::prop::Name":name});
+        if let Some(z) = document.reference_height() { attrs[SITE_ELEVATION] = z.into(); }
+        data.push(json!({"path":path,"children":children,"attributes":attrs}));
+        add_child(&mut project_children,name,path);
     }
     let base = levels.iter().map(|l| l.elevation).reduce(f64::min).unwrap_or_default() as f32;
     for (i, grid) in model.project.grids.iter().enumerate() {
@@ -427,12 +467,20 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
     }
     // the library of a modelled project: its materials and types, as a library file holds them
     data.extend(model.project.types.iter().cloned());
+    let mut keys = std::collections::HashSet::new();
+    for components in &model.project.components {
+        let Some(key) = components["key"].as_str() else { continue };
+        if keys.insert(key) {
+            data.push(json!({"path": uuid(&format!("components/{key}")), "attributes": {COMPONENTS: components.as_ref()}}));
+        }
+    }
     data.push(json!({"path": project, "children": project_children, "attributes": {"bsi::ifc::class": {"code": "IfcProject"}, "bsi::ifc::prop::Name": stem}}));
     data.extend(document.ifcx_drawing_nodes_with(&|set| hidden_paths(model, file_name, set, stable)));
 
     json!({
         "header": {
             "id": file_name,
+            "profile": "openaec.studio/1",
             "ifcxVersion": "ifcx_alpha",
             "dataVersion": "1.0.0",
             "author": format!("Open BIM Suite {}", env!("CARGO_PKG_VERSION")),

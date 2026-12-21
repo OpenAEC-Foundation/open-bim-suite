@@ -31,7 +31,7 @@ pub impl ModelKey {
             ModelKey::DrawPolyline => l.text("Polylijn", "Polyline"),
             ModelKey::DrawArc => l.text("Boog", "Arc"),
             ModelKey::DrawEllipse => l.text("Ellips", "Ellipse"),
-            ModelKey::CreateSimilar => l.text("Nog zo een maken", "Create similar"),
+            ModelKey::CreateSimilar => l.text("Vergelijkbaar maken", "Create Similar"),
             ModelKey::Grab => l.text("Pakken: de selectie volgt de muis", "Grab: the selection follows the mouse"),
             ModelKey::Move => TransformKind::Move.label(l),
             ModelKey::Copy => TransformKind::Copy.label(l),

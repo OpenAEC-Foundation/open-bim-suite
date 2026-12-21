@@ -89,6 +89,28 @@ impl Document {
         true
     }
 
+    /// Reposition an associative tag without changing its host or label text.
+    pub fn move_view_tag(&mut self, view: &str, index: usize, at: [f64; 2]) -> bool {
+        if self.move_pile_tag(view, index, at) { return true; }
+        if !at.iter().all(|x| x.is_finite()) { return false; }
+        let Some(p) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
+        let Some(i) = index.checked_sub(p.notes.len()) else { return false };
+        let Some(note) = p.tags.get(i) else { return false };
+        let Some((_, target)) = p.tag_targets.iter().find(|(k, _)| *k == i) else { return false };
+        let shifted = |offset: [f64; 2]| [offset[0]+at[0]-note.at[0], offset[1]+at[1]-note.at[1]];
+        match target {
+            TagTarget::Label(k) => {
+                let Some(label) = p.labels.get_mut(*k) else { return false };
+                label.offset = shifted(label.offset);
+            }
+            TagTarget::Offset(key) => {
+                let prev = serde_json::from_value::<[f64; 2]>(p.presentation["tagOffsets"][key.as_str()].clone()).unwrap_or_default();
+                p.presentation["tagOffsets"][key.as_str()] = json!(shifted(prev));
+            }
+        }
+        true
+    }
+
     pub fn move_pile_tag(&mut self, view: &str, index: usize, at: [f64; 2]) -> bool {
         if !at.iter().all(|x| x.is_finite()) { return false; }
         let Some(p) = self.plans.iter_mut().find(|p| p.path == view) else { return false };

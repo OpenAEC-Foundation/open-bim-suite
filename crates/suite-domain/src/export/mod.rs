@@ -17,6 +17,7 @@ pub mod ifcx;
 pub mod pdf;
 mod pdf_font;
 pub mod report;
+pub mod source;
 pub mod svg;
 pub mod variants;
 pub mod xlsx;

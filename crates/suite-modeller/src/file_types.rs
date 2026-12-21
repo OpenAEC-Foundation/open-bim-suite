@@ -30,7 +30,7 @@ const NO_COLOUR: [u8; 3] = [175, 182, 195];
 const UNKNOWN: &str = "unknown";
 
 /// A name as a key: lower case, letters and digits, hyphens between.
-fn slug(name: &str) -> String {
+pub(super) fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars().flat_map(char::to_lowercase) {
         if c.is_alphanumeric() {
@@ -43,7 +43,7 @@ fn slug(name: &str) -> String {
 }
 
 /// `id`, or the first of `id-2`, `id-3`, ... that `taken` says is free.
-fn free(id: &str, taken: impl Fn(&str) -> bool) -> String {
+pub(super) fn free(id: &str, taken: impl Fn(&str) -> bool) -> String {
     let mut fresh = id.to_string();
     let mut n = 1;
     while taken(&fresh) {
@@ -79,7 +79,7 @@ fn hatch_of(name: &str) -> HatchKind {
 }
 
 /// The key of the library's material for `layer`: the one of that name, else one added for it.
-fn material_of(library: &mut Library, layer: &SourceLayer) -> Option<String> {
+pub(super) fn material_of(library: &mut Library, layer: &SourceLayer) -> Option<String> {
     let name = layer.material.trim();
     if name.is_empty() {
         if library.material(UNKNOWN).is_none() {

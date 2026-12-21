@@ -34,7 +34,8 @@ fn box_hits<const N: usize>(points: [Vec2; N], lo: Vec2, hi: Vec2, crossing: boo
 
 /// Apply changes only to this object's own vertices, including duplicated face corners.
 pub fn apply(model: &mut Model, file: u64, changes: &Changes) {
-    for (&(_, id), moved) in changes.iter().filter(|((owner, _), _)| *owner == file) {
+    for (&(_, id), change) in changes.iter().filter(|((owner, _), _)| *owner == file) {
+        let Some(moved) = &change.moved else { continue };
         let mut at = 0;
         for (layer, start, count) in ranges(model, id) {
             let l = &mut model.layers[layer];
@@ -220,7 +221,7 @@ pub impl App {
         self.modeller.files.entry(file).or_insert((source.clone(), source.id));
         self.modeller.project_file.get_or_insert_with(|| source.path.with_extension("ifcx"));
         let mut changes = self.modeller.mesh_changes.clone();
-        Arc::make_mut(&mut changes).insert((file, target), Arc::new(moved));
+        Arc::make_mut(&mut changes).entry((file, target)).or_default().moved = Some(Arc::new(moved));
         self.modeller.edit = None;
         self.modeller.refusal = None;
         self.show_file_edits(self.modeller.taken.clone(), changes);
@@ -228,6 +229,7 @@ pub impl App {
             self.modeller.touched = true;
             self.recompose_modelled();
             self.follow_dimensions();
+            self.tag_plans();
         } else {
             self.show_modelled();
         }

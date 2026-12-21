@@ -87,8 +87,19 @@ impl Document {
         })
     }
 
+    /// A custom caption is anchored to the placement, in metres on paper.
+    pub fn placed_caption(&self, v: &PlacedView) -> Option<([f64; 2], Note)> {
+        let c = self.view_presentation(&v.plan).get("caption")?;
+        let offset = c.get("offset")?;
+        let at = [v.at[0] + offset[0].as_f64()?, v.at[1] + offset[1].as_f64()?];
+        let name = self.view_name(&v.plan)?;
+        let text = format!("{}{}{}{}", c["prefix"].as_str().unwrap_or(""), name, c["separator"].as_str().unwrap_or(" · 1:"), v.scale);
+        let size = c["size"].as_f64().filter(|s| *s > 0.0).unwrap_or(0.003);
+        Some((at, Note { at, text, size, angle: 0., level: false, ty: None, align: Align::Left, face: crate::typeface::Face::of("Segoe UI") }))
+    }
+
     pub fn placed_view_has_title(&self, view: &PlacedView) -> bool {
-        view.show_title.unwrap_or_else(|| self.view_has_sheet_caption(&view.plan))
+        view.show_title.unwrap_or_else(|| self.view_presentation(&view.plan)["caption"].is_object() || self.view_has_sheet_caption(&view.plan))
     }
 
     pub fn set_placed_title(&mut self, sheet: &str, index: usize, show: Option<bool>) {

@@ -5833,7 +5833,9 @@ pub mod take_over {
         let members: Vec<LinearDef> = app.modeller.model.iter().filter_map(|e| match e.shape_in_project(&app.modeller.model.grid) { Shape::Linear(l) => Some(l), _ => None }).collect();
         assert_eq!(members.len(), 1, "taken over as an editable beam");
         assert!(members[0].start.abs_diff_eq(DVec3::new(0.0, 5.15, 2.75), 1e-4) && members[0].end.abs_diff_eq(DVec3::new(6.0, 5.15, 2.75), 1e-4), "{:?}", members[0]);
-        assert_eq!(members[0].profile, ProfileDef::Rectangle { width: 0.3, height: 0.5 });
+        assert!(matches!(&members[0].profile, ProfileDef::Catalogue {
+            designation, shape: bim_library::ProfileShape::Rectangle {width:0.3,depth:0.5}
+        } if designation == "Concrete beam 300x500"));
         assert_eq!(app.modeller.taken.len(), 1);
     }
 
@@ -6098,9 +6100,11 @@ pub mod take_over {
     }
 
     #[test]
-    fn tab_edits_imported_geometry_and_undo_restores_the_original_file() {
+    fn tab_edits_unclassified_geometry_and_undo_restores_the_original_file() {
         let mut app = App::default();
-        let original = frame();
+        let mut original = frame();
+        // Keep mesh editing coverage on an object without a planar definition.
+        Arc::make_mut(&mut original).props.insert(23, r#"{"IfcType":"IfcBuildingElementProxy","type":"Block"}"#.into());
         app.set_model(original.clone());
         app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
         app.camera.ortho = true;
@@ -8043,8 +8047,14 @@ pub mod services_more2 {
         let e = app.defined().unwrap().clone();
         assert_eq!(app.element_field_text(&e, suite_modeller::element_props::ElementField::Fall), "50");
         app.type_element_field(suite_modeller::element_props::ElementField::Fall, "100".into());
+        app.finish_element_field();
         let Shape::Linear(l) = &app.modeller.model.get(first).unwrap().shape else { panic!() };
         assert!((l.start.z - 1.0).abs() < 1e-9 && (l.end.z - 0.95).abs() < 1e-9);
+        let next = app.modeller.model.iter().find_map(|e| match &e.shape {
+            Shape::Linear(axis) if e.id != first => Some(axis), _ => None,
+        }).unwrap();
+        assert!(l.end.distance(next.start) < 1e-9);
+        assert_eq!(app.modeller.model.connections_of(first).count(), 1);
     }
 }
 
@@ -8395,11 +8405,21 @@ pub mod select_t2 {
     }
 
     #[test]
-    fn the_select_tool_drags_boxes_and_other_tools_orbit() {
+    fn a_partial_drag_crosses_in_both_directions_in_3d() {
+        let mut app = modelling_with_two_walls();
+        let (a, b) = (screen(&app, 1.0, -0.5), screen(&app, 2.0, 0.5));
+        boxed(&mut app, a, b, false);
+        assert_eq!(app.selected_modelled().len(), 1);
+        boxed(&mut app, b, a, false);
+        assert_eq!(app.selected_modelled().len(), 1);
+    }
+
+    #[test]
+    fn left_drags_select_in_3d_with_and_without_a_tool() {
         let mut app = modelling_with_two_walls();
         assert!(app.drag_selects());
         app.set_model_tool(Some((suite_modeller::ModelTool::Wall, "Wall")));
-        assert!(!app.drag_selects(), "a tool on: a drag orbits");
+        assert!(app.drag_selects());
         app.select_tool();
         app.modeller.in_modeller = false;
         assert!(!app.drag_selects(), "the Viewer orbits");
@@ -8417,10 +8437,9 @@ pub mod select_t3 {
         let mut app = modelling();
         app.modeller.in_modeller = true;
         let line = app.modeller_gestures(Language::English).unwrap();
-        assert!(line.contains("Drag: box") && !line.contains("walk") && !line.contains("left drag: orbit"), "{line}");
-        // with a tool on, or in the Viewer, the Viewer's line stays
+        assert!(line.contains("crossing selection") && !line.contains("walk") && !line.contains("left drag: orbit"), "{line}");
         app.set_model_tool(Some((suite_modeller::ModelTool::Wall, "Wall")));
-        assert!(app.modeller_gestures(Language::English).is_none());
+        assert_eq!(app.modeller_gestures(Language::English), Some(line));
         app.select_tool();
         app.modeller.in_modeller = false;
         assert!(app.modeller_gestures(Language::English).is_none());
@@ -11134,6 +11153,8 @@ pub mod mesh_edit {
     }
 }
 
+mod studios;
+mod installation;
 pub mod stair_studio {
     use crate::app::ext::*;
     use suite_modeller::stair_studio::straight;

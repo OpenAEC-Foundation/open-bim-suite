@@ -761,6 +761,13 @@ pub(super) fn drawings(doc: &rvt_read::Document, views: &[ViewInfo], file: &str,
         if let Some(m) = marks.remove(&v.id) {
             node["notes"] = m.notes.into();
             node["dimensions"] = m.dimensions.into();
+            let edges: Vec<[[f64; 2]; 2]> = m.lines.iter().filter_map(|v| serde_json::from_value(v.clone()).ok()).collect();
+            if edges.len() == m.lines.len() {
+                let shapes = crate::document::imported_curves(&edges);
+                if !shapes.is_empty() {
+                    node["shapes"] = shapes.iter().map(|s| json!([s.kind.key(),s.first,s.count])).collect::<Vec<_>>().into();
+                }
+            }
             node["lines"] = m.lines.into();
             node["fills"] = m.fills.into();
         }

@@ -164,16 +164,21 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::Point(p), F::Turn) => Some(p.rotation.to_degrees()),
         (Shape::Linear(l), F::Width) => match l.profile {
             ProfileDef::Rectangle { width, .. } => Some(width),
+            ProfileDef::Catalogue {shape:bim_library::ProfileShape::Rhs { b, .. },..} if l.role.is_service() => Some(b),
             _ => None,
         },
         (Shape::Linear(l), F::Depth) => match l.profile {
             ProfileDef::Rectangle { height, .. } => Some(height),
+            ProfileDef::Catalogue {shape:bim_library::ProfileShape::Rhs { h, .. },..} if l.role.is_service() => Some(h),
             _ => None,
         },
         (Shape::Linear(l), F::Diameter) => match l.profile {
             ProfileDef::Circle { diameter } => Some(diameter),
+            ProfileDef::Catalogue {shape:bim_library::ProfileShape::Chs { d, .. },..} if l.role.is_service() => Some(d),
             _ => None,
         },
+        (Shape::Linear(l), F::AxisLength) => Some(l.start.distance(l.end)),
+        (Shape::Linear(l), F::Base) if l.role.is_service() => Some(l.start.z),
         (Shape::Linear(l), F::Turn) => Some(l.roll.to_degrees()),
         (Shape::Linear(l), F::Fall) => fall(l),
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }), F::Height) => Some(*height),
@@ -284,6 +289,21 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
         (Shape::Point(p), F::Height) => set(&mut p.size.z),
         (Shape::Point(p), F::Base) => set(&mut p.at.z),
         (Shape::Point(p), F::Turn) => p.rotation = v.to_radians(),
+        (Shape::Linear(l), F::Base) if l.role.is_service() => {
+            l.end.z += v - l.start.z;
+            l.start.z = v;
+        }
+        (Shape::Linear(l), F::Width | F::Depth | F::Diameter) if l.role.is_service() && matches!(l.profile,ProfileDef::Catalogue{..}) => {
+            use bim_library::ProfileShape;
+            let (round,width,depth,wall) = match (&l.profile,field) {
+                (ProfileDef::Catalogue {shape:ProfileShape::Chs {t,..},..},F::Diameter) => (true,v,v,*t),
+                (ProfileDef::Catalogue {shape:ProfileShape::Rhs {t,h,..},..},F::Width) => (false,v,*h,*t),
+                (ProfileDef::Catalogue {shape:ProfileShape::Rhs {t,b,..},..},F::Depth) => (false,*b,v,*t),
+                _ => return None,
+            };
+            if !v.is_finite() || v<=2.*wall {return None}
+            l.profile=crate::service_profile(bim_core::LinearKind::of_service(l.role)?,round,width,depth,Some(wall));
+        }
         (Shape::Linear(l), F::Width) => match &mut l.profile {
             ProfileDef::Rectangle { width, .. } => set(width),
             _ => return None,
@@ -296,6 +316,9 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
             ProfileDef::Circle { diameter } => set(diameter),
             _ => return None,
         },
+        (Shape::Linear(l), F::AxisLength) if v.is_finite() && v > 0. => {
+            l.end = l.start + (l.end - l.start).try_normalize()? * v;
+        }
         (Shape::Linear(l), F::Turn) => l.roll = v.to_radians(),
         // its high end stays where it is, its low end drops (the end, when it lies level)
         (Shape::Linear(l), F::Fall) if v >= 0.0 && fall(l).is_some() => {
@@ -408,6 +431,7 @@ pub impl App {
         }
         let digits = match field {
             ElementField::Turn | ElementField::Slope => 1,
+            ElementField::AxisLength => 5,
             ElementField::BoltRows | ElementField::Eave | ElementField::Fall | ElementField::TopBars | ElementField::BottomBars => 0,
             _ => 3,
         };
@@ -421,11 +445,51 @@ pub impl App {
         value(&e.shape_in_project(&self.modeller.model.grid), field).map_or(String::new(), |v| format!("{v:.digits$}"))
     }
 
+    /// Commit the new axis once. Intermediate keystrokes must not break existing joints.
+    fn finish_element_field(&mut self) {
+        if let Some((id, field, typed)) = self.modeller.typing.take() {
+            if let Some(e) = self.defined().filter(|e| e.id == id).cloned() {
+                let shape = e.shape_in_project(&self.modeller.model.grid);
+                use ElementField as F;
+                let service=e.linear_kind().is_some_and(bim_core::LinearKind::is_service);
+                if field!=F::AxisLength && !(service && matches!(field,F::Width|F::Depth|F::Diameter|F::Base|F::Fall|F::Turn)) {return}
+                if let Some(updated) = number(&typed).and_then(|v| with_value(&shape, field, v)).filter(|s| *s != shape) {
+                    let mut updated = updated;
+                    if let (Shape::Linear(old), Shape::Linear(new)) = (&shape, &mut updated) {
+                        if e.is_pile() && old.start.z < old.end.z {
+                            new.start += old.end - new.end;
+                            new.end = old.end;
+                        }
+                    }
+                    let mut changed = e.reshaped(&self.modeller.model.grid, updated);
+                    if service && matches!(field,F::Width|F::Depth|F::Diameter) {
+                        // Only retain a catalogue link for an exact nominal size.
+                        if let Some(id) = changed.service_type.as_deref() {
+                            match crate::type_select::service_retyped(&self.library,&changed,id) {
+                                Some(nominal) if [F::Width,F::Depth,F::Diameter].iter().all(|f|
+                                    value(&nominal.shape,*f) == value(&changed.shape,*f)) => changed=nominal,
+                                _ => changed.service_type=None,
+                            }
+                        }
+                    }
+                    changed.top = None;
+                    self.change_element(changed);
+                }
+            }
+        }
+    }
+
     /// Takes what is typed in a field, and uses it when it is valid and the kernel can make the
     /// element with it.
     fn type_element_field(&mut self, field: ElementField, typed: String) {
         let Some(e) = self.defined().cloned() else { return };
         self.modeller.refusal = None;
+        use ElementField as F;
+        if field == F::AxisLength || (e.linear_kind().is_some_and(bim_core::LinearKind::is_service)
+            && matches!(field,F::Width|F::Depth|F::Diameter|F::Base|F::Fall|F::Turn)) {
+            self.modeller.typing = Some((e.id, field, typed));
+            return;
+        }
         // what the type gives is not typed in
         if crate::type_select::type_defined(&e, field) {
             return;
@@ -979,11 +1043,44 @@ pub impl App {
     /// of a wall or a timber frame.
     fn element_properties(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
         if !self.annotates { return None; }
+        if self.defined().is_none() {
+            let source = self.source_gripped()?;
+            let Shape::Linear(axis) = source.shape else { return None };
+            let edit = l.text("Sweep bewerken", "Edit sweep");
+            let label = l.text("Lengte (m)", "Length (m)");
+            let length = axis.start.distance(axis.end);
+            return Some(column![
+                a11y::named(button(text(edit).size(12)).on_press(Message::EditMode), a11y::Role::Button, edit),
+                prop_row(p, label.into(), format!("{length:.4}")),
+                prop_row(p, l.text("Profiel", "Profile").into(), axis.profile.name()),
+            ].spacing(5).into());
+        }
         let e = self.defined()?;
         let shape = e.shape_in_project(&self.modeller.model.grid);
         let field = |label: &str, f: ElementField| field_row(p, label, self.element_field_text(e, f), f);
         use ElementField as F;
         let mut rows = column![field(l.text("Naam", "Name"), F::Name)].spacing(5);
+        if let Some(bim_core::studio::StudioDesign::Assembly { frame_id,parts,.. }) = e.studio.as_deref() {
+            let editor=if frame_id.is_some() {"Open Frame Studio"} else {"Open Stair Studio"};
+            rows=rows.push(prop_row(p,l.text("Bewerken (Tab)","Edit (Tab)").into(),editor.to_owned()))
+                .push(prop_row(p,l.text("Onderdelen","Parts").into(),parts.len().to_string()));
+            for (f,name) in [(F::Base,l.text("Basis (m)","Base (m)")),(F::Turn,l.text("Draaiing (°)","Turn (°)"))] {
+                if value(&shape,f).is_some() { rows=rows.push(field(name,f)); }
+            }
+            return Some(rows.into());
+        }
+        if let Shape::Linear(axis) = &shape {
+            if axis.role.is_service() {
+                rows=rows.push(field(l.text("Lengte (m)","Length (m)"), F::AxisLength))
+                    .push(prop_row(p,l.text("Profiel","Section").into(),axis.profile.name()));
+            }
+            if axis.role.is_member() {
+                let edit = if self.modeller.edit.is_some() { l.text("Sweep afronden", "Finish sweep") } else { l.text("Sweep bewerken", "Edit sweep") };
+                rows = rows.push(a11y::named(button(text(edit).size(12)).on_press(Message::EditMode), a11y::Role::Button, edit))
+                    .push(field(l.text("Lengte (m)", "Length (m)"), F::AxisLength))
+                    .push(prop_row(p, l.text("Profiel", "Profile").into(), axis.profile.name()));
+            }
+        }
         // a drawing of this element alone, on a sheet of its own
         if crate::app::drawings::element_drawing::frame(&shape).is_some() {
             let word = if e.reinforcement.is_some() || e.nets.is_some() { l.text("Wapeningstekening", "Reinforcement drawing") } else { l.text("Elementtekening", "Element drawing") };
@@ -1046,7 +1143,7 @@ pub impl App {
                 rows = rows.push(prop_row(p, l.text("Wanden ertegenaan", "Frames against it").to_string(), tees.sides.len().to_string()));
             }
         }
-        for (f, label) in fields.into_iter().filter(|(f, _)| has(*f)) {
+        for (f, label) in fields.into_iter().filter(|(f, _)| has(*f) && !(e.surface.is_some() && matches!(f, F::Slope | F::Eave))) {
             // what the type gives is shown, not typed (the selector at the top names the type)
             let fixed = match f {
                 // a top that reaches a level gives the height

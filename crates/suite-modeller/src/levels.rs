@@ -104,11 +104,20 @@ pub impl App {
         let mut moved = Vec::new();
         if dz.is_finite() && dz != 0.0 {
             let on_level: Vec<Element> = model.iter().filter(|e| e.level.as_deref() == Some(path) && !matches!(e.shape, Shape::Connection(_))).cloned().collect();
+            let mut services=Vec::new();
             for e in on_level {
                 let mut lifted = e.reshaped(&grid, lifted(e.shape_in_project(&grid), dz));
+                if e.linear_kind().is_some_and(bim_core::LinearKind::is_service)
+                    || matches!(&e.shape,Shape::Point(p) if !p.connectors().is_empty()) {
+                    services.push(lifted);
+                    continue;
+                }
                 lifted.id = e.id;
                 model.replace(lifted).map_err(LevelEditError::Element)?;
                 moved.push(e.id);
+            }
+            if !services.is_empty() {
+                moved.extend(model.edit_connected(services,&[]).map_err(LevelEditError::Element)?);
             }
         }
         // what reaches a level with its top follows: this level moved, or its own base did
@@ -132,13 +141,18 @@ pub impl App {
     fn level_edit_button(&self, path: &str, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         self.levels_editable().then(|| {
             let node = openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::Button, format!("{} {path}", l.text("Bewerken", "Edit")));
-            openaec_ui::design::a11y::node(
-                button(text(l.text("Bewerken", "Edit")).size(10).color(p.text_secondary))
-                    .padding([2, 6])
+            let icon = iced::widget::svg(iced::widget::svg::Handle::from_memory(openaec_ui::icons::Icon::Rename.bytes()))
+                .width(14).height(14)
+                .style(move |_, _| iced::widget::svg::Style { color: Some(p.text_secondary) });
+            let edit = openaec_ui::design::a11y::node(
+                button(icon).padding(3)
                     .style(move |_, s| p.row_button(s))
                     .on_press(Message::LevelEdit(LevelEditMessage::Open(Arc::from(path)))),
                 node,
-            )
+            );
+            iced::widget::tooltip(edit,
+                container(text(l.text("Niveau bewerken", "Edit level")).size(11)).padding(4).style(move |_| p.overlay()),
+                iced::widget::tooltip::Position::Top).into()
         })
     }
 

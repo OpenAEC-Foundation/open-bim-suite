@@ -475,6 +475,8 @@ pub impl App {
             .flat_map(|p| p.presentation["legend"]["elementIds"].as_array().into_iter().flatten())
             .filter_map(|id| id.as_u64().map(bim_core::ElementId)).collect();
         let library = &self.library;
+        let imported = self.model.as_deref().filter(|_| self.document.plans().iter().any(|p| p.kind.looks_up()))
+            .map(super::pile_symbols::from_scene).unwrap_or_default();
         self.document.set_plan_tags(|plan| {
             if office_style && !registered.is_empty() && !plan.pile_symbols && plan.kind.looks_up() && plan.drawing.as_deref() == Some("pile-plan") {
                 super::pile_symbols::adopt_registered_symbols(model, &registered, plan);
@@ -489,10 +491,31 @@ pub impl App {
                         plan.hidden.contains(&crate::units::UnitKey::Element(crate::model::ElementKey { model, source: e.id.0 }))
                     })
                 };
-                let mut tags = super::structure::member_tags(model, library, &plan.level, elevation, plan.scale, top_word, !plan.pile_symbols, visible);
+                // An authored drawing already has its own annotation layout, including
+                // which members were left unlabelled. Keep explicit drawing-set labels.
+                let authored = plan.presentation.get("origin").is_some() || !plan.lines.is_empty() || !plan.notes.is_empty();
+                let mut bindings = Vec::new();
+                let mut tags = super::structure::member_tags(model, library, &plan.level, elevation, plan.scale, top_word, !plan.pile_symbols,
+                    |e| visible(e) && !(e.source.is_some() && (authored || e.level.is_none())) ,
+                    |k, id| bindings.push((k, format!("member.{}", id.0))));
+                for (k,key) in bindings {
+                    super::pile_symbols::bind_offset(plan, &mut tags[k], k, key);
+                }
+                super::pile_symbols::member_labels(plan,model,source,&mut tags);
                 let mut symbols = Vec::new();
                 if let Some(source) = source.filter(|_| plan.pile_symbols && plan.layers.get("IfcPile") != Some(&false)) {
                     super::pile_symbols::draw(model, plan, elevation, source, office_style, &mut tags, &mut symbols);
+                    if let Some(scene) = self.model.as_deref() {
+                        plan.symbol_hits.retain_mut(|hit| {
+                            let key = crate::model::ElementKey { model: source, source: hit.element };
+                            let Some(shown) = scene.element_with_key(key) else { return false };
+                            hit.element = shown;
+                            true
+                        });
+                    }
+                }
+                if let Some(scene) = self.model.as_deref() {
+                    super::pile_symbols::project_symbols(plan, &imported, scene, &mut tags, &mut symbols);
                 }
                 return (tags, symbols);
             }

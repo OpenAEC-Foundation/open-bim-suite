@@ -60,7 +60,8 @@ impl Document {
         if name.is_empty() {
             return Err(LevelError::EmptyName);
         }
-        if self.levels.iter().any(|l| l.path != path && same_name(&l.name, name)) {
+        if !self.levels.iter().any(|l| l.path == path && same_name(&l.name, name))
+            && self.levels.iter().any(|l| l.path != path && same_name(&l.name, name)) {
             return Err(LevelError::DuplicateName);
         }
         if !elevation.is_finite() {

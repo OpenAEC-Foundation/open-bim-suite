@@ -18,6 +18,77 @@ use iced::{alignment, keyboard, mouse, Center, Color, Element, Point, Rectangle,
 use openaec_ui::Language;
 use std::sync::Arc;
 
+/// One gesture for paper and drawing coordinates. Commit once, so Escape has
+/// nothing to undo and a move occupies a single undo step.
+#[derive(Default)]
+pub(crate) struct MoveGesture {
+    pending: Option<std::time::Instant>,
+    target: Option<(Arc<str>, usize, usize, u8)>,
+    start: Option<([f64; 2], Point)>,
+    pointer: Option<Point>,
+}
+
+impl MoveGesture {
+    pub(crate) fn update(&mut self, event: &iced::Event, pointer: Option<Point>,
+        target: Option<(Arc<str>,usize,usize,u8)>, at: impl Fn(Point)->Option<[f64;2]>,
+        commit: impl FnOnce([f64;2])->Message) -> Option<canvas::Action<Message>> {
+        if target.is_none() || (self.target.is_some() && self.target != target) {
+            *self = Self::default();
+            return None;
+        }
+        let redraw = || Some(canvas::Action::request_redraw().and_capture());
+        match event {
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Character(c), modifiers, .. })
+                if pointer.is_some() && !modifiers.control() && !modifiers.alt() && !modifiers.logo() => {
+                let pending = self.pending.take().is_some_and(|t| t.elapsed().as_secs_f32() < 1.5);
+                if c.eq_ignore_ascii_case("m") {
+                    self.pending = Some(std::time::Instant::now());
+                    return redraw();
+                }
+                let grab = c.eq_ignore_ascii_case("g");
+                if grab || (pending && c.eq_ignore_ascii_case("v")) {
+                    let p = pointer?;
+                    self.target = target;
+                    self.start = if grab { Some((at(p)?,p)) } else { None };
+                    self.pointer = Some(p);
+                    return redraw();
+                }
+            }
+            iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. })
+            | iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.target.is_some() || self.pending.is_some() => {
+                *self = Self::default();
+                return redraw();
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) if self.target.is_some() => {
+                self.pointer = pointer;
+                return redraw();
+            }
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.target.is_some() => {
+                let p = pointer?;
+                let q = at(p)?;
+                if let Some((from,_)) = self.start {
+                    *self = Self::default();
+                    return Some(canvas::Action::publish(commit([q[0]-from[0], q[1]-from[1]])).and_capture());
+                }
+                self.start = Some((q,p));
+                return redraw();
+            }
+            _ => {}
+        }
+        None
+    }
+
+    pub(crate) fn draw(&self, frame: &mut Frame, ink: Color) {
+        if self.target.is_none() { return; }
+        let Some(p) = self.pointer else { return };
+        let stroke = Stroke::default().with_color(ink).with_width(1.5);
+        if let Some((_,a)) = self.start {
+            frame.stroke(&Path::line(a,p),stroke.clone());
+        }
+        frame.stroke(&Path::circle(p,5.),stroke);
+    }
+}
+
 /// How close the pointer must come to the end of a line to snap to it (logical pixels).
 pub(crate) const SNAP: f32 = 8.0;
 /// How close a click must come to a dimension line or a text to pick it (logical pixels).
@@ -289,6 +360,22 @@ impl App {
         Some(DrawingFrame { origin: Vec3::new(s.from[0] as f32, s.from[1] as f32, 0.0), u: Vec3::new(along[0] as f32, along[1] as f32, 0.0), v: Vec3::Z })
     }
 
+    /// Symbols can represent elements outside the 3D cut or on a deliberately
+    /// suppressed solid layer. Resolve them before testing grids or triangles.
+    pub fn plan_symbol_at(&self, x:f32, y:f32, width:f32, height:f32) -> Option<u64> {
+        let path = self.shown_view()?;
+        let plan = self.document.plan(path)?;
+        if plan.symbol_hits.is_empty() { return None; }
+        let frame = self.drawing_frame(path)?;
+        let screen = self.screen(width,height);
+        let point = |x| frame.drawing(screen.ray(Vec2::new(x,y))).map(glam::DVec2::from);
+        let q = point(x)?;
+        let tolerance = q.distance(point(x+PICK)?);
+        plan.symbol_hits.iter().filter(|h| h.contains(q.to_array(),tolerance))
+            .min_by(|a,b|q.distance_squared(a.centre.into()).total_cmp(&q.distance_squared(b.centre.into())))
+            .map(|hit|hit.element)
+    }
+
     /// The drawing view (a plan, section or elevation) whose tab shows in the workspace, no sheet
     /// over it; a 3D view's tab shows as the 3D view does.
     pub fn shown_view(&self) -> Option<&str> {
@@ -377,9 +464,10 @@ impl App {
             locked_grids: self.locked_grid_names(),
             drawing: self.draw_tool.filter(|_| self.annotates && !self.dimension_tool && !self.section_tool && !self.note_tool),
             own_lines: self.document.view_lines(view).len(),
+            symbol_hits: self.document.plan(view).map(|p| p.symbol_hits.clone()).unwrap_or_default(),
             pens: self.document.detail_pens(view),
             shapes: self.document.view_shapes(view).to_vec(),
-            transforming: self.modeller.transform.is_some() || self.modeller.offset.is_some() || self.modeller.pair_edit.is_some(),
+            transforming: self.modeller.grab.is_some() || self.modeller.edit.is_some() || self.modeller.transform.is_some() || self.modeller.offset.is_some() || self.modeller.pair_edit.is_some(),
             selected: self.sel.items().iter().filter_map(|item| if let crate::app::Pickable::Element(id) = item { Some(*id) } else { None }).collect(),
         })
     }
@@ -515,6 +603,13 @@ impl App {
                             ShapeKind::Ellipse => DrawKind::Ellipse,
                         };
                         rows = rows.push(hint(drew.label(l)));
+                        if matches!(kind,ShapeKind::Circle|ShapeKind::Arc) {
+                            let run=self.document.shape_of(view,k).0;
+                            if let Some(c)=self.document.view_lines(view).get(run).and_then(crate::document::Circular::from_edges) {
+                                rows = rows.push(text(format!("{}  {:.2} mm",l.text("Straal","Radius"),c.radius*1000.)).size(12));
+                                rows = rows.push(text(format!("{}  {:.2}, {:.2} mm",l.text("Middelpunt","Center"),c.center[0]*1000.,c.center[1]*1000.)).size(12));
+                            }
+                        }
                         rows = rows.push(tool(l.text("Vorm verwijderen", "Remove shape"), false, Message::RemoveMark));
                     }
                     None => rows = rows.push(tool(l.text("Lijn verwijderen", "Remove line"), false, Message::RemoveMark)),
@@ -637,8 +732,39 @@ impl App {
         controls.into()
     }
 
+    pub fn shift_mark(&mut self, view: &str, pick: MarkPick, d: [f64; 2]) {
+        if !d.iter().all(|v| v.is_finite()) { return; }
+        let translate = |q: [f64; 2]| [q[0]+d[0],q[1]+d[1]];
+        match pick {
+            MarkPick::Line(k) => {
+                let mut picked = self.lines_picked();
+                if picked.is_empty() { picked.push(k); }
+                for index in picked {
+                    let run = self.document.shape_of(view,index).0;
+                    self.document.map_view_lines(view,run,false,&translate);
+                }
+            }
+            MarkPick::Dimension(k) => {
+                if let Some(dim) = self.document.dimension_mut(view,k) { dim.shift_baseline(d); }
+            }
+            MarkPick::Note(k) => {
+                let Some(notes) = self.document.view_notes(view) else { return };
+                if let Some(n) = notes.get(k) {
+                    self.document.move_note(view, k, translate(n.at));
+                } else if let Some(tag) = self.document.view_tags(view).get(k - notes.len()) {
+                    if self.document.move_view_tag(view, k, translate(tag.at)) { self.tag_plans(); }
+                }
+            }
+            MarkPick::Section(_) => {}
+        }
+    }
+
     /// Picks a dimension or text of the view shown; a picked text's wording can then be edited.
     pub fn pick_mark(&mut self, pick: Option<MarkPick>) {
+        if pick.is_some() {
+            self.sel.set(None);
+            self.selection_changed();
+        }
         self.reference_target = None;
         self.mark_pick = pick;
         self.more_marks.clear();
@@ -907,6 +1033,7 @@ pub struct ViewMarks {
     pub drawing: Option<DrawKind>,
     /// How many of `lines` are the view's own (the first ones): those can be picked.
     pub own_lines: usize,
+    pub symbol_hits: Vec<crate::document::SymbolHit>,
     pub pens: Vec<(std::ops::Range<usize>, [u8; 3], f64)>,
     /// The shapes among the view's own lines: a click on a line of one picks all of it.
     pub shapes: Vec<crate::document::Shape>,
@@ -919,6 +1046,7 @@ pub struct ViewMarks {
 /// pointer is on a dimension or text.
 #[derive(Default)]
 pub struct MarksState {
+    pub(crate) movement: MoveGesture,
     pub first: Option<[f64; 2]>,
     pub aim: Option<[f64; 2]>,
     pub drag: Option<(usize, [f64; 2])>,
@@ -1165,25 +1293,39 @@ impl ViewMarks {
         let note = self.notes.get(k)?;
         let at = self.px(screen, note.at)?;
         let size = self.note_font_size(screen, note);
-        let lines = note.text.lines().count().max(1) as f32;
-        let width = note.text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f32 * size * 0.56;
-        let left = match note.align {
-            Align::Left => at.x,
-            Align::Center => at.x - width / 2.0,
-            Align::Right => at.x - width,
-        };
-        Some(Rectangle::new(Point::new(left, at.y - size * 1.2 * lines), Size::new(width, size * 1.2 * lines)))
+        Some(note_bounds(note, at, size))
     }
 
     /// The text or dimension under the pointer, the texts first.
     pub(crate) fn mark_at(&self, screen: &Screen, pointer: Point) -> Option<MarkPick> {
-        let note = (0..self.notes.len()).rev().find(|&k| self.note_box(screen, k).is_some_and(|b| b.expand(PICK).contains(pointer)));
+        let note = (0..self.notes.len()).rev().find(|&k| {
+            let note = &self.notes[k];
+            self.px(screen, note.at).is_some_and(|at| note_contains(note, at, self.note_font_size(screen, note), pointer, PICK))
+        });
+        if note.is_none() && !self.symbol_hits.is_empty() {
+            if let Some(q) = self.at(screen, pointer) {
+                let tolerance = f64::from(PICK) * self.scale / f64::from(self.paper(screen,q).max(1.));
+                if self.symbol_hits.iter().any(|h| h.contains(q, tolerance)) { return None; }
+            }
+        }
         note.map(MarkPick::Note).or_else(|| {
             (0..self.dimensions.len())
                 .find(|&k| self.dimension_line(screen, k).is_some_and(|(a, b)| near(a, b, pointer) <= PICK))
                 .map(MarkPick::Dimension)
         })
         .or_else(|| {
+            // At high zoom a true curve can be many pixels away from its chord.
+            if let Some(q)=self.at(screen,pointer) {
+                for s in &self.shapes {
+                    if !matches!(s.kind,crate::document::ShapeKind::Circle|crate::document::ShapeKind::Arc) { continue; }
+                    let Some(c)=self.lines.get(s.run()).and_then(crate::document::Circular::from_edges) else { continue };
+                    let angle=(q[1]-c.center[1]).atan2(q[0]-c.center[0]);
+                    let part=((angle-c.start)*c.sweep.signum()).rem_euclid(std::f64::consts::TAU);
+                    if part<=c.sweep.abs()+1e-8 && self.px(screen,c.point(part/c.sweep.abs())).is_some_and(|p| p.distance(pointer)<=PICK) {
+                        return Some(MarkPick::Line(s.first));
+                    }
+                }
+            }
             // a line drawn on the view: the nearest within reach
             (0..self.own_lines.min(self.lines.len()))
                 .filter_map(|k| Some((k, near(self.px(screen, self.lines[k][0])?, self.px(screen, self.lines[k][1])?, pointer))))
@@ -1548,6 +1690,15 @@ impl canvas::Program<Message> for ViewMarks {
             state.aim = None;
         }
         let pointer = cursor.position_in(bounds);
+        let picked = self.pick.filter(|_| !self.busy() && !self.transforming);
+        let target = picked.and_then(|m| match m {
+            MarkPick::Note(k) => Some((self.view.clone(), k, 0, 1)),
+            MarkPick::Dimension(k) => Some((self.view.clone(), k, 0, 2)),
+            MarkPick::Line(k) => Some((self.view.clone(), k, 0, 3)),
+            _ => None,
+        });
+        if let Some(a) = state.movement.update(event, pointer, target, |p| self.at(&screen,p),
+            |d| Message::ShiftMark(self.view.clone(), picked.unwrap(), d)) { return Some(a); }
         match event {
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 if let (Some((k, grip, last)), Some(p)) = (state.section_drag, pointer) {
@@ -1778,7 +1929,7 @@ impl canvas::Program<Message> for ViewMarks {
             frame.fill(&picked, canvas::Fill { style: canvas::Style::Solid(Color { a: 0.35, ..p.accent }), rule: canvas::fill::Rule::EvenOdd });
             frame.stroke(&picked, Stroke::default().with_color(p.accent).with_width(2.0));
         }
-        draw_detail_lines(&mut frame, &self.lines, &self.pens, self.crop, ink, &|q| self.px(&screen, q), self.paper(&screen, [0.0, 0.0]) / 1000.0);
+        draw_detail_lines(&mut frame, &self.lines, &self.shapes, &self.pens, self.crop, ink, &|q| self.px(&screen, q), self.paper(&screen, [0.0, 0.0]) / 1000.0);
         // the line picked, with the shape it is part of, and what a drawing tool would draw to
         // where the pointer is
         let through = |lines: &[[[f64; 2]; 2]]| {
@@ -1790,10 +1941,19 @@ impl canvas::Program<Message> for ViewMarks {
                 }
             })
         };
+        for hit in &self.symbol_hits {
+            if !self.selected.contains(&hit.element) { continue; }
+            if let Some(lines) = self.lines.get(self.own_lines+hit.lines.start..self.own_lines+hit.lines.end) {
+                frame.stroke(&through(lines), Stroke::default().with_color(p.accent).with_width(2.0));
+            }
+        }
         let first = self.pick.and_then(|pick| if let MarkPick::Line(k) = pick { Some(k) } else { None });
         for k in first.into_iter().chain(self.more.iter().copied().filter(|k| Some(*k) != first)).filter(|k| *k < self.own_lines.min(self.lines.len())) {
             let run = self.run_of(k);
-            frame.stroke(&through(&self.lines[run.start..run.end.min(self.lines.len())]), Stroke::default().with_color(p.accent).with_width(2.5));
+            let path = self.shapes.iter().find(|s| s.first==run.start)
+                .and_then(|s| curve_path(s,&self.lines,self.crop,&|q| self.px(&screen,q)))
+                .unwrap_or_else(|| through(&self.lines[run.start..run.end.min(self.lines.len())]));
+            frame.stroke(&path, Stroke::default().with_color(p.accent).with_width(2.5));
         }
         if let (Some(kind), Some(aim), false) = (self.drawing, state.aim, state.points.is_empty()) {
             let mut points = state.points.clone();
@@ -1817,7 +1977,7 @@ impl canvas::Program<Message> for ViewMarks {
             let picked = self.pick == Some(MarkPick::Note(k));
             let size = self.note_font_size(&screen, note);
             let at = if note.level { draw_level_mark(&mut frame, at, size, if picked { p.accent } else { ink }) } else { at };
-            draw_note_in(&mut frame, at, &note.text, size, if picked { p.accent } else { ink }, note.align, note.angle as f32, &note.face);
+            draw_paper_note(&mut frame, at, note, size, if picked { p.accent } else { ink }, note.angle as f32);
             if picked {
                 if let Some(b) = self.note_box(&screen, k) {
                     frame.stroke(&Path::rectangle(b.position(), b.size()), Stroke::default().with_color(p.accent).with_width(1.0));
@@ -1858,6 +2018,7 @@ impl canvas::Program<Message> for ViewMarks {
         if let Some(a) = state.first.and_then(|q| self.px(&screen, q)) {
             frame.fill(&Path::circle(a, 3.0), p.accent);
         }
+        state.movement.draw(&mut frame,p.accent);
         vec![frame.into_geometry()]
     }
 
@@ -1965,11 +2126,43 @@ pub(crate) fn draw_interval_px(frame: &mut Frame, a: Point, b: Point, witnesses:
     });
 }
 
-pub(crate) fn draw_detail_lines(frame: &mut Frame, lines: &[[[f64; 2]; 2]], pens: &[(std::ops::Range<usize>, [u8; 3], f64)], crop: Option<([f64; 2], [f64; 2])>, ink: Color, to: &dyn Fn([f64; 2]) -> Option<Point>, px_per_mm: f32) {
+fn curve_path(s: &crate::document::Shape, lines: &[[[f64;2];2]], crop: Option<([f64;2],[f64;2])>,
+    to: &dyn Fn([f64;2])->Option<Point>) -> Option<Path> {
+    use crate::document::{Circular, ShapeKind};
+    if !matches!(s.kind, ShapeKind::Circle|ShapeKind::Arc) { return None; }
+    let edges = lines.get(s.run())?;
+    if let Some((lo,hi)) = crop {
+        if edges.iter().flatten().any(|q| (0..2).any(|i| q[i]<lo[i] || q[i]>hi[i])) { return None; }
+    }
+    let curve = Circular::from_edges(edges)?;
+    let center = to(curve.center)?;
+    let first = to(curve.point(0.))?;
+    let radius = first.distance(center);
+    if s.kind == ShapeKind::Circle { return Some(Path::circle(center,radius)); }
+    let start = (first.y-center.y).atan2(first.x-center.x);
+    let sweep = curve.sweep as f32;
+    Some(Path::new(|b| b.arc(canvas::path::Arc {
+        center, radius, start_angle: iced::Radians(start), end_angle: iced::Radians(start-sweep)
+    })))
+}
+
+pub(crate) fn draw_detail_lines(frame: &mut Frame, lines: &[[[f64; 2]; 2]], shapes: &[crate::document::Shape], pens: &[(std::ops::Range<usize>, [u8; 3], f64)], crop: Option<([f64; 2], [f64; 2])>, ink: Color, to: &dyn Fn([f64; 2]) -> Option<Point>, px_per_mm: f32) {
     let mut draw = |range: std::ops::Range<usize>, color, width| {
         if range.is_empty() { return; }
+        let stroke = Stroke::default().with_color(color).with_width(width);
+        let mut curves = shapes.iter().skip_while(|s| s.first < range.start).peekable();
         let path = Path::new(|p| {
-            for &[a, b] in &lines[range] {
+            let mut k=range.start;
+            while k < range.end.min(lines.len()) {
+                if let Some(s) = curves.next_if(|s| s.first == k) {
+                    if let Some(path) = curve_path(s,lines,crop,to).filter(|_| s.run().end<=range.end) {
+                        frame.stroke(&path,stroke.clone());
+                        k=s.run().end;
+                        continue;
+                    }
+                }
+                let [a,b]=lines[k];
+                k+=1;
                 let Some((a, b)) = crate::drawing2d::crop_segment(a, b, crop) else { continue };
                 if let (Some(a), Some(b)) = (to(a), to(b)) {
                     p.move_to(a);
@@ -2089,6 +2282,32 @@ pub(crate) fn draw_level_mark(frame: &mut Frame, at: Point, size: f32, color: Co
 /// turned about it by `angle` (radians, counter-clockwise).
 pub(crate) fn draw_note(frame: &mut Frame, at: Point, wording: &str, size: f32, color: Color, align: Align, angle: f32) {
     draw_note_in(frame, at, wording, size, color, align, angle, &crate::typeface::Face::default());
+}
+
+/// Coordinates in the local baseline frame, shared by a view and its sheet.
+fn text_rect(note: &Note, size: f32) -> Rectangle {
+    let width = note.paper_face().measure(&note.text, size);
+    let x = match note.align { Align::Left => 0., Align::Center => -width / 2., Align::Right => -width };
+    let lines = note.text.lines().count().max(1) as f32;
+    Rectangle::new(Point::new(x, -size * 0.88), Size::new(width, size * (1.12 + (lines-1.) * 1.3)))
+}
+
+pub(crate) fn note_contains(note: &Note, at: Point, size: f32, p: Point, tolerance: f32) -> bool {
+    let (s,c) = (note.angle as f32).sin_cos();
+    let (x,y) = (p.x-at.x, p.y-at.y);
+    let q = Point::new(c*x-s*y, s*x+c*y);
+    // Avoid laying out every paragraph on every pointer movement.
+    if q.y < -size-tolerance || q.y > size * (note.text.lines().count() as f32 * 1.3) + tolerance { return false; }
+    text_rect(note, size).expand(tolerance).contains(q)
+}
+
+pub(crate) fn note_bounds(note: &Note, at: Point, size: f32) -> Rectangle {
+    let r = text_rect(note, size);
+    let (s,c) = (note.angle as f32).sin_cos();
+    let (x,y) = (r.x+r.width/2., r.y+r.height/2.);
+    let w = c.abs()*r.width + s.abs()*r.height;
+    let h = s.abs()*r.width + c.abs()*r.height;
+    Rectangle::new(Point::new(at.x+c*x+s*y-w/2., at.y-s*x+c*y-h/2.), Size::new(w,h))
 }
 
 /// A text as [`draw_note`] draws it, set in the typeface its file names.

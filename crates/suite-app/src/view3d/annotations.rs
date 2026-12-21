@@ -9,6 +9,33 @@ use glam::{Mat4, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
 use iced::{alignment, mouse, Color, Point, Rectangle};
 
+/// World-space strokes shared by the depth pass and the selection overlay.
+/// Project each stroke separately so the gaps also agree in perspective.
+pub(crate) fn datum_strokes(a: Vec3, b: Vec3, mut emit: impl FnMut(Vec3, Vec3)) {
+    let len = a.distance(b);
+    if !len.is_finite() || len < 1e-3 { return; }
+    let dir = (b - a) / len;
+    let mut at = 0.0;
+    while at < len {
+        let next = at + 2.5;
+        if next <= at { break; }
+        for (start, end) in [(at, at + 1.6), (at + 1.9, at + 2.2)] {
+            if start < len {
+                emit(a + dir * start, a + dir * end.min(len));
+            }
+        }
+        at = next;
+    }
+}
+
+#[test]
+fn grid_highlight_keeps_both_gaps_and_clips_the_last_dash() {
+    let mut runs = Vec::new();
+    datum_strokes(Vec3::ZERO, Vec3::X * 3., |a,b| runs.push((a.x,b.x)));
+    assert_eq!(runs, [(0.,1.6),(1.9,2.2),(2.5,3.)]);
+    datum_strokes(Vec3::ZERO, Vec3::ZERO, |_,_| panic!());
+}
+
 /// Bubble radius (metres): a bubble has a size in the model, as on a drawing at 1:100 (8 mm
 /// across), so it grows and shrinks with the model on screen and bubbles of grid lines close
 /// together do not come to lie over each other when the view is zoomed out.
@@ -443,13 +470,16 @@ impl<Message> canvas::Program<Message> for GridOverlay {
                 (self.ink, 1.2)
             };
             if picked {
-                // its whole line as drawn, over what hides it
-                let (ea,eb)=if datum.clipped.is_some(){(grid.a,grid.b)}else{extended(grid.a,grid.b)};
-                let a = project(&self.view_proj, size, Vec3::from_array(ea));
-                let b = project(&self.view_proj, size, Vec3::from_array(eb));
-                if let (Some(a), Some(b)) = (a, b) {
-                    frame.stroke(&Path::line(a, b), canvas::Stroke::default().with_color(ink).with_width(width));
-                }
+                let (a,b) = if datum.clipped.is_some() { (grid.a,grid.b) } else { extended(grid.a,grid.b) };
+                let path = Path::new(|path| {
+                    datum_strokes(Vec3::from_array(a), Vec3::from_array(b), |a,b| {
+                        if let (Some(a), Some(b)) = (project(&self.view_proj,size,a),project(&self.view_proj,size,b)) {
+                            path.move_to(a);
+                            path.line_to(b);
+                        }
+                    });
+                });
+                frame.stroke(&path, canvas::Stroke::default().with_color(ink).with_width(width));
             }
             if self.edit_ends && picked && !locked {
                 for (index,end) in [grid.a, grid.b].into_iter().enumerate() {

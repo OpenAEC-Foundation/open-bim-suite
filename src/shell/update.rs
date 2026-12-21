@@ -230,6 +230,20 @@ impl Studio {
                     return Self::start(product);
                 }
             }
+            Msg::ServiceRun(service) => {
+                if self.product()==Product::Modeller && !self.app.refuse_view_only() && self.app.annotates {
+                    let l=self.l();
+                    self.app.start_service_run(service,l);
+                }
+                return Task::none();
+            }
+            Msg::OpenRuns => {
+                let l=self.l();
+                self.app.select_open_runs(l);
+                return Task::none();
+            }
+            Msg::DesignStudio(editor) => return self.launch_design_studio(editor),
+            Msg::DesignReturn(event) => return self.return_design(event),
             Msg::Beside(tool) => {
                 self.product_menu = false;
                 self.beside = tool;
@@ -575,6 +589,16 @@ impl Studio {
             Msg::Navigate(openaec_ui::keyboard::Navigation::Next) if self.dialog.is_none() && !self.backstage && self.product() == Product::Modeller && self.app.tool_drawing() => {
                 self.keys.clear();
                 return self.update(Msg::App(Message::ToolTab));
+            }
+            Msg::Navigate(openaec_ui::keyboard::Navigation::Next)
+                if cfg!(windows) && self.dialog.is_none() && !self.backstage && self.product()==Product::Modeller
+                    && self.app.annotates && self.app.modeller.sketch.is_none() && self.app.modeller.edit.is_none()
+                    && suite_modeller::studio_design::editor_for(&self.app).is_some() => {
+                self.keys.clear();
+                if let Some(editor) = suite_modeller::studio_design::editor_for(&self.app) {
+                    return self.launch_design_studio(editor);
+                }
+                return Task::none();
             }
             // Tab on a selected modelled element opens its edit mode; else it moves
             // the focus

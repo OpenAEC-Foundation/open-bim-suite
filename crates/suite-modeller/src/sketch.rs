@@ -61,6 +61,8 @@
 use crate::ext::modeller::*;
 use crate::edit::{EditEvent, EditOverlay};
 use crate::app::App;
+mod surfaces;
+use crate::app::kinds::modeller::sketch::SurfaceAction;
 use bim_core::element::{arc_of, arc_points, bowed, PlanarForm};
 use bim_core::{ElementId, PlanarDef, Shape};
 use glam::{DVec2, DVec3};
@@ -812,6 +814,21 @@ pub impl App {
         self.sketchable(id) || self.modeller.model.get(id).is_some_and(|e| matches!(e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })))
     }
 
+    fn selected_floor_id(&self) -> Option<u64> {
+        if !self.modeller.in_modeller || !self.annotates || self.plane_picking { return None; }
+        let [crate::selection::Pickable::Element(shown)] = self.sel.items()[..] else { return None };
+        let scene = self.model.as_ref()?;
+        let key = scene.element_key(shown);
+        if self.models.get(key.model as usize).is_some_and(|entry| Some(entry.model.id) == self.modeller.shown) {
+            return None;
+        }
+        crate::file_floor::Floor::read(scene, shown).map(|_| shown)
+    }
+
+    fn has_sketch_selection(&self) -> bool {
+        matches!(self.selected_modelled()[..], [id] if self.outlined(id)) || self.selected_floor_id().is_some()
+    }
+
     /// Edit sketch: the one element selected opens as a sketch, when it has an outline.
     fn edit_sketch_of_selected(&mut self) {
         if self.modeller.sketch.is_some() || self.modeller.edit.is_some() {
@@ -821,13 +838,39 @@ pub impl App {
             if self.outlined(id) {
                 self.open_sketch(id);
             }
+        } else if let Some(shown) = self.selected_floor_id() {
+            self.open_floor_sketch(shown);
         }
+    }
+
+    fn open_floor_sketch(&mut self, shown: u64) {
+        let Some((_, source)) = self.file_floor_source(shown) else {
+            self.status = crate::app::Status::Error(crate::app::generated_language().text(
+                "Geen gesloten vlakprofiel gevonden. Het origineel blijft ongewijzigd.",
+                "Could not recover a closed surface profile. The source remains unchanged."
+            ).into());
+            return;
+        };
+        self.drop_grab();
+        self.open_profile(None, Some(shown), source.shape, source.surface);
     }
 
     /// Opens the sketch of floor `element`: its outline and its openings as lines.
     fn open_sketch(&mut self, element: ElementId) {
         self.drop_grab();
         let Some(shape) = self.modeller.model.get(element).map(|e| e.shape_in_project(&self.modeller.model.grid)) else { return };
+        let surface = self.modeller.model.get(element).and_then(|e| e.surface.clone());
+        self.open_profile(Some(element), None, shape, surface);
+    }
+
+    fn open_profile(&mut self, element: Option<ElementId>, shown: Option<u64>, shape: Shape, data: Option<Box<bim_core::surface::Surface>>) {
+        let meta = match &shape {
+            Shape::Planar(p) if !element.and_then(|id| self.modeller.model.get(id)).is_some_and(|e| e.zone.is_some()) => match &p.form {
+                PlanarForm::Slab { role, .. } => Some((*role, p.total_thickness())),
+                _ => None,
+            },
+            _ => None,
+        };
         let mut face = None;
         let mut rise = None;
         let (outline, holes, top, bulges) = match shape {
@@ -835,7 +878,7 @@ pub impl App {
                 let Some(dir) = (end - start).try_normalize() else { return };
                 let size = DVec2::new(start.distance(end), height);
                 face = Some(Face { origin: start.extend(base), along: dir.extend(0.0) });
-                let Some(host) = self.modeller.model.get(element) else { return };
+                let Some(host) = element.and_then(|id| self.modeller.model.get(id)) else { return };
                 let expand = |ring: &Vec<DVec2>| ring.iter().map(|p| *p * size).collect::<Vec<_>>();
                 let outline = host.wall_profile.first().map(expand).unwrap_or_else(|| {
                     vec![DVec2::ZERO, DVec2::X * size.x, size, DVec2::Y * size.y]
@@ -889,7 +932,16 @@ pub impl App {
         self.select_tool();
         self.modeller.refusal = None;
         self.measure.tool = None;
-        self.modeller.sketch = Some(Sketch { vertex: None, moving: None, rise, element: Some(element), new: None, stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face });
+        let file = shown.zip(self.model.as_ref()).map(|(shown, scene)| crate::app::kinds::modeller::sketch::FileSketch {
+            shown, scene: scene.id, original: segments.clone(),
+        });
+        let surface = meta.map(|(role, thickness)| surfaces::open(role, thickness, &segments, top, rise, data.as_deref()));
+        if let Some(page) = surface.as_ref().map(|s| &s.pages[0]) {
+            if page.grade.gradient != DVec2::ZERO && rise.is_none() {
+                rise = Some((page.origin, page.grade.gradient));
+            }
+        }
+        self.modeller.sketch = Some(Sketch { surface, file, vertex: None, moving: None, rise, element, new: None, stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face });
         // the element is left out of the view while its lines are drawn
         self.update_units();
     }
@@ -908,7 +960,7 @@ pub impl App {
     fn open_new_sketch(&mut self, name: &'static str) {
         let (z, storey, level) = self.work_plane();
         let top = super::slab_top(z, storey, &self.modeller.placement.of(super::ModelTool::Slab));
-        self.modeller.sketch = Some(Sketch { vertex: None, moving: None, rise: None, element: None, new: Some((name, level)), stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
+        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, moving: None, rise: None, element: None, new: Some((name, level)), stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The Stair tool's Sketch: opens an empty sketch for a new stair, with the Line tool on, or
@@ -922,7 +974,7 @@ pub impl App {
         let (z, _, level) = self.work_plane();
         let top = z + self.modeller.placement.of(super::ModelTool::Stair).offset;
         self.modeller.points.clear();
-        self.modeller.sketch = Some(Sketch { vertex: None, moving: None, rise: None, element: None, new: Some((name, level)), stair: true, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
+        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, moving: None, rise: None, element: None, new: Some((name, level)), stair: true, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The sketch of a new floor or stair leaves, and its tool with it.
@@ -1309,6 +1361,74 @@ pub impl App {
         true
     }
 
+    fn surface_edit(&mut self, action: SurfaceAction) {
+        if let Some(sketch) = &mut self.modeller.sketch {
+            self.modeller.refusal = None;
+            surfaces::apply(sketch, action);
+        }
+    }
+
+    fn finish_surface(&mut self) {
+        let Some(sketch) = self.modeller.sketch.as_mut() else { return };
+        let Some(edit) = &sketch.surface else { return };
+        let (form, surface) = match surfaces::resolve(sketch, edit) {
+            Ok(value) => value,
+            Err((index, error)) => {
+                surfaces::apply(sketch, SurfaceAction::Select(index));
+                sketch.error = error;
+                if error.is_none() { self.modeller.refusal = Some(bim_core::Refusal::NotPositive); }
+                return;
+            }
+        };
+        if let Some(file) = &sketch.file {
+            if !edit.changed && file.original == edit.pages[0].segments && sketch.segments == edit.pages[edit.active].segments {
+                return self.leave_sketch();
+            }
+            // Bind to the original scene item even if selection changes while drawing.
+            let (scene, shown) = (file.scene, file.shown);
+            let Some((kind, mut source)) = self.model.as_ref().filter(|m| m.id == scene)
+                .and_then(|_| self.file_floor_source(shown)) else {
+                self.status = crate::app::Status::Error(crate::app::generated_language().text(
+                    "Model gewijzigd. Open de profielschets opnieuw.", "Model changed. Reopen the profile sketch.").into());
+                return;
+            };
+            let Shape::Planar(mut slab) = source.shape else { return };
+            slab.form = form;
+            source.surface = surface;
+            let previous = kind.is_none().then(|| self.library.clone());
+            let kind = kind.or_else(|| {
+                crate::file_floor::Floor::read(self.model.as_ref()?, shown)?.register(&mut self.library, slab.thickness)
+            });
+            let build = kind.as_deref().and_then(|id| bim_core::BuildUpDef::from_library(&self.library, id));
+            source.shape = Shape::Planar(slab.with_build_up(build));
+            if self.take_over(source).is_some() {
+                self.leave_sketch();
+            } else if let Some(previous) = previous {
+                self.library = previous;
+            }
+            return;
+        }
+        let Some(id) = sketch.element else { return };
+        let grid = self.modeller.model.grid;
+        let Some(old) = self.modeller.model.get(id) else { return };
+        if !edit.changed && sketch.segments == edit.pages[edit.active].segments {
+            return self.leave_sketch();
+        }
+        let Shape::Planar(mut slab) = old.shape_in_project(&grid) else { return };
+        slab.form = form;
+        let mut next = old.reshaped(&grid, Shape::Planar(slab));
+        next.surface = surface;
+        match self.modeller.model.replace(next) {
+            Ok(()) => {
+                self.modeller.sketch = None;
+                self.modeller.refusal = None;
+                self.show_modelled();
+                self.select_modelled(id);
+            }
+            Err(reason) => self.modeller.refusal = Some(reason),
+        }
+    }
+
     /// Tab in the sketch: its largest loop becomes the floor's outline and every other loop an
     /// opening, if the lines close and the kernel can make the floor; else the sketch stays open
     /// and says why.
@@ -1322,6 +1442,9 @@ pub impl App {
             return self.finish_stair_sketch();
         }
         let Some(sketch) = self.modeller.sketch.as_mut() else { return };
+        if sketch.surface.as_ref().is_some_and(|e| sketch.file.is_some() || e.custom || e.changed) {
+            return self.finish_surface();
+        }
         let mut rings = match loops(&sketch.segments) {
             Ok(rings) => rings,
             Err(error) => {
@@ -1697,7 +1820,10 @@ pub impl App {
         let lit = picked.or(sketch.tracing.as_ref().filter(|_| sketch.tool == SketchTool::Trace));
         // a stair's line shows with the lines of its outline
         let path = sketch.path.windows(2).map(|w| Segment::line(w[0], w[1]));
-        let lines = sketch.segments.iter().copied().chain(path).chain(sketch.preview()).flat_map(|s| s.chords().windows(2).map(|w| [up(w[0]), up(w[1])]).collect::<Vec<_>>()).collect();
+        let mut lines: Vec<_> = sketch.segments.iter().copied().chain(path).chain(sketch.preview()).flat_map(|s| s.chords().windows(2).map(|w| [up(w[0]), up(w[1])]).collect::<Vec<_>>()).collect();
+        if let Some(edit) = &sketch.surface {
+            surfaces::overlay(edit, &mut lines);
+        }
         let wall_edges = sketch.face.map(|_| {
             sketch.segments.iter().enumerate()
                 .filter(|(_, s)| sketch.tool == SketchTool::Pick && sketch.moving.is_none() && s.bulge == 0.)
@@ -1722,6 +1848,9 @@ pub impl App {
     /// The options of the sketch's tool, for the right pane: the slope of the picked line of a
     /// roof's outline. The tools themselves, Finish and Cancel are a group of the ribbon.
     fn sketch_options(&self, p: crate::theme::Palette, l: Language) -> Option<iced::Element<'_, crate::app::Message>> {
+        if let Some(edit) = &self.modeller.sketch.as_ref()?.surface {
+            return Some(surfaces::options(edit, p, l));
+        }
         let row = self.sketch_slope_row(p, l)?;
         Some(iced::widget::container(row).padding([2, 8]).into())
     }
@@ -1847,7 +1976,7 @@ pub impl App {
         let (z, _, level) = self.work_plane();
         self.modeller.points.clear();
         self.modeller.refusal = None;
-        self.modeller.sketch = Some(Sketch { vertex: None, moving: None, rise: None, element: None, new: Some(("Zone", level)), stair: false, zone: true, path: Vec::new(), slopes: Vec::new(), top: z, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
+        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, moving: None, rise: None, element: None, new: Some(("Zone", level)), stair: false, zone: true, path: Vec::new(), slopes: Vec::new(), top: z, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The sketch of a new driving zone is finished over `outline`: the zone is made, named for
@@ -1951,7 +2080,7 @@ pub impl App {
             let role = sketch.element.and_then(|id| self.modeller.model.get(id)).and_then(|e| match &e.shape {
                 Shape::Planar(PlanarDef { form: PlanarForm::Slab { role, .. }, .. }) => Some(*role),
                 _ => None,
-            }).unwrap_or_else(|| if sketch.new.is_some() { self.modeller.placement.of(super::ModelTool::Slab).role } else { bim_core::SlabRole::Floor });
+            }).or_else(|| sketch.surface.as_ref().map(|e| e.role)).unwrap_or_else(|| if sketch.new.is_some() { self.modeller.placement.of(super::ModelTool::Slab).role } else { bim_core::SlabRole::Floor });
             match role {
                 bim_core::SlabRole::Roof => l.text("Dakprofiel bewerken", "Edit roof profile"),
                 bim_core::SlabRole::Ceiling => l.text("Plafondprofiel bewerken", "Edit ceiling profile"),

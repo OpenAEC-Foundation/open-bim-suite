@@ -296,6 +296,15 @@ impl Dimension {
 
     pub fn paper_offset(&self) -> f64 { self.chain.as_ref().map_or(0.006, |c| c.offset) }
 
+    /// Shift the line normal to its axis while retaining its witnesses and anchors.
+    pub fn shift_baseline(&mut self, delta: [f64; 2]) {
+        if self.from == self.to || !delta.iter().all(|v| v.is_finite()) { return; }
+        let axis = self.axis();
+        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new() });
+        let p = chain.baseline.unwrap_or(self.from);
+        chain.baseline = Some([p[0]+delta[0], p[1]+delta[1]]);
+    }
+
     pub fn measured_ends(&self) -> [[f64; 2]; 2] {
         [self.project(self.from), self.project(self.to)]
     }

@@ -230,6 +230,8 @@ pub struct App {
     /// whether they are drawn; and the lines they make on the model shown.
     pub surface_patterns: std::collections::BTreeMap<String, suite_domain::surface_pattern::SurfacePattern>,
     pub surface_patterns_on: bool,
+    /// Only capped patterns need new geometry when the visible layers change.
+    pub surface_patterns_capped: bool,
     pub surface_pattern_lines: Arc<suite_domain::surface_pattern::Drawn>,
     /// The filled triangles drawn with them: the arrow heads, supports and deformed profiles of
     /// a structural analysis model.
@@ -465,7 +467,7 @@ pub struct App {
 /// Width of the right-click menu (logical pixels), and about its height, to keep it inside the
 /// viewport.
 pub const MENU_WIDTH: f32 = 230.0;
-pub const MENU_HEIGHT: f32 = 292.0;
+pub const MENU_HEIGHT: f32 = 352.0;
 
 pub(in crate::app) type HoverScene = (Option<SectionBox>, Option<SectionPlane>, Vec<bool>, Arc<UnitKeySet>);
 
@@ -476,6 +478,8 @@ pub enum MenuItem {
     Isolate,
     ShowAll,
     SelectLayer,
+    SelectInstances,
+    CreateSimilar,
     ClearSelection,
     /// The point under the menu is the one to orbit about (shown) until let go.
     PivotHere,
@@ -583,6 +587,7 @@ impl Default for App {
             overlay_lines: Arc::new(Vec::new()),
             surface_patterns: std::collections::BTreeMap::new(),
             surface_patterns_on: true,
+            surface_patterns_capped: false,
             surface_pattern_lines: Arc::default(),
             overlay_faces: Arc::new(Vec::new()),
             cut_faces: Default::default(),
@@ -603,7 +608,7 @@ impl Default for App {
             #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
             cloud: crate::app::kinds::pointcloud::base::State::default(),
             grid_heads_hidden: true,
-            grid_dims: false,
+            grid_dims: true,
             levels_3d: false,
             front_cut: false,
             heads_seen: (None, Vec::new()),

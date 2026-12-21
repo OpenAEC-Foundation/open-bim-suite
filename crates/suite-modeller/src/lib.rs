@@ -64,6 +64,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub mod stair_studio;
+pub mod studio_design;
 pub use stair_studio::StairStudioExt;
 pub mod mesh_edit;
 pub use mesh_edit::MeshEditExt;
@@ -96,6 +97,9 @@ pub mod explorer;
 pub use explorer::ExplorerExt;
 pub mod grab;
 pub use grab::GrabExt;
+mod file_floor;
+mod file_members;
+mod file_objects;
 pub(crate) mod file_types;
 pub mod key_actions;
 pub use key_actions::{KeyActionsExt, ModelKeyExt};
@@ -160,9 +164,8 @@ pub impl App {
     /// Takes over the elements an IFCX file this viewer wrote defines (`model` was just loaded),
     /// and shows them; a definition that cannot be read is left out.
     fn adopt_elements_impl(&mut self, model: &Model) {
-        if model.project.elements.is_empty() {
-            return;
-        }
+        let plain = model.project.elements.is_empty();
+        self.modeller.components = model.project.components.clone();
         // what could not be read: saved again, the file would lose it
         let mut unread = 0usize;
         // a variant's or an option's file put together with the files it imports: its elements
@@ -203,6 +206,18 @@ pub impl App {
             } else {
                 unread += 1;
             }
+        }
+        file_floor::register(model, &mut self.library);
+        let adopt = self.modeller.in_modeller && !composed && self.models.len() == 1;
+        let imported = file_members::register(self, model, adopt);
+        if plain && !imported {
+            // Types read from the file belong to the initial state, so a
+            // cancelled sketch does not leave a library change to undo.
+            self.settle_modelled();
+            return;
+        }
+        if !imported && self.modeller.model.iter().any(|e| e.source.is_some()) && !model.layers.is_empty() {
+            self.modeller.project_file = Some(model.path.clone());
         }
         // its design options: the elements a variant leaves out are parked
         self.adopt_options(options, &model.path, composed);
@@ -262,6 +277,7 @@ pub impl App {
         }
         let same = tool.map(|t| t.0) == self.modeller.tool.map(|t| t.0);
         self.modeller.rebar_edit = None;
+        self.modeller.placement.studio = None;
         self.modeller.tool = if same { None } else { tool };
         // the Frame button starts the opening tool used last
         if let Some((t, _)) = tool.filter(|t| t.0.opens()) {
@@ -299,6 +315,7 @@ pub impl App {
         self.modeller.refusal = None;
         if self.modeller.points.is_empty() {
             self.modeller.tool = None;
+            self.modeller.placement.studio = None;
             self.modeller.cursor = None;
             self.modeller.aim = None;
         } else {
@@ -707,7 +724,10 @@ pub impl App {
             };
             let width = dimension("width", settings.width)?;
             let depth = dimension("depth", settings.depth)?;
-            let profile = if kind.is_member() { ProfileDef::Rectangle { width, height:depth } } else { service_profile(kind, settings.round, width, depth, None) };
+            let series=settings.kind.as_deref().and_then(|id|self.library.service_type(id))
+                .filter(|t|Some(t.carrier)==kind.carrier() && (t.section==bim_library::service::Section::Round)==kind.is_round(settings.round));
+            let size=series.and_then(|t|t.sizes.iter().find(|s|(s.width-width).abs()<1e-6 && (kind.is_round(settings.round) || (s.height-depth).abs()<1e-6)));
+            let profile = if kind.is_member() { ProfileDef::Rectangle { width, height:depth } } else { service_profile(kind, settings.round, width, depth, size.map(|s|s.wall)) };
             let line = LinearDef { start, end, profile, roll: 0.0, role: kind.service_role() };
             let level = match run.get("level").and_then(|v| v.as_str()) {
                 Some(name) => Some(self.document.levels().iter().find(|l| l.name == name || l.path == name)
@@ -717,6 +737,7 @@ pub impl App {
             let name = run["name"].as_str().unwrap_or(label);
             let mut element = Element::in_project(&next.grid, name, level, Shape::Linear(line));
             element.service = service;
+            if size.is_some() { element.service_type = settings.kind.clone(); }
             ids.push(next.add(element).map_err(|r| format!("Run {}: {}", i + 1, r.reason()))?);
         }
         let before: std::collections::HashSet<_> = next.iter().map(|e| e.id).collect();
@@ -869,7 +890,8 @@ pub impl App {
         let top = if storey { self.level_above(level.as_deref()).map(|level| bim_core::Top { level, offset: 0.0 }) } else { None };
         // a column or a beam takes the strip's strength class
         let grade = self.modeller.placement.of(tool).grade.filter(|_| tool.linear_kind().is_some_and(bim_core::LinearKind::takes_grade));
-        let added = self.add_element_served(name, level, top, service, shape);
+        let pile = tool.linear_kind() == Some(bim_core::LinearKind::Pile);
+        let added = self.add_typed_element(name, level, top, service, shape, pile, None, None, None);
         if let (Ok(id), Some(grade)) = (&added, grade) {
             if let Some(mut graded) = self.modeller.model.get(*id).cloned() {
                 graded.grade = Some(grade);
@@ -956,8 +978,25 @@ pub impl App {
     /// As [`App::add_element_reaching`], the element of `service` when one is given: it joins
     /// only what is of its own service or of none.
     fn add_element_served(&mut self, name: &str, level: Option<String>, top: Option<bim_core::Top>, service: Option<bim_core::Service>, shape: Shape) -> Result<ElementId, Refusal> {
+        self.add_typed_element(name, level, top, service, shape, false, None, None, None)
+    }
+
+    fn add_typed_element(&mut self, name: &str, level: Option<String>, top: Option<bim_core::Top>, service: Option<bim_core::Service>, shape: Shape, pile: bool, fitted: Option<bim_core::fitted::FittedForm>, source: Option<Box<std::collections::BTreeMap<String,String>>>, surface: Option<Box<bim_core::surface::Surface>>) -> Result<ElementId, Refusal> {
         let grid = self.modeller.model.grid;
         let mut element = Element::in_project(&grid, name, level, shape);
+        element.source = source;
+        element.surface = surface;
+        use bim_core::studio::StudioDesign;
+        if matches!((&element.shape,self.modeller.placement.studio.as_deref()),
+            (Shape::Point(bim_core::PointDef{opening:Some(_),..}),Some(StudioDesign::Frame{..} | StudioDesign::Assembly{frame_id:Some(_),..})) |
+            (Shape::Planar(PlanarDef{form:PlanarForm::Stair{..},..}),Some(StudioDesign::Stair{..} | StudioDesign::Assembly{frame_id:None,..}))) {
+            element.studio = self.modeller.placement.studio.clone();
+        }
+        if let Some((tool,_)) = self.modeller.tool.filter(|_| matches!(element.shape,Shape::Point(_))) {
+            element.object_type = self.modeller.placement.of(tool).kind.filter(|id|self.library.object_type(id).is_some());
+        }
+        element.fitted = fitted;
+        if pile { element.kind_data.pile_mut(); }
         element.top = top;
         element.service = service;
         if let Some((tool,_)) = self.modeller.tool.filter(|(tool,_)| tool.service().is_some()) {
@@ -997,14 +1036,22 @@ pub impl App {
     fn joins_follow(&mut self, changed: &[ElementId]) {
         let word = if self.modeller.join_word.is_empty() { "Connection" } else { self.modeller.join_word };
         let (added, _) = self.modeller.model.update_joins(word, Some(changed));
-        // a fitting is named for what it is: a bend, a tee, a transition
+        // Number each kind separately, including multiple fittings added at once.
+        if added.is_empty() { return; }
+        let mut used: std::collections::HashSet<_> = self.modeller.model.iter()
+            .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.kind.is_fitting()))
+            .map(|e| e.name.clone()).collect();
+        let mut numbers = [0usize; bim_library::meeting::Meeting::FITTINGS.len()];
         for id in added {
             let Some(mut e) = self.modeller.model.get(id).cloned() else { continue };
             let Shape::Connection(c) = &e.shape else { continue };
             let Some((own, meeting)) = c.kind.meeting().and_then(|m| bim_library::meeting::Meeting::FITTINGS.iter().position(|f| *f == m).map(|i| (i, m))) else { continue };
             let word = Some(self.modeller.fitting_words[own]).filter(|w| !w.is_empty()).unwrap_or(meeting.english());
-            let number = self.modeller.model.iter().filter(|o| matches!(&o.shape, Shape::Connection(k) if std::mem::discriminant(&k.kind) == std::mem::discriminant(&c.kind))).count();
-            e.name = format!("{word} {number}");
+            loop {
+                numbers[own] += 1;
+                e.name = format!("{word} {}", numbers[own]);
+                if used.insert(e.name.clone()) { break; }
+            }
             let _ = self.modeller.model.replace(e);
         }
     }
@@ -1231,6 +1278,14 @@ pub impl App {
             });
             built.project.authored_paths.insert(id, path.clone());
         }
+        if self.models.iter().all(|m| Some(m.model.id)==self.modeller.shown || m.model.project.components.is_empty()) {
+            built.project.components = self.modeller.components.clone();
+        }
+        for e in self.modeller.model.iter() {
+            if let Some(local) = e.source.as_ref().and_then(|s| s.get("localId")).and_then(|id|id.parse().ok()) {
+                built.project.source_ids.insert(e.id.0, local);
+            }
+        }
         built.project.grids = self.modelled_grid_lines();
         // the project's library goes into its file: materials and types, those taken from a file too;
         // a material with a hatch of its own in the hatch catalogue is cut with it. Made again
@@ -1313,7 +1368,7 @@ pub impl App {
 /// The profile of a run of a building service: a duct of 1 mm sheet `width` × `depth`, a round
 /// duct (`round`) or a pipe of diameter `width` (a pipe's wall a twentieth of it, at least 1 mm),
 /// a cable tray `width` wide with sides `depth` high, of 2 mm sheet, open above.
-pub(crate) fn service_profile(kind: bim_core::LinearKind, round: bool, width: f64, depth: f64, wall: Option<f64>) -> ProfileDef {
+pub fn service_profile(kind: bim_core::LinearKind, round: bool, width: f64, depth: f64, wall: Option<f64>) -> ProfileDef {
     let mm = |v: f64| format!("{}", (v * 1000.0).round());
     match kind {
         bim_core::LinearKind::Pipe | bim_core::LinearKind::Duct if kind.is_round(round) => {
@@ -1761,7 +1816,19 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
     put("class", e.class().into());
     put("Base element", e.base().name().into());
     put("Tile", format!("{}, {}", e.tile.x, e.tile.y));
+    let linked = matches!(e.studio.as_deref(),Some(bim_core::studio::StudioDesign::Assembly{..}));
+    if linked {
+        put("Editor",if matches!(e.shape, Shape::Point(_)) { "Open Frame Studio" } else { "Open Stair Studio" }.into());
+        put("Parts",parts.len().to_string());
+    }
     put("id", e.id.0.to_string());
+    if let Some(source) = &e.source {
+        for k in ["SourceDocument","SourceElementId","SourceTypeId","SourceFrame","family","category","materials"] {
+            if let Some(v) = source.get(k) { put(k, v.clone()); }
+        }
+        if let Some(v) = source.get("type") { put("SourceType", v.clone()); }
+        if let Shape::Linear(axis) = &e.shape { put("type", axis.profile.name()); }
+    }
     if let Some(level) = level {
         put("level", level.into());
     }
@@ -1810,13 +1877,15 @@ fn properties(model: &bim_core::Model, e: &Element, parts: &[bim_core::Part], le
             }
             // a stair: its steps, how high each is and, where they are all one depth, its going
             if let PlanarForm::Stair { height, risers, shape, .. } = &p.form {
-                put("Height", m(*height));
-                put("Risers", risers.to_string());
-                put("Riser height", format!("{} mm", bim_library::millimetres(height / *risers as f64, bim_library::Lang::En)));
-                if let bim_core::StairShape::Run { path, width } = shape {
-                    put("Width", m(*width));
-                    if let ([a, b], true) = (&path[..], *risers > 1) {
-                        put("Going", format!("{} mm", bim_library::millimetres(a.distance(*b) / (*risers - 1) as f64, bim_library::Lang::En)));
+                if !linked {
+                    put("Height", m(*height));
+                    put("Risers", risers.to_string());
+                    put("Riser height", format!("{} mm", bim_library::millimetres(height / *risers as f64, bim_library::Lang::En)));
+                    if let bim_core::StairShape::Run { path, width } = shape {
+                        put("Width", m(*width));
+                        if let ([a, b], true) = (&path[..], *risers > 1) {
+                            put("Going", format!("{} mm", bim_library::millimetres(a.distance(*b) / (*risers - 1) as f64, bim_library::Lang::En)));
+                        }
                     }
                 }
             }

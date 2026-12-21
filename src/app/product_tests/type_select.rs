@@ -243,13 +243,14 @@ fn a_service_run_goes_through_the_same_linear_selector_as_a_beam() {
     let choices = app.type_choices(Language::English).expect("a selector for a duct");
     assert!(choices.off.is_none(), "{choices:?}");
     assert_eq!(choices.current, Current::Own);
-    let ducts: Vec<String> = app.library.service_types_of(bim_library::service::Carrier::Duct).filter(|t| t.section == bim_library::service::Section::Rectangular).map(|t| t.id.clone()).collect();
+    let ducts: Vec<String> = app.library.service_types_of(bim_library::service::Carrier::Duct).map(|t| t.id.clone()).collect();
     assert!(!ducts.is_empty() && choices.options.iter().all(|c| c.id.as_ref().is_some_and(|id| ducts.contains(id))));
     // a duct and a beam are different kinds of type: off, with the reason
     app.select_modelled_all(&[run, beam]);
     assert!(app.type_choices(Language::English).unwrap().off.is_some());
     app.select_modelled(run);
-    let wanted = ducts[0].clone();
+    assert!(choices.options.iter().any(|c| c.id.as_deref()==Some("duct.spiral-galvanised")));
+    let wanted = "duct.rectangular-galvanised".to_string();
     let series = app.library.service_type(&wanted).unwrap().clone();
     let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some(wanted.clone()))));
     let e = app.modeller.model.get(run).unwrap();
@@ -678,4 +679,721 @@ fn an_object_type_edited_follows_to_its_elements_and_a_door_takes_the_sill_of_it
     assert_eq!(followed.changed, vec![id]);
     assert_eq!(point_size(&app, id).x, 1.1);
     assert_eq!(app.type_use(TypeRef::Object(&doors[0])).stale, Vec::<ElementId>::new());
+}
+
+#[test]
+fn imported_floors_share_named_types_and_only_a_change_takes_one_over() {
+    let mut app = App::default();
+    let mut layers = Vec::new();
+    for (id, mm) in [(31, 250), (32, 200), (33, 200)] {
+        let x = (id-31) as f32 * 6.;
+        let mut layer = take_over::boxed(id, [x, 0., -2.6 - mm as f32 / 1000.], [x + 5., 4., -2.6]);
+        layer.name = "Floors".into();
+        layer.props = vec![(id, serde_json::json!({"Class":"IfcSlab","category":"Floors","family":"Floor",
+            "type":format!("Concrete_{mm}"),"materials":"C20/25"}).to_string())];
+        layers.push(layer);
+    }
+    let file = std::sync::Arc::new(crate::model::Model::new("floors.ifcx".into(), "IFCX", layers));
+    app.modeller.in_modeller = true;
+    app.set_model(file.clone());
+    app.set_model(file);
+    app.click(Some(crate::selection::Pickable::Element(31)), false);
+    let shown = app.type_choices(Language::English).unwrap();
+    assert_eq!(shown.category, "Floor");
+    assert!(matches!(&shown.current, Current::Type(c) if c.name == "Concrete_250"));
+    assert!(shown.off.is_none() && shown.can_duplicate);
+    assert_eq!(shown.options.iter().filter(|c| c.name.starts_with("Concrete_")).count(), 2);
+    let other = shown.options.iter().find(|c| c.name == "Concrete_200").unwrap().id.clone().unwrap();
+    app.retype_selection(shown.held.as_ref().unwrap());
+    assert!(app.modeller.taken.is_empty());
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(Some(other.clone()))));
+    let id = app.selected_modelled()[0];
+    assert_eq!(held(&app, id), Some(other));
+    assert_eq!(thickness(&app, id), 0.2);
+    let Shape::Planar(p) = &app.modeller.model.get(id).unwrap().shape else {panic!()};
+    assert!(matches!(&p.form, PlanarForm::Slab {outline, top, ..} if *top == -2.6 && outline.len() == 4));
+    assert_eq!(app.modeller.taken.len(), 1);
+    let _ = app.update(Message::Undo);
+    assert!(app.modeller.taken.is_empty());
+    app.click(Some(crate::selection::Pickable::Element(31)), false);
+    assert_eq!(app.type_choices(Language::English).unwrap().current, shown.current);
+}
+
+fn typed_file() -> crate::model::Model {
+    let mut layers = Vec::new();
+    for (id,category,name,lo,hi) in [
+        (10,"Structural framing","Wide",[0.,-0.18,-0.2],[4.,0.18,0.2]),
+        (11,"Structural framing","Small",[3.9,0.,-0.11],[4.1,3.,0.11]),
+        (12,"Structural columns","Square",[5.,5.,0.],[5.3,5.3,4.]),
+        (13,"Structural foundations","Pile A",[6.,6.,-8.],[6.25,6.25,0.]),
+        (14,"Structural foundations","Pile B",[7.,7.,-9.],[7.35,7.35,0.]),
+    ] {
+        let mut layer = take_over::boxed(id,lo,hi);
+        layer.name = category.into();
+        layer.props = vec![(id,serde_json::json!({"category":category,"type":name,"SourceTypeId":format!("s{id}")}).to_string())];
+        layers.push(layer);
+    }
+    crate::model::Model::new("types.ifcx".into(),"IFCX",layers)
+}
+
+fn open_typed(file: crate::model::Model) -> App {
+    let mut app = App::default();
+    app.modeller.in_modeller = true;
+    app.annotates = true;
+    app.set_model(std::sync::Arc::new(file));
+    app
+}
+
+fn imported_beam(app: &App, local: u64) -> ElementId {
+    app.modeller.model.iter().find(|e| e.source.as_ref().is_some_and(|s| s["localId"]==local.to_string())).unwrap().id
+}
+
+fn pick_file(app: &mut App, id: u64) {
+    let scene = app.model.as_ref().unwrap();
+    let shown = scene.element_with_key(crate::model::ElementKey { model: 0, source: id }).unwrap();
+    app.click(Some(crate::selection::Pickable::Element(shown)), false);
+}
+
+#[test]
+fn source_members_survive_conversion_with_roles_profile_and_axis() {
+    use crate::loaders::{Source,Progress};
+    let mut file=typed_file();
+    file.project.levels=vec![("Ground".into(),0.),("Other".into(),0.),("Ground".into(),0.)];
+    assert_eq!(crate::document::Document::from_model(&file).levels().len(),2);
+    let mut bytes=Vec::new();
+    crate::export::ifcx::write(&file,&crate::document::Document::from_model(&file),"types.ifcx",&mut bytes).unwrap();
+    let doc:serde_json::Value=serde_json::from_slice(&bytes).unwrap();
+    let attrs:Vec<_>=doc["data"].as_array().unwrap().iter().map(|n|&n["attributes"]).filter(|a|a.get("openaec::linearSweep").is_some()).collect();
+    assert_eq!(attrs.len(),5);
+    assert!(attrs.iter().all(|a|a["openaec::sourceType"]["key"].is_string()));
+    let file=crate::loaders::load_with(&Source::Bytes{name:"types.ifcx".into(),data:std::sync::Arc::new(bytes)},&Progress::default()).unwrap();
+    assert_eq!(file.layers.iter().map(|l| l.elements.len()).sum::<usize>(),5);
+    let mut app=open_typed(file);
+    for (name,category) in [("Small","Beam"),("Wide","Beam"),("Square","Column"),("Pile A","Pile")] {
+        if category == "Beam" {
+            let beam = app.modeller.model.iter().find(|e| e.source.as_ref().is_some_and(|s|s["type"]==name)).unwrap().id;
+            app.select_modelled(beam);
+        } else {
+            let id=app.models[0].model.elements_with("type",name)[0];
+            pick_file(&mut app,id);
+        }
+        let c=app.type_choices(Language::English).unwrap();
+        assert_eq!(c.category,category);
+        assert!(matches!(c.current,Current::Type(ref v) if v.name==name));
+        assert!(c.held.is_some(),"{name}");
+    }
+    assert!(app.modeller.taken.is_empty());
+    let c=app.type_choices(Language::English).unwrap();
+    assert!(!c.options.iter().any(|o|o.name=="Square"));
+    let other=c.options.iter().find(|o|o.name=="Pile B").unwrap().id.clone().unwrap();
+    app.retype_selection(&other);
+    let e=app.defined().unwrap();
+    assert_eq!(e.linear_kind(),Some(bim_core::LinearKind::Pile));
+    assert_eq!(app.type_choices(Language::English).unwrap().held,Some(other));
+}
+
+#[test]
+fn edit_a_sweep_then_change_length_and_join_as_native_members() {
+    let mut app=open_typed(typed_file());
+    app.select_modelled(imported_beam(&app,10));
+    let _=app.update(Message::EditMode);
+    assert!(app.modeller.edit.as_ref().is_some_and(|e|e.mesh.is_none()));
+    let a=app.defined().unwrap().id;
+    let _=app.update(Message::EditMode);
+    app.select_modelled(imported_beam(&app,11));
+    let wide=app.type_choices(Language::English).unwrap().options.iter().find(|o|o.name=="Wide").unwrap().id.clone();
+    let _=app.update(Message::TypeSelect(TypeSelectMessage::Pick(wide)));
+    assert_eq!(app.modeller.model.connections_of(a).count(),1);
+    let length=|app:&App| {
+        let Shape::Linear(axis)=&app.modeller.model.get(a).unwrap().shape else {panic!()};
+        axis.end.distance(axis.start)
+    };
+    app.select_modelled(a);
+    let _=app.update(Message::ElementField(ElementField::AxisLength,"5,25".into()));
+    assert_eq!(length(&app),4.);
+    let _=app.update(Message::ElementFieldDone);
+    assert_eq!(length(&app),5.25);
+    let _=app.update(Message::Undo);
+    assert_eq!(length(&app),4.);
+    assert_eq!(app.modeller.model.connections_of(a).count(),1);
+}
+
+#[test]
+fn a_family_swap_keeps_instance_placement_and_undo_restores_the_original() {
+    let mut a=take_over::boxed(40,[5.,2.,0.],[6.,3.,1.]);
+    let b=take_over::boxed(41,[0.,0.,0.],[2.,1.,1.]);
+    let n=a.positions.len() as u32/3;
+    a.positions.extend(b.positions);
+    a.normals.extend(b.normals);
+    a.elements.push((41,a.indices.len() as u32,b.indices.len() as u32));
+    a.indices.extend(b.indices.into_iter().map(|i|i+n));
+    a.name="Furniture".into();
+    a.props.clear();
+    for (id,name,origin,axes) in [(40,"A",[6,2,0],[0,1,0,-1,0,0,0,0,1]),(41,"B",[0,0,0],[1,0,0,0,1,0,0,0,1])] {
+        let frame=serde_json::json!([origin,axes]).to_string();
+        a.props.push((id,serde_json::json!({"category":"Furniture","family":"Desk","type":name,"SourceTypeId":name,"SourceFrame":frame,"id":id}).to_string()));
+    }
+    let mut app=open_typed(crate::model::Model::new("objects.ifcx".into(),"IFCX",vec![a]));
+    pick_file(&mut app,40);
+    let c=app.type_choices(Language::English).unwrap();
+    let other=c.options.iter().find(|o|o.name=="B").unwrap().id.clone();
+    let _=app.update(Message::TypeSelect(TypeSelectMessage::Pick(other)));
+    let height=|app:&App| {
+        let bounds=app.models[0].model.element_bounds(40).unwrap();
+        bounds.max[1]-bounds.min[1]
+    };
+    assert_eq!(height(&app),2.);
+    assert_eq!(app.models[0].model.elements_with("type","B").len(),2);
+    let _=app.update(Message::Undo);
+    assert_eq!(height(&app),1.);
+    assert_eq!(app.models[0].model.elements_with("type","A"),vec![40]);
+}
+
+#[test]
+fn a_converted_wall_keeps_its_opening_across_a_type_change() {
+    use crate::loaders::{Source,Progress};
+    let file=take_over::house();
+    let mut bytes=Vec::new();
+    crate::export::ifcx::write(&file,&crate::document::Document::from_model(&file),"walls.ifcx",&mut bytes).unwrap();
+    let file=crate::loaders::load_with(&Source::Bytes{name:"walls.ifcx".into(),data:std::sync::Arc::new(bytes)},&Progress::default()).unwrap();
+    let id=*file.project.walls.keys().next().unwrap();
+    let mut app=open_typed(file);
+    pick_file(&mut app,id);
+    let shown=app.type_choices(Language::English).unwrap();
+    assert_eq!(shown.category,"Wall");
+    let other=shown.options.iter().find(|t|t.id!=shown.held).unwrap().id.as_ref().unwrap();
+    app.retype_selection(other);
+    let Shape::Planar(wall)=&app.defined().unwrap().shape else {panic!()};
+    assert_eq!(wall.openings.len(),1);
+    assert_eq!(wall.build_up.as_ref().unwrap().id,*other);
+}
+
+#[test]
+fn a_cut_member_is_never_replaced_by_its_bounding_box() {
+    let mut file=typed_file();
+    file.layers[0].positions[2]+=0.12;
+    let mut app=open_typed(file);
+    app.select_modelled(imported_beam(&app,10));
+    let _=app.update(Message::EditMode);
+    let e=app.defined().unwrap();
+    let form=e.fitted.as_ref().expect("retain the cut");
+    let volume=form.solid(&e.shape).unwrap().volume();
+    assert!(volume < 4.*0.36*0.4);
+    assert!(!app.type_choices(Language::English).unwrap().options.iter().any(|o|o.name=="HEA 100"));
+}
+
+#[test]
+fn explorer_lists_source_types_and_follows_adoption_and_undo() {
+    use suite_modeller::explorer::ExplorerMessage;
+    let file = typed_file();
+    let mut other = take_over::boxed(16, [0.,4.,0.], [0.3,4.3,4.]);
+    other.props = vec![(16, file.props[&12].clone())];
+    let mut layers: Vec<_> = file.layers.iter().cloned().collect();
+    for layer in &mut layers {
+        layer.props = layer.elements.iter().map(|(id, _, _)| (*id, file.props[id].clone())).collect();
+    }
+    layers.push(other);
+    let mut app = open_typed(crate::model::Model::new("types.ifcx".into(), "IFCX", layers));
+    let rows = |app: &App| app.explorer_rows(Language::English);
+    app.explorer_message(ExplorerMessage::Toggle("types".into()));
+    assert_eq!(rows(&app).iter().find(|r| r.key == "types").unwrap().count, Some(5));
+    let wide = rows(&app).into_iter().find(|r| r.label == "Square").unwrap();
+    assert_eq!(wide.count, Some(2));
+    app.explorer_message(wide.on_click);
+    assert_eq!(app.sel.items().len(), 2);
+    assert!(matches!(app.type_choices(Language::English).unwrap().current, Current::Type(c) if c.name=="Square"));
+    app.explorer_message(ExplorerMessage::Toggle(wide.key));
+    let one = rows(&app).into_iter().find(|r| r.label == "#12").unwrap();
+    app.explorer_message(one.on_click);
+    assert_eq!(app.sel.items().len(), 1);
+    let other = app.type_choices(Language::English).unwrap().options.into_iter().find(|o| o.name != "Square" && o.id.is_some()).unwrap();
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(other.id)));
+    assert_eq!(rows(&app).iter().find(|r| r.label == "Square").unwrap().count, Some(1));
+    let _ = app.update(Message::Undo);
+    assert_eq!(rows(&app).iter().find(|r| r.label == "Square").unwrap().count, Some(2));
+}
+
+#[test]
+fn opening_a_frame_connects_both_beams_and_their_faces_follow_changes() {
+    use suite_modeller::transform::Map;
+    use crate::loaders::{Source,Progress};
+    let mut file = typed_file();
+    // The branch ends on the physical face of a narrower through member.
+    let mut main = take_over::boxed(20, [0., -0.18, -0.2], [6., 0.18, 0.2]);
+    main.props = vec![(20,file.props[&10].clone())];
+    let mut end = take_over::boxed(21, [3.9, 0.18, -0.11], [4.1, 3., 0.11]);
+    end.props = vec![(21,file.props[&11].clone())];
+    file = crate::model::Model::new("face.ifcx".into(), "IFCX",vec![main,end]);
+    file.project.components.push(std::sync::Arc::new(serde_json::json!({"key":"abc","version":1,"elements":{"20":{"parameters":[{"id":7,"value":{"integer":8}}]}}})));
+    let mut app = open_typed(file);
+    let (a,b) = (imported_beam(&app,20), imported_beam(&app,21));
+    let axis = |app: &App, id| {
+        let Shape::Linear(l) = app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) else { panic!() };
+        l
+    };
+    assert_eq!(app.modeller.model.connections_of(a).count(),1);
+    assert!(!app.unsaved());
+    assert_eq!(app.model.as_ref().unwrap().props.len(),2);
+    app.select_modelled(a);
+    let small = app.type_choices(Language::English).unwrap().options.into_iter().find(|o|o.name=="Small").unwrap();
+    let _ = app.update(Message::TypeSelect(TypeSelectMessage::Pick(small.id)));
+    assert!((axis(&app,b).start.y-0.1).abs()<1e-6);
+    assert_eq!(app.modeller.model.connections_of(a).count(),1);
+    let moved = app.transform_elements(&[a],&Map::Shift(glam::DVec3::Y*0.25),false);
+    assert_eq!(moved,vec![a]);
+    assert!((axis(&app,b).start.y-0.35).abs()<1e-6);
+    assert!((axis(&app,b).end.y-3.).abs()<1e-6);
+    let mut bytes=Vec::new();
+    crate::export::ifcx::write(app.model.as_ref().unwrap(),&app.document_now(),"again.ifcx",&mut bytes).unwrap();
+    let back = crate::loaders::load_with(&Source::Bytes{name:"again.ifcx".into(),data:std::sync::Arc::new(bytes)},&Progress::default()).unwrap();
+    let again = open_typed(back);
+    assert_eq!(again.modeller.model.connections_of(a).count(),1);
+    assert_eq!(axis(&again,b),axis(&app,b));
+    assert_eq!(again.model.as_ref().unwrap().project.components[0]["elements"]["20"]["parameters"][0]["value"]["integer"],8);
+    assert_eq!(again.model.as_ref().unwrap().props.len(),2);
+}
+
+#[test]
+fn copying_a_reference_column_uses_two_clicks_and_leaves_the_original() {
+    use crate::app::ext::*;
+    use suite_modeller::transform::TransformKind;
+    let mut app = open_typed(typed_file());
+    pick_file(&mut app,12);
+    let initial = app.modeller.model.iter().count();
+    let (w,h) = (1000.,800.);
+    let (z, ..) = app.work_plane();
+    let (x,y) = app.on_screen(glam::DVec3::new(1.,1.,z),w,h).unwrap();
+    let (u,v) = app.on_screen(glam::DVec3::new(3.,1.,z),w,h).unwrap();
+    app.begin_transform(TransformKind::Copy);
+    assert!(app.modeller.transform.as_ref().unwrap().copy_component.is_some());
+    app.model_hover(x,y,w,h);
+    assert!(app.placing_overlay(iced::Color::BLACK).unwrap().faces.is_empty());
+    app.transform_click(x,y,w,h);
+    app.model_hover(u,v,w,h);
+    let preview = app.placing_overlay(iced::Color::BLACK).unwrap();
+    assert!(!preview.faces.is_empty());
+    assert_eq!(app.modeller.model.iter().count(),initial);
+    app.escape_transform();
+    app.escape_transform();
+    assert!(!app.unsaved());
+    app.begin_transform(TransformKind::Copy);
+    app.transform_click(x,y,w,h);
+    app.transform_click(u,v,w,h);
+    let id = app.selected_modelled()[0];
+    let e = app.modeller.model.get(id).unwrap();
+    let Shape::Linear(axis) = e.shape_in_project(&app.modeller.model.grid) else { panic!() };
+    assert!((axis.start.x - 7.15).abs() < 0.01, "{axis:?}");
+    assert!(e.source.is_none());
+    assert!(app.modeller.taken.is_empty());
+    assert_eq!(app.modeller.model.iter().count(),initial+1);
+}
+
+#[test]
+fn component_colours_and_distinct_buildings_survive_a_round_trip() {
+    use crate::loaders::{Source,Progress};
+    use serde_json::json;
+    let bytes = serde_json::to_vec(&json!({
+        "header":{"id":"a.ifcx","ifcxVersion":"ifcx_alpha","dataVersion":"1.0.0","author":"test@example.org","timestamp":"2026-11-07"},
+        "imports":[],"schemas":{},"data":[
+          {"path":"site","attributes":{"bsi::ifc::class":{"code":"IfcSite"}},"children":{"North":"a","South":"b"}},
+          {"path":"a","attributes":{"bsi::ifc::class":{"code":"IfcBuilding"}},"children":{"Ground":"g1"}},
+          {"path":"b","attributes":{"bsi::ifc::class":{"code":"IfcBuilding"}},"children":{"Ground":"g2"}},
+          {"path":"g1","attributes":{"bsi::ifc::class":{"code":"IfcBuildingStorey"}}},
+          {"path":"g2","attributes":{"bsi::ifc::class":{"code":"IfcBuildingStorey"}},"children":{"Sample":"m"}},
+          {"path":"m","attributes":{"bsi::ifc::class":{"code":"IfcBuildingElementProxy"},
+            "usd::usdgeom::mesh":{"points":[[0,0,0],[1,0,0],[0,1,0]],"faceVertexIndices":[2,0,1],
+              "openaec::vertexRGBA8":[[1,2,3,255],[4,5,6,255],[7,8,9,255]]}}}
+        ]
+    })).unwrap();
+    let read = |bytes| crate::loaders::load_with(&Source::Bytes{name:"a.ifcx".into(),data:std::sync::Arc::new(bytes)},&Progress::default()).unwrap();
+    let model = read(bytes);
+    let document = crate::document::Document::from_model(&model);
+    assert_eq!(document.levels().len(),2);
+    let mut out = Vec::new();
+    crate::export::ifcx::write(&model,&document,"again.ifcx",&mut out).unwrap();
+    let back = read(out);
+    assert_eq!(back.project.level_branches.len(),2);
+    assert_eq!(back.project.level_branches["g2"].building.as_ref().unwrap().1,"South");
+    assert_eq!(back.layers[0].colors.as_ref().unwrap(),&vec![[7,8,9,255],[1,2,3,255],[4,5,6,255]]);
+    assert!(back.project.spatial_containment.values().any(|path| path=="g2"));
+}
+
+#[test]
+fn context_selects_the_current_type_and_cs_keeps_a_pile_upright() {
+    use crate::app::ext::*;
+    use crate::app::MenuItem;
+    let mut app = open_typed(typed_file());
+    let a = imported_beam(&app,10);
+    let b = imported_beam(&app,11);
+    app.select_modelled(a);
+    let copies = app.transform_elements(&[a],&suite_modeller::transform::Map::Shift(glam::DVec3::Y*8.),true);
+    assert_eq!(copies.len(),1);
+    app.select_modelled(a);
+    let _ = app.update(Message::ContextMenu(MenuItem::SelectInstances));
+    let selected = app.selected_modelled();
+    assert_eq!(selected.len(),2);
+    assert!(selected.contains(&a) && selected.contains(&copies[0]) && !selected.contains(&b));
+    app.select_modelled(a);
+    let _ = app.update(Message::ContextMenu(MenuItem::CreateSimilar));
+    let beam = app.modeller.tool.unwrap().0;
+    assert_eq!(beam,ModelTool::Linear(bim_core::LinearKind::Beam));
+    assert!(app.modeller.placement.of(beam).kind.is_some());
+    app.select_tool();
+    pick_file(&mut app,13);
+    let before = app.instance_key().unwrap();
+    let _ = app.update(Message::ModelKey(suite_modeller::keys::ModelKey::CreateSimilar,Language::English));
+    let (tool,word) = app.modeller.tool.unwrap();
+    assert_eq!(tool,ModelTool::Linear(bim_core::LinearKind::Pile));
+    assert_eq!(tool.clicks(),1);
+    let settings = app.modeller.placement.of(tool);
+    assert_eq!(settings.kind.as_deref(),Some(before.1.as_str()));
+    assert_eq!(settings.height,Some(8.));
+    app.model_point(tool,word,None,glam::DVec3::new(12.,3.,0.));
+    let pile = app.modeller.model.iter().find(|e|e.pile().is_some()).unwrap().id;
+    app.select_tool();
+    app.select_modelled(pile);
+    let _ = app.update(Message::ContextMenu(MenuItem::SelectInstances));
+    assert_eq!(app.sel.items().len(),2);
+}
+
+#[test]
+fn three_d_grid_labels_can_be_hidden_without_losing_the_grid_or_levels() {
+    let mut file = typed_file();
+    file.project.levels.push(("Ground".into(),0.));
+    for x in [0.,3.,6.] {
+        file.project.grids.push(crate::model::GridLine { name:format!("{x}"),a:[x,0.,0.],b:[x,8.,0.] });
+    }
+    let mut app = open_typed(file);
+    assert!(app.grid_dims);
+    assert!(!app.grid_dimensions().is_empty());
+    let _ = app.update(Message::ToggleGridDims);
+    assert!(app.grid_dimensions().is_empty());
+    assert_eq!(app.datums().len(),3);
+    let _ = app.update(Message::ToggleLevels3d);
+    assert_eq!(app.datums().len(),7);
+    let _ = app.update(Message::ToggleGrids);
+    assert_eq!(app.datums().len(),4);
+    let _ = app.update(Message::ToggleLevels3d);
+    assert!(app.datums().is_empty());
+}
+
+#[test]
+fn tab_on_an_imported_floor_edits_the_profile_in_one_undo_step() {
+    use crate::app::ext::*;
+    let mut layer = take_over::boxed(31, [0., 0., -2.85], [5., 4., -2.6]);
+    layer.name = "Floors".into();
+    layer.props = vec![(31, serde_json::json!({"Class":"IfcSlab","category":"Floors",
+        "type":"Concrete_250","materials":"C20/25","SourceDocument":"doc","SourceElementId":"31"}).to_string())];
+    let mut app = open_typed(crate::model::Model::new("floor.ifcx".into(), "IFCX", vec![layer]));
+    pick_file(&mut app,31);
+    let kind = app.type_choices(Language::English).unwrap().held.unwrap();
+    let _ = app.update(Message::EditProfile);
+    assert!(!app.editing_mesh());
+    assert_eq!(app.modeller.sketch.as_ref().unwrap().segments.len(),4);
+    let _ = app.update(Message::Escape);
+    assert!(app.modeller.sketch.is_none());
+    assert!(app.modeller.taken.is_empty());
+    assert!(!app.unsaved());
+    let _ = app.update(Message::SketchEdit);
+    assert!(app.modeller.sketch.is_some());
+    let _ = app.update(Message::EditProfile);
+    assert!(app.modeller.taken.is_empty() && !app.unsaved());
+    let _ = app.update(Message::EditMode);
+    let sketch = app.modeller.sketch.as_mut().unwrap();
+    sketch.segments[0].a.x -= 0.1;
+    let _ = app.update(Message::EditProfile);
+    assert!(app.modeller.sketch.as_ref().unwrap().error.is_some());
+    assert!(app.modeller.taken.is_empty());
+    let sketch = app.modeller.sketch.as_mut().unwrap();
+    sketch.segments[0].a.x += 0.1;
+    for segment in &mut sketch.segments {
+        if segment.a.x == 5. { segment.a.x += 0.5; }
+        if segment.b.x == 5. { segment.b.x += 0.5; }
+    }
+    let _ = app.update(Message::EditProfile);
+    assert!(app.modeller.sketch.is_none());
+    let id = app.selected_modelled()[0];
+    assert_eq!(held(&app,id),Some(kind));
+    assert_eq!(app.modeller.taken.len(),1);
+    let e = app.modeller.model.get(id).unwrap();
+    assert_eq!(e.source.as_ref().unwrap()["SourceElementId"],"31");
+    let Shape::Planar(slab) = e.shape_in_project(&app.modeller.model.grid) else { panic!() };
+    assert!(matches!(slab.form, PlanarForm::Slab { outline, top, .. }
+        if top == -2.6 && outline.iter().filter(|p| p.x == 5.5).count() == 2));
+    let _ = app.update(Message::Undo);
+    assert!(app.modeller.taken.is_empty());
+    pick_file(&mut app,31);
+    let _ = app.update(Message::Redo);
+    assert_eq!(app.modeller.taken.len(),1);
+}
+
+#[test]
+fn floor_sketch_keeps_an_inner_ring_and_refuses_an_incomplete_cap() {
+    let mut layer = take_over::boxed(31, [0.,0.,0.], [6.,5.,0.2]);
+    layer.props = vec![(31,serde_json::json!({"Class":"IfcSlab","type":"Slab"}).to_string())];
+    layer.positions = [0.,0.2].into_iter().flat_map(|z| {
+        [[0.,0.],[6.,0.],[6.,5.],[0.,5.],[2.,2.],[3.,2.],[3.,3.],[2.,3.]]
+            .into_iter().flat_map(move |[x,y]| [x,y,z])
+    }).collect();
+    layer.indices.clear();
+    for i in 0..4 {
+        let j = (i+1)%4;
+        for [a,b,c,d] in [[i,j,j+4,i+4],[i+8,i+12,j+12,j+8],[i,i+8,j+8,j],[i+4,j+4,j+12,i+12]] {
+            layer.indices.extend([a,b,c,a,c,d]);
+        }
+    }
+    layer.elements[0].2 = layer.indices.len() as u32;
+    for incomplete in [false,true] {
+        if incomplete { layer.indices.drain(6..9); layer.elements[0].2 -= 3; }
+        let mut app = open_typed(crate::model::Model::new("floor.ifcx".into(),"IFCX",vec![layer.clone()]));
+        pick_file(&mut app,31);
+        let _ = app.update(Message::EditProfile);
+        assert!(app.modeller.edit.is_none());
+        if incomplete {
+            assert!(app.modeller.sketch.is_none() && app.modeller.taken.is_empty());
+        } else {
+            assert_eq!(app.modeller.sketch.as_ref().unwrap().segments.len(),8);
+            for edge in &mut app.modeller.sketch.as_mut().unwrap().segments {
+                if edge.a.x == 6. { edge.a.x += 0.1; }
+                if edge.b.x == 6. { edge.b.x += 0.1; }
+            }
+            let _ = app.update(Message::EditProfile);
+            let e = app.modeller.model.get(app.selected_modelled()[0]).unwrap();
+            assert!(matches!(&e.shape, Shape::Planar(PlanarDef { form:PlanarForm::Slab { holes, .. }, .. }) if holes.len()==1));
+        }
+    }
+}
+
+/// Exercise a real project in memory. The file is never written to.
+#[test]
+#[ignore = "requires BIM_FLOOR_IFCX with horizontal floors"]
+fn check_floor_profiles_in_project() {
+    use crate::app::ext::*;
+    use crate::loaders::{Source,Progress};
+    let path = std::env::var_os("BIM_FLOOR_IFCX").unwrap();
+    let mut file = crate::loaders::load_with(&Source::File(path.into()),&Progress::default()).unwrap();
+    file.complete();
+    let mut app = open_typed(file);
+    let scene = app.model.clone().unwrap();
+    let floors: Vec<_> = scene.props.keys().copied().filter(|&id|
+        scene.element_props(id).iter().any(|(k,v)| k=="category" && v=="Floors")).collect();
+    assert!(!floors.is_empty());
+    let mut count = 0;
+    let mut floors = floors;
+    floors.sort_unstable();
+    for shown in floors {
+        app.click(Some(crate::selection::Pickable::Element(shown)), false);
+        assert!(app.wants_tab());
+        let _ = app.update(Message::EditProfile);
+        let sketch = app.modeller.sketch.as_ref().expect("floor contour");
+        assert!((sketch.top - scene.element_bounds(shown).unwrap().max[2] as f64).abs() < 1e-5);
+        println!("Floor {shown}, {} edges at {:.3} m",sketch.segments.len(),sketch.top);
+        assert!(!app.editing_mesh());
+        let _ = app.update(Message::SketchCancel);
+        assert!(app.modeller.taken.is_empty());
+        count += 1;
+    }
+    let kind = app.type_choices(Language::English).unwrap().held.unwrap();
+    let _ = app.update(Message::EditProfile);
+    for edge in &mut app.modeller.sketch.as_mut().unwrap().segments {
+        edge.a.x += 0.125;
+        edge.b.x += 0.125;
+    }
+    let _ = app.update(Message::EditProfile);
+    let id = app.selected_modelled()[0];
+    assert_eq!(held(&app,id).as_deref(),Some(kind.as_str()));
+    let mut bytes=Vec::new();
+    crate::export::ifcx::write(app.model.as_ref().unwrap(),&app.document_now(),"again.ifcx",&mut bytes).unwrap();
+    let back = crate::loaders::load_with(&Source::Bytes{name:"again.ifcx".into(),data:std::sync::Arc::new(bytes)},&Progress::default()).unwrap();
+    let again = open_typed(back);
+    assert_eq!(again.modeller.model.get(id).unwrap().shape,app.modeller.model.get(id).unwrap().shape);
+    assert_eq!(held(&again,id).as_deref(),Some(kind.as_str()));
+    assert_eq!(again.model.as_ref().unwrap().props.len(),scene.props.len());
+    println!("{count} profiles checked and one edited floor reopened");
+    let _ = app.update(Message::Undo);
+    assert!(app.modeller.taken.is_empty());
+    let level = app.document.levels()[0].path.clone();
+    let paths: Vec<_> = (0..8).map(|_|app.document.add_plan(&level).unwrap()).collect();
+    for path in &paths { app.cut_view(path); }
+    let t = std::time::Instant::now();
+    for _ in 0..10 {
+        let _ = app.update(Message::ModelVisible(0,false));
+        let _ = app.update(Message::ModelVisible(0,true));
+    }
+    println!("20 visibility changes in {:?} excluding rendering",t.elapsed());
+    assert!(app.cuts.is_empty());
+}
+
+mod surfaces;
+
+/// Exercise the projected pick path and saved annotation references on an existing drawing.
+#[test]
+#[ignore = "requires BIM_DRAWING_IFCX with imported pile graphics and a structural plan"]
+fn imported_view_workflow() {
+    use crate::app::drawings::marks::MarkPick;
+    use crate::app::ext::*;
+    use crate::loaders::{Progress, Source};
+    let path = std::env::var_os("BIM_DRAWING_IFCX").unwrap();
+    let mut file =
+        crate::loaders::load_with(&Source::File(path.into()), &Progress::default()).unwrap();
+    file.complete();
+    let mut app = open_typed(file);
+    let plans = app.document.plans();
+    for p in plans.iter().filter(|p| p.kind.structural()) {
+        println!(
+            "{}: {} heads, {} tags, {} notes, {} lines",
+            p.name,
+            p.symbol_hits.len(),
+            p.tags.len(),
+            p.notes.len(),
+            p.lines.len()
+        );
+    }
+    let plan = plans.iter().max_by_key(|p| p.symbol_hits.len()).unwrap();
+    assert!(!plan.symbol_hits.is_empty());
+    let path = plan.path.clone();
+    let hit = plan.symbol_hits.last().unwrap().clone();
+    let initial = plan.tags.last().unwrap().clone();
+    let k = plan.notes.len() + plan.tags.len() - 1;
+    app.open_plan(&path);
+    app.finish_animation();
+    let px = app
+        .screen(1000., 800.)
+        .project(app.drawing_frame(&path).unwrap().world(hit.centre))
+        .unwrap();
+    app.pick(px.x, px.y, 1000., 800., false);
+    assert_eq!(app.selected.and_then(|s| s.1), Some(hit.element));
+    use iced::{keyboard, mouse, widget::canvas, Point, Rectangle, Size};
+    use crate::app::drawings::marks::MarksState;
+    app.pick_mark(Some(MarkPick::Note(k)));
+    for shortcut in ["g", "mv"] {
+        let layer = app.marks_layer(app.theme.palette(), Language::English).unwrap();
+        let bounds = Rectangle::new(Point::ORIGIN, Size::new(1000., 800.));
+        let mut state = MarksState::default();
+        let mut send = |event, at| {
+            canvas::Program::update(&layer, &mut state, &event, bounds, mouse::Cursor::Available(at))
+                .expect("tag move handles the event").into_inner().0
+        };
+        let start = Point::new(500., 400.);
+        for c in shortcut.chars() {
+            let key = keyboard::Key::Character(c.to_string().into());
+            let event = iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: key.clone(), modified_key: key,
+                physical_key: keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+                location: keyboard::Location::Standard, modifiers: keyboard::Modifiers::empty(),
+                text: None, repeat: false,
+            });
+            assert!(send(event, start).is_none());
+        }
+        let press = iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+        if shortcut == "mv" { assert!(send(press.clone(), start).is_none()); }
+        let msg = send(press, Point::new(515., 395.)).unwrap();
+        assert!(matches!(&msg, Message::ShiftMark(_, MarkPick::Note(index), _) if *index == k));
+        let before = app.document.plan(&path).unwrap().tags.last().unwrap().at;
+        let _ = app.update(msg);
+        let after = app.document.plan(&path).unwrap().tags.last().unwrap().at;
+        assert!(after[0] > before[0] && after[1] > before[1]);
+    }
+    let moved = app.document.plan(&path).unwrap().tags.last().unwrap().at;
+    app.pick_mark(None);
+    app.pick(px.x, px.y, 1000., 800., false);
+    assert!(app.begin_grab_objects());
+    assert!(app.moving_imported());
+    app.grab_to(px.x, px.y, 1000., 800.);
+    app.grab_to(px.x + 30., px.y, 1000., 800.);
+    app.put_down();
+    let plan = app.document.plan(&path).unwrap();
+    let after = plan.symbol_hits.last().unwrap();
+    println!("moved {:?} to {:?}", hit.centre, after.centre);
+    assert!((after.centre[0] - hit.centre[0]).abs() > 0.01);
+    assert!(
+        (plan.tags.last().unwrap().at[0] - moved[0] - after.centre[0] + hit.centre[0]).abs() < 1e-5
+    );
+    let mut bytes = Vec::new();
+    crate::export::ifcx::write(
+        app.model.as_ref().unwrap(),
+        &app.document_now(),
+        "drawing.ifcx",
+        &mut bytes,
+    )
+    .unwrap();
+    let mut file = crate::loaders::load_with(
+        &Source::Bytes {
+            name: "drawing.ifcx".into(),
+            data: std::sync::Arc::new(bytes),
+        },
+        &Progress::default(),
+    )
+    .unwrap();
+    file.complete();
+    let reopened = open_typed(file);
+    let restored = reopened.document.plan(&path).unwrap();
+    assert_eq!(restored.symbol_hits.len(), plan.symbol_hits.len());
+    let saved = restored
+        .tags
+        .iter()
+        .find(|n| n.text == initial.text)
+        .unwrap();
+    assert!(glam::DVec2::from(saved.at).distance(plan.tags.last().unwrap().at.into()) < 1e-4);
+    let path = app
+        .document
+        .plans()
+        .iter()
+        .find(|p| {
+            p.kind.structural() && !p.kind.looks_up() && p.presentation["memberLabels"].is_array()
+        })
+        .unwrap()
+        .path
+        .clone();
+    app.open_plan(&path);
+    app.finish_animation();
+    let plan = app.document.plan(&path).unwrap();
+    assert!(!plan.tags.iter().any(|n| n.text.contains(" top ")));
+    let mut beams = 0;
+    let candidates: Vec<_> = app
+        .modeller
+        .model
+        .iter()
+        .filter_map(|e| {
+            let Shape::Linear(l) = e.shape_in_project(&app.modeller.model.grid) else {
+                return None;
+            };
+            if e.linear_kind() != Some(bim_core::LinearKind::Beam) {
+                return None;
+            }
+            Some((e.id, l.start.as_vec3(), l.end.as_vec3()))
+        })
+        .collect();
+    let total = candidates.len();
+    'beam: for (id, start, end) in candidates {
+        let mut stack = Vec::new();
+        for t in [0.5, 0.27, 0.73] {
+            let Some(px) = app.screen(1000., 800.).project(start.lerp(end, t)) else {continue};
+            app.click(None, false);
+            for _ in 0..8 {
+                app.pick(px.x, px.y, 1000., 800., false);
+                if app.selected_modelled() == [id] {
+                    beams += 1;
+                    if t != 0.5 { println!("{id:?} picked at {t}"); }
+                    continue 'beam;
+                }
+                stack.push((app.selected,app.picked_grid));
+            }
+        }
+        println!("occluded {id:?} {start:?} {end:?} stack {stack:?}");
+    }
+    println!("picked {beams}/{total} beams");
+    assert_eq!(beams, total);
+    let plan = app.document.plan(&path).unwrap();
+    let host = bim_core::ElementId(plan.presentation["memberLabels"][0]["id"].as_u64().unwrap());
+    let tag = plan.tags[0].clone();
+    app.shift_mark(&path, MarkPick::Note(plan.notes.len()), [0.2, 0.]);
+    let delta = glam::DVec3::new(0.1, 0., 0.);
+    app.transform_elements(
+        &[host],
+        &suite_modeller::transform::Map::Shift(delta),
+        false,
+    );
+    let now = app.document.plan(&path).unwrap();
+    assert!((now.tags[0].at[0] - tag.at[0] - 0.3).abs() < 1e-5);
 }

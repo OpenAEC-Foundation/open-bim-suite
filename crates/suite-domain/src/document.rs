@@ -8,6 +8,8 @@
 mod annotation_types;
 mod dimensions;
 mod drawn;
+mod curves;
+pub use curves::*;
 mod ifcx;
 mod labels;
 mod levels;
@@ -111,6 +113,16 @@ impl Document {
                 Level { path: named.unwrap_or_else(|| uuid(&format!("level/{name}/{elevation}"))), name: name.clone(), elevation, added: false }
             })
             .collect();
+        let branches = &model.project.level_branches;
+        if !branches.is_empty() {
+            levels.retain(|l| !branches.values().any(|b| b.name == l.name && micrometres(b.elevation as f64) == l.elevation));
+            levels.extend(branches.iter().map(|(path,b)| Level {
+                path: path.clone(), name:b.name.clone(), elevation:micrometres(b.elevation as f64), added:false,
+            }));
+        }
+        // Repeated storey references would traverse the same subtree twice on reopen.
+        let mut paths = std::collections::HashSet::new();
+        levels.retain(|level| paths.insert(level.path.clone()));
         let taken = |name: &str, levels: &[Level]| levels.iter().any(|l| same_name(&l.name, name));
         let kept: Vec<Level> = self.levels.drain(..).filter(|l| l.added).collect();
         for level in kept {

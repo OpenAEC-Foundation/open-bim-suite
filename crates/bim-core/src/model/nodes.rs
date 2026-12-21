@@ -219,6 +219,16 @@ impl Model {
                 element.shape_in_project(&self.grid),
             ) {
                 (Shape::Linear(a), Shape::Linear(b)) => {
+                    if a.role.is_service() && (a.profile != b.profile || a.roll != b.roll) {
+                        // A size edit can change the tangent and insertion lengths
+                        // on both sides, even though neither axis has moved.
+                        for fitting in self.connections_of(id) {
+                            if matches!(&fitting.shape,Shape::Connection(c) if c.kind.is_fitting()) {
+                                affected.insert(fitting.id);
+                                if let Shape::Connection(c) = &fitting.shape { affected.extend(c.members()); }
+                            }
+                        }
+                    }
                     let ds = [b.start - a.start, b.end - a.end];
                     if ds.iter().any(|d| d.length() > EPS) {
                         moves.insert(id, ds);
@@ -226,9 +236,19 @@ impl Model {
                     }
                 }
                 (Shape::Point(a), Shape::Point(b))
-                    if a.at.distance(b.at) > EPS && !a.connectors().is_empty() =>
+                    if a != b && !a.connectors().is_empty() =>
                 {
-                    point_moves.insert(id, b.at - a.at);
+                    // Translation alone is insufficient when the type changes
+                    // the equipment dimensions or a port turns with the body.
+                    let new_ports = b.connectors();
+                    for (i,(old,run)) in self.connectors(id).into_iter().enumerate() {
+                        let Some(run) = run else { continue };
+                        let port = new_ports.get(i).filter(|p| p.role == old.role
+                            && serves(p.service.or(element.service),self.elements[&run].service))
+                            .ok_or(Refusal::NotTouching)?;
+                        let k = nearest(&self.member(run)?,old.at);
+                        if set_delta(&mut moves,run,k,port.at-old.at)? { dirty.insert(run); }
+                    }
                 }
                 _ => {}
             }
@@ -242,7 +262,7 @@ impl Model {
         let mut ports = Vec::new();
         if !point_moves.is_empty() || moves.keys().any(|i|self.kind_of(*i).is_some_and(LinearKind::is_service))
             || requested.keys().any(|i|matches!(&self.get(*i).map(|e|&e.shape),Some(Shape::Connection(c)) if c.kind.is_fitting())) {
-            for e in self.iter().filter(|e|matches!(e.shape, Shape::Point(_))) {
+            for e in self.iter().filter(|e|matches!(e.shape, Shape::Point(_)) && !affected.contains(&e.id)) {
                 for (port,run) in self.connectors(e.id) {
                     let Some(run)=run else {continue};
                     let k=nearest(&self.member(run)?,port.at);
@@ -266,6 +286,30 @@ impl Model {
                 }
             }
             for id in std::mem::take(&mut dirty) {
+                // Equal straight segments need no physical fitting. Preserve
+                // their common endpoint, but never weld crossing routes.
+                if self.kind_of(id).is_some_and(LinearKind::is_service) {
+                    let line = self.member(id)?;
+                    let ds = moves[&id];
+                    let direction = (line.end - line.start).normalize_or_zero();
+                    for other in self.iter().filter(|o| o.id!=id && o.linear_kind()==self.kind_of(id)
+                        && serves(o.service,self.elements[&id].service)) {
+                        let peer = self.member(other.id)?;
+                        if direction.cross((peer.end-peer.start).normalize_or_zero()).length()>1e-6
+                            || self.connections_of(id).any(|e|matches!(&e.shape,Shape::Connection(c) if c.joins(other.id))) {
+                            continue;
+                        }
+                        for (k,p) in ends(&line).into_iter().enumerate() {
+                            if ds[k].length()<=EPS { continue }
+                            let j=nearest(&peer,p);
+                            if p.distance(ends(&peer)[j])<=TOUCH
+                                && (ends(&line)[1-k]-p).dot(ends(&peer)[1-j]-p)<0.
+                                && set_delta(&mut moves,other.id,j,ds[k])? {
+                                dirty.insert(other.id);
+                            }
+                        }
+                    }
+                }
                 pending.extend(
                     self.connections_of(id)
                         .filter(|e| self.movable_node(e.id).is_some())
@@ -273,7 +317,7 @@ impl Model {
                 );
             }
             let Some(joint) = pending.pop_first() else {
-                if propagated {
+                if propagated || !dirty.is_empty() {
                     continue;
                 }
                 break;

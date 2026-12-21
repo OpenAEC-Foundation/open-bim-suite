@@ -205,10 +205,59 @@ pub impl App {
                 }
             }
         }
-        rows.push(branch(1, "types", l.text("Types", "Types"), types.len()));
+        // File ids and authored ids have different scopes. Read each source once
+        // per scene, including the current state of any replacements and undo.
+        let mut cache = self.modeller.source_groups.borrow_mut();
+        let mut source_count = 0;
+        if let Some(scene) = self.model.as_ref() {
+            if cache.as_ref().is_none_or(|(id, _)| *id != scene.id) {
+                let mut groups = std::collections::BTreeMap::new();
+                for &id in scene.props.keys() {
+                    let owner = scene.element_key(id).model;
+                    if self.modeller.shown.is_some_and(|shown| self.models.get(owner as usize).is_some_and(|m| m.model.id == shown)) {
+                        continue;
+                    }
+                    if let Some(t) = crate::scene::members::SourceType::read(&scene.element_props(id)) {
+                        groups.entry((t.name, t.category, t.family, t.symbol, owner)).or_insert_with(Vec::new).push(id);
+                    }
+                }
+                let rows = groups.into_iter().map(|((name, _, _, _, _), mut ids)| {
+                    ids.sort_unstable();
+                    (name, Arc::from(ids))
+                }).collect();
+                *cache = Some((scene.id, rows));
+            }
+            source_count = cache.as_ref().map_or(0, |(_, rows)| rows.len());
+        } else {
+            *cache = None;
+        }
+        rows.push(branch(1, "types", l.text("Types", "Types"), types.len() + source_count));
         if open("types") {
             for (name, ids) in types.into_iter().take(MOST) {
                 rows.push(ExplorerRow { depth: 2, key: String::new(), label: name, beside: String::new(), count: Some(ids.len()), open: None, picked: false, on_click: ExplorerMessage::Select(ids) });
+            }
+            if let Some((scene, groups)) = cache.as_ref() {
+                for (i, (name, ids)) in groups.iter().take(MOST).enumerate() {
+                    let key = format!("source:{scene}:{i}");
+                    let expanded = open(&key);
+                    let selected = |id| self.sel.contains(Pickable::Element(id));
+                    let select = |ids| ExplorerMessage::SourceElements { scene: *scene, ids };
+                    rows.push(ExplorerRow {
+                        depth: 2, key, label: name.clone(), beside: String::new(), count: Some(ids.len()),
+                        open: (ids.len() > 1).then_some(expanded), picked: ids.iter().any(|id| selected(*id)),
+                        on_click: select(ids.clone()),
+                    });
+                    if expanded {
+                        for &id in ids.iter().take(MOST) {
+                            let number = self.model.as_ref().and_then(|m| m.element_props(id).into_iter()
+                                .find(|(k, _)| k == "id").map(|(_, v)| v)).unwrap_or_else(|| id.to_string());
+                            rows.push(ExplorerRow {
+                                depth: 3, key: String::new(), label: format!("#{number}"), beside: String::new(),
+                                count: None, open: None, picked: selected(id), on_click: select(Arc::from([id])),
+                            });
+                        }
+                    }
+                }
             }
         }
         // the design options and the variants
@@ -248,6 +297,13 @@ pub impl App {
                 self.modeller.options_ui.shown = true;
             }
             ExplorerMessage::Select(ids) => self.select_elements(&ids),
+            ExplorerMessage::SourceElements { scene, ids } => {
+                if self.model.as_ref().is_some_and(|m| m.id == scene) {
+                    self.pick_grid(None);
+                    self.sel.extend(ids.iter().copied().map(Pickable::Element));
+                    self.selection_changed();
+                }
+            }
             ExplorerMessage::Level(path) => self.browser_message(BrowserMessage::Level(path)),
             ExplorerMessage::Grid(i) => self.browser_message(BrowserMessage::Grid(i)),
             ExplorerMessage::View(path) => {

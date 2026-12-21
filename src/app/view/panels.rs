@@ -312,7 +312,7 @@ pub impl App {
             content = content.push(section(l.text("Veld", "Field"))).push(field).push(rule::horizontal(1));
         }
         // the type of what is selected, or of what the tool on places: one selector for everything
-        if let Some(rows) = self.type_selector(p, l) {
+        if let Some(rows) = self.sheet_type_selector(p, l).or_else(|| self.type_selector(p, l)) {
             content = content.push(section(l.text("Type", "Type"))).push(rows).push(rule::horizontal(1));
         }
         if self.selected.is_none() && self.structural.selected.is_empty() && self.picked_grid.is_none() && drawn.is_none() {
@@ -434,6 +434,7 @@ pub impl App {
         // the selection
         if let Some((li, element)) = self.selected {
             let mut props = element.map(|id| model.element_props(id)).unwrap_or_default();
+            props.retain(|(key,_)| key != crate::scene::members::SWEEP && key != "SourceFrame");
             let sounding = props.iter().any(|(k, v)| k == "Objecttype" && v == "Sondering (CPT)");
             content = content.push(section(if sounding { l.text("Sondering", "Cone penetration test") } else { l.text("Selectie", "Selection") }));
             if self.sel.len() > 1 {
@@ -441,8 +442,8 @@ pub impl App {
                 content = content.push(container(text(count).size(12).color(p.text_secondary)).padding([2, 8]));
             }
             // a floor, roof or zone: its outline opens as a sketch (Tab does the same)
-            if let (Some(id), true) = (element, self.modeller.sketch.is_none() && self.sel.len() <= 1) {
-                if self.outlined(bim_core::ElementId(id)) {
+            if element.is_some() && self.modeller.sketch.is_none() && self.sel.len() <= 1 {
+                if self.has_sketch_selection() {
                     let label = l.text("Schets bewerken", "Edit sketch");
                     let edit = openaec_ui::design::a11y::node(
                         button(text(label).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::SketchEdit),
@@ -452,7 +453,13 @@ pub impl App {
                 }
             }
             // a modelled element's definition is kept for the file, not shown
-            props.retain(|(k, _)| k != crate::export::ifcx::DEFINITION && k != crate::export::ifcx::DERIVED);
+            let source = |key: &str| props.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+            let parameters = source("SourceDocument").zip(source("SourceElementId")).and_then(|(key,id)| {
+                let data = model.project.components.iter().find(|d| d["key"].as_str()==Some(&key))?;
+                Some((data.as_ref(),id))
+            });
+            props.retain(|(k, _)| !matches!(k.as_str(), crate::export::ifcx::DEFINITION | crate::export::ifcx::DERIVED |
+                crate::scene::members::SWEEP | "SourceDocument" | "SourceFrame"));
             if props.is_empty() {
                 props.push(("category".into(), model.layers[li].name.clone()));
                 if let Some(id) = element {
@@ -486,6 +493,53 @@ pub impl App {
                 content = content.push(row![container(prop_row(p, label, v)).width(Fill), pick].spacing(2).align_y(Center));
             }
             content = content.push(rule::horizontal(1));
+            if let Some((data, id)) = parameters.filter(|_| self.sel.len() == 1) {
+                let record = &data["elements"][&id];
+                let key = record["symbol"].as_u64().map(|n| n.to_string()).unwrap_or_default();
+                let mut type_data = data["types"][&key].clone();
+                let mut rows = type_data["parameters"].as_array().cloned().unwrap_or_default();
+                if let Some(symbol) = record["symbol"].as_u64() {
+                    for set in data["typeValues"].as_array().into_iter().flatten().filter(|v| v["type"].as_u64() == Some(symbol)) {
+                        for r in set["rows"].as_array().into_iter().flatten() {
+                            if rows.iter().any(|v| v["id"] == r["id"]) { continue; }
+                            let id = r["id"].to_string();
+                            if data["definitions"][&id]["name"].is_null() && data["parameterNames"][&id].is_null() { continue; }
+                            let kind = if r["text"].as_str().is_some_and(|s| !s.is_empty()) { "text" }
+                                else if r["element"].as_i64().is_some_and(|v| v > 0) { "element" }
+                                else if r["integer"].as_i64().is_some_and(|v| v != 0) { "integer" }
+                                else { "number" };
+                            rows.push(serde_json::json!({"id": r["id"], "value": {(kind): r[kind]}}));
+                        }
+                    }
+                }
+                if !rows.is_empty() { type_data["parameters"] = rows.into(); }
+                for (title, values) in [
+                    (l.text("Bronwaarden exemplaar", "Source instance values"), record),
+                    (l.text("Bronwaarden type", "Source type values"), &type_data),
+                ] {
+                    let Some(rows) = values["parameters"].as_array().filter(|v| !v.is_empty()) else {continue};
+                    content = content.push(section(title));
+                    for r in rows {
+                        let id = r["id"].to_string();
+                        let name = data["definitions"][&id]["name"].as_str()
+                            .or_else(|| data["parameterNames"][&id].as_str()).map(str::to_string)
+                            .unwrap_or_else(|| format!("#{id}"));
+                        let Some((kind,value)) = r["value"].as_object().and_then(|m| m.iter().next()) else {continue};
+                        let shown = match kind.as_str() {
+                            "element" => format!("#{value}"),
+                            "number" => {
+                                let spec = data["definitions"][&id]["spec"].as_str().unwrap_or_default();
+                                let n = value.as_f64().unwrap_or_default();
+                                if spec.contains(":length-") && data["units"]["length"] == "ft" {format!("{:.2} mm", n * 304.8)}
+                                else if spec.contains(":angle-") && data["units"]["angle"] == "rad" {format!("{:.2}°",n.to_degrees())}
+                                else { value.to_string() }
+                            },
+                            _ => value.as_str().map(str::to_string).unwrap_or_else(||value.to_string()),
+                        };
+                        content = content.push(prop_row(p, name, shown));
+                    }
+                }
+            }
             // the documents of the project folder that are about this element (Docs)
             if let Some(documents) = element.and_then(|id| self.docs_of_element(p, l, id)) {
                 content = content.push(section(l.text("Documenten", "Documents"))).push(documents).push(rule::horizontal(1));

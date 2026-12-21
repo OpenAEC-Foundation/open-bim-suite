@@ -119,6 +119,9 @@ pub fn pick_folder_task() -> Task<Message> {
 /// The file name offered for "Save as": the model's name in the first writer's format.
 fn save_name(model: &Model) -> String {
     let stem = model.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "model".into());
+    if export::source::is_archive(&model.path) {
+        return format!("{}.studio.ifcx", &stem[..stem.len()-7]);
+    }
     format!("{stem}.{}", export::registry()[0].extensions()[0])
 }
 
@@ -275,4 +278,35 @@ pub fn save_task(model: Arc<Model>, document: Document, path: PathBuf, _replace:
         },
         Message::Saved,
     )
+}
+
+/// An archive conversion never changes the open project or its save target.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn source_archive_task(extract: bool) -> Task<Message> {
+    let l = crate::app::generated_language();
+    Task::perform(async move {
+        let dialog = rfd::AsyncFileDialog::new();
+        let dialog = if extract {
+            dialog.set_title(l.text("Bron-IFCX openen", "Open source IFCX")).add_filter("IFCX", &["ifcx"])
+        } else {
+            dialog.set_title(l.text("Bronbestand kiezen voor volledig archief", "Select the file to archive")).add_filter("RVT / RFA", &["rvt", "rfa"])
+        };
+        let input = dialog.pick_file().await?.path().to_path_buf();
+        let stem = input.file_stem()?.to_string_lossy();
+        let mut dest = rfd::AsyncFileDialog::new();
+        if let Some(dir) = input.parent() { dest = dest.set_directory(dir); }
+        let dest = if extract {
+            dest.set_title(l.text("Origineel uitpakken als nieuw bestand", "Extract original to a new file")).set_file_name(format!("{}.rvt",stem.trim_end_matches(".source")))
+                .add_filter("RVT",&["rvt"]).add_filter("RFA",&["rfa"])
+        } else {
+            dest.set_title(l.text("Bron-IFCX inclusief volledig origineel", "Save source IFCX with original")).set_file_name(format!("{stem}.source.ifcx")).add_filter("IFCX",&["ifcx"])
+        };
+        let output = dest.save_file().await?.path().to_path_buf();
+        let (tx, rx) = iced::futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            let result = if extract { export::source::unpack(&input,&output) } else { export::source::pack(&input,&output) };
+            let _ = tx.send(result.map(|()| output));
+        });
+        Some(rx.await.unwrap_or_else(|_| Err(l.text("Conversie onderbroken", "Conversion interrupted").into())))
+    },Message::SourceFinished)
 }

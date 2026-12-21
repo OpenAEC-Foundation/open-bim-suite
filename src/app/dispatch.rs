@@ -4,6 +4,48 @@ use crate::app::ext::*;
 
 #[easy_ext::ext(DispatchExt)]
 pub impl App {
+    fn next_drawing_hit(&self, model: &crate::model::Model, origin: Vec3, dir: Vec3, front: (usize,usize), cursor: [f32;4]) -> Option<(usize,usize)> {
+        let (_, Some(selected)) = self.selected? else { return None };
+        let units = self.explode_index.as_ref()?;
+        let index = self.pick_index.as_ref().and_then(|(_, i)| i.get());
+        let hidden = self.hidden_test();
+        let shown = self.shown();
+        let matrix = self.model_matrix();
+        let cast = |skip: &dyn Fn(u64) -> bool| {
+            pick_triangle(model, &self.visible, origin, dir, &|_,_| Vec3::ZERO,
+                &|p| shown(matrix.transform_point3(p)),
+                &|l,v| hidden(l,v) || matches!(units.owner(units.unit(l,v)), Some(crate::explode::UnitOwner::Element(id)) if skip(id)),
+                index)
+        };
+        // Most clicks are elsewhere. Avoid traversing an unrelated stack.
+        if pickable_at(model, front.0, front.1) != Pickable::Element(selected) {
+            cast(&|id| id != selected)?;
+        }
+        let mut skipped = std::collections::HashSet::new();
+        let mut current = front;
+        loop {
+            let Pickable::Element(id) = pickable_at(model,current.0,current.1) else {return None};
+            if !skipped.insert(id) { return None; }
+            let next = cast(&|id| skipped.contains(&id));
+            if id == selected {
+                if next.is_some() { return next; }
+                // Offset profiles can leave the projected reference axis outside
+                // the solid. Offer it after the last face, as on blank paper.
+                let [x,y,w,h] = cursor;
+                let near = self.shown_modelled(self.element_near(x,y,w,h)?)?;
+                if skipped.contains(&near) { return None; }
+                let bounds = model.element_bounds(near)?;
+                if !shown(matrix.transform_point3(Vec3::from(bounds.center()))) { return None; }
+                return model.element_ranges(near).into_iter().find_map(|(layer, first, len)| {
+                    let vertex = *model.layers[layer].indices.get(first as usize)?;
+                    (len >= 3 && self.visible.get(layer).copied().unwrap_or(true) && !hidden(layer, vertex))
+                        .then_some((layer, first as usize / 3))
+                });
+            }
+            current = next?;
+        }
+    }
+
     fn pick(&mut self, x: f32, y: f32, width: f32, height: f32, add: bool) {
         let Some(model) = self.model.clone() else { return };
         let (width, height) = (width.max(1.0), height.max(1.0));
@@ -90,6 +132,11 @@ pub impl App {
             }
             return;
         }
+        if !self.plane_picking && self.modeller.rebar_tool.is_none() {
+            if let Some(id) = self.plan_symbol_at(x,y,width,height) {
+                return self.click(Some(Pickable::Element(id)), add);
+            }
+        }
         let (origin, dir, hit) = self.cast(&model, x, y, width, height);
         if self.plane_picking {
             let mm = self.model_matrix();
@@ -109,6 +156,15 @@ pub impl App {
             }
             return;
         }
+        // A second click where elements overlap advances to the next visible
+        // owner. In 3D the usual front face remains the pick.
+        let next = if !add && self.shown_view().is_some() && self.modeller.in_modeller
+            && !self.explode_on && self.modeller.rebar_tool.is_none()
+        {
+            hit.and_then(|(l,t,_)| self.next_drawing_hit(&model, origin, dir, (l,t), [x,y,width,height]))
+                .map(|(l,t)| (l,t,Vec3::ZERO))
+        } else {None};
+        let hit = next.or(hit);
         // a grid line, unless a triangle lies clearly in front of it (its bubbles always); then a
         // structural node or member, the same; Ctrl adds or removes it, keeping the rest of the
         // selection
@@ -116,7 +172,13 @@ pub impl App {
         let triangle = hit.and_then(|(l, t, s)| face_at(&model.layers[l], t, origin - s, dir).map(|(p, _)| mm.transform_point3(p + s)));
         // (a reinforcement tool takes the element under the cursor, also where a grid line lies on it)
         let reinforcing = self.modeller.rebar_tool.is_some();
-        if let Some(g) = self.grid_under(x, y, width, height, triangle).filter(|_| !reinforcing) {
+        // A grid drawn over a member remains selectable. Once picked, let the
+        // next click through to the member and any further overlapping parts.
+        let through_grid = !add && self.shown_view().is_some() && self.modeller.in_modeller
+            && hit.is_some();
+        if let Some(g) = self.grid_under(x, y, width, height, triangle).filter(|&g| {
+            !reinforcing && !(through_grid && (self.picked_grid == Some(g) || next.is_some()))
+        }) {
             // with Shift or Ctrl it joins the grid lines picked, or leaves them
             if add {
                 let mut grids = self.grids_picked();

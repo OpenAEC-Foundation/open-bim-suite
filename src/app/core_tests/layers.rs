@@ -44,6 +44,53 @@ pub mod tests {
         ui.find(wording).is_ok()
     }
 
+    #[test]
+    fn switching_a_model_waits_for_hidden_views_and_keeps_pattern_geometry() {
+        let mut app = App::default();
+        app.set_model(room());
+        app.add_model(room());
+        let level = app.document.levels()[0].path.clone();
+        let paths: Vec<_> = (0..5).map(|_| app.document.add_plan(&level).unwrap()).collect();
+        for path in &paths { app.cut_view(path); }
+        // The views are the fixture, independent of the visibility history.
+        app.settle_modelled();
+        assert!(paths.iter().all(|p| app.cuts.contains_key(p)));
+        let old = app.cuts[&paths[0]].clone();
+        let epoch = app.cut_epoch;
+        let patterns = app.surface_pattern_lines.clone();
+        let _ = app.update(Message::ModelVisible(1, false));
+        assert_eq!(app.cut_epoch,epoch+1);
+        assert!(app.cuts.is_empty());
+        assert!(Arc::ptr_eq(&patterns,&app.surface_pattern_lines));
+        assert_eq!(app.visible, vec![true,true,false,false]);
+        let _ = app.update(Message::ModelVisible(1,false));
+        assert_eq!(app.cut_epoch,epoch+1);
+        app.cut_view(&paths[0]);
+        assert!(!Arc::ptr_eq(&old,&app.cuts[&paths[0]]));
+        let _ = app.update(Message::Undo);
+        assert!(app.cuts.is_empty() && app.visible.iter().all(|v| *v));
+        app.cut_view(&paths[0]);
+        let _ = app.update(Message::Redo);
+        assert!(app.cuts.is_empty() && !app.visible[2]);
+    }
+
+    #[test]
+    fn linking_another_model_reuses_unchanged_placed_layers() {
+        let mut app = App::default();
+        app.modeller.in_modeller = true;
+        app.set_model(room());
+        app.add_model(room());
+        let before = app.model.clone().unwrap();
+        app.add_model(room());
+        let after = app.model.as_ref().unwrap();
+        assert_eq!(after.layers.len(),6);
+        for i in 0..4 {
+            assert!(std::ptr::eq(&before.layers[i],&after.layers[i]));
+        }
+        let ids: std::collections::HashSet<_> = after.layers.iter().map(|l| l.elements[0].0).collect();
+        assert_eq!(ids.len(),6);
+    }
+
     fn off(name: &str) -> LayerSwitches {
         LayerSwitches::from([(name.to_string(), false)])
     }

@@ -328,6 +328,24 @@ fn properties(node: &Composed, name: &str, class: &str, tree: &str) -> String {
         if value.is_null() || key == "bsi::ifc::class" || key == "bsi::ifc::prop::Name" || skip.iter().any(|s| key.starts_with(s)) {
             continue;
         }
+        if key == crate::export::ifcx::SOURCE_WALL {
+            props.insert(key.to_string(), text(value).into());
+            continue;
+        }
+        if key == crate::scene::members::SOURCE_TYPE {
+            for (field, property) in [("name", "type"), ("symbol", "SourceTypeId"), ("category", "category"), ("family", "family"), ("material", "materials")] {
+                if let Some(v) = value.get(field).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    props.entry(property).or_insert_with(|| Value::from(v));
+                }
+            }
+            continue;
+        }
+        if key == crate::scene::members::SWEEP {
+            if value["unit"] == "m" && value["frame"] == "project" {
+                props.insert(key.to_string(), text(&value["definition"]).into());
+            }
+            continue;
+        }
         if key == "bsi::ifc::material" {
             props.insert("Material".into(), text(value.get("code").unwrap_or(value)).into());
             continue;
@@ -411,6 +429,8 @@ struct Scene {
     levels: Vec<(String, f32)>,
     /// The path of each storey's node, by the storey's name.
     level_paths: Vec<(String, String)>,
+    branches: BTreeMap<String, crate::model::LevelBranch>,
+    containment: HashMap<String, String>,
     authored_paths: HashMap<u64, String>,
     /// The definitions of elements this viewer modelled (`openaec::obs::modelElement`, or the
     /// legacy `openaec::element`).
@@ -421,12 +441,15 @@ struct Scene {
 
 impl Scene {
     #[allow(clippy::too_many_arguments)]
-    fn walk(&mut self, node: &Composed, name: &str, tree: &str, parent: DMat4, color: Option<[f32; 4]>, element: Option<&Element>, depth: usize) {
+    fn walk<'a>(&mut self, node: &'a Composed, name: &str, tree: &str, parent: DMat4, color: Option<[f32; 4]>, element: Option<&Element>, depth: usize, mut branch: crate::model::LevelBranch, mut storey_path: Option<&'a str>) {
         if depth > 256 || invisible(node) {
             return;
         }
         // a modelled element: its definitions (its own and its connections') come back, its mesh is
         // made from them again
+        if let (Some(path), Some(owner)) = (&node.source, storey_path) {
+            self.containment.insert(path.clone(),owner.to_string());
+        }
         if let Some(definition) = crate::export::ifcx::model_element(|name| node.attribute(name)) {
             // The first definition belongs to this node. Further definitions are its connections.
             let element = definition.as_array().and_then(|items| items.first()).unwrap_or(definition);
@@ -453,10 +476,22 @@ impl Scene {
         let own;
         let element = match class(node) {
             Some(class) => {
+                let spatial = || (node.source.clone().unwrap_or_else(|| crate::document::uuid(tree)),
+                    node.attribute("bsi::ifc::prop::Name").map(text).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| name.to_string()));
+                if class.eq_ignore_ascii_case("IfcSite") {
+                    branch.site = Some(spatial());
+                    branch.building = None;
+                } else if class.eq_ignore_ascii_case("IfcBuilding") {
+                    branch.building = Some(spatial());
+                }
                 if class.eq_ignore_ascii_case(crate::document::STOREY_CLASS) {
                     let level = storey(node, name, world);
                     if let Some(path) = &node.source {
                         self.level_paths.push((level.0.clone(), path.clone()));
+                        storey_path = Some(path.as_str());
+                        branch.name = level.0.clone();
+                        branch.elevation = level.1;
+                        self.branches.insert(path.clone(),branch.clone());
                     }
                     self.levels.push(level);
                 }
@@ -484,13 +519,16 @@ impl Scene {
             }
         }
         for (child, node) in &node.children {
-            self.walk(node, child, &format!("{tree}/{child}"), world, color, element, depth + 1);
+            self.walk(node, child, &format!("{tree}/{child}"), world, color, element, depth + 1, branch.clone(), storey_path);
         }
     }
 
     #[allow(clippy::too_many_arguments)]
     fn mesh(&mut self, mesh: &Value, node: &Composed, name: &str, tree: &str, world: DMat4, color: Option<[f32; 4]>, element: Option<&Element>) {
         let points: Vec<DVec3> = mesh.get("points").map(points).unwrap_or_default().into_iter().map(|p| world.transform_point3(p)).collect();
+        let colours = mesh.get("openaec::vertexRGBA8")
+            .and_then(|v| v.as_array()).filter(|v| v.len() == points.len())
+            .and_then(|rows| rows.iter().map(|v| <[u8; 4] as serde::Deserialize>::deserialize(v).ok()).collect::<Option<Vec<_>>>());
         let indices = ints(mesh.get("faceVertexIndices"));
         let mut counts = ints(mesh.get("faceVertexCounts"));
         if counts.is_empty() {
@@ -531,15 +569,14 @@ impl Scene {
             let Some(corners) = corners else { break };
             let Some(p) = corners.iter().map(|&i| points.get(usize::try_from(i).ok()?).copied()).collect::<Option<Vec<_>>>() else { continue };
             for k in 1..count.saturating_sub(1) {
-                let mut t = [p[0], p[k], p[k + 1]];
-                if flip {
-                    t.swap(1, 2);
-                }
+                let order = if flip { [0, k + 1, k] } else { [0, k, k + 1] };
+                let t = order.map(|j| p[j]);
                 let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or_zero();
                 if n == DVec3::ZERO {
                     continue;
                 }
-                for v in t {
+                for (j, v) in order.into_iter().zip(t) {
+                    let rgba = colours.as_ref().map_or(rgba, |c| c[corners[j] as usize]);
                     layer.indices.push(layer.vertex_count() as u32);
                     layer.positions.extend(v.to_array().map(|c| c as f32));
                     layer.normals.extend(n.to_array().map(|c| c as f32));
@@ -633,10 +670,10 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
         return Err("IFCX: every node is held by another (a cycle); nothing to draw".into());
     }
     let mut composer = Composer { flat: &flat, deep, memo: HashMap::new(), busy: HashSet::new() };
-    let mut scene = Scene { layers: BTreeMap::new(), clouds: BTreeMap::new(), written: HashSet::new(), next_id: 0, elements: 0, levels: Vec::new(), level_paths: Vec::new(), authored_paths: HashMap::new(), definitions: Vec::new(), site_elevation: None };
+    let mut scene = Scene { layers: BTreeMap::new(), clouds: BTreeMap::new(), written: HashSet::new(), next_id: 0, elements: 0, levels: Vec::new(), level_paths: Vec::new(), branches: BTreeMap::new(), containment: HashMap::new(), authored_paths: HashMap::new(), definitions: Vec::new(), site_elevation: None };
     for root in roots {
         let node = composer.compose(root);
-        scene.walk(&node, root, root, DMat4::IDENTITY, None, None, 0);
+        scene.walk(&node, root, root, DMat4::IDENTITY, None, None, 0, Default::default(), None);
     }
     let mut definitions = std::mem::take(&mut scene.definitions);
     let mut layers: Vec<Layer> = scene.layers.into_values().filter(|l| !l.indices.is_empty()).collect();
@@ -724,7 +761,22 @@ fn convert(files: &[Read]) -> Result<Loaded, String> {
             definitions.push(serde_json::json!({ key: (**value).clone() }));
         }
     }
-    let project = ProjectData { info, levels, level_paths, drawings, authored_paths: scene.authored_paths, elements: definitions, ..ProjectData::default() };
+    let mut project = ProjectData { info, levels, level_paths, level_branches: scene.branches, spatial_containment: scene.containment, drawings, authored_paths: scene.authored_paths, elements: definitions, ..ProjectData::default() };
+    for path in &paths {
+        if let Some(record) = flat[*path].attributes.get(crate::export::ifcx::COMPONENTS) {
+            project.components.push(std::sync::Arc::new((**record).clone()));
+        }
+    }
+    let key = crate::export::ifcx::SOURCE_WALL;
+    for (id, raw) in layers.iter_mut().flat_map(|l| l.props.iter_mut()) {
+        if !raw.contains(key) { continue; }
+        if let Ok(mut map) = serde_json::from_str::<serde_json::Map<String,Value>>(raw) {
+            if let Some(Value::String(wall)) = map.remove(key) {
+                if let Ok(wall) = serde_json::from_str(&wall) { project.walls.insert(*id,wall); }
+                *raw = Value::Object(map).to_string();
+            }
+        }
+    }
     Ok(Loaded { structural: Vec::new(), origin: None, layers, views: Vec::new(), project })
 }
 

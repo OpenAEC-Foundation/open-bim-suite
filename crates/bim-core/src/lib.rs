@@ -33,6 +33,8 @@ pub mod predicates;
 pub mod profile;
 pub mod reinforcement;
 pub mod fitted;
+pub mod surface;
+pub mod studio;
 pub mod solid;
 pub mod system;
 pub mod tile;

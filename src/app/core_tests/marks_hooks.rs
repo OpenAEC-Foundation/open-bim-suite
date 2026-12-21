@@ -324,6 +324,19 @@ pub mod tests {
     }
 
     #[test]
+    fn rotated_text_is_hit_along_its_baseline_only() {
+        let (mut app, plan) = plan_shown();
+        app.document.add_note(&plan,[2.,3.],"A long vertical label");
+        let mut marks = layer(&app);
+        marks.notes[0].angle = std::f64::consts::FRAC_PI_2;
+        marks.notes[0].size = 0.006;
+        let base = on_screen(&app, [2.,3.]);
+        let picked = |dx,dy| message(press(&marks, &mut MarksState::default(), base + iced::Vector::new(dx,dy)));
+        assert!(matches!(picked(-3.,-34.),Some(Message::PickMark(Some(MarkPick::Note(0))))));
+        assert!(!matches!(picked(34.,-3.),Some(Message::PickMark(Some(MarkPick::Note(0))))));
+    }
+
+    #[test]
     fn a_text_is_placed_with_a_click_picked_dragged_and_reworded() {
         let (mut app, plan) = plan_shown();
         let _ = app.update(Message::NoteTool(true));

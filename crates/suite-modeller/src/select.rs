@@ -77,6 +77,12 @@ pub impl App {
     /// The mouse gestures under the viewport while the Select tool of the Modeller is on, where a
     /// drag draws a box; none elsewhere.
     fn modeller_gestures(&self, l: Language) -> Option<&'static str> {
+        if self.modeller.in_modeller && !self.fixed_view() {
+            return Some(l.text(
+                "Klik om te selecteren · Sleep voor kruisselectie · Shift voegt toe · Middelste knop pannen · Shift + middelste draaien",
+                "Click to select · Drag for crossing selection · Shift adds · Middle drag to pan · Shift + middle to orbit",
+            ));
+        }
         if self.modeller.grid_edit.is_some() || self.editing_mesh() {
             return Some(l.text(
                 "Sleep naar links voor kruisen · Naar rechts voor insluiten · Shift voegt toe · Middelste knop pannen · Shift + middelste draaien",
@@ -100,7 +106,7 @@ pub impl App {
     /// Whether a left drag in the viewport draws a selection box: the Select tool of the Modeller.
     fn drag_selects(&self) -> bool {
         // (with the Grid line tool a drag moves a line of a curtain wall: it is no turn of the view)
-        self.modeller.in_modeller && (self.modeller.shown.is_some() || self.model.is_some()) && (self.selecting() || self.modeller.curtain == Some(super::curtain::CurtainTool::Line))
+        self.modeller.in_modeller && (self.modeller.shown.is_some() || self.model.is_some()) && (!self.fixed_view() || self.selecting() || self.modeller.curtain == Some(super::curtain::CurtainTool::Line))
     }
 
     /// The Modeller's Esc when the tools of its own (placing, the grid, a move) have let theirs go:

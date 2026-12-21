@@ -140,10 +140,6 @@ impl App {
         let none: &[GridLine] = &[];
         let off = self.grids_off();
         let grids = if self.grids_shown() { model.project.grids.as_slice() } else { none }.iter().enumerate().filter(|(i, _)| !off.get(*i).copied().unwrap_or(false));
-        // a 3D view of the file draws no grids
-        if self.active_plan.is_none() && self.active_view.is_some_and(|i| model.views.get(i).is_some_and(|v| v.kind == crate::model::ViewKind::ThreeD)) {
-            return Vec::new();
-        }
         let as_is = |(i, g): (usize, &GridLine)| {
             let mut line = g.clone();
             if let Some(preview) = self.modeller.grid_drag.as_ref().and_then(|d| d.preview.get(&i)) {

@@ -38,6 +38,10 @@ pub enum Message {
     ProjectView(Arc<str>),
     Loaded(Result<Arc<Model>, String>),
     SaveDialog,
+    #[cfg(not(target_arch = "wasm32"))]
+    SourceArchive { extract: bool },
+    #[cfg(not(target_arch = "wasm32"))]
+    SourceFinished(Option<Result<PathBuf, String>>),
     /// File > Export IFC 4x3: ask where, then save the model as a `.ifc` in that schema.
     SaveIfcDialog(export::IfcSchema),
     SavePicked(Option<PathBuf>),
@@ -240,6 +244,7 @@ pub enum Message {
     AddNote(Arc<str>, [f64; 2], String),
     /// Move a view's text (its index) to a point of its drawing.
     MoveNote(Arc<str>, usize, [f64; 2]),
+    ShiftMark(Arc<str>, marks::MarkPick, [f64; 2]),
     /// A drawing tool on (or off): lines, rectangles and circles drawn on the view shown.
     DrawTool(Option<marks::DrawKind>),
     /// Lines drawn on a view (its own points).
@@ -550,6 +555,7 @@ pub enum Message {
     AssignToZone,
     /// The angle typed for the picked line of a roof's sketch.
     SketchSlope(String),
+    SurfaceEdit(crate::app::kinds::modeller::sketch::SurfaceAction),
     /// The Stair tool's Sketch: opens the sketch of a new stair, or closes it.
     StairSketch,
     /// The angle typed for the turn under way (degrees), and Enter: the turn is made by it.

@@ -63,6 +63,11 @@ pub enum Subject<'a> {
     Mark(Mark),
     /// A grid line (its place among the project's).
     Grid(usize),
+    /// A named floor still represented by the file's mesh.
+    FileFloor { name: String, kind: Option<String>, role: Role },
+    FileWall(String),
+    FileMember { role: LinearRole, kind: String, fitted: bool },
+    SourceType(crate::scene::members::SourceType),
     /// Something of an opened file or of a drawing read from one: no element of the project.
     Foreign,
 }
@@ -197,6 +202,8 @@ fn buildup_role(shape: &Shape) -> Option<Role> {
 
 impl TypeProvider for BuildUps {
     fn category(&self, s: &Subject) -> Option<String> {
+        if matches!(s, Subject::FileWall(_)) { return Some(Role::Wall.name().to_string()); }
+        if let Subject::FileFloor {role,..} = s { return Some(role.name().to_string()); }
         buildup_role(&s.element()?.shape).map(|r| r.name().to_string())
     }
     fn options(&self, app: &App, category: &str, l: Language) -> Vec<Choice> {
@@ -204,6 +211,8 @@ impl TypeProvider for BuildUps {
         app.buildup_choices(role, l)
     }
     fn current(&self, _: &App, s: &Subject) -> Option<String> {
+        if let Subject::FileWall(id) = s { return Some(id.clone()); }
+        if let Subject::FileFloor { kind, .. } = s { return kind.clone(); }
         match &s.element()?.shape {
             Shape::Planar(p) => p.build_up.as_ref().map(|b| b.id.clone()),
             _ => None,
@@ -271,7 +280,7 @@ impl Family {
             let round = matches!(&l.profile, ProfileDef::Catalogue { shape: ProfileShape::Chs { .. }, .. });
             return Some(Family::Service(carrier, if round { Section::Round } else { Section::Rectangular }));
         }
-        kind.is_member().then(|| kind.library_role()).flatten().map(Family::Member)
+        (kind.is_member() || kind == bim_core::LinearKind::Pile).then(|| kind.library_role()).flatten().map(Family::Member)
     }
 
     /// Its name, which is the category the selector keeps.
@@ -298,8 +307,13 @@ fn outside(profile: &ProfileDef) -> Option<DVec2> {
     Some(hi - lo)
 }
 
+fn rectangular(profile:&ProfileDef) -> bool {
+    matches!(profile,ProfileDef::Rectangle{..} | ProfileDef::Catalogue {shape:ProfileShape::Rectangle{..},..})
+}
+
 impl TypeProvider for Linears {
     fn category(&self, s: &Subject) -> Option<String> {
+        if let Subject::FileMember { role, .. } = s { return Some(Family::Member(*role).key()); }
         Family::of(s.element()?).map(|f| f.key())
     }
     fn options(&self, app: &App, category: &str, l: Language) -> Vec<Choice> {
@@ -310,6 +324,7 @@ impl TypeProvider for Linears {
         }
     }
     fn current(&self, app: &App, s: &Subject) -> Option<String> {
+        if let Subject::FileMember { kind, .. } = s { return Some(kind.clone()); }
         let e = s.element()?;
         if matches!(Family::of(e), Some(Family::Service(..))) {
             return e.service_type.clone();
@@ -330,7 +345,12 @@ impl TypeProvider for Linears {
             return service_retyped(&app.library, e, id).map(Retyped::Element);
         }
         let profile = ProfileDef::steel(id).or_else(|| suite_app::app::type_follow::linear_profile(&app.library, id))?;
-        Some(reshaped(e, Shape::Linear(LinearDef { profile, ..l.clone() })))
+        if e.fitted.is_some() && !rectangular(&profile) {return None;}
+        let mut changed = e.clone();
+        if let Some(suffix) = e.name.strip_prefix(&format!("{} ",l.profile.name())).filter(|s| s.parse::<u64>().is_ok()) {
+            changed.name = format!("{} {suffix}",profile.name());
+        }
+        Some(reshaped(&changed, Shape::Linear(LinearDef { profile, ..l.clone() })))
     }
     fn can_make(&self, s: &Subject) -> bool {
         s.element().is_some_and(|e| matches!(Family::of(e), Some(Family::Member(_))) && matches!(&e.shape, Shape::Linear(l) if matches!(l.profile, ProfileDef::Rectangle { .. } | ProfileDef::Circle { .. })))
@@ -404,8 +424,9 @@ impl TypeProvider for Linears {
 /// run has, as the strip of the tool picks it. None for what is no run of a service.
 pub(crate) fn service_retyped(library: &Library, e: &Element, id: &str) -> Option<Element> {
     let Shape::Linear(l) = &e.shape else { return None };
-    let Some(Family::Service(_, section)) = Family::of(e) else { return None };
-    let series = library.service_type(id)?;
+    let Some(Family::Service(carrier, _)) = Family::of(e) else { return None };
+    let series = library.service_type(id).filter(|s|s.carrier==carrier)?;
+    let section=series.section;
     let now = outside(&l.profile)?;
     let size = series.sizes.iter().min_by(|a, b| {
         let far = |size: &bim_library::service::Size| (size.width - now.x).abs() + (size.height - now.y).abs();
@@ -620,6 +641,15 @@ pub struct TypeChoices {
     pub key: String,
 }
 
+fn member_label(role: LinearRole, l: Language) -> &'static str {
+    match role {
+        LinearRole::Pile => l.text("Paal", "Pile"),
+        LinearRole::Column => l.text("Kolom", "Column"),
+        LinearRole::Beam => l.text("Ligger", "Beam"),
+        _ => l.text("Staaf", "Member"),
+    }
+}
+
 /// The name of what `s` is, for the words of the selector.
 fn name_of(app: &App, s: &Subject, l: Language) -> String {
     let e = match s {
@@ -632,6 +662,23 @@ fn name_of(app: &App, s: &Subject, l: Language) -> String {
         Subject::Mark(Mark::Line(..)) => return l.text("Lijn", "Line").to_string(),
         Subject::Mark(Mark::Section(_)) => return l.text("Doorsnede", "Section").to_string(),
         Subject::Grid(_) => return l.text("Stramien", "Grid line").to_string(),
+        Subject::FileFloor { role, .. } => return match role {
+            Role::Ceiling => l.text("Plafond","Ceiling"),
+            Role::Roof => l.text("Dak","Roof"),
+            _ => l.text("Vloer", "Floor"),
+        }.to_string(),
+        Subject::FileWall(_) => return l.text("Wand", "Wall").into(),
+        Subject::FileMember { role, .. } => return member_label(*role, l).into(),
+        Subject::SourceType(source) => return match source.role {
+            Some(role) => member_label(role, l).into(),
+            None => match source.category.as_str() {
+                "Walls" | "IfcWall" => l.text("Wand", "Wall").into(),
+                "Doors" | "IfcDoor" => l.text("Deur", "Door").into(),
+                "Windows" | "IfcWindow" => l.text("Raam", "Window").into(),
+                "Generic models" | "IfcBuildingElementProxy" | "" => l.text("Object", "Object").into(),
+                category => category.into(),
+            }
+        },
         Subject::Foreign => return l.text("Onderdeel van een geopend bestand", "Part of an opened file").to_string(),
     };
     let name = match &e.shape {
@@ -675,12 +722,14 @@ pub impl App {
         let steel = |id: &str| self.library.linear_type(id).is_some_and(|t| t.designation.is_some());
         let own = self.library.linear_names(role, lang(l)).into_iter().filter(|(id, _)| !steel(id)).map(|(id, name)| (id.to_string(), name));
         let table = bim_library::profile::steel_profiles().iter().map(|p| (p.designation.clone(), p.designation.clone()));
-        choices(own.chain(table))
+        let mut options = choices(own.chain(table));
+        options.sort_by_key(|c| !c.id.as_deref().is_some_and(|id| id.starts_with("source.")));
+        options
     }
 
     /// The service types of `carrier` that have `section`.
     fn service_choices(&self, carrier: Carrier, section: Section, l: Language) -> Vec<Choice> {
-        choices(self.library.service_types_of(carrier).filter(|t| t.section == section).map(|t| (t.id.clone(), t.name(lang(l)).to_string())))
+        choices(self.library.service_types_of(carrier).filter(|t| carrier==Carrier::Duct || t.section == section).map(|t| (t.id.clone(), t.name(lang(l)).to_string())))
     }
 
     /// The system types: of the ones that lie (`Some(true)`), of the ones that stand, or all.
@@ -706,6 +755,26 @@ pub impl App {
         let first = subjects.first()?;
         let category = name_of(self, first, l);
         let off = |why: String, current: Current| Some(TypeChoices { current, options: Vec::new(), off: Some(why), category: category.clone(), can_make: false, tool: false, can_duplicate: false, can_edit: false, fields: Vec::new(), can_delete: false, held: None, key: String::new() });
+        if let Subject::SourceType(source) = first {
+            if let Some((id, options)) = crate::file_objects::choices(self, source) {
+                let current = Current::Type(Choice { id: Some(id), name: source.name.clone() });
+                let mut shown = off(String::new(), current)?;
+                shown.key = "Object".into();
+                shown.options = options;
+                shown.off = None;
+                return Some(shown);
+            }
+            let why = if self.sel.items().len() > 1 {
+                l.text("Selecteer één exemplaar om het type te wijzigen.", "Select one instance to change its type.")
+            } else if source.role.is_some() {
+                l.text("Afwijkende doorsnede of uitsparing. Brongeometrie behouden.", "Variable section or cut. Source geometry retained.")
+            } else {
+                l.text("Brontype", "Source type")
+            };
+            let mut shown = off(why.into(), Current::Type(Choice { id: None, name: source.name.clone() }))?;
+            shown.key = source.role.map_or_else(|| if matches!(source.category.as_str(), "Walls" | "IfcWall") { "Wall".into() } else { "Object".into() }, |r| format!("{r:?}"));
+            return Some(shown);
+        }
         let Some((provider, key)) = served(first) else {
             let why = format!("{} {}", l.text("Nog geen types voor:", "No types yet for:"), category.to_lowercase());
             return off(why, Current::Own);
@@ -714,7 +783,20 @@ pub impl App {
         if !same {
             return off(l.text("Er zijn verschillende soorten elementen geselecteerd", "Different kinds of element are selected").to_string(), Current::Various);
         }
-        let options = provider.options(self, &key, l);
+        if let Subject::FileFloor { name, kind: None, .. } = first {
+            let mut shown = off(l.text("Geen passend type voor dit profiel", "No matching type for this profile").into(),
+                Current::Type(Choice { id: None, name: name.clone() }))?;
+            shown.key = key;
+            return Some(shown);
+        }
+        let mut options = provider.options(self, &key, l);
+        if subjects.iter().any(|subject| matches!(subject,Subject::FileMember { fitted:true, .. })
+            || subject.element().is_some_and(|e|e.fitted.is_some() && matches!(e.shape, Shape::Linear(_)))) {
+            // Fitted recesses follow a rectangular host. Another section would
+            // still display a rectangle with an unrelated profile name.
+            options.retain(|c| c.id.as_ref().and_then(|id|self.library.linear_type(id))
+                .is_some_and(|t| matches!(t.profile,ProfileShape::Rectangle { .. })));
+        }
         let held: Vec<Option<String>> = subjects.iter().map(|s| provider.current(self, s)).collect();
         let current = match held.first().cloned().flatten() {
             _ if held.iter().any(|h| *h != held[0]) => Current::Various,
@@ -728,14 +810,60 @@ pub impl App {
             _ => None,
         };
         let can_duplicate = held_id.is_some_and(|id| provider.duplicable(self, id));
-        let can_edit = held_id.is_some_and(|id| !provider.edit(self, id).is_empty());
+        let can_edit = !matches!(first, Subject::FileFloor { .. } | Subject::FileWall(_) | Subject::FileMember { .. }) && held_id.is_some_and(|id| !provider.edit(self, id).is_empty());
         let fields = held_id.map(|id| provider.fields(self, id, l)).unwrap_or_default();
         let can_delete = held_id.is_some_and(|id| provider.deletable(self, id));
         Some(TypeChoices { current, options, off: None, category, can_make, tool: false, can_duplicate, can_edit, fields, can_delete, held: held_id.map(String::from), key: key.clone() })
     }
 
-    /// What is selected: the modelled elements, else the mark picked on the drawing shown, else
-    /// the grid line picked, else a part of an opened file. The one place the selector asks.
+    /// Use the same identity as the type selector for native and reference elements.
+    fn instance_type_key(&self, id: u64) -> Option<(String, String)> {
+        let scene = self.model.as_ref()?;
+        let key = scene.element_key(id);
+        let entry = self.models.get(key.model as usize);
+        if self.modeller.shown.is_some_and(|shown| entry.is_some_and(|m| m.model.id==shown)) {
+            let element = self.modeller.model.get(ElementId(key.source))?;
+            let subject = Subject::Element(element);
+            let (provider, category) = served(&subject)?;
+            return Some((category, provider.current(self, &subject)?));
+        }
+        let props = scene.element_props(id);
+        let source = crate::scene::members::SourceType::read(&props)?;
+        let file = entry.map_or(scene.id, |e|e.model.id);
+        let file = self.modeller.files.iter().find(|(_,(_,now))| *now == file).map_or(file,|(id,_)|*id);
+        if let Some(kind) = self.modeller.member_types.get(&(file,key.source)) {
+            if let Some(role) = source.role {
+                return Some((Family::Member(role).key(),kind.clone()));
+            }
+            if scene.project.walls.contains_key(&id) { return Some((Role::Wall.name().into(),kind.clone())); }
+        }
+        if let Some(floor) = crate::file_floor::Floor::read(scene,id) {
+            if let Some(kind) = crate::file_floor::slab(scene,&scene.element_ranges(id),floor.role).and_then(|(s,_)|floor.lookup(&self.library,s.thickness)) {
+                return Some((crate::placement::slab_role(floor.role).name().into(),kind));
+            }
+        }
+        let owner = props.iter().find(|(k,_)| k=="SourceDocument").map_or_else(||key.model.to_string(),|(_,v)|v.clone());
+        Some(("File".into(),serde_json::json!([owner,source.category,source.family,source.symbol,source.name]).to_string()))
+    }
+
+    fn instance_key(&self) -> Option<(String, String)> {
+        let crate::selection::Pickable::Element(first) = *self.sel.items().first()? else {return None};
+        self.instance_type_key(first)
+    }
+
+    fn select_instances(&mut self) {
+        use crate::selection::Pickable;
+        let Some(key) = self.instance_key() else { return };
+        let Some(scene) = self.model.as_ref() else { return };
+        let mut ids: Vec<_> = scene.props.keys().copied().filter(|&id| self.instance_type_key(id).as_ref()==Some(&key)).collect();
+        ids.sort_unstable();
+        if ids.is_empty() { return; }
+        self.pick_grid(None);
+        self.sel.clear();
+        self.sel.extend(ids.into_iter().map(Pickable::Element));
+        self.selection_changed();
+    }
+
     fn subjects(&self) -> Vec<Subject<'_>> {
         let elements: Vec<Subject> = self.selected_modelled().iter().filter_map(|id| self.modeller.model.get(*id)).map(Subject::Element).collect();
         if !elements.is_empty() {
@@ -758,6 +886,42 @@ pub impl App {
         if let Some(grid) = self.picked_grid {
             return vec![Subject::Grid(grid)];
         }
+        if let ([crate::selection::Pickable::Element(first), others @ ..], Some(scene)) = (self.sel.items(), &self.model) {
+            if !others.is_empty() {
+                if let Some(t) = crate::scene::members::SourceType::read(&scene.element_props(*first)) {
+                    let owner = scene.element_key(*first).model;
+                    if others.iter().all(|item| match item {
+                        crate::selection::Pickable::Element(id) if scene.element_key(*id).model == owner =>
+                            crate::scene::members::SourceType::read(&scene.element_props(*id)).is_some_and(|s|
+                                s.name == t.name && s.symbol == t.symbol && s.family == t.family && s.category == t.category),
+                        _ => false,
+                    }) {
+                        return vec![Subject::SourceType(t)];
+                    }
+                }
+            }
+        }
+        if let ([crate::selection::Pickable::Element(id)], Some(scene)) = (self.sel.items(), &self.model) {
+            if let Some(floor) = crate::file_floor::Floor::read(scene, *id) {
+                let kind = self.selected_file_floor().and_then(|(kind, _)| kind);
+                return vec![Subject::FileFloor { name: floor.name, kind, role:crate::placement::slab_role(floor.role) }];
+            }
+            if let Some(source) = crate::scene::members::SourceType::read(&scene.element_props(*id)) {
+                if scene.project.walls.contains_key(id) {
+                    if let Some(kind) = self.source_gripped().and_then(|s| s.kind) {
+                        return vec![Subject::FileWall(kind)];
+                    }
+                }
+                if let Some(role) = source.role {
+                    if let Some(member) = self.source_gripped() {
+                        if let Some(kind) = member.kind {
+                            return vec![Subject::FileMember { role, kind, fitted: member.fitted.is_some() }];
+                        }
+                    }
+                }
+                return vec![Subject::SourceType(source)];
+            }
+        }
         if self.selected.is_some() || self.draft_pick.is_some() {
             return vec![Subject::Foreign];
         }
@@ -766,18 +930,56 @@ pub impl App {
 
     /// Every selected element made again as type `id`, as one step; the selection stays.
     fn retype_selection(&mut self, id: &str) {
+        let subjects = self.subjects();
+        if let [Subject::SourceType(source)] = subjects.as_slice() {
+            return crate::file_objects::replace(self, &source.clone(), id);
+        }
+        if let [Subject::FileWall(current)] = subjects.as_slice() {
+            if current == id || !self.library.buildup(id).is_some_and(|b| b.role == Role::Wall) {return;}
+            let Some(mut source) = self.source_gripped() else { return };
+            source.kind = Some(id.to_string());
+            source.name = self.library.name(id, Lang::En).unwrap_or(source.name);
+            self.take_over(source);
+            return;
+        }
+        if let [Subject::FileMember { role, kind, fitted }] = subjects.as_slice() {
+            if id == kind || self.library.linear_type(id).is_some_and(|t| t.role != *role) { return; }
+            let Some(profile) = suite_app::app::type_follow::linear_profile(&self.library, id).or_else(|| ProfileDef::steel(id)) else { return };
+            if *fitted && !rectangular(&profile) { return; }
+            let Some(mut source) = self.source_gripped() else { return };
+            let Shape::Linear(axis) = &mut source.shape else { return };
+            axis.profile = profile;
+            source.name = axis.profile.name();
+            self.take_over(source);
+            return;
+        }
+        if let [Subject::FileFloor { role,.. }] = subjects.as_slice() {
+            let Some((Some(current), mut source)) = self.selected_file_floor() else { return };
+            if current == id || !self.library.buildup(id).is_some_and(|b| b.role == *role) { return; }
+            let Some(build) = BuildUpDef::from_library(&self.library, id) else { return };
+            let Shape::Planar(slab) = source.shape else { return };
+            source.shape = Shape::Planar(slab.with_build_up(Some(build)));
+            source.name = self.library.name(id, Lang::En).unwrap_or(source.name);
+            self.take_over(source);
+            return;
+        }
         let ids = self.selected_modelled();
         let kept = self.modeller.model.clone();
         let mut done: Vec<ElementId> = Vec::new();
-        let planned: Vec<Retyped> = {
-            let subjects = self.subjects();
-            subjects.iter().filter_map(|s| served(s)?.0.retype(self, s, id)).collect()
-        };
+        let planned: Vec<Retyped> = subjects.iter().filter_map(|s| served(s)?.0.retype(self, s, id)).collect();
         let mut marks: Vec<Box<dyn FnOnce(&mut App)>> = Vec::new();
         for retyped in planned {
             match retyped {
                 Retyped::Mark(change) => marks.push(change),
-                Retyped::Element(retyped) => {
+                Retyped::Element(mut retyped) => {
+                    // A previously retyped main member may already have moved this branch's end.
+                    if let Some(current) = self.modeller.model.get(retyped.id).filter(|e| e.source.is_some()) {
+                        if let (Shape::Linear(axis), Shape::Linear(target)) = (&current.shape, &mut retyped.shape) {
+                            retyped.tile = current.tile;
+                            target.start = axis.start;
+                            target.end = axis.end;
+                        }
+                    }
                     if self.modeller.model.get(retyped.id) == Some(&retyped) {
                         continue;
                     }
@@ -986,7 +1188,7 @@ pub fn selector<'a>(p: Palette, l: Language, c: &TypeChoices, open: Option<&str>
         .style(move |_| container::Style { border: iced::border::rounded(3).color(p.border).width(1), ..container::Style::default() })
         .into();
     let current_tile = pictures.current.map_or(empty, |source| tile(p, source, 36.0));
-    let mut face = row![current_tile, text(name.clone()).size(12).color(p.text).wrapping(Wrapping::Word).width(Fill)].spacing(8).align_y(Center);
+    let mut face = row![current_tile, text(name.clone()).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph).width(Fill)].spacing(8).align_y(Center);
     if on {
         face = face.push(mark(control("chevron", p.text_muted), 12.0));
     }
@@ -1021,7 +1223,7 @@ pub fn selector<'a>(p: Palette, l: Language, c: &TypeChoices, open: Option<&str>
             if let Some(source) = pictures.options.get(k) {
                 line = line.push(tile(p, source.clone(), 26.0));
             }
-            line = line.push(text(choice.name.clone()).size(12).wrapping(Wrapping::Word).width(Fill));
+            line = line.push(text(choice.name.clone()).size(12).wrapping(Wrapping::WordOrGlyph).width(Fill));
             if picked {
                 line = line.push(mark(control("check", p.accent), 12.0));
             }

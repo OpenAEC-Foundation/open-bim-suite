@@ -70,9 +70,17 @@ impl Document {
             n.iter().map(note).collect::<Vec<_>>()
         };
         // the shapes of a view's lines, where it has any: kind, first line, how many
-        let shaped = |mut view: Value, shapes: &[Shape]| -> Value {
+        let shaped = |mut view: Value, shapes: &[Shape], edges: &[[[f64;2];2]]| -> Value {
             if !shapes.is_empty() {
-                view["shapes"] = shapes.iter().map(|s| json!([s.kind.key(), s.first, s.count])).collect::<Vec<_>>().into();
+                view["shapes"] = shapes.iter().map(|s| {
+                    let mut shape=json!([s.kind.key(),s.first,s.count]);
+                    if matches!(s.kind,ShapeKind::Circle|ShapeKind::Arc) {
+                        if let Some(c)=edges.get(s.run()).and_then(Circular::from_edges) {
+                            shape.as_array_mut().unwrap().push(json!({"center":c.center,"radius":c.radius,"start":c.start,"sweep":c.sweep}));
+                        }
+                    }
+                    shape
+                }).collect::<Vec<_>>().into();
             }
             view
         };
@@ -85,7 +93,7 @@ impl Document {
             let view = json!({
                 "name": p.name, "kind": p.kind.key(), "level": level, "cut": p.cut, "depth": p.depth, "scale": p.scale, "crop": rect(p.crop), "dimension_format": 2, "dimensions": dims(&p.dimensions), "notes": notes(&p.notes), "lines": p.lines, "fills": fills(&p.fills), "layers": p.layers, "discipline": p.discipline,
             });
-            let mut view = shaped(view, &p.shapes);
+            let mut view = shaped(view, &p.shapes, &p.lines);
             if p.line_types.iter().any(Option::is_some) { view["line_types"] = json!(p.line_types); }
             if !p.presentation.is_null() { view["presentation"] = p.presentation.clone(); }
             if !p.labels.is_empty() { view["labels"] = p.labels.iter().map(Label::to_ifcx).collect::<Vec<_>>().into(); }
@@ -101,7 +109,7 @@ impl Document {
             let view = json!({
                 "name": s.name, "kind": s.kind.key(), "from": s.from, "to": s.to, "depth": s.depth, "scale": s.scale, "crop": rect(s.crop), "dimensions": dims(&s.dimensions), "notes": notes(&s.notes), "lines": s.lines, "fills": fills(&s.fills), "layers": s.layers, "discipline": s.discipline,
             });
-            let mut view = shaped(view, &s.shapes);
+            let mut view = shaped(view, &s.shapes, &s.lines);
             if s.line_types.iter().any(Option::is_some) { view["line_types"] = json!(s.line_types); }
             if let Some(ty) = &s.ty { view["type"] = ty.clone().into(); }
             if !s.presentation.is_null() { view["presentation"] = s.presentation.clone(); }
@@ -227,6 +235,27 @@ impl Document {
             let all = v.and_then(Value::as_array).into_iter().flatten();
             all.filter_map(|l| Some([pair(l.get(0)?)?, pair(l.get(1)?)?])).filter(|l| l.iter().flatten().all(|x| x.is_finite())).collect()
         };
+        // The circular primitive is authoritative. Edges remain a fallback for
+        // readers without curve support and a spatial index for drawing tools.
+        let geometry = |v:&Value| {
+            let mut edges = lines(v.get("lines"));
+            if v["lines"].as_array().map_or(0,Vec::len)!=edges.len() { return edges; }
+            for shape in v["shapes"].as_array().into_iter().flatten() {
+                let Some(kind @ ("circle"|"arc")) = shape[0].as_str() else { continue };
+                let (Some(first),Some(n))=(shape[1].as_u64(),shape[2].as_u64()) else {continue};
+                let (first,n)=(first as usize,n as usize);
+                if n<2 || n>edges.len().saturating_sub(first) { continue; }
+                let c=&shape[3];
+                let (Some(center),Some(radius),Some(start),Some(sweep))=(pair(&c["center"]),c["radius"].as_f64(),c["start"].as_f64(),c["sweep"].as_f64()) else { continue };
+                if radius<=0. || !radius.is_finite() || !(1e-8..=std::f64::consts::TAU+1e-6).contains(&sweep.abs()) { continue; }
+                if kind=="circle" && (sweep.abs()-std::f64::consts::TAU).abs()>1e-6 { continue; }
+                let curve=Circular {center,radius,start,sweep};
+                for (i,e) in edges[first..first+n].iter_mut().enumerate() {
+                    *e=[curve.point(i as f64/n as f64),curve.point((i+1) as f64/n as f64)];
+                }
+            }
+            edges
+        };
         // the line type of each of a view's lines; none where a line of the file was left out
         let line_types = |view: &Value| -> Vec<Option<String>> {
             let written = view.get("lines").and_then(Value::as_array).map_or(0, Vec::len);
@@ -245,7 +274,7 @@ impl Document {
             read.sort_by_key(|s| s.first);
             let mut end = 0;
             read.retain(|s| {
-                let fits = s.count >= 1 && s.first >= end && s.first + s.count <= written;
+                let fits = s.count >= 1 && s.first >= end && s.count <= written.saturating_sub(s.first);
                 if fits {
                     end = s.first + s.count;
                 }
@@ -289,12 +318,12 @@ impl Document {
                     pile_tag_marks: p.get("pile_tag_marks").and_then(Value::as_bool).unwrap_or(false),
                     pile_symbols: p.get("pile_symbols").and_then(Value::as_bool).unwrap_or(false),
                     pile_offsets: p.get("pile_offsets").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
-                    pile_tags: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(),
+                    pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(),
                     symbols: Vec::new(),
                     dimensions: dims(p.get("dimensions")),
                     notes: notes(p.get("notes")),
                     labels: p.get("labels").and_then(Value::as_array).into_iter().flatten().filter_map(Label::from_ifcx).collect(),
-                    lines: lines(p.get("lines")),
+                    lines: geometry(p),
                     line_types: line_types(p),
                     shapes: shapes(p),
                     fills: Fill::from_ifcx(p.get("fills")),
@@ -326,7 +355,7 @@ impl Document {
                     drawing: s.get("drawing").and_then(Value::as_str).map(String::from),
                     dimensions: dims(s.get("dimensions")),
                     notes: notes(s.get("notes")),
-                    lines: lines(s.get("lines")),
+                    lines: geometry(s),
                     line_types: line_types(s),
                     ty: s.get("type").and_then(Value::as_str).map(String::from),
                     shapes: shapes(s),

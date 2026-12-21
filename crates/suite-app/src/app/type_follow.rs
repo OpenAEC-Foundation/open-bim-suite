@@ -46,9 +46,12 @@ pub fn linear_links(library: &Library) -> Vec<LinearLink> {
 /// another role has no tool of its own and takes either.
 pub fn link_of<'a>(links: &'a [LinearLink], e: &Element) -> Option<&'a LinearLink> {
     let Shape::Linear(LinearDef { profile: ProfileDef::Catalogue { designation, .. }, .. }) = &e.shape else { return None };
-    let role = if e.linear_kind() == Some(bim_core::LinearKind::Column) { LinearRole::Column } else { LinearRole::Beam };
+    let role = e.linear_kind()?.library_role()?;
+    if role == LinearRole::Pile {
+        return links.iter().find(|link| link.role == role && link.name == *designation);
+    }
     let named = || links.iter().filter(|link| link.name == *designation);
-    named().find(|link| link.role == role).or_else(|| named().find(|link| !matches!(link.role, LinearRole::Column | LinearRole::Beam)))
+    named().find(|link| link.role == role).or_else(|| named().find(|link| !matches!(link.role, LinearRole::Column | LinearRole::Beam | LinearRole::Pile)))
 }
 
 /// A linear element's profile as its type has it: the type's profile under the type's name.

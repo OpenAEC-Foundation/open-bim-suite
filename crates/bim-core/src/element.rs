@@ -1574,6 +1574,15 @@ pub struct Element {
     /// within its outline, is cut away (see `Model::body`). None: the wall is as high as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub under: Option<ElementId>,
+    /// Immutable component identity in the source document, independent of the current profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Box<std::collections::BTreeMap<String, String>>>,
+    /// Planar regions of a shaped slab, relative to its first outline point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<Box<crate::surface::Surface>>,
+    /// Source design plus the elevation members required to regenerate its body offline.
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub studio: Option<Box<crate::studio::StudioDesign>>,
     /// End cuts and recesses in host coordinates, retained when the axis or size changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fitted: Option<crate::fitted::FittedForm>,
@@ -1590,12 +1599,12 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, fitted: None, wall_profile: Vec::new(), reinforcement_areas: Vec::new(), shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), reinforcement_areas: Vec::new(), shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), reinforcement_areas: self.reinforcement_areas.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), reinforcement_areas: self.reinforcement_areas.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// Its definition in project coordinates.
