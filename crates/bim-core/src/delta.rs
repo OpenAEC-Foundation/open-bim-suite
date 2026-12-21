@@ -75,13 +75,16 @@ impl Model {
             return Some(touched);
         }
         let mut boxes: Vec<(DVec3, DVec3)> = Vec::new();
+        // a wall up to a roof or a floor that changed (or went) is made again
+        let changed_ids: BTreeSet<ElementId> = changed.iter().flat_map(|(a, b)| [a.map(|e| e.id), b.map(|e| e.id)]).flatten().collect();
+        touched.extend(self.iter().filter(|e| e.under.is_some_and(|u| changed_ids.contains(&u))).map(|e| e.id));
         for (now, was) in &changed {
             for (e, model) in [(now, self), (was, before)] {
                 let Some(e) = e else { continue };
                 touched.insert(e.id);
                 // a connection changed: its members are made again
                 if let Shape::Connection(c) = &e.shape {
-                    touched.extend([c.primary, c.secondary]);
+                    touched.extend(c.members());
                 }
                 boxes.extend(reach(model, e));
             }
@@ -94,20 +97,24 @@ impl Model {
                 }
             }
         }
-        // a connection with a member changed: the connection and its other member
+        // a connection with a member changed: the connection and its other members
         let changed_ids: BTreeSet<ElementId> = changed.iter().filter_map(|(now, was)| now.or(*was).map(|e| e.id)).collect();
         for e in self.iter() {
             if let Shape::Connection(c) = &e.shape {
-                if changed_ids.contains(&c.primary) || changed_ids.contains(&c.secondary) {
-                    touched.extend([e.id, c.primary, c.secondary]);
+                if c.members().any(|m| changed_ids.contains(&m)) {
+                    touched.insert(e.id);
+                    touched.extend(c.members());
                 }
             }
         }
-        // a cutter made again cuts its target again (its body follows its neighbours too)
+        // a cutter made again cuts its target again (its body follows its neighbours too); a
+        // planar element made again is joined again along the lines it meets others at
         for e in self.iter() {
             if let Shape::Connection(c) = &e.shape {
                 if c.kind == ConnectionKind::Cut && touched.contains(&c.primary) {
                     touched.extend([e.id, c.secondary]);
+                } else if crate::line_join::applies(self, c) && (touched.contains(&c.primary) || touched.contains(&c.secondary)) {
+                    touched.extend([e.id, c.primary, c.secondary]);
                 }
             }
         }
@@ -152,7 +159,7 @@ mod tests {
         assert!(touched.contains(&a) && touched.contains(&door) && !touched.contains(&far) && !touched.contains(&above), "{touched:?}");
         // a butt of the beams: both beams and the connection
         let now = m.clone();
-        let butt = add(&mut m, Shape::Connection(ConnectionDef { kind: ConnectionKind::Butt, primary: b1, secondary: b2 }));
+        let butt = add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::Butt, b1, b2)));
         assert_eq!(m.touched_since(&now), Some([b1, b2, butt].into()));
         // one beam moved: the other follows through their connection
         let now = m.clone();

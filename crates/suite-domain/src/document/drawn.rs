@@ -55,6 +55,7 @@ impl Document {
 
     /// A view's lines and the shapes among them.
     fn drawn_mut(&mut self, path: &str) -> Option<(&mut Vec<[[f64; 2]; 2]>, &mut Vec<Shape>)> {
+        // (the line types of the lines go with them: see `copy_line_types` and `remove_view_line`)
         if let Some(p) = self.plans.iter_mut().find(|p| p.path == path) {
             return Some((&mut p.lines, &mut p.shapes));
         }
@@ -113,6 +114,14 @@ impl Document {
         if let Some(kind) = kind {
             shapes.push(Shape { kind, first, count: run.len() });
         }
+        // the copies hold the types of the lines they copy
+        if let Some(held) = self.line_types_mut(view) {
+            let types: Vec<Option<String>> = run.clone().map(|k| held.get(k).cloned().flatten()).collect();
+            if types.iter().any(Option::is_some) {
+                held.resize(first, None);
+                held.extend(types);
+            }
+        }
         Some(first..first + run.len())
     }
 
@@ -138,11 +147,17 @@ impl Document {
     /// Removes a line of a view's drawing, with the shape it is part of.
     pub fn remove_view_line(&mut self, view: &str, index: usize) -> bool {
         let (run, _) = self.shape_of(view, index);
-        let Some((own, shapes)) = self.drawn_mut(view) else { return false };
+        let Some((own, _)) = self.drawn_mut(view) else { return false };
         if run.end > own.len() {
             return false;
         }
         own.drain(run.clone());
+        if let Some(held) = self.line_types_mut(view) {
+            if run.start < held.len() {
+                held.drain(run.start..run.end.min(held.len()));
+            }
+        }
+        let Some((_, shapes)) = self.drawn_mut(view) else { return false };
         shapes.retain(|s| s.first != run.start || s.count != run.len());
         // the shapes after it count their lines from where they are now
         for s in shapes.iter_mut().filter(|s| s.first >= run.end) {

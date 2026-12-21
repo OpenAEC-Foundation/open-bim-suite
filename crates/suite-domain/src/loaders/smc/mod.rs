@@ -20,7 +20,7 @@
 mod mesh;
 mod stream;
 
-use super::{Loader, Source, DEFAULT_COLOR};
+use super::{Loaded, Loader, Phase, Progress, Source, DEFAULT_COLOR};
 use crate::model::Layer;
 use bim_bcf::issues::{ClippingPlane, Comment, Issues, Lens, Topic, ViewCamera, Viewpoint};
 use std::collections::HashMap;
@@ -52,6 +52,11 @@ impl Loader for SmcLoader {
     }
 
     fn load(&self, source: &Source) -> Result<Vec<Layer>, String> {
+        self.load_with(source, &Progress::default()).map(|result| result.layers)
+    }
+
+    fn load_with(&self, source: &Source, progress: &Progress) -> Result<Loaded, String> {
+        progress.set(Phase::Read);
         let source = source.clone();
         // objects lie deep in each other (a model, its classes, their elements, their shapes):
         // the reader follows them on a stack of its own
@@ -70,7 +75,7 @@ impl Loader for SmcLoader {
                         *kept = Some((source.model_path(), found));
                     }
                 }
-                Ok(layers(&data))
+                layers(&data)
             })
             .map_err(|e| e.to_string())?
             .join()
@@ -113,7 +118,7 @@ fn is_space(data: &Data, e: &Elem) -> bool {
 
 /// One layer per model (and one, switched off, for its spaces), from the lightest model up
 /// while the triangles fit. The models are made on all the processor's cores at once.
-fn layers(data: &Data) -> Vec<Layer> {
+fn layers(data: &Data) -> Result<Loaded, String> {
     let started = std::time::Instant::now();
     let source = mesh::sources(data);
     // the elements of each model, and about how heavy each model is
@@ -133,14 +138,27 @@ fn layers(data: &Data) -> Vec<Layer> {
     order.sort_by_key(|&k| weight[k]);
     let mut taken: Vec<usize> = Vec::new();
     let mut total = 0;
+    // what the system has free now: a model that would not fit is left out and named, instead of
+    // the allocation failing
+    let memory = crate::memory::Budget::free_now();
+    let mut memory_skipped = Vec::new();
+    let mut triangle_skipped = Vec::new();
     for &k in &order {
         let named = wanted.iter().any(|w| model_name(data, k).to_lowercase().contains(w));
-        if (wanted.is_empty() && total + weight[k] <= most) || named {
+        let wished = (wanted.is_empty() && total + weight[k] <= most) || named;
+        if wished && !memory.take(crate::memory::mesh_bytes(weight[k] as u64)) {
+            eprintln!("left out, not enough free memory: {} (about {} triangles)", model_name(data, k), weight[k]);
+            memory_skipped.push(model_name(data, k));
+        } else if wished {
             taken.push(k);
             total += weight[k];
         } else if wanted.is_empty() {
+            triangle_skipped.push(model_name(data, k));
             eprintln!("left out, too heavy to show with the rest: {} (about {} triangles)", model_name(data, k), weight[k]);
         }
+    }
+    if taken.is_empty() && !memory_skipped.is_empty() {
+        return Err("Not enough free memory to open this project. Close other programs or projects and try again.".to_string());
     }
     eprintln!("TIMING smc weighed {:?}", started.elapsed());
     // the heaviest first, so the threads end together; each takes the next model
@@ -163,7 +181,16 @@ fn layers(data: &Data) -> Vec<Layer> {
     let mut made = made.into_inner().unwrap_or_else(|e| e.into_inner());
     made.sort_by_key(|(model, _)| *model);
     eprintln!("TIMING smc shapes {:?}", started.elapsed());
-    made.into_iter().flat_map(|(_, layers)| layers).collect()
+    let mut project = crate::model::ProjectData::default();
+    let count = made.iter().filter(|(_, layers)| !layers.is_empty()).count();
+    project.info.push(("Models with geometry loaded".into(), format!("{count} of {}", order.len())));
+    for (reason, omitted) in [("memory limit", memory_skipped), ("triangle limit", triangle_skipped)] {
+        if !omitted.is_empty() {
+            project.info.push((format!("Models skipped ({reason})"), format!("{} · {}", omitted.len(), omitted.join(", "))));
+        }
+    }
+    let layers = made.into_iter().flat_map(|(_, layers)| layers).collect();
+    Ok(Loaded { layers, project, origin: None, views: Vec::new(), structural: Vec::new() })
 }
 
 /// The layer of a model and the one of its spaces, from its elements.

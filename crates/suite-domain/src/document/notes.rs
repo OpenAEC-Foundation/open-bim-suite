@@ -17,6 +17,9 @@ pub struct Note {
     /// A level mark of a section or an elevation: its text is the height it stands at
     /// ([`level_text`]), kept so when it moves, and it is drawn with a triangle on that height.
     pub level: bool,
+    /// The text type it holds, by name; none: it is of the type whose values it has, if any (see
+    /// [`Document::text_type_of`]).
+    pub ty: Option<String>,
 }
 
 impl Note {
@@ -30,8 +33,7 @@ impl Note {
 
 /// What a level mark says of height `z` (metres): "+2.700", and "+0.000" at zero.
 pub fn level_text(z: f64) -> String {
-    let z = if z.abs() < 0.0005 { 0.0 } else { z };
-    format!("{z:+.3}")
+    bim_core::nap::signed(z)
 }
 
 /// The height of the letters of a new text on paper (metres).
@@ -55,7 +57,7 @@ impl Document {
         self.plan(path).map_or(&[], |p| &p.symbols[..])
     }
 
-    fn notes_mut(&mut self, path: &str) -> Option<&mut Vec<Note>> {
+    pub(super) fn notes_mut(&mut self, path: &str) -> Option<&mut Vec<Note>> {
         if let Some(p) = self.plans.iter_mut().find(|p| p.path == path) {
             return Some(&mut p.notes);
         }
@@ -69,8 +71,9 @@ impl Document {
         if text.is_empty() || !at.iter().all(|v| v.is_finite()) {
             return false;
         }
+        let size = self.view_note_height(view);
         let Some(notes) = self.notes_mut(view) else { return false };
-        notes.push(Note { at, text: text.to_string(), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: false });
+        notes.push(Note { at, text: text.to_string(), size, align: Align::Left, angle: 0.0, face: Default::default(), level: false, ty: None });
         true
     }
 
@@ -80,8 +83,31 @@ impl Document {
         if !at.iter().all(|v| v.is_finite()) {
             return false;
         }
+        let text = self.level_label(at[1]);
         let Some(section) = self.sections.iter_mut().find(|s| s.path == view) else { return false };
-        section.notes.push(Note { at, text: level_text(at[1]), size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: true });
+        section.notes.push(Note { at, text, size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: true, ty: None });
+        true
+    }
+
+    /// Reposition an associative tag without changing its host or label text.
+    pub fn move_view_tag(&mut self, view: &str, index: usize, at: [f64; 2]) -> bool {
+        if self.move_pile_tag(view, index, at) { return true; }
+        if !at.iter().all(|x| x.is_finite()) { return false; }
+        let Some(p) = self.plans.iter_mut().find(|p| p.path == view) else { return false };
+        let Some(i) = index.checked_sub(p.notes.len()) else { return false };
+        let Some(note) = p.tags.get(i) else { return false };
+        let Some((_, target)) = p.tag_targets.iter().find(|(k, _)| *k == i) else { return false };
+        let shifted = |offset: [f64; 2]| [offset[0]+at[0]-note.at[0], offset[1]+at[1]-note.at[1]];
+        match target {
+            TagTarget::Label(k) => {
+                let Some(label) = p.labels.get_mut(*k) else { return false };
+                label.offset = shifted(label.offset);
+            }
+            TagTarget::Offset(key) => {
+                let prev = serde_json::from_value::<[f64; 2]>(p.presentation["tagOffsets"][key.as_str()].clone()).unwrap_or_default();
+                p.presentation["tagOffsets"][key.as_str()] = json!(shifted(prev));
+            }
+        }
         true
     }
 
@@ -104,11 +130,12 @@ impl Document {
         if !at.iter().all(|v| v.is_finite()) {
             return false;
         }
+        let text = self.level_label(at[1]);
         let Some(note) = self.notes_mut(view).and_then(|n| n.get_mut(index)) else { return false };
         note.at = at;
         // a level mark says the height it stands at now
         if note.level {
-            note.text = level_text(at[1]);
+            note.text = text;
         }
         true
     }

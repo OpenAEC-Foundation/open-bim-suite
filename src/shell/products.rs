@@ -1,4 +1,17 @@
+use crate::app::ext::*;
 use super::*;
+
+/// The own shortcuts in `path`; one kept under the id a command had before it moved to another
+/// tab goes to its id now.
+fn read_keymap(path: &std::path::Path) -> Keymap {
+    let moved = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<std::collections::BTreeMap<String, Option<String>>>(&bytes).ok())
+        .map(|map| map.into_iter().map(|(id, shortcut)| (crate::product::current_command_id(&id).to_string(), shortcut)).collect::<std::collections::BTreeMap<_, _>>())
+        .and_then(|map| serde_json::to_string(&map).ok())
+        .and_then(|json| Keymap::from_json(&json).ok());
+    moved.unwrap_or_else(|| Keymap::load(path))
+}
 
 impl Studio {
     /// The product shown: the one chosen last, when this build offers it.
@@ -35,7 +48,7 @@ impl Studio {
         }
         // the Viewer only looks at a view: its bar has no tools to dimension, write or cut
         for app in std::iter::once(&mut self.app).chain(self.parked.iter_mut().map(|(_, a)| a)) {
-            app.set_viewer_mode(product == Product::Viewer);
+            app.set_viewer_mode(product.only_looks());
             if product == Product::Modeller && app.modeller.sketch.is_none() {
                 app.modeller.sketch = app.modeller.parked_sketch.take();
             }
@@ -46,6 +59,10 @@ impl Studio {
             self.app.explorer_tab = browser;
         } else if product != Product::Modeller && self.app.explorer_tab == browser {
             self.app.explorer_tab = model;
+        }
+        if product != Product::Modeller { self.app.modeller.grid_name = None; }
+        if product != Product::Modeller && self.app.measure.tool == Some(crate::measure::Tool::Dimension) {
+            self.app.measure.toggle(crate::measure::Tool::Dimension);
         }
         self.prefs.product = product;
         self.app.modeller.in_modeller = product == Product::Modeller;
@@ -88,10 +105,40 @@ impl Studio {
         Task::none()
     }
 
+    /// The tabs of the ribbon: the product's, and while a sketch is open in the Modeller the
+    /// Sketch tab after them.
+    pub(super) fn ribbon_pages(&self) -> Vec<RibbonPage> {
+        let mut pages = self.product().pages().to_vec();
+        if self.product() == Product::Modeller && self.app.modeller.sketch.is_some() {
+            pages.push(RibbonPage::Sketch);
+        }
+        pages
+    }
+
     /// The ribbon tab shown.
     pub(super) fn ribbon_page(&self) -> RibbonPage {
-        let pages = self.product().pages();
+        let pages = self.ribbon_pages();
         pages[self.ribbon_tab.min(pages.len() - 1)]
+    }
+
+    /// The Sketch tab is selected when a sketch opens, and the tab that was shown comes back when
+    /// it closes (unless another tab was chosen meanwhile).
+    pub(super) fn follow_sketch_tab(&mut self) {
+        let pages = self.ribbon_pages();
+        let sketching = pages.last() == Some(&RibbonPage::Sketch);
+        match (sketching, self.ribbon_before_sketch) {
+            (true, None) => {
+                self.ribbon_before_sketch = Some(self.ribbon_tab);
+                self.ribbon_tab = pages.len() - 1;
+            }
+            (false, Some(before)) => {
+                self.ribbon_before_sketch = None;
+                if self.ribbon_tab >= pages.len() {
+                    self.ribbon_tab = before.min(pages.len() - 1);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// A build of `edition`: the Studio, or one product alone.
@@ -115,6 +162,7 @@ impl Studio {
     /// off makes way for the first that is on.
     pub(super) fn apply_extensions(&mut self) {
         let shown = self.product();
+        self.beside_products.take();
         self.products = self.extensions().into_iter().filter(|p| self.extension_on(*p)).collect();
         if !self.products.contains(&shown) {
             if let Some(first) = self.products.first().copied() {
@@ -134,8 +182,16 @@ impl Studio {
         self.app.key_navigation = self.prefs.key_navigation;
         self.prefs_path = Some(prefs);
         let keymap = dir.join("shortcuts.json");
-        self.keymap = Keymap::load(&keymap);
+        self.keymap = read_keymap(&keymap);
         self.keymap_path = Some(keymap);
+        // groups switched off under the id of a command that has moved to another tab
+        for key in &mut self.prefs.ribbon_hidden {
+            *key = crate::product::current_command_id(key).to_string();
+        }
+        self.prefs.ribbon_hidden.dedup();
+        // the work a crashed run left, offered
+        #[cfg(not(target_arch = "wasm32"))]
+        self.offer_recovery();
         self
     }
 
@@ -188,18 +244,85 @@ impl Studio {
         self.planner_insets().map(|[left, top, right, bottom]| [left, top, (self.width * scale - left - right).max(1.0), (self.height * scale - top - bottom).max(1.0)])
     }
 
+    /// The page the product shown has in the web frame: the Planner its web version, the platform
+    /// its page when one is named (see [`platform_url`]). `None` for a product the app draws itself.
+    pub fn frame_url(&self) -> Option<String> {
+        Self::url_of(self.product())
+    }
+
+    /// The page `product` has in a web frame, when it is a web tool with a page to show.
+    pub fn url_of(product: Product) -> Option<String> {
+        match product {
+            Product::Planner => Some(PLANNER_URL.to_string()),
+            Product::Calc => Some(calc_url()),
+            Product::Platform => platform_url(),
+            other => web_tool(other).and_then(tool_url),
+        }
+    }
+
+    /// The tool shown beside the product, in the right half of the workspace, and its page.
+    pub fn beside(&self) -> Option<Product> {
+        self.beside.filter(|&p| p != self.product() && self.products.contains(&p))
+    }
+
+    pub fn beside_url(&self) -> Option<String> {
+        self.beside().and_then(Self::url_of)
+    }
+
+    /// The tools that can stand beside the product: the web tools of this build that have a page.
+    pub fn beside_choices(&self) -> Vec<Beside> {
+        // URL discovery probes installation folders. Keep it off the redraw path.
+        let available = self.beside_products.get_or_init(|| {
+            self.products.iter().copied().filter(|&p| Self::url_of(p).is_some()).collect()
+        });
+        std::iter::once(Beside(None)).chain(available.iter().copied().filter(|&p| p != self.product()).map(|p| Beside(Some(p)))).collect()
+    }
+
+    /// Where the frame of the tool beside the product lies: the right half of the workspace.
+    pub fn beside_area(&self) -> Option<[f32; 4]> {
+        let scale = self.prefs.scale() as f32;
+        self.beside_insets().map(|[left, top, right, bottom]| [left, top, (self.width * scale - left - right).max(1.0), (self.height * scale - top - bottom).max(1.0)])
+    }
+
+    pub fn beside_insets(&self) -> Option<[f32; 4]> {
+        self.beside_url()?;
+        let [_, top, right, bottom] = self.frame_base()?;
+        Some([self.width * self.prefs.scale() as f32 / 2.0, top, right, bottom])
+    }
+
+    /// Whether the page in the web frame is the whole interface of the product shown: the
+    /// platform's, which has its own tools, so the app shows no ribbon over it.
+    pub fn page_is_interface(&self) -> bool {
+        // the Planner and Geotechniek Studio bring their own ribbon too: the app keeps its tabs
+        // only, so the page has the room and stays where it is. A frame that could not be made
+        // gets the ribbon back, for Refresh.
+        self.frame_url().is_some() && self.planner_failed.is_none() && matches!(self.product(), Product::Platform | Product::Planner | Product::Geotechnics | Product::Calc | Product::Fem | Product::CalcSheet | Product::Energy | Product::PilePlan | Product::Pdf)
+    }
+
     /// How far the Planner's web frame stays from the window's left, top, right and bottom, in
     /// the window's own units: what [`Studio::planner_area`] is laid by. The frame is laid from
     /// these and the window's size as the system gives it at that moment, which the size the
     /// window last told the shell may not be (a window just opened, or moved to another display).
     pub fn planner_insets(&self) -> Option<[f32; 4]> {
+        self.frame_url()?;
+        let [left, top, right, bottom] = self.frame_base()?;
+        // with a tool beside it the product's page has the left half
+        let right = if self.beside_url().is_some() { self.width * self.prefs.scale() as f32 / 2.0 } else { right };
+        Some([left, top, right, bottom])
+    }
+
+    /// The workspace a web frame can take, as insets from the window's edges: for the product's
+    /// page, for the tool beside it, or for both, each a half.
+    fn frame_base(&self) -> Option<[f32; 4]> {
         use openaec_ui::design::shell::{RIBBON, RIBBON_TABS, STATUSBAR, TITLEBAR};
-        if self.product() != Product::Planner || self.backstage || self.dialog.is_some() || !self.window_open || self.planner_failed.is_some() {
+        if (self.frame_url().is_none() && self.beside_url().is_none()) || self.backstage || self.dialog.is_some() || self.product_menu || !self.window_open || self.planner_failed.is_some() {
             return None;
         }
-        let folded = self.compact() && self.ribbon_folded;
+        let folded = (self.compact() && self.ribbon_folded) || self.page_is_interface();
         let (mut top, mut bottom) = (TITLEBAR + RIBBON_TABS + if folded { 0.0 } else { RIBBON }, STATUSBAR);
-        if let Some(at) = self.planner_pointer {
+        // a page that is the whole interface keeps its place: making room for a tip would move
+        // the page's own ribbon up and down under the pointer
+        if let Some(at) = self.planner_pointer.filter(|_| !self.page_is_interface() && self.beside_url().is_none()) {
             if at.y >= if folded { TITLEBAR } else { TITLEBAR + RIBBON_TABS } && at.y < top {
                 top += if folded { PLANNER_TIP } else { PLANNER_RIBBON_TIP };
             }
@@ -219,19 +342,36 @@ impl Studio {
         let answer = matches!(message, Msg::PlannerFrame(_) | Msg::PlannerDone(_));
         let named = if crate::frame_log::on() { format!("{message:?}") } else { String::new() };
         let task = crate::frame_log::time(crate::frame_log::Phase::Update, || named, || self.update(message));
-        if self.product() != Product::Planner {
-            // the pointer is followed on the Planner only: what it was says nothing on return
+        if self.frame_url().is_none() && self.beside_url().is_none() {
+            // the pointer is followed while a frame shows only: what it was says nothing on return
             self.planner_pointer = None;
         }
         // a frame that shows is laid again after every message: the window may have changed
         // without telling (the frame itself skips what it already is)
         let area = self.planner_insets();
-        if answer || (area.is_none() && self.planner_shown.is_none()) {
+        let beside = self.beside_insets();
+        if answer || (area.is_none() && self.planner_shown.is_none() && beside.is_none() && self.beside_shown.is_none()) {
             return task;
         }
         self.planner_shown = area;
+        self.beside_shown = beside;
         #[cfg(all(feature = "planner", windows))]
-        return Task::batch([task, iced::window::latest().and_then(move |id| iced::window::run(id, move |window| crate::planner_frame::place(&window, area))).map(Msg::PlannerFrame)]);
+        {
+            let url = self.frame_url().unwrap_or_default();
+            let other = self.beside_url().unwrap_or_default();
+            // the pages follow the app's theme: dark when its workspace is
+            let w = self.look().color.workspace;
+            let dark = 0.299 * w.r + 0.587 * w.g + 0.114 * w.b < 0.5;
+            return Task::batch([
+                task,
+                iced::window::latest()
+                    .and_then(move |id| {
+                        let (url, other) = (url.clone(), other.clone());
+                        iced::window::run(id, move |window| crate::planner_frame::place(&window, 0, area, &url, dark).and(crate::planner_frame::place(&window, 1, beside, &other, dark)))
+                    })
+                    .map(Msg::PlannerFrame),
+            ]);
+        }
         #[cfg(not(all(feature = "planner", windows)))]
         task
     }
@@ -280,6 +420,139 @@ impl Studio {
 }
 
 /// Opens `url` in the browser: a new tab on the web, the default browser on the desktop.
+/// The page of the BIM platform, when the environment names one in `O3V_PLATFORM_URL`: the
+/// platform tab then shows that page in the web frame, as the web shows it, and not the app's own
+/// drawing of it. A trial: the page is the one in `web/platform`, served by its own server. A
+/// development build without that name takes the page of that server on this computer
+/// ([`DEV_PLATFORM_URL`]), so the platform shows as it is being built.
+pub(crate) fn platform_url() -> Option<String> {
+    std::env::var("O3V_PLATFORM_URL").ok().filter(|url| !url.trim().is_empty()).or_else(|| cfg!(all(debug_assertions, not(test))).then(|| DEV_PLATFORM_URL.to_string()))
+}
+
+/// Where the development server of `web/platform` serves the page of the BIM platform.
+pub(crate) const DEV_PLATFORM_URL: &str = "http://localhost:5180/";
+
+/// A tool of the same house that shows in a web frame and can run on this computer from its
+/// repository: Open Geotechniek Studio, Open FEM Studio, Open CalcSheet Studio.
+pub(crate) struct WebTool {
+    pub name: &'static str,
+    /// The environment variable that names its page, and the one that names its repository.
+    env_url: &'static str,
+    env_repo: &'static str,
+    /// Its repository beside this one, by the names it may have, and its web version in it.
+    folders: &'static [&'static str],
+    app: &'static str,
+    /// The port its web version is started on, on this computer.
+    pub port: u16,
+    /// Its web version on the web, where it has one.
+    hosted: Option<&'static str>,
+}
+
+const GEOTECHNICS: WebTool = WebTool { name: "Open Geotechniek Studio", env_url: "O3V_GEOTECHNICS_URL", env_repo: "O3V_GEOTECHNICS_REPO", folders: &["open-geotechniek-studio"], app: "apps/desktop", port: 3020, hosted: Some("https://open-geotechniek-studio.open-aec.com/") };
+const FEM: WebTool = WebTool { name: "Open FEM Studio", env_url: "O3V_FEM_URL", env_repo: "O3V_FEM_REPO", folders: &["open-fem-studio", "open-fem-studio-vloer"], app: "", port: 5183, hosted: None };
+const CALCSHEET: WebTool = WebTool { name: "Open CalcSheet Studio", env_url: "O3V_CALCSHEET_URL", env_repo: "O3V_CALCSHEET_REPO", folders: &["Open-CalcSheet-Studio", "open-calcsheet-studio"], app: "packages/desktop", port: 5184, hosted: None };
+const ENERGY: WebTool = WebTool { name: "Open Energy Studio", env_url: "O3V_ENERGY_URL", env_repo: "O3V_ENERGY_REPO", folders: &["open-energy-studio"], app: "", port: 5185, hosted: Some("https://open-energy-studio.open-aec.com/") };
+const PILEPLAN: WebTool = WebTool { name: "Open Pile Plan Studio", env_url: "O3V_PILEPLAN_URL", env_repo: "O3V_PILEPLAN_REPO", folders: &["pile-plan-studio", "open-pile-plan-studio"], app: "apps/pile-plan-studio", port: 5187, hosted: Some("https://pile-plan-studio.open-aec.com/") };
+/// Open PDF Studio shows its web version on the web (its repository is not started from here).
+const PDF: WebTool = WebTool { name: "Open PDF Studio", env_url: "O3V_PDF_URL", env_repo: "O3V_PDF_REPO", folders: &[], app: "open-pdf-studio", port: 5186, hosted: Some("https://open-pdf-studio.open-aec.com/") };
+
+/// The web tool a product is, when it is one that can run from its repository.
+pub(crate) fn web_tool(product: Product) -> Option<&'static WebTool> {
+    match product {
+        Product::Geotechnics => Some(&GEOTECHNICS),
+        Product::Fem => Some(&FEM),
+        Product::CalcSheet => Some(&CALCSHEET),
+        Product::Energy => Some(&ENERGY),
+        Product::PilePlan => Some(&PILEPLAN),
+        Product::Pdf => Some(&PDF),
+        _ => None,
+    }
+}
+
+/// The folder of the tool's web version in its repository on this computer: the one its
+/// environment variable names (the repository or the folder of the web version in it), else its
+/// repository beside the one this program was built in or runs from, with its packages installed.
+pub(crate) fn tool_folder(tool: &WebTool) -> Option<std::path::PathBuf> {
+    // (a repository whose packages were never installed cannot run: it is not counted)
+    let app = |root: &std::path::Path| {
+        [root.to_path_buf(), root.join(tool.app)]
+            .into_iter()
+            .find(|f| f.join("package.json").is_file() && (f.join("vite.config.ts").is_file() || f.join("vite.config.js").is_file()) && (f.join("node_modules").is_dir() || root.join("node_modules").is_dir()))
+    };
+    if let Some(named) = std::env::var_os(tool.env_repo).filter(|v| !v.is_empty()) {
+        return app(std::path::Path::new(&named));
+    }
+    let starts = [std::env::current_exe().ok(), std::env::current_dir().ok(), Some(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")))];
+    starts.into_iter().flatten().flat_map(|start| start.ancestors().flat_map(|a| tool.folders.iter().map(move |name| a.join(name))).collect::<Vec<_>>()).find_map(|root| app(&root))
+}
+
+/// The address of the tool's web version on this computer.
+fn local_url(tool: &WebTool) -> String {
+    format!("http://localhost:{}/", tool.port)
+}
+
+/// The page the tool shows: the one its environment variable names, else its web version on this
+/// computer when its repository is here, else its web version on the web. `None`: nowhere.
+pub(crate) fn tool_url(tool: &WebTool) -> Option<String> {
+    std::env::var(tool.env_url).ok().filter(|url| !url.trim().is_empty()).or_else(|| tool_folder(tool).map(|_| local_url(tool))).or_else(|| tool.hosted.map(str::to_string))
+}
+
+/// Whether something answers where the tool's web version runs on this computer.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn tool_answers(tool: &WebTool) -> bool {
+    std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], tool.port)), std::time::Duration::from_millis(300)).is_ok()
+}
+
+/// Starts the tool's web version from its repository on this computer, when its page is the
+/// local one and nothing answers there yet, and waits until it does (it takes a few seconds).
+/// `Ok(true)`: it was started and now answers, so the frame loads its page again.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn start_tool(tool: &WebTool) -> Result<bool, String> {
+    if tool_url(tool).as_deref() != Some(local_url(tool).as_str()) || tool_answers(tool) {
+        return Ok(false);
+    }
+    let folder = tool_folder(tool).ok_or_else(|| format!("{} does not run on this computer and its repository was not found (set {} to its folder)", tool.name, tool.env_repo))?;
+    let port = tool.port.to_string();
+    let mut command = std::process::Command::new(if cfg!(windows) { "cmd" } else { "npm" });
+    if cfg!(windows) {
+        command.args(["/C", "npm", "run", "dev", "--", "--port", &port, "--strictPort"]);
+    } else {
+        command.args(["run", "dev", "--", "--port", &port, "--strictPort"]);
+    }
+    command.current_dir(&folder).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // no console window of its own
+        command.creation_flags(0x0800_0000);
+    }
+    command.spawn().map_err(|e| format!("could not start {} in {}: {e}", tool.name, folder.display()))?;
+    for _ in 0..120 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if tool_answers(tool) {
+            return Ok(true);
+        }
+    }
+    Err(format!("{} was started in {} but does not answer on port {}", tool.name, folder.display(), tool.port))
+}
+
+/// A choice of the list of the tool beside the product: a web tool, or none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Beside(pub Option<Product>);
+
+impl std::fmt::Display for Beside {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0.map_or("–", Product::label))
+    }
+}
+
+/// The page Calc Studio shows in its web frame: the one `O3V_CALC_URL` names, else its web version.
+pub(crate) fn calc_url() -> String {
+    std::env::var("O3V_CALC_URL").ok().filter(|url| !url.trim().is_empty()).unwrap_or_else(|| CALC_URL.to_string())
+}
+
+/// The web version of Open Calc Studio.
+pub(crate) const CALC_URL: &str = "https://open-calc-studio.open-aec.com/";
 /// The page the Planner shows in its web frame.
 pub(crate) const PLANNER_URL: &str = "https://open-planner-studio.open-aec.com/";
 /// The room the Planner's web frame makes for a tip of the app that hangs into the workspace:

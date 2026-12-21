@@ -3,6 +3,10 @@
 //! colour, else their intensity as grey, else the layer colour. Thinned out evenly to
 //! [`MAX_POINTS`](super::pointcloud::MAX_POINTS) over all scans; far coordinates move to a local
 //! origin. Images in the file are not read.
+//!
+//! A large file on a desktop is read by the point cloud library instead ([`large`]): on several
+//! threads, with its own reader of the file's pages, and with a sample of the cloud kept in its
+//! cache folder, so the same file opens from that sample the next time.
 
 use super::pointcloud::{Cloud, MAX_POINTS};
 use super::{Loaded, Loader, Phase, Progress, Source};
@@ -27,6 +31,14 @@ impl Loader for E57Loader {
     fn load_with(&self, source: &Source, progress: &Progress) -> Result<Loaded, String> {
         progress.set(Phase::Read);
         let error = |e: ::e57::Error| format!("{}: {e}", source.name());
+        #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+        if let Source::File(path) = source {
+            if let Some(read) = large(path, MAX_POINTS) {
+                let (layers, info) = read.map_err(|e| format!("{}: {e}", source.name()))?;
+                progress.set(Phase::Convert);
+                return Ok(Loaded { structural: Vec::new(), origin: None, layers, views: Vec::new(), project: ProjectData { info, ..ProjectData::default() } });
+            }
+        }
         let (layers, info) = match source {
             Source::File(path) => read(::e57::E57Reader::from_file(path).map_err(error)?, MAX_POINTS),
             Source::Bytes { data, .. } => read(::e57::E57Reader::new(std::io::Cursor::new(data.as_slice())).map_err(error)?, MAX_POINTS),
@@ -35,6 +47,46 @@ impl Loader for E57Loader {
         progress.set(Phase::Convert);
         Ok(Loaded { structural: Vec::new(), origin: None, layers, views: Vec::new(), project: ProjectData { info, ..ProjectData::default() } })
     }
+}
+
+/// From this size a file is read by the point cloud library (bytes).
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+const LARGE: u64 = 256 * 1024 * 1024;
+
+/// A large file read by the point cloud library: at most `max` points spread over the cloud, as
+/// one layer. The library reads the file on several threads and keeps the sample it gives in its
+/// cache folder beside what it knows of the file (its size and date), so opening the same file
+/// again reads the sample and not the file. `None` for a smaller file, and for one the library
+/// cannot read this way, which the reader of this module then reads.
+#[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+fn large(path: &std::path::Path, max: usize) -> Option<Result<(Vec<Layer>, Vec<(String, String)>), String>> {
+    if std::fs::metadata(path).ok()?.len() < LARGE {
+        return None;
+    }
+    let cloud = match pointcloud_core::open(path, max) {
+        Ok(cloud) => cloud,
+        // not a file it reads: the plain reader says what is wrong, or reads it
+        Err(pointcloud_core::LoadError::UnsupportedFormat(_)) => return None,
+        Err(e) => return Some(Err(e.to_string())),
+    };
+    let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Scan".into());
+    let mut kept = Cloud::new(cloud.points.len() as u64, max);
+    kept.anchor(cloud.bounds.min);
+    let base = SCAN_COLORS[0];
+    let layer = kept.layer(0, || Layer { name, color: base, ..Layer::default() });
+    let base = base.map(|c| (c * 255.0).round() as u8);
+    let brightest = cloud.points.iter().filter_map(|p| p.intensity).max().unwrap_or(0).max(1) as f32;
+    for point in &cloud.points {
+        let lit = point.intensity.map(|i| (f32::from(i) / brightest * 255.0).round() as u8);
+        let color = point.rgb.or(lit.map(|l| [l; 3])).unwrap_or(base);
+        kept.push_lit(layer, point.xyz, color, lit.unwrap_or(255));
+    }
+    let mut info = kept.info("E57", cloud.total_points);
+    info.insert(0, ("Scans".into(), cloud.scan_poses.len().max(1).to_string()));
+    if (cloud.points.len() as u64) < cloud.total_points {
+        info.push(("Points shown".into(), cloud.points.len().to_string()));
+    }
+    Some(Ok((kept.into_layers(false), info)))
 }
 
 /// Scan colours for the layer list (and points without colour or intensity).

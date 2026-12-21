@@ -383,7 +383,7 @@ The author made these calls, not the project owner. They are open to correction.
 - Material keys in English; the four names are data of the library.
 - Screed gets a neutral warm grey; Open BIM Studio had no colour for it.
 - The IFCX attributes for build-ups and linear types are in the `openaec::` namespace, next to
-  `openaec::element`, because IFCX has no layer-set schema yet.
+  `openaec::obs::modelElement` (formerly `openaec::element`), because IFCX has no layer-set schema yet.
 - System types are named by rule as well, after their members or their panels, and their
   materials, thicknesses and grids come from Open BIM Studio's recipes. Glass is 24 mm, as there;
   zinc is 0.8 mm, as its recipe's name says.

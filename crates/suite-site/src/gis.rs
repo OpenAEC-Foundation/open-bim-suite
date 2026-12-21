@@ -1,0 +1,571 @@
+//! GIS: where the project lies and what lies around it (the GIS tab of the right pane; design in
+//! `docs/superpowers/specs/2026-11-17-gis-design.md`).
+//!
+//! A place is found by its address or name (the place search of PDOK) or typed as coordinates.
+//! Around it the parcels of the cadastral map and the buildings of the register of buildings are
+//! fetched and added to the project as models of their own, each element with what the register
+//! says about it.
+//!
+//! Where they land: a model that says where it lies on the Dutch national grid (the map
+//! conversion of an IFC file) takes them at their true place, turned as the model is. Without
+//! such a model the place of the first fetch lies at the zero of the project, north up.
+//!
+//! A request tells the service which place is looked at; nothing of the model goes along. The
+//! browser build does not ask yet.
+
+use crate::ext::site::*;
+use crate::app::{App, Message as AppMessage, ModelEntry};
+use crate::model::Model;
+use crate::theme::Palette;
+use bim_gis::pdok::{self, Layer, Place};
+use bim_gis::{Frame, Rd};
+use glam::DVec3;
+use iced::widget::text::Wrapping;
+use openaec_ui::design::a11y::action::button;
+use iced::widget::{checkbox, column, row, text, text_input};
+use iced::{Center, Element, Length, Task};
+use openaec_ui::{design::a11y, Language};
+use std::sync::Arc;
+
+pub use crate::app::kinds::site::gis::RADII;
+/// The places a search shows.
+#[cfg(not(target_arch = "wasm32"))]
+const PLACES: usize = 5;
+/// The pages asked of a layer: 5000 features, more than 500 m around a place holds in a town.
+#[cfg(not(target_arch = "wasm32"))]
+const PAGES: usize = 5;
+/// The pages asked of the heights of the buildings, a hundred buildings each.
+#[cfg(not(target_arch = "wasm32"))]
+const HEIGHT_PAGES: usize = 40;
+
+
+pub use crate::app::kinds::site::gis::Note;
+
+pub use crate::app::kinds::site::gis::Fetched;
+
+pub use crate::app::kinds::site::gis::Message;
+
+/// How the grid lies in a model whose file says so: its map conversion to RD New.
+fn georeference(model: &Model) -> Option<Frame> {
+    let info = |key: &str| model.project.info.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+    if !info("Georeference coordinate system")?.replace(' ', "").eq_ignore_ascii_case("EPSG:28992") {
+        return None;
+    }
+    let (east, north) = info("Georeference eastings, northings (m)")?.split_once(',')?;
+    let origin = Rd::new(east.trim().parse().ok()?, north.trim().parse().ok()?);
+    let rotation = info("Georeference rotation (degrees)").and_then(|r| r.trim().parse().ok()).unwrap_or(0.0);
+    origin.valid().then_some(Frame { origin, rotation })
+}
+
+/// The place a search is taken to mean: the first found, but the first address where a number
+/// was typed and the search puts the street before it.
+pub fn best<'a>(query: &str, places: &'a [Place]) -> Option<&'a Place> {
+    let first = places.first()?;
+    let numbered = first.kind == "weg" && query.chars().any(|c| c.is_ascii_digit());
+    places.iter().find(|place| numbered && place.kind == "adres").or(Some(first))
+}
+
+/// A layer's name in the interface.
+fn word(layer: Layer, l: Language) -> &'static str {
+    match layer {
+        Layer::Parcels => l.text("Percelen", "Parcels"),
+        Layer::Buildings => l.text("Panden (3D)", "Buildings (3D)"),
+        Layer::Roads => l.text("Wegen (BGT)", "Roads (BGT)"),
+        Layer::Roadsides => l.text("Bermen (BGT)", "Roadsides (BGT)"),
+        Layer::Water => l.text("Water (BGT)", "Water (BGT)"),
+        Layer::Vegetation => l.text("Begroeid terrein (BGT)", "Vegetation (BGT)"),
+        Layer::Bare => l.text("Onbegroeid terrein (BGT)", "Bare ground (BGT)"),
+    }
+}
+
+/// A grid point as shown: `RD 154792.05, 463172.16 · 52.156720, 5.384165`.
+pub fn coordinates(rd: Rd) -> String {
+    let place = rd.to_wgs84();
+    format!("RD {:.2}, {:.2} · {:.6}, {:.6}", rd.x, rd.y, place.lat, place.lon)
+}
+
+#[easy_ext::ext(GisExt)]
+pub impl App {
+    /// The first model that says where it lies on the grid: how the grid lies in it, and what
+    /// takes a point of its own coordinates to where the scene draws it.
+    fn georeferenced(&self) -> Option<(Frame, DVec3)> {
+        let scene = self.model.as_ref()?;
+        let mut first = 0usize;
+        for entry in &self.models {
+            let origin = scene.origins.get(first).copied().unwrap_or_default();
+            first += entry.model.origins.len().max(1);
+            if let Some(frame) = georeference(&entry.model) {
+                return Some((frame, origin.shift - origin.anchor.unwrap_or(DVec3::ZERO)));
+            }
+        }
+        None
+    }
+
+    /// Where a model says it lies, as a grid point: its map conversion, or the latitude and
+    /// longitude of its site.
+    fn model_place(&self) -> Option<Rd> {
+        self.georeferenced().map(|(frame, _)| frame.origin).or_else(|| {
+            self.models.iter().find_map(|entry: &ModelEntry| Self::located(entry)).map(|(lat, lon)| bim_gis::LatLon::new(lat, lon).to_rd()).filter(|rd| rd.valid())
+        })
+    }
+
+    /// The height above NAP of the project's zero level: what a model's map conversion says,
+    /// else the ground at the zero as the first terrain found it, while a fetched model is open.
+    fn gis_level(&self) -> Option<f64> {
+        if let Some(entry) = self.models.iter().find(|entry| georeference(&entry.model).is_some()) {
+            let height = entry.model.project.info.iter().find(|(key, _)| key == "Georeference height (m)").and_then(|(_, value)| value.trim().parse().ok());
+            return Some(height.unwrap_or(0.0));
+        }
+        let open = |id: &u64| self.models.iter().any(|entry| entry.model.id == *id);
+        self.gis.zero_level.filter(|_| self.gis.fetched.iter().any(open))
+    }
+
+    /// The place the surroundings are fetched around: the one chosen, else where a model lies.
+    fn gis_center(&self) -> Option<Rd> {
+        self.gis.place.as_ref().map(|place| place.rd).or_else(|| self.model_place())
+    }
+
+    /// How the grid lies in the project for a fetch around `center`, and what takes a point of
+    /// the project to where the scene draws it. Without a model that says where it lies, the
+    /// zero of the project is the place of the first fetch that brought a model, while such a
+    /// model is open; before that, the selected place. A site address is only a search hint.
+    fn gis_frame(&self, center: Rd) -> (Frame, DVec3) {
+        if let Some(placed) = self.georeferenced() {
+            return placed;
+        }
+        let open = |id: &u64| self.models.iter().any(|entry| entry.model.id == *id);
+        let kept = self.gis.zero.filter(|_| self.gis.fetched.iter().any(open));
+        (Frame::at(kept.unwrap_or(center)), DVec3::ZERO)
+    }
+
+    fn update_gis(&mut self, message: Message) -> Task<AppMessage> {
+        match message {
+            Message::Query(query) => self.gis.query = query,
+            Message::Search => {
+                let query = self.gis.query.trim().to_string();
+                if query.is_empty() || self.gis.searching {
+                    return Task::none();
+                }
+                self.gis.note = None;
+                // coordinates need no search
+                if let Some(rd) = bim_gis::rd::typed(&query) {
+                    self.gis.found = None;
+                    self.gis.place = Some(Place { name: query, kind: "coordinates".into(), rd });
+                    return Task::none();
+                }
+                self.gis.searching = true;
+                return search_task(query);
+            }
+            Message::Found(result) => {
+                self.gis.searching = false;
+                match result {
+                    Ok(places) => {
+                        // the best place is taken; the others are there to pick
+                        if let Some(best) = best(&self.gis.query, &places) {
+                            self.gis.place = Some(best.clone());
+                        }
+                        self.gis.found = Some(places);
+                    }
+                    Err(why) => self.gis.note = Some(Note::Failed(why)),
+                }
+            }
+            Message::Pick(i) => {
+                if let Some(place) = self.gis.found.as_ref().and_then(|found| found.get(i)) {
+                    self.gis.place = Some(place.clone());
+                }
+            }
+            Message::Radius(radius) => self.gis.radius = radius,
+            Message::Layer(layer, on) => {
+                if let Some(slot) = Layer::ALL.iter().position(|l| *l == layer) {
+                    self.gis.layers[slot] = on;
+                }
+            }
+            Message::Fetch(l) => {
+                let layers: Vec<Layer> = Layer::ALL.into_iter().zip(self.gis.layers).filter(|(_, on)| *on).map(|(layer, _)| layer).collect();
+                let Some(center) = self.gis_center().filter(|_| !layers.is_empty() && !self.gis.fetching) else { return Task::none() };
+                let (frame, _) = self.gis_frame(center);
+                self.gis.fetching = true;
+                self.gis.note = None;
+                let label = self.gis.place.as_ref().map_or_else(|| format!("RD {:.0} {:.0}", center.x, center.y), |place| place.name.clone());
+                let names = layers.iter().map(|layer| (*layer, file_name(word(*layer, l), &label))).collect();
+                return fetch_task(names, pdok::Bounds::around(center, f64::from(self.gis.radius)), frame, self.kept_terrain().map(|kept| kept.tin.clone()));
+            }
+            Message::Terrain(message) => return self.update_terrain(message),
+            Message::Map(message) => return self.update_map(message),
+            Message::Geo(message) => return self.update_geo(message),
+            Message::Fetched(result) => {
+                self.gis.fetching = false;
+                match result {
+                    Ok((frame, fetched)) => self.take_fetched(frame, fetched),
+                    Err(why) => self.gis.note = Some(Note::Failed(why)),
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// For the command line (`--gis PLACE`): the place searched, or read as coordinates, its
+    /// surroundings fetched and added, and the GIS tab shown. Waits for the services.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn open_place(&mut self, query: &str, l: Language) -> Result<(), String> {
+        let place = match bim_gis::rd::typed(query) {
+            Some(rd) => Place { name: query.trim().to_string(), kind: "coordinates".into(), rd },
+            None => {
+                let places = get(&pdok::search_url(query, PLACES)).and_then(|answer| pdok::parse_search(&answer))?;
+                best(query, &places).cloned().ok_or(format!("no place found for {query}"))?
+            }
+        };
+        self.gis.query = query.to_string();
+        let names = Layer::ALL.into_iter().zip(self.gis.layers).filter(|(_, on)| *on).map(|(layer, _)| (layer, file_name(word(layer, l), &place.name))).collect();
+        let center = place.rd;
+        self.gis.place = Some(place);
+        // the terrain first, so the parcels and buildings lie on it
+        self.open_terrain(l)?;
+        let (frame, _) = self.gis_frame(center);
+        let fetched = fetch(names, pdok::Bounds::around(center, f64::from(self.gis.radius)), frame, self.kept_terrain().map(|kept| kept.tin.clone()))?;
+        self.take_fetched(frame, fetched);
+        Ok(())
+
+    }
+
+    /// Refresh only a layer fetched by this session for the same place. An imported file
+    /// with the same name is a separate source.
+    fn put_gis_layer(&mut self, model: Arc<Model>, offset: DVec3) {
+        let old = self.models.iter().position(|e| self.is_map_layer(&e.model) && e.model.path == model.path);
+        let id = model.id;
+        if let Some(i) = old {
+            let previous = &self.models[i];
+            let mut entry = ModelEntry::new(model, previous.layers.start);
+            entry.visible = previous.visible;
+            entry.placed.moved = offset;
+            self.gis.fetched.retain(|&old_id| old_id != previous.model.id);
+            self.models[i] = entry;
+            self.reindex_model_layers();
+        } else {
+            if self.model.is_none() {
+                self.set_model(model);
+            } else {
+                let first = self.models.last().map_or(0, |entry| entry.layers.end);
+                if self.models.is_empty() {
+                    self.models.push(ModelEntry::new(self.model.clone().unwrap(), first));
+                }
+                let first = self.models.last().unwrap().layers.end;
+                self.models.push(ModelEntry::new(model, first));
+            }
+            self.models.last_mut().unwrap().placed.moved = offset;
+        }
+        self.gis.fetched.push(id);
+    }
+
+    /// Adds the fetched models to the project, each where the grid puts it; `frame` is how the
+    /// grid lay in the project when they were asked for.
+    fn take_fetched(&mut self, frame: Frame, fetched: Vec<Fetched>) {
+        let first_model = self.models.is_empty();
+        let georeferenced = self.georeferenced();
+        let to_scene = georeferenced.map_or(DVec3::ZERO, |(_, to_scene)| to_scene);
+        let mut added = false;
+        for part in &fetched {
+            let Some(model) = &part.model else { continue };
+            self.put_gis_layer(model.clone(), DVec3::new(part.first[0], part.first[1], 0.0) + to_scene);
+            added = true;
+        }
+        if added {
+            if georeferenced.is_none() {
+                self.gis.zero = Some(frame.origin);
+            }
+            self.replace_models();
+            if first_model {
+                self.fit();
+            }
+        }
+        self.side_tab = crate::app::SideTab::Gis;
+        self.gis.note = Some(Note::Loaded(fetched.iter().map(|part| (part.layer, part.count)).collect(), fetched.iter().any(|part| part.more)));
+    }
+
+    /// The GIS tab of the right pane.
+    fn gis_tab(&self, p: Palette, l: Language) -> Element<'_, AppMessage> {
+        let section = |title: &str| text(title.to_uppercase()).size(11).font(crate::app::FONT_BOLD).color(p.group_label);
+        let note = |words: String| text(words).size(11).color(p.text_muted).wrapping(Wrapping::WordOrGlyph);
+        let plain = |words: String| text(words).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph);
+        let gis = &self.gis;
+        let mut rows = column![section(l.text("Locatie", "Location"))].spacing(6);
+        let search = button(text(if gis.searching { l.text("Zoeken…", "Searching…") } else { l.text("Zoeken", "Search") }).size(12))
+            .padding([3, 10])
+            .style(move |_, s| p.primary_button(s))
+            .on_press_maybe((!gis.searching && !gis.query.trim().is_empty()).then_some(AppMessage::Gis(Message::Search)));
+        rows = rows.push(
+            row![
+                openaec_ui::design::a11y::named(
+                    text_input(l.text("Adres, plaats, postcode of coördinaten", "Address, place, postcode or coordinates"), &gis.query)
+                        .on_input(|typed| AppMessage::Gis(Message::Query(typed)))
+                        .on_submit(AppMessage::Gis(Message::Search))
+                        .size(12)
+                        .padding([3, 6]),
+                    a11y::Role::TextField,
+                    l.text("Locatie", "Location"),
+                ),
+                search.label(l.text("Zoeken", "Search"))
+            ]
+            .spacing(4)
+            .align_y(Center),
+        );
+        // the places found, the one chosen marked
+        match &gis.found {
+            Some(found) if found.is_empty() => rows = rows.push(note(l.text("Geen plaats gevonden", "No place found").to_string())),
+            Some(found) => {
+                for (i, place) in found.iter().enumerate() {
+                    let chosen = gis.place.as_ref() == Some(place);
+                    rows = rows.push(
+                        button(text(place.name.clone()).size(12).wrapping(Wrapping::WordOrGlyph))
+                            .width(Length::Fill)
+                            .padding([3, 6])
+                            .style(move |_, s| p.ribbon_button(chosen, s))
+                            .on_press(AppMessage::Gis(Message::Pick(i))),
+                    );
+                }
+            }
+            None => {}
+        }
+        match (&gis.place, self.model_place()) {
+            (Some(place), _) => rows = rows.push(plain(place.name.clone())).push(note(coordinates(place.rd))),
+            (None, Some(rd)) => rows = rows.push(plain(l.text("Locatie uit het model", "Location from the model").to_string())).push(note(coordinates(rd))),
+            (None, None) => {}
+        }
+        if let Some(center) = self.gis_center() {
+            let distance = self.gis_frame(center).0.origin.distance(center);
+            if distance > 1000.0 {
+                rows = rows.push(text(format!("⚠ {} · {} {:.1} km", l.text("Nulpunt", "Zero point"), l.text("Afstand", "Distance"), distance / 1000.0)).size(12).color(p.accent));
+            }
+        }
+        rows = rows.push(iced::widget::rule::horizontal(1)).push(self.map_section(p, l));
+        rows = rows.push(iced::widget::rule::horizontal(1)).push(section(l.text("Omgeving", "Surroundings")));
+        if cfg!(target_arch = "wasm32") {
+            return rows.push(note(l.text("De browserversie haalt nog geen omgeving op.", "The browser build does not fetch surroundings yet.").to_string())).into();
+        }
+        for (layer, on) in Layer::ALL.into_iter().zip(gis.layers) {
+            rows = rows.push(checkbox(on).label(word(layer, l)).size(14).text_size(12).on_toggle(move |on| AppMessage::Gis(Message::Layer(layer, on))));
+        }
+        let mut radii = row![text(l.text("Straal", "Radius")).size(12).color(p.text_secondary)].spacing(4).align_y(Center);
+        for radius in RADII {
+            let chosen = gis.radius == radius;
+            radii = radii.push(a11y::named(button(text(format!("{radius} m")).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(chosen, s)).on_press(AppMessage::Gis(Message::Radius(radius))), a11y::Role::Button, format!("{radius} m")));
+        }
+        rows = rows.push(radii);
+        let ready = self.gis_center().is_some() && gis.layers.contains(&true) && !gis.fetching;
+        rows = rows.push(a11y::node(
+            button(text(if gis.fetching { l.text("Omgeving wordt opgehaald…", "Fetching the surroundings…") } else { l.text("Omgeving laden", "Load surroundings") }).size(12))
+                .padding([4, 12])
+                .style(move |_, s| p.primary_button(s))
+                .on_press_maybe(ready.then_some(AppMessage::Gis(Message::Fetch(l)))),
+            a11y::Node::new(a11y::Role::Button, l.text("Omgeving laden", "Load surroundings")).disabled(!ready),
+        ));
+        if self.gis_center().is_none() {
+            rows = rows.push(note(l.text("Zoek eerst een plaats, of open een model met een georeferentie.", "Search a place first, or open a model with a georeference.").to_string()));
+        } else if self.georeferenced().is_none() {
+            rows = rows.push(note(l.text("Zonder georeferentie ligt de plek van de eerste keer laden op het nulpunt van het project.", "Without a georeference the place of the first load lies at the zero point of the project.").to_string()));
+        }
+        match &gis.note {
+            Some(Note::Loaded(parts, more)) => {
+                for (layer, count) in parts {
+                    rows = rows.push(plain(match count {
+                        0 => format!("{}: {}", word(*layer, l), l.text("niets gevonden in dit gebied", "nothing found in this area")),
+                        _ => format!("{}: {count}", word(*layer, l)),
+                    }));
+                }
+                if *more {
+                    rows = rows.push(note(l.text("Niet alles is geladen: het gebied heeft meer objecten dan in één keer worden opgehaald.", "Not everything was loaded: the area holds more objects than are fetched at once.").to_string()));
+                }
+            }
+            Some(Note::Failed(why)) => rows = rows.push(note(why.clone())),
+            None => {}
+        }
+        rows = rows.push(note(l.text("Percelen en panden komen van het Kadaster via PDOK (alleen Nederland). De vraag vertelt PDOK welke plek u bekijkt; verder gaat er niets mee.", "Parcels and buildings come from the Dutch land registry through PDOK (the Netherlands only). The request tells PDOK which place you are looking at; nothing else goes along.").to_string()));
+        rows = rows.push(iced::widget::rule::horizontal(1)).push(self.terrain_section(p, l));
+        rows.into()
+    }
+}
+
+/// The name of a fetched model: the layer and the place, as a file a GeoJSON reader takes.
+pub fn file_name(layer: &str, place: &str) -> String {
+    let place: String = place.chars().map(|c| if c.is_alphanumeric() || " ,.-".contains(c) { c } else { ' ' }).collect();
+    format!("{layer} {}.geojson", place.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// As [`model_of`], with the features laid on the terrain where it is given.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn model_on(name: String, layer: Layer, items: &[serde_json::Value], frame: &Frame, more: bool, terrain: Option<&bim_civil::Tin>) -> Result<Fetched, String> {
+    let ground = terrain.map(|tin| move |x: f64, y: f64| tin.height(x, y));
+    let collection = pdok::collection_on(layer, items, frame, ground.as_ref().map(|g| g as pdok::Ground));
+    let (Some(first), true) = (collection.first, collection.count > 0) else {
+        return Ok(Fetched { layer, model: None, first: [0.0; 2], count: 0, more });
+    };
+    let source = crate::loaders::Source::Bytes { name, data: Arc::new(collection.geojson.to_string().into_bytes()) };
+    let model = crate::loaders::load_stack(&[source], &crate::loaders::Progress::default())?;
+    Ok(Fetched { layer, model: Some(Arc::new(model)), first, count: collection.count, more })
+}
+
+/// What a service answers at an address, as bytes.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(30)).user_agent(&format!("OpenBIMSuite/{}", suite_app::version::app())).build();
+    let response = agent.get(url).call().map_err(|e| format!("PDOK: {e}"))?;
+    let mut answer = Vec::new();
+    // an answer far larger than a page of features or a height grid is not read
+    response.into_reader().take(64 << 20).read_to_end(&mut answer).map_err(|e| format!("PDOK: {e}"))?;
+    Ok(answer)
+}
+
+/// What a service answers at an address, as text.
+#[cfg(not(target_arch = "wasm32"))]
+fn get(url: &str) -> Result<String, String> {
+    String::from_utf8(get_bytes(url)?).map_err(|_| "PDOK: the answer is no text".to_string())
+}
+
+/// The features of the layers in `bounds`, each as a model in the coordinates of `frame`.
+#[cfg(not(target_arch = "wasm32"))]
+fn fetch(names: Vec<(Layer, String)>, bounds: pdok::Bounds, frame: Frame, terrain: Option<Arc<bim_civil::Tin>>) -> Result<Vec<Fetched>, String> {
+    let mut out = Vec::new();
+    for (layer, name) in names {
+        let mut items = Vec::new();
+        let mut next = Some(pdok::items_url(layer, bounds));
+        for _ in 0..PAGES {
+            let Some(url) = next.take() else { break };
+            let page = pdok::parse_page(layer, &get(&url)?)?;
+            items.extend(page.features);
+            next = page.next;
+        }
+        // the buildings stand up: each with its height from the 3D register, where that has it
+        // (a register that does not answer leaves them flat)
+        if layer == Layer::Buildings && !items.is_empty() {
+            let mut heights = Vec::new();
+            let mut page = Some(pdok::heights_url(bounds));
+            for _ in 0..HEIGHT_PAGES {
+                let Some(url) = page.take() else { break };
+                let Ok((some, more)) = get(&url).and_then(|answer| pdok::parse_heights(&answer)) else { break };
+                heights.extend(some);
+                page = more;
+            }
+            pdok::with_heights(&mut items, &heights);
+        }
+        out.push(model_on(name, layer, &items, &frame, next.is_some(), terrain.as_deref())?);
+    }
+    Ok(out)
+}
+
+/// Searches a place on a worker thread.
+#[cfg(not(target_arch = "wasm32"))]
+fn search_task(query: String) -> Task<AppMessage> {
+    Task::perform(
+        async move {
+            let (tx, rx) = iced::futures::channel::oneshot::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(get(&pdok::search_url(&query, PLACES)).and_then(|answer| pdok::parse_search(&answer)));
+            });
+            rx.await.unwrap_or_else(|_| Err("the search did not come back".into()))
+        },
+        |result| AppMessage::Gis(Message::Found(result)),
+    )
+}
+
+/// Fetches the surroundings on a worker thread.
+#[cfg(not(target_arch = "wasm32"))]
+fn fetch_task(names: Vec<(Layer, String)>, bounds: pdok::Bounds, frame: Frame, terrain: Option<Arc<bim_civil::Tin>>) -> Task<AppMessage> {
+    Task::perform(
+        async move {
+            let (tx, rx) = iced::futures::channel::oneshot::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(fetch(names, bounds, frame, terrain));
+            });
+            rx.await.unwrap_or_else(|_| Err("the surroundings did not come back".into()))
+        },
+        move |result| AppMessage::Gis(Message::Fetched(result.map(|fetched| (frame, fetched)))),
+    )
+}
+
+/// The browser build does not ask the services yet.
+#[cfg(target_arch = "wasm32")]
+fn search_task(_: String) -> Task<AppMessage> {
+    Task::done(AppMessage::Gis(Message::Found(Err("the browser build does not search places yet".into()))))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn fetch_task(_: Vec<(Layer, String)>, _: pdok::Bounds, _: Frame, _: Option<Arc<bim_civil::Tin>>) -> Task<AppMessage> {
+    Task::done(AppMessage::Gis(Message::Fetched(Err("the browser build does not fetch surroundings yet".into()))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A building of the register: a triangle with a corner at `corner`.
+    fn building(corner: [f64; 2]) -> serde_json::Value {
+        let [x, y] = corner;
+        json!({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[x, y],[x + 10.0, y],[x, y + 8.0],[x, y]]]},"properties":{"identificatie":"0307100000370278","bouwjaar":1974}})
+    }
+
+    /// A parcel of the cadastral map: a square with a corner at `corner`.
+    fn parcel(corner: [f64; 2]) -> serde_json::Value {
+        let [x, y] = corner;
+        json!({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[x, y],[x + 20.0, y],[x + 20.0, y + 20.0],[x, y + 20.0],[x, y]]]},
+            "properties":{"akr_kadastrale_gemeente_code_waarde":"AMF00","sectie":"E","perceelnummer":7948}})
+    }
+
+    #[test]
+    #[ignore = "asks the live services of PDOK"]
+    fn the_live_services_give_a_place_and_its_surroundings() {
+        let places = get(&pdok::search_url("Stadhuisplein 1 Amersfoort", PLACES)).and_then(|answer| pdok::parse_search(&answer)).unwrap();
+        let place = places.iter().find(|p| p.kind == "adres").expect("an address");
+        assert!(place.rd.distance(Rd::new(154_792.0, 463_172.0)) < 50.0, "{place:?}");
+        let names = vec![(Layer::Parcels, "Percelen.geojson".to_string()), (Layer::Buildings, "Panden.geojson".to_string())];
+        let fetched = fetch(names, pdok::Bounds::around(place.rd, 100.0), Frame::at(place.rd), None).unwrap();
+        assert_eq!(fetched.len(), 2);
+        for part in &fetched {
+            assert!(part.count > 3 && part.model.is_some() && !part.more, "{:?}: {}", part.layer, part.count);
+        }
+        // a town centre within 500 m holds more buildings than one page: the pages are followed
+        let many = fetch(vec![(Layer::Buildings, "Panden.geojson".to_string())], pdok::Bounds::around(place.rd, 500.0), Frame::at(place.rd), None).unwrap();
+        assert!(many[0].count > pdok::PAGE, "{}", many[0].count);
+    }
+
+    #[test]
+    #[ignore = "asks the live services of PDOK and of the 3D register of buildings"]
+    fn the_live_services_give_the_topography_and_buildings_that_stand_up() {
+        let center = Rd::new(154_792.0, 463_172.0);
+        let names: Vec<(Layer, String)> = Layer::ALL.into_iter().filter(|l| l.topography()).map(|l| (l, format!("{}.geojson", l.key()))).collect();
+        let fetched = fetch(names, pdok::Bounds::around(center, 100.0), Frame::at(center), None).unwrap();
+        assert_eq!(fetched.len(), 5);
+        // a town centre has roads, and each layer that has something is a model
+        let roads = fetched.iter().find(|part| part.layer == Layer::Roads).unwrap();
+        assert!(roads.count > 3 && roads.model.is_some(), "{}", roads.count);
+        for part in &fetched {
+            assert_eq!(part.model.is_some(), part.count > 0, "{:?}", part.layer);
+        }
+        // the buildings stand up: the model reaches well above the ground
+        let buildings = fetch(vec![(Layer::Buildings, "Panden.geojson".to_string())], pdok::Bounds::around(center, 100.0), Frame::at(center), None).unwrap();
+        let top = buildings[0].model.as_ref().unwrap().layers.iter().flat_map(|layer| layer.positions.chunks_exact(3).map(|p| p[2])).fold(f32::NEG_INFINITY, f32::max);
+        assert!(top > 5.0, "the highest point of the buildings: {top}");
+    }
+
+    #[test]
+    fn the_surroundings_lie_on_the_terrain_when_there_is_one() {
+        let frame = Frame::at(Rd::new(154_800.0, 463_200.0));
+        // ground 3 m over the zero level, everywhere within 50 m of the zero
+        let tin = bim_civil::Tin::from_parts(vec![[-50.0, -50.0, 3.0], [50.0, -50.0, 3.0], [50.0, 50.0, 3.0], [-50.0, 50.0, 3.0]], vec![[0, 1, 2], [0, 2, 3]]);
+        let lowest = |fetched: Fetched| fetched.model.unwrap().layers[0].positions.chunks_exact(3).map(|p| p[2]).fold(f32::INFINITY, f32::min);
+        let on = model_on("Panden.geojson".into(), Layer::Buildings, &[building([154_810.0, 463_200.0])], &frame, false, Some(&tin)).unwrap();
+        assert!((lowest(on) - 3.05).abs() < 1e-3);
+        let lines = model_on("Percelen.geojson".into(), Layer::Parcels, &[parcel([154_810.0, 463_200.0])], &frame, false, Some(&tin)).unwrap();
+        assert!((lowest(lines) - 3.06).abs() < 1e-2);
+        // without terrain they lie at the zero level
+        let flat = model_on("Panden.geojson".into(), Layer::Buildings, &[building([154_810.0, 463_200.0])], &frame, false, None).unwrap();
+        assert_eq!(lowest(flat), 0.0);
+    }
+
+    #[test]
+    fn a_fetched_model_is_named_after_its_layer_and_place() {
+        assert_eq!(file_name("Percelen", "Stadhuisplein 1, 3811LM Amersfoort"), "Percelen Stadhuisplein 1, 3811LM Amersfoort.geojson");
+        assert_eq!(file_name("Panden", "a/b:c  \\ d"), "Panden a b c d.geojson");
+    }
+}

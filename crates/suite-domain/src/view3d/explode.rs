@@ -16,6 +16,7 @@ use crate::units::FastHashMap;
 use crate::model::transform_bounds;
 use glam::{Mat4, Vec3};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// At 100 %, elements move to three times their distance from the middle of the model.
 const ELEMENT_SPREAD: f32 = 2.0;
@@ -45,7 +46,10 @@ pub enum UnitOwner {
 #[derive(Debug)]
 pub struct ExplodeIndex {
     /// Per layer, the unit of every vertex (0: none, never moves).
-    pub vertex_units: Vec<Vec<u32>>,
+    pub vertex_units: Vec<Arc<Vec<u32>>>,
+    // Bounds per nonempty index run, before merging units spanning layers.
+    run_bounds: Vec<Vec<Bounds>>,
+    model_id: u64,
     /// Per unit (0: none): the element it is, or the layer whose triangles outside elements it is.
     owners: Vec<Option<UnitOwner>>,
     /// The unit of every element, and per layer the unit of its triangles outside elements.
@@ -128,6 +132,14 @@ fn framing(units: &[(Bounds, u64)]) -> Option<Bounds> {
 
 impl ExplodeIndex {
     pub fn new(model: &Model) -> Self {
+        Self::rebuild(model, None)
+    }
+
+    /// Reuse each unchanged layer independently. Reassign its vertices if
+    /// an earlier edit shifted the unit numbers, keeping the run bounds.
+    pub fn rebuild(model: &Model, previous: Option<(&Model, &Self)>) -> Self {
+        let previous = previous.filter(|(old,index)| old.id == index.model_id);
+        let mut run_bounds = Vec::with_capacity(model.layers.len());
         // per unit: the element it is (None: the rest of a layer)
         let mut elements: Vec<Option<u64>> = vec![None];
         let mut element_units: FastHashMap<u64, u32> = FastHashMap::default();
@@ -138,7 +150,15 @@ impl ExplodeIndex {
         let mut owners: Vec<Option<UnitOwner>> = vec![None];
         let mut rest_units = Vec::with_capacity(model.layers.len());
         for (l, layer) in model.layers.iter().enumerate() {
-            let mut units = vec![0u32; layer.vertex_count()];
+            let cached = previous.filter(|(old,_)| old.layers.get(l).is_some_and(|other| {
+                old.layers.shared_with(l, &model.layers) || other.elements == layer.elements && other.indices == layer.indices
+                    && bytemuck::cast_slice::<f32,u8>(&other.positions) == bytemuck::cast_slice::<f32,u8>(&layer.positions)
+            }));
+            let mut units = match cached {
+                Some((_,index)) => index.vertex_units[l].clone(),
+                None => Arc::new(vec![0u32; layer.vertex_count()]),
+            };
+            let mut boxes = Vec::with_capacity(layer.elements.len());
             // index ranges with their element, the gaps between them included (sorted by first index)
             let mut runs = Vec::with_capacity(2 * layer.elements.len() + 1);
             let mut at = 0usize;
@@ -171,14 +191,36 @@ impl ExplodeIndex {
                 bounds.resize(elements.len(), Bounds::empty());
                 triangles.resize(elements.len(), 0);
                 triangles[unit as usize] += tris.len() as u64 / 3;
-                for &i in tris {
-                    let Some(p) = layer.positions.get(3 * i as usize..3 * i as usize + 3) else { continue };
-                    units[i as usize] = unit;
-                    if p.iter().all(|v| v.is_finite()) {
-                        bounds[unit as usize].extend([p[0], p[1], p[2]]);
+                let mut b = Bounds::empty();
+                if let Some((_,index)) = cached {
+                    b = index.run_bounds[l][boxes.len()];
+                    let old = match element {
+                        Some(id) => index.element_units.get(&id).copied(),
+                        None => index.rest_units[l],
+                    };
+                    if old != Some(unit) {
+                        let units = Arc::make_mut(&mut units);
+                        for &v in tris {
+                            if let Some(slot) = units.get_mut(v as usize) { *slot = unit; }
+                        }
+                    }
+                } else {
+                    let units = Arc::make_mut(&mut units);
+                    for &i in tris {
+                        let Some(p) = layer.positions.get(3 * i as usize..3 * i as usize + 3) else { continue };
+                        units[i as usize] = unit;
+                        if p.iter().all(|v| v.is_finite()) {
+                            b.extend([p[0], p[1], p[2]]);
+                        }
                     }
                 }
+                boxes.push(b);
+                if b.is_valid() {
+                    bounds[unit as usize].extend(b.min);
+                    bounds[unit as usize].extend(b.max);
+                }
             }
+            run_bounds.push(boxes);
             vertex_units.push(units);
             rest_units.push(rest);
         }
@@ -260,7 +302,7 @@ impl ExplodeIndex {
             .as_ref()
             .map(|d| d.items.iter().map(|i| structural.get(&i.element).copied().unwrap_or(0)).collect())
             .unwrap_or_default();
-        Self { vertex_units, owners, element_units, rest_units, bounds, storey, storeys, rest, building, structural, display_units, framed }
+        Self { model_id: model.id, run_bounds, vertex_units, owners, element_units, rest_units, bounds, storey, storeys, rest, building, structural, display_units, framed }
     }
 
     /// What the camera frames when it fits the model at rest (model space), when that is less

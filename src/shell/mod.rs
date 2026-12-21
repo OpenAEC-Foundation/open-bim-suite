@@ -5,10 +5,13 @@
 //! list for buttons, menus and shortcuts. The viewer (`App`) fills the workspace and the panels.
 
 mod commands;
+mod design_studio;
 mod feedback;
 mod prefs;
 mod products;
 mod projects;
+#[cfg(not(target_arch = "wasm32"))]
+mod recovery;
 mod ribbon_data;
 #[cfg(test)]
 mod tests;
@@ -16,6 +19,7 @@ mod ui_control;
 mod update;
 mod view;
 
+use crate::app::ext::*;
 use feedback::*;
 use prefs::*;
 pub(crate) use products::*;
@@ -46,7 +50,14 @@ use std::path::PathBuf;
 use web_time::{Duration, Instant};
 
 /// Version: OpenAEC calendar versioning (year.ISO week.patch).
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const VERSION: &str = env!("O3V_BUILD_VERSION");
+/// The version the window shows: a dev build's own number (the year, the week and the count of
+/// dev builds that week, as `scripts/dev-number.ps1` gives it while it is built), else the
+/// release's. Updates are still looked for by [`VERSION`].
+pub const SHOWN_VERSION: &str = match option_env!("O3V_DEV_BUILD") {
+    Some(number) => number,
+    None => VERSION,
+};
 const PANEL_MIN: f32 = 190.0;
 const PANEL_MAX: f32 = 520.0;
 const RECENT: usize = 8;
@@ -101,6 +112,8 @@ pub enum Dialog {
     SheetsExport,
     /// Work not saved would be lost: by closing the window (None) or project tab `i`.
     Unsaved(Option<usize>),
+    /// Copies of work not saved that a run left (it crashed): recover them, or throw them away.
+    Recover,
 }
 
 /// What a screenshot shows: the workspace, the Bestand page or a page of the settings.
@@ -209,6 +222,8 @@ pub enum Msg {
     SelectTab(usize),
     CloseTab(usize),
     Key(KeyPress),
+    /// Physical presses can be held, unlike an individual shortcut sent by automation.
+    KeyDown(KeyPress),
     Navigate(Navigation),
     TitlePress,
     /// The window's width (logical pixels), for the compact layout.
@@ -227,9 +242,27 @@ pub enum Msg {
     /// Saves the project shown from the dialog about work not saved, which closes; the window
     /// stays, to be closed again once it is saved.
     SaveAndStay,
+    /// The minute is up: a copy of the work not saved is written (see `recovery`).
+    Autosave,
+    /// The copies a crashed run left: recovered (true) or thrown away.
+    Recover(bool),
     Update,
+    /// The menu of the product switch opened or closed: a web frame would cover it.
+    ProductMenu(bool),
     /// The Planner's web frame loads its page again.
     PlannerReload,
+    /// What starting Geotechniek Studio's web version on this computer gave: started (the frame
+    /// loads its page again), already there, or why not.
+    ToolStarted(Result<bool, String>),
+    /// What a page in a web frame asked of the app (JSON).
+    PageAsked(String),
+    /// Open a linked design editor for the current model.
+    DesignStudio(&'static str),
+    ServiceRun(bim_core::Service),
+    OpenRuns,
+    DesignReturn(design_studio::Return),
+    /// The tool shown beside the product, in the right half of the workspace (`None`: none).
+    Beside(Option<Product>),
     /// The page of the Planner's web frame opens in the system's browser.
     PlannerBrowser,
     /// What laying or hiding the Planner's web frame gave: an error when it could not be made.
@@ -252,9 +285,10 @@ pub struct Studio {
     pub app: App,
     /// The commands as they stand while one view is built: a view asks for them a dozen times,
     /// and making the whole list each time took a good part of every frame.
-    commands_kept: std::sync::Mutex<Option<Vec<Command<Msg>>>>,
+    commands_kept: std::sync::Mutex<Option<std::sync::Arc<Vec<Command<Msg>>>>>,
     /// The Modeller's letters typed so far (one waiting for its pair).
     pub(crate) keys: crate::app::modeller::keys::KeySequence,
+    movement_keys: Vec<(char, KeyPress, Instant)>,
     /// Its id, the other open projects with theirs, and the order of the project tabs.
     project: u64,
     parked: Vec<(u64, App)>,
@@ -263,6 +297,12 @@ pub struct Studio {
     prefs: Prefs,
     /// Where the preferences and own shortcuts are kept; `None` on the web and in tests.
     prefs_path: Option<PathBuf>,
+    /// Where the copies against a crash go, when not beside the preferences (tests).
+    recovery_dir_set: Option<PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    recovery_worker: Option<recovery::Worker>,
+    /// The copies a crashed run left, offered at the start.
+    recovered: Vec<PathBuf>,
     keymap_path: Option<PathBuf>,
     keymap: Keymap,
     shortcuts: sc::Editor,
@@ -284,11 +324,23 @@ pub struct Studio {
     sized: bool,
     /// The window is open, and where the Planner's web frame was last laid in it (`None`: hidden).
     window_open: bool,
+    #[cfg(windows)]
+    native_window: Option<u64>,
     planner_shown: Option<[f32; 4]>,
+    /// Active editor processes keyed by project and discipline.
+    studio_links: Vec<(u64, &'static str)>,
+    /// The tool beside the product, and where its frame was last laid.
+    beside: Option<Product>,
+    beside_shown: Option<[f32; 4]>,
     /// Why the web frame could not be made (no web view runtime), until Refresh tries again.
     planner_failed: Option<String>,
+    /// The window shows the view alone, with no title bar, ribbon, panes or status bar: the app is
+    /// embedded in a web page that brings its own interface and steers it (`platform::web`).
+    pub(crate) embedded: bool,
     /// Where the pointer is over the app's own drawing while the Planner shows.
     planner_pointer: Option<iced::Point>,
+    /// The menu of the product switch is open: the web frame hides, so the menu shows.
+    product_menu: bool,
     /// In the compact layout: the side panel shown instead of the 3D view, and the folded ribbon.
     compact_panel: Option<Side>,
     ribbon_folded: bool,
@@ -299,8 +351,11 @@ pub struct Studio {
     /// the switch; the switch shows with two or more.
     edition: Edition,
     products: Vec<Product>,
+    beside_products: std::sync::OnceLock<Vec<Product>>,
     /// The ribbon's tab shown, of the product's [`Product::pages`].
     ribbon_tab: usize,
+    /// The tab that was shown when the sketch tab opened, to go back to when the sketch closes.
+    ribbon_before_sketch: Option<usize>,
     /// A dev build started by `scripts/dev.ps1`: the open projects kept for its next start.
     dev: Option<DevSession>,
 }
@@ -361,9 +416,11 @@ impl Studio {
     }
 
     pub fn new(mut app: App) -> Self {
-        app.set_viewer_mode(Prefs::default().product == Product::Viewer);
+        crate::app::wiring::install();
+        app.set_viewer_mode(Prefs::default().product.only_looks());
         Self {
             keys: Default::default(),
+            movement_keys: Vec::new(),
             app,
             commands_kept: std::sync::Mutex::new(None),
             project: 0,
@@ -372,6 +429,10 @@ impl Studio {
             next_project: 1,
             prefs: Prefs::default(),
             prefs_path: None,
+            recovery_dir_set: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            recovery_worker: None,
+            recovered: Vec::new(),
             keymap_path: None,
             keymap: Keymap::default(),
             shortcuts: sc::Editor::default(),
@@ -387,15 +448,24 @@ impl Studio {
             height: 800.0,
             sized: false,
             window_open: false,
+            #[cfg(windows)]
+            native_window: None,
             planner_shown: None,
+            studio_links: Vec::new(),
+            beside: None,
+            beside_shown: None,
             planner_failed: None,
+            embedded: false,
             planner_pointer: None,
+            product_menu: false,
             compact_panel: None,
             ribbon_folded: false,
             ribbon_open: None,
             edition: Edition::Studio,
             products: Edition::Studio.products(),
+            beside_products: Default::default(),
             ribbon_tab: 0,
+            ribbon_before_sketch: None,
             dev: None,
         }
     }
@@ -403,6 +473,9 @@ impl Studio {
     /// A dev build: keeps its open projects in `path` and, without a file of its own to open,
     /// opens the ones kept there by the build before.
     pub fn with_dev_session(mut self, path: PathBuf, label: Option<String>) -> Self {
+        // Use the same UI language across dev restarts, even with older preferences.
+        // An explicit --language is applied afterwards for translation checks.
+        self.prefs.language = Language::English;
         let mut dev = DevSession { path, written: String::new(), to_open: Vec::new(), tab: None, opened: Vec::new(), label };
         if self.app.pending_open.is_none() {
             if let Ok(text) = std::fs::read_to_string(&dev.path) {
@@ -510,8 +583,10 @@ pub fn run(studio: Studio, icon: Option<iced::window::Icon>, antialiasing: bool)
     // the installer reports updates; the app only shows them, and not in managed mode
     #[cfg(not(target_arch = "wasm32"))]
     let studio = Studio { update: if crate::managed::managed() { None } else { upd::check_installed(studio.edition.app_id(), VERSION) }, ..studio };
-    let initial = std::sync::Mutex::new(Some(studio));
-    let builder = iced::application(move || (initial.lock().unwrap_or_else(|e| e.into_inner()).take().expect("the application boots once"), Task::none()), Studio::update_with_frame, Studio::view)
+    // a window to capture with no file to wait for: captured after a moment
+    let first = if studio.app.pending_open.is_none() { studio.app.shot_after_delay().map(Msg::App) } else { Task::none() };
+    let initial = std::sync::Mutex::new(Some((studio, first)));
+    let builder = iced::application(move || initial.lock().unwrap_or_else(|e| e.into_inner()).take().expect("the application boots once"), Studio::update_with_frame, Studio::view)
         .title(Studio::title)
         .subscription(Studio::subscription)
         .theme(|s: &Studio| s.prefs.theme().iced())
@@ -527,6 +602,8 @@ pub fn run(studio: Studio, icon: Option<iced::window::Icon>, antialiasing: bool)
             size: iced::Size::new(1280.0, 800.0),
             min_size: Some(iced::Size::new(960.0, 600.0)),
             decorations: false,
+            // A dedicated MCP instance can exercise the GUI without taking focus.
+            visible: std::env::var_os("O3V_MCP_BACKGROUND").is_none(),
             exit_on_close_request: false,
             icon,
             ..Default::default()

@@ -3,13 +3,18 @@
 //! in the window: open files, look around, show and hide layers, select, cut, measure and take
 //! screenshots. Every command goes through [`App::remote`] on the UI thread, as a click would.
 
+pub mod clash;
 pub mod link;
 pub mod structural;
+pub mod drawings;
+pub mod aids;
+pub mod patterns;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ui_control;
 
+use crate::app::ext::*;
 use crate::annotations::Measurement;
 use crate::app::{face_at, pick_triangle, App, Message, Status};
 use crate::explode::ExplodeMode;
@@ -30,51 +35,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
-type Answer = Result<Value, String>;
+pub use crate::app::kinds::remote::base::Answer;
 
-/// A command from a client and the way back for its answer.
-#[derive(Clone)]
-pub struct RemoteCall {
-    pub cmd: String,
-    pub args: Value,
-    reply: Arc<Mutex<Option<mpsc::Sender<Answer>>>>,
-}
+pub use crate::app::kinds::remote::base::RemoteCall;
 
-impl RemoteCall {
-    pub fn new(cmd: &str, args: Value) -> (Self, mpsc::Receiver<Answer>) {
-        let (tx, rx) = mpsc::channel();
-        (Self { cmd: cmd.to_string(), args, reply: Arc::new(Mutex::new(Some(tx))) }, rx)
-    }
-
-    /// Answers once; later answers are dropped.
-    pub fn answer(&self, answer: Answer) {
-        if let Some(tx) = self.reply.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = tx.send(answer);
-        }
-    }
-}
-
-impl std::fmt::Debug for RemoteCall {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "RemoteCall({} {})", self.cmd, self.args)
-    }
-}
-
-/// Remote control state kept in the app.
-#[derive(Debug, Default)]
-pub struct RemoteState {
-    /// Listen for commands (the window; not the headless paths).
-    pub enabled: bool,
-    /// `open_file` calls waiting for the model.
-    pub pending_load: Vec<RemoteCall>,
-    /// `screenshot` calls waiting for the capture.
-    pub pending_shots: Vec<RemoteCall>,
-    /// `save_file` calls waiting until the file is written.
-    pub pending_save: Vec<RemoteCall>,
-    /// Size of the last viewport screenshot handed out: screen coordinates in commands are in its
-    /// pixels.
-    pub shot_image: Option<(u32, u32)>,
-}
 
 // ---- the socket -------------------------------------------------------------------------------
 
@@ -249,14 +213,7 @@ fn flag(a: &Value, key: &str) -> Option<bool> {
 /// The most entries a listing gives in one answer.
 const MAX_LIST: usize = 200;
 
-/// `offset` and `limit` of a listing: `limit` defaults to `default` and is at most `max`, so an
-/// answer stays small for the assistant (the SuperCloud contract asks for at most about 30,000
-/// characters); the rest comes with a next `offset`.
-pub(crate) fn page(a: &Value, default: usize, max: usize) -> (usize, usize) {
-    let offset = a.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let limit = a.get("limit").and_then(Value::as_u64).map_or(default, |l| l as usize).min(max);
-    (offset, limit)
-}
+pub(crate) use crate::ui::host_io::{base64, encode_png, page};
 
 /// One page of `items` as `{total, offset, returned, truncated, <key>: [...]}`.
 pub(crate) fn paged(key: &str, items: Vec<Value>, (offset, limit): (usize, usize)) -> Value {
@@ -345,7 +302,7 @@ fn props_json(props: Vec<(String, String)>) -> Value {
 
 /// What a ray hit: layer, triangle, element, the point and the face normal (world, towards the
 /// viewer).
-struct Hit {
+pub struct Hit {
     layer: usize,
     triangle: usize,
     element: Option<u64>,
@@ -355,15 +312,50 @@ struct Hit {
 
 // ---- commands ---------------------------------------------------------------------------------
 
-impl App {
+#[easy_ext::ext(RemoteExt)]
+pub impl App {
     /// Runs a remote command. Most answer at once; `open_file` answers when the model is in and
     /// `screenshot` when the window is captured.
-    pub fn remote(&mut self, call: RemoteCall) -> Task<Message> {
-        if !self.annotates && (matches!(call.cmd.as_str(), "save_file" | "place_model_point" | "drag_handle" | "tool_type" | "click_drawing" | "element_drawings") || call.cmd.starts_with("collab_")) {
+    fn remote(&mut self, call: RemoteCall) -> Task<Message> {
+        if !self.annotates && (matches!(call.cmd.as_str(), "save_file" | "place_service_points" | "place_service_runs" | "place_model_point" | "drag_handle" | "tool_type" | "click_drawing" | "element_drawings" | "modeller_options") || call.cmd.starts_with("collab_")) {
             call.answer(Err("The Viewer is read-only.".into()));
             return Task::none();
         }
         match call.cmd.as_str() {
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            "validate_ifc" | "optimize_ifc" => {
+                std::thread::spawn(move || {
+                    let result = crate::desktop::headless::execute(&call.cmd, call.args.clone());
+                    call.answer(result);
+                });
+                return Task::none();
+            }
+            "load_map" | "load_surroundings" => {
+                let map = call.cmd == "load_map";
+                if self.gis_center().is_none() {
+                    call.answer(Err("Choose a GIS location or open a georeferenced model first".into()));
+                    return Task::none();
+                }
+                if (map && self.gis.map.working) || (!map && self.gis.fetching) {
+                    call.answer(Err("This GIS request is already running".into()));
+                    return Task::none();
+                }
+                let l = crate::app::generated_language();
+                let msg = if map {
+                    crate::app::GisMessage::Map(crate::app::MapMessage::Fetch(l))
+                } else {
+                    crate::app::GisMessage::Fetch(l)
+                };
+                let task = self.update(Message::Gis(msg));
+                if map && !self.gis.map.working {
+                    call.answer(Err("Check the map service and layer settings".into()));
+                } else if !map && !self.gis.fetching {
+                    call.answer(Err("Select at least one surroundings layer".into()));
+                } else {
+                    call.answer(Ok(json!({ "asked": if map { "map" } else { "surroundings" } })));
+                }
+                return task;
+            }
             "open_file" => return self.remote_open(call),
             "save_file" => return self.remote_save(call),
             "get_schedule" => {
@@ -420,25 +412,53 @@ impl App {
         Task::none()
     }
 
-    pub(crate) fn finish_animation(&mut self) {
-        if let Some((_, to, _)) = self.anim.take() {
-            self.camera = to;
-        }
-    }
-
     fn command(&mut self, cmd: &str, a: &Value) -> Answer {
         match cmd {
             // the lamp changed: nobody waits for the answer, the window just redraws
             LINK_CHANGED => Ok(Value::Null),
             "get_state" => Ok(self.state_json()),
+            // what is selected alone: what a page around the view asks often
+            "get_selection" => Ok(json!({ "selection": self.selection_json() })),
+            // the last click in the view: its number (one more with every click), the ray under it
+            // and where that ray meets the level `z` (0 without): for whoever asked to put
+            // something down where the user points
+            "clicked" => Ok(match self.clicked {
+                Some((n, origin, dir)) => {
+                    let z = a.get("z").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                    let t = (z - origin.z) / dir.z;
+                    let on_level = (dir.z.abs() > 1e-6 && t > 0.0).then(|| (origin + dir * t).to_array());
+                    json!({ "n": n, "origin": origin.to_array(), "direction": dir.to_array(), "on_level": on_level })
+                }
+                None => json!({ "n": 0 }),
+            }),
             "list_layers" => self.list_layers(a),
             "set_layer_visibility" => self.set_layer_visibility(a),
             "list_views" => self.list_views(a),
+            // the models open together: which there are, and each shown or not
+            "list_models" => Ok(self.models_json()),
+            "set_model_visibility" => {
+                let i = a.get("model").and_then(Value::as_u64).ok_or("model (its index) is required")? as usize;
+                let visible = flag(a, "visible").ok_or("visible (true or false) is required")?;
+                if i >= self.models.len().max(1) {
+                    return Err(format!("no model {i}"));
+                }
+                let _ = self.update(Message::ModelVisible(i, visible));
+                Ok(self.models_json())
+            }
+            "set_gis_location" => {
+                let query = a["coordinates"].as_str().ok_or("coordinates are required")?;
+                let rd = bim_gis::rd::typed(query).ok_or("Expected RD x y or latitude, longitude inside the grid")?;
+                if self.gis.searching { return Err("A location search is already running".into()); }
+                let _ = self.update(Message::Gis(crate::app::GisMessage::Query(query.into())));
+                let _ = self.update(Message::Gis(crate::app::GisMessage::Search));
+                Ok(json!({ "rd": [rd.x, rd.y], "distance_from_origin_m": self.gis_frame(rd).0.origin.distance(rd) }))
+            }
             "apply_view" => self.remote_apply_view(a),
             "get_project_info" => self.project_info(a),
             "list_schedules" => self.schedules_json(),
             "list_sheets" => self.sheets_json(),
             "find_elements" => self.find_elements(a),
+            "clash_pairs" => self.clash_pairs(a),
             "list_structural" => crate::remote::structural::list(&*self.require_model()?),
             "get_structural_issues" => crate::remote::structural::issues(&*self.require_model()?, a),
             "get_structural_element" => crate::remote::structural::element(&*self.require_model()?, a, &self.model_matrix()),
@@ -462,6 +482,9 @@ impl App {
                 let _ = self.update(Message::Redo);
                 Ok(self.visibility_json())
             }
+            "modeller_options" => self.options_command(a),
+            "place_service_points" => self.place_service_points(a),
+            "place_service_runs" => self.place_service_runs(a),
             "place_model_point" => self.place_model_point(a.get("x").and_then(Value::as_f64).ok_or("x in metres required")?, a.get("y").and_then(Value::as_f64).ok_or("y in metres required")?, a.get("rotation").and_then(Value::as_f64), a.get("mirrored").and_then(Value::as_bool)),
             "sketch_line" => {
                 let index = a.get("index").and_then(Value::as_u64).ok_or("index: the line's place in the sketch, from 0")? as usize;
@@ -488,14 +511,14 @@ impl App {
                 Ok(json!({ "clicks": points.len(), "messages": sent }))
             }
             "drag_handle" => self.remote_drag_handle(a),
+            "edit_points" => self.edit_points_command(a),
             "drag" => {
-                let point = |key: &str| -> Result<(f32, f32), String> {
-                    let p = a.get(key).and_then(|v| v.as_array()).filter(|p| p.len() == 2).ok_or_else(|| format!("{key} is required: [x, y]"))?;
-                    Ok((p[0].as_f64().ok_or("a number")? as f32, p[1].as_f64().ok_or("a number")? as f32))
-                };
-                let ((x0, y0), (x1, y1)) = (point("from")?, point("to")?);
-                if !self.drag_selects() {
-                    return Err("a drag selects only in the Modeller with the Select tool on: switch the tool that is on off first".into());
+                let ((x0, y0), (x1, y1)) = self.drag_ends(a)?;
+                if self.cloud_picking() {
+                    return self.edit_points_command(&json!({ "action": "pick_box", "from": a["from"], "to": a["to"], "add": a["add"] }));
+                }
+                if !self.drag_selects() && (!self.editing_mesh() || self.edit_follows_cursor()) {
+                    return Err("a drag selects only in the Modeller with the Select tool on, or over a point cloud with Drag a box on: switch the tool that is on off first".into());
                 }
                 let add = a.get("add").and_then(|v| v.as_bool()).unwrap_or(false);
                 let (width, height) = self.viewport_size;
@@ -504,7 +527,7 @@ impl App {
                     let _ = self.update(Message::Navigate(crate::viewport::Navigate::Box { x0, y0, x1, y1, width, height, done, add }));
                 }
                 let moved = self.modeller.model.grids() != grids_before.as_slice();
-                Ok(json!({ "moved_grid_lines": moved, "selected_elements": self.sel.items().len(), "picked_grid_lines": self.grids_picked() }))
+                Ok(json!({ "mesh_vertices": self.mesh_selection_count(), "moved_grid_lines": moved, "selected_elements": self.sel.items().len(), "picked_grid_lines": self.grids_picked() }))
             }
             "open_drawing" => {
                 // the project's own drawings: its floor plans, sections and elevations, and sheets
@@ -611,12 +634,24 @@ impl App {
                 let _ = self.update(Message::Navigate(crate::viewport::Navigate::Hover { x: vx, y: vy, width: w, height: h }));
                 Ok(json!({ "hovering": [x, y] }))
             }
+            "right_click" => {
+                let (x, y) = (num(a, "x").ok_or("x is required")?, num(a, "y").ok_or("y is required")?);
+                let (vx, vy) = self.to_viewport(x, y);
+                let (w, h) = self.viewport_size;
+                let _ = self.update(Message::Navigate(crate::viewport::Navigate::Context { x: vx, y: vy, width: w, height: h }));
+                Ok(json!({ "clicked": [x, y], "menu_open": self.context_menu.is_some() }))
+            }
             "set_view" => self.remote_set_view(a),
             "set_camera" => self.set_camera(a),
             "navigate" => self.navigate(a),
             "zoom_to" => {
-                let b = self.target_bounds(a.get("target").unwrap_or(&Value::Null))?;
-                self.frame(&b);
+                if a["target"] == "visible" {
+                    self.require_model()?;
+                    self.fit();
+                } else {
+                    let b = self.target_bounds(a.get("target").unwrap_or(&Value::Null))?;
+                    self.frame(&b);
+                }
                 Ok(self.camera_json())
             }
             "set_display" => self.set_display(a),
@@ -625,6 +660,21 @@ impl App {
             "section_plane" => self.remote_section_plane(a),
             "measure_distance" => self.measure_distance(a),
             "place_model" => self.place_model_command(a),
+            "model_opacity" => self.model_opacity_command(a),
+            "color_elements" => {
+                // a ghost without elements named keeps the selection
+                let mut a = a.clone();
+                if let Some(ghost) = a.get_mut("ghost").filter(|g| g.is_object() && g.get("keep").is_none()) {
+                    ghost["keep"] = json!(self.sel.items().iter().filter_map(|p| match p { Pickable::Element(id) => Some(*id), _ => None }).collect::<Vec<u64>>());
+                }
+                self.color_elements_command(&a)
+            }
+            "underlays" => self.underlays_command(a),
+            "remarks" => self.remarks_command(a),
+            "drawings" => crate::remote::drawings::command(self, a),
+            "surface_patterns" => crate::remote::patterns::command(self, a),
+            "construction_aids" => crate::remote::aids::command(self, a),
+            "analysis" => crate::remote::structural::analysis(self, a),
             #[cfg(not(target_arch = "wasm32"))]
             "export_sheets" => self.export_sheets_command(a),
             "measure_angle" => self.measure_angle(a),
@@ -708,7 +758,12 @@ impl App {
         // beside the models open, as Add does, or in their place
         let add = call.args.get("add").and_then(Value::as_bool).unwrap_or(false) && self.model.is_some();
         let task = self.update(if add { Message::AddPicked(Some(crate::loaders::Source::File(path))) } else { Message::Open(path) });
-        self.remote.pending_load.push(call);
+        if let Status::Error(message) = &self.status {
+            // A linked project with no accessible sources fails before a load task exists.
+            call.answer(Err(message.clone()));
+        } else {
+            self.remote.pending_load.push(call);
+        }
         task
     }
 
@@ -716,10 +771,20 @@ impl App {
     /// Only formats the viewer writes, and an existing file only with `overwrite`. The default is
     /// never the open file itself: the viewer's IFCX is a re-export (triangles, the properties it
     /// shows), so an open `a.ifcx` is saved as `a-viewer.ifcx` beside it.
-    pub(crate) fn save_target(&self, a: &Value) -> Result<PathBuf, String> {
+    fn save_target(&self, a: &Value) -> Result<PathBuf, String> {
         let model = self.require_model()?;
         if matches!(self.status, Status::Loading { .. } | Status::Saving { .. }) {
             return Err("a file is still loading or saving".into());
+        }
+        // a variant's own file is looked at, as in the interface: Save is not what it takes, and
+        // the default path (beside the file, in the project's folder) is not a place for a copy
+        if let Some(viewed) = self.modeller.options_ui.viewed.clone() {
+            let asked = a.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty());
+            let same = asked.is_none_or(|p| confine(p).is_ok_and(|p| p == viewed || matches!((p.canonicalize(), viewed.canonicalize()), (Ok(x), Ok(y)) if x == y)));
+            if same {
+                let language = a.get("language").and_then(Value::as_str).and_then(openaec_ui::Language::from_code).unwrap_or(openaec_ui::Language::English);
+                return Err(suite_modeller::options::refusal_text(bim_core::options::OptionsRefusal::ViewOnly, language).to_string());
+            }
         }
         let default_ext = crate::export::registry()[0].extensions()[0];
         let mut path = match a.get("path").and_then(Value::as_str).filter(|p| !p.trim().is_empty()) {
@@ -750,7 +815,7 @@ impl App {
 
     /// The schema `save_file` writes a `.ifc` in: `schema` (IFC4, IFC4X3), else IFC 4. Only for a
     /// `.ifc`.
-    pub(crate) fn save_schema_of(a: &Value, path: &std::path::Path) -> Result<crate::export::IfcSchema, String> {
+    fn save_schema_of(a: &Value, path: &std::path::Path) -> Result<crate::export::IfcSchema, String> {
         let Some(name) = a.get("schema").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) else {
             return Ok(crate::export::IfcSchema::Ifc4);
         };
@@ -763,6 +828,16 @@ impl App {
 
     fn remote_save(&mut self, call: RemoteCall) -> Task<Message> {
         match self.save_target(&call.args).and_then(|path| Self::save_schema_of(&call.args, &path).map(|schema| (path, schema))) {
+            Ok((path, _)) if path.to_string_lossy().to_ascii_lowercase().ends_with(crate::app::project_file::SUFFIX) => {
+                let started = std::time::Instant::now();
+                let result = self.write_project(&path, flag(&call.args, "overwrite").unwrap_or(false));
+                call.answer(result.map(|count| json!({
+                    "saved": path.display().to_string(), "models": count,
+                    "bytes": std::fs::metadata(&path).ok().map(|f| f.len()),
+                    "seconds": round(started.elapsed().as_secs_f32())
+                })));
+                Task::none()
+            }
             Ok((path, schema)) => {
                 self.save_schema = schema;
                 let task = self.start_save(path, flag(&call.args, "overwrite").unwrap_or(false));
@@ -778,7 +853,7 @@ impl App {
 
     /// Answers the `save_file` calls once the file is written (one save runs at a time, see
     /// [`App::start_save`], so this result is theirs).
-    pub fn remote_saved(&mut self, result: &Result<(PathBuf, f32), String>) {
+    fn remote_saved(&mut self, result: &Result<(PathBuf, f32), String>) {
         let answer = result.clone().map(|(path, secs)| {
             let bytes = std::fs::metadata(&path).map(|m| m.len()).ok();
             json!({ "saved": path.display().to_string(), "bytes": bytes, "seconds": round(secs) })
@@ -789,7 +864,7 @@ impl App {
     }
 
     /// Answers the `open_file` calls once a load has finished.
-    pub fn remote_loaded(&mut self) {
+    fn remote_loaded(&mut self) {
         let answer = match &self.status {
             Status::Error(e) => Err(e.clone()),
             _ => Ok(self.model_json()),
@@ -802,7 +877,7 @@ impl App {
     // ---- screenshots ----
 
     /// Answers the `screenshot` calls with the captured window (or its viewport).
-    pub fn remote_shot(&mut self, shot: window::Screenshot) {
+    fn remote_shot(&mut self, shot: window::Screenshot) {
         for call in std::mem::take(&mut self.remote.pending_shots) {
             let answer = self.shot_answer(&shot, &call.args);
             call.answer(answer);
@@ -921,7 +996,7 @@ impl App {
                 json!({
                     "normal": jv(p.normal),
                     "offset": round(p.offset),
-                    "cuts_away": "points with normal · p > offset",
+                    "cuts_away": "points with normal Â· p > offset",
                     "range": [round(lo), round(hi)],
                     "fill_cut": self.section_fill,
                 })
@@ -984,6 +1059,7 @@ impl App {
             "display": {
                 "mode": mode_name(self.mode),
                 "grid": self.grid,
+                "model_origins": self.show_model_origins,
                 "grid_lines": self.show_grids,
                 "flip_up": self.flip_up,
             },
@@ -998,6 +1074,12 @@ impl App {
             "shown_schedule": self.active_schedule.and_then(|i| self.schedules.get(i).map(|s| s.name.clone())),
             "viewport": { "width": round(self.viewport_size.0), "height": round(self.viewport_size.1) },
             "measurements": self.measurements.iter().map(|m| m.label.clone()).collect::<Vec<_>>(),
+            "dimension_tool": self.measure.tool == Some(crate::measure::Tool::Dimension),
+            "dimension_references": if self.measure.tool == Some(crate::measure::Tool::Dimension) { self.measure.picks.len() } else { 0 },
+            "dimensions": self.scene_dimensions().map(|(_, d)| json!({
+                "start": d.start, "end": d.end, "offset": d.offset,
+                "length": glam::Vec3::from_array(d.start).distance(glam::Vec3::from_array(d.end)),
+            })).collect::<Vec<_>>(),
         })
     }
 
@@ -1079,6 +1161,20 @@ impl App {
         }
         let shown: Vec<&str> = (0..model.layers.len()).filter(|&i| self.visible[i]).map(|i| model.layers[i].name.as_str()).collect();
         Ok(json!({ "changed": layers.len(), "visible_layers": shown.len(), "hidden_layers": model.layers.len() - shown.len() }))
+    }
+
+    /// The models open together, in the order they were opened: the file, whether it shows, and
+    /// which layers are its own.
+    fn models_json(&self) -> Value {
+        let one = |i: usize, model: &Model, visible: bool, layers: std::ops::Range<usize>| {
+            json!({ "index": i, "file": model.path.file_name().map(|n| n.to_string_lossy().to_string()), "format": model.format, "visible": visible, "first_layer": layers.start, "layers": layers.len() })
+        };
+        let models: Vec<Value> = if self.models.is_empty() {
+            self.model.iter().map(|m| one(0, m, true, 0..m.layers.len())).collect()
+        } else {
+            self.models.iter().enumerate().map(|(i, e)| one(i, &e.model, e.visible, e.layers.clone())).collect()
+        };
+        json!({ "models": models })
     }
 
     fn list_views(&self, a: &Value) -> Answer {
@@ -1164,6 +1260,9 @@ impl App {
         // a time: a whole model is read in a few calls instead of one call per element
         let details = a.get("details").and_then(Value::as_bool).unwrap_or(false);
         let (offset, limit) = page(a, 50, if details { 1000 } else { 100 });
+        // shown: only what is in sight, without the layers and the models that are switched off
+        let shown = a.get("shown").and_then(Value::as_bool).unwrap_or(false);
+        let in_sight = |l: usize| self.visible.get(l).copied().unwrap_or(true);
 
         // elements with triangles (listed under their first layer), then structural objects
         // drawn from their document (listed under their analysis model)
@@ -1183,6 +1282,9 @@ impl App {
             if !layer.is_empty() && !layers.iter().any(|&l| model.layers[l].name.to_lowercase().contains(&layer)) {
                 continue;
             }
+            if shown && !layers.iter().any(|&l| in_sight(l)) {
+                continue;
+            }
             let mut props = model.element_props(id);
             if !props.iter().any(|(k, _)| k == "category") {
                 props.push(("category".into(), model.layers[layers[0]].name.clone()));
@@ -1191,8 +1293,13 @@ impl App {
                 matches.push((id, Listed::Layer(layers[0]), props));
             }
         }
+        // (of the analysis models, those that are switched on)
+        let analysis_on = shown.then(|| self.structural_models_on(&model));
         for item in structural {
             if !layer.is_empty() && !format!("structural: {}", item.doc().name.to_lowercase()).contains(&layer) {
+                continue;
+            }
+            if analysis_on.as_ref().is_some_and(|on| !on.get(item.part.model as usize).copied().unwrap_or(true)) {
                 continue;
             }
             // a structural object's category is its class: test it before building properties
@@ -1245,6 +1352,27 @@ impl App {
             })
             .collect();
         Ok(json!({ "total": total, "offset": offset, "returned": shown.len(), "truncated": offset.saturating_add(shown.len()) < total, "elements": shown }))
+    }
+
+    /// Whether the elements of each pair really run through each other, from their triangles.
+    fn clash_pairs(&self, a: &Value) -> Answer {
+        let model = self.require_model()?;
+        let pairs = a.get("pairs").and_then(Value::as_array).ok_or("pairs: a list of [id, id]")?;
+        if pairs.len() > 2000 {
+            return Err("at most 2000 pairs at a time".into());
+        }
+        let mut meshes: std::collections::HashMap<u64, Vec<clash::Triangle>> = std::collections::HashMap::new();
+        let mut out = Vec::with_capacity(pairs.len());
+        for pair in pairs {
+            let ids = pair.as_array().filter(|p| p.len() == 2).and_then(|p| Some((id_of(&p[0])?, id_of(&p[1])?)));
+            let Some((one, other)) = ids else { return Err(format!("not a pair of elements: {pair}")) };
+            for id in [one, other] {
+                meshes.entry(id).or_insert_with(|| self.element_triangles(&model, id));
+            }
+            let met = clash::meeting(&meshes[&one], &meshes[&other]);
+            out.push(clash::answer(crate::structural::id_json(one), crate::structural::id_json(other), met));
+        }
+        Ok(json!({ "pairs": out }))
     }
 
     /// The triangles of an element in world space.
@@ -1304,9 +1432,12 @@ impl App {
     fn target_bounds(&self, target: &Value) -> Result<Bounds, String> {
         let model = self.require_model()?;
         let ids: Vec<u64> = match target {
-            Value::Null => return self.world_bounds().ok_or("no model".into()),
-            Value::String(s) if s == "model" => return self.world_bounds().ok_or("no model".into()),
+            // the model as it is in sight: with layers or models switched off, what is left of it
+            Value::Null => return self.shown_layer_bounds().or_else(|| self.world_bounds()).ok_or("no model".into()),
+            Value::String(s) if s == "model" => return self.shown_layer_bounds().or_else(|| self.world_bounds()).ok_or("no model".into()),
             Value::String(s) if s == "selection" => return self.selection_bounds().ok_or("nothing is selected".into()),
+            // what is in sight: the model without the layers and models that are switched off
+            Value::String(s) if s == "shown" => return self.framing_bounds().ok_or("no model".into()),
             Value::Array(a) => a.iter().filter_map(id_of).collect(),
             v => vec![id_of(v).ok_or("target: \"model\", \"selection\", an element id or a list of ids")?],
         };
@@ -1413,6 +1544,81 @@ impl App {
         }
     }
 
+    /// The ends of a `drag`: its `from` and `to` are pixels of the last viewport screenshot, as
+    /// for `pick`, and come back as viewport logical pixels.
+    fn drag_ends(&self, a: &Value) -> Result<((f32, f32), (f32, f32)), String> {
+        let point = |key: &str| -> Result<(f32, f32), String> {
+            let p = a.get(key).and_then(|v| v.as_array()).filter(|p| p.len() == 2).ok_or_else(|| format!("{key} is required: [x, y]"))?;
+            let (x, y) = (p[0].as_f64().ok_or("a number")? as f32, p[1].as_f64().ok_or("a number")? as f32);
+            Ok(self.to_viewport(x, y))
+        };
+        Ok((point("from")?, point("to")?))
+    }
+
+    /// `edit_points`: picking, deleting, moving and scaling the points of a cloud, as the right
+    /// pane and the Pointcloud ribbon do.
+    #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+    fn edit_points_command(&mut self, a: &Value) -> Answer {
+        use crate::app::pointcloud::{Event, Pick, Typed};
+        let action = a.get("action").and_then(Value::as_str).ok_or("action is required: picking, pick_box, pick_class, pick_all, pick_none, delete, move or scale")?;
+        if !self.model.as_ref().is_some_and(|m| m.layers.iter().any(|l| l.points)) {
+            return Err("no point cloud is open: call open_file first".into());
+        }
+        let send = |app: &mut Self, event: Event| {
+            let _ = app.update(Message::Pointcloud(event));
+        };
+        match action {
+            "picking" => {
+                let on = a.get("on").and_then(Value::as_bool).unwrap_or(!self.cloud.points.picking);
+                if on != self.cloud.points.picking {
+                    send(self, Event::Picking);
+                }
+            }
+            "pick_box" => {
+                if !self.cloud_picking() {
+                    return Err("switch the picking on first: action \"picking\"".into());
+                }
+                let ((x0, y0), (x1, y1)) = self.drag_ends(a)?;
+                let add = a.get("add").and_then(Value::as_bool).unwrap_or(false);
+                let (width, height) = self.viewport_size;
+                for done in [false, true] {
+                    let _ = self.update(Message::Navigate(crate::viewport::Navigate::Box { x0, y0, x1, y1, width, height, done, add }));
+                }
+            }
+            "pick_class" => {
+                let class = a.get("class").and_then(Value::as_str).ok_or("class is required: the name of a class or scan, as list_layers shows it without its part")?;
+                send(self, Event::Pick(Pick::Class(class.to_string())));
+            }
+            "pick_all" => send(self, Event::Pick(Pick::All)),
+            "pick_none" => send(self, Event::Pick(Pick::None)),
+            "delete" => send(self, Event::Delete),
+            "move" => {
+                let by = a.get("by").and_then(Value::as_array).filter(|b| b.len() == 3).ok_or("by is required: [x, y, z] in metres")?;
+                for (axis, v) in by.iter().enumerate() {
+                    send(self, Event::Type(Typed::Shift(axis), v.as_f64().ok_or("by holds numbers")?.to_string()));
+                }
+                send(self, Event::Shift);
+            }
+            "scale" => {
+                let factor = a.get("factor").and_then(Value::as_f64).ok_or("factor is required: a number above 0")?;
+                send(self, Event::Type(Typed::Factor, factor.to_string()));
+                send(self, Event::Scale);
+            }
+            other => return Err(format!("unknown action '{other}'")),
+        }
+        let total: usize = self.model.as_ref().map_or(0, |m| m.layers.iter().filter(|l| l.points).map(|l| l.vertex_count()).sum());
+        let status = match &self.status {
+            Status::Loaded(text) | Status::Error(text) => text.clone(),
+            _ => String::new(),
+        };
+        Ok(json!({ "picking": self.cloud.points.picking, "picked": self.cloud.points.picked.len(), "points": total, "steps": self.cloud_steps(), "status": status }))
+    }
+
+    #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
+    fn edit_points_command(&mut self, _a: &Value) -> Answer {
+        Err("this build has no point cloud product".into())
+    }
+
     fn screen_xy(v: &Value) -> Option<(f32, f32)> {
         let a = v.as_array().filter(|a| a.len() == 2)?;
         Some((a[0].as_f64()? as f32, a[1].as_f64()? as f32))
@@ -1490,13 +1696,56 @@ impl App {
         self.require_model()?;
         let (x, y) = (num(a, "x").ok_or("x is required")?, num(a, "y").ok_or("y is required")?);
         let (vx, vy) = self.to_viewport(x, y);
-        let hit = self.hit_at(vx, vy);
         let (w, h) = self.viewport_size;
+        let selecting = flag(a, "select").unwrap_or(false);
+        let selected_before = self.selection_json();
+        // a drawing shown (a floor plan, a section, an elevation): a click takes a mark of it
+        // first (a dimension, a text, a section line), as the mouse does
+        if selecting && self.annotates && self.shown_drawing().is_some() {
+            let before = self.mark_pick;
+            let sent = self.click_marks(&[(vx, vy)]).unwrap_or_default();
+            if self.mark_pick.is_some() && self.mark_pick != before {
+                return Ok(json!({ "hit": true, "mark": format!("{:?}", self.mark_pick), "messages": sent, "note": "a mark of the drawing shown was picked" }));
+            }
+        }
+        if self.measure.tool == Some(crate::measure::Tool::Dimension) && flag(a, "select").unwrap_or(false) {
+            let before = (self.measure.picks.len(), self.document.dimensions_3d.len());
+            let _ = self.update(Message::Navigate(crate::viewport::Navigate::Pick {
+                x: vx, y: vy, width: w, height: h, add: false,
+            }));
+            return Ok(json!({
+                "hit": before != (self.measure.picks.len(), self.document.dimensions_3d.len()),
+                "dimension_references": self.measure.picks.len(),
+                "placed": self.document.dimensions_3d.len() > before.1,
+            }));
+        }
+        if flag(a, "select").unwrap_or(false) && self.grid_name_hit(vx, vy, w, h).is_some() {
+            let _ = self.update(Message::Navigate(crate::viewport::Navigate::Pick {
+                x: vx, y: vy, width: w, height: h, add: false,
+            }));
+            return Ok(json!({ "hit": true, "grid_name": self.modeller.grid_name_edit.as_ref().map(|g| &g.value) }));
+        }
+        // Grid handles own the click even over a solid or empty space. Dispatch
+        // through the viewport before doing any ray or structural hit tests.
+        if self.modeller.grid_edit.is_some() && flag(a, "select").unwrap_or(false) {
+            let _ = self.update(Message::Navigate(crate::viewport::Navigate::Pick {
+                x: vx, y: vy, width: w, height: h, add: false,
+            }));
+            let edit = self.modeller.grid_edit.as_ref();
+            let count = edit.map_or(0, |e| e.selected.len());
+            return Ok(json!({
+                "hit": count > 0, "selected_grid_ends": count,
+                "moving": edit.is_some_and(|e| e.moving.is_some()),
+            }));
+        }
+        let hit = self.hit_at(vx, vy);
+        // Profile and line tools own the click even over a grid or a structural member.
+        let editing_lines = flag(a, "select").unwrap_or(false) && (self.modeller.sketch.is_some() || self.modeller.pair_edit.is_some());
         // a grid line drawn there (its bubble, or within 5 px of its line where it is seen), as a
         // click takes it first (unless it measures or places a plane)
         // a tool of the Modeller takes the click before a grid line does (see `App::pick`)
         let tool = self.modeller.transform.is_some() || self.modeller.grid_tool || self.modeller.tool.is_some() || self.modeller.edit.is_some();
-        let clicks = self.measure.tool.is_none() && !self.plane_picking && !(tool && flag(a, "select").unwrap_or(false));
+        let clicks = !editing_lines && self.measure.tool.is_none() && !self.plane_picking && !(tool && flag(a, "select").unwrap_or(false));
         let grid = self.grid_under(vx, vy, w, h, hit.as_ref().map(|h| h.point)).filter(|_| clicks);
         if let (Some(g), Some(model)) = (grid, self.model.clone()) {
             if flag(a, "select").unwrap_or(false) {
@@ -1506,7 +1755,7 @@ impl App {
             out["hit"] = json!(true);
             return Ok(out);
         }
-        let structural = self.pick_structural(vx, vy, w, h, hit.as_ref().map(|h| h.point));
+        let structural = if editing_lines { None } else { self.pick_structural(vx, vy, w, h, hit.as_ref().map(|h| h.point)) };
         if flag(a, "select").unwrap_or(false) {
             match &structural {
                 // what was found is selected, as a click would (no second pick)
@@ -1532,7 +1781,16 @@ impl App {
                 out["snapped_corner"] = jv(self.snap(&h));
                 out
             }
-            None => json!({ "hit": false, "note": "nothing there (empty space, hidden layer or cut away)" }),
+            None => {
+                // a click picks more than a triangle of the 3D view: when it selected something
+                // the answer says so
+                let selected = self.selection_json();
+                if selecting && selected != selected_before && !selected.is_null() {
+                    json!({ "hit": true, "selected": selected, "note": "no triangle of the 3D view lies under the pixel, but the click selected this" })
+                } else {
+                    json!({ "hit": false, "note": "nothing there (empty space, hidden layer or cut away)" })
+                }
+            }
         })
     }
 
@@ -1623,14 +1881,13 @@ impl App {
             return Ok(json!({ "sheet": self.active_doc_sheet, "zoom": self.sheet_zoom, "pan": self.sheet_pan }));
         }
         self.anim = None;
-        let max_pitch = 89.9f32.to_radians();
+        let yaw = num(a, "orbit_yaw_deg").unwrap_or_default().to_radians();
+        let pitch = num(a, "orbit_pitch_deg").unwrap_or_default().to_radians();
+        if yaw != 0. || pitch != 0. {
+            let pivot = self.orbit_anchor().unwrap_or(self.camera.target);
+            self.camera.turn_about(pivot, self.camera.yaw + yaw, self.camera.pitch + pitch);
+        }
         let c = &mut self.camera;
-        if let Some(d) = num(a, "orbit_yaw_deg") {
-            c.yaw += d.to_radians();
-        }
-        if let Some(d) = num(a, "orbit_pitch_deg") {
-            c.pitch = (c.pitch + d.to_radians()).clamp(-max_pitch, max_pitch);
-        }
         let forward = (c.target - c.eye()).normalize_or(Vec3::Y);
         let right = forward.cross(Vec3::Z).normalize_or(Vec3::X);
         let up = right.cross(forward);
@@ -1659,6 +1916,9 @@ impl App {
         if let Some(v) = flag(a, "grid") {
             self.grid = v;
         }
+        if let Some(v) = flag(a, "model_origins") {
+            self.show_model_origins = v;
+        }
         if let Some(v) = flag(a, "grid_lines") {
             self.show_grids = v;
         }
@@ -1668,11 +1928,24 @@ impl App {
         if let Some(v) = flag(a, "levels_3d") {
             self.levels_3d = v;
         }
+        // how far the grid lines run past their ends to their bubbles (metres)
+        if let Some(v) = a.get("grid_extension").and_then(Value::as_f64) {
+            crate::annotations::set_grid_extension(v as f32);
+        }
         if let Some(v) = flag(a, "grid_heads_hidden") {
             self.grid_heads_hidden = v;
         }
         if let Some(v) = flag(a, "section_fill") {
             self.section_fill = v;
+        }
+        // the background and the grid of the view, after the theme of the page around it
+        if let Some(theme) = a.get("theme").and_then(Value::as_str) {
+            self.theme = match theme {
+                "light" | "high-contrast-light" => crate::theme::ThemeKind::Light,
+                "dark" | "high-contrast-dark" => crate::theme::ThemeKind::Night,
+                "blueprint" => crate::theme::ThemeKind::Blueprint,
+                _ => return Err(format!("unknown theme '{theme}': light, dark, blueprint, high-contrast-dark, high-contrast-light")),
+            };
         }
         if let Some(v) = flag(a, "flip_up") {
             if v != self.flip_up {
@@ -1682,7 +1955,9 @@ impl App {
         Ok(json!({
             "mode": mode_name(self.mode),
             "grid": self.grid,
+            "model_origins": self.show_model_origins,
             "grid_lines": self.show_grids,
+            "grid_extension": crate::annotations::grid_extension(),
             "flip_up": self.flip_up,
             "section_fill": self.section_fill,
         }))
@@ -1822,6 +2097,35 @@ impl App {
         Err("a point is [x, y, z], {\"screen\": [x, y]} or {\"element\": id}".into())
     }
 
+    /// The remarks pinned in the 3D view: `set` replaces them (each `{ at: [x, y, z], number,
+    /// text, done, open }`), `clear` takes them away; without either they are listed.
+    fn remarks_command(&mut self, a: &Value) -> Answer {
+        if flag(a, "clear").unwrap_or(false) {
+            self.remarks.clear();
+        }
+        if let Some(list) = a.get("set") {
+            let list = list.as_array().ok_or("set is a list of remarks: { at: [x, y, z], number, text }")?;
+            let mut remarks = Vec::with_capacity(list.len());
+            for (k, r) in list.iter().enumerate() {
+                let at = r.get("at").and_then(|v| v.as_array()).filter(|v| v.len() == 3).ok_or(format!("remark {}: at is [x, y, z]", k + 1))?;
+                let at: Vec<f32> = at.iter().map(|v| v.as_f64().unwrap_or(f64::NAN) as f32).collect();
+                if at.iter().any(|v| !v.is_finite()) {
+                    return Err(format!("remark {}: at is three numbers", k + 1));
+                }
+                let word = |name: &str| r.get(name).map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).unwrap_or_default();
+                remarks.push(crate::annotations::Remark {
+                    at: Vec3::new(at[0], at[1], at[2]),
+                    number: if r.get("number").is_some() { word("number") } else { (k + 1).to_string() },
+                    text: word("text"),
+                    done: flag(r, "done").unwrap_or(false),
+                    open: flag(r, "open").unwrap_or(false),
+                });
+            }
+            self.remarks = remarks;
+        }
+        Ok(json!({ "remarks": self.remarks.iter().map(|r| json!({ "at": [r.at.x, r.at.y, r.at.z], "number": r.number, "text": r.text, "done": r.done, "open": r.open })).collect::<Vec<_>>() }))
+    }
+
     fn add_measurement(&mut self, a: &Value, points: Vec<Vec3>, label: String) {
         if flag(a, "show").unwrap_or(true) {
             self.measurements.push(Measurement { points, label });
@@ -1852,7 +2156,7 @@ impl App {
         let (pb, _) = self.point(a.get("b").ok_or("b is required")?)?;
         let (u, v) = ((pa - pv).try_normalize().ok_or("a is on the vertex")?, (pb - pv).try_normalize().ok_or("b is on the vertex")?);
         let degrees = u.dot(v).clamp(-1.0, 1.0).acos().to_degrees();
-        self.add_measurement(a, vec![pa, pv, pb], format!("{degrees:.1}°"));
+        self.add_measurement(a, vec![pa, pv, pb], format!("{degrees:.1}Â°"));
         Ok(json!({ "angle_deg": round(degrees), "a": jv(pa), "vertex": jv(pv), "b": jv(pb) }))
     }
 
@@ -1876,7 +2180,7 @@ impl App {
     }
 }
 
-/// Element id → the layers that draw it, for every element in the model.
+/// Element id â†’ the layers that draw it, for every element in the model.
 /// Where `find_elements` lists a match: the first layer of its triangles, or the structural part
 /// it is in (names resolved for the page shown only).
 enum Listed {
@@ -2022,33 +2326,6 @@ fn downscale(rgba: &[u8], w: u32, h: u32, nw: u32, nh: u32) -> Vec<u8> {
     out
 }
 
-pub(crate) fn encode_png(w: u32, h: u32, rgba: &[u8]) -> Result<Vec<u8>, String> {
-    let mut png = Vec::new();
-    let mut encoder = png::Encoder::new(&mut png, w, h);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-    writer.write_image_data(rgba).map_err(|e| e.to_string())?;
-    writer.finish().map_err(|e| e.to_string())?;
-    Ok(png)
-}
-
-pub(crate) fn base64(bytes: &[u8]) -> String {
-    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
-        for k in 0..4 {
-            if k <= chunk.len() {
-                out.push(ABC[(n >> (18 - 6 * k) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
 /// A grid line: its name and the ends of its line (world, metres).
 fn grid_json(grid: &crate::model::GridLine) -> Value {
     json!({ "grid": grid.name, "start": jv(Vec3::from_array(grid.a)), "end": jv(Vec3::from_array(grid.b)) })
@@ -2059,7 +2336,7 @@ mod tests {
     use super::*;
     use crate::model::Layer;
 
-    /// A 2 × 1 × 3 m box (element 7, closed) and a flat 1 × 1 m sheet 4 m to the right (element 8).
+    /// A 2 Ã— 1 Ã— 3 m box (element 7, closed) and a flat 1 Ã— 1 m sheet 4 m to the right (element 8).
     fn app() -> App {
         let (x0, x1, y0, y1, z0, z1) = (0.0, 2.0, 0.0, 1.0, 0.0, 3.0);
         let mut positions = vec![
@@ -2095,6 +2372,44 @@ mod tests {
     }
 
     #[test]
+    fn gis_requests_require_a_location_and_schedule_a_single_fetch() {
+        let mut app = app();
+        assert!(run(&mut app, "load_map", json!({})).is_err());
+        assert!(run(&mut app, "set_gis_location", json!({"coordinates":"bad"})).is_err());
+        let reply = run(&mut app, "set_gis_location", json!({"coordinates":"155000 463000"})).unwrap();
+        assert_eq!(reply["rd"], json!([155000.,463000.]));
+        app.gis.layers.fill(false);
+        assert!(run(&mut app, "load_surroundings", json!({})).is_err());
+        app.gis.layers[0] = true;
+        for cmd in ["load_map", "load_surroundings"] {
+            let (call, rx) = RemoteCall::new(cmd, json!({}));
+            let task = app.remote(call);
+            assert!(rx.try_recv().unwrap().is_ok());
+            assert!(task.units() > 0);
+            assert!(run(&mut app, cmd, json!({})).is_err());
+        }
+    }
+
+    #[test]
+    fn scaled_3d_drags_cross_in_both_directions_and_a_window_still_requires_both_ends() {
+        let mut app = app();
+        app.modeller.in_modeller = true;
+        app.viewport_size = (800.,600.);
+        app.remote.shot_image = Some((1600,1200));
+        app.camera.set_preset(ViewPreset::Front);
+        app.camera.ortho = true;
+        app.camera.distance = 10.;
+        app.camera.target = Vec3::new(1.,0.5,1.5);
+        let hit = run(&mut app, "drag", json!({"from":[850,580],"to":[750,620]})).unwrap();
+        assert_eq!(hit["selected_elements"],1);
+        let hit = run(&mut app, "drag", json!({"from":[750,580],"to":[850,620]})).unwrap();
+        assert_eq!(hit["selected_elements"],1);
+        // Fixed views still have a containment selection, in logical pixels.
+        app.select_box((glam::Vec2::new(375.,290.),glam::Vec2::new(425.,310.)),800.,600.,false);
+        assert!(app.sel.items().is_empty());
+    }
+
+    #[test]
     fn remote_hide_and_show_all() {
         let mut app = app();
         run(&mut app, "hide_elements", json!({ "ids": [7] })).expect("hide");
@@ -2105,6 +2420,58 @@ mod tests {
         run(&mut app, "show_all_elements", json!({})).expect("show all");
         assert_eq!(run(&mut app, "get_state", json!({})).unwrap()["hidden_count"], 0);
         assert!(run(&mut app, "hide_elements", json!({ "ids": [99] })).is_err());
+    }
+
+    #[test]
+    fn elements_are_painted_and_get_their_own_colours_back() {
+        let mut app = app();
+        let before = app.model.clone().expect("a model shows").layers.iter().map(|l| l.colors.clone()).collect::<Vec<_>>();
+        let painted = run(&mut app, "color_elements", json!({ "colors": [{ "ids": [7], "color": [255, 0, 0] }] })).expect("painted");
+        assert_eq!(painted["painted"], 1);
+        let model = app.model.clone().unwrap();
+        // the vertices of element 7 are red, and no others
+        let red = |l: &crate::model::Layer, v: u32| l.colors.as_ref().is_some_and(|c| c[v as usize][..3] == [255, 0, 0]);
+        for layer in &model.layers {
+            for (id, first, count) in &layer.elements {
+                let all = layer.indices[*first as usize..(*first + *count) as usize].iter().all(|v| red(layer, *v));
+                assert_eq!(all, *id == 7, "element {id}");
+            }
+        }
+        run(&mut app, "color_elements", json!({ "reset": true })).expect("reset");
+        assert_eq!(app.model.clone().unwrap().layers.iter().map(|l| l.colors.clone()).collect::<Vec<_>>(), before);
+        assert!(run(&mut app, "color_elements", json!({})).is_err());
+        // everything faint but one element, which stays as it was; the selection without ids
+        run(&mut app, "color_elements", json!({ "ghost": { "keep": [7], "opacity": 0.2 } })).expect("ghost");
+        let model = app.model.clone().unwrap();
+        let kept: std::collections::HashSet<(usize, u32)> = model.layers.iter().enumerate().flat_map(|(k, l)| l.elements.iter().filter(|e| e.0 == 7).flat_map(move |e| l.indices[e.1 as usize..(e.1 + e.2) as usize].iter().map(move |v| (k, *v)))).collect();
+        assert!(!kept.is_empty());
+        for (k, layer) in model.layers.iter().enumerate() {
+            for (v, c) in layer.colors.as_ref().expect("colours").iter().enumerate() {
+                assert_eq!(c[3], if kept.contains(&(k, v as u32)) { 255 } else { 51 }, "layer {k} vertex {v}");
+            }
+        }
+        assert!(run(&mut app, "color_elements", json!({ "ghost": {} })).is_err(), "nothing selected");
+        run(&mut app, "select", json!({ "id": 8 })).expect("select");
+        assert_eq!(run(&mut app, "color_elements", json!({ "ghost": {} })).expect("the selection")["kept"], 1);
+        run(&mut app, "color_elements", json!({ "reset": true })).expect("reset");
+        assert_eq!(app.model.clone().unwrap().layers.iter().map(|l| l.colors.clone()).collect::<Vec<_>>(), before);
+    }
+
+    #[test]
+    fn a_model_is_drawn_see_through_and_solid_again() {
+        let mut app = app();
+        let set = run(&mut app, "model_opacity", json!({ "opacity": 0.4 })).expect("see-through");
+        assert_eq!(set["opacity"], 0.4);
+        let model = app.model.clone().expect("a model shows");
+        assert!(model.layers.iter().all(|l| l.colors.as_ref().is_some_and(|c| c.len() == l.positions.len() / 3 && c.iter().all(|c| c[3] == 102))));
+        assert_eq!(run(&mut app, "model_opacity", json!({})).unwrap()["models"][0]["opacity"], 0.4);
+        run(&mut app, "model_opacity", json!({ "model": 0, "opacity": 1 })).expect("solid");
+        assert!(app.model.clone().unwrap().layers.iter().all(|l| l.colors.as_ref().unwrap().iter().all(|c| c[3] == 255)));
+        // one layer of it alone, by a part of its name: the others stay solid
+        let name = app.model.clone().unwrap().layers[0].name.to_lowercase();
+        run(&mut app, "model_opacity", json!({ "model": 0, "opacity": 0.5, "layer": name })).expect("a layer");
+        assert!(app.model.clone().unwrap().layers.iter().all(|l| l.colors.as_ref().unwrap().iter().all(|c| c[3] == if l.name.to_lowercase().contains(&name) { 128 } else { 255 })));
+        assert!(run(&mut app, "model_opacity", json!({ "model": 5, "opacity": 0.5 })).is_err());
     }
 
     #[test]
@@ -2125,6 +2492,36 @@ mod tests {
         assert_eq!(run(&mut app, "get_state", json!({})).unwrap()["hidden_count"], 0);
         run(&mut app, "redo", json!({})).expect("redo");
         assert_eq!(run(&mut app, "get_state", json!({})).unwrap()["hidden_count"], 2);
+    }
+
+    #[test]
+    fn a_drag_takes_pixels_of_the_screenshot_as_pick_does() {
+        let mut app = app();
+        app.viewport_size = (400.0, 300.0);
+        // no screenshot yet: the pixels are the viewport's
+        assert_eq!(app.drag_ends(&json!({ "from": [100, 200], "to": [300, 20] })), Ok(((100.0, 200.0), (300.0, 20.0))));
+        // a screenshot twice as large: its pixels are twice the viewport's
+        app.remote.shot_image = Some((800, 600));
+        let (from, to) = app.drag_ends(&json!({ "from": [100, 200], "to": [300, 20] })).unwrap();
+        assert!((from.0 - 50.0).abs() < 1e-3 && (from.1 - 100.0).abs() < 1e-3 && (to.0 - 150.0).abs() < 1e-3 && (to.1 - 10.0).abs() < 1e-3, "{from:?} {to:?}");
+        assert!(app.drag_ends(&json!({ "from": [1, 2] })).unwrap_err().contains("to is required"));
+    }
+
+    #[test]
+    fn a_variant_file_looked_at_is_not_saved_by_the_remote_either() {
+        let mut app = app();
+        let file = std::env::temp_dir().join(format!("o3v-variant-{}", std::process::id())).join("variants").join("comfort.ifcx");
+        app.modeller.options_ui.composed = true;
+        app.modeller.options_ui.viewed = Some(file.clone());
+        // by default the file would go beside the variant, into the project's folder: refused with the interface's words
+        let refused = app.save_target(&json!({})).unwrap_err();
+        assert_eq!(refused, suite_modeller::options::refusal_text(bim_core::options::OptionsRefusal::ViewOnly, openaec_ui::Language::English));
+        // and in the language asked
+        assert!(app.save_target(&json!({ "language": "nl" })).unwrap_err().starts_with("Dit bestand is een samengestelde variant"));
+        // over the file itself too; the answer comes at once, no save starts
+        assert_eq!(app.save_target(&json!({ "path": file.to_string_lossy(), "overwrite": true })).unwrap_err(), refused);
+        assert!(run(&mut app, "save_file", json!({})).unwrap_err().contains("for viewing only"));
+        assert!(!file.exists());
     }
 
     #[test]
@@ -2211,6 +2608,205 @@ mod tests {
     }
 
     #[test]
+    fn platform_sheet_drop_and_view_format() {
+        let mut app = app();
+        app.set_viewer_mode(true);
+        app.document.add_level("Ground", 0.0).unwrap();
+        let made = run(&mut app, "drawings", json!({"action":"new_plan", "level":"Ground"})).unwrap();
+        let path = made["shown"]["path"].as_str().unwrap();
+        let styled = run(&mut app, "drawings", json!({"action":"format","view":path,"scale":100,"cut_mm":0.7,"text_mm":3.5,"hatched":false})).unwrap();
+        assert_eq!(styled["format"]["hatched"], false);
+        assert!(run(&mut app, "drawings", json!({"action":"format","view":path,"scale":0,"cut_mm":0.3})).is_err());
+        assert_eq!(app.view_rules(path).cut.width, 0.7);
+        let sheet = run(&mut app, "drawings", json!({"action":"new_sheet","name":"Layout"})).unwrap();
+        let target = sheet["shown"]["path"].as_str().unwrap();
+        let paper = app.document.sheet(target).unwrap().paper;
+        app.sheet_zoom = 1.5;
+        app.sheet_pan = [40., -20.];
+        let drop = |x| json!({"action":"place","sheet":target,"view":path,"screen":[x,280,800,600]});
+        assert!(run(&mut app, "drawings", drop(-10)).is_err());
+        let placed = run(&mut app, "drawings", drop(440)).unwrap();
+        assert_eq!(placed["sheets"][0]["views"][0]["scale"], 100.);
+        let at = app.document.sheet(target).unwrap().views[0].at;
+        assert!((at[0] - paper[0]/2.).abs() < 1e-6 && (at[1] - paper[1]/2.).abs() < 1e-6);
+        assert!(run(&mut app, "drawings", json!({"action":"format","scale":20})).is_err());
+    }
+
+    #[test]
+    fn views_and_sheets_are_made_and_only_a_2d_view_is_marked() {
+        let mut app = app();
+        app.set_viewer_mode(true);
+        app.document.add_level("Ground", 0.0).expect("a level");
+        // the 3D view takes no tool
+        let listed = run(&mut app, "drawings", json!({})).expect("list");
+        assert_eq!((listed["shown"]["kind"].as_str(), listed["tool"].as_str()), (Some("3d"), Some("none")));
+        assert!(run(&mut app, "drawings", json!({ "action": "tool", "tool": "dimension" })).unwrap_err().contains("2D view"));
+        assert!(run(&mut app, "drawings", json!({ "action": "tool", "tool": "coordinate" })).unwrap_err().contains("floor plan"));
+        // a floor plan of the level: made and shown, in the read-only viewer too
+        let made = run(&mut app, "drawings", json!({ "action": "new_plan", "level": "ground" })).expect("plan");
+        assert_eq!((made["plans"].as_array().unwrap().len(), made["shown"]["kind"].as_str()), (1, Some("plan")));
+        let plan = made["plans"][0]["name"].as_str().unwrap().to_string();
+        for tool in ["dimension", "text", "tag", "coordinate"] {
+            assert_eq!(run(&mut app, "drawings", json!({ "action": "tool", "tool": tool })).expect(tool)["tool"], json!(tool));
+        }
+        assert!(app.note_tool && app.coordinate_tool && !app.dimension_tool);
+        assert!(run(&mut app, "drawings", json!({ "action": "tool", "tool": "level" })).unwrap_err().contains("section"));
+        // a section and a sheet with both views on it
+        let cut = run(&mut app, "drawings", json!({ "action": "new_section", "from": [0, 0], "to": [5, 0] })).expect("section");
+        assert_eq!((cut["sections"].as_array().unwrap().len(), cut["shown"]["kind"].as_str()), (1, Some("section")));
+        assert_eq!(run(&mut app, "drawings", json!({ "action": "tool", "tool": "level" })).unwrap()["tool"], json!("level"));
+        let sheet = run(&mut app, "drawings", json!({ "action": "new_sheet", "name": "Plans" })).expect("sheet");
+        assert_eq!(sheet["shown"]["kind"], json!("sheet"));
+        let name = sheet["sheets"][0]["name"].as_str().unwrap().to_string();
+        let placed = run(&mut app, "drawings", json!({ "action": "place", "sheet": name, "view": plan })).expect("placed");
+        assert_eq!(placed["sheets"][0]["views"].as_array().unwrap().len(), 1);
+        // back to 3D: the tool goes off
+        run(&mut app, "drawings", json!({ "action": "open", "name": plan })).unwrap();
+        run(&mut app, "drawings", json!({ "action": "tool", "tool": "text", "text": "Entrance" })).unwrap();
+        let back = run(&mut app, "drawings", json!({ "action": "show_3d" })).unwrap();
+        assert_eq!((back["shown"]["kind"].as_str(), back["tool"].as_str()), (Some("3d"), Some("none")));
+        assert_eq!(crate::app::drawings::marks::coordinate_text([1.23456, -7.0]), "X 1.235  Y -7.000");
+        // what marks a view goes with it into the nodes of an IFCX file, and comes back from them
+        let path = app.document.plans()[0].path.clone();
+        let _ = app.update(Message::AddDimension(path.as_str().into(), [0.0, 0.0], [2.0, 0.0]));
+        let _ = app.update(Message::AddNote(path.as_str().into(), [1.0, 1.0], "X 1.000  Y 1.000".into()));
+        let kept = run(&mut app, "drawings", json!({ "action": "export" })).expect("export");
+        let nodes = kept["nodes"].as_array().unwrap().clone();
+        assert!(nodes.iter().any(|n| n["attributes"].get("o3v::drawings").is_some()) && nodes.len() == 4, "{}", nodes.len());
+        let mut fresh = self::app();
+        fresh.set_viewer_mode(true);
+        fresh.document.add_level("Ground", 0.0).expect("a level");
+        assert!(run(&mut fresh, "drawings", json!({ "action": "import", "nodes": [{ "path": "x" }] })).is_err());
+        let back = run(&mut fresh, "drawings", json!({ "action": "import", "nodes": nodes })).expect("import");
+        assert_eq!((back["plans"].clone(), back["sections"].clone(), back["sheets"].clone()), (kept["plans"].clone(), kept["sections"].clone(), kept["sheets"].clone()));
+        let (dimensions, _) = fresh.document.view_marks(&path).expect("the plan");
+        assert_eq!(dimensions.len(), 1);
+        assert_eq!(run(&mut fresh, "drawings", json!({ "action": "export" })).unwrap()["nodes"], kept["nodes"], "written the same again");
+        // a view and a sheet are written as a PDF; the 3D view is not
+        run(&mut fresh, "drawings", json!({ "action": "show_3d" })).unwrap();
+        assert!(run(&mut fresh, "drawings", json!({ "action": "write" })).unwrap_err().contains("2D view"));
+        assert!(run(&mut fresh, "drawings", json!({ "action": "write", "name": plan, "format": "doc" })).unwrap_err().contains("pdf"));
+        for (what, format) in [(plan.as_str(), "pdf"), (name.as_str(), "pdf"), (name.as_str(), "dxf")] {
+            let written = run(&mut fresh, "drawings", json!({ "action": "write", "name": what, "format": format })).expect(what);
+            let file = &written["file"];
+            use base64::Engine;
+            let bytes = base64::engine::general_purpose::STANDARD.decode(file["data"].as_str().unwrap()).unwrap();
+            assert_eq!((bytes.len() as u64, file["name"].as_str().unwrap().ends_with(format)), (file["bytes"].as_u64().unwrap(), true));
+            assert!(format != "pdf" || bytes.starts_with(b"%PDF"), "{what}");
+        }
+        // taken over twice: nothing comes double
+        let twice = run(&mut fresh, "drawings", json!({ "action": "import", "nodes": kept["nodes"] })).unwrap();
+        assert_eq!(twice["plans"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_aids_of_a_foundation_come_as_a_model_that_opens_again() {
+        // a pile under a footing beam of 6 m, as a model that was read
+        let boxed = |min: [f32; 3], max: [f32; 3], first: u32| -> (Vec<f32>, Vec<u32>) {
+            let corners: Vec<f32> = (0..8).flat_map(|k| [if k & 1 == 0 { min[0] } else { max[0] }, if k & 2 == 0 { min[1] } else { max[1] }, if k & 4 == 0 { min[2] } else { max[2] }]).collect();
+            (corners, [0, 1, 3, 0, 3, 2, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 3, 7, 1, 7, 5].into_iter().map(|i: u32| i + first).collect())
+        };
+        let (pile, pile_faces) = boxed([2.9, -0.1, -12.0], [3.1, 0.1, -1.0], 0);
+        let (beam, beam_faces) = boxed([0.0, -0.2, -1.0], [6.0, 0.2, -0.4], 8);
+        let layer = crate::model::Layer {
+            name: "Foundation".into(),
+            positions: [pile, beam].concat(),
+            indices: [pile_faces, beam_faces].concat(),
+            elements: vec![(10, 0, 36), (11, 36, 36)],
+            props: vec![(10, r#"{"Name":"Pile 1","IfcType":"IfcPile","GlobalId":"p-1"}"#.into()), (11, r#"{"Name":"Beam 1","IfcType":"IfcFooting","GlobalId":"b-1"}"#.into())],
+            ..Default::default()
+        };
+        let mut app = App::default();
+        app.set_model(Arc::new(Model::new(std::path::PathBuf::from("foundation.ifc"), "IFC", vec![layer])));
+        let cages = json!([{ "name": "A", "width": 400, "top": [4, 12], "bottom": [4, 12], "flank": [2, 8], "stirrups": [8, 250] }]);
+        let made = run(&mut app, "construction_aids", json!({ "cages": cages, "name": "Aids.ifcx", "equipment": false })).unwrap();
+        assert_eq!((made["piles"].as_u64(), made["footings"].as_u64(), made["cages"].as_u64(), made["bars"].as_u64(), made["formworks"].as_u64()), (Some(1), Some(1), Some(1), Some(34), Some(1)));
+        // what comes back is a file the suite reads: four layers, an element each, named after its host
+        let source = crate::loaders::Source::Bytes { name: "Aids.ifcx".into(), data: Arc::new(made["text"].as_str().unwrap().as_bytes().to_vec()) };
+        let again = crate::loaders::load_stack(&[source], &crate::loaders::Progress::default()).expect("the file opens");
+        let elements: usize = again.layers.iter().map(|l| l.elements.len()).sum();
+        assert_eq!(elements, 4, "{:?}", again.layers.iter().map(|l| (&l.name, l.elements.len())).collect::<Vec<_>>());
+        let names: Vec<String> = again.props.values().filter_map(|p| serde_json::from_str::<Value>(p).ok()?.get("Name")?.as_str().map(String::from)).collect();
+        for wanted in ["Pile overlength \u{b7} Pile 1", "Starter bars \u{b7} Pile 1", "Cage A \u{b7} Beam 1", "Formwork \u{b7} Beam 1"] {
+            assert!(names.iter().any(|n| n == wanted), "{wanted} not among {names:?}");
+        }
+        // with the equipment of the site: the machines beside the foundation, in their own colours
+        let site = run(&mut app, "construction_aids", json!({ "cages": cages, "name": "Aids.ifcx" })).unwrap();
+        assert_eq!(site["machines"].as_u64(), Some(9));
+        // the machines alone, one of them where it is said to stand
+        let alone = run(&mut app, "construction_aids", json!({ "aids": false, "machines": { "Truck mixer": { "at": [50.0, 60.0], "turned": 90 } }, "objects": [{ "name": "Site cabin", "outline": [[70, 0], [76, 0], [76, 3], [70, 3]], "height": 2.6, "colour": [1, 0, 0.5] }] })).unwrap();
+        assert_eq!((alone["cages"].as_u64(), alone["machines"].as_u64(), alone["ground"].as_f64().map(|g| (g * 10.0).round())), (Some(0), Some(9), Some(-4.0)));
+        assert!(alone["text"].as_str().unwrap().contains("Site cabin"));
+        let mixer = alone["stands"].as_array().unwrap().iter().find(|s| s["name"] == "Truck mixer").unwrap();
+        assert_eq!((mixer["at"][0].as_f64(), mixer["at"][1].as_f64(), mixer["turned"].as_f64()), (Some(50.0), Some(60.0), Some(90.0)));
+        assert!(run(&mut app, "construction_aids", json!({ "aids": false, "equipment": false })).is_err());
+        let source = crate::loaders::Source::Bytes { name: "Aids.ifcx".into(), data: Arc::new(site["text"].as_str().unwrap().as_bytes().to_vec()) };
+        let again = crate::loaders::load_stack(&[source], &crate::loaders::Progress::default()).expect("the file opens");
+        let names: Vec<String> = again.props.values().filter_map(|p| serde_json::from_str::<Value>(p).ok()?.get("Name")?.as_str().map(String::from)).collect();
+        for wanted in ["Pile rig", "Truck mixer", "Mobile crane"] {
+            assert!(names.iter().any(|n| n == wanted), "{wanted} not among {names:?}");
+        }
+        // a model that calls its piles and beams otherwise: by the words it is told, less what is said not to be one
+        let other = run(&mut app, "construction_aids", json!({ "piles": "pile 1", "footings": "beam, -beam 1" })).unwrap();
+        assert_eq!((other["piles"].as_u64(), other["footings"].as_u64()), (Some(1), Some(0)));
+        // with nothing of a foundation in sight there is nothing to make
+        let _ = run(&mut app, "set_layer_visibility", json!({ "layers": [0], "visible": false }));
+        assert!(run(&mut app, "construction_aids", json!({})).unwrap_err().contains("no piles or footings"));
+        // the machines alone do not need it in sight
+        assert_eq!(run(&mut app, "construction_aids", json!({ "aids": false })).unwrap()["machines"].as_u64(), Some(9));
+    }
+
+    #[test]
+    fn a_material_draws_its_pattern_on_the_layer_named_after_it() {
+        let mut app = app();
+        let layer = app.model.as_ref().unwrap().layers[0].name.clone();
+        let courses = json!({ "line": [90, 60, 40], "grids": [{ "angle": 0, "offset": 0.5 }] });
+        let drawn = run(&mut app, "surface_patterns", json!({ "set": { (layer.to_uppercase()): courses, "another material": { "grids": [{ "angle": 0, "offset": 0.1 }] } } })).expect("set");
+        assert_eq!((drawn["materials"].as_u64(), drawn["patterned"].as_array().unwrap().len()), (Some(2), 1));
+        let lines = drawn["lines"].as_u64().unwrap() as usize;
+        assert!(lines > 0 && lines == app.surface_pattern_lines.lines.len());
+        // in the colour of the pattern, on the unit of its element: hidden with it and off with the layer
+        let index = app.explode_index.clone().unwrap();
+        let units: Vec<u32> = [7, 8].map(|id| index.element_unit(id).expect("a unit") as u32).to_vec();
+        assert!(app.surface_pattern_lines.lines.iter().all(|(_, c, u)| c[..3] == [90, 60, 40] && units.contains(u)));
+        assert!(app.surface_pattern_lines.lines.iter().any(|(_, _, u)| *u == units[0]));
+        assert_eq!(app.surface_pattern_lines.runs, [(0, 0, lines as u32)]);
+        // another model shown: made again on that one
+        let again = app.model.clone().unwrap();
+        app.set_model(again);
+        assert_eq!(app.surface_pattern_lines.lines.len(), lines);
+        let off = run(&mut app, "surface_patterns", json!({ "on": false })).unwrap();
+        assert_eq!((off["lines"].as_u64(), app.surface_pattern_lines.lines.len()), (Some(0), 0));
+        assert_eq!(run(&mut app, "surface_patterns", json!({ "on": true })).unwrap()["lines"].as_u64(), Some(lines as u64));
+        assert!(run(&mut app, "surface_patterns", json!({ "set": { "x": { "grids": [{ "angle": 0 }] } } })).unwrap_err().contains("offset"));
+        // an element takes the pattern of the material its properties name, whatever its layer is called
+        let id = app.model.as_ref().unwrap().layers[0].elements.first().map(|e| e.0);
+        if let Some(id) = id {
+            let mut model = (**app.model.as_ref().unwrap()).clone();
+            model.props.insert(id, r#"{"Material":"g2_baksteen"}"#.to_string());
+            app.model = Some(std::sync::Arc::new(model));
+            let by_material = run(&mut app, "surface_patterns", json!({ "set": { "G2_baksteen": { "grids": [{ "angle": 0, "offset": 0.5 }] } } })).unwrap();
+            assert_eq!((by_material["patterned"][0]["material"].as_str(), by_material["patterned"][0]["elements"].as_u64()), (Some("g2_baksteen"), Some(1)));
+            assert!(by_material["lines"].as_u64().unwrap() > 0);
+        }
+        assert_eq!(run(&mut app, "surface_patterns", json!({ "clear": true })).unwrap()["lines"].as_u64(), Some(0));
+    }
+
+    #[test]
+    fn remarks_are_pinned_and_taken_away() {
+        let mut app = App::default();
+        let set = run(&mut app, "remarks", json!({ "set": [{ "at": [1, 2, 3], "text": "deur verplaatsen", "number": 7 }, { "at": [0, 0, 0], "text": "akkoord", "done": true }] })).expect("set");
+        assert_eq!(set["remarks"].as_array().unwrap().len(), 2);
+        assert_eq!((app.remarks[0].number.as_str(), app.remarks[1].number.as_str(), app.remarks[1].done), ("7", "2", true));
+        assert_eq!(app.remarks[0].at, Vec3::new(1.0, 2.0, 3.0));
+        assert!(run(&mut app, "remarks", json!({ "set": [{ "at": [1, 2], "text": "x" }] })).is_err());
+        assert_eq!(app.remarks.len(), 2, "a list that is wrong leaves the pins as they were");
+        assert_eq!(run(&mut app, "remarks", json!({})).unwrap()["remarks"].as_array().unwrap().len(), 2);
+        run(&mut app, "remarks", json!({ "clear": true })).unwrap();
+        assert!(app.remarks.is_empty());
+    }
+
+    #[test]
     fn measures_elements_and_distances() {
         let mut app = app();
         let e = run(&mut app, "get_element", json!({ "id": 7 })).unwrap();
@@ -2267,7 +2863,7 @@ mod tests {
         assert_eq!(cam["view_direction"], json!([-1.0, 0.0, 0.0]));
         let zoomed = run(&mut app, "navigate", json!({ "zoom": 2 })).unwrap();
         assert_eq!(zoomed["distance"], json!(5.0));
-        // looking along −X at the box from x = 10: the middle of the viewport hits its +X face
+        // looking along âˆ’X at the box from x = 10: the middle of the viewport hits its +X face
         app.viewport_size = (800.0, 600.0);
         app.camera.distance = 10.0;
         app.camera.target = Vec3::new(0.0, 0.5, 1.5);
@@ -2308,6 +2904,12 @@ mod tests {
         assert_eq!(hit["grid"], json!("A"), "{hit}");
         assert_eq!((hit["start"].clone(), hit["end"].clone()), (json!([-5.0, 0.0, 0.0]), json!([5.0, 0.0, 0.0])));
         assert_eq!(app.picked_grid, None);
+        app.modeller.pair_edit = Some(crate::app::drawn_edit::PairEdit {
+            kind: crate::app::drawn_edit::PairKind::Trim, first: None, size: String::new(),
+        });
+        run(&mut app, "pick", json!({ "x": 400, "y": 302, "select": true })).unwrap();
+        assert_eq!(app.picked_grid, None, "a trim click goes to the drawing");
+        app.modeller.pair_edit = None;
         run(&mut app, "pick", json!({ "x": 400, "y": 302, "select": true })).unwrap();
         assert_eq!(app.picked_grid, Some(0));
         let state = run(&mut app, "get_state", json!({})).unwrap();

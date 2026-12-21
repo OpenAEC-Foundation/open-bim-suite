@@ -65,15 +65,14 @@ Not covered: georeferencing/origin, coordinates, object naming conventions and o
 
 ## Application and CLI
 
-The Open BIM Validator panel has "Modelcontroles" and "BIM basis ILS" switches next to the IDS picker (an IDS is optional), an editable storey-name pattern, HTML export next to JSON/CSV, and a BCF grouping toggle. Findings of all rule sets appear in one list with rule code, severity, name and storey.
+The desktop Validator and headless mode share the same model checks and IDS rules. To run without a window or graphics adapter, choose new output paths and run the Validator executable.
 
 ```powershell
-open-bim-validator --validate MODEL.ifc [--ids RULES.ids] [--checks] [--ils] [--storey-pattern XSD-PATTERN] `
-  [--report RESULT.json|RESULT.csv] [--html REPORT.html] [--lang en|nl] `
-  [--bcf ISSUES.bcfzip] [--bcf-group finding|rule|rule-storey]
+.\open-bim-validator.exe MODEL.ifc --headless --language en --ids RULES.ids `
+  --check RESULT.json --check RESULT.csv --check REPORT.html --issues ISSUES.bcfzip
 ```
 
-At least one of `--ids`, `--checks`, `--ils` is required. Exit codes: 0 passed, 1 failed (error-severity rules only), 2 not checkable, 3 input/output error. The ILS file-name rule uses the IFC file name.
+Repeat `--ids` to attach more specifications. Omit it for the built-in checks alone. The process returns 0 for no error-level failures, 1 for error-level failures and 2 for invalid requests or processing errors. Inspect the JSON summary for `not_checkable` as well. See the [GUI and headless test guide](../../docs/architecture/validator-gui.md) for all formats, MCP tools and IFC optimization.
 
 ## Remaining limits
 

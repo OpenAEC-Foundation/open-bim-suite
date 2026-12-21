@@ -81,7 +81,14 @@ th{font-size:12px;color:var(--muted);font-weight:600}td.n{text-align:right}code{
 details{border:1px solid var(--line);border-radius:8px;margin:8px 0;padding:8px 12px}summary{cursor:pointer}summary h3{display:inline}ul{margin:6px 0 8px;padding-left:20px}a{color:inherit}"#;
 
 pub fn report_html(report: &ValidationReport, title: &str, l: ReportLanguage) -> String {
+    reports_html(std::iter::once((title, report)), l)
+}
+
+/// A single HTML document with a separate section per checked model.
+pub fn reports_html<'a>(reports: impl IntoIterator<Item = (&'a str, &'a ValidationReport)>, l: ReportLanguage) -> String {
     let mut h = String::new();
+    let mut reports = reports.into_iter().peekable();
+    let title = reports.peek().map_or("", |(name, _)| *name);
     let lang = l.t("en", "nl");
     let heading = if title.is_empty() {
         l.t("Validation report", "Validatierapport")
@@ -93,6 +100,18 @@ pub fn report_html(report: &ValidationReport, title: &str, l: ReportLanguage) ->
         "<!DOCTYPE html><html lang=\"{lang}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}</title><style>{STYLE}</style></head><body><main>",
         esc(heading)
     );
+    for (i, (name, report)) in reports.enumerate() {
+        let heading = if name.is_empty() { l.t("Validation report", "Validatierapport") } else { name };
+        h.push_str("<section>");
+        let prefix = if i == 0 { String::new() } else { format!("model-{i}-") };
+        append_model(&mut h, report, heading, l, &prefix);
+        h.push_str("</section>");
+    }
+    h.push_str("</main></body></html>\n");
+    h
+}
+
+fn append_model(h: &mut String, report: &ValidationReport, heading: &str, l: ReportLanguage, prefix: &str) {
     let overall = match report.status {
         S::Passed => ("ok", l.t("Passed", "Geslaagd")),
         S::Failed => ("err", l.t("Failed", "Afgekeurd")),
@@ -234,7 +253,7 @@ pub fn report_html(report: &ValidationReport, title: &str, l: ReportLanguage) ->
         let (class, label) = outcome(s, l);
         let has_detail = !s.findings.is_empty() || !s.reasons.is_empty();
         let name = if has_detail {
-            format!("<a href=\"#rule-{i}\">{}</a>", esc(&s.name))
+            format!("<a href=\"#{prefix}rule-{i}\">{}</a>", esc(&s.name))
         } else {
             esc(&s.name)
         };
@@ -271,7 +290,7 @@ pub fn report_html(report: &ValidationReport, title: &str, l: ReportLanguage) ->
         let open = if s.status == S::Passed { "" } else { " open" };
         let _ = write!(
             h,
-            "<details id=\"rule-{i}\"{open}><summary><h3>{} {}</h3> <span class=\"badge {class}\">{label}</span> <span class=\"meta\">{} {}</span></summary>",
+            "<details id=\"{prefix}rule-{i}\"{open}><summary><h3>{} {}</h3> <span class=\"badge {class}\">{label}</span> <span class=\"meta\">{} {}</span></summary>",
             esc(s.identifier.as_deref().unwrap_or("")),
             esc(&s.name),
             s.findings.len(),
@@ -309,7 +328,7 @@ pub fn report_html(report: &ValidationReport, title: &str, l: ReportLanguage) ->
                     esc(&f.entity_type),
                     esc(f.name.as_deref().unwrap_or("")),
                     esc(f.storey.as_deref().unwrap_or("—")),
-                    esc(&f.reason)
+                    esc(&f.explanation(matches!(l, ReportLanguage::Dutch)))
                 );
             }
             h.push_str("</tbody></table></div>");
@@ -330,11 +349,10 @@ pub fn report_html(report: &ValidationReport, title: &str, l: ReportLanguage) ->
     }
     let _ = writeln!(
         h,
-        "<p class=\"meta\">Open BIM Validator · {}</p></main></body></html>",
+        "<p class=\"meta\">Open BIM Validator · {}</p>",
         l.t(
             "PJS, SPS, OJT, PSE and GRP codes refer to buildingSMART validation-service rules; IfcRoot.UR1 is an IFC schema rule; OBV- and ILS- codes are built-in checks.",
             "PJS-, SPS-, OJT-, PSE- en GRP-codes verwijzen naar regels van de buildingSMART-validatieservice; IfcRoot.UR1 is een IFC-schemaregel; OBV- en ILS-codes zijn ingebouwde controles."
         )
     );
-    h
 }

@@ -11,7 +11,6 @@
 
 use super::pdf::{literal, num_to, utf16};
 use super::pdf_font::{deflate, font, push_font, win_ansi_char, Font};
-use std::io::Write as _;
 use std::sync::OnceLock;
 
 /// How a row came out, as its mark shows it.
@@ -635,7 +634,7 @@ mod tests {
     }
 
     fn cover() -> Cover {
-        Cover { title: "Controle- en clashrapport".into(), subtitle: "2044 Beatrixschool".into(), facts: vec![("Datum".into(), "2026-11-14".into())], picture: Some(Jpeg { bytes: vec![0xFF, 0xD8, 0xFF, 0xD9], width: 400, height: 300 }) }
+        Cover { title: "Controle- en clashrapport".into(), subtitle: "2044 Pijnacker".into(), facts: vec![("Datum".into(), "2026-11-14".into())], picture: Some(Jpeg { bytes: vec![0xFF, 0xD8, 0xFF, 0xD9], width: 400, height: 300 }) }
     }
 
     #[test]

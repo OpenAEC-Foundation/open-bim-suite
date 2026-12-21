@@ -9,14 +9,18 @@
 //!
 //! Independent reader crates provide format support; the desktop build includes Revit.
 
-pub mod view3d;
+// The core of the application lives in a crate of its own; its old paths stay valid here.
+pub use suite_app::{ui, view3d, product};
 // The layers below the interface live in a crate of their own, so a change in the interface
 // does not compile them again. Their old paths stay valid here.
 pub use suite_domain::{align, caps, cloud_color, document, drawing, drawing2d, element_class, element_drawing, export, fields, hatching, ifcx_structure, loaders, model, phasing, raster, section, sheet_layout, structural, typeface, underlay, views3d, scene, INTER_REGULAR, INTER_SEMIBOLD};
-pub(crate) use suite_domain::{explode, frame_log, history, selection, title_block, units};
+pub(crate) use suite_domain::{explode, frame_log, selection};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use suite_domain::units;
+#[cfg(test)]
+pub(crate) use suite_domain::title_block;
 #[cfg(test)]
 mod structural_tests;
-pub mod ui;
 pub mod platform;
 pub(crate) use view3d::annotations;
 pub(crate) use ui::b2;
@@ -26,11 +30,10 @@ pub(crate) use platform::bench;
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::desktop;
 #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-pub mod collab;
+pub use suite_validator::collab;
 pub use view3d::build_film;
 #[cfg(windows)]
 pub(crate) use platform::dpi_drag;
-pub(crate) use ui::kept_canvas;
 pub use ui::i18n;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use platform::gpu;
@@ -42,12 +45,10 @@ pub(crate) use remote::mcp;
 pub(crate) use view3d::measure;
 #[cfg(all(feature = "planner", windows))]
 pub(crate) use platform::planner_frame;
-pub mod product;
 mod remote;
 pub use remote::link as remote_link;
 pub(crate) use platform::resize_frame;
 pub mod shell;
-pub(crate) use ui::clip;
 pub(crate) use ui::swipe;
 pub(crate) use ui::theme;
 #[cfg(not(target_arch = "wasm32"))]
