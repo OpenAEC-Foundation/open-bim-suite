@@ -15,6 +15,9 @@ pub use crate::app::kinds::modeller::transform::TransformKind;
 
 pub use crate::app::kinds::modeller::transform::Transform;
 
+/// The most an array makes at once: a number typed by mistake does not fill the model.
+pub const ARRAY_MOST: usize = 500;
+
 /// How points go from where they are to where they come: in plan, heights as they are but for a
 /// shift.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,15 +32,28 @@ pub enum Map {
 impl Map {
     /// The map the clicked `points` of a `kind` make; none while they do not say one (the two
     /// points of an axis in one place).
-    fn of(kind: TransformKind, points: &[DVec3]) -> Option<Map> {
+    pub(crate) fn of(kind: TransformKind, points: &[DVec3]) -> Option<Map> {
         match (kind, points) {
-            (TransformKind::Move | TransformKind::Copy, [from, to]) => Some(Map::Shift(*to - *from)),
-            (TransformKind::Rotate, [about, from, to]) => {
+            (TransformKind::Move | TransformKind::Copy | TransformKind::Array, [from, to]) => Some(Map::Shift(*to - *from)),
+            (TransformKind::Rotate | TransformKind::ArrayRadial, [about, from, to]) => {
                 let (a, b) = ((*from - *about).truncate(), (*to - *about).truncate());
                 (a.length() > 1e-9 && b.length() > 1e-9).then(|| Map::Turn { about: about.truncate(), angle: b.y.atan2(b.x) - a.y.atan2(a.x) })
             }
             (TransformKind::Mirror, [a, b]) => (b.truncate() - a.truncate()).try_normalize().map(|along| Map::Flip { on: a.truncate(), along }),
             _ => None,
+        }
+    }
+
+    /// The map of copy `k` of an array of `count` (the first, which stays, is 0) whose points
+    /// said this map: `k` times it, or with `last` the share of it that brings the last copy
+    /// where the points say. A turn of nothing to the last is the whole circle, spread evenly.
+    pub(crate) fn step(&self, k: usize, count: usize, last: bool) -> Map {
+        let share = if last { k as f64 / (count.max(2) - 1) as f64 } else { k as f64 };
+        match *self {
+            Map::Shift(by) => Map::Shift(by * share),
+            Map::Turn { about, angle } if last && angle.sin().abs() < 1e-9 && angle.cos() > 0.0 => Map::Turn { about, angle: std::f64::consts::TAU * k as f64 / count.max(1) as f64 },
+            Map::Turn { about, angle } => Map::Turn { about, angle: angle * share },
+            flip => flip,
         }
     }
 
@@ -60,7 +76,7 @@ impl Map {
         }
     }
 
-    fn point(&self, p: DVec3) -> DVec3 {
+    pub(crate) fn point(&self, p: DVec3) -> DVec3 {
         self.plan(p.truncate()).extend(p.z + self.lift())
     }
 
@@ -223,7 +239,7 @@ pub impl App {
         let copy_component = if kind == TransformKind::Copy && elements.is_empty() && grids.is_empty() && drawn.is_none() {
             self.copy_file_component()
         } else { None };
-        let copy_faces = if kind == TransformKind::Copy {
+        let copy_faces = if kind == TransformKind::Copy || kind.arrays() {
             self.modeller.cursor = None;
             self.modeller.snap_mark = None;
             if let Some(e) = copy_component.as_ref() {
@@ -284,19 +300,24 @@ pub impl App {
         if self.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::Align) {
             return self.align_click(p, x, y, width, height);
         }
+        // an array with its points clicked waits for its number: a click makes it as it is
+        if self.array_counting() {
+            self.finish_array();
+            return;
+        }
         let Some(t) = self.modeller.transform.as_ref() else { return };
         // nothing selected: the first click picks the element it is on, and is the base point
         if t.points.is_empty() && t.elements.is_empty() && t.grids.is_empty() && t.drawn.is_none() && t.copy_component.is_none() {
             let Some(anchor) = self.anchor_at(p.truncate().to_array()) else { return };
             let source = vec![ElementId(anchor.element)];
-            let copy_faces = if t.kind == TransformKind::Copy { self.copy_source_faces(&source, None, None) } else { Vec::new() };
+            let copy_faces = if t.kind == TransformKind::Copy || t.kind.arrays() { self.copy_source_faces(&source, None, None) } else { Vec::new() };
             if let Some(t) = self.modeller.transform.as_mut() {
                 t.elements = source;
                 t.copy_faces = copy_faces;
             }
         }
         let Some(t) = self.modeller.transform.as_mut() else { return };
-        if t.kind == TransformKind::Copy { self.modeller.cursor = Some(p); }
+        if t.kind == TransformKind::Copy || t.kind.arrays() { self.modeller.cursor = Some(p); }
         t.points.push(p);
         if t.points.len() < t.kind.clicks() {
             return;
@@ -309,6 +330,11 @@ pub impl App {
     /// where they say. A copy of elements stays on, with its base point, for the next copy.
     fn finish_transform(&mut self, done: Transform) {
         match Map::of(done.kind, &done.points) {
+            // an array has its points: it stays on for its number
+            Some(_) if done.kind.arrays() => {
+                self.modeller.length_typed.clear();
+                self.modeller.transform = Some(done);
+            }
             // a floor plan's drawing has the model's x and y: its lines go through the same map
             Some(map) if done.drawn.is_some() => {
                 let Some((view, run)) = done.drawn else { return };
@@ -334,7 +360,7 @@ pub impl App {
     /// typed), or an angle typed in a rotation: it is done as the clicks would have done it.
     fn transform_typed(&mut self) -> bool {
         let Some(t) = self.modeller.transform.clone() else { return false };
-        let points = if t.kind == TransformKind::Rotate {
+        let points = if t.kind.turns() {
             let Some(degrees) = crate::typed_length::evaluate(&self.modeller.length_typed) else { return true };
             let about = t.points[0];
             let turned = DVec2::from_angle(degrees.to_radians());
@@ -347,6 +373,73 @@ pub impl App {
         self.modeller.transform = None;
         self.finish_transform(Transform { points, ..t });
         true
+    }
+
+    /// How many an array makes, the first one counted: what was typed last, three to begin with.
+    fn array_count(&self) -> usize {
+        if self.modeller.array_count < 2 { 3 } else { self.modeller.array_count }
+    }
+
+    /// An array is under way with all its points: its number is typed, Tab says whether the
+    /// points were to the second or to the last, Enter or a click makes it.
+    fn array_counting(&self) -> bool {
+        self.modeller.transform.as_ref().is_some_and(|t| t.kind.arrays() && t.points.len() >= t.kind.clicks())
+    }
+
+    /// The number typed for the array so far, when it is one an array can have.
+    fn array_typed(&self) -> Option<usize> {
+        self.modeller.length_typed.parse::<usize>().ok().filter(|n| (2..=ARRAY_MOST).contains(n))
+    }
+
+    /// Enter or a click with the points of an array in: the copies are made, each a step further
+    /// than the one before (or spread up to the last), as one step to take back. They are
+    /// selected. When the kernel refuses one, none is made and the array stays on.
+    fn finish_array(&mut self) {
+        if !self.modeller.length_typed.is_empty() {
+            // a number an array cannot have is typed again
+            let Some(count) = self.array_typed() else { return self.modeller.length_typed.clear() };
+            self.modeller.array_count = count;
+            self.modeller.length_typed.clear();
+        }
+        let Some(done) = self.modeller.transform.clone() else { return };
+        let Some(map) = Map::of(done.kind, &done.points) else { return };
+        let (count, last) = (self.array_count(), self.modeller.array_last);
+        let before = self.modeller.model.clone();
+        let mut made = Vec::new();
+        for k in 1..count {
+            let step = map.step(k, count, last);
+            if let Some((view, run)) = &done.drawn {
+                self.document.map_view_lines(view, run.clone(), true, &|q| step.plan(DVec2::new(q[0], q[1])).to_array());
+                continue;
+            }
+            if !done.elements.is_empty() {
+                let copies = self.transform_elements(&done.elements, &step, true);
+                if self.modeller.refusal.is_some() {
+                    self.modeller.model = before;
+                    self.show_modelled();
+                    return;
+                }
+                made.extend(copies);
+            }
+            let slid = self.grids_slide(&done, &step);
+            self.map_grids(&done.grids, &slid, true);
+        }
+        self.modeller.transform = None;
+        self.modeller.cursor = None;
+        if !made.is_empty() {
+            self.select_modelled_all(&made);
+        }
+    }
+
+    /// What the bar says of the array under way, after its hint: its number and how its points
+    /// are read.
+    fn array_hint(&self, l: openaec_ui::Language) -> String {
+        if !self.modeller.transform.as_ref().is_some_and(|t| t.kind.arrays()) {
+            return String::new();
+        }
+        let count = self.array_typed().unwrap_or_else(|| self.array_count());
+        let to = if self.modeller.array_last { l.text("tot de laatste", "to the last") } else { l.text("tot de tweede", "to the second") };
+        format!(" · {} {count} · {to}", l.text("aantal", "number"))
     }
 
     /// `map` for grid lines moved or copied alone: a shift keeps only what is square to the lines

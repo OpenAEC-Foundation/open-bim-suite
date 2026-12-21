@@ -2597,6 +2597,12 @@
     "Top up to the underside of": "Överkant upp till undersidan av",
     "Let go of the top": "Släpp överkanten",
     "Top up to the roof or floor above": "Överkant upp till taket eller bjälklaget ovanför",
-    "Spacings (mm)": "Avstånd (mm)"
+    "Spacings (mm)": "Avstånd (mm)",
+    "Array": "Matris",
+    "Radial array": "Radiell matris",
+    "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Skriv antalet · Tab: till den andra eller den sista · Enter eller klick: skapa · Esc: börja om",
+    "to the last": "till den sista",
+    "to the second": "till den andra",
+    "number": "antal"
   }
 }

@@ -103,6 +103,10 @@ pub struct Modeller {
     pub space_word: &'static str,
     /// The length being typed for what a tool draws, in millimetres (see `typed_length`).
     pub length_typed: String,
+    /// How many an array makes, the first one counted (two at least), and whether its points
+    /// say where the last one comes rather than the second. Kept from one array to the next.
+    pub array_count: usize,
+    pub array_last: bool,
     /// The kind of snap that took the cursor's point where it is, for its mark; and what that
     /// kind is called, in the interface language.
     pub snap_mark: Option<crate::app::kinds::modeller::snaps::Snap>,
@@ -548,10 +552,16 @@ pub enum TransformKind {
     /// The line clicked first is where the point clicked next comes to lie: the elements move
     /// square to that line, as the align tool of the reference modeller does.
     Align,
+    /// A row of copies, as the array tool of the reference modeller makes one: the two points
+    /// say how far the second (or the last) comes from the first, then the number is typed.
+    Array,
+    /// Copies turned about a centre: the three points of a rotation say the angle to the second
+    /// (or the last), then the number is typed.
+    ArrayRadial,
 }
 
 impl TransformKind {
-    pub const ALL: [TransformKind; 5] = [TransformKind::Move, TransformKind::Copy, TransformKind::Rotate, TransformKind::Mirror, TransformKind::Align];
+    pub const ALL: [TransformKind; 7] = [TransformKind::Move, TransformKind::Copy, TransformKind::Rotate, TransformKind::Mirror, TransformKind::Align, TransformKind::Array, TransformKind::ArrayRadial];
 
     /// Its command id.
     pub fn id(self) -> &'static str {
@@ -561,6 +571,8 @@ impl TransformKind {
             TransformKind::Rotate => "model.rotate",
             TransformKind::Mirror => "model.mirror",
             TransformKind::Align => "model.align",
+            TransformKind::Array => "model.array",
+            TransformKind::ArrayRadial => "model.array-radial",
         }
     }
 
@@ -571,6 +583,8 @@ impl TransformKind {
             TransformKind::Rotate => l.text("Roteren", "Rotate"),
             TransformKind::Mirror => l.text("Spiegelen", "Mirror"),
             TransformKind::Align => l.text("Uitlijnen", "Align"),
+            TransformKind::Array => l.text("Array", "Array"),
+            TransformKind::ArrayRadial => l.text("Radiale array", "Radial array"),
         }
     }
 
@@ -581,17 +595,30 @@ impl TransformKind {
             TransformKind::Rotate => "view.orbit",
             TransformKind::Mirror => "transform.mirror",
             TransformKind::Align => "transform.flip-vertical",
+            TransformKind::Array => "object.add",
+            TransformKind::ArrayRadial => "view.orbit",
         }
     }
 
     /// The clicks it takes.
     pub fn clicks(self) -> usize {
-        if self == TransformKind::Rotate { 3 } else { 2 }
+        if self.turns() { 3 } else { 2 }
+    }
+
+    /// Whether its points are those of a rotation: a centre, a point to turn from and one to
+    /// turn to.
+    pub fn turns(self) -> bool {
+        matches!(self, TransformKind::Rotate | TransformKind::ArrayRadial)
+    }
+
+    /// Whether it makes a number of copies, typed once its points are clicked.
+    pub fn arrays(self) -> bool {
+        matches!(self, TransformKind::Array | TransformKind::ArrayRadial)
     }
 
     /// Whether it leaves what was selected where it is and makes new elements.
     pub fn copies(self) -> bool {
-        matches!(self, TransformKind::Copy | TransformKind::Mirror)
+        matches!(self, TransformKind::Copy | TransformKind::Mirror | TransformKind::Array | TransformKind::ArrayRadial)
     }
 
     /// What to click next, `placed` points in.
@@ -599,9 +626,10 @@ impl TransformKind {
         match (self, placed) {
             (TransformKind::Copy, 0) => l.text("Kies het basispunt van de kopie", "Pick the base point for the copy"),
             (TransformKind::Copy, _) => l.text("Kies het doelpunt van de kopie", "Pick the destination for the copy"),
-            (TransformKind::Rotate, 0) => l.text("Klik het draaipunt · Esc: stoppen", "Click the centre to turn about · Esc: stop"),
-            (TransformKind::Rotate, 1) => l.text("Klik een punt om vanaf te draaien · Esc: opnieuw", "Click a point to turn from · Esc: start again"),
-            (TransformKind::Rotate, _) => l.text("Klik waar dat punt heen draait · Esc: opnieuw", "Click where that point turns to · Esc: start again"),
+            (TransformKind::Array, 2..) | (TransformKind::ArrayRadial, 3..) => l.text("Typ het aantal · Tab: tot de tweede of de laatste · Enter of klik: maken · Esc: opnieuw", "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again"),
+            (TransformKind::Rotate | TransformKind::ArrayRadial, 0) => l.text("Klik het draaipunt · Esc: stoppen", "Click the centre to turn about · Esc: stop"),
+            (TransformKind::Rotate | TransformKind::ArrayRadial, 1) => l.text("Klik een punt om vanaf te draaien · Esc: opnieuw", "Click a point to turn from · Esc: start again"),
+            (TransformKind::Rotate | TransformKind::ArrayRadial, _) => l.text("Klik waar dat punt heen draait · Esc: opnieuw", "Click where that point turns to · Esc: start again"),
             (TransformKind::Mirror, 0) => l.text("Klik een punt van de spiegelas · Esc: stoppen", "Click a point of the mirror axis · Esc: stop"),
             (TransformKind::Mirror, _) => l.text("Klik een tweede punt van de spiegelas · Esc: opnieuw", "Click a second point of the mirror axis · Esc: start again"),
             (TransformKind::Align, 0) => l.text("Klik de lijn of het vlak om op uit te lijnen (stramien, wand, rand, vloer) · Esc: stoppen", "Click the line or face to align to (grid, wall, edge, floor) · Esc: stop"),
@@ -1788,6 +1816,9 @@ pub enum ModelKey {
     Rotate,
     Mirror,
     Align,
+    /// AR and RA: a row of copies, and copies about a centre.
+    Array,
+    ArrayRadial,
     Delete,
     LevelUp,
     LevelDown,

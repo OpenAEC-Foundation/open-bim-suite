@@ -6715,6 +6715,114 @@ pub mod transform {
         assert!(near(a, [0.0, 0.0]) && near(b, [0.0, 4.0]), "a quarter turn: {a} {b}");
     }
 
+    /// The walls of the model as they lie, in the order they were made.
+    fn walls_of(app: &App) -> Vec<(DVec2, DVec2)> {
+        let ids: Vec<ElementId> = app.modeller.model.iter().filter(|e| e.class() == "IfcWall").map(|e| e.id).collect();
+        ids.into_iter().map(|id| ends(app, id)).collect()
+    }
+
+    /// `text` typed and Enter, as the keys send them.
+    fn enter(app: &mut App, text: &str) {
+        for c in text.chars() {
+            let _ = app.update(Message::ToolDigit(c));
+        }
+        let _ = app.update(Message::MeasureFinish);
+    }
+
+    #[test]
+    fn an_array_makes_a_row_of_copies_a_step_apart_and_is_one_step_to_take_back() {
+        let (mut app, _) = a_wall();
+        let _ = app.update(Message::Transform(TransformKind::Array));
+        click(&mut app, 10.0, 5.0);
+        click(&mut app, 10.0, 8.0);
+        // the points are in: nothing is made until the number is given
+        assert_eq!(app.modeller.model.len(), 1);
+        assert!(app.array_counting());
+        assert_eq!(app.placing_overlay(iced::Color::BLACK).unwrap().faces.len() % 2, 0, "three to begin with: two copies shown");
+        assert!(!app.tool_digit('<'), "the number is digits");
+        enter(&mut app, "4");
+        let walls = walls_of(&app);
+        assert_eq!(walls.len(), 4);
+        for (k, (a, b)) in walls.iter().enumerate() {
+            assert!(near(*a, [0.0, 3.0 * k as f64]) && near(*b, [4.0, 3.0 * k as f64]), "{k}: {a} {b}");
+        }
+        assert!(app.modeller.transform.is_none() && app.modeller.length_typed.is_empty());
+        assert_eq!(app.selected_modelled().len(), 3, "the copies are selected");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.len(), 1, "one step back takes the row");
+        // the number is kept for the next array, which a click makes as it is
+        app.select_modelled(ElementId(1));
+        let _ = app.update(Message::Transform(TransformKind::Array));
+        click(&mut app, 10.0, 5.0);
+        click(&mut app, 10.0, 6.0);
+        click(&mut app, 20.0, 20.0);
+        assert_eq!(walls_of(&app).len(), 4);
+    }
+
+    #[test]
+    fn an_array_to_the_last_spreads_its_copies_and_takes_a_typed_distance() {
+        let (mut app, _) = a_wall();
+        let _ = app.update(Message::Transform(TransformKind::Array));
+        // Tab: the points say where the last one comes
+        assert!(app.tool_tab() && app.modeller.array_last);
+        click(&mut app, 10.0, 5.0);
+        let (x, y) = app.on_screen(DVec3::new(10.0, 9.0, 0.0), 1000.0, 800.0).unwrap();
+        let _ = app.update(Message::Navigate(Navigate::Hover { x, y, width: 1000.0, height: 800.0 }));
+        enter(&mut app, "6000");
+        assert!(app.array_counting(), "the distance is in, the number is next");
+        enter(&mut app, "5");
+        let walls = walls_of(&app);
+        assert_eq!(walls.len(), 5);
+        for (k, (a, _)) in walls.iter().enumerate() {
+            assert!(near(*a, [0.0, 1.5 * k as f64]), "{k}: {a}");
+        }
+    }
+
+    #[test]
+    fn a_radial_array_turns_its_copies_about_the_centre() {
+        let (mut app, _) = a_wall();
+        let _ = app.update(Message::Transform(TransformKind::ArrayRadial));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 5.0, 0.0);
+        click(&mut app, 0.0, 5.0);
+        assert!(app.array_counting() && app.modeller.model.len() == 1);
+        enter(&mut app, "3");
+        let walls = walls_of(&app);
+        assert_eq!(walls.len(), 3);
+        assert!(near(walls[1].1, [0.0, 4.0]) && near(walls[2].1, [-4.0, 0.0]), "a quarter turn each: {:?}", walls);
+        // to the last, a whole turn typed: spread evenly round the circle
+        let _ = app.update(Message::Undo);
+        app.select_modelled(ElementId(1));
+        let _ = app.update(Message::Transform(TransformKind::ArrayRadial));
+        app.modeller.array_last = true;
+        click(&mut app, 0.0, 0.0);
+        enter(&mut app, "360");
+        assert!(app.array_counting());
+        enter(&mut app, "4");
+        let walls = walls_of(&app);
+        assert_eq!(walls.len(), 4);
+        assert!(near(walls[1].1, [0.0, 4.0]) && near(walls[2].1, [-4.0, 0.0]) && near(walls[3].1, [0.0, -4.0]), "{:?}", walls);
+    }
+
+    #[test]
+    fn ar_is_the_array_of_what_is_selected_and_the_arc_with_nothing_selected() {
+        let (mut app, _) = a_wall();
+        use suite_modeller::keys::ModelKey;
+        let l = openaec_ui::Language::English;
+        let _ = app.update(Message::ModelKey(ModelKey::Array, l));
+        assert!(app.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::Array));
+        let _ = app.update(Message::Escape);
+        let _ = app.update(Message::Escape);
+        let _ = app.update(Message::ModelKey(ModelKey::ArrayRadial, l));
+        assert!(app.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::ArrayRadial));
+        // nothing selected: the arc on the view, as before
+        let _ = app.update(Message::Escape);
+        app.click(None, false);
+        assert!(app.selected_modelled().is_empty());
+        let _ = app.update(Message::ModelKey(ModelKey::Array, l));
+        assert!(app.modeller.transform.is_none());
+    }
+
     #[test]
     fn mirror_makes_a_copy_across_the_axis_that_keeps_its_sides_and_its_openings() {
         let (mut app, id) = a_wall();
