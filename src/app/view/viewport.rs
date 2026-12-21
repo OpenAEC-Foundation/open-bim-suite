@@ -146,8 +146,11 @@ pub impl App {
             if let Some(scale) = self.shown_view().and_then(|path| self.document.view_scale(path)) {
                 controls = controls.push(text(format!("1:{scale}")).size(12).color(p.text));
             }
+            // under the cube in 3D; a plan or a section has no cube, and there they stand in the
+            // corner, not loose where the cube would be
+            let (top, right) = if cube.is_some() { (STYLE_TOP, CUBE_RIGHT - STYLE_WIDTH / 2.0) } else { (8.0, 8.0) };
             container(controls)
-                .padding(iced::Padding { top: STYLE_TOP, right: CUBE_RIGHT - STYLE_WIDTH / 2.0, ..iced::Padding::ZERO })
+                .padding(iced::Padding { top, right, ..iced::Padding::ZERO })
                 .align_right(Fill)
                 .align_top(Fill)
         });

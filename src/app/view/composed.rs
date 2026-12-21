@@ -93,13 +93,15 @@ pub impl App {
             None => {
                 let plus = svg(icons::handle(icons::ADD)).width(14).height(14).style(move |_, _| svg::Style { color: Some(p.accent) });
                 let label = text(l.text("Niveau toevoegen", "Add level")).size(12).color(p.text);
-                body = body.push(
+                // (named, so a screen reader and the remote control find it: it opens the form)
+                body = body.push(named(
                     button(row![plus, label].spacing(6).align_y(Center))
                         .padding([5, 8])
                         .width(Fill)
                         .style(move |_, s| p.row_button(s))
                         .on_press(Message::NewLevel(l.text("Niveau", "Level"))),
-                );
+                    Node::new(Role::Button, l.text("Nieuw niveau", "New level")),
+                ));
             }
         }
         if levels.is_empty() && self.level_form.is_none() {

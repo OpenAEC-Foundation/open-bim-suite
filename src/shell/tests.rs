@@ -82,6 +82,11 @@ fn global_3d_button_returns_to_the_current_project_from_every_product() {
         assert_eq!(studio.app.active_doc_tab(), 0, "{product:?}");
         assert!(studio.app.doc_tabs().contains(&DocTab::DocSheet(0)));
         assert!(!studio.backstage && studio.compact_panel.is_none());
+        // the Modeller shows the 3D view itself and stays the product; the others hand over
+        if product == Product::Modeller {
+            assert_eq!(studio.product(), Product::Modeller);
+            continue;
+        }
         assert_eq!(studio.product(), Product::Viewer);
         let tabs = studio.app.doc_tabs();
         let _ = studio.update(Msg::App(Message::NewSheet("Forbidden")));

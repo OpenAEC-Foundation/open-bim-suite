@@ -292,7 +292,8 @@ impl Studio {
                 ("IFC", vec![large("view.ifc")]),
                 (l.text("Camera", "Camera"), vec![large("view.3d"), large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"]), smalls(&["camera.right", "camera.perspective", "camera.ortho"])]),
                 (l.text("Selectie", "Selection"), vec![smalls(&["object.hide", "object.isolate", "object.show-all"]), smalls(&["selection.layer"])]),
-                (l.text("Doorsnede", "Section"), vec![large("section.box"), large("section.plane"), smalls(&["section.flip", "section.selection", "section.fill"]), smalls(&["section.reset"])]),
+                // (the section that is drawn as a view first: two clicks in the plan or the model)
+                (l.text("Doorsnede", "Section"), vec![large("annotate.section"), large("section.box"), large("section.plane"), smalls(&["section.flip", "section.selection", "section.fill"]), smalls(&["section.reset"])]),
                 (l.text("Meten", "Measure"), measure),
                 (l.text("Extra", "More"), vec![large("view.explode"), smalls(&["view.left", "view.right"])]),
             ]

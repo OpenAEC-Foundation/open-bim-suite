@@ -408,7 +408,8 @@ impl Studio {
             }
             // document tabs: the 3D view, the open schedules, then the open sheets
             Msg::ShowModel3d => {
-                if self.product() != Product::Viewer && self.products.contains(&Product::Viewer) {
+                // the Modeller has the 3D view itself: who models stays there, with its tools
+                if !matches!(self.product(), Product::Viewer | Product::Modeller) && self.products.contains(&Product::Viewer) {
                     self.set_product(Product::Viewer);
                 }
                 self.backstage = false;

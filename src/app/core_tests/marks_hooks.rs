@@ -145,6 +145,32 @@ pub mod tests {
     }
 
     #[test]
+    fn a_section_drawn_in_the_plan_is_held_as_a_line_is() {
+        let (mut app, _) = plan_shown();
+        app.modeller.in_modeller = true;
+        let _ = app.update(Message::SectionTool(true));
+        let section = |app: &App, end| {
+            let marks = layer(app);
+            let mut state = MarksState::default();
+            let _ = press(&marks, &mut state, on_screen(app, [2., 1.]));
+            let action = press(&marks, &mut state, on_screen(app, end)).unwrap();
+            let Some(Message::NewSection(from, to, _)) = action.into_inner().0 else { panic!("no section") };
+            [from, to]
+        };
+        // Ortho: nearly level runs level
+        let [a, b] = section(&app, [4., 1.3]);
+        assert!((b[1] - a[1]).abs() < 1e-6 && (b[0] - 4.).abs() < 0.05, "{a:?} {b:?}");
+        // Polar: nearly under 45 degrees runs under 45
+        app.modeller.snaps.polar = true;
+        let [a, b] = section(&app, [4., 3.08]);
+        assert!(((b[0] - a[0]) - (b[1] - a[1])).abs() < 1e-6, "{a:?} {b:?}");
+        // neither: where it was clicked
+        app.modeller.snaps.polar = false;
+        app.modeller.snaps.ortho = false;
+        assert!((section(&app, [4., 1.3])[1][1] - 1.3).abs() < 1e-6);
+    }
+
+    #[test]
     fn a_drawing_tool_snaps_to_the_points_of_what_is_drawn() {
         let (mut app, plan) = plan_shown();
         let _ = app.update(Message::AddShape(plan.clone(), DrawKind::Line, DrawKind::Line.shape_lines(&[[0.0, 0.0], [4.0, 0.0]])));

@@ -1240,6 +1240,23 @@ impl ViewMarks {
     /// The drawing point a click at `pointer` means: the nearest end of one of the view's lines
     /// within [`SNAP`] pixels; for a dimension, else the nearest point of a grid line or of a line
     /// of the view (the face of what it cuts or shows) that near; else the point under it.
+    /// The end of a section drawn from `from`, where the pointer is at `q`: held to a direction
+    /// as a line that is drawn is, by Shift, Ortho, Polar and Square only.
+    pub(crate) fn section_end(&self, from: [f64; 2], q: [f64; 2]) -> [f64; 2] {
+        use glam::DVec2;
+        let (start, at) = (DVec2::from(from), DVec2::from(q));
+        let Some(angles) = self.tracking else { return q };
+        if self.shift || (self.snaps.ortho && !self.snaps.polar) {
+            angles.lock(start, at, None).to_array()
+        } else if self.snaps.polar {
+            self.snaps.track(Some(start), at).0.to_array()
+        } else if self.snaps.square {
+            crate::app::kinds::modeller::snaps::squared(start, at).to_array()
+        } else {
+            q
+        }
+    }
+
     pub fn snap(&self, screen: &Screen, pointer: Point) -> Option<[f64; 2]> {
         let ends = self.cut.iter().flat_map(|c| crate::drawing::drawn(c)).flatten();
         ends.map(|q| [q[0] as f64, q[1] as f64])
@@ -1753,6 +1770,10 @@ impl canvas::Program<Message> for ViewMarks {
                     let drawn = if self.drawing.is_some() { pointer.and_then(|p| self.draw_snap(&screen, p, &state.points)) } else { None };
                     state.osnap = drawn.and_then(|(_, kind)| kind);
                     state.aim = pointer.and_then(|p| if self.drawing.is_some() { drawn.map(|(q, _)| q) } else if self.two_clicks() || self.levelling { self.snap(&screen, p) } else { self.at(&screen, p) });
+                    // a section follows the directions it is held to while it is aimed, too
+                    if let (true, Some(from), Some(aim)) = (self.cutting, state.first, state.aim) {
+                        state.aim = Some(self.section_end(from, aim));
+                    }
                     return Some(canvas::Action::request_redraw());
                 }
                 let hover = pointer.and_then(|p| self.mark_at(&screen, p)).is_some();
@@ -1801,7 +1822,7 @@ impl canvas::Program<Message> for ViewMarks {
                             state.first = Some(q);
                             Some(canvas::Action::request_redraw().and_capture())
                         }
-                        Some(from) if self.cutting => Some(canvas::Action::publish(Message::NewSection(from, q, self.word)).and_capture()),
+                        Some(from) if self.cutting => Some(canvas::Action::publish(Message::NewSection(from, self.section_end(from, q), self.word)).and_capture()),
                         Some(from) => Some(canvas::Action::publish(Message::AddDimension(self.view.clone(), from, q)).and_capture()),
                     };
                 }
