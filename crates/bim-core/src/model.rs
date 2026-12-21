@@ -925,7 +925,7 @@ impl Model {
             return crate::line_join::connection(self, c);
         }
         match c.kind {
-            ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Apart => self.join(c).map(|_| ()),
+            ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Apart => self.join(c).map(|_| ()),
             ConnectionKind::Cut => {
                 let target = self.elements.get(&c.secondary).ok_or(Refusal::Missing)?;
                 let parts = self.body(target)?;
@@ -1031,6 +1031,7 @@ impl Model {
             ConnectionKind::FinPlate(plate) => JoinKind::FinPlate(plate),
             ConnectionKind::Splice(plate) => JoinKind::Splice(plate),
             ConnectionKind::BasePlate(plate) => JoinKind::BasePlate(plate),
+            ConnectionKind::Gusset(plate) => JoinKind::Gusset(plate),
             ConnectionKind::Bend(b) => JoinKind::Bend(b),
             ConnectionKind::Tee(t) => JoinKind::Tee(t),
             ConnectionKind::Transition(t) => JoinKind::Transition(t),

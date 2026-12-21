@@ -109,6 +109,9 @@ pub enum JoinKind {
     /// The second member (a column) stands on the first: it stops short of it, and a plate under
     /// its end is held by anchors in the first, on a bed of grout.
     BasePlate(BasePlate),
+    /// The second member (a brace) stops short of the first's face; a steel plate in the plane of
+    /// the two, welded to that face, lies against the brace and is bolted through it.
+    Gusset(Gusset),
 }
 
 impl JoinKind {
@@ -123,6 +126,35 @@ impl JoinKind {
             JoinKind::Transition(_) => Some(Meeting::Transition),
             _ => None,
         }
+    }
+}
+
+/// A gusset plate's sizes (metres). Editable geometric defaults, not a checked structural design.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Gusset {
+    /// The plate's thickness.
+    pub thickness: f64,
+    /// How far the nearest corner of the brace's end stays from the face the plate is welded to.
+    pub gap: f64,
+    /// From a bolt to the brace's end and to the plate's end; the bolts are `2 × edge` apart, in
+    /// one line along the brace.
+    pub edge: f64,
+    /// The bolts' diameter, and their holes'.
+    pub bolt: f64,
+    pub hole: f64,
+    /// How many bolts.
+    pub rows: u32,
+    /// The throat of the fillet welds that hold the plate on the face, one on each side of it
+    /// (0: none are made).
+    #[serde(default, skip_serializing_if = "no_weld")]
+    pub weld: f64,
+}
+
+impl Default for Gusset {
+    /// A 10 mm plate, the brace 20 mm from the face, two M20 bolts in 22 mm holes 80 mm apart and
+    /// 40 mm from the ends, welded with a 5 mm throat.
+    fn default() -> Self {
+        Self { thickness: 0.01, gap: 0.02, edge: 0.04, bolt: 0.02, hole: 0.022, rows: 2, weld: 0.005 }
     }
 }
 
@@ -330,6 +362,7 @@ pub fn cuts(kind: JoinKind, members: &[Member]) -> Result<JoinResult, Refusal> {
         JoinKind::FinPlate(plate) => fin_plate(first, second, &plate, &mut result)?,
         JoinKind::Splice(plate) => splice(first, second, &plate, &mut result)?,
         JoinKind::BasePlate(plate) => base_plate(first, second, &plate, &mut result)?,
+        JoinKind::Gusset(plate) => gusset(first, second, &plate, &mut result)?,
         JoinKind::Bend(b) => bend(first, second, &b, &mut result)?,
         JoinKind::Tee(t) => tee(first, second, &t, &mut result)?,
         JoinKind::Transition(t) => transition(first, second, &t, &mut result)?,
@@ -479,6 +512,87 @@ fn fin_plate(first: &Member, second: &Member, plate: &FinPlate, result: &mut Joi
         let (foot, head) = (axes.point(DVec2::new(0.0, -h)), axes.point(DVec2::new(0.0, h)));
         result.parts.push(fillet(foot, head, n, -across, plate.weld)?);
         result.parts.push(fillet(foot + across * plate.thickness, head + across * plate.thickness, n, across, plate.weld)?);
+    }
+    Ok(())
+}
+
+/// A gusset plate between `first` and `second` (a brace that ends on it at an angle): the plate
+/// lies in the plane of the brace's axis that stands square on the first's face, against the
+/// brace's web or side. The brace is cut square, its nearest corner `gap` from the face; the
+/// plate runs from the face along the brace to past its last bolt, as wide as the brace is deep
+/// (four bolt edges at least), and is welded to the face along the edge it has there.
+fn gusset(first: &Member, second: &Member, plate: &Gusset, result: &mut JoinResult) -> Result<(), Refusal> {
+    let positive = |v: f64| v.is_finite() && v > crate::LINEAR_TOLERANCE;
+    if ![plate.thickness, plate.gap, plate.edge, plate.bolt, plate.hole].into_iter().all(positive) || plate.rows == 0 || plate.hole < plate.bolt || plate.weld < 0.0 {
+        return Err(Refusal::NotPositive);
+    }
+    if plate.edge <= plate.hole / 2.0 {
+        return Err(Refusal::BoltsDoNotFit);
+    }
+    let (which, face) = butt(first, second)?;
+    // n: out of the first member's face towards the brace; rise: how steeply the brace leaves it
+    let n = -face.normal;
+    let (end, into) = second.end_of(which);
+    let rise = into.dot(n);
+    if rise < 0.17 {
+        return Err(Refusal::Parallel);
+    }
+    // w: out of the plate's plane; e: in it, square to the brace
+    let w = n.cross(into).try_normalize().unwrap_or(second.axes.x);
+    let e = w.cross(into);
+    let foot = end + into * ((face.point - end).dot(n) / rise);
+    // the brace's profile as the plate sees it: how far it reaches in the plane, and how near
+    // the plane its web or its side lies
+    let (mut half, mut side) = (0.0f64, f64::INFINITY);
+    for p in second.profile.outer() {
+        let offset = second.axes.x * p.x + second.axes.y * p.y;
+        half = half.max(offset.dot(e).abs());
+        side = side.min(offset.dot(w).abs());
+    }
+    let along = (1.0 - rise * rise).max(0.0).sqrt();
+    let start = (plate.gap + half * along) / rise;
+    result.trims.push((1, which, Plane { point: foot + into * start, normal: -into }));
+    // the plate in its own frame: x along the brace from where its axis meets the face, y across
+    let axes = Axes::new(foot + w * side, into, w)?;
+    let wide = half.max(2.0 * plate.edge);
+    let far = start + 2.0 * plate.edge * plate.rows as f64;
+    let back = wide * along / rise + plate.edge;
+    // what of it lies outside the face: rise · x + (e · n) · y ≥ 0
+    let slope = e.dot(n);
+    let outside = |p: DVec2| rise * p.x + slope * p.y;
+    let corners = [DVec2::new(-back, -wide), DVec2::new(far, -wide), DVec2::new(far, wide), DVec2::new(-back, wide)];
+    let (mut outline, mut on_face) = (Vec::new(), Vec::new());
+    for k in 0..corners.len() {
+        let (a, b) = (corners[k], corners[(k + 1) % corners.len()]);
+        let (da, db) = (outside(a), outside(b));
+        if da >= 0.0 {
+            outline.push(a);
+        }
+        if (da < 0.0) != (db < 0.0) {
+            let cut = a + (b - a) * (da / (da - db));
+            outline.push(cut);
+            on_face.push(cut);
+        }
+    }
+    let spots: Vec<DVec2> = (0..plate.rows).map(|k| DVec2::new(start + plate.edge * (2 * k + 1) as f64, 0.0)).collect();
+    let holes: Vec<Vec<DVec2>> = spots.iter().map(|&c| ring(c, plate.hole)).collect();
+    let steel = || Some(STEEL.to_string());
+    result.parts.push(PartSolid { class: "IfcPlate", solid: Solid::extrude(&Profile::new(outline, holes)?, &axes, plate.thickness)?, material: steel() });
+    // the bolts: through the brace's web (or the whole of a hollow brace) and the plate
+    let bolt = Profile::circle(plate.bolt)?;
+    let hole = Profile::circle(plate.hole)?;
+    for c in spots {
+        let at = axes.point(c);
+        let through = Axes::new(at - w * (2.0 * side + BOLT_OUT), into, w)?;
+        result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&bolt, &through, 2.0 * side + plate.thickness + 2.0 * BOLT_OUT)?, material: steel() });
+        let drilled = Axes::new(at - w * (2.0 * side + 0.005), into, w)?;
+        result.removals.push((1, Solid::extrude(&hole, &drilled, 2.0 * side + 0.01)?));
+    }
+    // the welds on the face: along the plate's edge there, on both of its sides
+    if let ([a, b], true) = (&on_face[..], plate.weld > 0.0) {
+        let (a, b) = (axes.point(*a), axes.point(*b));
+        result.parts.push(fillet(a, b, n, -w, plate.weld)?);
+        result.parts.push(fillet(a + w * plate.thickness, b + w * plate.thickness, n, w, plate.weld)?);
     }
     Ok(())
 }

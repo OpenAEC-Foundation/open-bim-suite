@@ -1346,6 +1346,10 @@ pub enum ConnectionKind {
     /// A steel base plate: the secondary (a column) stands on the primary on a plate, a bed of
     /// grout and four anchors (see [`crate::join::BasePlate`]).
     BasePlate(crate::join::BasePlate),
+    /// A steel gusset plate: the secondary (a brace) stops short of the primary's face, and a
+    /// plate welded to that face in the plane of the two is bolted through the brace (see
+    /// [`crate::join::Gusset`]).
+    Gusset(crate::join::Gusset),
     /// A bend between two runs of a building service that meet end to end: both stop short of the
     /// corner and a fitting turns from the one into the other (see [`crate::join::Bend`]).
     Bend(crate::join::Bend),
@@ -1395,7 +1399,7 @@ impl ConnectionKind {
     /// a cut).
     pub fn fixity(&self) -> Option<Fixity> {
         match self {
-            ConnectionKind::FinPlate(_) | ConnectionKind::BasePlate(_) => Some(Fixity::Pinned),
+            ConnectionKind::FinPlate(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) => Some(Fixity::Pinned),
             ConnectionKind::EndPlate(_) | ConnectionKind::Splice(_) => Some(Fixity::Rigid),
             _ => None,
         }
@@ -1673,7 +1677,7 @@ impl Element {
             Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => "IfcStair",
             Shape::System(_) => "IfcCurtainWall",
             // a join with parts of its own is an assembly of them; one without is a relation only
-            Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_), .. }) => "IfcElementAssembly",
+            Shape::Connection(ConnectionDef { kind: ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_), .. }) => "IfcElementAssembly",
             // a fitting of a building service: the bend or the tee itself
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Bend(b), .. }) => b.role.fitting_class(),
             Shape::Connection(ConnectionDef { kind: ConnectionKind::Tee(t), .. }) => t.role.fitting_class(),

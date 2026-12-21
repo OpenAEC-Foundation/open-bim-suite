@@ -18,7 +18,7 @@
 //! what it could not make and why.
 
 use crate::element::{ConnectionDef, ConnectionKind, Element, PlanarDef, PlanarForm, Shape};
-use crate::join::{BasePlate, EndPlate, FinPlate, Member};
+use crate::join::{BasePlate, EndPlate, FinPlate, Gusset, Member};
 use crate::model::Model;
 use crate::profile::ProfileDef;
 use crate::{ElementId, Refusal};
@@ -40,6 +40,8 @@ pub enum Meeting {
     InLine,
     /// A column's foot on what it stands on.
     Foot,
+    /// A brace's end (a member that runs neither level nor upright) on a column or a beam.
+    Brace,
 }
 
 impl Meeting {
@@ -50,6 +52,7 @@ impl Meeting {
             Meeting::OnWeb | Meeting::OnBeam => "Fin plate",
             Meeting::InLine => "Splice",
             Meeting::Foot => "Base plate",
+            Meeting::Brace => "Gusset plate",
         }
     }
 }
@@ -141,6 +144,15 @@ pub fn fin_plate(section: Section) -> Option<FinPlate> {
     (section.open && rows(edge) >= 2.0).then(|| FinPlate { thickness: up(section.web.max(0.008), 0.002), gap: 0.01, edge, bolt, hole: bolt + 0.002, rows: rows(edge) as u32, weld: throat(up(section.web.max(0.008), 0.002)) })
 }
 
+/// The gusset plate of a brace with `section`: as thick as its web and at least 8 mm, in whole
+/// 2 mm; the bolt its depth asks for, two of them and three from 200 mm deep, twice their
+/// diameter from the ends and four times apart; the brace 20 mm from the face.
+pub fn gusset(section: Section) -> Gusset {
+    let (bolt, hole) = bolt(section.depth);
+    let thickness = up(section.web.max(0.008), 0.002).min(0.02);
+    Gusset { thickness, gap: 0.02, edge: 2.0 * bolt, bolt, hole, rows: if section.depth < 0.2 { 2 } else { 3 }, weld: throat(thickness) }
+}
+
 /// The base plate of a column with `section`: one and a half times as thick as its flange and at
 /// least 20 mm, in whole 5 mm, on 30 mm of grout with four M24 anchors; a column under 160 mm
 /// deep stands on 15 mm with M20 anchors.
@@ -167,6 +179,7 @@ pub fn spacing(kind: &ConnectionKind) -> Vec<&'static str> {
     match kind {
         ConnectionKind::EndPlate(p) | ConnectionKind::Splice(p) => check(p.margin / 2.0, None, p.hole),
         ConnectionKind::FinPlate(p) => check(p.edge, Some(2.0 * p.edge), p.hole),
+        ConnectionKind::Gusset(p) => check(p.edge, Some(2.0 * p.edge), p.hole),
         ConnectionKind::BasePlate(p) => check(p.margin / 2.0, None, p.hole),
         _ => {}
     }
@@ -184,6 +197,14 @@ struct Steel {
 impl Steel {
     fn upright(&self) -> bool {
         self.member.axes.z.z.abs() > 0.9
+    }
+
+    /// A brace: it runs neither level nor upright (more than some 9° off both), and is an angle,
+    /// a tube or a bar, or an I or a channel steeper than some 25°: one that slopes less is a
+    /// rafter, which ends on a plate as a beam does.
+    fn brace(&self) -> bool {
+        let slope = self.member.axes.z.z.abs();
+        !self.upright() && slope > 0.15 && (!self.section.open || slope > 0.42)
     }
 
     /// Its two ends, each with the direction from it into the member.
@@ -242,7 +263,16 @@ pub fn propose(model: &Model) -> Vec<Proposal> {
     let taken = |proposals: &[Proposal], a: ElementId, b: ElementId| proposals.iter().any(|p| (p.primary, p.secondary) == (a, b) || (p.primary, p.secondary) == (b, a));
     for s in &steel {
         for (q, into) in s.ends() {
-            for p in steel.iter().filter(|p| p.id != s.id) {
+            // a brace ends on one gusset: on the column there, else on the first member it meets
+            if s.brace() {
+                let meets = |p: &&Steel| p.id != s.id && !p.brace() && p.nearest(q).1 <= p.reach() && into.dot(p.member.axes.z).abs() < 0.985 && !joined(model, p.id, s.id) && !taken(&proposals, p.id, s.id);
+                let on = steel.iter().filter(meets).find(|p| p.upright()).or_else(|| steel.iter().find(meets));
+                if let Some(p) = on {
+                    proposals.push(Proposal { primary: p.id, secondary: s.id, kind: ConnectionKind::Gusset(gusset(s.section)), meeting: Meeting::Brace, at: q, replaces: None });
+                }
+                continue;
+            }
+            for p in steel.iter().filter(|p| p.id != s.id && !p.brace()) {
                 let (along, off) = p.nearest(q);
                 if off > p.reach() || joined(model, p.id, s.id) || taken(&proposals, p.id, s.id) {
                     continue;
@@ -516,6 +546,45 @@ mod tests {
         assert_eq!(welds.len(), 2);
         let plate = fin_plate(section("IPE 160")).unwrap();
         assert!((welds[0].solid.volume() - plate.size().1 * plate.weld * plate.weld).abs() < 1e-9, "{}", welds[0].solid.volume());
+    }
+
+    #[test]
+    fn a_brace_ends_on_a_gusset_plate_at_each_of_its_ends() {
+        let mut m = Model::new(TileGrid::default());
+        // a braced bay: two columns, a beam over them, and a brace from the foot of the one to
+        // the head of the other
+        let column = |m: &mut Model, x: f64| add(m, steel([x, 0.0, 0.0], [x, 0.0, 4.0], "HEA 200"));
+        let (a, b) = (column(&mut m, 0.0), column(&mut m, 5.0));
+        add(&mut m, steel([0.0, 0.0, 4.0], [5.0, 0.0, 4.0], "IPE 300"));
+        let brace = add(&mut m, steel([0.0, 0.0, 0.3], [5.0, 0.0, 3.6], "HEA 100"));
+        let proposals = propose(&m);
+        let gussets: Vec<_> = proposals.iter().filter(|p| p.meeting == Meeting::Brace).collect();
+        // one at each end, on the column there, and nothing else joins the brace
+        assert_eq!(gussets.iter().map(|p| (p.primary, p.secondary)).collect::<Vec<_>>(), [(a, brace), (b, brace)]);
+        assert_eq!(proposals.iter().filter(|p| p.primary == brace || p.secondary == brace).count(), 2);
+        assert_eq!(gussets[0].kind, ConnectionKind::Gusset(gusset(section("HEA 100"))));
+        // a rafter of the same section that slopes a little is no brace: it gets a plate on its end
+        let rafter = add(&mut m, steel([0.0, 3.0, 4.0], [5.0, 3.0, 5.0], "HEA 100"));
+        add(&mut m, steel([0.0, 3.0, 0.0], [0.0, 3.0, 4.0], "HEA 200"));
+        assert!(propose(&m).iter().any(|p| p.secondary == rafter && p.meeting == Meeting::Knee));
+        m.remove(rafter);
+        assert!(spacing(&gussets[0].kind).is_empty());
+        let whole = m.evaluate(brace).unwrap()[0].solid.volume();
+        let done = m.connect_frame();
+        assert!(done.refused.is_empty(), "{:?}", done.refused);
+        // each gusset: a plate, two bolts and a weld on each side of the plate, a hinge
+        for (id, _) in done.made.iter().filter(|(_, meeting)| *meeting == Meeting::Brace) {
+            let parts = m.evaluate(*id).unwrap();
+            assert_eq!(parts.iter().map(|p| p.class).collect::<Vec<_>>(), ["IfcPlate", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcFastener", "IfcFastener"]);
+            let Shape::Connection(c) = &m.get(*id).unwrap().shape else { panic!() };
+            assert_eq!((c.kind.fixity(), m.get(*id).unwrap().class(), m.get(*id).unwrap().name.as_str()), (Some(crate::Fixity::Pinned), "IfcElementAssembly", "Gusset plate"));
+            // the plate stands outside the column: none of it within the column's flange faces
+            let (lo, hi) = parts[0].solid.bounds();
+            let inside = if c.primary == a { hi.x.min(0.095) - lo.x.max(-0.095) } else { hi.x.min(5.095) - lo.x.max(4.905) };
+            assert!(inside < 1e-6, "{lo} {hi}");
+        }
+        // the brace is cut short at both ends and drilled for its bolts
+        assert!(m.evaluate(brace).unwrap()[0].solid.volume() < whole);
     }
 
     #[test]
