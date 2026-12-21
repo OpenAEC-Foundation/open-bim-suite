@@ -423,6 +423,7 @@ impl Studio {
 
     fn tool_id(tool: Tool) -> &'static str {
         match tool {
+            Tool::Dimension => "annotate.dimension",
             Tool::Distance => "measure.distance",
             Tool::Angle => "measure.angle",
             Tool::Area => "measure.area",

@@ -123,8 +123,8 @@ impl Document {
             if let Some(presentation) = &s.presentation { sheet["presentation"] = presentation.as_ref().clone(); }
             nodes.push(json!({"path": s.path, "attributes": {"o3v::sheet": sheet}}));
         }
-        if !nodes.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() {
-            nodes.push(json!({"path": uuid("o3v/drawings"), "children": children, "attributes": {"o3v::drawings": {"version": 1, "pile_high_water": self.pile_high_water, "project_fields": self.project_fields, "project_address": self.project_address, "dimension_styles": self.dimension_styles.0.iter().map(DimensionStyle::to_ifcx).collect::<Vec<_>>()}}}));
+        if !nodes.is_empty() || !self.dimensions_3d.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() {
+            nodes.push(json!({"path": uuid("o3v/drawings"), "children": children, "attributes": {"o3v::drawings": {"version": 1, "dimensions_3d": self.dimensions_3d.as_slice(), "pile_high_water": self.pile_high_water, "project_fields": self.project_fields, "project_address": self.project_address, "dimension_styles": self.dimension_styles.0.iter().map(DimensionStyle::to_ifcx).collect::<Vec<_>>()}}}));
         }
         nodes
     }
@@ -151,6 +151,15 @@ impl Document {
             if let Ok(values) = serde_json::from_value::<TitleFields>(fields.clone()) {
                 for (field, value) in values {
                     self.project_fields.entry(field).or_insert(value);
+                }
+            }
+        }
+        for list in nodes.iter().filter_map(|(_, a)| a.get("o3v::drawings")?.get("dimensions_3d")?.as_array()) {
+            for item in list {
+                if let Ok(dim) = serde_json::from_value::<Dimension3d>(item.clone()) {
+                    if dim.start != dim.end && !self.dimensions_3d.contains(&dim) {
+                        Arc::make_mut(&mut self.dimensions_3d).push(dim);
+                    }
                 }
             }
         }

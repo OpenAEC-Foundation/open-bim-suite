@@ -259,6 +259,10 @@ impl App {
     /// Starts a move, copy, turn or mirror of the selected modelled elements, or stops the one
     /// under way when it is chosen again. Nothing selected: nothing to do.
     pub(in crate::app) fn begin_transform(&mut self, kind: TransformKind) {
+        if self.editing_mesh() {
+            if kind == TransformKind::Move { self.edit_key('g'); }
+            return;
+        }
         if self.modeller.transform.as_ref().is_some_and(|t| t.kind == kind) {
             self.modeller.transform = None;
             return;

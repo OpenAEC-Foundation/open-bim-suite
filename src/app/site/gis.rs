@@ -582,7 +582,8 @@ mod tests {
         let scene = app.model.as_ref().unwrap();
         let entry = &app.models[index];
         let mut low = [f32::INFINITY; 3];
-        for layer in &scene.layers[entry.layers.clone()] {
+        for i in entry.layers.clone() {
+            let layer = &scene.layers[i];
             for p in layer.positions.chunks_exact(3) {
                 for k in 0..3 {
                     low[k] = low[k].min(p[k]);

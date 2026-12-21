@@ -301,7 +301,11 @@ impl Studio {
             Command::new(kind.id(), kind.label(l), go(Message::Transform(kind)))
                 .icon(small(kind.icon()), large(kind.icon()))
                 .toggle(app.modeller.transform.as_ref().is_some_and(|t| t.kind == kind))
-                .enabled(!app.selected_modelled().is_empty() || app.modeller.transform.is_some() || app.drawn_picked().is_some() || (kind != crate::app::transform::TransformKind::Align && !app.picked_modelled_grids().is_empty()))
+                .enabled(if app.editing_mesh() {
+                    kind == crate::app::transform::TransformKind::Move && app.mesh_selection_count() > 0 && !app.edit_follows_cursor()
+                } else {
+                    !app.selected_modelled().is_empty() || app.modeller.transform.is_some() || app.drawn_picked().is_some() || (kind != crate::app::transform::TransformKind::Align && !app.picked_modelled_grids().is_empty())
+                })
         }));
         // the Edit tools of the Draw tab, on the line or shape picked on a floor plan
         list.push(
@@ -382,11 +386,13 @@ impl Studio {
         );
         // dimensions, texts and sections in the floor plan or on the sheet shown
         let (annotatable, sections) = app.annotatable();
+        let in_scene = app.modeller.in_modeller && app.can_walk();
+        let dimension_on = if in_scene { app.measure.tool == Some(Tool::Dimension) } else { app.dimension_tool && annotatable };
         list.push(
-            Command::new("annotate.dimension", l.text("Maatvoering", "Dimension"), go(Message::DimensionTool(!app.dimension_tool)))
+            Command::new("annotate.dimension", l.text("Maatvoering", "Dimension"), go(Message::DimensionTool(!dimension_on)))
                 .icon(small("draw.dimension"), large("draw.dimension"))
-                .toggle(app.dimension_tool && annotatable)
-                .enabled(annotatable),
+                .toggle(dimension_on)
+                .enabled(annotatable || (in_scene && app.modeller.edit.is_none() && app.modeller.grid_edit.is_none() && app.modeller.sketch.is_none())),
         );
         // the standard dimensions of the drawing view shown
         let plan_shown = app.shown_drawing();
@@ -455,6 +461,7 @@ impl Studio {
         }
         for tool in Tool::ALL {
             let (id, icon) = match tool {
+                Tool::Dimension => ("annotate.dimension", "draw.dimension"),
                 Tool::Distance => ("measure.distance", "measure.distance"),
                 Tool::Angle => ("measure.angle", "measure.angle"),
                 Tool::Area => ("measure.area", "measure.area"),

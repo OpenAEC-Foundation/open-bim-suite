@@ -206,7 +206,7 @@ pub fn tools() -> Vec<Value> {
                 "distance": { "type": "number" }, "fov_deg": { "type": "number" },
                 "projection": { "type": "string", "enum": ["perspective", "orthographic"] }
             }), &[], false),
-        tool("navigate", "Move the camera relative to where it is, as dragging and the wheel do: orbit around the target (degrees), pan (metres, screen right/up), move forward (metres) and zoom (factor, 2 = twice as close). With a sheet open in its tab, zooms that sheet (factor) and pans it (pixels) instead.",
+        tool("navigate", "Move the camera relative to where it is, as dragging and the wheel do: orbit around the selection, marked pivot or camera target (degrees), pan (metres, screen right/up), move forward (metres) and zoom (factor, 2 = twice as close). With a sheet open in its tab, zooms that sheet (factor) and pans it (pixels) instead.",
             json!({
                 "orbit_yaw_deg": { "type": "number" }, "orbit_pitch_deg": { "type": "number" },
                 "pan_right": { "type": "number" }, "pan_up": { "type": "number" },
@@ -312,7 +312,7 @@ pub fn tools() -> Vec<Value> {
             json!({ "sheet": { "type": "string" }, "view": { "type": "string" } }), &["sheet", "view"], false),
         tool("hover", "Rest the pointer on a pixel of the last viewport screenshot, as moving the mouse there does: a tool's preview runs to it, and elements grabbed with G follow it.",
             json!({ "x": { "type": "number" }, "y": { "type": "number" } }), &["x", "y"], false),
-        tool("drag", "The Modeller, with the Select tool on: drag with the left button from one pixel of the last viewport screenshot to another, as the mouse does. It draws a selection box (to the right: what lies in it whole; to the left: what it touches too) over elements and grid lines, or, when it starts on a picked grid line, moves the picked grid lines. Tells what is selected after it and whether grid lines moved.",
+        tool("drag", "The Modeller, with Select or mesh editing active: drag with the left button from one pixel of the last viewport screenshot to another, as the mouse does. It draws a selection box (to the right: what lies in it whole; to the left: what it touches too) over elements, grid lines or mesh vertices, edges and faces. In mesh editing mesh_vertices counts the selected vertices. A drag starting on a picked grid line moves the picked grid lines. Tells what is selected after it and whether grid lines moved.",
             json!({
                 "from": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
                 "to": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },

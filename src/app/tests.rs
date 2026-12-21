@@ -977,6 +977,40 @@ fn selected_units_carry_the_selected_flag() {
 }
 
 #[test]
+fn orbit_holds_the_selection_on_screen_and_restores_the_marked_pivot() {
+    for ortho in [false, true] {
+        let mut app = App::default();
+        app.set_model(two_squares());
+        app.viewport_size = (1000., 800.);
+        app.camera.ortho = ortho;
+        app.camera.target = Vec3::new(1.2, 0.1, 0.);
+        app.camera.distance = 6.;
+        let mark = Vec3::new(0.3, 0.3, 0.);
+        app.nav.marked = Some(mark);
+        for (id, x) in [(20, 2.5), (10, 1.5)] {
+            app.click(Some(Pickable::Element(id)), id == 10);
+            let pivot = Vec3::new(x, 0.5, 0.);
+            let screen = |app: &App| app.camera.view_proj(1.25).project_point3(pivot).truncate();
+            let start = screen(&app);
+            let eye = app.camera.eye();
+            let _ = app.update(Message::Navigate(Navigate::Grab { x: 30., y: 40., width: 1000., height: 800., orbit: true }));
+            assert_eq!(app.pivot_overlay().unwrap().at, pivot);
+            for _ in 0..6 {
+                let _ = app.update(Message::Navigate(Navigate::Orbit { dx: 55., dy: -9. }));
+                assert!(screen(&app).distance(start) < 1e-4);
+            }
+            assert!(eye.distance(app.camera.eye()) > 1.);
+            let _ = app.update(Message::Navigate(Navigate::Release));
+            let _ = app.update(Message::Cube(CubeEvent::Orbit { dx: 50., dy: 20. }));
+            assert!(screen(&app).distance(start) < 1e-4);
+            let _ = app.update(Message::Cube(CubeEvent::OrbitEnd));
+        }
+        app.click(None, false);
+        assert_eq!(app.orbit_anchor(), Some(mark));
+    }
+}
+
+#[test]
 fn the_exploded_view_is_picked_and_framed_where_it_is_drawn() {
     let mut app = App::default();
     app.set_model(two_squares());
@@ -1014,6 +1048,66 @@ fn explode_controls_send_messages() {
     ui.click("Reset").expect("Reset button");
     let messages: Vec<Message> = ui.into_messages().collect();
     assert!(matches!(messages[..], [Message::ExplodeMode(ExplodeMode::Elements), Message::ResetExplode]), "{messages:?}");
+}
+
+#[test]
+fn dimension_in_3d_uses_two_snaps_then_an_offset_in_empty_space() {
+    use crate::model::Layer;
+    let layer = Layer {
+        name: "Plate".into(),
+        positions: vec![0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 1.0, 0.0, 0.0, 1.0, 0.0],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        ..Layer::default()
+    };
+    let mut app = App::default();
+    app.set_model(Arc::new(Model::new(PathBuf::from("x.obj"), "OBJ", vec![layer])));
+    app.camera.set_preset(ViewPreset::Top);
+    app.fit();
+    let (w, h) = app.viewport_size;
+    let vp = app.camera.view_proj(w / h);
+    let screen = |p: Vec3| {
+        let n = vp.project_point3(p);
+        ((n.x + 1.0) * 0.5 * w, (1.0 - n.y) * 0.5 * h)
+    };
+
+    app.modeller.in_modeller = true;
+    let _ = app.update(Message::DimensionTool(true));
+    let pick = |app: &mut App, (x, y)| {
+        let _ = app.update(Message::Navigate(Navigate::Pick { x, y, width: w, height: h, add: false }));
+    };
+    let (ax, ay) = screen(Vec3::ZERO);
+    let a = (ax - 2., ay + 2.);
+    let b = screen(Vec3::new(1.99, 0.01, 0.));
+    {
+        pick(&mut app, a);
+        pick(&mut app, a);
+        assert_eq!(app.measure.picks.len(), 1);
+        pick(&mut app, b);
+        assert!(app.measure.placing_dimension() && app.measure.results.is_empty());
+        assert!(app.hover_request.is_some());
+        let _ = app.update(Message::Escape);
+        assert!(app.measure.picks.is_empty() && app.measure.tool == Some(Tool::Dimension));
+    }
+    pick(&mut app, a);
+    pick(&mut app, b);
+    let (x, y) = screen(Vec3::new(1., -0.25, 0.));
+    let _ = app.update(Message::Navigate(Navigate::Hover { x, y, width: w, height: h }));
+    let preview = app.measure.dimension_at(vp, x, y, w, h).unwrap();
+    pick(&mut app, (x, y));
+    let _ = app.update(Message::Escape);
+    assert!(app.measure.tool.is_none());
+    let [saved] = app.document.dimensions_3d.as_slice() else { panic!("expected one placed dimension") };
+    let dim = crate::measure::Measurement::from_dimension(saved);
+    assert!((dim.value().1 - 2.).abs() < 1e-5);
+    assert!(dim.anchor().distance(preview.anchor()) < 1e-5);
+    assert!(dim.anchor().distance(Vec3::new(1., -0.25, 0.)) < 0.002);
+    let placed = app.document.dimensions_3d.clone();
+    let _ = app.update(Message::Undo);
+    assert!(app.document.dimensions_3d.is_empty());
+    let _ = app.update(Message::Redo);
+    assert_eq!(app.document.dimensions_3d, placed);
+    let _ = app.update(Message::DeleteDimension3d(0));
+    assert!(app.document.dimensions_3d.is_empty());
 }
 
 #[test]

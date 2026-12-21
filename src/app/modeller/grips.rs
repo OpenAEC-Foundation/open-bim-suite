@@ -71,6 +71,7 @@ impl App {
             self.wall_grips(&shape, &mut points);
         }
         Some(EditOverlay {
+            wall_edges: None,
             mesh: None,
             selected_sketch_line: None,
             picked: vec![false; points.len()],

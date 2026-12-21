@@ -164,6 +164,7 @@ impl App {
             points[2] = (a + c) * 0.5;
         }
         Some(EditOverlay {
+            wall_edges: None,
             mesh: None,
             selected_sketch_line: None,
             picked: (0..points.len()).map(|i| i == index).collect(),

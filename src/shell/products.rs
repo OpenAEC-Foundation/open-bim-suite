@@ -47,6 +47,10 @@ impl Studio {
         } else if product != Product::Modeller && self.app.explorer_tab == browser {
             self.app.explorer_tab = model;
         }
+        if product != Product::Modeller { self.app.modeller.grid_name = None; }
+        if product != Product::Modeller && self.app.measure.tool == Some(crate::measure::Tool::Dimension) {
+            self.app.measure.toggle(crate::measure::Tool::Dimension);
+        }
         self.prefs.product = product;
         self.app.modeller.in_modeller = product == Product::Modeller;
         self.backstage = false;

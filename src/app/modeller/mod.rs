@@ -36,6 +36,7 @@ pub mod stair_studio;
 mod drawing_set;
 mod trace;
 pub mod grids;
+pub mod grid_name;
 pub mod browser;
 pub mod cursor3d;
 pub mod curtain;
@@ -310,6 +311,7 @@ pub struct Modeller {
     pub lock_new_grids: bool,
     /// The length being typed for the picked grid lines, in metres; `None`: showing theirs.
     pub grid_length: Option<String>,
+    pub grid_name: Option<grid_name::GridName>,
     /// The tool on the grid of curtain walls that is on (see `curtain`).
     pub curtain: Option<curtain::CurtainTool>,
     /// The picked grid lines being dragged (see `grids::GridDrag`).
@@ -402,6 +404,7 @@ pub struct Step {
     pub house: Option<Arc<bim_library::house::HouseStyle>>,
     /// What is drawn by hand on the views: a line drawn, moved or removed is a step too.
     pub drawn: Arc<crate::document::Drawn>,
+    pub dimensions_3d: Arc<Vec<crate::document::Dimension3d>>,
 }
 
 impl Modeller {
@@ -1317,7 +1320,7 @@ impl App {
             let sources: Vec<Arc<Model>> = self.models.iter().map(|e| e.model.clone()).collect();
             let moves: Vec<_> = self.models.iter().map(|e| e.placed.moved).collect();
             let turns: Vec<_> = self.models.iter().map(|e| e.placed.turned).collect();
-            let mut combined = Model::combine_labelled(&sources, &moves, &turns, &self.model_labels());
+            let mut combined = Model::combine_edited(&sources, &moves, &turns, &self.model_labels(), &mut self.modeller.kept.properties);
             // a project that took over an opened file's walls is an IFCX document of its own
             if let Some(file) = &self.modeller.project_file {
                 combined.path = file.clone();
@@ -1331,7 +1334,7 @@ impl App {
     /// Puts `model` in the place of the scene shown, keeping the camera, the views and the
     /// document: what follows the scene's layers and ids is built again.
     fn replace_scene(&mut self, model: Arc<Model>) {
-        self.model = Some(model.clone());
+        let previous = self.model.replace(model.clone());
         self.visible = model.layers.iter().map(|l| !l.hidden).collect();
         self.restore_model_visibility();
         self.sel.clear();
@@ -1342,7 +1345,8 @@ impl App {
         self.measure.forget_edges();
         self.cuts.clear();
         self.cut_epoch += 1;
-        self.explode_index = Some(Arc::new(crate::explode::ExplodeIndex::new(&model)));
+        let reuse = previous.as_deref().zip(self.explode_index.as_deref());
+        self.explode_index = Some(Arc::new(crate::explode::ExplodeIndex::rebuild(&model, reuse)));
         self.update_explode();
         if let Some(b) = self.world_bounds() {
             self.camera.scene_radius = self.camera.scene_radius.max(b.radius());
@@ -1666,6 +1670,7 @@ struct Shown {
 /// (a material's colour, a type's name) changed.
 #[derive(Debug, Clone, Default)]
 pub struct Kept {
+    properties: crate::model::EditProperties,
     model: Option<bim_core::Model>,
     levels: Vec<(String, String)>,
     library: Option<bim_library::Library>,

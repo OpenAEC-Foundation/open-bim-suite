@@ -77,6 +77,11 @@ impl App {
         self.sel.items().iter().copied().chain(structural).map(|i| self.item_key(i))
     }
 
+    pub(crate) fn scene_dimensions(&self) -> impl Iterator<Item = (usize, &crate::document::Dimension3d)> {
+        let scene = self.can_walk();
+        self.document.dimensions_3d.iter().enumerate().filter(move |(_, d)| scene && d.view.as_deref() == self.active_plan.as_deref())
+    }
+
     pub(crate) fn pick(&mut self, x: f32, y: f32, width: f32, height: f32, add: bool) {
         let Some(model) = self.model.clone() else { return };
         let (width, height) = (width.max(1.0), height.max(1.0));
@@ -114,6 +119,28 @@ impl App {
             return self.edit_click();
         }
         if let Some(tool) = self.measure.tool.filter(|_| !self.plane_picking) {
+            if tool == Tool::Dimension && !(self.annotates && self.modeller.in_modeller && self.can_walk()) {
+                return;
+            }
+            if self.measure.placing_dimension() {
+                let vp = self.camera.view_proj(width / height.max(1.));
+                if let Some(crate::measure::Measurement::Dimension { span, offset }) = self.measure.dimension_at(vp, x, y, width, height) {
+                    let dim = crate::document::Dimension3d {
+                        view: self.active_plan.as_deref().map(str::to_owned),
+                        start: span.p1.to_array(),
+                        end: span.p2.to_array(),
+                        offset: offset.to_array(),
+                        extensions: span.extensions.iter().map(|(a, b)| (a.to_array(), b.to_array())).collect(),
+                    };
+                    if !self.document.dimensions_3d.contains(&dim) {
+                        std::sync::Arc::make_mut(&mut self.document.dimensions_3d).push(dim);
+                    }
+                    self.measure.picks.clear();
+                    self.measure.hover = None;
+                    self.hover_request = None;
+                }
+                return;
+            }
             let screen = self.screen(width, height);
             let holds = self.hover_scene_holds() && self.measure.hover.as_ref().is_some_and(|h| h.holds_for(&screen, Vec2::new(x, y)));
             if !holds {
@@ -121,6 +148,10 @@ impl App {
             }
             let Some(hover) = self.measure.hover.clone() else { return };
             self.measure.click(&model, &hover, &self.model_matrix());
+            if self.measure.placing_dimension() {
+                self.measure.hover = None;
+                self.hover_request = Some((x, y, width, height));
+            }
             if self.moving_model.is_some() {
                 self.move_model_by_line();
                 return;
@@ -559,7 +590,18 @@ impl App {
 
     /// What a measure click at (x, y) would take.
     fn measure_hover(&mut self, model: &Model, x: f32, y: f32, width: f32, height: f32) -> Option<Hover> {
-        let (origin, dir, hit) = self.cast(model, x, y, width, height);
+        let mut ray = self.cast(model, x, y, width, height);
+        let outside = ray.2.is_none();
+        if outside && self.measure.tool == Some(Tool::Dimension) {
+            // A corner or silhouette is often just outside the triangle. Find
+            // a nearby visible surface, but snap against the actual cursor.
+            let r = crate::measure::SNAP_PX * 0.7;
+            for (dx, dy) in [(r, 0.), (-r, 0.), (0., r), (0., -r), (r, r), (-r, r), (r, -r), (-r, -r)] {
+                ray = self.cast(model, x + dx, y + dy, width, height);
+                if ray.2.is_some() { break; }
+            }
+        }
+        let (origin, dir, hit) = ray;
         let (l, t, s) = hit?;
         // the point on the triangle as it is (the exploded view is off while measuring)
         let (point, _) = face_at(&model.layers[l], t, origin - s, dir)?;
@@ -567,11 +609,14 @@ impl App {
         let pointer = Pointer { screen: self.screen(width, height), cursor: Vec2::new(x, y), shown: &shown };
         self.hover_scene = Some(self.hover_scene());
         self.measure.hover_at(model, l, t, point, &self.model_matrix(), &pointer)
+            .filter(|h| !outside || h.kind != crate::measure::hover::SnapKind::Face)
     }
 
     /// Looks up what the cursor rests on for the measure tool. The next lookup waits twice as long
     /// as the last one took, so a large model keeps responding (the frame ticks come back for it).
     pub(in crate::app) fn update_hover(&mut self) {
+        // Positioning the offset only needs the cursor, never a mesh hit.
+        if self.measure.placing_dimension() { return; }
         let Some((x, y, width, height)) = self.hover_request else { return };
         let Some(model) = self.model.clone().filter(|_| self.measure.tool.is_some() && !self.plane_picking) else {
             self.hover_request = None;

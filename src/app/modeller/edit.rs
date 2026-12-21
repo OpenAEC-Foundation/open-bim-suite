@@ -182,6 +182,9 @@ impl App {
 
     /// Keep point editing available separately for moving an axis in plan.
     pub(in crate::app) fn toggle_profile(&mut self) {
+        if self.mesh_box_ready() {
+            return self.edit_key('g');
+        }
         if self.modeller.edit.is_none() && self.modeller.sketch.is_none() && self.modeller.grid_edit.is_none()
             && self.modeller.rebar_edit.is_none() && self.selected_rebar_key().is_none() && !self.can_edit_grid_ends()
         {
@@ -310,7 +313,10 @@ impl App {
         let Some((points, _)) = self.edit_points_now() else { return };
         let origin = points.get(anchor).copied().unwrap_or_else(|| points.iter().sum::<DVec3>() / points.len().max(1) as f64);
         if let Some(edit) = self.modeller.edit.as_mut() {
-            if let Some(mesh) = &mut edit.mesh { mesh.anchor_pending = by_key; }
+            if let Some(mesh) = &mut edit.mesh {
+                mesh.anchor_pending = by_key;
+                if by_key { mesh.boxed = false; }
+            }
             edit.grab = Some(Grab { from: points, origin, delta: DVec3::ZERO, axis: None, by_key, typed: String::new() });
         }
         self.modeller.refusal = None;
@@ -355,6 +361,7 @@ impl App {
                 if mode != mesh.mode {
                     edit.picked.clear();
                     mesh.mode = mode;
+                    mesh.boxed = false;
                 }
             }
         }
@@ -386,6 +393,7 @@ impl App {
             'a' => {
                 if let Some(n) = self.edit_points_now().map(|(points, _)| points.len()) {
                     if let Some(edit) = self.modeller.edit.as_mut() {
+                        if let Some(mesh) = &mut edit.mesh { mesh.boxed = false; }
                         edit.picked = if edit.picked.len() == n { Vec::new() } else { (0..n).collect() };
                     }
                 }
@@ -408,7 +416,7 @@ impl App {
     }
 
     /// Whether the viewport must report where the cursor rests (G's move follows it).
-    pub(in crate::app) fn edit_follows_cursor(&self) -> bool {
+    pub(crate) fn edit_follows_cursor(&self) -> bool {
         self.modeller.edit.as_ref().and_then(|e| e.grab.as_ref()).is_some_and(|g| g.by_key)
     }
 
@@ -512,6 +520,7 @@ impl App {
         if let Some(edit) = self.modeller.edit.as_mut() {
             edit.grab = None;
             if let Some(mesh) = &mut edit.mesh {
+                if moved { mesh.boxed = false; }
                 mesh.points = points;
                 self.modeller.refusal = None;
                 return;
@@ -562,16 +571,10 @@ impl App {
         }
         let mut picked = vec![false; points.len()];
         for &i in &edit.picked { if let Some(mark) = picked.get_mut(i) { *mark = true; } }
-        let mesh = edit.mesh.as_ref().map(|m| (m.edges.clone(), m.mode, self.edit_follows_cursor()));
-        let selected_sketch_line = edit.mesh.as_ref().map(|_| {
-            let mut stroke = Vec::new();
-            if matches!(edit.picked.len(), 2 | 3) {
-                stroke.extend(edit.picked.iter().map(|&i| points[i].as_vec3()));
-                if stroke.len() == 3 { stroke.push(stroke[0]); }
-            }
-            stroke
-        });
+        let mesh = edit.mesh.as_ref().map(|m| (m.edges.clone(), m.mode, edit.grab.is_some()));
+        let selected_sketch_line = edit.mesh.as_ref().map(|_| Vec::new());
         Some(EditOverlay {
+            wall_edges: None,
             selected_sketch_line,
             points: points.iter().map(|p| p.as_vec3()).collect(),
             closed,
@@ -643,6 +646,8 @@ pub struct EditOverlay {
     pub lines: Option<Vec<[Vec3; 2]>>,
     /// Projected as a heavier stroke. An open sketch owns left clicks even before a line is picked.
     pub selected_sketch_line: Option<Vec<Vec3>>,
+    /// A wall profile, with its draggable straight segments in pick mode.
+    pub wall_edges: Option<Vec<(usize, [Vec3; 2])>>,
     pub picked: Vec<bool>,
     /// Model to clip space.
     pub view_proj: Mat4,
@@ -654,6 +659,9 @@ pub struct EditOverlay {
 #[derive(Default)]
 pub struct EditState {
     dragging: bool,
+    drag_offset: iced::Vector,
+    /// An empty-space drag stays local to the canvas until the mouse is released.
+    mesh_box: Option<(Point, Point, bool)>,
     hover: Option<usize>,
     ctrl: bool,
 }
@@ -665,6 +673,15 @@ pub(crate) fn project(view_proj: &Mat4, size: Size, p: Vec3) -> Option<Point> {
 }
 
 impl EditOverlay {
+    // Use the visible midpoint even in perspective. Keep the corner grips clear on short edges.
+    fn edge_grips(&self, size: Size) -> impl Iterator<Item = (usize, Point)> + '_ {
+        self.wall_edges.iter().flatten().filter_map(move |&(i, [a, b])| {
+            let a = project(&self.view_proj, size, a)?;
+            let b = project(&self.view_proj, size, b)?;
+            (a.distance(b) >= 44.).then(|| (self.points.len() + i, a + (b - a) * 0.5))
+        })
+    }
+
     /// The point under `at` (viewport pixels), the nearest within reach.
     pub(crate) fn handle_at(&self, size: Size, at: Point) -> Option<usize> {
         if self.mesh.as_ref().is_some_and(|(_, mode, moving)| *moving || *mode != super::mesh_edit::Mode::Vertex) { return None; }
@@ -672,7 +689,8 @@ impl EditOverlay {
             .iter()
             .enumerate()
             .filter_map(|(i, p)| project(&self.view_proj, size, *p).map(|s| (i, s.distance(at))))
-            .filter(|(_, d)| *d <= HANDLE_PIXELS)
+            .chain(self.edge_grips(size).map(|(i, p)| (i, p.distance(at))))
+            .filter(|(_, d)| *d <= if self.wall_edges.is_some() { 11. } else { HANDLE_PIXELS })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
     }
@@ -690,7 +708,16 @@ impl canvas::Program<Message> for EditOverlay {
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 let at = cursor.position_in(bounds);
                 if state.dragging {
-                    let at = at?;
+                    if let Some((_, to, _)) = &mut state.mesh_box {
+                        if self.mesh.as_ref().is_some_and(|(_, _, moving)| !moving) {
+                            if let Some(p) = cursor.position() {
+                                *to = Point::new(p.x - bounds.x, p.y - bounds.y);
+                            }
+                            return Some(canvas::Action::request_redraw().and_capture());
+                        }
+                        state.mesh_box = None;
+                    }
+                    let at = at? + state.drag_offset;
                     return Some(canvas::Action::publish(Message::from(EditEvent::Drag { x: at.x, y: at.y, width: bounds.width, height: bounds.height })).and_capture());
                 }
                 let hover = at.and_then(|p| self.handle_at(bounds.size(), p));
@@ -701,9 +728,12 @@ impl canvas::Program<Message> for EditOverlay {
             }
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let at = cursor.position_in(bounds)?;
+                state.drag_offset = iced::Vector::ZERO;
+                state.mesh_box = None;
                 let Some(index) = self.handle_at(bounds.size(), at) else {
-                    if self.mesh.is_some() {
+                    if let Some((_, _, moving)) = &self.mesh {
                         state.dragging = true;
+                        if !moving { state.mesh_box = Some((at, at, state.ctrl)); }
                         let pick = Message::MeshPress { x: at.x, y: at.y, width: bounds.width, height: bounds.height, add: state.ctrl };
                         return Some(canvas::Action::publish(pick).and_capture());
                     }
@@ -711,16 +741,30 @@ impl canvas::Program<Message> for EditOverlay {
                     let pick = crate::viewport::Navigate::Pick { x: at.x, y: at.y, width: bounds.width, height: bounds.height, add: state.ctrl };
                     return Some(canvas::Action::publish(Message::Navigate(pick)).and_capture());
                 };
+                if let Some((_, centre)) = self.edge_grips(bounds.size()).find(|(i, _)| *i == index) {
+                    state.drag_offset = centre - at;
+                }
                 state.dragging = true;
                 Some(canvas::Action::publish(Message::from(EditEvent::Press { index, add: state.ctrl })).and_capture())
             }
             iced::Event::Window(iced::window::Event::Unfocused) => {
                 state.ctrl = false;
+                state.mesh_box = None;
                 state.hover = None;
                 std::mem::take(&mut state.dragging).then(|| canvas::Action::publish(Message::from(EditEvent::Release)))
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.dragging => {
                 state.dragging = false;
+                if let Some((from, to, add)) = state.mesh_box.take() {
+                    let end = cursor.position().map_or(to, |p| Point::new(p.x - bounds.x, p.y - bounds.y));
+                    if from.distance(end) >= 4. && self.mesh.as_ref().is_some_and(|(_, _, moving)| !moving) {
+                        let rect = crate::viewport::Navigate::Box {
+                            x0: from.x, y0: from.y, x1: end.x, y1: end.y,
+                            width: bounds.width, height: bounds.height, done: true, add,
+                        };
+                        return Some(canvas::Action::publish(Message::Navigate(rect)).and_capture());
+                    }
+                }
                 Some(canvas::Action::publish(Message::from(EditEvent::Release)).and_capture())
             }
             _ => None,
@@ -760,15 +804,37 @@ impl canvas::Program<Message> for EditOverlay {
                 }
             }
         });
-        frame.stroke(&lines, canvas::Stroke::default().with_color(self.ink).with_width(1.5));
+        let wall = self.wall_edges.is_some();
+        let ink = if wall { Color::from_rgb8(135, 23, 194) } else { self.ink };
+        let active = if wall { Color::from_rgb8(0, 94, 201) } else { self.ink };
+        let stroke = |color, width| canvas::Stroke::default().with_color(color).with_width(width);
+        if wall {
+            frame.stroke(&lines, stroke(Color::WHITE, 6.0));
+        }
+        frame.stroke(&lines, stroke(ink, if wall { 3.0 } else { 1.5 }));
         if let Some(line) = &self.selected_sketch_line {
             for segment in line.windows(2) {
                 if let (Some(a), Some(b)) = (project(&self.view_proj, bounds.size(), segment[0]), project(&self.view_proj, bounds.size(), segment[1])) {
-                    frame.stroke(&Path::line(a, b), canvas::Stroke::default().with_color(self.ink).with_width(3.5));
+                    frame.stroke(&Path::line(a, b), stroke(active, if wall { 4.0 } else { 3.5 }));
                 }
             }
         }
-        if let Some((_, mode, _)) = &self.mesh {
+        if let Some((edges, mode, _)) = &self.mesh {
+            let selected_ink = Color::from_rgb8(0, 94, 201);
+            if *mode != super::mesh_edit::Mode::Vertex && self.picked.iter().any(|&v| v) {
+                let selected = Path::new(|path| {
+                    for &[i, j] in edges.iter() {
+                        if self.picked[i] && self.picked[j] {
+                            if let (Some(a), Some(b)) = (shown[i], shown[j]) {
+                                path.move_to(a);
+                                path.line_to(b);
+                            }
+                        }
+                    }
+                });
+                frame.stroke(&selected, stroke(Color::WHITE, 5.));
+                frame.stroke(&selected, stroke(selected_ink, 3.));
+            }
             // Independent quads avoid tessellating one self-overlapping fill
             // when thousands of vertices project to the same few pixels.
             for selected in [false, true] {
@@ -779,14 +845,51 @@ impl canvas::Program<Message> for EditOverlay {
                     let r = if state.hover == Some(i) { 5.5 } else if n > 100 { 1.8 } else { 3.5 };
                     if p.x < -r || p.y < -r || p.x > bounds.width+r || p.y > bounds.height+r { continue; }
                     let mut square = |r:f32, color| frame.fill_rectangle(Point::new(p.x-r,p.y-r), Size::new(2.*r,2.*r), color);
-                    square(r+0.5,self.ink);
-                    if !selected { square(r-0.5,self.fill); }
+                    if selected {
+                        square(r + 1.8, Color::WHITE);
+                        square(r + 0.5, selected_ink);
+                    } else {
+                        square(r + 0.5, self.ink);
+                        square(r - 0.5, self.fill);
+                    }
                 }
+            }
+            if let Some((a, b, _)) = state.mesh_box.filter(|(a, b, _)| a.distance(*b) >= 4.) {
+                let overlay = crate::viewport::box_select::BoxOverlay {
+                    from: glam::Vec2::new(a.x, a.y), to: glam::Vec2::new(b.x, b.y),
+                };
+                let mut layers = vec![frame.into_geometry()];
+                layers.extend(canvas::Program::<Message>::draw(&overlay, &(), renderer, _theme, bounds, _cursor));
+                return layers;
             }
             return vec![frame.into_geometry()];
         }
+        if wall {
+            for (i, p) in self.edge_grips(bounds.size()) {
+                let hover = state.hover == Some(i);
+                let r = if hover { 9. } else { 7. };
+                let diamond = Path::new(|path| {
+                    path.move_to(Point::new(p.x, p.y - r));
+                    path.line_to(Point::new(p.x + r, p.y));
+                    path.line_to(Point::new(p.x, p.y + r));
+                    path.line_to(Point::new(p.x - r, p.y));
+                    path.close();
+                });
+                frame.fill(&diamond, if hover { active } else { ink });
+                frame.stroke(&diamond, stroke(Color::WHITE, 2.));
+            }
+        }
         for (i, p) in shown.iter().enumerate() {
             let Some(p) = p else { continue };
+            if wall {
+                let hover = state.hover == Some(i);
+                let r = if hover { 7. } else { 5.5 };
+                let rect = Path::rectangle(Point::new(p.x-r, p.y-r), Size::new(2.*r, 2.*r));
+                frame.stroke(&rect, stroke(Color::WHITE, 5.));
+                frame.fill(&rect, if self.picked[i] || hover { active } else { Color::WHITE });
+                frame.stroke(&rect, stroke(if self.picked[i] || hover { active } else { ink }, 2.));
+                continue;
+            }
             let half = if state.hover == Some(i) { 6.0 } else if n > 100 { 2.0 } else { 4.5 };
             let square = Path::rectangle(Point::new(p.x - half, p.y - half), Size::new(2.0 * half, 2.0 * half));
             frame.fill(&square, if self.picked[i] { self.ink } else { self.fill });
@@ -797,11 +900,12 @@ impl canvas::Program<Message> for EditOverlay {
 
     fn mouse_interaction(&self, state: &EditState, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction {
         if state.dragging {
+            if state.mesh_box.is_some() { return mouse::Interaction::Crosshair; }
             return mouse::Interaction::Grabbing;
         }
         // An interaction on this full-size layer hides the pointer from the
         // scene below it. The scene supplies the crosshair in profile and mesh mode.
-        if self.selected_sketch_line.is_some() {
+        if self.selected_sketch_line.is_some() && self.wall_edges.as_ref().is_none_or(Vec::is_empty) {
             return mouse::Interaction::None;
         }
         match cursor.position_in(bounds) {
@@ -838,7 +942,8 @@ pub(super) fn check_tab_navigation(app: &App) {
     }
     send(mouse::Event::ButtonReleased(mouse::Button::Middle), 510.);
     assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Zoom { .. }))), "wheel blocked: {messages:?}");
-    assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Orbit { .. }))), "drag blocked: {messages:?}");
+    assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Pan { .. }))), "middle drag must pan: {messages:?}");
+    messages.clear();
     let cursor = mouse::Cursor::Available(Point::new(520., 355.));
     let events = [
         iced::Event::Keyboard(keyboard::Event::ModifiersChanged(keyboard::Modifiers::SHIFT)),
@@ -850,7 +955,7 @@ pub(super) fn check_tab_navigation(app: &App) {
         let event = iced::Event::Mouse(mouse::Event::CursorMoved { position });
         let _ = ui.update(&[event], mouse::Cursor::Available(position), &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
     }
-    assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Pan { .. }))), "pan blocked: {messages:?}");
+    assert!(messages.iter().any(|m| matches!(m, Message::Navigate(Navigate::Orbit { .. }))), "Shift + middle must orbit: {messages:?}");
 }
 
 #[cfg(test)]

@@ -397,6 +397,7 @@ pub enum Message {
     /// A structural hover grid built off the UI thread (`None`: the build was dropped).
     StructuralGrid(Option<structural::BuiltGrid>),
     MeasureDelete(usize),
+    DeleteDimension3d(usize),
     /// The text the next remark in the model gets.
     MeasureNote(String),
     MeasureClear,
@@ -477,6 +478,8 @@ pub enum Message {
     /// New grid lines are locked as they are made, or not.
     GridLockNew(bool),
     /// The length typed for the picked grid lines (metres); Enter sets it.
+    GridNameTyped(String),
+    GridNameApply,
     GridLength(String),
     GridLengthDone,
     /// A tool on the grid of curtain walls: on, or off when it is on.

@@ -36,6 +36,7 @@ pub enum ModelKey {
     DrawCircle,
     DrawArc,
     DrawEllipse,
+    Trim,
     /// Another element like the one selected: its tool, with its type and sizes.
     CreateSimilar,
     /// G: grabs the picked points in edit mode, else moves the selection.
@@ -74,6 +75,7 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("sl", ModelKey::Slab),
     ("se", ModelKey::Section),
     ("tx", ModelKey::Text),
+    ("tr", ModelKey::Trim),
     ("li", ModelKey::DrawLine),
     ("pl", ModelKey::DrawPolyline),
     ("ar", ModelKey::DrawArc),
@@ -237,6 +239,7 @@ mod tests {
             ('m', 'm', ModelKey::Mirror),
             ('c', 's', ModelKey::CreateSimilar),
             ('t', 'x', ModelKey::Text),
+            ('t', 'r', ModelKey::Trim),
             ('z', 'a', ModelKey::ZoomAll),
         ] {
             assert_eq!(pair(a, b), vec![key], "{a}{b}");

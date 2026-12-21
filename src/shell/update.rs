@@ -351,10 +351,12 @@ impl Studio {
             Msg::Key(press) => {
                 use iced::keyboard::{key::Named, Key};
                 if press.key == Key::Named(Named::Escape) {
-                    // a letter waiting for its pair goes, and nothing else
-                    if self.keys.pending().is_some() {
+                    if let Some(first) = self.keys.pending() {
                         self.keys.clear();
-                        return Task::none();
+                        // In a sketch T already ran, so Escape must also stop the tool.
+                        if first != 't' || self.app.modeller.sketch.is_none() {
+                            return Task::none();
+                        }
                     }
                     if self.dialog.is_some() {
                         return self.update(Msg::Dialog(None));
@@ -407,6 +409,19 @@ impl Studio {
                 let sketching = self.app.modeller.sketch.is_some();
                 if self.dialog.is_none() && sketching && !press.modifiers.control() && !press.modifiers.alt() {
                     if let Key::Character(c) = &press.key {
+                        // T starts Trim immediately. Consume the R of TR before the
+                        // single-letter rectangle shortcut can take over.
+                        if c.eq_ignore_ascii_case("t") {
+                            self.keys.clear();
+                            self.keys.steps('t', Instant::now());
+                            return self.update(Msg::App(Message::EditKey('t')));
+                        }
+                        if self.keys.pending() == Some('t') && c.eq_ignore_ascii_case("r") {
+                            use crate::app::modeller::keys::{ModelKey, Step};
+                            if self.keys.press('r', Instant::now()).contains(&ModelKey::Trim) {
+                                return self.key_step(Step::Key(ModelKey::Trim));
+                            }
+                        }
                         if c.eq_ignore_ascii_case("c") || (self.keys.pending() == Some('c') && c.eq_ignore_ascii_case("o")) {
                             use crate::app::modeller::keys::{ModelKey, Step};
                             let steps = self.keys.steps(c.chars().next().unwrap(), Instant::now());
@@ -418,7 +433,7 @@ impl Studio {
                     }
                     self.keys.clear();
                     if let Key::Character(c) = &press.key {
-                        if let Some(c) = c.chars().next().filter(|c| "glrcaotphGLRCAOTPH".contains(*c)) {
+                        if let Some(c) = c.chars().next().filter(|c| "glrcaophGLRCAOPH".contains(*c)) {
                             return self.update(Msg::App(Message::EditKey(c)));
                         }
                     }
@@ -428,6 +443,19 @@ impl Studio {
                         // and while a point is grabbed, the digits of a typed distance
                         let grabbed = self.app.modeller.edit.as_ref().is_some_and(|e| e.grab.is_some());
                         let mesh = self.app.editing_mesh();
+                        if mesh && !grabbed {
+                            use crate::app::modeller::keys::ModelKey;
+                            if c.eq_ignore_ascii_case("m") {
+                                self.keys.clear();
+                                self.keys.steps('m', Instant::now());
+                                return Task::none();
+                            }
+                            if c.eq_ignore_ascii_case("v") && self.keys.pending() == Some('m')
+                                && self.keys.press('v', Instant::now()).contains(&ModelKey::Move) {
+                                return self.update(Msg::App(Message::EditKey('g')));
+                            }
+                            self.keys.clear();
+                        }
                         if let Some(c) = c.chars().next().filter(|c| (mesh && "123".contains(*c)) || "gxyzaGXYZA".contains(*c) || (grabbed && crate::app::modeller::typed_move::DIGITS.contains(*c))) {
                             return self.update(Msg::App(Message::EditKey(c)));
                         }

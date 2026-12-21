@@ -864,11 +864,12 @@ impl ScenePipeline {
             // A new scene id after an edit need not invalidate all reference buffers.
             // Chunk bounds are in model coordinates, independent of the grouping grid.
             if let Some(buffer) = buffers.next() {
-                if previous.as_ref().and_then(|m| m.layers.get(l)).is_some_and(|old| {
-                    same_mesh_buffers(old, layer)
-                        && previous_units.as_ref().and_then(|e| e.vertex_units.get(l))
-                            == explode.and_then(|e| e.vertex_units.get(l))
-                }) {
+                let unchanged = previous.as_ref().is_some_and(|old| {
+                    (!layer.points && layer.splats.is_none() && old.layers.shared_with(l, &model.layers))
+                        || old.layers.get(l).is_some_and(|prior| same_mesh_buffers(prior, layer))
+                });
+                if unchanged && previous_units.as_ref().and_then(|e| e.vertex_units.get(l))
+                    == explode.and_then(|e| e.vertex_units.get(l)) {
                     self.layers.push(buffer);
                     continue;
                 }

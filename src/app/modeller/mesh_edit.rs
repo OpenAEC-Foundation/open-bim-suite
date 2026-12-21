@@ -4,7 +4,7 @@ use super::edit::Edit;
 use crate::app::{App, ModelEntry};
 use crate::model::{ElementKey, Model};
 use crate::selection::Pickable;
-use glam::{DVec3, Vec3};
+use glam::{DVec3, Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -31,6 +31,8 @@ pub(in crate::app) struct Mesh {
     pub edges: Arc<Vec<[usize; 2]>>,
     pub mode: Mode,
     pub anchor_pending: bool,
+    /// Tab starts a move immediately after a non-empty box selection.
+    pub boxed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +40,29 @@ pub(in crate::app) enum Mode {
     Vertex,
     Edge,
     Face,
+}
+
+/// Window selection requires containment. Crossing uses the separating axes of
+/// both polygons, so a rectangle entirely inside a triangle counts as well.
+fn box_hits<const N: usize>(points: [Vec2; N], lo: Vec2, hi: Vec2, crossing: bool) -> bool {
+    if !crossing {
+        return points.iter().all(|p| p.cmpge(lo).all() && p.cmple(hi).all());
+    }
+    let middle = (lo + hi) * 0.5;
+    let half = (hi - lo) * 0.5;
+    let overlaps = |axis: Vec2| {
+        let r = axis.abs().dot(half);
+        let mut min = f32::INFINITY;
+        let mut max = f32::NEG_INFINITY;
+        for p in &points {
+            let d = (*p - middle).dot(axis);
+            min = min.min(d);
+            max = max.max(d);
+        }
+        min <= r && max >= -r
+    };
+    overlaps(Vec2::X) && overlaps(Vec2::Y)
+        && (0..N).all(|i| overlaps((points[(i + 1) % N] - points[i]).perp()))
 }
 
 impl Mesh {
@@ -78,7 +103,7 @@ impl Mesh {
                 }
             }
         }
-        Some(Self { owner, source, file, initial: points.clone(), points, corners, edges: Arc::new(edges), mode: Mode::Vertex, anchor_pending: false })
+        Some(Self { owner, source, file, initial: points.clone(), points, corners, edges: Arc::new(edges), mode: Mode::Vertex, anchor_pending: false, boxed: false })
     }
 
     fn moved(&self, source: &Model, angle: f64) -> Option<Vec<Vec3>> {
@@ -185,6 +210,62 @@ impl App {
         self.modeller.edit.as_ref().is_some_and(|e| e.mesh.is_some())
     }
 
+    pub(crate) fn mesh_box_ready(&self) -> bool {
+        self.modeller.edit.as_ref().is_some_and(|e| e.grab.is_none() && !e.picked.is_empty()
+            && e.mesh.as_ref().is_some_and(|m| m.boxed))
+    }
+
+    pub(crate) fn mesh_selection_count(&self) -> usize {
+        self.modeller.edit.as_ref().filter(|e| e.mesh.is_some()).map_or(0, |e| e.picked.len())
+    }
+
+    /// Project once on release. Include coincident front and back vertices and
+    /// union shared corners only once, even on densely triangulated surfaces.
+    pub(in crate::app) fn mesh_select_box(&mut self, rect: (Vec2, Vec2), width: f32, height: f32, add: bool) {
+        let matrix = self.camera.view_proj(width / height.max(1.)) * self.model_matrix();
+        let Some(edit) = self.modeller.edit.as_mut().filter(|e| e.grab.is_none()) else { return };
+        let Some(mesh) = &mut edit.mesh else { return };
+        let (lo, hi) = (rect.0.min(rect.1), rect.0.max(rect.1));
+        let crossing = rect.1.x < rect.0.x;
+        let size = iced::Size::new(width, height);
+        let screen: Vec<_> = mesh.points.iter().map(|p| {
+            super::edit::project(&matrix, size, p.as_vec3()).map(|p| Vec2::new(p.x, p.y))
+        }).collect();
+        let mut selected = vec![false; screen.len()];
+        if add {
+            for &i in &edit.picked { selected[i] = true; }
+        }
+        match mesh.mode {
+            Mode::Vertex => {
+                for (i, p) in screen.iter().enumerate() {
+                    selected[i] |= p.is_some_and(|p| p.cmpge(lo).all() && p.cmple(hi).all());
+                }
+            }
+            Mode::Edge => {
+                for &[i, j] in mesh.edges.iter() {
+                    let (Some(a), Some(b)) = (screen[i], screen[j]) else { continue };
+                    if box_hits([a, b], lo, hi, crossing) {
+                        selected[i] = true;
+                        selected[j] = true;
+                    }
+                }
+            }
+            Mode::Face => {
+                for tri in mesh.corners.chunks_exact(3) {
+                    let (i, j, k) = (tri[0], tri[1], tri[2]);
+                    let (Some(a), Some(b), Some(c)) = (screen[i], screen[j], screen[k]) else { continue };
+                    if box_hits([a, b, c], lo, hi, crossing) {
+                        selected[i] = true;
+                        selected[j] = true;
+                        selected[k] = true;
+                    }
+                }
+            }
+        }
+        edit.picked = selected.into_iter().enumerate().filter_map(|(i, yes)| yes.then_some(i)).collect();
+        mesh.boxed = !edit.picked.is_empty();
+    }
+
     pub(super) fn can_edit_mesh(&self) -> bool {
         self.imported_key().is_some()
     }
@@ -260,9 +341,15 @@ impl App {
             let control = button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(on, s)).on_press(Message::EditKey(key));
             bar = bar.push(node(control, Node::new(Role::ToggleButton, label).checked(on)));
         }
-        let done = l.text("Klaar (Tab)", "Finish (Tab)");
+        let ready = self.mesh_box_ready();
+        let move_label = if ready { l.text("Verplaats (Tab)", "Move (Tab)") } else { l.text("Verplaats (MV)", "Move (MV)") };
+        let enabled = self.mesh_selection_count() > 0 && !self.edit_follows_cursor();
+        let control = button(text(move_label).size(12)).padding([3, 8])
+            .style(move |_, s| p.ribbon_button(ready, s)).on_press_maybe(enabled.then_some(Message::EditKey('g')));
+        bar = bar.push(node(control, Node::new(Role::Button, move_label).disabled(!enabled)));
+        let done = if ready { l.text("Klaar", "Finish") } else { l.text("Klaar (Tab)", "Finish (Tab)") };
         let cancel = l.text("Annuleren", "Cancel");
-        for (label, action) in [(done, Message::EditProfile), (cancel, Message::MeshCancel)] {
+        for (label, action) in [(done, Message::EditMode), (cancel, Message::MeshCancel)] {
             let control = button(text(label).size(12)).padding([3, 8]).style(move |_, s| p.ribbon_button(false, s)).on_press(action);
             bar = bar.push(node(control, Node::new(Role::Button, label)));
         }
@@ -271,14 +358,15 @@ impl App {
 
     /// Pick the frontmost triangle under the pointer or one of its edges.
     pub(in crate::app) fn mesh_pick(&mut self, x: f32, y: f32, width: f32, height: f32, add: bool) -> bool {
-        let Some(edit) = self.modeller.edit.as_ref().filter(|e| e.grab.is_none()) else { return false };
-        let Some(mesh) = &edit.mesh else { return false };
+        let vp = self.camera.view_proj(width / height) * self.model_matrix();
+        let Some(edit) = self.modeller.edit.as_mut().filter(|e| e.grab.is_none()) else { return false };
+        let Some(mesh) = &mut edit.mesh else { return false };
+        mesh.boxed = false;
         // Vertex clicks are handled by the overlay. Empty space deselects.
         if mesh.mode == Mode::Vertex {
             if !add { self.modeller.edit.as_mut().unwrap().picked.clear(); }
             return true;
         }
-        let vp = self.camera.view_proj(width / height) * self.model_matrix();
         let screen: Vec<_> = mesh
             .points
             .iter()
@@ -373,7 +461,15 @@ impl App {
             .modeller
             .refusal
             .map(|r| l.translate(r.reason()))
-            .unwrap_or_else(|| l.text("G verplaats · Shift/Ctrl meer · X/Y/Z · Tab klaar · Esc terug", "G move · Shift/Ctrl add · X/Y/Z · Tab finish · Esc cancel"));
+            .unwrap_or_else(|| {
+                if self.mesh_box_ready() {
+                    l.text("Tab / MV / G verplaats · Shift voegt toe", "Tab / MV / G move · Shift adds")
+                } else if edit.grab.is_some() {
+                    l.text("X/Y/Z · Enter bevestig · Esc terug", "X/Y/Z · Enter confirm · Esc cancel")
+                } else {
+                    l.text("Sleep kader · G / MV verplaats · Tab klaar", "Drag box · G / MV move · Tab finish")
+                }
+            });
         let typed = edit.grab.as_ref().map(|g| {
             let axis = g.axis.map_or(String::new(), |a| format!("{a:?} "));
             let distance = if g.typed.is_empty() { format!("{:.3}", g.delta.length()) } else { g.typed.clone() };
@@ -389,5 +485,70 @@ impl App {
             mesh.triangles(),
             l.text("driehoeken", "triangles")
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Message;
+    use iced::{mouse, widget::canvas::Program, Color, Point, Rectangle, Size};
+
+    #[test]
+    fn crossing_takes_the_shape_and_not_just_its_bounds() {
+        let v = Vec2::new;
+        let inside = (v(1., 1.), v(2., 2.));
+        let tri = [Vec2::ZERO, v(8., 0.), v(0., 8.)];
+        assert!(box_hits(tri, inside.0, inside.1, true));
+        assert!(!box_hits(tri, inside.0, inside.1, false));
+        assert!(!box_hits(tri, v(6., 6.), v(7., 7.), true));
+        let edge = [v(-2., -2.), v(5., 5.)];
+        assert!(box_hits(edge, inside.0, inside.1, true));
+        assert!(!box_hits(edge, inside.0, inside.1, false));
+        assert!(!box_hits(edge, v(1., 3.), v(2., 4.), true));
+        assert!(box_hits(tri, Vec2::ZERO, v(8., 8.), false));
+    }
+
+    #[test]
+    fn dragging_in_mesh_edit_then_tab_moves_only_the_boxed_corner() {
+        let layer = crate::model::Layer {
+            positions: vec![0., 0., 0., 4., 0., 0., 0., 4., 0.],
+            indices: vec![0, 1, 2],
+            ..Default::default()
+        };
+        let mut app = App::default();
+        app.set_model(Arc::new(Model::new("triangle.obj".into(), "OBJ", vec![layer])));
+        app.modeller.in_modeller = true;
+        app.viewport_size = (1000., 800.);
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Top);
+        app.camera.ortho = true;
+        app.fit();
+        app.click(Some(Pickable::Layer(0)), false);
+        let _ = app.update(Message::EditProfile);
+        let (x, y) = app.on_screen(DVec3::ZERO, 1000., 800.).unwrap();
+        let start = Point::new(x + 24., y + 24.);
+        let end = Point::new(x - 24., y - 24.);
+        let mut state = Default::default();
+        for (event, at) in [
+            (mouse::Event::ButtonPressed(mouse::Button::Left), start),
+            (mouse::Event::CursorMoved { position: end }, end),
+            (mouse::Event::ButtonReleased(mouse::Button::Left), end),
+        ] {
+            let overlay = app.edit_overlay(Color::BLACK, Color::WHITE).unwrap();
+            let bounds = Rectangle::new(Point::ORIGIN, Size::new(1000., 800.));
+            let action = overlay.update(&mut state, &iced::Event::Mouse(event), bounds, mouse::Cursor::Available(at)).unwrap();
+            if let Some(message) = action.into_inner().0 { let _ = app.update(message); }
+        }
+        assert_eq!(app.mesh_selection_count(), 1);
+        assert!(app.mesh_box_ready());
+        let _ = app.update(Message::EditProfile);
+        assert!(app.edit_follows_cursor());
+        for key in "z1".chars() { let _ = app.update(Message::EditKey(key)); }
+        let _ = app.update(Message::MeasureFinish);
+        let (points, _) = app.edit_points_now().unwrap();
+        assert_eq!(points, [DVec3::Z, DVec3::X * 4., DVec3::Y * 4.]);
+        assert!(!app.mesh_box_ready());
+        let _ = app.update(Message::EditProfile);
+        assert!(!app.editing_mesh());
     }
 }

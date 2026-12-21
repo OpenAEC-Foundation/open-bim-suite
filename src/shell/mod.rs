@@ -407,6 +407,9 @@ impl Studio {
     /// A dev build: keeps its open projects in `path` and, without a file of its own to open,
     /// opens the ones kept there by the build before.
     pub fn with_dev_session(mut self, path: PathBuf, label: Option<String>) -> Self {
+        // Use the same UI language across dev restarts, even with older preferences.
+        // An explicit --language is applied afterwards for translation checks.
+        self.prefs.language = Language::English;
         let mut dev = DevSession { path, written: String::new(), to_open: Vec::new(), tab: None, opened: Vec::new(), label };
         if self.app.pending_open.is_none() {
             if let Ok(text) = std::fs::read_to_string(&dev.path) {

@@ -14,6 +14,8 @@ pub struct GridEdit {
 
 #[derive(Clone, Debug, Default)]
 pub struct PointMove {
+    /// Grid inputs use millimetres. Cursor vectors and model geometry stay in metres.
+    millimetres: bool,
     pub axis: Option<Axis>,
     pub typed: String,
     pub origin: Option<DVec2>,
@@ -45,7 +47,8 @@ impl PointMove {
         let d = if self.typed.is_empty() {
             self.cursor.dot(dir)
         } else {
-            crate::document::parse_elevation(&self.typed)?
+            let distance = crate::document::parse_elevation(&self.typed)?;
+            if self.millimetres { distance / 1000. } else { distance }
         };
         Some(dir * d)
     }
@@ -54,13 +57,25 @@ impl PointMove {
         let axis = self
             .axis
             .map_or_else(|| "X/Y/Z".to_owned(), |a| format!("{a:?}"));
+        let unit = if self.millimetres { "mm" } else { "m" };
         let distance = if self.typed.is_empty() {
-            format!("{:.3}", self.delta().unwrap_or_default().length())
+            let d = self.delta().unwrap_or_default();
+            if self.millimetres {
+                let v = match self.axis {
+                    Some(Axis::X) => d.x,
+                    Some(Axis::Y) => d.y,
+                    Some(Axis::Z) => d.z,
+                    None => d.length(),
+                };
+                format!("{:.0}", v * 1000.)
+            } else {
+                format!("{:.3}", d.length())
+            }
         } else {
             self.typed.clone()
         };
         format!(
-            "G · {axis} · {distance} m · {}",
+            "G · {axis} · {distance} {unit} · {}",
             l.text("Enter bevestigen · Esc terug", "Enter confirm · Esc cancel")
         )
     }
@@ -134,7 +149,7 @@ impl App {
         if let Some(m) = &mut edit.moving {
             m.key(key);
         } else if key.eq_ignore_ascii_case(&'g') && !edit.selected.is_empty() {
-            edit.moving = Some(PointMove::default());
+            edit.moving = Some(PointMove { millimetres: true, ..Default::default() });
             self.modeller.refusal = None;
         }
         true
@@ -236,7 +251,7 @@ impl App {
         self.modeller.refusal = None;
         if !changes.is_empty() {
             self.modeller.model = model;
-            self.show_modelled();
+            self.refresh_grid_ends();
             self.pick_modelled_grids(&picked);
             self.modeller.touched = true;
         }
