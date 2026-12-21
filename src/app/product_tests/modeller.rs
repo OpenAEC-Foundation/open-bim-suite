@@ -1831,6 +1831,89 @@ pub mod grids {
         assert_eq!(back.modeller.model.grids(),now);
     }
 
+    /// The plan of the first level of a project with three grid lines, shown in its tab.
+    fn grid_plan() -> crate::app::App {
+        let mut app = three_grid_lines();
+        let level = std::sync::Arc::<str>::from(app.document.levels()[0].path.as_str());
+        let _ = app.update(Message::Browser(suite_modeller::browser::BrowserMessage::Level(level)));
+        if let Some((_, to, _)) = app.anim.take() { app.camera = to; }
+        assert!(app.active_plan.is_some() && app.drawing_on_paper);
+        app
+    }
+
+    /// Clicks viewport point `at`, as the mouse does.
+    fn plan_click(app: &mut crate::app::App, at: (f32, f32)) {
+        let (w, h) = app.viewport_size;
+        let _ = app.update(Message::Navigate(crate::viewport::Navigate::Pick { x: at.0, y: at.1, width: w, height: h, add: false }));
+    }
+
+    #[test]
+    fn in_a_floor_plan_a_click_picks_a_grid_line_and_tab_edits_its_ends_in_one_undo_step() {
+        let mut app = grid_plan();
+        app.modeller.touched = true;
+        app.keep_model_history();
+        let before = app.modeller.model.grids().to_vec();
+        let (w, h) = app.viewport_size;
+        let at = app.on_screen(glam::DVec3::new(5.0, 1.0, 0.0), w, h).unwrap();
+        plan_click(&mut app, at);
+        assert_eq!(app.picked_modelled_grids(), [1], "the click picks the grid line");
+        assert!(app.wants_tab());
+        let _ = app.update(Message::EditMode);
+        assert!(app.modeller.grid_edit.is_some(), "Tab edits its ends");
+        let handles = app.handles_shown().unwrap();
+        assert_eq!(handles.len(), 2);
+        // the plan draws a grip at each end, where the grid line has them
+        let marks = app.marks_layer(app.theme.palette(), openaec_ui::Language::English).expect("the plan's tab shows");
+        assert_eq!(marks.grid_grips.iter().map(|g| g.0).collect::<Vec<_>>(), [[5.0, -1.0], [5.0, 4.0]]);
+        let p = handles[1].unwrap();
+        drag(&mut app, p, (p.0, p.1 - 20.));
+        assert!(app.modeller.model.grids()[1].end.y > before[1].end.y, "the end follows the drag");
+        let _ = app.update(Message::EditMode);
+        assert!(app.modeller.grid_edit.is_none());
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.grids(), before.as_slice(), "the whole edit is one step");
+    }
+
+    #[test]
+    fn in_a_floor_plan_the_grid_line_drawn_follows_a_drag_and_escape_ends_the_edit() {
+        let mut app = grid_plan();
+        app.set_picked_grids(vec![0]);
+        let _ = app.update(Message::EditMode);
+        let p = app.handles_shown().unwrap()[1].unwrap();
+        let (w, h) = app.viewport_size;
+        let _ = app.update(Message::Navigate(crate::viewport::Navigate::Box { x0: p.0, y0: p.1, x1: p.0, y1: p.1 - 20., width: w, height: h, done: false, add: false }));
+        let drawn = app.marks_layer(app.theme.palette(), openaec_ui::Language::English).unwrap().datums;
+        assert!(drawn[0].b[1] > 8.0, "the drawing shows the end where it is dragged to");
+        let _ = app.update(Message::Escape);
+        assert!(app.modeller.grid_edit.is_none());
+        assert_eq!(app.marks_layer(app.theme.palette(), openaec_ui::Language::English).unwrap().datums[0].b[1], 8.0);
+    }
+
+    #[test]
+    fn in_a_floor_plan_a_click_on_a_picked_bubble_names_the_grid_line_and_delete_removes_it() {
+        let mut app = grid_plan();
+        app.modeller.touched = true;
+        app.keep_model_history();
+        let before = app.modeller.model.grids().to_vec();
+        app.set_picked_grids(vec![0]);
+        let (w, h) = app.viewport_size;
+        let shown = app.picked_grid.unwrap();
+        let datum = app.datums().into_iter().find(|d| matches!(d.kind, crate::annotations::DatumKind::Grid(g) if g == shown)).unwrap();
+        let bubble = datum.bubbles(&app.camera.view_proj(w / h), (w, h)).unwrap()[1].0;
+        plan_click(&mut app, (bubble.x, bubble.y));
+        assert!(app.modeller.grid_name_edit.is_some(), "the bubble opens the name");
+        let _ = app.update(Message::GridNameTyped("Z9".into()));
+        let _ = app.update(Message::GridNameApply);
+        assert_eq!(app.modeller.model.grids()[0].name, "Z9");
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.grids(), before.as_slice(), "the name is one step");
+        app.set_picked_grids(vec![0]);
+        let _ = app.update(Message::DeletePicked);
+        assert_eq!(app.modeller.model.grids().len(), 2);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.grids(), before.as_slice(), "the removal is one step");
+    }
+
     #[test]
     fn tab_edits_the_selected_grid_ends_and_escape_restores_them() {
         let mut app = three_grid_lines();
@@ -6348,7 +6431,7 @@ pub mod temp_dims {
         app.keep_model_history();
         assert!(app.temp_dims().is_empty(), "nothing selected");
         app.select_modelled(ElementId(1));
-        let dims = app.temp_dims();
+        let dims: Vec<TempDim> = app.temp_dims().into_iter().filter(|d| d.kind == TempDimKind::Distance).collect();
         assert_eq!(dims.len(), 1);
         assert!((dims[0].distance - 3.0).abs() < 1e-9);
         assert_eq!((dims[0].from, dims[0].to), (DVec3::new(3.0, 3.0, 0.0), DVec3::new(3.0, 0.0, 0.0)));
@@ -6383,6 +6466,88 @@ pub mod temp_dims {
         let typed: Vec<&Message> = messages.iter().filter(|m| matches!(m, Message::TempDim(_))).collect();
         assert!(!typed.is_empty(), "the field takes what is typed: {messages:?}");
         assert!(!messages.iter().any(|m| matches!(m, Message::Navigate(crate::viewport::Navigate::Pick { .. }))), "the click is the field's, not the viewport's: {messages:?}");
+    }
+
+    fn dim_of(app: &App, kind: TempDimKind) -> Option<usize> {
+        app.temp_dims().iter().position(|d| d.kind == kind)
+    }
+
+    fn type_dim(app: &mut App, index: usize, text: &str) {
+        let _ = app.update(Message::TempDim(TempDimMessage::Typed(index, text.into())));
+        let _ = app.update(Message::TempDim(TempDimMessage::Apply(index)));
+    }
+
+    fn height_of(app: &App, id: u64) -> f64 {
+        suite_modeller::shape_handles::stands(&app.modeller.model.get(ElementId(id)).unwrap().shape_in_project(&app.modeller.model.grid)).unwrap().1
+    }
+
+    #[test]
+    fn a_selected_wall_shows_its_length_and_only_from_aside_its_height() {
+        let mut app = modelling();
+        walls(&mut app, &[(0.0, 0.0), (6.0, 0.0)]);
+        app.select_modelled(ElementId(1));
+        let length = app.temp_dims()[dim_of(&app, TempDimKind::Length).expect("a length")];
+        assert!((length.distance - 6.0).abs() < 1e-9);
+        assert_eq!((length.from, length.to), (DVec3::new(0.0, 0.0, 0.0), DVec3::new(6.0, 0.0, 0.0)));
+        assert!(dim_of(&app, TempDimKind::Height).is_none(), "not from straight above");
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+        let height = app.temp_dims()[dim_of(&app, TempDimKind::Height).expect("a height")];
+        assert!((height.distance - height_of(&app, 1)).abs() < 1e-9);
+        assert_eq!((height.to - height.from).truncate(), DVec2::ZERO);
+        assert!((height.to.z - height.from.z - height.distance).abs() < 1e-9);
+        assert!(app.temp_dim_marks(Color::BLACK).is_some());
+    }
+
+    #[test]
+    fn a_length_typed_moves_only_the_end_along_the_wall_in_one_step() {
+        let mut app = modelling();
+        walls(&mut app, &[(0.0, 0.0), (6.0, 0.0)]);
+        walls(&mut app, &[(0.0, 3.0), (6.0, 3.0)]);
+        app.keep_model_history();
+        app.select_modelled(ElementId(1));
+        let k = dim_of(&app, TempDimKind::Length).unwrap();
+        type_dim(&mut app, k, "4,5");
+        assert_eq!(ends(&app, 1), (DVec2::new(0.0, 0.0), DVec2::new(4.5, 0.0)));
+        assert_eq!(ends(&app, 2), (DVec2::new(0.0, 3.0), DVec2::new(6.0, 3.0)), "the other wall stays");
+        assert_eq!(app.selected_modelled(), vec![ElementId(1)]);
+        assert!((app.temp_dims()[dim_of(&app, TempDimKind::Length).unwrap()].distance - 4.5).abs() < 1e-9);
+        let _ = app.update(Message::Undo);
+        assert_eq!(ends(&app, 1), (DVec2::new(0.0, 0.0), DVec2::new(6.0, 0.0)));
+    }
+
+    #[test]
+    fn a_height_typed_changes_the_height_in_one_step() {
+        let mut app = modelling();
+        walls(&mut app, &[(0.0, 0.0), (6.0, 0.0)]);
+        app.keep_model_history();
+        app.select_modelled(ElementId(1));
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+        let before = height_of(&app, 1);
+        let k = dim_of(&app, TempDimKind::Height).unwrap();
+        type_dim(&mut app, k, "3,5");
+        assert!((height_of(&app, 1) - 3.5).abs() < 1e-9, "{}", height_of(&app, 1));
+        assert_eq!(ends(&app, 1), (DVec2::new(0.0, 0.0), DVec2::new(6.0, 0.0)));
+        assert!(app.modeller.edit.is_none());
+        let _ = app.update(Message::Undo);
+        assert!((height_of(&app, 1) - before).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_length_or_height_the_kernel_refuses_changes_nothing() {
+        let mut app = modelling();
+        walls(&mut app, &[(0.0, 0.0), (6.0, 0.0)]);
+        app.keep_model_history();
+        app.select_modelled(ElementId(1));
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+        let before = height_of(&app, 1);
+        let (l, h) = (dim_of(&app, TempDimKind::Length).unwrap(), dim_of(&app, TempDimKind::Height).unwrap());
+        type_dim(&mut app, l, "0");
+        assert_eq!(ends(&app, 1), (DVec2::new(0.0, 0.0), DVec2::new(6.0, 0.0)));
+        assert!(app.modeller.refusal.is_some(), "the banner says why");
+        app.modeller.refusal = None;
+        type_dim(&mut app, h, "0");
+        assert!((height_of(&app, 1) - before).abs() < 1e-9);
+        assert!(app.modeller.refusal.is_some(), "the banner says why");
     }
 
     #[test]
@@ -8235,7 +8400,7 @@ pub mod temp_dims_more {
         walls(&mut app, &[(1.0, 1.5), (5.0, 1.5)]);
         app.select_modelled(ElementId(4));
         let dims = app.temp_dims();
-        let mut distances: Vec<f64> = dims.iter().map(|d| d.distance).collect();
+        let mut distances: Vec<f64> = dims.iter().filter(|d| d.kind == suite_modeller::temp_dims::TempDimKind::Distance).map(|d| d.distance).collect();
         distances.sort_by(f64::total_cmp);
         assert_eq!(distances, vec![1.5, 2.5], "to the south wall and to the north wall");
         // the dimension to the north wall set to 1 m: the loose wall moves north by 1.5
@@ -11519,7 +11684,9 @@ pub mod mesh_edit {
 }
 
 mod studios;
+mod sketch_lines;
 mod installation;
+mod groups;
 pub mod stair_studio {
     use crate::app::ext::*;
     use suite_modeller::stair_studio::straight;

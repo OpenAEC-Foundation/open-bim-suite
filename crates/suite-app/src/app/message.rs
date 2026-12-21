@@ -238,6 +238,21 @@ pub enum Message {
     /// The Level mark tool: a click in a section or an elevation marks the height there.
     LevelTool(bool),
     AddLevelMark(Arc<str>, [f64; 2]),
+    /// The Level mark tool says heights on this basis (`None`: the document's).
+    SpotBasis(Option<bim_core::LevelBasis>),
+    /// A level mark of a view (its index among the view's texts) says its height on this basis.
+    LevelMarkBasis(Arc<str>, usize, bim_core::LevelBasis),
+    /// Pick the level (its path) whose line or mark was clicked on a section or an elevation
+    /// (`None`: let go).
+    PickLevel(Option<Arc<str>>),
+    /// The distance typed (millimetres) to copy the picked level up or down by.
+    LevelCopyText(String),
+    /// Copy the picked level by the distance typed.
+    LevelCopyApply,
+    /// Copy the picked level to the height clicked on a view of its drawing (metres).
+    LevelCopyAt(Arc<str>, [f64; 2]),
+    /// Let go of the copy of a level under way.
+    LevelCopyCancel,
     /// The wording typed for the next text, or for the picked one.
     NoteText(String),
     /// Put a text on a view: the view, the point of its drawing, the wording.

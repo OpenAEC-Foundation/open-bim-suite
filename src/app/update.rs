@@ -16,7 +16,7 @@ pub impl App {
         self.look_at_setup();
         self.remember_command(&message);
         let task = self.handle(message);
-        if self.modeller.grid_name_edit.is_some() && (!self.selecting() || !self.can_walk() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
+        if self.modeller.grid_name_edit.is_some() && (!self.selecting() || !self.grid_surface() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
             self.modeller.grid_name_edit = None;
         }
         self.keep_reach();
@@ -621,6 +621,12 @@ pub impl App {
             Message::ViewScale(scale) => self.set_view_scale(scale),
             Message::ViewKindEdit(open) => self.edit_view_kind(open),
             Message::Navigate(n) => {
+                // a box that is dragged ends with its own last message; any other gesture of the view
+                // means the drag was let go where the view did not hear of it (outside the window,
+                // or as another tab took the view's place), and its box does not stay on the screen
+                if !matches!(n, Navigate::Box { .. }) {
+                    self.box_select = None;
+                }
                 if matches!(n, Navigate::Orbit { .. } | Navigate::Pan { .. } | Navigate::Look { .. } | Navigate::Zoom { .. })
                     && self.active_doc_tab() == 0
                 {
@@ -687,6 +693,8 @@ pub impl App {
                 Navigate::Context { .. } if self.right_click_ends_command() => {}
                 Navigate::Context { x, y, width, height } => self.context_click(x, y, width, height),
                 Navigate::Cursor3d { x, y, width, height } => self.place_cursor3d(x, y, width, height),
+                // in a sketch a box selects its lines
+                Navigate::Box { x0, y0, x1, y1, width, height, done, add } if self.sketch_box(Vec2::new(x0, y0), Vec2::new(x1, y1), width, height, done, add) => {}
                 // with the Grid line tool on, a drag moves the line of a curtain wall it began on
                 Navigate::Box { x0, y0, x1, y1, width, height, done, add } if self.editing_mesh() => {
                     let rect = (Vec2::new(x0, y0), Vec2::new(x1, y1));
@@ -839,6 +847,12 @@ pub impl App {
                 if self.document.remove_level(&path) {
                     // what reached it with its top keeps its height
                     self.free_tops_of(&path);
+                    // a step of its own, also where nothing modelled stood on it
+                    self.modeller.touched = true;
+                    if self.picked_level.as_deref() == Some(&*path) {
+                        self.let_go_level();
+                        self.modeller.level_edit = None;
+                    }
                 }
             }
             Message::NewPlan(level) => {
@@ -952,8 +966,25 @@ pub impl App {
                 self.level_tool = on;
             }
             Message::AddLevelMark(view, at) => {
-                self.document.add_level_mark(&view, at);
+                self.document.add_level_mark_as(&view, at, self.spot_basis);
             }
+            Message::SpotBasis(basis) => self.spot_basis = basis,
+            Message::LevelMarkBasis(view, k, basis) => {
+                self.document.set_level_mark_basis(&view, k, basis);
+            }
+            Message::PickLevel(path) => self.pick_level(path),
+            Message::LevelCopyText(typed) => {
+                if self.level_copy.is_some() {
+                    self.level_copy = Some(typed);
+                }
+            }
+            Message::LevelCopyApply => self.apply_level_copy(),
+            Message::LevelCopyAt(_, at) => {
+                if self.level_copy.is_some() {
+                    self.copy_level_to(at[1]);
+                }
+            }
+            Message::LevelCopyCancel => self.level_copy = None,
             Message::NoteTool(on) => {
                 self.level_tool = false;
                 self.coordinate_tool = false;
@@ -1139,6 +1170,9 @@ pub impl App {
                 } else if self.delete_modelled() | self.delete_picked_grid() | self.remove_lines_picked() {
                     // modelled elements selected, the picked grid lines of the modelled project
                     // and the picked lines drawn on the view: they go
+                } else if let Some(path) = self.picked_level_now().filter(|l| l.added).map(|l| l.path.clone()) {
+                    // the level picked on a section goes, if it was added in the app
+                    let _ = self.update(Message::RemoveLevel(Arc::from(path.as_str())));
                 } else if self.active_doc_sheet.is_some() {
                     if self.sheet_pick.is_some() {
                         self.remove_picked();

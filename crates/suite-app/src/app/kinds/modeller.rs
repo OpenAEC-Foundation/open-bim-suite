@@ -146,6 +146,9 @@ pub struct Modeller {
     pub rooms: Vec<crate::app::kinds::modeller::spaces::Room>,
     /// The name being typed for a space: which one, and the text.
     pub space_typing: Option<(usize, String)>,
+    /// What is being typed for a group: which one, whether it is its mark (else its name), and
+    /// the text.
+    pub group_typing: Option<(u64, bool, String)>,
     /// Edit mode (Tab) on an element, or a drag of a selected element's grip.
     pub edit: Option<crate::app::kinds::modeller::edit::Edit>,
     /// The value being typed in a temporary dimension's field: which one, and the text (see
@@ -735,9 +738,21 @@ pub enum TempDimMessage {
     Apply(usize),
 }
 
+/// What a temporary dimension measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TempDimKind {
+    /// The distance from the wall, square to it, to a parallel wall or grid line.
+    Distance,
+    /// The wall's length, from its start to its end.
+    Length,
+    /// The wall's height, from its base to its top.
+    Height,
+}
+
 /// A temporary dimension of the selected wall.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TempDim {
+    pub kind: TempDimKind,
     /// The middle of the wall's axis, at its base (scene coordinates).
     pub from: DVec3,
     /// The foot on the line it is measured to.
@@ -1594,6 +1609,19 @@ pub enum ExplorerMessage {
     Project,
     /// Of the design options and variants.
     Options(crate::app::kinds::modeller::options::OptionsMessage),
+    /// Of a group of the model.
+    Group(GroupMessage),
+}
+
+/// What the properties of a group send.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GroupMessage {
+    /// A name (or with `mark` the mark of an assembly) being typed for the group `id`.
+    Typed { id: u64, mark: bool, text: String },
+    /// Enter: what was typed is the group's name or mark.
+    Done,
+    /// The group is an assembly, or a plain group again.
+    Assembly(u64, bool),
 }
 }
 
@@ -1835,6 +1863,9 @@ pub enum ModelKey {
     Offset,
     /// TW: the two walls or beams selected joined with a mitre.
     JoinMitre,
+    /// GP and UG: the selected elements made one group, and a group taken apart.
+    Group,
+    Ungroup,
     /// WF and SD: the view as a wireframe, or shaded.
     Wireframe,
     Shaded,
@@ -1973,6 +2004,8 @@ pub struct ProfileMove {
 pub struct ProfileDrag {
     pub before: Vec<Segment>,
     pub targets: [DVec2; 2],
+    /// More points that go with the targets: the ends of the other lines of a selection moved at once.
+    pub with: Vec<DVec2>,
 }
 /// A reference stays in its file until a changed sketch is accepted.
 #[derive(Debug, Clone)]
@@ -2045,6 +2078,8 @@ pub struct Sketch {
     pub cursor: Option<DVec2>,
     /// The line picked.
     pub picked: Option<usize>,
+    /// The lines selected when there are several (see `Sketch::chosen`); it counts only while `picked` is one of them.
+    pub selection: Vec<usize>,
     /// With Pick lines: the line a click takes where the cursor rests, lit before the click.
     pub tracing: Option<Segment>,
     /// The point being dragged, where it is now.
@@ -2060,6 +2095,26 @@ pub struct Sketch {
 }
 
 impl Sketch {
+    /// The lines selected, in order: the selection while the line picked is part of it, else the
+    /// line picked alone, else none.
+    pub fn chosen(&self) -> Vec<usize> {
+        let Some(picked) = self.picked.filter(|i| *i < self.segments.len()) else { return Vec::new() };
+        if self.selection.contains(&picked) {
+            let mut lines: Vec<usize> = self.selection.iter().copied().filter(|i| *i < self.segments.len()).collect();
+            lines.sort_unstable();
+            lines.dedup();
+            lines
+        } else {
+            vec![picked]
+        }
+    }
+
+    /// Selects exactly `lines`; the last of them is the line picked.
+    pub fn choose(&mut self, lines: Vec<usize>) {
+        self.picked = lines.last().copied();
+        self.selection = lines;
+    }
+
     /// Where point `p` of the sketch is in the scene.
     pub fn lift(&self, p: DVec2) -> DVec3 {
         match self.face {

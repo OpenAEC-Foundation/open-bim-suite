@@ -369,6 +369,7 @@ impl App {
         let structural = structural || leaves_out(&self.active_plan) || leaves_out(&target);
         self.active_plan = target;
         self.mark_pick = None;
+        self.let_go_level();
         // into or out of a structural plan: what carries nothing goes or comes back
         if structural {
             self.update_units();

@@ -110,7 +110,9 @@ impl App {
         let Some(model) = self.model.as_ref().filter(|_| self.grids_shown()) else { return Vec::new() };
         if let Some(plan) = self.document.plan(view) {
             let flat = |p: [f32; 3]| [f64::from(p[0]), f64::from(p[1])];
-            return model.project.grids.iter().filter_map(|g| {
+            // a grid line being dragged or edited shows where it is going
+            return model.project.grids.iter().enumerate().filter_map(|(i, g)| {
+                let g = self.grid_as_edited(i, g);
                 let (a, b) = (flat(g.a), flat(g.b));
                 let (a, b) = match plan.crop {
                     Some((lo, hi)) => crate::drawing2d::clip(a, b, lo, hi)?,

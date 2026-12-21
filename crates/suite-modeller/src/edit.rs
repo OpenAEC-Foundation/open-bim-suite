@@ -674,6 +674,19 @@ pub fn project(view_proj: &Mat4, size: Size, p: Vec3) -> Option<Point> {
 }
 
 impl EditOverlay {
+    /// Whether this is the overlay of an open sketch: lines, and none of a mesh.
+    fn is_sketch(&self) -> bool {
+        self.mesh.is_none() && self.lines.is_some() && self.selected_sketch_line.is_some()
+    }
+
+    /// Whether a drag on empty space draws a box: in a mesh that is not being moved, and in a sketch.
+    fn boxes(&self) -> bool {
+        match &self.mesh {
+            Some((_, _, moving)) => !moving,
+            None => self.is_sketch(),
+        }
+    }
+
     // Use the visible midpoint even in perspective. Keep the corner grips clear on short edges.
     fn edge_grips(&self, size: Size) -> impl Iterator<Item = (usize, Point)> + '_ {
         self.wall_edges.iter().flatten().filter_map(move |&(i, [a, b])| {
@@ -703,14 +716,14 @@ impl canvas::Program<Message> for EditOverlay {
     fn update(&self, state: &mut EditState, event: &iced::Event, bounds: Rectangle, cursor: mouse::Cursor) -> Option<canvas::Action<Message>> {
         match event {
             iced::Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
-                state.ctrl = m.control() || (self.mesh.is_some() && m.shift());
+                state.ctrl = m.control() || ((self.mesh.is_some() || self.is_sketch()) && m.shift());
                 None
             }
             iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 let at = cursor.position_in(bounds);
                 if state.dragging {
                     if let Some((_, to, _)) = &mut state.mesh_box {
-                        if self.mesh.as_ref().is_some_and(|(_, _, moving)| !moving) {
+                        if self.boxes() {
                             if let Some(p) = cursor.position() {
                                 *to = Point::new(p.x - bounds.x, p.y - bounds.y);
                             }
@@ -739,6 +752,12 @@ impl canvas::Program<Message> for EditOverlay {
                         return Some(canvas::Action::publish(pick).and_capture());
                     }
                     self.selected_sketch_line.as_ref()?;
+                    // in a sketch the press picks at once, and a drag from it draws a box that
+                    // takes the place of that pick when it is let go
+                    if self.is_sketch() {
+                        state.dragging = true;
+                        state.mesh_box = Some((at, at, state.ctrl));
+                    }
                     let pick = crate::viewport::Navigate::Pick { x: at.x, y: at.y, width: bounds.width, height: bounds.height, add: state.ctrl };
                     return Some(canvas::Action::publish(Message::Navigate(pick)).and_capture());
                 };
@@ -758,13 +777,14 @@ impl canvas::Program<Message> for EditOverlay {
                 state.dragging = false;
                 if let Some((from, to, add)) = state.mesh_box.take() {
                     let end = cursor.position().map_or(to, |p| Point::new(p.x - bounds.x, p.y - bounds.y));
-                    if from.distance(end) >= 4. && self.mesh.as_ref().is_some_and(|(_, _, moving)| !moving) {
+                    if from.distance(end) >= 4. && self.boxes() {
                         let rect = crate::viewport::Navigate::Box {
                             x0: from.x, y0: from.y, x1: end.x, y1: end.y,
                             width: bounds.width, height: bounds.height, done: true, add,
                         };
                         return Some(canvas::Action::publish(Message::Navigate(rect)).and_capture());
                     }
+
                 }
                 Some(canvas::Action::publish(Message::from(EditEvent::Release)).and_capture())
             }
@@ -895,6 +915,13 @@ impl canvas::Program<Message> for EditOverlay {
             let square = Path::rectangle(Point::new(p.x - half, p.y - half), Size::new(2.0 * half, 2.0 * half));
             frame.fill(&square, if self.picked[i] { self.ink } else { self.fill });
             frame.stroke(&square, canvas::Stroke::default().with_color(self.ink).with_width(1.5));
+        }
+        // the box a drag over empty space of a sketch draws
+        if let Some((a, b, _)) = state.mesh_box.filter(|(a, b, _)| self.is_sketch() && a.distance(*b) >= 4.) {
+            let overlay = crate::viewport::box_select::BoxOverlay { from: glam::Vec2::new(a.x, a.y), to: glam::Vec2::new(b.x, b.y) };
+            let mut layers = vec![frame.into_geometry()];
+            layers.extend(canvas::Program::<Message>::draw(&overlay, &(), renderer, _theme, bounds, _cursor));
+            return layers;
         }
         vec![frame.into_geometry()]
     }

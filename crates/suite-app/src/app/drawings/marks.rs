@@ -437,6 +437,10 @@ impl App {
             coordinating: self.note_tool && self.coordinate_tool && is_plan,
             labelling: self.label_tool.filter(|_| is_plan),
             heights: (self.document.reference_height(), self.document.level_basis()),
+            spot_basis: self.spot_basis,
+            level_hits: if self.annotates && self.modeller.in_modeller { self.level_hits(view) } else { Vec::new() },
+            picked_level: self.picked_level.as_ref().and_then(|p| self.document.level(p)).map(|l| l.name.clone()),
+            level_copying: self.annotates && self.level_copy.is_some() && self.picked_level.as_ref().is_some_and(|p| self.document.level(p).is_some()),
             cutting: self.section_tool && is_plan,
             sections: crate::drawing2d::plan_sections(&self.document, view),
             section_marks: crate::drawing2d::plan_section_marks(&self.document, view).into_iter().map(|(k, ..)| k).collect(),
@@ -463,6 +467,7 @@ impl App {
             datums: if self.drawing_on_paper { self.view_datums(view) } else { Vec::new() },
             picked_grids: self.picked_grid_names(),
             locked_grids: self.locked_grid_names(),
+            grid_grips: if is_plan && self.drawing_on_paper { self.grid_end_grips() } else { Vec::new() },
             drawing: self.draw_tool.filter(|_| self.annotates && !self.dimension_tool && !self.section_tool && !self.note_tool),
             own_lines: self.document.view_lines(view).len(),
             symbol_hits: self.document.plan(view).map(|p| p.symbol_hits.clone()).unwrap_or_default(),
@@ -528,6 +533,10 @@ impl App {
             } else {
                 l.text("Klik het punt waarvan je de hoogte wilt tonen. Esc stopt.", "Click the point whose height it shows. Esc stops.")
             }));
+            if !is_plan {
+                rows = rows.push(hint(l.text("De maat zegt", "The mark says")));
+                rows = rows.push(self.spot_basis_choice(p, l, self.spot_basis.unwrap_or(self.document.level_basis()), |b| Message::SpotBasis(Some(b))));
+            }
         } else if self.annotates && self.note_tool {
             rows = rows.push(text_input(l.text("Tekst", "Text"), &self.note_text).on_input(Message::NoteText).size(12).padding([3, 6]));
             rows = rows.push(hint(l.text("Klik waar de tekst komt.", "Click where the text goes.")));
@@ -540,6 +549,14 @@ impl App {
         }
         match self.mark_pick.filter(|_| self.annotates) {
             Some(MarkPick::Note(k)) if k >= self.document.view_notes(view).map_or(0, |n| n.len()) => {}
+            Some(MarkPick::Note(k)) if self.document.view_notes(view).and_then(|n| n.get(k)).is_some_and(|n| n.level) => {
+                // a level mark says its height, on the basis chosen for it
+                let basis = self.document.view_notes(view).and_then(|n| n.get(k)).map_or(self.document.level_basis(), |n| if self.document.reference_height().is_some() { crate::document::level_text_basis(&n.text) } else { self.document.level_basis() });
+                rows = rows.push(hint(l.text("De maat zegt", "The mark says")));
+                let view: Arc<str> = Arc::from(view);
+                rows = rows.push(self.spot_basis_choice(p, l, basis, move |b| Message::LevelMarkBasis(view.clone(), k, b)));
+                rows = rows.push(tool(l.text("Maat verwijderen", "Remove mark"), false, Message::RemoveMark));
+            }
             Some(MarkPick::Note(_)) => {
                 rows = rows.push(text_input(l.text("Tekst", "Text"), &self.note_text).on_input(Message::NoteText).size(12).padding([3, 6]));
                 rows = rows.push(tool(l.text("Tekst verwijderen", "Remove text"), false, Message::RemoveMark));
@@ -619,6 +636,12 @@ impl App {
                 if let Some(typed) = &self.modeller.offset {
                     rows = rows.push(hint(l.text("Afstand van de offset (mm)", "Offset distance (mm)")));
                     rows = rows.push(text_input("100", typed).on_input(Message::OffsetText).size(12).padding([3, 6]));
+                }
+            }
+            // a level picked: its properties come first
+            None if self.picked_level_now().is_some() && self.annotates => {
+                if let Some(level_rows) = self.level_properties(p, l) {
+                    rows = rows.push(level_rows);
                 }
             }
             None => {
@@ -768,6 +791,9 @@ impl App {
         }
         self.reference_target = None;
         self.mark_pick = pick;
+        if pick.is_some() {
+            self.let_go_level();
+        }
         self.more_marks.clear();
         self.modeller.dimension_value = None;
         if let (Some(MarkPick::Note(k)), Some(view)) = (pick, self.shown_view()) {
@@ -997,6 +1023,15 @@ pub struct ViewMarks {
     pub labelling: Option<bool>,
     /// Where the project zero lies above NAP, and how heights are shown: what a level mark says.
     pub heights: (Option<f64>, bim_core::LevelBasis),
+    /// The basis the Level mark tool says a height on (`None`: the document's).
+    pub spot_basis: Option<bim_core::LevelBasis>,
+    /// The level lines of the view that can be picked: the level's path, what it says (its name
+    /// and height), and its line on the drawing.
+    pub level_hits: Vec<(String, String, [f64; 2], [f64; 2])>,
+    /// The name of the level picked on the view.
+    pub picked_level: Option<String>,
+    /// A copy of the picked level is under way: a click gives the height of the copy.
+    pub level_copying: bool,
     /// The section tool is on (a floor plan): two clicks draw a section.
     pub cutting: bool,
     /// The sections, drawn on a floor plan: name, line (plan).
@@ -1017,6 +1052,9 @@ pub struct ViewMarks {
     /// The names of the grid lines picked and of those locked (the modelled project's): they show so on the drawing.
     pub picked_grids: Vec<String>,
     pub locked_grids: Vec<String>,
+    /// The grips at the ends of the grid lines being edited (Tab): where each is on the drawing,
+    /// and whether it is selected.
+    pub grid_grips: Vec<([f64; 2], bool)>,
     /// How the view's kind of drawing draws those grid lines and levels.
     pub grid: bim_library::drawing::Drawn,
     pub note_height: f64,
@@ -1404,7 +1442,7 @@ impl ViewMarks {
     }
 
     pub fn busy(&self) -> bool {
-        self.measuring || self.cutting || self.noting.is_some() || self.labelling.is_some() || self.drawing.is_some()
+        self.measuring || self.cutting || self.noting.is_some() || self.labelling.is_some() || self.drawing.is_some() || self.level_copying
     }
 
     /// Ends the polyline being drawn: through the points clicked, and back to the first when it
@@ -1769,7 +1807,7 @@ impl canvas::Program<Message> for ViewMarks {
                 if self.busy() {
                     let drawn = if self.drawing.is_some() { pointer.and_then(|p| self.draw_snap(&screen, p, &state.points)) } else { None };
                     state.osnap = drawn.and_then(|(_, kind)| kind);
-                    state.aim = pointer.and_then(|p| if self.drawing.is_some() { drawn.map(|(q, _)| q) } else if self.two_clicks() || self.levelling { self.snap(&screen, p) } else { self.at(&screen, p) });
+                    state.aim = pointer.and_then(|p| if self.drawing.is_some() { drawn.map(|(q, _)| q) } else if self.two_clicks() || self.levelling || self.level_copying { self.snap(&screen, p) } else { self.at(&screen, p) });
                     // a section follows the directions it is held to while it is aimed, too
                     if let (true, Some(from), Some(aim)) = (self.cutting, state.first, state.aim) {
                         state.aim = Some(self.section_end(from, aim));
@@ -1826,6 +1864,10 @@ impl canvas::Program<Message> for ViewMarks {
                         Some(from) => Some(canvas::Action::publish(Message::AddDimension(self.view.clone(), from, q)).and_capture()),
                     };
                 }
+                if self.level_copying {
+                    let q = self.snap(&screen, p)?;
+                    return Some(canvas::Action::publish(Message::LevelCopyAt(self.view.clone(), q)).and_capture());
+                }
                 if self.levelling {
                     // on the end of a line when near one, so it says that corner's height exactly
                     let q = self.snap(&screen, p)?;
@@ -1867,8 +1909,13 @@ impl canvas::Program<Message> for ViewMarks {
                         }
                         Some(canvas::Action::publish(Message::PickMark(Some(pick))).and_capture())
                     }
-                    // not taken: the click still picks in the model
-                    None => self.pick.is_some().then(|| canvas::Action::publish(Message::PickMark(None))),
+                    // a level line or its mark picks the level
+                    None => match self.level_at(&screen, p) {
+                        Some(path) => Some(canvas::Action::publish(Message::PickLevel(Some(path))).and_capture()),
+                        // not taken: the click still picks in the model
+                        None if self.picked_level.is_some() => Some(canvas::Action::publish(Message::PickLevel(None))),
+                        None => self.pick.is_some().then(|| canvas::Action::publish(Message::PickMark(None))),
+                    },
                 }
             }
             iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
@@ -1881,6 +1928,7 @@ impl canvas::Program<Message> for ViewMarks {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.drawing == Some(DrawKind::Polyline) && !state.points.is_empty() && pointer.is_some() => self.end_polyline(state, false),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. }) if self.drawing == Some(DrawKind::Polyline) && !state.points.is_empty() => self.end_polyline(state, false),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => {
+                if self.level_copying { return Some(canvas::Action::publish(Message::LevelCopyCancel).and_capture()); }
                 if self.reference_index.is_some() { return Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()); }
                 if self.chain.is_some() { return Some(canvas::Action::publish(Message::EndDimensionChain).and_capture()); }
                 // Esc keeps the polyline drawn so far, and lets go of any other shape begun
@@ -1943,10 +1991,26 @@ impl canvas::Program<Message> for ViewMarks {
             // a grid line runs on past its ends to its bubbles
             let (da, db) = if d.level.is_none() { crate::annotations::extended_2d(d.a, d.b) } else { (d.a, d.b) };
             if let (Some(a), Some(b)) = (self.px(&screen, da), self.px(&screen, db)) {
-                let mark = GridMark { picked: d.level.is_none() && self.picked_grids.contains(&d.name), locked: d.level.is_none() && self.locked_grids.contains(&d.name) };
+                let mark = GridMark { picked: if d.level.is_none() { self.picked_grids.contains(&d.name) } else { self.picked_level.as_deref() == Some(d.name.as_str()) }, locked: d.level.is_none() && self.locked_grids.contains(&d.name) };
                 // a level says its name and its height, on the basis the document shows heights on
                 let label = datum_label(&d.name, d.level, self.heights);
                 draw_datum(&mut frame, a, b, &label, d.level.is_some(), self.paper(&screen, d.a) / 1000.0, &self.grid, ink, if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE }, mark);
+            }
+        }
+        // over the model the viewport draws the levels; the one picked is lit here
+        if let (false, Some(name)) = (self.on_paper, &self.picked_level) {
+            for (_, label, a, b) in self.level_hits.iter().filter(|(_, label, ..)| label.starts_with(name.as_str())) {
+                let _ = label;
+                if let (Some(a), Some(b)) = (self.px(&screen, *a), self.px(&screen, *b)) {
+                    frame.stroke(&Path::line(a, b), Stroke::default().with_color(crate::annotations::PICKED).with_width(2.0));
+                }
+            }
+        }
+        for (at, selected) in &self.grid_grips {
+            if let Some(at) = self.px(&screen, *at) {
+                let grip = Path::rectangle(Point::new(at.x - 5.0, at.y - 5.0), Size::new(10.0, 10.0));
+                frame.fill(&grip, if *selected { p.accent } else if p.dark { Color::from_rgb(0.16, 0.16, 0.18) } else { Color::WHITE });
+                frame.stroke(&grip, Stroke::default().with_color(p.accent).with_width(2.0));
             }
         }
         for (k, d) in self.dimensions.iter().enumerate() {
@@ -2042,7 +2106,16 @@ impl canvas::Program<Message> for ViewMarks {
                 (Some(_), _) if self.levelling => {
                     let (size, ink) = (self.note_size(&screen, aim, NOTE_SIZE), Color { a: 0.6, ..p.accent });
                     let at = draw_level_mark(&mut frame, c, size, ink);
-                    draw_note(&mut frame, at, &bim_core::nap::level_label(aim[1], self.heights.0, self.heights.1), size, ink, Align::Left, 0.0);
+                    draw_note(&mut frame, at, &bim_core::nap::level_label(aim[1], self.heights.0, self.spot_basis.unwrap_or(self.heights.1)), size, ink, Align::Left, 0.0);
+                }
+                // the copy of a level: a line at the height the pointer is at
+                (None, None) if self.level_copying => {
+                    let ink = Color { a: 0.8, ..p.accent };
+                    let dash = [6.0, 4.0];
+                    let mut stroke = Stroke::default().with_color(ink).with_width(1.5);
+                    stroke.line_dash = canvas::LineDash { segments: &dash, offset: 0 };
+                    frame.stroke(&Path::line(Point::new(0.0, c.y), Point::new(bounds.width, c.y)), stroke);
+                    draw_note(&mut frame, Point::new(c.x + 6.0, c.y - 4.0), &bim_core::nap::level_label(aim[1], self.heights.0, self.heights.1), 12.0, ink, Align::Left, 0.0);
                 }
                 (Some(wording), _) => draw_note(&mut frame, c, wording, self.note_size(&screen, aim, self.note_height), Color { a: 0.6, ..p.accent }, Align::Left, 0.0),
                 (None, Some(from)) if self.cutting => self.draw_section(&mut frame, &screen, from, aim, String::new(), p.accent),

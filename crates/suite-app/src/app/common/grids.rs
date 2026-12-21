@@ -132,6 +132,26 @@ impl App {
         if off.len() == model.project.grids.len() { off } else { Vec::new() }
     }
 
+    /// Grid line `g` (the `i`-th of the scene) as it is now: where a drag or a point move of it
+    /// under way has taken it, else as it stands.
+    pub(crate) fn grid_as_edited(&self, i: usize, g: &GridLine) -> GridLine {
+        let mut line = g.clone();
+        if let Some(preview) = self.modeller.grid_drag.as_ref().and_then(|d| d.preview.get(&i)) {
+            line.a[..2].copy_from_slice(&preview.start.as_vec2().to_array());
+            line.b[..2].copy_from_slice(&preview.end.as_vec2().to_array());
+        }
+        if let Some(edit) = &self.modeller.grid_edit {
+            if let Some(by) = edit.moving.as_ref().and_then(|m| m.delta()) {
+                for (end, p) in [&mut line.a, &mut line.b].into_iter().enumerate() {
+                    if edit.selected.contains(&(i, end)) {
+                        *p = (glam::Vec3::from_array(*p) + by.as_vec3()).to_array();
+                    }
+                }
+            }
+        }
+        line
+    }
+
     /// The grid lines and levels the viewport draws, where the view shown draws them (nothing
     /// while the grid lines are off).
     pub fn datums(&self) -> Vec<Datum> {
@@ -141,20 +161,7 @@ impl App {
         let off = self.grids_off();
         let grids = if self.grids_shown() { model.project.grids.as_slice() } else { none }.iter().enumerate().filter(|(i, _)| !off.get(*i).copied().unwrap_or(false));
         let as_is = |(i, g): (usize, &GridLine)| {
-            let mut line = g.clone();
-            if let Some(preview) = self.modeller.grid_drag.as_ref().and_then(|d| d.preview.get(&i)) {
-                line.a[..2].copy_from_slice(&preview.start.as_vec2().to_array());
-                line.b[..2].copy_from_slice(&preview.end.as_vec2().to_array());
-            }
-            if let Some(edit) = &self.modeller.grid_edit {
-                if let Some(by) = edit.moving.as_ref().and_then(|m| m.delta()) {
-                    for (end, p) in [&mut line.a, &mut line.b].into_iter().enumerate() {
-                        if edit.selected.contains(&(i,end)) {
-                            *p = (glam::Vec3::from_array(*p) + by.as_vec3()).to_array();
-                        }
-                    }
-                }
-            }
+            let line = self.grid_as_edited(i, g);
             Datum { clipped: None, line, kind: DatumKind::Grid(i) }
         };
         let Some(view) = self.shown_view() else {
@@ -435,6 +442,23 @@ impl App {
     pub fn picked_grid_names(&self) -> Vec<String> {
         let Some(model) = self.model.as_ref() else { return Vec::new() };
         self.grids_picked().into_iter().filter_map(|g| model.project.grids.get(g)).map(|g| g.name.clone()).collect()
+    }
+
+    /// The grips at the ends of the grid lines picked while their ends are edited, for a plan
+    /// drawn on paper: each end's place on the drawing (x, y) and whether it is selected. Locked
+    /// grid lines have none.
+    pub fn grid_end_grips(&self) -> Vec<([f64; 2], bool)> {
+        let (Some(model), Some(edit)) = (self.model.as_ref(), self.modeller.grid_edit.as_ref()) else { return Vec::new() };
+        let locked = self.locked_grid_names();
+        let mut grips = Vec::new();
+        for i in self.grids_picked() {
+            let Some(line) = model.project.grids.get(i).filter(|g| !locked.contains(&g.name)) else { continue };
+            let line = self.grid_as_edited(i, line);
+            for (end, p) in [line.a, line.b].into_iter().enumerate() {
+                grips.push(([f64::from(p[0]), f64::from(p[1])], edit.selected.contains(&(i, end))));
+            }
+        }
+        grips
     }
 
     /// The names of the locked grid lines of the modelled project, for a view drawn on paper.

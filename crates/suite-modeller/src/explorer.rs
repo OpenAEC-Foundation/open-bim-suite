@@ -174,6 +174,21 @@ pub impl App {
                 rows.push(ExplorerRow { depth: 2, key: String::new(), label: g.name.clone(), beside: if g.locked { format!("{:.3} m · {}", (g.end - g.start).length(), l.text("Vergrendeld", "Locked")) } else { format!("{:.3} m", (g.end - g.start).length()) }, count: None, open: None, picked: picked_grids.contains(&i), on_click: ExplorerMessage::Grid(i) });
             }
         }
+        // the groups and assemblies: a row each, with its mark and how many elements it has
+        let groups = self.modeller.model.groups();
+        if !groups.is_empty() {
+            rows.push(branch(1, "groups", l.text("Groepen", "Groups"), groups.len()));
+            if open("groups") {
+                let mine = crate::groups::GroupsExt::selected_group(self);
+                for g in groups.iter().take(MOST) {
+                    let beside = match &g.mark {
+                        Some(mark) => format!("{mark} · {}", g.members.len()),
+                        None => g.members.len().to_string(),
+                    };
+                    rows.push(ExplorerRow { depth: 2, key: String::new(), label: g.name.clone(), beside, count: None, open: None, picked: mine == Some(g.id), on_click: ExplorerMessage::Select(g.members.clone()) });
+                }
+            }
+        }
         // the types the elements use, by name
         // (a build-up's name follows from all those of its role: they are named once a role,
         // not once an element, or a large model would take its time at every frame)
@@ -313,6 +328,19 @@ pub impl App {
                 let _ = self.update(Message::OpenDocSheet(path));
             }
             ExplorerMessage::Options(message) => self.options_message(message),
+            ExplorerMessage::Group(message) => {
+                use crate::app::kinds::modeller::explorer::GroupMessage;
+                use crate::groups::GroupsExt;
+                match message {
+                    GroupMessage::Typed { id, mark, text } => self.modeller.group_typing = Some((id, mark, text)),
+                    GroupMessage::Done => {
+                        if let Some((id, mark, text)) = self.modeller.group_typing.take() {
+                            if mark { self.set_group_mark(id, &text) } else { self.rename_group(id, &text) }
+                        }
+                    }
+                    GroupMessage::Assembly(id, on) => self.set_group_assembly(id, on),
+                }
+            }
         }
     }
 

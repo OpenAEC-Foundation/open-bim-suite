@@ -46,6 +46,9 @@ pub struct Model {
     /// The grid lines the project is set out on (see [`crate::datum`]).
     #[serde(default)]
     pub(crate) grids: Vec<crate::datum::GridDef>,
+    /// The groups of elements (see [`crate::group`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) groups: Vec<crate::group::Group>,
     /// Where to look for what an element is made with (see [`Index`]): found when first asked
     /// for, and again after every change of the elements.
     #[serde(skip)]
@@ -98,7 +101,7 @@ fn serves(a: Option<crate::element::Service>, b: Option<crate::element::Service>
 
 impl Model {
     pub fn new(grid: TileGrid) -> Self {
-        Self { grid, elements: BTreeMap::new(), next: 1, grids: Vec::new(), index: Kept::default() }
+        Self { grid, elements: BTreeMap::new(), next: 1, grids: Vec::new(), groups: Vec::new(), index: Kept::default() }
     }
 
     pub fn len(&self) -> usize {
@@ -284,7 +287,9 @@ impl Model {
             .filter(|e| matches!(&e.shape, Shape::Connection(c) if c.joins(id)))
             .map(|e| e.id)
             .collect();
-        std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.elements.remove(&j))).collect()
+        let removed: Vec<Element> = std::iter::once(element).chain(joined.into_iter().filter_map(|j| self.elements.remove(&j))).collect();
+        self.ungroup_removed(&removed);
+        removed
     }
 
     /// The point where a join's members meet, in the project frame: the end of its second member

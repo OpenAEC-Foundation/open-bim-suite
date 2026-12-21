@@ -346,6 +346,12 @@ impl App {
     /// Makes the element drawing of the one element selected and shows its sheet: a view of the
     /// element alone with its dimensions and its text block, on a sheet named after it.
     pub fn element_drawing(&mut self, l: Language) {
+        // a whole group picked: the drawing of the group (see `assembly_drawing`)
+        let picked = self.selected_modelled();
+        if let Some(group) = picked.first().and_then(|id| self.modeller.model.group_of(*id)).filter(|g| g.members.len() == picked.len() && picked.iter().all(|id| g.members.contains(id))) {
+            let id = group.id;
+            return self.assembly_drawing(id, l);
+        }
         let Some(e) = self.defined().cloned() else { return };
         let shape = e.shape_in_project(&self.modeller.model.grid);
         let Some(frame) = frame(&shape) else { return };

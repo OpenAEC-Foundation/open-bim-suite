@@ -119,6 +119,11 @@ pub fn model_element<'a>(attribute: impl Fn(&str) -> Option<&'a Value>) -> Optio
 pub const DERIVED: &str = "OpenAEC_derived";
 /// The attribute of the node that holds the names given to a modelled project's spaces.
 pub const ROOMS: &str = "openaec::rooms";
+
+/// The attribute of the node that holds a model's groups: each with its id, its name, the ids
+/// of its elements, and for an assembly its mark (see `bim_core::group`). The reader gives it
+/// back among the project's definitions, under this key.
+pub const GROUPS: &str = "openaec::groups";
 /// The attribute of the node that holds a modelled project's design options and variants (see
 /// `bim_core::options`); the reader gives it back among the project's definitions, under this key.
 pub const OPTIONS: &str = "openaec::options";

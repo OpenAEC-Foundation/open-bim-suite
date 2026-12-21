@@ -139,7 +139,7 @@ impl Document {
             self.reference_height = Some(micrometres(height));
         }
         self.adopt_ifcx_with(&model.project.drawings, &|view| crate::export::ifcx::hidden_in(model, view));
-        self.retext_level_marks();
+        self.retext_level_marks(true);
     }
 
     fn sort(&mut self) {

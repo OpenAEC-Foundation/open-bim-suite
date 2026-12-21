@@ -205,6 +205,10 @@ pub impl App {
     /// Starts a move, copy, turn or mirror of the selected modelled elements, or stops the one
     /// under way when it is chosen again. Nothing selected: nothing to do.
     fn begin_transform(&mut self, kind: TransformKind) {
+        // a level picked on a section is copied to a height
+        if kind == TransformKind::Copy && self.begin_level_copy() {
+            return;
+        }
         if self.editing_mesh() {
             if kind == TransformKind::Move { self.edit_key('g'); }
             return;
@@ -672,6 +676,8 @@ pub impl App {
             }
         }
         let mut done = Vec::new();
+        // each element copied with its copy: a group copied whole becomes a group of the copies
+        let mut pairs = Vec::new();
         for &id in elements {
             let Some(e) = self.modeller.model.get(id).cloned() else { continue };
             let Some(mut shape) = transformed(&e.shape_in_project(&grid), map) else { continue };
@@ -692,7 +698,10 @@ pub impl App {
                 self.modeller.model.replace(changed).map(|()| e.id)
             };
             match result {
-                Ok(id) => done.push(id),
+                Ok(made) => {
+                    pairs.push((id, made));
+                    done.push(made);
+                }
                 Err(refusal) => {
                     self.modeller.model = before;
                     self.modeller.refusal = Some(refusal);
@@ -702,6 +711,9 @@ pub impl App {
         }
         if done.is_empty() {
             return done;
+        }
+        if copy {
+            self.modeller.model.groups_copied(&pairs);
         }
         self.modeller.refusal = None;
         self.joins_follow(&done);

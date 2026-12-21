@@ -50,6 +50,8 @@ pub impl ModelKey {
             ModelKey::Extend => crate::app::drawn_edit::PairKind::Extend.label(l),
             ModelKey::Offset => l.text("Offset", "Offset"),
             ModelKey::JoinMitre => l.text("Verstek verbinden", "Join with a mitre"),
+            ModelKey::Group => l.text("Groeperen", "Group"),
+            ModelKey::Ungroup => l.text("Groep opheffen", "Ungroup"),
             ModelKey::Wireframe => l.text("Draadmodel", "Wireframe"),
             ModelKey::Shaded => l.text("Gearceerd", "Shaded"),
         }
@@ -95,6 +97,8 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Offset => "edit.offset",
         ModelKey::Wireframe => "view.wireframe",
         ModelKey::Shaded => "view.solid",
+        ModelKey::Group => "model.group",
+        ModelKey::Ungroup => "model.ungroup",
         ModelKey::CreateSimilar | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::JoinMitre => return None,
     })
 }
@@ -317,6 +321,12 @@ pub impl App {
             ModelKey::Extend => self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Extend),
             ModelKey::Offset => self.toggle_offset(),
             ModelKey::JoinMitre => self.join_mitre_selected(l),
+            ModelKey::Group => {
+                crate::groups::GroupsExt::group_selected(self);
+            }
+            ModelKey::Ungroup => {
+                crate::groups::GroupsExt::ungroup_selected(self);
+            }
         }
     }
 }

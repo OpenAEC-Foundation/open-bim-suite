@@ -52,6 +52,24 @@ pub impl App {
     /// Create similar: the tool that makes the one element selected, with its type and sizes, so
     /// the next one drawn is like it.
     fn create_similar(&mut self, l: Language) {
+        // what is picked on the drawing shown is no element, yet it has a tool that makes its
+        // like: a dimension, a text, a level mark, a line, a section; and a grid line its own
+        if let Some(pick) = self.mark_pick {
+            use crate::app::drawings::marks::MarkPick;
+            use crate::app::kinds::modeller::keys::ModelKey;
+            let level_mark = |app: &Self, i: usize| app.shown_view().and_then(|view| app.document.view_notes(view)?.get(i).map(|n| n.level)).unwrap_or(false);
+            let key = match pick {
+                MarkPick::Dimension(_) => ModelKey::Dimension,
+                MarkPick::Note(i) if level_mark(self, i) => ModelKey::LevelMark,
+                MarkPick::Note(_) => ModelKey::Text,
+                MarkPick::Line(_) => ModelKey::DrawLine,
+                MarkPick::Section(_) => ModelKey::Section,
+            };
+            return crate::key_actions::KeyActionsExt::model_key(self, key, l);
+        }
+        if self.picked_grid.is_some() && self.selected_modelled().is_empty() {
+            return crate::key_actions::KeyActionsExt::model_key(self, crate::app::kinds::modeller::keys::ModelKey::Grid, l);
+        }
         let Some(e) = self.defined().cloned().or_else(||self.copy_file_component().map(|e|*e)).or_else(|| {
             let shape = self.reference_wall_shape()?;
             Some(bim_core::Element::in_project(&self.modeller.model.grid, "", None, shape))

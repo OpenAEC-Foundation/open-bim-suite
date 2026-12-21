@@ -380,7 +380,8 @@ pub impl App {
                 g
             } else {&datum.line};
             for (end, p) in [line.a,line.b].into_iter().enumerate() {
-                if self.section_on && self.section.is_some_and(|b|!b.contains(glam::Vec3::from_array(p))) { continue; }
+                // (a plan draws its grid lines in front of its cut, outside the box that cuts the scene)
+                if self.shown_view().is_none() && self.section_on && self.section.is_some_and(|b|!b.contains(glam::Vec3::from_array(p))) { continue; }
                 if let Some(at) = crate::annotations::project(&view, size, glam::Vec3::from_array(p)) {
                     handles.push((g, end, at));
                 }

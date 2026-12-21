@@ -94,8 +94,10 @@ impl Document {
         if height.is_some_and(|h| !h.is_finite()) {
             return Err(LevelError::BadElevation);
         }
+        // (a mark that knew no NAP height before says its height on the document's basis)
+        let known = self.reference_height.is_some();
         self.reference_height = height.map(micrometres);
-        self.retext_level_marks();
+        self.retext_level_marks(known);
         Ok(())
     }
 
@@ -107,7 +109,7 @@ impl Document {
     /// Shows heights relative to the project zero, to NAP or both; the level marks say theirs anew.
     pub fn set_level_basis(&mut self, basis: bim_core::LevelBasis) {
         self.level_basis = basis;
-        self.retext_level_marks();
+        self.retext_level_marks(false);
     }
 
     /// A height relative to the project zero as text, on the basis chosen.
@@ -115,14 +117,15 @@ impl Document {
         bim_core::nap::level_label(z, self.reference_height, self.level_basis)
     }
 
-    /// Every level mark says its height as the document shows heights now.
-    pub(super) fn retext_level_marks(&mut self) {
+    /// Every level mark says its height as the document shows heights now; with `own` a mark
+    /// says it on the basis it said it on before (a spot elevation that was set to NAP stays so).
+    pub(super) fn retext_level_marks(&mut self, own: bool) {
         let texts: Vec<(usize, usize, String)> = self
             .sections
             .iter()
             .enumerate()
-            .flat_map(|(s, section)| section.notes.iter().enumerate().filter(|(_, n)| n.level).map(move |(n, note)| (s, n, note.at[1])))
-            .map(|(s, n, z)| (s, n, self.level_label(z)))
+            .flat_map(|(s, section)| section.notes.iter().enumerate().filter(|(_, n)| n.level).map(move |(n, note)| (s, n, note)))
+            .map(|(s, n, note)| (s, n, bim_core::nap::level_label(note.at[1], self.reference_height, if own { super::notes::level_text_basis(&note.text) } else { self.level_basis })))
             .collect();
         for (s, n, text) in texts {
             self.sections[s].notes[n].text = text;
@@ -142,6 +145,20 @@ impl Document {
         for sheet in &mut self.sheets {
             sheet.views.retain(|v| plans.iter().any(|p| p.path == v.plan) || sections.iter().any(|s| s.path == v.plan));
         }
+    }
+
+    /// Adds a copy of the level at `path` at `elevation`, named after it with `word` (`Level 1
+    /// copy`, then `Level 1 copy 2`, ...): a name no other level has. Gives the copy's index in
+    /// [`Self::levels`]; a path that is no level, or an elevation that is no number, adds none.
+    pub fn copy_level(&mut self, path: &str, elevation: f64, word: &str) -> Result<usize, LevelError> {
+        let name = self.level(path).map(|l| l.name.clone()).ok_or(LevelError::EmptyName)?;
+        let name_of = |n: usize| if n == 1 { format!("{name} {word}") } else { format!("{name} {word} {n}") };
+        let mut n = 1;
+        while self.levels.iter().any(|l| same_name(&l.name, &name_of(n))) {
+            n += 1;
+        }
+        let copy = name_of(n);
+        self.add_level(&copy, elevation)
     }
 
     /// The levels added in the app, low to high.

@@ -291,6 +291,14 @@ impl Studio {
                 .icon(small("object.edit"), large("object.edit"))
                 .toggle(app.modeller.edit.is_some() || app.modeller.sketch.is_some())
                 .enabled(app.wants_tab()),
+            Command::new("model.group", l.text("Groeperen", "Group"), go(Message::ModelKey(crate::app::modeller::keys::ModelKey::Group, l)))
+                .icon(small("section.fit-selection"), large("section.fit-selection"))
+                .detail(l.text("Maakt van de geselecteerde elementen één groep: samen te selecteren, verplaatsen en kopiëren.", "Makes the selected elements one group: picked, moved and copied as one."))
+                .enabled(app.selected_modelled().len() > 1),
+            Command::new("model.ungroup", l.text("Groep opheffen", "Ungroup"), go(Message::ModelKey(crate::app::modeller::keys::ModelKey::Ungroup, l)))
+                .icon(small("section.reset-box"), large("section.reset-box"))
+                .detail(l.text("Heft de groep van de selectie op; de elementen blijven staan.", "Takes the group of the selection apart; its elements stay."))
+                .enabled(app.selected_modelled().iter().any(|id| app.modeller.model.group_of(*id).is_some())),
             Command::new("model.delete", l.text("Verwijderen", "Delete"), go(Message::DeletePicked))
                 .icon(small("edit.delete"), large("edit.delete"))
                 .enabled(!app.selected_modelled().is_empty() || !app.picked_modelled_grids().is_empty() || app.mark_pick.is_some()),

@@ -1043,6 +1043,47 @@ pub impl App {
     /// of a wall or a timber frame.
     fn element_properties(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
         if !self.annotates { return None; }
+        // a whole group picked: its name, whether it is an assembly, and then its mark
+        if let Some(group) = crate::groups::GroupsExt::selected_group(self).and_then(|id| self.modeller.model.group(id)) {
+            use crate::app::kinds::modeller::explorer::{ExplorerMessage, GroupMessage};
+            let id = group.id;
+            let typing = |mark: bool, own: &str| match &self.modeller.group_typing {
+                Some((of, m, text)) if *of == id && *m == mark => text.clone(),
+                _ => own.to_string(),
+            };
+            let typed = move |mark: bool| move |text: String| Message::Explorer(ExplorerMessage::Group(GroupMessage::Typed { id, mark, text }));
+            let done = || Message::Explorer(ExplorerMessage::Group(GroupMessage::Done));
+            let line = |label: &'static str, value: String, mark: bool| -> Widget<'static, Message> {
+                row![
+                    text(label).size(12).color(p.text_secondary).width(Length::FillPortion(2)),
+                    container(a11y::node(
+                        text_input("", &value).on_input(typed(mark)).on_submit(done()).size(12).padding([2, 6]),
+                        a11y::Node::new(a11y::Role::TextField, label).value(value.clone()),
+                    ))
+                    .width(Length::FillPortion(3)),
+                ]
+                .spacing(8)
+                .align_y(Center)
+                .into()
+            };
+            let mut rows = column![
+                line(l.text("Groepsnaam", "Group name"), typing(false, &group.name), false),
+                prop_row(p, l.text("Elementen", "Elements").into(), group.members.len().to_string()),
+                iced::widget::checkbox(group.assembly)
+                    .label(l.text("Samenstel (assembly)", "Assembly"))
+                    .on_toggle(move |on| Message::Explorer(ExplorerMessage::Group(GroupMessage::Assembly(id, on))))
+                    .size(14)
+                    .text_size(12),
+            ]
+            .spacing(5);
+            if group.assembly {
+                rows = rows.push(line(l.text("Merk", "Mark"), typing(true, group.mark.as_deref().unwrap_or_default()), true));
+            }
+            // its drawing: a plan and two sections of it alone, with their dimensions, on a sheet
+            let word = if group.assembly { l.text("Samensteltekening", "Assembly drawing") } else { l.text("Groepstekening", "Group drawing") };
+            rows = rows.push(a11y::named(button(text(word).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawing(l)), a11y::Role::Button, word));
+            return Some(rows.into());
+        }
         if self.defined().is_none() {
             let source = self.source_gripped()?;
             let Shape::Linear(axis) = source.shape else { return None };

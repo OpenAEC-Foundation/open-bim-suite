@@ -75,6 +75,8 @@ pub use trace::TraceExt;
 pub mod grids;
 pub use grids::GridsExt;
 pub mod grid_name;
+pub mod groups;
+pub use groups::GroupsExt;
 pub use grid_name::GridNameExt;
 pub mod browser;
 pub use browser::BrowserExt;
@@ -175,6 +177,7 @@ pub impl App {
         // are looked at, the definitions of the options are not its own
         let composed = model.project.elements.iter().any(|d| d.get(crate::export::ifcx::VARIANT).is_some() || d.get(crate::export::ifcx::OPTION_LAYER).is_some());
         let mut options = None;
+        let mut groups: Vec<bim_core::Group> = Vec::new();
         self.modeller.authored_paths.extend(model.project.authored_paths.clone());
         for definition in &model.project.elements {
             // a grid line comes under its own key, an element as it is
@@ -194,6 +197,12 @@ pub impl App {
                 }
             } else if let Some(o) = definition.get(crate::export::ifcx::OPTIONS) {
                 options = Some(o);
+            } else if let Some(listed) = definition.get(crate::export::ifcx::GROUPS) {
+                // (put back once the elements they are of are in)
+                match serde_json::from_value::<Vec<bim_core::Group>>(listed.clone()) {
+                    Ok(listed) => groups = listed,
+                    Err(_) => unread += 1,
+                }
             } else if definition.get(crate::export::ifcx::VARIANT).is_some() || definition.get(crate::export::ifcx::OPTION_LAYER).is_some() {
             } else if let Some(grid) = definition.get(crate::export::ifcx::GRID) {
                 match serde_json::from_value::<bim_core::GridDef>(grid.clone()) {
@@ -209,6 +218,9 @@ pub impl App {
             } else {
                 unread += 1;
             }
+        }
+        for group in groups {
+            self.modeller.model.insert_group(group);
         }
         file_floor::register(model, &mut self.library);
         let adopt = self.modeller.in_modeller && !composed && self.models.len() == 1;
@@ -1385,6 +1397,10 @@ pub impl App {
         // and the names given to its spaces
         if !self.modeller.rooms.is_empty() {
             built.project.types.push(serde_json::json!({ "path": "openaec-rooms", "attributes": { crate::export::ifcx::ROOMS: self.modeller.rooms } }));
+        }
+        // and its groups and assemblies
+        if !self.modeller.model.groups().is_empty() {
+            built.project.types.push(serde_json::json!({ "path": "openaec-groups", "attributes": { crate::export::ifcx::GROUPS: self.modeller.model.groups() } }));
         }
         // and its design options and variants
         built.project.types.extend(self.options_node_of_file());

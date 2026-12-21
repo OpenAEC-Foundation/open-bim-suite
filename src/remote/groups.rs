@@ -1,0 +1,128 @@
+//! The commands `groups` and `reinforce` of the Modeller: the groups and assemblies of the
+//! modelled project (see `bim_core::group`), and the nets of its slabs and walls.
+
+use crate::app::App;
+use bim_core::reinforcement::{Net, Nets};
+use bim_core::{ElementId, Shape};
+use serde_json::{json, Value};
+use suite_modeller::GroupsExt;
+
+type Answer = Result<Value, String>;
+
+fn ids(v: Option<&Value>) -> Vec<ElementId> {
+    v.and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64).map(ElementId).collect()
+}
+
+fn listed(app: &App) -> Value {
+    app.modeller.model.groups().iter().map(|g| json!({ "id": g.id, "name": g.name, "elements": g.members.iter().map(|m| m.0).collect::<Vec<_>>(), "assembly": g.assembly, "mark": g.mark })).collect()
+}
+
+/// `action`: `list` (without one); `make` (`elements`: the ids of modelled elements, `name`);
+/// `add` and `remove` (`group`, `elements`); `ungroup`, `select` and `drawing` (`group`);
+/// `rename` (`group`, `name`); `assembly` (`group`, `on`); `mark` (`group`, `mark`). Each is one
+/// step to take back. Answers with the groups as they are then; `drawing` also with the sheet
+/// that shows.
+pub fn groups(app: &mut App, a: &Value) -> Answer {
+    let action = a.get("action").and_then(Value::as_str).unwrap_or("list");
+    let group = || a.get("group").and_then(Value::as_u64).filter(|id| app.modeller.model.group(*id).is_some()).ok_or("group: the id of a group of the model (see action list)".to_string());
+    let refused = |app: &App| app.modeller.refusal.map(|r| r.to_string());
+    match action {
+        "list" => {}
+        "make" => {
+            let elements = ids(a.get("elements"));
+            let id = app.modeller.model.add_group(a.get("name").and_then(Value::as_str).unwrap_or(""), &elements).map_err(|_| "elements: the ids of modelled elements (see find_elements)".to_string())?;
+            let members = app.modeller.model.group(id).map(|g| g.members.clone()).unwrap_or_default();
+            app.show_modelled();
+            app.select_modelled_group(&members);
+        }
+        "add" | "remove" => {
+            let (id, elements) = (group()?, ids(a.get("elements")));
+            let done = if action == "add" { app.modeller.model.add_to_group(id, &elements) } else { app.modeller.model.remove_from_group(id, &elements) };
+            done.map_err(|_| "no such group".to_string())?;
+            let members = app.modeller.model.group(id).map(|g| g.members.clone()).unwrap_or_default();
+            app.show_modelled();
+            app.select_modelled_group(&members);
+        }
+        "ungroup" => {
+            let id = group()?;
+            let members = app.modeller.model.remove_group(id).map(|g| g.members).unwrap_or_default();
+            app.show_modelled();
+            app.select_modelled_group(&members);
+        }
+        "select" => {
+            let members = app.modeller.model.group(group()?).map(|g| g.members.clone()).unwrap_or_default();
+            app.select_modelled_group(&members);
+        }
+        "rename" => {
+            let id = group()?;
+            app.rename_group(id, a.get("name").and_then(Value::as_str).ok_or("name required")?);
+        }
+        "assembly" => {
+            let id = group()?;
+            app.set_group_assembly(id, a.get("on").and_then(Value::as_bool).unwrap_or(true));
+        }
+        "mark" => {
+            let id = group()?;
+            app.set_group_mark(id, a.get("mark").and_then(Value::as_str).ok_or("mark required")?);
+            if let Some(why) = refused(app) {
+                return Err(why);
+            }
+        }
+        "drawing" => {
+            let id = group()?;
+            app.assembly_drawing(id, openaec_ui::Language::English);
+            return Ok(json!({ "groups": listed(app), "sheets": app.document.sheets().iter().map(|s| s.name.clone()).collect::<Vec<_>>() }));
+        }
+        other => return Err(format!("groups: unknown action {other} (list, make, add, remove, ungroup, select, rename, assembly, mark, drawing)")),
+    }
+    Ok(json!({ "groups": listed(app) }))
+}
+
+/// Gives the slabs and walls `elements` (ids of modelled elements) their nets, or with
+/// `on: false` takes them away, in one step: `cover`, and `bottom` and `top` as
+/// `[diameter, spacing]`, all in mm (`top: null` for one net only; a wall's bottom net is the
+/// one in its left face). Without sizes: the usual nets. Answers with how many were changed and
+/// which were no slab or wall.
+pub fn reinforce(app: &mut App, a: &Value) -> Answer {
+    let elements = ids(a.get("elements"));
+    if elements.is_empty() {
+        return Err("elements: the ids of the slabs and walls to reinforce".into());
+    }
+    let on = a.get("on").and_then(Value::as_bool).unwrap_or(true);
+    let mm = |v: &Value| v.as_f64().filter(|n| n.is_finite() && *n > 0.0).map(|n| n / 1000.0);
+    let net = |v: Option<&Value>| -> Option<Net> {
+        let pair = v?.as_array().filter(|p| p.len() == 2)?;
+        Some(Net { diameter: mm(&pair[0])?, spacing: mm(&pair[1])? })
+    };
+    let usual = Nets::default();
+    let nets = Nets {
+        cover: a.get("cover").and_then(mm).unwrap_or(usual.cover),
+        bottom: net(a.get("bottom")).unwrap_or(usual.bottom),
+        top: match a.get("top") {
+            Some(Value::Null) => None,
+            Some(given) => Some(net(Some(given)).ok_or("top: [diameter, spacing] in mm, or null for one net only")?),
+            None => usual.top,
+        },
+    };
+    let (mut changed, mut skipped) = (Vec::new(), Vec::new());
+    for id in elements {
+        match app.modeller.model.get(id) {
+            Some(e) if matches!(e.shape, Shape::Planar(_)) => {
+                let mut e = e.clone();
+                e.nets = on.then_some(nets);
+                if !on {
+                    e.extras.clear();
+                }
+                changed.push(e);
+            }
+            _ => skipped.push(id.0),
+        }
+    }
+    if changed.is_empty() {
+        return Err("none of the elements is a slab or a wall of the modelled project".into());
+    }
+    let count = changed.len();
+    app.modeller.model.edit_connected(changed, &[]).map_err(|r| r.to_string())?;
+    app.show_modelled();
+    Ok(json!({ "changed": count, "skipped": skipped }))
+}

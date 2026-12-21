@@ -39,8 +39,12 @@
 //!   waiting letter go. **CO** copies the picked line. **H**, alone, is the slope of a roof's
 //!   picked line. The ribbon tab "Sketch" (it shows while a sketch is open) has the same tools as
 //!   buttons.
-//! - **With no tool** a click picks a line (Delete removes it) and a drag moves a point, with the
-//!   ends of every line that met there.
+//! - **With no tool** a click picks a line and a drag moves a point, with the ends of every line
+//!   that met there. Shift on a click adds a line to the selection, or takes it out; a drag over
+//!   empty space selects the lines in a box (read as the model's box selection is: from left to
+//!   right the lines it touches, from right to left those wholly inside), Shift adds; Esc lets the
+//!   selection go. Delete removes every line selected, **G** moves them together and **CO** copies
+//!   them.
 //! - **Tab finishes.** The lines must make closed loops: every point the end of two lines. A gap
 //!   or a branch is told and the sketch stays open. The largest loop becomes the floor's outline,
 //!   its arcs kept as arcs; every other loop an opening in it (an opening's arcs become chords).
@@ -65,7 +69,7 @@ mod surfaces;
 use crate::app::kinds::modeller::sketch::SurfaceAction;
 use bim_core::element::{arc_of, arc_points, bowed, PlanarForm};
 use bim_core::{ElementId, PlanarDef, Shape};
-use glam::{DVec2, DVec3};
+use glam::{DVec2, DVec3, Vec2, Vec3};
 use iced::Color;
 use openaec_ui::Language;
 use std::f64::consts::{PI, TAU};
@@ -240,16 +244,16 @@ pub impl Sketch {
         points
     }
 
-    fn copy_at(&self, base: DVec2, target: DVec2) -> Option<Segment> {
-        let s = self.segments.get(self.picked?)?;
+    /// The lines chosen, each moved from `base` to `target`.
+    fn copy_at(&self, base: DVec2, target: DVec2) -> Vec<Segment> {
         let delta = target - base;
-        Some(Segment { a: s.a + delta, b: s.b + delta, bulge: s.bulge, curve: s.curve })
+        self.chosen().into_iter().filter_map(|i| self.segments.get(i)).map(|s| Segment { a: s.a + delta, b: s.b + delta, bulge: s.bulge, curve: s.curve }).collect()
     }
 
     /// The lines a click would add now: from the points clicked to the cursor.
     fn preview(&self) -> Vec<Segment> {
         match (self.tool, self.first, self.second, self.cursor) {
-            (SketchTool::Copy, Some(a), _, Some(b)) => self.copy_at(a, b).into_iter().collect(),
+            (SketchTool::Copy, Some(a), _, Some(b)) => self.copy_at(a, b),
             (SketchTool::Line, Some(a), _, Some(b)) | (SketchTool::Arc | SketchTool::Ellipse, Some(a), None, Some(b)) => vec![Segment::line(a, b)],
             (SketchTool::Rectangle, Some(a), _, Some(b)) => rectangle(a, b).to_vec(),
             (SketchTool::Path, _, _, Some(b)) => self.path.last().map(|a| vec![Segment::line(*a, b)]).unwrap_or_default(),
@@ -302,9 +306,12 @@ pub impl Sketch {
         }
         match (self.tool, self.first, self.second) {
             (SketchTool::Copy, Some(a), _) if a.distance(p) > MEET => {
-                if let Some(copy) = self.copy_at(a, p) {
-                    self.picked = Some(self.segments.len());
-                    self.segments.push(copy);
+                let copies = self.copy_at(a, p);
+                if !copies.is_empty() {
+                    // the copies are what is selected now
+                    let first = self.segments.len();
+                    self.segments.extend(copies);
+                    self.choose((first..self.segments.len()).collect());
                     self.tool = SketchTool::Pick;
                     self.first = None;
                 }
@@ -405,7 +412,7 @@ pub impl ProfileDrag {
         segments.clone_from(&self.before);
         for s in segments {
             for p in [&mut s.a, &mut s.b] {
-                if self.targets.iter().any(|a| a.distance(*p) <= MEET) {
+                if self.targets.iter().chain(&self.with).any(|a| a.distance(*p) <= MEET) {
                     *p += by;
                 }
             }
@@ -416,14 +423,17 @@ pub impl ProfileDrag {
 pub impl Sketch {
     fn begin_point_move(&mut self) {
         if self.tool != SketchTool::Pick || self.moving.is_some() { return; }
-        let targets = match (self.vertex, self.picked.and_then(|k|self.segments.get(k))) {
+        let chosen = self.chosen();
+        let targets = match (self.vertex, chosen.last().and_then(|k|self.segments.get(*k))) {
             (Some(p), _) => [p,p],
             (_,Some(s)) => [s.a,s.b],
             _ => return,
         };
+        // a selection of several lines goes as a whole: the ends of every one of them
+        let with = if self.vertex.is_some() { Vec::new() } else { chosen.iter().filter_map(|k| self.segments.get(*k)).flat_map(|s| [s.a, s.b]).collect() };
         let mut m = super::point_move::PointMove::default();
         m.origin = self.cursor;
-        let drag = ProfileDrag { before: self.segments.clone(), targets };
+        let drag = ProfileDrag { before: self.segments.clone(), targets, with };
         self.moving = Some(ProfileMove { motion: m, drag });
     }
 
@@ -434,8 +444,8 @@ pub impl Sketch {
         }
         let s = self.segments[i];
         self.vertex = None;
-        self.picked = Some(i);
-        self.held = Some(ProfileDrag { before: self.segments.clone(), targets: [s.a, s.b] });
+        self.choose(vec![i]);
+        self.held = Some(ProfileDrag { before: self.segments.clone(), targets: [s.a, s.b], with: Vec::new() });
     }
 
     fn drag_grip(&mut self, p: DVec2) {
@@ -941,7 +951,7 @@ pub impl App {
                 rise = Some((page.origin, page.grade.gradient));
             }
         }
-        self.modeller.sketch = Some(Sketch { surface, file, vertex: None, moving: None, rise, element, new: None, stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face });
+        self.modeller.sketch = Some(Sketch { surface, file, vertex: None, moving: None, rise, element, new: None, stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments, tool: SketchTool::Pick, first: None, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face });
         // the element is left out of the view while its lines are drawn
         self.update_units();
     }
@@ -960,7 +970,7 @@ pub impl App {
     fn open_new_sketch(&mut self, name: &'static str) {
         let (z, storey, level) = self.work_plane();
         let top = super::slab_top(z, storey, &self.modeller.placement.of(super::ModelTool::Slab));
-        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, moving: None, rise: None, element: None, new: Some((name, level)), stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
+        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, moving: None, rise: None, element: None, new: Some((name, level)), stair: false, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The Stair tool's Sketch: opens an empty sketch for a new stair, with the Line tool on, or
@@ -974,7 +984,7 @@ pub impl App {
         let (z, _, level) = self.work_plane();
         let top = z + self.modeller.placement.of(super::ModelTool::Stair).offset;
         self.modeller.points.clear();
-        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, moving: None, rise: None, element: None, new: Some((name, level)), stair: true, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
+        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, moving: None, rise: None, element: None, new: Some((name, level)), stair: true, zone: false, path: Vec::new(), slopes: Vec::new(), top, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The sketch of a new floor or stair leaves, and its tool with it.
@@ -1221,14 +1231,14 @@ pub impl App {
     }
 
     /// A click in the viewport while the sketch is open. False when none is.
-    fn sketch_click(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+    fn sketch_click(&mut self, x: f32, y: f32, width: f32, height: f32, add: bool) -> bool {
         if self.confirm_profile_move() { return true; }
         let Some(tool) = self.modeller.sketch.as_ref().map(|s| s.tool) else { return false };
         self.modeller.refusal = None;
         match tool {
             SketchTool::Copy if self.modeller.sketch.as_ref().is_some_and(|s| s.picked.is_none()) => {
                 let under = self.sketch_line_under(x, y, width, height).map(|(index, _)| index);
-                self.modeller.sketch.as_mut().unwrap().picked = under;
+                self.modeller.sketch.as_mut().unwrap().choose(under.into_iter().collect());
             }
             SketchTool::Copy | SketchTool::Line | SketchTool::Rectangle | SketchTool::Circle | SketchTool::Arc | SketchTool::Ellipse | SketchTool::Spline | SketchTool::Path => {
                 let p = self.sketch_point(x, y, width, height, None);
@@ -1254,9 +1264,60 @@ pub impl App {
                 let under = self.sketch_line_under(x, y, width, height).map(|(index, _)| index);
                 if let Some(sketch) = self.modeller.sketch.as_mut() {
                     sketch.vertex = None;
-                    sketch.picked = under;
+                    // a click on a line selects it; with Shift it joins the selection, or leaves
+                    // it when it was in it; a click on nothing lets the selection go
+                    let mut chosen = sketch.chosen();
+                    match (under, add) {
+                        (Some(i), true) if chosen.contains(&i) => chosen.retain(|k| *k != i),
+                        (Some(i), true) => chosen.push(i),
+                        (Some(i), false) => chosen = vec![i],
+                        (None, true) => {}
+                        (None, false) => chosen.clear(),
+                    }
+                    sketch.choose(chosen);
                 }
             }
+        }
+        true
+    }
+
+    /// A drag over the viewport while the sketch is open: with the Pick tool, the lines inside the
+    /// box are selected when it is done (Shift adds them to the selection). The box is read as the
+    /// box selection of the model is in the Modeller: drawn from left to right it takes the lines it
+    /// touches, drawn from right to left only those wholly inside (the other way round in a fixed
+    /// view). False when no sketch is open.
+    fn sketch_box(&mut self, from: Vec2, to: Vec2, width: f32, height: f32, done: bool, add: bool) -> bool {
+        let Some(sketch) = self.modeller.sketch.as_ref() else { return false };
+        self.box_select = None;
+        if !done || sketch.tool != SketchTool::Pick || sketch.moving.is_some() {
+            return true;
+        }
+        let (lo, hi) = (from.min(to), from.max(to));
+        let crossing = !self.fixed_view() && from.x < to.x || self.fixed_view() && to.x < from.x;
+        let inside = |p: Vec2| p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y;
+        let corners = [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)];
+        let crosses = |a: Vec2, b: Vec2, c: Vec2, d: Vec2| {
+            let side = |p: Vec2, q: Vec2, r: Vec2| (q - p).perp_dot(r - p);
+            side(a, b, c) * side(a, b, d) <= 0.0 && side(c, d, a) * side(c, d, b) <= 0.0
+        };
+        let inner: Vec<usize> = sketch.segments.iter().enumerate().filter(|(_, s)| {
+            // the points of the line on the screen: a line with a point out of sight is not taken
+            let shown: Option<Vec<Vec2>> = s.chords().into_iter().map(|p| self.on_screen(sketch.lift(p), width, height).map(|(x, y)| Vec2::new(x, y))).collect();
+            let Some(shown) = shown else { return false };
+            if !crossing {
+                return shown.iter().all(|p| inside(*p));
+            }
+            shown.iter().any(|p| inside(*p)) || shown.windows(2).any(|w| (0..4).any(|k| crosses(w[0], w[1], corners[k], corners[(k + 1) % 4])))
+        }).map(|(i, _)| i).collect();
+        let mut chosen = if add { sketch.chosen() } else { Vec::new() };
+        for i in inner {
+            if !chosen.contains(&i) {
+                chosen.push(i);
+            }
+        }
+        if let Some(sketch) = self.modeller.sketch.as_mut() {
+            sketch.vertex = None;
+            sketch.choose(chosen);
         }
         true
     }
@@ -1399,7 +1460,7 @@ pub impl App {
         self.finish_sketch();
     }
 
-    /// Delete in the sketch: the picked line goes. False when no sketch is open.
+    /// Delete in the sketch: the lines selected go. False when no sketch is open.
     fn sketch_delete(&mut self) -> bool {
         let Some(sketch) = self.modeller.sketch.as_mut() else { return false };
         if let Some(m) = &mut sketch.moving {
@@ -1408,7 +1469,11 @@ pub impl App {
             return true;
         }
         sketch.held = None;
-        if let Some(index) = sketch.picked.take().filter(|i| *i < sketch.segments.len()) {
+        // every line selected goes, from the last, so the places of the others hold
+        let chosen = sketch.chosen();
+        sketch.picked = None;
+        sketch.selection.clear();
+        for index in chosen.into_iter().rev() {
             sketch.segments.remove(index);
             sketch.error = None;
         }
@@ -1426,6 +1491,10 @@ pub impl App {
         }
         if sketch.pending.take().is_some() {
             // a letter waiting for its pair goes, and nothing else
+        } else if sketch.tool == SketchTool::Pick && sketch.first.is_none() && sketch.picked.is_some() {
+            // the lines selected are let go; the sketch stays
+            sketch.picked = None;
+            sketch.selection.clear();
         } else if !sketch.spline.is_empty() {
             sketch.spline.clear();
         } else if sketch.first.is_some() {
@@ -1866,7 +1935,7 @@ pub impl App {
                 };
                 match sketch.tool {
                     SketchTool::Pick => {
-                        sketch.held = Some(ProfileDrag { before: sketch.segments.clone(), targets: [p, p] });
+                        sketch.held = Some(ProfileDrag { before: sketch.segments.clone(), targets: [p, p], with: Vec::new() });
                         sketch.vertex = Some(p);
                         sketch.cursor = Some(p);
                         sketch.picked = None;
@@ -1895,9 +1964,11 @@ pub impl App {
         let sketch = self.modeller.sketch.as_ref()?;
         let up = |p: DVec2| sketch.lift(p).as_vec3();
         let points = sketch.points();
-        let picked = sketch.picked.and_then(|i| sketch.segments.get(i));
+        let chosen: Vec<&Segment> = sketch.chosen().into_iter().filter_map(|i| sketch.segments.get(i)).collect();
         // with Pick lines, the line a click takes lights up before the click
-        let lit = picked.or(sketch.tracing.as_ref().filter(|_| sketch.tool == SketchTool::Trace));
+        let lit: Vec<&Segment> = if chosen.is_empty() { sketch.tracing.as_ref().filter(|_| sketch.tool == SketchTool::Trace).into_iter().collect() } else { chosen.clone() };
+        // the lines lit one after the other, a point that shows nowhere between them
+        let lit_points: Vec<Vec3> = lit.iter().enumerate().flat_map(|(k, s)| (k > 0).then_some(Vec3::NAN).into_iter().chain(s.chords().into_iter().map(up))).collect();
         // a stair's line shows with the lines of its outline
         let path = sketch.path.windows(2).map(|w| Segment::line(w[0], w[1]));
         let mut lines: Vec<_> = sketch.segments.iter().copied().chain(path).chain(sketch.preview()).flat_map(|s| s.chords().windows(2).map(|w| [up(w[0]), up(w[1])]).collect::<Vec<_>>()).collect();
@@ -1913,9 +1984,9 @@ pub impl App {
         Some(EditOverlay {
             wall_edges,
             mesh: None,
-            selected_sketch_line: Some(lit.map(|s| s.chords().into_iter().map(up).collect()).unwrap_or_default()),
+            selected_sketch_line: Some(lit_points),
             // the ends of the picked line, and the point held, show filled
-            picked: points.iter().map(|p| sketch.vertex.is_some_and(|h| h.distance(*p) <= MEET) || picked.is_some_and(|s| [s.a, s.b].iter().any(|e| e.distance(*p) <= MEET))).collect(),
+            picked: points.iter().map(|p| sketch.vertex.is_some_and(|h| h.distance(*p) <= MEET) || chosen.iter().any(|s| [s.a, s.b].iter().any(|e| e.distance(*p) <= MEET))).collect(),
             points: points.iter().map(|p| up(*p)).collect(),
             closed: false,
             lines: Some(lines),
@@ -2017,7 +2088,7 @@ pub impl App {
             return Err(format!("the sketch has {lines} lines: 0 to {}", lines.saturating_sub(1)));
         }
         sketch.tool = SketchTool::Pick;
-        sketch.picked = Some(index);
+        sketch.choose(vec![index]);
         if let Some(degrees) = slope {
             if !self.sketching_roof() {
                 return Err("only the lines of a roof's outline slope: start the sketch with the Roof tool".into());
@@ -2056,7 +2127,7 @@ pub impl App {
         let (z, _, level) = self.work_plane();
         self.modeller.points.clear();
         self.modeller.refusal = None;
-        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, moving: None, rise: None, element: None, new: Some(("Zone", level)), stair: false, zone: true, path: Vec::new(), slopes: Vec::new(), top: z, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
+        self.modeller.sketch = Some(Sketch { surface: None, file: None, vertex: None, moving: None, rise: None, element: None, new: Some(("Zone", level)), stair: false, zone: true, path: Vec::new(), slopes: Vec::new(), top: z, segments: Vec::new(), tool: SketchTool::Line, first: None, second: None, cursor: None, picked: None, selection: Vec::new(), tracing: None, held: None, error: None, pending: None, spline: Vec::new(), face: None });
     }
 
     /// The sketch of a new driving zone is finished over `outline`: the zone is made, named for
@@ -2119,8 +2190,8 @@ pub impl App {
                 "Drag a corner or diamond · G move · Tab finish",
             ),
             SketchTool::Pick => l.text(
-                "Punt of lijn · G verplaats · Del verwijdert · Tab klaar · Esc terug",
-                "Point or line · G move · Del removes · Tab finish · Esc cancel",
+                "Punt of lijn (Shift of kader: meer) · G verplaats · CO kopieert · Del verwijdert · Tab klaar · Esc terug",
+                "Point or line (Shift or a box: more) · G move · CO copies · Del removes · Tab finish · Esc back",
             ),
             SketchTool::Copy if sketch.picked.is_none() => l.text("Kopiëren: kies een contourlijn", "Copy: select an outline segment"),
             SketchTool::Copy if sketch.first.is_none() => l.text("Kopiëren: kies het basispunt", "Copy: pick the base point"),

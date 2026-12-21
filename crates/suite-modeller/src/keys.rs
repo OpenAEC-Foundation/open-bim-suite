@@ -67,6 +67,8 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("ex", ModelKey::Extend),
     ("of", ModelKey::Offset),
     ("tw", ModelKey::JoinMitre),
+    ("gp", ModelKey::Group),
+    ("ug", ModelKey::Ungroup),
     // the reference modeller's other letters for what is here already: ZF and ZE fit the
     // model as ZA does, DM mirrors as MM does (the axis is drawn either way), DL draws a
     // line on the view, MD goes back to selecting and CM places an object
