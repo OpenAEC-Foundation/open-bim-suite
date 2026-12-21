@@ -55,10 +55,12 @@ pub impl App {
     /// all its layers), the outline of a column's profile (the rectangle that holds it when it
     /// is round or has many corners), both sides and both ends of a beam, a duct or a pipe, the
     /// sides of every flight of a stair, and the footprint of an object. A floor's edges are
-    /// lines to land on already. Not those of element `except`.
-    fn face_outlines_except(&self, except: bim_core::ElementId) -> Vec<Vec<DVec2>> {
+    /// lines to land on already. Not those of element `except`. With each ring the heights of
+    /// the element's foot and of its top: in a view with perspective the top of a wall is what
+    /// the cursor points at, and it does not lie over its foot on the screen.
+    fn face_outlines_except(&self, except: bim_core::ElementId) -> Vec<(Vec<DVec2>, f64, f64)> {
         let grid = self.modeller.model.grid;
-        let mut rings: Vec<Vec<DVec2>> = Vec::new();
+        let mut rings: Vec<(Vec<DVec2>, f64, f64)> = Vec::new();
         // the rectangle from `a` to `b` that reaches `lo` to its right and `hi` to its left
         let band = |a: DVec2, b: DVec2, lo: f64, hi: f64| -> Option<Vec<DVec2>> {
             let left = (b - a).try_normalize()?.perp();
@@ -66,13 +68,13 @@ pub impl App {
         };
         for e in self.modeller.model.iter().filter(|e| e.id != except) {
             match e.shape_in_project(&grid) {
-                Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => {
+                Shape::Planar(p @ PlanarDef { form: PlanarForm::Wall { start, end, base, height }, .. }) => {
                     let half = p.total_thickness() / 2.0;
-                    rings.extend(band(start, end, -half, half));
+                    rings.extend(band(start, end, -half, half).map(|r| (r, base, base + height)));
                 }
-                Shape::Planar(PlanarDef { form: PlanarForm::Stair { shape, .. }, .. }) => match shape {
-                    bim_core::StairShape::Run { path, width } => rings.extend(path.windows(2).filter_map(|w| band(w[0], w[1], -width / 2.0, width / 2.0))),
-                    bim_core::StairShape::Outline { outline, .. } => rings.push(outline),
+                Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, height, shape, .. }, .. }) => match shape {
+                    bim_core::StairShape::Run { path, width } => rings.extend(path.windows(2).filter_map(|w| band(w[0], w[1], -width / 2.0, width / 2.0)).map(|r| (r, base, base + height))),
+                    bim_core::StairShape::Outline { outline, .. } => rings.push((outline, base, base + height)),
                 },
                 Shape::Planar(_) => {}
                 // a standing system: from the face of its innermost layer to that of its outermost
@@ -80,7 +82,7 @@ pub impl App {
                 Shape::System(s) if !s.lies() => {
                     let own = s.member.y.max(s.panel) / 2.0;
                     let (inner, outer) = s.system_type.iter().flat_map(|t| &t.layers).fold((-own, own), |(lo, hi), l| (lo.min(l.offset - l.depth() / 2.0), hi.max(l.offset + l.depth() / 2.0)));
-                    rings.extend(band(s.start, s.end, -outer, -inner));
+                    rings.extend(band(s.start, s.end, -outer, -inner).map(|r| (r, s.base, s.base + s.height)));
                 }
                 Shape::System(_) => {}
                 Shape::Linear(l) => {
@@ -91,10 +93,12 @@ pub impl App {
                     if (l.end - l.start).truncate().length() < 1e-9 {
                         // upright: its profile as it stands
                         let simple = outer.len() <= 16;
-                        rings.push(if simple { outer.iter().map(|p| plan(*p)).collect() } else { [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)].map(plan).to_vec() });
+                        let ring: Vec<DVec2> = if simple { outer.iter().map(|p| plan(*p)).collect() } else { [lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)].map(plan).to_vec() };
+                        rings.push((ring, l.start.z.min(l.end.z), l.start.z.max(l.end.z)));
                     } else {
                         // along its line: as wide as its profile is across it (its x lies level)
-                        rings.extend(band(l.start.truncate(), l.end.truncate(), lo.x.min(-hi.x), hi.x.max(-lo.x)));
+                        let (foot, top) = (l.start.z.min(l.end.z) + lo.y, l.start.z.max(l.end.z) + hi.y);
+                        rings.extend(band(l.start.truncate(), l.end.truncate(), lo.x.min(-hi.x), hi.x.max(-lo.x)).map(|r| (r, foot, top)));
                     }
                 }
                 Shape::Point(p) => {
@@ -103,7 +107,7 @@ pub impl App {
                     let (w, d) = (p.size.x / 2.0, p.size.y / 2.0);
                     if w > 1e-9 && d > 1e-9 {
                         let at = p.at.truncate();
-                        rings.push(vec![at - along * w - across * d, at + along * w - across * d, at + along * w + across * d, at - along * w + across * d]);
+                        rings.push((vec![at - along * w - across * d, at + along * w - across * d, at + along * w + across * d, at - along * w + across * d], p.at.z, p.at.z + p.size.z));
                     }
                 }
                 Shape::Connection(_) => {}
@@ -112,10 +116,11 @@ pub impl App {
         rings
     }
 
-    /// The sides of [`SnapsExt::face_outlines_except`] as lines to land on.
-    fn face_lines_except(&self, except: bim_core::ElementId) -> Vec<(DVec2, DVec2)> {
-        let mut lines: Vec<(DVec2, DVec2)> = self.face_outlines_except(except).iter().flat_map(|ring| (0..ring.len()).map(|k| (ring[k], ring[(k + 1) % ring.len()])).collect::<Vec<_>>()).collect();
-        lines.retain(|(a, b)| (*b - *a).length_squared() > 1e-12);
+    /// The sides of [`SnapsExt::face_outlines_except`] as lines to land on, each with the heights
+    /// of its element's foot and top.
+    fn face_lines_except(&self, except: bim_core::ElementId) -> Vec<(DVec2, DVec2, f64, f64)> {
+        let mut lines: Vec<(DVec2, DVec2, f64, f64)> = self.face_outlines_except(except).iter().flat_map(|(ring, foot, top)| (0..ring.len()).map(|k| (ring[k], ring[(k + 1) % ring.len()], *foot, *top)).collect::<Vec<_>>()).collect();
+        lines.retain(|(a, b, _, _)| (*b - *a).length_squared() > 1e-12);
         lines
     }
 

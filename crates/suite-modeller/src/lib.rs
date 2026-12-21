@@ -617,21 +617,24 @@ pub impl App {
         let snaps = self.modeller.snaps;
         // the corners of the faces of the elements, and the middles of their sides: taken when
         // clearly nearer than a point of an axis (an end, a centre), which goes first
-        let mut on_faces: Vec<(DVec3, snaps::Snap)> = Vec::new();
+        // (a corner is where the cursor is on the screen at the element's foot or at its top:
+        // with perspective the top of a wall does not lie over its foot)
+        let mut on_faces: Vec<(DVec2, f64, f64, snaps::Snap)> = Vec::new();
         if snaps.end || snaps.middle {
-            for ring in snaps::SnapsExt::face_outlines_except(self, except) {
+            for (ring, foot, top) in snaps::SnapsExt::face_outlines_except(self, except) {
                 for k in 0..ring.len() {
                     let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
                     if snaps.end {
-                        on_faces.push((a.extend(p.z), snaps::Snap::End));
+                        on_faces.push((a, foot, top, snaps::Snap::End));
                     }
                     if snaps.middle && a.distance(b) >= 0.3 {
-                        on_faces.push((((a + b) / 2.0).extend(p.z), snaps::Snap::Middle));
+                        on_faces.push(((a + b) / 2.0, foot, top, snaps::Snap::Middle));
                     }
                 }
             }
         }
-        let face = snaps::best_snap(on_faces.into_iter().filter_map(|(q, kind)| self.on_screen(q, width, height).map(|s| (q, kind, (s.0 - x).hypot(s.1 - y)))).filter(|(_, _, d)| *d <= SNAP_PIXELS));
+        let seen = |q: DVec2, heights: [f64; 3]| heights.into_iter().filter_map(|z| self.on_screen(q.extend(z), width, height)).map(|s| (s.0 - x).hypot(s.1 - y)).min_by(f32::total_cmp);
+        let face = snaps::best_snap(on_faces.into_iter().filter_map(|(q, foot, top, kind)| seen(q, [p.z, foot, top]).map(|d| (q.extend(p.z), kind, d))).filter(|(_, _, d)| *d <= SNAP_PIXELS));
         match (near, face) {
             (Some((_, _, d)), Some((q, kind, on_face))) if on_face + FACE_YIELDS < d => return (DVec3::new(q.x, q.y, p.z), Some(kind)),
             (Some((q, kind, _)), _) => return (DVec3::new(q.x, q.y, p.z), Some(kind)),
@@ -641,7 +644,8 @@ pub impl App {
         // the lines to land on: the axes and edges, and the faces of the elements
         // (an axis or an edge about as near as a face goes first: a wall drawn to a wall still
         // meets its axis, and its side when the cursor is clearly on that)
-        let lines = || self.snap_lines_except(except).into_iter().map(|l| (l.0, l.1, 0.0_f32)).chain(snaps::SnapsExt::face_lines_except(self, except).into_iter().map(|l| (l.0, l.1, FACE_YIELDS)));
+        let lines = || self.snap_lines_except(except).into_iter().map(|l| (l.0, l.1, 0.0_f32));
+        let faces = snaps::SnapsExt::face_lines_except(self, except);
         // the foot of the perpendicular from the last point to a line, when the cursor is near it
         if snaps.perpendicular {
             if let Some(from) = start.as_ref() {
@@ -654,6 +658,14 @@ pub impl App {
                         let s = self.on_screen(c.extend(p.z), width, height)?;
                         ((0.0..=1.0).contains(&t) && c.distance(from.truncate()) > 1e-6).then_some((c, (s.0 - x).hypot(s.1 - y), yields))
                     })
+                    // the foot on a face, seen at the element's foot or at its top
+                    .chain(faces.iter().filter_map(|(a, b, low, high)| {
+                        let d = *b - *a;
+                        let t = (from.truncate() - *a).dot(d) / d.length_squared();
+                        let c = *a + d * t;
+                        ((0.0..=1.0).contains(&t) && c.distance(from.truncate()) > 1e-6).then_some(())?;
+                        Some((c, seen(c, [p.z, *low, *high])?, FACE_YIELDS))
+                    }))
                     .filter(|(_, dist, _)| *dist <= SNAP_PIXELS)
                     .min_by(|a, b| (a.1 + a.2).total_cmp(&(b.1 + b.2)));
                 if let Some((c, _, _)) = foot {
@@ -670,6 +682,24 @@ pub impl App {
                     let s = self.on_screen(c.extend(p.z), width, height)?;
                     Some((c, (s.0 - x).hypot(s.1 - y), yields))
                 })
+                // the nearest point of a face, where the cursor is on it on the screen: at the
+                // element's foot, at its top or on the work plane
+                .chain(faces.iter().flat_map(|(a, b, low, high)| {
+                    [p.z, *low, *high].into_iter().filter_map(move |z| {
+                        let (sa, sb) = (self.on_screen(a.extend(z), width, height)?, self.on_screen(b.extend(z), width, height)?);
+                        let (dx, dy) = (sb.0 - sa.0, sb.1 - sa.1);
+                        let long = dx * dx + dy * dy;
+                        if long < 1e-6 {
+                            return None;
+                        }
+                        let t = (((x - sa.0) * dx + (y - sa.1) * dy) / long).clamp(0.0, 1.0);
+                        let off = (sa.0 + dx * t - x).hypot(sa.1 + dy * t - y);
+                        // (on whole centimetres along the face, as a free click is)
+                        let along = ((*b - *a).length() * t as f64 / 0.01).round() * 0.01;
+                        let c = *a + (*b - *a).normalize() * along.min((*b - *a).length());
+                        Some((c, off, FACE_YIELDS))
+                    })
+                }))
                 .filter(|(_, d, _)| *d <= SNAP_PIXELS)
                 .min_by(|a, b| (a.1 + a.2).total_cmp(&(b.1 + b.2)));
             if let Some((c, _, _)) = on_line {
