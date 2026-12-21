@@ -338,7 +338,7 @@ impl Studio {
                 (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), smalls(&["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins", "model.rebar-hairpin-area"])]),
                 // (with the tools of two lines and the offset, which work on the plan shown: the
                 // changes have one heading on this tab, as they have one row of letters)
-                (l.text("Wijzigen", "Modify"), vec![large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "edit.offset"]), smalls(&["edit.trim", "edit.extend"]), large("model.delete")]),
+                (l.text("Wijzigen", "Modify"), vec![large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "edit.offset"]), smalls(&["edit.trim", "edit.extend"]), smalls(&["model.array", "model.array-radial"]), large("model.delete")]),
             ],
             // building services, by discipline as other BIM modellers have them: air, water and
             // power. Where two runs of one kind meet, their fitting (a bend, a tee) is a connection

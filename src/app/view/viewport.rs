@@ -202,7 +202,7 @@ pub impl App {
             let hint = t.kind.hint(l, t.points.len());
             Some(match self.modeller.refusal {
                 Some(refusal) => format!("{}: {} · {}", t.kind.label(l), refusal_text(refusal, l), hint),
-                None => format!("{}: {}{}", t.kind.label(l), hint, self.copy_grids_hint(l)),
+                None => format!("{}: {}{}{}", t.kind.label(l), hint, self.copy_grids_hint(l), self.array_hint(l)),
             })
         } else if let Some(hint) = self.offset_hint(l).or_else(|| self.pair_hint(l)) {
             Some(hint)

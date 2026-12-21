@@ -2597,6 +2597,12 @@
     "Top up to the underside of": "Topo até à face inferior de",
     "Let go of the top": "Soltar o topo",
     "Top up to the roof or floor above": "Topo até à cobertura ou laje acima",
-    "Spacings (mm)": "Afastamentos (mm)"
+    "Spacings (mm)": "Afastamentos (mm)",
+    "Array": "Matriz",
+    "Radial array": "Matriz radial",
+    "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Digite o número · Tab: até o segundo ou o último · Enter ou clique: criar · Esc: recomeçar",
+    "to the last": "até o último",
+    "to the second": "até o segundo",
+    "number": "número"
   }
 }

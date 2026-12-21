@@ -49,7 +49,10 @@ pub impl App {
     /// The cursor rests at (x, y) in a viewport of width × height while a tool is on: the preview
     /// follows it. False when no tool is on.
     fn model_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
-        if self.modeller.tool.is_none() && !self.copying() { return false; }
+        let arraying = self.modeller.transform.as_ref().is_some_and(|t| t.kind.arrays());
+        if self.modeller.tool.is_none() && !self.copying() && !arraying { return false; }
+        // an array with its points in stands still while its number is typed
+        if self.array_counting() { return true; }
         let (width, height) = (width.max(1.0), height.max(1.0));
         if let Some((tool, _)) = self.modeller.tool.filter(|(t, _)| t.opens()) {
             // a door or window aims at the wall under the cursor
@@ -99,6 +102,25 @@ pub impl App {
                 view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(),
                 ink, mark: Some((kind, self.modeller.snap_words[k])), readout: None,
             });
+        }
+        // an array shows every copy it will make: the row or the ring grows with the cursor, and
+        // stands still once the points are in and the number is typed
+        if let Some(t) = self.modeller.transform.as_ref().filter(|t| t.kind.arrays() && !t.points.is_empty()) {
+            let cursor = self.modeller.cursor.unwrap_or(t.points[0]);
+            let end = if self.array_counting() { *t.points.last()? } else { self.typed_end().unwrap_or(cursor) };
+            let mut points = t.points.clone();
+            if points.len() < t.kind.clicks() {
+                points.push(end);
+            }
+            let count = self.array_typed().unwrap_or_else(|| self.array_count());
+            let mut faces = Vec::new();
+            if let Some(map) = crate::transform::Map::of(t.kind, &points) {
+                for k in 1..count {
+                    let step = map.step(k, count, self.modeller.array_last);
+                    faces.extend(t.copy_faces.iter().map(|face| face.iter().map(|r| r.iter().map(|p| step.point(p.as_dvec3()).as_vec3()).collect()).collect()));
+                }
+            }
+            return Some(PlacingOverlay { faces, points: t.points.iter().map(|p| p.as_vec3()).collect(), cursor: end.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark().filter(|_| !self.array_counting()), readout: self.tool_readout() });
         }
         if let Some(t) = self.modeller.transform.as_ref().filter(|_| self.copying() || self.transform_typing().is_some()) {
             let cursor = self.modeller.cursor?;

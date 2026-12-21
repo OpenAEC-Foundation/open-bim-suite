@@ -2597,6 +2597,12 @@
     "Top up to the underside of": "Oberkante bis Unterseite von",
     "Let go of the top": "Oberkante lösen",
     "Top up to the roof or floor above": "Oberkante bis Dach oder Decke darüber",
-    "Spacings (mm)": "Abstände (mm)"
+    "Spacings (mm)": "Abstände (mm)",
+    "Array": "Reihe",
+    "Radial array": "Radiale Reihe",
+    "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Anzahl eingeben · Tab: bis zum zweiten oder zum letzten · Enter oder Klick: erstellen · Esc: neu beginnen",
+    "to the last": "bis zum letzten",
+    "to the second": "bis zum zweiten",
+    "number": "Anzahl"
   }
 }

@@ -2597,6 +2597,12 @@
     "Top up to the underside of": "Góra do spodu",
     "Let go of the top": "Odłącz górę",
     "Top up to the roof or floor above": "Góra do dachu lub stropu powyżej",
-    "Spacings (mm)": "Rozstawy (mm)"
+    "Spacings (mm)": "Rozstawy (mm)",
+    "Array": "Szyk",
+    "Radial array": "Szyk kołowy",
+    "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Wpisz liczbę · Tab: do drugiego lub do ostatniego · Enter lub kliknięcie: utwórz · Esc: zacznij od nowa",
+    "to the last": "do ostatniego",
+    "to the second": "do drugiego",
+    "number": "liczba"
   }
 }

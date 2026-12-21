@@ -38,7 +38,10 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("tx", ModelKey::Text),
     ("li", ModelKey::DrawLine),
     ("pl", ModelKey::DrawPolyline),
-    ("ar", ModelKey::DrawArc),
+    // AR is the array, as the reference modeller has it; with nothing selected it draws an arc
+    // on the view as it did (see `key_actions`)
+    ("ar", ModelKey::Array),
+    ("ra", ModelKey::ArrayRadial),
     ("el", ModelKey::DrawEllipse),
     ("rc", ModelKey::DrawRectangle),
     ("ci", ModelKey::DrawCircle),
@@ -209,6 +212,7 @@ mod tests {
         // fitting, mirroring about a drawn axis, a line on the view, selecting, an object
         assert_eq!((pair('z', 'f'), pair('z', 'e'), pair('d', 'm')), (Some(ModelKey::ZoomAll), Some(ModelKey::ZoomAll), Some(ModelKey::Mirror)));
         assert_eq!((pair('d', 'l'), pair('m', 'd'), pair('c', 'm')), (Some(ModelKey::DrawLine), Some(ModelKey::Select), Some(ModelKey::Object)));
+        assert_eq!((pair('a', 'r'), pair('r', 'a')), (Some(ModelKey::Array), Some(ModelKey::ArrayRadial)));
         // the view's style
         assert_eq!((pair('w', 'f'), pair('s', 'd')), (Some(ModelKey::Wireframe), Some(ModelKey::Shaded)));
         // no two commands on one pair
