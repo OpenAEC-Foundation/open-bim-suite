@@ -25,11 +25,11 @@ export const BUILT_IN = [options, contractor, planning4d, gis, fm, takeoff, esti
 export async function readExtensions() {
   const own = [];
   try {
-    const answer = await fetch("/extensions/index.json");
+    const answer = await fetch(new URL("extensions/index.json", document.baseURI));
     const index = answer.ok && (answer.headers.get("content-type") ?? "").includes("json") ? await answer.json() : { extensions: [] };
     for (const path of index.extensions ?? []) {
       try {
-        const module = await import(/* @vite-ignore */ `/extensions/${path}`);
+        const module = await import(/* @vite-ignore */ new URL(`extensions/${path}`, document.baseURI).href);
         const extension = module.default({ React });
         if (extension?.id && !BUILT_IN.some((e) => e.id === extension.id)) own.push({ ...extension, source: path });
       } catch (e) {

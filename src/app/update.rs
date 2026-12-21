@@ -708,7 +708,7 @@ pub impl App {
                     self.anim = None;
                     self.measure.hover = None;
                     self.camera.pan(dx, dy, height);
-                    self.wheel_zoom(steps, x, y, width, height);
+                    self.zoom_towards(steps, x, y, width, height);
                 }
                 }
             }

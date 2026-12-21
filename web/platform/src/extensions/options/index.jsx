@@ -1,4 +1,9 @@
 import { Group, Large, PageTools } from "../../Ribbon.jsx";
+import { SyncStatus } from "../../Supercloud.jsx";
+import { overlay } from "../../supercloud.js";
+import Catalogue from "./Catalogue.jsx";
+import { appliesTo, catalogue } from "./catalogue.js";
+import { readCommunication } from "../../remarks.js";
 import React, { useEffect, useMemo, useState } from "react";
 import { readOptions, withOptions } from "../../project.js";
 
@@ -13,11 +18,13 @@ import { readOptions, withOptions } from "../../project.js";
 
 const id = () => (crypto.randomUUID ? crypto.randomUUID() : `o-${Date.now()}-${Math.round(Math.random() * 1e6)}`);
 
-function Options({ project, editable, keep }) {
+function Options({ project, sync, editable, keep, discuss, openPdf }) {
+  const [manage, setManage] = useState(false);
   const [state, setState] = useState(() => readOptions(project.source));
   const [changed, setChanged] = useState(false);
   const [range, setRange] = useState({ from: "1", to: "10", type: "" });
   const [filter, setFilter] = useState("");
+  const [editId, setEditId] = useState("");
   useEffect(() => {
     setState(readOptions(project.source));
     setChanged(false);
@@ -45,8 +52,14 @@ function Options({ project, editable, keep }) {
 
   // the columns of the table: every option of every type, by type
   const columns = useMemo(() => types.flatMap((t) => t.options.map((o) => ({ type: t, option: o }))), [types]);
+  const issues = useMemo(() => readCommunication(project.source), [project.source]);
+  const live = useMemo(() => overlay(state, issues, sync), [state, issues, sync?.portal, sync?.archive]);
+  const rows = useMemo(() => catalogue(live.types, plots, live.issues), [live, plots]);
   const count = (option) => plots.filter((p) => p.options.includes(option.id)).length;
-  const shownPlots = plots.filter((p) => !filter || p.type === filter);
+  const byType = columns.length > 200;
+  const shownPlots = plots.filter((p) => byType || !filter || p.type === filter);
+  const editing = byType ? (types.find((t) => t.id === editId) ?? types[0]) : null;
+  const matrix = editing ? columns.filter((c) => c.type === editing) : columns;
   const csv = () => {
     const cell = (v) => `"${String(v).replaceAll('"', '""')}"`;
     const head = ["Build number", "House type", ...columns.map((c) => `${c.type.name}: ${c.option.name}`)];
@@ -61,23 +74,37 @@ function Options({ project, editable, keep }) {
     await keep(withOptions(project.source, state));
     setChanged(false);
   };
-  const addType = () => set({ types: [...types, { id: id(), name: "New house type", model: "", options: [] }] });
+  const addType = () => {
+    const key = id();
+    setEditId(key);
+    set({ types: [...types, { id: key, name: "New house type", model: "", options: [] }] });
+  };
   return (
     <section className="sheet options">
       <PageTools>
         <Group name="Options">
-          <Large icon="project.option-set" label="Add type" disabled={!editable} onClick={addType} />
+          <Large icon="project.option-set" label="Catalogue" on={!manage} onClick={() => setManage(false)} />
+          <Large icon="ui.settings" label="Manage options" on={manage} onClick={() => setManage(true)} />
+          {manage && <Large icon="project.option-set" label="Add type" disabled={!editable} onClick={addType} />}
           <Large icon="file.download" label="Export CSV" disabled={!plots.length} onClick={csv} />
           <Large icon="file.save" label="Save" disabled={!editable || !changed} title="Save in the project file" onClick={save} />
         </Group>
       </PageTools>
-      <h1>Options</h1>
+      <h1>Buyer options{changed && <small> · Unsaved changes</small>}</h1>
+      <SyncStatus sync={sync} live={live} />
+      {!manage ? <Catalogue issues={live.issues} choices={live.choices} sync={sync} openPdf={openPdf} project={project} rows={rows} plots={plots} types={live.types} discuss={discuss}
+        disabled={changed} editable={editable} toggle={toggle} /> : <>
       <p className="lead">
         The house types of the project, the options that can be chosen on each, and per build number the options chosen. Kept in the project file: every build number is a building of the project's site that inherits its house type.
       </p>
 
       <h2>House types ({types.length})</h2>
-      {types.map((t) => (
+      {editing && <label className="buyer-tools">Edit house type
+        <select value={editing.id} onChange={(e) => setEditId(e.target.value)}>
+          {types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
+      </label>}
+      {(editing ? [editing] : types).map((t) => (
         <div key={t.id} className="pi-party">
           <div className="opt-type">
             <label className="pi-field">
@@ -195,8 +222,8 @@ function Options({ project, editable, keep }) {
         <>
           <div className="opt-range">
             <span>Show</span>
-            <select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Show house type">
-              <option value="">All house types</option>
+            <select value={editing?.id || filter} onChange={(e) => editing ? setEditId(e.target.value) : setFilter(e.target.value)} aria-label="Show house type">
+              {!editing && <option value="">All house types</option>}
               {types.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
@@ -213,7 +240,7 @@ function Options({ project, editable, keep }) {
                 <tr>
                   <th>No.</th>
                   <th>House type</th>
-                  {columns.map((c) => (
+                  {matrix.map((c) => (
                     <th key={c.option.id} title={`${c.type.name}: ${c.option.name}${c.option.branch ? ` (branch ${c.option.branch})` : ""}`}>
                       <span className="opt-of">{c.type.name}</span>
                       {c.option.name}
@@ -224,7 +251,7 @@ function Options({ project, editable, keep }) {
                 </tr>
               </thead>
               <tbody>
-                {shownPlots.map((p) => (
+                {shownPlots.filter((p) => !editing || p.type === editing.id).map((p) => (
                   <tr key={p.id}>
                     <td className="opt-no">{p.number}</td>
                     <td>
@@ -237,9 +264,9 @@ function Options({ project, editable, keep }) {
                         ))}
                       </select>
                     </td>
-                    {columns.map((c) => (
-                      <td key={c.option.id} className={c.type.id === p.type ? "opt-cell" : "opt-cell off"}>
-                        {c.type.id === p.type && <input type="checkbox" checked={p.options.includes(c.option.id)} disabled={!editable} onChange={() => toggle(p, c.option.id)} aria-label={`${c.option.name} on build number ${p.number}`} />}
+                    {matrix.map((c) => (
+                      <td key={c.option.id} className={appliesTo(c.type, c.option, p) ? "opt-cell" : "opt-cell off"}>
+                        {appliesTo(c.type, c.option, p) && <input type="checkbox" checked={p.options.includes(c.option.id)} disabled={!editable} onChange={() => toggle(p, c.option.id)} aria-label={`${c.option.name} on build number ${p.number}`} />}
                       </td>
                     ))}
                     <td>{p.options.length}</td>
@@ -250,10 +277,10 @@ function Options({ project, editable, keep }) {
               <tfoot>
                 <tr>
                   <th colSpan={2}>Times chosen</th>
-                  {columns.map((c) => (
+                  {matrix.map((c) => (
                     <th key={c.option.id}>{count(c.option)}</th>
                   ))}
-                  <th>{plots.reduce((n, p) => n + p.options.length, 0)}</th>
+                  <th>{matrix.reduce((n, c) => n + count(c.option), 0)}</th>
                   <th />
                 </tr>
               </tfoot>
@@ -275,7 +302,7 @@ function Options({ project, editable, keep }) {
               </tr>
             </thead>
             <tbody>
-              {columns.map((c) => (
+              {matrix.map((c) => (
                 <tr key={c.option.id}>
                   <td>{c.type.name}</td>
                   <td>{c.option.name}</td>
@@ -301,15 +328,16 @@ function Options({ project, editable, keep }) {
         </div>
       )}
       {!editable && <p className="lead small">Only a contributor or an admin changes the options.</p>}
+      </>}
     </section>
   );
 }
 
 export default {
   id: "options",
-  name: "Options",
+  name: "Buyer options",
   version: "0.1",
   publisher: "OpenAEC",
   description: "Serial housing: house types with the options that can be chosen on them, the build numbers, the options chosen per build number and the overview of them.",
-  tabs: [{ id: "options", name: "Options", render: (props) => <Options {...props} /> }],
+  tabs: [{ id: "options", name: "Buyer options", render: (props) => <Options {...props} /> }],
 };

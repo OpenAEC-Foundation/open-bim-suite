@@ -401,6 +401,11 @@ pub fn tools() -> Vec<Value> {
                 "option_index": { "type": "integer", "minimum": 0, "description": "Zero-based option position" },
                 "dry_run": { "type": "boolean", "description": "Return the action without applying it" }
             }), &[], false),
+        tool("ui_wheel", "Scroll the widget under a window point without clicking it. Positive steps zoom in over the 3D viewport. Coordinates use the logical pixels of ui_controls.",
+            json!({
+                "at": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+                "steps": { "type": "number", "minimum": -32, "maximum": 32 }
+            }), &["at", "steps"], false),
         tool("ui_press", "Click a control of the window, as a mouse click does: the click goes through the widget, which sends what it sends (or nothing when it does not answer). Returns the messages it sent; 'answered': false means the control did nothing. Without file_path a file dialog opens normally. Poll ui_controls.validator for status after a Validator action.",
             json!({
                 "option": { "type": "string", "description": "For a dropdown, the option label as returned by ui_select" },

@@ -205,7 +205,7 @@ export default function Remarks({ project, editable, keep, run: send, ready, sel
               </button>
               {open === i.guid && (
                 <div className="bcf-body">
-                  <p className="bcf-facts">{[i.status, i.author, i.date, doc ? `${doc.label}${i.page ? ` · p. ${i.page}` : ""}` : i.document ? i.document.split("/").pop() : "in the model"].filter(Boolean).join(" · ")}</p>
+                  <p className="bcf-facts">{[i.status, i.author, i.date, doc ? `${doc.label}${i.page ? ` · p. ${i.page}` : ""}` : i.document ? i.document.split("/").pop() : i.type === "Discussion" ? "Project discussion" : "in the model"].filter(Boolean).join(" · ")}</p>
                   <p>{i.description}</p>
                   {i.comments.map((c) => (
                     <p key={c.guid} className="bcf-comment">

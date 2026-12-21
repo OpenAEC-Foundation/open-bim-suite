@@ -26,6 +26,28 @@ impl Studio {
             return iced::window::latest().and_then(iced::window::size).map(move |size| Msg::SizedFor(size, call.clone()));
         }
         let size = self.layout_size();
+        if call.cmd == "ui_wheel" {
+            let at = call.args["at"].as_array().filter(|v| v.len() == 2).and_then(|v| {
+                Some(iced::Point::new(v[0].as_f64()? as f32, v[1].as_f64()? as f32))
+            });
+            let delta = call.args["steps"].as_f64().filter(|v| v.abs() <= 32.0 && *v != 0.0);
+            let (Some(at), Some(y)) = (at.filter(|p| iced::Rectangle::with_size(size).contains(*p)), delta) else {
+                call.answer(Err("Expected a window point and 1 to 32 wheel steps in either direction (fractions allowed)".into()));
+                return Task::none();
+            };
+            let mut messages = Vec::new();
+            {
+                let mut renderer = ui::renderer();
+                let mut interface = iced_test::runtime::UserInterface::build(self.view(), size, Default::default(), &mut renderer);
+                let wheel = iced::mouse::Event::WheelScrolled { delta: iced::mouse::ScrollDelta::Lines { x: 0.0, y: y as f32 } };
+                let _ = interface.update(&[iced::Event::Mouse(wheel)], iced::mouse::Cursor::Available(at), &mut renderer, &mut iced_test::core::clipboard::Null, &mut messages);
+            }
+            let answered = !messages.is_empty();
+            let start = std::time::Instant::now();
+            let tasks: Vec<_> = messages.into_iter().map(|m| self.update(m)).collect();
+            call.answer(Ok(json!({ "answered": answered, "update_ms": start.elapsed().as_secs_f64() * 1000.0 })));
+            return Task::batch(tasks);
+        }
         let mut args = call.args.clone();
         if call.cmd == "ui_select" && args.is_object() {
             args["role"] = json!("ComboBox");

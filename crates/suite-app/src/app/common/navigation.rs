@@ -26,6 +26,9 @@ use web_time::{Duration, Instant};
 /// How far the cursor may move (logical pixels) while the wheel turns before the point under it
 /// is looked up again.
 pub(crate) const WHEEL_SLOP: f32 = 3.0;
+/// A wheel detent closes about 28% of the gap in perspective. Keeping the
+/// gain on the exponent makes fractional touchpad deltas compose naturally.
+const WHEEL_GAIN: f32 = 1.5;
 /// How long the wheel may rest before the point under the cursor is looked up again.
 pub(crate) const WHEEL_PAUSE: Duration = Duration::from_millis(180);
 /// The viewport height (logical pixels) at which a pixel of drag turns the view by the camera's
@@ -288,6 +291,14 @@ impl App {
     /// Wheel steps (positive = closer) at (x, y) in a viewport of width × height: towards the
     /// point under the cursor (a parallel view scales about it).
     pub fn wheel_zoom(&mut self, steps: f32, x: f32, y: f32, width: f32, height: f32) {
+        self.zoom_towards(steps.clamp(-32.0, 32.0) * WHEEL_GAIN, x, y, width, height);
+    }
+
+    /// Pinches already encode the change in fingertip spacing.
+    pub fn zoom_towards(&mut self, steps: f32, x: f32, y: f32, width: f32, height: f32) {
+        if steps == 0.0 || !steps.is_finite() {
+            return;
+        }
         self.anim = None;
         let (width, height) = (width.max(1.0), height.max(1.0));
         if self.camera.ortho {
@@ -308,7 +319,7 @@ impl App {
         };
         let passed = self.camera.dolly_to(point, steps, min);
         // past the point, the next step looks what lies behind it
-        self.nav.wheel = (!passed).then_some(WheelAnchor { at: (x, y), point, min, camera: self.camera, when: now });
+        self.nav.wheel = (!passed).then_some(WheelAnchor { at: (x, y), point, min, camera: self.camera, when: Instant::now() });
     }
 
     /// The point (world) to navigate about at (x, y): the surface shown there, else a point on
@@ -492,29 +503,10 @@ mod tests {
     use super::*;
     
     use crate::model::{Layer, Model};
-    use crate::viewport::camera::ViewPreset;
-    use std::sync::Arc;
-
-    /// A floor of 100 × 100 m at z = 2, seen from above in a viewport of 1000 × 800.
-    fn floor() -> App {
-        let layer = Layer {
-            name: "Floors".into(),
-            positions: vec![-50.0, -50.0, 2.0, 50.0, -50.0, 2.0, 50.0, 50.0, 2.0, -50.0, 50.0, 2.0],
-            indices: vec![0, 1, 2, 0, 2, 3],
-            elements: vec![(1, 0, 6)],
-            ..Layer::default()
-        };
-        let mut app = App::default();
-        app.set_model(Arc::new(Model::new("floor.obj".into(), "OBJ", vec![layer])));
-        app.viewport_size = (1000.0, 800.0);
-        app.camera.set_preset(ViewPreset::Top);
-        app.fit();
-        app
-    }
 
     #[test]
     fn cursor_arms_turn_with_the_view_and_keep_their_size_on_zoom() {
-        let mut camera = floor().camera;
+        let mut camera = Camera::default();
         camera.target = Vec3::ZERO;
         let size = iced::Size::new(1000., 800.);
         for ortho in [true, false] {

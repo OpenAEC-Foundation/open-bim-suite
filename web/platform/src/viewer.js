@@ -2,6 +2,28 @@
 // Commands are those of the suite's remote control (select, set_view, zoom_to, get_element, ...);
 // each is posted to the frame as JSON text and answered by its id. The viewer tells of itself when
 // it is ready and when what is selected changes.
+import { werkplek } from "./werkplek.js";
+
+// In the werkplek the viewer may fetch nothing itself: it asks this page for the bytes of a model
+// (`files=page`), which reads them as every other fetch of the page.
+export const VIEWER = `./viewer/index.html?embed=1&product=platform${werkplek ? "&files=page" : ""}`;
+// a page in a sandboxed frame has no origin of its own ("null"), nor has its viewer; its address
+// still names the site (location.origin), its origin (self.origin) does not
+const TARGET = typeof self === "undefined" || self.origin === "null" ? "*" : self.origin;
+
+// A file the viewer asks for, given to it with its bytes handed over.
+async function serve(frame, { want, url }) {
+  let answer;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const bytes = await response.arrayBuffer();
+    answer = [{ o3v: 1, file: want, bytes }, [bytes]];
+  } catch (e) {
+    answer = [{ o3v: 1, file: want, error: String(e?.message ?? e) }, []];
+  }
+  frame.contentWindow?.postMessage(answer[0], TARGET, answer[1]);
+}
 
 // open_urls acknowledges the queue, not the result of reading the file.
 // Only reserve a checkbox's model index when the viewer has actually added it.
@@ -85,6 +107,8 @@ export function connect(frame, { onReady, onSelection }) {
       return;
     }
     if (!message || message.o3v !== 1) return;
+    // the viewer asks for the bytes of a file (`files=page`): the answer is an object, its bytes handed over
+    if (message.want != null) return serve(frame, message);
     if (message.event === "ready") onReady?.();
     else if (message.event === "selection") onSelection?.(message.selection);
     else if (waiting.has(message.id)) {
@@ -102,7 +126,7 @@ export function connect(frame, { onReady, onSelection }) {
       const id = next++;
       return new Promise((resolve, reject) => {
         waiting.set(id, { resolve, reject });
-        frame.contentWindow?.postMessage(JSON.stringify({ o3v: 1, id, cmd, args }), window.location.origin);
+        frame.contentWindow?.postMessage(JSON.stringify({ o3v: 1, id, cmd, args }), TARGET);
       });
     },
     close() {

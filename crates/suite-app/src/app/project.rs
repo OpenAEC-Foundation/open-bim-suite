@@ -113,6 +113,10 @@ impl App {
 
     /// Builds the scene of the open models, each at its place, and says what was aligned.
     fn combine_models(&mut self) {
+        // A linked project's first file established a provisional baseline.
+        // Levels and drawings contributed by its other files are loaded data.
+        // Never absorb edits made while those files were loading.
+        let restoring = self.project_opening.is_some() && !self.unsaved();
         let sources: Vec<_> = self.models.iter().map(|entry| entry.model.clone()).collect();
         let moves: Vec<glam::DVec3> = self.models.iter().map(|entry| entry.placed.moved).collect();
         let turns: Vec<f64> = self.models.iter().map(|entry| entry.placed.turned).collect();
@@ -125,6 +129,9 @@ impl App {
             self.anim = None;
             self.camera = camera;
             self.keep_reach();
+        }
+        if restoring {
+            self.settle_modelled();
         }
         if !self.aligned.is_empty() {
             let said = std::mem::take(&mut self.aligned).join(" · ");
@@ -186,8 +193,13 @@ impl App {
     }
 
     pub fn set_scene(&mut self, model: Arc<Model>) {
-        // its edges are found ahead, so wireframe and hidden lines show at once
-        crate::viewport::render::precompute_edges(&model);
+        // Build expensive picking data on the existing edge worker before
+        // the first wheel event. An edited scene gets its own slot by id.
+        let pick = (model.triangle_count() >= 250_000).then(|| Arc::new(std::sync::OnceLock::new()));
+        self.pick_index = pick.clone().map(|slot| (model.id, slot));
+        self.nav.wheel = None;
+        self.nav.flat = None;
+        crate::viewport::render::precompute_edges(&model, pick);
         // the views' tabs close: the 3D view's layers and undo come back first
         self.load_view(None);
         self.parked_histories.clear();

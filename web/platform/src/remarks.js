@@ -9,9 +9,25 @@ const ISSUE = "openaec::issue";
 const LINKS = "openaec::links";
 const LABEL = "openaec::label";
 const PROJECT = "openaec::project";
+// Archived correspondence stays out of drawing pins and BCF exports.
+const MAIL = "openaec::correspondence";
+export function readCommunication(file) {
+  const root = file.data?.find((n) => n.attributes?.[PROJECT]);
+  return [...(root?.attributes?.[MAIL] ?? []), ...readIssues(file)];
+}
+
+export function withCommunication(file, issues) {
+  const updated = withIssues(file, issues.filter((i) => i.type !== "Email"));
+  const root = updated.data.find((n) => n.attributes?.[PROJECT]);
+  const mail = issues.filter((i) => i.type === "Email");
+  if (mail.length) root.attributes = { ...root.attributes, [MAIL]: mail };
+  return updated;
+}
 const ELEMENT = "/elements/";
 /** Metres per PDF point (a 72nd of an inch). */
 const POINT = 0.0254 / 72;
+const copyComment = (c) => ({ guid: c.guid, author: c.author ?? "", date: c.date ?? "", comment: c.comment ?? "",
+  ...(c.messageId ? { messageId: c.messageId } : {}) });
 export const STATUSES = ["Open", "In progress", "Closed"];
 
 export const guid = () => globalThis.crypto.randomUUID();
@@ -29,9 +45,10 @@ export function readIssues(file) {
     const links = n.attributes[LINKS] ?? [];
     return {
       guid: i.guid, title: n.attributes[LABEL] ?? "", type: i.type ?? "Remark", status: i.status ?? "Open", author: i.author ?? "", date: i.date ?? "", description: i.description ?? "",
+      ...(i.buyer ? { buyer: i.buyer } : {}),
       document: links.find((l) => l.relation === "remarks")?.target ?? "", page: i.page ?? null, at: i.at ?? null, world: i.world ?? null, source: i.source ?? null,
       elements: links.filter((l) => l.relation === "concerns" && String(l.target).startsWith(ELEMENT)).map((l) => String(l.target).slice(ELEMENT.length)),
-      comments: (i.comments ?? []).map((c) => ({ guid: c.guid, author: c.author ?? "", date: c.date ?? "", comment: c.comment ?? "" })),
+      comments: (i.comments ?? []).map(copyComment),
     };
   });
 }
@@ -50,7 +67,7 @@ export function withIssues(file, issues) {
       path,
       attributes: {
         [LABEL]: i.title || firstLine(i.description),
-        [ISSUE]: { guid: i.guid, type: i.type ?? "Remark", status: i.status ?? "Open", author: i.author ?? "", date: i.date ?? "", description: i.description ?? "", ...(i.page ? { page: i.page } : {}), ...(i.at ? { at: i.at } : {}), ...(i.world ? { world: i.world } : {}), ...(i.source ? { source: i.source } : {}), comments: (i.comments ?? []).map((c) => ({ guid: c.guid, author: c.author ?? "", date: c.date ?? "", comment: c.comment ?? "" })) },
+        [ISSUE]: { guid: i.guid, type: i.type ?? "Remark", status: i.status ?? "Open", author: i.author ?? "", date: i.date ?? "", description: i.description ?? "", ...(i.page ? { page: i.page } : {}), ...(i.at ? { at: i.at } : {}), ...(i.world ? { world: i.world } : {}), ...(i.source ? { source: i.source } : {}), ...(i.buyer ? { buyer: i.buyer } : {}), comments: (i.comments ?? []).map(copyComment) },
         [LINKS]: [...(i.document ? [{ relation: "remarks", target: i.document }] : []), ...(i.elements ?? []).map((e) => ({ relation: "concerns", target: ELEMENT + e }))],
       },
     });
