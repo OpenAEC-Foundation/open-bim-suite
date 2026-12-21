@@ -1077,6 +1077,7 @@ pub impl App {
             .filter_map(|q| self.on_screen(sketch.lift(q), width, height).map(|s| (q, (s.0 - x).hypot(s.1 - y))))
             .filter(|(_, d)| *d <= REACH)
             .min_by(|a, b| a.1.total_cmp(&b.1));
+        let pointed = near.is_some();
         let free = match near {
             Some((q, _)) => Some(q),
             // on a line of the sketch under the cursor, so a line drawn to it meets it; a point
@@ -1093,8 +1094,11 @@ pub impl App {
         // What holds a line, and a stair's climb line, to a direction from their last point,
         // whatever the point landed on: Shift held (the angle steps, strictly, as it holds a
         // tool's clicks), in a floor's sketch and in a wall's face alike, where the steps are
-        // level and plumb; and square only (along x or y, in plan). Ortho alone does not: an
-        // outline is as often cut askew as not.
+        // level and plumb; and square only (along x or y, in plan). Ortho does not hold it, as
+        // an outline is as often cut askew as not, but it draws it straight: a line that runs
+        // nearly along x or y (as a wall's does, within a few degrees) and lands on no point runs
+        // exactly so, and then stops level with or plumb under a point of the sketch near it, so
+        // the outline closes square.
         let from = match sketch.tool {
             SketchTool::Line => sketch.first,
             SketchTool::Path => sketch.path.last().copied(),
@@ -1104,6 +1108,26 @@ pub impl App {
         Some(match from.filter(|_| but.is_none()) {
             Some(from) if self.modifiers.shift() => self.modeller.angles.lock(from, free, None),
             Some(from) if snaps.square && sketch.face.is_none() => super::snaps::squared(from, free),
+            Some(from) if snaps.ortho && !pointed => match snaps.track(Some(from), free) {
+                (at, Some(super::snaps::Snap::Ortho)) => {
+                    let level = (at.y - from.y).abs() < 1e-9;
+                    let beside = |q: DVec2| if level { DVec2::new(q.x, at.y) } else { DVec2::new(at.x, q.y) };
+                    let here = self.on_screen(sketch.lift(at), width, height);
+                    sketch
+                        .points()
+                        .into_iter()
+                        .map(beside)
+                        .filter(|c| c.distance(from) > MEET)
+                        .filter_map(|c| {
+                            let (s, h) = (self.on_screen(sketch.lift(c), width, height)?, here?);
+                            Some((c, (s.0 - h.0).hypot(s.1 - h.1)))
+                        })
+                        .filter(|(_, d)| *d <= REACH)
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .map_or(at, |(c, _)| c)
+                }
+                _ => free,
+            },
             _ => free,
         })
     }

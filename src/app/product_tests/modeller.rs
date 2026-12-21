@@ -4216,6 +4216,34 @@ pub mod sketch {
     }
 
     #[test]
+    fn a_line_of_the_sketch_drawn_nearly_straight_runs_straight_and_closes_square() {
+        let mut app = new_floor();
+        // an outline clicked by hand: each corner a little off the line from the one before
+        click(&mut app, 1.0, 1.0);
+        click(&mut app, 6.0, 1.07);
+        click(&mut app, 6.06, 4.0);
+        // back to above the first point, a little off level and a little past it: level, and
+        // plumb above the first point
+        click(&mut app, 1.04, 4.05);
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        let points: Vec<DVec2> = sketch.segments.iter().map(|s| s.b).collect();
+        let want = [DVec2::new(6.0, 1.0), DVec2::new(6.0, 4.0), DVec2::new(1.0, 4.0)];
+        assert_eq!(points.len(), 3);
+        for (p, w) in points.iter().zip(want) {
+            assert!(p.distance(w) < 1e-9, "{p} for {w}: {points:?}");
+        }
+        // a line that is meant askew stays askew
+        click(&mut app, 3.0, 6.0);
+        let s = *app.modeller.sketch.as_ref().unwrap().segments.last().unwrap();
+        assert!(s.b.distance(DVec2::new(3.0, 6.0)) < 1e-9, "{s:?}");
+        // and with Ortho off a line goes where it is clicked
+        app.modeller.snaps.toggle(suite_modeller::snaps::Snap::Ortho);
+        click(&mut app, 7.0, 6.05);
+        let s = *app.modeller.sketch.as_ref().unwrap().segments.last().unwrap();
+        assert!(s.b.distance(DVec2::new(7.0, 6.05)) < 1e-9, "{s:?}");
+    }
+
+    #[test]
     fn a_rectangle_drawn_on_a_floor_and_trimmed_becomes_its_outline() {
         let (mut app, id) = floor();
         let _ = app.update(Message::EditMode);
