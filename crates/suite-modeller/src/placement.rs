@@ -52,8 +52,8 @@ pub impl App {
     /// Create similar: the tool that makes the one element selected, with its type and sizes, so
     /// the next one drawn is like it.
     fn create_similar(&mut self, l: Language) {
-        let Some(e) = self.defined().cloned().or_else(|| {
-            let shape = self.source_gripped().map(|s| s.shape).or_else(|| self.reference_wall_shape())?;
+        let Some(e) = self.defined().cloned().or_else(||self.copy_file_component().map(|e|*e)).or_else(|| {
+            let shape = self.reference_wall_shape()?;
             Some(bim_core::Element::in_project(&self.modeller.model.grid, "", None, shape))
         }) else { return };
         let level = e.level.as_deref().and_then(|path| self.document.level(path));
@@ -70,7 +70,11 @@ pub impl App {
                         (ModelTool::Wall, Settings { kind, width: p.total_thickness(), offset: base-source,
                             height: e.top.is_none().then_some(height), ..of(ModelTool::Wall) })
                     },
-                    PlanarForm::Slab { role, .. } => (ModelTool::Slab, Settings { kind, width: p.total_thickness(), role, ..of(ModelTool::Slab) }),
+                    PlanarForm::Slab { role, top, .. } => {
+                        let (z,storey,_) = self.work_plane();
+                        let offset = top-z-if role==bim_core::SlabRole::Roof {storey} else {0.};
+                        (ModelTool::Slab, Settings { kind, width: p.total_thickness(), role, offset, ..of(ModelTool::Slab) })
+                    },
                     PlanarForm::Stair { height, risers, ref shape, railing, .. } => {
                         let width = if let bim_core::StairShape::Run { width, .. } = shape { *width } else { of(ModelTool::Stair).width };
                         (ModelTool::Stair, Settings { width, height: Some(height), sill: risers as f64, railing, ..of(ModelTool::Stair) })
@@ -80,7 +84,7 @@ pub impl App {
             Shape::Linear(d) => {
                 // one tool for every kind: the kind of the element and, for a run of a service, the
                 // shape of its profile
-                let kind = e.linear_kind().filter(|k| k.is_member() || k.is_service()).unwrap_or(bim_core::LinearKind::Beam);
+                let kind = e.linear_kind().filter(|k| k.is_member() || k.is_service() || *k == bim_core::LinearKind::Pile).unwrap_or(bim_core::LinearKind::Beam);
                 let tool = ModelTool::Linear(kind);
                 if kind.is_service() {
                     use bim_library::ProfileShape as P;
@@ -100,10 +104,19 @@ pub impl App {
                     bim_core::ProfileDef::Rectangle { width, height } => (s.kind, s.width, s.depth) = (None, *width, *height),
                     // a steel profile by its designation, a type of the library by its name
                     bim_core::ProfileDef::Catalogue { designation, .. } => {
-                        let typed = self.library.linear_types.iter().find(|t| self.library.linear_name(&t.id, bim_library::Lang::En).as_deref() == Some(designation.as_str())).map(|t| t.id.clone());
+                        let links = suite_app::app::type_follow::linear_links(&self.library);
+                        let typed = suite_app::app::type_follow::link_of(&links,&e).map(|t|t.id.clone());
                         s.kind = typed.or_else(|| bim_core::ProfileDef::steel(designation).map(|_| designation.clone())).or(s.kind);
                     }
                     _ => {}
+                }
+                if kind.is_pile_candidate() {
+                    s.offset = d.start.z.min(d.end.z) - self.work_plane().0;
+                    s.height = Some((d.end.z-d.start.z).abs());
+                } else if (d.end.z-d.start.z).abs() < 1e-6 {
+                    if let Ok(section) = d.profile.profile() {
+                        s.height = Some(d.start.z + section.support(glam::DVec2::Y) - self.work_plane().0);
+                    }
                 }
                 s.grade = e.grade.clone();
                 (tool, s)
@@ -117,7 +130,7 @@ pub impl App {
                     None if d.role.is_object() => ModelTool::Point,
                     None => ModelTool::Appliance,
                 };
-                let mut s = Settings { width: d.size.x, height: Some(d.size.z), ..of(tool) };
+                let mut s = Settings { kind:e.object_type.clone(), width: d.size.x, height: Some(d.size.z), ..of(tool) };
                 if matches!(tool, ModelTool::Point | ModelTool::Appliance) {
                     s.depth = d.size.y;
                 }
@@ -133,6 +146,7 @@ pub impl App {
         self.select_tool();
         self.sel.clear();
         self.start_model_tool(Some((tool, tool.label(l))));
+        self.modeller.placement.studio=e.studio;
         self.modeller.points.clear();
     }
 }
@@ -364,6 +378,9 @@ pub impl App {
         match message {
             PlaceMessage::Kind(kind) => {
                 if let Some(series) = kind.as_deref().and_then(|id| self.library.service_type(id)) {
+                    if series.carrier==bim_library::service::Carrier::Duct {
+                        s.round=series.section==bim_library::service::Section::Round;
+                    }
                     if let Some(size) = series.sizes.iter().min_by(|a,b| {
                         let distance = |size: &bim_library::service::Size| (size.width-s.width).abs() + (size.height-s.depth).abs();
                         distance(a).total_cmp(&distance(b))
@@ -594,7 +611,12 @@ pub impl App {
             bar = bar.push(pair(label(l.text("Materiaal", "Material")), pick));
         }
         let typing = self.modeller.placement.typing.clone();
+        let linked = matches!(self.modeller.placement.studio.as_deref(),Some(bim_core::studio::StudioDesign::Assembly{..}));
         let mut listed = fields(tool, s.round, l);
+        if linked {
+            listed.retain(|(f,_)| *f==PlaceField::Offset || (tool==ModelTool::Window && *f==PlaceField::Sill));
+            bar=bar.push(text(l.text("Na plaatsing bewerken met Tab","Edit in Studio with Tab after placement")).size(12));
+        }
         // a roof: the angle its eaves rise at (0: flat)
         if tool == ModelTool::Slab && s.role == bim_core::SlabRole::Roof {
             listed.push((PlaceField::Sill, l.text("Helling (°)", "Slope (°)")));
@@ -657,7 +679,7 @@ pub impl App {
             let name = if tool == ModelTool::Wall { l.text("Locatielijn", "Location line") } else { l.text("Uitlijning", "Alignment") };
             bar = bar.push(label(name)).push(pick_list(options, picked, |o: Located| Message::Place(PlaceMessage::Location(o.0))).text_size(12).padding([2, 6]).width(120));
         }
-        if tool == ModelTool::Stair {
+        if tool == ModelTool::Stair && !linked {
             // its sketch: an outline and the line it climbs along, or that line alone with landings
             let on = self.modeller.sketch.as_ref().is_some_and(|s| s.stair);
             let sketch = button(text(l.text("Schets", "Sketch")).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(on, st)).on_press(Message::StairSketch);
@@ -665,7 +687,7 @@ pub impl App {
             let railing = button(text(l.text("Leuning", "Railing")).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(railed, st)).on_press(Message::Place(PlaceMessage::Railing(!railed)));
             bar = bar.push(sketch).push(railing);
         }
-        if tool.opens() {
+        if tool.opens() && !linked {
             // one Frame button on the ribbon: a door or a window is chosen here
             for kind in ModelTool::OPENINGS {
                 let on = kind == tool;
@@ -711,7 +733,7 @@ pub impl App {
                 };
                 choices.extend(self.buildup_choices(role, l));
             }
-            ModelTool::Linear(kind) if kind.is_member() => {
+            ModelTool::Linear(kind) if kind.is_member() || kind == bim_core::LinearKind::Pile => {
                 // the library's own types of the kind (a catalogue's among them), then the steel table
                 let role = kind.library_role()?;
                 choices.extend(self.linear_choices(role, l));

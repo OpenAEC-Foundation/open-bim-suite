@@ -52,6 +52,12 @@ impl App {
             return;
         }
         let (width, height) = (width.max(1.0), height.max(1.0));
+        if let Some(id) = self.plan_symbol_at(x,y,width,height) {
+            let item = Pickable::Element(id);
+            if !self.sel.contains(item) { self.click(Some(item), false); }
+            self.context_menu = Some(Vec2::new(x,y));
+            return;
+        }
         let (origin, dir, hit) = self.cast(&model, x, y, width, height);
         let mm = self.model_matrix();
         let triangle = hit.and_then(|(l, t, s)| face_at(&model.layers[l], t, origin - s, dir).map(|(p, _)| mm.transform_point3(p + s)));
@@ -151,8 +157,12 @@ impl App {
 
     /// The unit of the element whose sketch is open, if one is.
     fn sketched_unit(&self, index: &crate::explode::ExplodeIndex) -> Option<usize> {
-        let id = self.modeller.sketch.as_ref()?.element?;
+        let sketch = self.modeller.sketch.as_ref()?;
         let scene = self.model.as_ref()?;
+        if let Some(file) = &sketch.file {
+            return if file.scene == scene.id { index.element_unit(file.shown) } else { None };
+        }
+        let id = sketch.element?;
         let entry = if self.models.len() == 1 { 0 } else { self.models.iter().position(|e| Some(e.model.id) == self.modeller.shown).unwrap_or(0) as u32 };
         index.element_unit(scene.element_with_key(crate::model::ElementKey { model: entry, source: id.0 })?)
     }

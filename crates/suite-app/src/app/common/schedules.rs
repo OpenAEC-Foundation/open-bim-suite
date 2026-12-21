@@ -56,8 +56,32 @@ pub(crate) fn later_task(id: u64, work: Box<dyn FnOnce() -> Vec<Schedule> + Send
 }
 
 impl App {
+    /// Tables embedded alongside drawing views open in the same table editor
+    /// as tables supplied directly by a model loader.
+    pub fn register_sheet_schedules(&mut self) {
+        use crate::model::ScheduleRow;
+        for plan in self.document.plans() {
+            let data = &self.document.view_presentation(&plan.path)["schedule"];
+            let (Some(cols),Some(records)) = (data["columns"].as_array(),data["rows"].as_array()) else { continue };
+            if cols.is_empty() || self.schedules.iter().any(|s| s.name == plan.name) { continue; }
+            let columns: Vec<_> = cols.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect();
+            let mut rows: Vec<_> = records.iter().filter_map(|row| {
+                let values = row.as_array()?;
+                let cells = (0..columns.len()).map(|i| values.get(i).and_then(Value::as_str).map(str::to_string)).collect();
+                Some(ScheduleRow { cells, ..Default::default() })
+            }).collect();
+            if let Some(i) = data["total"]["column"].as_u64().map(|i| i as usize).filter(|i| *i < columns.len()) {
+                let mut cells = vec![None;columns.len()];
+                cells[i] = Some(data["total"]["value"].to_string());
+                rows.push(ScheduleRow { cells,total:true,..Default::default() });
+            }
+            self.schedules.push(Schedule { name:plan.name.clone(),title:plan.name.clone(),columns,rows,computed:true });
+        }
+    }
+
     /// Starts computing the schedules the loader left for after the model shows.
     pub fn compute_schedules(&mut self) -> Task<Message> {
+        self.register_sheet_schedules();
         let Some(model) = &self.model else { return Task::none() };
         let Some(work) = model.project.schedules.take() else { return Task::none() };
         self.schedules_pending = true;

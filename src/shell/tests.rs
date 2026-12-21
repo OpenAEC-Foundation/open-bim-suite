@@ -913,10 +913,18 @@ fn a_door_and_a_window_are_one_frame_button_beside_the_stair_and_the_roof_is_pla
     let on_ribbon: Vec<&str> = studio.ribbon_groups_of(RibbonPage::Model).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
     assert!(!on_ribbon.contains(&"model.door") && !on_ribbon.contains(&"model.window"));
     assert!(on_ribbon.iter().all(|id| studio.commands().iter().any(|c| c.id == *id)), "every button is a command");
-    // the button starts the tool used last, a window at first, and a second press stops it
+    assert!(on_ribbon.contains(&"studio.quick-frame") && on_ribbon.contains(&"studio.quick-stair"));
+    if cfg!(windows) {
+        assert!(matches!(studio.command("model.frame").message, Msg::DesignStudio("frame")));
+        assert!(matches!(studio.command("model.stair").message, Msg::DesignStudio("stair")));
+    }
+    assert!(matches!(studio.command("studio.quick-stair").message,
+        Msg::App(Message::ModelTool(Some((crate::app::modeller::ModelTool::Stair, _))))));
+    // Quick place starts the last opening tool and a second press stops it.
     let tool = |studio: &Studio| studio.app.modeller.tool.map(|t| t.0);
     let press = |studio: &mut Studio| {
-        let _ = studio.update(studio.command("model.frame").message);
+        let id = if cfg!(windows) { "studio.quick-frame" } else { "model.frame" };
+        let _ = studio.update(studio.command(id).message);
     };
     press(&mut studio);
     assert_eq!(tool(&studio), Some(crate::app::modeller::ModelTool::Window));
@@ -1685,8 +1693,7 @@ fn the_kind_of_a_clash_rule_is_a_pick_list_that_fits_the_pane() {
     }
 }
 
-/// With peil and NAP both shown, a level row keeps its buttons their width: the height has a
-/// line of its own.
+/// Both elevations and the underlay and edit buttons fit on a single level row.
 #[test]
 fn a_level_row_with_peil_and_nap_keeps_its_buttons_whole() {
     use crate::app::ExplorerTab;
@@ -1700,14 +1707,18 @@ fn a_level_row_with_peil_and_nap_keeps_its_buttons_whole() {
         studio.prefs.language = language;
         studio.prefs.left = true;
         studio.set_product(Product::Modeller);
+        let top = studio.app.document.levels().last().unwrap();
+        let found = accessibility(&studio);
+        let bounds = |name: String| found.nodes.iter().find(|f| f.node.name == name)
+            .unwrap_or_else(|| panic!("missing {name}")).bounds;
+        let underlay = bounds(format!("{} {}", language.text("Onderlegger", "Underlay"), top.name));
+        let edit = bounds(format!("{} {}", language.text("Bewerken", "Edit"), top.path));
         let mut ui = iced_test::simulator(studio.view());
-        let underlay = ui.find(language.text("Onderlegger", "Underlay")).expect("the underlay button").visible_bounds().unwrap_or_default();
-        // the list runs from the highest level down: the first button is the highest level's
-        let top = studio.app.document.levels().last().unwrap().elevation;
-        let height = ui.find(format!("{} m", studio.app.document.level_label(top)).as_str()).expect("the height of the highest level").visible_bounds().unwrap_or_default();
-        assert!(underlay.width > 0.0 && height.width > 0.0, "{language:?}: {underlay:?} {height:?}");
-        // below it and not beside it, where the two ran out of width
-        assert!(underlay.y >= height.y + height.height - 1.0, "{language:?}: {underlay:?} {height:?}");
+        let elevation = format!("{} m", studio.app.document.level_label(top.elevation));
+        let height = ui.find(elevation.as_str()).expect("the height of the highest level").visible_bounds().unwrap_or_default();
+        assert!(underlay.width >= 20. && edit.width >= 20. && height.width > 0., "{language:?} {underlay:?} {edit:?} {height:?}");
+        assert!(underlay.x + underlay.width <= edit.x && (underlay.center_y() - edit.center_y()).abs() <= 1.);
+        assert!((height.center_y() - underlay.center_y()).abs() <= 2., "{language:?} {underlay:?} {height:?}");
     }
 }
 
@@ -2198,4 +2209,38 @@ fn the_viewer_takes_a_drawing_laid_under_the_model() {
     let level = std::sync::Arc::<str>::from(studio.app.document.levels()[0].path.as_str());
     let _ = studio.update(Msg::App(Message::UnderlayRead(level, "plan.dxf".into(), Ok((vec![[[1.0, 1.0], [7.0, 1.0]]], 0)))));
     assert_eq!(studio.app.underlays.len(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn tab_routes_openings_and_stairs_to_their_own_editor() {
+    use bim_core::{element::PlanarForm, Shape, PlanarDef, StairShape};
+    use openaec_ui::keyboard::Navigation;
+    use suite_modeller::ModelTool;
+    let mut app = App::default();
+    app.new_model("Ground");
+    app.place_opening_at(ModelTool::Window, 3., 4., 0., None);
+    let frame = app.modeller.model.iter().next().unwrap().id;
+    let shape = Shape::Planar(PlanarDef {
+        form: PlanarForm::Stair {
+            base: 0., height: 3., risers: 16, railing: false,
+            shape: StairShape::Run { path: vec![glam::DVec2::ZERO, glam::DVec2::X * 4.], width: 1. },
+        },
+        thickness: 0.15, openings: vec![], build_up: None,
+    });
+    let grid = app.modeller.model.grid;
+    let stair = app.modeller.model.add(bim_core::Element::in_project(&grid, "Stair", None, shape)).unwrap();
+    app.show_modelled();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    for (id, editor) in [(frame, "frame"), (stair, "stair")] {
+        studio.app.select_modelled(id);
+        // An existing link receives the duplicate-open guard without a child process.
+        studio.studio_links = vec![(studio.project, editor)];
+        studio.app.status = Status::Loaded(String::new());
+        let _ = studio.update(Msg::Navigate(Navigation::Next));
+        assert!(matches!(&studio.app.status,Status::Loaded(s) if s.contains("linked editor")), "{editor}");
+        assert!(studio.app.modeller.edit.is_none());
+        assert_eq!(studio.app.selected_modelled(), vec![id]);
+    }
 }

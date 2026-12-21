@@ -93,6 +93,21 @@ fn run(map: &Map, start: DVec2, end: DVec2, openings: &mut [Opening]) -> (DVec2,
     (b, a)
 }
 
+fn mapped_surface(e: &bim_core::Element, grid: &bim_core::TileGrid, shape: &mut Shape, map: &Map) -> Option<Box<bim_core::surface::Surface>> {
+    let mut surface = e.surface.clone()?;
+    let Shape::Planar(p) = e.shape_in_project(grid) else { return None };
+    let PlanarForm::Slab { outline: original, .. } = p.form else { return None };
+    let Shape::Planar(p) = shape else { return None };
+    let PlanarForm::Slab { outline, bulges, .. } = &mut p.form else { return None };
+    if map.flips() {
+        // Keep the plane's elevation and thickness datum at the same vertex.
+        outline.rotate_right(1);
+        if !bulges.is_empty() { bulges.rotate_right(1); }
+    }
+    surface.map(original[0], outline[0], |v| map.plan(v), map.flips());
+    Some(surface)
+}
+
 /// `shape` (project coordinates) after `map`; none for a join, which is not moved but found again.
 pub fn transformed(shape: &Shape, map: &Map) -> Option<Shape> {
     let mut shape = shape.clone();
@@ -192,6 +207,10 @@ pub impl App {
         let drawn = if elements.is_empty() { self.drawn_picked() } else { None };
         // the picked grid lines go along: moved, copied, turned or mirrored
         let grids = if drawn.is_none() && kind != TransformKind::Align { self.picked_modelled_grids() } else { Vec::new() };
+        // Imported solids have no local parametric id. Reuse whole-mesh movement
+        // so their file identity and undo history survive a move from a drawing.
+        if kind == TransformKind::Move && drawn.is_none() && grids.is_empty() && elements.is_empty()
+            && self.selected.is_some() && self.grab_imported() { return; }
         // nothing selected: Align takes the element its second click is on, the others the one
         // their first click is on (which is their base point too)
         if self.modeller.tool.is_some() {
@@ -201,13 +220,24 @@ pub impl App {
         self.modeller.refusal = None;
         self.modeller.turn_typed.clear();
         self.modeller.length_typed.clear();
+        let copy_component = if kind == TransformKind::Copy && elements.is_empty() && grids.is_empty() && drawn.is_none() {
+            self.copy_file_component()
+        } else { None };
         let copy_faces = if kind == TransformKind::Copy {
             self.modeller.cursor = None;
-            self.copy_source_faces(&elements, grids.first().copied(), drawn.as_ref())
+            self.modeller.snap_mark = None;
+            if let Some(e) = copy_component.as_ref() {
+                let mut preview = bim_core::Model::new(grid);
+                let Ok(id) = preview.add((**e).clone()) else { return };
+                let Ok(parts) = preview.evaluate(id) else { return };
+                parts.iter().flat_map(|part| crate::placing::part_faces(&grid,part)).collect()
+            } else {
+                self.copy_source_faces(&elements, grids.first().copied(), drawn.as_ref())
+            }
         } else {
             Vec::new()
         };
-        self.modeller.transform = Some(Transform { kind, elements, grids, line: None, plane: None, points: Vec::new(), drawn, copy_faces });
+        self.modeller.transform = Some(Transform { kind, elements, grids, line: None, plane: None, points: Vec::new(), drawn, copy_component, copy_faces });
         // a fresh 3D cursor is the base point of a move; copying takes an explicit base point
         self.transform_from_cursor3d();
     }
@@ -239,14 +269,24 @@ pub impl App {
     /// last one the elements go where the points say.
     fn transform_click(&mut self, x: f32, y: f32, width: f32, height: f32) {
         let (z, ..) = self.work_plane();
-        let Some(p) = self.plane_point(x, y, width, height, z) else { return };
-        let p = self.snapped(p, x, y, width, height);
+        // An upright drawing has no unique intersection with the horizontal
+        // work plane. Move in its own local horizontal and vertical axes.
+        let upright = self.shown_view().filter(|v| self.document.section(v).is_some())
+            .filter(|_| self.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::Move))
+            .and_then(|v| self.drawing_frame(v));
+        let p = if let Some(frame) = upright {
+            let Some(q) = frame.drawing(self.screen(width,height).ray(glam::Vec2::new(x,y))) else { return };
+            frame.world(q).as_dvec3()
+        } else {
+            let Some(p) = self.plane_point(x, y, width, height, z) else { return };
+            self.snapped(p, x, y, width, height)
+        };
         if self.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::Align) {
             return self.align_click(p, x, y, width, height);
         }
         let Some(t) = self.modeller.transform.as_ref() else { return };
         // nothing selected: the first click picks the element it is on, and is the base point
-        if t.points.is_empty() && t.elements.is_empty() && t.grids.is_empty() && t.drawn.is_none() {
+        if t.points.is_empty() && t.elements.is_empty() && t.grids.is_empty() && t.drawn.is_none() && t.copy_component.is_none() {
             let Some(anchor) = self.anchor_at(p.truncate().to_array()) else { return };
             let source = vec![ElementId(anchor.element)];
             let copy_faces = if t.kind == TransformKind::Copy { self.copy_source_faces(&source, None, None) } else { Vec::new() };
@@ -279,7 +319,7 @@ pub impl App {
                 self.transform_picked(&done, &map);
                 // Copy goes on from the same base point: more copies of what was copied, the
                 // newest of them selected, until the right button or Esc ends it
-                if done.kind == TransformKind::Copy && !done.elements.is_empty() && done.grids.is_empty() && self.modeller.refusal.is_none() {
+                if done.kind == TransformKind::Copy && (!done.elements.is_empty() || done.copy_component.is_some()) && done.grids.is_empty() && self.modeller.refusal.is_none() {
                     let base = done.points[0];
                     self.modeller.cursor = Some(base);
                     self.modeller.transform = Some(Transform { points: vec![base], ..done });
@@ -326,6 +366,19 @@ pub impl App {
     /// stay picked (the copies, when it copies).
     fn transform_picked(&mut self, done: &Transform, map: &Map) {
         // grid lines alone slide sideways: what is along them of a move or copy is let go
+        if let Some(e) = &done.copy_component {
+            let grid = &self.modeller.model.grid;
+            let Some(mut shape) = transformed(&e.shape_in_project(grid), map) else { return };
+            let surface = mapped_surface(&e, grid, &mut shape, map);
+            match self.add_typed_element(&e.name, e.level.clone(), None, None, shape, e.kind_data.pile().is_some(), e.fitted.clone(), None, surface) {
+                Ok(id) => {
+                    self.modeller.refusal = None;
+                    self.select_modelled(id);
+                }
+                Err(reason) => self.modeller.refusal = Some(reason),
+            }
+            return;
+        }
         let map = &self.grids_slide(done, map);
         if !done.elements.is_empty() {
             self.transform_elements(&done.elements, map, done.kind.copies());
@@ -528,14 +581,17 @@ pub impl App {
         let mut done = Vec::new();
         for &id in elements {
             let Some(e) = self.modeller.model.get(id).cloned() else { continue };
-            let Some(shape) = transformed(&e.shape_in_project(&grid), map) else { continue };
+            let Some(mut shape) = transformed(&e.shape_in_project(&grid), map) else { continue };
+            let surface = mapped_surface(&e, &grid, &mut shape, map);
             let mut changed = e.reshaped(&grid, shape);
+            changed.surface = surface;
             let result = if copy {
                 // the next number of its name: Wall 3 copied is Wall 4 when there are three
                 let base = e.name.rsplit_once(' ').filter(|(_, n)| n.parse::<u32>().is_ok()).map_or(e.name.as_str(), |(base, _)| base);
                 let number = self.modeller.model.iter().filter(|o| o.class() == changed.class()).count() + 1;
                 changed.name = format!("{base} {number}");
                 // Region members belong to the source wall. A wall copied alone owns none.
+                changed.source = None;
                 changed.reinforcement_areas.clear();
                 self.modeller.model.add(changed)
             } else {

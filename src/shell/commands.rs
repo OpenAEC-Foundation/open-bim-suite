@@ -358,7 +358,7 @@ impl Studio {
                 .detail(l.text("Sluit de schets zonder iets te maken of te veranderen", "Closes the sketch without making or changing anything")),
         );
         // the floor, roof or zone selected: its outline opens as a sketch, as Tab opens it
-        let sketchable = !sketching && matches!(app.selected_modelled()[..], [id] if app.outlined(id));
+        let sketchable = !sketching && app.has_sketch_selection();
         list.push(
             Command::new("sketch.edit", l.text("Schets bewerken", "Edit sketch"), go(Message::SketchEdit))
                 .icon(small("object.edit"), large("object.edit"))
@@ -528,13 +528,18 @@ impl Studio {
         );
         for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::APPLIANCES) {
             let on = app.modeller.tool.is_some_and(|t| t.0 == tool);
-            list.push(Command::new(tool.id(), tool.label(l), go(Message::ModelTool(Some((tool, tool.label(l)))))).icon(small(tool.icon()), large(tool.icon())).mode(on).enabled(loaded));
+            let action=if cfg!(windows) && tool==crate::app::modeller::ModelTool::Stair {
+                Msg::DesignStudio("stair")
+            } else {go(Message::ModelTool(Some((tool, tool.label(l)))))};
+            list.push(Command::new(tool.id(), tool.label(l),action).icon(small(tool.icon()), large(tool.icon())).mode(on).enabled(loaded));
         }
         {
             list.push(Command::new("project.trace", l.text("Referentie overnemen", "Trace reference"), go(Message::TraceDialog))
                 .icon(small("file.import"), large("file.import")).enabled(loaded).dialog());
             list.push(Command::new("project.register", l.text("Tekeningenlijst inlezen", "Import drawing set"), go(Message::DrawingSetDialog))
                 .icon(small("file.import"), large("file.import")).enabled(loaded).dialog());
+            let stair=crate::app::modeller::ModelTool::Stair;
+            list.push(Command::new("studio.quick-stair",l.text("Eenvoudige trap","Basic stair"),go(Message::ModelTool(Some((stair,stair.label(l)))))).icon(small(stair.icon()),large(stair.icon())).enabled(loaded));
             use crate::app::modeller::stair_studio::Action;
             for (id, label, action, icon, enabled) in [
                 ("stair.place", l.text("Steektrap plaatsen", "Place straight stair"), Action::Place, "file.open", loaded),
@@ -544,19 +549,39 @@ impl Studio {
                 list.push(Command::new(id, label, go(Message::StairDialog(action, l))).icon(small(icon), large(icon)).enabled(enabled).dialog());
             }
         }
+        {
+            use bim_core::Service::*;
+            for (id,service) in [
+                ("mep.supply",SupplyAir), ("mep.return",ReturnAir), ("mep.exhaust",ExhaustAir),
+                ("mep.heat",HeatingSupply), ("mep.heat-return",HeatingReturn), ("mep.gas",Gas),
+                ("mep.cold",ColdWater), ("mep.hot",HotWater), ("mep.waste",Waste),
+                ("mep.rain",RainWater), ("mep.power",Power), ("mep.data",Data),
+            ] {
+                let on=app.modeller.tool.is_some_and(|(t,_)|t.service()==Some(service.role()) &&
+                    app.modeller.placement.of(t).service==Some(service));
+                let icon=if matches!(service,Power|Data) { "draw.l-shape" } else { "draw.line" };
+                list.push(Command::new(id,suite_modeller::placement::service_label(service,l),Msg::ServiceRun(service))
+                    .icon(small(icon),large(icon)).mode(on).enabled(loaded));
+            }
+            list.push(Command::new("mep.network",l.text("Netwerk selecteren","Select network"),go(Message::SelectNetwork))
+                .icon(small("draw.line"),large("draw.line")).enabled(!app.selected_modelled().is_empty()));
+            list.push(Command::new("mep.open",l.text("Open uiteinden","Open ends"),Msg::OpenRuns)
+                .icon(small("draw.line"),large("draw.line")).enabled(loaded));
+        }
         // the one linear tool, started as the kind of each command
         for preset in crate::app::modeller::ModelTool::LINEAR {
             let tool = crate::app::modeller::ModelTool::Linear(preset.kind);
             let on = app.modeller.tool.is_some_and(|t| t.0 == tool) && (!preset.kind.has_section_choice() || app.modeller.placement.of(tool).round == preset.round);
             list.push(Command::new(preset.id, preset.label(l), go(Message::LinearTool(preset.kind, preset.round))).icon(small(preset.icon), large(preset.icon)).mode(on).enabled(loaded));
         }
-        // one button for the frame of a door or a window: it starts the one used last, and the
-        // strip of the tool switches between them
+        // Quick place keeps the most recently used opening tool.
         {
             let frame = app.modeller.placement.frame;
             let on = app.modeller.tool.is_some_and(|t| t.0.opens());
+            let quick=go(Message::ModelTool(Some((frame, frame.label(l)))));
+            list.push(Command::new("studio.quick-frame",l.text("Eenvoudig kozijn","Basic frame"),quick.clone()).icon(small(frame.icon()),large(frame.icon())).enabled(loaded));
             list.push(
-                Command::new("model.frame", l.text("Kozijn", "Frame"), go(Message::ModelTool(Some((frame, frame.label(l))))))
+                Command::new("model.frame", l.text("Kozijn", "Frame"), if cfg!(windows){Msg::DesignStudio("frame")}else{quick})
                     .icon(small(frame.icon()), large(frame.icon()))
                     .mode(on)
                     .enabled(loaded),

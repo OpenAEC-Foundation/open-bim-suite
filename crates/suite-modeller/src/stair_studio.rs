@@ -77,9 +77,18 @@ pub impl App {
             return None;
         }
         let mm = |v: f64| (v * 1e6).round() / 1000.;
-        Some(json!({"app":"Open Stair Studio","units":"mm","project":{"name":el.name},
-            "stair":{"type":"straight","name":el.name,"width":mm(width),"floorHeight":mm(height),
-            "going":mm(path[0].distance(path[1])/(risers-1) as f64),"risers":risers,"railSide":if railing {"both"} else {"none"}}}))
+        let mut project = match el.studio.as_deref() {
+            Some(bim_core::studio::StudioDesign::Assembly { project,frame_id:None,.. }) => return serde_json::from_str(project).ok(),
+            Some(bim_core::studio::StudioDesign::Stair {project}) => serde_json::from_str(project).ok()?,
+            _ => json!({"app":"Open Stair Studio","units":"mm","project":{"name":el.name},"stair":{"type":"straight","name":el.name}}),
+        };
+        let stair = &mut project["stair"];
+        stair["width"] = json!(mm(width));
+        stair["floorHeight"] = json!(mm(height));
+        stair["going"] = json!(mm(path[0].distance(path[1])/(risers-1) as f64));
+        stair["risers"] = json!(risers);
+        stair["railSide"] = json!(if railing {"both"} else {"none"});
+        Some(project)
     }
 
     fn stair_dialog(&self, action: Action, l: Language) -> Task<Message> {
@@ -132,6 +141,7 @@ pub impl App {
                 }
                 self.modeller.placement.set_tool(tool, settings);
                 self.start_model_tool(Some((tool, tool.label(l))));
+                self.modeller.placement.studio = Some(Box::new(bim_core::studio::StudioDesign::Stair { project: project.to_string() }));
                 self.status = Status::Loaded(
                     l.text(
                         "Klik het voetpunt en daarna de stijgrichting.",

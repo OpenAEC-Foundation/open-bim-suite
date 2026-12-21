@@ -333,7 +333,7 @@ impl Studio {
                 (l.text("Puntvormig", "Point"), vec![large("model.point")]),
                 // a door and a window are one button, the Frame; the stair is an object too
                 (l.text("Objecten", "Objects"), vec![large("model.frame"), large("model.stair")]),
-                ("Stair Studio", vec![smalls(&["stair.place", "stair.detail", "stair.export"])]),
+                (l.text("Snel plaatsen","Quick place"), vec![smalls(&["studio.quick-stair", "studio.quick-frame"]),smalls(&["stair.place", "stair.detail", "stair.export"])]),
                 (l.text("Verbinding", "Connection"), vec![smalls(&["model.butt", "model.mitre", "model.cut"]), smalls(&["model.end-plate", "model.butt-profile", "model.apart"]), smalls(&["model.fin-plate", "model.splice", "model.base-plate"]), smalls(&["model.join-planes", "model.walls-through", "model.walls-mitre"])]),
                 (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), smalls(&["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins", "model.rebar-hairpin-area"])]),
                 (l.text("Wijzigen", "Modify"), vec![large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align"]), large("model.delete")]),
@@ -343,10 +343,12 @@ impl Studio {
             // made by itself, as a join between beams is.
             RibbonPage::Mep => vec![
                 (l.text("Selecteren", "Select"), vec![large("model.select")]),
-                (l.text("Ventilatie", "HVAC"), vec![large("mep.duct"), large("mep.round-duct")]),
-                (l.text("Leidingen", "Plumbing"), vec![large("mep.pipe")]),
-                (l.text("Elektra", "Electrical"), vec![large("mep.cable-tray")]),
+                (l.text("Ventilatie", "HVAC"), vec![large("mep.duct"), large("mep.round-duct"), smalls(&["mep.supply","mep.return","mep.exhaust"])]),
+                (l.text("Leidingen", "Plumbing"), vec![large("mep.pipe"), smalls(&["mep.cold","mep.hot","mep.gas"]), smalls(&["mep.waste","mep.rain"])]),
+                (l.text("Verwarming","Heating"), vec![smalls(&["mep.heat","mep.heat-return"])]),
+                (l.text("Elektra", "Electrical"), vec![large("mep.cable-tray"), smalls(&["mep.power","mep.data"])]),
                 (l.text("Toestellen", "Equipment"), vec![large("mep.appliance")]),
+                (l.text("Netwerk","Network"), vec![smalls(&["mep.network","mep.open"])]),
                 (l.text("Verbinding", "Connection"), vec![smalls(&["model.cut", "model.apart"])]),
                 (l.text("Wijzigen", "Modify"), vec![large("model.edit"), smalls(&["model.move", "model.copy"]), smalls(&["model.rotate", "model.mirror"]), smalls(&["model.align", "model.delete"])]),
             ],
@@ -468,7 +470,7 @@ impl Studio {
         };
         let mut groups = groups;
         // a floor, roof or zone selected: the way into its sketch, in the group its tools take
-        if matches!(page, RibbonPage::Model | RibbonPage::Mep) && self.app.modeller.sketch.is_none() && matches!(self.app.selected_modelled()[..], [id] if self.app.outlined(id)) {
+        if matches!(page, RibbonPage::Model | RibbonPage::Mep) && self.app.modeller.sketch.is_none() && self.app.has_sketch_selection() {
             groups.insert(0, (l.text("Schets", "Sketch"), vec![large("sketch.edit")]));
         }
         groups
@@ -511,7 +513,10 @@ impl Studio {
             if width(&icons, &folded) <= self.width {
                 break;
             }
-            folded[k] = true;
+            // Keep the two linked editors directly accessible on compact ribbons.
+            if group_key(&groups[k]) != "model.frame" && folded_width(groups[k].0) < group_width(&groups[k], icons[k]) {
+                folded[k] = true;
+            }
         }
         let fits = width(&icons, &folded) <= self.width;
         let groups: Vec<Element<'_, Msg>> = groups
@@ -596,11 +601,16 @@ impl Studio {
             t::file_nav_row(look, small("file.open"), l.text("Map openen", "Open folder"), false, Some(Msg::App(Message::OpenFolderDialog))),
             t::file_nav_row(look, small("file.import"), l.text("Toevoegen", "Add"), false, Some(Msg::App(Message::AddDialog))),
             t::file_nav_row(look, small("file.save-as"), l.text("Opslaan", "Save"), false, loaded.then_some(Msg::App(Message::Save))),
-            t::file_nav_row(look, small("file.save-as"), if self.app.models.len() > 1 { l.text("Opslaan als samengevoegd model", "Save as merged model") } else { l.text("Opslaan als", "Save as") }, false, loaded.then_some(Msg::App(Message::SaveDialog))),
+            t::file_nav_row(look, small("file.save-as"), if self.app.modeller.project_file.is_some() { l.text("Opslaan als Studio-IFCX", "Save as Studio IFCX") } else if self.app.models.len() > 1 { l.text("Opslaan als samengevoegd model", "Save as merged model") } else { l.text("Opslaan als", "Save as") }, false, loaded.then_some(Msg::App(Message::SaveDialog))),
             t::file_nav_row(look, small("file.save-as"), if self.app.models.len() > 1 { l.text("Opslaan als federatief project", "Save as federated project") } else { l.text("Project opslaan", "Save project") }, false, loaded.then_some(Msg::App(Message::SaveProjectDialog))),
             t::file_nav_row(look, small("file.save-as"), l.text("Exporteren als IFC 4x3", "Export IFC 4x3"), false, loaded.then_some(Msg::App(Message::SaveIfcDialog(crate::export::IfcSchema::Ifc4x3)))),
         ]
         .width(260);
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.product() == Product::Modeller {
+            nav = nav.push(t::file_nav_row(look, small("file.save-as"), l.text("Bron-IFCX met origineel maken", "Create source IFCX with original"), false, Some(Msg::App(Message::SourceArchive { extract: false }))))
+                .push(t::file_nav_row(look, small("file.open"), l.text("Origineel uit bron-IFCX halen", "Extract original from source IFCX"), false, Some(Msg::App(Message::SourceArchive { extract: true }))));
+        }
         // the Modeller's elements out to CAD, as exact solids
         if self.product() == Product::Modeller {
             nav = nav.push(t::file_nav_row(look, small("file.save-as"), l.text("Exporteren als STEP", "Export STEP"), false, (!self.app.modeller.model.is_empty()).then_some(Msg::App(Message::ExportStep))));

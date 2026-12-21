@@ -48,9 +48,13 @@ pub fn draw(
         let outline = &symbol.rings[0];
         let radius = symbol.radius;
         let add = |lines: &mut Vec<_>, a: DVec2, b: DVec2| lines.push([a.to_array(), b.to_array()]);
+        let first = lines.len();
         if up {
             symbol.draw(centre, 1.0, office_style, lines, &mut plan.symbol_fills);
             if office_style { plan.office_symbol_lines = lines.len(); }
+            plan.symbol_hits.push(crate::document::SymbolHit {
+                element: e.id.0, centre: centre.to_array(), radius, lines: first..lines.len(),
+            });
         } else {
             let dot = (plan.scale * 0.0003).min(radius * 0.25);
             for ring in &symbol.rings {
@@ -188,6 +192,8 @@ impl HeadSymbol {
     }
 }
 
+mod imported;
+pub(crate) use imported::{bind_offset, from_scene, project_symbols, member_labels};
 mod migrate;
 pub use migrate::adopt_registered_symbols;
 

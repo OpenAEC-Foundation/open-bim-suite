@@ -572,7 +572,7 @@ pub impl App {
         self.document.add_plan_label_tags(|plan: &mut PlanView| {
             let scale = plan.scale;
             let (mut notes, mut lines) = (Vec::new(), Vec::new());
-            for label in &mut plan.labels {
+            for (index, label) in plan.labels.iter_mut().enumerate() {
                 let Some(ty) = types.iter().find(|t| t.name == label.ty) else { continue };
                 // of an element that was read: what its properties and its shape say; not drawn
                 // while its model is not among those shown
@@ -589,6 +589,9 @@ pub impl App {
                     }
                     label.last.clone_from(&text);
                     let (note, mut drawn) = draw_label(label, ty, Some(text), Some((middle, along)), scale, DVec2::ZERO);
+                    if note.is_some() {
+                        plan.tag_targets.push((plan.tags.len() + notes.len(), crate::document::TagTarget::Label(index)));
+                    }
                     notes.extend(note);
                     lines.append(&mut drawn);
                     continue;
@@ -600,6 +603,9 @@ pub impl App {
                 }
                 let anchor = element.and_then(|e| place_of(&e.shape_in_project(&grid)));
                 let (note, mut drawn) = draw_label(label, ty, text, anchor, scale, DVec2::ZERO);
+                if note.is_some() {
+                    plan.tag_targets.push((plan.tags.len() + notes.len(), crate::document::TagTarget::Label(index)));
+                }
                 notes.extend(note);
                 lines.append(&mut drawn);
             }

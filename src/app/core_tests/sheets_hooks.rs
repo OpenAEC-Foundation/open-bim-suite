@@ -49,7 +49,7 @@ pub mod tests {
     #[test]
     fn a_click_on_a_view_finds_it() {
         let app = app_with_sheet();
-        let d = SheetDrawing { model: app.model.clone().unwrap(), sheet: 0, placed: Vec::new(), tables: Vec::new(), styles: Vec::new(), palette: app.theme.palette(), empty: String::new() };
+        let d = SheetDrawing { model: app.model.clone().unwrap(), sheet: 0, placed: Vec::new(), tables: Vec::new(), schedule_indices: Vec::new(), styles: Vec::new(), palette: app.theme.palette(), empty: String::new() };
         let state = DrawingState::default();
         let size = Size::new(1189.0 + 2.0 * MARGIN, 841.0 + 2.0 * MARGIN);
         let fit = d.fit(&state, size).unwrap();

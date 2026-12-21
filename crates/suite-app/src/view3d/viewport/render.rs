@@ -1614,28 +1614,15 @@ fn overlay_lines(lines: &[crate::views3d::Colored]) -> Vec<Vertex> {
 /// Grid lines and levels as a dash-dot line list (Revit's grid line pattern: long dash, gap, dot,
 /// gap) in a neutral grey that reads on light and dark backgrounds.
 fn datum_lines(segments: &[DatumSegment]) -> Vec<Vertex> {
-    const PATTERN: [(f32, bool); 4] = [(1.6, true), (0.3, false), (0.3, true), (0.3, false)];
     let color = [120, 122, 132, 230];
     let vertex = |p: Vec3| Vertex { position: p.to_array(), normal: [0.0, 0.0, 1.0], color, unit: 0 };
     let mut out = Vec::new();
     for [a, b] in segments {
         let (a, b) = (Vec3::from_array(*a), Vec3::from_array(*b));
-        let len = (b - a).length();
-        if len < 1e-3 {
-            continue;
-        }
-        let dir = (b - a) / len;
-        let (mut t, mut k) = (0.0f32, 0usize);
-        while t < len {
-            let (step, draw) = PATTERN[k % PATTERN.len()];
-            let end = (t + step).min(len);
-            if draw {
-                out.push(vertex(a + dir * t));
-                out.push(vertex(a + dir * end));
-            }
-            t = end;
-            k += 1;
-        }
+        crate::annotations::datum_strokes(a,b, |start,end| {
+            out.push(vertex(start));
+            out.push(vertex(end));
+        });
     }
     out
 }
@@ -1680,8 +1667,8 @@ fn grid_layout(bounds: &Bounds) -> ([f32; 2], f32, f32, f32) {
     let spacing = [1.0, 2.0, 5.0, 10.0].into_iter().map(|m| m * mag).find(|s| *s >= raw).unwrap_or(10.0 * mag);
     let extent = (span * 0.5 * 1.6 / spacing).ceil() * spacing;
     let c = bounds.center();
-    let z = bounds.min[2] - span * 1e-4;
-    ([c[0], c[1]], extent, spacing, z)
+    // The working grid stays on the project datum regardless of pile depth.
+    ([c[0], c[1]], extent, spacing, 0.0)
 }
 
 pub use crate::model::transform_bounds;
@@ -1868,6 +1855,14 @@ mod tests {
         let p = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0];
         let lines = feature_edges(&p, &[0, 1, 2, 0, 2, 3], 25.0);
         assert_eq!(lines.len(), 8, "4 border edges, no diagonal");
+    }
+
+    #[test]
+    fn grid_stays_on_project_zero() {
+        for bottom in [-24.5, 0.0, 3.2] {
+            let (_, _, _, z) = grid_layout(&Bounds { min: [0.0, 0.0, bottom], max: [47.0, 40.0, 18.0] });
+            assert_eq!(z, 0.0);
+        }
     }
 
     #[test]

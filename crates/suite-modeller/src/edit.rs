@@ -187,6 +187,10 @@ pub impl App {
         }
         if let Some(element) = self.editable() {
             self.open_edit_mode(element);
+        } else if let Some(shown) = self.selected_floor_id() {
+            self.open_floor_sketch(shown);
+        } else if let Some(source) = self.source_gripped().filter(|s| matches!(s.shape, Shape::Linear(_))) {
+            if let Some(id) = self.take_over(source) { self.open_edit_mode(id); }
         } else {
             self.open_mesh();
         }

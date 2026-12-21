@@ -139,6 +139,14 @@ impl App {
         self.load_view(Some(path.to_string()));
         if let Some(view) = drawing {
             self.show_view(&view);
+            // A drawing has fixed axes. A pan during a camera transition used to
+            // leave the projection partway between the previous tab and the cut.
+            if let Some((from, target, _)) = &mut self.anim {
+                from.yaw = target.yaw;
+                from.pitch = target.pitch;
+                from.ortho = target.ortho;
+                self.camera = *from;
+            }
             self.fit_plan_section(path);
         }
         // a 3D view that keeps what shows of the loads and results brings it back

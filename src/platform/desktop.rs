@@ -373,8 +373,24 @@ fn build_film(args: &Args, out: &std::path::Path) -> Result<(), String> {
 /// `--save-as`: loads the file and writes it in the format of `out`'s extension.
 fn save_as(args: &Args, out: &std::path::Path) -> Result<(), String> {
     let file = args.file.as_ref().ok_or("--save-as needs a FILE to convert")?;
-    let model = loaders::load(file)?;
+    if export::source::is_archive(out) {
+        return export::source::pack(file, out);
+    }
+    let extension = out.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    if export::source::is_archive(file) && matches!(extension.as_str(), "rvt" | "rfa") {
+        return export::source::unpack(file, out);
+    }
+    let mut model = loaders::load(file)?;
+    model.complete();
     let start = web_time::Instant::now();
+    if extension == "ifcx" {
+        let mut app = App::default();
+        app.modeller.in_modeller = true;
+        app.set_model(Arc::new(model));
+        let scene = app.model.as_ref().ok_or("Missing project")?;
+        export::save_schema(scene, &app.document_now(), out, true, args.schema)?;
+        return Ok(());
+    }
     export::save_schema(&model, &crate::document::Document::from_model(&model), out, true, args.schema)?;
     println!("{} -> {} in {:.2} s", model.file_name(), out.display(), start.elapsed().as_secs_f32());
     Ok(())

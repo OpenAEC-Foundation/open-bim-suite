@@ -701,6 +701,73 @@ pub mod tests {
     }
 
     #[test]
+    fn caption_tracks_placement_and_schedule_opens_as_a_table() {
+        let (mut app, sheet, plan, _) = sheet_with_plan(false);
+        app.document.set_view_presentation(&plan,serde_json::json!({"caption":{"offset":[-0.01,-0.05]}}));
+        let _ = app.update(Message::MoveOnSheet(sheet.clone(),0,[0.25,0.12]));
+        let view=&app.document.sheet(&sheet).unwrap().views[0];
+        let (at,note)=app.document.placed_caption(view).unwrap();
+        assert!((at[0]-0.24).abs()<1e-8 && (at[1]-0.07).abs()<1e-8);
+        assert!(note.text.ends_with(&format!("1:{}",view.scale)));
+        app.document.set_view_presentation(&plan,serde_json::json!({"schedule":{"columns":["Size","Count"],"rows":[["250","4"]],"total":{"column":1,"value":4}}}));
+        let _ = app.update(Message::OpenPlan(plan));
+        let schedule=&app.schedules[app.active_schedule.unwrap()];
+        assert_eq!(schedule.rows.len(),2);
+        assert_eq!(schedule.rows[0].cells[1].as_deref(),Some("4"));
+        assert!(schedule.rows[1].total);
+    }
+
+    #[test]
+    fn drawing_move_keeps_round_shapes_together_and_dimensions_anchored() {
+        use suite_app::app::drawings::marks::MarkPick;
+        let (mut app,plan)=app_with_plan();
+        let circle=crate::document::Circular { center:[1.,2.],radius:0.2,start:0.,sweep:std::f64::consts::TAU };
+        let edges: Vec<_>=(0..24).map(|i| [circle.point(i as f64/24.), circle.point((i+1) as f64/24.)]).collect();
+        app.document.add_view_shape(&plan,crate::document::ShapeKind::Circle,&edges);
+        app.shift_mark(&plan,MarkPick::Line(12),[1.,-1.]);
+        let moved=crate::document::Circular::from_edges(app.document.view_lines(&plan)).unwrap();
+        assert!((moved.center[0]-2.).abs()<1e-8 && (moved.center[1]-1.).abs()<1e-8);
+        app.document.add_note(&plan,[0.,1.],"A");
+        app.shift_mark(&plan,MarkPick::Note(0),[0.2,0.3]);
+        assert_eq!(app.document.view_notes(&plan).unwrap()[0].at,[0.2,1.3]);
+        app.document.add_dimension(&plan,[0.,0.],[1.,0.]);
+        app.shift_mark(&plan,MarkPick::Dimension(0),[0.,0.5]);
+        let d=app.document.dimension_mut(&plan,0).unwrap();
+        assert_eq!(d.measured_ends(),[[0.,0.5],[1.,0.5]]);
+        assert_eq!(d.from,[0.,0.]);
+        assert_eq!(d.to,[1.,0.]);
+    }
+
+    #[test]
+    fn sheet_move_shortcuts_commit_once_and_escape_cancels() {
+        let (_, _, _, mut drawing) = sheet_with_plan(false);
+        drawing.pick = Some(SheetPick::View(0));
+        let fit = Fit::of(drawing.sheet.paper,bounds().size());
+        let center = drawing.sheet.views[0].at;
+        let start = fit.point(center);
+        let end = fit.point([center[0]+0.01,center[1]-0.02]);
+        let key = |key: keyboard::Key| iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key:key.clone(), modified_key:key, physical_key:keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified),
+            location:keyboard::Location::Standard,modifiers:keyboard::Modifiers::empty(),text:None,repeat:false,
+        });
+        let send = |state: &mut PaperState, k| {
+            let action=canvas::Program::update(&drawing,state,&key(k),bounds(),mouse::Cursor::Available(start)).unwrap();
+            assert!(action.into_inner().0.is_none());
+        };
+        for shortcut in ["g","mv"] {
+            let mut state=PaperState::default();
+            for c in shortcut.chars() { send(&mut state,keyboard::Key::Character(c.to_string().into())); }
+            if shortcut=="mv" { assert!(press_at(&drawing,&mut state,start).is_none()); }
+            let Some(Message::MoveOnSheet(_,0,at))=press_at(&drawing,&mut state,end) else { panic!("move missing") };
+            assert!((at[0]-center[0]-0.01).abs()<1e-6 && (at[1]-center[1]+0.02).abs()<1e-6);
+        }
+        let mut state=PaperState::default();
+        send(&mut state,keyboard::Key::Character("g".into()));
+        send(&mut state,keyboard::Key::Named(keyboard::key::Named::Escape));
+        assert!(!matches!(press_at(&drawing,&mut state,end),Some(Message::MoveOnSheet(..))));
+    }
+
+    #[test]
     fn double_click_activates_a_placed_view() {
         let (_, _, _, drawing) = sheet_with_plan(false);
         let at = Fit::of(drawing.sheet.paper, bounds().size()).point([0.20, 0.15]);

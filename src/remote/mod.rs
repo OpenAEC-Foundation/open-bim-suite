@@ -2363,7 +2363,7 @@ mod tests {
     }
 
     #[test]
-    fn crossing_on_a_scaled_viewport_takes_the_shaft_but_a_window_requires_both_ends() {
+    fn scaled_3d_drags_cross_in_both_directions_and_a_window_still_requires_both_ends() {
         let mut app = app();
         app.modeller.in_modeller = true;
         app.viewport_size = (800.,600.);
@@ -2375,7 +2375,10 @@ mod tests {
         let hit = run(&mut app, "drag", json!({"from":[850,580],"to":[750,620]})).unwrap();
         assert_eq!(hit["selected_elements"],1);
         let hit = run(&mut app, "drag", json!({"from":[750,580],"to":[850,620]})).unwrap();
-        assert_eq!(hit["selected_elements"],0);
+        assert_eq!(hit["selected_elements"],1);
+        // Fixed views still have a containment selection, in logical pixels.
+        app.select_box((glam::Vec2::new(375.,290.),glam::Vec2::new(425.,310.)),800.,600.,false);
+        assert!(app.sel.items().is_empty());
     }
 
     #[test]

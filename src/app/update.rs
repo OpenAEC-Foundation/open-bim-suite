@@ -5,8 +5,12 @@ use super::*;
 pub impl App {
     fn run_update(&mut self, message: Message) -> Task<Message> {
         if !self.annotates && !message.allowed_in_viewer() && !(self.marks_drawings && message.marks_a_drawing()) { return Task::none(); }
+        if let Message::ModelVisible(i, on) = &message {
+            if self.models.get(*i).is_none_or(|entry| entry.visible == *on) { return Task::none(); }
+        }
         let before = changes_visibility(&message).then(|| self.view_state());
         let shown = before.is_some() || matches!(message, Message::Undo | Message::Redo);
+        let switches = shown.then(|| self.models.iter().map(|m| m.visible).collect::<Vec<_>>());
         // typing in one field of a Library editor is one step to take back
         self.step_typing = self.typing_of(&message);
         self.look_at_setup();
@@ -20,6 +24,11 @@ pub impl App {
             self.history.record(before);
             self.note_step(false);
         }
+        let task = if switches.is_some_and(|old| old.len() == self.models.len()
+            && old.into_iter().ne(self.models.iter().map(|m| m.visible))) {
+            self.refresh_structural_visibility();
+            Task::batch([task, self.model_switch_changed()])
+        } else { task };
         if shown {
             self.keep_view_layers();
         }
@@ -230,7 +239,7 @@ pub impl App {
             Message::SketchEdit => self.edit_sketch_of_selected(),
             Message::TempDim(message) => return self.temp_dim_message(message),
             Message::ElementField(field, typed) => self.type_element_field(field, typed),
-            Message::ElementFieldDone => self.modeller.typing = None,
+            Message::ElementFieldDone => self.finish_element_field(),
             Message::ToolDigit(c) => {
                 self.tool_digit(c);
             }
@@ -265,6 +274,7 @@ pub impl App {
             Message::PileZone(zone) => self.set_pile_zone(zone),
             Message::PileLock(on) => self.lock_pile_to_zone(on),
             Message::AssignToZone => self.assign_selected_to_zone(),
+            Message::SurfaceEdit(action) => self.surface_edit(action),
             Message::SketchSlope(typed) => self.sketch_slope_typed(typed),
             Message::TurnTyped(typed) => self.modeller.turn_typed = typed,
             Message::TurnApply => self.turn_by_typed(),
@@ -322,6 +332,17 @@ pub impl App {
             Message::JoinThrough(id) => self.join_through(id),
             Message::JoinOnWeb(on) => self.set_join_on_web(on),
             Message::PickJoin(id) => self.select_modelled(id),
+            #[cfg(not(target_arch = "wasm32"))]
+            Message::SourceArchive { extract } => return source_archive_task(extract),
+            #[cfg(not(target_arch = "wasm32"))]
+            Message::SourceFinished(result) => {
+                if let Some(result) = result {
+                    self.status = match result {
+                        Ok(path) => Status::Loaded(path.display().to_string()),
+                        Err(e) => Status::Error(e),
+                    };
+                }
+            }
             Message::SaveDialog => {
                 let Some(model) = &self.model else { return Task::none() };
                 if matches!(self.status, Status::Loading { .. } | Status::Saving { .. }) {
@@ -396,7 +417,7 @@ pub impl App {
                     return self.start_save(path, true);
                 }
                 Some(SaveTarget::Project(path)) => return self.update(Message::SaveProjectPicked(Some(path))),
-                None if self.models.len() > 1 => return self.update(Message::SaveProjectDialog),
+                None if self.models.len() > 1 && self.modeller.project_file.is_none() => return self.update(Message::SaveProjectDialog),
                 None => return self.update(Message::SaveDialog),
             },
             Message::SaveProjectDialog => {
@@ -525,13 +546,16 @@ pub impl App {
             Message::ModelVisible(i, shown) => {
                 if let Some(entry) = self.models.get_mut(i) {
                     entry.visible = shown;
-                    self.sel.clear();
-                    self.selection_changed();
-                    self.set_structural_selection(Vec::new());
-                    self.restore_model_visibility();
-                    // the patterns of what shows now come first
-                    self.refresh_surface_patterns();
-                    self.cut_all_again();
+                    for (layer, &on) in entry.layers.clone().zip(&entry.layer_visibility) {
+                        if let Some(value) = self.visible.get_mut(layer) { *value = shown && on; }
+                    }
+                    if !self.sel.items().is_empty() || self.picked_grid.is_some() {
+                        self.sel.clear();
+                        self.selection_changed();
+                    }
+                    if !self.structural.selected.is_empty() {
+                        self.set_structural_selection(Vec::new());
+                    }
                 }
             }
             Message::AllLayers(v) => {
@@ -674,7 +698,10 @@ pub impl App {
                 #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
                 Navigate::Box { x0, y0, x1, y1, width, height, done, add } if self.cloud_picking() => self.pick_points_box(Vec2::new(x0, y0), Vec2::new(x1, y1), (width, height), done, add),
                 Navigate::Box { x0, y0, x1, y1, width, height, done, add } => {
-                    let rect = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+                    let mut rect = (Vec2::new(x0, y0), Vec2::new(x1, y1));
+                    if self.modeller.in_modeller && !self.fixed_view() && x0 < x1 {
+                        rect = (rect.1, rect.0);
+                    }
                     self.box_select = (!done).then_some(rect);
                     if done && !self.grid_end_box(rect,width,height,add) {
                         self.select_box(rect, width, height, add);
@@ -726,6 +753,14 @@ pub impl App {
                     MenuItem::Hide => Message::HideSelection,
                     MenuItem::Isolate => Message::IsolateSelection,
                     MenuItem::ShowAll => Message::ShowAllElements,
+                    MenuItem::SelectInstances => {
+                        self.select_instances();
+                        return Task::none();
+                    }
+                    MenuItem::CreateSimilar => {
+                        self.create_similar(crate::app::generated_language());
+                        return Task::none();
+                    }
                     MenuItem::SelectLayer => Message::SelectLayerOfSelection,
                     MenuItem::Undo => Message::Undo,
                     MenuItem::Delete => Message::DeletePicked,
@@ -820,7 +855,15 @@ pub impl App {
                 }
                 self.views_picker = kind;
             }
-            Message::OpenPlan(plan) => self.open_plan(&plan),
+            Message::OpenPlan(plan) => {
+                if self.document.view_presentation(&plan)["schedule"].is_object() {
+                    self.register_sheet_schedules();
+                    if let Some(index) = self.schedules.iter().position(|s| Some(s.name.as_str())==self.document.view_name(&plan)) {
+                        return self.open_schedule(index);
+                    }
+                }
+                self.open_plan(&plan);
+            }
             Message::RemovePlan(plan) => {
                 self.close_plan(&plan);
                 self.document.remove_plan(&plan);
@@ -963,8 +1006,9 @@ pub impl App {
             Message::AddNote(view, at, wording) => {
                 self.document.add_note(&view, at, &wording);
             }
+            Message::ShiftMark(view, pick, delta) => self.shift_mark(&view, pick, delta),
             Message::MoveNote(view, k, at) => {
-                if self.document.move_pile_tag(&view, k, at) {
+                if self.document.move_view_tag(&view, k, at) {
                     self.tag_plans();
                 } else {
                     self.document.move_note(&view, k, at);
@@ -1208,6 +1252,7 @@ pub impl App {
             Message::Schedules(id, schedules) => {
                 if self.model.as_ref().is_some_and(|m| m.id == id) {
                     self.schedules = schedules;
+                    self.register_sheet_schedules();
                     self.schedules_pending = false;
                 }
             }

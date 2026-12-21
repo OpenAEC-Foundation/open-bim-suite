@@ -53,7 +53,12 @@ impl App {
             model.project.take_over(drawings.clone());
             Arc::new(model)
         };
-        let scene = match self.models.iter().position(|entry| entry.model.id == id) {
+        let owner = self.modeller.imported_owner.filter(|(before,_)| *before == id).map_or(id, |(_,after)| after);
+        let owner = if let Some((original, now)) = self.modeller.files.get_mut(&owner) {
+            *original = with(original);
+            *now
+        } else { owner };
+        let scene = match self.models.iter().position(|entry| entry.model.id == owner) {
             Some(k) => {
                 self.models[k].model = with(&self.models[k].model);
                 let sources: Vec<Arc<Model>> = self.models.iter().map(|entry| entry.model.clone()).collect();
@@ -63,8 +68,12 @@ impl App {
                     [one] if moves[0] == glam::DVec3::ZERO && turns[0] == 0.0 => one.clone(),
                     _ => {
                         // the same scene as before: it keeps its id, so nothing is uploaded again
-                        let mut scene = Model::combine_labelled(&sources, &moves, &turns, &self.model_labels());
+                        let mut scene = self.compose_files(&sources, &moves, &turns);
                         scene.id = self.model.as_ref().map_or(scene.id, |shown| shown.id);
+                        if let Some(path) = &self.modeller.project_file {
+                            scene.path = path.clone();
+                            scene.format = "IFCX".into();
+                        }
                         Arc::new(scene)
                     }
                 }

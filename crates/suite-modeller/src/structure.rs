@@ -145,10 +145,10 @@ pub fn planks(model: &Model, library: &bim_library::Library, level: &str) -> Vec
 /// What a structural plan of `level` (at `elevation`, drawn at 1 : `scale`) says by itself;
 /// `top_word` is what the top of a beam is called (`b.k.`).
 pub fn tags(model: &Model, library: &bim_library::Library, level: &str, elevation: f64, scale: f64, top_word: &str) -> Vec<Note> {
-    member_tags(model, library, level, elevation, scale, top_word, true, |_| true)
+    member_tags(model, library, level, elevation, scale, top_word, true, |_| true, |_, _| {})
 }
 
-pub(crate) fn member_tags(model: &Model, library: &bim_library::Library, level: &str, elevation: f64, scale: f64, top_word: &str, include_piles: bool, visible: impl Fn(&bim_core::Element) -> bool) -> Vec<Note> {
+pub(crate) fn member_tags(model: &Model, library: &bim_library::Library, level: &str, elevation: f64, scale: f64, top_word: &str, include_piles: bool, visible: impl Fn(&bim_core::Element) -> bool, mut bind: impl FnMut(usize, ElementId)) -> Vec<Note> {
     // a millimetre on paper between a label and what it labels
     let gap = scale * 0.001;
     let note = |at: DVec2, text: String, align: Align, angle: f64| Note { at: at.to_array(), text, size: NOTE_HEIGHT, align, angle, level: false, face: crate::typeface::Face::default(), ty: None };
@@ -160,6 +160,7 @@ pub(crate) fn member_tags(model: &Model, library: &bim_library::Library, level: 
         notes.push(note(plank.at, format!("P{} {}", plank.mark, plank.sizes[0]), Align::Center, angle));
     }
     for (e, l) in members(model, level).filter(|(e, _)| visible(e)) {
+        let before = notes.len();
         let (side, up) = reach(&l);
         let what = match &e.grade {
             Some(grade) => format!("{} {grade}", l.profile.name()),
@@ -187,6 +188,7 @@ pub(crate) fn member_tags(model: &Model, library: &bim_library::Library, level: 
             }
             _ => {}
         }
+        if notes.len() > before { bind(before, e.id); }
     }
     notes
 }

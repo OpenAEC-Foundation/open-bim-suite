@@ -68,7 +68,7 @@ pub impl App {
             cursor3d: self.has_cursor3d(),
             buttons: self.mouse_buttons,
             hover: (self.modeller.grid_edit.as_ref().is_some_and(|e| e.moving.is_some()) || self.measure.tool.is_some() || self.structural_hover_on() || self.edit_follows_cursor() || self.modeller.sketch.is_some() || self.modeller.grab.is_some() || self.modeller.tool.is_some() || self.modeller.grid_tool || self.copying() || self.modeller.rebar_edit.is_some() || self.modeller.rebar_on.is_some()) && !self.plane_picking,
-            crosshair: profile_edit || (self.measure.tool.is_some() && !self.plane_picking) || (self.shown_view().is_some() && (self.dimension_tool || self.note_tool)),
+            crosshair: self.copying() || profile_edit || (self.measure.tool.is_some() && !self.plane_picking) || (self.shown_view().is_some() && (self.dimension_tool || self.note_tool)),
             structural_selected: &self.structural.selected_marks,
             structural_hovered: &self.structural.hovered_marks,
             structural_shown: self.structural.shown_marks.as_ref(),
@@ -127,6 +127,22 @@ pub impl App {
             let picked = styles.iter().find(|s| s.0 == shown).copied();
             let pick = openaec_ui::design::a11y::menu::pick_list(styles, picked, |s: Look| Message::Mode(s.0)).label("3D").text_size(11).padding([2, 6]).width(STYLE_WIDTH);
             let mut controls = iced::widget::column![pick].spacing(3).align_x(iced::Alignment::End);
+            if cube.is_some() {
+                use openaec_ui::design::a11y::{node as named, Node, Role};
+                let active = self.section_on;
+                let label = l.text("Doorsnedebox", "Section box");
+                let state = if active { l.text("Aan", "On") } else { l.text("Uit", "Off") };
+                let toggle = button(row![
+                    text(label).size(11).width(Fill),
+                    text(state).size(11).font(FONT_BOLD),
+                ].align_y(Center))
+                    .width(STYLE_WIDTH)
+                    .padding([3, 6])
+                    .style(move |_, s| p.ribbon_button(active, s))
+                    .on_press(Message::ToggleSection);
+                controls = controls.push(container(named(toggle, Node::new(Role::ToggleButton, label).selected(active)))
+                    .style(move |_| container::Style { background: Some(Background::Color(p.surface)), ..container::Style::default() }));
+            }
             if let Some(scale) = self.shown_view().and_then(|path| self.document.view_scale(path)) {
                 controls = controls.push(text(format!("1:{scale}")).size(12).color(p.text));
             }
@@ -393,6 +409,7 @@ pub impl App {
                 .width(Fill)
                 .padding([5, 10])
                 .style(move |_, s| p.row_button(s))
+                .label(label)
                 .on_press_maybe(on.then_some(Message::ContextMenu(item)))
                 .into()
         };
@@ -401,6 +418,8 @@ pub impl App {
             item(l.text("Isoleren", "Isolate"), key('i'), MenuItem::Isolate, selected),
             item(l.text("Alles tonen", "Show all"), Shortcut::ctrl_shift('h').label(), MenuItem::ShowAll, !self.hidden.is_empty()),
             rule::horizontal(1),
+            item(l.text("Alle exemplaren selecteren", "Select all instances"), "", MenuItem::SelectInstances, self.instance_key().is_some()),
+            item(l.text("Vergelijkbaar maken", "Create Similar"), "CS", MenuItem::CreateSimilar, self.modeller.in_modeller && self.sel.items().len()==1),
             item(l.text("Laag selecteren", "Select layer"), "", MenuItem::SelectLayer, !self.sel.is_empty()),
             item(l.text("Selectie opheffen", "Clear selection"), "Esc", MenuItem::ClearSelection, selected),
             rule::horizontal(1),

@@ -15,7 +15,7 @@ use iced::{mouse, Color, Point, Rectangle, Size};
 
 pub use crate::app::kinds::modeller::placing::Faces;
 
-fn part_faces(grid: &bim_core::TileGrid, part: &bim_core::Part) -> Faces {
+pub(crate) fn part_faces(grid: &bim_core::TileGrid, part: &bim_core::Part) -> Faces {
     let origin = grid.origin(part.tile);
     let at = |i: &u32| (origin + part.solid.positions[*i as usize]).as_vec3();
     part.solid.faces.iter().map(|f| f.rings.iter().map(|r| r.iter().map(at).collect()).collect()).collect()
@@ -101,8 +101,14 @@ pub impl App {
             });
         }
         if let Some(t) = self.modeller.transform.as_ref().filter(|_| self.copying() || self.transform_typing().is_some()) {
-            let base = *t.points.first()?;
             let cursor = self.modeller.cursor?;
+            let Some(&base) = t.points.first() else {
+                return Some(PlacingOverlay {
+                    faces: Vec::new(), points: Vec::new(), cursor: cursor.as_vec3(),
+                    view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(),
+                    ink, mark: self.snap_mark(), readout: None,
+                });
+            };
             // a distance typed gives the end, not the cursor
             let cursor = self.typed_end().unwrap_or(cursor);
             let shift = (cursor - base).as_vec3();
@@ -125,7 +131,9 @@ pub impl App {
             let grid = self.modeller.model.grid;
             let mut alone = bim_core::Model::new(grid);
             // an element the kernel refuses (a wall of no length yet) shows no body
-            if let Ok(parts) = alone.add(Element::in_project(&grid, "", None, shape)).and_then(|id| alone.evaluate(id)) {
+            let mut candidate = Element::in_project(&grid, "", None, shape);
+            candidate.studio = self.modeller.placement.studio.clone();
+            if let Ok(parts) = alone.add(candidate).and_then(|id| alone.evaluate(id)) {
                 for part in &parts {
                     faces.extend(part_faces(&grid, part));
                 }

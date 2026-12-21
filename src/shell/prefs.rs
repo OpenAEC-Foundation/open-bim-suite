@@ -249,7 +249,7 @@ impl Default for Prefs {
             extensions_off: Vec::new(),
             product: Product::Viewer,
             grid_heads_hidden: true,
-            grid_dims: false,
+            grid_dims: true,
             levels_3d: false,
             ambient: false,
             front_cut: false,

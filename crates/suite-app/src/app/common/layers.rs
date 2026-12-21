@@ -91,6 +91,8 @@ impl App {
     /// aside).
     pub(crate) fn switches_of(&self, path: &str) -> Vec<bool> {
         let Some(model) = &self.model else { return Vec::new() };
+        let data = self.document.view_presentation(path);
+        if data["legend"].is_object() || data["schedule"].is_object() { return vec![false;model.layers.len()]; }
         let own = self.document.view_layers(path);
         model.layers.iter().map(|l| {
             // A linked layer may acquire another filename prefix after Save As.
@@ -223,12 +225,22 @@ impl App {
         }
     }
 
-    /// Cuts every view again that was cut (a model was switched on or off).
-    pub fn cut_all_again(&mut self) {
-        let paths: Vec<String> = self.cuts.keys().cloned().collect();
-        for path in paths {
-            self.cut_again(&path);
+    /// Invalidate once, including outstanding jobs. The update loop cuts the
+    /// active plan, document sheet and projections, other tabs wait until shown.
+    pub fn model_switch_changed(&mut self) -> iced::Task<Message> {
+        if self.surface_patterns_capped {
+            self.refresh_surface_patterns();
         }
+        if self.cuts.keys().any(|path| self.document.plan(path).is_some_and(|p| p.kind.structural())) {
+            self.tag_plans();
+        }
+        self.cut_epoch += 1;
+        self.cuts.clear();
+        self.cut_queue.clear();
+        if let Some(i) = self.active_sheet {
+            return self.show_sheet(Some(i));
+        }
+        iced::Task::none()
     }
 
     /// Switches layers on or off in the view whose layers the Layers tab shows (the viewport's
@@ -330,6 +342,33 @@ impl App {
                 .height(14)
                 .style(move |_, _| svg::Style { color: Some(if visible { p.text_secondary } else { p.text_muted }) })
         };
+        if matches!(of, LayersOf::Viewport) && self.shown_view().is_none() {
+            use openaec_ui::design::a11y::{node, Node, Role};
+            let query = self.layers_query.trim().to_lowercase();
+            let controls = [
+                (l.text("Stramienen", "Grids"), self.show_grids, Message::ToggleGrids),
+                (l.text("Stramienmaten", "Grid dimensions"), self.grid_dims, Message::ToggleGridDims),
+                (l.text("Niveaus", "Levels"), self.levels_3d, Message::ToggleLevels3d),
+                (l.text("Werkrooster", "Work grid"), self.grid, Message::ToggleGrid),
+            ];
+            let mut first = true;
+            for (title,active,msg) in controls {
+                if !title.to_lowercase().contains(&query) { continue; }
+                if first {
+                    body = body.push(rule::horizontal(1));
+                    first = false;
+                }
+                let state = if active { l.text("Aan", "On") } else { l.text("Uit", "Off") };
+                let action = button(row![
+                    eye_icon(active,false),
+                    text(title).size(12).color(if active {p.text} else {p.text_muted}).width(Fill),
+                    text(state).size(11).color(p.text_secondary),
+                ].spacing(6).align_y(Center))
+                    .width(Fill).padding([4,6]).style(move |_,s| p.row_button(s)).on_press(msg);
+                body = body.push(node(action,Node::new(Role::ToggleButton, title).selected(active)));
+            }
+            if !first { body = body.push(rule::horizontal(1)); }
+        }
         let layer_row = |i: usize, label: String| -> Element<'static, Message> {
             let layer = &model.layers[i];
             let visible = is_shown(i);

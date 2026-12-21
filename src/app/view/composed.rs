@@ -106,42 +106,78 @@ pub impl App {
             let none = l.text("Dit model heeft geen niveaus. Voeg er een toe.", "This model has no levels. Add one.");
             body = body.push(container(text(none).size(12).color(p.text_muted).wrapping(Wrapping::WordOrGlyph)).padding([4, 8]));
         }
-        // high to low, as the levels stand in the building
+        let project = &self.model.as_ref().unwrap().project;
+        let mut sites = std::collections::BTreeMap::new();
         for level in levels.iter().rev() {
-            let name = column![text(level.name.clone()).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph)]
-                .push(level.added.then(|| text(l.text("toegevoegd", "added")).size(10).color(p.accent)))
-                .width(Fill);
-            // the height on its own line: with peil and NAP both it is too long to leave the
-            // buttons beside it their width
-            let elevation = text(format!("{} m", self.document.level_label(level.elevation))).size(11).color(p.text_secondary).wrapping(Wrapping::WordOrGlyph);
-            let underlay = named(
-                button(text(l.text("Onderlegger", "Underlay")).size(10).color(p.text_secondary))
-                    .padding([2, 6])
-                    .style(move |_, s| p.row_button(s))
-                    .on_press(Message::AddUnderlay(Arc::from(level.path.as_str()))),
-                Node::new(Role::Button, format!("{} {}", l.text("Onderlegger", "Underlay"), level.name)),
-            );
-            // in the Modeller: the level's form in place of its row while it is edited
-            if let Some(form) = self.level_edit_form(&level.path, p, l) {
-                body = body.push(form);
-                continue;
-            }
-            // the name on a line of its own: beside the height and the buttons a long one
-            // ("03 derde verdieping") was left a few pixels and broke letter by letter
-            let mut item = row![underlay].spacing(6).align_y(Center);
-            item = item.push(self.level_edit_button(&level.path, p, l));
-            if level.added {
-                let close = svg(svg::Handle::from_memory(openaec_ui::icons::Icon::Close.bytes()))
-                    .width(12)
-                    .height(12)
-                    .style(move |_, _| svg::Style { color: Some(p.text_secondary) });
-                item = item.push(
-                    button(close).padding(3).style(move |_, s| p.row_button(s)).on_press(Message::RemoveLevel(Arc::from(level.path.as_str()))),
-                );
-            }
-            body = body.push(container(column![name, elevation, item].spacing(2)).padding([4, 8]).width(Fill));
-            if let Some(rows) = self.underlay_rows(&level.path, p, l) {
-                body = body.push(rows);
+            let branch = project.level_branches.get(&level.path);
+            let site = branch.and_then(|b| b.site.clone()).unwrap_or_else(|| (String::new(), "Site".into()));
+            let building = branch.and_then(|b| b.building.clone()).unwrap_or_else(|| (String::new(), l.text("Gebouw", "Building").into()));
+            sites.entry(site).or_insert_with(std::collections::BTreeMap::new)
+                .entry(building).or_insert_with(Vec::new).push(level);
+        }
+        let group = |key: String, title: String, left: f32, count: usize| {
+            let closed = self.folded.contains(&key);
+            let label = format!("{}  {title}", if closed { "▸" } else { "▾" });
+            named(button(row![
+                text(label).font(FONT_BOLD).size(12).width(Fill).wrapping(Wrapping::None),
+                text(count.to_string()).size(11).color(p.text_secondary),
+            ].align_y(Center)).width(Fill)
+                .padding(Padding {left, right:6., top:3., bottom:3.})
+                .style(move |_, s| p.row_button(s)).on_press(Message::ToggleFolder(key)),
+                Node::new(Role::Button, title))
+        };
+        for ((site_id, site_name), buildings) in sites {
+            let key = format!("levels/site/{site_id}");
+            let closed = self.folded.contains(&key);
+            body = body.push(group(key,site_name,5.,buildings.len()));
+            if closed { continue; }
+            for ((building_id, name), storeys) in buildings {
+                let key = format!("levels/building/{site_id}/{building_id}");
+                let closed = self.folded.contains(&key);
+                body = body.push(group(key,name,15.,storeys.len()));
+                if closed { continue; }
+                for level in storeys {
+                    let height = format!("{} m", self.document.level_label(level.elevation));
+                    let name = iced::widget::tooltip(
+                        container(text(level.name.clone()).size(11).color(if level.added {p.accent} else {p.text})
+                            .wrapping(Wrapping::None).width(Fill)).width(Fill).clip(true),
+                        container(text(format!("{}  ·  {height}",level.name)).size(12)).padding(4).style(move |_| p.overlay()),
+                        iced::widget::tooltip::Position::Top);
+                    let elevation = text(height).size(11).color(p.text_secondary).wrapping(Wrapping::None);
+                    let underlay = named(
+                        button(svg(icons::handle(icons::LAYERS)).width(14).height(14).style(move |_,_| svg::Style {color:Some(p.text_secondary)}))
+                            .padding(3)
+                            .style(move |_, s| p.row_button(s))
+                            .on_press(Message::AddUnderlay(Arc::from(level.path.as_str()))),
+                        Node::new(Role::Button, format!("{} {}", l.text("Onderlegger", "Underlay"), level.name)),
+                    );
+                    // in the Modeller: the level's form in place of its row while it is edited
+                    if let Some(form) = self.level_edit_form(&level.path, p, l) {
+                        body = body.push(form);
+                        continue;
+                    }
+                    let underlay = iced::widget::tooltip(underlay,
+                        container(text(l.text("Onderlegger toevoegen", "Add underlay")).size(11)).padding(4).style(move |_|p.overlay()),
+                        iced::widget::tooltip::Position::Top);
+                    let mut item = row![name,elevation,underlay].spacing(3).align_y(Center);
+                    if level.added && self.document.level_basis() != bim_core::LevelBasis::Both {
+                        item = item.push(text(l.text("toegevoegd", "added")).size(10).color(p.accent).wrapping(Wrapping::None));
+                    }
+                    item = item.push(self.level_edit_button(&level.path, p, l));
+                    if level.added {
+                        let close = svg(svg::Handle::from_memory(openaec_ui::icons::Icon::Close.bytes()))
+                            .width(12)
+                            .height(12)
+                            .style(move |_, _| svg::Style { color: Some(p.text_secondary) });
+                        item = item.push(
+                            button(close).padding(3).style(move |_, s| p.row_button(s)).on_press(Message::RemoveLevel(Arc::from(level.path.as_str()))),
+                        );
+                    }
+                    body = body.push(container(item).padding(Padding {left:24.,right:2.,..Padding::ZERO}).width(Fill));
+                    if let Some(rows) = self.underlay_rows(&level.path, p, l) {
+                        body = body.push(rows);
+                    }
+                }
             }
         }
         scrollable(body.padding(Padding { top: 0.0, right: 4.0, bottom: 8.0, left: 0.0 })).height(Fill).spacing(4).into()
@@ -193,10 +229,13 @@ pub impl App {
         };
         let tab = |label: &'static str, t: SideTab| {
             let active = shown == t;
-            button(text(label).size(12).font(if active { FONT_BOLD } else { FONT }))
-                .padding([4, 12])
-                .style(move |_, s| p.ribbon_button(active, s))
-                .on_press(Message::SideTab(t))
+            named(
+                button(text(label).size(12).font(if active { FONT_BOLD } else { FONT }))
+                    .padding([4, 12])
+                    .style(move |_, s| p.ribbon_button(active, s))
+                    .on_press(Message::SideTab(t)),
+                Node::new(Role::ToggleButton, label).selected(active),
+            )
         };
         let mut tabs = row![tab(l.text("Eigenschappen", "Properties"), SideTab::Properties), tab(l.text("Lagen", "Layers"), SideTab::Layers)].spacing(2);
         if geo {

@@ -221,8 +221,9 @@ impl IfcLoader {
         // the storeys, in the frame of the meshes: above the building's placement, less the anchor
         let scale = result.metadata.length_unit_scale.unwrap_or(1.0);
         let building_z = result.building_transform.as_ref().and_then(|m| m.get(14)).copied().unwrap_or(0.0);
-        let mut levels: Vec<(String, f32)> =
-            storeys(header, scale).into_iter().map(|(name, z)| (name, (building_z + z - anchor[2]) as f32)).collect();
+        let mut spatial = ProjectData::default();
+        storeys(header, scale, building_z - anchor[2], &mut spatial);
+        let mut levels = std::mem::take(&mut spatial.levels);
         levels.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
         levels.dedup();
         // the grids, as Revit's: at the level nearest the building's zero (peil 0)
@@ -252,6 +253,8 @@ impl IfcLoader {
             ],
             ..ProjectData::default()
         };
+        project.level_branches = spatial.level_branches;
+        project.spatial_containment = spatial.spatial_containment;
         project.info.extend(located);
         project.info.extend(placement_info(header, scale));
         // the anchor subtracted above: it places this model when models are combined
@@ -275,12 +278,36 @@ fn unzip_ifc(data: &[u8]) -> Result<Vec<u8>, String> {
 /// The building storeys in file order: name (else long name) and elevation in metres above the
 /// building (`Elevation`, else the Z of the storey's own placement, which is relative to the
 /// building as `Elevation` is).
-fn storeys(content: &[u8], scale: f64) -> Vec<(String, f64)> {
+fn storeys(content: &[u8], scale: f64, zero: f64, project: &mut ProjectData) {
     use ifc_lite_core::{decode_ifc_string, EntityDecoder, EntityScanner};
     let mut scanner = EntityScanner::new(content);
     let mut decoder = EntityDecoder::new(content);
-    let mut out = Vec::new();
+    let mut sites = BTreeMap::new();
+    let mut buildings = BTreeMap::new();
+    let mut parents = BTreeMap::new();
+    let mut contents = Vec::new();
+    let mut levels = Vec::new();
     while let Some((id, keyword, start, end)) = scanner.next_entity() {
+        if keyword.eq_ignore_ascii_case("IFCRELAGGREGATES") || keyword.eq_ignore_ascii_case("IFCRELCONTAINEDINSPATIALSTRUCTURE") {
+            let Ok(rel) = decoder.decode_at(start,end) else { continue };
+            if keyword.eq_ignore_ascii_case("IFCRELAGGREGATES") {
+                if let Some(parent) = rel.get_ref(4) {
+                    for child in rel.get_refs(5).unwrap_or_default() { parents.insert(child,parent); }
+                }
+            } else if let Some(owner) = rel.get_ref(5) {
+                contents.push((owner,rel.get_refs(4).unwrap_or_default()));
+            }
+            continue;
+        }
+        let site = keyword.eq_ignore_ascii_case("IFCSITE");
+        if site || keyword.eq_ignore_ascii_case("IFCBUILDING") {
+            let Ok(node) = decoder.decode_at(start,end) else { continue };
+            let name = node.get_string(2).map(|s| decode_ifc_string(s).trim().to_string()).filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("{} #{id}",if site {"Site"} else {"Building"}));
+            let path = crate::document::uuid(&format!("spatial/{id}/{}",node.get_string(0).unwrap_or_default()));
+            if site { sites.insert(id,(path,name)); } else { buildings.insert(id,(path,name)); }
+            continue;
+        }
         if !keyword.eq_ignore_ascii_case("IFCBUILDINGSTOREY") {
             continue;
         }
@@ -289,10 +316,23 @@ fn storeys(content: &[u8], scale: f64) -> Vec<(String, f64)> {
         let name = text(2).or_else(|| text(7)).unwrap_or_else(|| format!("Storey #{id}"));
         let z = storey.get_float(9).or_else(|| placement_z(&mut decoder, storey.get_ref(5)?));
         if let Some(z) = z.map(|z| z * scale).filter(|z| z.is_finite()) {
-            out.push((name, z));
+            let path = crate::document::uuid(&format!("storey/{id}/{}",storey.get_string(0).unwrap_or_default()));
+            levels.push((id,path,name,(z+zero) as f32));
         }
     }
-    out
+    let mut paths = BTreeMap::new();
+    for (id,path,name,elevation) in levels {
+        let building = parents.get(&id).and_then(|b| buildings.get(b)).cloned();
+        let site = parents.get(&id).and_then(|b| sites.get(b).or_else(|| parents.get(b).and_then(|s| sites.get(s)))).cloned();
+        project.levels.push((name.clone(),elevation));
+        paths.insert(id,path.clone());
+        project.level_branches.insert(path,crate::model::LevelBranch {site,building,name,elevation});
+    }
+    for (owner,items) in contents {
+        if let Some(path) = paths.get(&owner) {
+            for id in items { project.spatial_containment.insert(id.to_string(),path.clone()); }
+        }
+    }
 }
 
 /// Where the file says its model lies on the map, as project information: the map conversion

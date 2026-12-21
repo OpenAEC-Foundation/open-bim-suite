@@ -18,6 +18,40 @@ const ON: f64 = 1e-3;
 
 #[easy_ext::ext(ModellerServicesExt)]
 pub impl App {
+    fn start_service_run(&mut self, service: bim_core::Service, l: Language) {
+        let Some(kind) = bim_core::LinearKind::of_service(service.role()) else { return };
+        let tool = ModelTool::Linear(kind);
+        let mut settings = self.modeller.placement.of(tool);
+        let stop = self.modeller.tool.is_some_and(|t| t.0 == tool) && settings.service == Some(service);
+        self.set_model_tool(None);
+        if !stop {
+            settings.service = Some(service);
+            self.modeller.placement.set(tool, settings);
+            self.set_model_tool(Some((tool, crate::placement::service_label(service, l))));
+        }
+    }
+
+    /// Select only the runs that have an unconnected end. Equipment ports
+    /// and branches are matched by the same systems as network selection.
+    fn select_open_runs(&mut self, l: Language) {
+        let model = &self.modeller.model;
+        let mut count=0;
+        let mut runs=Vec::new();
+        for el in model.iter().filter(|e|e.linear_kind().is_some_and(bim_core::LinearKind::is_service)) {
+            let Some(id) = self.shown_modelled(el.id) else { continue };
+            let n=model.open_service_ends(el.id).len();
+            if n>0 {
+                count+=n;
+                runs.push(Pickable::Element(id));
+            }
+        }
+        let n=runs.len();
+        self.sel.clear();
+        self.sel.extend(runs);
+        self.selection_changed();
+        self.status=crate::app::Status::Loaded(format!("{count} {} · {n} {}",l.text("open uiteinden","open ends"),l.text("trajecten","runs")));
+    }
+
     /// The service the runs of `tool` are drawn in, when the strip has one of its kind.
     fn tool_service(&self, tool: ModelTool) -> Option<bim_core::Service> {
         self.modeller.placement.of(tool).service.filter(|v| tool == ModelTool::Appliance || Some(v.role()) == tool.service())
@@ -82,6 +116,13 @@ pub impl App {
                 None => l.text("open", "open").to_string(),
             };
             rows = rows.push(prop_row(p, format!("{} {}", l.text("Aansluiting", "Connector"), what.to_lowercase()), state));
+        }
+        if e.linear_kind().is_some_and(bim_core::LinearKind::is_service) {
+            let open = model.open_service_ends(e.id);
+            rows = rows.push(prop_row(p,l.text("Open uiteinden","Open ends").to_string(),open.len().to_string()));
+            for (i,pt) in open.iter().enumerate() {
+                rows=rows.push(prop_row(p,format!("XYZ {} (m)",i+1),format!("{:.3}, {:.3}, {:.3}",pt.x,pt.y,pt.z)));
+            }
         }
         let network = model.network(e.id);
         // the summary is of building services; a frame of members is selected the same way

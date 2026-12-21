@@ -297,6 +297,15 @@ impl Origin {
 /// f32 display would lose millimetres.
 pub const ALIGN_LIMIT: f64 = 10_000.0;
 
+/// Spatial ownership is keyed by identity, independent of display names and elevations.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LevelBranch {
+    pub site: Option<(String, String)>,
+    pub building: Option<(String, String)>,
+    pub name: String,
+    pub elevation: f32,
+}
+
 /// Project data besides geometry (Revit): project information, levels, phases, grids, rooms,
 /// sheets.
 #[derive(Debug, Clone, Default)]
@@ -373,6 +382,8 @@ pub struct ProjectData {
     /// The path the file gives a level, by its name: what its elements and plans name it by. A
     /// level without one gets a path of its name and elevation.
     pub level_paths: Vec<(String, String)>,
+    pub level_branches: std::collections::BTreeMap<String, LevelBranch>,
+    pub spatial_containment: HashMap<String, String>,
     /// Phases in the order of the project.
     pub phases: Vec<String>,
     pub grids: Vec<GridLine>,
@@ -383,6 +394,10 @@ pub struct ProjectData {
     /// The definitions of elements this viewer modelled, as an IFCX file it wrote holds them
     /// (`openaec::obs::modelElement`); the modeller takes them over.
     pub elements: Vec<serde_json::Value>,
+    /// Read-only, versioned parameter dictionaries, one per source document.
+    pub components: Vec<Arc<serde_json::Value>>,
+    /// Adopted identities in the first file, for its drawings and schedules.
+    pub source_ids: HashMap<u64, u64>,
     /// The library of the modelled project as IFCX nodes (its materials and types): an IFCX file
     /// written from the model holds them, and the reader gives the library back.
     pub types: Vec<serde_json::Value>,
@@ -488,7 +503,7 @@ impl Model {
 /// model's display coordinates (metres, Z up): the file's location line as its axis, its base and
 /// height, its type's total thickness, the doors and windows in it as openings, and the name of
 /// its base level.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SourceWall {
     pub start: glam::DVec2,
     pub end: glam::DVec2,
@@ -505,7 +520,7 @@ pub struct SourceWall {
 
 /// A layer of a wall of an opened file: its material as the file names it (empty: none), its
 /// thickness in metres, what the file says it is for, and its material's colour.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SourceLayer {
     pub material: String,
     pub thickness: f64,
@@ -1070,7 +1085,11 @@ impl Model {
             // the first model keeps its own ids, the others follow after the highest JSON-safe id
             // so far, so no id changes when another model is added and the new ids stay compact
             let remap: HashMap<_, _> = sources.into_iter().map(|id| {
-                let mapped = if m == 0 { id } else { next_id };
+                let mapped = if m == 0 { id } else {
+                    model.project.source_ids.get(&id).copied()
+                        .filter(|k| m == 1 && !keys.contains_key(k) && *k <= crate::structural::MAX_SAFE_ID)
+                        .unwrap_or(next_id)
+                };
                 if mapped <= crate::structural::MAX_SAFE_ID {
                     next_id = next_id.max(mapped + 1);
                 }
@@ -1132,6 +1151,23 @@ impl Model {
                     None => build().into(),
                 });
             }
+            for (id, wall) in &model.project.walls {
+                if let Some(mapped) = remap.get(id) {
+                    let mut wall = wall.clone();
+                    if let Some(((sin,cos), pivot)) = turn {
+                        let rotation = glam::DVec2::new(cos,sin);
+                        let pivot = pivot.truncate();
+                        wall.start = pivot + rotation.rotate(wall.start-pivot);
+                        wall.end = pivot + rotation.rotate(wall.end-pivot);
+                    }
+                    if let Some(by) = moved {
+                        wall.start += by.truncate();
+                        wall.end += by.truncate();
+                        wall.base += by.z;
+                    }
+                    project.walls.insert(*mapped,wall);
+                }
+            }
             for (id, path) in &model.project.authored_paths {
                 if let Some(mapped) = remap.get(id) {
                     project.authored_paths.insert(*mapped, path.clone());
@@ -1181,8 +1217,30 @@ impl Model {
             }));
             project.rooms.extend(model.project.rooms.iter().cloned());
             project.types.extend(model.project.types.iter().cloned());
+            project.components.extend(model.project.components.iter().cloned());
+            project.spatial_containment.extend(model.project.spatial_containment.clone());
+            for (path, mut branch) in model.project.level_branches.clone() {
+                branch.elevation += t.z;
+                project.level_branches.insert(path, branch);
+            }
             project.drawings.extend(model.project.drawings.iter().cloned());
             project.drafts.extend(model.project.drafts.iter().cloned());
+        }
+        // An imported model and its adopted elements are still one drawing set.
+        if models.len() == 2 && !models[1].project.source_ids.is_empty() {
+            let first = &models[0].project;
+            project.sheets = first.sheets.clone();
+            project.level_paths = first.level_paths.clone();
+            project.view_orders = first.view_orders.clone();
+            project.view_order = first.view_order;
+            project.schedules = first.schedules.clone();
+            project.phasing = first.phasing.clone();
+            project.switched_off = first.switched_off.clone();
+            project.looks = first.looks.clone();
+            project.drawn = first.drawn.clone();
+            project.joins = first.joins.clone();
+            project.earth = first.earth.clone();
+            views = models[0].views.clone();
         }
         project.levels.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
         project.levels.dedup();

@@ -111,60 +111,7 @@ pub fn adopt_registered_symbols(
         return None;
     }
 
-    let mut kept = vec![0; plan.lines.len() + 1];
-    for i in 0..plan.lines.len() {
-        kept[i + 1] = kept[i] + usize::from(!lines.contains(&i));
-    }
-    let mut shapes = Vec::new();
-    for shape in &plan.shapes {
-        let end = shape.first.checked_add(shape.count)?;
-        let count = kept.get(end)? - kept.get(shape.first)?;
-        if count == 0 {
-            continue;
-        }
-        // A symbol sharing a shape with authored linework cannot be removed independently.
-        if count != shape.count {
-            return None;
-        }
-        shapes.push(crate::document::Shape {
-            first: kept[shape.first],
-            ..*shape
-        });
-    }
-    let mut pens = None;
-    if let Some(original) = plan.presentation.get("pens") {
-        let mut by_start = BTreeMap::new();
-        for pen in original.as_array()? {
-            let start = usize::try_from(pen.get(0)?.as_u64()?).ok()?;
-            if start >= plan.lines.len() {
-                return None;
-            }
-            by_start.insert(start, pen.clone());
-        }
-        let mut remapped = BTreeMap::new();
-        for (start, mut pen) in by_start {
-            if kept[start] < *kept.last()? {
-                pen[0] = json!(kept[start]);
-                remapped.insert(kept[start], pen);
-            }
-        }
-        pens = Some(Value::Array(remapped.into_values().collect()));
-    }
-    fn remove<T>(values: &mut Vec<T>, removed: &BTreeSet<usize>) {
-        let mut index = 0;
-        values.retain(|_| {
-            let keep = !removed.contains(&index);
-            index += 1;
-            keep
-        });
-    }
-    remove(&mut plan.lines, &lines);
-    remove(&mut plan.fills, &fills);
-    remove(&mut plan.notes, &notes);
-    plan.shapes = shapes;
-    if let Some(pens) = pens {
-        plan.presentation["pens"] = pens;
-    }
+    remove_graphics(plan, lines, fills, notes)?;
     // A supplied chain can name the measured coordinates without naming their elements.
     // Bind only exact, unambiguous pile heads after the whole symbol set was verified.
     for dimension in &mut plan.dimensions {
@@ -352,4 +299,64 @@ mod tests {
         assert_eq!(restored.notes, p.notes);
         assert_eq!(restored.dimensions.len(), n_dims);
     }
+}
+
+/// Remove only verified symbol geometry, retaining the original line styles and shapes.
+pub(super) fn remove_graphics(plan: &mut PlanView, lines: BTreeSet<usize>, fills: BTreeSet<usize>, notes: BTreeSet<usize>) -> Option<()> {
+    let mut kept = vec![0; plan.lines.len() + 1];
+    for i in 0..plan.lines.len() {
+        kept[i + 1] = kept[i] + usize::from(!lines.contains(&i));
+    }
+    let mut shapes = Vec::new();
+    for shape in &plan.shapes {
+        let end = shape.first.checked_add(shape.count)?;
+        let count = kept.get(end)? - kept.get(shape.first)?;
+        if count == 0 {
+            continue;
+        }
+        // A symbol sharing a shape with authored linework cannot be removed independently.
+        if count != shape.count {
+            return None;
+        }
+        shapes.push(crate::document::Shape {
+            first: kept[shape.first],
+            ..*shape
+        });
+    }
+    let mut pens = None;
+    if let Some(original) = plan.presentation.get("pens") {
+        let mut by_start = BTreeMap::new();
+        for pen in original.as_array()? {
+            let start = usize::try_from(pen.get(0)?.as_u64()?).ok()?;
+            if start >= plan.lines.len() {
+                return None;
+            }
+            by_start.insert(start, pen.clone());
+        }
+        let mut remapped = BTreeMap::new();
+        for (start, mut pen) in by_start {
+            if kept[start] < *kept.last()? {
+                pen[0] = json!(kept[start]);
+                remapped.insert(kept[start], pen);
+            }
+        }
+        pens = Some(Value::Array(remapped.into_values().collect()));
+    }
+    fn remove<T>(values: &mut Vec<T>, removed: &BTreeSet<usize>) {
+        let mut index = 0;
+        values.retain(|_| {
+            let keep = !removed.contains(&index);
+            index += 1;
+            keep
+        });
+    }
+    remove(&mut plan.line_types, &lines);
+    remove(&mut plan.lines, &lines);
+    remove(&mut plan.fills, &fills);
+    remove(&mut plan.notes, &notes);
+    plan.shapes = shapes;
+    if let Some(pens) = pens {
+        plan.presentation["pens"] = pens;
+    }
+    Some(())
 }

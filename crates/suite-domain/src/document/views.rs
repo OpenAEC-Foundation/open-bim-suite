@@ -120,6 +120,30 @@ impl Shape {
     }
 }
 
+/// Regenerated drawing handles. Only the owner-relative offsets are saved.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TagTarget {
+    Label(usize),
+    Offset(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SymbolHit {
+    pub element: u64,
+    pub centre: [f64; 2],
+    pub radius: f64,
+    pub lines: std::ops::Range<usize>,
+}
+
+impl SymbolHit {
+    /// The head and either arm of the cross select the same element.
+    pub fn contains(&self, at: [f64;2], tolerance: f64) -> bool {
+        let [x,y] = [0,1].map(|i|(at[i]-self.centre[i]).abs());
+        x.hypot(y) <= self.radius + tolerance ||
+            (x.max(y) <= 2. * self.radius + tolerance && x.min(y) <= tolerance)
+    }
+}
+
 /// A plan of a level: the model seen from above (or from below, a ceiling plan), cut at
 /// [`PlanView::cut`] above its level.
 #[derive(Debug, Clone, PartialEq)]
@@ -166,6 +190,8 @@ pub struct PlanView {
     pub pile_offsets: std::collections::BTreeMap<u64, [f64; 2]>,
     /// Regenerated tag index, element identity, and head used by drag editing.
     pub pile_tags: Vec<(usize, u64, [f64; 2])>,
+    pub tag_targets: Vec<(usize, TagTarget)>,
+    pub symbol_hits: Vec<SymbolHit>,
     pub corner_labels: bool,
     pub office_symbol_lines: usize,
     pub symbol_fills: Vec<Fill>,

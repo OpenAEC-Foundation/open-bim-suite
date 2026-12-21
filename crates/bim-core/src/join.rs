@@ -615,8 +615,19 @@ fn bend(first: &Member, second: &Member, b: &Bend, result: &mut JoinResult) -> R
         return Err(Refusal::TooShortForFitting);
     }
     let (t0, t1) = (corner + into0 * tangent, corner + into1 * tangent);
+    // Keep the nominal curve and add an integral reducer on its outlet.
+    // The outlet run must stop at the far end of that reducer.
+    let mut outlet = t1;
+    if first.profile != second.profile && b.role != crate::LinearRole::CableTray {
+        let length = Transition::of(b.role).length.min(0.5 * (second.length - tangent));
+        if length < crate::LINEAR_TOLERANCE { return Err(Refusal::TooShortForFitting); }
+        outlet += to * length;
+        let x = glam::DQuat::from_axis_angle(axis, turn) * first.axes.x;
+        let inlet = Member { axes: Axes::new(t1, x, to)?, length, profile: first.profile.clone() };
+        transition_body(&inlet, second, t1, outlet, b.role, result)?;
+    }
     result.trims.push((0, e0, Plane { point: t0, normal: from }));
-    result.trims.push((1, e1, Plane { point: t1, normal: -to }));
+    result.trims.push((1, e1, Plane { point: outlet, normal: -to }));
     let centre = t0 + inward * radius;
     let turned = |v: DVec3, angle: f64| glam::DQuat::from_axis_angle(axis, angle) * v;
     let pieces = ((turn / BEND_STEP).ceil() as usize).max(1);
@@ -699,7 +710,13 @@ fn transition(first: &Member, second: &Member, t: &Transition, result: &mut Join
     let (t0, t1) = (q0 + into0 * half, q1 + into1 * half);
     result.trims.push((0, e0, Plane { point: t0, normal: along }));
     result.trims.push((1, e1, Plane { point: t1, normal: -along }));
-    // the fitting's frame: along the line from the first to the second
+    transition_body(first, second, t0, t1, t.role, result)
+}
+
+/// Also used by a reducing elbow. The axes of both profiles are taken at
+/// the actual mating faces, independent of which way each run was drawn.
+fn transition_body(first: &Member, second: &Member, t0: DVec3, t1: DVec3, role: crate::LinearRole, result: &mut JoinResult) -> Result<(), Refusal> {
+    let along = (t1 - t0).try_normalize().ok_or(Refusal::TooShortForFitting)?;
     let frame = Axes::new(t0, first.axes.x, along)?;
     // a ring of a member's profile at `at`, where the frame's directions meet it
     let ring = |m: &Member, at: DVec3, outline: &[DVec2]| -> Result<Vec<DVec3>, Refusal> {
@@ -735,7 +752,7 @@ fn transition(first: &Member, second: &Member, t: &Transition, result: &mut Join
     }
     let solid = Solid { positions, faces };
     solid.check()?;
-    result.parts.push(PartSolid { class: t.role.fitting_class(), solid, material: None });
+    result.parts.push(PartSolid { class: role.fitting_class(), solid, material: None });
     Ok(())
 }
 

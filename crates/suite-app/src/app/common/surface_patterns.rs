@@ -83,6 +83,7 @@ impl App {
                 }
             }
         }
+        self.surface_patterns_capped = cut;
         self.surface_pattern_lines = Arc::new(all);
         (report, cut)
     }

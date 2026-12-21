@@ -79,7 +79,7 @@ impl App {
         if self.cuts.contains_key(&key) {
             return;
         }
-        let layers = vec![true; model.layers.len()];
+        let layers: Vec<_> = (0..model.layers.len()).map(|i| self.model_on(i)).collect();
         // what the view leaves out, by the unit of a triangle's first vertex
         let mut units: Vec<bool> = Vec::new();
         if let (Some(off), Some(index)) = (model.project.switched_off.get(&key), self.explode_index.as_deref()) {
@@ -179,7 +179,8 @@ impl App {
             .collect();
         // the schedules on it, with what the computed ones add to what the file stores
         let tables = sheet.tables.iter().map(|t| t.filled(self.schedules.iter().find(|s| s.name == t.schedule))).collect();
-        let drawing = SheetDrawing { model, sheet: index, placed, tables, styles: self.document.dimension_styles().to_vec(), palette: p, empty };
+        let schedule_indices = sheet.tables.iter().map(|t| self.schedules.iter().position(|s| s.name == t.schedule)).collect();
+        let drawing = SheetDrawing { model, sheet: index, placed, tables, schedule_indices, styles: self.document.dimension_styles().to_vec(), palette: p, empty };
         container(crate::clip::clip(canvas_widget(drawing).width(Fill).height(Fill))).width(Fill).height(Fill).style(move |_| p.panel()).into()
     }
 }
@@ -275,6 +276,7 @@ pub struct SheetDrawing {
     pub placed: Vec<Placed>,
     /// The schedules placed on it.
     pub tables: Vec<crate::model::SheetTable>,
+    pub schedule_indices: Vec<Option<usize>>,
     /// The document's dimension styles: a dimension names one by its place.
     pub styles: Vec<DimensionStyle>,
     pub palette: Palette,
@@ -449,7 +451,14 @@ impl canvas::Program<Message> for SheetDrawing {
                 if moved || *button != mouse::Button::Left {
                     return None;
                 }
-                let i = self.viewport_at(state, bounds.size(), cursor.position_in(bounds)?)?;
+                let p = cursor.position_in(bounds)?;
+                let fit = self.fit(state,bounds.size())?;
+                let point = [(p.x-fit.origin.x)/fit.scale,(fit.top-p.y)/fit.scale];
+                if let Some(k)=self.tables.iter().rposition(|t| t.rect().contains(point)) {
+                    let index = self.schedule_indices.get(k).copied().flatten()?;
+                    return Some(canvas::Action::publish(Message::OpenSchedule(index)).and_capture());
+                }
+                let i = self.viewport_at(state,bounds.size(),p)?;
                 let view = self.sheet()?.viewports[i].view?;
                 Some(canvas::Action::publish(Message::SheetView(view)).and_capture())
             }

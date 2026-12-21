@@ -34,6 +34,12 @@ pub struct JoinGeometry {
 /// The modeller's state.
 #[derive(Debug, Clone, Default)]
 pub struct Modeller {
+    /// Source file and local element id to project profile id. Rebuilt on opening.
+    pub member_types: std::collections::HashMap<(u64,u64), String>,
+    pub components: Vec<Arc<serde_json::Value>>,
+    pub imported_owner: Option<(u64, u64)>,
+    /// Grouped source types for the currently displayed scene.
+    pub source_groups: std::cell::RefCell<Option<(u64, Vec<(String, Arc<[u64]>)>)>>,
     pub authored_paths: std::collections::HashMap<u64, String>,
     pub grid_edit: Option<super::point_move::GridEdit>,
     pub grid_name_edit: Option<super::grid_name::GridName>,
@@ -272,7 +278,7 @@ pub enum Reference {
 pub fn reference(kind: bim_core::LinearKind) -> Reference {
     if kind.is_service() {
         Reference::Centre
-    } else if kind == bim_core::LinearKind::Column {
+    } else if kind.is_pile_candidate() {
         Reference::Stands
     } else {
         Reference::Top
@@ -365,6 +371,7 @@ impl ModelTool {
     pub fn label(self, l: Language) -> &'static str {
         match self {
             ModelTool::Point => l.text("Object", "Object"),
+            ModelTool::Linear(bim_core::LinearKind::Pile) => l.text("Paal", "Pile"),
             ModelTool::Linear(kind) => LinearPreset::of(kind).label(l),
             ModelTool::Wall => l.text("Wand", "Wall"),
             ModelTool::Slab => l.text("Vloer", "Slab"),
@@ -380,6 +387,7 @@ impl ModelTool {
     pub fn icon(self) -> &'static str {
         match self {
             ModelTool::Point | ModelTool::Appliance => "draw.coordinate",
+            ModelTool::Linear(bim_core::LinearKind::Pile) => "pile.columns",
             ModelTool::Linear(kind) => LinearPreset::of(kind).icon,
             ModelTool::Wall => "construction.types",
             ModelTool::Slab => "draw.filled-area",
@@ -617,6 +625,9 @@ pub struct Transform {
     /// through it; a face's is the face's own).
     pub plane: Option<(DVec3, DVec3)>,
     pub points: Vec<DVec3>,
+    /// The detached component for a copy from a reference file. It is only
+    /// inserted when a destination has been picked.
+    pub copy_component: Option<Box<bim_core::Element>>,
     pub copy_faces: crate::app::kinds::modeller::placing::Faces,
     /// What is drawn on a floor plan that it takes in place of elements: the plan, and the run of
     /// its lines that is the line or shape picked.
@@ -753,6 +764,7 @@ pub enum LevelDatum {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementField {
     Name,
+    AxisLength,
     PileMark,
     /// A pile's type (the key of a pile type), and the cone resistance profile (a sounding's
     /// name) it is designed on, as text.
@@ -1324,6 +1336,7 @@ pub enum PlaceMessage {
 /// The settings of every tool, the chain, and a value being typed.
 #[derive(Debug, Clone)]
 pub struct Placement {
+    pub studio: Option<Box<bim_core::studio::StudioDesign>>,
     settings: HashMap<ModelTool, Settings>,
     pub chain: bool,
     /// The Wall tool draws a rectangle of four walls with two clicks.
@@ -1337,7 +1350,7 @@ pub struct Placement {
 
 impl Default for Placement {
     fn default() -> Self {
-        Self { settings: HashMap::new(), chain: true, rectangle: false, typing: None, last_wall: None, frame: ModelTool::Window }
+        Self { studio: None, settings: HashMap::new(), chain: true, rectangle: false, typing: None, last_wall: None, frame: ModelTool::Window }
     }
 }
 
@@ -1539,6 +1552,8 @@ pub enum ExplorerMessage {
     Toggle(String),
     /// Select these elements in place of the selection.
     Select(Vec<ElementId>),
+    /// Scene-local ids are valid for just this display of a file.
+    SourceElements { scene: u64, ids: Arc<[u64]> },
     /// Open the floor plan of the level at this path.
     Level(Arc<str>),
     /// Pick this grid line of the modelled project.
@@ -1925,13 +1940,52 @@ pub struct ProfileDrag {
     pub before: Vec<Segment>,
     pub targets: [DVec2; 2],
 }
-/// The sketch of a floor's outline, open.
+/// A reference stays in its file until a changed sketch is accepted.
+#[derive(Debug, Clone)]
+pub struct FileSketch {
+    pub scene: u64,
+    pub shown: u64,
+    pub original: Vec<Segment>,
+}
+
+#[derive(Debug, Clone)]
+pub enum SurfaceAction {
+    Select(usize),
+    Value(usize, String),
+    Add,
+    Remove,
+    Normal,
+}
+
+#[derive(Debug, Clone)]
+pub struct SurfacePage {
+    pub origin: DVec2,
+    pub top: f64,
+    pub grade: bim_core::surface::Grade,
+    pub detached: bool,
+    pub segments: Vec<Segment>,
+    pub input: [Option<String>; 6],
+}
+
+#[derive(Debug, Clone)]
+pub struct SurfaceEdit {
+    pub role: bim_core::SlabRole,
+    pub thickness: f64,
+    pub active: usize,
+    pub pages: Vec<SurfacePage>,
+    pub changed: bool,
+    pub custom: bool,
+}
+
+/// A profile sketch, open.
 #[derive(Debug, Clone)]
 pub struct Sketch {
+    pub surface: Option<SurfaceEdit>,
     pub vertex: Option<DVec2>,
     pub moving: Option<ProfileMove>,
     pub rise: Option<(DVec2,DVec2)>,
-    /// The floor whose outline it is; none for a new floor, made when the sketch is finished.
+    pub file: Option<FileSketch>,
+    /// The native element whose outline is open.
     pub element: Option<ElementId>,
     /// A new floor's name and level, as the Slab tool gives them.
     pub new: Option<(&'static str, Option<String>)>,
@@ -2151,7 +2205,13 @@ use crate::selection::Pickable;
 use glam::{DVec3, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-pub type Changes = Arc<HashMap<(u64, Pickable), Arc<Vec<Vec3>>>>;
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FileEdit {
+    pub moved: Option<Arc<Vec<Vec3>>>,
+    /// An instance of the same family in the original file, supplying this type's geometry.
+    pub prototype: Option<u64>,
+}
+pub type Changes = Arc<HashMap<(u64, Pickable), FileEdit>>;
 
 pub fn ranges(model: &Model, target: Pickable) -> Vec<(usize, u32, u32)> {
     match target {
