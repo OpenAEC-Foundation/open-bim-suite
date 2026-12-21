@@ -855,6 +855,16 @@ mod tests {
     }
 
     #[test]
+    fn the_role_of_a_type_is_written_as_it_always_was() {
+        // a library file as written before the roles and the kernel's kinds were made to meet:
+        // read and written again it is the same text
+        let file = r#"[{"id":"a","role":"column","material":"steel","profile":{"kind":"rectangle","width":0.2,"depth":0.2}},{"id":"b","role":"beam","material":"steel","profile":{"kind":"rectangle","width":0.2,"depth":0.2}},{"id":"c","role":"member","material":"steel","profile":{"kind":"rectangle","width":0.2,"depth":0.2}},{"id":"d","role":"mullion","material":"steel","profile":{"kind":"rectangle","width":0.2,"depth":0.2}},{"id":"e","role":"skirting","material":"steel","profile":{"kind":"rectangle","width":0.2,"depth":0.2}},{"id":"f","role":"pipe","material":"steel","profile":{"kind":"rectangle","width":0.2,"depth":0.2}},{"id":"g","role":"duct","material":"steel","profile":{"kind":"rectangle","width":0.2,"depth":0.2}},{"id":"h","role":"cable-tray","material":"steel","profile":{"kind":"rectangle","width":0.2,"depth":0.2}},{"id":"i","role":"pile","material":"steel","profile":{"kind":"rectangle","width":0.2,"depth":0.2}}]"#;
+        let types: Vec<LinearType> = serde_json::from_str(file).expect("the file reads");
+        assert_eq!(types.iter().map(|t| t.role).collect::<Vec<_>>(), LinearRole::ALL);
+        assert_eq!(serde_json::to_string(&types).unwrap(), file);
+    }
+
+    #[test]
     fn shapes_round_trip_and_compare_within_a_hundredth_of_a_millimetre() {
         let hea = steel("HEA 200").unwrap().shape.clone();
         let json = serde_json::to_string(&hea).unwrap();

@@ -1,0 +1,265 @@
+//! A length typed while a tool draws: after the first click of a wall, a beam, a curtain wall or
+//! a grid line, digits type how long it becomes, in millimetres, and Enter places its end that
+//! far from the first point, the way the cursor points. Backspace takes a digit back, Esc drops
+//! what was typed. Beside the cursor the length and the angle of what is being drawn show, or
+//! what is typed.
+
+use crate::ext::modeller::*;
+use crate::app::App;
+use crate::snaps;
+use glam::DVec3;
+
+/// The characters a length is typed with (a simple sum: `+ - * /` and brackets), and a `<` that
+/// starts its angle (with a `-` for a negative one).
+const DIGITS: &str = "0123456789.,<-+*/()";
+
+/// The value of a simple sum typed as a distance: numbers (a point or a comma for the decimals),
+/// `+ - * /`, brackets and a minus in front. `None` when it is no whole sum.
+pub fn evaluate(text: &str) -> Option<f64> {
+    fn sum(t: &[u8], at: &mut usize) -> Option<f64> {
+        let mut v = product(t, at)?;
+        while let Some(&c) = t.get(*at).filter(|c| matches!(c, b'+' | b'-')) {
+            *at += 1;
+            let w = product(t, at)?;
+            v = if c == b'+' { v + w } else { v - w };
+        }
+        Some(v)
+    }
+    fn product(t: &[u8], at: &mut usize) -> Option<f64> {
+        let mut v = factor(t, at)?;
+        while let Some(&c) = t.get(*at).filter(|c| matches!(c, b'*' | b'/')) {
+            *at += 1;
+            let w = factor(t, at)?;
+            v = if c == b'*' { v * w } else { v / w };
+        }
+        Some(v)
+    }
+    fn factor(t: &[u8], at: &mut usize) -> Option<f64> {
+        match *t.get(*at)? {
+            b'-' => {
+                *at += 1;
+                factor(t, at).map(|v| -v)
+            }
+            b'(' => {
+                *at += 1;
+                let v = sum(t, at)?;
+                (*t.get(*at)? == b')').then(|| *at += 1)?;
+                Some(v)
+            }
+            _ => {
+                let from = *at;
+                while t.get(*at).is_some_and(|c| c.is_ascii_digit() || matches!(c, b'.' | b',')) {
+                    *at += 1;
+                }
+                std::str::from_utf8(&t[from..*at]).ok()?.replace(',', ".").parse::<f64>().ok()
+            }
+        }
+    }
+    let text: Vec<u8> = text.bytes().filter(|c| *c != b' ').collect();
+    let mut at = 0;
+    let v = sum(&text, &mut at)?;
+    (at == text.len() && v.is_finite()).then_some(v)
+}
+
+/// Whether `text` is a sum and not just a number: it has an operator or a bracket.
+fn is_sum(text: &str) -> bool {
+    text.trim_start_matches('-').contains(['+', '-', '*', '/', '(', ')'])
+}
+
+#[easy_ext::ext(TypedLengthExt)]
+pub impl App {
+    /// A tool has its first point and waits for the next: a length can be typed.
+    fn tool_drawing(&self) -> bool {
+        let tool = self.modeller.grid_tool || self.modeller.tool.is_some_and(|(t, _)| !t.opens() && t.clicks() > 1);
+        // a copy of grid lines takes its distances at once, with or without a click; a move, a
+        // copy or a rotation takes one once its base point or centre is clicked
+        self.grid_copying() || self.transform_typing().is_some() || (tool && !self.modeller.points.is_empty())
+    }
+
+    /// The move, copy or rotation under way that has its first point and takes a typed distance
+    /// (a rotation: an angle).
+    fn transform_typing(&self) -> Option<crate::transform::TransformKind> {
+        use crate::transform::TransformKind::*;
+        let t = self.modeller.transform.as_ref().filter(|t| !t.points.is_empty() && !(t.kind == Copy && !t.grids.is_empty() && t.elements.is_empty() && t.drawn.is_none()))?;
+        matches!(t.kind, Move | Copy | Rotate).then_some(t.kind)
+    }
+
+    /// The point a typed distance is counted from: the last point of a tool, the base point of a
+    /// move or copy; none for a rotation, whose typing is an angle about its centre.
+    fn typed_anchor(&self) -> Option<DVec3> {
+        match self.transform_typing() {
+            Some(crate::transform::TransformKind::Rotate) => None,
+            Some(_) => self.modeller.transform.as_ref()?.points.first().copied(),
+            None => self.modeller.points.last().copied(),
+        }
+    }
+
+    /// A character typed while a tool draws. False when it is none of a length's, or no tool
+    /// draws.
+    fn tool_digit(&mut self, c: char) -> bool {
+        // distances are told apart by a comma, a semicolon or a space, and a count by a star
+        if !self.tool_drawing() || !(DIGITS.contains(c) || (self.grid_copying() && ";* ".contains(c))) {
+            return false;
+        }
+        // an angle follows a `<` (typed once, not in a copy of grid lines), and may be negative: a
+        // `-` only right after the `<`
+        let typed = &self.modeller.length_typed;
+        let turning = self.transform_typing() == Some(crate::transform::TransformKind::Rotate);
+        if (c == '<' && (typed.contains('<') || self.grid_copying() || turning)) || (c == '-' && typed.contains('<') && !typed.ends_with('<')) {
+            return false;
+        }
+        // a rotation takes its angle with a minus in front to turn the other way
+        if turning && c == '-' && typed.is_empty() {
+            self.modeller.length_typed.push(c);
+            return true;
+        }
+        // the sum of a distance: none in the angle or in a copy of grid lines (which has its own
+        // `3*5400`); an operator comes after a number or a bracket, a bracket closes only what
+        // was opened
+        if "+-*/()".contains(c) && !(self.grid_copying() && c == '*') && !(c == '-' && typed.ends_with('<')) {
+            let last = typed.chars().last();
+            let after_number = last.is_some_and(|l| l.is_ascii_digit() || l == '.' || l == ',' || l == ')');
+            let open = typed.matches('(').count() > typed.matches(')').count();
+            let fits = !typed.contains('<')
+                && !self.grid_copying()
+                && match c {
+                    '(' => last.is_none_or(|l| "+-*/(".contains(l)),
+                    ')' => open && after_number,
+                    _ => after_number,
+                };
+            if !fits {
+                return false;
+            }
+        }
+        self.modeller.length_typed.push(c);
+        true
+    }
+
+    /// Tab: from the distance on to the angle, which is typed after a `<`. False when no tool
+    /// draws or the typing is of a copy of grid lines, which has no angle.
+    fn tool_tab(&mut self) -> bool {
+        if !self.tool_drawing() || self.grid_copying() || self.transform_typing() == Some(crate::transform::TransformKind::Rotate) {
+            return false;
+        }
+        if !self.modeller.length_typed.contains('<') {
+            self.modeller.length_typed.push('<');
+        }
+        true
+    }
+
+    /// Backspace: the last character typed goes. False when nothing is typed.
+    fn tool_backspace(&mut self) -> bool {
+        self.modeller.length_typed.pop().is_some()
+    }
+
+    /// The length typed, in metres, and the angle typed after a `<`, in degrees (counted as the
+    /// angle setting says).
+    fn typed_parts(&self) -> (Option<f64>, Option<f64>) {
+        let (length, angle) = match self.modeller.length_typed.split_once('<') {
+            Some((l, a)) => (l, Some(a)),
+            None => (self.modeller.length_typed.as_str(), None),
+        };
+        let length = evaluate(length).filter(|v| *v > 0.0).map(|mm| mm / 1000.0);
+        (length, angle.and_then(snaps::parse_angle))
+    }
+
+    /// X or Y typed while a tool draws: the line is held to that axis from the last point until
+    /// the same key (or the click) lets it go.
+    fn tool_axis(&mut self, c: char) {
+        let axis = match c.to_ascii_lowercase() {
+            'x' => snaps::AxisHold::X,
+            'y' => snaps::AxisHold::Y,
+            _ => return,
+        };
+        if self.tool_drawing() {
+            self.modeller.axis_hold = if self.modeller.axis_hold == Some(axis) { None } else { Some(axis) };
+        }
+    }
+
+    /// Keep the snapped pointer as the direction while the preview follows each digit.
+    fn drawing_end(&self, cursor: Option<DVec3>) -> Option<DVec3> {
+        self.typed_end().or(cursor)
+    }
+
+    /// Enter: the end goes the typed length from the first point, the way the cursor points
+    /// (along x when the cursor is on the first point). False when nothing is typed.
+    fn tool_enter(&mut self) -> bool {
+        if self.modeller.length_typed.is_empty() || !self.tool_drawing() {
+            return false;
+        }
+        if self.grid_copying() {
+            return self.copy_grids_typed();
+        }
+        if self.transform_typing().is_some() {
+            return self.transform_typed();
+        }
+        let first = *self.modeller.points.last().unwrap();
+        let Some(end) = self.typed_end() else { return true };
+        self.modeller.length_typed.clear();
+        if self.modeller.grid_tool {
+            self.modeller.points.clear();
+            match self.add_grid_line(first.truncate(), end.truncate()) {
+                Ok(_) => {
+                    self.modeller.grid_tool = false;
+                    self.modeller.cursor = None;
+                }
+                Err(refusal) => self.modeller.refusal = Some(refusal),
+            }
+        } else if let Some((tool, name)) = self.modeller.tool {
+            let (_, _, level) = self.work_plane();
+            self.model_point(tool, name, level, end);
+        }
+        true
+    }
+
+    /// Where the end of what is drawn lies when a length or an angle is typed: that far from the
+    /// last point, the way the typed angle or else the cursor points (along x when the cursor is
+    /// on the point). `None` when nothing usable is typed. The preview and Enter both use it.
+    fn typed_end(&self) -> Option<DVec3> {
+        if self.modeller.length_typed.is_empty() || !self.tool_drawing() || self.grid_copying() {
+            return None;
+        }
+        let (length, angle) = self.typed_parts();
+        let first = self.typed_anchor()?;
+        let toward = self.modeller.cursor.map(|c| (c - first).truncate());
+        // a typed angle gives the way, else the cursor does
+        let way = match angle {
+            Some(a) => {
+                let radians = self.modeller.angles.direction(a, self.modeller.last_heading).to_radians();
+                glam::DVec2::new(radians.cos(), radians.sin())
+            }
+            None => toward.filter(|d| d.length() > 1e-9).map_or(glam::DVec2::X, |d| d.normalize()),
+        };
+        // with only an angle typed the line is as long as the cursor is far
+        let length = length.or_else(|| toward.map(|d| d.length()).filter(|l| *l > 1e-9 && angle.is_some()))?;
+        Some(first + (way * length).extend(0.0))
+    }
+
+    /// What shows beside the cursor while a tool draws: what is typed, else how long and at what
+    /// angle the element under way is.
+    fn tool_readout(&self) -> Option<String> {
+        if !self.tool_drawing() {
+            return None;
+        }
+        if self.transform_typing() == Some(crate::transform::TransformKind::Rotate) {
+            return (!self.modeller.length_typed.is_empty()).then(|| format!("{}°", self.modeller.length_typed));
+        }
+        if !self.modeller.length_typed.is_empty() {
+            let (length, angle) = self.modeller.length_typed.split_once('<').map_or((self.modeller.length_typed.as_str(), None), |(l, a)| (l, Some(a)));
+            // a sum shows its value: `3*50 = 150`
+            let length = match evaluate(length).filter(|_| is_sum(length)) {
+                Some(v) => format!("{length} = {}", (v * 1000.0).round() / 1000.0),
+                None => length.to_string(),
+            };
+            return Some(match angle {
+                Some(a) if length.is_empty() => format!("<{a}°"),
+                Some(a) => format!("{length} mm  <{a}°"),
+                None => format!("{length} mm"),
+            });
+        }
+        let first: DVec3 = self.typed_anchor()?;
+        let d = (self.modeller.cursor? - first).truncate();
+        let shown = self.modeller.angles.shown(d.y.atan2(d.x).to_degrees(), self.modeller.last_heading);
+        Some(format!("{:.0} mm  {:.1}°", d.length() * 1000.0, shown))
+    }
+}

@@ -16,6 +16,7 @@ glam = { version = "0.30", features = ["serde"] }
 robust = "1.2"
 # Ear clipping of faces with holes for display meshes (ISC)
 earcutr = "0.5"
+i_overlay = "8.1.2"
 serde = { version = "1", features = ["derive"] }
 # The project's library: the materials of layers, and catalogue profiles; headless, in this workspace
 bim-library = { path = "../bim-library" }

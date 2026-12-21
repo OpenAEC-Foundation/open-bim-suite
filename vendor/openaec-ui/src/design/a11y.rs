@@ -18,6 +18,9 @@ use iced::advanced::widget::tree::{self, Tree};
 use iced::advanced::{overlay, Clipboard, Shell, Widget};
 use iced::{mouse, Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector};
 
+pub mod action;
+pub mod menu;
+
 /// What a control is, in the terms of UI Automation and AccessKit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -123,7 +126,7 @@ impl Node {
 /// Gives `content` an accessible role, name, value and state. Put it around the
 /// focusable control, not inside it.
 pub fn node<'a, M: 'a>(content: impl Into<Element<'a, M>>, node: Node) -> Element<'a, M> {
-    Element::new(Accessible { content: content.into(), node })
+    Element::new(Accessible { content: content.into(), node, menu: None, pending: None })
 }
 
 /// Shorthand for [`node`] with only a role and a name.
@@ -134,6 +137,8 @@ pub fn named<'a, M: 'a>(content: impl Into<Element<'a, M>>, role: Role, name: im
 struct Accessible<'a, M> {
     content: Element<'a, M>,
     node: Node,
+    menu: Option<menu::Handler<'a, M>>,
+    pending: Option<M>,
 }
 
 impl<M> Widget<M, Theme, Renderer> for Accessible<'_, M> {
@@ -161,6 +166,11 @@ impl<M> Widget<M, Theme, Renderer> for Accessible<'_, M> {
     fn operate(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
         let mut node = self.node.clone();
         operation.custom(None, layout.bounds(), &mut node);
+        if let Some(menu) = &self.menu {
+            if let Some(message) = menu(layout.bounds(), operation) {
+                self.pending = Some(message);
+            }
+        }
         operation.traverse(&mut |operation| {
             self.content.as_widget_mut().operate(tree, layout, renderer, operation);
         });
@@ -176,6 +186,10 @@ impl<M> Widget<M, Theme, Renderer> for Accessible<'_, M> {
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
+        if let Some(message) = self.pending.take() {
+            shell.publish(message);
+            return;
+        }
         self.content.as_widget_mut().update(tree, event, layout, cursor, renderer, clipboard, shell, viewport);
     }
     fn mouse_interaction(&self, tree: &Tree, layout: Layout<'_>, cursor: mouse::Cursor, viewport: &Rectangle, renderer: &Renderer) -> mouse::Interaction {
@@ -196,6 +210,7 @@ pub struct Found {
     pub node: Node,
     pub bounds: Rectangle,
     pub depth: usize,
+    pub menu: Option<menu::Info>,
 }
 
 /// Gathers the accessible nodes of a screen, in reading order, and the controls
@@ -224,13 +239,45 @@ impl Collect {
 }
 
 impl Operation for Collect {
+    fn text(&mut self, _: Option<&iced::widget::Id>, bounds: Rectangle, text: &str) {
+        if let Some(item) = self.nodes.last_mut() {
+            if item.node.role == Role::Button && item.node.name.is_empty() && item.bounds.contains(bounds.center()) {
+                item.node.name = text.trim().to_owned();
+            }
+        }
+    }
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         operate(self);
     }
     fn custom(&mut self, _id: Option<&iced::widget::Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
         if let Some(node) = state.downcast_ref::<Node>() {
+            // An explicit semantic wrapper already describes the same button.
+            if node.role == Role::Button && node.name.is_empty()
+                && self.nodes.last().is_some_and(|p| !p.node.role.is_container() && p.bounds == bounds && !p.node.name.is_empty()) {
+                self.nodes.last_mut().unwrap().node.state.disabled |= node.state.disabled;
+                return;
+            }
             let depth = self.nodes.iter().filter(|f| f.bounds.contains(bounds.center())).count();
-            self.nodes.push(Found { node: node.clone(), bounds, depth });
+            self.nodes.push(Found { node: node.clone(), bounds, depth, menu: None });
+        }
+        if let Some(info) = state.downcast_ref::<menu::Info>() {
+            // A named property or an explicit label can wrap the menu.
+            if let Some(mut item) = self.nodes.pop() {
+                if let Some(parent) = self.nodes.last().filter(|p| p.node.role == Role::ComboBox && p.menu.is_none() && p.bounds.contains(bounds.center())) {
+                    if !parent.node.name.is_empty() {
+                        item.node.name.clone_from(&parent.node.name);
+                    }
+                    item.node.state.disabled |= parent.node.state.disabled;
+                    self.nodes.pop();
+                }
+                if item.node.name.is_empty() {
+                    if let Some(label) = self.nodes.iter().rev().find(|f| f.node.role == Role::Label && f.bounds.contains(bounds.center())) {
+                        item.node.name.clone_from(&label.node.name);
+                    }
+                }
+                item.menu = Some(*info);
+                self.nodes.push(item);
+            }
         }
     }
     fn focusable(&mut self, _id: Option<&iced::widget::Id>, bounds: Rectangle, _state: &mut dyn Focusable) {

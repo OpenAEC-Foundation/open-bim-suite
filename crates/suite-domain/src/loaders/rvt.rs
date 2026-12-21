@@ -77,6 +77,21 @@ impl Loader for RvtLoader {
         project.cut_patterns = rvt_read::materials::cut_patterns(&doc).into_iter().map(|(name, p)| (name, pattern(p))).collect();
         // down to where a section fills the earth under the terrain, and as what material
         project.earth = doc.site_poche_base().map(|(base, material)| ((base * FT) as f32, material.and_then(|m| rvt_read::materials::name(&doc, m))));
+        // Keep the symbol key independent of the display name and the instance id.
+        let instances = doc.instances();
+        let mut symbols: HashMap<_, _> = instances.iter().filter_map(|instance| {
+            let frame = instance.origin.zip(instance.rotation).map(|(origin, axes)| {
+                serde_json::json!([origin.map(|v| v * FT), axes]).to_string()
+            });
+            Some((instance.id, (instance.symbol?, frame)))
+        }).collect();
+        let walls = doc.walls();
+        let floors = doc.floors();
+        for (id, symbol) in walls.iter().map(|w| (w.id, w.wall_type))
+            .chain(floors.iter().filter_map(|f| Some((f.id, f.floor_type?)))) {
+            if symbol > 0 { symbols.entry(id).or_insert((symbol as u64, None)); }
+        }
+        let source_key = crate::export::source::fingerprint(path)?;
         let layers = scene
             .batches
             .into_iter()
@@ -100,9 +115,22 @@ impl Loader for RvtLoader {
                     elements: b.elements,
                     // a wall or a floor also says whether it carries load: a structural plan
                     // leaves out the ones that do not
-                    props: b.props.into_iter().map(|(id, props)| match Some(id).filter(|_| hosts).and_then(|id| rvt_read::structure::bearing(&doc, id)) {
-                        Some(bearing) => (id, with_bearing(props, bearing)),
-                        None => (id, props),
+                    props: b.props.into_iter().map(|(id, mut props)| {
+                        if let Ok(mut map) = serde_json::from_str::<serde_json::Map<String,serde_json::Value>>(&props) {
+                            map.insert("SourceDocument".into(), source_key.clone().into());
+                            map.insert("SourceElementId".into(), id.to_string().into());
+                            if let Some((symbol, frame)) = symbols.get(&id) {
+                                map.insert("SourceTypeId".into(), symbol.to_string().into());
+                                if let Some(frame) = frame {
+                                    map.insert("SourceFrame".into(), frame.clone().into());
+                                }
+                            }
+                            props = serde_json::Value::Object(map).to_string();
+                        }
+                        if let Some(bearing) = Some(id).filter(|_| hosts).and_then(|id| rvt_read::structure::bearing(&doc, id)) {
+                            props = with_bearing(props, bearing);
+                        }
+                        (id, props)
                     }).collect(),
                     hidden: false,
                     points: false,
@@ -122,6 +150,52 @@ impl Loader for RvtLoader {
         }
         let elements: Vec<u64> = layers.iter().flat_map(|l| l.elements.iter().map(|e| e.0)).collect();
         // the type and family name of every element, for the filters of the views
+        let format = path.extension().and_then(|s| s.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let mut records = std::collections::BTreeMap::new();
+        let mut types = std::collections::BTreeMap::new();
+        let mut definitions = HashMap::new();
+        let families = doc.symbol_family();
+        let mut stored = |id| {
+            let Some(o) = doc.object(id) else { return Vec::new() };
+            param_values(&o).into_iter().map(|(key, value)| {
+                let _ = param_def(&doc, &mut definitions, key);
+                serde_json::json!({"id":key,"value":value})
+            }).collect::<Vec<_>>()
+        };
+        for &id in &elements {
+            let symbol = symbols.get(&id).map(|p| p.0);
+            records.insert(id, serde_json::json!({"symbol":symbol, "parameters":stored(id)}));
+            if let Some(k) = symbol {
+                types.entry(k).or_insert_with(|| serde_json::json!({"family":families.get(&k), "parameters":stored(k)}));
+            }
+        }
+        let mut values = Vec::new();
+        for (stream, chain, sets) in doc.type_values_by_chain() {
+            for (id, set) in sets {
+                if !types.contains_key(&id) { continue; }
+                for row in &set.rows {
+                    let _ = param_def(&doc, &mut definitions, row.param as i64);
+                }
+                let rows = set.rows.iter().map(|r| serde_json::json!({
+                    "id":r.param,"number":r.num,"integer":r.int,"text":r.text,"element":r.elem
+                })).collect::<Vec<_>>();
+                values.push(serde_json::json!({"type":id,"name":set.type_name,"owner":set.owner,"stream":stream,"chain":chain,"rows":rows}));
+            }
+        }
+        project.joins = rvt_read::joins::joins(&doc, elements.iter().copied());
+        let mut joined: Vec<_> = project.joins.iter().copied().collect();
+        joined.sort_unstable();
+        let names_by_id = doc.parameter_names_global();
+        let specs: std::collections::BTreeMap<_,_> = definitions.into_iter().filter_map(|(k, def)| {
+            let (name,spec) = def?;
+            Some((k,serde_json::json!({"name":name, "spec":spec})))
+        }).collect();
+        project.components.push(std::sync::Arc::new(serde_json::json!({
+            "version":1,"format":format,"key":source_key,"units":{"length":"ft","area":"ft2","volume":"ft3","angle":"rad"},
+            "elements":records,"types":types,"definitions":specs,"parameterNames":names_by_id,
+            "typeValues":values,"instances":instances,"families":families,"bindings":doc.family_param_associations(),
+            "walls":walls,"floors":floors,"layerTypes":doc.compound_types(),"hosts":doc.hosted(),"joins":joined
+        })));
         let names: super::rvt_filters::Names = layers
             .iter()
             .flat_map(|l| &l.props)
@@ -567,7 +641,8 @@ fn schedules(doc: &rvt_read::Document) -> Vec<Schedule> {
 }
 
 /// A parameter value as stored on an element (internal units: feet, square feet, radians).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 enum ParamValue {
     Number(f64),
     Integer(i64),

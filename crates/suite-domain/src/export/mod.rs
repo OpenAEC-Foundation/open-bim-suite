@@ -7,6 +7,7 @@
 //! [`cad`] (DWG, DXF, IFCCAD), [`pdf`] and [`svg`] (SVG, PNG). Schedules go to a workbook ([`xlsx`]).
 
 pub mod ifcx_structure;
+pub mod ifcx_cards;
 
 pub mod cad;
 pub mod drawing;
@@ -16,7 +17,9 @@ pub mod ifcx;
 pub mod pdf;
 mod pdf_font;
 pub mod report;
+pub mod source;
 pub mod svg;
+pub mod variants;
 pub mod xlsx;
 
 pub use ifc::Schema as IfcSchema;

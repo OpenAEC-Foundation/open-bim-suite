@@ -87,8 +87,19 @@ impl Document {
         })
     }
 
+    /// A custom caption is anchored to the placement, in metres on paper.
+    pub fn placed_caption(&self, v: &PlacedView) -> Option<([f64; 2], Note)> {
+        let c = self.view_presentation(&v.plan).get("caption")?;
+        let offset = c.get("offset")?;
+        let at = [v.at[0] + offset[0].as_f64()?, v.at[1] + offset[1].as_f64()?];
+        let name = self.view_name(&v.plan)?;
+        let text = format!("{}{}{}{}", c["prefix"].as_str().unwrap_or(""), name, c["separator"].as_str().unwrap_or(" · 1:"), v.scale);
+        let size = c["size"].as_f64().filter(|s| *s > 0.0).unwrap_or(0.003);
+        Some((at, Note { at, text, size, angle: 0., level: false, ty: None, align: Align::Left, face: crate::typeface::Face::of("Segoe UI") }))
+    }
+
     pub fn placed_view_has_title(&self, view: &PlacedView) -> bool {
-        view.show_title.unwrap_or_else(|| self.view_has_sheet_caption(&view.plan))
+        view.show_title.unwrap_or_else(|| self.view_presentation(&view.plan)["caption"].is_object() || self.view_has_sheet_caption(&view.plan))
     }
 
     pub fn set_placed_title(&mut self, sheet: &str, index: usize, show: Option<bool>) {
@@ -110,6 +121,23 @@ impl Document {
     pub fn view_origin(&self, path: &str) -> Option<[f64; 2]> {
         let origin = self.view_presentation(path).get("origin")?;
         Some([origin.get(0)?.as_f64()?, origin.get(1)?.as_f64()?])
+    }
+
+    /// Keep a fixed model origin on paper, even before a view has been cut.
+    pub fn set_view_layout(&mut self, path: &str, origin: [f64; 2], grids: bool, section_marks: bool) -> bool {
+        if !origin.iter().all(|v| v.is_finite()) { return false; }
+        let presentation = if let Some(v) = self.plans.iter_mut().find(|v| v.path == path) {
+            &mut v.presentation
+        } else if let Some(v) = self.sections.iter_mut().find(|v| v.path == path) {
+            &mut v.presentation
+        } else {
+            return false;
+        };
+        if !presentation.is_object() && !presentation.is_null() { return false; }
+        presentation["origin"] = serde_json::json!(origin);
+        presentation["grids"] = grids.into();
+        presentation["section_marks"] = section_marks.into();
+        true
     }
 
     pub fn set_revision(&mut self, sheet: &str, index: usize, date: bool, value: String) {

@@ -198,6 +198,38 @@ pub struct ElementKey {
     pub source: u64,
 }
 
+#[path = "shared_layers.rs"]
+mod shared_layers;
+pub use shared_layers::Layers;
+
+/// Labelled property strings for the last edit of a federated project.
+/// The per-file cache is discarded on rename, relabelling or removal.
+#[derive(Debug, Default, Clone)]
+pub struct EditProperties(Vec<FileProperties>);
+
+#[derive(Debug, Default, Clone)]
+struct FileProperties {
+    placed: shared_layers::Placed,
+    name: String,
+    label: Option<(String, String)>,
+    entries: HashMap<u64, (String, String)>,
+}
+
+impl FileProperties {
+    fn update(&mut self, model: &Model, source: &str, label: Option<&(String, String)>) {
+        if self.name != source || self.label.as_ref() != label {
+            self.name = source.to_owned();
+            self.label = label.cloned();
+            self.entries.clear();
+        }
+        self.entries.retain(|id, _| model.props.contains_key(id));
+        for (&id, raw) in &model.props {
+            if self.entries.get(&id).is_some_and(|(old,_)| old == raw) { continue; }
+            self.entries.insert(id, (raw.clone(), with_source(raw, source, label)));
+        }
+    }
+}
+
 /// A loaded model.
 #[derive(Debug, Clone)]
 pub struct Model {
@@ -207,7 +239,7 @@ pub struct Model {
     pub format: String,
     pub file_size: u64,
     pub load_time: Duration,
-    pub layers: Vec<Layer>,
+    pub layers: Layers,
     pub bounds: Bounds,
     /// The file was Y up and the loader turned it to Z up.
     pub source_y_up: bool,
@@ -265,10 +297,21 @@ impl Origin {
 /// f32 display would lose millimetres.
 pub const ALIGN_LIMIT: f64 = 10_000.0;
 
+/// Spatial ownership is keyed by identity, independent of display names and elevations.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LevelBranch {
+    pub site: Option<(String, String)>,
+    pub building: Option<(String, String)>,
+    pub name: String,
+    pub elevation: f32,
+}
+
 /// Project data besides geometry (Revit): project information, levels, phases, grids, rooms,
 /// sheets.
 #[derive(Debug, Clone, Default)]
 pub struct ProjectData {
+    /// IFCX node paths of editable elements, keyed by their numeric kernel IDs.
+    pub authored_paths: HashMap<u64, String>,
     /// How the file's browser can order its views (Revit): each of its organizations, with the
     /// folders of each of [`Model::views`] of this file; and the one it is taken to show.
     pub view_orders: Vec<ViewOrder>,
@@ -339,6 +382,8 @@ pub struct ProjectData {
     /// The path the file gives a level, by its name: what its elements and plans name it by. A
     /// level without one gets a path of its name and elevation.
     pub level_paths: Vec<(String, String)>,
+    pub level_branches: std::collections::BTreeMap<String, LevelBranch>,
+    pub spatial_containment: HashMap<String, String>,
     /// Phases in the order of the project.
     pub phases: Vec<String>,
     pub grids: Vec<GridLine>,
@@ -347,8 +392,12 @@ pub struct ProjectData {
     /// `o3v::` nodes (path, attributes), in file order; the project document takes them over.
     pub drawings: Vec<(String, serde_json::Value)>,
     /// The definitions of elements this viewer modelled, as an IFCX file it wrote holds them
-    /// (`openaec::element`); the modeller takes them over.
+    /// (`openaec::obs::modelElement`); the modeller takes them over.
     pub elements: Vec<serde_json::Value>,
+    /// Read-only, versioned parameter dictionaries, one per source document.
+    pub components: Vec<Arc<serde_json::Value>>,
+    /// Adopted identities in the first file, for its drawings and schedules.
+    pub source_ids: HashMap<u64, u64>,
     /// The library of the modelled project as IFCX nodes (its materials and types): an IFCX file
     /// written from the model holds them, and the reader gives the library back.
     pub types: Vec<serde_json::Value>,
@@ -454,7 +503,7 @@ impl Model {
 /// model's display coordinates (metres, Z up): the file's location line as its axis, its base and
 /// height, its type's total thickness, the doors and windows in it as openings, and the name of
 /// its base level.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SourceWall {
     pub start: glam::DVec2,
     pub end: glam::DVec2,
@@ -471,7 +520,7 @@ pub struct SourceWall {
 
 /// A layer of a wall of an opened file: its material as the file names it (empty: none), its
 /// thickness in metres, what the file says it is for, and its material's colour.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SourceLayer {
     pub material: String,
     pub thickness: f64,
@@ -1006,7 +1055,18 @@ impl Model {
     /// model (`labels`: discipline and party per model; none: not told), as `Discipline` and
     /// `Party`, next to `SourceModel`.
     pub fn combine_labelled(models: &[std::sync::Arc<Model>], moves: &[DVec3], turns: &[f64], labels: &[(String, String)]) -> Self {
-        let mut layers = Vec::new();
+        Self::compose(models, moves, turns, labels, None)
+    }
+
+    /// The editor's sources have already been through Model::new. Relabelling
+    /// IDs and rigid placement preserve vertex ownership and layer partitions.
+    pub fn combine_edited(models: &[Arc<Model>], moves: &[DVec3], turns: &[f64], labels: &[(String,String)], properties: &mut EditProperties) -> Self {
+        properties.0.resize_with(models.len(), FileProperties::default);
+        Self::compose(models, moves, turns, labels, Some(properties))
+    }
+
+    fn compose(models: &[Arc<Model>], moves: &[DVec3], turns: &[f64], labels: &[(String,String)], mut properties: Option<&mut EditProperties>) -> Self {
+        let mut layers = Layers::default();
         let mut props = HashMap::new();
         let mut views = Vec::new();
         let mut project = ProjectData::default();
@@ -1025,7 +1085,11 @@ impl Model {
             // the first model keeps its own ids, the others follow after the highest JSON-safe id
             // so far, so no id changes when another model is added and the new ids stay compact
             let remap: HashMap<_, _> = sources.into_iter().map(|id| {
-                let mapped = if m == 0 { id } else { next_id };
+                let mapped = if m == 0 { id } else {
+                    model.project.source_ids.get(&id).copied()
+                        .filter(|k| m == 1 && !keys.contains_key(k) && *k <= crate::structural::MAX_SAFE_ID)
+                        .unwrap_or(next_id)
+                };
                 if mapped <= crate::structural::MAX_SAFE_ID {
                     next_id = next_id.max(mapped + 1);
                 }
@@ -1064,22 +1128,58 @@ impl Model {
             let first_layer = layers.len();
             project.bars.extend(model.project.bars.iter().map(|&(l, first, count)| (first_layer + l, first, count)));
             project.symbolised.extend(model.project.symbolised.iter().map(|&(l, first, count)| (first_layer + l, first, count)));
-            for layer in &model.layers {
-                let mut layer = layer.clone();
-                layer.name = format!("{source} / {}", layer.name);
-                for element in &mut layer.elements { element.0 = remap[&element.0]; }
-                if let Some(((sin, cos), pivot)) = turn {
-                    turn_about(&mut layer.positions, &mut layer.normals, sin, cos, pivot);
-                    if let Some(splats) = &mut layer.splats {
-                        Arc::make_mut(splats).turn_z(sin as f32, cos as f32);
+            let mut placed = properties.as_deref_mut().map(|cache| &mut cache.0[m].placed);
+            if let Some(cache) = &mut placed { cache.set(&source, moved, turn, model.layers.len()); }
+            for (i, raw) in model.layers.0.iter().enumerate() {
+                let build = || {
+                    let mut layer = raw.data.as_ref().clone();
+                    layer.name = format!("{source} / {}", layer.name);
+                    for element in &mut layer.elements { element.0 = remap[&element.0]; }
+                    if let Some(((sin, cos), pivot)) = turn {
+                        turn_about(&mut layer.positions, &mut layer.normals, sin, cos, pivot);
+                        if let Some(splats) = &mut layer.splats {
+                            Arc::make_mut(splats).turn_z(sin as f32, cos as f32);
+                        }
                     }
-                }
-                if let Some(t) = moved {
-                    translate(&mut layer.positions, t);
-                }
-                layers.push(layer);
+                    if let Some(t) = moved {
+                        translate(&mut layer.positions, t);
+                    }
+                    layer
+                };
+                layers.0.push(match &mut placed {
+                    Some(cache) => cache.layer(i, raw, &remap, build),
+                    None => build().into(),
+                });
             }
-            props.extend(model.props.iter().map(|(id, value)| (remap[&id], with_source(value, &source, labels.get(m)))));
+            for (id, wall) in &model.project.walls {
+                if let Some(mapped) = remap.get(id) {
+                    let mut wall = wall.clone();
+                    if let Some(((sin,cos), pivot)) = turn {
+                        let rotation = glam::DVec2::new(cos,sin);
+                        let pivot = pivot.truncate();
+                        wall.start = pivot + rotation.rotate(wall.start-pivot);
+                        wall.end = pivot + rotation.rotate(wall.end-pivot);
+                    }
+                    if let Some(by) = moved {
+                        wall.start += by.truncate();
+                        wall.end += by.truncate();
+                        wall.base += by.z;
+                    }
+                    project.walls.insert(*mapped,wall);
+                }
+            }
+            for (id, path) in &model.project.authored_paths {
+                if let Some(mapped) = remap.get(id) {
+                    project.authored_paths.insert(*mapped, path.clone());
+                }
+            }
+            if let Some(cache) = properties.as_deref_mut() {
+                let file = &mut cache.0[m];
+                file.update(model, &source, labels.get(m));
+                props.extend(file.entries.iter().map(|(id, (_, value))| (remap[id], value.clone())));
+            } else {
+                props.extend(model.props.iter().map(|(id, value)| (remap[&id], with_source(value, &source, labels.get(m)))));
+            }
             parts.extend(model.structural.iter().map(|part| part.renumbered(first_origin + part.model, |id| remap[&id])));
             let first_view = views.len();
             project.sheets.extend(model.project.sheets.iter().cloned().map(|mut sheet| {
@@ -1117,12 +1217,39 @@ impl Model {
             }));
             project.rooms.extend(model.project.rooms.iter().cloned());
             project.types.extend(model.project.types.iter().cloned());
+            project.components.extend(model.project.components.iter().cloned());
+            project.spatial_containment.extend(model.project.spatial_containment.clone());
+            for (path, mut branch) in model.project.level_branches.clone() {
+                branch.elevation += t.z;
+                project.level_branches.insert(path, branch);
+            }
             project.drawings.extend(model.project.drawings.iter().cloned());
             project.drafts.extend(model.project.drafts.iter().cloned());
         }
+        // An imported model and its adopted elements are still one drawing set.
+        if models.len() == 2 && !models[1].project.source_ids.is_empty() {
+            let first = &models[0].project;
+            project.sheets = first.sheets.clone();
+            project.level_paths = first.level_paths.clone();
+            project.view_orders = first.view_orders.clone();
+            project.view_order = first.view_order;
+            project.schedules = first.schedules.clone();
+            project.phasing = first.phasing.clone();
+            project.switched_off = first.switched_off.clone();
+            project.looks = first.looks.clone();
+            project.drawn = first.drawn.clone();
+            project.joins = first.joins.clone();
+            project.earth = first.earth.clone();
+            views = models[0].views.clone();
+        }
         project.levels.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
         project.levels.dedup();
-        let mut combined = Self::new(format!("{} models", models.len()).into(), "Multiple models", layers);
+        let path = format!("{} models", models.len()).into();
+        let mut combined = if properties.is_some() {
+            Self::prepared(path, "Multiple models".into(), layers, HashMap::new())
+        } else {
+            Self::new(path, "Multiple models", layers.0.into_iter().map(|l| Arc::unwrap_or_clone(l.data)).collect())
+        };
         combined.props = props;
         combined.keys = keys;
         combined.ids = ids;
@@ -1144,12 +1271,16 @@ impl Model {
             .into_iter()
             .flat_map(|l| if l.points { split_points(l, MAX_PART_POINTS) } else { split_layer(l, MAX_PART_VERTICES, MAX_PART_TRIANGLES) })
             .collect();
+        Self::prepared(path, format.into(), Layers(layers.into_iter().map(Into::into).collect()), props)
+    }
+
+    fn prepared(path: PathBuf, format: String, layers: Layers, props: HashMap<u64, String>) -> Self {
         let mut bounds = Bounds::empty();
-        for layer in &layers {
-            for p in layer.positions.chunks_exact(3) {
-                if p.iter().all(|v| v.is_finite()) {
-                    bounds.extend([p[0], p[1], p[2]]);
-                }
+        for layer in &layers.0 {
+            let b = layer.bounds();
+            if b.is_valid() {
+                bounds.extend(b.min);
+                bounds.extend(b.max);
             }
         }
         let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -1291,11 +1422,12 @@ impl Model {
     /// This model without the elements `gone`: their triangles, properties and walls left out, and
     /// a layer left empty by them too; the rest as it was. It is a model of its own (a new id).
     pub fn without_elements(&self, gone: &std::collections::HashSet<u64>) -> Self {
-        let layers: Vec<Layer> = self
-            .layers
-            .iter()
-            .map(|layer| {
-                let mut layer = layer.clone();
+        let layers = Layers(self.layers.0.iter().map(|shared| {
+                let layer = &shared.data;
+                if !layer.elements.iter().chain(&layer.line_elements).any(|e| gone.contains(&e.0)) {
+                    return shared.clone();
+                }
+                let mut layer = layer.as_ref().clone();
                 if layer.elements.iter().any(|e| gone.contains(&e.0)) {
                     let mut indices = Vec::with_capacity(layer.indices.len());
                     let mut elements = Vec::with_capacity(layer.elements.len());
@@ -1332,10 +1464,10 @@ impl Model {
                     layer.lines = lines;
                     layer.line_elements = elements;
                 }
-                layer
+                layer.into()
             })
-            .filter(|l| l.points || !l.indices.is_empty() || !l.lines.is_empty())
-            .collect();
+            .filter(|l| l.data.points || !l.data.indices.is_empty() || !l.data.lines.is_empty())
+            .collect());
         let mut project = self.project.clone();
         project.walls.retain(|id, _| !gone.contains(id));
         let mut model = Self {
@@ -1391,6 +1523,33 @@ impl Model {
 /// already names a source keeps it. The discipline and the party of the model, when it has them,
 /// go with it.
 fn with_source(json: &str, source: &str, label: Option<&(String, String)>) -> String {
+    let wanted = [("SourceModel", Some(source)), ("Discipline", label.map(|l| l.0.as_str()).filter(|v| !v.trim().is_empty())), ("Party", label.map(|l| l.1.as_str()).filter(|v| !v.trim().is_empty()))];
+    // nearly every element has none of these yet: they are written after what it has, without
+    // reading the whole of it (a scene is built again with every model that is added, and
+    // reading the properties of every element each time is what took longest)
+    let body = json.trim_end();
+    if body.starts_with('{') && body.ends_with('}') && !wanted.iter().any(|(key, value)| value.is_some() && json.contains(&format!("\"{key}\""))) {
+        let mut out = String::with_capacity(body.len() + source.len() + 64);
+        out.push_str(&body[..body.len() - 1]);
+        let mut empty = out[1..].trim().is_empty();
+        for (key, value) in wanted {
+            let Some(value) = value else { continue };
+            if !empty {
+                out.push(',');
+            }
+            empty = false;
+            out.push_str(&serde_json::Value::from(key).to_string());
+            out.push(':');
+            out.push_str(&serde_json::Value::from(value).to_string());
+        }
+        out.push('}');
+        return out;
+    }
+    with_source_read(json, source, label)
+}
+
+/// As [`with_source`], reading the properties: for an element that names one of them already.
+fn with_source_read(json: &str, source: &str, label: Option<&(String, String)>) -> String {
     let Ok(mut map) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(json) else { return json.to_string() };
     map.entry("SourceModel").or_insert_with(|| source.into());
     for (key, value) in [("Discipline", label.map(|l| l.0.as_str())), ("Party", label.map(|l| l.1.as_str()))] {
@@ -1631,6 +1790,23 @@ pub fn smooth_normals(positions: &[f32], indices: &[u32]) -> Vec<f32> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_source_of_an_element_is_written_after_what_it_has() {
+        let label = ("Structure".to_string(), "Engineer \"A\"".to_string());
+        let read = |json: &str| serde_json::from_str::<serde_json::Value>(json).unwrap();
+        // written without reading the properties, it is what reading them gives
+        for json in [r#"{"Name":"LIGGER","IfcType":"IfcBeam"}"#, "{}", "{ }", r#"{"Name":"a } b"} "#, r#"{"Note":"its SourceModel is unknown"}"#] {
+            for label in [None, Some(&label)] {
+                assert_eq!(read(&with_source(json, "a \"b\".ifc", label)), read(&with_source_read(json, "a \"b\".ifc", label)), "{json}");
+            }
+        }
+        assert_eq!(with_source(r#"{"Name":"LIGGER"}"#, "a.ifc", None), r#"{"Name":"LIGGER","SourceModel":"a.ifc"}"#);
+        // an element that names its source keeps it, and so its party
+        assert_eq!(read(&with_source(r#"{"SourceModel":"first.ifc","Party":"B"}"#, "a.ifc", Some(&label))), read(r#"{"SourceModel":"first.ifc","Party":"B","Discipline":"Structure"}"#));
+        // what is no object stays as it is
+        assert_eq!(with_source("[1]", "a.ifc", None), "[1]");
+    }
+
     /// A model of one square, element `id`, at x.
     fn square(name: &str, id: u64, x: f32) -> std::sync::Arc<Model> {
         let layer = Layer {
@@ -1693,6 +1869,26 @@ mod tests {
         assert_eq!(source(ids[1]).as_deref(), Some("b.rvt"));
         // its other properties stay
         assert!(m.element_props(ids[1]).iter().any(|(k, v)| k == "Name" && v == "b"));
+    }
+
+    #[test]
+    fn edited_composition_tracks_changed_properties_placement_and_labels() {
+        let mut cache = EditProperties::default();
+        let mut sources = vec![square("one",1,0.), square("two",1,2.)];
+        let moves = [DVec3::X, DVec3::ZERO];
+        let turns = [45.,0.];
+        for i in 0..5 {
+            if i == 2 { Arc::make_mut(&mut sources[0]).props.insert(1, r#"{"name":"new"}"#.into()); }
+            if i == 4 { Arc::make_mut(&mut sources[0]).props.clear(); }
+            let labels = [(if i<3 { "A" } else { "B" }.to_owned(),String::new())];
+            let fresh = Model::combine_labelled(&sources,&moves,&turns,&labels);
+            let edited = Model::combine_edited(&sources,&moves,&turns,&labels,&mut cache);
+            assert_eq!(edited.props,fresh.props);
+            assert_eq!(edited.keys,fresh.keys);
+            assert_eq!(edited.layers[0].positions,fresh.layers[0].positions);
+            assert_eq!(edited.layers[1].elements,fresh.layers[1].elements);
+            assert_eq!(edited.bounds.max, fresh.bounds.max);
+        }
     }
 
     #[test]

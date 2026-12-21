@@ -4,7 +4,7 @@
 //! window at its own size, so it sends the message that widget sends, or nothing when the
 //! control does not answer: that is how a remote client knows a button works.
 //!
-//! The remote commands `ui_controls`, `ui_press`, `ui_type` and `ui_key` come here
+//! The remote commands `ui_controls`, `ui_press`, `ui_select`, `ui_type` and `ui_key` come here
 //! ([`crate::shell::Studio::ui_command`]).
 
 use openaec_ui::design::a11y::{Collect, Found, Role};
@@ -13,14 +13,36 @@ use openaec_ui::iced::advanced::widget::Tree;
 use openaec_ui::iced::{self, Element, Rectangle, Size};
 use serde_json::{json, Value};
 
+/// Use the same font metrics for discovery, dropdown selection and clicks.
+/// Re-registering fonts between passes shifts controls in long panels.
+pub(crate) fn renderer() -> iced::Renderer {
+    iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(openaec_ui::fonts::BODY, iced::Pixels(12.0)))
+}
+
 /// The controls of a view laid out at `size`, in reading order.
 pub fn controls<M>(mut element: Element<'_, M>, size: Size) -> Vec<Found> {
     let mut tree = Tree::new(&element);
-    let renderer = iced::Renderer::Secondary(iced_tiny_skia::Renderer::new(openaec_ui::fonts::BODY, iced::Pixels(12.0)));
+    let renderer = renderer();
     let limits = layout::Limits::new(Size::ZERO, size);
     let node = element.as_widget_mut().layout(&mut tree, &renderer, &limits);
     let mut collect = Collect::default();
     element.as_widget_mut().operate(&mut tree, Layout::new(&node), &renderer, &mut collect);
+    // Keep controls without visible text addressable, including the small
+    // toggles in repeated rows and pick lists with no selected value.
+    let mut previous: Option<(Role, Rectangle)> = None;
+    collect.nodes.retain(|f| {
+        if f.node.name.is_empty() && f.menu.is_none() && previous.is_some_and(|(role, bounds)| role == f.node.role && bounds.contains(f.bounds.center())) {
+            return false;
+        }
+        previous = Some((f.node.role, f.bounds));
+        true
+    });
+    for (i, item) in collect.nodes.iter_mut().enumerate() {
+        if item.node.name.trim().is_empty() && !item.node.role.is_container() && item.node.role != Role::Label {
+            item.node.name = item.node.value.clone().filter(|s| !s.trim().is_empty() && item.menu.is_some())
+                .unwrap_or_else(|| format!("{:?} #{}", item.node.role, i));
+        }
+    }
     collect.nodes
 }
 
@@ -35,6 +57,10 @@ pub fn describe(k: usize, f: &Found) -> Value {
     });
     if let Some(value) = &f.node.value {
         v["value"] = json!(value);
+    }
+    if let Some(info) = f.menu {
+        v["option_count"] = json!(info.len);
+        v["selected_index"] = json!(info.selected);
     }
     if let Some(d) = &f.node.description {
         v["description"] = json!(d);
@@ -64,7 +90,14 @@ pub fn is_control(f: &Found) -> bool {
 pub fn find<'a>(found: &'a [Found], args: &Value) -> Result<(usize, &'a Found), String> {
     if let Some(i) = args.get("index").and_then(Value::as_u64) {
         let i = i as usize;
-        return found.get(i).map(|f| (i, f)).ok_or_else(|| format!("no control {i}; ui_controls lists {}", found.len()));
+        let f = found.get(i).ok_or_else(|| format!("no control {i}; ui_controls lists {}", found.len()))?;
+        // Never apply a stale index to a different button after the layout changes.
+        if args["name"].as_str().is_some_and(|s| s.trim().to_lowercase() != f.node.name.trim().to_lowercase())
+            || args["role"].as_str().is_some_and(|r| !r.eq_ignore_ascii_case(&format!("{:?}", f.node.role)))
+        {
+            return Err("control changed; refresh ui_controls".into());
+        }
+        return Ok((i, f));
     }
     let name = args.get("name").and_then(Value::as_str).ok_or("give the control's name or index")?.trim().to_lowercase();
     let role = args.get("role").and_then(Value::as_str).map(str::to_lowercase);

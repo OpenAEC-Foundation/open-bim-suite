@@ -521,6 +521,9 @@ fn identity(format: &str, key: &Key, layer: &str, props: &[(String, String)]) ->
             "IfcDoor" => ("IFCDOOR", "DOOR"),
             "IfcWindow" => ("IFCWINDOW", "WINDOW"),
             "IfcSpace" => ("IFCSPACE", "SPACE"),
+            "IfcPile" => ("IFCPILE", "NOTDEFINED"),
+            // a driving zone says so in its object type
+            "IfcSpatialZone" => ("IFCSPATIALZONE", "USERDEFINED"),
             _ => ("IFCBUILDINGELEMENTPROXY", "NOTDEFINED"),
         },
     };
@@ -536,6 +539,7 @@ fn identity(format: &str, key: &Key, layer: &str, props: &[(String, String)]) ->
     };
     let rhino = format == "Rhino";
     let object_type = if rhino { get("Type") } else { ["type", "Profile", "Definition", "Mesh"].iter().find_map(|k| get(k)) }.map(str::to_string);
+    let object_type = if class == "IFCSPATIALZONE" { get("Zone type").map(str::to_string).or(object_type) } else { object_type };
     let tag = if rhino { get("Id") } else { ["id", "Tekla id"].iter().find_map(|k| get(k)) }.map(str::to_string);
     Identity { name, object_type, tag, class, predefined }
 }
@@ -657,7 +661,9 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
     property_set(&mut f, &ids, "project", "Project information", &project_props, project)?;
 
     let site_placement = f.add(format!("IFCLOCALPLACEMENT($,#{world})"))?;
-    let site = f.add(format!("IFCSITE({},$,'Site',$,$,#{site_placement},$,$,.ELEMENT.,$,$,$,$,$)", text(&ids.get("site"))))?;
+    // the site's reference height: where the project's zero lies above NAP
+    let site_elevation = document.reference_height().map_or_else(|| "$".to_string(), |h| fixed(units.quantise(h), units.decimals));
+    let site = f.add(format!("IFCSITE({},$,'Site',$,$,#{site_placement},$,$,.ELEMENT.,$,$,{site_elevation},$,$)", text(&ids.get("site"))))?;
     let building_placement = f.add(format!("IFCLOCALPLACEMENT(#{site_placement},#{world})"))?;
     let building = f.add(format!(
         "IFCBUILDING({},$,'Building',$,$,#{building_placement},$,$,.ELEMENT.,$,$,$)",
@@ -888,6 +894,8 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
             "IFCMECHANICALFASTENER" => format!("{head},$,$,.{}.)", who.predefined),
             // the tag is the long name; an element of its storey, not a composite
             "IFCSPACE" => format!("{head},.ELEMENT.,.{}.,$)", who.predefined),
+            // IFC 4 gives a pile a construction type after its predefined type; 4x3 does not
+            "IFCPILE" => format!("{head},.{}.{})", who.predefined, if x3 { "" } else { ",$" }),
             // made in the workshop
             "IFCELEMENTASSEMBLY" => format!("{head},.FACTORY.,.{}.)", who.predefined),
             _ => format!("{head},.{}.)", who.predefined),
@@ -969,6 +977,17 @@ pub fn write_schema(model: &Model, document: &Document, file_name: &str, schema:
         if let Some(&(filler, _, _)) = v.filler.and_then(|id| written.get(&id)) {
             f.add(format!("IFCRELFILLSELEMENT({},$,$,$,#{opening},#{filler})", text(&ids.get(&format!("fills/{}/{k}", v.host)))))?;
         }
+    }
+    // the labels of the plans: an IfcAnnotation each, assigned to the element it labels
+    for (plan, label) in document.plans().iter().flat_map(|p| p.labels.iter().map(move |l| (p, l))) {
+        let Some(&(element, storey, _)) = written.get(&label.element) else { continue };
+        if label.last.trim().is_empty() {
+            continue;
+        }
+        let key = format!("label/{}/{}/{}", plan.path, label.element, label.ty);
+        let annotation = f.add(format!("IFCANNOTATION({},$,{},$,'Label',$,${})", text(&ids.get(&key)), text(&label.last), if x3 { ",.NOTDEFINED." } else { "" }))?;
+        f.add(format!("IFCRELASSIGNSTOPRODUCT({},$,$,$,(#{annotation}),$,#{element})", text(&ids.get(&format!("assigns/{key}")))))?;
+        contained[storey].push(annotation);
     }
     // the grid lines, an IfcGrid of the lowest storey: one set of axes each way
     let numbered = |g: &crate::model::GridLine| (g.b[1] - g.a[1]).abs() > (g.b[0] - g.a[0]).abs();
@@ -1325,7 +1344,7 @@ fn matches_triangles(e: &super::ifc_modelled::Extrusion, voided: f64, body: &Bod
 /// `origin` (world): its profile an arbitrary closed one (with voids where it has holes).
 fn extruded_solid(f: &mut Step<impl Write>, e: &super::ifc_modelled::Extrusion, origin: glam::DVec3, decimals: u32) -> io::Result<u64> {
     let q = |v: f64| fixed((v * 10f64.powi(decimals as i32)).round() as i64, decimals);
-    let mut ring = |points: &[glam::DVec2], f: &mut Step<_>| -> io::Result<u64> {
+    let ring = |points: &[glam::DVec2], f: &mut Step<_>| -> io::Result<u64> {
         let mut ids = Vec::with_capacity(points.len() + 1);
         for p in points {
             ids.push(f.add(format!("IFCCARTESIANPOINT(({},{}))", q(p.x), q(p.y)))?);
@@ -1566,6 +1585,30 @@ mod tests {
     }
 
     #[test]
+    fn a_label_of_a_plan_is_an_annotation_assigned_to_its_element() {
+        let model = tekla_model();
+        let mut document = Document::from_model(&model);
+        let level = document.levels()[0].path.clone();
+        let plan = document.add_plan(&level).unwrap();
+        assert!(document.add_label(&plan, 5726, "Profile"));
+        // a label of an element that is not in the file, and one that never said anything, are left out
+        assert!(document.add_label(&plan, 99, "Profile"));
+        assert!(document.add_label(&plan, 5701, "Profile"));
+        document.view_labels_mut(&plan).unwrap()[0].last = "IPE300 S355J2".into();
+        document.view_labels_mut(&plan).unwrap()[1].last = "gone".into();
+        let mut out = Vec::new();
+        write(&model, &document, "test.ifc", &mut out).unwrap();
+        let s = String::from_utf8(out).unwrap();
+        let annotations: Vec<&str> = s.lines().filter(|l| l.contains("=IFCANNOTATION(")).collect();
+        assert_eq!(annotations.len(), 1, "{annotations:?}");
+        assert!(annotations[0].contains(",$,'IPE300 S355J2',$,'Label',$,$"), "{}", annotations[0]);
+        let annotation = annotations[0].split('=').next().unwrap();
+        let beam = s.lines().find(|l| l.contains("=IFCBEAM(")).unwrap().split('=').next().unwrap();
+        let relation = s.lines().find(|l| l.contains("=IFCRELASSIGNSTOPRODUCT(")).expect("a relation");
+        assert!(relation.ends_with(&format!("({annotation}),$,{beam});")), "{relation}");
+    }
+
+    #[test]
     fn levels_added_to_the_document_become_storeys_in_order() {
         let model = revit_model();
         let mut document = Document::from_model(&model);
@@ -1580,6 +1623,29 @@ mod tests {
             let written = line.rsplit(".ELEMENT.,").next().and_then(|v| v.strip_suffix(");")).and_then(|v| v.parse::<f64>().ok());
             assert!(line.contains(&format!(",'{name}',")) && written == Some(elevation), "{line}");
         }
+    }
+
+    #[test]
+    fn the_site_holds_the_reference_height_against_nap_and_it_is_read_back() {
+        let model = revit_model();
+        let mut document = Document::from_model(&model);
+        let site = |document: &Document| {
+            let mut out = Vec::new();
+            write(&model, document, "test.ifc", &mut out).unwrap();
+            let s = String::from_utf8(out).unwrap();
+            (s.lines().find(|l| l.contains("=IFCSITE(")).unwrap().to_string(), s)
+        };
+        assert!(site(&document).0.ends_with(".ELEMENT.,$,$,$,$,$);"), "no reference height: none written");
+        // peil 0 lies 1.25 m above NAP
+        document.set_reference_height(Some(1.25)).unwrap();
+        let (line, text) = site(&document);
+        assert!(line.ends_with(".ELEMENT.,$,$,1.25,$,$);"), "{line}");
+        let opened = crate::loaders::load_with(&crate::loaders::Source::Bytes { name: "test.ifc".into(), data: std::sync::Arc::new(text.into_bytes()) }, &crate::loaders::Progress::default()).expect("IFC");
+        assert_eq!(opened.project.info.iter().find(|(k, _)| k == crate::document::SITE_REFERENCE_KEY).map(|(_, v)| v.as_str()), Some("1.250"));
+        assert_eq!(Document::from_model(&opened).reference_height(), Some(1.25));
+        // below NAP
+        document.set_reference_height(Some(-0.4)).unwrap();
+        assert!(site(&document).0.ends_with(".ELEMENT.,$,$,-0.4,$,$);"), "{}", site(&document).0);
     }
 
     #[test]

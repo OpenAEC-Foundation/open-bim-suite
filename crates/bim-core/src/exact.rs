@@ -196,7 +196,7 @@ pub fn parts(model: &Model, id: ElementId) -> Result<Vec<ExactPart>, Refusal> {
             Some((outer, inner)) if uncut(&body, &[linear_solid(l, None, None)?.volume()]) => Some(vec![(None, round_member(l, outer, inner)?)]),
             _ => None,
         },
-        Shape::Planar(p) if has_curves(e) && matches!(&p.form, PlanarForm::Slab { slope: None, .. }) => {
+        Shape::Planar(p) if e.surface.is_none() && has_curves(e) && matches!(&p.form, PlanarForm::Slab { slope: None, .. }) => {
             let own: Vec<f64> = planar_parts(p)?.iter().map(|(_, s)| s.volume()).collect();
             if uncut(&body, &own) { Some(level_slab(p)?) } else { None }
         }

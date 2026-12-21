@@ -1,10 +1,12 @@
 use super::*;
+use openaec_ui::design::a11y::action::button;
 use super::column;
 
-impl App {
+#[easy_ext::ext(PanelsExt)]
+pub impl App {
     // ---- panels ---------------------------------------------------------------------------
 
-    pub(in crate::app) fn layers_panel(&self, p: Palette) -> Element<'_, Message> {
+    fn layers_panel(&self, p: Palette) -> Element<'_, Message> {
         let header = panel_header(p, "Explorer", None);
         panel(p, header, self.explorer_body(p, standalone_language()), 220)
     }
@@ -12,7 +14,7 @@ impl App {
     /// The explorer's Model tab, organised as Revit's project browser: one search field, the
     /// models, then collapsible groups (views by kind, schedules, sheets, rooms by level) with
     /// their counts. The layers are in the right pane, per view.
-    pub fn model_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn model_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
         let Some(model) = &self.model else {
             return text(l.text("Geen model geopend", "No model loaded")).size(12).color(p.text_muted).into();
         };
@@ -30,7 +32,7 @@ impl App {
         let mut body = column![].spacing(1);
 
         let plus = svg(icons::handle(icons::ADD)).width(16).height(16).style(move |_, _| svg::Style { color: Some(p.text_secondary) });
-        let add = button(container(plus).center(26)).width(26).height(26).padding(0)
+        let add = button(container(plus).center(26)).label(l.text("Model toevoegen", "Add model")).width(26).height(26).padding(0)
             .style(move |_, status| p.ribbon_button(false, status)).on_press(Message::AddDialog);
         body = body.push(container(row![
             text(l.text("Modellen", "Models")).size(12).font(FONT_BOLD).width(Fill),
@@ -53,18 +55,22 @@ impl App {
 
             let eye = svg(icons::handle(if shown { icons::EYE } else { icons::EYE_OFF })).width(16).height(16)
                 .style(move |_, _| svg::Style { color: Some(if shown { p.text_secondary } else { p.text_muted }) });
-            let eye = button(container(eye).center(22)).width(22).height(22).padding(0)
+            let eye = button(container(eye).center(22)).label(format!("{} {}", l.text("Zichtbaarheid", "Visibility"), own.file_name())).width(22).height(22).padding(0)
                 .style(move |_, status| p.row_button(status)).on_press(Message::ModelVisible(i, !shown));
             let arrow = {
                 use openaec_ui::icons::Icon;
                 svg(svg::Handle::from_memory(if open { Icon::DisclosureExpanded } else { Icon::DisclosureCollapsed }.bytes()))
                     .width(12).height(12).style(move |_, _| svg::Style { color: Some(p.text_secondary) })
             };
-            let label = column![
+            let mut label = column![
                 text(own.file_name()).size(12).font(FONT_BOLD).color(if picked { p.accent } else if shown { p.text } else { p.text_muted })
                     .wrapping(Wrapping::WordOrGlyph),
                 text(own.format.clone()).size(10).color(p.text_secondary),
             ].spacing(0).width(Fill);
+            // how far the model is moved and turned against its file: the correction lives here
+            if let Some(offset) = crate::app::origin::offset_text(&entry.placed, l) {
+                label = label.push(text(offset).size(10).color(p.accent).wrapping(Wrapping::WordOrGlyph));
+            }
             let name = button(row![arrow, label].spacing(6).align_y(Center)).padding([2, 4]).width(Fill)
                 .style(move |_, status| if picked { p.ribbon_button(true, status) } else { p.row_button(status) })
                 .on_press(Message::PickModel(i));
@@ -118,7 +124,7 @@ impl App {
                         Some(k) => choices.iter().find(|c| c.1 == orders[k].name).cloned(),
                         None => choices.first().cloned(),
                     };
-                    let pick = iced::widget::pick_list(choices, picked, |c: OrderChoice| Message::ViewOrder(Some(c.1))).text_size(11).padding([2, 6]).width(Fill);
+                    let pick = openaec_ui::design::a11y::menu::pick_list(choices, picked, |c: OrderChoice| Message::ViewOrder(Some(c.1))).text_size(11).padding([2, 6]).width(Fill);
                     let row = row![text(l.text("Ordenen", "Order")).size(11).color(p.text_secondary), pick].spacing(6).align_y(Center);
                     inner = inner.push(container(row).padding(Padding { top: 2.0, right: 4.0, bottom: 4.0, left: 14.0 }).width(Fill));
                 }
@@ -248,7 +254,7 @@ impl App {
             .into()
     }
 
-    pub(in crate::app) fn properties_panel(&self, p: Palette) -> Element<'_, Message> {
+    fn properties_panel(&self, p: Palette) -> Element<'_, Message> {
         let header = panel_header(p, "Properties", None);
         panel(p, header, self.properties_body(p, standalone_language()), 290)
     }
@@ -256,7 +262,7 @@ impl App {
     /// The right pane's Properties tab: the view shown and project data (nothing selected) or the
     /// selection, the section box, then file, geometry and bounds. Labels and values share the
     /// width 2 : 3 and wrap, so long words never run into each other.
-    pub(in crate::app) fn properties_tab(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn properties_tab(&self, p: Palette, l: Language) -> Element<'_, Message> {
         // Docs shown: the project folder and the picked document, also without a model
         if let Some(docs) = self.docs_properties(p, l) {
             return docs;
@@ -286,6 +292,10 @@ impl App {
                 .into()
         };
         let prop = |k: &str, v: String| prop_row(p, k.to_string(), v);
+        // the spacings of a series of grid lines, asked for by the plus: on top, to type at once
+        if let Some(rows) = self.grid_series_options(p, l) {
+            content = content.push(section(l.text("Reeks stramienen", "Series of grid lines"))).push(rows).push(rule::horizontal(1));
+        }
 
         // project data while nothing is selected
         // the project data of the model picked in the explorer
@@ -301,9 +311,34 @@ impl App {
         if let Some(field) = self.field_properties(p, l) {
             content = content.push(section(l.text("Veld", "Field"))).push(field).push(rule::horizontal(1));
         }
+        // the type of what is selected, or of what the tool on places: one selector for everything
+        if let Some(rows) = self.sheet_type_selector(p, l).or_else(|| self.type_selector(p, l)) {
+            content = content.push(section(l.text("Type", "Type"))).push(rows).push(rule::horizontal(1));
+        }
         if self.selected.is_none() && self.structural.selected.is_empty() && self.picked_grid.is_none() && drawn.is_none() {
             if let Some(view) = self.view_properties(p, l) {
                 content = content.push(section(l.text("Weergave", "View"))).push(view).push(rule::horizontal(1));
+            }
+            // the design options and variants of the modelled project
+            if let Some(rows) = self.options_panel(p, l) {
+                content = content.push(section(if self.modeller.options_ui.shown { l.text("Project", "Project") } else { l.text("Ontwerpopties", "Design options") })).push(rows).push(rule::horizontal(1));
+            }
+            if let Some(entry) = picked_entry {
+                content = content.push(section(l.text("Nulpunt", "Zero point")));
+                if self.annotates {
+                    content = content.push(self.origin_section(p, l, entry));
+                } else {
+                    content = content.push(text(l.text(
+                        "Alleen-lezen. Bewerk de positie in Modeller.",
+                        "Read-only. Edit model placement in Modeller.",
+                    )).size(12).color(p.text_muted))
+                        .push(prop(l.text("Discipline", "Discipline"), entry.discipline.clone()))
+                        .push(prop(l.text("Partij", "Party"), entry.party.clone()))
+                        .push(prop(l.text("Model verplaatst (m)", "Model moved (m)"), format!("{:.3}", entry.placed.moved)))
+                        .push(prop(l.text("Model gedraaid (°)", "Model turned (°)"), format!("{:.3}", entry.placed.turned)))
+                        .push(prop(l.text("Nulpunt in model (m)", "Zero point in model (m)"), format!("{:.3}", entry.placed.zero)));
+                }
+                content = content.push(rule::horizontal(1));
             }
             if picked && !pd.info.is_empty() {
                 content = content.push(section(l.text("Project", "Project")));
@@ -313,14 +348,11 @@ impl App {
                         "name" => l.text("Projectnaam", "Project name"),
                         "client" => l.text("Opdrachtgever", "Client"),
                         "status" => l.text("Status", "Status"),
-                        other => other,
+                        other => info_label(other, l),
                     };
-                    content = content.push(prop(label, v.clone()));
+                    content = content.push(prop(label, info_value(v, l)));
                 }
                 content = content.push(rule::horizontal(1));
-            }
-            if let Some(entry) = picked_entry {
-                content = content.push(section(l.text("Nulpunt", "Zero point"))).push(self.origin_section(p, l, entry)).push(rule::horizontal(1));
             }
             // the levels are not listed here: they have their own tab in the explorer
             if picked && !pd.phases.is_empty() {
@@ -340,9 +372,13 @@ impl App {
         if let Some(rows) = self.ifc_properties(p, l) {
             content = content.push(section("IFCX")).push(rows).push(rule::horizontal(1));
         }
-        // the sketch of a floor: its tools, first, so Finish and Cancel are in sight
-        if let Some(rows) = self.sketch_bar(p, l) {
+        // the sketch of a floor: the options of its tool (its tools are on the ribbon)
+        if let Some(rows) = self.sketch_options(p, l) {
             content = content.push(section(l.text("Schets", "Sketch"))).push(rows).push(rule::horizontal(1));
+        }
+        // the angle of a turn under way
+        if let Some(rows) = self.turn_options(p, l) {
+            content = content.push(section(l.text("Draaien", "Rotate"))).push(rows).push(rule::horizontal(1));
         }
         // a tool on: its type and sizes
         if let Some(rows) = self.placement_bar(p, l) {
@@ -354,6 +390,10 @@ impl App {
         if self.active_sheet.is_some() && self.active_doc_sheet.is_none() {
             content = content.push(section(l.text("Tekening", "Drawing"))).push(container(self.export_control(p, l)).padding([2, 8])).push(rule::horizontal(1));
         }
+        // a schedule's table shows: the export of the schedules
+        if self.schedule_export_shown() {
+            content = content.push(section(l.text("Staten", "Schedules"))).push(self.schedule_export_control(p)).push(rule::horizontal(1));
+        }
         // the view shown: how it shows, what a tool on waits for, or what is picked on it
         if let Some(rows) = self.view_mark_properties(p, l) {
             content = content.push(section(l.text("Tekening", "Drawing"))).push(rows).push(rule::horizontal(1));
@@ -364,9 +404,27 @@ impl App {
             content = content.push(section(l.text("Blad", "Sheet"))).push(rows).push(rule::horizontal(1));
         }
 
+        if let Some(edit) = self.modeller.edit.as_ref().filter(|e| e.mesh.is_some()) {
+            if let Some(mesh) = &edit.mesh {
+                content = content.push(section(l.text("Geometrie", "Geometry")))
+                    .push(prop(l.text("Punten", "Vertices"), mesh.points.len().to_string()))
+                    .push(prop(l.text("Randen", "Edges"), mesh.edges.len().to_string()))
+                    .push(prop(l.text("Driehoeken", "Triangles"), mesh.triangles().to_string()));
+                if let [i] = edit.picked[..] {
+                    let at = mesh.points[i] + edit.grab.as_ref().map_or(glam::DVec3::ZERO, |g| g.delta);
+                    content = content.push(prop("X / Y / Z (m)", format!("{:.3} / {:.3} / {:.3}", at.x, at.y, at.z)));
+                }
+                content = content.push(rule::horizontal(1));
+            }
+        }
+
         // a modelled element's definition, typed in
         if let Some(rows) = self.element_properties(p, l) {
             content = content.push(section(l.text("Definitie", "Definition"))).push(rows).push(rule::horizontal(1));
+        }
+        // the design option the selected elements belong to
+        if let Some(rows) = self.option_of_selection(p, l) {
+            content = content.push(section(l.text("Ontwerpoptie", "Design option"))).push(rows).push(rule::horizontal(1));
         }
 
         if let Some(rows) = self.space_properties(p, l) {
@@ -376,14 +434,32 @@ impl App {
         // the selection
         if let Some((li, element)) = self.selected {
             let mut props = element.map(|id| model.element_props(id)).unwrap_or_default();
+            props.retain(|(key,_)| key != crate::scene::members::SWEEP && key != "SourceFrame");
             let sounding = props.iter().any(|(k, v)| k == "Objecttype" && v == "Sondering (CPT)");
             content = content.push(section(if sounding { l.text("Sondering", "Cone penetration test") } else { l.text("Selectie", "Selection") }));
             if self.sel.len() > 1 {
                 let count = format!("{} {}", self.sel.len(), l.text("elementen geselecteerd", "elements selected"));
                 content = content.push(container(text(count).size(12).color(p.text_secondary)).padding([2, 8]));
             }
+            // a floor, roof or zone: its outline opens as a sketch (Tab does the same)
+            if element.is_some() && self.modeller.sketch.is_none() && self.sel.len() <= 1 {
+                if self.has_sketch_selection() {
+                    let label = l.text("Schets bewerken", "Edit sketch");
+                    let edit = openaec_ui::design::a11y::node(
+                        button(text(label).size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::SketchEdit),
+                        openaec_ui::design::a11y::Node::new(openaec_ui::design::a11y::Role::Button, label),
+                    );
+                    content = content.push(container(edit).padding([2, 8]));
+                }
+            }
             // a modelled element's definition is kept for the file, not shown
-            props.retain(|(k, _)| k != crate::export::ifcx::DEFINITION && k != crate::export::ifcx::DERIVED);
+            let source = |key: &str| props.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+            let parameters = source("SourceDocument").zip(source("SourceElementId")).and_then(|(key,id)| {
+                let data = model.project.components.iter().find(|d| d["key"].as_str()==Some(&key))?;
+                Some((data.as_ref(),id))
+            });
+            props.retain(|(k, _)| !matches!(k.as_str(), crate::export::ifcx::DEFINITION | crate::export::ifcx::DERIVED |
+                crate::scene::members::SWEEP | "SourceDocument" | "SourceFrame"));
             if props.is_empty() {
                 props.push(("category".into(), model.layers[li].name.clone()));
                 if let Some(id) = element {
@@ -398,7 +474,7 @@ impl App {
                 props.sort_by_key(|(k, _)| ORDER.iter().position(|key| *key == k).unwrap_or(ORDER.len()));
             }
             for (k, v) in props {
-                let label = PROP_ORDER.iter().find(|o| o.0 == k).map_or(k.as_str(), |o| l.text(o.1, o.2)).to_string();
+                let label = property_label(&k, l);
                 if element.is_none() || sounding {
                     content = content.push(prop_row(p, label, v));
                     continue;
@@ -407,6 +483,7 @@ impl App {
                 let pick = button(svg(icons::handle(crate::b2::small("view.fit-selection"))).width(12).height(12))
                     .padding(2)
                     .style(move |_, s| p.row_button(s))
+                    .label(format!("{} {label}", l.text("Selecteer op", "Select by")))
                     .on_press(Message::SelectWhere(k.clone(), v.clone()));
                 let pick = iced::widget::tooltip(
                     pick,
@@ -416,6 +493,53 @@ impl App {
                 content = content.push(row![container(prop_row(p, label, v)).width(Fill), pick].spacing(2).align_y(Center));
             }
             content = content.push(rule::horizontal(1));
+            if let Some((data, id)) = parameters.filter(|_| self.sel.len() == 1) {
+                let record = &data["elements"][&id];
+                let key = record["symbol"].as_u64().map(|n| n.to_string()).unwrap_or_default();
+                let mut type_data = data["types"][&key].clone();
+                let mut rows = type_data["parameters"].as_array().cloned().unwrap_or_default();
+                if let Some(symbol) = record["symbol"].as_u64() {
+                    for set in data["typeValues"].as_array().into_iter().flatten().filter(|v| v["type"].as_u64() == Some(symbol)) {
+                        for r in set["rows"].as_array().into_iter().flatten() {
+                            if rows.iter().any(|v| v["id"] == r["id"]) { continue; }
+                            let id = r["id"].to_string();
+                            if data["definitions"][&id]["name"].is_null() && data["parameterNames"][&id].is_null() { continue; }
+                            let kind = if r["text"].as_str().is_some_and(|s| !s.is_empty()) { "text" }
+                                else if r["element"].as_i64().is_some_and(|v| v > 0) { "element" }
+                                else if r["integer"].as_i64().is_some_and(|v| v != 0) { "integer" }
+                                else { "number" };
+                            rows.push(serde_json::json!({"id": r["id"], "value": {(kind): r[kind]}}));
+                        }
+                    }
+                }
+                if !rows.is_empty() { type_data["parameters"] = rows.into(); }
+                for (title, values) in [
+                    (l.text("Bronwaarden exemplaar", "Source instance values"), record),
+                    (l.text("Bronwaarden type", "Source type values"), &type_data),
+                ] {
+                    let Some(rows) = values["parameters"].as_array().filter(|v| !v.is_empty()) else {continue};
+                    content = content.push(section(title));
+                    for r in rows {
+                        let id = r["id"].to_string();
+                        let name = data["definitions"][&id]["name"].as_str()
+                            .or_else(|| data["parameterNames"][&id].as_str()).map(str::to_string)
+                            .unwrap_or_else(|| format!("#{id}"));
+                        let Some((kind,value)) = r["value"].as_object().and_then(|m| m.iter().next()) else {continue};
+                        let shown = match kind.as_str() {
+                            "element" => format!("#{value}"),
+                            "number" => {
+                                let spec = data["definitions"][&id]["spec"].as_str().unwrap_or_default();
+                                let n = value.as_f64().unwrap_or_default();
+                                if spec.contains(":length-") && data["units"]["length"] == "ft" {format!("{:.2} mm", n * 304.8)}
+                                else if spec.contains(":angle-") && data["units"]["angle"] == "rad" {format!("{:.2}°",n.to_degrees())}
+                                else { value.to_string() }
+                            },
+                            _ => value.as_str().map(str::to_string).unwrap_or_else(||value.to_string()),
+                        };
+                        content = content.push(prop_row(p, name, shown));
+                    }
+                }
+            }
             // the documents of the project folder that are about this element (Docs)
             if let Some(documents) = element.and_then(|id| self.docs_of_element(p, l, id)) {
                 content = content.push(section(l.text("Documenten", "Documents"))).push(documents).push(rule::horizontal(1));
@@ -440,7 +564,7 @@ impl App {
         }
 
         // the measurements
-        if self.measure.tool.is_some() || !self.measure.results.is_empty() {
+        if self.measure.tool.is_some() || !self.measure.results.is_empty() || self.scene_dimensions().next().is_some() {
             content = content.push(self.measurements_body(p, l)).push(rule::horizontal(1));
         }
 
@@ -582,7 +706,15 @@ impl App {
         if m.tool == Some(Tool::Note) {
             body = body.push(text_input(l.text("Tekst van de opmerking", "Text of the note"), &m.note).on_input(Message::MeasureNote).size(12).padding(5));
         }
-        if m.results.is_empty() {
+        for (i, dim) in self.scene_dimensions() {
+            let result = crate::measure::Measurement::from_dimension(dim);
+            body = body.push(row![
+                text(result.title(l)).size(12).color(p.text_secondary).width(Fill),
+                text(result.label(units, l)).size(12).font(FONT_BOLD).color(p.text),
+                chip("×".into(), false, self.annotates.then_some(Message::DeleteDimension3d(i))),
+            ].spacing(6).align_y(Center));
+        }
+        if m.results.is_empty() && self.scene_dimensions().next().is_none() {
             body = body.push(
                 text(l.text("Nog geen metingen", "No measurements yet")).size(12).color(p.text_muted),
             );
@@ -673,3 +805,101 @@ const PROP_ORDER: [(&str, &str, &str); 7] = [
     ("id", "Element-id", "Element id"),
     ("class", "Klasse", "Class"),
 ];
+
+/// The name of a line of a model's information as the loader gives it (English), in Dutch where
+/// the window is Dutch.
+pub(crate) fn info_label(key: &str, l: Language) -> &str {
+    if l != Language::Dutch {
+        return key;
+    }
+    match key {
+        "IFC schema" => "IFC-schema",
+        "IFC world origin (metres)" => "IFC-wereldnulpunt (meter)",
+        "IFC space/zone elements" => "IFC-ruimten en zones",
+        "IFC hidden space/zone elements" => "IFC-ruimten en zones, verborgen",
+        "IFC space visibility" => "Zichtbaarheid van ruimten",
+        "IFC opening/virtual elements" => "IFC-openingen en virtuele elementen",
+        "IFC hidden opening/virtual elements" => "IFC-openingen en virtuele elementen, verborgen",
+        "IFC site placement (metres)" => "Plaatsing van het terrein (meter)",
+        "IFC true north (degrees)" => "Ware noorden (graden)",
+        "Georeference coordinate system" => "Georeferentie: coördinatenstelsel",
+        "Georeference eastings, northings (m)" => "Georeferentie: oost, noord (m)",
+        "Georeference height (m)" => "Georeferentie: hoogte (m)",
+        "Georeference rotation (degrees)" => "Georeferentie: rotatie (graden)",
+        "Georeference latitude, longitude" => "Georeferentie: breedte, lengte",
+        other => other,
+    }
+}
+
+/// The value of such a line: the sentences the loader writes, in Dutch where the window is Dutch.
+pub(crate) fn info_value(value: &str, l: Language) -> String {
+    if l == Language::Dutch {
+        match value {
+            "Spaces and spatial zones start hidden; enable their layers to inspect them." => return "Ruimten en zones staan standaard verborgen; zet hun lagen aan om ze te bekijken.".into(),
+            "Only spatial volumes found; their layers start visible." => return "Alleen ruimtevolumes gevonden; hun lagen staan zichtbaar.".into(),
+            _ => {}
+        }
+    }
+    value.to_string()
+}
+
+/// The label of a property of a modelled element: its key is data (English, as an IFC file's),
+/// so in the Dutch window the keys the model writes are named in Dutch; the others show as they are.
+pub(crate) fn property_label(key: &str, l: Language) -> String {
+    if let Some(known) = PROP_ORDER.iter().find(|o| o.0 == key) {
+        return l.text(known.1, known.2).to_string();
+    }
+    if l != Language::Dutch {
+        return key.to_string();
+    }
+    match key {
+        "Name" => "Naam",
+        "Base element" => "Basiselement",
+        "Tile" => "Tegel",
+        "Thickness" => "Dikte",
+        "Volume" => "Volume",
+        "Length" => "Lengte",
+        "Height" => "Hoogte",
+        "Width" => "Breedte",
+        "Size" => "Afmetingen",
+        "Profile" => "Profiel",
+        "Grade" => "Sterkteklasse",
+        "Layers" => "Lagen",
+        "Reinforcement" => "Wapening",
+        "Service" => "Systeem",
+        "Service type" => "Soort systeem",
+        "System type" => "Systeemtype",
+        "Material" => "Materiaal",
+        "Parts" => "Delen",
+        "Risers" => "Optreden",
+        "Riser height" => "Optredehoogte",
+        "Going" => "Aantrede",
+        "Pile type" => "Paaltype",
+        "Head level" => "Paalkopniveau",
+        "Tip level" => "Paalpuntniveau",
+        "Cone resistance" => "Conusweerstand",
+        "Driving zone" => "Heizone",
+        "Zone locked" => "Vergrendeld aan zone",
+        "Zone type" => "Zonetype",
+        "Driving level" => "Heiniveau",
+        "Piles" => "Palen",
+        "Piles locked" => "Vergrendelde palen",
+        other => other,
+    }
+    .to_string()
+}
+
+#[cfg(test)]
+mod property_label_tests {
+    use super::*;
+
+    #[test]
+    fn the_keys_of_a_modelled_elements_properties_are_named_in_the_language_of_the_window() {
+        assert_eq!(property_label("Base element", Language::Dutch), "Basiselement");
+        assert_eq!(property_label("Thickness", Language::Dutch), "Dikte");
+        assert_eq!(property_label("class", Language::Dutch), "Klasse");
+        assert_eq!(property_label("Thickness", Language::English), "Thickness");
+        // a key from a file stays as it is written
+        assert_eq!(property_label("Fire rating", Language::Dutch), "Fire rating");
+    }
+}

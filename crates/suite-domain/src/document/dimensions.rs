@@ -4,11 +4,11 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tick {
     /// A diagonal stroke.
-    #[default]
     Slash,
     /// A filled arrow head.
     Arrow,
     /// A filled dot.
+    #[default]
     Dot,
     /// Nothing.
     None,
@@ -86,7 +86,7 @@ impl DimensionStyle {
 
     /// The style of a dimension that names none.
     pub fn standard() -> Self {
-        Self { name: Self::STANDARD.to_string(), size: NOTE_HEIGHT, font_family: None, font_size_pt: None, aligned_text: false, round_stations: false, tick: Tick::Slash, tick_size: 0.0012, extension: 0.0015, gap: 0.0015, unit: DimensionUnit::Millimetres, decimals: 0 }
+        Self { name: Self::STANDARD.to_string(), size: NOTE_HEIGHT, font_family: None, font_size_pt: None, aligned_text: false, round_stations: false, tick: Tick::default(), tick_size: 0.0012, extension: 0.0015, gap: 0.0015, unit: DimensionUnit::Millimetres, decimals: 0 }
     }
 
     pub fn paper_font_size(&self) -> f64 {
@@ -252,15 +252,28 @@ pub struct Anchor {
     pub offset: [f64; 2],
     /// The element is gone: the end stays where it was, and the dimension is marked.
     pub lost: bool,
+    /// Which face of a wall the end lies on: 1 its left one, -1 its right one (from its start to
+    /// its end), 0 where it was clicked. A face follows the wall's thickness.
+    pub side: i8,
+    /// `element` is the place of a grid line in the project's list, not an element: the end lies
+    /// on that line, `offset[0]` along it from its start and `offset[1]` square to it.
+    pub grid: bool,
 }
 
 impl Anchor {
     pub(super) fn to_ifcx(self) -> Value {
-        json!([self.element, self.point, self.offset[0], self.offset[1]])
+        let mut v = json!([self.element, self.point, self.offset[0], self.offset[1]]);
+        if self.side != 0 || self.grid {
+            let list = v.as_array_mut().expect("an array");
+            list.push(self.side.into());
+            list.push(u8::from(self.grid).into());
+        }
+        v
     }
 
     pub(super) fn from_ifcx(v: &Value) -> Option<Self> {
-        Some(Self { element: v.get(0)?.as_u64()?, point: v.get(1)?.as_u64()? as usize, offset: [v.get(2)?.as_f64()?, v.get(3)?.as_f64()?], lost: false })
+        Some(Self { element: v.get(0)?.as_u64()?, point: v.get(1)?.as_u64()? as usize, offset: [v.get(2)?.as_f64()?, v.get(3)?.as_f64()?], lost: false,
+            side: v.get(4).and_then(Value::as_i64).map_or(0, |s| s.signum() as i8), grid: v.get(5).and_then(Value::as_u64) == Some(1) })
     }
 }
 
@@ -282,6 +295,15 @@ impl Dimension {
     }
 
     pub fn paper_offset(&self) -> f64 { self.chain.as_ref().map_or(0.006, |c| c.offset) }
+
+    /// Shift the line normal to its axis while retaining its witnesses and anchors.
+    pub fn shift_baseline(&mut self, delta: [f64; 2]) {
+        if self.from == self.to || !delta.iter().all(|v| v.is_finite()) { return; }
+        let axis = self.axis();
+        let chain = self.chain.get_or_insert_with(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new() });
+        let p = chain.baseline.unwrap_or(self.from);
+        chain.baseline = Some([p[0]+delta[0], p[1]+delta[1]]);
+    }
 
     pub fn measured_ends(&self) -> [[f64; 2]; 2] {
         [self.project(self.from), self.project(self.to)]
@@ -343,6 +365,20 @@ impl Dimension {
         let end = self.to;
         let off_axis = ((end[0]-self.from[0])*axis[1] - (end[1]-self.from[1])*axis[0]).abs() > 1e-9;
         self.chain = (refs.len() > 2 || offset != 0.006 || off_axis || baseline.is_some()).then(|| DimensionChain { axis, offset, baseline, inner: refs[1..refs.len() - 1].to_vec() });
+    }
+
+    /// The dimension of a section as it is when the section looks the other way: its points
+    /// mirrored in u about the middle of a line `length` long. The result is the mirror image of
+    /// what it was, line and all.
+    pub fn mirror_u(&mut self, length: f64) {
+        let m = |q: [f64; 2]| [length - q[0], q[1]];
+        let mut refs: Vec<_> = self.references().map(|(q, a)| (m(q), a)).collect();
+        refs.reverse();
+        let axis = self.axis();
+        if let Some(c) = &mut self.chain {
+            c.baseline = c.baseline.map(m);
+        }
+        self.set_references(&refs, [axis[0], -axis[1]]);
     }
 
     /// Its length (metres).

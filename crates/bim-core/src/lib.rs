@@ -21,21 +21,32 @@ mod delta;
 pub mod element;
 pub mod exact;
 pub mod join;
+pub mod kind_data;
 mod joins;
+mod line_join;
 pub mod mesh;
 pub mod model;
+pub mod nap;
+pub mod options;
+pub mod pile;
 pub mod predicates;
 pub mod profile;
 pub mod reinforcement;
+pub mod fitted;
+pub mod surface;
+pub mod studio;
 pub mod solid;
 pub mod system;
 pub mod tile;
 
 pub use boolean::{boolean, BooleanOp};
 pub use datum::GridDef;
-pub use element::{Connector, Fixity, BaseKind, BayPanel, LinearRole, OwnGrid, PointRole, Service, StairShape, OpeningKind, SlabRole, Slope, Top, BuildUpDef, ConnectionDef, ConnectionKind, Element, ElementId, LayerDef, LinearDef, Opening, OpeningFraming, PlanarDef, PointDef, Shape, SystemDef, Division};
+pub use element::{JoinRules, Make, Connector, Fixity, BaseKind, BayPanel, LinearKind, LinearRole, OwnGrid, PointRole, Service, StairShape, OpeningKind, SlabRole, Slope, Top, BuildUpDef, ConnectionDef, ConnectionKind, EdgeFinish, LineJoin, Element, ElementId, LayerDef, LinearDef, Opening, OpeningFraming, PlanarDef, PointDef, Shape, SystemDef, Division};
+pub use kind_data::{BarInfo, LinearData, PileInfo};
+pub use joins::{WallFinish, WallJoint, WallJointAt};
 pub use mesh::Mesh;
 pub use model::{Model, Part};
+pub use nap::LevelBasis;
 pub use profile::{Profile, ProfileDef};
 pub use solid::{Axes, Plane, Solid};
 pub use system::SystemTypeDef;
@@ -115,6 +126,12 @@ pub enum Refusal {
     NotConvex,
     /// A grid line that is locked (pinned) was to be changed or removed.
     Locked,
+    /// Two walls are joined butt, mitre or kept apart.
+    WallJoin,
+    /// A pile was asked of something that is not a pile (a linear element with a type or a number).
+    NotPile,
+    /// A driving zone was asked of something that is not one (a slab with a zone's values).
+    NotZone,
 }
 
 impl Refusal {
@@ -155,6 +172,9 @@ impl Refusal {
             Refusal::TooShortForFitting => "A run is too short for the fitting at its end.",
             Refusal::NotConvex => "A sloped roof needs an outline without inward corners: draw each wing as a roof of its own.",
             Refusal::Locked => "The grid line is locked: unlock it to change it.",
+            Refusal::WallJoin => "Two walls are joined butt, mitre or kept apart.",
+            Refusal::NotPile => "That is not a pile.",
+            Refusal::NotZone => "That is not a driving zone.",
         }
     }
 }

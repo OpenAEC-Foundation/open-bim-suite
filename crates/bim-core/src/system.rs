@@ -529,6 +529,51 @@ impl Plan<'_> {
     }
 }
 
+/// Freeze the actual face subdivisions, including nonuniform end bays.
+pub fn editable_grid(s: &SystemDef) -> crate::OwnGrid {
+    s.grid.clone().unwrap_or_else(|| {
+        let face = faces(s).remove(0);
+        let interior = |mut stops: Vec<f64>| {
+            stops.pop();
+            stops.into_iter().skip(1).collect()
+        };
+        crate::OwnGrid {
+            along: interior(face.lines(s.start.distance(s.end))),
+            up: interior(face.rows(s.height)),
+            ..Default::default()
+        }
+    })
+}
+
+/// The ordinary linear definition of one upright or rail in project space.
+/// Its axis, section and roll use the same local axes as the generated face.
+pub fn grid_linear(s: &SystemDef, column: usize, row: Option<usize>) -> Option<crate::LinearDef> {
+    let own = editable_grid(s);
+    if s.lies() || !s.openings.is_empty() || own.released.contains(&(column, row))
+        || s.system_type.as_ref().is_some_and(|t| t.framing.is_some() || t.pattern != Pattern::Stack || t.whole)
+    {
+        return None;
+    }
+    let dir = (s.end - s.start).try_normalize()?;
+    let (xs, zs) = own.stops(s.start.distance(s.end), s.height);
+    let at = |x: f64, z: f64| (s.start + dir * x).extend(s.base + z);
+    let x = *xs.get(column)?;
+    let (w, d) = (s.member.x, s.member.y);
+    let (start, end, width, height, roll) = if let Some(j) = row {
+        if j == 0 && own.open_base { return None; }
+        let z = *zs.get(j)?;
+        let next = *xs.get(column + 1)?;
+        let gap = |i| if own.released.contains(&(i, None)) { 0.0 } else { w / 2.0 };
+        (at(x + gap(column), z), at(next - gap(column + 1), z), d, w, 0.0)
+    } else {
+        (at(x, -w / 2.0), at(x, s.height + w / 2.0), w, d, dir.y.atan2(dir.x))
+    };
+    Some(crate::LinearDef {
+        start, end, profile: crate::ProfileDef::Rectangle { width, height },
+        roll, role: Default::default(),
+    })
+}
+
 /// The members and panels of system `s`, face by face.
 pub fn parts(s: &SystemDef) -> Result<Vec<PartSolid>, Refusal> {
     build(s, &Ends::default())
@@ -860,6 +905,7 @@ struct Line {
 /// A member being generated: its centre line as a join member, and the planes its joins trim its
 /// ends to, with what they add to it and take out of it.
 struct Piece {
+    released: bool,
     member: Member,
     start: Option<Plane>,
     end: Option<Plane>,
@@ -876,13 +922,13 @@ impl Line {
     /// A vertical member of `f` at `u`, its centre line from `from` up to `to`.
     fn vertical(&self, f: &Face, size: DVec2, u: f64, from: f64, to: f64) -> Result<Piece, Refusal> {
         let member = Member { axes: Axes::new(self.at(f, u, from), self.dir, self.up)?, length: to - from, profile: Profile::rectangle(size.x, size.y)? };
-        Ok(Piece { member, start: None, end: None, additions: Vec::new(), removals: Vec::new() })
+        Ok(Piece { released: false, member, start: None, end: None, additions: Vec::new(), removals: Vec::new() })
     }
 
     /// A horizontal member of `f` at `v`, its centre line from `from` along to `to`.
     fn horizontal(&self, f: &Face, size: DVec2, v: f64, from: f64, to: f64) -> Result<Piece, Refusal> {
         let member = Member { axes: Axes::new(self.at(f, from, v), self.right, self.dir)?, length: to - from, profile: Profile::rectangle(size.y, size.x)? };
-        Ok(Piece { member, start: None, end: None, additions: Vec::new(), removals: Vec::new() })
+        Ok(Piece { released: false, member, start: None, end: None, additions: Vec::new(), removals: Vec::new() })
     }
 
     /// A panel of face `f`, `du` by `dv` from (`u`, `v`), centred on the face.
@@ -1106,13 +1152,17 @@ impl Line {
                             continue;
                         }
                         let (from, to) = if f.whole { (0.0, self.height) } else { span(on_edge) };
-                        pieces.push(self.vertical(f, size, line(i), from, to)?);
+                        // Retain the joint cut on neighbouring rails without emitting
+                        // a second solid for the released upright.
+                        let mut upright = self.vertical(f, size, line(i), from, to)?;
+                        upright.released = f.own.is_some_and(|g| g.released.contains(&(i, None)));
+                        pieces.push(upright);
                         verticals.push(Some(pieces.len() - 1));
                     }
                     for i in 0..bays {
                         for j in 0..=rows {
                             let edge_row = j == 0 || j == rows;
-                            if f.whole && edge_row {
+                            if (f.whole && edge_row) || f.own.is_some_and(|grid| (j == 0 && grid.open_base) || grid.released.contains(&(i, Some(j)))) {
                                 continue;
                             }
                             pieces.push(self.horizontal(f, size, up(j), line(i), line(i + 1))?);
@@ -1225,7 +1275,7 @@ impl Line {
         // a face on a grid has its members cut where an opening lies: what is in it is left out,
         // what runs through it ends at it. (A framed face frames its openings instead.)
         let tools: Vec<([f64; 4], Solid)> = if f.framing.is_none() { openings.iter().map(|o| self.hole(o)).collect::<Result<_, _>>()? } else { Vec::new() };
-        for p in pieces {
+        for p in pieces.into_iter().filter(|piece| !piece.released) {
             let mut solid = join::finish(&p.member, p.start, p.end, &p.additions, &p.removals)?;
             let mut gone = false;
             for (r, tool) in &tools {
@@ -2142,7 +2192,7 @@ mod tests {
         assert_eq!(parts(&same).unwrap().len(), parts(&plain).unwrap().len());
         assert!((volume(&same) - volume(&plain)).abs() < 1e-9);
         // a line moved, one taken away and one added: the members stand on them
-        let own = OwnGrid { along: vec![1.0, 4.5], up: vec![1.0, 2.0], panels: vec![(0, 0, BayPanel::Open), (1, 1, BayPanel::Solid)] };
+        let own = OwnGrid { released: vec![], open_base: false, along: vec![1.0, 4.5], up: vec![1.0, 2.0], panels: vec![(0, 0, BayPanel::Open), (1, 1, BayPanel::Solid)] };
         let made = parts(&SystemDef { grid: Some(own.clone()), ..plain.clone() }).unwrap();
         let members: Vec<_> = made.iter().filter(|p| p.class == "IfcMember").collect();
         let panels: Vec<_> = made.iter().filter(|p| p.class == "IfcPlate" || p.class == "IfcCovering").collect();

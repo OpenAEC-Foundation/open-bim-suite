@@ -1,0 +1,459 @@
+//! A junction has one spine and any number of incident branches.
+//! References and dimensions belong to a single persistent connection.
+use super::*;
+use std::collections::{BTreeSet, HashSet};
+
+fn nearest(l: &LinearDef, p: DVec3) -> usize {
+    usize::from(l.end.distance_squared(p) < l.start.distance_squared(p))
+}
+
+fn ends(l: &LinearDef) -> [DVec3; 2] {
+    [l.start, l.end]
+}
+
+fn station(l: &LinearDef, p: DVec3) -> f64 {
+    let v = l.end - l.start;
+    ((p - l.start).dot(v) / v.length_squared()).clamp(0., 1.)
+}
+
+fn branch_end(main: &LinearDef, l: &LinearDef) -> usize {
+    usize::from(
+        join::to_segment(l.end, main.start, main.end)
+            < join::to_segment(l.start, main.start, main.end),
+    )
+}
+
+fn side(kind: ConnectionKind) -> bool {
+    matches!(
+        kind,
+        ConnectionKind::Butt
+            | ConnectionKind::ButtToProfile
+            | ConnectionKind::EndPlate(_)
+            | ConnectionKind::FinPlate(_)
+            | ConnectionKind::Tee(_)
+    )
+}
+
+impl Model {
+    /// Solve the shared node in project space. Only branch indices change
+    /// when combining the individual cuts. The primary is always member 0.
+    pub(super) fn linear_node(
+        &self,
+        c: &ConnectionDef,
+        kind: JoinKind,
+    ) -> Result<(Vec<ElementId>, JoinResult), Refusal> {
+        if !side(c.kind) {
+            return Err(Refusal::TwoMembers);
+        }
+        let ids: Vec<_> = c.members().collect();
+        if ids.iter().collect::<HashSet<_>>().len() != ids.len() {
+            return Err(Refusal::SameMember);
+        }
+        let main = self.member(c.primary)?;
+        let first = Member::of(&main)?;
+        let base = self.kind_of(c.primary).ok_or(Refusal::NotLinear)?;
+        if base.is_service() != c.kind.is_fitting() {
+            return Err(Refusal::NotLinear);
+        }
+        let mut service = self.elements[&c.primary].service;
+        let mut at: Option<DVec3> = None;
+        let mut result = JoinResult::default();
+        let mut directions: Vec<DVec3> = vec![];
+        for (i, &id) in ids.iter().enumerate().skip(1) {
+            let branch = self.member(id)?;
+            let other = self.elements[&id].service;
+            if !self.kind_of(id).is_some_and(|k| k.runs_with(base)) || !serves(service, other) {
+                return Err(Refusal::NotLinear);
+            }
+            service = service.or(other);
+            let end = branch_end(&main, &branch);
+            let q = ends(&branch)[end];
+            let p = main.start.lerp(main.end, station(&main, q));
+            if at.is_some_and(|a| a.distance(p) > TOUCH) {
+                return Err(Refusal::NotTouching);
+            }
+            at = Some(p);
+            let ray = (ends(&branch)[1 - end] - q).normalize_or_zero();
+            if directions.iter().any(|d| d.dot(ray) > 1. - 1e-8) {
+                return Err(Refusal::SameMember);
+            }
+            directions.push(ray);
+            // A main split at the node can continue straight on the other side.
+            // There is no end plate or extra elbow between its two halves.
+            if (main.end - main.start).normalize().cross(ray).length() < 1e-6 {
+                let k = nearest(&main, p);
+                if q.distance(ends(&main)[k]) > TOUCH
+                    || ray.dot(ends(&main)[1 - k] - p) >= 0.
+                    || branch.profile != main.profile
+                {
+                    return Err(Refusal::NotInLine);
+                }
+                continue;
+            }
+            let one = join::cuts(kind, &[first.clone(), Member::of(&branch)?])?;
+            let index = |k| if k == 0 { 0 } else { i };
+            result
+                .trims
+                .extend(one.trims.into_iter().map(|(k, e, p)| (index(k), e, p)));
+            result
+                .removals
+                .extend(one.removals.into_iter().map(|(k, s)| (index(k), s)));
+            result
+                .additions
+                .extend(one.additions.into_iter().map(|(k, s)| (index(k), s)));
+            result.parts.extend(one.parts);
+        }
+        Ok((ids, result))
+    }
+
+    /// Replace the selected members' individual joins at one station by one
+    /// editable junction. Reject a partial overlap with another junction.
+    pub fn connect_node(
+        &mut self,
+        ids: &[ElementId],
+        kind: ConnectionKind,
+        name: &str,
+    ) -> Result<ElementId, Refusal> {
+        let c = ConnectionDef::of(kind, ids).ok_or(Refusal::TwoMembers)?;
+        self.check_connection(&c)?;
+        let mut remove = Vec::new();
+        for e in self.iter() {
+            let Shape::Connection(old) = &e.shape else {
+                continue;
+            };
+            if old.kind == ConnectionKind::Cut || old.members().filter(|a| c.joins(*a)).count() < 2
+            {
+                continue;
+            }
+            if !old.members().all(|a| c.joins(a)) {
+                return Err(Refusal::TwoMembers);
+            }
+            remove.push(e.id);
+        }
+        let mut next = self.clone();
+        let mut element = remove
+            .first()
+            .and_then(|id| self.get(*id))
+            .cloned()
+            .unwrap_or_else(|| {
+                Element::in_project(
+                    &self.grid,
+                    name,
+                    self.elements[&c.primary].level.clone(),
+                    Shape::Connection(c.clone()),
+                )
+            });
+        element.service = ids
+            .iter()
+            .find_map(|id| self.elements[id].service)
+            .filter(|_| kind.is_fitting());
+        element.shape = Shape::Connection(c);
+        element.name = name.into();
+        let id = if let Some((&id, rest)) = remove.split_first() {
+            for &old in rest {
+                next.remove(old);
+            }
+            next.replace(element)?;
+            id
+        } else {
+            next.add(element)?
+        };
+        for &member in ids {
+            if next.evaluate(member)?.is_empty() {
+                return Err(Refusal::TooShortForFitting);
+            }
+        }
+        *self = next;
+        Ok(id)
+    }
+
+    /// The handle, G and Move all address the same node in project space.
+    pub fn movable_node(&self, id: ElementId) -> Option<DVec3> {
+        let Shape::Connection(c) = &self.get(id)?.shape else {
+            return None;
+        };
+        if matches!(c.kind, ConnectionKind::Apart | ConnectionKind::Cut) {
+            return None;
+        }
+        let main = self.member(c.primary).ok()?;
+        let branch = self.member(c.secondary).ok()?;
+        let q = ends(&branch)[branch_end(&main, &branch)];
+        Some(main.start.lerp(main.end, station(&main, q)))
+    }
+}
+
+type Deltas = BTreeMap<ElementId, [DVec3; 2]>;
+const EPS: f64 = 1e-8;
+
+fn set_delta(moves: &mut Deltas, id: ElementId, k: usize, d: DVec3) -> Result<bool, Refusal> {
+    let v = &mut moves.entry(id).or_default()[k];
+    if v.distance(d) < EPS {
+        return Ok(false);
+    }
+    if v.length() > EPS {
+        return Err(Refusal::NotTouching);
+    }
+    *v = d;
+    Ok(true)
+}
+
+impl Model {
+    /// Apply a group edit against a single immutable snapshot. Endpoints
+    /// that weren't dragged stay fixed unless they share a moving node.
+    /// No intermediate state is evaluated or allowed to break a reference.
+    pub fn edit_connected(
+        &mut self,
+        changed: Vec<Element>,
+        nodes: &[(ElementId, DVec3)],
+    ) -> Result<Vec<ElementId>, Refusal> {
+        let mut moves = Deltas::new();
+        let mut dirty = BTreeSet::new();
+        let mut next = self.clone();
+        let mut affected = BTreeSet::new();
+        let mut point_moves = BTreeMap::new();
+        for element in changed {
+            let id = element.id;
+            let old = self.get(id).ok_or(Refusal::Missing)?;
+            match (
+                old.shape_in_project(&self.grid),
+                element.shape_in_project(&self.grid),
+            ) {
+                (Shape::Linear(a), Shape::Linear(b)) => {
+                    if a.role.is_service() && (a.profile != b.profile || a.roll != b.roll) {
+                        // A size edit can change the tangent and insertion lengths
+                        // on both sides, even though neither axis has moved.
+                        for fitting in self.connections_of(id) {
+                            if matches!(&fitting.shape,Shape::Connection(c) if c.kind.is_fitting()) {
+                                affected.insert(fitting.id);
+                                if let Shape::Connection(c) = &fitting.shape { affected.extend(c.members()); }
+                            }
+                        }
+                    }
+                    let ds = [b.start - a.start, b.end - a.end];
+                    if ds.iter().any(|d| d.length() > EPS) {
+                        moves.insert(id, ds);
+                        dirty.insert(id);
+                    }
+                }
+                (Shape::Point(a), Shape::Point(b))
+                    if a != b && !a.connectors().is_empty() =>
+                {
+                    // Translation alone is insufficient when the type changes
+                    // the equipment dimensions or a port turns with the body.
+                    let new_ports = b.connectors();
+                    for (i,(old,run)) in self.connectors(id).into_iter().enumerate() {
+                        let Some(run) = run else { continue };
+                        let port = new_ports.get(i).filter(|p| p.role == old.role
+                            && serves(p.service.or(element.service),self.elements[&run].service))
+                            .ok_or(Refusal::NotTouching)?;
+                        let k = nearest(&self.member(run)?,old.at);
+                        if set_delta(&mut moves,run,k,port.at-old.at)? { dirty.insert(run); }
+                    }
+                }
+                _ => {}
+            }
+            affected.insert(id);
+            next.insert(element);
+        }
+        let requested: BTreeMap<_, _> = nodes.iter().copied().collect();
+        let mut pending: BTreeSet<_> = requested.keys().copied().collect();
+        // Device ports are detected only in the original model and only for
+        // compatible roles and services. Never join a coincident crossing.
+        let mut ports = Vec::new();
+        if !point_moves.is_empty() || moves.keys().any(|i|self.kind_of(*i).is_some_and(LinearKind::is_service))
+            || requested.keys().any(|i|matches!(&self.get(*i).map(|e|&e.shape),Some(Shape::Connection(c)) if c.kind.is_fitting())) {
+            for e in self.iter().filter(|e|matches!(e.shape, Shape::Point(_)) && !affected.contains(&e.id)) {
+                for (port,run) in self.connectors(e.id) {
+                    let Some(run)=run else {continue};
+                    let k=nearest(&self.member(run)?,port.at);
+                    ports.push((e.id,run,k));
+                }
+            }
+        }
+        let mut check = BTreeSet::new();
+        loop {
+            let mut propagated = false;
+            for &(device, run, k) in &ports {
+                let d = moves.get(&run).map(|d| d[k]).unwrap_or_default();
+                if d.length() > EPS && !point_moves.contains_key(&device) {
+                    point_moves.insert(device, d);
+                    propagated = true;
+                }
+                if let Some(&v) = point_moves.get(&device) {
+                    if set_delta(&mut moves, run, k, v)? {
+                        dirty.insert(run);
+                    }
+                }
+            }
+            for id in std::mem::take(&mut dirty) {
+                // Equal straight segments need no physical fitting. Preserve
+                // their common endpoint, but never weld crossing routes.
+                if self.kind_of(id).is_some_and(LinearKind::is_service) {
+                    let line = self.member(id)?;
+                    let ds = moves[&id];
+                    let direction = (line.end - line.start).normalize_or_zero();
+                    for other in self.iter().filter(|o| o.id!=id && o.linear_kind()==self.kind_of(id)
+                        && serves(o.service,self.elements[&id].service)) {
+                        let peer = self.member(other.id)?;
+                        if direction.cross((peer.end-peer.start).normalize_or_zero()).length()>1e-6
+                            || self.connections_of(id).any(|e|matches!(&e.shape,Shape::Connection(c) if c.joins(other.id))) {
+                            continue;
+                        }
+                        for (k,p) in ends(&line).into_iter().enumerate() {
+                            if ds[k].length()<=EPS { continue }
+                            let j=nearest(&peer,p);
+                            if p.distance(ends(&peer)[j])<=TOUCH
+                                && (ends(&line)[1-k]-p).dot(ends(&peer)[1-j]-p)<0.
+                                && set_delta(&mut moves,other.id,j,ds[k])? {
+                                dirty.insert(other.id);
+                            }
+                        }
+                    }
+                }
+                pending.extend(
+                    self.connections_of(id)
+                        .filter(|e| self.movable_node(e.id).is_some())
+                        .map(|e| e.id),
+                );
+            }
+            let Some(joint) = pending.pop_first() else {
+                if propagated || !dirty.is_empty() {
+                    continue;
+                }
+                break;
+            };
+            check.insert(joint);
+            let Shape::Connection(c) = &self.get(joint).ok_or(Refusal::Missing)?.shape else {
+                return Err(Refusal::NotLinear);
+            };
+            let main = self.member(c.primary)?;
+            let p = self.movable_node(joint).ok_or(Refusal::NotLinear)?;
+            let t = station(&main, p);
+            let spine_end = nearest(&main, p);
+            let interior = side(c.kind) && ends(&main)[spine_end].distance(p) > TOUCH;
+            let ds = moves.get(&c.primary).copied().unwrap_or_default();
+            let at = if interior {
+                ds[0].lerp(ds[1], t)
+            } else {
+                ds[spine_end]
+            };
+            let mut motion = requested.get(&joint).copied();
+            let mut branches = Vec::new();
+            for id in c.members().skip(1) {
+                let l = self.member(id)?;
+                let k = branch_end(&main, &l);
+                branches.push((id, k));
+                if let Some(d) = moves.get(&id).map(|v| v[k]).filter(|v| v.length() > EPS) {
+                    if motion.is_some_and(|v| v.distance(d) > EPS) {
+                        return Err(Refusal::NotTouching);
+                    }
+                    motion = Some(d);
+                }
+            }
+            let d = motion.unwrap_or(at);
+            // A split spine has one shared direction. Sliding the junction
+            // changes the two lengths. A transverse drag moves the spine
+            // sideways, never turning its continuation into a third tee.
+            if !interior
+                && (!c.others.is_empty()
+                    || matches!(
+                        c.kind,
+                        ConnectionKind::Transition(_) | ConnectionKind::Splice(_)
+                    ))
+            {
+                let axis = (ends(&main)[1 - spine_end] - p).normalize_or_zero();
+                let a = (1 - spine_end, ends(&main)[1 - spine_end] - p);
+                for &(id, k) in &branches {
+                    let l = self.member(id)?;
+                    let b = (1 - k, ends(&l)[1 - k] - p);
+                    if axis.dot(b.1.normalize_or_zero()) > -1. + 1e-10 {
+                        continue;
+                    }
+                    let far = moves.get(&id).map_or(DVec3::ZERO, |v| v[b.0]);
+                    let dir = if ds[a.0].length() > EPS {
+                        (a.1 + ds[a.0] - d).normalize_or_zero()
+                    } else if far.length() > EPS {
+                        -(b.1 + far - d).normalize_or_zero()
+                    } else {
+                        axis
+                    };
+                    if dir.length_squared() < 0.5 {
+                        return Err(Refusal::NotInLine);
+                    }
+                    for (member, (end, offset), sign) in [(c.primary, a, 1.), (id, b, -1.)] {
+                        let shift = moves.get(&member).map_or(DVec3::ZERO, |v| v[end]);
+                        let length = dir.dot(offset + shift - d);
+                        if sign * length < crate::LINEAR_TOLERANCE {
+                            return Err(Refusal::TooShortForFitting);
+                        }
+                        let target = d + dir * length - offset;
+                        if set_delta(&mut moves, member, end, target)? {
+                            dirty.insert(member);
+                        }
+                    }
+                }
+            }
+            if d.length() < EPS {
+                continue;
+            }
+            // Sliding along a through member leaves it in place. A transverse
+            // displacement translates its axis, taking its other joints along.
+            if interior {
+                let a = main.start + ds[0];
+                let b = main.end + ds[1];
+                let dir = (b - a).try_normalize().ok_or(Refusal::NotTouching)?;
+                let diff = p + d - a;
+                let shift = diff - dir * dir.dot(diff);
+                if shift.length() > EPS {
+                    for k in 0..2 {
+                        if set_delta(&mut moves, c.primary, k, ds[k] + shift)? {
+                            dirty.insert(c.primary);
+                        }
+                    }
+                }
+            } else {
+                branches.push((c.primary, spine_end));
+            }
+            for (id, k) in branches {
+                if set_delta(&mut moves, id, k, d)? {
+                    dirty.insert(id);
+                }
+            }
+        }
+        for (id, ds) in moves {
+            let old = self.member(id)?;
+            let e = next.get(id).ok_or(Refusal::Missing)?;
+            let mut l = next.member(id)?;
+            l.start = old.start + ds[0];
+            l.end = old.end + ds[1];
+            next.insert(e.reshaped(&next.grid, Shape::Linear(l)));
+            affected.insert(id);
+        }
+        for (id, d) in point_moves {
+            if affected.contains(&id) {
+                continue;
+            }
+            let e = self.get(id).ok_or(Refusal::Missing)?;
+            let Shape::Point(mut pt) = e.shape_in_project(&self.grid) else {
+                return Err(Refusal::Missing);
+            };
+            pt.at += d;
+            next.insert(e.reshaped(&self.grid, Shape::Point(pt)));
+            affected.insert(id);
+        }
+        for id in check {
+            next.evaluate(id)?;
+            if let Shape::Connection(c) = &next.elements[&id].shape {
+                affected.extend(c.members());
+            }
+        }
+        for &id in &affected {
+            let parts = next.evaluate(id)?;
+            if parts.is_empty() && next.kind_of(id).is_some() {
+                return Err(Refusal::TooShortForFitting);
+            }
+        }
+        *self = next;
+        Ok(affected.into_iter().collect())
+    }
+}

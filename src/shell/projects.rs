@@ -81,8 +81,19 @@ impl Studio {
     pub(super) fn project_title(app: &App, l: Language) -> &str {
         match (&app.status, &app.model) {
             (Status::Loading { file, .. }, _) => file,
-            (_, Some(m)) => m.path.file_name().and_then(|n| n.to_str()).unwrap_or("3D"),
+            (_, Some(m)) => Self::shown_model_name(m.path.file_name().and_then(|n| n.to_str()).unwrap_or("3D"), l),
             _ => l.text("Nieuw project", "New project"),
+        }
+    }
+
+    /// The name of a model as its tab shows it: the combined model is called "3 models" in
+    /// the data and "3 modellen" in Dutch.
+    pub(super) fn shown_model_name(name: &str, l: Language) -> &str {
+        thread_local! { static SHOWN: std::cell::RefCell<std::collections::HashMap<usize, &'static str>> = Default::default(); }
+        match name.strip_suffix(" models").and_then(|n| n.parse::<usize>().ok()) {
+            // a tab holds its title as long as the view: the few texts are made once
+            Some(n) if l == Language::Dutch => SHOWN.with(|s| *s.borrow_mut().entry(n).or_insert_with(|| Box::leak(format!("{n} modellen").into_boxed_str()))),
+            _ => name,
         }
     }
 }

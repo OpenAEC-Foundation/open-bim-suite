@@ -1,3 +1,4 @@
+use crate::app::ext::*;
 use super::*;
 
 impl Studio {
@@ -10,6 +11,10 @@ impl Studio {
         let has_grids = app.model.as_ref().is_some_and(|m| !m.project.grids.is_empty());
         let key = |c: char| Shortcut { key: ShortcutKey::Char(c), ctrl: false, shift: false, alt: false };
         let go = |m: Message| Msg::App(m);
+        let hairpins = match app.hairpin_wall() {
+            Some(wall) => Message::Reinforcement(crate::app::reinforcement::Action::Hairpins(wall)),
+            None => Message::RebarTool(crate::app::rebar::RebarTool::Hairpins),
+        };
         let mut list = vec![
             // an empty project to model in, with a first level; beside a model it opens in a tab of its own
             Command::new("file.new", l.text("Nieuw", "New"), go(Message::NewModel(l.text("Niveau 0", "Level 0")))).icon(small("file.new"), large("file.new")).shortcut(Shortcut::ctrl('n')),
@@ -24,14 +29,16 @@ impl Studio {
                 .icon(small("file.save-as"), large("file.save-as"))
                 .shortcut(Shortcut::ctrl('s'))
                 .enabled(loaded),
-            Command::new("file.save-as", l.text("Opslaan als…", "Save as…"), go(Message::SaveDialog))
+            Command::new("file.save-as", if app.models.len() > 1 { l.text("Opslaan als samengevoegd model…", "Save as merged model…") } else { l.text("Opslaan als…", "Save as…") }, go(Message::SaveDialog))
                 .icon(small("file.save-as"), large("file.save-as"))
                 .shortcut(Shortcut::ctrl_shift('s'))
                 .enabled(loaded)
+                .detail(if app.models.len() > 1 { l.text("Schrijft alle modellen als één model; de bronmodellen blijven alleen herkenbaar aan de eigenschap SourceModel van elk element", "Writes all models as one model; the source models stay known only by the SourceModel property of each element") } else { "" })
                 .dialog(),
-            Command::new("file.save-project", l.text("Project opslaan…", "Save project…"), go(Message::SaveProjectDialog))
+            Command::new("file.save-project", if app.models.len() > 1 { l.text("Opslaan als federatief project…", "Save as federated project…") } else { l.text("Project opslaan…", "Save project…") }, go(Message::SaveProjectDialog))
                 .icon(small("file.save-as"), large("file.save-as"))
                 .enabled(loaded)
+                .detail(l.text("Houdt elk bronmodel apart: het projectbestand noemt de bestanden en bewaart plaats, zichtbaarheid, discipline, regels en kaarten, en kopieert niets", "Keeps every source model apart: the project file names the files and keeps their place, visibility, discipline, rules and cards, and copies nothing"))
                 .dialog(),
             Command::new("file.render", l.text("Renderen…", "Render…"), go(Message::RenderDialog))
                 .icon(small("file.save-as"), large("file.save-as"))
@@ -154,6 +161,20 @@ impl Studio {
             .toggle(app.fm.shown.is_some()),
             Command::new("planner.reload", l.text("Vernieuwen", "Refresh"), Msg::PlannerReload).icon(small("view.reset-camera"), large("view.reset-camera")),
             Command::new("planner.browser", l.text("In browser openen", "Open in browser"), Msg::PlannerBrowser).icon(small("file.import"), large("file.import")),
+            Command::new("pdf.reload", l.text("Vernieuwen", "Refresh"), Msg::PlannerReload).icon(small("view.reset-camera"), large("view.reset-camera")),
+            Command::new("pdf.browser", l.text("In browser openen", "Open in browser"), Msg::PlannerBrowser).icon(small("file.import"), large("file.import")),
+            Command::new("energy.reload", l.text("Vernieuwen", "Refresh"), Msg::PlannerReload).icon(small("view.reset-camera"), large("view.reset-camera")),
+            Command::new("energy.browser", l.text("In browser openen", "Open in browser"), Msg::PlannerBrowser).icon(small("file.import"), large("file.import")),
+            Command::new("pileplan.reload", l.text("Vernieuwen", "Refresh"), Msg::PlannerReload).icon(small("view.reset-camera"), large("view.reset-camera")),
+            Command::new("pileplan.browser", l.text("In browser openen", "Open in browser"), Msg::PlannerBrowser).icon(small("file.import"), large("file.import")),
+            Command::new("fem.reload", l.text("Vernieuwen", "Refresh"), Msg::PlannerReload).icon(small("view.reset-camera"), large("view.reset-camera")),
+            Command::new("fem.browser", l.text("In browser openen", "Open in browser"), Msg::PlannerBrowser).icon(small("file.import"), large("file.import")),
+            Command::new("calcsheet.reload", l.text("Vernieuwen", "Refresh"), Msg::PlannerReload).icon(small("view.reset-camera"), large("view.reset-camera")),
+            Command::new("calcsheet.browser", l.text("In browser openen", "Open in browser"), Msg::PlannerBrowser).icon(small("file.import"), large("file.import")),
+            Command::new("calc.reload", l.text("Vernieuwen", "Refresh"), Msg::PlannerReload).icon(small("view.reset-camera"), large("view.reset-camera")),
+            Command::new("calc.browser", l.text("In browser openen", "Open in browser"), Msg::PlannerBrowser).icon(small("file.import"), large("file.import")),
+            Command::new("geotechnics.reload", l.text("Vernieuwen", "Refresh"), Msg::PlannerReload).icon(small("view.reset-camera"), large("view.reset-camera")),
+            Command::new("geotechnics.browser", l.text("In browser openen", "Open in browser"), Msg::PlannerBrowser).icon(small("file.import"), large("file.import")),
             Command::new("gis.map", l.text("Kaart laden", "Load map"), go(Message::Gis(crate::app::GisMessage::Map(crate::app::MapMessage::Fetch(l))))).icon(small("view.top"), large("view.top")).detail(l.text("Legt de kaart die in het tabblad GIS rechts gekozen is onder het project: de achtergrondkaart, de luchtfoto of een eigen WMS-dienst.", "Lays the map chosen in the GIS tab on the right under the project: the background map, the aerial photograph or a WMS service of your own.")),
             Command::new("geo.fetch", l.text("Sonderingen laden", "Load soundings"), go(Message::Gis(crate::app::GisMessage::Geo(crate::app::GeoMessage::Fetch(l))))).icon(small("draw.coordinate"), large("draw.coordinate")).detail(l.text("Haalt de sonderingen rond de plek op uit de Basisregistratie Ondergrond en zet ze in het model.", "Fetches the soundings around the place from the Dutch register of the subsurface and puts them in the model.")),
             Command::new("geo.borings", l.text("Boringen laden", "Load borings"), go(Message::Gis(crate::app::GisMessage::Geo(crate::app::GeoMessage::FetchBorings(l))))).icon(small("pile.columns"), large("pile.columns")).detail(l.text("Haalt de geotechnische boringen rond de plek op uit de Basisregistratie Ondergrond en zet ze in het model.", "Fetches the geotechnical borings around the place from the Dutch register of the subsurface and puts them in the model.")),
@@ -197,7 +218,7 @@ impl Studio {
                 .enabled(!app.measurements.is_empty()),
             Command::new("measure.clear", l.text("Alles wissen", "Clear all"), go(Message::MeasureClear))
                 .icon(small("edit.clear-all"), large("edit.clear-all"))
-                .enabled(!app.measure.results.is_empty()),
+                .enabled(!app.measure.results.is_empty() || !app.measurements.is_empty() || !app.measure.picks.is_empty()),
             Command::new("app.settings", l.text("Instellingen…", "Settings…"), Msg::Dialog(Some(Dialog::Settings))).icon(small("ui.settings"), large("ui.settings")).shortcut(Shortcut::ctrl(',')).dialog(),
             Command::new("model.new", l.text("Nieuw model", "New model"), go(Message::NewModel(l.text("Niveau 0", "Level 0")))).icon(small("object.add"), large("object.add")),
             // the Select tool of the Modeller: on when no other tool is
@@ -205,18 +226,21 @@ impl Studio {
                 .icon(small("view.fit-selection"), large("view.fit-selection"))
                 .mode(app.selecting())
                 .enabled(app.modeller.shown.is_some()),
-            Command::new("model.butt", l.text("Stomp", "Butt"), go(Message::Connect(bim_core::ConnectionKind::Butt, l.text("Verbinding", "Connection"))))
+            Command::new("model.butt", if app.selected_node_kind().is_some() {l.text("Knoop", "Join node")} else {l.text("Stomp", "Butt")}, go(Message::Connect(bim_core::ConnectionKind::Butt, l.text("Verbinding", "Connection"))))
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
-                .enabled(app.selected_joinable()),
+                .enabled(app.selected_joinable() || app.selected_node_kind().is_some()),
+            Command::new("model.butt-profile", l.text("Stomp op profiel", "Butt to profile"), go(Message::Connect(bim_core::ConnectionKind::ButtToProfile, l.text("Verbinding", "Connection"))))
+                .icon(small("grid.end-couple"), large("grid.end-couple"))
+                .enabled(app.selected_node_kind().map_or_else(|| app.selected_linear()==2, |k| k.is_member())),
             Command::new("model.apart", l.text("Los", "Apart"), go(Message::Connect(bim_core::ConnectionKind::Apart, l.text("Verbinding", "Connection"))))
                 .icon(small("edit.clear-all"), large("edit.clear-all"))
                 .enabled(app.selected_joinable()),
             Command::new("model.end-plate", l.text("Kopplaat", "End plate"), go(Message::Connect(bim_core::ConnectionKind::EndPlate(bim_core::join::EndPlate::default()), l.text("Kopplaat", "End plate"))))
                 .icon(small("frame.combination"), large("frame.combination"))
-                .enabled(app.selected_linear() == 2),
+                .enabled(app.selected_node_kind().map_or_else(|| app.selected_linear()==2, |k| k.is_member())),
             Command::new("model.fin-plate", l.text("Lip", "Fin plate"), go(Message::Connect(bim_core::ConnectionKind::FinPlate(bim_core::join::FinPlate::default()), l.text("Lip", "Fin plate"))))
                 .icon(small("frame.combination"), large("frame.combination"))
-                .enabled(app.selected_linear() == 2),
+                .enabled(app.selected_node_kind().map_or_else(|| app.selected_linear()==2, |k| k.is_member())),
             Command::new("model.splice", l.text("Stuik", "Splice"), go(Message::Connect(bim_core::ConnectionKind::Splice(bim_core::join::EndPlate::default()), l.text("Stuik", "Splice"))))
                 .icon(small("frame.combination"), large("frame.combination"))
                 .enabled(app.selected_linear() == 2),
@@ -237,16 +261,32 @@ impl Studio {
                 .icon(small("draw.line"), large("draw.line"))
                 .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Bars))
                 .enabled(app.modeller.shown.is_some()),
-            Command::new("model.rebar-hairpins", l.text("Haarspelden", "Hairpins"), go(Message::RebarTool(crate::app::rebar::RebarTool::Hairpins)))
+            Command::new("model.rebar-hairpins", l.text("Haarspelden", "Hairpins"), go(hairpins))
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
                 .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Hairpins))
                 .enabled(app.modeller.shown.is_some()),
+            // a hairpin area drawn on the face of the wall selected (its areas are picked in the view)
+            Command::new("model.rebar-hairpin-area", l.text("Haarspeldgebied", "Hairpin area"), go(Message::Reinforcement(crate::app::modeller::reinforcement::Action::Hairpins(app.hairpin_wall().unwrap_or(bim_core::ElementId(0))))))
+                .icon(small("draw.filled-area"), large("draw.filled-area"))
+                .enabled(app.hairpin_wall().is_some())
+                .detail(l.text("Tekent een haarspeldgebied op het vlak van de geselecteerde wand", "Draws a hairpin area on the face of the selected wall")),
             Command::new("model.cut", l.text("Uitsparen", "Cut"), go(Message::Connect(bim_core::ConnectionKind::Cut, l.text("Uitsparing", "Cut-out"))))
                 .icon(small("edit.cut"), large("edit.cut"))
                 .enabled(app.selected_bodies() == 2),
             Command::new("model.mitre", l.text("Verstek", "Mitre"), go(Message::Connect(bim_core::ConnectionKind::Mitre, l.text("Verbinding", "Connection"))))
                 .icon(small("draw.l-shape"), large("draw.l-shape"))
                 .enabled(app.selected_linear() == 2),
+            // a wall and a slab, or two slabs, joined along the line they meet at
+            Command::new("model.join-planes", l.text("Vlakken", "Planes"), go(Message::JoinPlanes(l.text("Verbinding", "Connection"))))
+                .icon(small("draw.l-shape"), large("draw.l-shape"))
+                .enabled(app.selected_planars()),
+            // three or more walls meeting at one point: one runs through, or all are mitred
+            Command::new("model.walls-through", l.text("Eén loopt door", "One runs through"), go(Message::JoinWallsThrough(l.text("Verbinding", "Connection"))))
+                .icon(small("grid.end-couple"), large("grid.end-couple"))
+                .enabled(app.selected_wall_node()),
+            Command::new("model.walls-mitre", l.text("Alles verstek", "All mitred"), go(Message::JoinWallsMitre(l.text("Verbinding", "Connection"))))
+                .icon(small("draw.l-shape"), large("draw.l-shape"))
+                .enabled(app.selected_wall_node()),
             Command::new("model.edit", l.text("Bewerken", "Edit"), go(Message::EditMode))
                 .icon(small("object.edit"), large("object.edit"))
                 .toggle(app.modeller.edit.is_some() || app.modeller.sketch.is_some())
@@ -283,6 +323,64 @@ impl Studio {
         // a roof by its footprint: the Slab tool making a roof, in its sketch
         let roofing = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Roof;
         list.push(Command::new("model.roof", l.text("Dak", "Roof"), go(Message::RoofTool(l.text("Dak", "Roof")))).icon(small("curtain.new"), large("curtain.new")).mode(roofing).enabled(loaded));
+        // the sketch that is open: its drawing tools, and how it ends (their two letters, Tab and
+        // Esc do the same); on the Sketch tab of the ribbon while it lasts, not over the view
+        let sketch_tool = app.modeller.sketch.as_ref().map(|s| s.tool);
+        let sketching = sketch_tool.is_some();
+        let stair_sketch = app.modeller.sketch.as_ref().is_some_and(|s| s.stair);
+        use suite_modeller::sketch::SketchTool;
+        let sketch_tools: [(&'static str, &str, &str, SketchTool, &'static str); 11] = [
+            ("sketch.pick", l.text("Kiezen", "Pick"), l.text("Kiest een lijn van de schets; slepen verplaatst een punt", "Picks a line of the sketch; dragging moves a point"), SketchTool::Pick, "view.fit-selection"),
+            ("sketch.line", l.text("Lijn (LI)", "Line (LI)"), l.text("Tekent lijnen door de punten te klikken", "Draws lines by clicking the points"), SketchTool::Line, "draw.line"),
+            ("sketch.rectangle", l.text("Rechthoek (RC)", "Rectangle (RC)"), l.text("Tekent een rechthoek met twee hoeken", "Draws a rectangle from two corners"), SketchTool::Rectangle, "draw.rectangle"),
+            ("sketch.circle", l.text("Cirkel (CI)", "Circle (CI)"), l.text("Tekent een cirkel met middelpunt en een punt erop", "Draws a circle from its centre and a point on it"), SketchTool::Circle, "draw.circle"),
+            ("sketch.arc", l.text("Boog (AR)", "Arc (AR)"), l.text("Tekent een boog met begin, eind en een punt erop", "Draws an arc from its start, its end and a point on it"), SketchTool::Arc, "draw.arc"),
+            ("sketch.ellipse", l.text("Ellips (EL)", "Ellipse (EL)"), l.text("Tekent een ellips met middelpunt, het eind van een as en een punt dat de andere halve as geeft", "Draws an ellipse from its centre, the end of an axis and a point that gives the other half axis"), SketchTool::Ellipse, "draw.ellipse"),
+            ("sketch.spline", l.text("Spline (SP)", "Spline (SP)"), l.text("Tekent een vloeiende kromme door de punten die je klikt; Enter of de rechtermuisknop eindigt hem, een klik op het eerste punt sluit hem", "Draws a smooth curve through the points you click; Enter or the right button ends it, a click on the first point closes it"), SketchTool::Spline, "sketch.spline"),
+            ("sketch.trace", l.text("Overnemen (PK)", "Pick lines (PK)"), l.text("Neemt een wandzijde, vloerrand, balk of stramienlijn over als lijn", "Takes a side of a wall, an edge of a floor, a beam or a grid line over as a line"), SketchTool::Trace, "draw.polyline"),
+            ("sketch.trim", l.text("Trimmen (TR)", "Trim (TR)"), l.text("Haalt het aangeklikte stuk van een lijn weg", "Takes away the stretch of a line that is clicked"), SketchTool::Trim, "transform.trim"),
+            ("sketch.copy", l.text("Kopiëren (CO)", "Copy (CO)"), l.text("Kopieert de gekozen lijn: kies de lijn, het basispunt en het doelpunt", "Copies the picked line: pick the line, the base point and the destination point"), SketchTool::Copy, "sketch.copy"),
+            ("sketch.path", l.text("Looplijn (LP)", "Climb line (LP)"), l.text("Tekent de lijn waarlangs de trap klimt, vanaf de voet", "Draws the line the stair climbs along, from its foot"), SketchTool::Path, "draw.polyline"),
+        ];
+        list.extend(sketch_tools.into_iter().map(|(id, label, detail, tool, icon)| {
+            Command::new(id, label, go(Message::SketchTool(tool))).icon(small(icon), large(icon)).mode(sketch_tool == Some(tool)).enabled(sketching && (tool != SketchTool::Path || stair_sketch)).detail(detail)
+        }));
+        list.push(
+            Command::new("sketch.finish", l.text("Klaar (Tab)", "Finish (Tab)"), go(Message::EditMode))
+                .icon(small("object.edit"), large("object.edit"))
+                .enabled(sketching)
+                .detail(l.text("Maakt van de schets het element; Enter en Tab doen hetzelfde", "Makes the element of the sketch; Enter and Tab do the same")),
+        );
+        list.push(
+            Command::new("sketch.cancel", l.text("Annuleren (Esc)", "Cancel (Esc)"), go(Message::SketchCancel))
+                .icon(small("window.close"), large("window.close"))
+                .enabled(sketching)
+                .detail(l.text("Sluit de schets zonder iets te maken of te veranderen", "Closes the sketch without making or changing anything")),
+        );
+        // the floor, roof or zone selected: its outline opens as a sketch, as Tab opens it
+        let sketchable = !sketching && app.has_sketch_selection();
+        list.push(
+            Command::new("sketch.edit", l.text("Schets bewerken", "Edit sketch"), go(Message::SketchEdit))
+                .icon(small("object.edit"), large("object.edit"))
+                .enabled(sketchable)
+                .detail(l.text("Opent de omtrek van het geselecteerde element als schets: lijnen kiezen, tekenen, trimmen, een gat of ellips toevoegen. Klaar maakt het element opnieuw.", "Opens the outline of the selected element as a sketch: pick, draw and trim lines, add a hole or an ellipse. Finish rebuilds the element.")),
+        );
+        // a driving zone by its outline: the piles driven in it take its values
+        let zoning = app.modeller.sketch.as_ref().is_some_and(|s| s.zone);
+        list.push(
+            Command::new("model.zone", l.text("Heizone", "Driving zone"), go(Message::ZoneTool))
+                .icon(small("draw.filled-area"), large("draw.filled-area"))
+                .mode(zoning)
+                .enabled(loaded)
+                .detail(l.text("Tekent de omtrek van een heizone. De palen die erin geheid worden, krijgen de kop- en puntniveaus en de sondering van de zone.", "Draws the outline of a driving zone. The piles driven in it take the zone's head and tip level and its sounding.")),
+        );
+        // the piles selected with a driving zone are driven in it
+        list.push(
+            Command::new("model.assign-zone", l.text("Aan zone toewijzen", "Assign to zone"), go(Message::AssignToZone))
+                .icon(small("pile.columns"), large("pile.columns"))
+                .enabled(loaded && app.can_assign_to_zone())
+                .detail(l.text("Wijst de geselecteerde palen toe aan de geselecteerde heizone. Ze houden hun eigen waarden totdat ze aan de zone vergrendeld worden.", "Assigns the selected piles to the selected driving zone. They keep their own values until they are locked to the zone.")),
+        );
         // the grid of curtain walls: a line added or taken away, a bay's panel
         list.extend(crate::app::modeller::curtain::CurtainTool::ALL.map(|tool| {
             Command::new(tool.id(), tool.label(l), go(Message::CurtainTool(tool))).icon(small(tool.icon()), large(tool.icon())).mode(app.modeller.curtain == Some(tool)).enabled(loaded)
@@ -292,7 +390,11 @@ impl Studio {
             Command::new(kind.id(), kind.label(l), go(Message::Transform(kind)))
                 .icon(small(kind.icon()), large(kind.icon()))
                 .toggle(app.modeller.transform.as_ref().is_some_and(|t| t.kind == kind))
-                .enabled(!app.selected_modelled().is_empty() || app.modeller.transform.is_some() || app.drawn_picked().is_some() || (kind != crate::app::transform::TransformKind::Align && !app.picked_modelled_grids().is_empty()))
+                .enabled(if app.editing_mesh() {
+                    kind == crate::app::transform::TransformKind::Move && app.mesh_selection_count() > 0 && !app.edit_follows_cursor()
+                } else {
+                    !app.selected_modelled().is_empty() || app.modeller.transform.is_some() || app.drawn_picked().is_some() || (kind != crate::app::transform::TransformKind::Align && !app.picked_modelled_grids().is_empty())
+                })
         }));
         // the Edit tools of the Draw tab, on the line or shape picked on a floor plan
         list.push(
@@ -353,7 +455,7 @@ impl Studio {
                 .enabled(sheets),
         );
         list.push(
-            Command::new("sheets.export", l.text("Sheets exporteren…", "Export sheets…"), Msg::Dialog(Some(Dialog::SheetsExport)))
+            Command::new("sheets.export", l.text("Bladen exporteren…", "Export sheets…"), Msg::Dialog(Some(Dialog::SheetsExport)))
                 .icon(small("file.save-as"), large("file.save-as"))
                 .detail(l.text("Meerdere sheets tegelijk: als één PDF om te printen, of een PDF, DWG, DXF of SVG per sheet.", "Several sheets at once: as one PDF to print, or a PDF, DWG, DXF or SVG per sheet."))
                 .dialog()
@@ -373,11 +475,13 @@ impl Studio {
         );
         // dimensions, texts and sections in the floor plan or on the sheet shown
         let (annotatable, sections) = app.annotatable();
+        let in_scene = app.modeller.in_modeller && app.can_walk();
+        let dimension_on = if in_scene { app.measure.tool == Some(Tool::Dimension) } else { app.dimension_tool && annotatable };
         list.push(
-            Command::new("annotate.dimension", l.text("Maatvoering", "Dimension"), go(Message::DimensionTool(!app.dimension_tool)))
+            Command::new("annotate.dimension", l.text("Maatvoering", "Dimension"), go(Message::DimensionTool(!dimension_on)))
                 .icon(small("draw.dimension"), large("draw.dimension"))
-                .toggle(app.dimension_tool && annotatable)
-                .enabled(annotatable),
+                .toggle(dimension_on)
+                .enabled(annotatable || (in_scene && app.modeller.edit.is_none() && app.modeller.grid_edit.is_none() && app.modeller.sketch.is_none())),
         );
         // the standard dimensions of the drawing view shown
         let plan_shown = app.shown_drawing();
@@ -402,6 +506,14 @@ impl Studio {
                 .toggle(app.note_tool && !app.level_tool && annotatable)
                 .enabled(annotatable),
         );
+        for (id, all, nl, en) in [("annotate.label", false, "Label", "Label"), ("annotate.label-all", true, "Label per soort", "Label all of a kind")] {
+            list.push(
+                Command::new(id, l.text(nl, en), go(Message::LabelTool(Some(all))))
+                    .icon(small("draw.text"), large("draw.text"))
+                    .toggle(app.label_tool == Some(all) && plan_shown.as_deref().is_some_and(|v| app.document.plan(v).is_some()))
+                    .enabled(plan_shown.as_deref().is_some_and(|v| app.document.plan(v).is_some())),
+            );
+        }
         list.push(
             Command::new("annotate.level", l.text("Peilmaat", "Level mark"), go(Message::LevelTool(!(app.note_tool && app.level_tool))))
                 .icon(small("resource.level"), large("resource.level"))
@@ -414,17 +526,62 @@ impl Studio {
                 .toggle(app.section_tool && sections)
                 .enabled(sections),
         );
-        for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::SERVICES).chain(crate::app::modeller::ModelTool::APPLIANCES) {
+        for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::APPLIANCES) {
             let on = app.modeller.tool.is_some_and(|t| t.0 == tool);
-            list.push(Command::new(tool.id(), tool.label(l), go(Message::ModelTool(Some((tool, tool.label(l)))))).icon(small(tool.icon()), large(tool.icon())).mode(on).enabled(loaded));
+            let action=if cfg!(windows) && tool==crate::app::modeller::ModelTool::Stair {
+                Msg::DesignStudio("stair")
+            } else {go(Message::ModelTool(Some((tool, tool.label(l)))))};
+            list.push(Command::new(tool.id(), tool.label(l),action).icon(small(tool.icon()), large(tool.icon())).mode(on).enabled(loaded));
         }
-        // one button for the frame of a door or a window: it starts the one used last, and the
-        // strip of the tool switches between them
+        {
+            list.push(Command::new("project.trace", l.text("Referentie overnemen", "Trace reference"), go(Message::TraceDialog))
+                .icon(small("file.import"), large("file.import")).enabled(loaded).dialog());
+            list.push(Command::new("project.register", l.text("Tekeningenlijst inlezen", "Import drawing set"), go(Message::DrawingSetDialog))
+                .icon(small("file.import"), large("file.import")).enabled(loaded).dialog());
+            let stair=crate::app::modeller::ModelTool::Stair;
+            list.push(Command::new("studio.quick-stair",l.text("Eenvoudige trap","Basic stair"),go(Message::ModelTool(Some((stair,stair.label(l)))))).icon(small(stair.icon()),large(stair.icon())).enabled(loaded));
+            use crate::app::modeller::stair_studio::Action;
+            for (id, label, action, icon, enabled) in [
+                ("stair.place", l.text("Steektrap plaatsen", "Place straight stair"), Action::Place, "file.open", loaded),
+                ("stair.detail", l.text("Detailmodel toevoegen", "Add stair detail"), Action::Detail, "file.import", loaded && !cfg!(target_arch = "wasm32")),
+                ("stair.export", l.text("Steektrap exporteren", "Export straight stair"), Action::Export, "file.save-as", app.stair_project().is_some()),
+            ] {
+                list.push(Command::new(id, label, go(Message::StairDialog(action, l))).icon(small(icon), large(icon)).enabled(enabled).dialog());
+            }
+        }
+        {
+            use bim_core::Service::*;
+            for (id,service) in [
+                ("mep.supply",SupplyAir), ("mep.return",ReturnAir), ("mep.exhaust",ExhaustAir),
+                ("mep.heat",HeatingSupply), ("mep.heat-return",HeatingReturn), ("mep.gas",Gas),
+                ("mep.cold",ColdWater), ("mep.hot",HotWater), ("mep.waste",Waste),
+                ("mep.rain",RainWater), ("mep.power",Power), ("mep.data",Data),
+            ] {
+                let on=app.modeller.tool.is_some_and(|(t,_)|t.service()==Some(service.role()) &&
+                    app.modeller.placement.of(t).service==Some(service));
+                let icon=if matches!(service,Power|Data) { "draw.l-shape" } else { "draw.line" };
+                list.push(Command::new(id,suite_modeller::placement::service_label(service,l),Msg::ServiceRun(service))
+                    .icon(small(icon),large(icon)).mode(on).enabled(loaded));
+            }
+            list.push(Command::new("mep.network",l.text("Netwerk selecteren","Select network"),go(Message::SelectNetwork))
+                .icon(small("draw.line"),large("draw.line")).enabled(!app.selected_modelled().is_empty()));
+            list.push(Command::new("mep.open",l.text("Open uiteinden","Open ends"),Msg::OpenRuns)
+                .icon(small("draw.line"),large("draw.line")).enabled(loaded));
+        }
+        // the one linear tool, started as the kind of each command
+        for preset in crate::app::modeller::ModelTool::LINEAR {
+            let tool = crate::app::modeller::ModelTool::Linear(preset.kind);
+            let on = app.modeller.tool.is_some_and(|t| t.0 == tool) && (!preset.kind.has_section_choice() || app.modeller.placement.of(tool).round == preset.round);
+            list.push(Command::new(preset.id, preset.label(l), go(Message::LinearTool(preset.kind, preset.round))).icon(small(preset.icon), large(preset.icon)).mode(on).enabled(loaded));
+        }
+        // Quick place keeps the most recently used opening tool.
         {
             let frame = app.modeller.placement.frame;
             let on = app.modeller.tool.is_some_and(|t| t.0.opens());
+            let quick=go(Message::ModelTool(Some((frame, frame.label(l)))));
+            list.push(Command::new("studio.quick-frame",l.text("Eenvoudig kozijn","Basic frame"),quick.clone()).icon(small(frame.icon()),large(frame.icon())).enabled(loaded));
             list.push(
-                Command::new("model.frame", l.text("Kozijn", "Frame"), go(Message::ModelTool(Some((frame, frame.label(l))))))
+                Command::new("model.frame", l.text("Kozijn", "Frame"), if cfg!(windows){Msg::DesignStudio("frame")}else{quick})
                     .icon(small(frame.icon()), large(frame.icon()))
                     .mode(on)
                     .enabled(loaded),
@@ -432,6 +589,7 @@ impl Studio {
         }
         for tool in Tool::ALL {
             let (id, icon) = match tool {
+                Tool::Dimension => ("annotate.dimension", "draw.dimension"),
                 Tool::Distance => ("measure.distance", "measure.distance"),
                 Tool::Angle => ("measure.angle", "measure.angle"),
                 Tool::Area => ("measure.area", "measure.area"),
@@ -490,6 +648,20 @@ impl Studio {
             add("cloud.export-mesh", l.text("Mesh exporteren…", "Export mesh…"), "bcf.export", mesh, last && idle, l.text("Schrijft de laatst gemaakte mesh als OBJ, PLY, STL, DXF, DWG of IFC, op de coördinaten van de puntenwolk.", "Writes the mesh made last as OBJ, PLY, STL, DXF, DWG or IFC, at the coordinates of the point cloud."));
             add("cloud.drawing", l.text("Doorsnedetekening…", "Section drawing…"), "drawing.section", drawing, cloud && idle && boxed, l.text("Tekent de punten in een plak bij een vlak van de doorsnedebox als DXF of DWG: de plattegrond bij het bovenvlak, of een aanzicht.", "Draws the points in a slab at a face of the section box as DXF or DWG: the plan at the top face, or an elevation."));
             add("cloud.cancel", l.text("Stoppen", "Stop"), "edit.clear-all", cancel, running, l.text("Stopt de mesh, de export of de tekening die wordt gemaakt.", "Stops the mesh, the export or the drawing that is being made."));
+            // picking, deleting, moving and scaling points (the move and scale fields are in the right pane)
+            #[cfg(all(feature = "pointcloud", not(target_arch = "wasm32")))]
+            {
+                use crate::app::pointcloud::Pick;
+                let (picking, picked) = (app.cloud.points.picking, !app.cloud.points.picked.is_empty());
+                list.push(Command::new("cloud.pick", l.text("Kader slepen", "Drag a box"), go(Message::Pointcloud(Cloud::Picking))).icon(small("draw.rectangle"), large("draw.rectangle")).mode(picking).enabled(cloud).detail(l.text("Kiest de punten in een kader dat je over de 3D-weergave sleept. Shift voegt toe aan wat gekozen is.", "Picks the points in a box you drag over the 3D view. Shift adds to what is picked.")));
+                list.push(Command::new("cloud.pick-all", l.text("Alles kiezen", "Pick all"), go(Message::Pointcloud(Cloud::Pick(Pick::All)))).icon(small("object.show"), large("object.show")).enabled(cloud).detail(l.text("Kiest alle punten van de wolk.", "Picks all the points of the cloud.")));
+                list.push(Command::new("cloud.pick-none", l.text("Niets kiezen", "Pick none"), go(Message::Pointcloud(Cloud::Pick(Pick::None)))).icon(small("edit.clear-all"), large("edit.clear-all")).enabled(picked).detail(l.text("Laat de gekozen punten los.", "Lets go of the picked points.")));
+                list.push(Command::new("cloud.delete", l.text("Punten verwijderen", "Delete points"), go(Message::Pointcloud(Cloud::Delete))).icon(small("edit.delete"), large("edit.delete")).enabled(picked).detail(l.text("Haalt de gekozen punten uit de wolk. Ctrl+Z maakt het ongedaan; het bestand blijft ongemoeid.", "Takes the picked points out of the cloud. Ctrl+Z takes it back; the file is left as it is.")));
+            }
+            #[cfg(not(all(feature = "pointcloud", not(target_arch = "wasm32"))))]
+            for id in ["cloud.pick", "cloud.pick-all", "cloud.pick-none", "cloud.delete"] {
+                list.push(Command::new(id, id, go(Message::ToggleCloudDepth)).enabled(false));
+            }
             list.push(
                 Command::new("cloud.details", l.text("Gegevens", "Details"), Msg::Dialog(Some(Dialog::Cloud)))
                     .icon(small("status.info"), large("status.info"))
@@ -561,10 +733,15 @@ impl Studio {
         }
         for planned in PLANNED {
             #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
-            let message = planned.event().map(|e| go(Message::Collab(e)));
+            let (message, ready, mode) = (planned.event(&app.collab).map(|e| go(Message::Collab(e))), planned.enabled(&app.collab), planned.mode(&app.collab));
             #[cfg(not(all(feature = "validator", not(target_arch = "wasm32"))))]
-            let message: Option<Msg> = None;
-            list.push(Command::new(planned.id, planned.label(l), message.clone().unwrap_or(Msg::Dialog(None))).icon(small(planned.icon), large(planned.icon)).enabled(message.is_some()).detail(planned.detail(l)));
+            let (message, ready, mode): (Option<Msg>, bool, Option<bool>) = (None, false, None);
+            let mut command = Command::new(planned.id, planned.label(l), message.clone().unwrap_or(Msg::Dialog(None))).icon(small(planned.icon), large(planned.icon)).enabled(message.is_some() && ready).detail(planned.detail(l));
+            // a command that switches something shows whether it is on
+            if let Some(on) = mode {
+                command = command.mode(on);
+            }
+            list.push(command);
         }
         list
     }
@@ -579,6 +756,19 @@ impl Studio {
                 }
             }
         }
+        // in the Modeller the tooltip of a command names the letters that give it (WA, MV, ...)
+        if self.product() == Product::Modeller {
+            commands = commands
+                .into_iter()
+                .map(|c| match crate::app::modeller::key_actions::aliases_of(c.id) {
+                    Some(letters) => {
+                        let text = format!("{} ({letters})", c.description());
+                        c.detail(&text)
+                    }
+                    None => c,
+                })
+                .collect();
+        }
         self.keymap.apply(&mut commands);
         commands
     }
@@ -588,15 +778,16 @@ impl Studio {
         if kept.is_none() {
             // (made with the lock let go: the list asks for nothing of it)
             drop(kept);
+            let _timing = crate::frame_log::canvas("Commands");
             let made = self.commands();
             kept = self.commands_kept.lock().unwrap_or_else(|e| e.into_inner());
-            *kept = Some(made);
+            *kept = Some(std::sync::Arc::new(made));
         }
         kept.as_ref().and_then(|all| all.iter().find(|c| c.id == id)).cloned().unwrap_or_else(|| panic!("command {id}"))
     }
 
     /// The commands of the view being built, made once for it.
-    pub(super) fn commands_of_view(&self) -> Vec<Command<Msg>> {
+    pub(super) fn commands_of_view(&self) -> std::sync::Arc<Vec<Command<Msg>>> {
         let _ = self.command("file.open");
         self.commands_kept.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
     }
