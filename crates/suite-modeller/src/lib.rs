@@ -1198,7 +1198,7 @@ pub impl App {
         self.modeller.refusal = done.refused.first().map(|(_, why)| *why);
         self.show_modelled();
         let count = |name: &str| done.made.iter().filter(|(_, m)| m.name() == name).count();
-        let mut said: Vec<String> = [Meeting::OnFlange, Meeting::OnWeb, Meeting::InLine, Meeting::Foot]
+        let mut said: Vec<String> = [Meeting::OnFlange, Meeting::OnWeb, Meeting::InLine, Meeting::Foot, Meeting::Brace]
             .into_iter()
             .map(|m| (count(m.name()), m.name().to_lowercase()))
             .filter(|(n, _)| *n > 0)
@@ -1230,7 +1230,7 @@ pub impl App {
         let fits = |e: &Element| match kind {
             ConnectionKind::Cut => e.base() != bim_core::BaseKind::Connection,
             ConnectionKind::Butt | ConnectionKind::Apart => matches!(e.base(), bim_core::BaseKind::Linear | bim_core::BaseKind::System) || e.shape.is_wall(),
-            ConnectionKind::Mitre | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) => e.base() == bim_core::BaseKind::Linear,
+            ConnectionKind::Mitre | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) => e.base() == bim_core::BaseKind::Linear,
         };
         let picked: Vec<ElementId> = self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(fits)).collect();
         let [primary, secondary] = picked[..] else {

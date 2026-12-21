@@ -76,7 +76,8 @@ pub fn recipe(kind: &ConnectionKind) -> Option<Recipe> {
         ConnectionKind::Bend(Bend { radius, role }) => Recipe::Bend { radius, role: role.library_role()? },
         ConnectionKind::Tee(Tee { length, role }) => Recipe::Tee { length, role: role.library_role()? },
         ConnectionKind::Transition(Transition { length, role }) => Recipe::Transition { length, role: role.library_role()? },
-        ConnectionKind::Apart => return None,
+        // (the library has no gusset plates yet: one keeps the sizes it was made with)
+        ConnectionKind::Apart | ConnectionKind::Gusset(_) => return None,
     })
 }
 

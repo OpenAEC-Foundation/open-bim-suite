@@ -1169,7 +1169,7 @@ pub mod element_props {
         app.select_modelled(joint);
         let _ = app.update(Message::JoinKind(ConnectionKind::EndPlate(bim_core::join::EndPlate::default())));
         assert!(matches!(kind(&app), ConnectionKind::EndPlate(_)));
-        assert_eq!(app.modeller.model.evaluate(joint).unwrap().len(), 5, "a plate and four bolts");
+        assert_eq!(app.modeller.model.evaluate(joint).unwrap().len(), 9, "a plate, four bolts and the four welds of the member on the plate");
         assert_eq!(app.defined().map(|e| e.id), Some(joint), "still selected");
         type_in(&mut app, ElementField::PlateThickness, "0,02");
         type_in(&mut app, ElementField::BoltRows, "3");
@@ -1178,14 +1178,14 @@ pub mod element_props {
         type_in(&mut app, ElementField::BoltRows, "2,5");
         let ConnectionKind::EndPlate(plate) = kind(&app) else { panic!() };
         assert_eq!(plate.rows, 3, "not a whole number of bolts: kept");
-        // to a fin plate: a plate and three bolts, a hinge; two bolts typed
+        // to a fin plate: a plate, three bolts and a weld on each side of the plate, a hinge; two bolts typed
         let _ = app.update(Message::JoinKind(ConnectionKind::FinPlate(bim_core::join::FinPlate::default())));
-        assert_eq!((app.modeller.model.evaluate(joint).unwrap().len(), kind(&app).fixity()), (4, Some(bim_core::Fixity::Pinned)));
+        assert_eq!((app.modeller.model.evaluate(joint).unwrap().len(), kind(&app).fixity()), (6, Some(bim_core::Fixity::Pinned)));
         type_in(&mut app, ElementField::BoltRows, "2");
         type_in(&mut app, ElementField::PlateMargin, "0.05");
         let ConnectionKind::FinPlate(plate) = kind(&app) else { panic!() };
         assert_eq!((plate.rows, plate.edge), (2, 0.05));
-        assert_eq!(app.modeller.model.evaluate(joint).unwrap().len(), 3);
+        assert_eq!(app.modeller.model.evaluate(joint).unwrap().len(), 5, "a plate, two bolts and its two welds");
         // and back to a mitre
         let _ = app.update(Message::JoinKind(ConnectionKind::Butt));
         assert_eq!(kind(&app), ConnectionKind::Butt);
