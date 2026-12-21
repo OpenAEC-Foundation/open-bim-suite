@@ -4352,6 +4352,31 @@ pub mod sketch {
     }
 
     #[test]
+    fn the_sketch_of_a_floor_or_a_roof_lands_on_the_grid_lines_and_the_faces_of_the_model() {
+        let mut app = modelling();
+        // grid lines at y = 5.08 and x = -8.16, and a block whose east face is at x = 24.005
+        app.add_grid_line(DVec2::new(-14.44, 5.08), DVec2::new(40.0, 5.08)).unwrap();
+        app.add_grid_line(DVec2::new(-8.16, -7.47), DVec2::new(-8.16, 20.0)).unwrap();
+        let block = bim_core::PointDef { at: DVec3::new(20.0, -10.0, 0.0), rotation: 0.0, size: DVec3::new(8.01, 8.0, 2.0), opening: None, mirrored: false, role: Default::default() };
+        app.add_element("Block", None, Shape::Point(block)).unwrap();
+        app.show_modelled();
+        let _ = app.update(Message::ModelTool(Some((suite_modeller::ModelTool::Slab, "Slab"))));
+        // beside the grid line: on it, whole along it; beside the crossing of the two: on it
+        click(&mut app, 3.4567, 5.11);
+        click(&mut app, -8.13, 5.05);
+        // beside the block's east face and beside its corner
+        click(&mut app, 24.06, -7.4321);
+        click(&mut app, 24.04, -5.97);
+        let sketch = app.modeller.sketch.as_ref().unwrap();
+        let points: Vec<DVec2> = sketch.segments.iter().map(|s| s.a).chain(sketch.segments.last().map(|s| s.b)).collect();
+        let want = [DVec2::new(3.46, 5.08), DVec2::new(-8.16, 5.08), DVec2::new(24.005, -7.43), DVec2::new(24.005, -6.0)];
+        assert_eq!(points.len(), 4, "{points:?}");
+        for (p, w) in points.iter().zip(want) {
+            assert!(p.distance(w) < 1e-9, "{p} for {w}: {points:?}");
+        }
+    }
+
+    #[test]
     fn the_slab_tool_opens_a_sketch_and_an_l_drawn_with_lines_becomes_a_floor() {
         let mut app = new_floor();
         assert!(app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && s.tool == SketchTool::Line));

@@ -1071,11 +1071,60 @@ pub impl App {
         let own = sketch.points().into_iter().filter(|p| but.is_none_or(|b| b.distance(*p) > MEET));
         // a floor's sketch takes the points of other elements too, in plan; a wall's its own
         let others: Vec<DVec2> = if sketch.face.is_none() { self.snap_points_except(sketch.element.unwrap_or(ElementId(0))).into_iter().map(|q| q.truncate()).collect() } else { Vec::new() };
+        // in plan the model is there to draw to: the corners of the faces of its elements and the
+        // middles of their sides, seen at the element's foot or at its top (with perspective the
+        // top of a wall does not lie over its foot)
+        let plan = sketch.face.is_none() && but.is_none();
+        let except = sketch.element.unwrap_or(ElementId(0));
+        let level = sketch.lift(DVec2::ZERO).z;
+        let seen = |q: DVec2, heights: [f64; 3]| heights.into_iter().filter_map(|z| self.on_screen(q.extend(z), width, height)).map(|s| (s.0 - x).hypot(s.1 - y)).min_by(f32::total_cmp);
+        let mut corners: Vec<(DVec2, f32)> = Vec::new();
+        if plan && (self.modeller.snaps.end || self.modeller.snaps.middle) {
+            for (ring, foot, top) in super::snaps::SnapsExt::face_outlines_except(self, except) {
+                for k in 0..ring.len() {
+                    let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+                    let middle = (self.modeller.snaps.middle && a.distance(b) >= 0.3).then_some((a + b) / 2.0);
+                    for q in self.modeller.snaps.end.then_some(a).into_iter().chain(middle) {
+                        if let Some(d) = seen(q, [level, foot, top]) {
+                            corners.push((q, d));
+                        }
+                    }
+                }
+            }
+        }
         let near = own
             .chain(others)
             .filter_map(|q| self.on_screen(sketch.lift(q), width, height).map(|s| (q, (s.0 - x).hypot(s.1 - y))))
+            .chain(corners)
             .filter(|(_, d)| *d <= REACH)
             .min_by(|a, b| a.1.total_cmp(&b.1));
+        // a line of the model under the cursor: a grid line, an axis or an edge, or the face of
+        // an element. The point lies on it, on whole centimetres along it.
+        let on_model = || -> Option<DVec2> {
+            if !plan || !self.modeller.snaps.line {
+                return None;
+            }
+            let lines = self.snap_lines_except(except).into_iter().map(|l| (l.0, l.1, [level; 3]));
+            let faces = super::snaps::SnapsExt::face_lines_except(self, except).into_iter().map(|(a, b, foot, top)| (a, b, [level, foot, top]));
+            lines
+                .chain(faces)
+                .flat_map(|(a, b, heights)| {
+                    heights.into_iter().filter_map(move |z| {
+                        let (sa, sb) = (self.on_screen(a.extend(z), width, height)?, self.on_screen(b.extend(z), width, height)?);
+                        let (dx, dy) = (sb.0 - sa.0, sb.1 - sa.1);
+                        let long = dx * dx + dy * dy;
+                        if long < 1e-6 {
+                            return None;
+                        }
+                        let t = (((x - sa.0) * dx + (y - sa.1) * dy) / long).clamp(0.0, 1.0);
+                        let off = (sa.0 + dx * t - x).hypot(sa.1 + dy * t - y);
+                        Some((super::snaps::on_whole_cm(a, b, a + (b - a) * t as f64, self.modeller.snaps.round), off))
+                    })
+                })
+                .filter(|(_, off)| *off <= REACH)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(c, _)| c)
+        };
         let free = match near {
             Some((q, _)) => Some(q),
             // on a line of the sketch under the cursor, so a line drawn to it meets it; a point
@@ -1085,7 +1134,7 @@ pub impl App {
                 match self.sketch_line_within(x, y, width, height, ON_LINE).filter(|_| but.is_none()) {
                     // the rounded point brought onto the line, so it stays on round figures
                     Some((index, at)) => sketch.segments.get(index).map(|s| s.at(s.along(rounded.unwrap_or(at)))),
-                    None => rounded,
+                    None => on_model().or(rounded),
                 }
             }
         }?;
