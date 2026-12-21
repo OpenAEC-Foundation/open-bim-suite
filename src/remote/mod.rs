@@ -2577,8 +2577,9 @@ mod tests {
         let site = run(&mut app, "construction_aids", json!({ "cages": cages, "name": "Aids.ifcx" })).unwrap();
         assert_eq!(site["machines"].as_u64(), Some(9));
         // the machines alone, one of them where it is said to stand
-        let alone = run(&mut app, "construction_aids", json!({ "aids": false, "machines": { "Truck mixer": { "at": [50.0, 60.0], "turned": 90 } } })).unwrap();
+        let alone = run(&mut app, "construction_aids", json!({ "aids": false, "machines": { "Truck mixer": { "at": [50.0, 60.0], "turned": 90 } }, "objects": [{ "name": "Site cabin", "outline": [[70, 0], [76, 0], [76, 3], [70, 3]], "height": 2.6, "colour": [1, 0, 0.5] }] })).unwrap();
         assert_eq!((alone["cages"].as_u64(), alone["machines"].as_u64(), alone["ground"].as_f64().map(|g| (g * 10.0).round())), (Some(0), Some(9), Some(-4.0)));
+        assert!(alone["text"].as_str().unwrap().contains("Site cabin"));
         let mixer = alone["stands"].as_array().unwrap().iter().find(|s| s["name"] == "Truck mixer").unwrap();
         assert_eq!((mixer["at"][0].as_f64(), mixer["at"][1].as_f64(), mixer["turned"].as_f64()), (Some(50.0), Some(60.0), Some(90.0)));
         assert!(run(&mut app, "construction_aids", json!({ "aids": false, "equipment": false })).is_err());

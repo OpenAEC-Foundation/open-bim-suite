@@ -183,6 +183,39 @@ pub struct Place {
     pub turned: f32,
 }
 
+/// What stands on a site beside the machines, as a drawing of the site has it: a cabin, a
+/// container, a place to store or to unload. Its outline seen from above (corners in order, no
+/// dents), how high it is and its colour.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Block {
+    pub name: String,
+    pub outline: Vec<Vec2>,
+    pub height: f32,
+    pub colour: [f32; 3],
+}
+
+/// The block over `outline` from `low` to `high`.
+fn prism(outline: &[Vec2], low: f32, high: f32) -> Mesh {
+    let mut mesh = Mesh::default();
+    if outline.len() < 3 || high <= low {
+        return mesh;
+    }
+    // counted against the clock, so every face looks out
+    let area: f32 = (0..outline.len()).map(|k| outline[k].perp_dot(outline[(k + 1) % outline.len()])).sum();
+    let ring: Vec<Vec2> = if area < 0.0 { outline.iter().rev().copied().collect() } else { outline.to_vec() };
+    let n = ring.len() as u32;
+    let foot: Vec<u32> = ring.iter().map(|p| mesh.point(p.extend(low))).collect();
+    let head: Vec<u32> = ring.iter().map(|p| mesh.point(p.extend(high))).collect();
+    for k in 0..n as usize {
+        let j = (k + 1) % n as usize;
+        mesh.indices.extend([foot[k], foot[j], head[j], foot[k], head[j], head[k]]);
+        if k >= 1 && j != 0 {
+            mesh.indices.extend([head[0], head[k], head[j], foot[0], foot[j], foot[k]]);
+        }
+    }
+    mesh
+}
+
 /// Where a machine was put: its name, its middle and its turn.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stand {
@@ -242,9 +275,9 @@ fn machine(k: usize, at: Vec3, ahead: Vec2) -> Machine {
 
 /// The machines beside the foundation of `hosts`, as a layer: an element per machine and
 /// colour. A machine stands where `places` says (by its name), else in its row beside the
-/// foundation. Without hosts there is no site to stand on. With the layer: where each machine
-/// was put, and the level they stand on.
-pub fn equipment(hosts: &[Host], places: &HashMap<String, Place>) -> Option<(Layer, Vec<Stand>, f32)> {
+/// foundation. `blocks` stand on the same level, where they are said to. Without hosts there is
+/// no site to stand on. With the layer: where each machine was put, and the level they stand on.
+pub fn equipment(hosts: &[Host], places: &HashMap<String, Place>, blocks: &[Block]) -> Option<(Layer, Vec<Stand>, f32)> {
     let all: Vec<Vec3> = hosts.iter().flat_map(|h| h.points.iter().copied()).collect();
     // the site runs the way most of its footing beams do, by their length, square to it counted
     // too (the way the building stands), not the way a cloud of piles happens to spread or one
@@ -288,6 +321,10 @@ pub fn equipment(hosts: &[Host], places: &HashMap<String, Place>) -> Option<(Lay
         }
         stands.push(Stand { name, at, turned: place.turned });
     }
+    for block in blocks {
+        let props = serde_json::json!({ "Name": block.name, "IfcType": "IfcGeographicElement", "Stage": "Equipment", "Height": format!("{:.2} m", block.height) });
+        made.coloured(prism(&block.outline, site.high, site.high + block.height), props, block.colour);
+    }
     Some((made.layer, stands, site.high))
 }
 
@@ -304,7 +341,7 @@ mod tests {
     fn the_machines_stand_beside_the_foundation_on_its_level() {
         // a foundation of 30 x 10 m, its top 0.4 m under zero
         let hosts = [host(false, [0.0, 0.0, -1.0], [30.0, 0.4, -0.4]), host(false, [0.0, 9.6, -1.0], [30.0, 10.0, -0.4]), host(true, [5.0, 0.1, -18.0], [5.2, 0.3, -1.0])];
-        let (layer, stands, ground) = equipment(&hosts, &HashMap::new()).expect("a site");
+        let (layer, stands, ground) = equipment(&hosts, &HashMap::new(), &[]).expect("a site");
         let count = stands.len();
         assert_eq!((count, ground), (MACHINES.len(), -0.4));
         let names: Vec<String> = layer.props.iter().filter_map(|(_, p)| serde_json::from_str::<serde_json::Value>(p).ok()?["Name"].as_str().map(String::from)).collect();
@@ -324,7 +361,7 @@ mod tests {
         // a machine the project puts elsewhere stands there, turned as it says; the others stay
         let rig = stands[0].clone();
         let places = HashMap::from([("Pile rig".to_string(), Place { at: Some(Vec2::new(-40.0, -40.0)), turned: 90.0 })]);
-        let (moved, again, _) = equipment(&hosts, &places).expect("a site");
+        let (moved, again, _) = equipment(&hosts, &places, &[]).expect("a site");
         assert_eq!((again[0].at, again[0].turned, &again[1..]), (Vec2::new(-40.0, -40.0), 90.0, &stands[1..]));
         assert!(rig.at.distance(again[0].at) > 30.0);
         let around = moved.positions.chunks_exact(3).filter(|p| (Vec2::new(p[0], p[1]) - Vec2::new(-40.0, -40.0)).length() < 6.0).count();
@@ -333,9 +370,21 @@ mod tests {
         // beams do, here along x and y
         let slant = Host { name: "s".into(), key: "s".into(), pile: false, points: (0..8).map(|k| Vec3::new(if k & 1 == 0 { 0.0 } else { 20.0 }, if k & 1 == 0 { 0.0 } else { 20.0 }, if k & 4 == 0 { -1.0 } else { -0.4 }) + Vec3::new(-0.2, 0.2, 0.0) * if k & 2 == 0 { -1.0 } else { 1.0 }).collect() };
         let askew = [slant, host(false, [0.0, 0.0, -1.0], [30.0, 0.4, -0.4]), host(false, [0.0, 0.0, -1.0], [0.4, 20.0, -0.4]), host(true, [0.0, 20.0, -9.0], [0.3, 20.3, -1.0]), host(true, [29.0, 0.0, -9.0], [29.3, 0.3, -1.0]), host(true, [0.0, 0.0, -9.0], [0.3, 0.3, -1.0])];
-        let (_, rows, _) = equipment(&askew, &HashMap::new()).expect("a site");
+        let (_, rows, _) = equipment(&askew, &HashMap::new(), &[]).expect("a site");
         assert!((rows[2].at.y - rows[3].at.y).abs() < 1.0 && (rows[4].at.y - rows[8].at.y).abs() < 1e-3, "{rows:?}");
+        // a cabin of the site's drawing stands where it is drawn, on the level of the site
+        let cabin = Block { name: "Site cabin".into(), outline: vec![Vec2::new(60.0, 0.0), Vec2::new(60.0, 3.0), Vec2::new(66.0, 3.0), Vec2::new(66.0, 0.0)], height: 2.6, colour: [1.0, 0.0, 0.5] };
+        let (with, _, _) = equipment(&hosts, &HashMap::new(), &[cabin]).expect("a site");
+        assert_eq!(with.elements.len(), layer.elements.len() + 1);
+        let said: serde_json::Value = serde_json::from_str(&with.props.last().unwrap().1).unwrap();
+        assert_eq!((said["Name"].as_str(), said["IfcType"].as_str()), (Some("Site cabin"), Some("IfcGeographicElement")));
+        let own: Vec<&[f32]> = with.positions.chunks_exact(3).filter(|p| p[0] >= 59.9).collect();
+        let (lo, hi) = own.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p[2]), hi.max(p[2])));
+        assert!(own.len() == 36 && (lo + 0.4).abs() < 1e-5 && (hi - 2.2).abs() < 1e-5, "{} {lo} {hi}", own.len());
+        // its faces look out: the one on top looks up
+        let up = with.normals.chunks_exact(3).zip(with.positions.chunks_exact(3)).filter(|(_, p)| p[0] >= 59.9 && p[2] > 2.0).filter(|(n, _)| n[2] > 0.9).count();
+        assert_eq!(up, 6);
         // no site, no equipment
-        assert!(equipment(&[], &HashMap::new()).is_none());
+        assert!(equipment(&[], &HashMap::new(), &[]).is_none());
     }
 }

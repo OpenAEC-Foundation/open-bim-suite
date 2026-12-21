@@ -159,8 +159,8 @@ pub fn cage_bars(b: &Boxed, cage: &Cage, cover: f32) -> Vec<Bar> {
 /// A mesh in the making: corners and the triangles between them.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Mesh {
-    positions: Vec<f32>,
-    indices: Vec<u32>,
+    pub(super) positions: Vec<f32>,
+    pub(super) indices: Vec<u32>,
 }
 
 impl Mesh {

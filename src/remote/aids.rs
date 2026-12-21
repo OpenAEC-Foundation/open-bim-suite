@@ -7,7 +7,7 @@
 
 use crate::app::App;
 use serde_json::{json, Value};
-use suite_domain::scene::equipment::{equipment, Place};
+use suite_domain::scene::equipment::{equipment, Block, Place};
 use suite_domain::scene::stages::{aids, Cage, Host, Settings};
 
 type Answer = Result<Value, String>;
@@ -63,7 +63,9 @@ fn is(said: &str, words: &[String]) -> bool {
 /// machines come as a model of their own. `machines` says where a machine stands, by its name:
 /// `{ at: [x, y], turned }` (metres as the view shows them, degrees); the others stand in their
 /// rows beside the foundation. The answer says where each stands (`stands`) and on what level
-/// (`ground`).
+/// (`ground`). `objects` is what else stands on the site, as its drawing has it (a cabin, a
+/// container, a place to store): `{ name, outline: [[x, y], ...], height, colour: [r, g, b] }`,
+/// metres and 0 to 1.
 /// Answers with `text` (the IFCX file) and how many of each aid were made.
 pub fn command(app: &App, a: &Value) -> Answer {
     let model = app.model.clone().ok_or("no model is open")?;
@@ -124,7 +126,18 @@ pub fn command(app: &App, a: &Value) -> Answer {
                 (name.clone(), Place { at, turned: p.get("turned").and_then(Value::as_f64).unwrap_or(0.0) as f32 })
             })
             .collect();
-        if let Some((layer, stood, level)) = equipment(&hosts, &places) {
+        let blocks: Vec<Block> = a
+            .get("objects")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|o| {
+                let outline: Vec<glam::Vec2> = o.get("outline")?.as_array()?.iter().filter_map(|p| Some(glam::Vec2::new(p.get(0)?.as_f64()? as f32, p.get(1)?.as_f64()? as f32))).collect();
+                let colour: Vec<f32> = o.get("colour").and_then(Value::as_array).into_iter().flatten().filter_map(|c| c.as_f64().map(|c| c as f32)).collect();
+                Some(Block { name: o.get("name")?.as_str()?.to_string(), outline, height: o.get("height").and_then(Value::as_f64).unwrap_or(2.5) as f32, colour: <[f32; 3]>::try_from(colour).unwrap_or([0.7, 0.7, 0.7]) })
+            })
+            .collect();
+        if let Some((layer, stood, level)) = equipment(&hosts, &places, &blocks) {
             layers.push(layer);
             stands = stood.iter().map(|s| json!({ "name": s.name, "at": [s.at.x, s.at.y], "turned": s.turned })).collect();
             ground = json!(level);

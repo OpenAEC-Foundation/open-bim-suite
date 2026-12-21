@@ -23,12 +23,12 @@ const cagesOf = (project) => platformOf(project).cages ?? CAGES;
 const AIDS = "Construction aids.ifcx";
 const EQUIPMENT = "Site equipment.ifcx";
 // where the machines of the site stand, when the project put them elsewhere than in their rows
-const equipmentOf = (project) => ({ ground: 0, places: {}, ...(platformOf(project).equipment ?? {}) });
+const equipmentOf = (project) => ({ ground: 0, places: {}, objects: [], ...(platformOf(project).equipment ?? {}) });
 const folderOf = (project) => project.file.replace(/[.]project[.]ifcx$/, "");
 
 /** Makes the machines of the site anew, as the model Site equipment of the project, each where `places` says. */
 async function makeEquipment(project, run, known, places) {
-  const made = await run("construction_aids", { aids: false, name: EQUIPMENT, piles: known.piles, footings: known.footings, machines: places });
+  const made = await run("construction_aids", { aids: false, name: EQUIPMENT, piles: known.piles, footings: known.footings, machines: places, objects: equipmentOf(project).objects });
   const folder = folderOf(project);
   const answer = await fetch(`${folder}/${encodeURIComponent(EQUIPMENT)}`, { method: "PUT", body: made.text });
   if (!answer.ok) throw new Error(`the project's folder does not take the file (HTTP ${answer.status})`);
@@ -342,7 +342,7 @@ function Day({ project, run, ready, editable, keep, reloadModel }) {
     setSaid("Putting the machine there…");
     try {
       const made = await makeEquipment(project, run, wordsOf(project), places);
-      await keep(withPlatform(project.source, { equipment: { ground: made.made.ground ?? site.ground, places } }));
+      await keep(withPlatform(project.source, { equipment: { ...site, ground: made.made.ground ?? site.ground, places } }));
       elements.current = null;
       await reloadModel?.(made.path);
       setSaid(null);
