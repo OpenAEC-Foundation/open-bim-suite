@@ -1486,7 +1486,7 @@ mod tests {
         let joint = add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::EndPlate(plate), column, b)));
         assert_eq!(m.get(joint).unwrap().class(), "IfcElementAssembly");
         let parts = m.evaluate(joint).unwrap();
-        assert_eq!(parts.len(), 5, "a plate and four bolts");
+        assert_eq!(parts.len(), 9, "a plate, four bolts and the four welds of the beam on the plate");
         // the beam stops at the plate: 0.15 + 0.015 from the column's axis
         let beam_after = m.evaluate(b).unwrap()[0].solid.volume();
         assert!((beam_before - beam_after - 0.165 * 0.2 * 0.4).abs() < 1e-9, "{beam_before} - {beam_after}");
@@ -1513,7 +1513,7 @@ mod tests {
         let joint = add(&mut m, Shape::Connection(ConnectionDef::new(kind, column, b)));
         assert_eq!(m.get(joint).unwrap().class(), "IfcElementAssembly");
         let parts = m.evaluate(joint).unwrap();
-        assert_eq!(parts.iter().map(|p| p.class).collect::<Vec<_>>(), ["IfcPlate", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcMechanicalFastener"]);
+        assert_eq!(parts.iter().map(|p| p.class).collect::<Vec<_>>(), ["IfcPlate", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcFastener", "IfcFastener"], "a plate, three bolts and a weld on each side of the plate");
         // the plate: 90 by 240 by 10 with three 22 mm holes
         let hole = crate::profile::Profile::circle(0.022).unwrap().area();
         assert!((parts[0].solid.volume() - (0.09 * 0.24 - 3.0 * hole) * 0.01).abs() < 1e-9, "{}", parts[0].solid.volume());
@@ -1546,7 +1546,7 @@ mod tests {
         assert_eq!(kind.fixity(), Some(crate::Fixity::Rigid));
         let splice = add(&mut m, Shape::Connection(ConnectionDef::new(kind, a, b)));
         assert_eq!(m.get(splice).unwrap().class(), "IfcElementAssembly");
-        assert_eq!(m.evaluate(splice).unwrap().len(), 6, "two plates and four bolts");
+        assert_eq!(m.evaluate(splice).unwrap().len(), 14, "two plates, four bolts and four welds on each plate");
         assert!(m.evaluate(a).unwrap()[0].solid.volume() < before, "the beam makes room for its plate");
         // a steel column on a concrete pile: a base plate, a hinge to the analysis
         let pile = add(&mut m, Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(20.0, 0.0, -8.0), end: DVec3::new(20.0, 0.0, 0.0), profile: ProfileDef::Rectangle { width: 0.4, height: 0.4 }, roll: 0.0 }));

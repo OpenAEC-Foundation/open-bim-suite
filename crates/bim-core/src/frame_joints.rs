@@ -120,7 +120,14 @@ pub fn end_plate(section: Section) -> EndPlate {
         hole,
         rows: if section.depth < 0.3 { 2 } else if section.depth < 0.5 { 3 } else { 4 },
         follows_profile: false,
+        weld: throat(section.flange.min(up(section.flange.max(0.01), 0.005))),
     }
+}
+
+/// The throat of a fillet weld on steel `thin` thick: half of it, in whole millimetres, 3 mm at
+/// least and 8 at most.
+pub fn throat(thin: f64) -> f64 {
+    up(0.5 * thin, 0.001).clamp(0.003, 0.008)
 }
 
 /// The fin plate of a member with `section`: as thick as its web and at least 8 mm, in whole
@@ -131,7 +138,7 @@ pub fn fin_plate(section: Section) -> Option<FinPlate> {
     let flat = section.depth - 2.0 * (section.flange + section.root);
     let rows = |edge: f64| ((flat / (2.0 * edge)) + 1e-9).floor().min(6.0);
     let (bolt, edge) = if section.depth >= 0.2 && rows(0.04) >= 2.0 { (0.020, 0.04) } else { (0.016, 0.03) };
-    (section.open && rows(edge) >= 2.0).then(|| FinPlate { thickness: up(section.web.max(0.008), 0.002), gap: 0.01, edge, bolt, hole: bolt + 0.002, rows: rows(edge) as u32 })
+    (section.open && rows(edge) >= 2.0).then(|| FinPlate { thickness: up(section.web.max(0.008), 0.002), gap: 0.01, edge, bolt, hole: bolt + 0.002, rows: rows(edge) as u32, weld: throat(up(section.web.max(0.008), 0.002)) })
 }
 
 /// The base plate of a column with `section`: one and a half times as thick as its flange and at
@@ -139,9 +146,9 @@ pub fn fin_plate(section: Section) -> Option<FinPlate> {
 /// deep stands on 15 mm with M20 anchors.
 pub fn base_plate(section: Section) -> BasePlate {
     if section.depth < 0.16 {
-        return BasePlate { thickness: 0.015, margin: 0.07, grout: 0.03, bolt: 0.020, hole: 0.026, length: 0.3 };
+        return BasePlate { thickness: 0.015, margin: 0.07, grout: 0.03, bolt: 0.020, hole: 0.026, length: 0.3, weld: throat(section.flange) };
     }
-    BasePlate { thickness: up((1.5 * section.flange).max(0.02), 0.005).min(0.04), ..BasePlate::default() }
+    BasePlate { thickness: up((1.5 * section.flange).max(0.02), 0.005).min(0.04), weld: throat(section.flange), ..BasePlate::default() }
 }
 
 /// What is short in the bolt distances of a connection: from a bolt to an edge at least 1.2
@@ -483,6 +490,32 @@ mod tests {
         assert!(matches!(&m.get(butt).unwrap().shape, Shape::Connection(c) if matches!(c.kind, ConnectionKind::EndPlate(_))));
         assert_eq!(m.get(butt).unwrap().name, "End plate");
         assert_eq!((done.made.len(), m.len()), (8, before + 7));
+    }
+
+    #[test]
+    fn a_connection_has_its_welds_as_parts_sized_by_the_steel_they_join() {
+        // half the thinner steel, in whole millimetres, between 3 and 8
+        assert_eq!((throat(0.0107), throat(0.004), throat(0.03)), (0.006, 0.003, 0.008));
+        let (mut m, [_, a, b, _, first, _, _, tie]) = portal();
+        let done = m.connect_frame();
+        let parts_of = |primary: ElementId, secondary: ElementId| {
+            let id = done.made.iter().map(|(id, _)| *id).find(|id| matches!(&m.get(*id).unwrap().shape, Shape::Connection(c) if (c.primary, c.secondary) == (primary, secondary))).unwrap();
+            m.evaluate(id).unwrap()
+        };
+        // the beam on its end plate: a weld along each flange and on each side of the web
+        let knee = parts_of(a, first);
+        let welds: Vec<_> = knee.iter().filter(|p| p.class == "IfcFastener").collect();
+        assert_eq!(welds.len(), 4);
+        // along a flange: the width of an IPE 300 (150 mm) of a 6 mm throat: 150 × 6² (mm³)
+        let longest = welds.iter().map(|w| w.solid.volume()).fold(0.0, f64::max);
+        assert!((welds[0].solid.volume() - 0.15 * 0.006 * 0.006).abs() < 1e-9, "{}", welds[0].solid.volume());
+        assert!(longest >= welds[0].solid.volume());
+        // the tie's fin plate: a weld on each side of the plate, as long as the plate is high
+        let fin = parts_of(b, tie);
+        let welds: Vec<_> = fin.iter().filter(|p| p.class == "IfcFastener").collect();
+        assert_eq!(welds.len(), 2);
+        let plate = fin_plate(section("IPE 160")).unwrap();
+        assert!((welds[0].solid.volume() - plate.size().1 * plate.weld * plate.weld).abs() < 1e-9, "{}", welds[0].solid.volume());
     }
 
     #[test]
