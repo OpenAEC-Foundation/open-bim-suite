@@ -492,7 +492,12 @@ pub impl App {
     /// moved to its location line, and, chained to a wall placed on a face before, starting
     /// where the two axes cross.
     fn wall_axis(&self, a: DVec3, b: DVec3, s: &Settings) -> (DVec3, DVec3) {
-        let thickness = s.kind.as_deref().and_then(|id| bim_core::element::BuildUpDef::from_library(&self.library, id)).map_or(s.width, |b| b.thickness());
+        // as thick as the wall that is placed: a type of one layer is as thick as was typed, not
+        // as the type of the list is
+        let thickness = match crate::tool_shape(ModelTool::Wall, a, b, 0.0, 0.0, s, &self.library) {
+            Shape::Planar(wall) => wall.thickness,
+            _ => s.width,
+        };
         let shift = s.location.shift(thickness);
         let d = (b - a).truncate();
         if shift == 0.0 || d.length() <= 0.0 {

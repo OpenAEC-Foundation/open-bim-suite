@@ -3388,6 +3388,22 @@ pub mod placement {
     }
 
     #[test]
+    fn a_wall_on_its_face_lies_half_its_own_thickness_in_whatever_the_type_of_the_list() {
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        // a concrete wall of the list, 200 thick, typed thinner: a wall of 100
+        place(&mut app, PlaceMessage::Kind(Some("wall.concrete-200".into())));
+        place(&mut app, PlaceMessage::Field(PlaceField::Width, "0.1".into()));
+        place(&mut app, PlaceMessage::Location(LocationLine::Exterior));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 6.0, 0.0);
+        let placed = wall(&app, 1);
+        assert!((placed.thickness - 0.1).abs() < 1e-9, "{}", placed.thickness);
+        let (start, end, ..) = ends(&placed);
+        assert!((start - DVec2::new(0.0, 0.05)).length() < 1e-9 && (end.y - 0.05).abs() < 1e-9, "{start:?} {end:?}");
+    }
+
+    #[test]
     fn without_chain_the_next_wall_starts_afresh() {
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Wall, "Wall")));
