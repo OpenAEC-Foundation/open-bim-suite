@@ -35,6 +35,8 @@ use iced::Element;
 const HOLD: f64 = 0.05;
 /// In the Grids choice, an end holds on to a grid line within this of it (metres).
 const GRID_REACH: f64 = 0.25;
+/// In the other choices, an end that lies on a grid line (within this of it) holds on to it.
+const ON_GRID: f64 = 0.002;
 
 /// The drawing a dimension is in, as far as it matters here: how a model point lies in it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -193,10 +195,13 @@ pub impl App {
     fn hold_in(&self, plane: Plane, choice: DimensionReference, q: [f64; 2]) -> Option<([f64; 2], Anchor)> {
         let q = DVec2::from_array(q);
         if choice == DimensionReference::Grids && plane == Plane::Plan {
-            return self.hold_on_grid(q);
+            return self.hold_on_grid(q, GRID_REACH);
         }
+        // an end put on a grid line (the click lands on one) holds on to it, unless it lies on
+        // an element as well: then that is what it measures
+        let on_grid = || (plane == Plane::Plan).then(|| self.hold_on_grid(q, ON_GRID)).flatten();
         let project = self.modeller.model.grid;
-        let (id, shape) = self
+        let found = self
             .modeller
             .model
             .iter()
@@ -209,7 +214,8 @@ pub impl App {
                 (off <= HOLD).then_some((e.id, shape, (off, size)))
             })
             .min_by(|a, b| a.2.0.total_cmp(&b.2.0).then(a.2.1.total_cmp(&b.2.1)))
-            .map(|(id, shape, _)| (id, shape))?;
+            .map(|(id, shape, _)| (id, shape));
+        let Some((id, shape)) = found else { return on_grid() };
         let (points, along) = frame(&shape, plane);
         let point = (0..points.len()).min_by(|a, b| points[*a].distance(q).total_cmp(&points[*b].distance(q)))?;
         let from = q - points[point];
@@ -232,7 +238,7 @@ pub impl App {
     }
 
     /// The end on the grid line nearest to `q` within [`GRID_REACH`]: its foot there.
-    fn hold_on_grid(&self, q: DVec2) -> Option<([f64; 2], Anchor)> {
+    fn hold_on_grid(&self, q: DVec2, reach: f64) -> Option<([f64; 2], Anchor)> {
         let (index, g, _) = self
             .modeller
             .model
@@ -240,7 +246,7 @@ pub impl App {
             .iter()
             .enumerate()
             .map(|(i, g)| (i, g, off_segment(q, g.start, g.end)))
-            .filter(|(_, _, off)| *off <= GRID_REACH)
+            .filter(|(_, _, off)| *off <= reach)
             .min_by(|a, b| a.2.total_cmp(&b.2))?;
         let along = (g.end - g.start).try_normalize()?;
         let t = (q - g.start).dot(along).clamp(0.0, (g.end - g.start).length());

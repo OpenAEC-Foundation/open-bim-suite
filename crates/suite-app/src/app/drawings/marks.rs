@@ -452,7 +452,8 @@ impl App {
             snaps: self.modeller.snaps,
             tracking: (self.modeller.in_modeller && is_plan).then_some(self.modeller.angles),
             shift: self.modifiers.shift(),
-            snap_grids: if is_plan && self.draw_tool.is_some() && self.modeller.snaps.grid {
+            // (a dimension lands on them in a section and an elevation too)
+            snap_grids: if (is_plan && self.draw_tool.is_some() || self.dimension_tool || self.reference_target.is_some()) && self.modeller.snaps.grid {
                 self.view_datums(view).into_iter().map(|g| [g.a, g.b]).collect()
             } else { Vec::new() },
             palette: p,
@@ -1237,7 +1238,8 @@ impl ViewMarks {
     }
 
     /// The drawing point a click at `pointer` means: the nearest end of one of the view's lines
-    /// within [`SNAP`] pixels, else the point under it.
+    /// within [`SNAP`] pixels; for a dimension, else the nearest point of a grid line or of a line
+    /// of the view (the face of what it cuts or shows) that near; else the point under it.
     pub fn snap(&self, screen: &Screen, pointer: Point) -> Option<[f64; 2]> {
         let ends = self.cut.iter().flat_map(|c| crate::drawing::drawn(c)).flatten();
         ends.map(|q| [q[0] as f64, q[1] as f64])
@@ -1245,7 +1247,35 @@ impl ViewMarks {
             .filter(|(_, d)| *d <= SNAP)
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(q, _)| q)
+            .or_else(|| self.snap_on_line(screen, pointer))
             .or_else(|| self.at(screen, pointer))
+    }
+
+    /// The point of a grid line or of a line of the view nearest to `pointer`, within [`SNAP`]
+    /// pixels of it: where an end of a dimension lands, so it measures to that line exactly. A
+    /// grid line about as near as a face goes first. None while no dimension is being made.
+    fn snap_on_line(&self, screen: &Screen, pointer: Point) -> Option<[f64; 2]> {
+        use glam::DVec2;
+        if !(self.measuring || self.reference_index.is_some()) || !self.snaps.line {
+            return None;
+        }
+        let at = DVec2::from_array(self.at(screen, pointer)?);
+        let grids = self.snap_grids.iter().map(|[a, b]| (DVec2::from_array(*a), DVec2::from_array(*b), 0.0_f32));
+        let faces = self.cut.iter().flat_map(|c| crate::drawing::drawn(c)).map(|[a, b]| (DVec2::new(a[0] as f64, a[1] as f64), DVec2::new(b[0] as f64, b[1] as f64), 2.0_f32));
+        grids
+            .chain(faces)
+            .filter_map(|(a, b, yields)| {
+                let d = b - a;
+                let long = d.length_squared();
+                if long < 1e-12 {
+                    return None;
+                }
+                let c = a + d * ((at - a).dot(d) / long).clamp(0.0, 1.0);
+                Some((c, self.px(screen, c.to_array())?.distance(pointer), yields))
+            })
+            .filter(|(_, off, _)| *off <= SNAP)
+            .min_by(|a, b| (a.1 + a.2).total_cmp(&(b.1 + b.2)))
+            .map(|(c, _, _)| c.to_array())
     }
 
     /// How many logical pixels a metre of paper is at drawing point `q`: the view's scale times

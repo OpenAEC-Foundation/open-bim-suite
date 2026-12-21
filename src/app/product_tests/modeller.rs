@@ -524,6 +524,30 @@ pub mod dim_refs {
     }
 
     #[test]
+    fn a_dimension_clicked_beside_a_grid_line_or_a_face_lands_on_it() {
+        let (mut app, plan) = plan_open();
+        app.modeller.model.add_grid(DVec2::new(1.0, -1.0), DVec2::new(1.0, 4.0)).unwrap();
+        app.modeller.model.add_grid(DVec2::new(5.0, -1.0), DVec2::new(5.0, 4.0)).unwrap();
+        app.show_modelled();
+        let _ = app.update(Message::DimensionTool(true));
+        // a few centimetres beside each grid line, as the tool is from the ribbon (no choice of
+        // Grids): the ends are on the lines, and hold on to them
+        let clicks = [at_px(&app, [1.03, 1.5]), at_px(&app, [4.96, 1.5])];
+        app.click_marks(&clicks).expect("a drawing shows");
+        let d = dimension(&app, &plan);
+        assert!((d.from[0] - 1.0).abs() < 1e-6 && (d.to[0] - 5.0).abs() < 1e-6, "{:?} {:?}", d.from, d.to);
+        assert_eq!(d.anchors.map(|a| a.map(|a| a.grid)), [Some(true), Some(true)]);
+        let _ = app.update(Message::EndDimensionChain);
+        // beside the faces of the two walls, outside them: on the faces
+        let half = thickness_of(&app, 1) / 2.0;
+        let clicks = [at_px(&app, [2.0, half + 0.03]), at_px(&app, [2.0, 3.0 - half - 0.03])];
+        app.click_marks(&clicks).expect("a drawing shows");
+        let d = app.document.plan(&plan).unwrap().dimensions[1].clone();
+        assert!((d.from[1] - half).abs() < 1e-5 && (d.to[1] - (3.0 - half)).abs() < 1e-5, "{:?} {:?} for {half}", d.from, d.to);
+        assert!((d.length() - (3.0 - 2.0 * half)).abs() < 1e-5, "the clear width between the walls: {}", d.length());
+    }
+
+    #[test]
     fn the_dimension_tool_goes_on_with_a_chain_until_it_is_ended() {
         let (mut app, plan) = plan_open();
         let _ = app.update(Message::DimensionTool(true));
