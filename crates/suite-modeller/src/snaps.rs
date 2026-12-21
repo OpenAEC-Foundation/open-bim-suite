@@ -15,6 +15,29 @@ pub use crate::app::kinds::modeller::snaps::{parse_angle, parse_step, squared, A
 
 pub use crate::app::kinds::modeller::snaps::Snaps;
 
+/// Point `c` of the line from `a` to `b`, on whole centimetres as a free click is (`round`): a
+/// line along x or y keeps its own coordinate and the other one is rounded, so the point is whole
+/// in the project; a skew line is measured in whole centimetres from `a`. Never off the line.
+pub fn on_whole_cm(a: DVec2, b: DVec2, c: DVec2, round: bool) -> DVec2 {
+    let d = b - a;
+    let long = d.length();
+    if !round || long < 1e-9 {
+        return c;
+    }
+    let whole = |v: f64, lo: f64, hi: f64| {
+        let r = (v * 100.0).round() / 100.0;
+        if r < lo.min(hi) - 1e-9 || r > lo.max(hi) + 1e-9 { v } else { r }
+    };
+    if d.x.abs() < 1e-9 {
+        DVec2::new(c.x, whole(c.y, a.y, b.y))
+    } else if d.y.abs() < 1e-9 {
+        DVec2::new(whole(c.x, a.x, b.x), c.y)
+    } else {
+        let along = ((c - a).dot(d) / long * 100.0).round() / 100.0;
+        a + d / long * along.clamp(0.0, long)
+    }
+}
+
 #[easy_ext::ext(SnapsExt)]
 pub impl App {
     /// The lines a click can land on (in plan): the axes of walls, members and curtain walls, the

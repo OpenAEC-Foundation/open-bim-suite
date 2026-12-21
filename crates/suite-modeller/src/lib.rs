@@ -675,10 +675,36 @@ pub impl App {
         }
         // the nearest point of a line under the cursor
         if snaps.line {
+            // square from the last point onto a line: where the line being drawn, held along x
+            // or y, meets it. Both of its coordinates are then exact.
+            if let (true, Some(from)) = (snaps.ortho, start.map(|v| v.truncate())) {
+                let met = lines()
+                    .map(|(a, b, yields)| (a, b, yields, [p.z; 3]))
+                    .chain(faces.iter().map(|(a, b, low, high)| (*a, *b, FACE_YIELDS, [p.z, *low, *high])))
+                    .flat_map(|(a, b, yields, heights)| {
+                        [DVec2::X, DVec2::Y].into_iter().filter_map(move |way| {
+                            let d = b - a;
+                            let across = d.perp_dot(way);
+                            if across.abs() < 1e-9 * d.length() {
+                                return None;
+                            }
+                            let t = (from - a).perp_dot(way) / across;
+                            let c = a + d * t;
+                            ((-1e-9..=1.0 + 1e-9).contains(&t) && c.distance(from) > 1e-6).then_some((c, yields, heights))
+                        })
+                    })
+                    .filter_map(|(c, yields, heights)| Some((c, seen(c, heights)?, yields)))
+                    .filter(|(_, d, _)| *d <= SNAP_PIXELS)
+                    .min_by(|a, b| (a.1 + a.2).total_cmp(&(b.1 + b.2)));
+                if let Some((c, _, _)) = met {
+                    return (c.extend(p.z), Some(snaps::Snap::Line));
+                }
+            }
             let on_line = lines()
                 .filter_map(|(a, b, yields)| {
                     let d = b - a;
                     let c = a + d * ((p.truncate() - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+                    let c = snaps::on_whole_cm(a, b, c, snaps.round);
                     let s = self.on_screen(c.extend(p.z), width, height)?;
                     Some((c, (s.0 - x).hypot(s.1 - y), yields))
                 })
@@ -695,8 +721,7 @@ pub impl App {
                         let t = (((x - sa.0) * dx + (y - sa.1) * dy) / long).clamp(0.0, 1.0);
                         let off = (sa.0 + dx * t - x).hypot(sa.1 + dy * t - y);
                         // (on whole centimetres along the face, as a free click is)
-                        let along = ((*b - *a).length() * t as f64 / 0.01).round() * 0.01;
-                        let c = *a + (*b - *a).normalize() * along.min((*b - *a).length());
+                        let c = snaps::on_whole_cm(*a, *b, *a + (*b - *a) * t as f64, snaps.round);
                         Some((c, off, FACE_YIELDS))
                     })
                 }))

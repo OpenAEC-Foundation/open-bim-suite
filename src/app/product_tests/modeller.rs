@@ -7629,6 +7629,54 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn a_wall_on_a_grid_line_or_a_face_lies_on_whole_centimetres_along_it() {
+        let wall = |app: &App| {
+            let grid = app.modeller.model.grid;
+            app.modeller.model.iter().find_map(|e| match e.shape_in_project(&grid) {
+                Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) => Some((start, end)),
+                _ => None,
+            }).expect("a wall")
+        };
+        // a grid line along x at y = 5.08, one along y at x = -8.16, and a block whose east face is
+        // at x = 24.005: none of them on a round number
+        let with = || {
+            let mut app = modelling();
+            app.add_grid_line(DVec2::new(-14.44, 5.08), DVec2::new(40.0, 5.08)).unwrap();
+            app.add_grid_line(DVec2::new(-8.16, -7.47), DVec2::new(-8.16, 20.0)).unwrap();
+            let block = bim_core::PointDef { at: DVec3::new(20.0, -10.0, 0.0), rotation: 0.0, size: DVec3::new(8.01, 8.0, 2.0), opening: None, mirrored: false, role: Default::default() };
+            app.add_element("Block", None, Shape::Point(block)).unwrap();
+            app.show_modelled();
+            app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+            app
+        };
+        // both ends beside the grid line, at places that are no whole centimetres: on the line,
+        // and whole along it
+        let mut app = with();
+        click(&mut app, 3.4567, 5.11);
+        click(&mut app, 12.3421, 5.04);
+        let (a, b) = wall(&app);
+        assert!(a.distance(DVec2::new(3.46, 5.08)) < 1e-9 && b.distance(DVec2::new(12.34, 5.08)) < 1e-9, "{a} {b}");
+        // from the line square down: the end keeps the start's x
+        let mut app = with();
+        click(&mut app, 3.4567, 5.11);
+        click(&mut app, 3.49, -3.2468);
+        let (a, b) = wall(&app);
+        assert!(a.distance(DVec2::new(3.46, 5.08)) < 1e-9 && b.distance(DVec2::new(3.46, -3.25)) < 1e-9, "{a} {b}");
+        // drawn along x towards the grid line that runs along y: it ends on that line, square
+        let mut app = with();
+        click(&mut app, 2.0, 1.0);
+        click(&mut app, -8.11, 1.03);
+        let (a, b) = wall(&app);
+        assert!(a.distance(DVec2::new(2.0, 1.0)) < 1e-9 && b.distance(DVec2::new(-8.16, 1.0)) < 1e-9, "{a} {b}");
+        // beside the block's east face: on the face, whole along it
+        let mut app = with();
+        click(&mut app, 24.06, -7.4321);
+        click(&mut app, 30.0, -7.4321);
+        let (a, _) = wall(&app);
+        assert!(a.distance(DVec2::new(24.005, -7.43)) < 1e-9, "{a}");
+    }
+
+    #[test]
     fn a_wall_lands_on_the_grid_line_of_a_file_open_beside_the_project() {
         let wall_start = |app: &App| match app.modeller.model.iter().next().unwrap().shape_in_project(&app.modeller.model.grid) {
             Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, .. }, .. }) => start,
@@ -8184,10 +8232,11 @@ pub mod snaps_more2 {
             let (x, y) = app.on_screen(p, w, h).unwrap();
             app.snapped(p, x, y, w, h)
         };
-        // near the middle: the middle; near the line elsewhere: on the line
+        // near the middle: the middle; near the line elsewhere: on the line, and on whole
+        // centimetres along it as a free click is
         assert_eq!(at(&app, DVec3::new(0.03, 0.04, 0.0)), DVec3::new(0.0, 0.0, 0.0));
         let on = at(&app, DVec3::new(10.513, 0.04, 0.0));
-        assert!((on - DVec3::new(10.513, 0.0, 0.0)).length() < 1e-9, "{on}");
+        assert!((on - DVec3::new(10.51, 0.0, 0.0)).length() < 1e-9, "{on}");
         // switched off, the click is where it is, in whole centimetres; and not even those (the
         // grid's off too: the wall's middle is on the origin, which the grid snaps to)
         app.modeller.snaps.toggle(Snap::Middle);
