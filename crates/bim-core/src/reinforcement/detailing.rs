@@ -410,6 +410,69 @@ pub fn net_and_extra(everywhere: f64, at_most: f64) -> Option<(Laid, Option<Laid
     Some((net, extra))
 }
 
+/// The centre line of a closed stirrup `width` by `height` on its centre line, round the
+/// origin: its four corners bent round the mandrel, each as `per_bend` chords, with the way the
+/// bar runs at every point. None when it is too small to bend.
+pub fn stirrup_loop(width: f64, height: f64, diameter: f64, per_bend: usize) -> Option<Vec<(DVec2, DVec2)>> {
+    let radius = mandrel(diameter) / 2.0 + diameter / 2.0;
+    if !(width >= 2.0 * radius && height >= 2.0 * radius && diameter > 0.0) {
+        return None;
+    }
+    let steps = per_bend.max(1);
+    let mut out = Vec::new();
+    // the corners in turn, counter-clockwise from the lower right one
+    for (k, (sx, sy)) in [(1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0)].into_iter().enumerate() {
+        let centre = DVec2::new(sx * (width / 2.0 - radius), sy * (height / 2.0 - radius));
+        let from = -FRAC_PI_2 + k as f64 * FRAC_PI_2;
+        for step in 0..=steps {
+            let angle = from + FRAC_PI_2 * step as f64 / steps as f64;
+            out.push((centre + DVec2::from_angle(angle) * radius, DVec2::from_angle(angle + FRAC_PI_2)));
+        }
+    }
+    Some(out)
+}
+
+/// A rod `diameter` thick along a centre line that lies in one plane: `line` gives its points
+/// and the way it runs at each (a bend as chords, the way at each end of a chord turned half
+/// the chord's turn from it, as [`stirrup_loop`] and a circle give them), `side` is the
+/// plane's normal. Eight-sided; `closed` joins its end to its start, else both ends are capped.
+pub fn rod(line: &[(glam::DVec3, glam::DVec3)], side: glam::DVec3, diameter: f64, closed: bool) -> Result<crate::Solid, crate::Refusal> {
+    use crate::solid::Face;
+    const SIDES: u32 = 8;
+    let side = side.try_normalize().ok_or(crate::Refusal::NotPositive)?;
+    if line.len() < 2 || !(diameter.is_finite() && diameter > 0.0) {
+        return Err(crate::Refusal::NotPositive);
+    }
+    let mut positions = Vec::with_capacity(line.len() * SIDES as usize);
+    for (point, way) in line {
+        let way = way.try_normalize().ok_or(crate::Refusal::NotPositive)?;
+        let other = way.cross(side);
+        // across flats as thick as the bar: the corners a little outside it
+        let reach = diameter / 2.0 / (PI / f64::from(SIDES)).cos();
+        positions.extend((0..SIDES).map(|i| {
+            let (s, c) = (2.0 * PI * (f64::from(i) + 0.5) / f64::from(SIDES)).sin_cos();
+            *point + (side * c + other * s) * reach
+        }));
+    }
+    let rings = line.len() as u32;
+    let mut faces = Vec::new();
+    if !closed {
+        let last = (rings - 1) * SIDES;
+        faces.push(Face { rings: vec![(0..SIDES).rev().collect()] });
+        faces.push(Face { rings: vec![(last..last + SIDES).collect()] });
+    }
+    for ring in 0..if closed { rings } else { rings - 1 } {
+        let (here, next) = (ring * SIDES, (ring + 1) % rings * SIDES);
+        for i in 0..SIDES {
+            let j = (i + 1) % SIDES;
+            faces.push(Face { rings: vec![vec![here + i, here + j, next + j, next + i]] });
+        }
+    }
+    let solid = crate::Solid { positions, faces };
+    solid.check()?;
+    Ok(solid)
+}
+
 /// What the bars of a project are detailed with: the concrete they lie in, their steel, the
 /// length they are delivered in, and the part of the bars lapped at one place.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -622,6 +685,27 @@ mod tests {
         assert_eq!(order.len(), 2);
         assert!(near(order[0].0, 0.012, 1e-9) && near(order[0].1, 2.0 * 4.0 + 15.0 * 3.0, 1e-9));
         assert!(near(order[0].2, 53.0 * 0.888, 0.05), "{}", order[0].2);
+    }
+
+    #[test]
+    fn a_stirrup_is_a_round_rod_with_bent_corners() {
+        // Ø8, 232 by 432 on its centre line, two chords a corner: twelve points round
+        let line = stirrup_loop(0.232, 0.432, 0.008, 2).expect("a loop");
+        assert_eq!(line.len(), 12);
+        // it stays inside its sizes and its corners are cut off round the mandrel
+        assert!(line.iter().all(|(p, _)| p.x.abs() <= 0.116 + 1e-9 && p.y.abs() <= 0.216 + 1e-9));
+        assert!(!line.iter().any(|(p, _)| near(p.x.abs(), 0.116, 1e-9) && near(p.y.abs(), 0.216, 1e-9)));
+        let in_space: Vec<_> = line.iter().map(|(p, way)| (glam::DVec3::new(p.x, p.y, 1.0), glam::DVec3::new(way.x, way.y, 0.0))).collect();
+        let solid = rod(&in_space, glam::DVec3::Z, 0.008, true).expect("a closed rod");
+        // about the steel of its length: the loop is 2 × (232 + 432) less what the corners save
+        let around: f64 = (0..line.len()).map(|k| (line[(k + 1) % line.len()].0 - line[k].0).length()).sum();
+        let steel = PI * 0.004 * 0.004 * around;
+        assert!(near(solid.volume(), steel, 0.08 * steel), "{} against {steel}", solid.volume());
+        let (lo, hi) = solid.bounds();
+        assert!(near(hi.z - lo.z, 0.008, 0.001) && near(hi.x - lo.x, 0.240, 0.002), "{lo:?} {hi:?}");
+        // an open rod has two ends; one too small to bend is none
+        assert!(rod(&in_space[..3], glam::DVec3::Z, 0.008, false).is_ok());
+        assert_eq!(stirrup_loop(0.03, 0.4, 0.008, 2), None);
     }
 
     #[test]

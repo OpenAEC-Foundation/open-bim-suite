@@ -283,8 +283,8 @@ impl Reinforcement {
     }
 
     /// The bars as solids in a member's own frame, with its `extras`: every bar along it a
-    /// round rod inside the cover at both ends, every stirrup a closed ring round the section,
-    /// square in section and as thick as its diameter (its hooks and bends are not made).
+    /// round rod inside the cover at both ends, every stirrup a round rod bent round the section
+    /// with its corners round the mandrel (its hooks are not made).
     /// Refused as [`Reinforcement::rows`].
     pub fn solids(&self, member: &crate::element::LinearDef, extras: &[Extra]) -> Result<Vec<(BarKind, crate::Solid)>, Refusal> {
         use crate::solid::{Axes, Solid};
@@ -306,10 +306,23 @@ impl Reinforcement {
             solids.push((kind, Solid::extrude(&Profile::circle(*diameter)?, &at, length - 2.0 * self.cover)?));
         }
         let rectangle = |inset: f64| vec![glam::DVec2::new(lo.x + inset, lo.y + inset), glam::DVec2::new(hi.x - inset, lo.y + inset), glam::DVec2::new(hi.x - inset, hi.y - inset), glam::DVec2::new(lo.x + inset, hi.y - inset)];
+        let middle = (lo + hi) / 2.0;
         for (s, diameter, _) in self.stirrups_in(length, extras) {
-            let ring = Profile::new(rectangle(self.cover), vec![rectangle(self.cover + diameter)])?;
-            let at = Axes { origin: axes.origin + axes.z * (s - diameter / 2.0), ..axes };
-            solids.push((BarKind::Stirrup, Solid::extrude(&ring, &at, diameter)?));
+            // a round rod bent round the section, its corners round the mandrel; one too small
+            // to bend so is drawn as a square ring
+            let (w, h) = (hi.x - lo.x - 2.0 * self.cover - diameter, hi.y - lo.y - 2.0 * self.cover - diameter);
+            let bent = super::detailing::stirrup_loop(w, h, diameter, 2).and_then(|line| {
+                let in_space: Vec<_> = line.iter().map(|(p, way)| (axes.point(middle + *p) + axes.z * s, axes.point(*way) - axes.origin)).collect();
+                super::detailing::rod(&in_space, axes.z, diameter, true).ok()
+            });
+            let solid = match bent {
+                Some(solid) => solid,
+                None => {
+                    let ring = Profile::new(rectangle(self.cover), vec![rectangle(self.cover + diameter)])?;
+                    Solid::extrude(&ring, &Axes { origin: axes.origin + axes.z * (s - diameter / 2.0), ..axes }, diameter)?
+                }
+            };
+            solids.push((BarKind::Stirrup, solid));
         }
         Ok(solids)
     }
