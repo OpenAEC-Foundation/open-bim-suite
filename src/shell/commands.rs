@@ -237,7 +237,6 @@ impl Studio {
                 .enabled(app.selected_joinable()),
             Command::new("model.connect-frame", l.text("Verbind skelet", "Connect frame"), go(Message::ConnectFrame))
                 .icon(small("frame.combination"), large("frame.combination"))
-                .detail(l.text("Zet op elke plek waar stalen staven elkaar raken de passende verbinding: kopplaat, lip, stuik of voetplaat, met maten uit de profielen.", "Puts the connection that fits wherever steel members meet: an end plate, a fin plate, a splice or a base plate, sized from the profiles."))
                 .enabled(app.modeller.model.len() > 1),
             Command::new("model.end-plate", l.text("Kopplaat", "End plate"), go(Message::Connect(bim_core::ConnectionKind::EndPlate(bim_core::join::EndPlate::default()), l.text("Kopplaat", "End plate"))))
                 .icon(small("frame.combination"), large("frame.combination"))
