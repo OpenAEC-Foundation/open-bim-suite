@@ -556,8 +556,6 @@ pub impl App {
                     if !self.structural.selected.is_empty() {
                         self.set_structural_selection(Vec::new());
                     }
-                    // the patterns of what shows now come first
-                    self.refresh_surface_patterns();
                     // a model that comes in sight may reach further than what was framed
                     self.keep_reach();
                 }
