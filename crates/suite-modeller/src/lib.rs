@@ -437,15 +437,15 @@ pub impl App {
             points.extend(self.grid_snap_points().into_iter().map(|p| (p, Snap::Grid)));
             // where a grid line crosses the side or the axis of a wall or the edge of a floor: a
             // column goes against the inside of a wall on its grid line
-            let grids = self.modeller.model.grids();
+            let grids = snaps::SnapsExt::shown_grid_segments(self);
             for (a, b, z) in self.outline_lines(except) {
-                for g in grids {
-                    let (u, v) = (b - a, g.end - g.start);
+                for g in &grids {
+                    let (u, v) = (b - a, g.1 - g.0);
                     let det = u.perp_dot(v);
                     if det.abs() < 1e-9 * u.length() * v.length() {
                         continue;
                     }
-                    let (t, w) = ((g.start - a).perp_dot(v) / det, (g.start - a).perp_dot(u) / det);
+                    let (t, w) = ((g.0 - a).perp_dot(v) / det, (g.0 - a).perp_dot(u) / det);
                     if (-1e-6..=1.0 + 1e-6).contains(&t) && (-1e-6..=1.0 + 1e-6).contains(&w) {
                         points.push(((a + u * t).extend(z), Snap::Grid));
                     }

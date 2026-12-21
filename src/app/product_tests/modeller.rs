@@ -7643,6 +7643,37 @@ pub mod modeller_lib {
     }
 
     #[test]
+    fn a_wall_lands_on_the_grid_line_of_a_file_open_beside_the_project() {
+        let wall_start = |app: &App| match app.modeller.model.iter().next().unwrap().shape_in_project(&app.modeller.model.grid) {
+            Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, .. }, .. }) => start,
+            _ => panic!("a wall"),
+        };
+        // without a grid line the wall starts where it is clicked
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        click(&mut app, 3.04, 1.0);
+        click(&mut app, 8.0, 1.0);
+        assert!((wall_start(&app).x - 3.04).abs() < 1e-9, "{}", wall_start(&app));
+        // a grid line of a file at x = 3: shown by the view, not one of the modelled project's
+        let mut app = modelling();
+        assert!(app.modeller.model.grids().is_empty());
+        let scene = std::sync::Arc::make_mut(app.model.as_mut().expect("the project's scene"));
+        scene.project.grids.push(crate::model::GridLine { name: "A".into(), a: [3.0, -5.0, 0.0], b: [3.0, 20.0, 0.0] });
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        click(&mut app, 3.04, 1.0);
+        click(&mut app, 8.0, 1.0);
+        assert!((wall_start(&app).x - 3.0).abs() < 1e-6 && (wall_start(&app).y - 1.0).abs() < 1e-6, "{}", wall_start(&app));
+        // and its end is a point to land on
+        let mut app = modelling();
+        let scene = std::sync::Arc::make_mut(app.model.as_mut().unwrap());
+        scene.project.grids.push(crate::model::GridLine { name: "A".into(), a: [3.0, -5.0, 0.0], b: [3.0, 20.0, 0.0] });
+        app.set_model_tool(Some((ModelTool::Wall, "Wall")));
+        click(&mut app, 3.05, -4.96);
+        click(&mut app, 8.0, -5.0);
+        assert!(wall_start(&app).distance(glam::DVec2::new(3.0, -5.0)) < 1e-6, "{}", wall_start(&app));
+    }
+
+    #[test]
     fn two_clicks_place_a_wall_and_the_next_one_starts_at_its_end() {
         let mut app = modelling();
         app.set_model_tool(Some((ModelTool::Wall, "Wall")));

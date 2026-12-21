@@ -44,8 +44,32 @@ pub impl App {
                 Shape::Point(_) | Shape::Connection(_) => {}
             }
         }
-        lines.extend(self.modeller.model.grids().iter().map(|g| (g.start, g.end)));
+        lines.extend(self.shown_grid_segments());
         lines.retain(|(a, b)| (*b - *a).length_squared() > 1e-12);
+        lines
+    }
+
+    /// Every grid line a click can land on, in plan: those of the modelled project, and those
+    /// the view shows of the files open beside it (a Revit or an IFC file's own grids), but not
+    /// those of a model that is switched off. A line of the project that the view shows too is
+    /// there once.
+    fn shown_grid_segments(&self) -> Vec<(DVec2, DVec2)> {
+        let mut lines: Vec<(DVec2, DVec2)> = self.modeller.model.grids().iter().map(|g| (g.start, g.end)).collect();
+        let Some(scene) = self.model.as_ref().filter(|_| self.grids_shown()) else { return lines };
+        // the grids of several models stand in the order of the models, each model's together
+        let off: Vec<bool> = self.models.iter().flat_map(|e| std::iter::repeat(!e.visible).take(e.model.project.grids.len())).collect();
+        let off = if off.len() == scene.project.grids.len() { off } else { Vec::new() };
+        for (i, g) in scene.project.grids.iter().enumerate() {
+            if off.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            let (a, b) = (DVec2::new(g.a[0] as f64, g.a[1] as f64), DVec2::new(g.b[0] as f64, g.b[1] as f64));
+            // (a file's grid is kept in single precision: within a millimetre is the same line)
+            let same = |l: &(DVec2, DVec2)| (l.0.distance(a) < 1e-3 && l.1.distance(b) < 1e-3) || (l.0.distance(b) < 1e-3 && l.1.distance(a) < 1e-3);
+            if !lines.iter().any(same) {
+                lines.push((a, b));
+            }
+        }
         lines
     }
 }

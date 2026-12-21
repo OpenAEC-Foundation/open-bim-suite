@@ -828,16 +828,28 @@ pub impl App {
     }
 
     /// The points of the grid lines a click snaps to, on the work plane: their ends and where
-    /// they cross.
+    /// they cross, a file's grids with the project's.
     fn grid_snap_points(&self) -> Vec<DVec3> {
-        let grids = self.modeller.model.grids();
+        // (the project's own and those the view shows of the files open beside it)
+        let grids = crate::snaps::SnapsExt::shown_grid_segments(self);
         if grids.is_empty() {
             return Vec::new();
         }
         let (z, _, _) = self.work_plane();
-        let mut points: Vec<DVec3> = grids.iter().flat_map(|g| [g.start.extend(z), g.end.extend(z)]).collect();
+        let mut points: Vec<DVec3> = grids.iter().flat_map(|g| [g.0.extend(z), g.1.extend(z)]).collect();
         for (i, g) in grids.iter().enumerate() {
-            points.extend(grids[i + 1..].iter().filter_map(|other| g.crossing(other)).map(|p| p.extend(z)));
+            for other in &grids[i + 1..] {
+                let (r, s) = (g.1 - g.0, other.1 - other.0);
+                let denom = r.perp_dot(s);
+                if denom.abs() < 1e-12 * r.length() * s.length() {
+                    continue;
+                }
+                let d = other.0 - g.0;
+                let (t, u) = (d.perp_dot(s) / denom, d.perp_dot(r) / denom);
+                if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
+                    points.push((g.0 + r * t).extend(z));
+                }
+            }
         }
         points
     }
