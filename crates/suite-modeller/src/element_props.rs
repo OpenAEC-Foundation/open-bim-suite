@@ -220,6 +220,7 @@ pub fn value(shape: &Shape, field: ElementField) -> Option<f64> {
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, .. }, .. }), F::Base) => Some(*base),
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { top, .. }, .. }), F::Base) => Some(*top),
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { slope, .. }, .. }), F::Slope) => Some(slope.map_or(0.0, |s| s.angle.to_degrees())),
+        (Shape::System(s), F::Slope) if s.lies() => Some(s.pitch.to_degrees()),
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { slope: Some(s), outline, .. }, .. }), F::Eave) => Some((s.edge % outline.len().max(1) + 1) as f64),
         (Shape::Planar(PlanarDef { form: PlanarForm::Stair { height, .. }, .. }), F::Height) => Some(*height),
         (Shape::Planar(PlanarDef { form: PlanarForm::Stair { base, .. }, .. }), F::Base) => Some(*base),
@@ -367,6 +368,7 @@ pub fn with_value(shape: &Shape, field: ElementField, v: f64) -> Option<Shape> {
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { height, .. }, .. }), F::Height) => set(height),
         (Shape::Planar(PlanarDef { form: PlanarForm::Wall { base, .. }, .. }), F::Base) => set(base),
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { top, .. }, .. }), F::Base) => set(top),
+        (Shape::System(s), F::Slope) if s.lies() && (0.0..=85.0).contains(&v) => s.pitch = v.to_radians(),
         // no slope: it lies level again; its eave stays the edge it was
         (Shape::Planar(PlanarDef { form: PlanarForm::Slab { slope, .. }, .. }), F::Slope) => {
             let edge = slope.map_or(0, |s| s.edge);

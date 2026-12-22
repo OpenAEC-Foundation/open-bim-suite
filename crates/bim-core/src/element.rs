@@ -1326,6 +1326,15 @@ pub struct SystemDef {
     /// panel of its own (see [`OwnGrid`]); none: equal bays about `spacing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grid: Option<OwnGrid>,
+    /// A lying system that slopes (a roof's plane): how steeply it rises from its line, the
+    /// eave, to its left (radians). Its top is at its `base` there; its width, its outline and
+    /// its openings are measured in plan.
+    #[serde(default, skip_serializing_if = "is_level")]
+    pub pitch: f64,
+}
+
+fn is_level(pitch: &f64) -> bool {
+    *pitch == 0.0
 }
 
 /// The grid of a curtain wall that is its own, in place of equal bays: where its lines stand
@@ -2729,7 +2738,7 @@ mod tests {
 
     #[test]
     fn a_system_fills_its_domain_with_members_and_panels() {
-        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.0, 0.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.03, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.0, 0.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.03, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let parts = system_parts(&s).unwrap();
         let members = parts.iter().filter(|p| p.class == "IfcMember").count();
         let panels = parts.iter().filter(|p| p.class == "IfcPlate").count();

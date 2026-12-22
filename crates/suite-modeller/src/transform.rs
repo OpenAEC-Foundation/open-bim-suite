@@ -244,6 +244,18 @@ pub fn transformed(shape: &Shape, map: &Map) -> Option<Shape> {
         // openings are measured to its left, so mirrored it is laid from its far side
         Shape::System(s) if s.lies() => {
             let (a, b) = (map.plan(s.start), map.plan(s.end));
+            if map.flips() && s.pitch != 0.0 {
+                // a roof's plane rises to the left of its eave: mirrored, its eave runs the other way
+                let length = s.start.distance(s.end);
+                s.outline.iter_mut().for_each(|q| *q = map.plan(*q));
+                s.outline.reverse();
+                for o in s.openings.iter_mut() {
+                    o.along = length - o.along - o.width;
+                }
+                (s.start, s.end) = (b, a);
+                s.base += map.lift();
+                return Some(shape);
+            }
             if map.flips() {
                 if s.outline.is_empty() {
                     if let Some(dir) = (b - a).try_normalize() {

@@ -331,6 +331,12 @@ fn buildup_role(tool: ModelTool, s: &Settings) -> bim_library::Role {
     if tool == ModelTool::Wall { bim_library::Role::Wall } else { slab_role(s.role) }
 }
 
+/// The building system the Slab tool makes a roof of with `s`: its type, where that is one.
+pub(crate) fn roof_system<'a>(library: &'a bim_library::Library, s: &Settings) -> Option<&'a bim_library::SystemType> {
+    let id = s.kind.as_deref().filter(|_| s.role == bim_core::SlabRole::Roof)?;
+    library.system_type(id).filter(|t| t.group == bim_library::SystemGroup::Roof)
+}
+
 /// The material and the thickness of the type of `s` when `tool` draws walls, floors or roofs
 /// and that type is of one layer: such a type's thickness can be typed.
 fn one_layer_of(library: &bim_library::Library, tool: ModelTool, s: &Settings) -> Option<(String, f64)> {
@@ -430,6 +436,10 @@ pub impl App {
                 if let Some((_, thickness)) = one_layer_of(&self.library, tool, &s) {
                     s.width = thickness;
                 }
+                // a roof system: the pitch it is usually laid at
+                if let Some(t) = roof_system(&self.library, &s).filter(|_| tool == ModelTool::Slab) {
+                    s.sill = t.pitch.unwrap_or(0.0);
+                }
             }
             PlaceMessage::Material(material) => {
                 s.kind = material.and_then(|key| {
@@ -506,6 +516,9 @@ pub impl App {
     /// type of the group, or off when it is on with that group. The type picked of a group stays
     /// while the group does.
     fn start_system_tool(&mut self, group: bim_library::SystemGroup, name: &'static str) {
+        if group == bim_library::SystemGroup::Roof {
+            return self.start_roof_system(name);
+        }
         let on = self.modeller.tool.is_some_and(|(t, _)| t == ModelTool::System);
         if self.system_group() != group {
             // the generic curtain wall stays the curtain wall's own start
@@ -521,6 +534,36 @@ pub impl App {
             self.modeller.placement.set(ModelTool::System, s);
         }
         self.set_model_tool(Some((ModelTool::System, name)));
+    }
+
+    /// Whether the Slab tool is on, making a roof of a building system.
+    fn roof_system_on(&self) -> bool {
+        self.modeller.tool.is_some_and(|(t, _)| t == ModelTool::Slab) && roof_system(&self.library, &self.modeller.placement.of(ModelTool::Slab)).is_some()
+    }
+
+    /// The button of the roof systems: the sketch of a roof, as the Roof tool opens it, with a
+    /// roof system for its type (the one used last, else the first) at its usual pitch; or off
+    /// when it is on.
+    fn start_roof_system(&mut self, name: &'static str) {
+        use crate::sketch::SketchExt;
+        if self.roof_system_on() {
+            return self.set_model_tool(None);
+        }
+        let mut s = self.modeller.placement.of(ModelTool::Slab);
+        if roof_system(&self.library, &s).is_none() {
+            let Some(first) = self.library.system_types_of(bim_library::SystemGroup::Roof).next() else { return };
+            s.kind = Some(first.id.clone());
+            s.sill = first.pitch.unwrap_or(0.0);
+        }
+        s.role = bim_core::SlabRole::Roof;
+        self.modeller.placement.set(ModelTool::Slab, s);
+        // from the plain floor or roof straight to this one: its sketch starts afresh
+        if self.modeller.tool.is_some_and(|(t, _)| t == ModelTool::Slab) {
+            self.set_model_tool(None);
+        }
+        let language = Language::ALL.into_iter().find(|&l| ModelTool::System.label(l) == name);
+        let name = language.map_or(name, |l| bim_library::SystemGroup::Roof.name(crate::app::kinds::library::explorer_tab::lang(l)));
+        self.start_model_tool(Some((ModelTool::Slab, name)));
     }
 
     /// The name of what `tool`, named `name`, places next. A system drawn with a type is named
@@ -696,6 +739,10 @@ pub impl App {
         // a roof: the angle its eaves rise at (0: flat)
         if tool == ModelTool::Slab && s.role == bim_core::SlabRole::Roof {
             listed.push((PlaceField::Sill, l.text("Helling (°)", "Slope (°)")));
+            // a system is as thick as its layers
+            if roof_system(&self.library, &s).is_some() {
+                listed.retain(|(f, _)| *f != PlaceField::Width);
+            }
         }
         for (field, name) in listed {
             // a typed element's thickness is its type's
@@ -814,6 +861,12 @@ pub impl App {
                     (_, bim_core::SlabRole::Ceiling) => bim_library::Role::Ceiling,
                 };
                 choices.extend(self.buildup_choices(role, l));
+                // a roof can be made of a building system too: those go first when one is picked
+                if role == bim_library::Role::Roof {
+                    let systems = self.library.system_types_of(bim_library::SystemGroup::Roof).map(|t| Choice { id: Some(t.id.clone()), name: self.library.system_name(&t.id, lang).unwrap_or_else(|| t.id.clone()) }).collect::<Vec<_>>();
+                    let at = if roof_system(&self.library, &self.modeller.placement.of(tool)).is_some() { 1 } else { choices.len() };
+                    choices.splice(at..at, systems);
+                }
             }
             ModelTool::Linear(kind) if kind.is_member() || kind == bim_core::LinearKind::Pile => {
                 // the library's own types of the kind (a catalogue's among them), then the steel table

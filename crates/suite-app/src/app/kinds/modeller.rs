@@ -343,7 +343,7 @@ pub struct SystemPreset {
 }
 
 impl SystemPreset {
-    pub const ALL: [SystemPreset; 11] = {
+    pub const ALL: [SystemPreset; 12] = {
         use bim_library::SystemGroup::*;
         const fn of(id: &'static str, group: bim_library::SystemGroup, nl: &'static str, en: &'static str, icon: &'static str) -> SystemPreset {
             SystemPreset { id, group, nl, en, icon }
@@ -360,6 +360,7 @@ impl SystemPreset {
             of("system.window-frame", Frame, "Kozijnpui", "Window wall", "system.window-frame"),
             of("system.floor", Floor, "Systeemvloer", "Floor system", "system.floor"),
             of("system.ceiling", Ceiling, "Systeemplafond", "Ceiling system", "system.ceiling"),
+            of("system.roof", Roof, "Daksysteem", "Roof system", "system.roof"),
         ]
     };
 

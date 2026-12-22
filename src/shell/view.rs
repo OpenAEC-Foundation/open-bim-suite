@@ -375,6 +375,7 @@ impl Studio {
                         smalls(&["system.steel-frame", "system.metal-stud", "system.masonry"]),
                         smalls(&["system.precast", "system.sandwich-panel", "system.cladding"]),
                         smalls(&["system.window-frame", "system.floor", "system.ceiling"]),
+                        large("system.roof"),
                     ],
                 ),
                 // piles are linear elements; the zone they are driven in sets their levels

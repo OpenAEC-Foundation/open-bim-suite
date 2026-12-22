@@ -250,6 +250,8 @@ impl Library {
             t.corners == system.corners
                 && t.lying.is_some() == system.lying.is_some()
                 && near(t.lying.unwrap_or(0.0), system.lying.unwrap_or(0.0))
+                && near(t.pitch.unwrap_or(0.0), system.pitch.unwrap_or(0.0))
+                && t.layers.iter().map(|l| l.lapped).eq(system.layers.iter().map(|l| l.lapped))
                 && t.faces().count() == system.faces().count()
                 && t.faces().zip(system.faces()).all(|((oa, ga, ma, pa), (ob, gb, mb, pb))| {
                     near(oa, ob) && same_grid(ga, gb) && same_members(ma, mb) && pa.material == pb.material && near(pa.thickness, pb.thickness)

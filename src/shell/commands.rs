@@ -341,7 +341,7 @@ impl Studio {
                 .enabled(app.collab.clash.is_some() || app.collab.open_group.is_some()),
         ]);
         // a roof by its footprint: the Slab tool making a roof, in its sketch
-        let roofing = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Roof;
+        let roofing = app.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some() && !s.stair) && app.modeller.placement.of(crate::app::modeller::ModelTool::Slab).role == bim_core::SlabRole::Roof && !app.roof_system_on();
         list.push(Command::new("model.roof", l.text("Dak", "Roof"), go(Message::RoofTool(l.text("Dak", "Roof")))).icon(small("curtain.new"), large("curtain.new")).mode(roofing).enabled(loaded));
         // the sketch that is open: its drawing tools, and how it ends (their two letters, Tab and
         // Esc do the same); on the Sketch tab of the ribbon while it lasts, not over the view
@@ -586,7 +586,11 @@ impl Studio {
         // the building systems: the generator of the curtain wall with the types of one group
         list.extend(crate::app::modeller::SystemPreset::ALL.map(|p| {
             use crate::app::modeller::ModelTool;
-            let on = app.modeller.tool.is_some_and(|t| t.0 == ModelTool::System) && app.system_group() == p.group;
+            let on = match p.group {
+                // (a roof is sketched, with the Slab tool)
+                bim_library::SystemGroup::Roof => app.roof_system_on(),
+                group => app.modeller.tool.is_some_and(|t| t.0 == ModelTool::System) && app.system_group() == group,
+            };
             Command::new(p.id, p.label(l), go(Message::SystemTool(p.group, ModelTool::System.label(l))))
                 .icon(small(p.icon), large(p.icon))
                 .mode(on)

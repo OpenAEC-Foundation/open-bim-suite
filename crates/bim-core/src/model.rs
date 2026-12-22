@@ -807,6 +807,18 @@ impl Model {
     /// The underside of slab `above` (a floor or a roof, level or sloped), in the frame of
     /// `target`'s tile: a point on it, its normal (upwards) and its outline in plan.
     pub fn underside(&self, above: &Element, target: &Element) -> Option<(DVec3, DVec3, Vec<DVec2>)> {
+        // a plane of a roof made as a system
+        if let Shape::System(s) = &above.shape {
+            if !s.slopes() {
+                return None;
+            }
+            let offset = self.grid.offset(above.tile, target.tile);
+            let d = (s.end - s.start).try_normalize()?.perp();
+            let (sin, cos) = s.pitch.sin_cos();
+            let normal = (-d * sin).extend(cos);
+            let outline = if s.outline.is_empty() { vec![s.start, s.end, s.end + d * s.height, s.start + d * s.height] } else { s.outline.clone() };
+            return Some((s.start.extend(s.base) - normal * s.thickness() + offset, normal, outline.iter().map(|q| *q + offset.truncate()).collect()));
+        }
         let Shape::Planar(p) = &above.shape else { return None };
         let PlanarForm::Slab { outline, top, slope, .. } = &p.form else { return None };
         let n = outline.len();
@@ -1492,7 +1504,7 @@ mod tests {
         let point = add(&mut m, Shape::Point(PointDef { at: DVec3::new(1.0, 1.0, 0.0), rotation: 0.5, size: DVec3::new(0.6, 0.6, 0.9), opening: None, mirrored: false, role: Default::default() }));
         let system = add(
             &mut m,
-            Shape::System(SystemDef { start: DVec2::new(0.0, 5.0), end: DVec2::new(6.0, 5.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.2, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None }),
+            Shape::System(SystemDef { start: DVec2::new(0.0, 5.0), end: DVec2::new(6.0, 5.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.2, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 }),
         );
         assert!((m.evaluate(point).unwrap()[0].solid.volume() - 0.6 * 0.6 * 0.9).abs() < 1e-12);
         assert!(m.evaluate(system).unwrap().len() > 10);
@@ -1555,7 +1567,7 @@ mod tests {
         let mut m = Model::new(TileGrid::default());
         let s = add(
             &mut m,
-            Shape::System(SystemDef { start: DVec2::ZERO, end: DVec2::new(3.0, 0.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None }),
+            Shape::System(SystemDef { start: DVec2::ZERO, end: DVec2::new(3.0, 0.0), base: 0.0, height: 3.0, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 }),
         );
         let parts = m.evaluate(s).unwrap().len();
         let b = add(&mut m, beam(DVec3::new(0.75, -1.0, 2.0), DVec3::new(0.75, 1.0, 2.0)));

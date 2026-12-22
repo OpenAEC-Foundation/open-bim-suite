@@ -389,6 +389,7 @@ pub fn system_group_label(group: SystemGroup, l: Language) -> &'static str {
         SystemGroup::SandwichPanel => l.text("Sandwichpanelen", "Sandwich panels"),
         SystemGroup::Cladding => l.text("Gevelbekleding", "Cladding"),
         SystemGroup::Floor => l.text("Vloeren", "Floors"),
+        SystemGroup::Roof => l.text("Daken", "Roofs"),
         SystemGroup::Ceiling => l.text("Plafonds", "Ceilings"),
     }
 }

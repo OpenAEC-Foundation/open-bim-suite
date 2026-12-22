@@ -42,11 +42,11 @@ fn p(x: f64, y: f64) -> DVec2 {
 
 /// A standing system of type `id` on the line `a`–`b`, or lying in the rectangle from `a` to `b`.
 fn system(app: &App, id: &str, a: DVec2, b: DVec2, height: f64, openings: Vec<Opening>) -> Option<Shape> {
-    let generic = SystemDef { start: a, end: b, base: 0.0, height, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings, breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+    let generic = SystemDef { start: a, end: b, base: 0.0, height, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings, breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
     let t = app.library.system_type(id)?;
     if let Some(above) = t.lying {
         let (lo, hi) = (a.min(b), a.max(b));
-        let rectangle = SystemDef { start: lo, end: p(hi.x, lo.y), base: generic.base + above, height: hi.y - lo.y, openings: Vec::new(), ..generic };
+        let rectangle = SystemDef { start: lo, end: p(hi.x, lo.y), base: generic.base + above, height: hi.y - lo.y, openings: Vec::new(), pitch: t.pitch.unwrap_or(0.0).to_radians(), ..generic };
         return rectangle.laid(t).map(Shape::System);
     }
     generic.typed_from(&app.library, id).map(Shape::System)
@@ -110,6 +110,19 @@ pub fn build() -> (App, Log) {
     for (a, b) in [(p(clear, clear), p(4.2 - clear, d - clear)), (p(4.2 + clear, clear), p(w - clear, d - clear))] {
         if let Some(s) = system(&app, "system.ceiling-600x600", a, b, h, Vec::new()) {
             add(&mut app, &mut log, &name("system.ceiling-600x600"), s);
+        }
+    }
+    // a hip roof of clay tiles over it, with eaves of 0.4, a system for every plane
+    let (o, id) = (0.4, "system.roof-tiles-clay");
+    let ring = [p(-o, -o), p(w + o, -o), p(w + o, d + o), p(-o, d + o)];
+    if let (Some(t), Ok(planes)) = (lib.system_type(id), bim_core::element::roof_planes(&ring, &[40.0_f64.to_radians(); 4])) {
+        for (outline, slope) in planes {
+            let Some(slope) = slope else { continue };
+            let (start, end) = (outline[slope.edge % outline.len()], outline[(slope.edge + 1) % outline.len()]);
+            let level = SystemDef { start, end, base: h + 0.4, height: d, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline, grid: None, division: None, pitch: slope.angle };
+            if let Some(s) = level.laid(t) {
+                add(&mut app, &mut log, &name(id), Shape::System(s));
+            }
         }
     }
 
@@ -347,7 +360,7 @@ fn report_overlaps(app: &App) {
 
 /// A standing system of type `id` on the line `a`–`b` from `base` up `height`.
 fn standing(app: &App, id: &str, a: DVec2, b: DVec2, base: f64, height: f64, openings: Vec<Opening>) -> Option<Shape> {
-    let generic = SystemDef { start: a, end: b, base, height, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings, breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+    let generic = SystemDef { start: a, end: b, base, height, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings, breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
     generic.typed_from(&app.library, id).map(Shape::System)
 }
 
@@ -356,7 +369,7 @@ fn standing(app: &App, id: &str, a: DVec2, b: DVec2, base: f64, height: f64, ope
 fn lying(app: &App, id: &str, a: DVec2, b: DVec2, level: f64) -> Option<Shape> {
     let t = app.library.system_type(id)?;
     let (lo, hi) = (a.min(b), a.max(b));
-    let rectangle = SystemDef { start: lo, end: p(hi.x, lo.y), base: level + t.lying?, height: hi.y - lo.y, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+    let rectangle = SystemDef { start: lo, end: p(hi.x, lo.y), base: level + t.lying?, height: hi.y - lo.y, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
     rectangle.laid(t).map(Shape::System)
 }
 

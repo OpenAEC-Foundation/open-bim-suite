@@ -134,7 +134,20 @@ impl SystemDef {
         self.division.or(t.and_then(|t| t.division)).unwrap_or(if t.is_some_and(|t| t.whole) { Division::FromStart } else { Division::Equal })
     }
 
-    /// Whether the system lies (a floor, a ceiling) rather than stands.
+    /// Whether the system lies and slopes (a roof's plane).
+    pub fn slopes(&self) -> bool {
+        self.lies() && self.pitch.abs() > 1e-9
+    }
+
+    /// How thick a system is across its face, its layers with it (metres).
+    pub fn thickness(&self) -> f64 {
+        let own = self.member.y.max(self.panel) / 2.0;
+        let layers = self.system_type.iter().flat_map(|t| &t.layers);
+        let (lo, hi) = layers.fold((-own, own), |(lo, hi), l| (lo.min(l.offset - l.depth() / 2.0), hi.max(l.offset + l.depth() / 2.0)));
+        hi - lo
+    }
+
+    /// Whether the system lies (a floor, a ceiling, a roof) rather than stands.
     pub fn lies(&self) -> bool {
         self.system_type.as_ref().is_some_and(|t| t.lying)
     }
@@ -202,6 +215,8 @@ struct Face<'a> {
     lintel: Option<Lintel>,
     /// The system's own grid, on a face with members on a stacked grid.
     own: Option<&'a crate::element::OwnGrid>,
+    /// Its boards lap: each lies with its foot over the head of the one below.
+    lapped: bool,
 }
 
 impl Face<'_> {
@@ -403,6 +418,7 @@ fn faces(s: &SystemDef) -> Vec<Face<'_>> {
         lintel: t.and_then(|t| t.lintel),
         // (a framed or a bonded face keeps the grid of its type)
         own: s.grid.as_ref().filter(|_| !s.lies() && t.is_none_or(|t| t.framing.is_none() && t.pattern == Pattern::Stack)),
+        lapped: false,
     };
     let layers = t.into_iter().flat_map(|t| &t.layers).map(|l| Face {
         offset: l.offset,
@@ -418,6 +434,7 @@ fn faces(s: &SystemDef) -> Vec<Face<'_>> {
         // a leaf of brickwork among the layers is carried over an opening as the type says
         lintel: t.and_then(|t| t.lintel).filter(|_| l.members.as_ref().is_some_and(|m| m.framing.is_none()) && l.grid.pattern != Pattern::Stack),
         own: None,
+        lapped: l.lapped,
     });
     std::iter::once(own).chain(layers).collect()
 }
@@ -581,6 +598,10 @@ pub fn parts(s: &SystemDef) -> Result<Vec<PartSolid>, Refusal> {
 
 /// The members and panels of system `s`, its faces ending as `ends` say.
 fn build(s: &SystemDef, ends: &Ends) -> Result<Vec<PartSolid>, Refusal> {
+    // a roof's plane is made level, tipped about its eave and cut plumb to its outline
+    if s.slopes() {
+        return lying::sloped(s);
+    }
     // a lying system in an outline is laid over the rectangle that holds it and cut to it
     let bounded = lying::bounded(s)?;
     let (s, outline) = match &bounded {
@@ -597,14 +618,18 @@ fn build(s: &SystemDef, ends: &Ends) -> Result<Vec<PartSolid>, Refusal> {
     // a standing face runs up; a lying one runs level to the left of its line, its layers stacked
     // upwards, the top of the highest at the system's base
     let own = s.member.y.max(s.panel) / 2.0;
-    let above = s.system_type.as_ref().map_or(0.0, |t| t.layers.iter().map(|l| l.offset + l.members.as_ref().map_or(0.0, |m| m.depth).max(l.panels.thickness) / 2.0).fold(own, f64::max));
+    let above = s.system_type.as_ref().map_or(0.0, |t| t.layers.iter().map(|l| l.offset + l.depth() / 2.0).fold(own, f64::max));
     let (up, sunk) = if s.lies() { (DVec3::Z.cross(plan.dir), above) } else { (DVec3::Z, 0.0) };
     let right = plan.dir.cross(up);
     let mut parts = Vec::new();
     for (f, span) in plan.faces.iter().zip(&plan.spans) {
         let origin = s.start.extend(s.base - sunk) + plan.dir * span.lo;
         let line = Line { origin, dir: plan.dir, up, right, length: span.hi - span.lo, height: s.height, phase: span.phase, lead: span.lead, back: span.back, gaps: span.gaps.clone(), posts: span.posts.clone() };
+        let made = parts.len();
         line.generate(f, &span.openings, &span.joints, &mut parts)?;
+        if f.lapped {
+            lap(&mut parts[made..], origin, up, right, f);
+        }
     }
     if s.lies() {
         let length = plan.spans[0].hi - plan.spans[0].lo;
@@ -613,6 +638,22 @@ fn build(s: &SystemDef, ends: &Ends) -> Result<Vec<PartSolid>, Refusal> {
     match face {
         Some(face) => shaped::cut(s, face, parts),
         None => Ok(parts),
+    }
+}
+
+/// Lays the boards `parts` of face `f` lapped, as tiles and slates lie: each with its foot raised by
+/// half its thickness and its head lowered by as much, so it lies over the head of the one below.
+/// `origin` is the face's foot, `up` runs up it and `right` out of it.
+fn lap(parts: &mut [PartSolid], origin: DVec3, up: DVec3, right: DVec3, f: &Face) {
+    let (row, thickness) = (f.spacing.y, f.panel.0);
+    for part in parts {
+        let at = |p: DVec3| (p - origin).dot(up);
+        // the row it lies in: a cut piece slopes as the whole one does
+        let foot = part.solid.positions.iter().map(|p| at(*p)).fold(f64::INFINITY, f64::min);
+        let foot = ((foot + 1e-6) / row).floor() * row;
+        for p in &mut part.solid.positions {
+            *p += right * (thickness * (0.5 - (at(*p) - foot) / row));
+        }
     }
 }
 
@@ -1535,7 +1576,7 @@ mod tests {
     use super::*;
 
     fn system(length: f64, height: f64) -> SystemDef {
-        SystemDef { start: DVec2::ZERO, end: DVec2::new(length, 0.0), base: 0.0, height, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, grid: None }
+        SystemDef { start: DVec2::ZERO, end: DVec2::new(length, 0.0), base: 0.0, height, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0, grid: None }
     }
 
     fn typed(length: f64, height: f64, id: &str) -> SystemDef {

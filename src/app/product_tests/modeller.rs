@@ -1091,7 +1091,7 @@ pub mod element_props {
         let mut app = App::default();
         app.new_model("Level 0");
         let window = Opening { along: 1.2, sill: 0.9, width: 1.2, height: 1.2, framing: None };
-        let generic = bim_core::SystemDef { start: DVec2::ZERO, end: DVec2::new(7.2, 0.0), base: 0.0, height: 2.7, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: vec![window], breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let generic = bim_core::SystemDef { start: DVec2::ZERO, end: DVec2::new(7.2, 0.0), base: 0.0, height: 2.7, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: vec![window], breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let frame = generic.typed_from(&bim_library::Library::starter(), "system.timber-frame-140").unwrap();
         app.add_element("Frame", None, Shape::System(frame)).unwrap();
         app.select_modelled(ElementId(1));
@@ -1196,7 +1196,7 @@ pub mod element_props {
         use bim_core::SystemDef;
         let mut app = App::default();
         app.new_model("Level 0");
-        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(5.0, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(5.0, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let id = app.add_element("Curtain wall", None, Shape::System(s)).unwrap();
         app.select_modelled(id);
         let system = |app: &App| match app.modeller.model.get(id).unwrap().shape_in_project(&app.modeller.model.grid) {
@@ -1240,7 +1240,7 @@ pub mod element_props {
         let mut app = App::default();
         app.new_model("Level 0");
         let frame = |app: &App, start: DVec2, end: DVec2, id: &str| {
-            let s = SystemDef { start, end, base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+            let s = SystemDef { start, end, base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
             Shape::System(s.typed_from(&app.library, id).unwrap())
         };
         let outer = frame(&app, DVec2::ZERO, DVec2::new(4.8, 0.0), "system.timber-frame-140");
@@ -1289,7 +1289,7 @@ pub mod element_props {
         let mut app = App::default();
         app.new_model("Level 0");
         let frame = |app: &App, start: DVec2, end: DVec2| {
-            let s = SystemDef { start, end, base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+            let s = SystemDef { start, end, base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
             Shape::System(s.typed_from(&app.library, "system.timber-frame-140").unwrap())
         };
         let (long, short) = (frame(&app, DVec2::ZERO, DVec2::new(4.8, 0.0)), frame(&app, DVec2::new(4.8, 0.0), DVec2::new(4.8, 3.0)));
@@ -1400,7 +1400,7 @@ pub mod element_props {
         use suite_modeller::transform::{transformed, Map};
         let mut app = App::default();
         app.new_model("Level 0");
-        let generic = bim_core::SystemDef { start: DVec2::ZERO, end: DVec2::new(4.8, 0.0), base: 3.0, height: 6.0, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let generic = bim_core::SystemDef { start: DVec2::ZERO, end: DVec2::new(4.8, 0.0), base: 3.0, height: 6.0, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let floor = generic.laid(app.library.system_type("system.hollow-core-200").unwrap()).unwrap();
         let id = app.add_element("Floor", None, Shape::System(floor)).unwrap();
         app.select_modelled(id);
@@ -3159,7 +3159,7 @@ pub mod openings {
         app.camera.ortho = true;
         app.camera.target = Vec3::ZERO;
         app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
-        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let id = app.add_element("Curtain wall", None, Shape::System(s)).unwrap();
         let framed = |app: &App| app.modeller.model.openings_of(id);
         // a curtain wall is no wall to put a door in: the door placed there stands free
@@ -3197,7 +3197,7 @@ pub mod openings {
         app.camera.ortho = true;
         app.camera.target = Vec3::ZERO;
         app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
-        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let s = SystemDef { start: DVec2::ZERO, end: DVec2::new(6.0, 0.0), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let id = app.add_element("Curtain wall", None, Shape::System(s)).unwrap();
         app.select_modelled(id);
         for (kind, boards) in [("system.metal-stud-75-1", 2), ("system.metal-stud-100-2", 4)] {
@@ -3399,7 +3399,9 @@ pub mod placement {
         // a roof: the types offered are the library's roof types
         place(&mut app, PlaceMessage::Role(bim_core::SlabRole::Roof));
         let kinds = app.kinds(ModelTool::Slab, Language::English).unwrap();
-        let roofs: Vec<String> = app.library.names(bim_library::Role::Roof, bim_library::Lang::En).into_iter().map(|(_, n)| n).collect();
+        let mut roofs: Vec<String> = app.library.names(bim_library::Role::Roof, bim_library::Lang::En).into_iter().map(|(_, n)| n).collect();
+        // and the building systems of a roof after them
+        roofs.extend(app.library.system_types_of(bim_library::SystemGroup::Roof).map(|t| app.library.system_name(&t.id, bim_library::Lang::En).unwrap()));
         assert_eq!(kinds.iter().skip(1).map(|k| k.name.clone()).collect::<Vec<_>>(), roofs);
         place(&mut app, PlaceMessage::Field(PlaceField::Offset, "3".into()));
         click(&mut app, 0.0, 0.0);
@@ -3598,7 +3600,8 @@ pub mod placement {
             assert_eq!(SystemPreset::ALL.iter().filter(|p| p.group == group).count(), usize::from(group != SystemGroup::CurtainWall), "{group:?}");
         }
         let name = ModelTool::System.label(Language::Dutch);
-        for preset in SystemPreset::ALL {
+        // (a roof is sketched: see the test of the roof systems)
+        for preset in SystemPreset::ALL.into_iter().filter(|p| p.group != SystemGroup::Roof) {
             let mut app = modelling();
             let _ = app.update(Message::SystemTool(preset.group, name));
             assert_eq!((app.modeller.tool.map(|t| t.0), app.system_group()), (Some(ModelTool::System), preset.group));
@@ -3616,6 +3619,102 @@ pub mod placement {
             let _ = app.update(Message::Undo);
             assert_eq!(app.modeller.model.len(), 0, "{}", preset.id);
         }
+    }
+
+    /// The planes of the roofs made as systems: the area in plan, the pitch in degrees, the type.
+    fn system_roofs(app: &App) -> Vec<(f64, f64, String)> {
+        let grid = app.modeller.model.grid;
+        app.modeller.model.iter().filter_map(|e| match e.shape_in_project(&grid) {
+            Shape::System(s) if s.lies() => {
+                let o = &s.outline;
+                let area = (0..o.len()).map(|i| o[i].perp_dot(o[(i + 1) % o.len()])).sum::<f64>().abs() / 2.0;
+                // (the clicks fall within a pixel of 8 by 6)
+                Some((area.round(), (s.pitch.to_degrees() * 1e6).round() / 1e6, s.system_type?.id))
+            }
+            _ => None,
+        }).collect()
+    }
+
+    /// The roof systems' button, then a rectangle of 8 by 6 drawn and finished.
+    fn system_roof(app: &mut App, kind: &str) {
+        let _ = app.update(Message::SystemTool(bim_library::SystemGroup::Roof, ModelTool::System.label(Language::Dutch)));
+        assert!(app.roof_system_on() && app.sketching_roof(), "the button opens the sketch of a roof");
+        app.place_message(PlaceMessage::Kind(Some(kind.into())));
+        crate::app::product_tests::modeller::sketch::type_keys(app, "rc");
+        click(app, 0.0, 0.0);
+        click(app, 8.0, 6.0);
+        let _ = app.update(Message::EditMode);
+        assert_eq!(app.modeller.refusal, None, "{kind}");
+    }
+
+    #[test]
+    fn the_roof_systems_button_makes_a_hip_roof_of_every_pitched_type_and_one_plane_of_a_flat_one() {
+        for t in bim_library::Library::starter().system_types_of(bim_library::SystemGroup::Roof) {
+            let mut app = modelling();
+            system_roof(&mut app, &t.id);
+            let mut made = system_roofs(&app);
+            made.sort_by(|a, b| a.0.total_cmp(&b.0));
+            match t.pitch {
+                Some(pitch) => assert_eq!(made, [9.0, 9.0, 15.0, 15.0].map(|area| (area, pitch, t.id.clone()))),
+                None => assert_eq!(made, [(48.0, 0.0, t.id.clone())]),
+            }
+            let ids: Vec<ElementId> = app.modeller.model.iter().map(|e| e.id).collect();
+            for id in ids {
+                let parts = app.modeller.model.evaluate(id).unwrap_or_else(|e| panic!("{}: {e}", t.id));
+                assert!(parts.iter().all(|p| bim_core::Mesh::of(&p.solid).is_ok()), "{}", t.id);
+            }
+            assert!(app.modeller.model.iter().next().unwrap().name.starts_with("Dak"));
+            let _ = app.update(Message::Undo);
+            assert_eq!(app.modeller.model.len(), 0, "{}: one step", t.id);
+        }
+    }
+
+    #[test]
+    fn the_plain_roof_button_and_the_roof_systems_button_keep_apart() {
+        let mut app = modelling();
+        let press = |app: &mut App| { let _ = app.update(Message::SystemTool(bim_library::SystemGroup::Roof, "Curtain wall")); };
+        press(&mut app);
+        assert_eq!(app.modeller.placement.of(ModelTool::Slab).sill, 40.0, "the pitch of clay tiles");
+        press(&mut app);
+        assert!(app.modeller.tool.is_none() && app.modeller.sketch.is_none(), "pressed again: off");
+        let _ = app.update(Message::RoofTool("Roof"));
+        assert!(!app.roof_system_on() && app.sketching_roof(), "the plain roof has no system");
+        press(&mut app);
+        assert!(app.roof_system_on() && app.modeller.sketch.is_some(), "straight to the systems");
+    }
+
+    #[test]
+    fn a_roof_system_changes_its_pitch_and_its_type_moves_mirrors_and_takes_a_wall_under_it() {
+        use bim_core::{element::PlanarForm, PlanarDef};
+        let mut app = modelling();
+        system_roof(&mut app, "system.roof-tiles-clay");
+        let grid = app.modeller.model.grid;
+        // the plane that rises from the south side
+        let id = app.modeller.model.iter().find(|e| matches!(e.shape_in_project(&grid), Shape::System(s) if s.start.y.abs() < 1e-9 && s.end.y.abs() < 1e-9)).unwrap().id;
+        app.select_modelled(id);
+        assert!(app.assignable_systems("system.roof-slate").contains(&id));
+        assert_eq!(app.assign_system_type("system.roof-slate"), 1);
+        let now = |app: &App| match app.modeller.model.get(id).unwrap().shape_in_project(&grid) { Shape::System(s) => s, _ => panic!() };
+        assert!((now(&app).pitch.to_degrees() - 40.0).abs() < 1e-9, "another type keeps the pitch");
+        // mirrored over a line along y it rises the same way, over one along x the other way
+        let volume = |app: &App| app.modeller.model.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();
+        let (before, was) = (volume(&app), now(&app));
+        let mirrored = suite_modeller::transform::transformed(&Shape::System(was.clone()), &suite_modeller::transform::Map::Flip { on: DVec2::ZERO, along: DVec2::X }).unwrap();
+        let Shape::System(m) = &mirrored else { panic!() };
+        let top = |s: &bim_core::SystemDef| bim_core::system::parts(s).unwrap().iter().map(|p| p.solid.bounds().1).fold(DVec3::NEG_INFINITY, |a, b| a.max(b));
+        assert!((top(m).z - top(&was).z).abs() < 1e-6 && top(m).y < 1e-6, "it rises away from its eave");
+        assert!((bim_core::system::parts(m).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>() - before).abs() < 0.02 * before);
+        // a wall up its slope reaches its underside
+        let wall = Shape::Planar(PlanarDef { form: PlanarForm::Wall { start: DVec2::new(4.0, 0.5), end: DVec2::new(4.0, 2.5), base: 0.0, height: 9.0 }, thickness: 0.1, openings: Vec::new(), build_up: None });
+        let wall = app.add_element("Wall", None, wall).unwrap();
+        let mut e = app.modeller.model.get(wall).unwrap().clone();
+        assert_eq!(app.modeller.model.slab_above(&e).map(|a| a.0), Some(id));
+        e.under = Some(id);
+        app.modeller.model.replace(e).unwrap();
+        let high = app.modeller.model.evaluate(wall).unwrap().iter().map(|p| p.solid.bounds().1.z).fold(0.0, f64::max);
+        let (sin, cos) = was.pitch.sin_cos();
+        let expected = was.base + 2.5 * sin / cos - now(&app).thickness() / cos;
+        assert!((high - expected).abs() < 1e-6, "{high} {expected}");
     }
 
     #[test]
@@ -3643,7 +3742,8 @@ pub mod placement {
         let volume = |id: &str, s: &bim_core::SystemDef| bim_core::system::parts(s).unwrap_or_else(|e| panic!("{id}: {e}")).iter().map(|p| p.solid.volume()).sum::<f64>();
         for t in &app.library.system_types {
             let mut a = modelling();
-            let _ = a.update(Message::SystemTool(t.group, "Curtain wall"));
+            // (a roof type laid with the System tool is one slope over its rectangle)
+            a.set_model_tool(Some((ModelTool::System, "Curtain wall")));
             place(&mut a, PlaceMessage::Kind(Some(t.id.clone())));
             click(&mut a, 0.0, 0.0);
             click(&mut a, 4.8, if t.lying.is_some() { 3.6 } else { 0.0 });
@@ -5624,7 +5724,7 @@ pub mod slab_handles {
     pub fn lying_selected() -> (App, ElementId) {
         let mut app = modelling();
         let library = bim_library::Library::starter();
-        let generic = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.6, 0.0), base: 3.0, height: 6.0, spacing: DVec2::new(1.2, 6.0), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let generic = SystemDef { start: DVec2::ZERO, end: DVec2::new(3.6, 0.0), base: 3.0, height: 6.0, spacing: DVec2::new(1.2, 6.0), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let floor = generic.laid(library.system_type("system.hollow-core-260").unwrap()).unwrap();
         let id = app.add_element("Floor", None, Shape::System(floor)).unwrap();
         app.keep_model_history();
@@ -6064,7 +6164,7 @@ pub mod structure {
         let path = level.clone().unwrap();
         // 4.2 m wide (three planks of 1200 and a narrow one) spanning 6 m
         let t = app.library.system_type("system.hollow-core-200").unwrap().clone();
-        let generic = SystemDef { grid: None, start: DVec2::ZERO, end: DVec2::new(4.2, 0.0), base: t.lying.unwrap(), height: 6.0, spacing: DVec2::splat(0.6), member: DVec2::new(0.045, 0.14), panel: 0.012, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None };
+        let generic = SystemDef { grid: None, start: DVec2::ZERO, end: DVec2::new(4.2, 0.0), base: t.lying.unwrap(), height: 6.0, spacing: DVec2::splat(0.6), member: DVec2::new(0.045, 0.14), panel: 0.012, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 };
         let floor = app.add_element("Floor", level, Shape::System(generic.clone().laid(&t).unwrap())).unwrap();
         // a second floor beside it, spanning 4 m: other planks, another mark
         let short = SystemDef { start: DVec2::new(5.0, 0.0), end: DVec2::new(7.4, 0.0), height: 4.0, ..generic.clone() };
@@ -7449,7 +7549,7 @@ pub mod type_follow {
     #[test]
     fn systems_follow_their_type() {
         let mut app = project();
-        let line = |y: f64| SystemDef { start: DVec2::new(0.0, y), end: DVec2::new(6.0, y), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let line = |y: f64| SystemDef { start: DVec2::new(0.0, y), end: DVec2::new(6.0, y), base: 0.0, height: 2.7, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let frame = app.add_element("Frame", None, Shape::System(line(0.0).typed_from(&app.library, "system.timber-frame-140").unwrap())).unwrap();
         let masonry = app.add_element("Masonry", None, Shape::System(line(8.0).typed_from(&app.library, "system.masonry-waal-stretcher").unwrap())).unwrap();
         let untyped = app.add_element("Curtain wall", None, Shape::System(line(16.0))).unwrap();
@@ -8420,7 +8520,7 @@ pub mod modeller_lib {
     fn two_timber_frames_are_connected_at_their_corner() {
         let mut app = modelling();
         let frame = |a: (f64, f64), b: (f64, f64)| {
-            let s = SystemDef { start: glam::DVec2::new(a.0, a.1), end: glam::DVec2::new(b.0, b.1), base: 0.0, height: 2.7, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+            let s = SystemDef { start: glam::DVec2::new(a.0, a.1), end: glam::DVec2::new(b.0, b.1), base: 0.0, height: 2.7, spacing: SYSTEM_SPACING, member: SYSTEM_MEMBER, panel: SYSTEM_PANEL, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
             Shape::System(s.typed_from(&bim_library::Library::starter(), "system.timber-frame-140").unwrap())
         };
         let long = app.add_element("Frame", None, frame((0.0, 0.0), (4.8, 0.0))).unwrap();
@@ -9202,7 +9302,7 @@ pub mod lib_more3 {
     fn tab_on_a_framed_wall_opens_its_sketch_and_a_rectangle_in_it_is_a_framed_opening() {
         use suite_modeller::sketch::{Segment, SketchError};
         let mut app = App::default();
-        let generic = bim_core::SystemDef { grid: None, start: glam::DVec2::new(2.0, 1.0), end: glam::DVec2::new(6.8, 1.0), base: 0.0, height: 2.7, spacing: glam::DVec2::new(1.5, 1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None };
+        let generic = bim_core::SystemDef { grid: None, start: glam::DVec2::new(2.0, 1.0), end: glam::DVec2::new(6.8, 1.0), base: 0.0, height: 2.7, spacing: glam::DVec2::new(1.5, 1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 };
         let s = generic.typed_from(&app.library, "system.timber-frame-140").unwrap();
         let grid = app.modeller.model.grid;
         let id = app.modeller.model.add(Element::in_project(&grid, "Frame", None, Shape::System(s))).unwrap();
@@ -9252,7 +9352,7 @@ pub mod lib_more3 {
     fn an_opening_sketched_in_brickwork_goes_to_the_courses_and_gets_a_lintel() {
         use suite_modeller::sketch::Segment;
         let mut app = App::default();
-        let generic = bim_core::SystemDef { grid: None, start: glam::DVec2::new(2.0, 1.0), end: glam::DVec2::new(6.4, 1.0), base: 0.0, height: 2.5, spacing: glam::DVec2::new(1.5, 1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None };
+        let generic = bim_core::SystemDef { grid: None, start: glam::DVec2::new(2.0, 1.0), end: glam::DVec2::new(6.4, 1.0), base: 0.0, height: 2.5, spacing: glam::DVec2::new(1.5, 1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 };
         let s = generic.typed_from(&app.library, "system.masonry-waal-stretcher").unwrap();
         let grid = app.modeller.model.grid;
         let id = app.modeller.model.add(Element::in_project(&grid, "Wall", None, Shape::System(s))).unwrap();
@@ -9282,7 +9382,7 @@ pub mod lib_more3 {
     fn a_timber_frame_is_exported_as_an_assembly_for_every_prefab_unit() {
         // 7.2 m of timber frame: three units of 2400
         let mut app = App::default();
-        let generic = bim_core::SystemDef { grid: None, start: glam::DVec2::new(2.0, 1.0), end: glam::DVec2::new(9.2, 1.0), base: 0.0, height: 2.7, spacing: glam::DVec2::new(1.5, 1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None };
+        let generic = bim_core::SystemDef { grid: None, start: glam::DVec2::new(2.0, 1.0), end: glam::DVec2::new(9.2, 1.0), base: 0.0, height: 2.7, spacing: glam::DVec2::new(1.5, 1.5), member: glam::DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 };
         let s = generic.typed_from(&app.library, "system.timber-frame-140").unwrap();
         let grid = app.modeller.model.grid;
         let id = app.modeller.model.add(Element::in_project(&grid, "Frame", None, Shape::System(s))).unwrap();
@@ -9492,7 +9592,7 @@ pub mod element_props_more3 {
         let mut app = App::default();
         app.new_model("Level 0");
         let window = Opening { along: 1.2, sill: 0.9, width: 1.2, height: 1.2, framing: None };
-        let generic = bim_core::SystemDef { start: DVec2::ZERO, end: DVec2::new(7.2, 0.0), base: 0.0, height: 2.7, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: vec![window], breaks: Vec::new(), outline: Vec::new(), grid: None, division: None };
+        let generic = bim_core::SystemDef { start: DVec2::ZERO, end: DVec2::new(7.2, 0.0), base: 0.0, height: 2.7, spacing: DVec2::new(1.5, 1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: vec![window], breaks: Vec::new(), outline: Vec::new(), grid: None, division: None, pitch: 0.0 };
         let frame = generic.typed_from(&bim_library::Library::starter(), "system.timber-frame-140").unwrap();
         app.add_element("Frame", None, Shape::System(frame)).unwrap();
         app.select_modelled(ElementId(1));
@@ -9543,7 +9643,7 @@ pub mod element_props_more3 {
         for (of, trimmed) in [("system.hollow-core-200", true), ("system.wide-slab-200", false)] {
             let mut app = App::default();
             app.new_model("Level 0");
-            let generic = bim_core::SystemDef { grid: None, start: DVec2::ZERO, end: DVec2::new(4.8, 0.0), base: 3.0, height: 6.0, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None };
+            let generic = bim_core::SystemDef { grid: None, start: DVec2::ZERO, end: DVec2::new(4.8, 0.0), base: 3.0, height: 6.0, spacing: DVec2::splat(1.5), member: DVec2::new(0.05, 0.15), panel: 0.02, system_type: None, openings: Vec::new(), breaks: Vec::new(), outline: Vec::new(), division: None, pitch: 0.0 };
             let floor = generic.laid(app.library.system_type(of).unwrap()).unwrap();
             let id = app.add_element("Floor", None, Shape::System(floor)).unwrap();
             let volume = |app: &App| app.modeller.model.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum::<f64>();

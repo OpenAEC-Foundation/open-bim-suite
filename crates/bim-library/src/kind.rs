@@ -31,6 +31,7 @@ pub fn code(key: &str) -> Option<&'static str> {
         "aerated-concrete" => "f4",
         "gypsum-board" | "gypsum-block" | "anhydrite-screed" => "f7",
         "brick" | "brick-porous" | "roof-tile" => "g2",
+        "concrete-roof-tile" => "f2",
         "ceramic-tile" => "g3",
         "cast-iron" => "h1",
         "steel" | "galvanised-steel" | "steel-deck" => "h2",
