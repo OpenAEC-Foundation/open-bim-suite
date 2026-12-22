@@ -2330,3 +2330,50 @@ fn a_dimension_picked_on_a_drawing_can_be_turned_and_moved() {
     let _ = studio.update(Msg::RibbonFold(None));
     assert!(studio.command("model.rotate").enabled && studio.command("model.move").enabled && !studio.command("model.mirror").enabled);
 }
+
+/// The panels are kept between frames ([`Studio::kept`]): the wheel still scrolls them, and
+/// where a panel was scrolled to stays, through a move of the camera and through a change.
+#[test]
+fn a_kept_panel_scrolls_and_stays_where_it_was_scrolled_to() {
+    use iced_test::core::widget::operation::{Operation, Scrollable};
+    use iced_test::runtime::{user_interface::Cache, UserInterface};
+    struct Scrolled(Vec<(iced::Rectangle, f32)>);
+    impl Operation for Scrolled {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+            operate(self);
+        }
+        fn scrollable(&mut self, _: Option<&iced::widget::Id>, bounds: iced::Rectangle, _: iced::Rectangle, by: iced::Vector, _: &mut dyn Scrollable) {
+            self.0.push((bounds, by.y));
+        }
+    }
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Product(Product::Modeller));
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0".into())));
+    let size = iced::Size::new(1280.0, 800.0);
+    let at = iced::Point::new(1130.0, 700.0);
+    let mut renderer = crate::ui_control::renderer();
+    // a frame of the window as `cache` left it, with the wheel turned `lines` over the panel
+    let mut frame = |studio: &Studio, cache: Cache, lines: f32| {
+        let mut ui = UserInterface::build(studio.view(), size, cache, &mut renderer);
+        if lines != 0.0 {
+            let wheel = iced::mouse::Event::WheelScrolled { delta: iced::mouse::ScrollDelta::Lines { x: 0.0, y: lines } };
+            let _ = ui.update(&[iced::Event::Mouse(wheel)], iced::mouse::Cursor::Available(at), &mut renderer, &mut iced_test::core::clipboard::Null, &mut Vec::new());
+        }
+        let mut found = Scrolled(Vec::new());
+        ui.operate(&renderer, &mut found);
+        let by = found.0.iter().filter(|(b, _)| b.contains(at)).map(|(_, y)| *y).fold(0.0, f32::max);
+        (ui.into_cache(), by)
+    };
+    let (cache, by) = frame(&studio, Cache::default(), 0.0);
+    assert_eq!(by, 0.0);
+    let (cache, by) = frame(&studio, cache, -2.0);
+    assert!(by > 20.0, "the wheel moved the panel {by}");
+    let made = studio.panels_made;
+    let _ = studio.update(Msg::App(Message::Navigate(crate::viewport::Navigate::Orbit { dx: 10.0, dy: 0.0 })));
+    assert_eq!(studio.panels_made, made, "a move of the camera makes no panel again");
+    let (cache, after) = frame(&studio, cache, 0.0);
+    assert_eq!(after, by);
+    let _ = studio.update(Msg::App(Message::ModelTool(None)));
+    assert!(studio.panels_made > made);
+    assert_eq!(frame(&studio, cache, 0.0).1, by);
+}
