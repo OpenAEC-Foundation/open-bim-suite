@@ -556,7 +556,7 @@ pub impl App {
                 .push(w::button(look, l.text("Model openen", "Open model"), K::Primary, D::Compact, None, Some(Message::OpenDialog))).into();
         }
         // what to check and the buttons that check it stay; under them the results, scrolling
-        // in their own frame (optimizing an IFC file is not a check: its button is on the ribbon)
+        // by themselves (optimizing an IFC file is not a check: its button is on the ribbon)
         // the results over the whole panel when asked
         if state.results_full && !state.checked.is_empty() && !state.checking {
             // (a notice over them, or it would not be seen)
@@ -594,7 +594,7 @@ pub impl App {
         if state.checking || state.checked.is_empty() {
             return list.into();
         }
-        list.push(self.check_results(look, l)).height(Length::Fill).into()
+        list.push(w::divider(look)).push(self.check_results(look, l)).height(Length::Fill).into()
     }
 
     /// The checks to run: one field that opens into the rule sets, each with a tick and what it
@@ -1063,8 +1063,8 @@ pub impl App {
         button(line).width(Length::Fill).padding([3, 6]).on_press(on_press).style(move |_, s| p.row_button(s)).into()
     }
 
-    /// What the checks found, in a frame of its own: on top how it came out and what to make of
-    /// it, under that a card for each rule, which scroll in the frame.
+    /// What the checks found, under a heading as the panel's other parts: on top how it came out
+    /// and what to make of it, under that a card for each rule, which scroll by themselves.
     fn check_results<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         // a group's class stands out from its storey
         const SEMIBOLD: iced::Font = iced::Font { weight: iced::font::Weight::Semibold, ..openaec_ui::fonts::BODY };
@@ -1096,8 +1096,11 @@ pub impl App {
                 summary = summary.push(pill(look, format!("{n} {label}"), Some(tone)));
             }
         }
-        // no heading: what was checked stands right over the frame
-        let mut head = column![row![container(summary.wrap()).width(Length::Fill), grow].spacing(6)].spacing(6);
+        let mut head = column![
+            row![w::mono_label(look, l.text("Resultaten", "Results")).width(Length::Fill), grow].spacing(6).align_y(Alignment::Center),
+            summary.wrap(),
+        ]
+        .spacing(6);
         // what to make of them: issues, and the reports in one list of formats
         let formats: [(&str, Report); 6] = [("PDF", Report::Pdf), ("Excel", Report::Xlsx), ("HTML", Report::Html), ("CSV", Report::Csv), ("JSON", Report::Json), (l.text("Samenvatting", "Summary"), Report::Summary)];
         let mut items = column![].spacing(2);
@@ -1293,19 +1296,9 @@ pub impl App {
                 list = list.push(w::secondary(look, if report.specifications.is_empty() { l.text("Geen controles uitgevoerd.", "No checks performed.") } else { l.text("Alle uitgevoerde controles voldoen.", "All completed checks passed.") }));
             }
         }
-        // the frame: the head stays, the cards scroll under it, and nothing of the panel above
+        // the head stays, the cards scroll under it, and nothing of the panel above
         let cards = scrollable(container(list).padding(iced::Padding { right: 10.0, ..iced::Padding::ZERO })).height(Length::Fill);
-        // over the whole panel they are all there is: no edge round them
-        container(column![head, w::divider(look), cards].spacing(GAP))
-            .padding(if full { 0 } else { 8 })
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(iced::Background::Color(c.panel)),
-                border: if full { iced::Border::default() } else { iced::Border { color: c.border_strong, width: 1.0, radius: 8.0.into() } },
-                ..Default::default()
-            })
-            .into()
+        column![head, w::divider(look), cards].spacing(GAP).width(Length::Fill).height(Length::Fill).into()
     }
 
     fn collab_clashes<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
