@@ -2603,6 +2603,10 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Digitare il numero · Tab: fino al secondo o all'ultimo · Invio o clic: crea · Esc: ricomincia",
     "to the last": "fino all'ultimo",
     "to the second": "fino al secondo",
-    "number": "numero"
+    "number": "numero",
+    "Crop view": "Ritaglia vista",
+    "Show crop region": "Mostra regione di ritaglio",
+    "Crops the view to its frame: what lies outside it is not drawn. Once more shows all of it again.": "Ritaglia la vista alla sua cornice: ciò che è fuori non viene disegnato. Ancora una volta mostra di nuovo tutto.",
+    "Shows the frame of the crop in the view; drag the grip on a side to move that side.": "Mostra la cornice del ritaglio nella vista; trascina la maniglia su un lato per spostare quel lato."
   }
 }

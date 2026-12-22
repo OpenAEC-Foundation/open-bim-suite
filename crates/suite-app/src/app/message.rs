@@ -309,6 +309,10 @@ pub enum Message {
     AnalysisScaleDone,
     ToggleGridHeadsHidden,
     ToggleGridDims,
+    /// Crop the view shown to its frame, or show all of it again.
+    ToggleCropView,
+    /// The frame of the view's crop stands in its tab, or not.
+    ToggleCropShown,
     ToggleLevels3d,
     /// A parallel view cuts the model at the eye, or not.
     ToggleFrontCut,

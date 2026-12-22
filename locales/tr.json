@@ -2603,6 +2603,10 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Sayıyı yazın · Tab: ikinciye veya sonuncuya kadar · Enter veya tıklama: oluştur · Esc: yeniden başla",
     "to the last": "sonuncuya kadar",
     "to the second": "ikinciye kadar",
-    "number": "sayı"
+    "number": "sayı",
+    "Crop view": "Görünümü kırp",
+    "Show crop region": "Kırpma bölgesini göster",
+    "Crops the view to its frame: what lies outside it is not drawn. Once more shows all of it again.": "Görünümü çerçevesine kırpar: dışında kalan çizilmez. Bir kez daha hepsini yeniden gösterir.",
+    "Shows the frame of the crop in the view; drag the grip on a side to move that side.": "Kırpmanın çerçevesini görünümde gösterir; bir kenarı taşımak için o kenardaki tutamacı sürükleyin."
   }
 }

@@ -1110,6 +1110,8 @@ pub impl App {
             }
             Message::ToggleGridHeadsHidden => self.grid_heads_hidden = !self.grid_heads_hidden,
             Message::ToggleGridDims => self.grid_dims = !self.grid_dims,
+            Message::ToggleCropView => self.toggle_crop_view(),
+            Message::ToggleCropShown => self.crop_shown = !self.crop_shown,
             Message::ToggleLevels3d => self.levels_3d = !self.levels_3d,
             Message::ToggleFrontCut => self.front_cut = !self.front_cut,
             Message::ExportMenu(open) => self.export_menu = open,

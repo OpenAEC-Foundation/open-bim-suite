@@ -273,6 +273,10 @@ pub struct App {
     /// their marks.
     pub grid_heads_hidden: bool,
     pub grid_dims: bool,
+    /// The crop of the view shown stands as a frame in its tab, with a grip on each side to drag.
+    pub crop_shown: bool,
+    /// The crop a view had when cropping it was switched off: switched on again it has it back.
+    pub crop_kept: std::collections::HashMap<String, ([f64; 2], [f64; 2])>,
     pub levels_3d: bool,
     /// A parallel view cuts the model at the eye when zoomed in (`Camera::cut_at_eye`).
     pub front_cut: bool,
@@ -612,6 +616,8 @@ impl Default for App {
             cloud: crate::app::kinds::pointcloud::base::State::default(),
             grid_heads_hidden: true,
             grid_dims: true,
+            crop_shown: false,
+            crop_kept: std::collections::HashMap::new(),
             levels_3d: false,
             front_cut: false,
             heads_seen: (None, Vec::new()),

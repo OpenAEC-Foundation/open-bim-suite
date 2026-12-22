@@ -2603,6 +2603,10 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Skriv antalet · Tab: till den andra eller den sista · Enter eller klick: skapa · Esc: börja om",
     "to the last": "till den sista",
     "to the second": "till den andra",
-    "number": "antal"
+    "number": "antal",
+    "Crop view": "Beskär vy",
+    "Show crop region": "Visa beskärningsområde",
+    "Crops the view to its frame: what lies outside it is not drawn. Once more shows all of it again.": "Beskär vyn till dess ram: det som ligger utanför ritas inte. En gång till visar allt igen.",
+    "Shows the frame of the crop in the view; drag the grip on a side to move that side.": "Visar beskärningens ram i vyn; dra greppet på en sida för att flytta den sidan."
   }
 }
