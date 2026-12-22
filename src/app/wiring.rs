@@ -12,6 +12,9 @@ pub(crate) fn hooks() -> Hooks {
         // ---- The Modeller
         add_pile_legend: App::add_pile_legend_impl,
         anchor_last_dimension: App::anchor_last_dimension_impl,
+        hold_drawing: App::hold_drawing_impl,
+        label_says: App::label_says_impl,
+        place_label: App::place_label_impl,
         dimension_value_field: App::dimension_value_field_impl,
         drawn_picked: App::drawn_picked_impl,
         first_mark: App::first_mark_impl,

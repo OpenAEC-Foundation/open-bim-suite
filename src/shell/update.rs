@@ -151,6 +151,7 @@ impl Studio {
                     self.l().text("recht", "straight"),
                     self.l().text("bijleg", "extra"),
                     self.l().text("haarspeld", "hairpin"),
+                    self.l().text("stek", "starter"),
                 ];
                 self.app.modeller.plank_words = [
                     self.l().text("Elementenstaat prefab", "Precast schedule"),
@@ -326,6 +327,51 @@ impl Studio {
             }
             Msg::RibbonReset => {
                 self.prefs.ribbon_hidden.clear();
+                // (the tabs and groups dragged go back to their places too)
+                let page = self.ribbon_page();
+                self.prefs.ribbon_order.clear();
+                self.show_ribbon_page(page);
+                self.save_prefs();
+            }
+            Msg::RibbonMove(from, to) => {
+                let page = self.ribbon_page();
+                let key = |g: &(&'static str, Vec<RibbonPart>)| group_key(g).to_string();
+                let all: Vec<String> = self.ribbon_groups_ordered(page).iter().map(key).collect();
+                let shown: Vec<String> = self.ribbon_groups_shown().iter().map(key).collect();
+                self.prefs.ribbon_order.insert(format!("{page:?}"), reordered(&all, &shown, from, to));
+                self.save_prefs();
+            }
+            Msg::RibbonTabMove(from, to) => {
+                let page = self.ribbon_page();
+                let key = |p: &RibbonPage| format!("{p:?}");
+                let product = self.product();
+                let name = format!("tabs:{}", product.key());
+                let all: Vec<String> = in_order(product.pages().to_vec(), key, self.prefs.ribbon_order.get(&name).map_or(&[], |o| &o[..])).iter().map(key).collect();
+                let shown: Vec<String> = self.ribbon_pages().iter().map(key).collect();
+                // (the tab of an open sketch comes and goes: it has no place of its own)
+                if shown.get(from).is_some_and(|k| all.contains(k)) {
+                    self.prefs.ribbon_order.insert(name, reordered(&all, &shown, from, to));
+                    self.show_ribbon_page(page);
+                    self.save_prefs();
+                }
+            }
+            Msg::Discipline(which, on) => {
+                let page = self.ribbon_page();
+                let off = &mut self.prefs.disciplines_off;
+                match which {
+                    Some(d) => {
+                        off.retain(|k| k != d.key());
+                        if !on {
+                            off.push(d.key().to_string());
+                        }
+                    }
+                    None => off.clear(),
+                }
+                // the last one off leaves no ribbon: then all are on again
+                if Discipline::ALL.iter().all(|d| off.iter().any(|k| k == d.key())) {
+                    off.clear();
+                }
+                self.show_ribbon_page(page);
                 self.save_prefs();
             }
             Msg::CountryExtension(country, on) => {

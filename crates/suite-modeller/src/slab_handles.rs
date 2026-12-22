@@ -167,7 +167,7 @@ pub impl App {
     /// The selected floor with grips: one slab or lying system alone, outside edit mode and with
     /// no tool on.
     fn slab_gripped(&self) -> Option<ElementId> {
-        if self.modeller.edit.is_some() || self.modeller.sketch.is_some() || self.modeller.tool.is_some() || self.modeller.rebar_tool.is_some() || self.measure.tool.is_some() || self.plane_picking {
+        if self.modeller.edit.is_some() || self.modeller.sketch.is_some() || self.modeller.tool.is_some() || self.modeller.rebar_tool.is_some() || self.measure.tool.is_some() || self.plane_picking || self.picked_area().is_some() {
             return None;
         }
         let [id] = self.selected_modelled()[..] else { return None };
@@ -239,7 +239,7 @@ pub impl App {
             picked: shown.iter().map(|(h, _, _)| Some(*h) == dragged).collect(),
             points: shown.iter().map(|(_, at, _)| at.as_vec3()).collect(),
             closed: false,
-            lines: Some((0..ring.len()).map(|i| [ring[i], ring[(i + 1) % ring.len()]].map(|p| p.extend(top).as_vec3())).collect()),
+            lines: Some((0..ring.len()).map(|i| [ring[i], ring[(i + 1) % ring.len()]].map(|p| p.extend(top).as_vec3())).chain(self.area_lines()).collect()),
             view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(),
             ink,
             fill,

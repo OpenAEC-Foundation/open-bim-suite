@@ -66,6 +66,10 @@ pub impl App {
     /// an opened file that the Modeller can take over has them too (see `take_over`).
     fn grip_overlay(&self, ink: Color, fill: Color) -> Option<EditOverlay> {
         if self.copying() || !self.annotates { return None; }
+        // area reinforcement picked: its outline and its bars, and no grips of its slab
+        if self.picked_area().is_some() {
+            return Some(EditOverlay { mesh: None, wall_edges: None, selected_sketch_line: None, picked: Vec::new(), points: Vec::new(), closed: false, lines: Some(self.area_lines()), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, fill });
+        }
         // a floor has grips of its own: its edges, its top and its underside
         if let Some(overlay) = self.slab_overlay(ink, fill) {
             return Some(overlay);

@@ -101,7 +101,15 @@ pub impl App {
     fn view_template_update(&mut self, message: ViewTemplateMessage) {
         let picked = self.view_template_view.picked.clone();
         let picked = picked.as_deref();
+        let changes = !matches!(message, ViewTemplateMessage::Pick(_));
         match message {
+            ViewTemplateMessage::On(on) => {
+                // (one that builds on this one would go round)
+                let fits = on.as_deref().is_none_or(|on| self.library.template_known(on).is_some() && self.library.template_pile(on).iter().all(|t| Some(t.key.as_str()) != picked));
+                if let Some(template) = own_of(self, picked).filter(|_| fits) {
+                    template.on = on;
+                }
+            }
             ViewTemplateMessage::Pick(key) => self.view_template_view = ViewTemplateView { picked: Some(key), ..ViewTemplateView::default() },
             ViewTemplateMessage::Copy(key) => {
                 let from = self.shown_shelf().and_then(|shelf| self.shelf(shelf).view_template(&key).cloned());
@@ -221,6 +229,10 @@ pub impl App {
                 }
             }
         }
+        // the views that follow a template are drawn by it as it is now
+        if changes {
+            self.templates_changed();
+        }
     }
 
     /// The view templates of the source shown as tiles: the phase as its look, the name, and
@@ -232,7 +244,15 @@ pub impl App {
             .iter()
             .map(|template| {
                 let look = container(text(template.phase.code()).size(26).color(p.text)).width(iced::Fill).align_x(iced::Center);
-                let about = format!("{} · 1:{}", template.phase.name(lang), template.scale);
+                let on = template.on.as_deref().and_then(|on| library.template_known(on)).map(|t| t.name(lang));
+                let (look, about) = if template.kind.is_empty() || !template.key.contains(&template.phase.code().to_lowercase()) {
+                    // a layer, or a drawing of a discipline: what it builds on
+                    let sign = if template.scale > 0 { format!("1:{}", template.scale) } else { "≡".to_string() };
+                    let about = on.map_or_else(|| l.text("de onderste laag", "the lowest layer").to_string(), |on| format!("{} {on}", l.text("op", "on")));
+                    (container(text(sign).size(22).color(p.text)).width(iced::Fill).align_x(iced::Center), about)
+                } else {
+                    (look, format!("{} · 1:{}", template.phase.name(lang), template.scale))
+                };
                 let on = self.view_template_view.picked.as_deref() == Some(template.key.as_str());
                 crate::tile(p, look.into(), template.name(lang).to_string(), about, on, Some(Message::ViewTemplate(ViewTemplateMessage::Pick(template.key.clone()))))
             })
@@ -243,7 +263,7 @@ pub impl App {
     fn view_template_pane<'a>(&'a self, p: Palette, l: Language, library: &'a bim_library::Library) -> Element<'a, Message> {
         let lang = crate::explorer_tab::lang(l);
         let Some(template) = self.view_template_view.picked.as_deref().and_then(|key| library.view_template(key)) else {
-            let hint = l.text("Klik een weergavesjabloon om te zien wat het toont.", "Click a view template to see what it shows.");
+            let hint = l.text("Klik een tekeningtemplate om te zien wat het toont.", "Click a drawing template to see what it shows.");
             return container(text(hint).size(12).color(p.text_muted).wrapping(Wrapping::Word)).padding(8).into();
         };
         let caption = |label: &'static str| text(label).size(11).color(p.text_muted);
@@ -254,7 +274,8 @@ pub impl App {
         let mut pane: Column<'_, Message> = column![
             text(template.name(lang).to_string()).size(14).font(FONT_BOLD).color(p.text).wrapping(Wrapping::Word),
             line(format!("{}: {} ({})", l.text("Fase", "Phase"), template.phase.name(lang), template.phase.code())),
-            line(format!("{}: {kind} · 1:{}", l.text("Tekeningsoort", "Kind of drawing"), template.scale)),
+            line(if template.kind.is_empty() { l.text("Voor elke tekeningsoort, op de schaal van de weergave", "For every kind of drawing, at the scale of the view").to_string() } else { format!("{}: {kind} · 1:{}", l.text("Tekeningsoort", "Kind of drawing"), template.scale) }),
+            line(format!("{}: {}", l.text("Lagen, van boven naar onder", "Layers, from the top down"), library.template_pile(&template.key).iter().map(|t| t.name(lang)).collect::<Vec<_>>().join(" › "))),
             line(format!("{}: {} · {}: {}", l.text("Maten", "Dimensions"), yes_no(template.dimensions), l.text("Peilen", "Levels"), yes_no(template.levels))),
         ]
         .spacing(4);
@@ -271,7 +292,7 @@ pub impl App {
         // a sample wall as the template draws one: seen at once when a setting changes
         let wall = template.look(&Described { class: "IfcWall".into(), ..Described::default() });
         if let Some(sample) = library.buildups.iter().filter(|b| b.role == bim_library::Role::Wall).max_by_key(|b| b.layers.len()) {
-            pane = pane.push(caption(l.text("Voorbeeldwand, zoals dit sjabloon hem tekent", "Sample wall, as this template draws it")));
+            pane = pane.push(caption(l.text("Voorbeeldwand, zoals deze template hem tekent", "Sample wall, as this template draws it")));
             if wall.hidden {
                 pane = pane.push(line(l.text("niet getoond", "not shown").to_string()));
             } else {
@@ -285,6 +306,11 @@ pub impl App {
             let shown = |field: Field, value: String| view.typing.as_ref().filter(|(typed, _)| *typed == field).map_or(value, |(_, typed)| typed.clone());
             let input = |field: Field, value: String| text_input("", &shown(field, value)).on_input(move |typed| Message::ViewTemplate(ViewTemplateMessage::Typed(field, typed))).size(12).padding([2, 6]);
             pane = pane.push(caption(l.text("Naam", "Name"))).push(input(Field::Name, template.name(lang).to_string()));
+            // the template it builds on: any but itself and those that build on it
+            let mut lower: Vec<Choice<Option<String>>> = vec![Choice { value: None, label: l.text("geen", "none").to_string() }];
+            lower.extend(self.template_choices(lang).into_iter().filter(|(key, _)| self.library.template_pile(key).iter().all(|t| t.key != template.key)).map(|(key, label)| Choice { value: Some(key), label }));
+            let now = lower.iter().find(|c| c.value == template.on).cloned();
+            pane = pane.push(caption(l.text("Bouwt voort op", "Builds on"))).push(pick_list(lower, now, |c: Choice<Option<String>>| Message::ViewTemplate(ViewTemplateMessage::On(c.value))).text_size(12).padding([2, 6]).width(Fill));
             pane = pane.push(caption(l.text("Schaal", "Scale"))).push(input(Field::Scale, format!("1:{}", template.scale)));
             let phases: Vec<Choice<Phase>> = Phase::ALL.map(|phase| Choice { value: phase, label: format!("{} ({})", phase.name(lang), phase.code()) }).to_vec();
             let now = phases.iter().find(|c| c.value == template.phase).cloned();
@@ -337,11 +363,11 @@ pub impl App {
         }
         pane = pane.push(caption(l.text("Voorbeeld: hoe elementen getekend worden", "Preview: how elements are drawn")));
         for class in SAMPLES {
-            let look = template.look(&Described { class: class.into(), ..Described::default() });
+            let look = bim_library::template::layered_look(&library.template_pile(&template.key), &Described { class: class.into(), ..Described::default() });
             pane = pane.push(line(format!("{class}: {}", look_line(&look, l))));
         }
         if project {
-            let remove = l.text("Verwijder het weergavesjabloon", "Remove the view template");
+            let remove = l.text("Verwijder de tekeningtemplate", "Remove the drawing template");
             let give = l.text("Teruggeven aan een bibliotheek…", "Give back to a library…");
             pane = pane.push(button(text(give).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(Message::Library(crate::explorer_tab::LibraryMessage::ExportPart(crate::explorer_tab::Part::ViewTemplate(template.key.clone())))));
             pane = pane.push(button(text(remove).size(12).color(p.text_secondary)).padding([3, 8]).style(move |_, s| p.row_button(s)).on_press(message(ViewTemplateMessage::Remove)));

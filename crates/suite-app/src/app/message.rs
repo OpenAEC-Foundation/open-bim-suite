@@ -104,6 +104,8 @@ pub enum Message {
     ViewAnnotateMode(crate::document::AnnotateMode),
     ViewAnnotateNow,
     ViewDiscipline(Option<bim_library::drawing::Discipline>),
+    /// The drawing template (its key) the view the right pane shows follows, or none.
+    ViewTemplateFollow(Option<String>),
     /// The scale picked for that view in its own tab (1 : this).
     ViewScale(u32),
     /// Open the fields of that view's kind of drawing under its own, or close them.
@@ -238,6 +240,26 @@ pub enum Message {
     /// The Level mark tool: a click in a section or an elevation marks the height there.
     LevelTool(bool),
     AddLevelMark(Arc<str>, [f64; 2]),
+    /// The Level mark tool says heights on this basis (`None`: the document's).
+    SpotBasis(Option<bim_core::LevelBasis>),
+    /// A level mark of a view (its index among the view's texts) says its height on this basis.
+    LevelMarkBasis(Arc<str>, usize, bim_core::LevelBasis),
+    /// Pick the level (its path) whose line or mark was clicked on a section or an elevation
+    /// (`None`: let go).
+    PickLevel(Option<Arc<str>>),
+    /// The distance typed (millimetres) to copy the picked level up or down by.
+    LevelCopyText(String),
+    /// Copy the picked level by the distance typed.
+    LevelCopyApply,
+    /// Copy the picked level to the height clicked on a view of its drawing (metres).
+    LevelCopyAt(Arc<str>, [f64; 2]),
+    /// An end of a level's line on a section was dragged: the view, the level, whether it is the
+    /// right end, and where it is along the section.
+    LevelEnd(Arc<str>, Arc<str>, bool, f64),
+    /// A level reaches as far as the building again.
+    LevelAreaReset(Arc<str>),
+    /// Let go of the copy of a level under way.
+    LevelCopyCancel,
     /// The wording typed for the next text, or for the picked one.
     NoteText(String),
     /// Put a text on a view: the view, the point of its drawing, the wording.
@@ -269,8 +291,11 @@ pub enum Message {
     InsertDimensionReference(Arc<str>, usize, [f64; 2]),
     RemoveDimensionReference(Arc<str>, usize, usize),
     AddChainTotal(Arc<str>, usize),
-    /// The picked dimension looks otherwise: another style, or its style changed.
+    /// The type of the picked dimension changes.
     DimensionLook(marks::LookEdit),
+    /// The name typed for the type of the picked dimension, and Enter there.
+    DimensionTypeName(String),
+    DimensionTypeNameApply,
     /// Give a view (its path) its standard dimensions.
     StandardDimensions(Arc<str>),
     /// Lay a drawing on a level (its path): asks for the file.
@@ -484,6 +509,8 @@ pub enum Message {
     MeshPress { x: f32, y: f32, width: f32, height: f32, add: bool },
     /// What the edit overlay reports: a point pressed, dragged, let go.
     Edit(crate::app::kinds::modeller::edit::EditEvent),
+    /// The gizmo of a selection: an arrow pressed, dragged or let go.
+    Gizmo(crate::app::kinds::modeller::gizmo::GizmoEvent),
     /// A key in edit mode: G grabs, X, Y and Z hold to an axis, A picks every point.
     EditKey(char),
     /// A length typed for the picked dimension, and Enter there: the element its last end holds
@@ -551,6 +578,10 @@ pub enum Message {
     RoofTool(&'static str),
     /// The Driving zone button: sketches the outline of a new driving zone, or stops the sketch.
     ZoneTool,
+    /// Draws the face of a free body on the work plane with this tool, or stops it when it is on.
+    BodyTool(crate::app::kinds::modeller::sketch::SketchTool),
+    /// The body selected follows the cursor up or down until a click, or a height typed.
+    PushPull,
     /// The zone picked for the selected pile in its properties: none, or a driving zone.
     PileZone(Option<bim_core::ElementId>),
     /// The selected pile is locked to its zone (it takes the zone's values and follows them), or not.
@@ -622,6 +653,8 @@ pub enum Message {
     GridTool,
     /// Switches a reinforcement tool on or off.
     RebarTool(crate::app::kinds::modeller::rebar::RebarTool),
+    /// Of area reinforcement.
+    Area(crate::app::kinds::modeller::rebar::AreaMessage, openaec_ui::Language),
     /// The cover the Cover tool gives a face, typed in millimetres.
     CoverDepth(String),
     /// The exposure class the Cover tool gives a face; the same again: none.
@@ -637,6 +670,13 @@ pub enum Message {
     /// along a line), or makes it the next of its forms (below or on top, or hairpins).
     ExtraRemove(usize),
     ExtraForm(usize),
+    /// What an extra of the selected element is for.
+    ExtraSort(usize, bim_core::reinforcement::BarSort),
+    /// What the selected loose bars are for.
+    BarSort(bim_core::reinforcement::BarSort),
+    /// Gives the selected wall starter bars along its foot, or hairpins over its head.
+    AddStarters,
+    AddHeadHairpins,
     /// The Modeller's Select tool: every other tool off.
     SelectTool,
     /// A key of the Modeller (see modeller::keys), with the interface language its tools are named in.

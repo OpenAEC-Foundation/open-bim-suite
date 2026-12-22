@@ -311,8 +311,14 @@ pub impl App {
         if let Some(field) = self.field_properties(p, l) {
             content = content.push(section(l.text("Veld", "Field"))).push(field).push(rule::horizontal(1));
         }
+        // the numbering that is open
+        if let Some(rows) = self.numbering_panel(p, l) {
+            content = content.push(section(l.text("Nummering", "Numbering"))).push(rows).push(rule::horizontal(1));
+        }
         // the type of what is selected, or of what the tool on places: one selector for everything
-        if let Some(rows) = self.sheet_type_selector(p, l).or_else(|| self.type_selector(p, l)) {
+        // (area reinforcement picked has none: that of its slab would be taken for its own)
+        let own_type = self.picked_area().is_none();
+        if let Some(rows) = self.sheet_type_selector(p, l).or_else(|| self.type_selector(p, l)).filter(|_| own_type) {
             content = content.push(section(l.text("Type", "Type"))).push(rows).push(rule::horizontal(1));
         }
         if self.selected.is_none() && self.structural.selected.is_empty() && self.picked_grid.is_none() && drawn.is_none() {
@@ -399,6 +405,10 @@ pub impl App {
             content = content.push(section(l.text("Staten", "Schedules"))).push(self.schedule_export_control(p, l)).push(rule::horizontal(1));
         }
         // the view shown: how it shows, what a tool on waits for, or what is picked on it
+        // a level picked in 3D
+        if let Some(rows) = self.level_properties(p, l).filter(|_| self.shown_view().is_none() && self.modeller.in_modeller) {
+            content = content.push(section(l.text("Niveau", "Level"))).push(iced::widget::container(rows).padding([2, 8])).push(rule::horizontal(1));
+        }
         if let Some(rows) = self.view_mark_properties(p, l) {
             content = content.push(section(l.text("Tekening", "Drawing"))).push(rows).push(rule::horizontal(1));
         }
@@ -871,6 +881,7 @@ pub(crate) fn property_label(key: &str, l: Language) -> String {
         "Layers" => "Lagen",
         "Reinforcement" => "Wapening",
         "Cover" => "Dekking",
+        "Area reinforcement" => "Vlakwapening",
         "Service" => "Systeem",
         "Service type" => "Soort systeem",
         "System type" => "Systeemtype",

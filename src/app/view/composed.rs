@@ -404,6 +404,15 @@ pub impl App {
                 .push(row(l.text("Soort", "Kind"), l.text("3D-weergave", "3D view").into()))
                 .push(row(l.text("Projectie", "Projection"), if perspective { l.text("Perspectief", "Perspective") } else { l.text("Parallel", "Parallel") }.into()));
         }
+        // the drawing template it follows: what it shows and how that is drawn
+        if self.view_kind(&path).is_some() {
+            let lang = crate::app::kinds::library::explorer_tab::lang(l);
+            let mut templates: Vec<Choice> = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];
+            templates.extend(self.view_template_choices(&path, lang).into_iter().map(|(key, label)| Choice { key, label }));
+            let now = templates.iter().find(|c| Some(c.key.as_str()) == self.view_template_of(&path)).cloned().or_else(|| templates.first().cloned());
+            let picked = pick_list(templates, now, |c: Choice| Message::ViewTemplateFollow(Some(c.key).filter(|k| !k.is_empty()))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(pick_row(p, l.text("Tekeningtemplate", "Drawing template"), picked.into()));
+        }
         // its kind of drawing: picked from those of the drawing standard that are its kind of
         // view, with the scale it is drawn at and what the kind gives it
         if let Some(kind) = self.view_kind(&path) {

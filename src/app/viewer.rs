@@ -64,7 +64,7 @@ pub impl Message {
             NewPlan(_) | NewPlanOf(..) | RemovePlan(_) | NewSection(..) | RemoveSection(_) | NewSheet(_) | RemoveSheet(_) | ArrangeSheet(_) |
             PlaceOnSheet(..) | MoveOnSheet(..) | DropOnSheet(..) | GrabView(_) | LetGoView | CropPlan(..) |
             DimensionTool(_) | AddDimension(..) | FlipDimension | EndDimensionChain | DimensionValue(_) | DimensionValueApply |
-            NoteTool(_) | NoteText(_) | AddNote(..) | MoveNote(..) | LevelTool(_) | AddLevelMark(..) |
+            NoteTool(_) | NoteText(_) | AddNote(..) | MoveNote(..) | LevelTool(_) | AddLevelMark(..) | SpotBasis(_) | LevelMarkBasis(..) | PickLevel(_) | LevelCopyText(_) | LevelCopyApply | LevelCopyAt(..) | LevelCopyCancel |
             LabelTool(_) | LabelType(_) | LabelAt(..)
         )
     }

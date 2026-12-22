@@ -8,6 +8,8 @@ pub mod link;
 pub mod structural;
 pub mod drawings;
 pub mod aids;
+pub mod groups;
+pub mod numbering;
 pub mod patterns;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod mcp;
@@ -604,7 +606,7 @@ pub impl App {
                 let language = a.get("language").and_then(|v| v.as_str()).and_then(openaec_ui::Language::from_code).unwrap_or(openaec_ui::Language::English);
                 let lists = self.tool_options(language);
                 if lists.is_empty() {
-                    return Err("the tool that is on has no such list: press Wall or Slab (material), or a tool of the MEP tab (Duct, Pipe, Cable tray, Appliance) first".into());
+                    return Err("the tool that is on has no such list: press Wall or Slab (material), or a tool of the MEP tab (Duct, Pipe, Cable tray, Appliance) or the Cast-in tool first".into());
                 }
                 if let (Some(list), Some(value)) = (a.get("list").and_then(|v| v.as_str()), a.get("value").and_then(|v| v.as_str())) {
                     if !self.pick_tool_option(list, value, language) {
@@ -674,6 +676,9 @@ pub impl App {
             "drawings" => crate::remote::drawings::command(self, a),
             "surface_patterns" => crate::remote::patterns::command(self, a),
             "construction_aids" => crate::remote::aids::command(self, a),
+            "groups" => crate::remote::groups::groups(self, a),
+            "reinforce" => crate::remote::groups::reinforce(self, a),
+            "numbering" => crate::remote::numbering::numbering(self, a),
             "analysis" => crate::remote::structural::analysis(self, a),
             #[cfg(not(target_arch = "wasm32"))]
             "export_sheets" => self.export_sheets_command(a),

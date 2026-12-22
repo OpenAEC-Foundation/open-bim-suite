@@ -913,7 +913,7 @@ fn a_door_and_a_window_are_one_frame_button_beside_the_stair_and_the_roof_is_pla
     studio.set_product(Product::Modeller);
     assert!(studio.command("model.frame").enabled);
     assert_eq!(model_group_with(&studio, "model.wall"), ["model.wall", "model.slab", "model.roof"]);
-    assert_eq!(model_group_with(&studio, "model.frame"), ["model.frame", "model.stair"]);
+    assert_eq!(model_group_with(&studio, "model.frame"), ["model.frame", "model.stair", "studio.quick-frame", "studio.quick-stair", "stair.place", "stair.detail", "stair.export"]);
     // the door and window have no buttons of their own; their tools stay for the keys
     let on_ribbon: Vec<&str> = studio.ribbon_groups_of(RibbonPage::Model).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect();
     assert!(!on_ribbon.contains(&"model.door") && !on_ribbon.contains(&"model.window"));
@@ -1407,8 +1407,8 @@ fn a_build_of_one_product_shows_it_without_the_switch() {
     assert!(names.contains(&"Tab: Model".to_string()), "{names:?}");
     // a product binary: its own name in the title and About
     let alone = Studio::new(App::default()).with_edition(Edition::Only(Product::Validator));
-    assert_eq!((alone.products.clone(), alone.product(), alone.title()), (vec![Product::Validator], Product::Validator, format!("Open BIM Validator {VERSION}")));
-    assert_eq!(Studio::new(App::default()).title(), format!("Open BIM Suite {VERSION}"));
+    assert_eq!((alone.products.clone(), alone.product(), alone.title()), (vec![Product::Validator], Product::Validator, format!("Open BIM Validator {SHOWN_VERSION}")));
+    assert_eq!(Studio::new(App::default()).title(), format!("Open BIM Suite {SHOWN_VERSION}"));
 }
 
 #[test]
@@ -2004,6 +2004,8 @@ fn h_hides_the_selection_and_shift_h_shows_all_again_in_the_modeller_while_shift
     assert!(!studio.app.modeller.grid_tool, "and starts no grid tool");
     let _ = studio.update(key("H", true));
     let _ = studio.update(key("i", false));
+    // (it waits a moment for the V of IV, the cast-in tool)
+    studio.expire_keys(std::time::Instant::now() + std::time::Duration::from_secs(2));
     assert!(studio.app.modeller.grid_tool, "I alone is still the grid tool");
 }
 
@@ -2078,7 +2080,7 @@ fn a_selected_floor_has_an_edit_sketch_button_that_opens_its_outline_as_a_sketch
     let mut studio = Studio::new(app);
     studio.set_product(Product::Modeller);
     let group_of = |studio: &Studio| -> Vec<&'static str> {
-        studio.ribbon_groups_of(RibbonPage::Model).iter().filter(|g| g.0 == studio.l().text("Schets", "Sketch")).flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
+        studio.ribbon_groups_of(RibbonPage::Model).iter().filter(|g| g.0 == studio.l().text("Wijzigen", "Modify")).flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
     };
     let tab_of = |studio: &Studio| -> Vec<&'static str> {
         studio.ribbon_groups_of(RibbonPage::Sketch).iter().flat_map(|g| g.1.iter()).flat_map(|p| match p { RibbonPart::Large(id) => vec![*id], RibbonPart::Smalls(ids) => ids.clone() }).collect()
@@ -2263,4 +2265,82 @@ fn the_extension_for_the_netherlands_is_switched_in_the_extension_manager() {
     assert!(studio.products.contains(&Product::Modeller));
     let _ = studio.update(Msg::CountryExtension("nl", true));
     assert!(studio.app.modeller.netherlands);
+}
+
+/// The labels of the groups the ribbon shows.
+fn shown_groups(studio: &Studio) -> Vec<&'static str> {
+    studio.ribbon_groups_shown().iter().map(|g| g.0).collect()
+}
+
+fn modeller() -> Studio {
+    let mut app = App::default();
+    app.add_demo_building();
+    let mut studio = Studio::new(app);
+    studio.set_product(Product::Modeller);
+    studio
+}
+
+#[test]
+fn the_model_tab_begins_with_what_is_built_and_ends_with_the_changes() {
+    let mut studio = modeller();
+    let groups = shown_groups(&studio);
+    assert_eq!(&groups[..2], ["Planar", "Linear"]);
+    assert_eq!(groups.last(), Some(&"Modify"));
+    // with one element selected the array is there and on, and the ribbon still lays out
+    studio.app.select_modelled(bim_core::ElementId(2));
+    let _ = studio.update(Msg::RibbonFold(None));
+    assert!(studio.command("model.array").enabled);
+    for width in [900.0, 1280.0, 1920.0, 2560.0] {
+        studio.width = width;
+        let names = accessibility(&studio).summary();
+        assert!(names.iter().any(|n| n.contains("Button: Array")), "{width}: {names:?}");
+    }
+}
+
+#[test]
+fn a_group_and_a_tab_are_dragged_to_another_place_and_put_back() {
+    let mut studio = modeller();
+    let before = shown_groups(&studio);
+    // the third group goes to the front
+    let _ = studio.update(Msg::RibbonMove(2, 0));
+    let after = shown_groups(&studio);
+    assert_eq!((after[0], after[1], after[2]), (before[2], before[0], before[1]));
+    let pages = studio.ribbon_pages();
+    let shown = studio.ribbon_page();
+    let last = pages.len();
+    let _ = studio.update(Msg::RibbonTabMove(0, last));
+    assert_eq!(studio.ribbon_pages().last(), Some(&pages[0]));
+    assert_eq!(studio.ribbon_page(), shown, "the tab shown stays the one shown");
+    let _ = studio.update(Msg::RibbonReset);
+    assert_eq!((shown_groups(&studio), studio.ribbon_pages()), (before, pages));
+    // where a drag lands: before the item whose middle is past the pointer; nowhere on its own place
+    let row = [(0.0, 10.0), (10.0, 10.0), (20.0, 10.0)];
+    assert_eq!([2.0, 12.0, 17.0, 29.0].map(|x| super::reorder::slot(&row, 0, x)), [None, None, Some(2), Some(3)]);
+}
+
+#[test]
+fn a_field_of_work_switched_off_takes_its_groups_and_tab_along() {
+    let mut studio = modeller();
+    let all = shown_groups(&studio);
+    let _ = studio.update(Msg::Discipline(Some(Discipline::Structure), false));
+    let _ = studio.update(Msg::Discipline(Some(Discipline::Fabrication), false));
+    let groups = shown_groups(&studio);
+    assert!(!groups.contains(&"Reinforcement") && !groups.contains(&"Foundation") && groups.contains(&"Planar"));
+    let _ = studio.update(Msg::Discipline(Some(Discipline::Mep), false));
+    assert!(!studio.ribbon_pages().contains(&RibbonPage::Mep));
+    // the last one off: all are on again
+    let _ = studio.update(Msg::Discipline(Some(Discipline::Architecture), false));
+    assert_eq!(shown_groups(&studio), all);
+    assert!(studio.ribbon_pages().contains(&RibbonPage::Mep));
+}
+
+#[test]
+fn a_dimension_picked_on_a_drawing_can_be_turned_and_moved() {
+    let mut studio = modeller();
+    let level: std::sync::Arc<str> = studio.app.document.levels()[0].path.as_str().into();
+    let _ = studio.update(Msg::App(Message::NewPlan(level)));
+    assert!(!studio.command("model.rotate").enabled);
+    studio.app.mark_pick = Some(crate::app::drawings::marks::MarkPick::Dimension(0));
+    let _ = studio.update(Msg::RibbonFold(None));
+    assert!(studio.command("model.rotate").enabled && studio.command("model.move").enabled && !studio.command("model.mirror").enabled);
 }

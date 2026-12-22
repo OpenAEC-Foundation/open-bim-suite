@@ -174,8 +174,18 @@ struct Product {
     layer: String,
 }
 
+/// The layer of the elements that a layer of parts is of ("IfcCurtainWall › IfcPlate": the first);
+/// any other layer's own name.
+pub(super) fn whole_layer(name: &str) -> &str {
+    match name.split_once(" › ") {
+        Some((whole, part)) if whole.ends_with("IfcCurtainWall") && part.starts_with("Ifc") => whole,
+        _ => name,
+    }
+}
+
 /// A layer's name without the " (part n/m)" of a split layer.
 fn base_layer_name(name: &str) -> &str {
+    let name = whole_layer(name);
     match name.rfind(" (part ") {
         Some(i) if name.ends_with(')') => &name[..i],
         _ => name,

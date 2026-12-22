@@ -12,6 +12,7 @@ mod products;
 mod projects;
 #[cfg(not(target_arch = "wasm32"))]
 mod recovery;
+mod reorder;
 mod ribbon_data;
 #[cfg(test)]
 mod tests;
@@ -49,15 +50,11 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use web_time::{Duration, Instant};
 
-/// Version: OpenAEC calendar versioning (year.ISO week.patch).
+/// Version: OpenAEC calendar versioning (year.ISO week.patch), and the count of local builds.
 pub const VERSION: &str = env!("O3V_BUILD_VERSION");
-/// The version the window shows: a dev build's own number (the year, the week and the count of
-/// dev builds that week, as `scripts/dev-number.ps1` gives it while it is built), else the
-/// release's. Updates are still looked for by [`VERSION`].
-pub const SHOWN_VERSION: &str = match option_env!("O3V_DEV_BUILD") {
-    Some(number) => number,
-    None => VERSION,
-};
+/// The version the window shows: [`VERSION`], with the branch it was built from when that is not
+/// main. The number alone means: built from main.
+pub const SHOWN_VERSION: &str = env!("O3V_SHOWN_VERSION");
 const PANEL_MIN: f32 = 190.0;
 const PANEL_MAX: f32 = 520.0;
 const RECENT: usize = 8;
@@ -207,6 +204,12 @@ pub enum Msg {
     /// A ribbon group (by its first command) shown or not; and all of them shown again.
     RibbonGroup(&'static str, bool),
     RibbonReset,
+    /// A group of the ribbon tab shown was dragged: which, and the one it is put before.
+    RibbonMove(usize, usize),
+    /// A tab of the ribbon was dragged, likewise.
+    RibbonTabMove(usize, usize),
+    /// A field of work on the Modeller's ribbon on or off (none: all of them on).
+    Discipline(Option<Discipline>, bool),
     /// The extension manager: an integrated tool switched on or off.
     Extension(Product, bool),
     /// The extension of a country ("nl") switched on or off.

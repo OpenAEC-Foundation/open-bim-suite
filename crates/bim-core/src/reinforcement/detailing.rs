@@ -530,6 +530,8 @@ impl BarRow {
             // (the row gives a stirrup on its centre line, a schedule its outside)
             BarShape::Stirrup(w, h) => Bent::stirrup(w + d, h + d, HOOK_DIAMETERS * d, d),
             BarShape::Hairpin(leg, apart) => Bent::u(leg, apart + d, leg, d),
+            // (its legs run to the centre line of the other)
+            BarShape::Starter(up, into) => Bent::l(up + d / 2.0, into + d / 2.0, d),
         }
     }
 
@@ -581,15 +583,15 @@ mod tests {
     fn a_row_of_a_member_or_a_net_is_the_bar_a_shop_bends_and_long_ones_are_lapped() {
         let rules = Detailing::default();
         // a stirrup of 232 by 432 on its centre line, Ø8: 240 by 440 outside, hooks of 80
-        let stirrup = BarRow { kind: BarKind::Stirrup, diameter: 0.008, count: 20, length: 0.0, shape: BarShape::Stirrup(0.232, 0.432) };
+        let stirrup = BarRow { kind: BarKind::Stirrup, diameter: 0.008, count: 20, length: 0.0, shape: BarShape::Stirrup(0.232, 0.432), extra: None, area: None };
         let bent = stirrup.bent();
         assert!(bent.name() == ShapeName::Stirrup && near(bent.legs[1], 0.24, 1e-9) && near(bent.legs[2], 0.44, 1e-9) && near(bent.legs[0], 0.08, 1e-9), "{bent:?}");
         assert_eq!(stirrup.pieces(&rules), [(bent, 20)]);
         // a hairpin with legs of 600, 230 apart on its centre line
-        let hairpin = BarRow { kind: BarKind::Extra, diameter: 0.012, count: 5, length: 0.0, shape: BarShape::Hairpin(0.6, 0.218) };
+        let hairpin = BarRow { kind: BarKind::Extra, diameter: 0.012, count: 5, length: 0.0, shape: BarShape::Hairpin(0.6, 0.218), extra: None, area: None };
         assert!(hairpin.bent().name() == ShapeName::U && near(hairpin.bent().legs[1], 0.23, 1e-9));
         // a bottom bar of 9 m is one bar; one of 20 m is two that lap
-        let short = BarRow { kind: BarKind::NetBottom, diameter: 0.012, count: 30, length: 9.0, shape: BarShape::Straight };
+        let short = BarRow { kind: BarKind::NetBottom, diameter: 0.012, count: 30, length: 9.0, shape: BarShape::Straight, extra: None, area: None };
         assert_eq!(short.pieces(&rules), [(Bent::straight(9.0, 0.012), 30)]);
         let long = BarRow { length: 20.0, ..short };
         let made = long.pieces(&rules);
@@ -768,7 +770,7 @@ mod tests {
         assert_eq!((rules.in_concrete(Some("S355")).fck, rules.in_concrete(None).fck, rules.in_concrete(Some("C5/6")).fck), (30.0, 30.0, 30.0));
         assert_eq!(rules.steel(), "B500B");
         // stronger concrete holds a bar better: a shorter lap
-        let row = BarRow { kind: BarKind::NetBottom, diameter: 0.016, count: 1, length: 20.0, shape: BarShape::Straight };
+        let row = BarRow { kind: BarKind::NetBottom, diameter: 0.016, count: 1, length: 20.0, shape: BarShape::Straight, extra: None, area: None };
         assert!(row.pieces(&rules.in_concrete(Some("C45/55")))[1].0.length() < row.pieces(&rules)[1].0.length());
     }
 

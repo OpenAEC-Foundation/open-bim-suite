@@ -519,14 +519,18 @@ pub impl App {
                 }
                 return (tags, symbols);
             }
-            let on = |level: &Option<String>| level.as_deref().is_none_or(|l| l == plan.level);
+            let own_level = plan.level.clone();
+            let on = |level: &Option<String>| level.as_deref().is_none_or(|l| l == own_level);
             let line = plan.scale * NOTE_HEIGHT * 1.6;
             let mut notes = Vec::new();
             for s in spaces.iter().filter(|s| on(&s.level)) {
                 let middle = s.outline.iter().sum::<DVec2>() / s.outline.len() as f64;
                 let note = |text: String, down: f64| Note { at: [middle.x, middle.y - down], text, size: NOTE_HEIGHT, align: Align::Center, angle: 0.0, face: crate::typeface::Face::default(), level: false, ty: None };
-                notes.push(note(s.name.clone(), 0.0));
-                notes.push(note(format!("{:.2} m²", s.area), line));
+                // (dragged on this plan: the two keep together)
+                for mut said in [note(s.name.clone(), 0.0), note(format!("{:.2} m²", s.area), line)] {
+                    super::pile_symbols::bind_offset(plan, &mut said, notes.len(), format!("space.{}", s.name));
+                    notes.push(said);
+                }
             }
             let mut lines = Vec::new();
             let elevation = levels.iter().find(|(path, _)| *path == plan.level).map_or(0.0, |(_, e)| *e);

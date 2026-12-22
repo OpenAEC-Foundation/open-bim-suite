@@ -242,7 +242,7 @@ impl Product {
     pub fn pages(self) -> &'static [RibbonPage] {
         match self {
             Product::Viewer => &[RibbonPage::Home],
-            Product::Modeller => &[RibbonPage::Model, RibbonPage::Draw, RibbonPage::Project, RibbonPage::View, RibbonPage::Mep],
+            Product::Modeller => &[RibbonPage::Model, RibbonPage::Draw, RibbonPage::Project, RibbonPage::View, RibbonPage::Mep, RibbonPage::Free],
             Product::Validator => &[RibbonPage::Collaborate, RibbonPage::Bcf, RibbonPage::View],
             Product::Pointcloud => &[RibbonPage::Cloud, RibbonPage::View],
             Product::Analysis => &[RibbonPage::Analysis, RibbonPage::View],
@@ -411,6 +411,8 @@ pub enum RibbonPage {
     Mep,
     /// The Modeller's levels, views, sheets and library.
     Project,
+    /// The Modeller's free drawing in 3D: a face, pushed up to a body.
+    Free,
     /// The Modeller's drawing in a floor plan, a section or on a sheet: selecting, the lines and
     /// shapes that are no model, dimensions and texts, and changing what is selected.
     Draw,
@@ -473,6 +475,7 @@ impl RibbonPage {
             RibbonPage::Home => l.text("Start", "Home"),
             RibbonPage::Model => l.text("Modelleren", "Model"),
             RibbonPage::Mep => "MEP",
+            RibbonPage::Free => l.text("Vrij modelleren", "Free modelling"),
             RibbonPage::Project => l.text("Project", "Project"),
             RibbonPage::Draw => l.text("Tekenen", "Draw"),
             RibbonPage::View => l.text("Beeld", "View"),

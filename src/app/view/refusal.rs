@@ -26,6 +26,7 @@ fn dutch(refusal: Refusal) -> Option<&'static str> {
         Refusal::NotTouching => "De elementen raken elkaar niet.",
         Refusal::BadTileSize => "De tegelmaat moet een heel aantal meters zijn, van 1 m tot 100 km.",
         Refusal::Empty => "Er zou niets overblijven.",
+        Refusal::MarkTaken => "Een ander samenstel heeft dit merk al.",
         Refusal::BooleanFailed => "De snede kon niet exact worden gemaakt.",
         Refusal::NoBody => "Een verbinding heeft geen lichaam om mee te snijden.",
         Refusal::TwoMembers => "Deze verbinding vraagt twee elementen.",

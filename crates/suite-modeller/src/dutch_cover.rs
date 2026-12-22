@@ -30,6 +30,9 @@ pub impl App {
     fn dutch_cover(&self, e: &Element, face: CoverFace, class: &str) -> Option<Asked> {
         let rules = self.document.bar_rules().in_concrete(e.grade.as_deref());
         let (below, above) = e.nets.map_or((0.0, 0.0), |n| (n.bottom.diameter, n.top.map_or(0.0, |t| t.diameter)));
+        // (area reinforcement may have thicker bars)
+        let thickest = |start: f64, net: fn(&bim_core::reinforcement::BarArea) -> Option<bim_core::reinforcement::Net>| e.bar_areas.iter().filter(|a| a.cover.is_none()).filter_map(net).map(|n| n.diameter).fold(start, f64::max);
+        let (below, above) = (thickest(below, |a| a.bottom), thickest(above, |a| a.top));
         let diameter = match face {
             CoverFace::Top => above,
             CoverFace::Bottom => below,

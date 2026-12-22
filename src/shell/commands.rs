@@ -265,6 +265,11 @@ impl Studio {
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
                 .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Hairpins))
                 .enabled(app.modeller.shown.is_some()),
+            // nets over a part of a slab, drawn on it
+            Command::new("model.rebar-area", l.text("Vlakwapening", "Area reinforcement"), go(Message::RebarTool(crate::app::rebar::RebarTool::Area)))
+                .icon(small("draw.filled-area"), large("draw.filled-area"))
+                .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Area))
+                .enabled(app.modeller.shown.is_some()),
             // the concrete cover of a face: a click on it gives it the cover chosen
             Command::new("model.rebar-cover", l.text("Dekking", "Cover"), go(Message::RebarTool(crate::app::rebar::RebarTool::Cover)))
                 .icon(small("mesh.surface"), large("mesh.surface"))
@@ -296,6 +301,19 @@ impl Studio {
                 .icon(small("object.edit"), large("object.edit"))
                 .toggle(app.modeller.edit.is_some() || app.modeller.sketch.is_some())
                 .enabled(app.wants_tab()),
+            Command::new("model.group", l.text("Groeperen", "Group"), go(Message::ModelKey(crate::app::modeller::keys::ModelKey::Group, l)))
+                .icon(small("section.fit-selection"), large("section.fit-selection"))
+                .detail(l.text("Maakt van de geselecteerde elementen één groep: samen te selecteren, verplaatsen en kopiëren.", "Makes the selected elements one group: picked, moved and copied as one."))
+                .enabled(app.selected_modelled().len() > 1),
+            Command::new("model.ungroup", l.text("Groep opheffen", "Ungroup"), go(Message::ModelKey(crate::app::modeller::keys::ModelKey::Ungroup, l)))
+                .icon(small("section.reset-box"), large("section.reset-box"))
+                .detail(l.text("Heft de groep van de selectie op; de elementen blijven staan.", "Takes the group of the selection apart; its elements stay."))
+                .enabled(app.selected_modelled().iter().any(|id| app.modeller.model.group_of(*id).is_some())),
+            Command::new("model.number", l.text("Nummeren", "Number"), go(Message::Explorer(crate::app::kinds::modeller::explorer::ExplorerMessage::Numbering(crate::app::kinds::modeller::numbering::NumberingMessage::Open(None)))))
+                .icon(small("data.table"), large("data.table"))
+                .detail(l.text("Geeft de selectie, of alle elementen, een nummer in de volgorde waarin ze in het gebouw staan.", "Gives the selection, or every element, a number in the order they stand in the building."))
+                .toggle(app.modeller.numbering.is_some())
+                .enabled(!app.modeller.model.is_empty()),
             Command::new("model.delete", l.text("Verwijderen", "Delete"), go(Message::DeletePicked))
                 .icon(small("edit.delete"), large("edit.delete"))
                 .enabled(!app.selected_modelled().is_empty() || !app.picked_modelled_grids().is_empty() || app.mark_pick.is_some()),
@@ -370,6 +388,23 @@ impl Studio {
                 .enabled(sketchable)
                 .detail(l.text("Opent de omtrek van het geselecteerde element als schets: lijnen kiezen, tekenen, trimmen, een gat of ellips toevoegen. Klaar maakt het element opnieuw.", "Opens the outline of the selected element as a sketch: pick, draw and trim lines, add a hole or an ellipse. Finish rebuilds the element.")),
         );
+        // free modelling: a face drawn on the work plane, and pushed up or down
+        let body = app.modeller.sketch.as_ref().is_some_and(|s| s.body);
+        for (id, label, tool, icon) in [
+            ("free.line", l.text("Lijn", "Line"), SketchTool::Line, "draw.line"),
+            ("free.rectangle", l.text("Vlak", "Face"), SketchTool::Rectangle, "draw.rectangle"),
+            ("free.circle", l.text("Cirkel", "Circle"), SketchTool::Circle, "draw.circle"),
+            ("free.arc", l.text("Boog", "Arc"), SketchTool::Arc, "draw.arc"),
+        ] {
+            list.push(Command::new(id, label, go(Message::BodyTool(tool))).icon(small(icon), large(icon)).mode(body && sketch_tool == Some(tool)).enabled(loaded && (body || !sketching)).detail(l.text("Tekent een gesloten vlak op het werkvlak. Klaar (Tab) maakt er een vorm van, die je meteen omhoog trekt.", "Draws a closed face on the work plane. Finish (Tab) makes it a body, which you pull up at once.")));
+        }
+        list.push(
+            Command::new("free.push", l.text("Duwen/trekken", "Push/pull"), go(Message::PushPull))
+                .icon(small("transform.extend"), large("transform.extend"))
+                .mode(app.edit_follows_cursor())
+                .enabled(!app.selected_modelled().is_empty())
+                .detail(l.text("Trekt de gekozen vorm of kolom omhoog of omlaag: klik waar hij eindigt of typ de afstand", "Pulls the selected body or column up or down: click where it ends or type the distance")),
+        );
         // a driving zone by its outline: the piles driven in it take its values
         let zoning = app.modeller.sketch.as_ref().is_some_and(|s| s.zone);
         list.push(
@@ -399,6 +434,12 @@ impl Studio {
                     kind == crate::app::transform::TransformKind::Move && app.mesh_selection_count() > 0 && !app.edit_follows_cursor()
                 } else {
                     !app.selected_modelled().is_empty() || app.modeller.transform.is_some() || app.drawn_picked().is_some() || (kind != crate::app::transform::TransformKind::Align && !app.picked_modelled_grids().is_empty())
+                        // a dimension, a text or a section line on a drawing; a level; what a file brought
+                        || match kind {
+                            crate::app::transform::TransformKind::Move | crate::app::transform::TransformKind::Rotate => app.mark_to_transform().is_some() || app.can_edit_mesh(),
+                            crate::app::transform::TransformKind::Copy => app.picked_level_now().is_some() || app.can_edit_mesh(),
+                            _ => false,
+                        }
                 })
         }));
         // the Edit tools of the Draw tab, on the line or shape picked on a floor plan
@@ -531,7 +572,7 @@ impl Studio {
                 .toggle(app.section_tool && sections)
                 .enabled(sections),
         );
-        for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::APPLIANCES) {
+        for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::APPLIANCES).chain(crate::app::modeller::ModelTool::CAST_INS) {
             let on = app.modeller.tool.is_some_and(|t| t.0 == tool);
             let action=if cfg!(windows) && tool==crate::app::modeller::ModelTool::Stair {
                 Msg::DesignStudio("stair")

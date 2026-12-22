@@ -52,6 +52,24 @@ pub impl App {
     /// Create similar: the tool that makes the one element selected, with its type and sizes, so
     /// the next one drawn is like it.
     fn create_similar(&mut self, l: Language) {
+        // what is picked on the drawing shown is no element, yet it has a tool that makes its
+        // like: a dimension, a text, a level mark, a line, a section; and a grid line its own
+        if let Some(pick) = self.mark_pick {
+            use crate::app::drawings::marks::MarkPick;
+            use crate::app::kinds::modeller::keys::ModelKey;
+            let level_mark = |app: &Self, i: usize| app.shown_view().and_then(|view| app.document.view_notes(view)?.get(i).map(|n| n.level)).unwrap_or(false);
+            let key = match pick {
+                MarkPick::Dimension(_) => ModelKey::Dimension,
+                MarkPick::Note(i) if level_mark(self, i) => ModelKey::LevelMark,
+                MarkPick::Note(_) => ModelKey::Text,
+                MarkPick::Line(_) => ModelKey::DrawLine,
+                MarkPick::Section(_) => ModelKey::Section,
+            };
+            return crate::key_actions::KeyActionsExt::model_key(self, key, l);
+        }
+        if self.picked_grid.is_some() && self.selected_modelled().is_empty() {
+            return crate::key_actions::KeyActionsExt::model_key(self, crate::app::kinds::modeller::keys::ModelKey::Grid, l);
+        }
         let Some(e) = self.defined().cloned().or_else(||self.copy_file_component().map(|e|*e)).or_else(|| {
             let shape = self.reference_wall_shape()?;
             Some(bim_core::Element::in_project(&self.modeller.model.grid, "", None, shape))
@@ -128,6 +146,7 @@ pub impl App {
                     Some(bim_core::OpeningKind::Door) => ModelTool::Door,
                     Some(bim_core::OpeningKind::Window) => ModelTool::Window,
                     None if d.role.is_object() => ModelTool::Point,
+                    None if e.cast_in.is_some() => ModelTool::CastIn,
                     None => ModelTool::Appliance,
                 };
                 let mut s = Settings { kind:e.object_type.clone(), width: d.size.x, height: Some(d.size.z), ..of(tool) };
@@ -136,6 +155,9 @@ pub impl App {
                 }
                 if tool == ModelTool::Appliance {
                     (s.appliance, s.service) = (d.role, e.service);
+                }
+                if let Some(cast) = e.cast_in.as_ref().filter(|_| tool == ModelTool::CastIn) {
+                    s = Settings { cast_in: cast.kind, round: cast.kind.round(), ..s };
                 }
                 (tool, s)
             }
@@ -184,7 +206,12 @@ impl std::fmt::Display for Served {
     }
 }
 
-pub use crate::app::kinds::modeller::placement::Appliance;
+pub use crate::app::kinds::modeller::placement::{Appliance, CastInChoice};
+
+/// The name of a kind of cast-in item in the interface language.
+pub fn cast_in_label(kind: bim_core::CastInKind, l: Language) -> &'static str {
+    l.text(kind.name(true), kind.name(false))
+}
 
 /// The name of a kind of point element in the interface language.
 pub fn appliance_label(role: bim_core::PointRole, l: Language) -> &'static str {
@@ -202,6 +229,7 @@ pub fn appliance_label(role: bim_core::PointRole, l: Language) -> &'static str {
         R::Tank => l.text("Vat", "Tank"),
         R::Outlet => l.text("Wandcontactdoos", "Socket outlet"),
         R::Light => l.text("Armatuur", "Light fixture"),
+        R::CastIn => l.text("Instortvoorziening", "Cast-in item"),
     }
 }
 
@@ -258,6 +286,14 @@ pub fn fields(tool: ModelTool, round: bool, l: Language) -> Vec<(PlaceField, &'s
         },
         ModelTool::System => vec![height, base],
         ModelTool::Point | ModelTool::Appliance => vec![width, depth, height, base],
+        // a round item has a diameter; its length is along its axis, and its height is where it
+        // goes in a wall clicked in a plan
+        ModelTool::CastIn => {
+            let mut rows = vec![if round { (F::Width, l.text("Diameter", "Diameter")) } else { width }];
+            rows.extend((!round).then_some(depth));
+            rows.extend([(F::Height, l.text("Lengte", "Length")), (F::Offset, l.text("Hoogte in wand (plattegrond)", "Height in wall (plan)"))]);
+            rows
+        }
         ModelTool::Door => vec![width, height],
         ModelTool::Window => vec![width, height, (F::Sill, l.text("Borstwering", "Sill"))],
     }
@@ -409,6 +445,8 @@ pub impl App {
             PlaceMessage::Linear(kind, round) => return self.linear_tool(kind, round, false),
             PlaceMessage::Service(service) => s.service = service,
             PlaceMessage::Appliance(role) => s = s.of_appliance(role),
+            // its usual size, but the height in a wall stays as typed
+            PlaceMessage::CastIn(kind) => s = Settings { offset: s.offset, ..s.of_cast_in(kind) },
             PlaceMessage::Railing(on) => s.railing = on,
             PlaceMessage::Mirrored(on) => s.mirrored = on,
             PlaceMessage::Role(role) => {
@@ -546,6 +584,10 @@ pub impl App {
             let kinds = bim_core::PointRole::APPLIANCES.into_iter().map(|r| (appliance_label(r, Language::English).to_string(), appliance_label(r, l).to_string())).collect();
             lists.push(("kind", kinds, appliance_label(s.appliance, Language::English).to_string()));
         }
+        if tool == ModelTool::CastIn {
+            let kinds = bim_core::CastInKind::ALL.into_iter().map(|k| (k.name(false).to_string(), cast_in_label(k, l).to_string())).collect();
+            lists.push(("kind", kinds, s.cast_in.name(false).to_string()));
+        }
         if tool.service().is_some() || tool == ModelTool::Appliance {
             let fits = |v: &bim_core::Service| tool.service().is_none_or(|role| v.role() == role);
             let services = std::iter::once(("-".to_string(), "-".to_string())).chain(bim_core::Service::ALL.into_iter().filter(fits).map(|v| (v.name().to_string(), service_label(v, l).to_string()))).collect();
@@ -573,6 +615,7 @@ pub impl App {
         let message = match list {
             "material" => Some(PlaceMessage::Material(self.library.materials.iter().find(|m| is(m.name(bim_library::Lang::En), m.name(crate::app::kinds::library::explorer_tab::lang(l)))).map(|m| m.key.clone()))),
             "kind" if self.modeller.tool.is_some_and(|t| t.0.linear_kind().is_some()) => ModelTool::LINEAR.iter().find(|p| is(p.en, p.label(l))).map(|p| PlaceMessage::Linear(p.kind, p.round)),
+            "kind" if self.modeller.tool.is_some_and(|t| t.0 == ModelTool::CastIn) => bim_core::CastInKind::ALL.into_iter().find(|k| is(k.name(false), cast_in_label(*k, l))).map(PlaceMessage::CastIn),
             "kind" => bim_core::PointRole::APPLIANCES.into_iter().find(|r| is(appliance_label(*r, Language::English), appliance_label(*r, l))).map(PlaceMessage::Appliance),
             _ => Some(PlaceMessage::Service(bim_core::Service::ALL.into_iter().find(|v| is(v.name(), service_label(*v, l))))),
         };
@@ -670,6 +713,12 @@ pub impl App {
             let pick = pick_list(options, picked, |o: Appliance| Message::Place(PlaceMessage::Appliance(o.0))).text_size(12).padding([2, 6]).width(170);
             bar = bar.push(pair(label(l.text("Soort", "Kind")), pick));
         }
+        if tool == ModelTool::CastIn {
+            let options: Vec<CastInChoice> = bim_core::CastInKind::ALL.into_iter().map(|k| CastInChoice(k, cast_in_label(k, l))).collect();
+            let picked = options.iter().find(|o| o.0 == s.cast_in).copied();
+            let pick = pick_list(options, picked, |o: CastInChoice| Message::Place(PlaceMessage::CastIn(o.0))).text_size(12).padding([2, 6]).width(170);
+            bar = bar.push(pair(label(l.text("Soort", "Kind")), pick));
+        }
         if tool.service().is_some() || tool == ModelTool::Appliance {
             // the service the run is of: it is coloured by it and joins only runs of its own
             let role = tool.service();
@@ -751,7 +800,7 @@ pub impl App {
                 choices.extend(self.library.service_types_of(carrier).filter(|series| series.section == section)
                     .map(|series| Choice { id: Some(series.id.clone()), name: series.name(lang).to_string() }));
             }
-            ModelTool::Point | ModelTool::Appliance | ModelTool::Stair | ModelTool::Door | ModelTool::Window => return None,
+            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Stair | ModelTool::Door | ModelTool::Window => return None,
         }
         Some(choices)
     }

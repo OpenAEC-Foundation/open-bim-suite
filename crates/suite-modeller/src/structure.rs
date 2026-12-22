@@ -197,7 +197,7 @@ mod legend;
 pub use legend::{is_pile_legend, schedule_table};
 /// What the bar schedule, its columns and its kinds of bar are called when the interface has not
 /// said.
-pub const BAR_WORDS: [&str; 19] = ["Bar schedule", "Element", "Mark", "Bar", "Ø (mm)", "Number", "Shape", "a (mm)", "b (mm)", "Length (mm)", "Weight (kg)", "top", "bottom", "stirrup", "bottom net", "top net", "straight", "extra", "hairpin"];
+pub const BAR_WORDS: [&str; 20] = ["Bar schedule", "Element", "Mark", "Bar", "Ø (mm)", "Number", "Shape", "a (mm)", "b (mm)", "Length (mm)", "Weight (kg)", "top", "bottom", "stirrup", "bottom net", "top net", "straight", "extra", "hairpin", "starter"];
 
 /// What the precast schedule and its columns are called when the interface has not said.
 pub const PLANK_WORDS: [&str; 8] = ["Precast schedule", "Level", "Mark", "Type", "Length (mm)", "Width (mm)", "Thickness (mm)", "Number"];
@@ -387,6 +387,8 @@ pub impl crate::app::App {
             let Some(Ok(bars)) = crate::element_props::bars_of(&self.modeller.model, e) else { continue };
             for bar in bars {
                 mark += 1;
+                // (an extra by what it is for: additional bars, a starter net)
+                let sort = bar.extra.and_then(|k| e.extras.get(k)).map(|x| crate::element_props::sort_name(x.sort(), crate::app::widgets::standalone_language()));
                 let kind = match bar.kind {
                     BarKind::Top => words[11],
                     BarKind::Bottom => words[12],
@@ -395,11 +397,15 @@ pub impl crate::app::App {
                     BarKind::NetTop => words[15],
                     BarKind::Extra => words[17],
                 };
+                let kind = sort.unwrap_or(kind);
+                // (of an area: with its name)
+                let kind = bar.area.and_then(|k| e.bar_areas.get(k)).map_or(kind.to_string(), |a| format!("{kind} {}", a.name));
                 use bim_core::reinforcement::BarShape;
                 let (form, legs) = match bar.shape {
                     BarShape::Straight => (words[16], None),
                     BarShape::Stirrup(a, b) => (words[13], Some((a, b))),
                     BarShape::Hairpin(a, b) => (words[18], Some((a, b))),
+                    BarShape::Starter(a, b) => (words[19], Some((a, b))),
                 };
                 let mm = |v: f64| format!("{}", (v * 1000.0).round() as i64);
                 // the bar as the shop makes it: cut to the length of its centre line round its

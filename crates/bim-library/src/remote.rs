@@ -150,7 +150,7 @@ mod tests {
     fn an_index_says_what_a_library_holds_without_reading_it() {
         let starter = Library::starter();
         let made = entry(&starter, "general", "ifcx/general.ifcx", Names::new("algemeen", "general", "allgemein", "général"), "The suite's starter library.", "Open BIM Suite, LGPL-3.0-or-later");
-        assert_eq!((made.counts.materials, made.counts.object_types, made.counts.view_templates), (starter.materials.len(), starter.object_types.len(), 20));
+        assert_eq!((made.counts.materials, made.counts.object_types, made.counts.view_templates), (starter.materials.len(), starter.object_types.len(), starter.view_templates.len()));
         assert_eq!(made.counts.total(), starter.materials.len() + starter.buildups.len() + starter.linear_types.len() + starter.system_types.len() + starter.object_types.len() + starter.connection_types.len() + starter.service_types.len() + starter.cover_types.len() + starter.drawing_sets.len() + starter.view_templates.len());
         // every type is at one level
         assert_eq!(made.lod.iter().sum::<usize>(), starter.buildups.len() + starter.linear_types.len() + starter.system_types.len() + starter.object_types.len() + starter.connection_types.len() + starter.service_types.len());

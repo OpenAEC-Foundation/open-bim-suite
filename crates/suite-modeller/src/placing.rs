@@ -8,6 +8,7 @@
 
 use crate::ext::modeller::*;
 use crate::app::App;
+use crate::ModelTool;
 use bim_core::{Element, Shape};
 use glam::{Mat4, Vec3};
 use iced::widget::canvas::{self, Frame, Path};
@@ -27,6 +28,12 @@ pub impl App {
         self.modeller.transform.as_ref().is_some_and(|t| t.kind == crate::transform::TransformKind::Copy)
     }
 
+    /// A move, copy, turn or mirror is under way: what it takes is drawn where it would come.
+    fn following(&self) -> bool {
+        use crate::transform::TransformKind::*;
+        self.modeller.transform.as_ref().is_some_and(|t| matches!(t.kind, Move | Copy | Rotate | Mirror))
+    }
+
     fn copy_source_faces(&self, ids: &[bim_core::ElementId], grid: Option<usize>, drawn: Option<&(std::sync::Arc<str>, std::ops::Range<usize>)>) -> Faces {
         let model = &self.modeller.model;
         let (z, ..) = self.work_plane();
@@ -39,8 +46,10 @@ pub impl App {
         }
         let mut faces = Vec::new();
         for id in ids {
+            // (the bars in concrete are left out: thousands of lines inside its own outline)
+            let bar = model.get(*id).is_some_and(|e| e.class() == bim_core::reinforcement::BAR_CLASS);
             if let Ok(parts) = model.evaluate(*id) {
-                for part in parts { faces.extend(part_faces(&model.grid, &part)); }
+                for part in parts.into_iter().filter(|p| bar || p.class != bim_core::reinforcement::BAR_CLASS) { faces.extend(part_faces(&model.grid, &part)); }
             }
         }
         faces
@@ -50,7 +59,8 @@ pub impl App {
     /// follows it. False when no tool is on.
     fn model_hover(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
         let arraying = self.modeller.transform.as_ref().is_some_and(|t| t.kind.arrays());
-        if self.modeller.tool.is_none() && !self.copying() && !arraying { return false; }
+        if self.gizmo_drag(x, y, width.max(1.0), height.max(1.0)) { return true; }
+        if self.modeller.tool.is_none() && !self.following() && !arraying { return false; }
         // an array with its points in stands still while its number is typed
         if self.array_counting() { return true; }
         let (width, height) = (width.max(1.0), height.max(1.0));
@@ -59,6 +69,17 @@ pub impl App {
             self.modeller.snap_mark = None;
             self.modeller.aim = self.opening_at(tool, x, y, width, height);
             self.modeller.cursor = self.modeller.aim.as_ref().map(|a| a.hit);
+            return true;
+        }
+        // a cast-in item aims at the face of the wall or slab under the cursor
+        if self.modeller.tool.is_some_and(|t| t.0 == ModelTool::CastIn) {
+            self.modeller.snap_mark = None;
+            self.modeller.aim = None;
+            self.modeller.cursor = self.cast_in_hit(x, y, width, height).map(|h| h.point);
+            return true;
+        }
+        if let Some(p) = self.upright_point(x, y, width, height) {
+            (self.modeller.cursor, self.modeller.snap_mark) = (Some(p), None);
             return true;
         }
         let (z, _, _) = self.work_plane();
@@ -81,7 +102,7 @@ pub impl App {
 
     /// The element the tool would place with a click where the cursor is (scene coordinates).
     fn placing(&self) -> Option<Shape> {
-        let (tool, _) = self.modeller.tool.filter(|(t, _)| !t.opens())?;
+        let (tool, _) = self.modeller.tool.filter(|(t, _)| !t.opens() && *t != ModelTool::CastIn)?;
         let cursor = self.drawing_end(self.modeller.cursor)?;
         if self.modeller.points.len() + 1 < tool.clicks() {
             return None;
@@ -114,7 +135,7 @@ pub impl App {
             }
             let count = self.array_typed().unwrap_or_else(|| self.array_count());
             let mut faces = Vec::new();
-            if let Some(map) = crate::transform::Map::of(t.kind, &points) {
+            if let Some(map) = crate::transform::map_of(t, &points) {
                 for k in 1..count {
                     let step = map.step(k, count, self.modeller.array_last);
                     faces.extend(t.copy_faces.iter().map(|face| face.iter().map(|r| r.iter().map(|p| step.point(p.as_dvec3()).as_vec3()).collect()).collect()));
@@ -122,7 +143,7 @@ pub impl App {
             }
             return Some(PlacingOverlay { faces, points: t.points.iter().map(|p| p.as_vec3()).collect(), cursor: end.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark().filter(|_| !self.array_counting()), readout: self.tool_readout() });
         }
-        if let Some(t) = self.modeller.transform.as_ref().filter(|_| self.copying() || self.transform_typing().is_some()) {
+        if let Some(t) = self.modeller.transform.as_ref().filter(|_| self.following() || self.transform_typing().is_some()) {
             let cursor = self.modeller.cursor?;
             let Some(&base) = t.points.first() else {
                 return Some(PlacingOverlay {
@@ -133,8 +154,17 @@ pub impl App {
             };
             // a distance typed gives the end, not the cursor
             let cursor = self.typed_end().unwrap_or(cursor);
-            let shift = (cursor - base).as_vec3();
-            let faces = t.copy_faces.iter().map(|face| face.iter().map(|r| r.iter().map(|p| *p + shift).collect()).collect()).collect();
+            // where a click here would bring it; an angle typed turns it that far. While a turn
+            // still wants the point it turns from, nothing has moved
+            let mut points = t.points.clone();
+            points.push(cursor);
+            let map = match crate::typed_length::evaluate(&self.modeller.length_typed).filter(|_| t.kind == crate::transform::TransformKind::Rotate) {
+                Some(degrees) => Some(crate::transform::turn_map(t.upright, base, degrees.to_radians())),
+                None => crate::transform::map_of(t, &points),
+            };
+            let faces = map.map(|map| self.grids_slide(t, &map)).map(|map| {
+                t.copy_faces.iter().map(|face| face.iter().map(|r| r.iter().map(|p| map.point(p.as_dvec3()).as_vec3()).collect()).collect()).collect()
+            }).unwrap_or_default();
             return Some(PlacingOverlay { faces, points: vec![base.as_vec3()], cursor: cursor.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout: self.tool_readout() });
         }
         if self.modeller.grid_tool {

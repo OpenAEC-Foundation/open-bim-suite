@@ -369,6 +369,7 @@ impl App {
         let structural = structural || leaves_out(&self.active_plan) || leaves_out(&target);
         self.active_plan = target;
         self.mark_pick = None;
+        self.let_go_level();
         // into or out of a structural plan: what carries nothing goes or comes back
         if structural {
             self.update_units();
@@ -528,7 +529,7 @@ impl App {
             }
             let mut any = false;
             for level in document.levels().iter().rev() {
-                for plan in document.plans().iter().filter(|plan| plan.level == level.path && plan.kind == kind) {
+                for plan in document.plans().iter().filter(|plan| plan.level == level.path && plan.kind == kind && self.assembly_of_view(&plan.path).is_none()) {
                     any = true;
                     let active = self.active_plan.as_deref() == Some(plan.path.as_str());
                     let name = text(plan.name.clone())
@@ -616,6 +617,28 @@ impl App {
             });
         }
 
+        // the drawings of the assemblies, apart from those of the model: of each its sheets and its views
+        let assemblies = self.assembly_drawings();
+        if !assemblies.is_empty() {
+            body = body.push(self.view_group_header(p, "assemblies", l.text("Assemblies", "Assemblies")));
+            for of in assemblies.into_iter().filter(|_| !self.collapsed_view_groups.contains("assemblies")) {
+                body = body.push(container(text(of.title).size(12).font(FONT_BOLD).color(p.text)).padding(Padding { top: 4.0, right: 6.0, bottom: 2.0, left: 14.0 }));
+                let sheets = of.sheets.into_iter().map(|(path, name)| (path, name, true));
+                for (path, name, sheet) in sheets.chain(of.views.into_iter().map(|(path, name)| (path, name, false))) {
+                    let active = if sheet { self.active_doc_sheet.as_deref() } else { self.active_plan.as_deref() } == Some(path.as_str());
+                    let label = text(name).size(12).color(if active { p.accent } else { p.text }).wrapping(Wrapping::WordOrGlyph).width(Fill);
+                    let label: Element<'_, Message> = if sheet { label.into() } else { draggable(label, &path) };
+                    let at: Arc<str> = Arc::from(path.as_str());
+                    let open = button(label)
+                        .padding([3, 6])
+                        .width(Fill)
+                        .style(move |_, s| if active { p.ribbon_button(true, s) } else { p.row_button(s) })
+                        .on_press(if sheet { Message::OpenDocSheet(at) } else { Message::OpenPlan(at) });
+                    body = body.push(container(open).padding(Padding { top: 0.0, right: 4.0, bottom: 0.0, left: 16.0 }));
+                }
+            }
+        }
+
         // the sheets, then a new one
         body = body.push(self.view_group_header(p, "sheets", l.text("Tekenbladen", "Sheets")));
         if !self.collapsed_view_groups.contains("sheets") { body = crate::app::paper::sheets_list(self, p, l, body); }
@@ -625,7 +648,7 @@ impl App {
     /// The sections or the elevations of the document, to open (a click), drag onto a sheet or
     /// remove.
     pub(crate) fn section_rows<'a>(&'a self, p: Palette, mut body: Column<'a, Message>, kind: SectionKind) -> Column<'a, Message> {
-        for section in self.document.sections().iter().filter(|s| s.kind == kind) {
+        for section in self.document.sections().iter().filter(|s| s.kind == kind && self.assembly_of_view(&s.path).is_none()) {
             let active = self.active_plan.as_deref() == Some(section.path.as_str());
             let name = text(section.name.clone()).size(12).color(if active { p.accent } else { p.text }).wrapping(Wrapping::WordOrGlyph).width(Fill);
             let open = button(draggable(name, &section.path))

@@ -468,6 +468,11 @@ fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<En
                 Some((o, false))
             } else if o.end.distance(j) <= JOIN_TOLERANCE {
                 Some((o, true))
+            // a corner of walls drawn on their faces: the axes cross inside both ends
+            } else if ends_overlap(me, j, out, o, false) {
+                Some((o, false))
+            } else if ends_overlap(me, j, out, o, true) {
+                Some((o, true))
             } else {
                 None
             }
@@ -528,6 +533,24 @@ fn end_cut(model: &Model, me: &Wall, at_end: bool, others: &[Wall]) -> Option<En
         Some(chain) => Some(EndCut { chain: Some(chain), others, finish }),
         None => Some(EndCut { chain: None, others, finish: WallFinish::Unjoined }),
     }
+}
+
+/// Whether `me`'s end at `j` (`out` points past it) and an end of `o` lie in each other: each
+/// within the other's thickness, and no farther in from the other's end than its own half
+/// thickness. That is the corner of two walls drawn along their outer faces, each to the corner
+/// of the outline: their axes cross inside both ends, half a thickness short of each. Without
+/// this each would be an end on the other's side, both would stop at the other's face, and the
+/// corner between them would be left open.
+fn ends_overlap(me: &Wall, j: DVec2, out: DVec2, o: &Wall, o_at_end: bool) -> bool {
+    if me.dir().perp_dot(o.dir()).abs() < 1e-6 {
+        return false;
+    }
+    let (q, o_out) = if o_at_end { (o.end, o.dir()) } else { (o.start, -o.dir()) };
+    let inside = |w: &Wall, end: DVec2, past: DVec2, p: DVec2, half: f64| {
+        let along = (p - end).dot(past);
+        (p - w.start).dot(w.left()).abs() <= w.half + JOIN_TOLERANCE && along <= JOIN_TOLERANCE && along >= -(half + JOIN_TOLERANCE)
+    };
+    inside(o, q, o_out, j, me.half) && inside(me, j, out, q, o.half)
 }
 
 /// The direction from a wall's end at a joint into its body: `w`'s end when `at_end`, else its
@@ -742,6 +765,27 @@ mod tests {
 
     fn volume(m: &Model, id: ElementId) -> f64 {
         m.evaluate(id).unwrap().iter().map(|p| p.solid.volume()).sum()
+    }
+
+    #[test]
+    fn walls_drawn_on_their_faces_to_the_corner_of_an_outline_close_that_corner() {
+        // a hull of 8.06 x 5.2 m: each wall drawn along its outer face from corner to corner, so
+        // its axis lies half its thickness inside and ends half the next wall's thickness short
+        // of that wall's axis; the left wall is 140 thick, the others 100
+        let mut m = Model::new(TileGrid::default());
+        let left = add(&mut m, wall((0.07, 5.2), (0.07, 0.0), 0.14));
+        let front = add(&mut m, wall((0.0, 0.05), (8.06, 0.05), 0.1));
+        let right = add(&mut m, wall((8.01, 0.0), (8.01, 5.2), 0.1));
+        let back = add(&mut m, wall((8.06, 5.15), (0.0, 5.15), 0.1));
+        // together they fill the ring between the outline and the inside, corners and all
+        let ring = 8.06 * 5.2 - (8.06 - 0.14 - 0.1) * (5.2 - 0.2);
+        let all: f64 = [left, front, right, back].into_iter().map(|id| volume(&m, id)).sum();
+        assert!((all - ring * 3.0).abs() < 1e-6, "{all} {}", ring * 3.0);
+        // a wall that ends on the side of another, away from its ends, still stops at its face
+        let inner = add(&mut m, wall((3.0, 0.1), (3.0, 5.1), 0.1));
+        assert!(close(volume(&m, inner), 0.1 * 5.0 * 3.0), "{}", volume(&m, inner));
+        let all: f64 = [left, front, right, back].into_iter().map(|id| volume(&m, id)).sum();
+        assert!((all - ring * 3.0).abs() < 1e-6);
     }
 
     fn close(a: f64, b: f64) -> bool {

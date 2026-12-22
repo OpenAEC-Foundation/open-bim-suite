@@ -194,7 +194,7 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f
     // their marks as the schedule gives them: the top bars, the bottom bars, the usual
     // stirrups (where a stretch has not taken them all), then what is drawn over a stretch
     use bim_core::reinforcement::Extra;
-    let stretches: Vec<&Extra> = e.extras.iter().filter(|x| !matches!(x, Extra::Line { .. })).collect();
+    let stretches: Vec<&Extra> = e.extras.iter().filter(|x| matches!(x, Extra::Stirrups { .. } | Extra::Bars { .. })).collect();
     let below = mark + usize::from(r.top.count > 0);
     let usual = below + usize::from(r.bottom.count > 0);
     let has_usual = rows.len() > usual - mark + stretches.len();
@@ -211,9 +211,9 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f
     for (k, stretch) in stretches.iter().enumerate() {
         let m = usual + usize::from(has_usual) + k;
         texts.push(match **stretch {
-            Extra::Stirrups { from, to, diameter, spacing } => format!("({m}) Ø{}-{} x = {}-{}", mm(diameter), mm(spacing), mm(from), mm(to)),
+            Extra::Stirrups { from, to, diameter, spacing, .. } => format!("({m}) Ø{}-{} x = {}-{}", mm(diameter), mm(spacing), mm(from), mm(to)),
             Extra::Bars { from, to, count, diameter, .. } => format!("({m}) {count}Ø{} x = {}-{}", mm(diameter), mm(from), mm(to)),
-            Extra::Line { .. } => continue,
+            Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => continue,
         });
     }
     let line = letter * 1.6;
@@ -232,15 +232,15 @@ pub fn bar_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, gap: f
 /// the line, named a hairpin or extra bars on top or below ("(5) hrsp Ø8-150"). `words`: the
 /// bottom net, the top net, hairpins, extra bars, below and on top. A wall has `openings`.
 /// `None` for what has no nets, or none that can be made.
-pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openings: &[bim_core::element::Opening], mark: usize, words: [&str; 6]) -> Option<BarDrawing> {
+pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openings: &[bim_core::element::Opening], mark: usize, words: [&str; 6], footing: Option<&bim_core::reinforcement::Footing>) -> Option<BarDrawing> {
     use bim_core::reinforcement::{Extra, NetBar};
     const SEGMENTS: usize = 12;
     // on paper (metres): a dash and the gap after it, half a tick, the dot
     const DASH: (f64, f64) = (0.003, 0.0015);
     const TICK: f64 = 0.0012;
     const DOT: f64 = 0.0007;
-    let (Some(n), Shape::Planar(p)) = (&e.nets, shape) else { return None };
-    let bars = n.laid(p, openings, &e.extras, &e.covers()).ok()?;
+    let (Some(all), Shape::Planar(p)) = (e.plate_bars(), shape) else { return None };
+    let bars = all.laid(p, openings).ok()?;
     // a slab's bars lie in its plan; a wall's stand along it, above its base
     let lift = match &p.form {
         PlanarForm::Wall { base, .. } => DVec2::new(0.0, *base),
@@ -250,6 +250,11 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
     let mm = |v: f64| (v * 1000.0).round() as i64;
     let rows = bim_core::reinforcement::net_groups(&bars);
     let mut drawing = BarDrawing { right: frame.hi.x, ..Default::default() };
+    // the outline of each area
+    for area in &e.bar_areas {
+        let ring = area.placed(&p.form);
+        drawing.lines.extend((0..ring.len()).map(|i| [(ring[i] + lift).to_array(), (ring[(i + 1) % ring.len()] + lift).to_array()]));
+    }
     for (k, row) in rows.iter().enumerate() {
         let first = row[0];
         let u = (first.b - first.a).normalize_or_zero();
@@ -289,11 +294,43 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
             Some(Extra::Line { diameter, spacing, .. }) if first.drop > 0.0 => format!("({}) {} Ø{}-{}", mark + k, words[2], mm(*diameter), mm(*spacing)),
             Some(Extra::Line { diameter, spacing, .. }) => format!("({}) {} Ø{}-{} {}", mark + k, words[3], mm(*diameter), mm(*spacing), words[4 + usize::from(first.top)]),
             _ => {
-                let net = if first.top { n.top.unwrap_or(n.bottom) } else { n.bottom };
-                format!("({}) Ø{}-{} {}", mark + k, mm(net.diameter), mm(net.spacing), words[usize::from(first.top)])
+                let area = first.area.and_then(|a| e.bar_areas.get(a));
+                let (above, below) = area.map_or((e.nets.and_then(|n| n.top), e.nets.map(|n| n.bottom)), |a| (a.top, a.bottom));
+                let spacing = if first.top { above } else { below }.map_or(0.0, |n| n.spacing);
+                let of = area.map_or(String::new(), |a| format!(", {}", a.name));
+                format!("({}) Ø{}-{} {}{of}", mark + k, mm(first.diameter), mm(spacing), words[usize::from(first.top)])
             }
         };
         drawing.notes.push(((cross + DVec2::splat(letter * 0.5)).to_array(), text));
+    }
+    // a wall's starters and head hairpins, marked on after the rows of its nets: the standing leg
+    // of the middle bar of each row, with the line the row is spread along
+    let bent = bim_core::reinforcement::bent_groups(&all.bent(p, openings, footing).unwrap_or_default());
+    for (j, row) in bent.iter().enumerate() {
+        let first = &row[0];
+        let Some(shown) = row.get(row.len() / 2) else { continue };
+        let (lo, hi) = (row[0].along, row[row.len() - 1].along);
+        let stand = |b: &bim_core::reinforcement::BentBar| {
+            let (a, c) = b.path.windows(2).map(|w| (w[0].y, w[1].y)).filter(|(a, c)| a != c).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (a, c)| (lo.min(a.min(c)), hi.max(a.max(c))));
+            (a, c)
+        };
+        let (bottom, top) = stand(shown);
+        let base = lift.y;
+        drawing.lines.push([[shown.along, base + bottom], [shown.along, base + top]]);
+        let mid = DVec2::new(shown.along, base + (bottom + top) / 2.0);
+        if row.len() > 1 {
+            drawing.lines.push([[lo, mid.y], [hi, mid.y]]);
+            drawing.lines.extend([lo, hi].map(|x| [[x, mid.y - TICK * scale], [x, mid.y + TICK * scale]]));
+        }
+        let point = |i: usize| (mid + DVec2::from_angle(std::f64::consts::TAU * i as f64 / SEGMENTS as f64) * DOT * scale).to_array();
+        drawing.shapes.push((ShapeKind::Circle, (0..SEGMENTS).map(|i| [point(i), point(i + 1)]).collect()));
+        let word = if first.path.len() == 3 { words[3] } else { words[2] };
+        let spacing = match e.extras.get(first.extra) {
+            Some(Extra::Starters { spacing, .. } | Extra::HeadHairpins { spacing, .. }) => *spacing,
+            _ => 0.0,
+        };
+        let text = format!("({}) {} Ø{}-{}", mark + rows.len() + j, word, mm(first.diameter), mm(spacing));
+        drawing.notes.push(((mid + DVec2::splat(scale * NOTE_HEIGHT * 0.5)).to_array(), text));
     }
     Some(drawing)
 }
@@ -327,7 +364,14 @@ impl App {
                 (_, Some(n)) => crate::app::common::bars::nets_text(n, l.text("onder", "bottom"), l.text("boven", "top")),
                 _ => String::new(),
             };
-            lines.push(format!("{}: {what}", l.text("Wapening", "Reinforcement")));
+            if !what.is_empty() {
+                lines.push(format!("{}: {what}", l.text("Wapening", "Reinforcement")));
+            }
+            for area in &e.bar_areas {
+                let net = |n: bim_core::reinforcement::Net, word| format!("Ø{}-{} {word}", mm(n.diameter), mm(n.spacing));
+                let nets: Vec<String> = area.bottom.map(|n| net(n, l.text("onder", "bottom"))).into_iter().chain(area.top.map(|n| net(n, l.text("boven", "top")))).collect();
+                lines.push(format!("{}: {}", area.name, nets.join(", ")));
+            }
             lines.push(format!("{}: {weight:.0} kg", l.text("Wapeningsstaal", "Reinforcing steel")));
             // the bars, as the bending schedule lists them
             let mark = self.first_mark(e.id);
@@ -337,6 +381,7 @@ impl App {
                 let form = match bar.shape {
                     BarShape::Stirrup(a, b) => format!("{} {} × {}", l.text("beugel", "stirrup"), mm(a), mm(b)),
                     BarShape::Hairpin(a, b) => format!("{} {} × {}", l.text("haarspeld", "hairpin"), mm(a), mm(b)),
+                    BarShape::Starter(a, b) => format!("{} {} × {}", l.text("stek", "starter"), mm(a), mm(b)),
                     BarShape::Straight => l.text("recht", "straight").to_string(),
                 };
                 let pieces = bar.pieces(&rules);
@@ -352,10 +397,16 @@ impl App {
     /// Makes the element drawing of the one element selected and shows its sheet: a view of the
     /// element alone with its dimensions and its text block, on a sheet named after it.
     pub fn element_drawing(&mut self, l: Language) {
+        // a whole group picked: the drawing of the group (see `assembly_drawing`)
+        let picked = self.selected_modelled();
+        if let Some(group) = picked.first().and_then(|id| self.modeller.model.group_of(*id)).filter(|g| g.members.len() == picked.len() && picked.iter().all(|id| g.members.contains(id))) {
+            let id = group.id;
+            return self.assembly_drawing(id, l);
+        }
         let Some(e) = self.defined().cloned() else { return };
         let shape = e.shape_in_project(&self.modeller.model.grid);
         let Some(frame) = frame(&shape) else { return };
-        let reinforced = e.reinforcement.is_some() || e.nets.is_some();
+        let reinforced = e.reinforcement.is_some() || e.plate_bars().is_some();
         let word = if reinforced { l.text("Wapeningstekening", "Reinforcement drawing") } else { l.text("Elementtekening", "Element drawing") };
         let mut name = format!("{word} {}", e.name);
         let mut n = 1;
@@ -386,10 +437,10 @@ impl App {
         // a slab's or a wall's nets
         if bars.is_none() {
             let words = match &shape {
-                Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => [l.text("net links", "left net"), l.text("net rechts", "right net"), "", "", "", ""],
+                Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) => [l.text("net links", "left net"), l.text("net rechts", "right net"), l.text("hrspld", "hairpins"), l.text("stekken", "starters"), "", ""],
                 _ => [l.text("ondernet", "bottom net"), l.text("bovennet", "top net"), l.text("hrsp", "hairpins"), l.text("bijleg", "extra"), l.text("onder", "bottom"), l.text("boven", "top")],
             };
-            bars = net_drawing(&e, &shape, &frame, scale, &self.modeller.model.openings_of(e.id), mark, words);
+            bars = net_drawing(&e, &shape, &frame, scale, &self.modeller.model.openings_of(e.id), mark, words, self.modeller.model.footing_of(&e).as_ref());
         }
         self.document.set_view_scale(&view, scale);
         let step = scale * STEP;

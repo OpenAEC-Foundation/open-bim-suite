@@ -294,6 +294,29 @@ pub struct Datum2 {
     pub a: [f64; 2],
     pub b: [f64; 2],
     pub level: Option<f64>,
+    /// A grid line has a bubble at `b` only: it stands upright in a section or an elevation, where
+    /// its bubble is over the building.
+    pub one_head: bool,
+}
+
+/// `grid` with its dashes made to fit a line `length` millimetres of paper long: it begins and
+/// ends in a dash, so the line reaches what stands at its ends. A line shorter than its pattern is
+/// drawn whole.
+pub fn fitted_dashes(grid: &Drawn, length: f64) -> Drawn {
+    let period: f64 = grid.dashes.iter().sum();
+    let first = grid.dashes.first().copied().unwrap_or(0.0);
+    let mut fitted = grid.clone();
+    if grid.dashes.len() < 2 || !(period > 0.0) || !length.is_finite() {
+        return fitted;
+    }
+    let runs = ((length - first) / period).round();
+    if runs < 1.0 {
+        fitted.dashes.clear();
+        return fitted;
+    }
+    let by = length / (runs * period + first);
+    fitted.dashes.iter_mut().for_each(|d| *d *= by);
+    fitted
 }
 
 /// A solid area in drawing coordinates.
@@ -320,7 +343,7 @@ pub struct Drawing2d {
 
 impl Drawing2d {
     /// Draws grid lines and levels as the view's tab shows them: a grid with a bubble and its name
-    /// past both ends, a level with its name and height past both ends.
+    /// past both ends, a level with its name and height past its right end.
     /// The lines as `grid` draws them: its width, its dashes on paper at every scale, its colour.
     /// A level says its height as `label` gives it (the document's: peil, NAP or both).
     pub fn datums(&mut self, datums: &[Datum2], grid: &Drawn, label: &dyn Fn(f64) -> String) {
@@ -333,10 +356,10 @@ impl Drawing2d {
                 continue;
             }
             let u = [dx / run, dy / run];
-            self.dashed(Pen::Grids, d.a, d.b, grid, unit / 1000.0, &mut 0.0);
+            self.dashed(Pen::Grids, d.a, d.b, &fitted_dashes(grid, run / unit * 1000.0), unit / 1000.0, &mut 0.0);
             match d.level {
                 None => {
-                    for (end, out) in [(d.a, [-u[0], -u[1]]), (d.b, u)] {
+                    for (end, out) in [(d.a, [-u[0], -u[1]]), (d.b, u)].into_iter().skip(usize::from(d.one_head)) {
                         let c = add(end, out, r);
                         let point = |k: usize| {
                             let t = std::f64::consts::TAU * k as f64 / BUBBLE_SIDES as f64;
@@ -351,9 +374,8 @@ impl Drawing2d {
                 Some(z) => {
                     let label = format!("{} {}", d.name, label(z));
                     let gap = h * 0.6;
-                    let (right, left) = (add(d.b, u, gap), add(d.a, [-u[0], -u[1]], gap));
-                    self.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Grids, at: [right[0], right[1] - h / 2.0], height: h, text: label.clone(), align: Align::Left, angle: 0.0 });
-                    self.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Grids, at: [left[0], left[1] - h / 2.0], height: h, text: label, align: Align::Right, angle: 0.0 });
+                    let right = if d.a[0] > d.b[0] { add(d.a, [-u[0], -u[1]], gap) } else { add(d.b, u, gap) };
+                    self.texts.push(Text2d { family: None, bold: false, color: None, pen: Pen::Grids, at: [right[0], right[1] - h / 2.0], height: h, text: label, align: Align::Left, angle: 0.0 });
                 }
             }
         }
@@ -623,7 +645,13 @@ impl Drawing2d {
             }
             let family = Some(n.paper_face().family);
             let height = n.size;
-            self.texts.push(Text2d { family, bold: n.face.bold, color: n.face.color, pen: Pen::Text, at, height: height * unit, text: n.text.clone(), align, angle: n.angle });
+            // each of its lines under the one before, as the text is turned
+            let (sin, cos) = n.angle.sin_cos();
+            for (k, row) in n.text.lines().enumerate().filter(|(_, row)| !row.trim().is_empty()) {
+                let down = k as f64 * height * unit * 1.3;
+                let at = [at[0] + sin * down, at[1] - cos * down];
+                self.texts.push(Text2d { family: family.clone(), bold: n.face.bold, color: n.face.color, pen: Pen::Text, at, height: height * unit, text: row.to_string(), align, angle: n.angle });
+            }
         }
     }
 }
@@ -1169,10 +1197,10 @@ mod tests {
         let periods = 8000.0 / scale / 11.35;
         assert!(count(&chain, Pen::Frame) as f64 >= count(&base, Pen::Frame) as f64 + 2.0 * periods.floor() + 2.0, "{} at 1:{scale}", count(&chain, Pen::Frame));
         let d = sheet_drawing(&doc, &sheet, &|_| None, &|_| Vec::new(), &|_, _| whole(None)).unwrap();
-        // a level of the view goes with it: its line and its name at both ends, at the view's place
-        let with = sheet_drawing(&doc, &sheet, &|_| None, &|_| vec![Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [1.0, 3.0], level: Some(3.0) }], &|_, _| whole(None)).unwrap();
+        // a level of the view goes with it: its line and its name at the right end, at the view's place
+        let with = sheet_drawing(&doc, &sheet, &|_| None, &|_| vec![Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [1.0, 3.0], level: Some(3.0), one_head: false }], &|_, _| whole(None)).unwrap();
         assert!(count(&with, Pen::Grids) > count(&d, Pen::Grids));
-        assert_eq!(with.texts.iter().filter(|t| t.text == "01 +3.000").count(), 2);
+        assert_eq!(with.texts.iter().filter(|t| t.text == "01 +3.000").count(), 1);
         assert_eq!(count(&d, Pen::Frame), count(&base, Pen::Frame) + 3);
         // cut: only what lies beyond is thin
         let cut = Arc::new(room());
@@ -1186,17 +1214,17 @@ mod tests {
         let sheet = doc.add_sheet("Plattegronden");
         doc.place_plan(&sheet, &plan).unwrap();
         let level = |doc: &Document| {
-            let datum = || vec![Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [1.0, 3.0], level: Some(3.0) }];
+            let datum = || vec![Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [1.0, 3.0], level: Some(3.0), one_head: false }];
             let d = sheet_drawing(doc, &sheet, &|_| None, &|_| datum(), &|_, _| Rules::default()).unwrap();
             d.texts.iter().filter(|t| t.text.starts_with("01 ")).map(|t| t.text.clone()).collect::<Vec<_>>()
         };
         // the peil until the document knows where NAP lies
-        assert_eq!(level(&doc), ["01 +3.000", "01 +3.000"]);
+        assert_eq!(level(&doc), ["01 +3.000"]);
         doc.set_reference_height(Some(1.25)).unwrap();
         doc.set_level_basis(bim_core::LevelBasis::Both);
-        assert_eq!(level(&doc), ["01 +3.000 = NAP +4.250", "01 +3.000 = NAP +4.250"]);
+        assert_eq!(level(&doc), ["01 +3.000 = NAP +4.250"]);
         doc.set_level_basis(bim_core::LevelBasis::Nap);
-        assert_eq!(level(&doc), ["01 NAP +4.250", "01 NAP +4.250"]);
+        assert_eq!(level(&doc), ["01 NAP +4.250"]);
     }
 
     #[test]
@@ -1235,12 +1263,12 @@ mod tests {
         // grid lines in their own style: the width and colour of the bubbles too, and no dashes
         // for a continuous one
         let mut with = d.clone();
-        with.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0) }], &line(0.35, &[], Some([0, 150, 0])), &|z| format!("{z:+.3}"));
+        with.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0), one_head: false }], &line(0.35, &[], Some([0, 150, 0])), &|z| format!("{z:+.3}"));
         let grids: Vec<&Line2d> = with.lines.iter().filter(|l| l.pen == Pen::Grids).collect();
         assert!(grids.len() == 1 && grids[0].width == 0.35 && grids[0].color == Some([0, 150, 0]) && grids[0].b == [0.0, 6.0], "{grids:?}");
         // a pattern that cannot be drawn (no length at all) draws the line whole
         let mut odd = d.clone();
-        odd.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0) }], &line(0.35, &[0.0, 0.0], None), &|z| format!("{z:+.3}"));
+        odd.datums(&[Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: Some(0.0), one_head: false }], &line(0.35, &[0.0, 0.0], None), &|z| format!("{z:+.3}"));
         assert_eq!(odd.lines.iter().filter(|l| l.pen == Pen::Grids).count(), 1);
     }
 
@@ -1255,8 +1283,8 @@ mod tests {
         let (doc, plan) = plan();
         let mut d = view_drawing(&doc, &plan, &room(), &Rules::default()).unwrap();
         d.datums(&[
-            Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: None },
-            Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [9.0, 3.0], level: Some(3.0) },
+            Datum2 { name: "A".into(), a: [0.0, -1.0], b: [0.0, 6.0], level: None, one_head: false },
+            Datum2 { name: "01".into(), a: [-1.0, 3.0], b: [9.0, 3.0], level: Some(3.0), one_head: false },
         ], &Rules::default().grid, &|z| format!("{z:+.3}"));
         let grid_lines = d.lines.iter().filter(|l| l.pen == Pen::Grids).count();
         // the two lines, and a round bubble at both ends of the grid
@@ -1264,9 +1292,9 @@ mod tests {
         assert_eq!(d.texts.iter().filter(|t| t.text == "A" && t.align == Align::Center).count(), 2);
         // the bubbles stand past the grid's ends: the one below under y = -1
         assert!(d.texts.iter().any(|t| t.text == "A" && t.at[1] < -1.0), "{:?}", d.texts);
-        // the level's name and height past both ends
+        // the level's name and height past its right end
         let level: Vec<&Text2d> = d.texts.iter().filter(|t| t.text == "01 +3.000").collect();
-        assert_eq!(level.len(), 2, "{:?}", d.texts);
-        assert!(level.iter().any(|t| t.at[0] > 9.0 && t.align == Align::Left) && level.iter().any(|t| t.at[0] < -1.0 && t.align == Align::Right));
+        assert_eq!(level.len(), 1, "{:?}", d.texts);
+        assert!(level[0].at[0] > 9.0 && level[0].align == Align::Left);
     }
 }

@@ -8,6 +8,8 @@
 //!   two clicks on a slab draw a line in plan with straight bars square to it.
 //! - **Hairpins**: two clicks on a slab draw a line in plan with hairpins along it (a slab's
 //!   edge), their legs towards the slab's inside.
+//! - **Area reinforcement**: a click on a slab opens a sketch on it, the first corner of a
+//!   rectangle there; what is drawn gets nets of its own (see `bar_areas`).
 //! - **Cover**: a click on a face of a slab or a wall (its top, its underside, a side) gives
 //!   that face the concrete cover chosen in the right pane; its nets lie inside it.
 //!
@@ -38,7 +40,7 @@ const COVER: f64 = 35.0;
 const COVERS: [u32; 8] = [20, 25, 30, 35, 40, 45, 50, 60];
 const STRAIGHT: (f64, f64, f64) = (0.012, 0.15, 2.0);
 
-pub use crate::app::kinds::modeller::rebar::RebarTool;
+pub use crate::app::kinds::modeller::rebar::{AreaField, AreaMessage, RebarTool};
 
 /// How far along the line from `start` to `end` its point nearest the ray from `a` along `d`
 /// lies (metres from `start`, within the line). `None` where the ray runs along the line.
@@ -168,6 +170,15 @@ pub impl App {
         if tool == RebarTool::Cover {
             return self.cover_clicked(x, y, width, height);
         }
+        if tool == RebarTool::Area {
+            // its first corner lies where the slab is clicked
+            let slab = self.defined().filter(|e| matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }))).map(|e| e.id);
+            let first = self.rebar_place(x, y, width, height).map(|p| p.truncate());
+            if let Some(id) = slab {
+                self.open_area_sketch(id, None, first);
+            }
+            return;
+        }
         self.modeller.refusal = None;
         let Some(e) = self.defined() else { return };
         let takes = match (&e.shape, tool) {
@@ -211,14 +222,14 @@ pub impl App {
     /// with the tool's usual sizes; `None` where it draws nothing on such an element.
     fn rebar_extra(&self, e: &bim_core::Element, tool: RebarTool, first: DVec3, second: DVec3) -> Option<Extra> {
         Some(match (e.shape_in_project(&self.modeller.model.grid), tool, e.reinforcement, e.nets) {
-            (Shape::Linear(_), RebarTool::Stirrups, Some(r), _) => Extra::Stirrups { from: first.x.min(second.x), to: first.x.max(second.x), diameter: r.stirrup, spacing: STIRRUPS },
-            (Shape::Linear(_), RebarTool::Bars, Some(r), _) => Extra::Bars { from: first.x.min(second.x), to: first.x.max(second.x), count: BARS, diameter: r.bottom.diameter.max(r.stirrup), top: false },
+            (Shape::Linear(_), RebarTool::Stirrups, Some(r), _) => Extra::Stirrups { from: first.x.min(second.x), to: first.x.max(second.x), diameter: r.stirrup, spacing: STIRRUPS, sort: None },
+            (Shape::Linear(_), RebarTool::Bars, Some(r), _) => Extra::Bars { from: first.x.min(second.x), to: first.x.max(second.x), count: BARS, diameter: r.bottom.diameter.max(r.stirrup), top: false, sort: None },
             (Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, .. }, .. }), RebarTool::Bars | RebarTool::Hairpins, _, Some(_)) if outline.len() > 1 => {
                 // in the slab's own frame: from its first corner, along its first edge
                 let along = (outline[1] - outline[0]).normalize_or_zero();
                 let own = |p: DVec3| DVec2::new((p.truncate() - outline[0]).dot(along), (p.truncate() - outline[0]).dot(along.perp()));
                 let (diameter, spacing, length, form) = if tool == RebarTool::Hairpins { (HAIRPIN.0, HAIRPIN.1, HAIRPIN.2, LineForm::Hairpin) } else { (STRAIGHT.0, STRAIGHT.1, STRAIGHT.2, LineForm::Top) };
-                Extra::Line { a: own(first), b: own(second), diameter, spacing, length, form }
+                Extra::Line { a: own(first), b: own(second), diameter, spacing, length, form, sort: None }
             }
             _ => return None,
         })
@@ -268,7 +279,7 @@ pub impl App {
                     readout = match extras[0] {
                         Extra::Stirrups { diameter, spacing, .. } => Some(format!("{} × Ø{}-{} · {stretch}", stirrups.len(), mm(diameter), mm(spacing))),
                         Extra::Bars { count, diameter, .. } => Some(format!("{count}Ø{} · {stretch}", mm(diameter))),
-                        Extra::Line { .. } => None,
+                        Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => None,
                     };
                 }
             }
@@ -310,9 +321,9 @@ pub impl App {
         let model = &self.modeller.model;
         let mut signs = Vec::new();
         for e in model.iter() {
-            let lines = match (e.shape_in_project(&model.grid), e.reinforcement, e.nets) {
+            let lines = match (e.shape_in_project(&model.grid), e.reinforcement, e.plate_bars()) {
                 (Shape::Linear(l), Some(r), _) => r.lines(&l, &e.extras),
-                (Shape::Planar(p), _, Some(n)) => n.lines(&p, &model.openings_of(e.id), &e.extras, &e.covers()),
+                (Shape::Planar(p), _, Some(n)) => n.lines(&p, &model.openings_of(e.id)),
                 _ => continue,
             };
             let Ok(lines) = lines else { continue };

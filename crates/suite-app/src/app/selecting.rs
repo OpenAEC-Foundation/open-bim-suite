@@ -117,10 +117,18 @@ impl App {
     /// After `sel` changed: the shown element (the first picked), the index ranges and the flags
     /// of the units.
     pub fn selection_changed(&mut self) {
+        // an element selected is no level picked
+        if !self.sel.items().is_empty() {
+            self.let_go_level();
+        }
         // a grid is picked alone
         self.modeller.grid_edit = None;
         self.modeller.grid_drag = None;
         self.picked_grid = None;
+        // area reinforcement is picked only as long as its slab is what is selected
+        if self.modeller.area_on.is_some_and(|(id, _)| self.selected_modelled() != [id]) {
+            self.modeller.area_on = None;
+        }
         // the Modeller's explorer shows what is selected
         self.explorer_follow_selection();
         let model = self.model.clone();

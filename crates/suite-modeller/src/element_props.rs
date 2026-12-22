@@ -119,6 +119,29 @@ pub(crate) fn cover_text(c: &bim_core::reinforcement::Cover, words: [&str; 3]) -
     [format!("{} {}", words[0], mm(c.top)), format!("{} {}", words[1], mm(c.bottom)), format!("{} {}", words[2], mm(c.side))].into_iter().chain(own).collect::<Vec<_>>().join(", ")
 }
 
+/// What a sort of reinforcement is called.
+pub fn sort_name(sort: bim_core::reinforcement::BarSort, l: Language) -> &'static str {
+    let (nl, en) = sort.names();
+    if l == Language::Dutch { nl } else { en }
+}
+
+/// A sort of reinforcement as a list shows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SortChoice(bim_core::reinforcement::BarSort, Language);
+
+impl std::fmt::Display for SortChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(sort_name(self.0, self.1))
+    }
+}
+
+/// A row that says a sort of reinforcement and picks another.
+fn sort_row<'a>(p: crate::theme::Palette, l: Language, label: &'static str, now: Option<bim_core::reinforcement::BarSort>, message: impl Fn(bim_core::reinforcement::BarSort) -> Message + 'a) -> Widget<'a, Message> {
+    let choices = bim_core::reinforcement::BarSort::ALL.map(|sort| SortChoice(sort, l)).to_vec();
+    let pick = iced::widget::pick_list(choices, now.map(|sort| SortChoice(sort, l)), move |c| message(c.0)).placeholder(l.text("Kies", "Pick")).text_size(12).padding([2, 6]).width(iced::Length::FillPortion(3));
+    row![text(label).size(12).color(p.text_secondary).width(iced::Length::FillPortion(2)), pick].spacing(6).align_y(iced::Center).into()
+}
+
 /// The value of a field of extra `k` of `extras`, when the field is one of its own.
 fn extra_value(extras: &[bim_core::reinforcement::Extra], field: ElementField) -> Option<f64> {
     use bim_core::reinforcement::Extra;
@@ -126,21 +149,27 @@ fn extra_value(extras: &[bim_core::reinforcement::Extra], field: ElementField) -
     Some(match (field, extras) {
         (F::ExtraFrom(k), _) => match extras.get(k)? {
             Extra::Stirrups { from, .. } | Extra::Bars { from, .. } => *from,
-            Extra::Line { .. } => return None,
+            Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => return None,
         },
         (F::ExtraTo(k), _) => match extras.get(k)? {
             Extra::Stirrups { to, .. } | Extra::Bars { to, .. } => *to,
-            Extra::Line { .. } => return None,
+            Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => return None,
         },
         (F::ExtraDiameter(k), _) => match extras.get(k)? {
-            Extra::Stirrups { diameter, .. } | Extra::Bars { diameter, .. } | Extra::Line { diameter, .. } => *diameter,
+            Extra::Stirrups { diameter, .. } | Extra::Bars { diameter, .. } | Extra::Line { diameter, .. } | Extra::Starters { diameter, .. } | Extra::HeadHairpins { diameter, .. } => *diameter,
         },
         (F::ExtraAmount(k), _) => match extras.get(k)? {
-            Extra::Stirrups { spacing, .. } | Extra::Line { spacing, .. } => *spacing,
+            Extra::Stirrups { spacing, .. } | Extra::Line { spacing, .. } | Extra::Starters { spacing, .. } | Extra::HeadHairpins { spacing, .. } => *spacing,
             Extra::Bars { count, .. } => f64::from(*count),
         },
         (F::ExtraLength(k), _) => match extras.get(k)? {
             Extra::Line { length, .. } => *length,
+            Extra::Starters { up, .. } => *up,
+            Extra::HeadHairpins { leg, .. } => *leg,
+            _ => return None,
+        },
+        (F::ExtraInto(k), _) => match extras.get(k)? {
+            Extra::Starters { into, .. } => *into,
             _ => return None,
         },
         _ => return None,
@@ -155,22 +184,28 @@ fn extras_with(mut extras: Vec<bim_core::reinforcement::Extra>, field: ElementFi
     match field {
         F::ExtraFrom(k) if v >= 0.0 => match &mut extras[k] {
             Extra::Stirrups { from, .. } | Extra::Bars { from, .. } => *from = v,
-            Extra::Line { .. } => return None,
+            Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => return None,
         },
         F::ExtraTo(k) if v > 0.0 => match &mut extras[k] {
             Extra::Stirrups { to, .. } | Extra::Bars { to, .. } => *to = v,
-            Extra::Line { .. } => return None,
+            Extra::Line { .. } | Extra::Starters { .. } | Extra::HeadHairpins { .. } => return None,
         },
         F::ExtraDiameter(k) if v > 0.0 => match &mut extras[k] {
-            Extra::Stirrups { diameter, .. } | Extra::Bars { diameter, .. } | Extra::Line { diameter, .. } => *diameter = v,
+            Extra::Stirrups { diameter, .. } | Extra::Bars { diameter, .. } | Extra::Line { diameter, .. } | Extra::Starters { diameter, .. } | Extra::HeadHairpins { diameter, .. } => *diameter = v,
         },
         F::ExtraAmount(k) if v > 0.0 => match &mut extras[k] {
-            Extra::Stirrups { spacing, .. } | Extra::Line { spacing, .. } => *spacing = v,
+            Extra::Stirrups { spacing, .. } | Extra::Line { spacing, .. } | Extra::Starters { spacing, .. } | Extra::HeadHairpins { spacing, .. } => *spacing = v,
             Extra::Bars { count, .. } if v.fract() == 0.0 && v <= 64.0 => *count = v as u32,
             Extra::Bars { .. } => return None,
         },
         F::ExtraLength(k) if v > 0.0 => match &mut extras[k] {
             Extra::Line { length, .. } => *length = v,
+            Extra::Starters { up, .. } => *up = v,
+            Extra::HeadHairpins { leg, .. } => *leg = v,
+            _ => return None,
+        },
+        F::ExtraInto(k) if v > 0.0 => match &mut extras[k] {
+            Extra::Starters { into, .. } => *into = v,
             _ => return None,
         },
         _ => return None,
@@ -511,6 +546,9 @@ pub impl App {
     /// Takes what is typed in a field, and uses it when it is valid and the kernel can make the
     /// element with it.
     fn type_element_field(&mut self, field: ElementField, typed: String) {
+        if let ElementField::Area(k, of) = field {
+            return self.area_message(crate::app::kinds::modeller::rebar::AreaMessage::Typed(k, of, typed), Language::Dutch);
+        }
         let Some(e) = self.defined().cloned() else { return };
         self.modeller.refusal = None;
         use ElementField as F;
@@ -707,6 +745,41 @@ pub impl App {
         }
     }
 
+    /// Says what extra `k` of the selected element is for.
+    fn set_extra_sort(&mut self, k: usize, sort: bim_core::reinforcement::BarSort) {
+        let Some(e) = self.defined().cloned() else { return };
+        let mut extras = e.extras.clone();
+        let Some(extra) = extras.get_mut(k) else { return };
+        extra.set_sort(sort);
+        self.change_extras(&e, extras);
+    }
+
+    /// The loose reinforcing bars selected.
+    fn selected_bars(&self) -> Vec<bim_core::ElementId> {
+        self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.kind_data.bar().is_some())).collect()
+    }
+
+    /// Says what the selected loose bars are for, all of them in one step.
+    fn set_bar_sort(&mut self, sort: bim_core::reinforcement::BarSort) {
+        let changed: Vec<Element> = self.selected_bars().into_iter().filter_map(|id| {
+            let mut e = self.modeller.model.get(id)?.clone();
+            e.kind_data.bar_mut()?.sort = Some(sort);
+            Some(e)
+        }).collect();
+        if !changed.is_empty() && self.modeller.model.edit_connected(changed, &[]).is_ok() {
+            self.show_modelled();
+        }
+    }
+
+    /// The row that says what the selected loose bars are for, to pick; none without such bars.
+    fn bar_sort_row<'a>(&'a self, p: crate::theme::Palette, l: Language) -> Option<Widget<'a, Message>> {
+        let bars = self.selected_bars();
+        let sorts: Vec<_> = bars.iter().filter_map(|id| Some(self.modeller.model.get(*id)?.kind_data.bar()?.sort)).collect();
+        let first = *sorts.first()?;
+        let now = first.filter(|_| sorts.iter().all(|s| *s == first));
+        Some(sort_row(p, l, l.text("Soort wapening", "Sort of reinforcement"), now, Message::BarSort))
+    }
+
     /// Makes extra `k` of the selected element the next of its forms: a member's bars below or
     /// on top; a line's bars hairpins, straight on top or straight below.
     fn next_extra_form(&mut self, k: usize) {
@@ -715,6 +788,7 @@ pub impl App {
         let mut extras = e.extras.clone();
         match extras.get_mut(k) {
             Some(Extra::Bars { top, .. }) => *top = !*top,
+            Some(Extra::Starters { left, .. }) => *left = !*left,
             Some(Extra::Line { form, .. }) => {
                 *form = match form {
                     LineForm::Hairpin => LineForm::Top,
@@ -725,6 +799,36 @@ pub impl App {
             _ => return,
         }
         self.change_extras(&e, extras);
+    }
+
+    /// Gives the selected wall starter bars along its foot (`head` false) or hairpins over its head,
+    /// with the usual sizes (a wall with no nets gets its usual ones first): the starter's slab leg
+    /// points to the side the slab it stands on lies on. Refused when they do not fit; one step.
+    fn add_wall_bars(&mut self, head: bool) {
+        use bim_core::reinforcement::Extra;
+        let Some(e) = self.defined().cloned() else { return };
+        if !matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) {
+            return;
+        }
+        self.modeller.refusal = None;
+        let mut changed = e.clone();
+        changed.nets.get_or_insert_with(Default::default);
+        let left = self.modeller.model.footing_of(&e).and_then(|f| f.inward_left).unwrap_or(true);
+        changed.extras.push(if head { Extra::HeadHairpins { diameter: 0.008, spacing: 0.1, leg: 0.3, sort: None } } else { Extra::Starters { diameter: 0.008, spacing: 0.1, up: 0.9, into: 0.8, left, sort: None } });
+        match bars_of(&self.modeller.model, &changed) {
+            Some(Err(refusal)) => self.modeller.refusal = Some(refusal),
+            _ => self.change_element(changed),
+        }
+    }
+
+    /// The buttons that give a wall starter bars and hairpins over its head; none for another element.
+    fn wall_bar_buttons<'a>(&'a self, e: &'a Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'a, Message> {
+        let press = |label: &'static str, message: Message| a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label);
+        let mut rows = column![].spacing(5);
+        if matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. })) {
+            rows = rows.push(press(l.text("Stekken toevoegen", "Add starter bars"), Message::AddStarters)).push(press(l.text("Haarspelden over de kop", "Add hairpins over the head"), Message::AddHeadHairpins));
+        }
+        rows
     }
 
     /// The rows of the extras of `e` in the properties: of each its sizes to type, its form to
@@ -768,7 +872,24 @@ pub impl App {
                         .push(field(l.text("Lengte (m)", "Length (m)"), F::ExtraLength(k)))
                         .push(press(l.text("Haarspeld / boven / onder", "Hairpin / top / bottom"), Message::ExtraForm(k)));
                 }
+                Extra::Starters { left, .. } => {
+                    rows = rows
+                        .push(prop_row(p, format!("{} {n}", l.text("Stekken", "Starters")), if *left { l.text("naar links", "to the left") } else { l.text("naar rechts", "to the right") }.to_string()))
+                        .push(field(l.text("Diameter (m)", "Diameter (m)"), F::ExtraDiameter(k)))
+                        .push(field(l.text("H.o.h. (m)", "Spacing (m)"), F::ExtraAmount(k)))
+                        .push(field(l.text("Been in wand (m)", "Leg in wall (m)"), F::ExtraLength(k)))
+                        .push(field(l.text("Been in vloer (m)", "Leg in slab (m)"), F::ExtraInto(k)))
+                        .push(press(l.text("Links / rechts", "Left / right"), Message::ExtraForm(k)));
+                }
+                Extra::HeadHairpins { .. } => {
+                    rows = rows
+                        .push(prop_row(p, format!("{} {n}", l.text("Haarspelden", "Hairpins")), l.text("over de kop van de wand", "over the head of the wall").to_string()))
+                        .push(field(l.text("Diameter (m)", "Diameter (m)"), F::ExtraDiameter(k)))
+                        .push(field(l.text("H.o.h. (m)", "Spacing (m)"), F::ExtraAmount(k)))
+                        .push(field(l.text("Been (m)", "Leg (m)"), F::ExtraLength(k)));
+                }
             }
+            rows = rows.push(sort_row(p, l, l.text("Soort wapening", "Sort of reinforcement"), Some(extra.sort()), move |sort| Message::ExtraSort(k, sort)));
             rows = rows.push(press(l.text("Traject verwijderen", "Remove stretch"), Message::ExtraRemove(k)));
         }
         rows
@@ -1142,7 +1263,54 @@ pub impl App {
     /// of a wall or a timber frame.
     fn element_properties(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
         if !self.annotates { return None; }
+        // area reinforcement picked: its own properties, not those of its slab
+        if let Some(rows) = self.area_rows(p, l) {
+            return Some(rows);
+        }
+        // a whole group picked: its name, whether it is an assembly, and then its mark
+        if let Some(group) = crate::groups::GroupsExt::selected_group(self).and_then(|id| self.modeller.model.group(id)) {
+            use crate::app::kinds::modeller::explorer::{ExplorerMessage, GroupMessage};
+            let id = group.id;
+            let typing = |mark: bool, own: &str| match &self.modeller.group_typing {
+                Some((of, m, text)) if *of == id && *m == mark => text.clone(),
+                _ => own.to_string(),
+            };
+            let typed = move |mark: bool| move |text: String| Message::Explorer(ExplorerMessage::Group(GroupMessage::Typed { id, mark, text }));
+            let done = || Message::Explorer(ExplorerMessage::Group(GroupMessage::Done));
+            let line = |label: &'static str, value: String, mark: bool| -> Widget<'static, Message> {
+                row![
+                    text(label).size(12).color(p.text_secondary).width(Length::FillPortion(2)),
+                    container(a11y::node(
+                        text_input("", &value).on_input(typed(mark)).on_submit(done()).size(12).padding([2, 6]),
+                        a11y::Node::new(a11y::Role::TextField, label).value(value.clone()),
+                    ))
+                    .width(Length::FillPortion(3)),
+                ]
+                .spacing(8)
+                .align_y(Center)
+                .into()
+            };
+            let mut rows = column![
+                line(l.text("Groepsnaam", "Group name"), typing(false, &group.name), false),
+                prop_row(p, l.text("Elementen", "Elements").into(), group.members.len().to_string()),
+                iced::widget::checkbox(group.assembly)
+                    .label(l.text("Samenstel (assembly)", "Assembly"))
+                    .on_toggle(move |on| Message::Explorer(ExplorerMessage::Group(GroupMessage::Assembly(id, on))))
+                    .size(14)
+                    .text_size(12),
+            ]
+            .spacing(5);
+            if group.assembly {
+                rows = rows.push(line(l.text("Merk", "Mark"), typing(true, group.mark.as_deref().unwrap_or_default()), true));
+            }
+            // its drawing: a plan and two sections of it alone, with their dimensions, on a sheet
+            let word = if group.assembly { l.text("Samensteltekening", "Assembly drawing") } else { l.text("Groepstekening", "Group drawing") };
+            rows = rows.push(a11y::named(button(text(word).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawing(l)), a11y::Role::Button, word));
+            return Some(rows.into());
+        }
         if self.defined().is_none() {
+            // several loose bars: what they are for, all of them at once
+            if let Some(sort) = self.bar_sort_row(p, l) { return Some(column![sort].into()); }
             let source = self.source_gripped()?;
             let Shape::Linear(axis) = source.shape else { return None };
             let edit = l.text("Sweep bewerken", "Edit sweep");
@@ -1168,6 +1336,23 @@ pub impl App {
             }
             return Some(rows.into());
         }
+        // what is cast into another element: what it is, its sizes, and the element that holds it
+        if let (Some(cast), Shape::Point(point)) = (&e.cast_in, &shape) {
+            let dutch = l == openaec_ui::Language::Dutch;
+            let host = self.modeller.model.get(cast.host).map_or_else(|| "-".to_string(), |h| h.name.clone());
+            rows = rows
+                .push(prop_row(p, l.text("Soort", "Kind").into(), cast.kind.name(dutch).to_string()))
+                .push(prop_row(p, l.text("Aanduiding", "Designation").into(), cast.kind.designation(point.size)))
+                .push(field(if cast.kind.round() { l.text("Diameter (m)", "Diameter (m)") } else { l.text("Breedte (m)", "Width (m)") }, F::Width));
+            if !cast.kind.round() {
+                rows = rows.push(field(l.text("Diepte (m)", "Depth (m)"), F::Depth));
+            }
+            // a sleeve is as long as its host is thick
+            rows = if cast.kind.through() { rows.push(prop_row(p, l.text("Lengte (m)", "Length (m)").into(), self.element_field_text(e, F::Height))) } else { rows.push(field(l.text("Lengte (m)", "Length (m)"), F::Height)) };
+            rows = rows.push(prop_row(p, l.text("Ingestort in", "Cast into").into(), host));
+            return Some(rows.into());
+        }
+        if let Some(sort) = self.bar_sort_row(p, l) { rows = rows.push(sort); }
         if let Shape::Linear(axis) = &shape {
             if axis.role.is_service() {
                 rows=rows.push(field(l.text("Lengte (m)","Length (m)"), F::AxisLength))
@@ -1182,7 +1367,7 @@ pub impl App {
         }
         // a drawing of this element alone, on a sheet of its own
         if crate::app::drawings::element_drawing::frame(&shape).is_some() {
-            let word = if e.reinforcement.is_some() || e.nets.is_some() { l.text("Wapeningstekening", "Reinforcement drawing") } else { l.text("Elementtekening", "Element drawing") };
+            let word = if e.reinforcement.is_some() || e.plate_bars().is_some() { l.text("Wapeningstekening", "Reinforcement drawing") } else { l.text("Elementtekening", "Element drawing") };
             rows = rows.push(button(text(word).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawing(l)));
         }
         if let Some(number) = e.pile_number() {
@@ -1304,8 +1489,14 @@ pub impl App {
         // a slab's or a wall's nets: given and taken away, their sizes, and what they weigh
         if matches!(&shape, Shape::Planar(_)) {
             rows = rows.push(self.cover_rows(e, p, l)).push(crate::dutch_cover::DutchCoverExt::dutch_cover_rows(self, e, p, l));
-            let label = if e.nets.is_some() { l.text("Wapening verwijderen", "Remove reinforcement") } else { l.text("Wapening", "Reinforcement") };
+            let label = match (e.nets.is_some(), e.bar_areas.is_empty()) {
+                (true, true) => l.text("Wapening verwijderen", "Remove reinforcement"),
+                (true, false) => l.text("Basisnet verwijderen", "Remove base net"),
+                (false, true) => l.text("Wapening", "Reinforcement"),
+                (false, false) => l.text("Basisnet", "Base net"),
+            };
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::Reinforce(e.nets.is_none())), a11y::Role::Button, label));
+            rows = rows.push(self.area_list(e, p, l));
             if let (Some(n), Some(Ok(bars))) = (&e.nets, bars_of(&self.modeller.model, e)) {
                 let weight: f64 = bars.iter().map(|b| b.weight()).sum();
                 rows = rows
@@ -1314,6 +1505,7 @@ pub impl App {
                     .push(field(l.text("Ondernet h.o.h. (m)", "Bottom net spacing (m)"), F::BottomSpacing))
                     .push(field(l.text("Bovennet Ø (m)", "Top net Ø (m)"), F::TopBar))
                     .push(field(l.text("Bovennet h.o.h. (m)", "Top net spacing (m)"), F::TopSpacing))
+                    .push(self.wall_bar_buttons(e, p, l))
                     .push(self.extra_rows(e, p, l));
             }
         }

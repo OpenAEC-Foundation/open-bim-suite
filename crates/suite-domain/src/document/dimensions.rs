@@ -37,20 +37,42 @@ impl Tick {
 pub enum DimensionUnit {
     #[default]
     Millimetres,
+    Centimetres,
     Metres,
 }
 
 impl DimensionUnit {
+    pub const ALL: [DimensionUnit; 3] = [DimensionUnit::Millimetres, DimensionUnit::Centimetres, DimensionUnit::Metres];
+
+    /// How many of it go in a metre.
+    pub fn per_metre(self) -> f64 {
+        match self {
+            DimensionUnit::Millimetres => 1000.0,
+            DimensionUnit::Centimetres => 100.0,
+            DimensionUnit::Metres => 1.0,
+        }
+    }
+
+    /// The decimals a figure in it is usually written with, down to a millimetre.
+    pub fn usual_decimals(self) -> u8 {
+        match self {
+            DimensionUnit::Millimetres => 0,
+            DimensionUnit::Centimetres => 1,
+            DimensionUnit::Metres => 3,
+        }
+    }
+
     /// Its name in IFCX (`unit` of a dimension style).
     pub fn key(self) -> &'static str {
         match self {
             DimensionUnit::Millimetres => "mm",
+            DimensionUnit::Centimetres => "cm",
             DimensionUnit::Metres => "m",
         }
     }
 
     pub fn from_key(key: &str) -> Option<Self> {
-        [DimensionUnit::Millimetres, DimensionUnit::Metres].into_iter().find(|u| u.key() == key)
+        Self::ALL.into_iter().find(|u| u.key() == key)
     }
 }
 
@@ -86,7 +108,7 @@ impl DimensionStyle {
 
     /// The style of a dimension that names none.
     pub fn standard() -> Self {
-        Self { name: Self::STANDARD.to_string(), size: NOTE_HEIGHT, font_family: None, font_size_pt: None, aligned_text: false, round_stations: false, tick: Tick::default(), tick_size: 0.0012, extension: 0.0015, gap: 0.0015, unit: DimensionUnit::Millimetres, decimals: 0 }
+        Self { name: Self::STANDARD.to_string(), size: NOTE_HEIGHT, font_family: None, font_size_pt: None, aligned_text: true, round_stations: false, tick: Tick::default(), tick_size: 0.0012, extension: 0.0015, gap: 0.0015, unit: DimensionUnit::Millimetres, decimals: 0 }
     }
 
     pub fn paper_font_size(&self) -> f64 {
@@ -113,10 +135,7 @@ impl DimensionStyle {
     /// The figure of a length (metres) in this style.
     pub fn figure(&self, length: f64) -> String {
         let decimals = self.decimals.min(6) as usize;
-        match self.unit {
-            DimensionUnit::Millimetres => format!("{:.*}", decimals, length * 1000.0),
-            DimensionUnit::Metres => format!("{:.*}", decimals, length),
-        }
+        format!("{:.*}", decimals, length * self.unit.per_metre())
     }
 
     pub(super) fn to_ifcx(&self) -> Value {
@@ -124,7 +143,7 @@ impl DimensionStyle {
         if let Some(family) = &self.font_family { value["font_family"] = family.as_ref().into(); }
         if let Some(pt) = self.font_size_pt { value["font_size_pt"] = pt.into(); }
         if self.round_stations || self.name == "3BM ronde stip" { value["round_stations"] = self.round_stations.into(); }
-        if self.aligned_text || self.name == "3BM ronde stip" { value["aligned_text"] = self.aligned_text.into(); }
+        value["aligned_text"] = self.aligned_text.into();
         value
     }
 
@@ -142,7 +161,7 @@ impl DimensionStyle {
         (!name.is_empty()).then(|| Self {
             name: name.to_string(),
             size: legacy_size,
-            font_family, font_size_pt, aligned_text: v["aligned_text"].as_bool().unwrap_or(office),
+            font_family, font_size_pt, aligned_text: v["aligned_text"].as_bool().unwrap_or(true),
             round_stations: v["round_stations"].as_bool().unwrap_or(office),
             tick: v.get("tick").and_then(Value::as_str).and_then(Tick::from_key).unwrap_or_default(),
             tick_size: size("tick_size", standard.tick_size),
@@ -288,8 +307,7 @@ impl Dimension {
         let Some(chain) = self.chain.as_ref().filter(|_| style.round_stations) else {
             return (to[0]-from[0]).hypot(to[1]-from[1]);
         };
-        let units = match style.unit { DimensionUnit::Millimetres => 1000., DimensionUnit::Metres => 1. };
-        let precision = units * 10.0_f64.powi(i32::from(style.decimals.min(6)));
+        let precision = style.unit.per_metre() * 10.0_f64.powi(i32::from(style.decimals.min(6)));
         let station = |q: [f64; 2]| ((q[0]*chain.axis[0] + q[1]*chain.axis[1]) * precision).round_ties_even();
         (station(to)-station(from)).abs() / precision
     }
@@ -319,7 +337,8 @@ impl Dimension {
         [origin[0]+t*c.axis[0], origin[1]+t*c.axis[1]]
     }
 
-    fn axis(&self) -> [f64; 2] {
+    /// The way it measures: a unit vector.
+    pub fn axis(&self) -> [f64; 2] {
         self.chain.as_ref().map_or_else(|| {
             let length = self.length();
             [(self.to[0] - self.from[0]) / length, (self.to[1] - self.from[1]) / length]
@@ -601,6 +620,18 @@ impl Document {
         true
     }
 
+    /// Renames a style; its dimensions keep it. False for the standard one, and for a name that
+    /// is empty or taken.
+    pub fn rename_dimension_style(&mut self, index: usize, name: &str) -> bool {
+        let name = name.trim();
+        let styles = &mut self.dimension_styles.0;
+        if index == 0 || index >= styles.len() || name.is_empty() || styles.iter().any(|s| s.name == name) {
+            return false;
+        }
+        styles[index].name = name.to_string();
+        true
+    }
+
     /// Gives a view's dimension another of the document's styles.
     pub fn set_dimension_style_of(&mut self, view: &str, index: usize, style: usize) -> bool {
         if style >= self.dimension_styles.0.len() {
@@ -628,6 +659,19 @@ impl Document {
             c.axis = c.axis.map(|x| -x);
         }
         true
+    }
+
+    /// Turns dimension `index` of a view by `angle` (radians, anticlockwise), its points put through
+    /// `onto`. Its ends let go of what they held on to: they are no longer there.
+    pub fn turn_dimension(&mut self, view: &str, index: usize, angle: f64, onto: &dyn Fn([f64; 2]) -> [f64; 2]) {
+        let Some(d) = self.dimension_mut(view, index) else { return };
+        let (sin, cos) = angle.sin_cos();
+        (d.from, d.to, d.anchors) = (onto(d.from), onto(d.to), [None; 2]);
+        if let Some(c) = &mut d.chain {
+            c.axis = [c.axis[0] * cos - c.axis[1] * sin, c.axis[0] * sin + c.axis[1] * cos];
+            c.baseline = c.baseline.map(onto);
+            c.inner.iter_mut().for_each(|(q, anchor)| (*q, *anchor) = (onto(*q), None));
+        }
     }
 
     /// Dimension `index` of a view, to change.

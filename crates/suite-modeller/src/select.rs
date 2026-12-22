@@ -14,6 +14,7 @@ pub impl App {
         self.modeller.curtain = None;
         self.modeller.rebar_tool = None;
         self.modeller.rebar_on = None;
+        self.modeller.area_on = None;
         self.modeller.rebar_at = None;
         self.modeller.points.clear();
         self.modeller.cursor = None;

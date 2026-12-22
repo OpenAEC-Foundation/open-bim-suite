@@ -119,6 +119,14 @@ pub fn model_element<'a>(attribute: impl Fn(&str) -> Option<&'a Value>) -> Optio
 pub const DERIVED: &str = "OpenAEC_derived";
 /// The attribute of the node that holds the names given to a modelled project's spaces.
 pub const ROOMS: &str = "openaec::rooms";
+
+/// The attribute of the node that holds a model's groups: each with its id, its name, the ids
+/// of its elements, and for an assembly its mark (see `bim_core::group`). The reader gives it
+/// back among the project's definitions, under this key.
+pub const GROUPS: &str = "openaec::groups";
+/// The attribute of the node that holds the numberings kept with a modelled project (see
+/// `bim_core::numbering`); the reader gives it back among the project's definitions.
+pub const NUMBERINGS: &str = "openaec::numberings";
 /// The attribute of the node that holds a modelled project's design options and variants (see
 /// `bim_core::options`); the reader gives it back among the project's definitions, under this key.
 pub const OPTIONS: &str = "openaec::options";
@@ -234,6 +242,31 @@ fn mesh_of(layer: &crate::model::Layer, indices: &[u32]) -> (Vec<[f32; 3]>, Vec<
     (points, faces, colour, colours)
 }
 
+/// Whether element `id` is one the Modeller made: its definition is in its properties.
+fn made_here(model: &Model, id: u64) -> bool {
+    model.props.get(&id).is_some_and(|json| json.contains(DEFINITION))
+}
+
+/// The triangles of `ranges` (a layer, the first index, the index count) as one layer.
+fn joined(model: &Model, ranges: &[(usize, u32, u32)]) -> crate::model::Layer {
+    let mut out = crate::model::Layer::default();
+    let colours = out.colors.insert(Vec::new());
+    for &(li, first, count) in ranges {
+        let layer = &model.layers[li];
+        let mut number: HashMap<u32, u32> = HashMap::new();
+        for &k in layer.indices.get(first as usize..(first + count) as usize).unwrap_or_default() {
+            let n = *number.entry(k).or_insert_with(|| {
+                out.positions.extend_from_slice(&layer.positions[k as usize * 3..k as usize * 3 + 3]);
+                let own = layer.color.map(|c| (c * 255.0).round() as u8);
+                colours.push(layer.colors.as_ref().and_then(|c| c.get(k as usize)).copied().unwrap_or([own[0], own[1], own[2], 255]));
+                colours.len() as u32 - 1
+            });
+            out.indices.push(n);
+        }
+    }
+    out
+}
+
 fn mesh_data(points: Vec<[f32; 3]>, indices: Vec<u32>, colours: Vec<[u8; 4]>) -> Value {
     let mut mesh = json!({"points":points, "faceVertexIndices":indices});
     if !colours.is_empty() {
@@ -292,6 +325,14 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
         children.insert(key, path.into());
     };
 
+    // a modelled element is one node, also when its parts are on layers of their own
+    let mut drawn: HashMap<u64, Vec<(usize, u32, u32)>> = HashMap::new();
+    for (li, layer) in model.layers.iter().enumerate() {
+        for &(id, first, count) in &layer.elements {
+            drawn.entry(id).or_default().push((li, first, count));
+        }
+    }
+    drawn.retain(|id, ranges| ranges.len() > 1 && made_here(model, *id));
     for (li, layer) in model.layers.iter().enumerate() {
         if layer.points {
             let path = uuid(&format!("{file_name}/cloud/{li}"));
@@ -310,6 +351,13 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
         let ranges: &[(u64, u32, u32)] = if layer.elements.is_empty() { &whole } else { &layer.elements };
         for &(id, first, count) in ranges {
             let Some(indices) = layer.indices.get(first as usize..(first + count) as usize) else { continue };
+            let own = [(li, first, count)];
+            let ranges: &[(usize, u32, u32)] = drawn.get(&id).map_or(&own, Vec::as_slice);
+            if ranges[0] != own[0] {
+                continue;
+            }
+            let one = (ranges.len() > 1).then(|| crate::model::Layer { name: super::ifc::whole_layer(&layer.name).to_string(), color: layer.color, hidden: layer.hidden, ..joined(model, ranges) });
+            let (layer, indices) = one.as_ref().map_or((layer, indices), |one| (one, &one.indices[..]));
             let mut props = if id == u64::MAX { Vec::new() } else { model.element_props(id) };
             // the levels of a pile or a zone against NAP too, where the project says its zero lies
             if let Some(zero) = document.reference_height() {
@@ -378,9 +426,15 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
             // a framed system is its prefab units: each an assembly of its own under it, with
             // the unit's part of the mesh; the system itself has none then
             let mut units = Map::new();
-            for a in model.project.assemblies_of(li, id).filter(|a| a.first >= first && a.first + a.count <= first + count) {
-                let Some(own) = layer.indices.get(a.first as usize..(a.first + a.count) as usize) else { continue };
-                let (points, faces, colour, colours) = mesh_of(layer, own);
+            let mut of_units: std::collections::BTreeMap<u32, (&crate::model::Assembly, Vec<(usize, u32, u32)>)> = Default::default();
+            for &(li, first, count) in ranges {
+                for a in model.project.assemblies_of(li, id).filter(|a| a.first >= first && a.first + a.count <= first + count) {
+                    of_units.entry(a.number).or_insert_with(|| (a, Vec::new())).1.push((li, a.first, a.count));
+                }
+            }
+            for (a, own) in of_units.into_values() {
+                let own = joined(model, &own);
+                let (points, faces, colour, colours) = mesh_of(&own, &own.indices);
                 if points.is_empty() {
                     continue;
                 }
@@ -498,6 +552,7 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
 fn element_nodes(model: &Model, file_name: &str, stable: bool) -> Vec<(UnitKey, String)> {
     let paths = element_paths(model);
     let one_file = model.origins.len() <= 1;
+    let mut whole = std::collections::HashSet::new();
     let mut nodes = Vec::new();
     for (li, layer) in model.layers.iter().enumerate().filter(|(_, l)| !l.points) {
         if layer.elements.is_empty() {
@@ -508,6 +563,10 @@ fn element_nodes(model: &Model, file_name: &str, stable: bool) -> Vec<(UnitKey, 
         }
         let mut seen = std::collections::HashSet::new();
         for &(id, _, _) in layer.elements.iter().filter(|e| seen.insert(e.0)) {
+            // (a modelled element is written once, where it is drawn first)
+            if made_here(model, id) && !whole.insert(id) {
+                continue;
+            }
             nodes.push((UnitKey::Element(model.element_key(id)), node_path(&paths, file_name, li, id, stable)));
         }
     }
