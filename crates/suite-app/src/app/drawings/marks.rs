@@ -428,6 +428,7 @@ impl App {
             fills: self.document.view_fills(view).cloned().collect(),
             cut: self.cuts.get(view).cloned(),
             crop,
+            splitting: self.modeller.split,
             measuring: self.dimension_tool,
             chain: self.modeller.dimension_chain.as_ref().filter(|(path, i)| path.as_ref() == view && self.dimension_tool && *i < dimensions.len()).map(|(_, i)| *i),
             reference_index: self.reference_target.as_ref().and_then(|(path, i)|
@@ -981,6 +982,8 @@ pub struct ViewMarks {
     pub cut: Option<Arc<Cut>>,
     /// The view's crop: its cut faces are drawn within it.
     pub crop: Option<([f64; 2], [f64; 2])>,
+    /// Split is on: a click on a line drawn on the view cuts it in two there.
+    pub splitting: bool,
     /// The dimension tool is on.
     pub measuring: bool,
     /// The dimension the tool is adding points to (its place in the view): a click is one more
@@ -1785,6 +1788,13 @@ impl canvas::Program<Message> for ViewMarks {
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.transforming => None,
             iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let p = pointer?;
+                // Split: a line drawn here is cut where it is clicked; else the click is the model's
+                if self.splitting && !self.busy() {
+                    return match (self.mark_at(&screen, p), self.at(&screen, p)) {
+                        (Some(MarkPick::Line(k)), Some(q)) => Some(canvas::Action::publish(Message::SplitLine(self.view.clone(), k, q)).and_capture()),
+                        _ => None,
+                    };
+                }
                 if let Some(i) = self.reference_index {
                     return Some(canvas::Action::publish(Message::InsertDimensionReference(self.view.clone(), i, self.snap(&screen, p)?)).and_capture());
                 }

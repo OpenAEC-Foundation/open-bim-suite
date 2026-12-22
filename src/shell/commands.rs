@@ -388,6 +388,13 @@ impl Studio {
         list.extend(crate::app::modeller::curtain::CurtainTool::ALL.map(|tool| {
             Command::new(tool.id(), tool.label(l), go(Message::CurtainTool(tool))).icon(small(tool.icon()), large(tool.icon())).mode(app.modeller.curtain == Some(tool)).enabled(loaded)
         }));
+        list.push(
+            Command::new("model.split", l.text("Splitsen", "Split"), go(Message::SplitTool))
+                .icon(small("edit.cut"), large("edit.cut"))
+                .detail(l.text("Knipt een wand, ligger, kolom of getekende lijn in tweeën waar je klikt; elk deel houdt wat het geheel had.", "Cuts a wall, a beam, a column or a drawn line in two where you click; each part keeps what the whole had."))
+                .toggle(app.modeller.split)
+                .enabled(loaded),
+        );
         // move, copy, turn and mirror what is selected
         list.extend(crate::app::transform::TransformKind::ALL.map(|kind| {
             Command::new(kind.id(), kind.label(l), go(Message::Transform(kind)))

@@ -2603,6 +2603,12 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Skriv antalet · Tab: till den andra eller den sista · Enter eller klick: skapa · Esc: börja om",
     "to the last": "till den sista",
     "to the second": "till den andra",
-    "number": "antal"
+    "number": "antal",
+    "Split": "Dela",
+    "Click the base point to scale about · Esc: stop": "Klicka på skalningens baspunkt · Esc: sluta",
+    "Click a point for the length, or type the factor and Enter · Esc: start again": "Klicka på en punkt för längden, eller skriv faktorn och Enter · Esc: börja om",
+    "Click what that length becomes, or type the factor and Enter · Esc: start again": "Klicka på vad den längden blir, eller skriv faktorn och Enter · Esc: börja om",
+    "Split · click a wall, a beam, a column or a drawn line where it is to be cut in two · Esc: stop": "Dela · klicka på en vägg, en balk, en pelare eller en ritad linje där den ska delas i två · Esc: sluta",
+    "Cuts a wall, a beam, a column or a drawn line in two where you click; each part keeps what the whole had.": "Delar en vägg, en balk, en pelare eller en ritad linje i två där du klickar; varje del behåller det helheten hade."
   }
 }

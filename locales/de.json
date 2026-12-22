@@ -2603,6 +2603,12 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Anzahl eingeben · Tab: bis zum zweiten oder zum letzten · Enter oder Klick: erstellen · Esc: neu beginnen",
     "to the last": "bis zum letzten",
     "to the second": "bis zum zweiten",
-    "number": "Anzahl"
+    "number": "Anzahl",
+    "Split": "Teilen",
+    "Click the base point to scale about · Esc: stop": "Klicken Sie den Basispunkt der Skalierung · Esc: beenden",
+    "Click a point for the length, or type the factor and Enter · Esc: start again": "Klicken Sie einen Punkt für die Länge, oder Faktor eingeben und Enter · Esc: neu beginnen",
+    "Click what that length becomes, or type the factor and Enter · Esc: start again": "Klicken Sie, was diese Länge wird, oder Faktor eingeben und Enter · Esc: neu beginnen",
+    "Split · click a wall, a beam, a column or a drawn line where it is to be cut in two · Esc: stop": "Teilen · klicken Sie eine Wand, einen Träger, eine Stütze oder eine gezeichnete Linie dort, wo sie geteilt werden soll · Esc: beenden",
+    "Cuts a wall, a beam, a column or a drawn line in two where you click; each part keeps what the whole had.": "Teilt eine Wand, einen Träger, eine Stütze oder eine gezeichnete Linie dort, wo Sie klicken; jeder Teil behält, was das Ganze hatte."
   }
 }

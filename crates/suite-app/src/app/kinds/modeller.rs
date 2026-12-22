@@ -66,6 +66,8 @@ pub struct Modeller {
     pub kept: Kept,
     /// The Grid tool is on: two clicks draw a grid line (see `grids`).
     pub grid_tool: bool,
+    /// Split is on: a click on a wall, a beam or a column cuts it in two there.
+    pub split: bool,
     /// The reinforcement tool that is on (see `rebar`), and the element its first click was on:
     /// that click's place is the first of `points`.
     pub rebar_tool: Option<crate::app::kinds::modeller::rebar::RebarTool>,
@@ -558,10 +560,14 @@ pub enum TransformKind {
     /// Copies turned about a centre: the three points of a rotation say the angle to the second
     /// (or the last), then the number is typed.
     ArrayRadial,
+    /// Larger or smaller about a base point: the second point says a length, the third what
+    /// that length becomes; or the factor is typed. As the scale tool of the reference modeller:
+    /// places and lengths follow, the thickness of a wall and the section of a beam stay.
+    Scale,
 }
 
 impl TransformKind {
-    pub const ALL: [TransformKind; 7] = [TransformKind::Move, TransformKind::Copy, TransformKind::Rotate, TransformKind::Mirror, TransformKind::Align, TransformKind::Array, TransformKind::ArrayRadial];
+    pub const ALL: [TransformKind; 8] = [TransformKind::Move, TransformKind::Copy, TransformKind::Rotate, TransformKind::Mirror, TransformKind::Align, TransformKind::Array, TransformKind::ArrayRadial, TransformKind::Scale];
 
     /// Its command id.
     pub fn id(self) -> &'static str {
@@ -573,6 +579,7 @@ impl TransformKind {
             TransformKind::Align => "model.align",
             TransformKind::Array => "model.array",
             TransformKind::ArrayRadial => "model.array-radial",
+            TransformKind::Scale => "model.scale",
         }
     }
 
@@ -585,6 +592,7 @@ impl TransformKind {
             TransformKind::Align => l.text("Uitlijnen", "Align"),
             TransformKind::Array => l.text("Array", "Array"),
             TransformKind::ArrayRadial => l.text("Radiale array", "Radial array"),
+            TransformKind::Scale => l.text("Schalen", "Scale"),
         }
     }
 
@@ -597,12 +605,13 @@ impl TransformKind {
             TransformKind::Align => "transform.flip-vertical",
             TransformKind::Array => "object.add",
             TransformKind::ArrayRadial => "view.orbit",
+            TransformKind::Scale => "view.fit",
         }
     }
 
     /// The clicks it takes.
     pub fn clicks(self) -> usize {
-        if self.turns() { 3 } else { 2 }
+        if self.turns() || self == TransformKind::Scale { 3 } else { 2 }
     }
 
     /// Whether its points are those of a rotation: a centre, a point to turn from and one to
@@ -619,7 +628,7 @@ impl TransformKind {
     /// Whether what it will make shows while its points are clicked: the copy at the cursor, the
     /// row or ring of an array, the mirror image across the axis being drawn.
     pub fn previews(self) -> bool {
-        matches!(self, TransformKind::Move | TransformKind::Copy | TransformKind::Rotate | TransformKind::Mirror) || self.arrays()
+        matches!(self, TransformKind::Move | TransformKind::Copy | TransformKind::Rotate | TransformKind::Mirror | TransformKind::Scale) || self.arrays()
     }
 
     /// The cursor over the view while it is on: the four arrows of a move, the plus of a copy,
@@ -647,6 +656,9 @@ impl TransformKind {
             (TransformKind::Rotate | TransformKind::ArrayRadial, 0) => l.text("Klik het draaipunt · Esc: stoppen", "Click the centre to turn about · Esc: stop"),
             (TransformKind::Rotate | TransformKind::ArrayRadial, 1) => l.text("Klik een punt om vanaf te draaien · Esc: opnieuw", "Click a point to turn from · Esc: start again"),
             (TransformKind::Rotate | TransformKind::ArrayRadial, _) => l.text("Klik waar dat punt heen draait · Esc: opnieuw", "Click where that point turns to · Esc: start again"),
+            (TransformKind::Scale, 0) => l.text("Klik het basispunt van de schaling · Esc: stoppen", "Click the base point to scale about · Esc: stop"),
+            (TransformKind::Scale, 1) => l.text("Klik een punt voor de lengte, of typ de factor en Enter · Esc: opnieuw", "Click a point for the length, or type the factor and Enter · Esc: start again"),
+            (TransformKind::Scale, _) => l.text("Klik wat die lengte wordt, of typ de factor en Enter · Esc: opnieuw", "Click what that length becomes, or type the factor and Enter · Esc: start again"),
             (TransformKind::Mirror, 0) => l.text("Klik een punt van de spiegelas · Esc: stoppen", "Click a point of the mirror axis · Esc: stop"),
             (TransformKind::Mirror, _) => l.text("Klik een tweede punt van de spiegelas · Esc: opnieuw", "Click a second point of the mirror axis · Esc: start again"),
             (TransformKind::Align, 0) => l.text("Klik de lijn of het vlak om op uit te lijnen (stramien, wand, rand, vloer) · Esc: stoppen", "Click the line or face to align to (grid, wall, edge, floor) · Esc: stop"),
@@ -1836,6 +1848,9 @@ pub enum ModelKey {
     /// AR and RA: a row of copies, and copies about a centre.
     Array,
     ArrayRadial,
+    /// RE: larger or smaller about a base point. SP: one element cut in two where it is clicked.
+    Scale,
+    Split,
     Delete,
     LevelUp,
     LevelDown,

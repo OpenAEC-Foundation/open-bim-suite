@@ -73,7 +73,7 @@ pub impl App {
         let tool = self.modeller.grid_tool || self.modeller.tool.is_some_and(|(t, _)| !t.opens() && t.clicks() > 1);
         // a copy of grid lines takes its distances at once, with or without a click; a move, a
         // copy or a rotation takes one once its base point or centre is clicked
-        self.grid_copying() || self.transform_typing().is_some() || self.array_counting() || (tool && !self.modeller.points.is_empty())
+        self.grid_copying() || self.transform_typing().is_some() || self.array_counting() || self.scale_typing() || (tool && !self.modeller.points.is_empty())
     }
 
     /// The move, copy or rotation under way that has its first point and takes a typed distance
@@ -105,6 +105,15 @@ pub impl App {
     /// A character typed while a tool draws. False when it is none of a length's, or no tool
     /// draws.
     fn tool_digit(&mut self, c: char) -> bool {
+        // the factor of a scaling: a number, with a point or a comma for its decimals
+        if self.scale_typing() {
+            let typed = &self.modeller.length_typed;
+            let fits = typed.len() < 8 && (c.is_ascii_digit() || ((c == '.' || c == ',') && !typed.contains(['.', ','])));
+            if fits {
+                self.modeller.length_typed.push(c);
+            }
+            return fits;
+        }
         // the number of an array: digits only
         if self.array_counting() {
             let fits = c.is_ascii_digit() && self.modeller.length_typed.len() < 3;
@@ -209,6 +218,11 @@ pub impl App {
             self.finish_array();
             return true;
         }
+        if self.scale_typing() {
+            if self.modeller.length_typed.is_empty() { return false; }
+            self.scale_by_typed();
+            return true;
+        }
         if self.modeller.length_typed.is_empty() || !self.tool_drawing() {
             return false;
         }
@@ -265,6 +279,9 @@ pub impl App {
     fn tool_readout(&self) -> Option<String> {
         if self.array_counting() {
             return (!self.modeller.length_typed.is_empty()).then(|| format!("{}×", self.modeller.length_typed));
+        }
+        if self.scale_typing() {
+            return (!self.modeller.length_typed.is_empty()).then(|| format!("× {}", self.modeller.length_typed));
         }
         if !self.tool_drawing() {
             return None;

@@ -483,6 +483,32 @@ fn floor_plans_keep_their_dimensions() {
 }
 
 #[test]
+fn a_line_drawn_on_a_view_is_cut_in_two_and_its_shape_goes_along() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    let level = document.levels()[0].path.clone();
+    let plan = document.add_plan(&level).unwrap();
+    let square = [[[0.0, 0.0], [4.0, 0.0]], [[4.0, 0.0], [4.0, 2.0]], [[4.0, 2.0], [0.0, 2.0]], [[0.0, 2.0], [0.0, 0.0]]];
+    document.add_view_lines(&plan, &[[[5.0, 5.0], [9.0, 5.0]]]);
+    document.add_view_shape(&plan, ShapeKind::Rectangle, &square);
+    document.add_view_lines(&plan, &[[[0.0, 9.0], [1.0, 9.0]]]);
+    // the line alone: two lines that meet at the point of it nearest the click
+    assert_eq!(document.split_view_line(&plan, 0, [6.0, 5.4]), Some(1));
+    assert_eq!(document.view_lines(&plan)[..2], [[[5.0, 5.0], [6.0, 5.0]], [[6.0, 5.0], [9.0, 5.0]]]);
+    // the shapes after it count from where their lines are now
+    assert_eq!(document.shape_of(&plan, 2), (2..6, Some(ShapeKind::Rectangle)));
+    // a side of the rectangle: one line more in its shape, which is a polyline now
+    assert_eq!(document.split_view_line(&plan, 2, [1.0, 0.0]), Some(3));
+    assert_eq!(document.shape_of(&plan, 3), (2..7, Some(ShapeKind::Polyline)));
+    assert_eq!(document.view_lines(&plan)[2..4], [[[0.0, 0.0], [1.0, 0.0]], [[1.0, 0.0], [4.0, 0.0]]]);
+    assert_eq!(document.view_lines(&plan)[7], [[0.0, 9.0], [1.0, 9.0]], "the line after it is as it was");
+    assert_eq!(document.shape_of(&plan, 7), (7..8, None));
+    // at an end, or beside no line: nothing
+    assert_eq!(document.split_view_line(&plan, 7, [0.0, 9.0]), None);
+    assert_eq!(document.split_view_line(&plan, 40, [0.0, 0.0]), None);
+    assert_eq!(document.view_lines(&plan).len(), 8);
+}
+
+#[test]
 fn the_shapes_drawn_on_a_view_are_runs_of_its_lines_and_are_saved_in_ifcx() {
     let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
     let level = document.levels()[0].path.clone();

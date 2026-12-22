@@ -548,6 +548,10 @@ pub enum Message {
     SelectNetwork,
     /// The Roof tool, named as its roofs are: the Slab tool making a roof, its sketch open.
     RoofTool(&'static str),
+    /// Split on or off: a click on a wall, a beam or a column cuts it in two there.
+    SplitTool,
+    /// Cut line `k` drawn on a view in two at this point of its drawing.
+    SplitLine(Arc<str>, usize, [f64; 2]),
     /// The Driving zone button: sketches the outline of a new driving zone, or stops the sketch.
     ZoneTool,
     /// The zone picked for the selected pile in its properties: none, or a driving zone.

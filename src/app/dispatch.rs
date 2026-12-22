@@ -60,6 +60,9 @@ pub impl App {
             return self.register_click(x, y, width, height);
         }
         if self.rebar_point_click(x,y,width,height) { return; }
+        if self.split_click(x, y, width, height) {
+            return;
+        }
         if self.sketch_click(x, y, width, height) {
             return;
         }
