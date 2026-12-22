@@ -30,8 +30,7 @@ impl Document {
             n += 1;
             name = format!("{base} ({n})");
         }
-        self.added += 1;
-        let path = uuid(&format!("plan/{}/{level}", self.added));
+        let path = self.new_path("plan", level);
         self.plans.push(PlanView { orthophoto: None, images: Vec::new(), path: path.clone(), name, level: level.to_string(), kind, cut, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), labels: Vec::new(), lines: Vec::new(), line_types: Vec::new(), shapes: Vec::new(), tags: Vec::new(), pile_symbols: kind.structural(), pile_tag_marks: false, pile_offsets: Default::default(), pile_tags: Vec::new(), tag_targets: Vec::new(), symbol_hits: Vec::new(), corner_labels: false, office_symbol_lines: 0, symbol_fills: Vec::new(), scheme_fills: Vec::new(), scheme_notes: Vec::new(), symbols: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
         Some(path)
     }
@@ -83,8 +82,7 @@ impl Document {
         if !finite || (to[0] - from[0]).hypot(to[1] - from[1]) < 0.1 || depth <= 0.0 {
             return None;
         }
-        self.added += 1;
-        let path = uuid(&format!("section/{}/{name}", self.added));
+        let path = self.new_path("section", name);
         self.sections.push(SectionView { path: path.clone(), name: name.to_string(), kind, from, to, depth, scale: SHEET_SCALE, drawing: None, presentation: Value::Null, dimensions: Vec::new(), notes: Vec::new(), lines: Vec::new(), line_types: Vec::new(), ty: None, shapes: Vec::new(), fills: Vec::new(), crop: None, discipline: None, layers: LayerSwitches::new(), hidden: Arc::default() });
         Some(path)
     }
@@ -176,8 +174,7 @@ impl Document {
             n += 1;
             name = format!("{base} ({n})");
         }
-        self.added += 1;
-        let path = uuid(&format!("view3d/{}/{name}", self.added));
+        let path = self.new_path("view3d", &name);
         self.views_3d.push(View3d { path: path.clone(), name, camera, section, layers, hidden, discipline: None, analysis: None });
         path
     }

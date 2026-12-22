@@ -32,7 +32,7 @@ pub impl App {
             section: self.active_section(),
             plane: self.plane.zip(self.world_bounds()).map(|(p, w)| p.uniform(&w)),
             caps: self.section_fill,
-            grids: (self.grids_shown() || self.levels_3d) && !clean,
+            grids: (self.grids_shown() || self.levels_3d || self.picked_level_now().is_some()) && !clean,
             ambient: self.ambient,
             point_size: self.point_size,
             cloud_depth: self.cloud_depth,
@@ -199,7 +199,7 @@ pub impl App {
                 Some(refusal) => format!("{}: {} · {}", element.name, refusal_text(refusal, l), hint),
                 None => {
                     // the distance typed for the move, where one is
-                    let typed = self.typed_distance().map_or_else(String::new, |t| format!(" · {t} m"));
+                    let typed = self.typed_distance().map_or_else(String::new, |t| format!(" · {t} mm"));
                     format!("{} {}: {}{}{}", l.text("Bewerken", "Editing"), element.name, hint, axis.unwrap_or(""), typed)
                 }
             })
@@ -315,6 +315,7 @@ pub impl App {
                     locked: self.locked_shown_grids(),
                     accent: p.accent,
                     seen: if self.shown_view().is_none() { self.heads_seen.1.clone() } else { Vec::new() },
+                    areas: self.picked_level_areas(),
                     dims: self.grid_dimensions(),
                     dims_seen: if self.shown_view().is_none() { self.marks_seen.0.clone() } else { Vec::new() },
                     levels_seen: if self.shown_view().is_none() { self.marks_seen.1.clone() } else { Vec::new() },
@@ -354,7 +355,9 @@ pub impl App {
         let menu = self.context_menu.filter(|_| overlay.is_none()).map(|at| self.context_menu_view(p, l, at));
         // edit mode's points, else the selected element's grips: one slot, so a drag that begins on
         // a grip keeps its overlay
-        let editing = self.edit_overlay(p.accent, p.surface).or_else(|| self.grip_overlay(p.accent, p.surface)).map(|o| canvas(o).width(Fill).height(Fill));
+        let editing = self.edit_overlay(p.accent, p.surface).or_else(|| self.grip_overlay(p.accent, p.surface)).map(|o| Element::from(canvas(o).width(Fill).height(Fill)))
+            // of a group, or of several elements picked: the arrows that move them
+            .or_else(|| self.gizmo_overlay(p.accent).filter(|_| overlay.is_none()).map(|o| canvas(o).width(Fill).height(Fill).into()));
         // a move, copy, rotation or mirror under way shows in the cursor over the view
         let pointer = self.modeller.transform.as_ref().map(|t| t.kind.pointer()).filter(|_| overlay.is_none());
         let pointing = pointer.map(|shape| iced::widget::mouse_area(Space::new().width(Fill).height(Fill)).interaction(shape));

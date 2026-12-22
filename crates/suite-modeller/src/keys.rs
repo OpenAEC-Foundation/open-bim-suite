@@ -60,6 +60,7 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("fl", ModelKey::Slab),
     ("cw", ModelKey::System),
     ("ob", ModelKey::Object),
+    ("iv", ModelKey::CastIn),
     ("za", ModelKey::ZoomAll),
     ("lv", ModelKey::LevelMark),
     // BE is the beam as well as BM (the letters of the drawing commands elsewhere)
@@ -69,6 +70,8 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("ex", ModelKey::Extend),
     ("of", ModelKey::Offset),
     ("tw", ModelKey::JoinMitre),
+    ("gp", ModelKey::Group),
+    ("ug", ModelKey::Ungroup),
     // the reference modeller's other letters for what is here already: ZF and ZE fit the
     // model as ZA does, DM mirrors as MM does (the axis is drawn either way), DL draws a
     // line on the view, MD goes back to selecting and CM places an object
@@ -85,8 +88,9 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
 ];
 
 /// The letters that start a pair and still run at once: their command alone does no harm before
-/// the pair's (G grabs, and GR lets go again for the grid tool).
-pub const EAGER: &[char] = &['g', 's'];
+/// the pair's (G grabs, and GR lets go again for the grid tool; I is the grid tool, and IV takes
+/// the cast-in tool in its place).
+pub const EAGER: &[char] = &['g', 's', 'i'];
 
 /// The letter of a command alone.
 fn single(c: char) -> Option<ModelKey> {

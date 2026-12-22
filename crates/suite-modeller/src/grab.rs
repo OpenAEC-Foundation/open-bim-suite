@@ -6,7 +6,7 @@
 //!   above they move over the floor; in an elevation or a section they move along the view and
 //!   up and down.
 //! - **X** or **Y** holds the move to that axis (the same key again lets it go).
-//! - **Digits** type the distance along the axis held, in metres (a point or a comma, a minus
+//! - **Digits** type the distance along the axis held, in millimetres (a point or a comma, a minus
 //!   in front); while a distance is typed the cursor moves nothing. Backspace takes a character
 //!   back.
 //! - **A click or Enter** puts the elements down: one step to take back. **Esc** puts them back
@@ -70,7 +70,7 @@ pub impl App {
     /// typed, it is no number yet, or no axis is held.
     fn typed_grab(&self) -> Option<DVec3> {
         let grab = self.modeller.grab.as_ref()?;
-        let distance = crate::document::parse_elevation(&grab.typed)?;
+        let distance = crate::document::parse_elevation(&grab.typed)? / 1000.0;
         Some(match grab.axis? {
             Axis::X => DVec3::X,
             Axis::Y => DVec3::Y,
@@ -204,7 +204,7 @@ pub impl App {
             Some(Axis::Z) => " · Z",
             None => "",
         };
-        let typed = if grab.typed.is_empty() { String::new() } else { format!(" · {} m", grab.typed) };
+        let typed = if grab.typed.is_empty() { String::new() } else { format!(" · {} mm", grab.typed) };
         let hint = l.text(
             "Pakken: beweeg de muis · klik of Enter: neerzetten · X, Y, Z: as, daarna een afstand typen · Esc: annuleren",
             "Grab: move the mouse · click or Enter: put down · X, Y, Z: axis, then type a distance · Esc: cancel",

@@ -165,6 +165,18 @@ fn wall_thickness(shape: &Shape) -> Option<f64> {
     }
 }
 
+/// How far the left face (`side` 1) or the right face (-1) of a wall lies from its middle line in
+/// the drawing; `None` for any other shape, and for no side.
+fn face_step(shape: &Shape, plane: Plane, side: i8) -> Option<DVec2> {
+    let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, .. }, .. }) = shape else { return None };
+    let half = wall_thickness(shape)? / 2.0 * f64::from(side.signum());
+    let out = (*end - *start).try_normalize()?.perp() * half;
+    (side != 0).then(|| match plane {
+        Plane::Plan => out,
+        Plane::Section { along, .. } => DVec2::new(out.dot(along), 0.0),
+    })
+}
+
 #[easy_ext::ext(DimRefsExt)]
 pub impl App {
     /// The drawing of `view` as far as dimensions go; `None` for a view that is neither a floor
@@ -173,7 +185,7 @@ pub impl App {
         if self.document.plan(view).is_some() {
             return Some(Plane::Plan);
         }
-        let s = self.document.section(view)?;
+        let s = self.document.section(view).filter(|s| !s.is_isometric())?;
         let (along, _) = s.axes();
         Some(Plane::Section { from: DVec2::from_array(s.from), along: DVec2::from_array(along) })
     }
@@ -276,6 +288,9 @@ pub impl App {
         let (points, along) = frame(&shape, plane);
         let at = *points.get(anchor.point)?;
         // a face keeps to the wall's face when its thickness changes
+        if let (Plane::Section { .. }, Some(step)) = (plane, face_step(&shape, plane, anchor.side)) {
+            return Some((at + step + DVec2::new(a, b)).to_array());
+        }
         let b = match (anchor.side, wall_thickness(&shape)) {
             (0, _) | (_, None) => b,
             (side, Some(t)) => f64::from(side.signum()) * t / 2.0,
@@ -285,6 +300,53 @@ pub impl App {
             None => at + DVec2::new(a, b),
         }
         .to_array())
+    }
+
+    /// See [`App::hold_drawing`]: the face of a wall goes before a corner that lies at the same
+    /// station (it follows the wall's thickness), then what lies nearest to the end.
+    fn hold_drawing_impl(&mut self, view: &str, members: &[ElementId]) {
+        let Some(plane) = self.dimension_plane(view) else { return };
+        let grid = self.modeller.model.grid;
+        let shapes: Vec<(ElementId, Shape)> = members.iter().filter_map(|id| Some((*id, self.modeller.model.get(*id)?.shape_in_project(&grid)))).collect();
+        let hold = |q: DVec2, axis: DVec2| -> Option<Anchor> {
+            let mut best: Option<((u8, f64), Anchor)> = None;
+            for (id, shape) in &shapes {
+                let (points, along) = frame(shape, plane);
+                for side in [0_i8, 1, -1] {
+                    let step = match (side, face_step(shape, plane, side)) {
+                        (0, _) => DVec2::ZERO,
+                        // a face square to what is measured
+                        (_, Some(step)) if step.length() > 1e-6 && (step.normalize().dot(axis).abs() - 1.0).abs() < 1e-9 => step,
+                        _ => continue,
+                    };
+                    for (point, at) in points.iter().enumerate() {
+                        let from = q - (*at + step);
+                        if from.dot(axis).abs() > 0.0015 {
+                            continue;
+                        }
+                        let offset = match along {
+                            Some(u) => [from.dot(u), (from + step).dot(u.perp())],
+                            None => from.to_array(),
+                        };
+                        let rank = (u8::from(side == 0), from.length());
+                        if best.as_ref().is_none_or(|(r, _)| rank.0 < r.0 || rank.0 == r.0 && rank.1 < r.1) {
+                            best = Some((rank, Anchor { element: id.0, point, offset, lost: false, side, grid: false }));
+                        }
+                    }
+                }
+            }
+            best.map(|(_, anchor)| anchor)
+        };
+        let mut held = Vec::new();
+        for (k, d) in self.document.view_marks(view).map_or(&[][..], |(d, _)| d).iter().enumerate() {
+            let axis = DVec2::from_array(d.axis());
+            held.extend(d.references().enumerate().filter(|(_, (_, a))| a.is_none()).filter_map(|(i, (q, _))| Some((k, i, hold(DVec2::from_array(q), axis)?))));
+        }
+        for (k, i, anchor) in held {
+            if let Some((_, slot)) = self.document.dimension_mut(view, k).and_then(|d| d.reference_mut(i)) {
+                *slot = Some(anchor);
+            }
+        }
     }
 
     /// The dimension added last to view `view`: its ends hold on to the modelled elements they

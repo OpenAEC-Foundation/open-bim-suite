@@ -117,6 +117,10 @@ impl App {
     /// After `sel` changed: the shown element (the first picked), the index ranges and the flags
     /// of the units.
     pub fn selection_changed(&mut self) {
+        // an element selected is no level picked
+        if !self.sel.items().is_empty() {
+            self.let_go_level();
+        }
         // a grid is picked alone
         self.modeller.grid_edit = None;
         self.modeller.grid_drag = None;

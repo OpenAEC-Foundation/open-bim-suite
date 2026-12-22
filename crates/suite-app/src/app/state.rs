@@ -278,6 +278,8 @@ pub struct App {
     /// The crop a view had when cropping it was switched off: switched on again it has it back.
     pub crop_kept: std::collections::HashMap<String, ([f64; 2], [f64; 2])>,
     pub levels_3d: bool,
+    /// Which parts of the gizmo of a selection show.
+    pub gizmo_parts: crate::app::kinds::modeller::gizmo::GizmoParts,
     /// A parallel view cuts the model at the eye when zoomed in (`Camera::cut_at_eye`).
     pub front_cut: bool,
     /// Which heads are seen (per grid, its two ends), and for what view they were worked out.
@@ -316,6 +318,15 @@ pub struct App {
     pub note_tool: bool,
     /// The text tool places level marks (the Level mark tool): only with `note_tool` on.
     pub level_tool: bool,
+    /// The basis the Level mark tool says heights on (`None`: the document's, see
+    /// `Document::level_basis`).
+    pub spot_basis: Option<bim_core::LevelBasis>,
+    /// The level picked on the section or elevation shown (its path): its name and elevation can
+    /// be changed, it can be copied and removed.
+    pub picked_level: Option<String>,
+    /// A copy of the picked level is under way: the distance typed for it (millimetres, up or
+    /// down from the level), or a height clicked on the view.
+    pub level_copy: Option<String>,
     /// The text tool writes the place it is clicked at on a floor plan (x and y of the model).
     pub coordinate_tool: bool,
     /// The views of this window may be made and marked from outside it (the command
@@ -619,6 +630,7 @@ impl Default for App {
             crop_shown: false,
             crop_kept: std::collections::HashMap::new(),
             levels_3d: false,
+            gizmo_parts: Default::default(),
             front_cut: false,
             heads_seen: (None, Vec::new()),
             marks_seen: (Vec::new(), Vec::new()),
@@ -638,6 +650,9 @@ impl Default for App {
             dragging_view: None,
             note_tool: false,
             level_tool: false,
+            spot_basis: None,
+            picked_level: None,
+            level_copy: None,
             coordinate_tool: false,
             marks_drawings: false,
             draw_tool: None,
@@ -743,6 +758,7 @@ impl App {
         app.measure.units = self.measure.units.clone();
         // how the 3D view draws is set for the app, not for a project
         (app.ambient, app.grid_heads_hidden, app.grid_dims, app.levels_3d) = (self.ambient, self.grid_heads_hidden, self.grid_dims, self.levels_3d);
+        app.gizmo_parts = self.gizmo_parts;
         app.front_cut = self.front_cut;
         app.point_size = self.point_size;
         app.cloud_depth = self.cloud_depth;

@@ -102,7 +102,7 @@ impl App {
 
     /// The grid lines and levels a view's tab shows (none while the grid lines are off), on the
     /// view's drawing: a floor plan's in plan, a section's along its line and up.
-    pub(crate) fn view_datums(&self, view: &str) -> Vec<Datum2> {
+    pub fn view_datums(&self, view: &str) -> Vec<Datum2> {
         if self.document.view_is_schedule(view) {
             return Vec::new();
         }
@@ -110,13 +110,15 @@ impl App {
         let Some(model) = self.model.as_ref().filter(|_| self.grids_shown()) else { return Vec::new() };
         if let Some(plan) = self.document.plan(view) {
             let flat = |p: [f32; 3]| [f64::from(p[0]), f64::from(p[1])];
-            return model.project.grids.iter().filter_map(|g| {
+            // a grid line being dragged or edited shows where it is going
+            return model.project.grids.iter().enumerate().filter_map(|(i, g)| {
+                let g = self.grid_as_edited(i, g);
                 let (a, b) = (flat(g.a), flat(g.b));
                 let (a, b) = match plan.crop {
                     Some((lo, hi)) => crate::drawing2d::clip(a, b, lo, hi)?,
                     None => (a, b),
                 };
-                Some(Datum2 { name: g.name.clone(), a, b, level: None })
+                Some(Datum2 { name: g.name.clone(), a, b, level: None, one_head: false })
             }).collect();
         }
         let Some(s) = self.document.section(view) else { return Vec::new() };
@@ -125,6 +127,7 @@ impl App {
         self.section_datums(s, &model.project.grids)
             .into_iter()
             .map(|d| Datum2 {
+                one_head: matches!(d.kind, crate::annotations::DatumKind::Grid(_)),
                 a: uv(d.line.a),
                 b: uv(d.line.b),
                 level: match d.kind {

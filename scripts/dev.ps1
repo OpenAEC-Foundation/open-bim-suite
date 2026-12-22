@@ -207,8 +207,6 @@ try {
             }
             Write-DevStatus 'building' 'Building the latest local UI...'
             $started = Get-Date
-            # every dev build its own number, shown in the title and the status bar
-            $env:O3V_DEV_BUILD = & (Join-Path $PSScriptRoot 'dev-number.ps1')
             & $cargo build --locked --bin open-3d-viewer @target *> $buildLog
             $buildExitCode = $LASTEXITCODE
             if ($buildExitCode -eq 0) {

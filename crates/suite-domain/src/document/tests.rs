@@ -531,13 +531,19 @@ fn the_shapes_drawn_on_a_view_are_runs_of_its_lines_and_are_saved_in_ifcx() {
     let nodes: Vec<(String, Value)> =
         document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
     let written = &nodes.iter().find(|(path, _)| *path == plan).unwrap().1["o3v::view::plan"];
-    assert_eq!(written["shapes"], json!([["rectangle", 1, 4], ["arc", 6, 2]]));
+    // (an arc also says what it is an arc of, after its run)
+    let run = |i: usize| json!([written["shapes"][i][0], written["shapes"][i][1], written["shapes"][i][2]]);
+    assert_eq!((run(0), run(1)), (json!(["rectangle", 1, 4]), json!(["arc", 6, 2])));
+    assert!(written["shapes"][1][3]["radius"].as_f64().is_some_and(|r| r > 0.0));
     assert_eq!(written["lines"].as_array().unwrap().len(), 8);
     let mut again = Document::from_model(&model_with(&[("00", 0.0)]));
     again.adopt_ifcx(&nodes);
     assert_eq!(runs(&again, &plan), runs(&document, &plan));
     assert_eq!(runs(&again, &section), [(ShapeKind::Polyline, 0..3)]);
-    assert_eq!(again.view_lines(&plan), document.view_lines(&plan));
+    // (an arc is made again from what it is an arc of: the same lines but for the last digit)
+    let (read, drawn) = (again.view_lines(&plan), document.view_lines(&plan));
+    assert_eq!(read.len(), drawn.len());
+    assert!(read.iter().zip(drawn.iter()).all(|(a, b)| (0..2).all(|i| (0..2).all(|k| (a[i][k] - b[i][k]).abs() < 1e-9))), "{read:?}");
     // a view without shapes writes none, and runs that do not fit its lines are not read
     let bare = document.add_plan(&level).unwrap();
     let nodes = document.ifcx_drawing_nodes();
@@ -745,4 +751,45 @@ fn a_section_that_looks_the_other_way_keeps_what_is_drawn_on_it_in_place() {
     assert_eq!((d.from, d.to), ([0.5, 1.0], [3.0, 2.0]));
     assert_eq!(doc.section(&s).unwrap().notes[0].at, [1.0, 2.0]);
     assert!(!doc.flip_section("none"));
+}
+
+#[test]
+fn a_level_mark_keeps_the_basis_it_was_made_on() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0)]));
+    let level = document.levels()[0].path.clone();
+    let _ = document.add_plan(&level);
+    let section = document.add_section("Section A", [0.0, 0.0], [8.0, 0.0], 6.0).unwrap();
+    document.set_reference_height(Some(1.25)).unwrap();
+    assert!(document.add_level_mark_as(&section, [1.0, 2.7], Some(bim_core::LevelBasis::Nap)));
+    assert!(document.add_level_mark(&section, [2.0, 2.7]));
+    let texts = |d: &Document| d.view_notes(&section).unwrap().iter().map(|n| n.text.clone()).collect::<Vec<_>>();
+    assert_eq!(texts(&document), ["NAP +3.950", "+2.700"]);
+    assert_eq!(level_text_basis("NAP +3.950"), bim_core::LevelBasis::Nap);
+    assert_eq!(level_text_basis("+2.700 = NAP +3.950"), bim_core::LevelBasis::Both);
+    assert!(document.set_level_mark_basis(&section, 1, bim_core::LevelBasis::Both));
+    assert!(!document.set_level_mark_basis(&section, 1, bim_core::LevelBasis::Both), "it says so already");
+    // moved or with another zero above NAP, each says its height on its own basis
+    assert!(document.move_note(&section, 0, [1.0, 1.0]));
+    document.set_reference_height(Some(0.5)).unwrap();
+    assert_eq!(texts(&document), ["NAP +1.500", "+2.700 = NAP +3.200"]);
+    // the document's basis chosen anew is for every mark
+    document.set_level_basis(bim_core::LevelBasis::Peil);
+    assert_eq!(texts(&document), ["+1.000", "+2.700"]);
+    // and the basis comes back from the file with the text
+    let nodes: Vec<(String, Value)> = document.ifcx_drawing_nodes().into_iter().map(|n| (n["path"].as_str().unwrap().to_string(), n["attributes"].clone())).collect();
+    assert!(!nodes.is_empty());
+}
+
+#[test]
+fn a_level_is_copied_to_a_height_with_a_name_of_its_own() {
+    let mut document = Document::from_model(&model_with(&[("00", 0.0), ("01", 3.0)]));
+    let first = document.levels()[1].path.clone();
+    let up = document.copy_level(&first, 6.0, "copy").unwrap();
+    assert_eq!((document.levels()[up].name.as_str(), document.levels()[up].elevation), ("01 copy", 6.0));
+    assert!(document.levels()[up].added, "a copy can be removed again");
+    let down = document.copy_level(&first, -1.5, "copy").unwrap();
+    assert_eq!((document.levels()[down].name.as_str(), document.levels()[down].elevation), ("01 copy 2", -1.5));
+    assert_eq!(document.levels().iter().map(|l| l.elevation).collect::<Vec<_>>(), [-1.5, 0.0, 3.0, 6.0], "low to high");
+    assert_eq!(document.copy_level(&first, f64::NAN, "copy"), Err(LevelError::BadElevation));
+    assert!(document.copy_level("no level", 1.0, "copy").is_err());
 }

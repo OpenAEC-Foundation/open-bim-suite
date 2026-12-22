@@ -590,4 +590,148 @@ pub mod tests {
         assert_eq!(marks.picked_grids, ["B"]);
         assert_eq!(marks.locked_grids, ["1"]);
     }
+
+    /// The room of `plan_shown` with a section across it in the tab, as the Modeller shows it, the
+    /// project zero 1.25 m above NAP.
+    fn section_shown() -> (App, Arc<str>) {
+        let (mut app, _) = plan_shown();
+        app.modeller.in_modeller = true;
+        let _ = app.update(Message::ReferenceHeight("1.25".into()));
+        let section: Arc<str> = app.document.add_section("Section A", [-1.0, 2.5], [9.0, 2.5], 20.0).unwrap().into();
+        let _ = app.update(Message::OpenPlan(section.clone()));
+        if let Some((_, to, _)) = app.anim.take() {
+            app.camera = to;
+        }
+        (app, section)
+    }
+
+    fn level_named(app: &App, name: &str) -> Option<crate::document::Level> {
+        app.document.levels().iter().find(|l| l.name == name).cloned()
+    }
+
+    /// Where the line of level `name` is on screen, in the middle of the drawing.
+    fn on_level(app: &App, name: &str) -> (f32, f32) {
+        let z = level_named(app, name).unwrap().elevation;
+        let at = on_screen(app, [4.0, z]);
+        (at.x, at.y)
+    }
+
+    #[test]
+    fn a_click_on_a_level_line_of_a_section_picks_the_level_and_shows_its_properties() {
+        let (mut app, section) = section_shown();
+        assert_eq!(layer(&app).level_hits.len(), 2);
+        let sent = app.click_marks(&[on_level(&app, "01")]).unwrap();
+        assert!(sent.iter().any(|m| m.starts_with("PickLevel")), "{sent:?}");
+        let first = level_named(&app, "01").unwrap();
+        assert_eq!(app.picked_level.as_deref(), Some(first.path.as_str()));
+        assert_eq!(app.modeller.level_edit.as_ref().map(|f| (f.name.as_str(), f.elevation.as_str())), Some(("01", "3.000")));
+        assert_eq!(layer(&app).picked_level.as_deref(), Some("01"));
+        assert!(app.view_mark_properties(app.theme.palette(), Language::English).is_some());
+        assert_eq!(app.shown_view(), Some(&*section));
+        // the NAP height is the peil and the project zero's height above NAP: 3.000 + 1.250
+        assert_eq!(app.document.level_label(first.elevation), "+3.000");
+        assert_eq!(bim_core::nap::level_label(first.elevation, app.document.reference_height(), bim_core::LevelBasis::Nap), "NAP +4.250");
+        // a click past the lines lets it go; picking a mark does too
+        let _ = app.click_marks(&[(5.0, 5.0)]);
+        assert_eq!(app.picked_level, None);
+    }
+
+    #[test]
+    fn the_name_and_elevation_of_a_level_picked_on_a_section_change_in_one_step() {
+        let (mut app, _) = section_shown();
+        let before = app.document.levels().to_vec();
+        let _ = app.click_marks(&[on_level(&app, "01")]);
+        let _ = app.update(Message::LevelEdit(suite_modeller::levels::LevelEditMessage::Name("Roof".into())));
+        let _ = app.update(Message::LevelEdit(suite_modeller::levels::LevelEditMessage::Elevation("3,4".into())));
+        let _ = app.update(Message::LevelEdit(suite_modeller::levels::LevelEditMessage::Apply));
+        let roof = level_named(&app, "Roof").expect("renamed");
+        assert!((roof.elevation - 3.4).abs() < 1e-9);
+        assert_eq!(app.picked_level.as_deref(), Some(roof.path.as_str()), "it stays picked");
+        assert!(app.modeller.level_edit.as_ref().is_some_and(|f| f.name == "Roof"));
+        app.undo_step();
+        assert_eq!(app.document.levels(), before.as_slice(), "one step takes the rename and the move back");
+        app.redo_step();
+        assert!(level_named(&app, "Roof").is_some());
+    }
+
+    #[test]
+    fn copying_a_picked_level_makes_a_level_above_or_below_it_in_one_step() {
+        let (mut app, _) = section_shown();
+        let before = app.document.levels().to_vec();
+        let _ = app.click_marks(&[on_level(&app, "01")]);
+        // Copy: a typed distance in millimetres, downward
+        let _ = app.update(Message::Transform(crate::app::kinds::modeller::transform::TransformKind::Copy));
+        assert_eq!(app.level_copy.as_deref(), Some(""));
+        assert!(layer(&app).level_copying && app.modeller.transform.is_none(), "the copy of the level, not of elements");
+        let _ = app.update(Message::LevelCopyText("-1500".into()));
+        let _ = app.update(Message::LevelCopyApply);
+        let down = level_named(&app, "01 copy").expect("a copy with a name of its own");
+        assert!((down.elevation - 1.5).abs() < 1e-9);
+        assert_eq!(app.level_copy, None);
+        assert_eq!(app.picked_level.as_deref(), Some(down.path.as_str()), "the copy is picked");
+        app.undo_step();
+        assert_eq!(app.document.levels(), before.as_slice(), "one step takes the copy back");
+        // a click on the drawing gives the height, upward
+        let _ = app.click_marks(&[on_level(&app, "01")]);
+        let _ = app.update(Message::Transform(crate::app::kinds::modeller::transform::TransformKind::Copy));
+        let above = on_screen(&app, [4.0, 5.0]);
+        let sent = app.click_marks(&[(above.x, above.y)]).unwrap();
+        assert!(sent.iter().any(|m| m.starts_with("LevelCopyAt")), "{sent:?}");
+        let up = level_named(&app, "01 copy").expect("copied again");
+        assert!((up.elevation - 5.0).abs() < 0.05, "{}", up.elevation);
+        // Esc lets go of a copy under way
+        let _ = app.update(Message::Transform(crate::app::kinds::modeller::transform::TransformKind::Copy));
+        assert!(app.level_copy.is_some());
+        let _ = app.update(Message::LevelCopyCancel);
+        assert_eq!(app.level_copy, None);
+    }
+
+    #[test]
+    fn a_level_added_in_the_app_is_removed_with_delete_in_one_step_and_one_of_the_model_stays() {
+        let (mut app, _) = section_shown();
+        let _ = app.click_marks(&[on_level(&app, "01")]);
+        let _ = app.update(Message::DeletePicked);
+        assert!(level_named(&app, "01").is_some(), "a level of the model stays");
+        let _ = app.update(Message::Transform(crate::app::kinds::modeller::transform::TransformKind::Copy));
+        let _ = app.update(Message::LevelCopyText("1000".into()));
+        let _ = app.update(Message::LevelCopyApply);
+        let with_copy = app.document.levels().to_vec();
+        assert_eq!(with_copy.len(), 3);
+        let _ = app.update(Message::DeletePicked);
+        assert_eq!(app.document.levels().len(), 2);
+        assert_eq!(app.picked_level, None);
+        app.undo_step();
+        assert_eq!(app.document.levels(), with_copy.as_slice(), "one step brings it back");
+    }
+
+    #[test]
+    fn a_spot_elevation_says_its_height_on_the_basis_chosen_and_keeps_it() {
+        let (mut app, section) = section_shown();
+        let text = |app: &App| app.document.view_notes(&section).unwrap().iter().map(|n| n.text.clone()).collect::<Vec<_>>();
+        let _ = app.update(Message::LevelTool(true));
+        let _ = app.update(Message::SpotBasis(Some(bim_core::LevelBasis::Nap)));
+        let _ = app.update(Message::AddLevelMark(section.clone(), [1.0, 2.7]));
+        assert_eq!(text(&app), ["NAP +3.950"]);
+        // another mark on the document's basis (the project zero)
+        let _ = app.update(Message::SpotBasis(None));
+        let _ = app.update(Message::AddLevelMark(section.clone(), [2.0, 2.7]));
+        assert_eq!(text(&app), ["NAP +3.950", "+2.700"]);
+        // the choice of a mark is changed in its properties, in one step
+        let _ = app.update(Message::LevelMarkBasis(section.clone(), 1, bim_core::LevelBasis::Both));
+        assert_eq!(text(&app)[1], "+2.700 = NAP +3.950");
+        app.undo_step();
+        assert_eq!(text(&app)[1], "+2.700");
+        app.redo_step();
+        // it keeps its basis when it moves and when the project zero is set anew
+        let _ = app.update(Message::MoveNote(section.clone(), 0, [1.0, 1.0]));
+        assert_eq!(text(&app)[0], "NAP +2.250");
+        let _ = app.update(Message::ReferenceHeight("0.5".into()));
+        assert_eq!(text(&app), ["NAP +1.500", "+2.700 = NAP +3.200"]);
+        // the document's own basis, chosen anew, is for every mark
+        let _ = app.update(Message::LevelBasis(bim_core::LevelBasis::Peil));
+        assert_eq!(text(&app), ["+1.000", "+2.700"]);
+        // the picked mark offers the choice
+        let _ = app.update(Message::PickMark(Some(MarkPick::Note(0))));
+        assert!(app.view_mark_properties(app.theme.palette(), Language::English).is_some());
+    }
 }

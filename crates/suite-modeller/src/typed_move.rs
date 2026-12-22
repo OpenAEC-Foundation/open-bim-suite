@@ -1,7 +1,7 @@
 //! A typed distance in a move: while a point is grabbed (G in edit mode, or a grip dragged),
 //! digits type how far it goes, as in the reference modeller.
 //!
-//! - The distance is in metres, with a point or a comma, a minus allowed.
+//! - The distance is in millimetres, as a length typed while drawing is, with a point or a comma, a minus allowed.
 //! - It runs along the axis the move is held to (X, Y or Z). With no axis, a member with one end
 //!   picked grows along itself, away from its other end. Where neither says a direction, typing
 //!   moves nothing.
@@ -44,7 +44,7 @@ pub impl App {
 
     /// The move the typed distance gives, when it is a number and has a way to run.
     fn typed_delta(&self) -> Option<DVec3> {
-        let distance = crate::document::parse_elevation(self.typed_distance()?)?;
+        let distance = crate::document::parse_elevation(self.typed_distance()?)? / 1000.0;
         Some(self.typed_direction()? * distance)
     }
 

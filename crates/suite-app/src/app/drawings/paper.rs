@@ -342,7 +342,23 @@ impl App {
             }
         }
         // what the view's filters draw in halftone
-        let looks = model.project.looks.get(path).cloned();
+        let mut looks = model.project.looks.get(path).cloned();
+        // its drawing template: under what the file's own filters say
+        let (mut templated, left_out) = self.template_looks(path, self.document.view_scale(path).unwrap_or(crate::document::SHEET_SCALE));
+        if !templated.is_empty() {
+            for (id, look) in looks.iter().flat_map(|l| l.iter()) {
+                let under = templated.remove(id).unwrap_or_default();
+                templated.insert(*id, look.clone().over(&under));
+            }
+            looks = Some(Arc::new(templated));
+        }
+        if let (false, Some(index)) = (left_out.is_empty(), self.explode_index.as_deref()) {
+            let left_out: std::collections::HashSet<u64> = left_out.into_iter().collect();
+            units.resize(index.len().max(units.len()), false);
+            for unit in 1..index.len() {
+                units[unit] |= matches!(index.owner(unit), Some(crate::explode::UnitOwner::Element(id)) if left_out.contains(&id));
+            }
+        }
         if let (Some(looks), Some(index)) = (looks.as_ref().filter(|l| l.values().any(|l| l.halftone)), self.explode_index.as_deref()) {
             halftone.resize(index.len().max(halftone.len()), false);
             for unit in 1..index.len() {
@@ -352,7 +368,7 @@ impl App {
             }
         }
         let kind = if let Some(s) = self.document.section(path) {
-            CutKind::Section { from: s.from, to: s.to, depth: s.depth }
+            if s.is_isometric() { CutKind::Isometric(Box::new(s.clone())) } else { CutKind::Section { from: s.from, to: s.to, depth: s.depth } }
         } else {
             let view = self.document.plan(path)?;
             let (low, high) = self.document.plan_range(view)?;
@@ -369,7 +385,8 @@ impl App {
                     let key = model.keys.get(&id);
                     let slot = key.map_or(0, |k| k.model as usize);
                     if self.models.get(slot).is_none_or(|entry| entry.model.id != source) { continue; }
-                    let Some(element) = self.modeller.model.get(bim_core::ElementId(key.map_or(id, |k| k.source))) else { continue };
+                    // (a loose bar: what carries its bars in its concrete is cut as concrete)
+                    let Some(element) = self.modeller.model.get(bim_core::ElementId(key.map_or(id, |k| k.source))).filter(|e| e.class() == bim_core::reinforcement::BAR_CLASS) else { continue };
                     let bim_core::Shape::Linear(bar) = element.shape_in_project(&self.modeller.model.grid) else { continue };
                     let shift = model.origins.get(slot).map_or(glam::DVec3::ZERO, |o| o.shift);
                     axes.push([bar.start + shift, bar.end + shift]);
@@ -378,8 +395,26 @@ impl App {
             }
         }
         let scale = self.document.view_scale(path).unwrap_or(crate::document::SHEET_SCALE);
-        let signs = match kind {
-            CutKind::Section { from, to, depth } => self.rebar_signs(from, to, depth),
+        // the modelled elements hidden in the view: their bars are too
+        let slot = self.models.iter().position(|m| Some(m.model.id) == self.modeller.shown).unwrap_or(0) as u32;
+        let without = |app: &App| -> std::collections::HashSet<u64> {
+            app.document.view_hidden(path).into_iter().flat_map(|h| h.iter()).filter_map(|k| match k {
+                crate::units::UnitKey::Element(k) if k.model == slot => Some(k.source),
+                _ => None,
+            }).collect()
+        };
+        let signs = match &kind {
+            // the bars' layer switched off in the view: no signs of them
+            _ if model.layers.iter().zip(&layers).any(|(l, on)| !on && l.name.ends_with(bim_core::reinforcement::BAR_CLASS)) => Vec::new(),
+            &CutKind::Section { from, to, depth } => self.rebar_signs_without(from, to, depth, &without(self)),
+            // an isometric view shows every bar as a line, through the concrete
+            CutKind::Isometric(view) => {
+                let without = without(self);
+                let shift = model.origins.get(slot as usize).map_or(glam::DVec3::ZERO, |o| o.shift);
+                let seen = |p: glam::DVec3| view.seen((p + shift).to_array()).map(|v| v as f32);
+                self.rebar_lines().into_iter().filter(|(id, _)| !without.contains(id)).map(|(_, [a, b])| [seen(a), seen(b)])
+                    .filter(|[a, b]| (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-4).collect()
+            }
             CutKind::Plan { .. } => Vec::new(),
         };
         Some(CutJob { axes, model, layers, units, halftone, index: self.explode_index.clone(), kind, scale, looks, signs })
@@ -388,7 +423,7 @@ impl App {
     /// The drawings of views as the sheet layout takes them (`crate::sheet_layout`): the crop, or
     /// else the whole cut, with the points its dimensions measure, around the middle of the
     /// whole cut (the point a placed view's place stands for). Views not cut yet are cut first.
-    pub(crate) fn layout_items(&mut self, views: &[String]) -> Vec<Item> {
+    pub fn layout_items(&mut self, views: &[String]) -> Vec<Item> {
         for view in views {
             self.cut_view(view);
         }
@@ -766,7 +801,9 @@ impl App {
             rows = rows.push(iced::widget::text_input(l.text("Tekst", "Text"), &self.note_text).on_input(Message::NoteText).size(12).padding([3, 6]));
             rows = rows.push(small(l.text("Tekst verwijderen", "Remove text").to_string(), false, Message::RemovePicked));
         } else if let Some(SheetPick::Dimension(i,k)) = self.sheet_pick {
-            if let Some(v) = sheet.views.get(i) { rows = rows.push(self.reference_controls(&v.plan, k, l)); }
+            if let Some(v) = sheet.views.get(i) {
+                rows = rows.push(self.reference_controls(&v.plan, k, l)).push(self.dimension_type_controls(&v.plan, k, p, l));
+            }
             rows = rows.push(choices(vec![
                 small(l.text("Andere kant", "Other side").to_string(), false, Message::FlipDimension),
                 small(l.text("Maat verwijderen", "Remove dimension").to_string(), false, Message::RemovePicked),
@@ -1045,6 +1082,12 @@ impl PaperDrawing {
         })
     }
 
+    /// The witness line of dimension `k` of placed view `i` under the pointer.
+    pub(crate) fn witness_hit(&self, fit: &Fit, i: usize, k: usize, pointer: Point) -> Option<usize> {
+        let d = self.placed.get(i)?.dimensions.get(k)?;
+        crate::app::marks::witness_at(d, &|q| Some(fit.point(self.to_paper(i, q))), (fit.scale * d.paper_offset()) as f32, pointer)
+    }
+
     /// The dimension whose line passes within [`PICK`] pixels of `pointer`.
     pub(crate) fn dimension_at(&self, fit: &Fit, pointer: Point) -> Option<(usize, usize)> {
         let near = |a: Point, b: Point| {
@@ -1312,7 +1355,7 @@ impl canvas::Program<Message> for PaperDrawing {
                 _ => {}
             }
         }
-        let target = self.pick.filter(|_| !self.booklet && !self.busy()).and_then(|pick| {
+        let target = self.pick.filter(|_| !self.booklet && !self.busy() && self.reference_pick.is_none()).and_then(|pick| {
             let (i,k,kind) = match pick {
                 SheetPick::View(i) => (i,0,0),
                 SheetPick::Note(i,k) => (i,k,1),
@@ -1384,6 +1427,7 @@ impl canvas::Program<Message> for PaperDrawing {
                     let to = [at[0] + grip[0], at[1] + grip[1]];
                     return Some(canvas::Action::publish(Message::MoveOnSheet(self.key.clone(), i, to)).and_capture());
                 }
+                if self.reference_pick.is_some() { return Some(canvas::Action::request_redraw()); }
                 let over = at.filter(|_| !self.busy()).and_then(|a| self.field_at(a)).map(|(f, _)| f);
                 if over != state.over_field {
                     state.over_field = over;
@@ -1406,7 +1450,12 @@ impl canvas::Program<Message> for PaperDrawing {
                 let at = fit.paper(cursor.position_in(bounds)?);
                 if let Some((i, k)) = self.reference_pick {
                     if self.view_at(at) != Some(i) { return Some(canvas::Action::request_redraw().and_capture()); }
-                    return Some(canvas::Action::publish(Message::InsertDimensionReference(self.placed[i].plan.clone(), k, self.snap(i, at, &fit))).and_capture());
+                    let placed = &self.placed[i];
+                    let hit = self.witness_hit(&fit, i, k, fit.point(at));
+                    return Some(match crate::app::marks::witness_click(&placed.plan, k, placed.dimensions.get(k)?, hit, self.snap(i, at, &fit)) {
+                        Some(message) => canvas::Action::publish(message).and_capture(),
+                        None => canvas::Action::capture(),
+                    });
                 }
                 if let Some(wording) = &self.noting {
                     let i = self.view_at(at)?;
@@ -1487,6 +1536,8 @@ impl canvas::Program<Message> for PaperDrawing {
                 let crop = state.crop.take();
                 state.drag.take().or(crop.map(|(i, _)| (i, [0.0; 2]))).map(|_| canvas::Action::request_redraw())
             }
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) | iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Enter), .. })
+                if self.reference_pick.is_some() => Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()),
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key: keyboard::Key::Named(keyboard::key::Named::Escape), .. }) => {
                 if self.reference_pick.is_some() { return Some(canvas::Action::publish(Message::ArmDimensionReference(None)).and_capture()); }
                 if state.first.take().is_some() {
@@ -1504,7 +1555,7 @@ impl canvas::Program<Message> for PaperDrawing {
         }
     }
 
-    fn draw(&self, state: &PaperState, renderer: &iced::Renderer, _theme: &iced::Theme, bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
+    fn draw(&self, state: &PaperState, renderer: &iced::Renderer, _theme: &iced::Theme, bounds: Rectangle, cursor: mouse::Cursor) -> Vec<canvas::Geometry> {
         let _timed = crate::frame_log::canvas("PaperDrawing");
         let p = self.palette;
         let fit = Fit::of(self.sheet.paper, bounds.size()).navigated(bounds.size(), self.zoom, self.pan);
@@ -1620,7 +1671,7 @@ impl canvas::Program<Message> for PaperDrawing {
             for d in &placed.datums {
                 let (da, db) = if d.level.is_none() { crate::annotations::extended_2d(d.a, d.b) } else { (d.a, d.b) };
                 let (a, b) = (fit.point(self.to_paper(i, da)), fit.point(self.to_paper(i, db)));
-                crate::app::marks::draw_datum(&mut frame, a, b, &d.name, d.level.is_some(), (fit.scale / 1000.0) as f32, &placed.rules.grid, ink, Color::WHITE, crate::app::marks::GridMark::default());
+                crate::app::marks::draw_datum(&mut frame, a, b, &d.name, d.level.is_some(), d.one_head, (fit.scale / 1000.0) as f32, &placed.rules.grid, ink, Color::WHITE, crate::app::marks::GridMark::default());
             }
             for (k, note) in placed.notes.iter().enumerate() {
                 if crate::drawing2d::crop_segment(note.at, note.at, placed.crop).is_none() { continue; }
@@ -1670,6 +1721,15 @@ impl canvas::Program<Message> for PaperDrawing {
             dashed.line_dash = canvas::LineDash { segments: &[6.0, 4.0], offset: 0 };
             frame.stroke(&Path::rectangle(corner, size), dashed);
             label(&mut frame, name.clone(), Point::new(corner.x, corner.y + size.height + 16.0), 12.0, p.accent, alignment::Horizontal::Left);
+        }
+
+        // the witness lines being edited
+        if let Some((i, k)) = self.reference_pick {
+            if let Some(d) = self.placed.get(i).and_then(|v| v.dimensions.get(k)) {
+                let lines = crate::app::marks::witnesses(d, &|q| Some(fit.point(self.to_paper(i, q))), (fit.scale * d.paper_offset()) as f32);
+                let lit = cursor.position_in(bounds).and_then(|at| self.witness_hit(&fit, i, k, at));
+                crate::app::marks::draw_witness_grips(&mut frame, &lines, lit, p.accent, paper);
+            }
         }
 
         // the dimension or section being made: from the first point to where the pointer snaps
@@ -1790,7 +1850,8 @@ pub(crate) fn dimension_look<'a>(fit: &Fit, style: &'a crate::document::Dimensio
 
 /// The sheets of the document in the explorer's Views tab: each opens in its tab; New sheet.
 pub(crate) fn sheets_list<'a>(app: &'a App, p: Palette, l: Language, mut body: iced::widget::Column<'a, Message>) -> iced::widget::Column<'a, Message> {
-    for sheet in app.document.sheets() {
+    // (those of an assembly stand with it)
+    for sheet in app.document.sheets().iter().filter(|s| app.assembly_of_sheet(&s.path).is_none()) {
         let active = app.active_doc_sheet.as_deref() == Some(sheet.path.as_str());
         let title = text(format!("{}  {}", sheet.number, sheet.name)).size(12).color(if active { p.accent } else { p.text }).width(Fill);
         let count = text(sheet.views.len().to_string()).size(11).color(p.text_muted);

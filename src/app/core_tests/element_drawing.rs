@@ -184,14 +184,14 @@ pub mod tests {
         e.nets = Some(Default::default());
         let f = frame(&wall).unwrap();
         let Shape::Planar(def) = &wall else { panic!() };
-        let d = net_drawing(&e, &wall, &f, 50.0, &def.openings, 5, ["left net", "right net", "", "", "", ""]).unwrap();
+        let d = net_drawing(&e, &wall, &f, 50.0, &def.openings, 5, ["left net", "right net", "", "", "", ""], None).unwrap();
         assert!(d.notes.iter().any(|(_, t)| t == "(5) Ø10-150 left net") && d.notes.iter().any(|(_, t)| t.ends_with("right net")), "{:?}", d.notes);
         // all of it stays in the wall: 6 long, 3 high
         assert!(d.lines.iter().flatten().all(|q| q[0] > -0.1 && q[0] < 6.1 && q[1] > -0.1 && q[1] < 3.1));
         // beside the window the bars are short: more rows than the four of a wall without one
         assert!(d.notes.len() > 4, "{}", d.notes.len());
         e.nets = None;
-        assert!(net_drawing(&e, &wall, &f, 50.0, &def.openings, 5, [""; 6]).is_none());
+        assert!(net_drawing(&e, &wall, &f, 50.0, &def.openings, 5, [""; 6], None).is_none());
     }
 
     #[test]

@@ -163,7 +163,7 @@ fn run(
         || !program.is_file()
     {
         return Err(format!(
-            "Missing {editor} Studio files. Install the linked Studio build or use Quick place."
+            "Missing {editor} Studio files. Install the linked Studio build or use the basic frame or stair."
         ));
     }
     let mut child = Command::new(program)

@@ -236,7 +236,7 @@ impl SectionView {
         }
         let word = match self.kind {
             SectionKind::Section => self.name.rsplit(' ').next(),
-            SectionKind::Elevation => self.name.split(' ').next(),
+            SectionKind::Elevation | SectionKind::Isometric => self.name.split(' ').next(),
         };
         word.unwrap_or(&self.name).to_string()
     }
@@ -262,6 +262,9 @@ pub enum SectionKind {
     Section,
     /// Outside the model, looking at a side of it: it cuts nothing.
     Elevation,
+    /// The model from a corner and from above, its three directions equally long: it cuts
+    /// nothing. Its line gives the way it looks (to the left of it), as of a section.
+    Isometric,
 }
 
 impl SectionKind {
@@ -270,12 +273,17 @@ impl SectionKind {
         match self {
             SectionKind::Section => "section",
             SectionKind::Elevation => "elevation",
+            SectionKind::Isometric => "isometric",
         }
     }
 
     /// The kind named `key` in IFCX; a section for anything else.
     pub fn from_key(key: &str) -> Self {
-        if key == "elevation" { SectionKind::Elevation } else { SectionKind::Section }
+        match key {
+            "elevation" => SectionKind::Elevation,
+            "isometric" => SectionKind::Isometric,
+            _ => SectionKind::Section,
+        }
     }
 }
 
@@ -331,7 +339,53 @@ impl SectionView {
         let along = [dx / run, dy / run];
         (along, [-along[1], along[0]])
     }
+
+    /// Whether it is an isometric view.
+    pub fn is_isometric(&self) -> bool {
+        self.kind == SectionKind::Isometric
+    }
+
+    /// Its drawing in the model: the model point of its origin, and the model directions of its
+    /// u and v. A section and an elevation stand upright on their line; an isometric view leans
+    /// back, square to the way it looks.
+    pub fn frame(&self) -> [[f64; 3]; 3] {
+        let (along, n) = self.axes();
+        let origin = [self.from[0], self.from[1], 0.0];
+        let u = [along[0], along[1], 0.0];
+        if !self.is_isometric() {
+            return [origin, u, [0.0, 0.0, 1.0]];
+        }
+        let (sin, cos) = ISOMETRIC_TILT.sin_cos();
+        [origin, u, [n[0] * sin, n[1] * sin, cos]]
+    }
+
+    /// The model point of point `q` of its drawing.
+    pub fn place(&self, q: [f64; 2]) -> [f64; 3] {
+        let [o, u, v] = self.frame();
+        std::array::from_fn(|k| o[k] + u[k] * q[0] + v[k] * q[1])
+    }
+
+    /// Where a model point is seen on its drawing.
+    pub fn seen(&self, p: [f64; 3]) -> [f64; 2] {
+        let [o, u, v] = self.frame();
+        let on = |axis: [f64; 3]| (0..3).map(|k| (p[k] - o[k]) * axis[k]).sum();
+        [on(u), on(v)]
+    }
+
+    /// The way it looks (unit).
+    pub fn looks(&self) -> [f64; 3] {
+        let (_, n) = self.axes();
+        if !self.is_isometric() {
+            return [n[0], n[1], 0.0];
+        }
+        let (sin, cos) = ISOMETRIC_TILT.sin_cos();
+        [n[0] * cos, n[1] * cos, -sin]
+    }
 }
+
+/// How far an isometric view looks down (radians): so that the three directions of a box are
+/// drawn equally long.
+pub const ISOMETRIC_TILT: f64 = 0.615_479_708_670_387_3;
 
 /// Where a 3D view looks from and to (world, Z up, metres), and how.
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -241,7 +241,7 @@ impl Category {
             Category::Hatches => l.text("Per materiaalsoort", "By kind of material"),
             Category::Codes => "NL-SfB",
             Category::DrawingSets => l.text("Tekeningsets", "Drawing sets"),
-            Category::ViewTemplates => l.text("Weergavesjablonen", "View templates"),
+            Category::ViewTemplates => l.text("Tekeningtemplates", "Drawing templates"),
             Category::Objects(group) => group.name(crate::app::kinds::library::explorer_tab::lang(l)),
             Category::Connections(family) => family.name(crate::app::kinds::library::explorer_tab::lang(l)),
             Category::Services(carrier) => carrier.name(crate::app::kinds::library::explorer_tab::lang(l)),
@@ -1093,6 +1093,8 @@ pub enum ViewTemplateMessage {
     Remove,
     Typed(Field, String),
     Phase(Phase),
+    /// The template (its key) the picked one builds on, or none.
+    On(Option<String>),
     Set(Flag, bool),
     /// The drawing set that annotates it (its key), or none.
     DrawingSet(Option<String>),
@@ -1112,6 +1114,8 @@ pub enum ViewTemplateMessage {
 pub enum Field {
     Name,
     Scale,
+    /// What stands on the sheet of a piece, in rows; empty: it makes no sheet.
+    Sheet,
 }
 
 /// Something of the picked template that is on or off.
@@ -1121,6 +1125,10 @@ pub enum Flag {
     Levels,
     /// Whether what no rule takes is hatched where it is cut.
     Hatched,
+    /// Of the sheet of a piece: measured in chains, the bars labelled, what is cast in labelled.
+    Chains,
+    LabelBars,
+    LabelCastIn,
     /// Whether the elements of a rule (its key) show.
     Shown(String),
     /// Whether the elements of a rule (its key) are drawn faint.

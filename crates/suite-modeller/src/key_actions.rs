@@ -19,6 +19,7 @@ pub impl ModelKey {
             ModelKey::Beam => ModelTool::Linear(bim_core::LinearKind::Beam).label(l),
             ModelKey::System => ModelTool::System.label(l),
             ModelKey::Object => ModelTool::Point.label(l),
+            ModelKey::CastIn => ModelTool::CastIn.label(l),
             ModelKey::Door => ModelTool::Door.label(l),
             ModelKey::Window => ModelTool::Window.label(l),
             ModelKey::Grid => l.text("Stramien", "Grid"),
@@ -52,6 +53,8 @@ pub impl ModelKey {
             ModelKey::Extend => crate::app::drawn_edit::PairKind::Extend.label(l),
             ModelKey::Offset => l.text("Offset", "Offset"),
             ModelKey::JoinMitre => l.text("Verstek verbinden", "Join with a mitre"),
+            ModelKey::Group => l.text("Groeperen", "Group"),
+            ModelKey::Ungroup => l.text("Groep opheffen", "Ungroup"),
             ModelKey::Wireframe => l.text("Draadmodel", "Wireframe"),
             ModelKey::Shaded => l.text("Gearceerd", "Shaded"),
         }
@@ -69,6 +72,7 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Beam => "model.beam",
         ModelKey::System => "model.system",
         ModelKey::Object => "model.point",
+        ModelKey::CastIn => "model.cast-in",
         ModelKey::Door => "model.door",
         ModelKey::Window => "model.window",
         ModelKey::Grid => "project.grid",
@@ -99,6 +103,8 @@ pub fn command_id(key: ModelKey) -> Option<&'static str> {
         ModelKey::Offset => "edit.offset",
         ModelKey::Wireframe => "view.wireframe",
         ModelKey::Shaded => "view.solid",
+        ModelKey::Group => "model.group",
+        ModelKey::Ungroup => "model.ungroup",
         ModelKey::CreateSimilar | ModelKey::Grab | ModelKey::LevelUp | ModelKey::LevelDown | ModelKey::JoinMitre => return None,
     })
 }
@@ -228,6 +234,7 @@ pub impl App {
             ModelKey::Beam => self.set_model_tool(tool(ModelTool::Linear(bim_core::LinearKind::Beam))),
             ModelKey::System => self.set_model_tool(tool(ModelTool::System)),
             ModelKey::Object => self.set_model_tool(tool(ModelTool::Point)),
+            ModelKey::CastIn => self.set_model_tool(tool(ModelTool::CastIn)),
             ModelKey::Door => self.set_model_tool(tool(ModelTool::Door)),
             ModelKey::Window => self.set_model_tool(tool(ModelTool::Window)),
             // GR: the G before it grabbed the selection, which goes back where it was
@@ -323,6 +330,12 @@ pub impl App {
             ModelKey::Extend => self.toggle_pair_edit(crate::app::drawn_edit::PairKind::Extend),
             ModelKey::Offset => self.toggle_offset(),
             ModelKey::JoinMitre => self.join_mitre_selected(l),
+            ModelKey::Group => {
+                crate::groups::GroupsExt::group_selected(self);
+            }
+            ModelKey::Ungroup => {
+                crate::groups::GroupsExt::ungroup_selected(self);
+            }
         }
     }
 }

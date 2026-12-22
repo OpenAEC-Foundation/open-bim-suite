@@ -139,13 +139,17 @@ impl Document {
             if let Some(presentation) = &s.presentation { sheet["presentation"] = presentation.as_ref().clone(); }
             nodes.push(json!({"path": s.path, "attributes": {"o3v::sheet": sheet}}));
         }
-        if !nodes.is_empty() || !self.dimensions_3d.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || !self.annotation_types.is_plain() || self.level_basis != bim_core::LevelBasis::Peil {
+        if !nodes.is_empty() || !self.dimensions_3d.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || !self.annotation_types.is_plain() || self.level_basis != bim_core::LevelBasis::Peil || self.levels.iter().any(|l| l.area.is_some()) {
             let mut root = json!({"version": 1, "dimensions_3d": self.dimensions_3d.as_slice(), "pile_high_water": self.pile_high_water, "project_fields": self.project_fields, "project_address": self.project_address, "dimension_styles": self.dimension_styles.0.iter().map(DimensionStyle::to_ifcx).collect::<Vec<_>>()});
             if !self.label_types.is_empty() {
                 root["label_types"] = self.label_types.iter().map(LabelType::to_ifcx).collect::<Vec<_>>().into();
             }
             if !self.annotation_types.is_plain() {
                 root["annotation_types"] = self.annotation_types.to_ifcx();
+            }
+            let areas: serde_json::Map<String, Value> = self.levels.iter().filter_map(|l| Some((l.path.clone(), json!(l.area?)))).collect();
+            if !areas.is_empty() {
+                root["level_areas"] = areas.into();
             }
             if self.level_basis != bim_core::LevelBasis::Peil {
                 root["level_basis"] = self.level_basis.key().into();
@@ -170,6 +174,12 @@ impl Document {
         }
         if let Some(basis) = nodes.iter().find_map(|(_, a)| bim_core::LevelBasis::from_key(a.get("o3v::drawings")?.get("level_basis")?.as_str()?)) {
             self.level_basis = basis;
+        }
+        let corner = |v: &Value| -> Option<[f64; 2]> { Some([v.get(0)?.as_f64()?, v.get(1)?.as_f64()?]) };
+        for (path, area) in nodes.iter().filter_map(|(_, a)| a.get("o3v::drawings")?.get("level_areas")?.as_object()).flatten() {
+            if let (Some(lo), Some(hi)) = (area.get(0).and_then(corner), area.get(1).and_then(corner)) {
+                self.set_level_area(path, Some([lo, hi]));
+            }
         }
         if self.project_address.is_empty() {
             if let Some(address) = nodes.iter().find_map(|(_, a)| a.get("o3v::drawings")?.get("project_address")?.as_str()) {

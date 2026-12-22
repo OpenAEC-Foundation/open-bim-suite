@@ -36,6 +36,18 @@ pub fn level_text(z: f64) -> String {
     bim_core::nap::signed(z)
 }
 
+/// How a level mark says its height, read from what it says: `NAP +3.950` is on NAP, `+2.700 = NAP
+/// +3.950` on both, `+2.700` relative to the project zero. (A level mark keeps its basis in its
+/// own text; without a reference height there is nothing but the zero to say.)
+pub fn level_text_basis(text: &str) -> bim_core::LevelBasis {
+    use bim_core::LevelBasis;
+    match (text.starts_with("NAP"), text.contains("= NAP")) {
+        (_, true) => LevelBasis::Both,
+        (true, false) => LevelBasis::Nap,
+        _ => LevelBasis::Peil,
+    }
+}
+
 /// The height of the letters of a new text on paper (metres).
 pub const NOTE_HEIGHT: f64 = 0.0025;
 
@@ -80,13 +92,38 @@ impl Document {
     /// Adds a level mark to a section or an elevation at a point of its drawing: it says the
     /// height of that point. A floor plan has no heights to mark, so it gets none.
     pub fn add_level_mark(&mut self, view: &str, at: [f64; 2]) -> bool {
+        self.add_level_mark_as(view, at, None)
+    }
+
+    /// Adds a level mark (see [`Self::add_level_mark`]) that says its height on `basis` (`None`:
+    /// on the basis the document shows heights on); it keeps that basis when it moves.
+    pub fn add_level_mark_as(&mut self, view: &str, at: [f64; 2], basis: Option<bim_core::LevelBasis>) -> bool {
         if !at.iter().all(|v| v.is_finite()) {
             return false;
         }
-        let text = self.level_label(at[1]);
+        let text = bim_core::nap::level_label(at[1], self.reference_height, basis.unwrap_or(self.level_basis));
         let Some(section) = self.sections.iter_mut().find(|s| s.path == view) else { return false };
         section.notes.push(Note { at, text, size: NOTE_HEIGHT, align: Align::Left, angle: 0.0, face: Default::default(), level: true, ty: None });
         true
+    }
+
+    /// Makes the level mark `index` of a section say its height on `basis`. False when that is no
+    /// level mark, or it says it so already.
+    pub fn set_level_mark_basis(&mut self, view: &str, index: usize, basis: bim_core::LevelBasis) -> bool {
+        let reference = self.reference_height;
+        let Some(note) = self.notes_mut(view).and_then(|n| n.get_mut(index)).filter(|n| n.level) else { return false };
+        let text = bim_core::nap::level_label(note.at[1], reference, basis);
+        if note.text == text {
+            return false;
+        }
+        note.text = text;
+        true
+    }
+
+    /// The basis the level mark `text` says its height on: its own where the project knows its
+    /// height above NAP, else the document's.
+    pub(super) fn level_mark_basis(&self, text: &str) -> bim_core::LevelBasis {
+        if self.reference_height.is_some() { level_text_basis(text) } else { self.level_basis }
     }
 
     /// Reposition an associative tag without changing its host or label text.
@@ -130,12 +167,26 @@ impl Document {
         if !at.iter().all(|v| v.is_finite()) {
             return false;
         }
-        let text = self.level_label(at[1]);
+        let Some(old) = self.view_notes(view).and_then(|n| n.get(index)).map(|n| n.text.clone()) else { return false };
+        let text = bim_core::nap::level_label(at[1], self.reference_height, self.level_mark_basis(&old));
         let Some(note) = self.notes_mut(view).and_then(|n| n.get_mut(index)) else { return false };
         note.at = at;
-        // a level mark says the height it stands at now
+        // a level mark says the height it stands at now, on the basis it says it on
         if note.level {
             note.text = text;
+        }
+        true
+    }
+
+    /// Turns a view's text by `angle` (radians, anticlockwise), its place put through `onto`. A level
+    /// mark stays level: only its place goes along.
+    pub fn turn_note(&mut self, view: &str, index: usize, angle: f64, onto: &dyn Fn([f64; 2]) -> [f64; 2]) -> bool {
+        let Some(at) = self.view_notes(view).and_then(|n| n.get(index)).map(|n| onto(n.at)) else { return false };
+        if !self.move_note(view, index, at) {
+            return false;
+        }
+        if let Some(note) = self.notes_mut(view).and_then(|n| n.get_mut(index)).filter(|n| !n.level) {
+            note.angle = (note.angle + angle).rem_euclid(std::f64::consts::TAU);
         }
         true
     }
