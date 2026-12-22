@@ -152,7 +152,7 @@ pub mod ext {
     pub mod modeller {
         pub use crate::app::modeller::sketch::SegmentExt;
         pub use crate::app::modeller::sketch::SketchOfExt;
-        pub use crate::app::modeller::{GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, SectionsExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
+        pub use crate::app::modeller::{GridNameExt, MeshEditExt, PointMoveExt, StairStudioExt, TraceExt, DrawingSetExt, DutchCoverExt, ModelKeyExt, ModellerExt, ModellerExt3, BrowserExt, Cursor3dExt, CurtainExt, DimRefsExt, LabelsExt, EditExt, ElementPropsExt, ExchangeExt, ExplorerExt, GrabExt, GridsExt, GripsExt, JoinMarksExt, KeyActionsExt, LevelsExt, OpeningsExt, PilePropsExt, ZonePropsExt, PlacementExt, PlacementExt2, PlacingExt, RebarExt, ReinforcementExt, SelectExt, ModellerServicesExt, SectionsExt, ShapeHandlesExt, SketchExt, SlabHandlesExt, SnapsExt, SpacesExt, StructureExt, StructureExt2, TakeOverExt, TempDimsExt, TopsExt, TopsExt2, TransformExt, TypedLengthExt, TypedMoveExt, TypeFollowExt, TypeSelectExt};
         #[cfg(test)]
         pub use crate::app::modeller::ModellerExt2;
         pub use crate::app::modeller::DesignOptionsExt;

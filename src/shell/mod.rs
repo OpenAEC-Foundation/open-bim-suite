@@ -209,6 +209,8 @@ pub enum Msg {
     RibbonReset,
     /// The extension manager: an integrated tool switched on or off.
     Extension(Product, bool),
+    /// The extension of a country ("nl") switched on or off.
+    CountryExtension(&'static str, bool),
     TextSize(TextSize),
     Statusbar(StatusbarSetting),
     Language(Language),

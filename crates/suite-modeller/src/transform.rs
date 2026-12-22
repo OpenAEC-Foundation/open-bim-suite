@@ -109,6 +109,27 @@ fn run(map: &Map, start: DVec2, end: DVec2, openings: &mut [Opening]) -> (DVec2,
     (b, a)
 }
 
+/// The covers of a slab or a wall after it is mirrored: a side with a cover of its own keeps it,
+/// though the outline is then counted the other way round. A wall's ends change places (see
+/// [`run`]), so the covers there do too.
+fn flipped_cover(mut cover: bim_core::reinforcement::Cover, before: &Shape, after: &Shape, map: &Map) -> bim_core::reinforcement::Cover {
+    let form = |shape: &Shape| match shape {
+        Shape::Planar(p) => Some(p.form.clone()),
+        _ => None,
+    };
+    match (form(before), form(after)) {
+        (Some(PlanarForm::Slab { outline, .. }), Some(PlanarForm::Slab { outline: after, .. })) => {
+            let before: Vec<DVec2> = outline.iter().map(|q| map.plan(*q)).collect();
+            cover.matched(&before, &after)
+        }
+        (Some(PlanarForm::Wall { .. }), _) => {
+            cover.renumber(|k| Some([0, 3, 2, 1].get(k).copied().unwrap_or(k)));
+            cover
+        }
+        _ => cover,
+    }
+}
+
 fn mapped_surface(e: &bim_core::Element, grid: &bim_core::TileGrid, shape: &mut Shape, map: &Map) -> Option<Box<bim_core::surface::Surface>> {
     let mut surface = e.surface.clone()?;
     let Shape::Planar(p) = e.shape_in_project(grid) else { return None };
@@ -678,6 +699,9 @@ pub impl App {
             let surface = mapped_surface(&e, &grid, &mut shape, map);
             let mut changed = e.reshaped(&grid, shape);
             changed.surface = surface;
+            if map.flips() {
+                changed.cover = e.cover.clone().map(|c| flipped_cover(c, &e.shape_in_project(&grid), &changed.shape_in_project(&grid), map));
+            }
             let result = if copy {
                 // the next number of its name: Wall 3 copied is Wall 4 when there are three
                 let base = e.name.rsplit_once(' ').filter(|(_, n)| n.parse::<u32>().is_ok()).map_or(e.name.as_str(), |(base, _)| base);
@@ -738,5 +762,12 @@ mod tests {
         let area: f64 = (0..outline.len()).map(|k| outline[k].perp_dot(outline[(k + 1) % outline.len()])).sum::<f64>() / 2.0;
         assert!((area - 12.0).abs() < 1e-9, "still anticlockwise: {area}");
         assert!(outline.iter().all(|p| p.x >= 6.0 - 1e-9 && p.x <= 10.0 + 1e-9));
+        // its right side (x = 4), with a cover of its own, is its left side now (x = 6)
+        let mut cover = bim_core::reinforcement::Cover::default();
+        cover.set(bim_core::reinforcement::CoverFace::Side(1), 0.05);
+        let mirrored = transformed(&slab, &map).unwrap();
+        let cover = flipped_cover(cover, &slab, &mirrored, &map);
+        let [(k, depth)] = cover.sides[..] else { panic!("{cover:?}") };
+        assert!(depth == 0.05 && (outline[k].x - 6.0).abs() < 1e-9 && (outline[(k + 1) % 4].x - 6.0).abs() < 1e-9, "{k}: {outline:?}");
     }
 }

@@ -210,6 +210,14 @@ pub impl App {
             Message::LinearTool(kind, round) => self.linear_tool(kind, round, true),
             Message::GridTool => self.toggle_grid_tool(),
             Message::RebarTool(tool) => self.toggle_rebar_tool(tool),
+            Message::CoverDepth(typed) => {
+                self.modeller.cover_class = None;
+                self.modeller.cover_typed = Some(typed);
+            }
+            Message::CoverClass(class) => self.modeller.cover_class = Some(class).filter(|c| self.modeller.cover_class.as_ref() != Some(c)),
+            Message::CoverByClass => self.take_dutch_covers(),
+            Message::CoverSideClear(k) => self.clear_cover_side(k),
+            Message::CoverOwn(own) => self.set_own_cover(own),
             Message::ExtraRemove(k) => self.remove_extra(k),
             Message::ExtraForm(k) => self.next_extra_form(k),
             Message::SelectTool => self.select_tool(),

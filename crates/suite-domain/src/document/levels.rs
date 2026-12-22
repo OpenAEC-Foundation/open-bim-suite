@@ -119,7 +119,7 @@ impl Document {
     /// length, a part lapped outside 0 to 1) is left as it was. Whether it was taken.
     pub fn set_bar_rules(&mut self, rules: bim_core::reinforcement::detailing::Detailing) -> bool {
         let fine = |v: f64| v.is_finite() && v > 0.0;
-        if !(fine(rules.fck) && fine(rules.fyk) && fine(rules.stock) && rules.lapped >= 0.0 && rules.lapped <= 1.0) {
+        if !(fine(rules.fck) && fine(rules.fyk) && fine(rules.stock) && fine(rules.life) && rules.lapped >= 0.0 && rules.lapped <= 1.0) {
             return false;
         }
         self.bar_rules = rules;

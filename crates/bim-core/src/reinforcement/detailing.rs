@@ -491,6 +491,12 @@ pub struct Detailing {
     pub stock: f64,
     /// 0 to 1: all bars lapped at one place (1) asks for the longest lap.
     pub lapped: f64,
+    /// What a country's rules give the concrete cover by: how long the work is made for
+    /// (years), whether its slabs and walls count as plates, and whether the quality of the
+    /// production of its concrete is assured.
+    pub life: f64,
+    pub plate: bool,
+    pub controlled: bool,
 }
 
 impl Detailing {
@@ -508,9 +514,9 @@ impl Detailing {
 }
 
 impl Default for Detailing {
-    /// C30/37, B500, 12 m, every bar lapped at one place.
+    /// C30/37, B500, 12 m, every bar lapped at one place, 50 years.
     fn default() -> Self {
-        Self { fck: 30.0, fyk: 500.0, stock: STOCK_LENGTH, lapped: 1.0 }
+        Self { fck: 30.0, fyk: 500.0, stock: STOCK_LENGTH, lapped: 1.0, life: 50.0, plate: false, controlled: false }
     }
 }
 

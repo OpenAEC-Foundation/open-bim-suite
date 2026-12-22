@@ -6,6 +6,7 @@
 //! member less its cover at both ends, without laps, hooks or bends; a stirrup is the section's
 //! outline inside the cover, with two hooks. Editable detailing defaults, not a checked design.
 
+use super::Cover;
 use crate::profile::Profile;
 use crate::Refusal;
 use serde::{Deserialize, Serialize};
@@ -385,16 +386,19 @@ pub struct Net {
 /// bends; an edge that bows is taken by its chords.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Nets {
-    pub cover: f64,
+    /// A cover of their own on every face, instead of that of their element (see [`Cover`]). An
+    /// earlier file always has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<f64>,
     pub bottom: Net,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top: Option<Net>,
 }
 
 impl Default for Nets {
-    /// 30 mm cover, Ø10 every 150 mm below and Ø8 every 150 mm on top.
+    /// Ø10 every 150 mm below and Ø8 every 150 mm on top, inside the cover of their element.
     fn default() -> Self {
-        Self { cover: 0.03, bottom: Net { diameter: 0.01, spacing: 0.15 }, top: Some(Net { diameter: 0.008, spacing: 0.15 }) }
+        Self { cover: None, bottom: Net { diameter: 0.01, spacing: 0.15 }, top: Some(Net { diameter: 0.008, spacing: 0.15 }) }
     }
 }
 
@@ -437,16 +441,54 @@ impl NetBar {
 /// Where the line through `origin` along `u` (a unit way) lies inside `rings` (an outline and
 /// its holes): from and to, as distances along it, between every odd and even crossing.
 fn spans(rings: &[&[glam::DVec2]], origin: glam::DVec2, u: glam::DVec2) -> Vec<(f64, f64)> {
+    spans_between(rings, origin, u).into_iter().map(|(from, to)| (from.0, to.0)).collect()
+}
+
+/// As [`spans`], each end with the place in the outline of the edge it lies on (`None`: on the
+/// edge of a hole).
+fn spans_between(rings: &[&[glam::DVec2]], origin: glam::DVec2, u: glam::DVec2) -> Vec<(End, End)> {
     let v = u.perp();
     let at = origin.dot(v);
-    let mut crossings: Vec<f64> = rings
+    let mut crossings: Vec<End> = rings
         .iter()
-        .flat_map(|ring| (0..ring.len()).map(move |k| (ring[k], ring[(k + 1) % ring.len()])))
-        .filter(|(p, q)| (p.dot(v) <= at) != (q.dot(v) <= at))
-        .map(|(p, q)| p.dot(u) + (q.dot(u) - p.dot(u)) * (at - p.dot(v)) / (q.dot(v) - p.dot(v)) - origin.dot(u))
+        .enumerate()
+        .flat_map(|(r, ring)| (0..ring.len()).map(move |k| (ring[k], ring[(k + 1) % ring.len()], (r == 0).then_some(k))))
+        .filter(|(p, q, _)| (p.dot(v) <= at) != (q.dot(v) <= at))
+        .map(|(p, q, edge)| (p.dot(u) + (q.dot(u) - p.dot(u)) * (at - p.dot(v)) / (q.dot(v) - p.dot(v)) - origin.dot(u), edge))
         .collect();
-    crossings.sort_by(f64::total_cmp);
+    crossings.sort_by(|a, b| a.0.total_cmp(&b.0));
     crossings.chunks_exact(2).map(|pair| (pair[0], pair[1])).collect()
+}
+
+/// An end of a span: how far along the line it lies, and the edge of the outline there.
+type End = (f64, Option<usize>);
+
+/// A slab or a wall as its nets lie in it: its outline (bowed edges in chords, with the side of
+/// the element each is of), its holes and how thick it is.
+struct Plate {
+    outline: Vec<glam::DVec2>,
+    sides: Vec<usize>,
+    holes: Vec<Vec<glam::DVec2>>,
+    thickness: f64,
+}
+
+impl Plate {
+    fn rings(&self) -> Vec<&[glam::DVec2]> {
+        std::iter::once(self.outline.as_slice()).chain(self.holes.iter().map(Vec::as_slice)).collect()
+    }
+
+    /// The cover at an end of a span: that of the side it lies on, round a hole that of the sides.
+    fn cover_at(&self, cover: &Cover, end: End) -> f64 {
+        end.1.map_or(cover.side, |k| cover.at_side(self.sides[k]))
+    }
+
+    /// The cover inside the edges that lie furthest along `v`, all of them at `at`: the
+    /// largest where there are more; that of the sides where only a corner lies there.
+    fn cover_beside(&self, cover: &Cover, v: glam::DVec2, at: f64) -> f64 {
+        let n = self.outline.len();
+        let there = |p: glam::DVec2| (p.dot(v) - at).abs() < 1e-6;
+        (0..n).filter(|&k| there(self.outline[k]) && there(self.outline[(k + 1) % n])).map(|k| cover.at_side(self.sides[k])).reduce(f64::max).unwrap_or(cover.side)
+    }
 }
 
 /// A bar shorter than this is not made (metres).
@@ -456,15 +498,25 @@ impl Nets {
     /// The bars of the nets in a plate of `outline` with `holes`, `thickness` thick: of each net
     /// the bars along the longest side of the outline, nearest the face, and those square to
     /// them inside these, every row spread in the middle of the room it has. Refused when a size
-    /// is not positive or the nets do not fit in the thickness.
-    pub fn bars(&self, outline: &[glam::DVec2], holes: &[Vec<glam::DVec2>], thickness: f64) -> Result<Vec<NetBar>, Refusal> {
-        use glam::DVec2;
+    /// is not positive or the nets do not fit in the thickness. `cover` is that of the element
+    /// (its sides counted along the outline), which gives way to the nets' own.
+    pub fn bars(&self, outline: &[glam::DVec2], holes: &[Vec<glam::DVec2>], thickness: f64, cover: &Cover) -> Result<Vec<NetBar>, Refusal> {
+        self.within(&Plate { outline: outline.to_vec(), sides: (0..outline.len()).collect(), holes: holes.to_vec(), thickness }, &self.covers(cover))
+    }
+
+    /// The covers the nets lie inside: their own on every face, else those of the element.
+    pub fn covers(&self, element: &Cover) -> Cover {
+        self.cover.map_or_else(|| element.clone(), Cover::even)
+    }
+
+    fn within(&self, plate: &Plate, cover: &Cover) -> Result<Vec<NetBar>, Refusal> {
         let positive = |v: f64| v.is_finite() && v > crate::LINEAR_TOLERANCE;
         let nets = [(false, Some(self.bottom)), (true, self.top)];
-        if !positive(self.cover) || !positive(thickness) || nets.iter().any(|(_, n)| n.is_some_and(|n| !positive(n.diameter) || !positive(n.spacing))) {
+        let (outline, thickness) = (plate.outline.as_slice(), plate.thickness);
+        if !cover.is_positive() || !positive(thickness) || nets.iter().any(|(_, n)| n.is_some_and(|n| !positive(n.diameter) || !positive(n.spacing))) {
             return Err(Refusal::NotPositive);
         }
-        if 2.0 * self.cover + 2.0 * self.bottom.diameter + self.top.map_or(0.0, |n| 2.0 * n.diameter) > thickness + 1e-9 {
+        if cover.top + cover.bottom + 2.0 * self.bottom.diameter + self.top.map_or(0.0, |n| 2.0 * n.diameter) > thickness + 1e-9 {
             return Err(Refusal::BarsDoNotFit);
         }
         if outline.len() < 3 {
@@ -473,7 +525,7 @@ impl Nets {
         // the longest side gives the way the first bars run
         let n = outline.len();
         let along = (0..n).map(|i| outline[(i + 1) % n] - outline[i]).max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).and_then(|d| d.try_normalize()).ok_or(Refusal::Degenerate)?;
-        let rings: Vec<&[DVec2]> = std::iter::once(outline).chain(holes.iter().map(Vec::as_slice)).collect();
+        let rings = plate.rings();
         let mut bars = Vec::new();
         for (top, net) in nets {
             let Some(net) = net else { continue };
@@ -481,18 +533,19 @@ impl Nets {
                 // `u` the way these bars run, `v` the way they are spread
                 let (u, v) = if cross { (along.perp(), along) } else { (along, along.perp()) };
                 let (lo, hi) = outline.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.dot(v)), hi.max(p.dot(v))));
-                let room = hi - lo - 2.0 * self.cover - net.diameter;
+                let (low, high) = (plate.cover_beside(cover, v, lo), plate.cover_beside(cover, v, hi));
+                let room = hi - lo - low - high - net.diameter;
                 if !positive(room) {
                     continue;
                 }
                 let count = (room / net.spacing + 1e-9).floor() as usize + 1;
-                let first = lo + self.cover + net.diameter / 2.0 + (room - (count - 1) as f64 * net.spacing) / 2.0;
-                let inside = self.cover + net.diameter * if cross { 1.5 } else { 0.5 };
+                let first = lo + low + net.diameter / 2.0 + (room - (count - 1) as f64 * net.spacing) / 2.0;
+                let inside = if top { cover.top } else { cover.bottom } + net.diameter * if cross { 1.5 } else { 0.5 };
                 let depth = if top { inside } else { thickness - inside };
                 for i in 0..count {
                     let at = first + i as f64 * net.spacing;
-                    for (from, to) in spans(&rings, v * at, u) {
-                        let (from, to) = (from + self.cover, to - self.cover);
+                    for (from, to) in spans_between(&rings, v * at, u) {
+                        let (from, to) = (from.0 + plate.cover_at(cover, from), to.0 - plate.cover_at(cover, to));
                         if to - from >= SHORTEST {
                             bars.push(NetBar { top, cross, a: u * from + v * at, b: u * to + v * at, depth, diameter: net.diameter, extra: None, drop: 0.0 });
                         }
@@ -506,16 +559,20 @@ impl Nets {
     /// The plate of a slab or a wall as its nets lie in it: its outline and its holes (a wall:
     /// along it and up from its base, with `openings` as its holes), and how thick it is.
     /// Refused for a slab that slopes.
-    fn plate(def: &crate::element::PlanarDef, openings: &[crate::element::Opening]) -> Result<(Vec<glam::DVec2>, Vec<Vec<glam::DVec2>>, f64), Refusal> {
+    fn plate(def: &crate::element::PlanarDef, openings: &[crate::element::Opening]) -> Result<Plate, Refusal> {
         use crate::element::PlanarForm;
         use glam::DVec2;
-        let rectangle = |lo: DVec2, hi: DVec2| vec![lo, DVec2::new(hi.x, lo.y), hi, DVec2::new(lo.x, hi.y)];
+        use super::cover::{bowed_sides, rectangle};
+        let thickness = def.total_thickness();
         match &def.form {
             PlanarForm::Slab { slope: Some(_), .. } => Err(Refusal::NotRectangular),
-            PlanarForm::Slab { outline, holes, bulges, .. } => Ok((crate::element::bowed(outline, bulges), holes.clone(), def.total_thickness())),
+            PlanarForm::Slab { outline, holes, bulges, .. } => {
+                let (outline, sides) = bowed_sides(outline, bulges);
+                Ok(Plate { outline, sides, holes: holes.clone(), thickness })
+            }
             PlanarForm::Wall { start, end, height, .. } => {
                 let holes = openings.iter().map(|o| rectangle(DVec2::new(o.along, o.sill), DVec2::new(o.along + o.width, o.sill + o.height))).collect();
-                Ok((rectangle(DVec2::ZERO, DVec2::new(start.distance(*end), *height)), holes, def.total_thickness()))
+                Ok(Plate { outline: rectangle(DVec2::ZERO, DVec2::new(start.distance(*end), *height)), sides: vec![0, 1, 2, 3], holes, thickness })
             }
             // a stair has no nets of its own
             PlanarForm::Stair { .. } => Err(Refusal::NotRectangular),
@@ -527,18 +584,20 @@ impl Nets {
     /// along it and up from its base. Then the bars of every line of `extras` drawn in a slab,
     /// inside both nets: straight ones half to each side of the line and no further than the
     /// slab reaches, hairpins from the line to the slab's inside. Refused as [`Nets::bars`],
-    /// and when a line has a size that is not positive or no bar of it lies in the slab.
-    pub fn laid(&self, def: &crate::element::PlanarDef, openings: &[crate::element::Opening], extras: &[Extra]) -> Result<Vec<NetBar>, Refusal> {
+    /// and when a line has a size that is not positive or no bar of it lies in the slab. `cover`
+    /// is that of the element, which gives way to the nets' own.
+    pub fn laid(&self, def: &crate::element::PlanarDef, openings: &[crate::element::Opening], extras: &[Extra], cover: &Cover) -> Result<Vec<NetBar>, Refusal> {
         use crate::element::PlanarForm;
-        let (outline, holes, thickness) = Self::plate(def, openings)?;
-        let mut bars = self.bars(&outline, &holes, thickness)?;
+        let plate = Self::plate(def, openings)?;
+        let (cover, thickness) = (&self.covers(cover), plate.thickness);
+        let mut bars = self.within(&plate, cover)?;
         let PlanarForm::Slab { outline: corners, .. } = &def.form else { return Ok(bars) };
         let positive = |v: f64| v.is_finite() && v > crate::LINEAR_TOLERANCE;
-        let rings: Vec<&[glam::DVec2]> = std::iter::once(outline.as_slice()).chain(holes.iter().map(Vec::as_slice)).collect();
+        let rings = plate.rings();
         // the slab's own frame: from its first corner, along its first edge
         let x = (corners[1] - corners[0]).try_normalize().ok_or(Refusal::Degenerate)?;
         let plan = |p: glam::DVec2| corners[0] + x * p.x + x.perp() * p.y;
-        let (above, below) = (self.cover + self.top.map_or(0.0, |n| 2.0 * n.diameter), self.cover + 2.0 * self.bottom.diameter);
+        let (above, below) = (cover.top + self.top.map_or(0.0, |n| 2.0 * n.diameter), cover.bottom + 2.0 * self.bottom.diameter);
         for (k, e) in extras.iter().enumerate() {
             let Extra::Line { a, b, diameter, spacing, length, form } = *e else { continue };
             let (a, b) = (plan(a), plan(b));
@@ -551,12 +610,12 @@ impl Nets {
                 return Err(Refusal::BarsDoNotFit);
             }
             // along the line, the cover inside its ends
-            let reach = a.distance(b) - 2.0 * self.cover;
+            let reach = a.distance(b) - 2.0 * cover.side;
             if !positive(reach) {
                 return Err(Refusal::ZeroLength);
             }
             let count = (reach / spacing + 1e-9).floor() as usize + 1;
-            let first = self.cover + (reach - (count - 1) as f64 * spacing) / 2.0;
+            let first = cover.side + (reach - (count - 1) as f64 * spacing) / 2.0;
             // a hairpin's legs point to the side of the line the slab lies on
             let within = |p: glam::DVec2| spans(&rings, p, way).iter().any(|(from, to)| *from <= 0.0 && *to >= 0.0);
             let side = if within((a + b) / 2.0 - way.perp() * 0.05) && !within((a + b) / 2.0 + way.perp() * 0.05) { -way.perp() } else { way.perp() };
@@ -564,12 +623,15 @@ impl Nets {
             for i in 0..count {
                 let at = a + way * (first + i as f64 * spacing);
                 let (from, to, depth, drop) = match form {
-                    LineForm::Hairpin => (self.cover + diameter / 2.0, self.cover + diameter / 2.0 + length, top, bottom - top),
+                    LineForm::Hairpin => (cover.side + diameter / 2.0, cover.side + diameter / 2.0 + length, top, bottom - top),
                     LineForm::Top => (-length / 2.0, length / 2.0, top, 0.0),
                     LineForm::Bottom => (-length / 2.0, length / 2.0, bottom, 0.0),
                 };
-                for (lo, hi) in spans(&rings, at, side) {
-                    let (from, to) = (from.max(lo + self.cover), to.min(hi - self.cover));
+                for (lo, hi) in spans_between(&rings, at, side) {
+                    let (near, far) = (plate.cover_at(cover, lo), plate.cover_at(cover, hi));
+                    // hairpins drawn along a side lie inside the cover of that side
+                    let shift = if form == LineForm::Hairpin && lo.0.abs() < 1e-6 { near - cover.side } else { 0.0 };
+                    let (from, to) = ((from + shift).max(lo.0 + near), (to + shift).min(hi.0 - far));
                     if to - from >= SHORTEST {
                         bars.push(NetBar { top: form != LineForm::Bottom, cross: false, a: at + side * from, b: at + side * to, depth, diameter, extra: Some(k), drop });
                     }
@@ -584,13 +646,13 @@ impl Nets {
 
     /// The bars of [`Nets::laid`] as round rods in the element's own frame; a hairpin as its
     /// two legs and a rod between them at its end (its bends are not made).
-    pub fn solids(&self, def: &crate::element::PlanarDef, openings: &[crate::element::Opening], extras: &[Extra]) -> Result<Vec<(BarKind, crate::Solid)>, Refusal> {
+    pub fn solids(&self, def: &crate::element::PlanarDef, openings: &[crate::element::Opening], extras: &[Extra], cover: &Cover) -> Result<Vec<(BarKind, crate::Solid)>, Refusal> {
         use crate::element::PlanarForm;
         use crate::solid::{Axes, Solid};
         use glam::DVec3;
         let thickness = def.total_thickness();
         let mut solids = Vec::new();
-        for bar in self.laid(def, openings, extras)? {
+        for bar in self.laid(def, openings, extras, cover)? {
             let place = |p: glam::DVec2, depth: f64| match &def.form {
                 PlanarForm::Slab { top, .. } => p.extend(top - depth),
                 PlanarForm::Wall { start, end, base, .. } => {
@@ -622,11 +684,11 @@ impl Nets {
 
     /// The centre lines of the bars [`Nets::solids`] makes, in the element's own frame; a
     /// hairpin its two legs and what joins them. Refused as [`Nets::laid`].
-    pub fn lines(&self, def: &crate::element::PlanarDef, openings: &[crate::element::Opening], extras: &[Extra]) -> Result<Vec<BarLine>, Refusal> {
+    pub fn lines(&self, def: &crate::element::PlanarDef, openings: &[crate::element::Opening], extras: &[Extra], cover: &Cover) -> Result<Vec<BarLine>, Refusal> {
         use crate::element::PlanarForm;
         let thickness = def.total_thickness();
         let mut lines = Vec::new();
-        for bar in self.laid(def, openings, extras)? {
+        for bar in self.laid(def, openings, extras, cover)? {
             let place = |p: glam::DVec2, depth: f64| match &def.form {
                 PlanarForm::Slab { top, .. } => p.extend(top - depth),
                 PlanarForm::Wall { start, end, base, .. } => {
@@ -760,7 +822,7 @@ mod tests {
         // 6 × 4, 250 thick
         let outline = [DVec2::new(0.0, 0.0), DVec2::new(6.0, 0.0), DVec2::new(6.0, 4.0), DVec2::new(0.0, 4.0)];
         let nets = Nets::default();
-        let bars = nets.bars(&outline, &[], 0.25).unwrap();
+        let bars = nets.bars(&outline, &[], 0.25, &Cover::default()).unwrap();
         let of = |top: bool, cross: bool| bars.iter().filter(|b| b.top == top && b.cross == cross).collect::<Vec<_>>();
         // below, along the 6 m: 3.93 of room takes 27 bars of 5.94; across: 5.93 takes 40 of 3.94
         let (main, cross) = (of(false, false), of(false, true));
@@ -775,9 +837,9 @@ mod tests {
         let rows = net_rows(&bars);
         assert_eq!(rows.iter().map(|r| (r.kind, r.count)).collect::<Vec<_>>(), [(BarKind::NetBottom, 27), (BarKind::NetBottom, 40), (BarKind::NetTop, 27), (BarKind::NetTop, 40)]);
         // no top net, and what does not fit
-        assert!(Nets { top: None, ..nets }.bars(&outline, &[], 0.25).unwrap().iter().all(|b| !b.top));
-        assert_eq!(nets.bars(&outline, &[], 0.08), Err(Refusal::BarsDoNotFit));
-        assert_eq!(Nets { cover: 0.0, ..nets }.bars(&outline, &[], 0.25), Err(Refusal::NotPositive));
+        assert!(Nets { top: None, ..nets }.bars(&outline, &[], 0.25, &Cover::default()).unwrap().iter().all(|b| !b.top));
+        assert_eq!(nets.bars(&outline, &[], 0.08, &Cover::default()), Err(Refusal::BarsDoNotFit));
+        assert_eq!(Nets { cover: Some(0.0), ..nets }.bars(&outline, &[], 0.25, &Cover::default()), Err(Refusal::NotPositive));
     }
 
     #[test]
@@ -788,13 +850,13 @@ mod tests {
         // a hole of 1 × 1 in the middle of 6 × 4: the bars through it are two short ones
         let outline = [p(0.0, 0.0), p(6.0, 0.0), p(6.0, 4.0), p(0.0, 4.0)];
         let hole = vec![p(2.5, 1.5), p(3.5, 1.5), p(3.5, 2.5), p(2.5, 2.5)];
-        let bars = nets.bars(&outline, &[hole], 0.25).unwrap();
+        let bars = nets.bars(&outline, &[hole], 0.25, &Cover::default()).unwrap();
         let through: Vec<_> = bars.iter().filter(|b| !b.cross && (b.a.y - 2.0).abs() < 0.2).collect();
         assert!(!through.is_empty() && through.iter().all(|b| (b.length() - 2.44).abs() < 1e-9), "{through:?}");
         assert!(bars.iter().all(|b| !(b.a.x.min(b.b.x) < 3.0 && b.a.x.max(b.b.x) > 3.0 && (b.a.y - 2.0).abs() < 0.5 && !b.cross)));
         // an L: the bars along the long side are long in the wide part and short in the narrow one
         let l = [p(0.0, 0.0), p(6.0, 0.0), p(6.0, 2.0), p(3.0, 2.0), p(3.0, 4.0), p(0.0, 4.0)];
-        let bars = nets.bars(&l, &[], 0.25).unwrap();
+        let bars = nets.bars(&l, &[], 0.25, &Cover::default()).unwrap();
         let lengths: std::collections::BTreeSet<i64> = bars.iter().filter(|b| !b.cross).map(|b| (b.length() * 1000.0).round() as i64).collect();
         assert_eq!(lengths.into_iter().collect::<Vec<_>>(), [2940, 5940]);
     }
@@ -806,14 +868,14 @@ mod tests {
         let bounds = |solids: &[(BarKind, crate::Solid)]| solids.iter().fold((DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)), |(lo, hi), (_, s)| (lo.min(s.bounds().0), hi.max(s.bounds().1)));
         let outline = vec![DVec2::new(1.0, 1.0), DVec2::new(7.0, 1.0), DVec2::new(7.0, 5.0), DVec2::new(1.0, 5.0)];
         let slab = PlanarDef { form: PlanarForm::Slab { outline, holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.25, openings: Vec::new(), build_up: None };
-        let solids = Nets::default().solids(&slab, &[], &[]).unwrap();
+        let solids = Nets::default().solids(&slab, &[], &[], &Cover::default()).unwrap();
         assert_eq!(solids.len(), 2 * (27 + 40));
         let (lo, hi) = bounds(&solids);
         assert!((lo - DVec3::new(1.03, 1.03, 2.78)).abs().max_element() < 1e-3 && (hi - DVec3::new(6.97, 4.97, 2.97)).abs().max_element() < 1e-3, "{lo} {hi}");
         // a wall of 5 × 3, 200 thick, along y, with a door: the rods stay in it and out of the door
         let door = Opening { along: 2.0, sill: 0.0, width: 1.0, height: 2.1, framing: None };
         let wall = PlanarDef { form: PlanarForm::Wall { start: DVec2::new(2.0, 0.0), end: DVec2::new(2.0, 5.0), base: 0.0, height: 3.0 }, thickness: 0.2, openings: Vec::new(), build_up: None };
-        let solids = Nets::default().solids(&wall, &[door], &[]).unwrap();
+        let solids = Nets::default().solids(&wall, &[door], &[], &Cover::default()).unwrap();
         let (lo, hi) = bounds(&solids);
         assert!((lo - DVec3::new(1.93, 0.03, 0.03)).abs().max_element() < 1e-3 && (hi - DVec3::new(2.07, 4.97, 2.97)).abs().max_element() < 1e-3, "{lo} {hi}");
         assert!(solids.iter().all(|(_, s)| { let (lo, hi) = s.bounds(); !(lo.y < 2.5 && hi.y > 2.5 && lo.z < 1.0) }), "no rod through the door");
@@ -859,7 +921,7 @@ mod tests {
         let nets = Nets::default();
         // hairpins Ø8 every 150 along its first edge, legs of 600
         let hairpins = Extra::Line { a: p(0.0, 0.0), b: p(6.0, 0.0), diameter: 0.008, spacing: 0.15, length: 0.6, form: LineForm::Hairpin };
-        let bars = nets.laid(&slab, &[], &[hairpins]).unwrap();
+        let bars = nets.laid(&slab, &[], &[hairpins], &Cover::default()).unwrap();
         let own: Vec<&NetBar> = bars.iter().filter(|b| b.extra == Some(0)).collect();
         assert_eq!(own.len(), 40);
         // each from 34 inside the edge 600 into the slab, a leg inside the top net and one inside the bottom one
@@ -869,15 +931,49 @@ mod tests {
         assert!(rows[4].kind == BarKind::Extra && rows[4].count == 40 && matches!(rows[4].shape, BarShape::Hairpin(leg, apart) if (leg - 0.6).abs() < 1e-9 && (apart - 0.146).abs() < 1e-9));
         assert!((rows[4].length - 1.346).abs() < 1e-9);
         // three rods a hairpin
-        assert_eq!(nets.solids(&slab, &[], &[hairpins]).unwrap().iter().filter(|s| s.0 == BarKind::Extra).count(), 120);
+        assert_eq!(nets.solids(&slab, &[], &[hairpins], &Cover::default()).unwrap().iter().filter(|s| s.0 == BarKind::Extra).count(), 120);
         // straight bars Ø12 of 2 m on top over a line in the middle: half to each side
         let over = Extra::Line { a: p(3.0, 0.5), b: p(3.0, 3.5), diameter: 0.012, spacing: 0.15, length: 2.0, form: LineForm::Top };
-        let bars = nets.laid(&slab, &[], &[over]).unwrap();
+        let bars = nets.laid(&slab, &[], &[over], &Cover::default()).unwrap();
         let own: Vec<&NetBar> = bars.iter().filter(|b| b.extra == Some(0)).collect();
         assert_eq!(own.len(), 20);
         assert!(own.iter().all(|b| (b.a.x.min(b.b.x) - 3.0).abs() < 1e-9 && (b.a.x.max(b.b.x) - 5.0).abs() < 1e-9 && b.drop == 0.0 && b.top));
         // a line outside the slab makes nothing, and is refused
         let outside = Extra::Line { a: p(0.0, -3.0), b: p(6.0, -3.0), diameter: 0.008, spacing: 0.15, length: 0.6, form: LineForm::Bottom };
-        assert_eq!(nets.laid(&slab, &[], &[outside]), Err(Refusal::BarsDoNotFit));
+        assert_eq!(nets.laid(&slab, &[], &[outside], &Cover::default()), Err(Refusal::BarsDoNotFit));
+    }
+
+    #[test]
+    fn the_nets_lie_inside_the_cover_of_each_face_of_their_element() {
+        use super::super::CoverFace;
+        use crate::element::{PlanarDef, PlanarForm};
+        use glam::DVec2;
+        let p = DVec2::new;
+        let slab = PlanarDef { form: PlanarForm::Slab { outline: vec![p(0.0, 0.0), p(6.0, 0.0), p(6.0, 4.0), p(0.0, 4.0)], holes: Vec::new(), top: 3.0, bulges: Vec::new(), role: Default::default(), slope: None }, thickness: 0.25, openings: Vec::new(), build_up: None };
+        let nets = Nets::default();
+        // 25 on top, 40 below, 35 at the sides, 60 at the right side
+        let mut cover = Cover { top: 0.025, bottom: 0.04, side: 0.035, ..Cover::default() };
+        cover.set(CoverFace::Side(1), 0.06);
+        let bars = nets.laid(&slab, &[], &[], &cover).unwrap();
+        let of = |top: bool, cross: bool| bars.iter().filter(|b| b.top == top && b.cross == cross).collect::<Vec<_>>();
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        // the bars nearest each face: half their diameter inside its cover
+        assert!(near(of(true, false)[0].depth, 0.025 + 0.004) && near(of(false, false)[0].depth, 0.25 - 0.04 - 0.005));
+        // along the 6 m from 35 inside the left side to 60 inside the right one
+        assert!(of(false, false).iter().all(|b| near(b.a.x.min(b.b.x), 0.035) && near(b.a.x.max(b.b.x), 5.94)));
+        assert!(of(false, true).iter().all(|b| near(b.a.y.min(b.b.y), 0.035) && near(b.a.y.max(b.b.y), 3.965)));
+        // and the bars across keep clear of the right side too
+        let furthest = of(false, true).iter().map(|b| b.a.x).fold(0.0, f64::max);
+        assert!(furthest <= 5.94 - 0.005 + 1e-9, "{furthest}");
+        // hairpins along the right side start inside its cover
+        let hairpins = Extra::Line { a: p(6.0, 0.0), b: p(6.0, 4.0), diameter: 0.008, spacing: 0.15, length: 0.6, form: LineForm::Hairpin };
+        let laid = nets.laid(&slab, &[], &[hairpins], &cover).unwrap();
+        assert!(laid.iter().filter(|b| b.extra == Some(0)).all(|b| near(b.a.x, 5.936) && near(b.length(), 1.2 + b.drop)));
+        // a cover of the nets' own goes before that of the element; an earlier file has one
+        let own: Nets = serde_json::from_str(r#"{"cover":0.03,"bottom":{"diameter":0.01,"spacing":0.15}}"#).unwrap();
+        assert_eq!(own.laid(&slab, &[], &[], &cover), own.laid(&slab, &[], &[], &Cover::default()));
+        assert!(!serde_json::to_string(&nets).unwrap().contains("cover"));
+        // covers that leave no room are refused
+        assert_eq!(nets.laid(&slab, &[], &[], &Cover { top: 0.15, bottom: 0.1, ..cover }), Err(Refusal::BarsDoNotFit));
     }
 }

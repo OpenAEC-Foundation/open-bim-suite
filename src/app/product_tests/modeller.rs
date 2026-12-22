@@ -3845,6 +3845,101 @@ pub mod rebar {
     }
 
     #[test]
+    fn a_face_that_is_clicked_gets_the_cover_chosen_and_the_nets_lie_inside_it() {
+        use bim_core::reinforcement::Cover;
+        let (mut app, beam, slab) = model();
+        // the usual nets lie 30 inside every face
+        let _ = app.update(Message::RebarTool(RebarTool::Usual));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        let nets = |app: &App| app.modeller.model.get(slab).unwrap().nets.unwrap();
+        let highest = |app: &App| {
+            let e = app.modeller.model.get(slab).unwrap();
+            let bim_core::Shape::Planar(p) = e.shape_in_project(&app.modeller.model.grid) else { panic!("a slab") };
+            nets(app).lines(&p, &[], &[], &e.covers()).unwrap().iter().map(|l| l.a.z + l.diameter / 2.0).fold(f64::MIN, f64::max)
+        };
+        assert!(nets(&app).cover.is_none() && (highest(&app) + 0.03).abs() < 1e-9);
+        // the Cover tool, 45 typed: a click on the slab seen from above is its top
+        let _ = app.update(Message::RebarTool(RebarTool::Cover));
+        let _ = app.update(Message::CoverDepth("45".into()));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        let cover = |app: &App| app.modeller.model.get(slab).unwrap().covers();
+        assert_eq!(cover(&app), Cover { top: 0.045, ..Cover::default() });
+        assert!((highest(&app) + 0.045).abs() < 1e-9 && app.modeller.rebar_tool == Some(RebarTool::Cover), "the tool stays on");
+        // what is no cover gives none, and a beam has no faces for it
+        let _ = app.update(Message::CoverDepth("x".into()));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        let _ = app.update(Message::CoverDepth("50".into()));
+        click(&mut app, DVec3::new(1.0, 0.0, 3.25));
+        assert!(cover(&app).top == 0.045 && app.modeller.model.get(beam).unwrap().cover.is_none());
+        // seen from the front: its side, the first of its outline
+        app.camera.set_preset(crate::viewport::camera::ViewPreset::Front);
+        app.camera.ortho = true;
+        app.camera.distance = 40.0 / (app.camera.fov_y * 0.5).tan();
+        click(&mut app, DVec3::new(3.0, 2.0, -0.12));
+        assert_eq!(cover(&app).sides, [(0, 0.05)]);
+        // one step of undo takes it back
+        let _ = app.update(Message::Undo);
+        assert!(cover(&app).sides.is_empty() && cover(&app).top == 0.045);
+        let _ = app.update(Message::Redo);
+        // typed in the properties; a cover the nets do not fit in is refused
+        app.select_modelled(slab);
+        app.type_element_field(ElementField::CoverSides, "0,035".into());
+        app.type_element_field(ElementField::CoverBottom, "0,3".into());
+        assert!(cover(&app).side == 0.035 && cover(&app).bottom == 0.03 && app.modeller.refusal.is_some());
+        let _ = app.update(Message::CoverSideClear(0));
+        assert!(cover(&app).sides.is_empty());
+        // the nets given a cover of their own go by that, and back again
+        let _ = app.update(Message::CoverOwn(true));
+        app.type_element_field(ElementField::Cover, "0,06".into());
+        assert!(nets(&app).cover == Some(0.06) && (highest(&app) + 0.06).abs() < 1e-9 && cover(&app).top == 0.045);
+        let _ = app.update(Message::CoverOwn(false));
+        assert!(nets(&app).cover.is_none() && (highest(&app) + 0.045).abs() < 1e-9);
+        // it is shown with the element's properties
+        let scene = app.model.clone().unwrap();
+        assert!(scene.element_props(slab.0).iter().any(|(k, v)| k == "Cover" && v == "top 45, bottom 30, sides 35"));
+    }
+
+    #[test]
+    fn with_the_dutch_extension_a_face_gets_the_cover_its_exposure_class_asks() {
+        use bim_core::reinforcement::{detailing::Detailing, CoverFace};
+        let (mut app, _, slab) = model();
+        app.modeller.netherlands = true;
+        let _ = app.update(Message::RebarTool(RebarTool::Usual));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        let e = |app: &App| app.modeller.model.get(slab).unwrap().clone();
+        // XC4 on top of a slab of C30/37 for 50 years: S4, 30 + 5
+        let _ = app.update(Message::RebarTool(RebarTool::Cover));
+        let _ = app.update(Message::CoverClass("XC4".into()));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        let cover = e(&app).covers();
+        assert_eq!((cover.top, cover.bottom, cover.class_at(CoverFace::Top)), (0.035, 0.03, Some("XC4")));
+        let short = |app: &App| app.dutch_covers(&e(app)).iter().map(|(face, _, asked, short)| (*face, asked.structural_class, asked.nominal, *short)).collect::<Vec<_>>();
+        assert_eq!(short(&app), [(CoverFace::Top, 4, 35.0, false)]);
+        // made for 100 years it asks more, and the face is told to be short of it
+        let rules = app.document.bar_rules();
+        let _ = app.update(Message::BarRules(Detailing { life: 100.0, ..rules }));
+        assert_eq!(short(&app), [(CoverFace::Top, 6, 45.0, true)]);
+        app.select_modelled(slab);
+        let _ = app.update(Message::CoverByClass);
+        assert!(e(&app).covers().top == 0.045 && !short(&app)[0].3);
+        // the conditions are kept with the project
+        assert!(serde_json::to_string(&app.document.ifcx_drawing_nodes()).unwrap().contains(r#""life":100.0"#));
+        // stronger concrete of the slab itself asks a class less
+        let mut strong = e(&app);
+        strong.grade = Some("C40/50".into());
+        app.modeller.model.replace(strong).unwrap();
+        assert_eq!(short(&app), [(CoverFace::Top, 5, 40.0, false)]);
+        // a cover typed for the tool gives a face no class; without the extension a class is not used
+        let _ = app.update(Message::CoverDepth("50".into()));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        assert!(e(&app).covers().top == 0.05 && e(&app).covers().classes.is_empty());
+        app.modeller.netherlands = false;
+        let _ = app.update(Message::CoverClass("XC4".into()));
+        click(&mut app, DVec3::new(3.0, 4.0, 0.0));
+        assert!(e(&app).covers().top == 0.05 && e(&app).covers().classes.is_empty());
+    }
+
+    #[test]
     fn after_the_first_click_the_preview_runs_to_the_cursor() {
         let (mut app, _, _) = model();
         let ink = iced::Color::BLACK;

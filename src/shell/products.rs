@@ -158,6 +158,11 @@ impl Studio {
         matches!(self.edition, Edition::Only(_)) || product == Product::Viewer || !self.prefs.extensions_off.iter().any(|key| key == product.key())
     }
 
+    /// Whether the extension of a country ("nl") is switched on.
+    pub fn country_on(&self, country: &str) -> bool {
+        !self.prefs.extensions_off.iter().any(|key| key.strip_prefix("country.") == Some(country))
+    }
+
     /// Puts the extensions that are switched on on the switch; a product shown that is switched
     /// off makes way for the first that is on.
     pub(super) fn apply_extensions(&mut self) {

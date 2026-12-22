@@ -2250,3 +2250,17 @@ fn tab_routes_openings_and_stairs_to_their_own_editor() {
         assert_eq!(studio.app.selected_modelled(), vec![id]);
     }
 }
+
+/// The extension of a country is on until it is switched off, and the Modeller is told.
+#[test]
+fn the_extension_for_the_netherlands_is_switched_in_the_extension_manager() {
+    let mut studio = Studio::new(App::default());
+    let _ = studio.update(Msg::Product(Product::Modeller));
+    assert!(studio.country_on("nl") && studio.app.modeller.netherlands);
+    let _ = studio.update(Msg::CountryExtension("nl", false));
+    assert!(!studio.country_on("nl") && !studio.app.modeller.netherlands);
+    // the products are left as they were
+    assert!(studio.products.contains(&Product::Modeller));
+    let _ = studio.update(Msg::CountryExtension("nl", true));
+    assert!(studio.app.modeller.netherlands);
+}

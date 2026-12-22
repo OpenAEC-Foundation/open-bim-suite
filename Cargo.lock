@@ -450,6 +450,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bim-nl"
+version = "0.1.0"
+
+[[package]]
 name = "bim-structural"
 version = "0.1.0"
 dependencies = [
@@ -6780,6 +6784,7 @@ dependencies = [
  "base64 0.22.1",
  "bim-core",
  "bim-library",
+ "bim-nl",
  "earcutr",
  "easy-ext",
  "glam 0.30.10",

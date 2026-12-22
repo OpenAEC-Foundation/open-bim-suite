@@ -63,11 +63,17 @@ fn rebar_with(mut r: bim_core::reinforcement::Reinforcement, field: ElementField
     Some(r)
 }
 
+/// The covers of slab or wall `e` as its properties show them: its own; of an earlier file,
+/// which gave the nets one instead, those.
+pub(crate) fn shown_cover(e: &Element) -> bim_core::reinforcement::Cover {
+    e.cover.clone().unwrap_or_else(|| e.nets.and_then(|n| n.cover).map_or_else(Default::default, bim_core::reinforcement::Cover::even))
+}
+
 /// The value of a field of a slab's or a wall's nets.
 fn nets_value(n: &bim_core::reinforcement::Nets, field: ElementField) -> Option<f64> {
     use ElementField as F;
     Some(match field {
-        F::Cover => n.cover,
+        F::Cover => n.cover?,
         F::BottomBar => n.bottom.diameter,
         F::BottomSpacing => n.bottom.spacing,
         F::TopBar => n.top.map_or(0.0, |t| t.diameter),
@@ -82,7 +88,7 @@ fn nets_value(n: &bim_core::reinforcement::Nets, field: ElementField) -> Option<
 fn nets_with(mut n: bim_core::reinforcement::Nets, field: ElementField, v: f64) -> Option<bim_core::reinforcement::Nets> {
     use ElementField as F;
     match field {
-        F::Cover if v > 0.0 => n.cover = v,
+        F::Cover if v > 0.0 => n.cover = Some(v),
         F::BottomBar if v > 0.0 => n.bottom.diameter = v,
         F::BottomSpacing if v > 0.0 => n.bottom.spacing = v,
         F::TopBar if v == 0.0 => n.top = None,
@@ -91,6 +97,26 @@ fn nets_with(mut n: bim_core::reinforcement::Nets, field: ElementField, v: f64) 
         _ => return None,
     }
     Some(n)
+}
+
+/// The face of a slab or a wall a cover field is of.
+fn cover_face(field: ElementField) -> Option<bim_core::reinforcement::CoverFace> {
+    use bim_core::reinforcement::CoverFace;
+    match field {
+        ElementField::CoverTop => Some(CoverFace::Top),
+        ElementField::CoverBottom => Some(CoverFace::Bottom),
+        ElementField::CoverSides => Some(CoverFace::Sides),
+        ElementField::CoverSide(k) => Some(CoverFace::Side(k)),
+        _ => None,
+    }
+}
+
+/// The covers of a slab or a wall in a line, in millimetres: "top 30, bottom 40, sides 35".
+/// `words`: the top, the bottom and the sides; a side of its own is named by its number.
+pub(crate) fn cover_text(c: &bim_core::reinforcement::Cover, words: [&str; 3]) -> String {
+    let mm = |v: f64| (v * 1000.0).round() as i64;
+    let own = c.sides.iter().map(|(k, v)| format!("{} {}: {}", words[2], k + 1, mm(*v)));
+    [format!("{} {}", words[0], mm(c.top)), format!("{} {}", words[1], mm(c.bottom)), format!("{} {}", words[2], mm(c.side))].into_iter().chain(own).collect::<Vec<_>>().join(", ")
 }
 
 /// The value of a field of extra `k` of `extras`, when the field is one of its own.
@@ -439,6 +465,9 @@ pub impl App {
             let whole = matches!(field, ElementField::ExtraAmount(k) if matches!(e.extras[k], bim_core::reinforcement::Extra::Bars { .. }));
             return if whole { format!("{v:.0}") } else { format!("{v:.3}") };
         }
+        if let Some(face) = cover_face(field).filter(|_| matches!(e.shape, Shape::Planar(_))) {
+            return format!("{:.3}", shown_cover(e).at(face));
+        }
         if let Some(v) = e.reinforcement.as_ref().and_then(|r| rebar_value(r, field)).or_else(|| e.nets.as_ref().and_then(|n| nets_value(n, field))) {
             return format!("{v:.digits$}");
         }
@@ -535,6 +564,10 @@ pub impl App {
                     _ => self.change_element(reinforced),
                 }
             }
+        } else if let Some(face) = cover_face(field).filter(|_| matches!(e.shape, Shape::Planar(_))) {
+            if let Some(v) = number(&typed).filter(|v| *v > 0.0) {
+                self.change_cover(&e, |c| c.set(face, v));
+            }
         } else if let Some(n) = e.nets.filter(|n| nets_value(n, field).is_some()) {
             // used when the nets still fit in the thickness
             if let Some(changed) = number(&typed).and_then(|v| nets_with(n, field, v)).filter(|c| *c != n) {
@@ -594,6 +627,72 @@ pub impl App {
                 self.modeller.refusal = None;
                 self.change_element(changed);
             }
+        }
+    }
+
+    /// Changes the covers of slab or wall `e`, when its reinforcement still fits inside them;
+    /// else the refusal is told and it stays as it was. The nets of an earlier file have a cover
+    /// of their own where their element has none: that becomes the element's.
+    fn change_cover(&mut self, e: &Element, change: impl FnOnce(&mut bim_core::reinforcement::Cover)) {
+        let mut cover = shown_cover(e);
+        change(&mut cover);
+        let mut changed = e.clone();
+        if e.cover.is_none() {
+            if let Some(nets) = &mut changed.nets {
+                nets.cover = None;
+            }
+        }
+        changed.cover = Some(cover);
+        self.modeller.refusal = None;
+        match bars_of(&self.modeller.model, &changed) {
+            Some(Err(refusal)) => self.modeller.refusal = Some(refusal),
+            _ if changed != *e => self.change_element(changed),
+            _ => {}
+        }
+    }
+
+    /// Side `k` of the selected slab or wall has the cover of its sides again.
+    fn clear_cover_side(&mut self, k: usize) {
+        let Some(e) = self.defined().cloned() else { return };
+        self.modeller.typing = None;
+        self.change_cover(&e, |c| c.clear(k));
+    }
+
+    /// The nets of the selected slab or wall get a cover of their own (to start with that of
+    /// its top), or lie inside the covers of their element again.
+    fn set_own_cover(&mut self, own: bool) {
+        let Some(e) = self.defined().cloned() else { return };
+        let mut changed = e.clone();
+        let cover = shown_cover(&e);
+        let Some(nets) = &mut changed.nets else { return };
+        nets.cover = own.then_some(cover.top);
+        changed.cover = Some(cover);
+        self.modeller.typing = None;
+        self.modeller.refusal = None;
+        match bars_of(&self.modeller.model, &changed) {
+            Some(Err(refusal)) => self.modeller.refusal = Some(refusal),
+            _ if changed != e => self.change_element(changed),
+            _ => {}
+        }
+    }
+
+    /// The covers of slab or wall `e`: of its faces, of each side with one of its own, and
+    /// whether its nets have a cover of their own instead.
+    fn cover_rows<'a>(&'a self, e: &'a Element, p: crate::theme::Palette, l: Language) -> iced::widget::Column<'a, Message> {
+        use ElementField as F;
+        let field = |label: &str, f: ElementField| field_row(p, label, self.element_field_text(e, f), f);
+        let press = |label: &'static str, message: Message| a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(message), a11y::Role::Button, label);
+        let wall = matches!(&e.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }));
+        let (top, bottom) = if wall { (l.text("Dekking rechts (m)", "Cover right (m)"), l.text("Dekking links (m)", "Cover left (m)")) } else { (l.text("Dekking boven (m)", "Cover top (m)"), l.text("Dekking onder (m)", "Cover bottom (m)")) };
+        let mut rows = column![field(top, F::CoverTop), field(bottom, F::CoverBottom), field(l.text("Dekking zijkant (m)", "Cover sides (m)"), F::CoverSides)].spacing(5);
+        for (k, _) in &shown_cover(e).sides {
+            rows = rows.push(field(&format!("{} {} (m)", l.text("Dekking zijde", "Cover side"), k + 1), F::CoverSide(*k))).push(press(l.text("Als de andere zijden", "As the other sides"), Message::CoverSideClear(*k)));
+        }
+        // (of an earlier file the nets' cover is shown as the element's)
+        match e.nets.as_ref().filter(|_| e.cover.is_some()).map(|n| n.cover.is_some()) {
+            Some(true) => rows.push(field(l.text("Dekking wapening (m)", "Reinforcement cover (m)"), F::Cover)).push(press(l.text("Dekking van het element", "Cover of the element"), Message::CoverOwn(false))),
+            _ if e.nets.is_some() => rows.push(press(l.text("Eigen dekking wapening", "Own reinforcement cover"), Message::CoverOwn(true))),
+            _ => rows,
         }
     }
 
@@ -1204,13 +1303,13 @@ pub impl App {
         }
         // a slab's or a wall's nets: given and taken away, their sizes, and what they weigh
         if matches!(&shape, Shape::Planar(_)) {
+            rows = rows.push(self.cover_rows(e, p, l)).push(crate::dutch_cover::DutchCoverExt::dutch_cover_rows(self, e, p, l));
             let label = if e.nets.is_some() { l.text("Wapening verwijderen", "Remove reinforcement") } else { l.text("Wapening", "Reinforcement") };
             rows = rows.push(a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::Reinforce(e.nets.is_none())), a11y::Role::Button, label));
             if let (Some(n), Some(Ok(bars))) = (&e.nets, bars_of(&self.modeller.model, e)) {
                 let weight: f64 = bars.iter().map(|b| b.weight()).sum();
                 rows = rows
                     .push(prop_row(p, l.text("Wapening", "Reinforcement").to_string(), format!("{} · {weight:.0} kg", nets_text(n, l.text("onder", "bottom"), l.text("boven", "top")))))
-                    .push(field(l.text("Dekking (m)", "Cover (m)"), F::Cover))
                     .push(field(l.text("Ondernet Ø (m)", "Bottom net Ø (m)"), F::BottomBar))
                     .push(field(l.text("Ondernet h.o.h. (m)", "Bottom net spacing (m)"), F::BottomSpacing))
                     .push(field(l.text("Bovennet Ø (m)", "Top net Ø (m)"), F::TopBar))

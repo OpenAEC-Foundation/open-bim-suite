@@ -152,6 +152,16 @@ impl Document {
             if self.bar_rules != Default::default() {
                 let r = self.bar_rules;
                 root["bar_rules"] = json!({"fck": r.fck, "fyk": r.fyk, "stock": r.stock, "lapped": r.lapped});
+                // (what is as usual is not said)
+                if r.life != 50.0 {
+                    root["bar_rules"]["life"] = r.life.into();
+                }
+                if r.plate {
+                    root["bar_rules"]["plate"] = true.into();
+                }
+                if r.controlled {
+                    root["bar_rules"]["controlled"] = true.into();
+                }
             }
             nodes.push(json!({"path": uuid("o3v/drawings"), "children": children, "attributes": {"o3v::drawings": root}}));
         }
@@ -177,7 +187,8 @@ impl Document {
         if let Some(rules) = nodes.iter().find_map(|(_, a)| {
             let r = a.get("o3v::drawings")?.get("bar_rules")?;
             let of = |key: &str| r.get(key).and_then(Value::as_f64);
-            Some(bim_core::reinforcement::detailing::Detailing { fck: of("fck")?, fyk: of("fyk")?, stock: of("stock")?, lapped: of("lapped")? })
+            let is = |key: &str| r.get(key).and_then(Value::as_bool).unwrap_or(false);
+            Some(bim_core::reinforcement::detailing::Detailing { fck: of("fck")?, fyk: of("fyk")?, stock: of("stock")?, lapped: of("lapped")?, life: of("life").unwrap_or(50.0), plate: is("plate"), controlled: is("controlled") })
         }) {
             self.set_bar_rules(rules);
         }

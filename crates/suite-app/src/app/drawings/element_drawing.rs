@@ -240,7 +240,7 @@ pub fn net_drawing(e: &Element, shape: &Shape, frame: &Frame, scale: f64, openin
     const TICK: f64 = 0.0012;
     const DOT: f64 = 0.0007;
     let (Some(n), Shape::Planar(p)) = (&e.nets, shape) else { return None };
-    let bars = n.laid(p, openings, &e.extras).ok()?;
+    let bars = n.laid(p, openings, &e.extras, &e.covers()).ok()?;
     // a slab's bars lie in its plan; a wall's stand along it, above its base
     let lift = match &p.form {
         PlanarForm::Wall { base, .. } => DVec2::new(0.0, *base),

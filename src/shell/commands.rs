@@ -265,6 +265,12 @@ impl Studio {
                 .icon(small("grid.end-couple"), large("grid.end-couple"))
                 .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Hairpins))
                 .enabled(app.modeller.shown.is_some()),
+            // the concrete cover of a face: a click on it gives it the cover chosen
+            Command::new("model.rebar-cover", l.text("Dekking", "Cover"), go(Message::RebarTool(crate::app::rebar::RebarTool::Cover)))
+                .icon(small("mesh.surface"), large("mesh.surface"))
+                .mode(app.modeller.rebar_tool == Some(crate::app::rebar::RebarTool::Cover))
+                .enabled(app.modeller.shown.is_some())
+                .detail(l.text("Geeft het vlak van een vloer of wand dat u aanklikt een eigen betondekking", "Gives the face of a slab or a wall you click a concrete cover of its own")),
             // a hairpin area drawn on the face of the wall selected (its areas are picked in the view)
             Command::new("model.rebar-hairpin-area", l.text("Haarspeldgebied", "Hairpin area"), go(Message::Reinforcement(crate::app::modeller::reinforcement::Action::Hairpins(app.hairpin_wall().unwrap_or(bim_core::ElementId(0))))))
                 .icon(small("draw.filled-area"), large("draw.filled-area"))

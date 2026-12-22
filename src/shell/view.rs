@@ -341,7 +341,7 @@ impl Studio {
                 (l.text("Objecten", "Objects"), vec![large("model.frame"), large("model.stair")]),
                 (l.text("Snel plaatsen","Quick place"), vec![smalls(&["studio.quick-stair", "studio.quick-frame"]),smalls(&["stair.place", "stair.detail", "stair.export"])]),
                 (l.text("Verbinding", "Connection"), vec![smalls(&["model.butt", "model.mitre", "model.cut"]), smalls(&["model.end-plate", "model.butt-profile", "model.apart"]), smalls(&["model.fin-plate", "model.splice", "model.base-plate"]), smalls(&["model.join-planes", "model.walls-through", "model.walls-mitre"])]),
-                (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), smalls(&["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins", "model.rebar-hairpin-area"])]),
+                (l.text("Wapening", "Reinforcement"), vec![large("model.rebar"), smalls(&["model.rebar-stirrups", "model.rebar-extra", "model.rebar-hairpins"]), smalls(&["model.rebar-hairpin-area", "model.rebar-cover"])]),
             ],
             // building services, by discipline as other BIM modellers have them: air, water and
             // power. Where two runs of one kind meet, their fitting (a bend, a tee) is a connection
@@ -1064,6 +1064,14 @@ impl Studio {
                             entry = entry.push(container(tools).padding(iced::Padding { top: 2.0, right: 0.0, bottom: 4.0, left: 28.0 }));
                             list = list.push(entry);
                         }
+                        // the rules of a country, for every product
+                        list = list.push(
+                            column![
+                                w::checkbox(look, l.text("Nederland", "Netherlands"), self.country_on("nl"), Some(|on| Msg::CountryExtension("nl", on))),
+                                w::secondary(look, l.text("De nationale bijlagen voor gewapend beton: de betondekking van vloeren en wanden naar milieuklasse, levensduur en betonsterkte.", "The national annexes for reinforced concrete: the concrete cover of slabs and walls by exposure class, design life and strength.")),
+                            ]
+                            .spacing(2),
+                        );
                         iced::widget::scrollable(container(list.push(w::secondary(look, l.text("Onder elke extensie staan de tools die erop draaien. Een tool die uit staat, verdwijnt van het lint.", "Under each extension are the tools that run on it. A tool that is switched off leaves the ribbon."))).padding(iced::Padding { top: 0.0, right: 22.0, bottom: 0.0, left: 0.0 }))).height(iced::Length::Fill).into()
                     }
                     // in the Modeller its own keys follow the commands' shortcuts

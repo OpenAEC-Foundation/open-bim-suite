@@ -25,6 +25,7 @@ impl Studio {
         }
         // the app knows whether the Modeller is shown: there an opened file's walls have grips
         self.app.modeller.in_modeller = self.product() == Product::Modeller;
+        self.app.modeller.netherlands = self.country_on("nl");
         // a document picked at an element of the model opens in Docs, the product
         if matches!(message, Msg::App(Message::Docs(crate::app::DocsMessage::Show(_)))) {
             self.set_product(Product::Docs);
@@ -49,6 +50,7 @@ impl Studio {
             }
         }
         self.app.modeller.in_modeller = self.product() == Product::Modeller;
+        self.app.modeller.netherlands = self.country_on("nl");
         let docs = self.docs_follow_product();
         let ifcx = self.ifcx_follow_product();
         self.follow_sketch_tab();
@@ -324,6 +326,14 @@ impl Studio {
             }
             Msg::RibbonReset => {
                 self.prefs.ribbon_hidden.clear();
+                self.save_prefs();
+            }
+            Msg::CountryExtension(country, on) => {
+                let key = format!("country.{country}");
+                self.prefs.extensions_off.retain(|k| *k != key);
+                if !on {
+                    self.prefs.extensions_off.push(key);
+                }
                 self.save_prefs();
             }
             Msg::Extension(product, on) => {

@@ -1557,6 +1557,10 @@ pub struct Element {
     /// The nets in a slab or a wall, when they are given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nets: Option<crate::reinforcement::Nets>,
+    /// The concrete cover of a slab or a wall, when it was given one; else the usual one (see
+    /// [`Element::covers`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<crate::reinforcement::Cover>,
     /// Reinforcement drawn besides the usual one: stirrups or bars over a stretch of a
     /// reinforced member, bars along a line in a slab with nets.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1599,12 +1603,23 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), reinforcement_areas: Vec::new(), shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, cover: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), reinforcement_areas: Vec::new(), shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), reinforcement_areas: self.reinforcement_areas.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        // a side with a cover of its own keeps it when its outline gets or loses a corner
+        let outline = |shape: &Shape| match shape {
+            Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, .. }, .. }) => outline.clone(),
+            _ => Vec::new(),
+        };
+        let cover = self.cover.clone().map(|c| if c.sides.is_empty() && c.classes.is_empty() { c } else { c.follow(&outline(&self.shape_in_project(grid)), &outline(&shape)) });
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), reinforcement_areas: self.reinforcement_areas.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, cover, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+    }
+
+    /// The concrete cover of its faces: its own, else the usual one.
+    pub fn covers(&self) -> crate::reinforcement::Cover {
+        self.cover.clone().unwrap_or_default()
     }
 
     /// Its definition in project coordinates.

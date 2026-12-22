@@ -609,7 +609,7 @@ impl Model {
             }
         }
         if let (Some(nets), Shape::Planar(p)) = (&element.nets, &element.shape) {
-            if let Ok(bars) = nets.solids(p, &self.openings_of(element.id), &element.extras) {
+            if let Ok(bars) = nets.solids(p, &self.openings_of(element.id), &element.extras, &element.covers()) {
                 parts.extend(bars.into_iter().map(|(_, solid)| Part { class: crate::reinforcement::BAR_CLASS, tile: element.tile, solid, material: Some(crate::reinforcement::BAR_MATERIAL.into()) }));
             }
         }

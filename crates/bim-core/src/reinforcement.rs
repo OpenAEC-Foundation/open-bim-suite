@@ -123,6 +123,8 @@ pub fn hairpin_solid(line: &crate::LinearDef, leg: f64) -> Result<crate::Solid, 
     Ok(solid)
 }
 
+mod cover;
 pub mod detailing;
 mod schedule;
+pub use cover::{face_on_ray, Cover, CoverFace};
 pub use schedule::*;

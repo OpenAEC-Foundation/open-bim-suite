@@ -622,6 +622,17 @@ pub enum Message {
     GridTool,
     /// Switches a reinforcement tool on or off.
     RebarTool(crate::app::kinds::modeller::rebar::RebarTool),
+    /// The cover the Cover tool gives a face, typed in millimetres.
+    CoverDepth(String),
+    /// The exposure class the Cover tool gives a face; the same again: none.
+    CoverClass(String),
+    /// The faces of the selected slab or wall get the cover their exposure class asks.
+    CoverByClass,
+    /// This side of the selected slab or wall has the cover of its sides again.
+    CoverSideClear(usize),
+    /// The nets of the selected slab or wall get a cover of their own, or lie inside that of
+    /// their element again.
+    CoverOwn(bool),
     /// Takes away one of the selected element's extras (stirrups or bars over a stretch, bars
     /// along a line), or makes it the next of its forms (below or on top, or hairpins).
     ExtraRemove(usize),

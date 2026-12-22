@@ -70,6 +70,13 @@ pub struct Modeller {
     /// that click's place is the first of `points`.
     pub rebar_tool: Option<crate::app::kinds::modeller::rebar::RebarTool>,
     pub rebar_on: Option<ElementId>,
+    /// The cover the Cover tool gives a face, as typed (millimetres); none: the usual one.
+    pub cover_typed: Option<String>,
+    /// The exposure class the Cover tool gives a face instead (the extension for a country):
+    /// its cover is then the one that asks.
+    pub cover_class: Option<String>,
+    /// The extension for the Netherlands is on (told by the shell).
+    pub netherlands: bool,
     /// Where the stretch or the line under way would end with a click where the cursor is
     /// (see `rebar::App::rebar_place`): the preview runs to it.
     pub rebar_at: Option<DVec3>,
@@ -230,6 +237,7 @@ impl Modeller {
     pub fn anew(&self) -> Modeller {
         Modeller {
             in_modeller: self.in_modeller,
+            netherlands: self.netherlands,
             join_word: self.join_word,
             fitting_words: self.fitting_words,
             top_word: self.top_word,
@@ -858,6 +866,13 @@ pub enum ElementField {
     /// A concrete member's reinforcement: its cover, the number and diameter of its top and
     /// bottom bars, and its stirrups' diameter and spacing.
     Cover,
+    /// The covers of a slab or a wall (see `bim_core::reinforcement::Cover`): under its top (a
+    /// wall: its right face), above its underside (its left face), at its sides, and at a side
+    /// with a cover of its own.
+    CoverTop,
+    CoverBottom,
+    CoverSides,
+    CoverSide(usize),
     TopBars,
     TopBar,
     BottomBars,
@@ -1756,6 +1771,8 @@ pub enum RebarTool {
     Bars,
     /// Hairpins along a line in a slab.
     Hairpins,
+    /// The concrete cover of the face of a slab or a wall that is clicked.
+    Cover,
 }
 
 impl RebarTool {
@@ -1765,6 +1782,7 @@ impl RebarTool {
             RebarTool::Stirrups => l.text("Beugels", "Stirrups"),
             RebarTool::Bars => l.text("Bijleg", "Extra bars"),
             RebarTool::Hairpins => l.text("Haarspelden", "Hairpins"),
+            RebarTool::Cover => l.text("Dekking", "Cover"),
         }
     }
 
@@ -1772,6 +1790,7 @@ impl RebarTool {
     pub fn hint(self, l: Language, started: bool) -> &'static str {
         match (self, started) {
             (RebarTool::Usual, _) => l.text("Klik een balk, kolom, vloer of wand · Esc: stoppen", "Click a beam, a column, a slab or a wall · Esc: stop"),
+            (RebarTool::Cover, _) => l.text("Klik een vlak van een vloer of wand · Esc: stoppen", "Click a face of a slab or a wall · Esc: stop"),
             (_, true) => l.text("Klik het einde · Esc: opnieuw", "Click the end · Esc: start again"),
             (RebarTool::Stirrups, false) => l.text("Klik op een balk of kolom waar het traject begint · Esc: stoppen", "Click a beam or a column where the stretch starts · Esc: stop"),
             (RebarTool::Bars, false) => l.text("Klik op een balk, kolom of vloer waar de bijleg begint · Esc: stoppen", "Click a beam, a column or a slab where the extra bars start · Esc: stop"),
