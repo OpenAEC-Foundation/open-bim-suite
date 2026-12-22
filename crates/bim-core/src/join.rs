@@ -1008,10 +1008,15 @@ pub fn finish(member: &Member, start: Option<Plane>, end: Option<Plane>, additio
     Ok(body)
 }
 
-/// `body` without `tool`. Where the two lie so that a rounded point falls on another edge and
+/// `body` without `tool` (see [`firmly`]).
+pub(crate) fn taken_out(body: &Solid, tool: &Solid) -> Result<Solid, Refusal> {
+    firmly(boolean, body, tool, BooleanOp::Difference)
+}
+
+/// `op` of `body` and `tool`, as `boolean` makes it. Where the two lie so that a rounded point falls on another edge and
 /// the result does not close, the tool is tried a hundredth of a millimetre aside: less than any
 /// shop cuts to, and enough to take the point off the edge.
-pub(crate) fn taken_out(body: &Solid, tool: &Solid) -> Result<Solid, Refusal> {
+pub(crate) fn firmly(boolean: impl Fn(&Solid, &Solid, BooleanOp) -> Result<Solid, Refusal>, body: &Solid, tool: &Solid, op: BooleanOp) -> Result<Solid, Refusal> {
     const ASIDE: [DVec3; 6] = [
         DVec3::new(1.3e-5, 0.7e-5, 0.9e-5),
         DVec3::new(-0.9e-5, 1.1e-5, -1.3e-5),
@@ -1020,8 +1025,8 @@ pub(crate) fn taken_out(body: &Solid, tool: &Solid) -> Result<Solid, Refusal> {
         DVec3::new(2.9e-5, 2.3e-5, -2.1e-5),
         DVec3::new(-3.7e-5, 3.1e-5, 4.1e-5),
     ];
-    match boolean(body, tool, BooleanOp::Difference) {
-        Err(Refusal::BooleanFailed) => ASIDE.iter().find_map(|by| boolean(body, &tool.translated(*by), BooleanOp::Difference).ok()).ok_or(Refusal::BooleanFailed),
+    match boolean(body, tool, op) {
+        Err(Refusal::BooleanFailed) => ASIDE.iter().find_map(|by| boolean(body, &tool.translated(*by), op).ok()).ok_or(Refusal::BooleanFailed),
         made => made,
     }
 }

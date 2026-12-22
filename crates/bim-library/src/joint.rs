@@ -336,7 +336,7 @@ impl Form {
             Form::Loops => &[Bolt, Length, Rows, Pitch, Edge, Gap],
             Form::Insert => &[Width, Height, Length, Depth, Thickness, Gap],
             Form::Hammer => &[Number, Pitch, Offset, Seam, Sides, Neck, NeckLength, HeadLength, HeadWidth, Depth, Stirrups, Stirrup, Bar, Length, Cover, Anchor],
-            Form::Slot => &[Number, Pitch, Offset, Width, Length, Depth, Bar, Cover, RingBars, Ring, Strip],
+            Form::Slot => &[Number, Pitch, Offset, Width, Length, Depth, Bar, Cover, RingBars, Ring, Strip, Anchor],
             Form::Ducts => &[Pitch, Edge, Inset, Flip, Bar, Duct, Length, Anchor],
             Form::SeamBar => &[Number, Pitch, Offset, Seam, Bar, Length, Height],
             Form::WeldPlates => &[Number, Width, Height, Thickness, Sides],
@@ -524,10 +524,10 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn the_catalogue_has_a_hundred_of_steel_twenty_of_timber_and_twenty_precast() {
+    fn the_catalogue_has_a_hundred_of_steel_twenty_of_timber_and_twenty_two_precast() {
         let all = read(CATALOGUE).unwrap();
         let of = |m: Material| all.iter().filter(|e| e.joint.of == m).count();
-        assert_eq!((of(Material::Steel), of(Material::Timber), of(Material::Precast)), (100, 20, 20));
+        assert_eq!((of(Material::Steel), of(Material::Timber), of(Material::Precast)), (100, 20, 22));
         assert_eq!(all.iter().map(|e| &e.key).collect::<HashSet<_>>().len(), all.len(), "a key once");
         assert_eq!(all.iter().map(|e| &e.nl).collect::<HashSet<_>>().len(), all.len(), "a Dutch name once");
         assert_eq!(all.iter().map(|e| &e.en).collect::<HashSet<_>>().len(), all.len(), "an English name once");

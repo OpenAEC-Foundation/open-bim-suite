@@ -89,7 +89,8 @@ pub fn palette(look: Look) -> Palette {
         text_muted: c.text_disabled,
         accent: c.accent,
         accent_hover: c.accent_hover,
-        accent_text: c.accent_text,
+        // (the text on the accent, not text in it: a primary button's)
+        accent_text: c.text_on_accent,
         hover: c.hover,
         active: c.selected,
         group_label: c.text_secondary,

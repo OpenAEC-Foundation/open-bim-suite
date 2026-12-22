@@ -64,9 +64,11 @@ fn material(m: Material, l: Language) -> &'static str {
 }
 
 /// Whether `count` elements selected can take `entry`: as many as it joins, or any number for one
-/// that stands on a single element (a base plate, the recesses of a floor): each gets its own.
+/// that stands on a single element (a base plate, the recesses of a floor): each gets its own;
+/// and for one of precast slabs and walls, which is made wherever those selected meet.
 fn joins(entry: &Entry, count: usize) -> bool {
-    count == usize::from(entry.joint.members) || (entry.joint.members == 1 && count > 1)
+    let members = usize::from(entry.joint.members);
+    count == members || count > members && (members == 1 || members <= 3 && bim_core::precast::joins_blocks(entry.joint.form))
 }
 
 /// Whether a size says nothing while another is off: the depth of a haunch that is not there.
@@ -79,7 +81,9 @@ fn idle(j: &Joint, p: Param) -> bool {
         Param::Pitch => j.count(Param::Number) == 1,
         Param::Seam => j.members != 1,
         Param::Sides => j.members == 1 && j.form == joint::Form::Hammer,
-        Param::Anchor => j.form == joint::Form::Hammer && j.count(Param::Sides) > 1,
+        Param::Anchor => j.form == joint::Form::Hammer && j.count(Param::Sides) > 1 || j.form == joint::Form::Slot && j.members != 1,
+        // slots in the ends of the slabs of a floor: what they bear on is not part of it
+        Param::Offset | Param::RingBars | Param::Ring | Param::Strip => j.members == 1 && j.form == joint::Form::Slot,
         _ => false,
     }
 }
@@ -191,12 +195,13 @@ pub impl App {
         }
     }
 
-    /// Makes connector `entry` of one element on each of `ids`, and selects them all. Where it
-    /// does not fit is said; does it fit nowhere, the list stays with the reason.
+    /// Makes connector `entry` on each of `ids`, or, for one of more precast slabs and walls,
+    /// wherever those meet, and selects them all. Where it does not fit is said; does it fit
+    /// nowhere, the list stays with the reason.
     fn place_connector_on_each(&mut self, entry: &Entry, ids: &[ElementId], name: &str, l: Language) {
-        let (mut made, mut refused) = (Vec::new(), None);
-        for id in ids {
-            match self.modeller.model.connect_with(&[*id], &entry.joint, name) {
+        let (mut made, mut refused) = (Vec::new(), Some(bim_core::Refusal::NotTouching));
+        for group in self.modeller.model.connector_groups(ids, &entry.joint) {
+            match self.modeller.model.connect_with(&group, &entry.joint, name) {
                 Ok((id, _)) => made.push(id),
                 Err(why) => refused = Some(why),
             }
@@ -209,7 +214,8 @@ pub impl App {
         self.modeller.connectors = Default::default();
         self.show_modelled();
         self.select_modelled_all(&made);
-        let on = l.text("{n} van {m} elementen", "{n} of {m} elements").replace("{n}", &made.len().to_string()).replace("{m}", &ids.len().to_string());
+        let on = if entry.joint.members == 1 { l.text("{n} van {m} elementen", "{n} of {m} elements") } else { l.text("{n} gemaakt tussen {m} elementen", "{n} made between {m} elements") };
+        let on = on.replace("{n}", &made.len().to_string()).replace("{m}", &ids.len().to_string());
         self.status = crate::app::Status::Loaded(format!("{name}: {on}"));
     }
 
@@ -235,7 +241,8 @@ pub impl App {
             let label = l.text("Verbinding maken", "Make the connection");
             let make = a11y::named(button(text(label).size(12)).padding([3, 10]).style(move |_, s| p.primary_button(s)).on_press_maybe(ready.then(|| send(ConnectorMessage::Pick(entry.key.clone(), l)))), Role::Button, label);
             let say = if ready && count > usize::from(entry.joint.members) {
-                l.text("Op elk van de {n} geselecteerde elementen.", "On each of the {n} selected elements.").replace("{n}", &count.to_string())
+                let on = if entry.joint.members == 1 { l.text("Op elk van de {n} geselecteerde elementen.", "On each of the {n} selected elements.") } else { l.text("Overal waar de {n} geselecteerde elementen elkaar raken.", "Wherever the {n} selected elements meet.") };
+                on.replace("{n}", &count.to_string())
             } else if ready { l.text("De elementen zijn geselecteerd.", "The elements are selected.").to_string() } else { needs(entry.joint.members) };
             rows = rows.push(row![picture(entry, 72.0), column![text(l.text2(&entry.nl, &entry.en)).size(12).color(p.text).wrapping(Wrapping::WordOrGlyph), small(say), make].spacing(4)].spacing(8));
         } else if count == 0 {

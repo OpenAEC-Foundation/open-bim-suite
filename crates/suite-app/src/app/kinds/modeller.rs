@@ -26,7 +26,8 @@ pub enum DimensionReference {
 
 #[derive(Debug, Default)]
 pub struct JoinGeometry {
-    pub unjoined: Vec<glam::Vec3>,
+    /// A corner of walls that could not be joined, and one of those walls.
+    pub unjoined: Vec<(ElementId, glam::Vec3)>,
     /// Connection, position, whether only visible on selection.
     pub nodes: Vec<(ElementId, glam::Vec3, bool)>,
 }

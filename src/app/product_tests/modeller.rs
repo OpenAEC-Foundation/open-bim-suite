@@ -10076,9 +10076,9 @@ pub mod join_finishes {
         let made = connectors(&app);
         assert_eq!(made.len(), 1, "refused: {:?}", app.modeller.refusal);
         let bars = |app: &App| app.modeller.model.evaluate(made[0].0).unwrap().iter().filter(|p| p.class == "IfcReinforcingBar").count();
-        assert_eq!(bars(&app), 12, "in both joints of the three slabs");
+        assert_eq!(bars(&app), 24, "two recesses in both joints of the three slabs");
         let _ = app.update(Message::ElementField(ElementField::Joint(Param::Seam), "1".into()));
-        assert_eq!(bars(&app), 6, "in the first joint only");
+        assert_eq!(bars(&app), 12, "in the first joint only");
         let _ = app.update(Message::Undo);
         let _ = app.update(Message::Undo);
         assert!(connectors(&app).is_empty());
@@ -10142,6 +10142,33 @@ pub mod join_finishes {
     }
 
     #[test]
+    fn the_marks_of_hidden_elements_are_hidden_with_them() {
+        let (mut app, a, _) = sharp_corner();
+        let marks = |app: &App| app.join_marks(iced::Color::BLACK, iced::Color::WHITE);
+        assert_eq!(marks(&app).unwrap().unjoined.len(), 1);
+        // one mark tells the corner of both walls: it is of the first, and goes with it
+        app.select_modelled(a);
+        let _ = app.update(Message::HideSelection);
+        assert!(marks(&app).is_none(), "{:?}", marks(&app).map(|m| m.unjoined));
+        let _ = app.update(Message::ShowAllElements);
+        assert_eq!(marks(&app).unwrap().unjoined.len(), 1);
+        // a connection goes with what it joins, or by itself
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let line = |a: DVec3, b: DVec3| Shape::Linear(LinearDef { start: a, end: b, profile: ProfileDef::Rectangle { width: 0.1, height: 0.2 }, roll: 0.0, role: Default::default() });
+        let one = app.add_element("Beam", None, line(DVec3::new(0.0, 0.0, 3.0), DVec3::new(4.0, 0.0, 3.0))).unwrap();
+        let two = app.add_element("Beam", None, line(DVec3::new(4.0, 0.0, 3.0), DVec3::new(4.0, 4.0, 3.0))).unwrap();
+        // the two are joined where they are drawn
+        assert_eq!(marks(&app).unwrap().marks.len(), 1);
+        app.select_modelled(one);
+        let _ = app.update(Message::HideSelection);
+        assert_eq!(marks(&app).map(|m| m.marks.len()), Some(1), "one of its members still shows");
+        app.select_modelled(two);
+        let _ = app.update(Message::HideSelection);
+        assert!(marks(&app).is_none());
+    }
+
+    #[test]
     fn a_corner_left_unjoined_is_marked_and_said_as_a_refusal_is() {
         let (mut app, a, b) = sharp_corner();
         // the kernel tells it, and the pane says so
@@ -10151,7 +10178,7 @@ pub mod join_finishes {
         // one mark for the corner, where the two ends lie, though both walls tell it
         let corners = app.unjoined_corners();
         assert_eq!(corners.len(), 1);
-        assert!((corners[0] - glam::Vec3::new(5.0, 0.0, 0.0)).length() < 1e-3, "{}", corners[0]);
+        assert!((corners[0].1 - glam::Vec3::new(5.0, 0.0, 0.0)).length() < 1e-3, "{}", corners[0].1);
         let marks = app.join_marks(iced::Color::BLACK, iced::Color::WHITE).expect("the mark is drawn");
         assert_eq!(marks.unjoined.len(), 1);
         // it stays while a tool is on, as a refusal does

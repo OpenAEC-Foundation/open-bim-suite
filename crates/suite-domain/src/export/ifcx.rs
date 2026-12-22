@@ -240,13 +240,86 @@ fn short(v: f32) -> f64 {
     v.to_string().parse().unwrap_or(f64::from(v))
 }
 
-fn mesh_data(points: Vec<[f32; 3]>, indices: Vec<u32>, colours: Vec<[u8; 4]>) -> Value {
-    let points: Vec<[f64; 3]> = points.into_iter().map(|p| p.map(short)).collect();
-    let mut mesh = json!({"points":points, "faceVertexIndices":indices});
-    if !colours.is_empty() {
-        mesh["openaec::vertexRGBA8"] = json!(colours);
+/// The mesh of a node, kept as it is until it is written: as a JSON value its numbers take ten
+/// times the memory, more than there is for a large model.
+struct MeshData {
+    points: Vec<[f32; 3]>,
+    indices: Vec<u32>,
+    colours: Vec<[u8; 4]>,
+}
+
+impl MeshData {
+    fn value(self) -> Value {
+        let points: Vec<[f64; 3]> = self.points.into_iter().map(|p| p.map(short)).collect();
+        let mut mesh = json!({"points":points, "faceVertexIndices":self.indices});
+        if !self.colours.is_empty() {
+            mesh["openaec::vertexRGBA8"] = json!(self.colours);
+        }
+        mesh
     }
-    mesh
+}
+
+impl serde::Serialize for MeshData {
+    // as its value is written, number for number
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = s.serialize_map(None)?;
+        map.serialize_entry("faceVertexIndices", &self.indices)?;
+        if !self.colours.is_empty() {
+            map.serialize_entry("openaec::vertexRGBA8", &self.colours)?;
+        }
+        map.serialize_entry("points", &self.points)?;
+        map.end()
+    }
+}
+
+/// The one key of what stands in the graph for a mesh: its place among the meshes beside it.
+const MESH_AT: &str = "\0mesh";
+
+/// The meshes of a graph beside it.
+#[derive(Default)]
+struct Meshes(Vec<MeshData>);
+
+impl Meshes {
+    fn keep(&mut self, points: Vec<[f32; 3]>, indices: Vec<u32>, colours: Vec<[u8; 4]>) -> Value {
+        self.0.push(MeshData { points, indices, colours });
+        json!({ MESH_AT: self.0.len() - 1 })
+    }
+
+    fn of(value: &Value) -> Option<usize> {
+        value.as_object().filter(|m| m.len() == 1)?.get(MESH_AT)?.as_u64().map(|k| k as usize)
+    }
+
+    /// Puts every mesh in its place in `value`.
+    fn fill(&mut self, value: &mut Value) {
+        if let Some(k) = Self::of(value) {
+            let mesh = std::mem::replace(&mut self.0[k], MeshData { points: Vec::new(), indices: Vec::new(), colours: Vec::new() });
+            *value = mesh.value();
+            return;
+        }
+        match value {
+            Value::Array(of) => of.iter_mut().for_each(|v| self.fill(v)),
+            Value::Object(of) => of.values_mut().for_each(|v| self.fill(v)),
+            _ => {}
+        }
+    }
+}
+
+/// A part of the graph, written with the meshes in their places.
+struct Written<'a>(&'a Value, &'a Meshes);
+
+impl serde::Serialize for Written<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let Written(value, meshes) = self;
+        if let Some(mesh) = Meshes::of(value).and_then(|k| meshes.0.get(k)) {
+            return mesh.serialize(s);
+        }
+        match value {
+            Value::Array(of) => s.collect_seq(of.iter().map(|v| Written(v, meshes))),
+            Value::Object(of) => s.collect_map(of.iter().map(|(k, v)| (k, Written(v, meshes)))),
+            other => other.serialize(s),
+        }
+    }
 }
 
 /// Writes the model and its document as an IFCX file named `file_name`.
@@ -254,7 +327,9 @@ pub fn write(model: &Model, document: &Document, file_name: &str, out: &mut impl
     if super::source::is_archive(Path::new(file_name)) {
         return Err(io::Error::other("Use a new .ifcx name for the editable project"));
     }
-    serde_json::to_writer(&mut *out, &write_value(model, document, file_name, false)).map_err(io::Error::other)
+    let mut meshes = Meshes::default();
+    let graph = graph(model, document, file_name, false, &mut meshes);
+    serde_json::to_writer(&mut *out, &Written(&graph, &meshes)).map_err(io::Error::other)
 }
 
 /// The path of the node of element `id` of the project whose base file is named `file_name`, in
@@ -279,6 +354,14 @@ fn node_path(paths: &HashMap<(usize, u64), String>, file_name: &str, layer: usiz
 /// so it keeps its path when another file of the project (a design option) holds it, or when the
 /// layers come in another order.
 pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: bool) -> Value {
+    let mut meshes = Meshes::default();
+    let mut graph = graph(model, document, file_name, stable, &mut meshes);
+    meshes.fill(&mut graph);
+    graph
+}
+
+/// That file with its meshes beside it.
+fn graph(model: &Model, document: &Document, file_name: &str, stable: bool, meshes: &mut Meshes) -> Value {
     let stem = Path::new(file_name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let project = uuid(&format!("{file_name}/project"));
     let building = uuid(&format!("{file_name}/building"));
@@ -400,12 +483,12 @@ pub fn write_value(model: &Model, document: &Document, file_name: &str, stable: 
                     "bsi::ifc::prop::Length": format!("{:.3} m", a.length),
                     "bsi::ifc::prop::Parts": a.parts.to_string(),
                     "bsi::ifc::presentation::diffuseColor": [rgba[0], rgba[1], rgba[2]],
-                    "usd::usdgeom::mesh": mesh_data(lifted(points), faces, colours),
+                    "usd::usdgeom::mesh": meshes.keep(lifted(points), faces, colours),
                 }}));
                 units.insert(a.mark.clone(), unit.into());
             }
             if units.is_empty() {
-                attributes.insert("usd::usdgeom::mesh".into(), mesh_data(lifted(points), faces, colours));
+                attributes.insert("usd::usdgeom::mesh".into(), meshes.keep(lifted(points), faces, colours));
                 data.push(json!({"path": path, "attributes": attributes}));
             } else {
                 data.push(json!({"path": path, "children": units, "attributes": attributes}));
@@ -640,7 +723,10 @@ mod tests {
     #[test]
     fn a_point_is_written_as_its_shortest_number_and_read_back_the_same() {
         let points = [[-0.26_f32, 30.4452229, 11.1623173], [1.0e-7, -1234.5678, 0.1], [f32::MIN_POSITIVE, 3.0, 16_777_215.0]];
-        let text = mesh_data(points.to_vec(), vec![0, 1, 2], Vec::new()).to_string();
+        let mesh = MeshData { points: points.to_vec(), indices: vec![0, 1, 2], colours: vec![[1, 2, 3, 255]; 3] };
+        let written = serde_json::to_string(&mesh).unwrap();
+        let text = mesh.value().to_string();
+        assert_eq!(written, text, "written as its value is");
         assert!(text.contains("[-0.26,"), "{text}");
         let read: Value = serde_json::from_str(&text).unwrap();
         for (row, p) in read["points"].as_array().unwrap().iter().zip(points) {

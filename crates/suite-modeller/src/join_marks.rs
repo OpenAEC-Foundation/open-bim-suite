@@ -1,8 +1,9 @@
 //! The marks of joins: a small diamond where the members of a join of modelled linear elements
 //! meet. A click on one selects its join, so a mitre or a butt (which has no body of its own)
 //! can be picked as an end plate can by its plate. A fitting between service runs (a bend, a tee,
-//! a transition) is a body of its own and is picked by it: it gets a mark only while selected,
-//! so a network of pipes is not hidden under its marks. Over a floor plan only the joins within
+//! a transition) is a body of its own and is picked by it, and so is a connector of slabs and
+//! walls: it gets a mark only while selected, so a network of pipes or a floor with its recesses
+//! is not hidden under its marks. Over a floor plan only the joins within
 //! the plan's range show: those of the other storeys are no part of it.
 //!
 //! The joints of walls are told as the kernel made them ([`bim_core::Model::wall_joints`]): the
@@ -47,7 +48,9 @@ pub impl App {
             geometry.nodes = self.modeller.model.iter().filter_map(|e| {
                 let Shape::Connection(c) = &e.shape else { return None };
                 let at = self.modeller.model.join_node(e.id).or_else(|| self.planar_join_node(e))?;
-                Some((e.id, at.as_vec3(), c.kind.is_fitting()))
+                // one with a body of its own in every slab or wall it joins is picked by that
+                let own = matches!(c.kind, bim_core::ConnectionKind::Joint(j) if bim_core::precast::joins_blocks(j.form));
+                Some((e.id, at.as_vec3(), own || c.kind.is_fitting()))
             }).collect();
             geometry
         });
@@ -61,14 +64,20 @@ pub impl App {
             .is_none_or(|entry| entry.model.layers.iter().enumerate().any(|(i, layer)| {
                 layer.name == "IfcWall" && self.visible.get(entry.layers.start + i).copied().unwrap_or(true)
             }));
-        let unjoined: Vec<_> = geometry.unjoined.iter().copied().filter(|p| walls_visible && within(*p)).collect();
+        // no mark of what Hide or Isolate took away: a join that is hidden, or all it joins
+        let entry = if self.models.len() == 1 { 0 } else { self.models.iter().position(|e| Some(e.model.id) == self.modeller.shown).unwrap_or(0) as u32 };
+        let hidden = |id: ElementId| !self.hidden.is_empty() && self.hidden.contains(&crate::units::UnitKey::Element(crate::model::ElementKey { model: entry, source: id.0 }));
+        let gone = |id: ElementId| {
+            hidden(id) || !self.hidden.is_empty() && matches!(self.modeller.model.get(id).map(|e| &e.shape), Some(Shape::Connection(c)) if c.members().all(hidden))
+        };
+        let unjoined: Vec<_> = geometry.unjoined.iter().filter(|(wall, p)| walls_visible && within(*p) && !hidden(*wall)).map(|(_, p)| *p).collect();
         if self.modeller.tool.is_some() || self.modeller.edit.is_some() || geometry.nodes.is_empty() {
             return (!unjoined.is_empty()).then(|| JoinMarks { marks: Vec::new(), unjoined, view_proj, ink, fill });
         }
         let picked = self.selected_modelled();
         let marks: Vec<_> = geometry.nodes.iter().filter_map(|&(id, at, fitting)| {
             let selected = picked.contains(&id);
-            (within(at) && (selected || !fitting)).then_some((id, at, selected))
+            (within(at) && (selected || !fitting) && !gone(id)).then_some((id, at, selected))
         }).collect();
         (!marks.is_empty() || !unjoined.is_empty()).then(|| JoinMarks { marks, unjoined, view_proj, ink, fill })
     }
@@ -125,9 +134,9 @@ pub impl App {
 
     /// The corners of walls that could not be joined, where their ends lie (scene coordinates):
     /// the end that is left square as it is. Each corner once, whichever wall tells it.
-    fn unjoined_corners(&self) -> Vec<Vec3> {
+    fn unjoined_corners(&self) -> Vec<(ElementId, Vec3)> {
         let grid = self.modeller.model.grid;
-        let mut corners: Vec<Vec3> = Vec::new();
+        let mut corners: Vec<(ElementId, Vec3)> = Vec::new();
         for e in self.modeller.model.iter() {
             let Shape::Planar(PlanarDef { form: PlanarForm::Wall { start, end, base, .. }, .. }) = e.shape_in_project(&grid) else { continue };
             for joint in self.modeller.model.wall_joints(e.id).into_iter().filter(|j| j.finish == WallFinish::Unjoined) {
@@ -137,8 +146,8 @@ pub impl App {
                     WallJointAt::Crossing => continue,
                 };
                 let corner = at.extend(base.max(joint.base)).as_vec3();
-                if !corners.iter().any(|c| c.distance(corner) < 1e-3) {
-                    corners.push(corner);
+                if !corners.iter().any(|(_, c)| c.distance(corner) < 1e-3) {
+                    corners.push((e.id, corner));
                 }
             }
         }

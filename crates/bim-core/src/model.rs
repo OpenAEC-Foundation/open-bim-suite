@@ -11,7 +11,7 @@ use glam::{DVec2, DVec3};
 use crate::join::{self, JoinKind, JoinResult, Member, MemberEnd};
 use crate::solid::{Plane, Solid};
 use crate::tile::{TileGrid, TileKey};
-use crate::boolean::{boolean, BooleanOp};
+use crate::boolean::{boolean, difference, BooleanOp};
 use crate::connector;
 use crate::Refusal;
 use serde::{Deserialize, Serialize};
@@ -299,6 +299,12 @@ impl Model {
             return None;
         }
         if let Some(at) = self.movable_node(id) { return Some(at); }
+        // a connector of slabs and walls: the middle of the floor, or of where they meet
+        if let ConnectionKind::Joint(j) = &c.kind {
+            if crate::precast::joins_blocks(j.form) {
+                return self.blocks_node(c);
+            }
+        }
         // a connector of one member: the end it is on
         if c.primary == c.secondary {
             let (_, made) = self.join(c).ok()?;
@@ -632,9 +638,15 @@ impl Model {
         // the recesses of connectors between precast slabs and walls; one that cannot be made is
         // left out (a straight member has its own among the joins of its ends)
         if !matches!(element.shape, Shape::Linear(_)) {
-            for tool in self.recesses(element) {
-                if let Ok(rest) = take_out(&parts, std::slice::from_ref(&tool)) {
-                    parts = rest;
+            let tools = self.recesses(element);
+            match take_out(&parts, &tools) {
+                Ok(rest) => parts = rest,
+                Err(_) => {
+                    for tool in &tools {
+                        if let Ok(rest) = take_out(&parts, std::slice::from_ref(tool)) {
+                            parts = rest;
+                        }
+                    }
                 }
             }
         }
@@ -1142,9 +1154,21 @@ fn overlaps(a: &Solid, b: &Solid) -> bool {
 fn take_out(parts: &[Part], tools: &[Solid]) -> Result<Vec<Part>, Refusal> {
     let mut out = Vec::with_capacity(parts.len());
     for part in parts {
+        let near: Vec<Solid> = tools.iter().filter(|t| overlaps(t, &part.solid)).cloned().collect();
+        if near.len() > 1 {
+            // all at once; one after another where that does not close
+            match difference(&part.solid, &near) {
+                Ok(solid) => {
+                    out.push(Part { solid, ..part.clone() });
+                    continue;
+                }
+                Err(Refusal::Empty) => continue,
+                Err(_) => {}
+            }
+        }
         let mut solid = Some(part.solid.clone());
-        for t in tools.iter().filter(|t| overlaps(t, &part.solid)) {
-            solid = match solid.map(|s| boolean(&s, t, BooleanOp::Difference)) {
+        for t in &near {
+            solid = match solid.map(|s| difference(&s, std::slice::from_ref(t))) {
                 Some(Ok(rest)) => Some(rest),
                 Some(Err(Refusal::Empty)) | None => None,
                 Some(Err(other)) => return Err(other),

@@ -121,6 +121,97 @@ impl Block {
     }
 }
 
+/// A slab of a floor as it lies: from `left` to `right` across its span, measured from `origin`
+/// square to `along` (the way it spans), within the floor's outline `ring` in that frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plank {
+    pub origin: DVec2,
+    pub along: DVec2,
+    pub left: f64,
+    pub right: f64,
+    /// Where its cores are, as `left`.
+    pub cores: Vec<f64>,
+    pub ring: Vec<DVec2>,
+    pub bottom: f64,
+    pub top: f64,
+}
+
+impl Plank {
+    fn at(&self, u: f64, v: f64) -> DVec2 {
+        self.origin - self.along.perp() * u + self.along * v
+    }
+
+    /// Where the line at `u` runs within the floor: from and to, each stretch of it.
+    fn runs(&self, u: f64) -> Vec<[f64; 2]> {
+        let n = self.ring.len();
+        let mut hits: Vec<f64> = (0..n)
+            .filter_map(|i| {
+                let (a, b) = (self.ring[i], self.ring[(i + 1) % n]);
+                ((a.x > u) != (b.x > u)).then(|| a.y + (u - a.x) / (b.x - a.x) * (b.y - a.y))
+            })
+            .collect();
+        hits.sort_by(f64::total_cmp);
+        hits.chunks_exact(2).map(|c| [c[0], c[1]]).filter(|[a, b]| b - a > 0.02).collect()
+    }
+
+    /// The `n` places `pitch` apart about the slab's middle, each at the core nearest to it.
+    fn places(&self, n: usize, pitch: f64, wide: f64) -> Vec<f64> {
+        let mid = (self.left + self.right) / 2.0;
+        let mut out: Vec<f64> = Vec::new();
+        for k in 0..n.max(1) {
+            let want = mid + (k as f64 - (n.max(1) - 1) as f64 / 2.0) * pitch;
+            let free = self.cores.iter().copied().filter(|c| out.iter().all(|o| (o - c).abs() > wide));
+            let at = if self.cores.is_empty() { Some(want) } else { free.min_by(|a, b| (a - want).abs().total_cmp(&(b - want).abs())) };
+            out.extend(at.filter(|u| u - wide / 2.0 > self.left + 0.02 && u + wide / 2.0 < self.right - 0.02));
+        }
+        out
+    }
+}
+
+/// A floor of slabs as the connectors of one floor see it: all of it as one block, the slabs
+/// either side of each of its joints, and its slabs.
+#[derive(Debug, Clone, Default)]
+pub struct Floor {
+    pub whole: Option<Block>,
+    pub seams: Vec<[Block; 2]>,
+    pub planks: Vec<Plank>,
+}
+
+impl Floor {
+    /// The floor's outer sides that run along its slabs, each with a strip `wide` beside it.
+    fn sides(&self, wide: f64) -> Vec<[Block; 2]> {
+        let (Some(whole), Some(plank)) = (&self.whole, self.planks.first()) else { return Vec::new() };
+        whole
+            .sides()
+            .filter(|s| s.length > 1.5 && s.t.dot(plank.along).abs() > 0.94)
+            .map(|s| {
+                let (a, b) = (s.a, s.a + s.t * s.length);
+                [whole.clone(), Block::new(vec![a, b, b + s.n * wide, a + s.n * wide], whole.bottom, whole.top)]
+            })
+            .collect()
+    }
+
+    /// The pairs of blocks the connector `j` of one floor is made between.
+    fn pairs(&self, j: &Joint) -> Cow<'_, [[Block; 2]]> {
+        if j.form == Form::Hammer && j.count(P::Sides) < 2 {
+            Cow::Owned(self.sides(j.get(P::Anchor) + 0.05))
+        } else {
+            Cow::Borrowed(&self.seams)
+        }
+    }
+
+    /// The sizes of `j` that fit the first of its places they can be made to fit.
+    pub fn fitted(&self, j: &Joint) -> Result<Joint, Refusal> {
+        if j.form == Form::Slot {
+            let thin = self.whole.as_ref().map_or(0.0, Block::height);
+            let tried = j.with(P::Depth, j.get(P::Depth).min((0.6 * thin * 100.0).floor() / 100.0));
+            return in_floor(&tried, self).map(|_| tried);
+        }
+        let two = between(j);
+        self.pairs(j).iter().find_map(|s| fitted(&two, s).ok()).map(|fits| fits.joining(1)).ok_or(Refusal::BoltsDoNotFit)
+    }
+}
+
 /// The stretch two blocks face each other over: `at` its start on the first block's face, `t`
 /// along it, `n` from the first to the second, `gap` wide and `length` long.
 #[derive(Debug, Clone, Copy)]
@@ -269,9 +360,18 @@ impl Make<'_> {
     }
 
     /// The places of `n` a pitch apart, the first `Offset` from the start of `length` (in the
-    /// middle for none), each with `half` of it to both sides.
+    /// middle for none), each with `half` of it to both sides. With no pitch they are spread over
+    /// the length, each in the middle of its share (two at a quarter and three quarters), and as
+    /// many as leave room between them.
     fn places(&self, n: usize, length: f64, half: f64) -> Result<Vec<f64>, Refusal> {
-        let n = n.max(1);
+        let mut n = n.max(1);
+        if n > 1 && self.get(P::Pitch) <= 0.0 {
+            n = n.min((length / (4.0 * half)).floor().max(1.0) as usize);
+            if n > 1 {
+                let share = length / n as f64;
+                return Ok((0..n).map(|k| (k as f64 + 0.5) * share).collect());
+            }
+        }
         let run = self.get(P::Pitch) * (n - 1) as f64;
         let first = if self.get(P::Offset) > 0.0 { self.get(P::Offset) } else { (length - run) / 2.0 };
         if first < half - 1e-6 || first + run + half > length + 1e-6 || n > 1 && self.get(P::Pitch) < 2.0 * half {
@@ -439,6 +539,49 @@ impl Make<'_> {
             }
         }
         self.bearing(support, &seams, decks)
+    }
+
+    /// Slots in the cores at both ends of a slab of a floor, a coupling bar in each that runs on
+    /// past the end over what the slab bears on, hooked down there round the bars of the edge.
+    fn slots(&mut self, plank: &Plank) -> Result<(), Refusal> {
+        let (wide, long, deep, over) = (self.get(P::Width), self.get(P::Length), self.get(P::Depth), self.get(P::Anchor));
+        let (d, cover) = (self.get(P::Bar), self.get(P::Cover));
+        let (top, height) = (plank.top, plank.top - plank.bottom);
+        if deep > 0.8 * height + 1e-9 || deep < 2.0 * cover + d + 0.01 || wide < d + 0.02 || long < 2.0 * cover {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        let mut fits = false;
+        for u in plank.places(self.j.count(P::Number), self.get(P::Pitch), wide) {
+            let (l, r) = (u - wide / 2.0, u + wide / 2.0);
+            let (near, far) = (plank.runs(l), plank.runs(r));
+            if near.len() != far.len() {
+                continue;
+            }
+            for (a, b) in near.iter().zip(&far) {
+                // no more than a third of a short slab from each end
+                let long = long.min((a[1].min(b[1]) - a[0].max(b[0])) / 3.0);
+                if long < 0.15 {
+                    continue;
+                }
+                fits = true;
+                for (end, out) in [(0, -1.0), (1, 1.0)] {
+                    let (el, er) = (a[end], b[end]);
+                    let back = if out < 0.0 { el.max(er) + long } else { el.min(er) - long };
+                    let shape = |past: f64| Block::new(vec![plank.at(l, back), plank.at(r, back), plank.at(r, er + out * past), plank.at(l, el + out * past)], 0.0, 1.0).outline;
+                    self.r.removals.push((0, Self::flat(shape(PAST), top - deep, top + PAST)?));
+                    let fill = Self::flat(shape(0.0), top - deep, top)?;
+                    self.part(PART, "concrete", fill);
+                    let (hi, lo) = (top - cover - d / 2.0, top - deep + cover + d / 2.0);
+                    let tip = (el + er) / 2.0 + out * (over - cover - d / 2.0);
+                    let mut path = vec![plank.at(u, back + out * cover).extend(hi), plank.at(u, tip).extend(hi)];
+                    if over > cover + 3.0 * d && hi - lo > 2.6 * d {
+                        path.push(plank.at(u, tip).extend(lo));
+                    }
+                    self.steel(&path, d, false)?;
+                }
+            }
+        }
+        if fits { Ok(()) } else { Err(Refusal::BoltsDoNotFit) }
     }
 
     /// The strips the slabs lie on, where they are held off their support.
@@ -641,8 +784,8 @@ pub fn fitted(j: &Joint, blocks: &[Block]) -> Result<Joint, Refusal> {
     Err(first)
 }
 
-/// The connector `j` as it is between two blocks: one for the joints within a floor joins the
-/// slabs either side of each.
+/// The connector `j` as it is between two blocks: one of a single floor joins the slabs either
+/// side of each joint, or a slab and what is beside it.
 pub fn between(j: &Joint) -> Cow<'_, Joint> {
     if joins_blocks(j.form) && j.members == 1 {
         Cow::Owned(j.joining(2))
@@ -651,20 +794,37 @@ pub fn between(j: &Joint) -> Cow<'_, Joint> {
     }
 }
 
-/// What `j` makes in the joints of a floor whose slabs meet at `seams`, all of it done to the
-/// one floor: in joint `Seam`, or in each one where it fits.
-pub fn in_floor(j: &Joint, seams: &[[Block; 2]]) -> Result<JoinResult, Refusal> {
+/// What `j` makes in one floor, all of it done to that floor: slots in the ends of its slabs,
+/// hammerheads along its outer sides, or either in joint `Seam` between its slabs (in each one
+/// for none), where it fits.
+pub fn in_floor(j: &Joint, floor: &Floor) -> Result<JoinResult, Refusal> {
+    j.check().map_err(|_| Refusal::NotPositive)?;
     let two = between(j);
     let one = j.count(P::Seam);
     let mut all = JoinResult::default();
     let mut why = Refusal::NotTouching;
-    for (k, pair) in seams.iter().enumerate() {
+    if j.form == Form::Slot {
+        for plank in &floor.planks {
+            let mut make = Make { j, r: JoinResult::default() };
+            match make.slots(plank) {
+                Ok(()) => {
+                    all.removals.extend(make.r.removals);
+                    all.parts.extend(make.r.parts);
+                }
+                Err(e) => why = e,
+            }
+        }
+        return if all.parts.is_empty() { Err(why) } else { Ok(all) };
+    }
+    // (what is beside an outer side is not there: nothing is taken out of it)
+    let outer = j.form == Form::Hammer && j.count(P::Sides) < 2;
+    for (k, pair) in floor.pairs(j).iter().enumerate() {
         if one != 0 && one != k + 1 {
             continue;
         }
         match cuts(&two, pair) {
             Ok(made) => {
-                all.removals.extend(made.removals.into_iter().map(|(_, s)| (0, s)));
+                all.removals.extend(made.removals.into_iter().filter(|(k, _)| !outer || *k == 0).map(|(_, s)| (0, s)));
                 all.parts.extend(made.parts);
             }
             Err(e) => why = e,

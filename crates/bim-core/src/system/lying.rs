@@ -15,9 +15,10 @@
 //!   end.
 
 use super::{faces, Face};
-use crate::precast::Block;
-use crate::boolean::{boolean, BooleanOp};
+use crate::precast::{Block, Plank};
+use crate::boolean::{boolean_whole, BooleanOp};
 use crate::element::{Opening, PartSolid, SystemDef};
+use crate::join::firmly;
 use crate::profile::Profile;
 use crate::solid::{Axes, Plane, Solid};
 use crate::{Refusal, LINEAR_TOLERANCE};
@@ -58,7 +59,7 @@ pub(super) fn bounded(s: &SystemDef) -> Result<Option<(SystemDef, Vec<DVec2>)>, 
 
 /// The slabs of lying system `s` as one block: its outline, from the underside to the top of its
 /// slabs (its layers left out). None for a standing system.
-pub(crate) fn deck(s: &SystemDef) -> Option<Block> {
+pub fn deck(s: &SystemDef) -> Option<Block> {
     if !s.lies() {
         return None;
     }
@@ -96,7 +97,7 @@ pub fn turned(s: &SystemDef, dir: DVec2) -> Option<SystemDef> {
 
 /// The slabs either side of each joint between two bays of lying system `s`, over the length
 /// they have there within its outline.
-pub(crate) fn slab_seams(s: &SystemDef) -> Vec<[Block; 2]> {
+pub fn slab_seams(s: &SystemDef) -> Vec<[Block; 2]> {
     let Some(whole) = deck(s) else { return Vec::new() };
     let bounded = bounded(s).ok().flatten();
     let s = bounded.as_ref().map_or(s, |(rectangle, _)| rectangle);
@@ -124,6 +125,45 @@ pub(crate) fn slab_seams(s: &SystemDef) -> Vec<[Block; 2]> {
             Some([slab(w[0] + half, w[1] - half), slab(w[1] + half, w[2] - half)])
         })
         .collect()
+}
+
+/// The slabs of lying system `s`, each with where its cores are.
+pub fn planks(s: &SystemDef) -> Vec<Plank> {
+    let Some(whole) = deck(s) else { return Vec::new() };
+    let bounded = bounded(s).ok().flatten();
+    let s = bounded.as_ref().map_or(s, |(rectangle, _)| rectangle);
+    let Some(dir) = (s.end - s.start).try_normalize() else { return Vec::new() };
+    let up = dir.perp();
+    let ring: Vec<DVec2> = whole.outline.iter().map(|p| DVec2::new((*p - s.start).dot(dir), (*p - s.start).dot(up))).collect();
+    let face = &faces(s)[0];
+    let (length, half) = (s.start.distance(s.end), face.width() / 2.0);
+    let lines = face.lines(length);
+    let cores = s.system_type.as_ref().and_then(|t| t.cores).map(|c| (f64::from(c.count), c.count));
+    let whole_bay = lines.windows(2).map(|u| u[1] - u[0]).fold(face.spacing.x, f64::max);
+    lines
+        .windows(2)
+        .enumerate()
+        .map(|(k, w)| {
+            // (no joint at the floor's own edges)
+            let left = if k == 0 { w[0] } else { w[0] + half };
+            let right = if k + 2 == lines.len() { w[1] } else { w[1] - half };
+            let cores = cores.map_or(Vec::new(), |(many, count)| {
+                let pitch = (whole_bay - 2.0 * half - 2.0 * EDGE) / many;
+                let first = core_edge(&lines, whole_bay, 2.0 * half, (w[0] + w[1]) / 2.0);
+                (0..count).map(|k| first + (f64::from(k) + 0.5) * pitch).filter(|c| *c > left && *c < right).collect()
+            });
+            Plank { origin: s.start, along: up, left, right, cores, ring: ring.clone(), bottom: whole.bottom, top: whole.top }
+        })
+        .collect()
+}
+
+/// Where the cores of the slab at `mid` along a system are spread from: the edge of the whole slab
+/// it is (a piece of), from the joint before it, or, a fitting slab at the system's start, up to the
+/// joint after it. `lines` are the system's joints, `w` wide, a `whole` slab apart.
+fn core_edge(lines: &[f64], whole: f64, w: f64, mid: f64) -> f64 {
+    let bay = lines.iter().rposition(|u| *u <= mid).unwrap_or(0).min(lines.len() - 2);
+    let from = if bay == 0 && lines[1] - lines[0] < whole - LINEAR_TOLERANCE { lines[1] - whole } else { lines[bay] };
+    from + w / 2.0 + EDGE
 }
 
 /// The slabs' seams either side of opening `o` in a face whose bays lie between `lines`, with
@@ -287,7 +327,7 @@ fn ends(r: [f64; 4], ring: &[DVec2]) -> Option<[[f64; 2]; 2]> {
 
 /// `part` less `tool`; `None` when nothing of it is left.
 fn less(part: &PartSolid, tool: &Solid) -> Result<Option<PartSolid>, Refusal> {
-    match boolean(&part.solid, tool, BooleanOp::Difference) {
+    match firmly(boolean_whole, &part.solid, tool, BooleanOp::Difference) {
         Ok(solid) => Ok(Some(PartSolid { solid, ..part.clone() })),
         Err(Refusal::Empty) => Ok(None),
         Err(refusal) => Err(refusal),
@@ -349,7 +389,7 @@ pub(super) fn finish(s: &SystemDef, f: &Face, length: f64, top: f64, outline: Op
             match lies(at, ring) {
                 Lies::Inside => {}
                 Lies::Outside => continue,
-                Lies::Across => match boolean(&part.solid, edge, BooleanOp::Intersection) {
+                Lies::Across => match firmly(boolean_whole, &part.solid, edge, BooleanOp::Intersection) {
                     Ok(solid) => part.solid = solid,
                     Err(Refusal::Empty) => continue,
                     Err(refusal) => return Err(refusal),
@@ -405,12 +445,7 @@ fn cored(s: &SystemDef, f: &Face, length: f64, outline: Option<&[DVec2]>, parts:
             let [u0, v0, u1, v1] = footprint(s, dir, &part.solid);
             let (lo, hi) = part.solid.bounds();
             let depth = hi.z - lo.z;
-            // the whole slab it is (a piece of): from the joint before it, or, a fitting slab at
-            // the system's start, up to the joint after it
-            let mid = (u0 + u1) / 2.0;
-            let bay = lines.iter().rposition(|u| *u <= mid).unwrap_or(0).min(lines.len() - 2);
-            let from = if bay == 0 && lines[1] - lines[0] < whole - tol { lines[1] - whole } else { lines[bay] };
-            let first = from + w / 2.0 + EDGE;
+            let first = core_edge(&lines, whole, w, (u0 + u1) / 2.0);
             let holes: Vec<Vec<DVec2>> = (0..cores.count)
                 .map(|k| first + (f64::from(k) + 0.5) * pitch)
                 .filter(|c| c - r >= u0 + COVER - tol && c + r <= u1 - COVER + tol)
@@ -526,6 +561,40 @@ mod tests {
             assert!((c.solid.volume() - same.volume()).abs() < 1e-9, "{} {}", c.solid.volume(), same.volume());
             assert!(2 * same.positions.len() > 3 * c.solid.positions.len(), "{} {}", same.positions.len(), c.solid.positions.len());
         }
+    }
+
+    #[test]
+    fn a_narrow_floor_askew_to_its_slabs_is_cut_whichever_way_they_run() {
+        // floors beside a core of a building on a curve, each laid along each of its sides
+        let rings: [&[[f64; 2]]; 5] = [
+            &[[60.249, -16.74], [59.792, -19.702], [54.494, -18.89], [54.961, -15.924]],
+            &[[63.277, -17.402], [62.883, -19.973], [54.537, -18.694], [54.818, -16.863], [51.665, -16.38], [51.778, -15.639]],
+            &[[51.611, -15.411], [63.514, -17.236], [63.06, -20.201], [51.156, -18.376]],
+            &[[20.287, -3.965], [19.65, -4.884], [15.826, -3.148], [16.239, -2.237], [17.282, -2.601], [16.189, -2.105], [13.715, -7.8], [17.163, -9.707], [20.78, -11.347], [24.506, -12.919], [27.155, -7.083]],
+            &[[136.442, -3.888], [136.979, -5.072], [138.072, -4.576], [139.229, -7.125], [142.052, -5.844], [143.042, -8.025], [139.585, -9.715], [135.984, -11.347], [132.442, -12.841], [131.45, -10.657], [134.0, -9.499], [132.305, -5.766]],
+        ];
+        let mut refused = Vec::new();
+        for (r, ring) in rings.iter().enumerate() {
+            let ring: Vec<DVec2> = ring.iter().map(|p| DVec2::from_array(*p)).collect();
+            let n = ring.len();
+            let area = (0..n).map(|i| ring[i].perp_dot(ring[(i + 1) % n])).sum::<f64>().abs() / 2.0;
+            for depth in [200, 260, 320] {
+                for i in 0..n {
+                    let laid = SystemDef { outline: ring.clone(), ..hollow(4.8, 6.0, &format!("system.hollow-core-{depth}")) };
+                    let laid = super::turned(&laid, ring[(i + 1) % n] - ring[i]).unwrap();
+                    match parts(&laid) {
+                        Ok(made) => {
+                            made.iter().for_each(|p| p.solid.check().unwrap());
+                            let all: f64 = made.iter().map(|p| p.solid.volume()).sum();
+                            let whole = area * f64::from(depth) / 1000.0;
+                            assert!(all < whole * 1.001 && all > whole * 0.4, "{r} {depth} {i}: {all} of {whole}");
+                        }
+                        Err(e) => refused.push((r, depth, i, e)),
+                    }
+                }
+            }
+        }
+        assert!(refused.is_empty(), "{} {refused:?}", refused.len());
     }
 
     #[test]
