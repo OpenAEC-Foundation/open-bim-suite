@@ -518,7 +518,7 @@ pub fn cover_path(id: &str) -> String {
 pub fn node(service: &ServiceType) -> Value {
     let (class, predefined) = service.carrier.ifc();
     json!({"path": path(&service.id), "attributes": {
-        "bsi::ifc::class": {"code": class},
+        "bsi::ifc::class": crate::schema::class_value(class),
         "bsi::ifc::prop::Name": service.name(Lang::En),
         "bsi::ifc::prop::PredefinedType": predefined,
         SERVICE_TYPE: service,
@@ -529,7 +529,7 @@ pub fn node(service: &ServiceType) -> Value {
 /// The node of a cover type, named with `materials`.
 pub fn cover_node(cover: &CoverType, materials: &[Material]) -> Value {
     json!({"path": cover_path(&cover.id), "attributes": {
-        "bsi::ifc::class": {"code": "IfcCoveringType"},
+        "bsi::ifc::class": crate::schema::class_value("IfcCoveringType"),
         "bsi::ifc::prop::Name": cover.name(materials, Lang::En),
         "bsi::ifc::prop::PredefinedType": "INSULATION",
         COVER_TYPE: cover,

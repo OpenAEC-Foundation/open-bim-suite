@@ -93,6 +93,10 @@ pub fn option_layer(base_name: &str, id: &str, name: &str, full: &Value, base: &
     // the layer sets they use
     let sets: BTreeSet<String> = data.iter().filter_map(|n| n["attributes"][super::ifcx::LAYER_SET_USAGE]["layerSet"].as_str().map(str::to_string)).collect();
     data.extend(full.iter().filter(|n| n["path"].as_str().is_some_and(|p| sets.contains(p))).cloned());
+    // and the materials of those the base file has no node of
+    let known: BTreeSet<&str> = base.iter().filter_map(|n| n["path"].as_str()).collect();
+    let materials: BTreeSet<String> = data.iter().filter_map(|n| n["attributes"][super::ifcx::MATERIAL_LAYERS]["layers"].as_array()).flatten().filter_map(|l| l["material"].as_str()).filter(|m| !known.contains(m)).map(str::to_string).collect();
+    data.extend(full.iter().filter(|n| n["path"].as_str().is_some_and(|p| materials.contains(p))).cloned());
     data.extend(places.into_iter().map(|(path, children)| json!({ "path": path, "children": children })));
     // the joins of its elements to the base, which a base element's node held: on the option's
     // own node, with what marks the file
@@ -111,7 +115,7 @@ pub fn option_layer(base_name: &str, id: &str, name: &str, full: &Value, base: &
     data.push(json!({ "path": uuid(&format!("{base_name}/option/{id}")), "attributes": attributes }));
     json!({
         "header": header(&option_file(id)),
-        "imports": [{ "uri": format!("../{base_name}") }],
+        "imports": [bim_library::schema::import(), { "uri": format!("../{base_name}") }],
         "schemas": {},
         "data": data,
     })
@@ -120,7 +124,7 @@ pub fn option_layer(base_name: &str, id: &str, name: &str, full: &Value, base: &
 /// The file of the variant named `name` of the project whose base file is `base_name`, that builds
 /// `options` (their ids): it imports the base file and their files, and says what it is.
 pub fn variant_layer(base_name: &str, name: &str, options: &[String]) -> Value {
-    let mut imports = vec![json!({ "uri": format!("../{base_name}") })];
+    let mut imports = vec![bim_library::schema::import(), json!({ "uri": format!("../{base_name}") })];
     imports.extend(options.iter().map(|o| json!({ "uri": format!("../{}", option_file(o)) })));
     json!({
         "header": header(&variant_file(name)),
@@ -240,7 +244,7 @@ mod tests {
         let p = |id| super::super::ifcx::stable_element_path("huis.ifcx", id);
         let layer = option_layer("huis.ifcx", "ext", "Extension", &full_file(), &base_file(), &[7, 8], &[3], &[9]);
         assert_eq!(layer["header"]["id"], "options/ext.ifcx");
-        assert_eq!(layer["imports"], json!([{ "uri": "../huis.ifcx" }]));
+        assert_eq!(layer["imports"], json!([bim_library::schema::import(), { "uri": "../huis.ifcx" }]));
         let data = layer["data"].as_array().unwrap();
         let paths: Vec<&str> = data.iter().filter_map(|n| n["path"].as_str()).collect();
         assert!(paths.contains(&p(7).as_str()) && paths.contains(&p(8).as_str()));
@@ -266,11 +270,12 @@ mod tests {
         let data = full["data"].as_array_mut().unwrap();
         let seven = data.iter_mut().find(|n| n["path"] == p(7).as_str()).unwrap();
         seven["attributes"]["openaec::materialLayerSetUsage"] = json!({ "layerSet": "ls" });
-        data.push(json!({ "path": "ls", "attributes": { "openaec::materialLayers": { "name": "brick" } } }));
+        data.push(json!({ "path": "ls", "attributes": { "openaec::materialLayers": { "name": "brick", "layers": [{ "material": "m", "thicknessM": 0.1 }] } } }));
+        data.push(json!({ "path": "m", "attributes": { "openaec::material": { "name": "brick" } } }));
         data.push(json!({ "path": "other", "attributes": { "openaec::materialLayers": { "name": "unused" } } }));
         let layer = option_layer("huis.ifcx", "ext", "Extension", &full, &base_file(), &[7, 8], &[3], &[]);
         let paths: Vec<&str> = layer["data"].as_array().unwrap().iter().filter_map(|n| n["path"].as_str()).collect();
-        assert!(paths.contains(&"ls") && !paths.contains(&"other"), "{paths:?}");
+        assert!(paths.contains(&"ls") && paths.contains(&"m") && !paths.contains(&"other"), "{paths:?}");
     }
 
     #[test]

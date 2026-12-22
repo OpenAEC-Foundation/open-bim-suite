@@ -9,7 +9,7 @@ import { measured, takeOff, toCsv } from "./takeoff.js";
 // in the view (taken over from its measurements, which stay drawn in 3D) or typed in. The own
 // lines are kept in the project file (`openaec::platform.takeoff`).
 
-const saved = (project) => project.source.data.find((n) => n.attributes?.["openaec::project"])?.attributes?.["openaec::platform"]?.takeoff ?? { own: [] };
+const saved = (project) => project.source.data.find((n) => n.attributes?.["o3v::project"])?.attributes?.["openaec::platform"]?.takeoff ?? { own: [] };
 const n = (v, digits = 2) => (v ? v.toLocaleString("en", { minimumFractionDigits: digits, maximumFractionDigits: digits }) : "");
 
 async function elementsShown(run) {

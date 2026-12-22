@@ -310,7 +310,7 @@ impl Item<'_> {
         json!({
             "path": self.path(),
             "attributes": {
-                "bsi::ifc::class": {"code": self.series.class},
+                "bsi::ifc::class": crate::schema::class_value(&self.series.class),
                 "bsi::ifc::prop::Name": self.component.name,
                 "bsi::ifc::prop::PredefinedType": self.series.predefined,
                 nlsfb::CLASS: nlsfb::class_value(&self.series.nlsfb),

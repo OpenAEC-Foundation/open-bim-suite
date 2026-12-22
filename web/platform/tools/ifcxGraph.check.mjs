@@ -3,7 +3,7 @@ import { indexGraph } from "../src/ifcxGraph.js";
 
 const models = ["a.ifcx", "b.ifcx", "c.ifc"].map((path) => ({ path, party: "A" }));
 const file = { data: [
-  { path: "root", children: { floor: "level" }, attributes: { "openaec::project": { models } } },
+  { path: "root", children: { floor: "level" }, attributes: { "o3v::project": { models } } },
   { path: "level", attributes: { "bsi::ifc::class": { code: "IfcBuildingStorey" } } },
   { path: "level", attributes: { "bsi::ifc::prop::Name": "Ground" }, inherits: { material: "wood" } },
   { path: "wood" },

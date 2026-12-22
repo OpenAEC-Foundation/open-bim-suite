@@ -52,6 +52,7 @@ pub mod ocondat;
 pub mod physics;
 pub mod profile;
 pub mod remote;
+pub mod schema;
 pub mod service;
 pub mod standard;
 pub mod system;

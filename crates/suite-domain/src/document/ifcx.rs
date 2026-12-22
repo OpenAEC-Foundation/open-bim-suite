@@ -1,4 +1,5 @@
 use super::*;
+use bim_library::schema::without_nulls;
 
 /// The IfcX class of a level.
 pub const STOREY_CLASS: &str = "IfcBuildingStorey";
@@ -102,7 +103,7 @@ impl Document {
             if !p.images.is_empty() { view["images"] = p.images.iter().map(|i| json!({"image": i.encoded(), "bounds": i.bounds})).collect::<Vec<_>>().into(); }
             if p.pile_symbols { view["pile_symbols"] = true.into(); }
             if !p.pile_offsets.is_empty() { view["pile_offsets"] = json!(p.pile_offsets); }
-            nodes.push(json!({"path": p.path, "attributes": {"o3v::view::plan": with_hidden(with_drawing(view, &p.drawing), &p.hidden)}}));
+            nodes.push(json!({"path": p.path, "attributes": {"o3v::view::plan": without_nulls(with_hidden(with_drawing(view, &p.drawing), &p.hidden))}}));
         }
         for (i, s) in self.sections.iter().enumerate() {
             children.insert(format!("section {}", i + 1), s.path.clone().into());
@@ -114,7 +115,7 @@ impl Document {
             if s.line_types.iter().any(Option::is_some) { view["line_types"] = json!(s.line_types); }
             if let Some(ty) = &s.ty { view["type"] = ty.clone().into(); }
             if !s.presentation.is_null() { view["presentation"] = s.presentation.clone(); }
-            nodes.push(json!({"path": s.path, "attributes": {"o3v::view::section": with_hidden(with_drawing(view, &s.drawing), &s.hidden)}}));
+            nodes.push(json!({"path": s.path, "attributes": {"o3v::view::section": without_nulls(with_hidden(with_drawing(view, &s.drawing), &s.hidden))}}));
         }
         for (i, v) in self.views_3d.iter().enumerate() {
             children.insert(format!("3d view {}", i + 1), v.path.clone().into());
@@ -126,7 +127,7 @@ impl Document {
             if let Some(shown) = &v.analysis {
                 view["analysis"] = shown.to_json();
             }
-            nodes.push(json!({"path": v.path, "attributes": {"o3v::view::3d": with_hidden(view, &v.hidden)}}));
+            nodes.push(json!({"path": v.path, "attributes": {"o3v::view::3d": without_nulls(with_hidden(view, &v.hidden))}}));
         }
         for (i, s) in self.sheets.iter().enumerate() {
             children.insert(format!("sheet {}", i + 1), s.path.clone().into());
@@ -137,7 +138,7 @@ impl Document {
             }).collect();
             let mut sheet = json!({"number": s.number, "name": s.name, "fields": s.fields, "revisions": s.revisions, "paper": s.paper, "views": views});
             if let Some(presentation) = &s.presentation { sheet["presentation"] = presentation.as_ref().clone(); }
-            nodes.push(json!({"path": s.path, "attributes": {"o3v::sheet": sheet}}));
+            nodes.push(json!({"path": s.path, "attributes": {"o3v::sheet": without_nulls(sheet)}}));
         }
         if !nodes.is_empty() || !self.dimensions_3d.is_empty() || self.pile_high_water > 0 || !self.project_fields.is_empty() || !self.project_address.is_empty() || !self.annotation_types.is_plain() || self.level_basis != bim_core::LevelBasis::Peil || self.levels.iter().any(|l| l.area.is_some()) {
             let mut root = json!({"version": 1, "dimensions_3d": self.dimensions_3d.as_slice(), "pile_high_water": self.pile_high_water, "project_fields": self.project_fields, "project_address": self.project_address, "dimension_styles": self.dimension_styles.0.iter().map(DimensionStyle::to_ifcx).collect::<Vec<_>>()});
@@ -154,7 +155,7 @@ impl Document {
             if self.level_basis != bim_core::LevelBasis::Peil {
                 root["level_basis"] = self.level_basis.key().into();
             }
-            nodes.push(json!({"path": uuid("o3v/drawings"), "children": children, "attributes": {"o3v::drawings": root}}));
+            nodes.push(json!({"path": uuid("o3v/drawings"), "children": children, "attributes": {"o3v::drawings": without_nulls(root)}}));
         }
         nodes
     }

@@ -152,7 +152,7 @@ in the right pane, with a drawing of what it makes above its fields.
   series, every profile a tile with its outline; a click gives it to the picked type or makes a
   type of it. A type of another library is edited as a copy in the project.
 - **A profile in the file**: the node of a linear type keeps its profile as IFC has it, in
-  `openaec::profile`: the `class` of the definition, `ProfileType`, `ProfileName` for a profile
+  `o3v::profile`: the `class` of the definition, `ProfileType`, `ProfileName` for a profile
   of the steel table, and the definition's attributes by their IFC names, lengths in metres and
   a slope in radians. It stands beside `openaec::lineartype`, which older readers take the
   profile from. Reading takes the profile from the IFC form when the node has one (attributes

@@ -5,10 +5,11 @@
 // which elements it concerns. A remark on a drawing has its page and its place on it (PDF points);
 // where that drawing is laid in the model, the remark stands there in 3D.
 
+import { PROJECT } from "./schema.js";
+
 const ISSUE = "openaec::issue";
 const LINKS = "openaec::links";
 const LABEL = "openaec::label";
-const PROJECT = "openaec::project";
 // Archived correspondence stays out of drawing pins and BCF exports.
 const MAIL = "openaec::correspondence";
 export function readCommunication(file) {

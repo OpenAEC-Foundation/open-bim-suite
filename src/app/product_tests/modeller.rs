@@ -9547,7 +9547,7 @@ pub mod lib_more3 {
         for n in &made {
             assert!(children.contains(&n["path"].as_str().unwrap()));
             assert!(!n["attributes"]["usd::usdgeom::mesh"]["points"].as_array().unwrap().is_empty());
-            assert_eq!(n["attributes"]["bsi::ifc::prop::Length"], "2.400 m");
+            assert_eq!(n["attributes"]["bsi::ifc::prop::Length"], 2.4);
         }
         // read back: the one frame, to be edited as before
         let source = crate::loaders::Source::Bytes { name: "frame.ifcx".into(), data: Arc::new(bytes) };

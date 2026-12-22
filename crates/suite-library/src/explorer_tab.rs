@@ -944,7 +944,7 @@ fn import_task() -> Task<Message> {
 /// The library file's bytes: IFCX of the library's types alone.
 pub fn library_bytes(library: &Library, name: &str) -> Vec<u8> {
     let file = bim_library::ifcx::file(library, name, &format!("Open BIM Suite {}", suite_app::version::app()), &crate::export::ifcx::timestamp());
-    serde_json::to_vec(&file).unwrap_or_default()
+    serde_json::to_vec(&bim_library::schema::Ordered(&file)).unwrap_or_default()
 }
 
 /// The library of one item of `library` alone; none when it has no such item.

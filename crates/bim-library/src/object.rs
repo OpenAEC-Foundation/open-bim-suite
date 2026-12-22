@@ -341,7 +341,7 @@ pub fn node(object: &ObjectType) -> Value {
     let mut node = json!({
         "path": path(&object.id),
         "attributes": {
-            "bsi::ifc::class": {"code": type_class},
+            "bsi::ifc::class": crate::schema::class_value(&type_class),
             "bsi::ifc::prop::Name": object.name(Lang::En),
             "bsi::ifc::prop::PredefinedType": predefined,
             crate::nlsfb::CLASS: crate::nlsfb::class_value(&object.nlsfb()),

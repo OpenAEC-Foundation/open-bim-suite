@@ -1,10 +1,11 @@
 // A project of the platform is a project file of the suite (`.project.ifcx`): an IFCX file whose
-// first node holds the project. `openaec::project` is what the suite itself keeps and opens: the
+// first node holds the project. `o3v::project` is what the suite itself keeps and opens: the
 // models linked, each with its path, its party and its discipline. `openaec::platform` is what the
 // platform adds: the project's number and name, the versions of each model with their status, and
 // the other files of the project. Paths are from the project file's folder.
 
-const PROJECT = "openaec::project";
+import { PROJECT, current } from "./schema.js";
+
 const PLATFORM = "openaec::platform";
 const ACTOR = "openaec::actor";
 const CLASS = "bsi::ifc::class";
@@ -240,9 +241,9 @@ export async function saveProject(base, file) {
 
 /** The project of a project file's text, as the page shows it; `base` is the file's address. */
 export function readProject(text, base) {
-  const file = JSON.parse(text);
+  const file = current(JSON.parse(text));
   const node = (file.data ?? []).find((n) => n.attributes?.[PROJECT]);
-  if (!node) throw new Error("not a project file (openaec::project is missing)");
+  if (!node) throw new Error("not a project file (o3v::project is missing)");
   const project = node.attributes[PROJECT];
   const platform = node.attributes[PLATFORM] ?? {};
   const url = (path) => new URL(path, new URL(base, window.location.href)).pathname;
