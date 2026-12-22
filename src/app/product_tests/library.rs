@@ -299,7 +299,7 @@ pub mod connections {
         let _ = app.update(Message::JoinType("steel.fin-plate.m20-3".into()));
         assert_eq!(kind_now(&app), ConnectionKind::FinPlate(FinPlate::default()));
         let _ = app.update(Message::JoinType("steel.fin-plate.m16-2".into()));
-        assert_eq!(kind_now(&app), ConnectionKind::FinPlate(FinPlate { thickness: 0.008, gap: 0.01, edge: 0.032, bolt: 0.016, hole: 0.018, rows: 2 }));
+        assert_eq!(kind_now(&app), ConnectionKind::FinPlate(FinPlate { thickness: 0.008, gap: 0.01, edge: 0.032, bolt: 0.016, hole: 0.018, rows: 2, weld: FinPlate::default().weld }));
         assert_eq!(type_of(&app.library, &kind_now(&app)).map(|t| t.id.as_str()), Some("steel.fin-plate.m16-2"));
         // a plate the kernel cannot make on these members (five M24 bolts on a 300 mm beam) is refused: the join stays
         let _ = app.update(Message::JoinType("steel.fin-plate.m24-5".into()));
@@ -2336,7 +2336,7 @@ pub mod view_templates {
             assert!(pane.find("Copy to the project").is_ok() && pane.find("Remove the drawing template").is_err());
         }
         app.view_template_update(ViewTemplateMessage::Copy("section-do-100".into()));
-        assert_eq!((app.libraries.source, app.view_template_view.picked.as_deref(), app.library.view_templates.len()), (Source::Project, Some("section-do-100-2"), 40));
+        assert_eq!((app.libraries.source, app.view_template_view.picked.as_deref(), app.library.view_templates.len()), (Source::Project, Some("section-do-100-2"), 43));
         app.view_template_update(ViewTemplateMessage::Remove);
         assert_eq!((app.library.view_templates.len(), app.view_template_view.picked.clone()), (42, None));
     }

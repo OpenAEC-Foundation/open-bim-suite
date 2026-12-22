@@ -1169,7 +1169,7 @@ pub mod element_props {
         app.select_modelled(joint);
         let _ = app.update(Message::JoinKind(ConnectionKind::EndPlate(bim_core::join::EndPlate::default())));
         assert!(matches!(kind(&app), ConnectionKind::EndPlate(_)));
-        assert_eq!(app.modeller.model.evaluate(joint).unwrap().len(), 5, "a plate and four bolts");
+        assert_eq!(app.modeller.model.evaluate(joint).unwrap().len(), 9, "a plate, four bolts and the four welds of the member on the plate");
         assert_eq!(app.defined().map(|e| e.id), Some(joint), "still selected");
         type_in(&mut app, ElementField::PlateThickness, "0,02");
         type_in(&mut app, ElementField::BoltRows, "3");
@@ -1178,14 +1178,14 @@ pub mod element_props {
         type_in(&mut app, ElementField::BoltRows, "2,5");
         let ConnectionKind::EndPlate(plate) = kind(&app) else { panic!() };
         assert_eq!(plate.rows, 3, "not a whole number of bolts: kept");
-        // to a fin plate: a plate and three bolts, a hinge; two bolts typed
+        // to a fin plate: a plate, three bolts and a weld on each side of the plate, a hinge; two bolts typed
         let _ = app.update(Message::JoinKind(ConnectionKind::FinPlate(bim_core::join::FinPlate::default())));
-        assert_eq!((app.modeller.model.evaluate(joint).unwrap().len(), kind(&app).fixity()), (4, Some(bim_core::Fixity::Pinned)));
+        assert_eq!((app.modeller.model.evaluate(joint).unwrap().len(), kind(&app).fixity()), (6, Some(bim_core::Fixity::Pinned)));
         type_in(&mut app, ElementField::BoltRows, "2");
         type_in(&mut app, ElementField::PlateMargin, "0.05");
         let ConnectionKind::FinPlate(plate) = kind(&app) else { panic!() };
         assert_eq!((plate.rows, plate.edge), (2, 0.05));
-        assert_eq!(app.modeller.model.evaluate(joint).unwrap().len(), 3);
+        assert_eq!(app.modeller.model.evaluate(joint).unwrap().len(), 5, "a plate, two bolts and its two welds");
         // and back to a mitre
         let _ = app.update(Message::JoinKind(ConnectionKind::Butt));
         assert_eq!(kind(&app), ConnectionKind::Butt);
@@ -3707,6 +3707,29 @@ pub mod placement {
         assert!((l.start.z - (-0.43 - 0.25)).abs() < 1e-9 && (l.end.z - l.start.z).abs() < 1e-9, "{l:?}");
         // a column keeps to heights above 0
         assert!(with_typed(ModelTool::Linear(bim_core::LinearKind::Column), &Settings::default_for(ModelTool::Linear(bim_core::LinearKind::Column)), PlaceField::Height, "-1").is_none());
+    }
+
+    /// A brace or a rafter: its end lies higher (or lower) than its start by the rise typed.
+    #[test]
+    fn a_beam_with_a_rise_slopes_up_to_its_end() {
+        let mut app = modelling();
+        app.set_model_tool(Some((ModelTool::Linear(bim_core::LinearKind::Beam), "Beam")));
+        place(&mut app, PlaceMessage::Field(PlaceField::Depth, "0.2".into()));
+        place(&mut app, PlaceMessage::Field(PlaceField::Height, "0.5".into()));
+        place(&mut app, PlaceMessage::Field(PlaceField::Offset, "3.2".into()));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        let beam = app.modeller.model.iter().last().unwrap();
+        let Shape::Linear(l) = beam.shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert!((l.start.z - 0.4).abs() < 1e-9 && (l.end.z - 3.6).abs() < 1e-9 && (l.end.x - 4.0).abs() < 1e-9, "{l:?}");
+        // without a rise it lies level, as it did
+        place(&mut app, PlaceMessage::Field(PlaceField::Offset, "0".into()));
+        place(&mut app, PlaceMessage::Chain(false));
+        click(&mut app, 0.0, 2.0);
+        click(&mut app, 4.0, 2.0);
+        let level = app.modeller.model.iter().last().unwrap();
+        let Shape::Linear(l) = level.shape_in_project(&app.modeller.model.grid) else { panic!() };
+        assert!((l.end.z - l.start.z).abs() < 1e-9, "{l:?}");
     }
 
     #[test]
@@ -10316,6 +10339,34 @@ pub mod join_finishes {
         let _ = app.update(Message::JoinWallsThrough("Connection"));
         assert!(app.modeller.refusal.is_some());
         assert_eq!(joins(&app).len(), 1);
+    }
+
+    #[test]
+    fn connect_frame_joins_the_steel_members_that_meet_in_one_step() {
+        let mut app = App::default();
+        app.new_model("Level 0");
+        let steel = |start: [f64; 3], end: [f64; 3], profile: &str, roll: f64| Shape::Linear(LinearDef { start: DVec3::from(start), end: DVec3::from(end), profile: ProfileDef::steel(profile).unwrap(), roll, role: Default::default() });
+        let column = app.add_element("Column", None, steel([0.0, 0.0, 0.0], [0.0, 0.0, 4.0], "HEA 200", std::f64::consts::FRAC_PI_2)).unwrap();
+        let beam = app.add_element("Beam", None, steel([0.0, 0.0, 3.0], [5.0, 0.0, 3.0], "IPE 300", 0.0)).unwrap();
+        let _secondary = app.add_element("Secondary", None, steel([2.5, 0.0, 3.0], [2.5, 4.0, 3.0], "IPE 200", 0.0)).unwrap();
+        app.keep_model_history();
+        let before = app.modeller.model.len();
+        let _ = app.update(Message::ConnectFrame);
+        let kinds: Vec<ConnectionKind> = joins(&app).into_iter().map(|id| line_of(&app, id).0).collect();
+        assert_eq!(kinds.iter().filter(|k| matches!(k, ConnectionKind::EndPlate(_))).count(), 1, "{kinds:?}");
+        assert_eq!(kinds.iter().filter(|k| matches!(k, ConnectionKind::FinPlate(_))).count(), 1, "{kinds:?}");
+        // the end plate joins the column and the beam, and says so in the status line
+        assert!(app.modeller.model.connections_of(column).any(|e| matches!(&e.shape, Shape::Connection(c) if c.joins(beam) && matches!(c.kind, ConnectionKind::EndPlate(_)))));
+        assert!(matches!(&app.status, crate::app::Status::Loaded(said) if said.contains("1 end plate") && said.contains("1 fin plate")), "{:?}", app.status);
+        assert!(app.modeller.refusal.is_none());
+        // asked again there is nothing to join, and one undo takes all of it back
+        let joined = app.modeller.model.clone();
+        let _ = app.update(Message::ConnectFrame);
+        assert_eq!(app.modeller.model, joined);
+        app.keep_model_history();
+        let _ = app.update(Message::Undo);
+        assert!(joins(&app).iter().all(|id| !matches!(line_of(&app, *id).0, ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_))));
+        assert!(app.modeller.model.len() <= before);
     }
 
     #[test]

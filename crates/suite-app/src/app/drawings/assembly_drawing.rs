@@ -220,7 +220,7 @@ impl App {
         let elements: Vec<&bim_core::Element> = piece.group.members.iter().filter_map(|m| self.modeller.model.get(*m)).filter(|e| e.cast_in.is_none()).collect();
         let concrete = elements.iter().any(|e| e.nets.is_some() || e.reinforcement.is_some());
         if concrete {
-            text.push(point(format!("{} {:.1} t ({CONCRETE:.0} kg/m³)", l.text("Massa ca.", "Mass about"), piece.volume * CONCRETE / 1000.0)));
+            text.push(point(format!("{} {:.1} t ({CONCRETE:.0} kg/m³)", l.text("Massa circa", "Mass about"), piece.volume * CONCRETE / 1000.0)));
         }
         let distinct = |mut of: Vec<String>| {
             of.sort();
@@ -296,6 +296,8 @@ impl App {
         let views: Vec<String> = [&plan, &long, &cross, &isometric].into_iter().flatten().cloned().collect();
         for view in &views {
             self.present(view, "assembly", id.into());
+            // its caption is its own, and no frame stands round it
+            self.present(view, "sheet_caption", false.into());
             self.follow_template(view, Some(template));
             self.document.set_view_scale(view, scale);
         }
@@ -332,7 +334,9 @@ impl App {
             // (a row of cast-in stations stands a little further off: its witness lines keep out of
             // the figures of the chain before it)
             const FURTHER: f64 = 0.4;
-            let mut rows = 0.0;
+            // (with no chain the whole size stands where its second row would: clear of the letter
+            // at the foot of a section line)
+            let mut rows = if layout.chains { 0.0 } else { 1.0 };
             for at in [across, within(items.0, lo.x, hi.x)].into_iter().filter(|at| at.len() > 2) {
                 rows += if rows > 0.0 { FURTHER } else { 0.0 };
                 let points: Vec<[f64; 2]> = at.iter().rev().map(|&x| [x, lo.y - rows * step]).collect();

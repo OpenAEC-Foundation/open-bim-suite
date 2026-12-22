@@ -71,7 +71,7 @@ pub fn groups(app: &mut App, a: &Value) -> Answer {
         }
         "drawing" => {
             let id = group()?;
-            app.assembly_drawing(id, openaec_ui::Language::English);
+            app.assembly_drawing(id, crate::app::widgets::standalone_language());
             return Ok(json!({ "groups": listed(app), "sheets": app.document.sheets().iter().map(|s| s.name.clone()).collect::<Vec<_>>() }));
         }
         other => return Err(format!("groups: unknown action {other} (list, make, add, remove, ungroup, select, rename, assembly, mark, drawing)")),

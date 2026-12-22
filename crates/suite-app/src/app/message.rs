@@ -499,6 +499,9 @@ pub enum Message {
     LinearTool(bim_core::LinearKind, bool),
     /// Join the two linear elements selected (the first is the primary), the joint named so.
     Connect(bim_core::ConnectionKind, &'static str),
+    /// Join the whole steel frame: the connection that fits wherever its steel members meet and
+    /// none joins them yet (see `bim_core::frame_joints`).
+    ConnectFrame,
     /// Move, copy, turn or mirror the selected modelled elements with the next clicks.
     Transform(crate::app::kinds::modeller::transform::TransformKind),
     /// Tab: into edit mode on the selected modelled element, or out of it.

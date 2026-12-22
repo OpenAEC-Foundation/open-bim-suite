@@ -193,12 +193,26 @@ impl Document {
         while self.sheets.iter().any(|s| s.number == format!("A{n:02}")) {
             n += 1;
         }
-        self.added += 1;
-        let path = uuid(&format!("sheet/{}/{n}", self.added));
+        let path = self.new_path("sheet", &n.to_string());
         let number = format!("A{n:02}");
         let title = format!("{number} {name}");
         self.sheets.push(Sheet { background: None, presentation: None, path: path.clone(), number, revisions: Default::default(), fields: TitleFields::new(), name: name.to_string(), title, paper: A3_LANDSCAPE, views: Vec::new() });
         path
+    }
+
+    /// A path for a new `kind` of thing called `name`, that no level, view or sheet of the project
+    /// has: the count starts again with every file opened, so what was made before the project was
+    /// saved may have the one that comes next.
+    pub(super) fn new_path(&mut self, kind: &str, name: &str) -> String {
+        loop {
+            self.added += 1;
+            let path = uuid(&format!("{kind}/{}/{name}", self.added));
+            let taken = self.levels.iter().map(|l| &l.path).chain(self.plans.iter().map(|p| &p.path)).chain(self.sections.iter().map(|s| &s.path))
+                .chain(self.views_3d.iter().map(|v| &v.path)).chain(self.sheets.iter().map(|s| &s.path)).any(|p| *p == path);
+            if !taken {
+                return path;
+            }
+        }
     }
 
     /// Removes the sheet at `path`.

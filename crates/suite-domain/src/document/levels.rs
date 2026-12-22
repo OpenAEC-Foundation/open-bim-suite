@@ -42,8 +42,7 @@ impl Document {
         if !elevation.is_finite() {
             return Err(LevelError::BadElevation);
         }
-        self.added += 1;
-        let path = uuid(&format!("added/{}/{name}", self.added));
+        let path = self.new_path("added", name);
         self.levels.push(Level { path: path.clone(), name: name.to_string(), elevation: micrometres(elevation), added: true, area: None });
         self.sort();
         Ok(self.levels.iter().position(|l| l.path == path).unwrap_or_default())

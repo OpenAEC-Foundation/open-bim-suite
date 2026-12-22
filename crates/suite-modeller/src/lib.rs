@@ -1218,6 +1218,31 @@ pub impl App {
         self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(|e| e.base() != bim_core::BaseKind::Connection)).count()
     }
 
+    /// Joins the steel frame of the model: every place two steel members meet without a
+    /// connection gets the one that fits there, sized from their profiles, in one step. The
+    /// status line says how many of each were made and how many the model refused.
+    fn connect_frame(&mut self) {
+        use bim_core::frame_joints::Meeting;
+        let done = self.modeller.model.connect_frame();
+        if done.made.is_empty() && done.refused.is_empty() {
+            self.status = crate::app::Status::Loaded("No steel members meet without a connection: nothing to join".to_string());
+            return;
+        }
+        self.modeller.refusal = done.refused.first().map(|(_, why)| *why);
+        self.show_modelled();
+        let count = |name: &str| done.made.iter().filter(|(_, m)| m.name() == name).count();
+        let mut said: Vec<String> = [Meeting::OnFlange, Meeting::OnWeb, Meeting::InLine, Meeting::Foot, Meeting::Brace]
+            .into_iter()
+            .map(|m| (count(m.name()), m.name().to_lowercase()))
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, name)| format!("{n} {name}{}", if n == 1 { "" } else { "s" }))
+            .collect();
+        if !done.refused.is_empty() {
+            said.push(format!("{} could not be made", done.refused.len()));
+        }
+        self.status = crate::app::Status::Loaded(format!("Steel frame joined: {}", said.join(", ")));
+    }
+
     /// Joins the two selected members, walls or systems: the first is the
     /// primary.
     fn connect_selected(&mut self, kind: ConnectionKind, name: &str) {
@@ -1238,7 +1263,7 @@ pub impl App {
         let fits = |e: &Element| match kind {
             ConnectionKind::Cut => e.base() != bim_core::BaseKind::Connection,
             ConnectionKind::Butt | ConnectionKind::Apart => matches!(e.base(), bim_core::BaseKind::Linear | bim_core::BaseKind::System) || e.shape.is_wall(),
-            ConnectionKind::Mitre | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) => e.base() == bim_core::BaseKind::Linear,
+            ConnectionKind::Mitre | ConnectionKind::ButtToProfile | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) => e.base() == bim_core::BaseKind::Linear,
         };
         let picked: Vec<ElementId> = self.selected_modelled().into_iter().filter(|id| self.modeller.model.get(*id).is_some_and(fits)).collect();
         let [primary, secondary] = picked[..] else {
@@ -1564,11 +1589,12 @@ pub(crate) fn tool_shape(tool: ModelTool, a: DVec3, b: DVec3, z: f64, storey: f6
                     let base = z + s.offset;
                     (a.truncate().extend(base), a.truncate().extend(base + up_to(base)))
                 }
-                // its top lies at the top of the storey, or at the height typed above its level
+                // its top lies at the top of the storey, or at the height typed above its level;
+                // its rise takes its end up from there (a rafter, a brace) or down
                 Reference::Top => {
                     let half = profile.profile().map_or(s.depth / 2.0, |p| p.outer().iter().map(|q| q.y).fold(0.0, f64::max));
                     let up = DVec3::Z * (z + s.height.unwrap_or(storey) - half - a.z);
-                    (a + up, b + up)
+                    (a + up, b + up + DVec3::Z * s.offset)
                 }
                 // its rise takes its end up (a slope; a riser when both clicks are one point) and
                 // a kind that falls drops as it runs: 1 in `sill`

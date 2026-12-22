@@ -235,6 +235,9 @@ impl Studio {
             Command::new("model.apart", l.text("Los", "Apart"), go(Message::Connect(bim_core::ConnectionKind::Apart, l.text("Verbinding", "Connection"))))
                 .icon(small("edit.clear-all"), large("edit.clear-all"))
                 .enabled(app.selected_joinable()),
+            Command::new("model.connect-frame", l.text("Verbind skelet", "Connect frame"), go(Message::ConnectFrame))
+                .icon(small("frame.combination"), large("frame.combination"))
+                .enabled(app.modeller.model.len() > 1),
             Command::new("model.end-plate", l.text("Kopplaat", "End plate"), go(Message::Connect(bim_core::ConnectionKind::EndPlate(bim_core::join::EndPlate::default()), l.text("Kopplaat", "End plate"))))
                 .icon(small("frame.combination"), large("frame.combination"))
                 .enabled(app.selected_node_kind().map_or_else(|| app.selected_linear()==2, |k| k.is_member())),

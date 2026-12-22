@@ -109,6 +109,9 @@ pub enum JoinKind {
     /// The second member (a column) stands on the first: it stops short of it, and a plate under
     /// its end is held by anchors in the first, on a bed of grout.
     BasePlate(BasePlate),
+    /// The second member (a brace) stops short of the first's face; a steel plate in the plane of
+    /// the two, welded to that face, lies against the brace and is bolted through it.
+    Gusset(Gusset),
 }
 
 impl JoinKind {
@@ -123,6 +126,35 @@ impl JoinKind {
             JoinKind::Transition(_) => Some(Meeting::Transition),
             _ => None,
         }
+    }
+}
+
+/// A gusset plate's sizes (metres). Editable geometric defaults, not a checked structural design.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Gusset {
+    /// The plate's thickness.
+    pub thickness: f64,
+    /// How far the nearest corner of the brace's end stays from the face the plate is welded to.
+    pub gap: f64,
+    /// From a bolt to the brace's end and to the plate's end; the bolts are `2 × edge` apart, in
+    /// one line along the brace.
+    pub edge: f64,
+    /// The bolts' diameter, and their holes'.
+    pub bolt: f64,
+    pub hole: f64,
+    /// How many bolts.
+    pub rows: u32,
+    /// The throat of the fillet welds that hold the plate on the face, one on each side of it
+    /// (0: none are made).
+    #[serde(default, skip_serializing_if = "no_weld")]
+    pub weld: f64,
+}
+
+impl Default for Gusset {
+    /// A 10 mm plate, the brace 20 mm from the face, two M20 bolts in 22 mm holes 80 mm apart and
+    /// 40 mm from the ends, welded with a 5 mm throat.
+    fn default() -> Self {
+        Self { thickness: 0.01, gap: 0.02, edge: 0.04, bolt: 0.02, hole: 0.022, rows: 2, weld: 0.005 }
     }
 }
 
@@ -141,13 +173,21 @@ pub struct BasePlate {
     pub hole: f64,
     /// How far an anchor reaches into what the column stands on.
     pub length: f64,
+    /// The throat of the fillet welds that hold the column on the plate (0: none are made; a connection written before
+    /// welds were kept reads as none).
+    #[serde(default, skip_serializing_if = "no_weld")]
+    pub weld: f64,
+}
+
+fn no_weld(throat: &f64) -> bool {
+    *throat == 0.0
 }
 
 impl Default for BasePlate {
     /// A 20 mm plate reaching 80 mm past the profile on 30 mm of grout, four M24 anchors in
     /// 30 mm holes, 400 mm deep.
     fn default() -> Self {
-        Self { thickness: 0.02, margin: 0.08, grout: 0.03, bolt: 0.024, hole: 0.03, length: 0.4 }
+        Self { thickness: 0.02, margin: 0.08, grout: 0.03, bolt: 0.024, hole: 0.03, length: 0.4, weld: 0.006 }
     }
 }
 
@@ -221,13 +261,17 @@ pub struct FinPlate {
     pub hole: f64,
     /// How many bolts.
     pub rows: u32,
+    /// The throat of the fillet welds that hold the plate on the face, one on each side of it (0: none are made; a connection written before
+    /// welds were kept reads as none).
+    #[serde(default, skip_serializing_if = "no_weld")]
+    pub weld: f64,
 }
 
 impl Default for FinPlate {
     /// A 10 mm plate, the beam 10 mm from the face, three M20 bolts in 22 mm holes 80 mm apart
     /// and 40 mm from the edges.
     fn default() -> Self {
-        Self { thickness: 0.01, gap: 0.01, edge: 0.04, bolt: 0.02, hole: 0.022, rows: 3 }
+        Self { thickness: 0.01, gap: 0.01, edge: 0.04, bolt: 0.02, hole: 0.022, rows: 3, weld: 0.004 }
     }
 }
 
@@ -258,13 +302,17 @@ pub struct EndPlate {
     /// lies on the profile's outermost face, as a square butt ends.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub follows_profile: bool,
+    /// The throat of the fillet welds that hold the member on its plate (0: none are made; a connection written before
+    /// welds were kept reads as none).
+    #[serde(default, skip_serializing_if = "no_weld")]
+    pub weld: f64,
 }
 
 impl Default for EndPlate {
     /// A 15 mm plate reaching 80 mm past the profile, two rows of two M20 bolts in 22 mm holes,
     /// on the profile's outermost face.
     fn default() -> Self {
-        Self { thickness: 0.015, margin: 0.08, bolt: 0.02, hole: 0.022, rows: 2, follows_profile: false }
+        Self { thickness: 0.015, margin: 0.08, bolt: 0.02, hole: 0.022, rows: 2, follows_profile: false, weld: 0.005 }
     }
 }
 
@@ -314,6 +362,7 @@ pub fn cuts(kind: JoinKind, members: &[Member]) -> Result<JoinResult, Refusal> {
         JoinKind::FinPlate(plate) => fin_plate(first, second, &plate, &mut result)?,
         JoinKind::Splice(plate) => splice(first, second, &plate, &mut result)?,
         JoinKind::BasePlate(plate) => base_plate(first, second, &plate, &mut result)?,
+        JoinKind::Gusset(plate) => gusset(first, second, &plate, &mut result)?,
         JoinKind::Bend(b) => bend(first, second, &b, &mut result)?,
         JoinKind::Tee(t) => tee(first, second, &t, &mut result)?,
         JoinKind::Transition(t) => transition(first, second, &t, &mut result)?,
@@ -405,6 +454,9 @@ fn end_plate(first: &Member, second: &Member, plate: &EndPlate, result: &mut Joi
         result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&bolt, &into, BOLT_IN + plate.thickness + BOLT_OUT)?, material: steel() });
         result.removals.push((0, Solid::extrude(&hole, &into, BOLT_IN + 0.005)?));
     }
+    // the welds that hold the second on the plate
+    let (at, into) = axis_on(second, which, face.point + n * plate.thickness, n);
+    end_welds(second, at, into, plate.weld, &mut result.parts)?;
     Ok(())
 }
 
@@ -455,7 +507,139 @@ fn fin_plate(first: &Member, second: &Member, plate: &FinPlate, result: &mut Joi
         let drilled = Axes::new(at - across * (2.0 * web + 0.005), n, across)?;
         result.removals.push((1, Solid::extrude(&hole, &drilled, 2.0 * web + 0.01)?));
     }
+    // the welds that hold the plate on the face: along its height, on both of its sides
+    if plate.weld > 0.0 {
+        let (foot, head) = (axes.point(DVec2::new(0.0, -h)), axes.point(DVec2::new(0.0, h)));
+        result.parts.push(fillet(foot, head, n, -across, plate.weld)?);
+        result.parts.push(fillet(foot + across * plate.thickness, head + across * plate.thickness, n, across, plate.weld)?);
+    }
     Ok(())
+}
+
+/// A gusset plate between `first` and `second` (a brace that ends on it at an angle): the plate
+/// lies in the plane of the brace's axis that stands square on the first's face, against the
+/// brace's web or side. The brace is cut square, its nearest corner `gap` from the face; the
+/// plate runs from the face along the brace to past its last bolt, as wide as the brace is deep
+/// (four bolt edges at least), and is welded to the face along the edge it has there.
+fn gusset(first: &Member, second: &Member, plate: &Gusset, result: &mut JoinResult) -> Result<(), Refusal> {
+    let positive = |v: f64| v.is_finite() && v > crate::LINEAR_TOLERANCE;
+    if ![plate.thickness, plate.gap, plate.edge, plate.bolt, plate.hole].into_iter().all(positive) || plate.rows == 0 || plate.hole < plate.bolt || plate.weld < 0.0 {
+        return Err(Refusal::NotPositive);
+    }
+    if plate.edge <= plate.hole / 2.0 {
+        return Err(Refusal::BoltsDoNotFit);
+    }
+    let (which, face) = butt(first, second)?;
+    // n: out of the first member's face towards the brace; rise: how steeply the brace leaves it
+    let n = -face.normal;
+    let (end, into) = second.end_of(which);
+    let rise = into.dot(n);
+    if rise < 0.17 {
+        return Err(Refusal::Parallel);
+    }
+    // w: out of the plate's plane; e: in it, square to the brace
+    let w = n.cross(into).try_normalize().unwrap_or(second.axes.x);
+    let e = w.cross(into);
+    let foot = end + into * ((face.point - end).dot(n) / rise);
+    // the brace's profile as the plate sees it: how far it reaches in the plane, and how near
+    // the plane its web or its side lies
+    let (mut half, mut side) = (0.0f64, f64::INFINITY);
+    for p in second.profile.outer() {
+        let offset = second.axes.x * p.x + second.axes.y * p.y;
+        half = half.max(offset.dot(e).abs());
+        side = side.min(offset.dot(w).abs());
+    }
+    let along = (1.0 - rise * rise).max(0.0).sqrt();
+    let start = (plate.gap + half * along) / rise;
+    result.trims.push((1, which, Plane { point: foot + into * start, normal: -into }));
+    // the plate in its own frame: x along the brace from where its axis meets the face, y across
+    let axes = Axes::new(foot + w * side, into, w)?;
+    let wide = half.max(2.0 * plate.edge);
+    let far = start + 2.0 * plate.edge * plate.rows as f64;
+    let back = wide * along / rise + plate.edge;
+    // what of it lies outside the face: rise · x + (e · n) · y ≥ 0
+    let slope = e.dot(n);
+    let outside = |p: DVec2| rise * p.x + slope * p.y;
+    let corners = [DVec2::new(-back, -wide), DVec2::new(far, -wide), DVec2::new(far, wide), DVec2::new(-back, wide)];
+    let (mut outline, mut on_face) = (Vec::new(), Vec::new());
+    for k in 0..corners.len() {
+        let (a, b) = (corners[k], corners[(k + 1) % corners.len()]);
+        let (da, db) = (outside(a), outside(b));
+        if da >= 0.0 {
+            outline.push(a);
+        }
+        if (da < 0.0) != (db < 0.0) {
+            let cut = a + (b - a) * (da / (da - db));
+            outline.push(cut);
+            on_face.push(cut);
+        }
+    }
+    let spots: Vec<DVec2> = (0..plate.rows).map(|k| DVec2::new(start + plate.edge * (2 * k + 1) as f64, 0.0)).collect();
+    let holes: Vec<Vec<DVec2>> = spots.iter().map(|&c| ring(c, plate.hole)).collect();
+    let steel = || Some(STEEL.to_string());
+    result.parts.push(PartSolid { class: "IfcPlate", solid: Solid::extrude(&Profile::new(outline, holes)?, &axes, plate.thickness)?, material: steel() });
+    // the bolts: through the brace's web (or the whole of a hollow brace) and the plate
+    let bolt = Profile::circle(plate.bolt)?;
+    let hole = Profile::circle(plate.hole)?;
+    for c in spots {
+        let at = axes.point(c);
+        let through = Axes::new(at - w * (2.0 * side + BOLT_OUT), into, w)?;
+        result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&bolt, &through, 2.0 * side + plate.thickness + 2.0 * BOLT_OUT)?, material: steel() });
+        let drilled = Axes::new(at - w * (2.0 * side + 0.005), into, w)?;
+        result.removals.push((1, Solid::extrude(&hole, &drilled, 2.0 * side + 0.01)?));
+    }
+    // the welds on the face: along the plate's edge there, on both of its sides
+    if let ([a, b], true) = (&on_face[..], plate.weld > 0.0) {
+        let (a, b) = (axes.point(*a), axes.point(*b));
+        result.parts.push(fillet(a, b, n, -w, plate.weld)?);
+        result.parts.push(fillet(a + w * plate.thickness, b + w * plate.thickness, n, w, plate.weld)?);
+    }
+    Ok(())
+}
+
+/// The class of a weld among a join's parts.
+const WELD: &str = "IfcFastener";
+
+/// A fillet weld from `a` to `b` in the corner of two faces: `u` and `v` run out of the corner
+/// along each of them, and the weld's legs are `throat` × √2 along both.
+fn fillet(a: DVec3, b: DVec3, u: DVec3, v: DVec3, throat: f64) -> Result<PartSolid, Refusal> {
+    let leg = throat * std::f64::consts::SQRT_2;
+    let axes = Axes::new(a, u, b - a)?;
+    let side = if axes.y.dot(v) >= 0.0 { leg } else { -leg };
+    let triangle = Profile::new(vec![DVec2::ZERO, DVec2::new(leg, 0.0), DVec2::new(0.0, side)], Vec::new())?;
+    Ok(PartSolid { class: WELD, solid: Solid::extrude(&triangle, &axes, (b - a).length())?, material: Some(STEEL.to_string()) })
+}
+
+/// The fillet welds that hold `member`'s end on a plate, where its axis meets the plate at `at`
+/// and `into` runs from the plate into it: one along the outside of each flange (the top and the
+/// bottom of its profile, over its width) and one on each side of its web, over the middle
+/// three fifths of its depth. None for a throat of 0.
+fn end_welds(member: &Member, at: DVec3, into: DVec3, throat: f64, parts: &mut Vec<PartSolid>) -> Result<(), Refusal> {
+    if throat <= 0.0 {
+        return Ok(());
+    }
+    let outer = member.profile.outer();
+    let (lo, hi) = outer.iter().fold((DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+    let web = outer.iter().map(|p| p.x.abs()).fold(f64::INFINITY, f64::min);
+    let (x, y) = (member.axes.x, member.axes.y);
+    let on = |px: f64, py: f64| at + x * px + y * py;
+    parts.push(fillet(on(lo.x, hi.y), on(hi.x, hi.y), into, y, throat)?);
+    parts.push(fillet(on(lo.x, lo.y), on(hi.x, lo.y), into, -y, throat)?);
+    // (a round bar has no web to weld beside)
+    if web > 0.002 {
+        let (from, to) = (lo.y + 0.2 * (hi.y - lo.y), hi.y - 0.2 * (hi.y - lo.y));
+        parts.push(fillet(on(web, from), on(web, to), into, x, throat)?);
+        parts.push(fillet(on(-web, from), on(-web, to), into, -x, throat)?);
+    }
+    Ok(())
+}
+
+/// Where `member`'s axis meets the plane through `point` square to `n`.
+fn axis_on(member: &Member, which: MemberEnd, point: DVec3, n: DVec3) -> (DVec3, DVec3) {
+    let (end, into) = member.end_of(which);
+    let along = into.dot(n);
+    let t = if along.abs() > 1e-9 { (point - end).dot(n) / along } else { 0.0 };
+    (end + into * t, into)
 }
 
 /// The points of a circle of diameter `d` round `c`.
@@ -544,6 +728,11 @@ fn splice(first: &Member, second: &Member, plate: &EndPlate, result: &mut JoinRe
         let through = Axes::new(at - n * (plate.thickness + BOLT_OUT), u, n)?;
         result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&bolt, &through, 2.0 * (plate.thickness + BOLT_OUT))?, material: steel() });
     }
+    // each member welded to its own plate
+    let (at, into) = axis_on(first, e0, p - n * plate.thickness, n);
+    end_welds(first, at, into, plate.weld, &mut result.parts)?;
+    let (at, into) = axis_on(second, e1, p + n * plate.thickness, n);
+    end_welds(second, at, into, plate.weld, &mut result.parts)?;
     Ok(())
 }
 
@@ -589,6 +778,9 @@ fn base_plate(first: &Member, second: &Member, plate: &BasePlate, result: &mut J
         let through = Axes::new(at - n * plate.length, u, n)?;
         result.parts.push(PartSolid { class: "IfcMechanicalFastener", solid: Solid::extrude(&anchor, &through, plate.length + lift + BOLT_OUT)?, material: steel() });
     }
+    // the column welded to its plate
+    let (at, into) = axis_on(second, which, foot + n * lift, n);
+    end_welds(second, at, into, plate.weld, &mut result.parts)?;
     Ok(())
 }
 
@@ -1038,7 +1230,7 @@ mod tests {
         let at: Vec<(usize, MemberEnd, f64)> = r.trims.iter().map(|t| (t.0, t.1, t.2.point.x)).collect();
         assert_eq!(at, vec![(0, MemberEnd::End, 4.0 - 0.015), (1, MemberEnd::Start, 4.0 + 0.015)]);
         let plates: Vec<&PartSolid> = r.parts.iter().filter(|p| p.class == "IfcPlate").collect();
-        assert_eq!((plates.len(), r.parts.len()), (2, 6), "two plates and two rows of two bolts");
+        assert_eq!((plates.len(), r.parts.len(), r.parts.iter().filter(|p| p.class == "IfcFastener").count()), (2, 14, 8), "two plates, two rows of two bolts, and four welds of each member on its plate");
         let hole = Profile::circle(0.022).unwrap().area();
         for p in &plates {
             assert!((p.solid.volume() - ((0.4 + 0.16) * (0.2 + 0.16) - 4.0 * hole) * 0.015).abs() < 1e-12, "{}", p.solid.volume());
@@ -1067,7 +1259,7 @@ mod tests {
             let (k, end, trim) = r.trims[0];
             assert_eq!((r.trims.len(), k, end), (1, 1, MemberEnd::Start));
             assert!((trim.point.z - (top + 0.05)).abs() < 1e-12, "on 30 mm of grout and a 20 mm plate: {}", trim.point);
-            assert_eq!(r.parts.iter().map(|p| p.class).collect::<Vec<_>>(), ["IfcPlate", "IfcBuildingElementPart", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcMechanicalFastener"]);
+            assert_eq!(r.parts.iter().map(|p| p.class).collect::<Vec<_>>(), ["IfcPlate", "IfcBuildingElementPart", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcFastener", "IfcFastener", "IfcFastener", "IfcFastener"], "a plate, its grout, four anchors and the four welds of the column on the plate");
             let hole = Profile::circle(0.03).unwrap().area();
             assert!((r.parts[0].solid.volume() - (0.36 * 0.36 - 4.0 * hole) * 0.02).abs() < 1e-12);
             assert!((r.parts[1].solid.volume() - 0.36 * 0.36 * 0.03).abs() < 1e-12);
@@ -1173,7 +1365,8 @@ mod tests {
         // an old end plate reads without it and writes as before
         let old = r#"{"thickness":0.015,"margin":0.08,"bolt":0.02,"hole":0.022,"rows":2}"#;
         let read: EndPlate = serde_json::from_str(old).unwrap();
-        assert_eq!(read, EndPlate::default());
+        // (written before welds were kept: it has none)
+        assert_eq!(read, EndPlate { weld: 0.0, ..EndPlate::default() });
         assert_eq!(serde_json::to_string(&read).unwrap(), old);
     }
 

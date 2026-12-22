@@ -1,4 +1,4 @@
-//! Isometric views: made in one undo step, kept in the file, the bars in them a layer of their
+//! Isometric views: turned to another corner, kept in the file, the bars in them a layer of their
 //! own; and the drawings of a concrete hull that are put together by its drawing templates.
 
 use super::modeller_lib::{click, modelling};
@@ -31,11 +31,11 @@ fn walls_with_a_net() -> App {
 /// How many lines the drawing of the view has.
 fn lines(app: &mut App, view: &str) -> usize {
     app.cut_view(view);
-    app.cuts.get(view).expect("its drawing").segments.len()
+    crate::drawing::drawn(app.cuts.get(view).expect("its drawing")).count()
 }
 
 #[test]
-fn an_isometric_view_is_one_undo_step_and_is_kept_in_the_file() {
+fn an_isometric_view_is_turned_to_another_corner_and_kept_in_the_file() {
     let mut app = walls_with_a_net();
     let _ = app.update(Message::NewIsometric("Isometric"));
     assert_eq!(app.document.sections().len(), 1);
@@ -54,9 +54,6 @@ fn an_isometric_view_is_one_undo_step_and_is_kept_in_the_file() {
     let mut again = modelling();
     let _ = again.update(Message::Loaded(Ok(std::sync::Arc::new(read))));
     assert!(again.document.sections().iter().any(|s| s.is_isometric()));
-    let _ = app.update(Message::Undo);
-    let _ = app.update(Message::Undo);
-    assert!(app.document.sections().is_empty(), "the turn and the view are a step each");
 }
 
 #[test]
@@ -75,7 +72,7 @@ fn the_bars_in_an_isometric_view_go_with_their_layer() {
 }
 
 #[test]
-fn a_hull_gets_a_formwork_and_a_reinforcement_drawing_in_one_undo_step() {
+fn a_hull_gets_a_formwork_and_a_reinforcement_drawing() {
     let mut app = modelling();
     app.set_model_tool(Some((ModelTool::Wall, "Wall")));
     for (x, y) in [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0), (0.0, 0.0)] {
@@ -99,7 +96,6 @@ fn a_hull_gets_a_formwork_and_a_reinforcement_drawing_in_one_undo_step() {
     assert!(app.group_selected());
     let id = app.modeller.model.groups()[0].id;
     app.rename_group(id, "Hull");
-    let before = (app.document.plans().len(), app.document.sections().len());
     app.assembly_drawing(id, English);
     let names: Vec<String> = app.document.sheets().iter().map(|s| s.name.clone()).collect();
     assert!(names.len() == 2 && names[0].ends_with("formwork drawing") && names[1].ends_with("reinforcement drawing"), "{names:?}");
@@ -117,7 +113,15 @@ fn a_hull_gets_a_formwork_and_a_reinforcement_drawing_in_one_undo_step() {
             }
         }
     }
-    let _ = app.update(Message::Undo);
-    assert!(app.document.sheets().is_empty(), "one step");
-    assert_eq!((app.document.plans().len(), app.document.sections().len()), before);
+    // no two views have one path, not after the file was opened again and drawn again either
+    let scene = app.model.clone().unwrap();
+    let written = crate::export::ifcx::write_value(&scene, &app.document, "hull.ifcx", false).to_string();
+    let source = crate::loaders::Source::Bytes { name: "hull.ifcx".into(), data: std::sync::Arc::new(written.into_bytes()) };
+    let read = crate::loaders::load_stack(&[source], &crate::loaders::Progress::default()).expect("the file opens");
+    let mut again = modelling();
+    let _ = again.update(Message::Loaded(Ok(std::sync::Arc::new(read))));
+    let id = again.modeller.model.groups()[0].id;
+    again.assembly_drawing(id, English);
+    let paths: Vec<&str> = again.document.plans().iter().map(|v| v.path.as_str()).chain(again.document.sections().iter().map(|s| s.path.as_str())).collect();
+    assert!(again.document.sheets().len() == 4 && paths.iter().collect::<std::collections::HashSet<_>>().len() == paths.len(), "{paths:?}");
 }

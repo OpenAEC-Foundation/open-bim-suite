@@ -62,6 +62,7 @@ impl CutJob {
 
     fn cut(self) -> Cut {
         let CutJob { axes, model, layers, units, halftone, index, kind, scale, looks, signs } = self;
+        let isometric = matches!(kind, CutKind::Isometric(_));
         // the pens the view's filters give the lines of elements: the inks, and per unit which
         let (inks, unit_ink) = inks(looks.as_deref(), index.as_deref());
         let inked = |l: usize, v: u32| index.as_ref().and_then(|ix| unit_ink.get(ix.unit(l, v)).copied().flatten());
@@ -86,7 +87,8 @@ impl CutJob {
         };
         // the cut faces in the hatch of what they are made of, or of what the view's filters say
         crate::hatching::hatch_with(&mut cut, &model, bim_library::DrawingStandard::Nen47, scale, looks.as_deref());
-        cut.segments.extend(signs);
+        // (an isometric view cuts nothing: its bars are thin lines, as the edges it sees)
+        if isometric { cut.below.extend(signs) } else { cut.segments.extend(signs) }
         for axis in axes {
             if let Some(line) = kind.project_axis(axis) {
                 cut.below.push(line);

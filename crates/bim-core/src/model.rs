@@ -1004,7 +1004,7 @@ impl Model {
             return crate::line_join::connection(self, c);
         }
         match c.kind {
-            ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Apart => self.join(c).map(|_| ()),
+            ConnectionKind::Butt | ConnectionKind::ButtToProfile | ConnectionKind::Mitre | ConnectionKind::EndPlate(_) | ConnectionKind::FinPlate(_) | ConnectionKind::Bend(_) | ConnectionKind::Tee(_) | ConnectionKind::Transition(_) | ConnectionKind::Splice(_) | ConnectionKind::BasePlate(_) | ConnectionKind::Gusset(_) | ConnectionKind::Apart => self.join(c).map(|_| ()),
             ConnectionKind::Cut => {
                 let target = self.elements.get(&c.secondary).ok_or(Refusal::Missing)?;
                 let parts = self.body(target)?;
@@ -1054,6 +1054,26 @@ impl Model {
         Ok(LinearDef { start: l.start + offset, end: l.end + offset, ..l.clone() })
     }
 
+    /// The piece of the level slab `id` under the foot of `column` (its lower end), as a member
+    /// a base plate stands on: a block a metre square from the slab's underside to its top.
+    /// Refused where the foot is not on the slab: beside its outline, or not at its top.
+    fn slab_under(&self, id: ElementId, column: &LinearDef) -> Result<LinearDef, Refusal> {
+        let e = self.elements.get(&id).ok_or(Refusal::Missing)?;
+        let Shape::Planar(PlanarDef { form: PlanarForm::Slab { outline, top, slope: None, .. }, thickness, .. }) = &e.shape else { return Err(Refusal::NotLinear) };
+        let offset = self.grid.origin(e.tile);
+        let foot = if column.start.z <= column.end.z { column.start } else { column.end };
+        let (at, top) = (foot.truncate() - offset.truncate(), top + offset.z);
+        let n = outline.len();
+        let within = (0..n).filter(|&i| {
+            let (a, b) = (outline[i], outline[(i + 1) % n]);
+            (a.y > at.y) != (b.y > at.y) && at.x < a.x + (at.y - a.y) / (b.y - a.y) * (b.x - a.x)
+        }).count() % 2 == 1;
+        if !within || (foot.z - top).abs() > 0.1 {
+            return Err(Refusal::NotTouching);
+        }
+        Ok(LinearDef { start: foot.truncate().extend(top - thickness), end: foot.truncate().extend(top), profile: crate::ProfileDef::Rectangle { width: 1.0, height: 1.0 }, roll: 0.0, role: Default::default() })
+    }
+
     /// What a connection does to its members (their ids, in order) in the frame of tile (0, 0);
     /// nothing for a cut, which [`Model::cut`] makes.
     fn join(&self, c: &ConnectionDef) -> Result<(Vec<ElementId>, JoinResult), Refusal> {
@@ -1090,6 +1110,7 @@ impl Model {
             ConnectionKind::FinPlate(plate) => JoinKind::FinPlate(plate),
             ConnectionKind::Splice(plate) => JoinKind::Splice(plate),
             ConnectionKind::BasePlate(plate) => JoinKind::BasePlate(plate),
+            ConnectionKind::Gusset(plate) => JoinKind::Gusset(plate),
             ConnectionKind::Bend(b) => JoinKind::Bend(b),
             ConnectionKind::Tee(t) => JoinKind::Tee(t),
             ConnectionKind::Transition(t) => JoinKind::Transition(t),
@@ -1101,7 +1122,13 @@ impl Model {
             }
         };
         if !c.others.is_empty() { return self.linear_node(c,kind); }
-        let members = [Member::of(&self.member(c.primary)?)?, Member::of(&self.member(c.secondary)?)?];
+        let second = self.member(c.secondary)?;
+        // a column's base plate stands on a slab as on a member: on the slab under its foot
+        let first = match (kind, self.member(c.primary)) {
+            (JoinKind::BasePlate(_), Err(Refusal::NotLinear)) => self.slab_under(c.primary, &second)?,
+            (_, first) => first?,
+        };
+        let members = [Member::of(&first)?, Member::of(&second)?];
         Ok((vec![c.primary, c.secondary], join::cuts(kind, &members)?))
     }
 }
@@ -1539,7 +1566,7 @@ mod tests {
         let joint = add(&mut m, Shape::Connection(ConnectionDef::new(ConnectionKind::EndPlate(plate), column, b)));
         assert_eq!(m.get(joint).unwrap().class(), "IfcElementAssembly");
         let parts = m.evaluate(joint).unwrap();
-        assert_eq!(parts.len(), 5, "a plate and four bolts");
+        assert_eq!(parts.len(), 9, "a plate, four bolts and the four welds of the beam on the plate");
         // the beam stops at the plate: 0.15 + 0.015 from the column's axis
         let beam_after = m.evaluate(b).unwrap()[0].solid.volume();
         assert!((beam_before - beam_after - 0.165 * 0.2 * 0.4).abs() < 1e-9, "{beam_before} - {beam_after}");
@@ -1566,7 +1593,7 @@ mod tests {
         let joint = add(&mut m, Shape::Connection(ConnectionDef::new(kind, column, b)));
         assert_eq!(m.get(joint).unwrap().class(), "IfcElementAssembly");
         let parts = m.evaluate(joint).unwrap();
-        assert_eq!(parts.iter().map(|p| p.class).collect::<Vec<_>>(), ["IfcPlate", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcMechanicalFastener"]);
+        assert_eq!(parts.iter().map(|p| p.class).collect::<Vec<_>>(), ["IfcPlate", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcFastener", "IfcFastener"], "a plate, three bolts and a weld on each side of the plate");
         // the plate: 90 by 240 by 10 with three 22 mm holes
         let hole = crate::profile::Profile::circle(0.022).unwrap().area();
         assert!((parts[0].solid.volume() - (0.09 * 0.24 - 3.0 * hole) * 0.01).abs() < 1e-9, "{}", parts[0].solid.volume());
@@ -1599,7 +1626,7 @@ mod tests {
         assert_eq!(kind.fixity(), Some(crate::Fixity::Rigid));
         let splice = add(&mut m, Shape::Connection(ConnectionDef::new(kind, a, b)));
         assert_eq!(m.get(splice).unwrap().class(), "IfcElementAssembly");
-        assert_eq!(m.evaluate(splice).unwrap().len(), 6, "two plates and four bolts");
+        assert_eq!(m.evaluate(splice).unwrap().len(), 14, "two plates, four bolts and four welds on each plate");
         assert!(m.evaluate(a).unwrap()[0].solid.volume() < before, "the beam makes room for its plate");
         // a steel column on a concrete pile: a base plate, a hinge to the analysis
         let pile = add(&mut m, Shape::Linear(LinearDef { role: Default::default(), start: DVec3::new(20.0, 0.0, -8.0), end: DVec3::new(20.0, 0.0, 0.0), profile: ProfileDef::Rectangle { width: 0.4, height: 0.4 }, roll: 0.0 }));
