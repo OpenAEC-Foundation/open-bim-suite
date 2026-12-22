@@ -404,11 +404,12 @@ pub impl App {
     fn set_dimension_length(&mut self, view: &str, index: usize, length: f64) -> bool {
         let Some(plane) = self.dimension_plane(view) else { return false };
         let Some(d) = self.document.view_marks(view).and_then(|(d, _)| d.get(index)) else { return false };
-        if d.chain.is_some() || !(length.is_finite() && length > 0.0) {
+        // (a chain of more references has no one length to type; a dimension of two that
+        // measures level or plumb does, along the way it measures)
+        if d.references().count() > 2 || !(length.is_finite() && length > 0.0) {
             return false;
         }
-        let (from, to) = (DVec2::from_array(d.from), DVec2::from_array(d.to));
-        let Some(along) = (to - from).try_normalize() else { return false };
+        let Some(along) = DVec2::from_array(d.axis()).try_normalize() else { return false };
         let grow = length - d.length();
         let held = |end: usize| d.anchors[end].filter(|a| !a.lost && !a.grid).map(|a| ElementId(a.element));
         // the last end moves away from the first; the first away from the last
@@ -435,7 +436,7 @@ pub impl App {
     /// `None` when it holds on to no element, so no length can move anything.
     fn dimension_value_field_impl(&self, view: &str, index: usize) -> Option<Element<'_, Message>> {
         let d = self.document.view_marks(view)?.0.get(index)?;
-        if d.chain.is_some() { return None; }
+        if d.references().count() > 2 { return None; }
         d.anchors.iter().flatten().find(|a| !a.lost && !a.grid)?;
         let value = self.modeller.dimension_value.clone().unwrap_or_else(|| format!("{:.3}", d.length()));
         Some(text_input("", &value).on_input(Message::DimensionValue).on_submit(Message::DimensionValueApply).size(12).padding([3, 6]).width(72).into())

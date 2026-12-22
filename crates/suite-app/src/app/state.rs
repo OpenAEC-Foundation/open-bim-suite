@@ -273,6 +273,10 @@ pub struct App {
     /// their marks.
     pub grid_heads_hidden: bool,
     pub grid_dims: bool,
+    /// The crop of the view shown stands as a frame in its tab, with a grip on each side to drag.
+    pub crop_shown: bool,
+    /// The crop a view had when cropping it was switched off: switched on again it has it back.
+    pub crop_kept: std::collections::HashMap<String, ([f64; 2], [f64; 2])>,
     pub levels_3d: bool,
     /// Which parts of the gizmo of a selection show.
     pub gizmo_parts: crate::app::kinds::modeller::gizmo::GizmoParts,
@@ -290,6 +294,9 @@ pub struct App {
     pub sheet_export: sheet_export::State,
     /// The dimension tool of the sheets is on.
     pub dimension_tool: bool,
+    /// The dimension tool measures along the line between its two points (aligned); off, as it
+    /// starts: level or plumb, whichever the points lie further apart in (linear).
+    pub dimension_aligned: bool,
     /// The label tool of a floor plan is on: a click labels the element there (`false`), or every
     /// element of its kind on the level (`true`).
     pub label_tool: Option<bool>,
@@ -332,6 +339,9 @@ pub struct App {
     pub draw_tool: Option<marks::DrawKind>,
     /// The wording of the next text placed, or of the picked text.
     pub note_text: String,
+    /// The text of the view shown that is typed into where it stands (its index): a double click
+    /// on it began that.
+    pub note_edit: Option<usize>,
     /// What is picked on the view shown in its tab: a dimension or a text.
     pub mark_pick: Option<marks::MarkPick>,
     /// The lines drawn on the view picked beside `mark_pick` (a box drawn over several): they
@@ -432,6 +442,9 @@ pub struct App {
     /// Elements (and the rest of layers) hidden with Hide or Isolate, by keys that stay when a
     /// model is added.
     pub hidden: Arc<UnitKeySet>,
+    /// Reveal hidden elements is on: what is hidden shows in one colour and the rest faint, so
+    /// what the view leaves out can be seen and picked, and made to show again.
+    pub reveal_hidden: bool,
     /// Undo and redo of what is shown: hidden elements and layer and model switches.
     pub history: History<ViewState>,
     /// Which history each step went into, in the order they were made (true: the modelled
@@ -488,8 +501,13 @@ pub enum MenuItem {
     Hide,
     Isolate,
     ShowAll,
+    /// Reveal hidden elements on or off, and make the selected ones show again.
+    RevealHidden,
+    Unhide,
     SelectLayer,
     SelectInstances,
+    /// All instances of the selected types that the view shows now.
+    SelectInstancesInView,
     CreateSimilar,
     ClearSelection,
     /// The point under the menu is the one to orbit about (shown) until let go.
@@ -620,6 +638,8 @@ impl Default for App {
             cloud: crate::app::kinds::pointcloud::base::State::default(),
             grid_heads_hidden: true,
             grid_dims: true,
+            crop_shown: false,
+            crop_kept: std::collections::HashMap::new(),
             levels_3d: false,
             gizmo_parts: Default::default(),
             front_cut: false,
@@ -630,6 +650,7 @@ impl Default for App {
             export_menu: false,
             sheet_export: Default::default(),
             dimension_tool: false,
+            dimension_aligned: false,
             label_tool: None,
             label_type: String::new(),
             reference_target: None,
@@ -648,6 +669,7 @@ impl Default for App {
             marks_drawings: false,
             draw_tool: None,
             note_text: String::new(),
+            note_edit: None,
             mark_pick: None,
             more_marks: Vec::new(),
             open_layer_groups: HashSet::new(),
@@ -700,6 +722,7 @@ impl Default for App {
             units: Arc::default(),
             unit_looks: Arc::default(),
             hidden: Arc::default(),
+            reveal_hidden: false,
             history: History::new(),
             undo_trail: Vec::new(),
             redo_trail: Vec::new(),

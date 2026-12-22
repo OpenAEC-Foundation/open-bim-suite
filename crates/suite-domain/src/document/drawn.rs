@@ -165,4 +165,49 @@ impl Document {
         }
         true
     }
+
+    /// Cuts line `index` drawn on a view in two at the point of it nearest `at`: it ends there,
+    /// and a new line right after it goes on to its end, of its line type and in its shape (a
+    /// rectangle so cut is a polyline). Gives the place of the new line; none when there is no
+    /// such line, the point is at an end of it, or it is a chord of a circle, an arc or an ellipse.
+    pub fn split_view_line(&mut self, view: &str, index: usize, at: [f64; 2]) -> Option<usize> {
+        let (run, kind) = self.shape_of(view, index);
+        if matches!(kind, Some(ShapeKind::Circle | ShapeKind::Arc | ShapeKind::Ellipse)) {
+            return None;
+        }
+        let [a, b] = *self.view_lines(view).get(index)?;
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let length2 = dx * dx + dy * dy;
+        if length2 < 1e-12 {
+            return None;
+        }
+        let t = ((at[0] - a[0]) * dx + (at[1] - a[1]) * dy) / length2;
+        if !(0.01..=0.99).contains(&t) {
+            return None;
+        }
+        let cut = [a[0] + dx * t, a[1] + dy * t];
+        let (own, shapes) = self.drawn_mut(view)?;
+        if index >= own.len() {
+            return None;
+        }
+        own[index] = [a, cut];
+        own.insert(index + 1, [cut, b]);
+        for s in shapes.iter_mut() {
+            if s.first == run.start && s.count == run.len() && kind.is_some() {
+                s.count += 1;
+                if s.kind == ShapeKind::Rectangle {
+                    s.kind = ShapeKind::Polyline;
+                }
+            } else if s.first > index {
+                s.first += 1;
+            }
+        }
+        if let Some(held) = self.line_types_mut(view) {
+            if index < held.len() {
+                let same = held[index].clone();
+                held.insert(index + 1, same);
+            }
+        }
+        Some(index + 1)
+    }
 }

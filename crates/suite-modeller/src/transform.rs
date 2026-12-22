@@ -28,6 +28,8 @@ pub enum Map {
     Turn { about: DVec2, angle: f64 },
     /// Mirrored in the line through `on` along the unit vector `along`.
     Flip { on: DVec2, along: DVec2 },
+    /// `factor` times as far from `about`.
+    Scale { about: DVec2, factor: f64 },
     /// Turned `angle` radians about the line through `about` along the unit vector `axis`, which
     /// is not the vertical. A linear element runs that way then, any other is tilted: see
     /// [`tipped`].
@@ -74,6 +76,10 @@ impl Map {
                 let (a, b) = ((*from - *about).truncate(), (*to - *about).truncate());
                 (a.length() > 1e-9 && b.length() > 1e-9).then(|| Map::Turn { about: about.truncate(), angle: b.y.atan2(b.x) - a.y.atan2(a.x) })
             }
+            (TransformKind::Scale, [about, from, to]) => {
+                let (was, becomes) = (from.truncate().distance(about.truncate()), to.truncate().distance(about.truncate()));
+                (was > 1e-9 && becomes > 1e-9).then(|| Map::Scale { about: about.truncate(), factor: becomes / was })
+            }
             (TransformKind::Mirror, [a, b]) => (b.truncate() - a.truncate()).try_normalize().map(|along| Map::Flip { on: a.truncate(), along }),
             _ => None,
         }
@@ -101,6 +107,7 @@ impl Map {
                 let v = p - on;
                 on + along * (2.0 * v.dot(along)) - v
             }
+            Map::Scale { about, factor } => about + (p - about) * factor,
             // (what lies in plan is not turned out of it: see [`transformed`])
             Map::Spin { .. } => p,
         }
@@ -131,6 +138,7 @@ impl Map {
             Map::Shift(_) | Map::Spin { .. } => angle,
             Map::Turn { angle: by, .. } => angle + by,
             Map::Flip { along, .. } => 2.0 * along.y.atan2(along.x) - angle,
+            Map::Scale { .. } => angle,
         }
     }
 }
@@ -140,6 +148,12 @@ impl Map {
 /// counted from the other end.
 fn run(map: &Map, start: DVec2, end: DVec2, openings: &mut [Opening]) -> (DVec2, DVec2) {
     let (a, b) = (map.plan(start), map.plan(end));
+    // scaled, an opening keeps its width and its middle goes along with the wall
+    if let Map::Scale { factor, .. } = map {
+        for o in openings.iter_mut() {
+            o.along = ((o.along + o.width / 2.0) * factor - o.width / 2.0).max(0.0);
+        }
+    }
     if !map.flips() {
         return (a, b);
     }
@@ -424,7 +438,7 @@ pub impl App {
                 vec![line(at(start), at(start + 1.0))]
             }
             MarkPick::Section(k) => self.document.sections().get(k).map(|s| vec![line(s.from, s.to)]).unwrap_or_default(),
-            MarkPick::Line(_) => Vec::new(),
+            MarkPick::Line(_) | MarkPick::Image(_) => Vec::new(),
         }
     }
 
@@ -614,6 +628,137 @@ pub impl App {
     /// points were to the second or to the last, Enter or a click makes it.
     fn array_counting(&self) -> bool {
         self.modeller.transform.as_ref().is_some_and(|t| t.kind.arrays() && t.points.len() >= t.kind.clicks())
+    }
+
+    /// A scaling with its base point in: a factor can be typed for it in place of its two other
+    /// points.
+    fn scale_typing(&self) -> bool {
+        self.modeller.transform.as_ref().is_some_and(|t| t.kind == TransformKind::Scale && !t.points.is_empty())
+    }
+
+    /// The factor typed for the scaling so far, when it is one: more than nothing, and no more
+    /// than a thousand times.
+    fn scale_typed(&self) -> Option<f64> {
+        self.modeller.length_typed.replace(',', ".").parse::<f64>().ok().filter(|f| f.is_finite() && *f >= 0.001 && *f <= 1000.0)
+    }
+
+    /// Enter with a factor typed: what is scaled comes that many times as far from the base
+    /// point. A factor that is none is typed again.
+    fn scale_by_typed(&mut self) {
+        let Some(factor) = self.scale_typed() else { return self.modeller.length_typed.clear() };
+        self.modeller.length_typed.clear();
+        let Some(done) = self.modeller.transform.take() else { return };
+        let Some(about) = done.points.first().map(|p| p.truncate()) else { return };
+        self.modeller.cursor = None;
+        self.modeller.snap_mark = None;
+        let map = Map::Scale { about, factor };
+        if let Some((view, run)) = done.drawn.clone() {
+            let moved = self.document.map_view_lines(&view, run, false, &|q| map.plan(DVec2::new(q[0], q[1])).to_array());
+            self.mark_pick = moved.map(|run| crate::app::drawings::marks::MarkPick::Line(run.start));
+        } else {
+            self.transform_picked(&done, &map);
+        }
+    }
+
+    /// Split on, or off again: with it on a click on a wall, a beam or a column cuts it in two.
+    fn toggle_split(&mut self) {
+        let on = !self.modeller.split;
+        self.set_model_tool(None);
+        self.modeller.transform = None;
+        self.modeller.refusal = None;
+        self.modeller.split = on;
+    }
+
+    /// What Split waits for, said over the view while it is on.
+    fn split_hint(&self, l: openaec_ui::Language) -> Option<String> {
+        self.modeller.split.then(|| l.text("Splitsen · klik op een wand, ligger, kolom of getekende lijn waar hij in tweeën moet · Esc: stoppen", "Split · click a wall, a beam, a column or a drawn line where it is to be cut in two · Esc: stop").to_string())
+    }
+
+    /// A click at (x, y) while Split is on: the wall, beam, column or system under it is cut in
+    /// two there, each part with what the whole had; an opening goes with the part it is in.
+    /// The tool stays on. False when the tool is off, so the click is another's.
+    fn split_click(&mut self, x: f32, y: f32, width: f32, height: f32) -> bool {
+        if !self.modeller.split {
+            return false;
+        }
+        self.modeller.refusal = None;
+        let (z, ..) = self.work_plane();
+        let Some(p) = self.plane_point(x, y, width, height, z) else { return true };
+        let p = self.snapped(p, x, y, width, height);
+        let Some(anchor) = self.anchor_at(p.truncate().to_array()) else { return true };
+        self.split_element(ElementId(anchor.element), p.truncate());
+        self.modeller.split = true;
+        true
+    }
+
+    /// Cuts element `id` in two at the point of its line nearest `at`: it keeps the part from
+    /// its start, and a new element like it is the part to its end. Gives the new one; none when
+    /// it has no line to cut, the point is at an end, or an opening stands on the cut.
+    fn split_element(&mut self, id: ElementId, at: DVec2) -> Option<ElementId> {
+        /// How near an end a cut makes no two elements (metres).
+        const END: f64 = 0.02;
+        let grid = self.modeller.model.grid;
+        let e = self.modeller.model.get(id).cloned()?;
+        let shape = e.shape_in_project(&grid);
+        // where along its line the cut comes, when that is between its ends
+        let along = |a: DVec2, b: DVec2| {
+            let length = a.distance(b);
+            let d = (at - a).dot((b - a) / length.max(1e-12));
+            (length > 2.0 * END && d > END && d < length - END).then_some((d, length))
+        };
+        // the openings of the two parts; none when one stands on the cut
+        let parted = |openings: &[Opening], d: f64| {
+            if openings.iter().any(|o| o.along < d && o.along + o.width > d) {
+                return None;
+            }
+            let (first, second): (Vec<Opening>, Vec<Opening>) = openings.iter().copied().partition(|o| o.along + o.width <= d);
+            Some((first, second.into_iter().map(|mut o| { o.along -= d; o }).collect::<Vec<_>>()))
+        };
+        let (mut first, mut second) = (shape.clone(), shape.clone());
+        match (&mut first, &mut second) {
+            (Shape::Linear(a), Shape::Linear(b)) => {
+                let (d, length) = along(a.start.truncate(), a.end.truncate())?;
+                let cut = a.start + (a.end - a.start) * (d / length);
+                (a.end, b.start) = (cut, cut);
+            }
+            (Shape::Planar(a), Shape::Planar(b)) => {
+                let (PlanarForm::Wall { start, end, .. }, PlanarForm::Wall { start: from, .. }) = (&mut a.form, &mut b.form) else { return None };
+                let (d, length) = along(*start, *end)?;
+                let cut = *start + (*end - *start) * (d / length);
+                (a.openings, b.openings) = parted(&a.openings, d)?;
+                (*end, *from) = (cut, cut);
+            }
+            (Shape::System(a), Shape::System(b)) if !a.lies() => {
+                let (d, length) = along(a.start, a.end)?;
+                let cut = a.start + (a.end - a.start) * (d / length);
+                (a.openings, b.openings) = parted(&a.openings, d)?;
+                (a.end, b.start) = (cut, cut);
+            }
+            _ => return None,
+        }
+        let before = self.modeller.model.clone();
+        let mut kept = e.reshaped(&grid, first);
+        kept.id = e.id;
+        let mut made = e.reshaped(&grid, second);
+        let base = e.name.rsplit_once(' ').filter(|(_, n)| n.parse::<u32>().is_ok()).map_or(e.name.as_str(), |(base, _)| base);
+        let number = self.modeller.model.iter().filter(|o| o.class() == made.class()).count() + 1;
+        made.name = format!("{base} {number}");
+        made.source = None;
+        made.reinforcement_areas.clear();
+        let result = self.modeller.model.replace(kept).and_then(|()| self.modeller.model.add(made));
+        match result {
+            Ok(new) => {
+                self.show_modelled();
+                self.keep_model_history();
+                self.select_modelled(new);
+                Some(new)
+            }
+            Err(refusal) => {
+                self.modeller.model = before;
+                self.modeller.refusal = Some(refusal);
+                None
+            }
+        }
     }
 
     /// The number typed for the array so far, when it is one an array can have.

@@ -109,6 +109,21 @@ impl PlacedImage {
         }
     }
 
+    /// The images of a view in an IFCX file (`images`: each its bytes in base64 and its bounds);
+    /// one that cannot be read is left out.
+    pub fn read_all(v: Option<&Value>) -> Vec<Self> {
+        v.and_then(Value::as_array).into_iter().flatten().filter_map(|i| {
+            let encoded = i.get("image")?.as_str().filter(|s| s.len() <= 44 * 1024 * 1024)?;
+            let bounds = serde_json::from_value(i.get("bounds")?.clone()).ok()?;
+            Self::new(STANDARD.decode(encoded).ok()?, bounds).ok()
+        }).collect()
+    }
+
+    /// Whether drawing point `q` lies on it.
+    pub fn contains(&self, q: [f64; 2]) -> bool {
+        (0..2).all(|k| q[k] >= self.bounds[0][k] && q[k] <= self.bounds[1][k])
+    }
+
     pub fn encoded(&self) -> String {
         STANDARD.encode(&self.bytes)
     }

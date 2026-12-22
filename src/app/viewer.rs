@@ -40,7 +40,7 @@ pub impl Message {
             ToggleExplorer(_) | ToggleViewGroup(_) | ExplorerTab(_) | OpenPlan(_) | OpenDocSheet(_) | ReleaseView(_) |
             Docs(crate::app::docs::DocsMessage::Close) | WalkKey { .. } | WalkStop | Modifiers(_) | KeyNavigation(_) | MouseButtons(_) | DrawingOnPaper(_) | PickOnSheet(_) | PickMark(_) |
             ToggleViewsIn3d | ToggleAmbient | CloudColor(_) | Field(_) | ToggleCloudDepth | Analysis(_) | AnalysisScale(_) |
-            AnalysisScaleDone | ToggleGridHeadsHidden | ToggleGridDims | ToggleLevels3d | ToggleFrontCut | ExportMenu(_) | ExportDrawing(_) | SheetExport(_) | SheetsExported(_) |
+            AnalysisScaleDone | ToggleGridHeadsHidden | ToggleGridDims | ToggleCropShown | ToggleLevels3d | ToggleFrontCut | ExportMenu(_) | ExportDrawing(_) | SheetExport(_) | SheetsExported(_) |
             Exported(_) | SelectTab(_) | CloseTab(_) | OpenSheet(_) | OpenDraft(_) | PickDraft(_) | ShowSheet(_) | CloseSheet(_) |
             SheetView(_) | OpenSchedule(_) | ShowSchedule(_) | CloseSchedule(_) | ExportSchedules | ScheduleRow(..) |
             ScheduleScroll(_) | Schedules(..) | Drawings(..) | CutAhead(..) | CutFaces(..) | OpenIfc | CloseIfc | IfcView(_) | IfcCards(_) |
@@ -49,7 +49,7 @@ pub impl Message {
             PlaneMove(_) | PlaneSlider(_) | ToggleExplode | ExplodeMode(_) | Explode(..) | ResetExplode | Measure(_) |
             MeasureFinish | MeasureEdges(_) | StructuralGrid(_) | MeasureDelete(_) | MeasureNote(_) | MeasureClear |
             MeasureLength(_) | MeasureArea(_) | MeasureVolume(_) | MeasureDecimals(..) | Undo | Redo | SelectWhere(..) |
-            SelectLayerOfSelection | HideSelection | IsolateSelection | ShowAllElements | ContextMenu(_) | CloseContextMenu |
+            SelectLayerOfSelection | HideSelection | IsolateSelection | ShowAllElements | ToggleRevealHidden | UnhideSelection | ContextMenu(_) | CloseContextMenu |
             Escape | Pressed(_) | Tick | TakeShot | Shot(_) | Remote(_) | RemoteShot(_) | ClearMeasurements |
             // a drawing the page around the viewer lays under the model
             UnderlayRead(..)

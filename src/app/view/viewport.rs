@@ -169,6 +169,12 @@ pub impl App {
         let editing = self.modeller.edit.as_ref().and_then(|e| Some((e, self.modeller.model.get(e.element)?)));
         let banner = if self.modeller.rebar_edit.is_some() {
             Some(l.text("Wapeningsgebied · sluit op het beginpunt · Tab: klaar · Esc: annuleren","Reinforcement area · close at first point · Tab: finish · Esc: cancel").to_string())
+        } else if let Some(hint) = self.ceiling_room_hint(l) {
+            Some(hint)
+        } else if let Some(hint) = self.split_hint(l) {
+            Some(hint)
+        } else if let Some(hint) = self.ramp_hint(l) {
+            Some(hint)
         } else if let Some(hint) = self.grab_hint(l) {
             Some(hint)
         } else if let Some(hint) = self.curtain_hint(l) {
@@ -354,6 +360,9 @@ pub impl App {
         let editing = self.edit_overlay(p.accent, p.surface).or_else(|| self.grip_overlay(p.accent, p.surface)).map(|o| Element::from(canvas(o).width(Fill).height(Fill)))
             // of a group, or of several elements picked: the arrows that move them
             .or_else(|| self.gizmo_overlay(p.accent).filter(|_| overlay.is_none()).map(|o| canvas(o).width(Fill).height(Fill).into()));
+        // a move, copy, rotation or mirror under way shows in the cursor over the view
+        let pointer = self.modeller.transform.as_ref().map(|t| t.kind.pointer()).filter(|_| overlay.is_none());
+        let pointing = pointer.map(|shape| iced::widget::mouse_area(Space::new().width(Fill).height(Fill)).interaction(shape));
         let placing = self.placing_overlay(p.accent).filter(|_| overlay.is_none()).map(|o| canvas(o).width(Fill).height(Fill));
         let joins = (self.modeller.in_modeller && !moving && overlay.is_none()).then(|| self.join_marks(p.accent, p.surface)).flatten().map(|m| canvas(m).width(Fill).height(Fill));
         // the temporary dimensions of the selected wall: their lines, and a field on each
@@ -382,16 +391,27 @@ pub impl App {
             .push(cursor3d)
             .push(pivot)
             .push(crosshair)
+            .push(pointing)
             .push(placing)
             .push(joins)
             .push(temp_marks)
             .width(Fill)
             .height(Fill);
+        // hidden elements revealed: a frame about the view in their colour says so, with what to do
+        let revealing = self.reveal_hidden.then(|| {
+            let [r, g, b] = suite_app::app::selecting::REVEALED;
+            let ink = iced::Color::from_rgb8(r, g, b);
+            let words = text(l.text("Verborgen elementen getoond · selecteer er een en kies Zichtbaar maken", "Hidden elements revealed · select one and choose Unhide")).size(12).color(iced::Color::WHITE);
+            let label = container(words).padding([2, 8]).style(move |_| container::Style { background: Some(ink.into()), ..Default::default() });
+            container(label).width(Fill).height(Fill).style(move |_| container::Style { border: iced::Border { color: ink, width: 3.0, radius: 0.0.into() }, ..Default::default() })
+        }).filter(|_| overlay.is_none());
         stack![under_grips]
             .push(editing)
             .push(temp_fields)
             .push(self.grid_name_field(l).filter(|_| overlay.is_none()))
+            .push(self.note_edit_field(p, l).filter(|_| overlay.is_none()))
             .push(self.grid_series_overlay(p, l).filter(|_| overlay.is_none()))
+            .push(revealing)
             .push(boxed)
             .push(picking)
             .push(cube)
@@ -423,8 +443,11 @@ pub impl App {
             item(l.text("Verbergen in aanzicht", "Hide in view"), key('h'), MenuItem::Hide, selected),
             item(l.text("Isoleren", "Isolate"), key('i'), MenuItem::Isolate, selected),
             item(l.text("Alles tonen", "Show all"), Shortcut::ctrl_shift('h').label(), MenuItem::ShowAll, !self.hidden.is_empty()),
+            item(if self.reveal_hidden { l.text("Verborgen elementen niet meer tonen", "Stop revealing hidden elements") } else { l.text("Verborgen elementen tonen", "Reveal hidden elements") }, "", MenuItem::RevealHidden, true),
+            item(l.text("Zichtbaar maken", "Unhide"), "", MenuItem::Unhide, self.selection_hidden()),
             rule::horizontal(1),
-            item(l.text("Alle exemplaren selecteren", "Select all instances"), "", MenuItem::SelectInstances, self.instance_key().is_some()),
+            item(l.text("Alle exemplaren selecteren: in het hele project", "Select all instances: in the entire project"), "SA", MenuItem::SelectInstances, self.instance_key().is_some()),
+            item(l.text("Alle exemplaren selecteren: zichtbaar in aanzicht", "Select all instances: visible in view"), "", MenuItem::SelectInstancesInView, self.instance_key().is_some()),
             item(l.text("Vergelijkbaar maken", "Create Similar"), "CS", MenuItem::CreateSimilar, self.modeller.in_modeller && self.sel.items().len()==1),
             item(l.text("Laag selecteren", "Select layer"), "", MenuItem::SelectLayer, !self.sel.is_empty()),
             item(l.text("Selectie opheffen", "Clear selection"), "Esc", MenuItem::ClearSelection, selected),

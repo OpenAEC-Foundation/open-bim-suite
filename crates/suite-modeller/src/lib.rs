@@ -295,6 +295,9 @@ pub impl App {
     /// Switches a tool on (its elements named `name`), or off.
     fn set_model_tool_impl(&mut self, tool: Option<(ModelTool, &'static str)>) {
         self.modeller.grid_edit = None;
+        self.modeller.ceiling_room = false;
+        self.modeller.split = false;
+        self.modeller.ramp = None;
         // the sketch of a new floor belongs to the Slab tool: it goes with it
         if self.modeller.sketch.as_ref().is_some_and(|s| s.new.is_some()) {
             self.modeller.sketch = None;

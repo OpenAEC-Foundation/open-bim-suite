@@ -533,6 +533,26 @@ impl Document {
         true
     }
 
+    /// Adds a dimension that measures level or plumb, whichever its two points lie further
+    /// apart in: its line runs along x or along y through `from`, and what it says is how far the
+    /// points are apart that way, not the slanting distance between them. False where
+    /// [`add_dimension`](Self::add_dimension) would be, or the points are not apart that way.
+    pub fn add_linear_dimension(&mut self, view: &str, from: [f64; 2], to: [f64; 2]) -> bool {
+        let (dx, dy) = ((to[0] - from[0]).abs(), (to[1] - from[1]).abs());
+        if !(dx.is_finite() && dy.is_finite()) || dx.max(dy) < 0.001 {
+            return false;
+        }
+        // (the axis points from the first point to the second, so its stations rise)
+        let axis = if dx >= dy { [(to[0] - from[0]).signum(), 0.0] } else { [0.0, (to[1] - from[1]).signum()] };
+        // points that lie level or plumb already measure the same along their own line: such a
+        // dimension is the plain one, as a file gives it back
+        let chain = (dx.min(dy) > 1e-9).then(|| DimensionChain { baseline: None, offset: 0.006, axis, inner: Vec::new() });
+        let dimension = Dimension { from, to, style: 0, anchors: [None, None], chain };
+        let Some((dimensions, _)) = self.marks_mut(view) else { return false };
+        dimensions.push(dimension);
+        true
+    }
+
     /// Adds an ordered chain, with one measured interval per pair of adjacent references.
     pub fn add_dimension_chain(&mut self, view: &str, points: &[[f64; 2]]) -> bool {
         let (Some(&from), Some(&to)) = (points.first(), points.last()) else { return false };

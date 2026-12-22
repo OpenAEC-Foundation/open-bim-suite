@@ -1019,6 +1019,39 @@ fn component_colours_and_distinct_buildings_survive_a_round_trip() {
 }
 
 #[test]
+fn sa_selects_all_instances_of_every_selected_type_in_the_project_or_in_the_view() {
+    use crate::app::ext::*;
+    use crate::app::MenuItem;
+    let mut app = open_typed(typed_file());
+    let a = imported_beam(&app,10);
+    let b = imported_beam(&app,11);
+    app.select_modelled(a);
+    let copies = app.transform_elements(&[a],&suite_modeller::transform::Map::Shift(glam::DVec3::Y*8.),true);
+    let c = copies[0];
+    // SA with one beam selected: it and its copy, not the beam of another type
+    app.select_modelled(a);
+    let _ = app.update(Message::ModelKey(suite_modeller::keys::ModelKey::SelectInstances,Language::English));
+    let selected = app.selected_modelled();
+    assert!(selected.len()==2 && selected.contains(&a) && selected.contains(&c) && !selected.contains(&b), "{selected:?}");
+    // with beams of two types selected: all of both types
+    app.select_modelled_all(&[a,b]);
+    let _ = app.update(Message::ModelKey(suite_modeller::keys::ModelKey::SelectInstances,Language::English));
+    let selected = app.selected_modelled();
+    assert!(selected.contains(&a) && selected.contains(&b) && selected.contains(&c), "{selected:?}");
+    // the copy hidden: in the view it is left out, in the entire project it is taken along
+    app.select_modelled(c);
+    let _ = app.update(Message::HideSelection);
+    app.select_modelled(a);
+    let _ = app.update(Message::ContextMenu(MenuItem::SelectInstancesInView));
+    let selected = app.selected_modelled();
+    assert!(selected.contains(&a) && !selected.contains(&c), "{selected:?}");
+    let _ = app.update(Message::ContextMenu(MenuItem::SelectInstances));
+    assert!(app.selected_modelled().contains(&c));
+    // the letters S, A are that key
+    assert!(suite_modeller::keys::PAIRS.iter().any(|(pair, key)| *pair == "sa" && *key == suite_modeller::keys::ModelKey::SelectInstances));
+}
+
+#[test]
 fn context_selects_the_current_type_and_cs_keeps_a_pile_upright() {
     use crate::app::ext::*;
     use crate::app::MenuItem;

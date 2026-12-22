@@ -64,6 +64,8 @@ pub impl App {
                 MarkPick::Note(_) => ModelKey::Text,
                 MarkPick::Line(_) => ModelKey::DrawLine,
                 MarkPick::Section(_) => ModelKey::Section,
+                // an image has no tool that draws one like it: it is laid from a file
+                MarkPick::Image(_) => return,
             };
             return crate::key_actions::KeyActionsExt::model_key(self, key, l);
         }
@@ -323,6 +325,8 @@ pub(crate) fn slab_role(role: bim_core::SlabRole) -> bim_library::Role {
         bim_core::SlabRole::Floor => bim_library::Role::Floor,
         bim_core::SlabRole::Roof => bim_library::Role::Roof,
         bim_core::SlabRole::Ceiling => bim_library::Role::Ceiling,
+        // a ramp is built up as a floor is
+        bim_core::SlabRole::Ramp => bim_library::Role::Floor,
     }
 }
 
@@ -812,6 +816,7 @@ pub impl App {
                     (_, bim_core::SlabRole::Floor) => bim_library::Role::Floor,
                     (_, bim_core::SlabRole::Roof) => bim_library::Role::Roof,
                     (_, bim_core::SlabRole::Ceiling) => bim_library::Role::Ceiling,
+                    (_, bim_core::SlabRole::Ramp) => bim_library::Role::Floor,
                 };
                 choices.extend(self.buildup_choices(role, l));
             }

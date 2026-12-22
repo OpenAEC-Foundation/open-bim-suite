@@ -19,6 +19,10 @@ pub impl App {
         if self.modeller.grid_name_edit.is_some() && (!self.selecting() || !self.grid_surface() || self.picked_grid.is_none() || self.modeller.grid_edit.is_some()) {
             self.modeller.grid_name_edit = None;
         }
+        // a text is typed into where it stands only while it is the one picked on the view shown
+        if self.note_edit.is_some_and(|k| self.mark_pick != Some(crate::app::marks::MarkPick::Note(k)) || self.shown_view().is_none()) {
+            self.note_edit = None;
+        }
         self.keep_reach();
         if let Some(before) = before.filter(|b| *b != self.view_state()) {
             self.history.record(before);
@@ -278,6 +282,15 @@ pub impl App {
             Message::StairSketch => self.toggle_stair_sketch(),
             Message::RoofTool(name) => self.start_roof_tool(name),
             Message::SystemTool(group, name) => self.start_system_tool(group, name),
+            Message::RampTool => self.toggle_ramp(),
+            Message::CeilingTool(name) => self.start_ceiling_tool(name),
+            Message::CeilingRoomTool => self.toggle_ceiling_room(),
+            Message::SplitTool => self.toggle_split(),
+            Message::SplitLine(view, k, at) => {
+                if let Some(new) = self.document.split_view_line(&view, k, at) {
+                    self.mark_pick = Some(crate::app::marks::MarkPick::Line(new));
+                }
+            }
             Message::ZoneTool => self.start_zone_tool(),
             Message::BodyTool(tool) => self.start_body_tool(tool),
             Message::PushPull => self.push_pull(),
@@ -784,8 +797,14 @@ pub impl App {
                     MenuItem::Hide => Message::HideSelection,
                     MenuItem::Isolate => Message::IsolateSelection,
                     MenuItem::ShowAll => Message::ShowAllElements,
+                    MenuItem::RevealHidden => Message::ToggleRevealHidden,
+                    MenuItem::Unhide => Message::UnhideSelection,
                     MenuItem::SelectInstances => {
                         self.select_instances();
+                        return Task::none();
+                    }
+                    MenuItem::SelectInstancesInView => {
+                        self.select_instances_where(true);
                         return Task::none();
                     }
                     MenuItem::CreateSimilar => {
@@ -1044,6 +1063,8 @@ pub impl App {
                 }
             }
             Message::NoteText(wording) => self.note_text_changed(wording),
+            Message::EditNote(k) => return self.edit_note(k),
+            Message::NoteEditDone => self.note_edit = None,
             Message::DrawTool(kind) => {
                 // the same tool again switches it off
                 self.draw_tool = kind.filter(|k| self.draw_tool != Some(*k));
@@ -1108,6 +1129,11 @@ pub impl App {
                 self.standard_dimensions(&view);
             }
             Message::AddUnderlay(level) => return self.add_underlay(level),
+            Message::InsertImage => return self.insert_image(),
+            Message::ImageRead(view, bytes) => self.image_read(&view, bytes),
+            Message::PlaceImage(view, k, bounds) => {
+                self.document.place_view_image(&view, k, bounds);
+            }
             Message::UnderlayRead(level, name, read) => self.underlay_read(&level, &name, read),
             Message::ToggleUnderlay(i) => self.toggle_underlay(i),
             Message::RemoveUnderlay(i) => self.remove_underlay(i),
@@ -1161,6 +1187,8 @@ pub impl App {
             }
             Message::ToggleGridHeadsHidden => self.grid_heads_hidden = !self.grid_heads_hidden,
             Message::ToggleGridDims => self.grid_dims = !self.grid_dims,
+            Message::ToggleCropView => self.toggle_crop_view(),
+            Message::ToggleCropShown => self.crop_shown = !self.crop_shown,
             Message::ToggleLevels3d => self.levels_3d = !self.levels_3d,
             Message::ToggleGizmo(switch) => self.gizmo_parts.toggle(switch),
             Message::ToggleFrontCut => self.front_cut = !self.front_cut,
@@ -1243,7 +1271,9 @@ pub impl App {
             }
             Message::ApplyCut => self.apply_cut(),
             Message::AddDimension(plan, from, to) => {
-                if self.document.add_dimension(&plan, from, to) {
+                // level or plumb unless the tool is set to measure along the line clicked
+                let added = if self.dimension_aligned { self.document.add_dimension(&plan, from, to) } else { self.document.add_linear_dimension(&plan, from, to) };
+                if added {
                     // in the Modeller its ends hold on to the elements they were clicked on
                     self.anchor_last_dimension(&plan);
                     // the tool goes on with its next clicks as more references of this dimension
@@ -1255,6 +1285,7 @@ pub impl App {
             }
             Message::DimensionReference(choice) => self.modeller.dimension_reference = choice,
             Message::EndDimensionChain => self.modeller.dimension_chain = None,
+            Message::DimensionAligned(on) => self.dimension_aligned = on,
             Message::SetSectionLine(index, from, to) => self.set_section_line_at(index, from, to),
             Message::SectionDepth(text) => self.modeller.section_depth = Some(text),
             Message::SectionDepthApply => self.apply_section_depth(),
@@ -1567,6 +1598,8 @@ pub impl App {
             Message::HideSelection => self.hide_selection(),
             Message::IsolateSelection => self.isolate_selection(),
             Message::ShowAllElements => self.show_all_elements(),
+            Message::ToggleRevealHidden => self.toggle_reveal_hidden(),
+            Message::UnhideSelection => self.unhide_selection(),
             Message::Escape if self.reference_target.is_some() => self.reference_target = None,
             Message::Escape if self.plane_picking => self.plane_picking = false,
             Message::Escape if self.moving_model.is_some() => {
@@ -1575,10 +1608,17 @@ pub impl App {
                 self.measure.hover = None;
                 self.measure.tool = None;
             }
+            Message::Escape if self.modeller.ceiling_room => self.modeller.ceiling_room = false,
+            Message::Escape if self.modeller.split => self.modeller.split = false,
+            Message::Escape if self.modeller.ramp.is_some() => {
+                // the ramp begun is let go first, then the tool
+                self.modeller.ramp = match self.modeller.ramp { Some(Some(_)) => Some(None), _ => None };
+            }
             Message::Escape if self.modeller.grab.is_some() => {
                 self.drop_grab();
             }
             Message::Escape if self.modeller.grid_name_edit.is_some() => self.modeller.grid_name_edit = None,
+            Message::Escape if self.note_edit.is_some() => self.note_edit = None,
             Message::Escape if self.modeller.temp_dim.is_some() => {
                 self.temp_dim_escape();
             }
