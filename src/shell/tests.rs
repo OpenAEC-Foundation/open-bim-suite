@@ -2195,6 +2195,16 @@ fn a_copy_of_the_work_not_saved_is_kept_and_what_a_crashed_run_left_is_offered()
     let left = super::recovery::left_over(&dir, std::time::Duration::ZERO);
     assert_eq!(left.len(), 1);
     assert_eq!(super::recovery::name_of(&left[0]), "house");
+    // closed without an answer (its cross, or Esc): it stays, and is offered again
+    use iced::keyboard::{key::Named, Key, Modifiers};
+    let escape = Msg::Key(KeyPress { key: Key::Named(Named::Escape), modifiers: Modifiers::empty() });
+    for close in [Msg::Dialog(None), escape] {
+        studio.recovered = left.clone();
+        studio.dialog = Some(Dialog::Recover);
+        let _ = studio.update(close);
+        assert!(studio.dialog.is_none());
+        assert_eq!(super::recovery::left_over(&dir, std::time::Duration::ZERO), left);
+    }
     // thrown away: it goes
     studio.recovered = left;
     studio.dialog = Some(Dialog::Recover);

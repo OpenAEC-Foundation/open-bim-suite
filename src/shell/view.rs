@@ -1316,13 +1316,15 @@ impl Studio {
                     )),
                     w::body(look, names.join(", ")),
                     w::secondary(look, l.text("Herstellen zet het in je map Documenten en opent het.", "Recover puts it in your Documents folder and opens it.")),
+                    w::secondary(look, l.text("Sluit je dit venster, dan blijft de kopie bewaard tot de volgende keer.", "Close this window and the copy is kept until next time.")),
                 ]
                 .spacing(6);
                 w::dialog(
                     look,
                     l.text("Werk herstellen", "Recover work"),
                     close_icon,
-                    Some(Msg::Recover(false)),
+                    // (closed without an answer: the copies stay, and are offered again next time)
+                    Some(Msg::Dialog(None)),
                     body.into(),
                     None,
                     vec![
