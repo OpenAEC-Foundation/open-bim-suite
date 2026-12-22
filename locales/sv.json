@@ -2631,6 +2631,12 @@
     "Ramp: click its upper end": "Ramp: klicka på dess övre ände",
     "Ramp: click its upper end · Esc: stop": "Ramp: klicka på dess övre ände · Esc: sluta",
     "Ramp: click its lower end · Esc: stop": "Ramp: klicka på dess nedre ände · Esc: sluta",
-    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Klicka på den nedre och den övre änden: rampen stiger från detta plan till nästa. Lutningen visas i fältet över vyn."
+    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Klicka på den nedre och den övre änden: rampen stiger från detta plan till nästa. Lutningen visas i fältet över vyn.",
+    "Reveal hidden elements": "Visa dolda element",
+    "Unhide": "Ta fram",
+    "Stop revealing hidden elements": "Sluta visa dolda element",
+    "Shows what is hidden in magenta and the rest faint, so you see what the view leaves out. Select a hidden element and choose Unhide to bring it back.": "Visar det dolda i magenta och resten blekt, så att du ser vad vyn utelämnar. Markera ett dolt element och välj Ta fram för att hämta tillbaka det.",
+    "Brings the selected hidden elements back into the view.": "Hämtar tillbaka de markerade dolda elementen till vyn.",
+    "Hidden elements revealed · select one and choose Unhide": "Dolda element visas · markera ett och välj Ta fram"
   }
 }

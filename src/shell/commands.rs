@@ -152,6 +152,15 @@ impl Studio {
                 .icon(small("object.show"), large("object.show"))
                 .shortcut(Shortcut::ctrl_shift('h'))
                 .enabled(!app.hidden.is_empty()),
+            Command::new("object.reveal-hidden", l.text("Verborgen elementen tonen", "Reveal hidden elements"), go(Message::ToggleRevealHidden))
+                .icon(small("object.show"), large("object.show"))
+                .detail(l.text("Toont wat verborgen is in magenta en de rest vervaagd, zodat je ziet wat het aanzicht weglaat. Selecteer een verborgen element en kies Zichtbaar maken om het terug te halen.", "Shows what is hidden in magenta and the rest faint, so you see what the view leaves out. Select a hidden element and choose Unhide to bring it back."))
+                .toggle(app.reveal_hidden)
+                .enabled(loaded),
+            Command::new("object.unhide", l.text("Zichtbaar maken", "Unhide"), go(Message::UnhideSelection))
+                .icon(small("object.show"), large("object.show"))
+                .detail(l.text("Haalt de geselecteerde verborgen elementen terug in het aanzicht.", "Brings the selected hidden elements back into the view."))
+                .enabled(app.selection_hidden()),
             Command::new("section.selection", l.text("Om selectie", "To selection"), go(Message::SectionToSelection))
                 .icon(small("section.fit-selection"), large("section.fit-selection"))
                 .enabled(!app.selection.is_empty()),

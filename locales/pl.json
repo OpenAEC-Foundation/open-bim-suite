@@ -2631,6 +2631,12 @@
     "Ramp: click its upper end": "Rampa: kliknij jej górny koniec",
     "Ramp: click its upper end · Esc: stop": "Rampa: kliknij jej górny koniec · Esc: zakończ",
     "Ramp: click its lower end · Esc: stop": "Rampa: kliknij jej dolny koniec · Esc: zakończ",
-    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Kliknij dolny i górny koniec: rampa wznosi się z tego poziomu na następny. Jej spadek widać na pasku nad widokiem."
+    "Click the lower and the upper end: the ramp rises from this level to the next. Its slope shows in the bar over the view.": "Kliknij dolny i górny koniec: rampa wznosi się z tego poziomu na następny. Jej spadek widać na pasku nad widokiem.",
+    "Reveal hidden elements": "Pokaż ukryte elementy",
+    "Unhide": "Odkryj",
+    "Stop revealing hidden elements": "Przestań pokazywać ukryte elementy",
+    "Shows what is hidden in magenta and the rest faint, so you see what the view leaves out. Select a hidden element and choose Unhide to bring it back.": "Pokazuje to, co ukryte, w kolorze magenta, a resztę blado, aby było widać, co widok pomija. Zaznacz ukryty element i wybierz Odkryj, aby go przywrócić.",
+    "Brings the selected hidden elements back into the view.": "Przywraca zaznaczone ukryte elementy do widoku.",
+    "Hidden elements revealed · select one and choose Unhide": "Ukryte elementy pokazane · zaznacz jeden i wybierz Odkryj"
   }
 }
