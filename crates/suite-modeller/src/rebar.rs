@@ -295,6 +295,17 @@ pub impl App {
 /// the nets of a slab or a wall with its starter bars and hairpins. None when it has none, or
 /// when they do not fit.
 fn bar_lines(model: &bim_core::Model, e: &bim_core::Element) -> Vec<bim_core::reinforcement::BarLine> {
+    let mut lines = upright_lines(model, e);
+    if let Some(tilt) = e.tilt {
+        for l in &mut lines {
+            (l.a, l.b) = (tilt.point(l.a), tilt.point(l.b));
+        }
+    }
+    lines
+}
+
+/// The centre lines before the tilt of `e`.
+fn upright_lines(model: &bim_core::Model, e: &bim_core::Element) -> Vec<bim_core::reinforcement::BarLine> {
     match (e.shape_in_project(&model.grid), e.reinforcement, e.nets) {
         (Shape::Linear(l), Some(r), _) => r.lines(&l, &e.extras).unwrap_or_default(),
         (Shape::Planar(p), _, Some(n)) => {

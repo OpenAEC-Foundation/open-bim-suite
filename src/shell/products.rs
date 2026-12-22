@@ -214,6 +214,7 @@ impl Studio {
         self.apply_extensions();
         (self.app.grid_heads_hidden, self.app.grid_dims, self.app.levels_3d, self.app.ambient) = (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient);
         self.app.front_cut = self.prefs.front_cut;
+        self.app.gizmo_parts = self.prefs.gizmo;
         self.app.mouse_buttons = self.prefs.mouse_buttons;
         self.app.key_navigation = self.prefs.key_navigation;
         self.prefs_path = Some(prefs);

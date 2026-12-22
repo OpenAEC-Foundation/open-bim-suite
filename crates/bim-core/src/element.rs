@@ -1692,6 +1692,9 @@ pub struct Element {
     /// [`crate::numbering`]). A pile and an assembly have marks of their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<String>,
+    /// What it is turned by out of its upright place, when it is (see [`crate::tilt`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt: Option<crate::tilt::Tilt>,
     pub shape: Shape,
 }
 
@@ -1702,12 +1705,12 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, mark: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, mark: None, tilt: None, shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), mark: self.mark.clone(), top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), mark: self.mark.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// Its definition in project coordinates.

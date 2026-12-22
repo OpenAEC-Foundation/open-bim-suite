@@ -1937,6 +1937,18 @@ pub impl App {
         if let Some(v) = a.get("grid_extension").and_then(Value::as_f64) {
             crate::annotations::set_grid_extension(v as f32);
         }
+        if let Some(v) = flag(a, "gizmo") {
+            self.gizmo_parts.shown = v;
+        }
+        if let Some(parts) = a.get("gizmo_parts") {
+            let g = &mut self.gizmo_parts;
+            let [x, y, z] = &mut g.rings;
+            for (key, on) in [("arrows", &mut g.arrows), ("square", &mut g.square), ("ring_x", x), ("ring_y", y), ("ring_z", z)] {
+                if let Some(v) = flag(parts, key) {
+                    *on = v;
+                }
+            }
+        }
         if let Some(v) = flag(a, "grid_heads_hidden") {
             self.grid_heads_hidden = v;
         }

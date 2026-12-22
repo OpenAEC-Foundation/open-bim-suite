@@ -331,6 +331,8 @@ pub enum Message {
     ToggleGridHeadsHidden,
     ToggleGridDims,
     ToggleLevels3d,
+    /// The gizmo of a selection, or a part of it, shows or not.
+    ToggleGizmo(crate::app::kinds::modeller::gizmo::GizmoSwitch),
     /// A parallel view cuts the model at the eye, or not.
     ToggleFrontCut,
     /// Open or close the bar's Export button.

@@ -7,6 +7,7 @@
 //! height and layers the placed element gets; its corners with other walls show once it is placed.
 
 use crate::ext::modeller::*;
+use crate::groups::GroupsExt;
 use crate::app::App;
 use crate::ModelTool;
 use bim_core::{Element, Shape};
@@ -76,6 +77,10 @@ pub impl App {
             self.modeller.snap_mark = None;
             self.modeller.aim = None;
             self.modeller.cursor = self.cast_in_hit(x, y, width, height).map(|h| h.point);
+            return true;
+        }
+        if let Some(p) = self.origin_corner(x, y, width, height) {
+            (self.modeller.cursor, self.modeller.snap_mark) = (Some(p), Some(crate::snaps::Snap::End));
             return true;
         }
         if let Some(p) = self.upright_point(x, y, width, height) {
@@ -162,7 +167,8 @@ pub impl App {
                 Some(degrees) => Some(crate::transform::turn_map(t.upright, base, degrees.to_radians())),
                 None => crate::transform::map_of(t, &points),
             };
-            let faces = map.map(|map| self.grids_slide(t, &map)).map(|map| {
+            // (an origin moves alone: the group stays where it is)
+            let faces = map.filter(|_| t.origin.is_none()).map(|map| self.grids_slide(t, &map)).map(|map| {
                 t.copy_faces.iter().map(|face| face.iter().map(|r| r.iter().map(|p| map.point(p.as_dvec3()).as_vec3()).collect()).collect()).collect()
             }).unwrap_or_default();
             return Some(PlacingOverlay { faces, points: vec![base.as_vec3()], cursor: cursor.as_vec3(), view_proj: self.camera.view_proj(self.aspect()) * self.model_matrix(), ink, mark: self.snap_mark(), readout: self.tool_readout() });

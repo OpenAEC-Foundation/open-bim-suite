@@ -37,7 +37,8 @@ fn half_width(shape: &Shape) -> Option<f64> {
 /// Whether a shape has grips: a wall, a curtain wall that stands, or a linear element in any role
 /// (a beam, a column, a duct, a pipe, a cable tray); not a reinforcing bar, which has its own.
 fn has_grips(e: &bim_core::Element) -> bool {
-    half_width(&e.shape).is_some() || e.linear_kind().is_some_and(bim_core::LinearKind::has_grips)
+    // (a tilted one stands elsewhere than its definition says: no grips)
+    e.tilt.is_none() && (half_width(&e.shape).is_some() || e.linear_kind().is_some_and(bim_core::LinearKind::has_grips))
 }
 
 /// Where the line through `a` and `b` meets the line through `c` and `d` (in plan), unless they

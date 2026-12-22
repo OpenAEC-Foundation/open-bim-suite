@@ -108,7 +108,8 @@ impl Modelled {
     /// window standing in it makes, the latter filled by it.
     pub fn voids(&self) -> Vec<Void> {
         let mut out = Vec::new();
-        for wall in self.model.iter() {
+        // (in a tilted wall they stand askew: it is written with its holes in it)
+        for wall in self.model.iter().filter(|e| e.tilt.is_none()) {
             let Some(&host) = self.shown.get(&wall.id) else { continue };
             let Shape::Planar(p) = wall.shape_in_project(&self.grid) else { continue };
             let PlanarForm::Wall { start, end, base, .. } = p.form else { continue };
@@ -150,7 +151,7 @@ impl Modelled {
     /// joint, cut or opening: a straight wall, a level slab with straight edges, or a member
     /// (column, beam, brace) of one profile. The writer uses it only when it is what is shown.
     pub fn extrusion(&self, id: u64) -> Option<Extrusion> {
-        let element = self.model.get(*self.of_shown.get(&id)?)?;
+        let element = self.model.get(*self.of_shown.get(&id)?).filter(|e| e.tilt.is_none())?;
         match element.shape_in_project(&self.grid) {
             Shape::Planar(p) => match &p.form {
                 PlanarForm::Wall { start, end, base, height } => {

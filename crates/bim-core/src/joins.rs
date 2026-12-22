@@ -353,6 +353,7 @@ pub(crate) fn wall_join(model: &Model, element: &Element) -> Option<WallJoin> {
         .walls_in(me.start.min(me.end) + origin - reach, me.start.max(me.end) + origin + reach)
         .into_iter()
         .filter(|e| e.id != element.id)
+        .filter(|e| crate::tilt::same(e.tilt.as_ref(), element.tilt.as_ref()))
         .filter_map(|e| wall_of(model, e, element.tile))
         .filter(|o| shares(o, me.base, me.top))
         .filter(|o| !apart(model, me.id, o.id))

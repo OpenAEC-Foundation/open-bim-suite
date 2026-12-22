@@ -42,6 +42,7 @@ pub mod studio;
 pub mod solid;
 pub mod system;
 pub mod tile;
+pub mod tilt;
 
 pub use boolean::{boolean, BooleanOp};
 pub use cast_in::{CastIn, CastInKind, FaceHit};

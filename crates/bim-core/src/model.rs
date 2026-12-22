@@ -443,7 +443,7 @@ impl Model {
             .values()
             .filter_map(|e| match &e.shape {
                 Shape::Connection(c) if c.kind != ConnectionKind::Cut => {
-                    matches!(self.join(c), Err(Refusal::NotTouching | Refusal::Parallel | Refusal::Missing | Refusal::NotLinear | Refusal::SystemJoin)).then_some(e.id)
+                    (!c.members().all(|m| self.tilted_alike(c.primary, m)) || matches!(self.join(c), Err(Refusal::NotTouching | Refusal::Parallel | Refusal::Missing | Refusal::NotLinear | Refusal::SystemJoin))).then_some(e.id)
                 }
                 _ => None,
             })
@@ -591,7 +591,33 @@ impl Model {
         self.evaluate_element(self.elements.get(&id).ok_or(Refusal::Missing)?)
     }
 
+    /// The solids of `element` where it is: made as it is defined, and tilted when it is.
     fn evaluate_element(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
+        let mut parts = self.evaluate_upright(element)?;
+        // the plates and bolts of a connection go with the element it is made to
+        let tilt = match &element.shape {
+            Shape::Connection(c) => self.elements.get(&c.primary).and_then(|e| e.tilt),
+            _ => element.tilt,
+        };
+        if let Some(tilt) = tilt {
+            let origin = self.grid.origin(element.tile);
+            parts.iter_mut().for_each(|p| p.solid = tilt.solid(&p.solid, origin));
+        }
+        Ok(parts)
+    }
+
+    /// Whether elements `a` and `b` are tilted alike: only then do they meet as defined.
+    fn tilted_alike(&self, a: ElementId, b: ElementId) -> bool {
+        let tilt = |id| self.elements.get(&id).and_then(|e| e.tilt.as_ref());
+        crate::tilt::same(tilt(a), tilt(b))
+    }
+
+    /// The doors and windows that stand in `target` (a wall or a standing system).
+    pub fn standing_in(&self, target: ElementId) -> Vec<ElementId> {
+        self.elements.get(&target).map(|e| self.hosted_openings(e).into_iter().map(|(id, _)| id).collect()).unwrap_or_default()
+    }
+
+    fn evaluate_upright(&self, element: &Element) -> Result<Vec<Part>, Refusal> {
         if let Shape::Connection(c) = &element.shape {
             self.check_connection(c)?;
             // its own parts (plates, bolts), from the frame of tile (0, 0) to its own
@@ -671,6 +697,7 @@ impl Model {
         let mut out = Vec::new();
         for e in self.index().openings.iter().filter_map(|id| self.elements.get(id)) {
             let Shape::Point(p @ PointDef { opening: Some(_), .. }) = &e.shape else { continue };
+            if !crate::tilt::same(e.tilt.as_ref(), target.tilt.as_ref()) { continue }
             let at = p.at + self.grid.offset(e.tile, target.tile);
             let from_start = at.truncate() - start;
             let facing = DVec2::from_angle(p.rotation);
@@ -698,7 +725,7 @@ impl Model {
         let mid = (*start + *end) / 2.0;
         for e in self.elements.values().filter(|e| e.id != wall.id) {
             let Shape::Planar(p @ PlanarDef { form: PlanarForm::Slab { outline, holes, top, role, slope: None, bulges }, .. }) = &e.shape else { continue };
-            if !role.is_floor() {
+            if !role.is_floor() || !crate::tilt::same(e.tilt.as_ref(), wall.tilt.as_ref()) {
                 continue;
             }
             let shift = self.grid.offset(e.tile, wall.tile);
@@ -747,7 +774,7 @@ impl Model {
         let parts = self.body_with_openings(element)?;
         // a wall under a roof or a floor: up to its underside
         match element.under.filter(|id| *id != element.id).and_then(|id| self.elements.get(&id)) {
-            Some(above) if matches!(&element.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) | Shape::System(_)) => Ok(self.capped(parts, element, above)),
+            Some(above) if crate::tilt::same(above.tilt.as_ref(), element.tilt.as_ref()) && matches!(&element.shape, Shape::Planar(PlanarDef { form: PlanarForm::Wall { .. }, .. }) | Shape::System(_)) => Ok(self.capped(parts, element, above)),
             _ => Ok(parts),
         }
     }
@@ -760,7 +787,7 @@ impl Model {
         let middle = (*start + *end) / 2.0;
         let z_at = |point: DVec3, normal: DVec3, q: DVec2| point.z - (normal.x * (q.x - point.x) + normal.y * (q.y - point.y)) / normal.z;
         self.iter()
-            .filter(|e| e.id != wall.id)
+            .filter(|e| e.id != wall.id && crate::tilt::same(e.tilt.as_ref(), wall.tilt.as_ref()))
             .filter_map(|e| {
                 let (point, normal, outline) = self.underside(e, wall)?;
                 if normal.z.abs() < 1e-6 || crate::predicates::point_in_ring(middle, &outline) == crate::predicates::Inside::Outside {
@@ -956,7 +983,13 @@ impl Model {
     fn cut(&self, parts: &[Part], target: &Element, cutter: ElementId) -> Result<Vec<Part>, Refusal> {
         let tool = self.elements.get(&cutter).ok_or(Refusal::Missing)?;
         let offset = self.grid.offset(tool.tile, target.tile);
-        let tools: Vec<Solid> = self.body(tool)?.iter().map(|p| p.solid.translated(offset)).collect();
+        let mut tools: Vec<Solid> = self.body(tool)?.iter().map(|p| p.solid.translated(offset)).collect();
+        // tilted otherwise than what it cuts: where it is as seen from there
+        if !crate::tilt::same(tool.tilt.as_ref(), target.tilt.as_ref()) {
+            let origin = self.grid.origin(target.tile);
+            let (of_tool, of_target) = (tool.tilt.unwrap_or_default(), target.tilt.unwrap_or_default());
+            tools.iter_mut().for_each(|t| *t = of_target.undone(&of_tool.solid(t, origin), origin));
+        }
         if !tools.iter().any(|t| parts.iter().any(|p| overlaps(t, &p.solid))) {
             return Err(Refusal::NotTouching);
         }
@@ -1000,6 +1033,9 @@ impl Model {
             return Err(Refusal::TwoMembers);
         }
         c.line.check()?;
+        if c.kind != ConnectionKind::Cut && !c.members().all(|m| self.tilted_alike(c.primary, m)) {
+            return Err(Refusal::NotTouching);
+        }
         if crate::line_join::applies(self, c) {
             return crate::line_join::connection(self, c);
         }

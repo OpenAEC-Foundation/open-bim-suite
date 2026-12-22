@@ -1197,6 +1197,27 @@ pub impl App {
             if group.assembly {
                 rows = rows.push(line(l.text("Merk", "Mark"), typing(true, group.mark.as_deref().unwrap_or_default()), true));
             }
+            // the point it is moved and turned by, and the parts of the gizmo that stands there
+            let moving = self.modeller.transform.as_ref().is_some_and(|t| t.origin == Some(id));
+            let at = group.origin.map_or_else(|| l.text("midden van de groep", "middle of the group").to_string(), |o| {
+                let mm = |v: f64| format!("{:.0}", v * 1000.0);
+                format!("{} · {} · {} mm", mm(o.x), mm(o.y), mm(o.z))
+            });
+            rows = rows.push(prop_row(p, l.text("Nulpunt (x · y · z)", "Origin (x · y · z)").into(), at));
+            let act = |word: &'static str, message: Option<GroupMessage>| {
+                a11y::named(button(text(word).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press_maybe(message.map(|m| Message::Explorer(ExplorerMessage::Group(m)))), a11y::Role::Button, word)
+            };
+            rows = rows.push(act(if moving { l.text("Klik het nieuwe nulpunt · stoppen", "Click the new origin · stop") } else { l.text("Nulpunt verplaatsen", "Move the origin") }, Some(GroupMessage::MoveOrigin(id))));
+            if group.origin.is_some() {
+                rows = rows.push(act(l.text("Nulpunt naar het midden", "Origin to the middle"), Some(GroupMessage::ResetOrigin(id))));
+            }
+            {
+                use crate::app::kinds::modeller::gizmo::GizmoSwitch;
+                let parts = self.gizmo_parts;
+                for switch in std::iter::once(GizmoSwitch::Shown).chain(GizmoSwitch::PARTS.into_iter().filter(|_| parts.shown)) {
+                    rows = rows.push(iced::widget::checkbox(parts.has(switch)).label(switch.label(l)).on_toggle(move |_| Message::ToggleGizmo(switch)).size(14).text_size(12));
+                }
+            }
             // its drawing: a plan and two sections of it alone, with their dimensions, on a sheet
             let word = if group.assembly { l.text("Samensteltekening", "Assembly drawing") } else { l.text("Groepstekening", "Group drawing") };
             rows = rows.push(a11y::named(button(text(word).size(12)).padding([3, 10]).style(move |_, s| p.row_button(s)).on_press(Message::ElementDrawing(l)), a11y::Role::Button, word));

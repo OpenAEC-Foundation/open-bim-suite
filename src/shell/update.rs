@@ -94,6 +94,11 @@ impl Studio {
                     (self.prefs.grid_heads_hidden, self.prefs.grid_dims, self.prefs.levels_3d, self.prefs.ambient, self.prefs.front_cut) = kept;
                     self.save_prefs();
                 }
+                // and which parts of the gizmo show
+                if self.app.gizmo_parts != self.prefs.gizmo {
+                    self.prefs.gizmo = self.app.gizmo_parts;
+                    self.save_prefs();
+                }
                 // and what the mouse buttons do
                 if self.app.mouse_buttons != self.prefs.mouse_buttons || self.app.key_navigation != self.prefs.key_navigation {
                     self.prefs.mouse_buttons = self.app.mouse_buttons;

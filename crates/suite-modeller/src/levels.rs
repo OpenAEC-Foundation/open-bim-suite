@@ -122,6 +122,7 @@ pub impl App {
                     services.push(lifted);
                     continue;
                 }
+                lifted.tilt = crate::transform::carried(&e, &crate::transform::Map::Shift(glam::DVec3::Z * dz));
                 lifted.id = e.id;
                 model.replace(lifted).map_err(LevelEditError::Element)?;
                 moved.push(e.id);

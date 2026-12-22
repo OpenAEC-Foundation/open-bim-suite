@@ -384,6 +384,8 @@ pub impl App {
                         }
                     }
                     GroupMessage::Assembly(id, on) => self.set_group_assembly(id, on),
+                    GroupMessage::MoveOrigin(id) => self.move_group_origin(id),
+                    GroupMessage::ResetOrigin(id) => self.set_group_origin(id, None),
                 }
             }
         }

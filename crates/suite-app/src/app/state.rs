@@ -274,6 +274,8 @@ pub struct App {
     pub grid_heads_hidden: bool,
     pub grid_dims: bool,
     pub levels_3d: bool,
+    /// Which parts of the gizmo of a selection show.
+    pub gizmo_parts: crate::app::kinds::modeller::gizmo::GizmoParts,
     /// A parallel view cuts the model at the eye when zoomed in (`Camera::cut_at_eye`).
     pub front_cut: bool,
     /// Which heads are seen (per grid, its two ends), and for what view they were worked out.
@@ -619,6 +621,7 @@ impl Default for App {
             grid_heads_hidden: true,
             grid_dims: true,
             levels_3d: false,
+            gizmo_parts: Default::default(),
             front_cut: false,
             heads_seen: (None, Vec::new()),
             marks_seen: (Vec::new(), Vec::new()),
@@ -745,6 +748,7 @@ impl App {
         app.measure.units = self.measure.units.clone();
         // how the 3D view draws is set for the app, not for a project
         (app.ambient, app.grid_heads_hidden, app.grid_dims, app.levels_3d) = (self.ambient, self.grid_heads_hidden, self.grid_dims, self.levels_3d);
+        app.gizmo_parts = self.gizmo_parts;
         app.front_cut = self.front_cut;
         app.point_size = self.point_size;
         app.cloud_depth = self.cloud_depth;

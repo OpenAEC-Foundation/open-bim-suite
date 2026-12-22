@@ -102,6 +102,56 @@ pub impl App {
         }
     }
 
+    /// Puts the origin of group `id` at `origin`, or with none back at its middle, and picks it.
+    fn set_group_origin(&mut self, id: u64, origin: Option<glam::DVec3>) {
+        if self.modeller.model.set_group_origin(id, origin).is_ok() {
+            self.modeller.refusal = None;
+            let members = self.modeller.model.group(id).map(|g| g.members.clone()).unwrap_or_default();
+            self.show_modelled();
+            self.select_modelled_group(&members);
+        }
+    }
+
+    /// Starts moving the origin of group `id` alone, or stops it when it is under way: the next
+    /// click says where it comes (in 3D on a corner of the group under the cursor), and the
+    /// arrows of the gizmo take it along an axis or over a distance typed.
+    fn move_group_origin(&mut self, id: u64) {
+        use crate::ext::modeller::*;
+        use crate::transform::{Transform, TransformKind};
+        if self.modeller.transform.take().is_some_and(|t| t.origin == Some(id)) {
+            self.modeller.gizmo = None;
+            return;
+        }
+        let Some(members) = self.modeller.model.group(id).map(|g| g.members.clone()) else { return };
+        if self.selected_group() != Some(id) {
+            self.select_modelled_group(&members);
+        }
+        self.modeller.gizmo = None;
+        let Some(at) = self.gizmo_middle() else { return };
+        self.modeller.refusal = None;
+        self.modeller.length_typed.clear();
+        (self.modeller.cursor, self.modeller.snap_mark) = (Some(at), None);
+        let copy_faces = self.copy_source_faces(&members, None, None);
+        self.modeller.transform = Some(Transform {
+            kind: TransformKind::Move, elements: Vec::new(), grids: Vec::new(), line: None, plane: None, points: vec![at],
+            copy_component: None, copy_faces, drawn: None, mark: None, upright: None, imported: false, origin: Some(id),
+        });
+    }
+
+    /// While the origin of a group is moved in 3D: the corner of the group under viewport point
+    /// (x, y), the nearest to the eye of those within a snap of it.
+    fn origin_corner(&self, x: f32, y: f32, width: f32, height: f32) -> Option<glam::DVec3> {
+        use crate::ext::modeller::*;
+        let t = self.modeller.transform.as_ref().filter(|t| t.origin.is_some())?;
+        if self.drawing_view_shown() {
+            return None;
+        }
+        let eye = self.ray_under(x, y, width, height).0;
+        t.copy_faces.iter().flatten().flatten().map(|p| p.as_dvec3())
+            .filter(|p| self.on_screen(*p, width, height).is_some_and(|s| (s.0 - x).hypot(s.1 - y) <= crate::SNAP_PIXELS))
+            .min_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
+    }
+
     /// Selects the modelled elements `ids` as they are shown, the first alone and the rest with it.
     fn select_modelled_group(&mut self, ids: &[ElementId]) {
         let Some(scene) = self.model.clone() else { return };

@@ -315,7 +315,7 @@ impl Studio {
             measure.push(smalls(&["measure.clear", "measure.clear-saved"]));
             vec![
                 (l.text("Weergave", "Display"), vec![smalls(&["view.solid", "view.wireframe", "view.edges", "view.hidden"]), smalls(&["view.shadows"])]),
-                (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"])]),
+                (l.text("Tonen", "Show"), vec![smalls(&["view.grid", "view.grid-lines", "view.grid-dims"]), smalls(&["view.levels-3d", "view.views-3d", "view.flip-up"]), smalls(&["view.gizmo"])]),
                 ("IFC", vec![large("view.ifc")]),
                 (l.text("Camera", "Camera"), vec![large("view.3d"), large("camera.fit"), smalls(&["camera.iso", "camera.top", "camera.front"]), smalls(&["camera.right", "camera.perspective", "camera.ortho"])]),
                 (l.text("Selectie", "Selection"), vec![smalls(&["object.hide", "object.isolate", "object.show-all"]), smalls(&["selection.layer"])]),
@@ -1087,6 +1087,15 @@ impl Studio {
                         w::checkbox(look, l.text("Stramienbollen achter het model verbergen", "Hide grid heads behind the model"), self.app.grid_heads_hidden, Some(|_| Msg::App(Message::ToggleGridHeadsHidden))),
                         w::checkbox(look, l.text("Maten tussen de stramienen tonen", "Show the dimensions between grid lines"), self.app.grid_dims, Some(|_| Msg::App(Message::ToggleGridDims))),
                         w::checkbox(look, l.text("Peilen met peilmaten tonen", "Show the levels with their marks"), self.app.levels_3d, Some(|_| Msg::App(Message::ToggleLevels3d))),
+                        w::mono_label(look, "Gizmo"),
+                        {
+                            use crate::app::kinds::modeller::gizmo::GizmoSwitch;
+                            let parts = self.app.gizmo_parts;
+                            std::iter::once(GizmoSwitch::Shown).chain(GizmoSwitch::PARTS).fold(column![].spacing(6), |rows, switch| {
+                                let on = (switch == GizmoSwitch::Shown || parts.shown).then_some(move |_| Msg::App(Message::ToggleGizmo(switch)));
+                                rows.push(w::checkbox(look, switch.label(l), parts.has(switch), on))
+                            })
+                        },
                         w::mono_label(look, l.text("Muisknoppen", "Mouse buttons")),
                         mouse_button_row(look, l, l.text("Linkermuisknop slepen", "Left button drag"), buttons.left, move |a| MouseButtons { left: a, ..buttons }),
                         mouse_button_row(look, l, l.text("Wiel ingedrukt slepen", "Wheel pressed drag"), buttons.middle, move |a| MouseButtons { middle: a, ..buttons }),
