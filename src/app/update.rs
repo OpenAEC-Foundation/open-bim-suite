@@ -277,6 +277,12 @@ pub impl App {
             Message::RoofTool(name) => self.start_roof_tool(name),
             Message::CeilingTool(name) => self.start_ceiling_tool(name),
             Message::CeilingRoomTool => self.toggle_ceiling_room(),
+            Message::SplitTool => self.toggle_split(),
+            Message::SplitLine(view, k, at) => {
+                if let Some(new) = self.document.split_view_line(&view, k, at) {
+                    self.mark_pick = Some(crate::app::marks::MarkPick::Line(new));
+                }
+            }
             Message::ZoneTool => self.start_zone_tool(),
             Message::PileZone(zone) => self.set_pile_zone(zone),
             Message::PileLock(on) => self.lock_pile_to_zone(on),
@@ -1528,6 +1534,7 @@ pub impl App {
                 self.measure.tool = None;
             }
             Message::Escape if self.modeller.ceiling_room => self.modeller.ceiling_room = false,
+            Message::Escape if self.modeller.split => self.modeller.split = false,
             Message::Escape if self.modeller.grab.is_some() => {
                 self.drop_grab();
             }

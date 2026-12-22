@@ -2619,6 +2619,12 @@
     "Insert image": "Infoga bild",
     "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay.": "Lägger en PNG eller JPEG på planen: dra den på plats, ett hörn ändrar storleken. En PDF, DWG eller DXF läggs under planet som underlag.",
     "Drag the image into place; a corner sizes it.": "Dra bilden på plats; ett hörn ändrar storleken.",
-    "Remove image": "Ta bort bild"
+    "Remove image": "Ta bort bild",
+    "Split": "Dela",
+    "Click the base point to scale about · Esc: stop": "Klicka på skalningens baspunkt · Esc: sluta",
+    "Click a point for the length, or type the factor and Enter · Esc: start again": "Klicka på en punkt för längden, eller skriv faktorn och Enter · Esc: börja om",
+    "Click what that length becomes, or type the factor and Enter · Esc: start again": "Klicka på vad den längden blir, eller skriv faktorn och Enter · Esc: börja om",
+    "Split · click a wall, a beam, a column or a drawn line where it is to be cut in two · Esc: stop": "Dela · klicka på en vägg, en balk, en pelare eller en ritad linje där den ska delas i två · Esc: sluta",
+    "Cuts a wall, a beam, a column or a drawn line in two where you click; each part keeps what the whole had.": "Delar en vägg, en balk, en pelare eller en ritad linje i två där du klickar; varje del behåller det helheten hade."
   }
 }

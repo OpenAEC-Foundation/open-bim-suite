@@ -6810,6 +6810,64 @@ pub mod transform {
     }
 
     #[test]
+    fn scale_makes_a_wall_longer_about_its_base_point_by_clicks_or_a_typed_factor() {
+        let (mut app, id) = a_wall();
+        // three clicks: about the wall's start, a length of 2 m becomes 4 m: twice as long
+        let _ = app.update(Message::Transform(TransformKind::Scale));
+        click(&mut app, 0.0, 0.0);
+        click(&mut app, 2.0, 0.0);
+        click(&mut app, 4.0, 0.0);
+        assert!(app.modeller.transform.is_none());
+        let (a, b) = ends(&app, id);
+        assert!(near(a, [0.0, 0.0]) && near(b, [8.0, 0.0]), "{a} {b}");
+        assert_eq!(app.modeller.model.len(), 1, "scaled, not copied");
+        // a factor typed after the base point: half as long again, about its end
+        app.select_modelled(id);
+        let _ = app.update(Message::Transform(TransformKind::Scale));
+        click(&mut app, 8.0, 0.0);
+        for c in "0,5".chars() {
+            let _ = app.update(Message::ToolDigit(c));
+        }
+        let _ = app.update(Message::MeasureFinish);
+        assert!(app.modeller.transform.is_none());
+        let (a, b) = ends(&app, id);
+        assert!(near(a, [4.0, 0.0]) && near(b, [8.0, 0.0]), "{a} {b}");
+        // one step takes it back
+        let _ = app.update(Message::Undo);
+        assert!(near(ends(&app, id).1, [8.0, 0.0]) && near(ends(&app, id).0, [0.0, 0.0]));
+    }
+
+    #[test]
+    fn split_cuts_a_wall_in_two_where_it_is_clicked_and_a_drawn_line_too() {
+        let (mut app, id) = a_wall();
+        let _ = app.update(Message::SplitTool);
+        assert!(app.modeller.split);
+        // a click off every element cuts nothing; one on the wall cuts it there
+        click(&mut app, 2.0, 9.0);
+        assert_eq!(app.modeller.model.len(), 1);
+        // (the click snaps as every click does: seen from this far, to the wall's middle)
+        click(&mut app, 1.7, 0.0);
+        assert_eq!(app.modeller.model.len(), 2);
+        assert!(app.modeller.split, "on for the next cut");
+        let other = app.modeller.model.iter().map(|e| e.id).find(|e| *e != id).unwrap();
+        let ((a, b), (c, d)) = (ends(&app, id), ends(&app, other));
+        assert!(near(a, [0.0, 0.0]) && near(b, [2.0, 0.0]) && near(c, [2.0, 0.0]) && near(d, [4.0, 0.0]), "{a} {b} {c} {d}");
+        // unsnapped, the cut is where it is asked for
+        let third = app.split_element(id, DVec2::new(0.6, 0.3)).expect("a cut");
+        assert!(near(ends(&app, id).1, [0.6, 0.0]) && near(ends(&app, third).0, [0.6, 0.0]) && near(ends(&app, third).1, [2.0, 0.0]));
+        let _ = app.update(Message::Undo);
+        // a cut at an end makes nothing
+        assert!(app.split_element(id, DVec2::new(0.0, 0.0)).is_none());
+        assert_eq!(app.modeller.model.len(), 2);
+        // Esc ends it, and one step takes the cut back
+        let _ = app.update(Message::Escape);
+        assert!(!app.modeller.split);
+        let _ = app.update(Message::Undo);
+        assert_eq!(app.modeller.model.len(), 1);
+        assert!(near(ends(&app, id).1, [4.0, 0.0]));
+    }
+
+    #[test]
     fn a_move_follows_the_cursor_and_says_so_in_its_pointer() {
         let (mut app, id) = a_wall();
         let hover = |app: &mut App, x: f64, y: f64| {

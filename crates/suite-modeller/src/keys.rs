@@ -50,6 +50,8 @@ pub const PAIRS: &[(&str, ModelKey)] = &[
     ("mv", ModelKey::Move),
     ("co", ModelKey::Copy),
     ("ro", ModelKey::Rotate),
+    ("re", ModelKey::Scale),
+    ("sp", ModelKey::Split),
     ("mm", ModelKey::Mirror),
     ("al", ModelKey::Align),
     ("cl", ModelKey::Column),

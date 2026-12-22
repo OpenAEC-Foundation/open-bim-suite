@@ -171,6 +171,8 @@ pub impl App {
             Some(l.text("Wapeningsgebied · sluit op het beginpunt · Tab: klaar · Esc: annuleren","Reinforcement area · close at first point · Tab: finish · Esc: cancel").to_string())
         } else if let Some(hint) = self.ceiling_room_hint(l) {
             Some(hint)
+        } else if let Some(hint) = self.split_hint(l) {
+            Some(hint)
         } else if let Some(hint) = self.grab_hint(l) {
             Some(hint)
         } else if let Some(hint) = self.curtain_hint(l) {

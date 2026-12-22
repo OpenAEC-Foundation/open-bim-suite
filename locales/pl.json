@@ -2619,6 +2619,12 @@
     "Insert image": "Wstaw obraz",
     "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay.": "Kładzie PNG lub JPEG na rzucie: przeciągnij go na miejsce, narożnik zmienia jego rozmiar. PDF, DWG lub DXF trafia pod poziom jako podkład.",
     "Drag the image into place; a corner sizes it.": "Przeciągnij obraz na miejsce; narożnik zmienia jego rozmiar.",
-    "Remove image": "Usuń obraz"
+    "Remove image": "Usuń obraz",
+    "Split": "Podziel",
+    "Click the base point to scale about · Esc: stop": "Kliknij punkt bazowy skalowania · Esc: zakończ",
+    "Click a point for the length, or type the factor and Enter · Esc: start again": "Kliknij punkt długości albo wpisz współczynnik i Enter · Esc: od nowa",
+    "Click what that length becomes, or type the factor and Enter · Esc: start again": "Kliknij, czym ta długość się staje, albo wpisz współczynnik i Enter · Esc: od nowa",
+    "Split · click a wall, a beam, a column or a drawn line where it is to be cut in two · Esc: stop": "Podziel · kliknij ścianę, belkę, słup lub narysowaną linię tam, gdzie ma zostać przecięta na dwie · Esc: zakończ",
+    "Cuts a wall, a beam, a column or a drawn line in two where you click; each part keeps what the whole had.": "Przecina ścianę, belkę, słup lub narysowaną linię na dwie tam, gdzie klikniesz; każda część zachowuje to, co miała całość."
   }
 }

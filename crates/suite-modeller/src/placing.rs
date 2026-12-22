@@ -127,7 +127,7 @@ pub impl App {
         // a move, a rotation and a mirror show what they will make before the last click: the
         // line from the first point to the cursor (a move's way, a mirror's axis, a rotation's
         // arms), and what is moved, turned or mirrored where that click would leave it
-        if let Some(t) = self.modeller.transform.as_ref().filter(|t| { use crate::transform::TransformKind::*; matches!(t.kind, Move | Rotate | Mirror) }) {
+        if let Some(t) = self.modeller.transform.as_ref().filter(|t| { use crate::transform::TransformKind::*; matches!(t.kind, Move | Rotate | Mirror | Scale) }) {
             use crate::transform::TransformKind;
             let cursor = self.modeller.cursor?;
             // a distance typed for a move gives the end, not the cursor
@@ -135,8 +135,10 @@ pub impl App {
             let mut points = t.points.clone();
             points.push(end);
             let mut faces = Vec::new();
-            if points.len() == t.kind.clicks() {
-                if let Some(map) = crate::transform::Map::of(t.kind, &points) {
+            // a factor typed for a scaling says it without its other points
+            let typed = (t.kind == TransformKind::Scale && !t.points.is_empty()).then(|| self.scale_typed()).flatten().map(|factor| crate::transform::Map::Scale { about: t.points[0].truncate(), factor });
+            if points.len() == t.kind.clicks() || typed.is_some() {
+                if let Some(map) = typed.or_else(|| crate::transform::Map::of(t.kind, &points)) {
                     faces.extend(t.copy_faces.iter().map(|face| face.iter().map(|r| r.iter().map(|p| map.point(p.as_dvec3()).as_vec3()).collect()).collect()));
                 }
             }

@@ -63,6 +63,9 @@ pub impl App {
         if self.ceiling_room_click(x, y, width, height) {
             return;
         }
+        if self.split_click(x, y, width, height) {
+            return;
+        }
         if self.sketch_click(x, y, width, height) {
             return;
         }

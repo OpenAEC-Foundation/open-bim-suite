@@ -2619,6 +2619,12 @@
     "Insert image": "Görüntü ekle",
     "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay.": "Kat planına bir PNG veya JPEG yerleştirir: yerine sürükleyin, bir köşe boyutunu değiştirir. PDF, DWG veya DXF, altlık olarak katın altına gelir.",
     "Drag the image into place; a corner sizes it.": "Görüntüyü yerine sürükleyin; bir köşe boyutunu değiştirir.",
-    "Remove image": "Görüntüyü kaldır"
+    "Remove image": "Görüntüyü kaldır",
+    "Split": "Böl",
+    "Click the base point to scale about · Esc: stop": "Ölçeklemenin taban noktasına tıklayın · Esc: durdur",
+    "Click a point for the length, or type the factor and Enter · Esc: start again": "Uzunluk için bir noktaya tıklayın veya katsayıyı yazıp Enter'a basın · Esc: baştan",
+    "Click what that length becomes, or type the factor and Enter · Esc: start again": "O uzunluğun ne olacağına tıklayın veya katsayıyı yazıp Enter'a basın · Esc: baştan",
+    "Split · click a wall, a beam, a column or a drawn line where it is to be cut in two · Esc: stop": "Böl · bir duvara, kirişe, kolona veya çizilmiş çizgiye ikiye bölüneceği yerde tıklayın · Esc: durdur",
+    "Cuts a wall, a beam, a column or a drawn line in two where you click; each part keeps what the whole had.": "Bir duvarı, kirişi, kolonu veya çizilmiş çizgiyi tıkladığınız yerde ikiye böler; her parça bütünün sahip olduğunu korur."
   }
 }
