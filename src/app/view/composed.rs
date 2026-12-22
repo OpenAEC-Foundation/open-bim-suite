@@ -435,8 +435,9 @@ pub impl App {
             let mut templates: Vec<Choice> = vec![Choice { key: String::new(), label: l.text("Geen", "None").to_string() }];
             templates.extend(self.view_template_choices(&path, lang).into_iter().map(|(key, label)| Choice { key, label }));
             let now = templates.iter().find(|c| Some(c.key.as_str()) == self.view_template_of(&path)).cloned().or_else(|| templates.first().cloned());
-            let picked = pick_list(templates, now, |c: Choice| Message::ViewTemplateFollow(Some(c.key).filter(|k| !k.is_empty()))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
-            rows = rows.push(pick_row(p, l.text("Tekeningtemplate", "Drawing template"), picked.into()));
+            let label = l.text("Tekeningtemplate", "Drawing template");
+            let picked = openaec_ui::design::a11y::menu::pick_list(templates, now, |c: Choice| Message::ViewTemplateFollow(Some(c.key).filter(|k| !k.is_empty()))).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(pick_row(p, label, picked.into()));
         }
         // its kind of drawing: picked from those of the drawing standard that are its kind of
         // view, with the scale it is drawn at and what the kind gives it
@@ -444,8 +445,9 @@ pub impl App {
             let lang = crate::app::kinds::library::explorer_tab::lang(l);
             let kinds: Vec<Choice> = self.view_kinds(&path).iter().map(|k| Choice { key: k.key.clone(), label: k.names.get(lang).to_string() }).collect();
             let now = kinds.iter().find(|c| c.key == kind.key).cloned();
-            let picked = pick_list(kinds, now, |c: Choice| Message::ViewKind(c.key)).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
-            rows = rows.push(pick_row(p, l.text("Tekeningsoort", "Kind of drawing"), picked.into()));
+            let label = l.text("Tekeningsoort", "Kind of drawing");
+            let picked = openaec_ui::design::a11y::menu::pick_list(kinds, now, |c: Choice| Message::ViewKind(c.key)).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(pick_row(p, label, picked.into()));
             let scale = self.document.view_scale(&path).unwrap_or(crate::document::SHEET_SCALE).round() as u32;
             let mut scales = kind.scales.clone();
             if !scales.contains(&scale) {
@@ -453,8 +455,9 @@ pub impl App {
             }
             let scales: Vec<Choice> = scales.iter().map(|s| Choice { key: s.to_string(), label: bim_library::drawing::scale_text(*s) }).collect();
             let now = scales.iter().find(|c| c.key == scale.to_string()).cloned();
-            let picked = pick_list(scales, now, |c: Choice| Message::ViewScale(c.key.parse().unwrap_or(100))).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
-            rows = rows.push(pick_row(p, l.text("Schaal", "Scale"), picked.into()));
+            let label = l.text("Schaal", "Scale");
+            let picked = openaec_ui::design::a11y::menu::pick_list(scales, now, |c: Choice| Message::ViewScale(c.key.parse().unwrap_or(100))).label(label).text_size(12).padding([2, 6]).width(Length::FillPortion(3));
+            rows = rows.push(pick_row(p, label, picked.into()));
             let rules = self.view_rules(&path);
             rows = rows.push(row(l.text("Lijndiktes", "Line weights"), format!("{} / {} mm", rules.cut.width, rules.beyond.width)));
             // the kind's own fields open under the view's: what is set there holds for every
