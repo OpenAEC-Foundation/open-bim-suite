@@ -554,6 +554,8 @@ pub enum Message {
     DimensionReference(crate::app::kinds::modeller::base::DimensionReference),
     /// Enter or the right button: the chain being made is done.
     EndDimensionChain,
+    /// The dimension tool measures along the line between its points (aligned), or level and plumb (linear).
+    DimensionAligned(bool),
     /// A field of a temporary dimension in the Modeller.
     TempDim(crate::app::kinds::modeller::temp_dims::TempDimMessage),
     /// Cancel in a floor's sketch: it leaves with the floor unchanged.

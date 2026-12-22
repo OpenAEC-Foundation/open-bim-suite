@@ -2642,6 +2642,9 @@
     "Stop revealing hidden elements": "Sluta visa dolda element",
     "Shows what is hidden in magenta and the rest faint, so you see what the view leaves out. Select a hidden element and choose Unhide to bring it back.": "Visar det dolda i magenta och resten blekt, så att du ser vad vyn utelämnar. Markera ett dolt element och välj Ta fram för att hämta tillbaka det.",
     "Brings the selected hidden elements back into the view.": "Hämtar tillbaka de markerade dolda elementen till vyn.",
-    "Hidden elements revealed · select one and choose Unhide": "Dolda element visas · markera ett och välj Ta fram"
+    "Hidden elements revealed · select one and choose Unhide": "Dolda element visas · markera ett och välj Ta fram",
+    "Kind of dimension": "Typ av mått",
+    "Linear (level or plumb)": "Linjärt (vågrätt eller lodrätt)",
+    "Aligned (along the line)": "Justerat (längs linjen)"
   }
 }

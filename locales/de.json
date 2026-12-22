@@ -2658,6 +2658,9 @@
     "Stop revealing hidden elements": "Verdeckte Elemente nicht mehr anzeigen",
     "Shows what is hidden in magenta and the rest faint, so you see what the view leaves out. Select a hidden element and choose Unhide to bring it back.": "Zeigt Verdecktes in Magenta und den Rest blass, damit Sie sehen, was die Ansicht weglässt. Wählen Sie ein verdecktes Element und Einblenden, um es zurückzuholen.",
     "Brings the selected hidden elements back into the view.": "Holt die gewählten verdeckten Elemente in die Ansicht zurück.",
-    "Hidden elements revealed · select one and choose Unhide": "Verdeckte Elemente angezeigt · eines wählen und Einblenden"
+    "Hidden elements revealed · select one and choose Unhide": "Verdeckte Elemente angezeigt · eines wählen und Einblenden",
+    "Kind of dimension": "Art der Bemaßung",
+    "Linear (level or plumb)": "Linear (waagerecht oder senkrecht)",
+    "Aligned (along the line)": "Ausgerichtet (entlang der Linie)"
   }
 }

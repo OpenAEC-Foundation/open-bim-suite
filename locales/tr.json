@@ -2642,6 +2642,9 @@
     "Stop revealing hidden elements": "Gizli öğeleri göstermeyi bırak",
     "Shows what is hidden in magenta and the rest faint, so you see what the view leaves out. Select a hidden element and choose Unhide to bring it back.": "Gizli olanı macenta, geri kalanı soluk gösterir; böylece görünümün neyi dışarıda bıraktığını görürsünüz. Geri getirmek için gizli bir öğe seçip Görünür yap'ı seçin.",
     "Brings the selected hidden elements back into the view.": "Seçili gizli öğeleri görünüme geri getirir.",
-    "Hidden elements revealed · select one and choose Unhide": "Gizli öğeler gösteriliyor · birini seçip Görünür yap'ı seçin"
+    "Hidden elements revealed · select one and choose Unhide": "Gizli öğeler gösteriliyor · birini seçip Görünür yap'ı seçin",
+    "Kind of dimension": "Ölçü türü",
+    "Linear (level or plumb)": "Doğrusal (yatay veya düşey)",
+    "Aligned (along the line)": "Hizalı (çizgi boyunca)"
   }
 }
