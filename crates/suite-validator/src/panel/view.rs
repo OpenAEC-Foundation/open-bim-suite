@@ -557,11 +557,10 @@ pub impl App {
         }
         // what to check and the buttons that check it stay; under them the results, scrolling
         // in their own frame (optimizing an IFC file is not a check: its button is on the ribbon)
-        let name = state.check_rules().map(|r| r.name).unwrap_or_default();
         // the results over the whole panel when asked
         if state.results_full && !state.checked.is_empty() && !state.checking {
             // (a notice over them, or it would not be seen)
-            return column![].push(self.collab_notice(look, l)).push(self.check_results(look, l, name)).spacing(GAP).height(Length::Fill).into();
+            return column![].push(self.collab_notice(look, l)).push(self.check_results(look, l)).spacing(GAP).height(Length::Fill).into();
         }
         // while a check runs, the button that started it is its Stop, red and as wide as it was,
         // the other one is out of use, and beside them it says so (loading an IDS checks with it
@@ -595,7 +594,7 @@ pub impl App {
         if state.checking || state.checked.is_empty() {
             return list.into();
         }
-        list.push(self.check_results(look, l, name)).height(Length::Fill).into()
+        list.push(self.check_results(look, l)).height(Length::Fill).into()
     }
 
     /// The checks to run: one field that opens into the rule sets, each with a tick and what it
@@ -1066,19 +1065,17 @@ pub impl App {
 
     /// What the checks found, in a frame of its own: on top how it came out and what to make of
     /// it, under that a card for each rule, which scroll in the frame.
-    fn check_results<'a>(&'a self, look: Look, l: Language, name: String) -> Element<'a, Message> {
+    fn check_results<'a>(&'a self, look: Look, l: Language) -> Element<'a, Message> {
         // a group's class stands out from its storey
         const SEMIBOLD: iced::Font = iced::Font { weight: iced::font::Weight::Semibold, ..openaec_ui::fonts::BODY };
         let state = &self.collab;
         let p = self.theme.palette();
         let c = look.color;
-        // the heading, and at the right the button that gives the results the whole panel (or
-        // takes it back)
+        // the button that gives the results the whole panel (or takes it back)
         let full = state.results_full;
         // (arrows out of the corners to grow, into the middle to shrink)
         let grow_words = if full { l.text("Resultaten verkleinen", "Shrink the results") } else { l.text("Resultaten over het hele paneel", "Results over the whole panel") };
         let grow = w::with_tooltip(look, w::icon_button(look, crate::b2::small(if full { "panel.shrink" } else { "panel.grow" }), 24.0, false, grow_words, Some(go(Event::ResultsFull(!full)))), grow_words, None);
-        let mut head = column![row![w::heading(look, format!("{} · {name}", l.text("Resultaten", "Results")), 13.0).width(Length::Fill), grow].spacing(6).align_y(Alignment::Center)].spacing(6);
         let mut list = column![].spacing(GAP);
         // how the rules came out, over all models
         let specs = || state.checked.iter().filter_map(|c| c.report.as_ref().ok()).flat_map(|r| &r.specifications);
@@ -1099,7 +1096,8 @@ pub impl App {
                 summary = summary.push(pill(look, format!("{n} {label}"), Some(tone)));
             }
         }
-        head = head.push(summary.wrap());
+        // no heading: what was checked stands right over the frame
+        let mut head = column![row![container(summary.wrap()).width(Length::Fill), grow].spacing(6)].spacing(6);
         // what to make of them: issues, and the reports in one list of formats
         let formats: [(&str, Report); 6] = [("PDF", Report::Pdf), ("Excel", Report::Xlsx), ("HTML", Report::Html), ("CSV", Report::Csv), ("JSON", Report::Json), (l.text("Samenvatting", "Summary"), Report::Summary)];
         let mut items = column![].spacing(2);
