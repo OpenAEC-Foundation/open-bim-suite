@@ -65,7 +65,8 @@ Section "Install"
   SetOutPath "$INSTDIR"
   File "${SOURCE}\open-3d-viewer.exe"
   File "${SOURCE}\open-3d-viewer-mcp.exe"
-  File "${SOURCE}\vertex.dll"
+  ; the Vertex BD / BTL reader is compiled in now; an older installation put it beside the program
+  Delete "$INSTDIR\vertex.dll"
   File "icon.ico"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   !ifndef PRODUCT

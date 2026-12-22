@@ -1,26 +1,12 @@
 //! Vertex BD projects (`.vxz` archives, `.vxm` models) and Hundegger BTL machine files (`.btl`,
-//! timber members as exported by Vertex BD) through the OpenAEC shared library `vertex.dll`
-//! (`libvertex.so` on Linux, `libvertex.dylib` on macOS). The reader is not compiled in: the
-//! installers put the library next to the program and it is loaded at run time, so without it these
-//! files report that the reader is missing. The interface (`vertex_read`, one scene buffer) is
-//! described in the library's `docs/ABI.md`.
+//! timber members as exported by Vertex BD) through the OpenAEC library `vertex.dll`, compiled in
+//! as the crate `vertex-reader`. The reader hands its scene over as the buffer of its C interface
+//! (`VXS1`, described in the library's `docs/ABI.md`), which this adapter turns into layers.
 use super::{Loaded, Loader, Phase, Progress, Source};
 use crate::model::{Draft, DraftKind, DraftLine, DraftText, Layer, ProjectData};
-use std::path::PathBuf;
-use std::sync::OnceLock;
 
 /// The height of a capital letter to that of a line of letters.
 const CAPITALS: f32 = 0.72;
-
-/// The interface version this adapter understands.
-const ABI_VERSION: u32 = 1;
-
-#[cfg(windows)]
-const LIBRARY: &str = "vertex.dll";
-#[cfg(target_os = "macos")]
-const LIBRARY: &str = "libvertex.dylib";
-#[cfg(all(unix, not(target_os = "macos")))]
-const LIBRARY: &str = "libvertex.so";
 
 pub struct VertexLoader;
 
@@ -50,92 +36,10 @@ impl Loader for BtlLoader {
 
 fn read(source: &Source, progress: &Progress) -> Result<Loaded, String> {
     progress.set(Phase::Read);
-    let library = library()?;
     let data = source.read()?;
     progress.set(Phase::Convert);
-    let scene = library.read(&source.name(), &data)?;
-    decode(&scene)
-}
-
-/// The functions of the loaded library.
-struct Library {
-    read: unsafe extern "C" fn(*const u8, usize, *const u8, usize, *mut *mut u8, *mut usize) -> i32,
-    free: unsafe extern "C" fn(*mut u8, usize),
-    // Keeps the library loaded as long as the functions above are used.
-    _lib: libloading::Library,
-}
-
-impl Library {
-    /// Calls `vertex_read` and copies the buffer it returns (a scene, or an error message).
-    fn read(&self, name: &str, data: &[u8]) -> Result<Vec<u8>, String> {
-        let (mut out, mut len) = (std::ptr::null_mut(), 0usize);
-        // SAFETY: the pointers and lengths describe live slices and out-parameters, and the
-        // buffer is copied before it is handed back to `vertex_free`, once.
-        let code = unsafe { (self.read)(name.as_ptr(), name.len(), data.as_ptr(), data.len(), &mut out, &mut len) };
-        if out.is_null() {
-            return Err(format!("{name}: the Vertex reader returned nothing (code {code})"));
-        }
-        let bytes = unsafe { std::slice::from_raw_parts(out, len) }.to_vec();
-        unsafe { (self.free)(out, len) };
-        match code {
-            0 => Ok(bytes),
-            _ => Err(String::from_utf8_lossy(&bytes).into_owned()),
-        }
-    }
-}
-
-/// The library, loaded once: from `O3V_VERTEX_LIB`, next to the program, in `../lib/open-3d-viewer`
-/// (the Linux packages) or `../Frameworks` (the macOS app), and in a build from source in
-/// `vendor/vertex`.
-fn library() -> Result<&'static Library, String> {
-    static LIBRARY_CELL: OnceLock<Result<Library, String>> = OnceLock::new();
-    LIBRARY_CELL.get_or_init(load_library).as_ref().map_err(Clone::clone)
-}
-
-fn candidates() -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    if let Some(path) = std::env::var_os("O3V_VERTEX_LIB") {
-        paths.push(PathBuf::from(path));
-    }
-    if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)) {
-        paths.push(dir.join(LIBRARY));
-        paths.push(dir.join("../lib/open-3d-viewer").join(LIBRARY));
-        paths.push(dir.join("../Frameworks").join(LIBRARY));
-    }
-    paths.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vendor/vertex").join(LIBRARY));
-    paths
-}
-
-fn load_library() -> Result<Library, String> {
-    let mut tried = Vec::new();
-    for path in candidates() {
-        if !path.is_file() {
-            continue;
-        }
-        // SAFETY: loading runs the library's initialisers; vertex.dll is our own Rust library
-        // without any.
-        let lib = match unsafe { libloading::Library::new(&path) } {
-            Ok(lib) => lib,
-            Err(e) => {
-                tried.push(format!("{}: {e}", path.display()));
-                continue;
-            }
-        };
-        // SAFETY: the symbols have the signatures of the library's include/vertex.h.
-        unsafe {
-            let version = lib.get::<unsafe extern "C" fn() -> u32>(b"vertex_abi_version\0").map_err(|e| format!("{}: {e}", path.display()))?;
-            let version = version();
-            if version != ABI_VERSION {
-                tried.push(format!("{}: interface version {version}, this viewer needs {ABI_VERSION}", path.display()));
-                continue;
-            }
-            let read = *lib.get(b"vertex_read\0").map_err(|e| format!("{}: {e}", path.display()))?;
-            let free = *lib.get(b"vertex_free\0").map_err(|e| format!("{}: {e}", path.display()))?;
-            return Ok(Library { read, free, _lib: lib });
-        }
-    }
-    let detail = if tried.is_empty() { String::new() } else { format!(" ({})", tried.join("; ")) };
-    Err(format!("Vertex BD and BTL files need the Vertex reader ({LIBRARY}), which comes with the installers of Open BIM Suite{detail}"))
+    let scene = vertex::scene::read(&source.name(), &data)?;
+    decode(&vertex::ffi::encode(&scene))
 }
 
 /// The scene buffer of the library (`VXS1`, see its docs/ABI.md) as the viewer's layers.
@@ -342,12 +246,9 @@ mod tests {
         });
     }
 
-    /// With the library in vendor/vertex (or `O3V_VERTEX_LIB`): a real BTL file end to end.
+    /// A real BTL file end to end, through the library.
     #[test]
-    fn reads_btl_through_the_library_when_present() {
-        if library().is_err() {
-            return;
-        }
+    fn reads_btl_through_the_library() {
         let btl = "VERSION: \"BTL V10.5\"\r\n[GENERAL]\r\nSCALEUNIT: 2\r\n[PART]\r\nANNOTATION: \"STUD\"\r\nLENGTH: 00250000\r\nHEIGHT: 00007000\r\nWIDTH: 00004300\r\nTRANSFORMATION: OX:00000000 OY:00000000 OZ:00000000 XX:00000000 XY:00000000 XZ:00000100 YX:00000100 YY:00000000 YZ:00000000 ZX:00000000 ZY:00000100 ZZ:00000000\r\n";
         let source = Source::Bytes { name: "wall.btl".into(), data: Arc::new(btl.as_bytes().to_vec()) };
         let model = super::super::load_with(&source, &Progress::default()).expect("BTL");

@@ -33,6 +33,7 @@ jobs:
             ${{ secrets.SSH_KEY_SOLIDEDGE_DLL }}
             ${{ secrets.SSH_KEY_TEKLA_DLL }}
             ${{ secrets.SSH_KEY_TEKLA_READER }}
+            ${{ secrets.SSH_KEY_VERTEX_DLL }}
             ${{ secrets.SSH_KEY_VWX_DLL }}
       - uses: dtolnay/rust-toolchain@stable
         with:

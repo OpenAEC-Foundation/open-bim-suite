@@ -68,7 +68,7 @@ Lines of Rust in `crates/suite-domain/src/loaders/` per format, tests included.
 | Analysis text format (`.e2k`) | 645 | none | | Move into `fem-dll` beside `.s2k`, read into `fem-model`; the adapter `fem.rs` then opens it. |
 | Tekla Structures (`.db1`) | 520 | `tekla-dll` | yes | Slim the adapter. |
 | Vectorworks (`.vwx`) | 493 | `vectorworks-dll` | yes | Slim the adapter. |
-| Vertex BD and BTL (`.vxz`, `.vxm`, `.btl`) | 339 | `vertex.dll` | one crate, loaded at run time | Lay the repository out as the model and name it `vertex-dll`. |
+| Vertex BD and BTL (`.vxz`, `.vxm`, `.btl`) | 339 | `vertex.dll` | one crate, compiled in | Lay the repository out as the model and name it `vertex-dll`. |
 | Project packages (`.tbp`) | 322 | none | | New repository. |
 | 3DS (`.3ds`) | 239 | none | | New repository. |
 | SketchUp (`.skp`) | 26 | `sketchup-dll` | one crate | Lay the repository out as the model. The adapter is as it should be. |

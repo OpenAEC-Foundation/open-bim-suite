@@ -4576,7 +4576,6 @@ dependencies = [
  "inventor-read",
  "js-sys",
  "las 0.11.2",
- "libloading",
  "log",
  "lopdf",
  "naga",
@@ -4627,6 +4626,7 @@ dependencies = [
  "ttf-parser",
  "urdf-read",
  "ureq",
+ "vertex-reader",
  "vox-read",
  "vwx-read",
  "wasm-bindgen",
@@ -6694,7 +6694,6 @@ dependencies = [
  "inventor-read",
  "js-sys",
  "las 0.11.2",
- "libloading",
  "log",
  "lopdf",
  "naga",
@@ -6738,6 +6737,7 @@ dependencies = [
  "ttf-parser",
  "urdf-read",
  "ureq",
+ "vertex-reader",
  "vox-read",
  "vwx-read",
  "wasm-bindgen",
@@ -7676,6 +7676,16 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vertex-reader"
+version = "0.7.0"
+source = "git+https://github.com/OpenAEC-Foundation/vertex.dll?rev=6a3426a806fcdd6630a0108aefc67dc3061363f3#6a3426a806fcdd6630a0108aefc67dc3061363f3"
+dependencies = [
+ "lz4_flex 0.11.7",
+ "serde_json",
+ "zip 2.6.1",
+]
 
 [[package]]
 name = "vox-read"

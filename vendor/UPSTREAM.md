@@ -19,9 +19,3 @@ button and menu adapters in `src/design/a11y/`, the corresponding operations
 in `a11y.rs`, the localized title bar in `chrome.rs` and the named select in `widgets.rs`. The desktop GUI commands
 and the suite smoke test depend on these adapters.
 Licenses: see `openaec-ui/LICENSE.md` and `openaec-ui/NOTICE.md`.
-
-`vertex/` holds the Vertex BD / BTL reader as compiled shared libraries (`vertex.dll`,
-`libvertex.so`, `libvertex.dylib`) from a release of the private OpenAEC repository `vertex.dll`;
-its source and sample projects stay there. The viewer loads the library at run time and the
-installers ship it next to the program. To update: `scripts/update-vertex.sh <tag>`; the version
-and checksums are in `vertex/README.md` and `vertex/SHA256SUMS`.

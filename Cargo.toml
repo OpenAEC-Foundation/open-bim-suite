@@ -208,8 +208,8 @@ suite-pointcloud = { path = "crates/suite-pointcloud", optional = true }
 image = "0.25"
 # fetches the map tiles of a georeferenced model (MIT OR Apache-2.0)
 ureq = { version = "2.12", default-features = false, features = ["tls"] }
-# Loads the Vertex BD / BTL reader (vertex.dll, shipped in vendor/vertex) at run time (ISC)
-libloading = "0.8"
+# Private standalone Vertex BD / BTL library; compiled into the desktop application (LGPL-3.0-or-later)
+vertex-reader = { git = "https://github.com/OpenAEC-Foundation/vertex.dll", rev = "6a3426a806fcdd6630a0108aefc67dc3061363f3" }
 # Private standalone Revit library; compiled into the normal desktop application.
 rvt-read = { git = "https://github.com/OpenAEC-Foundation/revit-dll", rev = "d055526424d6c1d8fcff9c3a72613879eaa5df1f" }
 rvt-export = { git = "https://github.com/OpenAEC-Foundation/revit-dll", rev = "d055526424d6c1d8fcff9c3a72613879eaa5df1f", default-features = false }
