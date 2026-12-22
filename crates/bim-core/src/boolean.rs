@@ -386,6 +386,9 @@ fn assemble(polygons: &[Polygon]) -> Result<Solid, Refusal> {
     // twin end to end
     let tol2 = LINEAR_TOLERANCE * LINEAR_TOLERANCE;
     let mut fixed: Vec<Vec<u32>> = Vec::with_capacity(rings.len());
+    // the points by x: an edge looks only at those beside it
+    let mut by_x: Vec<u32> = (0..positions.len() as u32).collect();
+    by_x.sort_by(|a, b| positions[*a as usize].x.total_cmp(&positions[*b as usize].x));
     for ring in &rings {
         let mut out = Vec::with_capacity(ring.len());
         for k in 0..ring.len() {
@@ -398,20 +401,33 @@ fn assemble(polygons: &[Polygon]) -> Result<Solid, Refusal> {
                 continue;
             }
             let (lo, hi) = (a.min(b) - DVec3::splat(LINEAR_TOLERANCE), a.max(b) + DVec3::splat(LINEAR_TOLERANCE));
-            let mut on: Vec<(f64, u32)> = positions
+            let from = by_x.partition_point(|m| positions[*m as usize].x < lo.x);
+            let mut on: Vec<(f64, u32)> = by_x[from..]
                 .iter()
-                .enumerate()
-                .filter(|&(m, p)| m as u32 != i && m as u32 != j && p.cmpge(lo).all() && p.cmple(hi).all())
+                .map(|m| (*m, &positions[*m as usize]))
+                .take_while(|(_, p)| p.x <= hi.x)
+                .filter(|&(m, p)| m != i && m != j && p.cmpge(lo).all() && p.cmple(hi).all())
                 .filter_map(|(m, p)| {
                     let t = (*p - a).dot(ab) / len2;
                     let off = a + ab * t - *p;
-                    (t > 0.0 && t < 1.0 && off.length_squared() <= tol2).then_some((t, m as u32))
+                    (t > 0.0 && t < 1.0 && off.length_squared() <= tol2).then_some((t, m))
                 })
                 .collect();
             on.sort_by(|x, y| x.0.total_cmp(&y.0));
             out.extend(on.into_iter().map(|(_, m)| m));
         }
-        fixed.push(out);
+        // a sliver whose points weld onto one line folds back on itself: out along an edge and
+        // back along the same. Such a fold bounds nothing and goes.
+        while let Some(k) = (0..out.len()).find(|&k| out.len() >= 3 && out[k] == out[(k + 2) % out.len()]) {
+            let n = out.len();
+            let mut gone = [(k + 1) % n, (k + 2) % n];
+            gone.sort_unstable();
+            out.remove(gone[1]);
+            out.remove(gone[0]);
+        }
+        if out.len() >= 3 {
+            fixed.push(out);
+        }
     }
     let solid = Solid { positions, faces: fixed.into_iter().map(|r| Face { rings: vec![r] }).collect() };
     #[cfg(test)]

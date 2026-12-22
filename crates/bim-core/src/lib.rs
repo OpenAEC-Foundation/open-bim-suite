@@ -32,6 +32,7 @@ pub mod pile;
 pub mod predicates;
 pub mod profile;
 pub mod reinforcement;
+pub mod connector;
 pub mod fitted;
 pub mod frame_joints;
 pub mod surface;

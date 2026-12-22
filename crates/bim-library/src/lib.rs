@@ -38,6 +38,7 @@ pub mod house;
 pub mod ifcx;
 pub mod ils;
 pub mod inb;
+pub mod joint;
 pub mod kind;
 pub mod library;
 pub mod link;

@@ -50,7 +50,7 @@ impl Member {
     }
 
     /// An end and the direction from it into the member.
-    fn end_of(&self, which: MemberEnd) -> (DVec3, DVec3) {
+    pub(crate) fn end_of(&self, which: MemberEnd) -> (DVec3, DVec3) {
         match which {
             MemberEnd::Start => (self.start(), self.axes.z),
             MemberEnd::End => (self.end(), -self.axes.z),
@@ -66,7 +66,7 @@ impl Member {
     }
 
     /// The farthest its profile reaches from its axis.
-    fn radius(&self) -> f64 {
+    pub(crate) fn radius(&self) -> f64 {
         self.profile.outer().iter().map(|p| p.length()).fold(0.0, f64::max)
     }
 }
@@ -320,7 +320,7 @@ impl Default for EndPlate {
 const BOLT_IN: f64 = 0.05;
 const BOLT_OUT: f64 = 0.025;
 /// The material of plates and bolts (a key of the project's library).
-const STEEL: &str = "steel";
+pub(crate) const STEEL: &str = "steel";
 /// The material of the bed under a base plate.
 const GROUT: &str = "grout";
 
@@ -488,12 +488,35 @@ fn fin_plate(first: &Member, second: &Member, plate: &FinPlate, result: &mut Joi
     // where the second's axis meets the face, at the middle of its profile's height
     let (end, _) = second.end_of(which);
     let foot = end - n * (end - face.point).dot(n) + up * middle;
+    // the plate is welded to what lies behind that face there: a web, between the first
+    // member's flanges, where the second ends on its open side
+    let (beyond, free) = {
+        let at = ProfileFace::of(first, second)?;
+        let across = n.cross(first.axes.z);
+        let s = (foot - at.foot).dot(across);
+        let tip = (face.point - at.foot).dot(n);
+        let root = at.surface(s).unwrap_or(tip).min(tip);
+        // how far up and down the plate may reach there
+        let clear = at.clear(root).unwrap_or((None, None));
+        let d = up.dot(across);
+        let bound = |c: Option<f64>| c.map(|c| (c - s) / d);
+        let (a, b) = if d.abs() < 0.9 { (None, None) } else if d > 0.0 { (bound(clear.0), bound(clear.1)) } else { (bound(clear.1), bound(clear.0)) };
+        (tip - root, (a.unwrap_or(f64::NEG_INFINITY), b.unwrap_or(f64::INFINITY)))
+    };
+    let foot = if beyond > crate::LINEAR_TOLERANCE {
+        if free.1 - free.0 < height {
+            return Err(Refusal::BoltsDoNotFit);
+        }
+        foot + up * 0.0f64.clamp(free.0 + height / 2.0, free.1 - height / 2.0)
+    } else {
+        foot
+    };
     // the plate: from the face along n, half its height up and down, against the web's side
     let axes = Axes::new(foot + across * web, n, across)?;
     let h = height / 2.0;
     // in the plate's own frame: x along n, y across its height
     let spots: Vec<DVec2> = (0..plate.rows).map(|k| DVec2::new(plate.gap + plate.edge, -h + plate.edge * (2 * k + 1) as f64)).collect();
-    let outline = vec![DVec2::new(0.0, -h), DVec2::new(length, -h), DVec2::new(length, h), DVec2::new(0.0, h)];
+    let outline = vec![DVec2::new(-beyond, -h), DVec2::new(length, -h), DVec2::new(length, h), DVec2::new(-beyond, h)];
     let holes: Vec<Vec<DVec2>> = spots.iter().map(|&c| ring(c, plate.hole)).collect();
     let steel = || Some(STEEL.to_string());
     result.parts.push(PartSolid { class: "IfcPlate", solid: Solid::extrude(&Profile::new(outline, holes)?, &axes, plate.thickness)?, material: steel() });
@@ -509,7 +532,7 @@ fn fin_plate(first: &Member, second: &Member, plate: &FinPlate, result: &mut Joi
     }
     // the welds that hold the plate on the face: along its height, on both of its sides
     if plate.weld > 0.0 {
-        let (foot, head) = (axes.point(DVec2::new(0.0, -h)), axes.point(DVec2::new(0.0, h)));
+        let (foot, head) = (axes.point(DVec2::new(-beyond, -h)), axes.point(DVec2::new(-beyond, h)));
         result.parts.push(fillet(foot, head, n, -across, plate.weld)?);
         result.parts.push(fillet(foot + across * plate.thickness, head + across * plate.thickness, n, across, plate.weld)?);
     }
@@ -602,7 +625,7 @@ const WELD: &str = "IfcFastener";
 
 /// A fillet weld from `a` to `b` in the corner of two faces: `u` and `v` run out of the corner
 /// along each of them, and the weld's legs are `throat` × √2 along both.
-fn fillet(a: DVec3, b: DVec3, u: DVec3, v: DVec3, throat: f64) -> Result<PartSolid, Refusal> {
+pub(crate) fn fillet(a: DVec3, b: DVec3, u: DVec3, v: DVec3, throat: f64) -> Result<PartSolid, Refusal> {
     let leg = throat * std::f64::consts::SQRT_2;
     let axes = Axes::new(a, u, b - a)?;
     let side = if axes.y.dot(v) >= 0.0 { leg } else { -leg };
@@ -614,7 +637,7 @@ fn fillet(a: DVec3, b: DVec3, u: DVec3, v: DVec3, throat: f64) -> Result<PartSol
 /// and `into` runs from the plate into it: one along the outside of each flange (the top and the
 /// bottom of its profile, over its width) and one on each side of its web, over the middle
 /// three fifths of its depth. None for a throat of 0.
-fn end_welds(member: &Member, at: DVec3, into: DVec3, throat: f64, parts: &mut Vec<PartSolid>) -> Result<(), Refusal> {
+pub(crate) fn end_welds(member: &Member, at: DVec3, into: DVec3, throat: f64, parts: &mut Vec<PartSolid>) -> Result<(), Refusal> {
     if throat <= 0.0 {
         return Ok(());
     }
@@ -643,7 +666,7 @@ fn axis_on(member: &Member, which: MemberEnd, point: DVec3, n: DVec3) -> (DVec3,
 }
 
 /// The points of a circle of diameter `d` round `c`.
-fn ring(c: DVec2, d: f64) -> Vec<DVec2> {
+pub(crate) fn ring(c: DVec2, d: f64) -> Vec<DVec2> {
     let n = crate::profile::circle_segments(d / 2.0);
     (0..n).map(|i| c + DVec2::from_angle(std::f64::consts::TAU * i as f64 / n as f64) * (d / 2.0)).collect()
 }
@@ -662,7 +685,7 @@ fn profile_box(member: &Member, at: DVec3, origin: DVec3, u: DVec3, v: DVec3) ->
 
 /// Two members in one line: the ends with which they meet, the point where, and the direction
 /// from the first into the second.
-fn in_line(first: &Member, second: &Member) -> Result<((MemberEnd, MemberEnd), DVec3, DVec3), Refusal> {
+pub(crate) fn in_line(first: &Member, second: &Member) -> Result<((MemberEnd, MemberEnd), DVec3, DVec3), Refusal> {
     let ends = [MemberEnd::Start, MemberEnd::End];
     let (e0, e1) = ends
         .iter()
@@ -980,9 +1003,27 @@ pub fn finish(member: &Member, start: Option<Plane>, end: Option<Plane>, additio
         body = boolean(&body, a, BooleanOp::Union)?;
     }
     for r in removals {
-        body = boolean(&body, r, BooleanOp::Difference)?;
+        body = taken_out(&body, r)?;
     }
     Ok(body)
+}
+
+/// `body` without `tool`. Where the two lie so that a rounded point falls on another edge and
+/// the result does not close, the tool is tried a hundredth of a millimetre aside: less than any
+/// shop cuts to, and enough to take the point off the edge.
+pub(crate) fn taken_out(body: &Solid, tool: &Solid) -> Result<Solid, Refusal> {
+    const ASIDE: [DVec3; 6] = [
+        DVec3::new(1.3e-5, 0.7e-5, 0.9e-5),
+        DVec3::new(-0.9e-5, 1.1e-5, -1.3e-5),
+        DVec3::new(0.6e-5, -1.7e-5, 1.9e-5),
+        DVec3::new(-2.3e-5, -1.9e-5, 0.7e-5),
+        DVec3::new(2.9e-5, 2.3e-5, -2.1e-5),
+        DVec3::new(-3.7e-5, 3.1e-5, 4.1e-5),
+    ];
+    match boolean(body, tool, BooleanOp::Difference) {
+        Err(Refusal::BooleanFailed) => ASIDE.iter().find_map(|by| boolean(body, &tool.translated(*by), BooleanOp::Difference).ok()).ok_or(Refusal::BooleanFailed),
+        made => made,
+    }
 }
 
 /// The distance from `q` to the segment `a`–`b`.
@@ -1004,7 +1045,7 @@ fn butt(primary: &Member, secondary: &Member) -> Result<(MemberEnd, Plane), Refu
 /// Where a butt of `secondary` against `primary` lies: the secondary's end nearest the primary,
 /// the point of the primary's axis nearest that end, and the direction from there towards the
 /// secondary, square to the primary.
-fn butt_frame(primary: &Member, secondary: &Member) -> Result<(MemberEnd, DVec3, DVec3), Refusal> {
+pub(crate) fn butt_frame(primary: &Member, secondary: &Member) -> Result<(MemberEnd, DVec3, DVec3), Refusal> {
     let axes = &primary.axes;
     let (a, b) = (primary.start(), primary.end());
     let which = if to_segment(secondary.start(), a, b) <= to_segment(secondary.end(), a, b) { MemberEnd::Start } else { MemberEnd::End };
@@ -1048,7 +1089,7 @@ fn outline_reach(outline: &[DVec2], n2: DVec2, e2: DVec2, s: f64) -> Option<f64>
 /// the secondary's end, the foot on the primary's axis, the direction from there towards the
 /// secondary and the one across, the primary's outline in its own plane with those two directions
 /// in that plane, and the strip (from `lo` to `hi` across) the secondary's section covers.
-struct ProfileFace<'a> {
+pub(crate) struct ProfileFace<'a> {
     which: MemberEnd,
     foot: DVec3,
     n: DVec3,
@@ -1060,7 +1101,7 @@ struct ProfileFace<'a> {
 }
 
 impl<'a> ProfileFace<'a> {
-    fn of(primary: &'a Member, secondary: &Member) -> Result<Self, Refusal> {
+    pub(crate) fn of(primary: &'a Member, secondary: &Member) -> Result<Self, Refusal> {
         let (which, foot, n) = butt_frame(primary, secondary)?;
         let axes = &primary.axes;
         // across: square to the primary and to n; in the primary's profile plane, n and across
@@ -1077,7 +1118,7 @@ impl<'a> ProfileFace<'a> {
     }
 
     /// How far the outline reaches towards the secondary along the line across at `s`.
-    fn surface(&self, s: f64) -> Option<f64> {
+    pub(crate) fn surface(&self, s: f64) -> Option<f64> {
         outline_reach(self.outline, self.n2, self.e2, s)
     }
 
@@ -1100,7 +1141,7 @@ impl<'a> ProfileFace<'a> {
     /// first corner of the outline past which the surface rises above it (a flange), each side;
     /// `None` on a side where it runs on to the outline's end. `None` altogether when the middle
     /// of the strip is not on that face (it meets a curve, or the tip of a flange).
-    fn clear(&self, depth: f64) -> Option<(Option<f64>, Option<f64>)> {
+    pub(crate) fn clear(&self, depth: f64) -> Option<(Option<f64>, Option<f64>)> {
         let step = 1e-9;
         let mid = (self.lo + self.hi) / 2.0;
         let flat = |s: f64| self.surface(s).map(|r| r <= depth + crate::LINEAR_TOLERANCE);
@@ -1124,7 +1165,7 @@ impl<'a> ProfileFace<'a> {
 /// direction from the primary towards it; what of the secondary then lies inside the primary's
 /// outline (its flanges, the curve of a round section) is the removal. No removal where the face
 /// is flat across the strip (a rectangle, a beam narrower than the gap between flanges).
-fn butt_to_profile(primary: &Member, secondary: &Member) -> Result<(MemberEnd, Plane, Option<Solid>), Refusal> {
+pub(crate) fn butt_to_profile(primary: &Member, secondary: &Member) -> Result<(MemberEnd, Plane, Option<Solid>), Refusal> {
     let face = ProfileFace::of(primary, secondary)?;
     let (deepest, farthest) = face.depths();
     if !deepest.is_finite() {

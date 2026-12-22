@@ -1515,9 +1515,11 @@ mod tests {
         assert_eq!(m.get(joint).unwrap().class(), "IfcElementAssembly");
         let parts = m.evaluate(joint).unwrap();
         assert_eq!(parts.iter().map(|p| p.class).collect::<Vec<_>>(), ["IfcPlate", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcMechanicalFastener", "IfcFastener", "IfcFastener"], "a plate, three bolts and a weld on each side of the plate");
-        // the plate: 90 by 240 by 10 with three 22 mm holes
+        // the plate: 240 by 10 with three 22 mm holes, from the web of the HEA 200 (6.5 mm, 96.75 mm
+        // behind its flanges' tips) to 90 mm past those tips: welded to steel, not hanging free
         let hole = crate::profile::Profile::circle(0.022).unwrap().area();
-        assert!((parts[0].solid.volume() - (0.09 * 0.24 - 3.0 * hole) * 0.01).abs() < 1e-9, "{}", parts[0].solid.volume());
+        assert!((parts[0].solid.volume() - ((0.09 + 0.09675) * 0.24 - 3.0 * hole) * 0.01).abs() < 1e-9, "{}", parts[0].solid.volume());
+        assert!((parts[0].solid.bounds().0.x - 0.00325).abs() < 1e-6, "{:?}", parts[0].solid.bounds());
         // against the web's side: an IPE 300's web is 7.1 mm, so the plate lies from y = 3.55 mm
         let (lo, hi) = parts[0].solid.positions.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.y.abs()), hi.max(p.y.abs())));
         assert!((lo - 0.00355).abs() < 1e-4 && (hi - 0.01355).abs() < 1e-4, "{lo} {hi}");
