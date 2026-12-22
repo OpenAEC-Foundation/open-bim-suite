@@ -2603,6 +2603,10 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Digite o número · Tab: até o segundo ou o último · Enter ou clique: criar · Esc: recomeçar",
     "to the last": "até o último",
     "to the second": "até o segundo",
-    "number": "número"
+    "number": "número",
+    "Insert image": "Inserir imagem",
+    "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay.": "Coloca um PNG ou JPEG na planta: arraste-o para o lugar, um canto redimensiona-o. Um PDF, DWG ou DXF fica sob o nível como base.",
+    "Drag the image into place; a corner sizes it.": "Arraste a imagem para o lugar; um canto redimensiona-a.",
+    "Remove image": "Remover imagem"
   }
 }

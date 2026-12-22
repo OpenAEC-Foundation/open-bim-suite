@@ -1051,6 +1051,11 @@ pub impl App {
                 self.standard_dimensions(&view);
             }
             Message::AddUnderlay(level) => return self.add_underlay(level),
+            Message::InsertImage => return self.insert_image(),
+            Message::ImageRead(view, bytes) => self.image_read(&view, bytes),
+            Message::PlaceImage(view, k, bounds) => {
+                self.document.place_view_image(&view, k, bounds);
+            }
             Message::UnderlayRead(level, name, read) => self.underlay_read(&level, &name, read),
             Message::ToggleUnderlay(i) => self.toggle_underlay(i),
             Message::RemoveUnderlay(i) => self.remove_underlay(i),

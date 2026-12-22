@@ -149,6 +149,8 @@ impl SymbolHit {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlanView {
     pub orthophoto: Option<crate::raster::OrthoPhoto>,
+    /// The images laid on it by hand (a photo, a scan, a logo): each where it lies in the plan.
+    pub images: Vec<crate::raster::PlacedImage>,
     /// The IfcX path, a UUID.
     pub path: String,
     pub name: String,

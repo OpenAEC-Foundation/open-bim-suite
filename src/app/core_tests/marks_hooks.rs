@@ -363,6 +363,52 @@ pub mod tests {
     }
 
     #[test]
+    fn an_image_is_laid_on_a_floor_plan_picked_dragged_sized_and_removed() {
+        let (mut app, plan) = plan_shown();
+        // a PNG of 192 x 96 dots: at 96 dots an inch and the view's scale it is 2 x 1 inches of paper
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(192, 96, image::Rgba([200, 30, 30, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let _ = app.update(Message::ImageRead(plan.clone(), png));
+        let scale = app.document.view_scale(&plan).unwrap();
+        let [lo, hi] = app.document.view_images(&plan)[0].bounds;
+        assert!(((hi[0] - lo[0]) - 2.0 * 0.0254 * scale).abs() < 1e-9 && ((hi[1] - lo[1]) - 0.0254 * scale).abs() < 1e-9, "{lo:?} {hi:?}");
+        assert_eq!(app.mark_pick, Some(MarkPick::Image(0)), "picked, to put it in its place");
+        // no image: a file that is none says so and lays nothing
+        let _ = app.update(Message::ImageRead(plan.clone(), b"not an image".to_vec()));
+        assert_eq!(app.document.view_images(&plan).len(), 1);
+        // a known place, to drag from
+        let _ = app.update(Message::PlaceImage(plan.clone(), 0, [[1.0, 1.0], [3.0, 2.0]]));
+        let marks = layer(&app);
+        assert_eq!(marks.mark_at(&marks.screen(bounds()), on_screen(&app, [2.0, 1.5])), Some(MarkPick::Image(0)));
+        let moved = iced::Event::Mouse(mouse::Event::CursorMoved { position: Point::ORIGIN });
+        let up = iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        // a drag on it moves it: taken at its middle, let go a metre to the right and half up
+        let mut state = MarksState::default();
+        assert!(press(&marks, &mut state, on_screen(&app, [2.0, 1.5])).is_some());
+        let drag = message(canvas::Program::update(&marks, &mut state, &moved, bounds(), mouse::Cursor::Available(on_screen(&app, [3.0, 2.0])))).expect("a move");
+        let _ = app.update(drag);
+        let _ = canvas::Program::update(&layer(&app), &mut state, &up, bounds(), mouse::Cursor::Available(Point::ORIGIN));
+        let [lo, hi] = app.document.view_images(&plan)[0].bounds;
+        assert!((lo[0] - 2.0).abs() < 0.01 && (lo[1] - 1.5).abs() < 0.01 && (hi[0] - 4.0).abs() < 0.01 && (hi[1] - 2.5).abs() < 0.01, "{lo:?} {hi:?}");
+        // its upper right corner dragged out: twice as large, its lower left where it was
+        let marks = layer(&app);
+        let (_, corners) = marks.image_corners().expect("its corners");
+        assert!(press(&marks, &mut state, on_screen(&app, corners[2])).is_some());
+        let size = message(canvas::Program::update(&marks, &mut state, &moved, bounds(), mouse::Cursor::Available(on_screen(&app, [6.0, 3.0])))).expect("a size");
+        let _ = app.update(size);
+        let [lo, hi] = app.document.view_images(&plan)[0].bounds;
+        assert!((lo[0] - 2.0).abs() < 0.01 && (lo[1] - 1.5).abs() < 0.01 && (hi[0] - 6.0).abs() < 0.02 && (hi[1] - 3.5).abs() < 0.02, "{lo:?} {hi:?}");
+        // a file keeps it, where it lies
+        let nodes = app.document.ifcx_drawing_nodes();
+        let node = nodes.iter().find(|n| n["path"].as_str() == Some(&*plan)).expect("the plan's node");
+        let kept = crate::raster::PlacedImage::read_all(node["attributes"]["o3v::view::plan"].get("images"));
+        assert!(kept.len() == 1 && kept[0].bounds == [lo, hi] && kept[0].pixels == [192, 96]);
+        // Delete takes it off
+        let _ = app.update(Message::RemoveMark);
+        assert!(app.document.view_images(&plan).is_empty() && app.mark_pick.is_none());
+    }
+
+    #[test]
     fn a_text_is_placed_with_a_click_picked_dragged_and_reworded() {
         let (mut app, plan) = plan_shown();
         let _ = app.update(Message::NoteTool(true));

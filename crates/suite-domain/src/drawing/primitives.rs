@@ -738,6 +738,7 @@ pub fn view_drawing(doc: &Document, path: &str, cut: &Cut, rules: &Rules) -> Opt
     let (dimensions, notes, crop) = marks(doc, path);
     let mut d = Drawing2d { polygons: Vec::new(), images: Vec::new(), name, space: Space::Model { scale }, paper: None, lines: Vec::new(), texts: Vec::new(), dimensions: Vec::new() };
     if let Some(photo) = doc.plan(path).and_then(|p| p.orthophoto.as_ref()) { d.images.extend(photo.image.placed(crop, |q| q)); }
+    d.images.extend(doc.view_images(path).iter().filter_map(|i| i.placed(crop, |q| q)));
     d.view_fills(doc, path, &|q| q);
     d.view(Some(cut), crop, (dimensions, &notes), doc, &|q| q, scale, scale, rules);
     d.view_details(doc, path, &|q| q);
@@ -772,6 +773,7 @@ pub fn sheet_drawing_with_style(doc: &Document, style: &bim_library::house::Hous
         let middle = doc.view_origin(&v.plan).or_else(|| extent.map(|(lo, hi)| [(lo[0] + hi[0]) as f64 / 2.0, (lo[1] + hi[1]) as f64 / 2.0])).unwrap_or_default();
         let to = |q: [f64; 2]| v.to_paper(middle, q);
         if let Some(photo) = doc.plan(&v.plan).and_then(|p| p.orthophoto.as_ref()) { d.images.extend(photo.image.placed(crop, &to)); }
+        d.images.extend(doc.view_images(&v.plan).iter().filter_map(|i| i.placed(crop, &to)));
         let (lo, hi) = match (crop, extent) {
             (Some((lo, hi)), _) => (to(lo), to(hi)),
             (None, Some((lo, hi))) => {

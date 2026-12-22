@@ -504,6 +504,12 @@ impl Studio {
             list.push(Command::new(kind.command(), kind.label(l), go(Message::DrawTool(Some(kind)))).icon(small(icon), large(icon)).toggle(on && drawable).enabled(drawable));
         }
         list.push(
+            Command::new("annotate.image", l.text("Afbeelding invoegen", "Insert image"), go(Message::InsertImage))
+                .icon(small("view.saved"), large("view.saved"))
+                .detail(l.text("Legt een PNG of JPEG op de plattegrond: sleep hem op zijn plek, een hoek maakt hem groter of kleiner. Een PDF, DWG of DXF komt als onderlegger op het niveau.", "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay."))
+                .enabled(app.shown_view().is_some_and(|v| app.document.plan(v).is_some())),
+        );
+        list.push(
             Command::new("annotate.text", l.text("Tekst", "Text"), go(Message::NoteTool(!app.note_tool)))
                 .icon(small("draw.text"), large("draw.text"))
                 .toggle(app.note_tool && !app.level_tool && annotatable)

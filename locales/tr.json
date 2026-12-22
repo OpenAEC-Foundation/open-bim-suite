@@ -2603,6 +2603,10 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Sayıyı yazın · Tab: ikinciye veya sonuncuya kadar · Enter veya tıklama: oluştur · Esc: yeniden başla",
     "to the last": "sonuncuya kadar",
     "to the second": "ikinciye kadar",
-    "number": "sayı"
+    "number": "sayı",
+    "Insert image": "Görüntü ekle",
+    "Lays a PNG or JPEG on the floor plan: drag it into place, a corner sizes it. A PDF, DWG or DXF goes under the level as an underlay.": "Kat planına bir PNG veya JPEG yerleştirir: yerine sürükleyin, bir köşe boyutunu değiştirir. PDF, DWG veya DXF, altlık olarak katın altına gelir.",
+    "Drag the image into place; a corner sizes it.": "Görüntüyü yerine sürükleyin; bir köşe boyutunu değiştirir.",
+    "Remove image": "Görüntüyü kaldır"
   }
 }

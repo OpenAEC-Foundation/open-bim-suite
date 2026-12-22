@@ -530,6 +530,7 @@ impl App {
                     origin: self.document.view_origin(&v.plan),
                     fills: crate::drawing2d::view_polygons(&self.document, &v.plan),
                     image: self.document.plan(&v.plan).and_then(|p| p.orthophoto.as_ref()).and_then(|p| p.image.placed(marks.and_then(|(_, c)| c), |q| q)),
+                    images: self.document.view_images(&v.plan).iter().filter_map(|i| i.placed(marks.and_then(|(_, c)| c), |q| q)).collect(),
                     dimensions: marks.map_or(Vec::new(), |(d, _)| d.to_vec()),
                     notes: self.document.view_notes(&v.plan).unwrap_or(&[]).iter().chain(self.document.view_tags(&v.plan)).cloned().collect(),
                     pens: self.document.detail_pens(&v.plan),
@@ -629,8 +630,9 @@ impl App {
 /// fits the sheet in its tab.
 pub(crate) fn paper_canvas<'a>(mut drawing: PaperDrawing, p: Palette, fit: Option<Language>) -> Element<'a, Message> {
     {
-        let mut images: Vec<_> = drawing.placed.iter().enumerate().filter_map(|(i, placed)| {
-            placed.image.as_ref()?.placed(None, |q| drawing.to_paper(i, q))
+        let mut images: Vec<_> = drawing.placed.iter().enumerate().flat_map(|(i, placed)| {
+            let drawing = &drawing;
+            placed.image.iter().chain(&placed.images).filter_map(move |image| image.placed(None, |q| drawing.to_paper(i, q)))
         }).collect();
         if drawing.sheet.background.is_some() {
             if let Some(background) = drawing.block.logo.take() { images.insert(0, background); }
@@ -830,6 +832,8 @@ impl App {
 pub struct Placed {
     pub fills: Vec<crate::drawing2d::Polygon2d>,
     pub image: Option<crate::raster::PlacedImage>,
+    /// The images laid on the view by hand, within its crop.
+    pub images: Vec<crate::raster::PlacedImage>,
     pub name: String,
     /// The floor plan's path.
     pub plan: Arc<str>,
@@ -1181,7 +1185,7 @@ impl crate::kept_canvas::Drawing for PaperUnder {
 impl PaperDrawing {
     /// The sheet shows its own paper: no picture lies under it that a canvas below draws on its.
     pub(crate) fn paper_shows(&self) -> bool {
-        self.sheet.background.is_none() && self.placed.iter().all(|v| v.image.is_none())
+        self.sheet.background.is_none() && self.placed.iter().all(|v| v.image.is_none() && v.images.is_empty())
     }
 
     /// See [`PaperUnder`].
