@@ -2619,6 +2619,17 @@
     "starters": "Anschlussbewehrung",
     "Click a line or a point to add a witness line, click a witness line to take it away. Esc or Enter: done.": "Linie oder Punkt anklicken, um eine Maßhilfslinie hinzuzufügen; eine Maßhilfslinie anklicken, um sie zu entfernen. Esc oder Enter: fertig.",
     "Add starter bars": "Anschlussbewehrung hinzufügen",
-    "Add hairpins over the head": "Steckbügel über dem Kopf hinzufügen"
+    "Add hairpins over the head": "Steckbügel über dem Kopf hinzufügen",
+    "Timber frame": "Holzrahmenbau",
+    "Mass timber": "Massivholz",
+    "Steel frame": "Stahlleichtbau",
+    "Metal stud": "Metallständerwand",
+    "Precast wall": "Betonfertigteilwand",
+    "Precast walls": "Betonfertigteilwände",
+    "Sandwich panel": "Sandwichelement",
+    "Sandwich panels": "Sandwichelemente",
+    "Window wall": "Fensterwand",
+    "Floor system": "Deckensystem",
+    "Ceiling system": "Unterdeckensystem"
   }
 }

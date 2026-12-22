@@ -72,7 +72,7 @@ The Modeller's ribbon has four tabs after File:
 
 | Tab | Groups |
 | --- | --- |
-| **Model** (Modelleren) | Planar (Wall, Slab) · Linear (Column, Beam) · System (Curtain wall) · Point (Object) · **Openings (Door, Window)** · Connection (Butt, Mitre, Cut) · Modify (Edit, Delete) |
+| **Model** (Modelleren) | Planar (Wall, Slab) · Linear (Column, Beam) · Building systems (Curtain wall, and a button per group: Timber frame, Mass timber, Steel frame, …) · Point (Object) · **Openings (Door, Window)** · Connection (Butt, Mitre, Cut) · Modify (Edit, Delete) |
 | **Project** | Levels (Level) · Views (Floor plan; Structural plan, Ceiling plan, Section) · Sheets (Sheet) · Library (Library) |
 | **Annotate** (Annoteren) | Dimension (Dimension; Standard dimensions) · Text (Text) |
 | **View** (Beeld) | the Viewer's display, camera, section and measure groups, as before |

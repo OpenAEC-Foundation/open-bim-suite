@@ -331,6 +331,44 @@ impl LinearPreset {
     }
 }
 
+/// A command that starts the System tool with the types of one group of building systems: a
+/// timber frame, mass timber, masonry. They are all made by the generator of the curtain wall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SystemPreset {
+    pub id: &'static str,
+    pub group: bim_library::SystemGroup,
+    nl: &'static str,
+    en: &'static str,
+    pub icon: &'static str,
+}
+
+impl SystemPreset {
+    pub const ALL: [SystemPreset; 11] = {
+        use bim_library::SystemGroup::*;
+        const fn of(id: &'static str, group: bim_library::SystemGroup, nl: &'static str, en: &'static str, icon: &'static str) -> SystemPreset {
+            SystemPreset { id, group, nl, en, icon }
+        }
+        [
+            of("system.timber-frame", TimberFrame, "HSB", "Timber frame", "system.timber-frame"),
+            of("system.mass-timber", MassTimber, "CLT", "Mass timber", "system.mass-timber"),
+            of("system.steel-frame", SteelFrame, "Staalframe", "Steel frame", "system.steel-frame"),
+            of("system.metal-stud", MetalStud, "Metal stud", "Metal stud", "system.metal-stud"),
+            of("system.masonry", Masonry, "Metselwerk", "Masonry", "system.masonry"),
+            of("system.precast", Precast, "Prefab beton", "Precast wall", "system.precast"),
+            of("system.sandwich-panel", SandwichPanel, "Sandwichpaneel", "Sandwich panel", "system.sandwich-panel"),
+            of("system.cladding", Cladding, "Gevelbekleding", "Cladding", "system.cladding"),
+            of("system.window-frame", Frame, "Kozijnpui", "Window wall", "system.window-frame"),
+            of("system.floor", Floor, "Systeemvloer", "Floor system", "system.floor"),
+            of("system.ceiling", Ceiling, "Systeemplafond", "Ceiling system", "system.ceiling"),
+        ]
+    };
+
+    /// Its name on the ribbon.
+    pub fn label(&self, l: Language) -> &'static str {
+        l.text(self.nl, self.en)
+    }
+}
+
 impl ModelTool {
     /// The tools that place an element of their own.
     pub const ALL: [ModelTool; 5] = [ModelTool::Wall, ModelTool::Slab, ModelTool::System, ModelTool::Point, ModelTool::Stair];

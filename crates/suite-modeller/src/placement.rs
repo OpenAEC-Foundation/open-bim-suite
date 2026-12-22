@@ -495,6 +495,34 @@ pub impl App {
         placement.set(tool, s);
     }
 
+    /// The group of building systems the System tool places: its type's, and without a type the
+    /// curtain wall's.
+    fn system_group(&self) -> bim_library::SystemGroup {
+        let kind = self.modeller.placement.of(ModelTool::System).kind;
+        kind.as_deref().and_then(|id| self.library.system_type(id)).map_or(bim_library::SystemGroup::CurtainWall, |t| t.group)
+    }
+
+    /// The button of a group of building systems: the System tool (named `name`) with the first
+    /// type of the group, or off when it is on with that group. The type picked of a group stays
+    /// while the group does.
+    fn start_system_tool(&mut self, group: bim_library::SystemGroup, name: &'static str) {
+        let on = self.modeller.tool.is_some_and(|(t, _)| t == ModelTool::System);
+        if self.system_group() != group {
+            // the generic curtain wall stays the curtain wall's own start
+            let first = self.library.system_types_of(group).next().map(|t| t.id.clone());
+            if group != bim_library::SystemGroup::CurtainWall && first.is_none() {
+                return;
+            }
+            if on {
+                self.set_model_tool(None);
+            }
+            let mut s = self.modeller.placement.of(ModelTool::System);
+            s.kind = first.filter(|_| group != bim_library::SystemGroup::CurtainWall);
+            self.modeller.placement.set(ModelTool::System, s);
+        }
+        self.set_model_tool(Some((ModelTool::System, name)));
+    }
+
     /// The name of what `tool`, named `name`, places next. A system drawn with a type is named
     /// after the type's group (a timber frame, masonry, cladding), in the language the tool is
     /// named in; anything else after its tool.
@@ -792,7 +820,13 @@ pub impl App {
                 let role = kind.library_role()?;
                 choices.extend(self.linear_choices(role, l));
             }
-            ModelTool::System => choices.extend(self.system_choices(None, l)),
+            ModelTool::System => {
+                // the types of the group the tool was started with go first
+                let group = self.system_group();
+                let mut systems = self.system_choices(None, l);
+                systems.sort_by_key(|c| c.id.as_deref().and_then(|id| self.library.system_type(id)).is_none_or(|t| t.group != group));
+                choices.extend(systems);
+            }
             ModelTool::Linear(kind) => {
                 use bim_library::service::{Carrier, Section};
                 let carrier = kind.carrier().unwrap_or(Carrier::Duct);

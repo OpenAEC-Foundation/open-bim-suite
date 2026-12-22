@@ -140,7 +140,7 @@ pub use typed_length::TypedLengthExt;
 pub mod typed_move;
 pub use typed_move::TypedMoveExt;
 
-pub use crate::app::kinds::modeller::base::{reference, DimensionReference, LinearPreset, ModelTool, Reference};
+pub use crate::app::kinds::modeller::base::{reference, DimensionReference, LinearPreset, ModelTool, Reference, SystemPreset};
 
 pub use crate::app::kinds::modeller::base::WALL_THICKNESS;
 pub use crate::app::kinds::modeller::base::SLAB_THICKNESS;
@@ -1900,7 +1900,11 @@ fn shown_element(model: &bim_core::Model, element: &Element, levels: &[(String, 
     }
     let empty = |class: &'static str, part: Option<&'static str>| Shown { class, part, positions: Vec::new(), normals: Vec::new(), colours: Vec::new(), indices: Vec::new(), parts: Vec::new(), bars: Vec::new(), symbol: None, assemblies: Vec::new(), props: String::new() };
     // (a frame's studs and boards are one wall: only a curtain wall has mullions and panels)
-    let system = matches!(&element.shape, Shape::System(s) if s.system_type.as_ref().is_none_or(|t| t.framing.is_none() && t.layers.is_empty() && t.pattern == bim_library::system::Pattern::Stack));
+    let system = matches!(&element.shape, Shape::System(s) if s.system_type.as_ref().is_none_or(|t| {
+        t.framing.is_none() && t.layers.is_empty() && t.pattern == bim_library::system::Pattern::Stack
+            // (nor has a wall of timber or concrete panels, whose joints are no mullions)
+            && !library.system_type(&t.id).is_some_and(|t| matches!(t.group, bim_library::SystemGroup::MassTimber | bim_library::SystemGroup::Precast))
+    }));
     let mut pieces: Vec<Shown> = Vec::new();
     // of each piece, where the prefab unit under way begins in it
     let mut unit_firsts: Vec<u32> = Vec::new();

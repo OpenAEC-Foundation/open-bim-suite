@@ -622,7 +622,7 @@ pub(crate) fn member_word(group: SystemGroup, l: Language) -> &'static str {
     match group {
         SystemGroup::CurtainWall | SystemGroup::Frame | SystemGroup::TimberFrame | SystemGroup::MetalStud | SystemGroup::SteelFrame => l.text("Stijlen en regels", "Members"),
         SystemGroup::Ceiling => l.text("Profielen", "Profiles"),
-        SystemGroup::Masonry | SystemGroup::Cladding | SystemGroup::Floor => l.text("Voegen", "Joints"),
+        SystemGroup::MassTimber | SystemGroup::Masonry | SystemGroup::Precast | SystemGroup::SandwichPanel | SystemGroup::Cladding | SystemGroup::Floor => l.text("Voegen", "Joints"),
     }
 }
 

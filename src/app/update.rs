@@ -277,6 +277,7 @@ pub impl App {
             Message::SelectNetwork => self.select_network(),
             Message::StairSketch => self.toggle_stair_sketch(),
             Message::RoofTool(name) => self.start_roof_tool(name),
+            Message::SystemTool(group, name) => self.start_system_tool(group, name),
             Message::ZoneTool => self.start_zone_tool(),
             Message::BodyTool(tool) => self.start_body_tool(tool),
             Message::PushPull => self.push_pull(),

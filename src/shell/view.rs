@@ -364,7 +364,19 @@ impl Studio {
                 (l.text("Lijnvormig", "Linear"), vec![large("model.column"), large("model.beam")]),
                 // a door and a window are one button, the Frame; the stair is an object too
                 (l.text("Objecten", "Objects"), vec![large("model.frame"), large("model.stair"), smalls(&["studio.quick-frame", "studio.quick-stair"]), smalls(&["stair.place", "stair.detail", "stair.export"])]),
-                (l.text("Systeem", "System"), vec![large("model.system"), smalls(&["model.curtain-line", "model.curtain-panel", "model.curtain-member"])]),
+                // the curtain wall and the building systems its generator makes too
+                (
+                    l.text("Bouwsystemen", "Building systems"),
+                    vec![
+                        large("model.system"),
+                        smalls(&["model.curtain-line", "model.curtain-panel", "model.curtain-member"]),
+                        large("system.timber-frame"),
+                        large("system.mass-timber"),
+                        smalls(&["system.steel-frame", "system.metal-stud", "system.masonry"]),
+                        smalls(&["system.precast", "system.sandwich-panel", "system.cladding"]),
+                        smalls(&["system.window-frame", "system.floor", "system.ceiling"]),
+                    ],
+                ),
                 // piles are linear elements; the zone they are driven in sets their levels
                 (l.text("Fundering", "Foundation"), vec![large("model.zone"), large("model.assign-zone")]),
                 (l.text("Verbinding", "Connection"), vec![large("model.connect-frame"), smalls(&["model.butt", "model.mitre", "model.cut"]), smalls(&["model.end-plate", "model.butt-profile", "model.apart"]), smalls(&["model.fin-plate", "model.splice", "model.base-plate"]), smalls(&["model.join-planes", "model.walls-through", "model.walls-mitre"])]),

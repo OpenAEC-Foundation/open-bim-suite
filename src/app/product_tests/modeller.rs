@@ -3590,6 +3590,78 @@ pub mod placement {
     }
 
     #[test]
+    fn every_building_system_has_a_button_that_draws_its_types() {
+        use crate::app::modeller::SystemPreset;
+        use bim_library::SystemGroup;
+        // each group has a button: its own, or the curtain wall's
+        for group in SystemGroup::ALL {
+            assert_eq!(SystemPreset::ALL.iter().filter(|p| p.group == group).count(), usize::from(group != SystemGroup::CurtainWall), "{group:?}");
+        }
+        let name = ModelTool::System.label(Language::Dutch);
+        for preset in SystemPreset::ALL {
+            let mut app = modelling();
+            let _ = app.update(Message::SystemTool(preset.group, name));
+            assert_eq!((app.modeller.tool.map(|t| t.0), app.system_group()), (Some(ModelTool::System), preset.group));
+            // its types go first in the list, after the generic one
+            let kinds = app.kinds(ModelTool::System, Language::Dutch).unwrap();
+            let own = app.library.system_types_of(preset.group).count();
+            assert!(own > 0 && kinds[1..=own].iter().all(|c| app.library.system_type(c.id.as_deref().unwrap()).unwrap().group == preset.group), "{}", preset.id);
+            // two clicks place it, and undo takes it back in one step
+            click(&mut app, 0.0, 0.0);
+            click(&mut app, 4.8, if preset.group.lies() { 3.6 } else { 0.0 });
+            assert_eq!(app.modeller.model.len(), 1, "{}", preset.id);
+            let made = system(&app, 1).system_type.expect("a type");
+            assert_eq!(app.library.system_type(&made.id).unwrap().group, preset.group);
+            assert!(app.modeller.model.evaluate(ElementId(1)).unwrap().len() > 1, "{}", preset.id);
+            let _ = app.update(Message::Undo);
+            assert_eq!(app.modeller.model.len(), 0, "{}", preset.id);
+        }
+    }
+
+    #[test]
+    fn a_building_system_button_keeps_the_type_picked_and_switches_off_when_pressed_again() {
+        use bim_library::SystemGroup::*;
+        let mut app = modelling();
+        let press = |app: &mut App, group| { let _ = app.update(Message::SystemTool(group, "Curtain wall")); };
+        press(&mut app, TimberFrame);
+        place(&mut app, PlaceMessage::Kind(Some("system.timber-frame-184".into())));
+        press(&mut app, TimberFrame);
+        assert!(app.modeller.tool.is_none(), "pressed again: off");
+        press(&mut app, TimberFrame);
+        assert_eq!(app.modeller.placement.of(ModelTool::System).kind.as_deref(), Some("system.timber-frame-184"));
+        // from one system straight to another: the tool stays on, with that one's type
+        press(&mut app, MassTimber);
+        assert!(app.modeller.tool.is_some() && app.system_group() == MassTimber);
+        // the curtain wall is the generic one again, not the type of the button before
+        press(&mut app, CurtainWall);
+        assert!(app.modeller.tool.is_some() && app.modeller.placement.of(ModelTool::System).kind.is_none());
+    }
+
+    #[test]
+    fn every_system_type_is_made_and_one_that_stands_takes_a_window() {
+        let app = modelling();
+        let volume = |id: &str, s: &bim_core::SystemDef| bim_core::system::parts(s).unwrap_or_else(|e| panic!("{id}: {e}")).iter().map(|p| p.solid.volume()).sum::<f64>();
+        for t in &app.library.system_types {
+            let mut a = modelling();
+            let _ = a.update(Message::SystemTool(t.group, "Curtain wall"));
+            place(&mut a, PlaceMessage::Kind(Some(t.id.clone())));
+            click(&mut a, 0.0, 0.0);
+            click(&mut a, 4.8, if t.lying.is_some() { 3.6 } else { 0.0 });
+            let whole = system(&a, 1);
+            assert_eq!(whole.system_type.as_ref().map(|d| &d.id), Some(&t.id));
+            let closed = volume(&t.id, &whole);
+            for part in bim_core::system::parts(&whole).unwrap() {
+                assert!(bim_core::Mesh::of(&part.solid).is_ok(), "{}: a part that cannot be drawn", t.id);
+            }
+            assert!(closed > 0.0, "{}", t.id);
+            if t.lying.is_none() {
+                let holed = bim_core::SystemDef { openings: vec![bim_core::Opening { along: 1.8, sill: 0.9, width: 1.0, height: 1.2, framing: None }], ..whole };
+                assert!(volume(&t.id, &holed) < closed, "{}: the window takes something out", t.id);
+            }
+        }
+    }
+
+    #[test]
     fn timber_frames_drawn_with_the_tool_make_their_corners_and_t_junctions() {
         use bim_core::system::{corners, tees};
         let mut app = modelling();

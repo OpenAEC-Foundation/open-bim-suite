@@ -581,6 +581,9 @@ pub enum Message {
     SelectNetwork,
     /// The Roof tool, named as its roofs are: the Slab tool making a roof, its sketch open.
     RoofTool(&'static str),
+    /// The System tool (named) with the types of a group of building systems, or off when it is
+    /// on with that group. The curtain wall is a group as the others are.
+    SystemTool(bim_library::SystemGroup, &'static str),
     /// The Driving zone button: sketches the outline of a new driving zone, or stops the sketch.
     ZoneTool,
     /// Draws the face of a free body on the work plane with this tool, or stops it when it is on.

@@ -2603,6 +2603,17 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Sayıyı yazın · Tab: ikinciye veya sonuncuya kadar · Enter veya tıklama: oluştur · Esc: yeniden başla",
     "to the last": "sonuncuya kadar",
     "to the second": "ikinciye kadar",
-    "number": "sayı"
+    "number": "sayı",
+    "Timber frame": "Ahşap karkas",
+    "Mass timber": "Masif ahşap",
+    "Steel frame": "Çelik karkas",
+    "Metal stud": "Metal profilli bölme",
+    "Precast wall": "Prefabrik duvar",
+    "Precast walls": "Prefabrik duvarlar",
+    "Sandwich panel": "Sandviç panel",
+    "Sandwich panels": "Sandviç paneller",
+    "Window wall": "Pencere duvarı",
+    "Floor system": "Döşeme sistemi",
+    "Ceiling system": "Asma tavan sistemi"
   }
 }

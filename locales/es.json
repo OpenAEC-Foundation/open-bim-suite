@@ -2603,6 +2603,17 @@
     "Type the number · Tab: to the second or the last · Enter or click: make · Esc: start again": "Escriba el número · Tab: hasta el segundo o el último · Intro o clic: crear · Esc: empezar de nuevo",
     "to the last": "hasta el último",
     "to the second": "hasta el segundo",
-    "number": "número"
+    "number": "número",
+    "Timber frame": "Entramado de madera",
+    "Mass timber": "Madera maciza",
+    "Steel frame": "Entramado de acero",
+    "Metal stud": "Tabique metálico",
+    "Precast wall": "Muro prefabricado",
+    "Precast walls": "Muros prefabricados",
+    "Sandwich panel": "Panel sándwich",
+    "Sandwich panels": "Paneles sándwich",
+    "Window wall": "Muro ventana",
+    "Floor system": "Sistema de forjado",
+    "Ceiling system": "Sistema de techo"
   }
 }
