@@ -56,9 +56,18 @@ impl Studio {
             status,
         ]
         .height(Length::Fill);
-        let mut layers = vec![focus::inert(container(screen).style(move |_| container::Style { background: Some(c.frame.into()), ..Default::default() }), self.dialog.is_some())];
+        // the Validator's advanced checks: a pop-up of the panel, over the whole window
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        let advanced = self.dialog.is_none() && self.product().of_the_validator() && self.app.collab.show_advanced;
+        #[cfg(not(all(feature = "validator", not(target_arch = "wasm32"))))]
+        let advanced = false;
+        let mut layers = vec![focus::inert(container(screen).style(move |_| container::Style { background: Some(c.frame.into()), ..Default::default() }), self.dialog.is_some() || advanced)];
         if let Some(dialog) = self.dialog {
             layers.push(mouse_area(w::overlay(look, self.dialog_card(look, dialog))).into());
+        }
+        #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+        if advanced {
+            layers.push(mouse_area(w::overlay(look, self.app.check_advanced(look, l, small("window.close")).map(Msg::App))).into());
         }
         // the window has no system frame (the shell draws the title bar), so its edges resize it here
         crate::resize_frame::resize_frame(iced::widget::Stack::with_children(layers), !self.maximized && cfg!(not(target_arch = "wasm32")), Msg::ResizeEdge)
@@ -500,8 +509,13 @@ impl Studio {
             // the project's models together, the checks and the clashes; its issues are on the BCF tab
             RibbonPage::Collaborate => vec![
                 (l.text("Modellen", "Models"), vec![large("file.open"), smalls(&["file.open-folder", "file.add", "file.save-as"])]),
-                (l.text("Controle", "Check"), vec![large("collaborate.check"), smalls(&["collaborate.ids", "collaborate.report"])]),
+                (l.text("Controle", "Check"), vec![large("collaborate.check"), smalls(&["collaborate.ids", "collaborate.report", "collaborate.optimize"])]),
                 (l.text("Clashes", "Clashes"), vec![large("collaborate.clash")]),
+                (l.text("Regelset", "Rule set"), vec![smalls(&["collaborate.rules-open", "collaborate.rules-save"])]),
+            ],
+            // Take-off's models, and the rule set that keeps its take-offs
+            RibbonPage::Takeoff => vec![
+                (l.text("Modellen", "Models"), vec![large("file.open"), smalls(&["file.open-folder", "file.add", "file.save-as"])]),
                 (l.text("Regelset", "Rule set"), vec![smalls(&["collaborate.rules-open", "collaborate.rules-save"])]),
             ],
             // the project's BCF issues: what comes in, what goes out and the issues themselves
@@ -899,9 +913,21 @@ impl Studio {
                     "team.add",
                     l.text("Geen modellen geopend", "No models open"),
                     l.text(
-                        "Open de modellen van het project om ze samen te bekijken, te controleren en issues af te spreken.",
-                        "Open the project's models to look at them together, check them and agree on issues.",
+                        "Open de modellen van het project om ze samen te bekijken en te controleren.",
+                        "Open the project's models to look at them together and check them.",
                     ),
+                    open(K::Primary),
+                ),
+                Product::Takeoff => (
+                    "measure.takeoff",
+                    l.text("Geen modellen geopend", "No models open"),
+                    l.text("Open de modellen van het project om er staten van te maken: de informatie en hoeveelheden van de elementen.", "Open the project's models to make take-offs of them: the elements' information and quantities."),
+                    open(K::Primary),
+                ),
+                Product::Collaborator => (
+                    "team.add",
+                    l.text("Geen modellen geopend", "No models open"),
+                    l.text("Open de modellen van het project om er met de andere partijen issues over af te spreken en werkpakketten van te maken.", "Open the project's models to agree on issues with the other parties and make work packages of them."),
                     open(K::Primary),
                 ),
             };
@@ -998,8 +1024,17 @@ impl Studio {
                     let models: Vec<&str> = self.app.models.iter().map(|m| m.model.path.file_name().and_then(|n| n.to_str()).unwrap_or("3D")).collect();
                     container(crate::product::collaboration_panel(look, l, models)).padding([4, 8]).width(Length::Fill).height(Length::Fill)
                 };
-                (l.text("Samenwerken", "Collaboration"), body.into())
+                // no title: the panel says itself what it holds
+                ("", body.into())
             }
+            // Take-off and the Collaborator: the parts split off the Validator's panel, over its state
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            Product::Takeoff => ("", container(Self::pane(self.app.takeoff_body(look, l))).padding([4, 8]).width(Length::Fill).height(Length::Fill).into()),
+            #[cfg(all(feature = "validator", not(target_arch = "wasm32")))]
+            Product::Collaborator => ("", container(Self::pane(self.app.collaborator_body(look, l))).padding([4, 8]).width(Length::Fill).height(Length::Fill).into()),
+            // (a build without that panel does not offer them)
+            #[cfg(not(all(feature = "validator", not(target_arch = "wasm32"))))]
+            Product::Takeoff | Product::Collaborator => (l.text("Verkenner", "Explorer"), Self::pane(self.app.explorer_body(palette(look), l))),
             // Docs: the folders of the project folder
             Product::Docs => (l.text("Projectmap", "Project folder"), Self::pane(self.app.docs_tree_pane(palette(look), l))),
             // FM: the installations, the sensors and their readings

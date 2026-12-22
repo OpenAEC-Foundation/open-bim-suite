@@ -67,7 +67,7 @@ impl Studio {
                     .collect();
                 let mut view = json!({ "size": [size.width, size.height], "product": self.product().key(), "count": list.len(), "controls": list });
                 #[cfg(feature = "validator")]
-                if self.product() == Product::Validator {
+                if self.product().of_the_validator() {
                     let s = &self.app.collab;
                     view["validator"] = json!({
                         "running": s.running, "reporting": s.report_job.is_some(),

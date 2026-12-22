@@ -84,6 +84,26 @@ Cargo features say which products a build holds; binaries say which product a bu
 - Releases build and ship the Studio and the MCP server only; packaging the product binaries waits
   for question 4.
 
+## Take-off and the Collaborator (2026-12-22)
+
+Two products split off the Validator, each with its own place on the switch. They show parts of
+the Validator's panel and share its state (`App::collab`): the same models, rule set, issues and
+packages, whichever of the three is shown. No data moved; only what each product shows did.
+
+- **Validator**: model quality. Its panel bar holds Checks, Clashes, Compare, Colours and
+  Classification, and it opens on Checks. Ribbon: **Validate** (models, check, optimize IFC,
+  clashes, rule set) and **View**.
+- **Take-off**: the take-offs (the former *Takeoff* tab): the models and the take-off panel.
+  Ribbon: **Take-off** (models, rule set) and **View**.
+- **Collaborator**: working with the other parties. Its panel bar switches between Issues (BCF)
+  and Work packages. Ribbon: **BCF** (the `bcf.*` commands) and **View**.
+
+Switching products sets the panel's tab to one of the product's own (`Studio::set_product`). The
+Collaborator's key is `collaborate`: `collaborator` was the Validator's earlier name, and
+preferences or links with it still open the Validator. Both products are built where the
+Validator's panel is (`validator`, not on the web), and `open-bim-validator` offers them beside
+the Validator.
+
 ## What each product shows
 
 | | Viewer | Modeller | BIM Validator |

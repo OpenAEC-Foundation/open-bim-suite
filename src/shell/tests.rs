@@ -1169,14 +1169,43 @@ fn the_switch_at_the_top_right_shows_each_product_with_its_own_ribbon() {
     // another product opens on its first tab
     let _ = studio.update(Msg::Product(Product::Validator));
     assert_eq!(studio.ribbon_page(), RibbonPage::Collaborate);
-    assert_eq!(studio.left_panel(studio.look()).0, "Collaboration");
-    // every command of the Validator is there; those that work on issues wait for the first one
+    assert_eq!(studio.left_panel(studio.look()).0, "");
+    // every command of the Validator and the Collaborator is there; those that work on issues
+    // wait for the first one, optimizing for a model of IFC
     let commands = studio.default_commands();
-    let needs_issues = ["bcf.save", "bcf.save-selection", "bcf.send", "bcf.report", "bcf.pdf", "bcf.server-connect", "bcf.server-sync", "bcf.server-off"];
+    let needs_issues = ["bcf.save", "bcf.save-selection", "bcf.send", "bcf.report", "bcf.pdf", "bcf.server-connect", "bcf.server-sync", "bcf.server-off", "collaborate.optimize"];
     for planned in PLANNED {
         assert!(commands.iter().any(|c| c.id == planned.id && (c.enabled || needs_issues.contains(&planned.id))), "{}", planned.id);
     }
     assert!(commands.iter().any(|c| c.id == Product::Validator.command() && c.kind == openaec_ui::design::command::CommandKind::Mode(true)));
+    // Take-off and the Collaborator open on their own tabs, with a panel of their own
+    let _ = studio.update(Msg::Product(Product::Takeoff));
+    assert_eq!((studio.ribbon_page(), studio.app.collab.tab), (RibbonPage::Takeoff, crate::app::kinds::validator::state::Tab::Takeoff));
+    let _ = studio.update(Msg::Product(Product::Collaborator));
+    assert_eq!((studio.ribbon_page(), studio.app.collab.tab), (RibbonPage::Bcf, crate::app::kinds::validator::state::Tab::Issues));
+    // back in the Validator: its checks, not the issues
+    let _ = studio.update(Msg::Product(Product::Validator));
+    assert_eq!(studio.app.collab.tab, crate::app::kinds::validator::state::Tab::Checks);
+}
+
+#[test]
+fn the_validator_bar_keeps_the_model_quality_and_the_collaborator_bar_the_issues_and_packages() {
+    let mut studio = Studio::new(App::default());
+    studio.prefs.language = Language::English;
+    let _ = studio.update(Msg::App(Message::NewModel("Level 0")));
+    let radios = |studio: &Studio| -> Vec<String> { accessibility(studio).summary().into_iter().filter(|n| n.starts_with("RadioButton: ")).collect() };
+    let _ = studio.update(Msg::Product(Product::Validator));
+    let shown = radios(&studio);
+    for tab in ["Checks", "Clashes", "Compare", "Colours", "Classification"] {
+        assert!(shown.iter().any(|n| n.starts_with(&format!("RadioButton: {tab}"))), "{tab}: {shown:?}");
+    }
+    for tab in ["Issues", "Work packages", "Takeoff"] {
+        assert!(!shown.iter().any(|n| n.starts_with(&format!("RadioButton: {tab}"))), "{tab}: {shown:?}");
+    }
+    let _ = studio.update(Msg::Product(Product::Collaborator));
+    let shown = radios(&studio);
+    assert!(shown.iter().any(|n| n.starts_with("RadioButton: Issues")) && shown.iter().any(|n| n == "RadioButton: Work packages"), "{shown:?}");
+    assert!(!shown.iter().any(|n| n.starts_with("RadioButton: Checks")), "{shown:?}");
 }
 
 /// The ids of the commands on a ribbon tab, in the order of its groups.
@@ -1195,11 +1224,11 @@ fn ribbon_ids(studio: &Studio, page: RibbonPage) -> Vec<&'static str> {
 #[test]
 fn the_bcf_tab_holds_the_issue_commands_and_the_collaborate_tab_no_longer_offers_them() {
     let mut studio = Studio::new(App::default());
-    let _ = studio.update(Msg::Product(Product::Validator));
-    assert_eq!(Product::Validator.pages(), [RibbonPage::Collaborate, RibbonPage::Bcf, RibbonPage::View]);
-    // the tab is shown, named BCF, and choosing it shows the issues in the pane
+    let _ = studio.update(Msg::Product(Product::Collaborator));
+    assert_eq!(Product::Validator.pages(), [RibbonPage::Collaborate, RibbonPage::View]);
+    assert_eq!(Product::Collaborator.pages(), [RibbonPage::Bcf, RibbonPage::View]);
+    // the Collaborator's first tab is named BCF, and its pane shows the issues
     assert!(accessibility(&studio).summary().contains(&"Tab: BCF".to_string()));
-    let _ = studio.update(Msg::RibbonTab(1));
     assert_eq!(studio.ribbon_page(), RibbonPage::Bcf);
     assert_eq!(studio.app.collab.tab, crate::app::kinds::validator::state::Tab::Issues);
     let bcf = ribbon_ids(&studio, RibbonPage::Bcf);
@@ -1209,7 +1238,7 @@ fn the_bcf_tab_holds_the_issue_commands_and_the_collaborate_tab_no_longer_offers
     // nothing about BCF is left on the Collaborate tab, and the other commands stay
     let collaborate = ribbon_ids(&studio, RibbonPage::Collaborate);
     assert!(collaborate.iter().all(|id| !id.starts_with("bcf.") && !matches!(*id, "collaborate.issue" | "collaborate.bcf-import" | "collaborate.bcf-export")), "{collaborate:?}");
-    for id in ["collaborate.check", "collaborate.ids", "collaborate.report", "collaborate.clash", "collaborate.rules-open", "collaborate.rules-save"] {
+    for id in ["collaborate.check", "collaborate.ids", "collaborate.report", "collaborate.optimize", "collaborate.clash", "collaborate.rules-open", "collaborate.rules-save"] {
         assert!(collaborate.contains(&id), "{id}: {collaborate:?}");
     }
     // every command on the tab exists, once, and the old ids are gone
@@ -1243,8 +1272,7 @@ fn a_shortcut_or_hidden_group_kept_under_an_old_command_id_follows_the_command_t
 fn the_pane_of_the_bcf_tab_tells_what_changed_and_an_issue_of_it_can_be_picked() {
     use crate::app::kinds::validator::events::Overview;
     let mut studio = Studio::new(App::default());
-    let _ = studio.update(Msg::Product(Product::Validator));
-    let _ = studio.update(Msg::RibbonTab(1));
+    let _ = studio.update(Msg::Product(Product::Collaborator));
     let fresh = bim_bcf::issues::Topic::new("Fresh duct", "bo");
     let shut = bim_bcf::issues::Topic::new("Sprinkler", "bo");
     studio.app.collab.issues.topics = vec![fresh.clone(), shut.clone()];
@@ -1276,8 +1304,7 @@ fn the_pane_of_the_bcf_tab_tells_what_changed_and_an_issue_of_it_can_be_picked()
 fn the_issue_list_narrows_to_a_status_and_to_who_it_is_assigned_to() {
     use crate::app::kinds::validator::events::Event;
     let mut studio = Studio::new(App::default());
-    let _ = studio.update(Msg::Product(Product::Validator));
-    let _ = studio.update(Msg::RibbonTab(1));
+    let _ = studio.update(Msg::Product(Product::Collaborator));
     let mut topics = Vec::new();
     for (title, status, whom) in [("Duct clash", "Open", "ann"), ("Stair width", "Resolved", "bob"), ("Door swing", "Open", "bob")] {
         let mut topic = bim_bcf::issues::Topic::new(title, "bo");
@@ -1309,8 +1336,7 @@ fn the_issue_list_narrows_to_a_status_and_to_who_it_is_assigned_to() {
 #[test]
 fn the_pane_leaves_connecting_and_syncing_to_the_bcf_tab_and_keeps_the_fields() {
     let mut studio = Studio::new(App::default());
-    let _ = studio.update(Msg::Product(Product::Validator));
-    let _ = studio.update(Msg::RibbonTab(1));
+    let _ = studio.update(Msg::Product(Product::Collaborator));
     studio.app.collab.server = Default::default();
     studio.app.collab.setup_open = true;
     let summary = accessibility(&studio).summary();
@@ -1407,7 +1433,7 @@ fn a_build_of_one_product_shows_it_without_the_switch() {
     assert!(names.contains(&"Tab: Model".to_string()), "{names:?}");
     // a product binary: its own name in the title and About
     let alone = Studio::new(App::default()).with_edition(Edition::Only(Product::Validator));
-    assert_eq!((alone.products.clone(), alone.product(), alone.title()), (vec![Product::Validator], Product::Validator, format!("Open BIM Validator {SHOWN_VERSION}")));
+    assert_eq!((alone.products.clone(), alone.product(), alone.title()), (vec![Product::Validator, Product::Takeoff, Product::Collaborator], Product::Validator, format!("Open BIM Validator {SHOWN_VERSION}")));
     assert_eq!(Studio::new(App::default()).title(), format!("Open BIM Suite {SHOWN_VERSION}"));
 }
 

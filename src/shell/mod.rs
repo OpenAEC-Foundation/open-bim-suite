@@ -553,9 +553,10 @@ impl Studio {
         Look::new(self.prefs.theme(), self.prefs.workspace(), self.prefs.statusbar()).with_text_size(self.prefs.text_size())
     }
 
-    /// The width of the left panel: the Validator's lists need more than the explorer's tree.
+    /// The width of the left panel: the lists of the Validator, Take-off and the Collaborator need
+    /// more than the explorer's tree.
     fn left_width(&self) -> f32 {
-        if self.product() == Product::Validator { self.prefs.left_width.max(340.0) } else { self.prefs.left_width }
+        if self.product().of_the_validator() { self.prefs.left_width.max(340.0) } else { self.prefs.left_width }
     }
 
     fn l(&self) -> Language {
