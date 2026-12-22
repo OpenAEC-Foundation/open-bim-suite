@@ -2607,6 +2607,10 @@
     "Crop view": "Görünümü kırp",
     "Show crop region": "Kırpma bölgesini göster",
     "Crops the view to its frame: what lies outside it is not drawn. Once more shows all of it again.": "Görünümü çerçevesine kırpar: dışında kalan çizilmez. Bir kez daha hepsini yeniden gösterir.",
-    "Shows the frame of the crop in the view; drag the grip on a side to move that side.": "Kırpmanın çerçevesini görünümde gösterir; bir kenarı taşımak için o kenardaki tutamacı sürükleyin."
+    "Shows the frame of the crop in the view; drag the grip on a side to move that side.": "Kırpmanın çerçevesini görünümde gösterir; bir kenarı taşımak için o kenardaki tutamacı sürükleyin.",
+    "Filled region": "Dolu bölge",
+    "Masking region": "Maskeleme bölgesi",
+    "Click the corners of the region. Enter or a click on the first point closes it; it is filled in.": "Bölgenin köşelerine tıklayın. Enter veya ilk noktaya tıklamak bölgeyi kapatır; içi doldurulur.",
+    "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.": "Maskenin köşelerine tıklayın. Enter veya ilk noktaya tıklamak maskeyi kapatır; altında kalan artık görünmez."
   }
 }

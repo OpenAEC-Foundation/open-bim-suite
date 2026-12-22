@@ -2607,6 +2607,10 @@
     "Crop view": "Przytnij widok",
     "Show crop region": "Pokaż obszar przycięcia",
     "Crops the view to its frame: what lies outside it is not drawn. Once more shows all of it again.": "Przycina widok do jego ramki: to, co leży poza nią, nie jest rysowane. Ponowne użycie pokazuje znów wszystko.",
-    "Shows the frame of the crop in the view; drag the grip on a side to move that side.": "Pokazuje ramkę przycięcia w widoku; przeciągnij uchwyt na boku, aby przesunąć ten bok."
+    "Shows the frame of the crop in the view; drag the grip on a side to move that side.": "Pokazuje ramkę przycięcia w widoku; przeciągnij uchwyt na boku, aby przesunąć ten bok.",
+    "Filled region": "Obszar wypełniony",
+    "Masking region": "Obszar maskujący",
+    "Click the corners of the region. Enter or a click on the first point closes it; it is filled in.": "Kliknij narożniki obszaru. Enter lub kliknięcie pierwszego punktu zamyka go; zostaje wypełniony.",
+    "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.": "Kliknij narożniki maski. Enter lub kliknięcie pierwszego punktu zamyka ją; to, co leży pod nią, przestaje być widoczne."
   }
 }

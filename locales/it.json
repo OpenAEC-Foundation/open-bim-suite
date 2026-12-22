@@ -2607,6 +2607,10 @@
     "Crop view": "Ritaglia vista",
     "Show crop region": "Mostra regione di ritaglio",
     "Crops the view to its frame: what lies outside it is not drawn. Once more shows all of it again.": "Ritaglia la vista alla sua cornice: ciò che è fuori non viene disegnato. Ancora una volta mostra di nuovo tutto.",
-    "Shows the frame of the crop in the view; drag the grip on a side to move that side.": "Mostra la cornice del ritaglio nella vista; trascina la maniglia su un lato per spostare quel lato."
+    "Shows the frame of the crop in the view; drag the grip on a side to move that side.": "Mostra la cornice del ritaglio nella vista; trascina la maniglia su un lato per spostare quel lato.",
+    "Filled region": "Regione piena",
+    "Masking region": "Regione di mascheratura",
+    "Click the corners of the region. Enter or a click on the first point closes it; it is filled in.": "Fai clic sugli angoli della regione. Invio o un clic sul primo punto la chiude; viene riempita.",
+    "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.": "Fai clic sugli angoli della maschera. Invio o un clic sul primo punto la chiude; ciò che sta sotto non si vede più."
   }
 }

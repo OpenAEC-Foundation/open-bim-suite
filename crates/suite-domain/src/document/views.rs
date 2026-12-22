@@ -80,10 +80,19 @@ pub enum ShapeKind {
     Circle,
     Arc,
     Ellipse,
+    /// A closed outline filled in: a region of the drawing shown as one thing.
+    Region,
+    /// A closed outline that hides what the view draws within it.
+    Mask,
 }
 
 impl ShapeKind {
-    pub const ALL: [ShapeKind; 5] = [ShapeKind::Polyline, ShapeKind::Rectangle, ShapeKind::Circle, ShapeKind::Arc, ShapeKind::Ellipse];
+    pub const ALL: [ShapeKind; 7] = [ShapeKind::Polyline, ShapeKind::Rectangle, ShapeKind::Circle, ShapeKind::Arc, ShapeKind::Ellipse, ShapeKind::Region, ShapeKind::Mask];
+
+    /// Whether its outline is filled: in the drawing's ink, or to hide what lies under it.
+    pub fn fills(self) -> bool {
+        matches!(self, ShapeKind::Region | ShapeKind::Mask)
+    }
 
     /// Its name in IFCX (`shapes` of a view).
     pub fn key(self) -> &'static str {
@@ -93,6 +102,8 @@ impl ShapeKind {
             ShapeKind::Circle => "circle",
             ShapeKind::Arc => "arc",
             ShapeKind::Ellipse => "ellipse",
+            ShapeKind::Region => "region",
+            ShapeKind::Mask => "mask",
         }
     }
 

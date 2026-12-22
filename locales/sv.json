@@ -2607,6 +2607,10 @@
     "Crop view": "Beskär vy",
     "Show crop region": "Visa beskärningsområde",
     "Crops the view to its frame: what lies outside it is not drawn. Once more shows all of it again.": "Beskär vyn till dess ram: det som ligger utanför ritas inte. En gång till visar allt igen.",
-    "Shows the frame of the crop in the view; drag the grip on a side to move that side.": "Visar beskärningens ram i vyn; dra greppet på en sida för att flytta den sidan."
+    "Shows the frame of the crop in the view; drag the grip on a side to move that side.": "Visar beskärningens ram i vyn; dra greppet på en sida för att flytta den sidan.",
+    "Filled region": "Fylld region",
+    "Masking region": "Maskeringsregion",
+    "Click the corners of the region. Enter or a click on the first point closes it; it is filled in.": "Klicka på regionens hörn. Enter eller ett klick på den första punkten sluter den; den fylls.",
+    "Click the corners of the mask. Enter or a click on the first point closes it; what lies under it no longer shows.": "Klicka på maskens hörn. Enter eller ett klick på den första punkten sluter den; det som ligger under syns inte längre."
   }
 }
