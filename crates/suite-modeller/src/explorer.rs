@@ -426,7 +426,7 @@ pub impl App {
 
     /// The explorer, drawn: a row per row of [`App::explorer_rows`], indented by its depth, a
     /// branch with its chevron to open or close it.
-    fn model_explorer(&self, p: Palette, l: Language) -> Widget<'_, Message> {
+    fn model_explorer(&self, p: Palette, l: Language) -> Widget<'static, Message> {
         let mut list = Column::new().spacing(0);
         for r in self.explorer_rows(l) {
             let indent = Space::new().width(f32::from(r.depth) * 12.0);

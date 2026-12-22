@@ -182,7 +182,7 @@ pub impl App {
     /// The rows of an element between levels in the properties: its base level and how far above
     /// it it stands, the level its top reaches (to choose) and the offset above that (to type).
     /// `None` for an element that has no top to set.
-    fn top_rows(&self, e: &bim_core::Element, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn top_rows(&self, e: &bim_core::Element, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         let choices = self.top_choices(e, l);
         let (base, _) = base_and_top(&e.shape_in_project(&self.modeller.model.grid))?;
         let level = e.level.as_deref().and_then(|path| self.document.level(path));

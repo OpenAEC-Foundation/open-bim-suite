@@ -31,14 +31,33 @@ pub enum SystemGroup {
     MetalStud,
     /// A load-bearing frame of cold-formed steel: C studs seated in U tracks.
     SteelFrame,
+    /// Walls of cross-laminated timber panels.
+    MassTimber,
     Masonry,
+    /// Walls of precast concrete panels: solid, a sandwich, or two leaves filled on site.
+    Precast,
+    /// Panels of a core between two skins.
+    SandwichPanel,
     Cladding,
     Floor,
     Ceiling,
 }
 
 impl SystemGroup {
-    pub const ALL: [SystemGroup; 9] = [SystemGroup::CurtainWall, SystemGroup::Frame, SystemGroup::TimberFrame, SystemGroup::MetalStud, SystemGroup::SteelFrame, SystemGroup::Masonry, SystemGroup::Cladding, SystemGroup::Floor, SystemGroup::Ceiling];
+    pub const ALL: [SystemGroup; 12] = [
+        SystemGroup::CurtainWall,
+        SystemGroup::Frame,
+        SystemGroup::TimberFrame,
+        SystemGroup::MetalStud,
+        SystemGroup::SteelFrame,
+        SystemGroup::MassTimber,
+        SystemGroup::Masonry,
+        SystemGroup::Precast,
+        SystemGroup::SandwichPanel,
+        SystemGroup::Cladding,
+        SystemGroup::Floor,
+        SystemGroup::Ceiling,
+    ];
 
     /// Its name in `lang`, as a type's name starts.
     pub fn name(self, lang: Lang) -> &'static str {
@@ -48,7 +67,10 @@ impl SystemGroup {
             SystemGroup::TimberFrame => ["Houtskeletbouw", "Timber frame", "Holzrahmenbau", "Ossature bois"],
             SystemGroup::MetalStud => ["Metal stud", "Metal stud", "Metallständerwand", "Cloison à ossature métallique"],
             SystemGroup::SteelFrame => ["Staalframebouw", "Steel frame", "Stahlleichtbau", "Ossature acier"],
+            SystemGroup::MassTimber => ["Massiefhout", "Mass timber", "Massivholz", "Bois massif"],
             SystemGroup::Masonry => ["Metselwerk", "Masonry", "Mauerwerk", "Maçonnerie"],
+            SystemGroup::Precast => ["Prefab beton", "Precast concrete", "Betonfertigteil", "Béton préfabriqué"],
+            SystemGroup::SandwichPanel => ["Sandwichpaneel", "Sandwich panel", "Sandwichelement", "Panneau sandwich"],
             SystemGroup::Cladding => ["Gevelbekleding", "Cladding", "Fassadenbekleidung", "Bardage"],
             SystemGroup::Floor => ["Vloer", "Floor", "Decke", "Plancher"],
             SystemGroup::Ceiling => ["Plafond", "Ceiling", "Unterdecke", "Faux plafond"],
@@ -73,10 +95,10 @@ impl SystemGroup {
     }
 
     /// Whether a type of it carries load, so that a structural plan draws it: a floor, a
-    /// timber or steel frame and masonry do; a curtain wall, a partition, cladding and a
-    /// ceiling hang on the structure.
+    /// timber or steel frame, mass timber, masonry and precast walls do; a curtain wall, a
+    /// partition, sandwich panels, cladding and a ceiling hang on the structure.
     pub fn carries(self) -> bool {
-        matches!(self, SystemGroup::Floor | SystemGroup::TimberFrame | SystemGroup::SteelFrame | SystemGroup::Masonry)
+        matches!(self, SystemGroup::Floor | SystemGroup::TimberFrame | SystemGroup::SteelFrame | SystemGroup::MassTimber | SystemGroup::Masonry | SystemGroup::Precast)
     }
 
     /// The IFC class of its type and its predefined type.
@@ -84,7 +106,8 @@ impl SystemGroup {
         match self {
             SystemGroup::CurtainWall => ("IfcCurtainWallType", "NOTDEFINED"),
             SystemGroup::Frame => ("IfcWindowType", "WINDOW"),
-            SystemGroup::TimberFrame | SystemGroup::MetalStud | SystemGroup::SteelFrame | SystemGroup::Masonry => ("IfcWallType", "STANDARD"),
+            SystemGroup::TimberFrame | SystemGroup::MetalStud | SystemGroup::SteelFrame | SystemGroup::MassTimber | SystemGroup::Masonry => ("IfcWallType", "STANDARD"),
+            SystemGroup::Precast | SystemGroup::SandwichPanel => ("IfcWallType", "ELEMENTEDWALL"),
             SystemGroup::Cladding => ("IfcCoveringType", "CLADDING"),
             SystemGroup::Floor => ("IfcSlabType", "FLOOR"),
             SystemGroup::Ceiling => ("IfcCoveringType", "CEILING"),
@@ -736,10 +759,17 @@ impl SystemType {
         } else {
             format!("{} {} {}×{}", capital(material(&self.panels.material)), mm(self.panels.thickness), mm(self.grid.bay), mm(self.grid.row))
         };
-        // masonry with more outside it (a cavity wall) also by those layers, from the inside
-        // out, but for the cavity ("… minerale wol 120 metselwerk 100")
-        if self.group == SystemGroup::Masonry {
-            let mut outside: Vec<&SystemLayer> = self.layers.iter().filter(|l| l.offset > 0.0 && l.panels.material != "air").collect();
+        // a sandwich panel by its group and its outer skin first ("Sandwichpaneel staal …")
+        if self.group == SystemGroup::SandwichPanel {
+            let skin = self.layers.iter().filter(|l| l.offset > 0.0).max_by(|a, b| a.offset.total_cmp(&b.offset));
+            let skin = skin.map(|l| format!("{} ", material(&l.panels.material))).unwrap_or_default();
+            name = format!("{} {skin}{} {} {}×{}", self.group.name(lang), material(&self.panels.material), mm(self.panels.thickness), mm(self.grid.bay), mm(self.grid.row));
+        }
+        // masonry, mass timber or a precast wall with more outside it (a cavity wall) also by
+        // those layers, from the inside out, but for the cavity and the membranes
+        // ("… minerale wol 120 metselwerk 100")
+        if matches!(self.group, SystemGroup::Masonry | SystemGroup::MassTimber | SystemGroup::Precast) {
+            let mut outside: Vec<&SystemLayer> = self.layers.iter().filter(|l| l.offset > 0.0 && l.panels.material != "air" && !l.panels.material.ends_with("membrane")).collect();
             outside.sort_by(|a, b| a.offset.total_cmp(&b.offset));
             for l in outside {
                 name = format!("{name} {} {}", material(&l.panels.material), mm(l.panels.thickness));
@@ -776,7 +806,8 @@ impl SystemType {
 
 /// The starter system types: Open BIM Studio's recipes for curtain walls, frames, masonry,
 /// sand-lime elements, cladding, hollow-core floors and a suspended ceiling, and its catalogue's
-/// timber frames and metal stud partitions. Glass is 24 mm, as there.
+/// timber frames, metal stud partitions, mass timber, precast walls and sandwich panels. Glass is
+/// 24 mm, as there.
 pub fn starter() -> Vec<SystemType> {
     use Pattern::*;
     use SystemGroup::*;
@@ -946,6 +977,61 @@ pub fn starter() -> Vec<SystemType> {
             ..upright(&format!("system.hollow-core-{}", (depth * 1000.0).round()), Floor, Grid::new(1.2, longest, Stack), Members::new(0.02, depth, "grout"), Panels::new("hollow-core-concrete", depth))
         }
     };
+    // a wall of cross-laminated timber panels `thickness` thick, one storey high and at most 3 m
+    // long, butted with a joint of 2
+    let clt = |id: &str, thickness: f64| upright(id, MassTimber, Grid::new(3.0, 3.5, Stack), Members::new(0.002, thickness, "air"), Panels::new("clt", thickness));
+    // that wall insulated outside: mineral wool of 140, a breather membrane, a ventilated cavity
+    // of battens 22×45 at 600 and weatherboards of 18
+    let clt_clad = |id: &str, thickness: f64| {
+        let (wool, membrane, cavity, board) = (0.14, 0.0005, 0.022, 0.018);
+        let out = thickness / 2.0;
+        let battens = Members::new(0.045, cavity, "timber").framed(Framing { bottom_plates: 0, top_plates: 0, ..Framing::PLATES }.with_header(0.045));
+        SystemType {
+            layers: vec![
+                boards(out + wool / 2.0, "mineral-wool", wool, 0.6, 1.2),
+                roll(out + wool + membrane / 2.0, "breather-membrane", membrane),
+                SystemLayer { offset: out + wool + membrane + cavity / 2.0, grid: Grid::new(0.6, 50.0, Stack), members: Some(battens), panels: Panels::new("air", cavity) },
+                SystemLayer { offset: out + wool + membrane + cavity + board / 2.0, grid: Grid::new(4.8, 0.13, RunningBond), members: None, panels: Panels::new("timber-cladding", board) },
+            ],
+            ..clt(id, thickness)
+        }
+    };
+    // a wall of precast concrete panels 6 m long and a storey high, their joints 20 wide
+    let precast = |id: &str, material: &str, thickness: f64| upright(id, Precast, Grid::new(6.0, 3.6, Stack), Members::new(0.02, thickness, "grout"), Panels::new(material, thickness));
+    // a precast sandwich, from the inside out: a bearing leaf, PIR of 120 and an outer leaf of 70
+    let precast_sandwich = |id: &str, thickness: f64| {
+        let (pir, leaf) = (0.12, 0.07);
+        SystemType {
+            layers: vec![
+                boards(thickness / 2.0 + pir / 2.0, "insulation-pir", pir, 6.0, 3.6),
+                boards(thickness / 2.0 + pir + leaf / 2.0, "precast-concrete", leaf, 6.0, 3.6),
+            ],
+            ..precast(id, "precast-concrete", thickness)
+        }
+    };
+    // a double wall: two precast leaves of 60 with the core cast between them on site, `total`
+    // thick in all
+    let double_wall = |total: f64| {
+        let leaf = 0.06;
+        let core = total - 2.0 * leaf;
+        SystemType {
+            layers: vec![
+                boards(leaf / 2.0 + core / 2.0, "topping-concrete", core, 50.0, 50.0),
+                boards(leaf / 2.0 + core + leaf / 2.0, "precast-concrete", leaf, 6.0, 3.6),
+            ],
+            ..precast(&format!("system.precast-double-wall-{}", (total * 1000.0).round()), "precast-concrete", leaf)
+        }
+    };
+    // panels of `core` between two skins, `bay` wide and `row` high
+    let sandwich = |id: &str, core: &str, thickness: f64, skin: &str, skin_thickness: f64, bay: f64, row: f64| SystemType {
+        layers: [1.0, -1.0].map(|side| boards(side * (thickness + skin_thickness) / 2.0, skin, skin_thickness, bay, row)).to_vec(),
+        ..upright(id, SandwichPanel, Grid::new(bay, row, Stack), Members::new(0.002, thickness, "sealant"), Panels::new(core, thickness))
+    };
+    // walls of glued or mortared blocks: the module is the block with one joint
+    let blocks = |id: &str, material: &str, thickness: f64, bay: f64, row: f64, joint: f64, binder: &str| SystemType {
+        lintel: Some(Lintel::BRICKWORK),
+        ..upright(id, Masonry, Grid::new(bay, row, RunningBond), Members::new(joint, thickness, binder), Panels::new(material, thickness))
+    };
     let mut types = vec![
         upright("system.curtain-wall-aluminium-1500", CurtainWall, Grid::new(1.5, 1.8, Stack), Members::new(0.05, 0.15, "aluminium"), glass()),
         upright("system.curtain-wall-structural-glazing", CurtainWall, Grid::new(1.5, 3.0, Stack), Members::new(0.02, 0.18, "aluminium"), glass()),
@@ -987,9 +1073,45 @@ pub fn starter() -> Vec<SystemType> {
         upright("system.cladding-zinc-standing-seam-430", Cladding, Grid::new(0.43, 6.0, Stack), Members::new(0.006, 0.04, "zinc"), Panels::new("zinc", 0.0008)),
         upright("system.cladding-timber-boards-140", Cladding, Grid::new(4.0, 0.14, RunningBond), Members::new(0.004, 0.012, "timber"), Panels::new("timber-cladding", 0.018)),
         upright("system.cladding-hpl-1200x3000", Cladding, Grid::new(1.2, 3.0, Stack), Members::new(0.008, 0.004, "aluminium"), Panels::new("hpl", 0.008)),
+        upright("system.cladding-fibre-cement-1200x2500", Cladding, Grid::new(1.2, 2.5, Stack), Members::new(0.008, 0.004, "aluminium"), Panels::new("fibre-cement", 0.008)),
+        upright("system.cladding-natural-stone-900x600", Cladding, Grid::new(0.9, 0.6, RunningBond), Members::new(0.006, 0.01, "sealant"), Panels::new("natural-stone", 0.03)),
+        upright("system.cladding-ceramic-600x300", Cladding, Grid::new(0.6, 0.3, Stack), Members::new(0.006, 0.01, "aluminium"), Panels::new("ceramic-tile", 0.02)),
+        clt("system.clt-wall-100", 0.1),
+        clt("system.clt-wall-120", 0.12),
+        clt("system.clt-wall-160", 0.16),
+        clt_clad("system.clt-wall-100-clad", 0.1),
+        clt_clad("system.clt-wall-120-clad", 0.12),
+        precast("system.precast-wall-150", "precast-concrete", 0.15),
+        precast("system.precast-wall-200", "precast-concrete", 0.2),
+        precast_sandwich("system.precast-sandwich-150", 0.15),
+        double_wall(0.25),
+        sandwich("system.sandwich-steel-pir-100", "insulation-pir", 0.1, "steel", 0.0006, 1.0, 12.0),
+        sandwich("system.sandwich-steel-wool-150", "mineral-wool", 0.15, "steel", 0.0006, 1.0, 12.0),
+        sandwich("system.sandwich-osb-eps-140", "insulation-eps", 0.14, "osb", 0.015, 1.2, 3.0),
+        blocks("system.aerated-blocks-100", "aerated-concrete", 0.1, 0.603, 0.253, 0.003, "glue"),
+        blocks("system.aerated-blocks-150", "aerated-concrete", 0.15, 0.603, 0.253, 0.003, "glue"),
+        blocks("system.concrete-blocks-140", "concrete-block", 0.14, 0.4, 0.2, 0.01, "mortar"),
     ];
     types.extend([0.15, 0.2, 0.26, 0.32, 0.4].map(hollow_core));
     types.extend([0.2, 0.26, 0.3].map(wide_slab));
+    // floors of whole panels laid edge to edge: cross-laminated timber, and solid precast slabs
+    // with their joints grouted
+    let panels_laid = |id: &str, material: &str, depth: f64, bay: f64, row: f64, joint: f64, binder: &str| SystemType {
+        lying: Some(3.0),
+        whole: true,
+        ..upright(id, Floor, Grid::new(bay, row, Stack), Members::new(joint, depth, binder), Panels::new(material, depth))
+    };
+    types.push(panels_laid("system.clt-floor-160", "clt", 0.16, 2.4, 12.0, 0.002, "air"));
+    types.push(panels_laid("system.clt-floor-200", "clt", 0.2, 2.4, 12.0, 0.002, "air"));
+    types.push(panels_laid("system.precast-floor-200", "precast-concrete", 0.2, 2.4, 7.2, 0.02, "grout"));
+    // a beam and block floor: precast beams 120 wide at 600, blocks of EPS between them and a
+    // topping of 50 over both
+    let (beam, topping) = (0.2, 0.05);
+    types.push(SystemType {
+        lying: Some(3.0),
+        layers: vec![boards(beam / 2.0 + topping / 2.0, "topping-concrete", topping, 50.0, 50.0)],
+        ..upright("system.beam-block-floor-200", Floor, Grid::new(0.6, 6.0, Stack), Members::new(0.12, beam, "precast-concrete"), Panels::new("insulation-eps", beam))
+    });
     // suspended ceilings: tiles in a grid of T profiles 24 or 15 wide, laid out from the middle
     // of the room so the cut tiles at either side are equal
     let tiles = |id: &str, bay: f64, row: f64, profile: f64, material: &str, thickness: f64| SystemType {
@@ -1026,13 +1148,13 @@ mod tests {
     use super::*;
 
     fn materials() -> Vec<Material> {
-        crate::material::starter()
+        [crate::material::starter(), crate::material::common()].concat()
     }
 
     #[test]
     fn the_starter_types_check_and_have_names_of_their_own() {
         let types = starter();
-        assert_eq!(types.len(), 54);
+        assert_eq!(types.len(), 76);
         for t in &types {
             t.check(&materials()).unwrap_or_else(|e| panic!("{}: {e}", t.id));
             // a floor or a ceiling lies, the others stand
@@ -1069,6 +1191,11 @@ mod tests {
         assert_eq!(name("system.ceiling-gypsum-2", Lang::Nl), "Gipsplaat 2×12.5 staal 60×27 h.o.h. 500");
         assert_eq!(name("system.ceiling-timber-slats-90", Lang::En), "Timber 30×45 c/c 90");
         assert_eq!(name("system.ceiling-600x1200", Lang::Nl), "Mineraalvezel 15 600×1200");
+        assert_eq!(name("system.clt-wall-120", Lang::Nl), "Kruislaaghout 120 3000×3500");
+        assert_eq!(name("system.clt-wall-100-clad", Lang::En), "Cross-laminated timber 100 3000×3500 mineral wool 140 timber cladding 18");
+        assert_eq!(name("system.precast-sandwich-150", Lang::Nl), "Prefab beton 150 6000×3600 isolatie PIR 120 prefab beton 70");
+        assert_eq!(name("system.sandwich-steel-pir-100", Lang::Nl), "Sandwichpaneel staal isolatie PIR 100 1000×12000");
+        assert_eq!(name("system.beam-block-floor-200", Lang::Nl), "Prefab beton 120×200 h.o.h. 600 opstort 50");
         assert_eq!(name("system.wide-slab-260", Lang::Nl), "Breedplaat 60 2400×7200 opstort 200");
         assert_eq!(name("system.wide-slab-200", Lang::En), "Wide-slab plank 60 2400×7200 structural topping 140");
         assert_eq!(name("system.cladding-zinc-standing-seam-430", Lang::Fr), "Zinc 0,8 430×6000");

@@ -472,6 +472,8 @@ impl Objects {
             Shape::Point(p) => Some(match p.opening {
                 Some(bim_core::OpeningKind::Door) => Some(ObjectGroup::Door),
                 Some(bim_core::OpeningKind::Window) => Some(ObjectGroup::Window),
+                // an opening has its own sizes and no type
+                Some(bim_core::OpeningKind::Void) => return None,
                 None => None,
             }),
             Shape::Planar(PlanarDef { form: PlanarForm::Stair { .. }, .. }) => Some(Some(ObjectGroup::Stair)),
@@ -684,6 +686,7 @@ fn name_of(app: &App, s: &Subject, l: Language) -> String {
     let name = match &e.shape {
         Shape::Point(p) if p.opening == Some(bim_core::OpeningKind::Door) => l.text("Deur", "Door"),
         Shape::Point(p) if p.opening == Some(bim_core::OpeningKind::Window) => l.text("Raam", "Window"),
+        Shape::Point(p) if p.opening == Some(bim_core::OpeningKind::Void) => l.text("Sparing", "Opening"),
         Shape::Point(_) => l.text("Object", "Object"),
         Shape::Linear(_) => match e.linear_kind() {
             Some(bim_core::LinearKind::Beam) => l.text("Ligger", "Beam"),
@@ -1138,7 +1141,7 @@ pub impl App {
     }
 
     /// The selector for the right pane: at its top, whatever is selected or placed.
-    fn type_selector(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn type_selector(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         if !self.annotates {
             return None;
         }

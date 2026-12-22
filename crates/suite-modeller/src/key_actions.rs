@@ -234,7 +234,7 @@ pub impl App {
             ModelKey::Slab => self.start_model_tool(tool(ModelTool::Slab)),
             ModelKey::Column => self.set_model_tool(tool(ModelTool::Linear(bim_core::LinearKind::Column))),
             ModelKey::Beam => self.set_model_tool(tool(ModelTool::Linear(bim_core::LinearKind::Beam))),
-            ModelKey::System => self.set_model_tool(tool(ModelTool::System)),
+            ModelKey::System => self.start_system_tool(bim_library::SystemGroup::CurtainWall, ModelTool::System.label(l)),
             ModelKey::Object => self.set_model_tool(tool(ModelTool::Point)),
             ModelKey::CastIn => self.set_model_tool(tool(ModelTool::CastIn)),
             ModelKey::Door => self.set_model_tool(tool(ModelTool::Door)),

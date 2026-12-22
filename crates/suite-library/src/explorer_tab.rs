@@ -183,7 +183,7 @@ pub impl App {
     }
 
     /// The Library tab.
-    fn library_body(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    fn library_body(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let lib = &self.library;
         let lg = lang(l);
         let view = &self.library_view;
@@ -622,7 +622,7 @@ pub(crate) fn member_word(group: SystemGroup, l: Language) -> &'static str {
     match group {
         SystemGroup::CurtainWall | SystemGroup::Frame | SystemGroup::TimberFrame | SystemGroup::MetalStud | SystemGroup::SteelFrame => l.text("Stijlen en regels", "Members"),
         SystemGroup::Ceiling => l.text("Profielen", "Profiles"),
-        SystemGroup::Masonry | SystemGroup::Cladding | SystemGroup::Floor => l.text("Voegen", "Joints"),
+        SystemGroup::MassTimber | SystemGroup::Masonry | SystemGroup::Precast | SystemGroup::SandwichPanel | SystemGroup::Cladding | SystemGroup::Floor => l.text("Voegen", "Joints"),
     }
 }
 

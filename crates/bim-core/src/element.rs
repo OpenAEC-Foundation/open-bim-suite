@@ -161,6 +161,8 @@ impl PointRole {
 pub enum OpeningKind {
     Door,
     Window,
+    /// An opening and nothing in it: see [`crate::void`].
+    Void,
 }
 
 /// A linear element: `profile` from `start` to `end`, turned `roll` radians about its axis. A
@@ -1706,6 +1708,10 @@ pub struct Element {
     /// element holds it (see [`crate::cast_in`]). Its shape is a point element then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cast_in: Option<crate::cast_in::CastIn>,
+    /// The draft of an opening element, and the door or window it is made for (see
+    /// [`crate::void`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub void: Option<crate::void::VoidForm>,
     /// Its mark: what a drawing, a schedule and the workshop call it by (see
     /// [`crate::numbering`]). A pile and an assembly have marks of their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1723,12 +1729,12 @@ impl Element {
     pub fn in_project(grid: &TileGrid, name: impl Into<String>, level: Option<String>, mut shape: Shape) -> Self {
         let tile = shape.placement().map_or(TileKey::default(), |p| grid.tile_of(p));
         shape.translate(-grid.origin(tile));
-        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, mark: None, tilt: None, shape }
+        Self { id: ElementId(0), name: name.into(), tile, level, top: None, grade: None, service: None, service_type: None, object_type: None, under: None, reinforcement: None, nets: None, extras: Vec::new(), kind_data: Default::default(), zone: None, source: None, studio: None, surface: None, fitted: None, wall_profile: Vec::new(), wall_curves: Vec::new(), reinforcement_areas: Vec::new(), cast_in: None, void: None, mark: None, tilt: None, shape }
     }
 
     /// The same element (its id, name, level, top, grade and service) with `shape`, given in project coordinates.
     pub fn reshaped(&self, grid: &TileGrid, shape: Shape) -> Self {
-        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), mark: self.mark.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
+        Self { id: self.id, kind_data: self.kind_data.clone(), zone: self.zone.clone(), source: self.source.clone(), studio: self.studio.clone(), surface: self.surface.clone(), fitted: self.fitted.clone(), wall_profile: self.wall_profile.clone(), wall_curves: self.wall_curves.clone(), reinforcement_areas: self.reinforcement_areas.clone(), cast_in: self.cast_in.clone(), void: self.void, mark: self.mark.clone(), tilt: self.tilt, top: self.top.clone(), grade: self.grade.clone(), service: self.service, service_type: self.service_type.clone(), object_type: self.object_type.clone(), under: self.under, reinforcement: self.reinforcement, nets: self.nets, extras: self.extras.clone(), ..Self::in_project(grid, self.name.clone(), self.level.clone(), shape) }
     }
 
     /// Its definition in project coordinates.
@@ -1790,6 +1796,7 @@ impl Element {
         match &self.shape {
             Shape::Point(PointDef { opening: Some(OpeningKind::Door), .. }) => "IfcDoor",
             Shape::Point(PointDef { opening: Some(OpeningKind::Window), .. }) => "IfcWindow",
+            Shape::Point(PointDef { opening: Some(OpeningKind::Void), .. }) => "IfcOpeningElement",
             Shape::Point(p) => p.role.class(),
             Shape::Linear(_) => self.linear_kind().map_or("IfcMember", LinearKind::ifc_class),
             Shape::Planar(PlanarDef { form: PlanarForm::Slab { .. }, .. }) if self.zone.is_some() => "IfcSpatialZone",
@@ -2061,7 +2068,7 @@ pub const PANE: f64 = 0.02;
 /// it, a leaf or a pane of glass (marked true). One too small for a frame is a single block.
 pub fn opening_solids(p: &PointDef) -> Result<Vec<(Solid, bool)>, Refusal> {
     let (w, h, f) = (p.size.x, p.size.z, FRAME_WIDTH);
-    let Some(kind) = p.opening.filter(|_| w > 3.0 * f && h > 3.0 * f) else {
+    let Some(kind) = p.opening.filter(|k| *k != OpeningKind::Void && w > 3.0 * f && h > 3.0 * f) else {
         // a block, and the stubs of its connectors when it is an appliance
         return Ok(std::iter::once(point_solid(p)?).chain(stub_solids(p)).map(|solid| (solid, false)).collect());
     };
@@ -2073,6 +2080,8 @@ pub fn opening_solids(p: &PointDef) -> Result<Vec<(Solid, bool)>, Refusal> {
     let side = w / 2.0 - f / 2.0;
     let mut solids = Vec::new();
     match kind {
+        // (its sides are made with its form, see `crate::void`)
+        OpeningKind::Void => {}
         OpeningKind::Window => {
             solids.push((block(0.0, 0.0, DVec3::new(w, depth, f))?, false));
             solids.push((block(0.0, h - f, DVec3::new(w, depth, f))?, false));

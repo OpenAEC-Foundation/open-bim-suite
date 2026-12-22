@@ -607,7 +607,7 @@ pub impl App {
 
     /// The design options and variants in the right pane, while nothing is selected in the
     /// Modeller.
-    fn options_panel(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn options_panel(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         if !self.annotates || self.modeller.shown.is_none() {
             return None;
         }
@@ -702,7 +702,7 @@ pub impl App {
     }
 
     /// The option the selected modelled elements belong to, and the options that take them away.
-    fn option_of_selection(&self, p: Palette, l: Language) -> Option<Widget<'_, Message>> {
+    fn option_of_selection(&self, p: Palette, l: Language) -> Option<Widget<'static, Message>> {
         if !self.annotates {
             return None;
         }

@@ -8,7 +8,7 @@ The Modeller builds everything from the base elements of `bim-core`:
 | --- | --- | --- |
 | planar | `PlanarDef` | `Wall`, `Slab` (with `SlabRole`: floor, roof, ceiling), `Stair` |
 | linear | `LinearDef` | `LinearKind`: beam, column, member, duct, pipe, cable tray, pile, reinforcing bar |
-| point | `PointDef` | `PointRole`: object, equipment, terminals; doors and windows are points with an opening |
+| point | `PointDef` | `PointRole`: object, equipment, terminals; doors and windows are points with an opening; an opening (`OpeningKind::Void`, `IfcOpeningElement`) is an element of its own, with a draft, and can follow a door or a window (`crates/bim-core/src/void.rs`) |
 | system | `SystemDef` | curtain wall, frame, timber frame, panelised floor |
 | connection | `ConnectionDef` | where elements meet: butt, mitre, cut, end plate, fittings |
 

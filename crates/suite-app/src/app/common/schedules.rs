@@ -313,7 +313,7 @@ impl App {
 
     /// The export of every schedule of the file to an Excel workbook, a sheet each: for the
     /// right pane, so no button stands over the table.
-    pub fn schedule_export_control(&self, p: Palette) -> Element<'_, Message> {
+    pub fn schedule_export_control(&self, p: Palette) -> Element<'static, Message> {
         let excel = button(text("Excel").size(12)).padding([3, 10]).style(move |_, st| p.ribbon_button(false, st)).on_press(Message::ExportSchedules);
         container(excel).padding([2, 8]).into()
     }

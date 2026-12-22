@@ -35,7 +35,7 @@ pub(crate) struct CutJob {
     pub looks: Option<Arc<std::collections::HashMap<u64, crate::hatching::Look>>>,
     /// The signs of the reinforcement a section cuts (see `App::rebar_signs`), in the cut's
     /// own coordinates: drawn with its cut lines.
-    pub signs: Vec<crate::drawing::Segment>,
+    pub signs: crate::drawing::Signs,
     /// What an element's own drawing shows of its bars (see `App::element_bars`): thin lines, as
     /// what is seen beyond the cut.
     pub bars: crate::app::drawings::element_drawing::ElementBars,
@@ -80,6 +80,9 @@ impl CutJob {
         // the pieces joined elements of one material make: the seams within one are not drawn
         let pieces = crate::hatching::pieces(&model, bim_library::DrawingStandard::Nen47);
         let shown = Shown { layers: &layers, hidden: &hidden, faint: halftone.iter().any(|h| *h).then_some(&faint as &dyn Fn(usize, u32) -> bool), pieces: (!pieces.is_empty()).then_some(&pieces), inks: (!inks.is_empty()).then_some((&inked as &dyn Fn(usize, u32) -> Option<usize>, inks.as_slice())) };
+        // an opening is seen by the edges of its wall, not by the sides it is shown with in 3D
+        let layers: Vec<bool> = layers.iter().zip(&model.layers).map(|(on, l)| *on && !l.name.starts_with("IfcOpeningElement")).collect();
+        let shown = Shown { layers: &layers, ..shown };
         let mut cut = match &kind {
             &CutKind::Section(plane) => cut_along(&model, shown, plane),
             CutKind::Isometric(view) => isometric_at(&model, shown, view),
@@ -91,7 +94,8 @@ impl CutJob {
         // the cut faces in the hatch of what they are made of, or of what the view's filters say
         crate::hatching::hatch_with(&mut cut, &model, bim_library::DrawingStandard::Nen47, scale, looks.as_deref());
         // (an isometric view cuts nothing: its bars are thin lines, as the edges it sees)
-        if isometric { cut.below.extend(signs) } else { cut.segments.extend(signs) }
+        if isometric { cut.below.extend(signs.lines) } else { cut.segments.extend(signs.lines) }
+        cut.rounds = signs.rounds;
         cut.below.extend(bars.plain);
         cut.faint_below.extend(bars.faint);
         cut.inked.extend(bars.inked);

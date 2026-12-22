@@ -15,7 +15,7 @@ use web_time::Instant;
 
 impl App {
     /// The bar's Export button; open, the formats to export in follow it.
-    pub fn export_control(&self, p: Palette, l: Language) -> Element<'_, Message> {
+    pub fn export_control(&self, p: Palette, l: Language) -> Element<'static, Message> {
         let open = self.export_menu;
         let export = button(text(l.text("Exporteren", "Export")).size(12))
             .padding([3, 10])

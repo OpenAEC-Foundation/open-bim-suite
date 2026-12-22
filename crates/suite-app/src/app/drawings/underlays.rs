@@ -184,7 +184,7 @@ impl App {
 
     /// The underlays on `level` under it in the Levels tab: a switch with the file's name, and a
     /// cross; `None` when it has none.
-    pub fn underlay_rows(&self, level: &str, p: Palette, _l: Language) -> Option<Element<'_, Message>> {
+    pub fn underlay_rows(&self, level: &str, p: Palette, _l: Language) -> Option<Element<'static, Message>> {
         let mut rows = Column::new().spacing(1);
         let mut any = false;
         for (i, u) in self.underlays.iter().enumerate().filter(|(_, u)| u.level == level) {

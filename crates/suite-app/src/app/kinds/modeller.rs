@@ -274,6 +274,8 @@ pub enum ModelTool {
     Door,
     /// A window in the wall clicked: an opening above a sill.
     Window,
+    /// An opening in a wall, and nothing in it.
+    Void,
     /// The one linear tool: a column, a beam, a duct, a pipe or a cable tray, by its kind. What
     /// differs between them is data (`reference`, `Settings::default_for`, the capabilities of the
     /// kind); the ribbon starts it with the kind of each of its commands (`LINEAR`) and the
@@ -342,6 +344,44 @@ impl LinearPreset {
     }
 }
 
+/// A command that starts the System tool with the types of one group of building systems: a
+/// timber frame, mass timber, masonry. They are all made by the generator of the curtain wall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SystemPreset {
+    pub id: &'static str,
+    pub group: bim_library::SystemGroup,
+    nl: &'static str,
+    en: &'static str,
+    pub icon: &'static str,
+}
+
+impl SystemPreset {
+    pub const ALL: [SystemPreset; 11] = {
+        use bim_library::SystemGroup::*;
+        const fn of(id: &'static str, group: bim_library::SystemGroup, nl: &'static str, en: &'static str, icon: &'static str) -> SystemPreset {
+            SystemPreset { id, group, nl, en, icon }
+        }
+        [
+            of("system.timber-frame", TimberFrame, "HSB", "Timber frame", "system.timber-frame"),
+            of("system.mass-timber", MassTimber, "CLT", "Mass timber", "system.mass-timber"),
+            of("system.steel-frame", SteelFrame, "Staalframe", "Steel frame", "system.steel-frame"),
+            of("system.metal-stud", MetalStud, "Metal stud", "Metal stud", "system.metal-stud"),
+            of("system.masonry", Masonry, "Metselwerk", "Masonry", "system.masonry"),
+            of("system.precast", Precast, "Prefab beton", "Precast wall", "system.precast"),
+            of("system.sandwich-panel", SandwichPanel, "Sandwichpaneel", "Sandwich panel", "system.sandwich-panel"),
+            of("system.cladding", Cladding, "Gevelbekleding", "Cladding", "system.cladding"),
+            of("system.window-frame", Frame, "Kozijnpui", "Window wall", "system.window-frame"),
+            of("system.floor", Floor, "Systeemvloer", "Floor system", "system.floor"),
+            of("system.ceiling", Ceiling, "Systeemplafond", "Ceiling system", "system.ceiling"),
+        ]
+    };
+
+    /// Its name on the ribbon.
+    pub fn label(&self, l: Language) -> &'static str {
+        l.text(self.nl, self.en)
+    }
+}
+
 impl ModelTool {
     /// The tools that place an element of their own.
     pub const ALL: [ModelTool; 5] = [ModelTool::Wall, ModelTool::Slab, ModelTool::System, ModelTool::Point, ModelTool::Stair];
@@ -357,6 +397,8 @@ impl ModelTool {
     ];
     /// The tools that make an opening in a wall.
     pub const OPENINGS: [ModelTool; 2] = [ModelTool::Door, ModelTool::Window];
+    /// The tools that place an opening and nothing in it.
+    pub const VOIDS: [ModelTool; 1] = [ModelTool::Void];
     /// The tools that place what the runs of the services serve.
     pub const APPLIANCES: [ModelTool; 1] = [ModelTool::Appliance];
     /// The tools that place what is cast into concrete.
@@ -378,7 +420,7 @@ impl ModelTool {
 
     /// Whether it makes an opening in a wall rather than an element.
     pub fn opens(self) -> bool {
-        matches!(self, ModelTool::Door | ModelTool::Window)
+        matches!(self, ModelTool::Door | ModelTool::Window | ModelTool::Void)
     }
 
     /// Its command id.
@@ -391,6 +433,7 @@ impl ModelTool {
             ModelTool::System => "model.system",
             ModelTool::Door => "model.door",
             ModelTool::Window => "model.window",
+            ModelTool::Void => "model.void",
             ModelTool::Appliance => "mep.appliance",
             ModelTool::CastIn => "model.cast-in",
             ModelTool::Stair => "model.stair",
@@ -408,6 +451,7 @@ impl ModelTool {
             ModelTool::System => l.text("Vliesgevel", "Curtain wall"),
             ModelTool::Door => l.text("Deur", "Door"),
             ModelTool::Window => l.text("Raam", "Window"),
+            ModelTool::Void => l.text("Sparing", "Opening"),
             ModelTool::Appliance => l.text("Toestel", "Appliance"),
             ModelTool::CastIn => l.text("Instortvoorziening", "Cast-in item"),
             ModelTool::Stair => l.text("Trap", "Stair"),
@@ -426,6 +470,7 @@ impl ModelTool {
             ModelTool::System => "curtain.new",
             ModelTool::Door => "frame.new-door",
             ModelTool::Window => "frame.new-turn-tilt",
+            ModelTool::Void => "draw.rectangle",
         }
     }
 
@@ -435,7 +480,7 @@ impl ModelTool {
         match self {
             ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn => BaseKind::Point,
             ModelTool::Linear(_) => BaseKind::Linear,
-            ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::Door | ModelTool::Window => BaseKind::Planar,
+            ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::Door | ModelTool::Window | ModelTool::Void => BaseKind::Planar,
             ModelTool::System => BaseKind::System,
         }
     }
@@ -443,7 +488,7 @@ impl ModelTool {
     /// The clicks it takes.
     pub fn clicks(self) -> usize {
         match self {
-            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Door | ModelTool::Window => 1,
+            ModelTool::Point | ModelTool::Appliance | ModelTool::CastIn | ModelTool::Door | ModelTool::Window | ModelTool::Void => 1,
             ModelTool::Linear(kind) => if reference(kind) == Reference::Stands { 1 } else { 2 },
             ModelTool::Wall | ModelTool::Slab | ModelTool::Stair | ModelTool::System => 2,
         }
@@ -463,6 +508,7 @@ impl ModelTool {
             (ModelTool::Linear(kind), _) if reference(kind) == Reference::Stands => l.text("Klik waar de kolom staat · Esc: stoppen", "Click where the column stands · Esc: stop"),
             (ModelTool::Door, _) => l.text("Klik op een wand waar de deur komt · Esc: stoppen", "Click a wall where the door goes · Esc: stop"),
             (ModelTool::Window, _) => l.text("Klik op een wand waar het raam komt · Esc: stoppen", "Click a wall where the window goes · Esc: stop"),
+            (ModelTool::Void, _) => l.text("Klik op een wand waar de sparing komt · Esc: stoppen", "Click a wall where the opening goes · Esc: stop"),
             (ModelTool::Stair, 0) => l.text("Klik de voet van de trap · Esc: stoppen", "Click the foot of the stair · Esc: stop"),
             (ModelTool::Stair, _) => l.text("Klik de richting waarin de trap omhoog loopt · Esc: opnieuw", "Click the way the stair climbs · Esc: start again"),
             (ModelTool::Slab, 0) => l.text("Klik een hoek van de vloer · Esc: stoppen", "Click a corner of the slab · Esc: stop"),
@@ -916,6 +962,12 @@ pub enum ElementField {
     SpacingAlong,
     SpacingUp,
     /// An opening's distance from its wall's (or timber frame's) start, sill, width and height.
+    /// Of an opening element: its sill above its level, its draft over the thickness of its wall
+    /// (mm) and that as an angle (degrees), and the space around its door or window (mm).
+    VoidSill,
+    VoidDraft,
+    VoidAngle,
+    VoidClearance,
     Along(usize),
     Sill(usize),
     OpeningWidth(usize),
@@ -1669,7 +1721,8 @@ use crate::app::kinds::modeller::base::WALL_THICKNESS;
             ModelTool::Appliance => Settings::default_for(ModelTool::Point).of_appliance(bim_core::PointRole::Radiator),
             ModelTool::CastIn => Settings::default_for(ModelTool::Point).of_cast_in(bim_core::CastInKind::Coupler),
             ModelTool::Door => plain(DOOR.0, 0.0, Some(DOOR.1)),
-            ModelTool::Window => Settings { sill: WINDOW.2, ..plain(WINDOW.0, 0.0, Some(WINDOW.1)) },
+            // (an opening's depth is its draft)
+            ModelTool::Window | ModelTool::Void => Settings { sill: WINDOW.2, ..plain(WINDOW.0, 0.0, Some(WINDOW.1)) },
         }
     }
 }
@@ -2492,6 +2545,23 @@ impl SketchError {
 pub struct Face {
     pub origin: DVec3,
     pub along: DVec3,
+}
+}
+
+pub mod voids {
+use bim_core::ElementId;
+
+/// What the properties of an opening element, or of the door or window it is made for, send.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VoidMessage {
+    /// Make an opening for each door and window selected, which follows it.
+    Around,
+    /// Select this element: the opening of a frame, or the frame of an opening.
+    Select(ElementId),
+    /// The wide face of the opening selected is the interior of its wall (its left).
+    WideLeft(bool),
+    /// The opening selected follows its door or window no more.
+    LetGo,
 }
 }
 

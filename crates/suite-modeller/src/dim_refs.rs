@@ -447,7 +447,7 @@ pub impl App {
 
     /// The field of the picked dimension in the view's bar: its length, to type another over.
     /// `None` when it holds on to no element, so no length can move anything.
-    fn dimension_value_field_impl(&self, view: &str, index: usize) -> Option<Element<'_, Message>> {
+    fn dimension_value_field_impl(&self, view: &str, index: usize) -> Option<Element<'static, Message>> {
         let d = self.document.view_marks(view)?.0.get(index)?;
         if d.references().count() > 2 { return None; }
         d.anchors.iter().flatten().find(|a| !a.lost && !a.grid)?;

@@ -290,6 +290,9 @@ pub struct Studio {
     /// The commands as they stand while one view is built: a view asks for them a dozen times,
     /// and making the whole list each time took a good part of every frame.
     commands_kept: std::sync::Mutex<Option<std::sync::Arc<Vec<Command<Msg>>>>>,
+    /// Goes up with everything but a view that moves: the side panels are made again when it
+    /// did, and stay as they are while the camera turns, pans or zooms.
+    panels_made: u64,
     /// The Modeller's letters typed so far (one waiting for its pair).
     pub(crate) keys: crate::app::modeller::keys::KeySequence,
     movement_keys: Vec<(char, KeyPress, Instant)>,
@@ -427,6 +430,7 @@ impl Studio {
             movement_keys: Vec::new(),
             app,
             commands_kept: std::sync::Mutex::new(None),
+            panels_made: 0,
             project: 0,
             parked: Vec::new(),
             tabs: vec![0],

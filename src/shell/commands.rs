@@ -639,13 +639,25 @@ impl Studio {
                 .toggle(app.section_tool && sections)
                 .enabled(sections),
         );
-        for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::APPLIANCES).chain(crate::app::modeller::ModelTool::CAST_INS) {
-            let on = app.modeller.tool.is_some_and(|t| t.0 == tool);
-            let action=if cfg!(windows) && tool==crate::app::modeller::ModelTool::Stair {
+        for tool in crate::app::modeller::ModelTool::ALL.into_iter().chain(crate::app::modeller::ModelTool::OPENINGS).chain(crate::app::modeller::ModelTool::VOIDS).chain(crate::app::modeller::ModelTool::APPLIANCES).chain(crate::app::modeller::ModelTool::CAST_INS) {
+            let curtain = tool == crate::app::modeller::ModelTool::System;
+            let on = app.modeller.tool.is_some_and(|t| t.0 == tool) && (!curtain || app.system_group() == bim_library::SystemGroup::CurtainWall);
+            let action=if curtain {
+                go(Message::SystemTool(bim_library::SystemGroup::CurtainWall, tool.label(l)))
+            } else if cfg!(windows) && tool==crate::app::modeller::ModelTool::Stair {
                 Msg::DesignStudio("stair")
             } else {go(Message::ModelTool(Some((tool, tool.label(l)))))};
             list.push(Command::new(tool.id(), tool.label(l),action).icon(small(tool.icon()), large(tool.icon())).mode(on).enabled(loaded));
         }
+        // the building systems: the generator of the curtain wall with the types of one group
+        list.extend(crate::app::modeller::SystemPreset::ALL.map(|p| {
+            use crate::app::modeller::ModelTool;
+            let on = app.modeller.tool.is_some_and(|t| t.0 == ModelTool::System) && app.system_group() == p.group;
+            Command::new(p.id, p.label(l), go(Message::SystemTool(p.group, ModelTool::System.label(l))))
+                .icon(small(p.icon), large(p.icon))
+                .mode(on)
+                .enabled(loaded && app.library.system_types_of(p.group).next().is_some())
+        }));
         {
             list.push(Command::new("project.trace", l.text("Referentie overnemen", "Trace reference"), go(Message::TraceDialog))
                 .icon(small("file.import"), large("file.import")).enabled(loaded).dialog());
@@ -690,7 +702,7 @@ impl Studio {
         // Quick place keeps the most recently used opening tool.
         {
             let frame = app.modeller.placement.frame;
-            let on = app.modeller.tool.is_some_and(|t| t.0.opens());
+            let on = app.modeller.tool.is_some_and(|t| crate::app::modeller::ModelTool::OPENINGS.contains(&t.0));
             let quick=go(Message::ModelTool(Some((frame, frame.label(l)))));
             list.push(Command::new("studio.quick-frame",l.text("Eenvoudig kozijn","Basic frame"),quick.clone()).icon(small(frame.icon()),large(frame.icon())).enabled(loaded));
             list.push(

@@ -412,7 +412,7 @@ pub impl App {
     }
 
     /// The Definition section for the one space selected: its name, typed in.
-    fn space_properties(&self, p: crate::theme::Palette, l: openaec_ui::Language) -> Option<iced::Element<'_, crate::app::Message>> {
+    fn space_properties(&self, p: crate::theme::Palette, l: openaec_ui::Language) -> Option<iced::Element<'static, crate::app::Message>> {
         if !self.annotates { return None; }
         use iced::widget::{row, text, text_input};
         let k = self.selected_space()?;
@@ -456,7 +456,7 @@ pub impl App {
             .model
             .iter()
             .filter_map(|e| match e.shape_in_project(&grid) {
-                Shape::Point(p) if p.opening.is_some() => Some((e.level.clone(), p.at, DVec2::from_angle(p.rotation), p.size, p.opening == Some(bim_core::OpeningKind::Door), p.mirrored)),
+                Shape::Point(p) if matches!(p.opening, Some(bim_core::OpeningKind::Door | bim_core::OpeningKind::Window)) => Some((e.level.clone(), p.at, DVec2::from_angle(p.rotation), p.size, p.opening == Some(bim_core::OpeningKind::Door), p.mirrored)),
                 _ => None,
             })
             .collect();

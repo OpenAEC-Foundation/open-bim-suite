@@ -3683,6 +3683,78 @@ pub mod placement {
     }
 
     #[test]
+    fn every_building_system_has_a_button_that_draws_its_types() {
+        use crate::app::modeller::SystemPreset;
+        use bim_library::SystemGroup;
+        // each group has a button: its own, or the curtain wall's
+        for group in SystemGroup::ALL {
+            assert_eq!(SystemPreset::ALL.iter().filter(|p| p.group == group).count(), usize::from(group != SystemGroup::CurtainWall), "{group:?}");
+        }
+        let name = ModelTool::System.label(Language::Dutch);
+        for preset in SystemPreset::ALL {
+            let mut app = modelling();
+            let _ = app.update(Message::SystemTool(preset.group, name));
+            assert_eq!((app.modeller.tool.map(|t| t.0), app.system_group()), (Some(ModelTool::System), preset.group));
+            // its types go first in the list, after the generic one
+            let kinds = app.kinds(ModelTool::System, Language::Dutch).unwrap();
+            let own = app.library.system_types_of(preset.group).count();
+            assert!(own > 0 && kinds[1..=own].iter().all(|c| app.library.system_type(c.id.as_deref().unwrap()).unwrap().group == preset.group), "{}", preset.id);
+            // two clicks place it, and undo takes it back in one step
+            click(&mut app, 0.0, 0.0);
+            click(&mut app, 4.8, if preset.group.lies() { 3.6 } else { 0.0 });
+            assert_eq!(app.modeller.model.len(), 1, "{}", preset.id);
+            let made = system(&app, 1).system_type.expect("a type");
+            assert_eq!(app.library.system_type(&made.id).unwrap().group, preset.group);
+            assert!(app.modeller.model.evaluate(ElementId(1)).unwrap().len() > 1, "{}", preset.id);
+            let _ = app.update(Message::Undo);
+            assert_eq!(app.modeller.model.len(), 0, "{}", preset.id);
+        }
+    }
+
+    #[test]
+    fn a_building_system_button_keeps_the_type_picked_and_switches_off_when_pressed_again() {
+        use bim_library::SystemGroup::*;
+        let mut app = modelling();
+        let press = |app: &mut App, group| { let _ = app.update(Message::SystemTool(group, "Curtain wall")); };
+        press(&mut app, TimberFrame);
+        place(&mut app, PlaceMessage::Kind(Some("system.timber-frame-184".into())));
+        press(&mut app, TimberFrame);
+        assert!(app.modeller.tool.is_none(), "pressed again: off");
+        press(&mut app, TimberFrame);
+        assert_eq!(app.modeller.placement.of(ModelTool::System).kind.as_deref(), Some("system.timber-frame-184"));
+        // from one system straight to another: the tool stays on, with that one's type
+        press(&mut app, MassTimber);
+        assert!(app.modeller.tool.is_some() && app.system_group() == MassTimber);
+        // the curtain wall is the generic one again, not the type of the button before
+        press(&mut app, CurtainWall);
+        assert!(app.modeller.tool.is_some() && app.modeller.placement.of(ModelTool::System).kind.is_none());
+    }
+
+    #[test]
+    fn every_system_type_is_made_and_one_that_stands_takes_a_window() {
+        let app = modelling();
+        let volume = |id: &str, s: &bim_core::SystemDef| bim_core::system::parts(s).unwrap_or_else(|e| panic!("{id}: {e}")).iter().map(|p| p.solid.volume()).sum::<f64>();
+        for t in &app.library.system_types {
+            let mut a = modelling();
+            let _ = a.update(Message::SystemTool(t.group, "Curtain wall"));
+            place(&mut a, PlaceMessage::Kind(Some(t.id.clone())));
+            click(&mut a, 0.0, 0.0);
+            click(&mut a, 4.8, if t.lying.is_some() { 3.6 } else { 0.0 });
+            let whole = system(&a, 1);
+            assert_eq!(whole.system_type.as_ref().map(|d| &d.id), Some(&t.id));
+            let closed = volume(&t.id, &whole);
+            for part in bim_core::system::parts(&whole).unwrap() {
+                assert!(bim_core::Mesh::of(&part.solid).is_ok(), "{}: a part that cannot be drawn", t.id);
+            }
+            assert!(closed > 0.0, "{}", t.id);
+            if t.lying.is_none() {
+                let holed = bim_core::SystemDef { openings: vec![bim_core::Opening { along: 1.8, sill: 0.9, width: 1.0, height: 1.2, framing: None }], ..whole };
+                assert!(volume(&t.id, &holed) < closed, "{}: the window takes something out", t.id);
+            }
+        }
+    }
+
+    #[test]
     fn timber_frames_drawn_with_the_tool_make_their_corners_and_t_junctions() {
         use bim_core::system::{corners, tees};
         let mut app = modelling();
@@ -3997,7 +4069,7 @@ pub mod rebar {
     }
 
     #[test]
-    fn a_section_shows_the_bars_it_cuts_as_rings_and_those_beyond_as_lines() {
+    fn a_section_shows_the_bars_it_cuts_as_circles_and_those_beyond_as_lines() {
         let (mut app, beam, slab) = model();
         let _ = app.update(Message::RebarTool(RebarTool::Usual));
         click(&mut app, DVec3::new(1.0, 0.0, 3.25));
@@ -4005,26 +4077,26 @@ pub mod rebar {
         let (r, nets) = (app.modeller.model.get(beam).unwrap().reinforcement.unwrap(), app.modeller.model.get(slab).unwrap().nets);
         assert!(nets.is_some());
         let long = |s: &crate::drawing::Segment| (s[0][0] - s[1][0]).hypot(s[0][1] - s[1][1]);
-        // across the beam: a ring of eight sides for every bar, and the stirrups beyond the
+        // across the beam: a circle as thick as it is for every bar, and the stirrups beyond the
         // plane as the four sides of one rectangle, all inside the beam's section
         let signs = app.rebar_signs([2.0, -1.0], [2.0, 1.0], 10.0);
         let bars = (r.top.count + r.bottom.count) as usize;
-        let rings = signs.iter().filter(|s| long(s) < 0.01).count();
-        assert_eq!(rings, 8 * bars);
-        let sides: Vec<_> = signs.iter().filter(|s| long(s) > 0.1).collect();
+        assert_eq!(signs.rounds.len(), bars);
+        assert!(signs.rounds.iter().all(|c| [r.top.diameter, r.bottom.diameter].iter().any(|d| (f64::from(c.radius) * 2.0 - d).abs() < 1e-6)));
+        let sides: Vec<_> = signs.lines.iter().filter(|s| long(s) > 0.1).collect();
         assert!(!sides.is_empty() && sides.len() % 4 == 0, "{}", sides.len());
-        assert!(signs.iter().flatten().all(|p| (0.85..=1.15).contains(&p[0]) && (2.75..=3.25).contains(&p[1])), "inside 300 × 500 round (1, 3)");
+        assert!(signs.lines.iter().flatten().chain(signs.rounds.iter().map(|c| &c.at)).all(|p| (0.85..=1.15).contains(&p[0]) && (2.75..=3.25).contains(&p[1])), "inside 300 × 500 round (1, 3)");
         // along the slab's short side: the bars along the cut as lines over its width, those
-        // across as rings, all within its thickness
+        // across as circles, all within its thickness
         let signs = app.rebar_signs([3.0, 1.0], [3.0, 7.0], 10.0);
-        assert!(signs.iter().any(|s| long(s) > 3.5) && signs.iter().filter(|s| long(s) < 0.01).count() >= 8 * 2 * 20);
-        assert!(signs.iter().flatten().all(|p| (1.0..=5.0).contains(&p[0]) && (-0.25..=0.0).contains(&p[1])));
+        assert!(signs.lines.iter().any(|s| long(s) > 3.5) && signs.rounds.len() >= 2 * 20);
+        assert!(signs.lines.iter().flatten().chain(signs.rounds.iter().map(|c| &c.at)).all(|p| (1.0..=5.0).contains(&p[0]) && (-0.25..=0.0).contains(&p[1])));
         // the section's drawing has the signs with its cut lines, and the beam's cut face whole
         app.new_section([2.0, -1.0], [2.0, 1.0], "Section");
         let path = app.document.sections()[0].path.clone();
         app.cut_view(&path);
         let cut = app.cuts.get(&path).expect("cut").clone();
-        assert!(cut.segments.iter().filter(|s| long(s) < 0.01).count() >= 8 * bars);
+        assert!(cut.rounds.len() >= bars);
         let faces: Vec<_> = cut.fills.iter().filter(|f| f.element == Some(beam.0)).collect();
         assert!(faces.len() == 1 && faces[0].loops.len() == 1, "{:?}", faces.iter().map(|f| (f.part, f.loops.len(), f.rows.len())).collect::<Vec<_>>());
         // of no material told, with bars in it: it is cut as concrete
@@ -4040,7 +4112,7 @@ pub mod rebar {
         let faces: Vec<_> = cut.fills.iter().filter(|f| f.element == Some(beam.0)).collect();
         assert!(faces.len() == 1 && faces[0].loops.len() == 1, "{:?}", faces.iter().map(|f| (f.part, f.loops.len(), f.rows.len())).collect::<Vec<_>>());
         // a section that goes through nothing reinforced shows none
-        assert!(app.rebar_signs([10.0, -1.0], [10.0, 1.0], 10.0).is_empty());
+        assert!(app.rebar_signs([10.0, -1.0], [10.0, 1.0], 10.0) == Default::default());
     }
 
     #[test]
@@ -12327,6 +12399,7 @@ mod installation;
 mod groups;
 mod isometric;
 mod wishes;
+mod voids;
 pub mod stair_studio {
     use crate::app::ext::*;
     use suite_modeller::stair_studio::straight;

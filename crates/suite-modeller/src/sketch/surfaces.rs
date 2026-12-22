@@ -256,7 +256,7 @@ pub(super) fn options(
     edit: &SurfaceEdit,
     p: crate::theme::Palette,
     l: Language,
-) -> iced::Element<'_, Message> {
+) -> iced::Element<'static, Message> {
     use iced::widget::{button, column, container, row, text, text_input};
     use iced::Length::Fill;
     let page = &edit.pages[edit.active];

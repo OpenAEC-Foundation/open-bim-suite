@@ -761,12 +761,7 @@ impl canvas::Program<Message> for SheetDrawing {
                                 None => Some((a, z)),
                             };
                             let stroke = |frame: &mut Frame, segments: &mut dyn Iterator<Item = ([f64; 2], [f64; 2])>, color: Color, width: f32| {
-                                let path = Path::new(|path| {
-                                    for (a, b) in segments.filter_map(|(a, z)| piece(a, z)).map(|(a, z)| (on(a), on(z))).filter(|(a, b)| seen(*a, *b)) {
-                                        path.move_to(a);
-                                        path.line_to(b);
-                                    }
-                                });
+                                let path = crate::app::hatch::run_on(segments.filter_map(|(a, z)| piece(a, z)).map(|(a, z)| (on(a), on(z))).filter(|(a, b)| seen(*a, *b)));
                                 frame.stroke(&path, Stroke::default().with_color(color).with_width(width));
                             };
                             let wide = |s: &[[f32; 2]; 2]| (s[0].map(f64::from), s[1].map(f64::from));
@@ -776,6 +771,7 @@ impl canvas::Program<Message> for SheetDrawing {
                                 // what is seen beyond the cut, thin and grey, then the cut itself
                                 stroke(&mut frame, &mut cut.below.iter().map(wide), Color { a: 0.55, ..ink }, 0.5);
                                 stroke(&mut frame, &mut cut.segments.iter().map(wide), ink, 1.1);
+                                crate::app::hatch::draw_rounds(&mut frame, cut, *crop, &|q| Some(on(q)), (ratio * f64::from(fit.scale)) as f32, 1.1, ink);
                                 // the lines the view's filters give a pen of their own
                                 for inked in &cut.inked {
                                     let (plain, width) = if inked.cut { (ink, 1.1) } else { (Color { a: 0.55, ..ink }, 0.5) };

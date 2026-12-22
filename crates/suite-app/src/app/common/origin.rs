@@ -633,7 +633,7 @@ impl App {
 
     /// The rows of the right pane for the picked model: where it is moved to and where its zero
     /// point lies in it, each typed in and used on Enter.
-    pub fn origin_section(&self, p: Palette, l: Language, entry: &ModelEntry) -> Element<'_, AppMessage> {
+    pub fn origin_section(&self, p: Palette, l: Language, entry: &ModelEntry) -> Element<'static, AppMessage> {
         let fields = |label: &str, moves: Moves, at: DVec3| {
             let mut fields = row![].spacing(4).width(Length::FillPortion(3));
             for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {

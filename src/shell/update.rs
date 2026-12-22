@@ -10,6 +10,11 @@ impl Studio {
             Message::Tick | Message::Navigate(Navigate::Orbit { .. } | Navigate::Pan { .. } | Navigate::Zoom { .. } | Navigate::Look { .. })
         ));
         let ortho = self.app.camera.ortho;
+        // (a frame of a file that loads or is saved moves its progress, no camera)
+        let still = matches!(self.app.status, Status::Loading { .. } | Status::Saving { .. });
+        if !moving || still {
+            self.panels_made = self.panels_made.wrapping_add(1);
+        }
         if !moving {
             *self.commands_kept.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
         }
@@ -35,6 +40,7 @@ impl Studio {
         }
         let task = self.handle(message);
         if moving && self.app.camera.ortho != ortho {
+            self.panels_made = self.panels_made.wrapping_add(1);
             *self.commands_kept.get_mut().unwrap_or_else(|e| e.into_inner()) = None;
         }
         // embedded in a page: the view takes the theme the page gave it (`set_display`), not kept

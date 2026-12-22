@@ -452,7 +452,13 @@ fn cored(s: &SystemDef, f: &Face, length: f64, outline: Option<&[DVec2]>, parts:
                 .filter(|c| !drills.iter().any(|&(at, v, reach)| (c - at).abs() < reach + r + COVER && v + reach > v0 && v - reach < v1))
                 .map(|c| {
                     let arc = |from: f64, z: f64| (0..=ARC).map(move |i| from + std::f64::consts::PI * i as f64 / ARC as f64).map(move |a| p(c + r * a.cos(), z + r * a.sin()));
-                    arc(0.0, depth / 2.0 + straight).chain(arc(std::f64::consts::PI, depth / 2.0 - straight)).collect()
+                    let mut ring: Vec<DVec2> = arc(0.0, depth / 2.0 + straight).chain(arc(std::f64::consts::PI, depth / 2.0 - straight)).collect();
+                    // a round core has no straight sides: its two arcs meet in one point each
+                    ring.dedup_by(|a, b| a.distance(*b) < 1e-9);
+                    if ring.first().zip(ring.last()).is_some_and(|(a, b)| a.distance(*b) < 1e-9) {
+                        ring.pop();
+                    }
+                    ring
                 })
                 .collect();
             if holes.is_empty() {
@@ -653,6 +659,10 @@ mod tests {
             let solid = volume(&of(&parts(&floor(2.4, 6.0, &id)).unwrap(), "hollow-core-concrete"));
             let cored = volume(&of(&parts(&hollow(2.4, 6.0, &id)).unwrap(), "hollow-core-concrete"));
             assert!(cored < 0.8 * solid && cored > 0.4 * solid, "{id}: {}", cored / solid);
+            // and every slab can be drawn (the cores of the thinnest are round)
+            for part in parts(&hollow(2.4, 6.0, &id)).unwrap() {
+                assert!(crate::Mesh::of(&part.solid).is_ok(), "{id}");
+            }
         }
     }
 

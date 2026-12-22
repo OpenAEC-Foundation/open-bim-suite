@@ -112,20 +112,20 @@ pub mod tests {
         let floor = app.document.levels()[0].path.clone();
         let floor = app.document.add_plan(&floor).unwrap();
         assert!(crate::drawing2d::plan_sections(&app.document, &floor).is_empty());
-        // the cut has the five bars as rings of their own thickness, and the stirrup round them
+        // the cut has the five bars as circles of their own thickness, and the stirrup round them
         let rings = |app: &mut App| {
             app.cut_view(&path);
             let plane = app.document.section(&path).unwrap().plane();
             let signs = app.rebar_signs_without(plane, &Default::default());
             let long = |s: &crate::drawing::Segment| (s[0][0] - s[1][0]).hypot(s[0][1] - s[1][1]);
-            assert!(signs.iter().any(|s| (long(s) - 0.232).abs() < 1e-3) && signs.iter().any(|s| (long(s) - 0.432).abs() < 1e-3), "the stirrup's sides");
-            signs.iter().filter(|s| long(s) < 0.02).count()
+            assert!(signs.lines.iter().any(|s| (long(s) - 0.232).abs() < 1e-3) && signs.lines.iter().any(|s| (long(s) - 0.432).abs() < 1e-3), "the stirrup's sides");
+            signs.rounds.len()
         };
-        assert_eq!(rings(&mut app), 5 * 8);
+        assert_eq!(rings(&mut app), 5);
         // four bars below: the section shows them with nothing done
         app.select_modelled(id);
         app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::BottomBars, "4".into());
-        assert_eq!(rings(&mut app), 6 * 8);
+        assert_eq!(rings(&mut app), 6);
         // and thicker ones in both
         app.select_modelled(id);
         app.type_element_field(crate::app::kinds::modeller::element_props::ElementField::BottomBar, "0.025".into());
@@ -407,18 +407,17 @@ pub mod tests {
         let marks: Vec<String> = crate::drawing2d::plan_sections(&app.document, &view.path).into_iter().map(|(m, ..)| m).collect();
         assert_eq!(marks, ["A", "B"]);
         let (path, across, level) = (view.path.clone(), across.path.clone(), level.path.clone());
-        // the bars cut: rings; the stirrups: lines with a side of the cage's depth
+        // the bars cut: circles; the stirrups: lines with a side of the cage's depth
         let signs = |app: &App, path: &str| {
             let signs = app.rebar_signs_without(app.document.section(path).unwrap().plane(), &Default::default());
-            let small = |s: &&crate::drawing::Segment| (s[0][0] - s[1][0]).hypot(s[0][1] - s[1][1]) < 0.02;
-            let width = signs.iter().flatten().map(|p| p[1]).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
-            (signs.iter().filter(small).count(), signs.iter().filter(|s| !small(s)).count(), width)
+            let width = signs.lines.iter().flatten().map(|p| p[1]).chain(signs.rounds.iter().flat_map(|r| [r.at[1] - r.radius, r.at[1] + r.radius])).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+            (signs.rounds.len(), signs.lines.len(), width)
         };
         // 26 bars lie along it over and under the window: 8Ø20, 4Ø16 and 14Ø8
         let (rings, sides, _) = signs(&app, &across);
-        assert!(rings == 26 * 8 && sides >= 8, "{rings} {sides}");
+        assert!(rings == 26 && sides >= 8, "{rings} {sides}");
         let (rings, sides, _) = signs(&app, &level);
-        assert!(rings % 8 == 0 && rings >= 20 * 8 && sides >= 20, "{rings} {sides}");
+        assert!(rings >= 20 && sides >= 20, "{rings} {sides}");
         let concrete = |app: &mut App, path: &str, axis: usize| {
             app.cut_view(path);
             let cut = app.cuts.get(path).cloned().expect("cut");
